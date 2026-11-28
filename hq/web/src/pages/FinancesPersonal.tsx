@@ -101,6 +101,12 @@ export default function PersonalPlaid({ tick, onData }: { tick: number; onData: 
           </div>
         </div>
       )}
+      {d && (
+        <p className="mb-3 text-xs text-muted">
+          Linking uses Plaid, read only. See our{' '}
+          <a href="https://dulcy.io/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline">privacy policy</a>.
+        </p>
+      )}
       {d?.configured && (
         <div className="space-y-3">
           {d.env === 'sandbox' && <p className="text-xs text-warn">Plaid test mode (sandbox): these are not real accounts.</p>}
