@@ -105,7 +105,12 @@ const ICONS: Record<string, ReactNode> = {
 /* ---------- Clients ---------- */
 export const lightTone: Record<string, Tone> = { red: 'bad', yellow: 'warn', green: 'good', inactive: 'idle' };
 export const lightLabel: Record<string, string> = { red: 'Red', yellow: 'Yellow', green: 'Green', inactive: 'Inactive' };
-export const usd = (x: number | null | undefined) => (x === null || x === undefined ? 'UNKNOWN' : `$${Math.round(x).toLocaleString('en-US')}`);
+/** Whole dollars. A loss reads "-$1,234" (it read "$-1,234"); a value that rounds to 0 reads "$0", never "$-0". */
+export const usd = (x: number | null | undefined) => {
+  if (x === null || x === undefined) return 'UNKNOWN';
+  const r = Math.round(x);
+  return `${r < 0 ? '-' : ''}$${Math.abs(r).toLocaleString('en-US')}`;
+};
 /** Same rule as the server (engine/src/hq/clients.ts clientKey): the name without "(…)" and a trailing Internal / Trial. "Dulcy Free Campaigns" stays its own client (Alex 2026-11-28). */
 export const clientKey = (name: string) => String(name ?? '').toLowerCase().replace(/^client:\s*/, '').replace(/\([^)]*\)/g, ' ').replace(/\b(internal|trial)\s*$/g, ' ').replace(/[^a-z0-9]+/g, '');
 export type IconName = keyof typeof ICONS;

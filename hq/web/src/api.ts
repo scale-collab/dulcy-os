@@ -619,10 +619,12 @@ export interface LeadListsR2 { rows: LeadListRowR2[]; counts: { building: number
 export interface LeadListDetailR2 {
   list: {
     id: string; name: string; client: string; clientKey: string; stage: string; step: number; steps: number; qa: string; test: boolean; icp: string; thesis: string; persona: string; source: string;
-    filters: string; hasFilters: boolean; sampleSize: number; target: number; sampleApproved: boolean; contactApproved: boolean; includeDirect: boolean; includeGeneric: boolean; useLeadMagic: boolean; useDeepReview: boolean; customVars: string;
+    filters: string; hasFilters: boolean;
+    /** Round 7: the saved company / contact filters JSON as it is (shown as readable rows). */
+    filtersJson?: string; contactFiltersJson?: string; sampleSize: number; target: number; sampleApproved: boolean; contactApproved: boolean; includeDirect: boolean; includeGeneric: boolean; useLeadMagic: boolean; useDeepReview: boolean; customVars: string;
     company: { total: number; good: number; bad: number; rate: number | null; status: string; summary: string }; contact: { good: number; bad: number; rate: number | null; status: string; summary: string };
     verify: { good: number; risky: number; bad: number }; final: { direct: number; generic: number; leads: number }; verifiers: string;
-    tam: { status: string; count: number | null; message: string; checkedAt: string } | null; sheet: string; campaigns: { id: string; name: string }[]; automation: AutomationR2; added: string;
+    tam: { status: string; count: number | null; message: string; checkedAt: string; note?: string } | null; sheet: string; campaigns: { id: string; name: string }[]; automation: AutomationR2; added: string;
   };
   next: string; actions: ActionR2[]; history: CampaignDetailB3['history']; activity: CampaignDetailB3['activity']; canAct: boolean; readAt: string;
 }

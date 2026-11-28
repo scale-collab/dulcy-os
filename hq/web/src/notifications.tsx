@@ -12,7 +12,7 @@ const DEVICE_KEY = 'hq.pushDevice';
 const SYNC_KEY = 'hq.pushSynced';
 const ROUTE = /^#\/[A-Za-z0-9_\-./%?=&]*$/;
 
-export type PushKind = 'decision' | 'agent' | 'urgent' | 'good';
+export type PushKind = 'decision' | 'agent' | 'urgent' | 'good' | 'step';
 export type PushSettings = Record<PushKind, boolean>;
 interface Device { id: number; label: string; created: string; lastOk: string | null; failing: boolean }
 interface SettingsData { settings: PushSettings; devices: Device[]; limits: { perMinute: number; perDay: number; groupMinutes: number }; role: string }
@@ -100,19 +100,21 @@ export function usePush(route: string | null) {
 }
 
 // ---------- the screen ----------
-const KINDS: PushKind[] = ['decision', 'agent', 'urgent', 'good'];
+const KINDS: PushKind[] = ['decision', 'agent', 'urgent', 'good', 'step'];
 const TEXT: Record<'owner' | 'member', Record<PushKind, { label: string; sub: string; icon: string }>> = {
   owner: {
     decision: { label: 'New decisions', sub: 'Each new card in Decisions. Several within 3 minutes come as one ("4 new decisions").', icon: 'inbox' },
     agent: { label: 'Agent messages to you', sub: 'A chat answer when you are not on that chat, and asks or tasks waiting on you.', icon: 'message' },
     urgent: { label: 'Urgent problems', sub: 'Bounce over 4% or a campaign paused, an inbox in spam, warm-up off, a failed run.', icon: 'alert' },
     good: { label: 'Good news', sub: 'A meeting booked, a client signed or paid.', icon: 'star' },
+    step: { label: 'Step-by-step updates', sub: 'Each lead list and Campaign Center step that finishes ("Step 5/11 done: Expand companies · next: Find contacts"). Steps of one list within a minute come as one.', icon: 'layers' },
   },
   member: {
     decision: { label: 'New reply decisions', sub: 'Each new reply card waiting for an OK. Several within 3 minutes come as one.', icon: 'inbox' },
     agent: { label: 'Agent messages to you', sub: 'A chat answer when you are not on that chat, and asks for the team.', icon: 'message' },
     urgent: { label: 'Urgent problems', sub: 'These go to the owner.', icon: 'alert' },
     good: { label: 'Good news', sub: 'A meeting booked.', icon: 'star' },
+    step: { label: 'Step-by-step updates', sub: 'These go to the owner.', icon: 'layers' },
   },
 };
 
@@ -194,7 +196,7 @@ export default function Notifications({ user }: { user: User }) {
   if (error && !data) return <>{title}<ErrorBox error={error} retry={load} /></>;
   if (!data) return <>{title}<PageSkeleton kind="list" /></>;
   const text = TEXT[role];
-  const kinds = KINDS.filter((k) => role === 'owner' || k !== 'urgent');
+  const kinds = KINDS.filter((k) => role === 'owner' || (k !== 'urgent' && k !== 'step'));
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -228,7 +230,7 @@ export default function Notifications({ user }: { user: User }) {
               <Switch on={data.settings[k]} label={text[k].label} onChange={() => flip(k)} disabled={readOnly} />
             </li>
           ))}
-          {role === 'member' && <li className="px-5 py-3.5 text-sm text-muted">Urgent problems, money and Alex's own work go to Alex.</li>}
+          {role === 'member' && <li className="px-5 py-3.5 text-sm text-muted">Urgent problems, step-by-step updates, money and Alex's own work go to Alex.</li>}
         </ul>
         <p className="border-t border-line px-5 py-3 text-xs text-muted">Always on, no quiet hours. At most one ping a minute (more are grouped into one) and {data.limits.perDay} a day. Tapping a ping opens that item in HQ.</p>
       </Card>

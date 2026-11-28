@@ -435,8 +435,35 @@ async function deepReviewWanted(at: AirtableClient, recordId: string): Promise<b
 
 // TAM Finder (Lead List Center, Source & ICP): the screen writes TAM Check JSON with status
 // "requested" and the saved filters; the engine answers with DiscoLike's FREE count (the same
-// count the company sample runs first). Replaces the separate n8n TAM workflow.
+// count the company sample runs first). Replaces the separate n8n TAM workflow. The campaign
+// pipeline runs the same check by itself between the filters and the sample (Alex, 2026-11-28).
 const TAM_FORMULA = `FIND('"status":"requested"', {TAM Check JSON})`;
+
+/** A TAM request in the TAM Finder's shape (what the HQ / Airtable "Check TAM" button writes). */
+export function tamRequest(source: string, requestId: string, requestedAt = new Date().toISOString()) {
+  return { version: 1, status: 'requested', requestId, requestedAt, source };
+}
+
+/**
+ * The TAM Finder's answer to one request: DiscoLike's FREE count of the saved filters, in the shape
+ * the Lead List Center reads (status complete + count, or status error + message). One code path for
+ * the Check TAM button (pollTam) and the campaign pipeline's Check TAM step (stages/tamCheck.ts).
+ * Throws only WaitError / RetryableError (rate limit, network): the caller retries or records it.
+ */
+export async function tamAnswer(disco: Pick<DiscoLikeClient, 'count'>, snap: { requestId?: unknown; requestedAt?: unknown; source?: unknown }): Promise<Record<string, unknown>> {
+  const base = { version: 1, requestId: snap.requestId, requestedAt: snap.requestedAt, source: snap.source, checkedAt: new Date().toISOString() };
+  try {
+    const filters = JSON.parse(String(snap.source ?? ''));
+    if (!filters || typeof filters !== 'object' || Array.isArray(filters)) throw new PermanentError('Generate or save your company filters first.');
+    const counted = await disco.count(filters);
+    return counted
+      ? { ...base, status: 'complete', count: counted.count, params: countFilters(filters)?.params ?? {}, ignored: counted.ignored, notes: [] }
+      : { ...base, status: 'error', message: 'These filters cannot be counted for free (lookalike text only). Add a country, industry, keyword or company size filter.' };
+  } catch (e) {
+    if (e instanceof WaitError || e instanceof RetryableError) throw e;
+    return { ...base, status: 'error', message: e instanceof SyntaxError ? 'The saved company filters are not valid JSON.' : (e as Error).message };
+  }
+}
 
 /** Answer every requested TAM check. A rate limit leaves it requested for the next tick. */
 export async function pollTam(cfg: Config, at: AirtableClient, disco: Pick<DiscoLikeClient, 'count'> = createDiscoLikeClient({ apiKey: cfg.discoLikeApiKey, baseUrl: cfg.discoLikeBaseUrl })): Promise<number> {
@@ -446,18 +473,10 @@ export async function pollTam(cfg: Config, at: AirtableClient, disco: Pick<Disco
     let snap: any;
     try { snap = JSON.parse(text(rec.fields[F.tamCheck])); } catch { continue; }
     if (snap?.status !== 'requested') continue;
-    const base = { version: 1, requestId: snap.requestId, requestedAt: snap.requestedAt, source: snap.source, checkedAt: new Date().toISOString() };
     let out: Record<string, unknown>;
-    try {
-      const filters = JSON.parse(String(snap.source ?? ''));
-      if (!filters || typeof filters !== 'object' || Array.isArray(filters)) throw new PermanentError('Generate or save your company filters first.');
-      const counted = await disco.count(filters);
-      out = counted
-        ? { ...base, status: 'complete', count: counted.count, params: countFilters(filters)?.params ?? {}, ignored: counted.ignored, notes: [] }
-        : { ...base, status: 'error', message: 'These filters cannot be counted for free (lookalike text only). Add a country, industry, keyword or company size filter.' };
-    } catch (e) {
+    try { out = await tamAnswer(disco, snap); } catch (e) {
       if (e instanceof WaitError || e instanceof RetryableError) continue; // try again next tick
-      out = { ...base, status: 'error', message: e instanceof SyntaxError ? 'The saved company filters are not valid JSON.' : (e as Error).message };
+      throw e;
     }
     await at.update(LEAD_LISTS, rec.id, { [F.tamCheck]: JSON.stringify(out) });
     answered++;

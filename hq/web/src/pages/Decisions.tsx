@@ -3,7 +3,7 @@ import { api, type Client, type Decision, type DecisionFeedback, type Pile, type
 import { ClientPicker, rememberedClient, type ClientOption } from '../clientPicker';
 import { findPlaceholders } from '../placeholders';
 import { Avatar, BackLink, Button, Card, clientKey, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, Label, Marked, PageSkeleton, PageTitle, Pill, Progress, setCount, showToast, timeAgo } from '../ui';
-import { Readable } from '../readable';
+import { Readable, ThesisView } from '../readable';
 
 // The piles (Alex, 2026-11-27): no "Other". Money and Content are owner-only (the server leaves them out for members).
 const PILES: { key: Pile; who: string; icon: string }[] = [
@@ -348,7 +348,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
           ) : (
             <div className="mt-5 space-y-4">
               <Block label="Issue" text={d.issue} />
-              <Block label="Checked" text={d.checked} />
+              <Block label="Checked" text={d.checked} sections={d.action === 'Approve Campaign Plan'} />
               <Block label="Proposed" text={d.fix} strong marks={holes} />
               {blocked && <PlaceholderWarning holes={holes} canEdit={false} />}
               {d.action && d.action !== 'None' && (
@@ -436,12 +436,13 @@ function PlaceholderWarning({ holes, onPick, canEdit }: { holes: string[]; onPic
 }
 
 /** Issue / Checked / Proposed as short lines (round 6): bullets, bold labels, numbers stand out. */
-function Block({ label, text, strong, marks = [] }: { label: string; text: string; strong?: boolean; marks?: string[] }) {
+function Block({ label, text, strong, marks = [], sections }: { label: string; text: string; strong?: boolean; marks?: string[]; sections?: boolean }) {
   if (!text) return null;
   return (
     <div className={cx('rounded-xl px-4 py-3', strong ? 'border border-accent/30 bg-accent-soft/40' : 'border border-line bg-sunken')}>
       <Label>{label}</Label>
-      <Readable text={text} marks={marks} className="mt-1 text-[15px] leading-relaxed text-fg-2" />
+      {/* Round 7: Atlas's plan (Move / ICP / Pain / Proof / Angles ...) as labelled sections. */}
+      {sections ? <ThesisView text={text} className="mt-2" /> : <Readable text={text} marks={marks} className="mt-1 text-[15px] leading-relaxed text-fg-2" />}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { api, type SendingBoxR2 } from '../../api';
 import { Button, Card, cx, ErrorBox, go, Pill, SkeletonCard, showToast } from '../../ui';
 import { num, Sheet, slash, slashTime } from './shared';
+import { JsonToggle } from './FilterView';
 
 /** Delete campaign from HQ: on (Alex 2026-11-29, same as the Campaign Center). */
 const DELETE_IN_HQ = true;
@@ -467,14 +468,22 @@ export function ListCenterSection({ id, tab, onDone }: { id: string; tab: ListTa
       {tab === 'source' && <>
         <FieldGroup title="Targeting" keys={['icp', 'employeeRange']} d={d} path={path} onSaved={reload} note="Generate filters reads the targeting sentence; save it first." />
         {d.linked[0] && <div className="px-1"><DoButton label="Use campaign thesis as targeting sentence" path={doPath} body={{ action: 'use-thesis' }} disabled={ro} why={why} onDone={reload} does="Copies the linked campaign's thesis into the targeting sentence (replacing it). Review it, then Generate filters." /></div>}
-        <FieldGroup title="DiscoLike search plan" keys={['filters']} d={d} path={path} onSaved={reload} note="The exact filters JSON Generate filters wrote (every key the Airtable editor sets: industries, countries, states, employee range, keywords, lookalikes, tech, social, language). Up to 20 homepage keywords each side." />
+        {/* Round 7: the readable rows are above (Company filters); the exact JSON is behind a toggle. */}
+        <div className="px-1"><JsonToggle label={d.canAct ? 'Edit filters (JSON)' : 'Show filters (JSON)'}>
+          <FieldGroup title="DiscoLike search plan" keys={['filters']} d={d} path={path} onSaved={reload} note="The exact filters JSON Generate filters wrote (every key the Airtable editor sets: industries, countries, states, employee range, keywords, lookalikes, tech, social, language). Up to 20 homepage keywords each side." />
+        </JsonToggle></div>
       </>}
       {tab === 'companies' && <>
         <FieldGroup title="Sample and target" keys={['sampleSize', 'target']} d={d} path={path} onSaved={reload} note="Usable company target = where Expand companies stops." />
         {(d.deepReview.results || d.deepReview.needsReview > 0) && <Card className="p-4 text-sm text-fg-2">Deep review: {d.deepReview.needsReview > 0 && <>{num(d.deepReview.needsReview)} companies need review. </>}{d.deepReview.results && <a href={d.deepReview.results} target="_blank" rel="noopener noreferrer" className="font-semibold text-accent-ink hover:underline">Open the DiscoGen results</a>}</Card>}
         <FieldGroup title="Optional deeper qualification (DiscoGen deep review)" keys={['useDeepReview', 'deepReviewPrompt', 'deepReviewExtra']} d={d} path={path} onSaved={reload} note="When ticked, the company deep review runs by itself after the sample and each expand (it spends DiscoGen credits). Saving starts nothing." />
       </>}
-      {tab === 'contacts' && <FieldGroup title="Contacts" keys={['persona', 'contactSampleSize', 'contactFilters']} d={d} path={path} onSaved={reload} note="Persona = who to find (DiscoLike Contacts Run). People per company is results_by_company in the contact filters JSON; seniority, person_country and person_state live there too." />}
+      {tab === 'contacts' && <>
+        <FieldGroup title="Contacts" keys={['persona', 'contactSampleSize']} d={d} path={path} onSaved={reload} note="Persona = who to find (DiscoLike Contacts Run)." />
+        <div className="px-1"><JsonToggle label={d.canAct ? 'Edit contact filters (JSON)' : 'Show contact filters (JSON)'}>
+          <FieldGroup title="Contact filters" keys={['contactFilters']} d={d} path={path} onSaved={reload} note="People per company is results_by_company in the contact filters JSON; seniority, person_country and person_state live there too." />
+        </JsonToggle></div>
+      </>}
       {tab === 'verification' && <>
         <Card className="p-4 sm:p-5">
           <h3 className="text-[15px] font-semibold text-fg">Verification route</h3>

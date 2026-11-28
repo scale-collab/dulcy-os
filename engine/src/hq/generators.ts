@@ -90,6 +90,7 @@ export function planTaskView(p: PlanState): PlanTaskView {
   switch (p.state) {
     case 'planning': return go('Writing the plan: thesis, ICP, 2 Email-1 angles', { kind: 'atlas.plan', recordId: `atlas-plan-${p.id}`, input: { planId: p.id } });
     case 'filters': return go('Generating the list filters');
+    case 'tam': return go('Check TAM: counting the companies the filters match (free)');
     case 'sample': return go('Running the first-100 company sample');
     case 'approval1': return ask('Plan + sample waiting for your OK (approval 1)');
     case 'expand': return go('Plan approved: expanding the companies');

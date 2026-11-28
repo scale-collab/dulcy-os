@@ -204,7 +204,7 @@ function FeedbackForm({ d, onDone }: { d: LeadDetail; onDone: () => void }) {
 }
 
 function DealForm({ d, onDone }: { d: LeadDetail; onDone: () => void }) {
-  const [f, setF] = useState({ value: '', date: new Date().toISOString().slice(0, 10), type: '', why: '' });
+  const [f, setF] = useState({ value: '', date: new Date().toLocaleDateString('en-CA'), type: '', why: '' });
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [ok, setOk] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError('');

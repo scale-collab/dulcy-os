@@ -122,7 +122,11 @@ async function readJson(req: http.IncomingMessage, limit = 100_000): Promise<any
   for await (const c of req) { size += (c as Buffer).length; if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 }); chunks.push(c as Buffer); }
   const t = Buffer.concat(chunks).toString('utf8');
   if (!t) return {};
-  try { return JSON.parse(t); } catch { throw Object.assign(new Error('invalid JSON'), { status: 400 }); }
+  let v: unknown;
+  try { v = JSON.parse(t); } catch { throw Object.assign(new Error('invalid JSON'), { status: 400 }); }
+  // Routes read fields off the body (b.verdict, b.url): a body of null or 5 was a TypeError and a 500.
+  if (v === null || typeof v !== 'object') throw Object.assign(new Error('send a JSON object'), { status: 400 });
+  return v;
 }
 
 export const hostOf = (req: http.IncomingMessage) => String(req.headers.host ?? '').split(':')[0].toLowerCase();
@@ -815,7 +819,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (p === '/hq/api/team/conversations' && req.method === 'GET') {
         const a = url.searchParams.get('agent') ? agentByName(url.searchParams.get('agent')!) : null;
         if (url.searchParams.get('agent') && (!a || !canTalkTo(user, a))) { json(res, 404, { error: 'no such agent' }); return true; }
-        json(res, 200, { conversations: await agentConversations(db, user, { agent: a, limit: Number(url.searchParams.get('limit')) || 80 }) });
+        json(res, 200, { conversations: await agentConversations(db, user, { agent: a, limit: Math.floor(Number(url.searchParams.get('limit'))) || 80 }) });
         return true;
       }
       m = p.match(/^\/hq\/api\/team\/conversations\/(ask|handoff|pass)-(\d{1,12})$/);
@@ -892,7 +896,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, await agentDetail(db, cfg, at, user, a));
         return true;
       }
-      m = p.match(/^\/hq\/api\/agent-tasks\/(\d+)\/done$/);
+      m = p.match(/^\/hq\/api\/agent-tasks\/(\d{1,15})\/done$/);
       if (m && req.method === 'POST') {
         const row = (await db.query(`SELECT agent FROM hq_agent_tasks WHERE id=$1`, [Number(m[1])])).rows[0];
         const a = row ? agentByName(row.agent) : null;
@@ -903,10 +907,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
 
       if (p === '/hq/api/reports' && req.method === 'GET') {
         const a = url.searchParams.get('agent') ? agentByName(url.searchParams.get('agent')!) : null;
-        json(res, 200, { reports: await reports(db, owner, a, Math.min(50, Number(url.searchParams.get('limit')) || 20)) });
+        json(res, 200, { reports: await reports(db, owner, a, Math.min(50, Math.max(1, Math.floor(Number(url.searchParams.get('limit')) || 20)))) });
         return true;
       }
-      m = p.match(/^\/hq\/api\/reports\/(\d+)$/);
+      m = p.match(/^\/hq\/api\/reports\/(\d{1,15})$/);
       if (m && req.method === 'GET') {
         const r = (await db.query(`SELECT * FROM hq_reports WHERE id=$1`, [Number(m[1])])).rows[0];
         if (!r || (!owner && OWNER_ONLY.includes(r.agent))) { json(res, 404, { error: 'not found' }); return true; }
@@ -943,7 +947,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, await suggestQuestions(db, at, user, a));
         return true;
       }
-      m = p.match(/^\/hq\/api\/chat\/threads\/(\d+)\/archive$/);
+      m = p.match(/^\/hq\/api\/chat\/threads\/(\d{1,15})\/archive$/);
       if (m && req.method === 'POST') {
         const b = await readJson(req, 1_000);
         const ok = await archiveThread(db, user, Number(m[1]), b.archived !== false);
@@ -956,7 +960,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, { threads: await listThreads(db, user, a ?? undefined, { archived: url.searchParams.get('archived') === '1' }) });
         return true;
       }
-      m = p.match(/^\/hq\/api\/chat\/threads\/(\d+)$/);
+      m = p.match(/^\/hq\/api\/chat\/threads\/(\d{1,15})$/);
       if (m && req.method === 'GET') {
         const t = await readThread(db, user, Number(m[1]), { open: true });
         if (!t) json(res, 404, { error: 'not found' }); else json(res, 200, { thread: t });
@@ -1007,6 +1011,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
     } catch (e) {
       const status = Number((e as any)?.status) || 500;
       if (status >= 500) console.error(JSON.stringify({ level: 'error', message: 'hq error', path: p, err: String((e as Error).message ?? e).slice(0, 300) }));
+      // A streamed answer (voice turn) has already sent its headers: end it. Writing new headers here threw
+      // again, past the engine's own catch, and an unhandled rejection stops the whole engine process.
+      if (res.headersSent) { if (!res.writableEnded) res.end(); return true; }
       json(res, status, { error: status >= 500 && status !== 503 ? 'Something went wrong. Try again.' : String((e as Error).message ?? e) });
       return true;
     }

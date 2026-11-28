@@ -287,7 +287,7 @@ function fixture() {
     recACCC000000001A: acct('c@twm-mail.com', 103, { [EA.stage]: 'Resting 7 Days', [EA.dailyLimit]: 0 }),
     recACCD000000001A: acct('d@twm-mail.com', 104, { [EX.warmupOn]: false }),
   };
-  tables[CAMPAIGNS_T] = { recCAMPTWM000010A: { [KF.name]: 'TWM - Roofers', [KF.status]: 'Active', [KF.client]: ['recWSTWM00000010A'], [KF.sent]: 400, [KF.contacted]: 400, [KF.statusModified]: ago(9), [KF.emailAccounts]: ['recACCA000000001A', 'recACCD000000001A'], [KF.thesis]: '<p>Roofers who **lost** storm jobs</p>', [KF.approach]: 'Case Study', [KF.lists]: ['recLISTTWM000100A'] } };
+  tables[CAMPAIGNS_T] = { recCAMPTWM000010A: { [KF.name]: 'TWM - Roofers', [KF.status]: 'Active', [KF.client]: ['recWSTWM00000010A'], [KF.sent]: 400, [KF.contacted]: 400, [KF.statusModified]: ago(9), [KF.emailAccounts]: ['recACCA000000001A', 'recACCD000000001A'], [KF.thesis]: '<p>Roofers who **lost** storm jobs</p><p>Pain: missed calls</p>', [KF.approach]: 'Case Study', [KF.lists]: ['recLISTTWM000100A'] } };
   tables[LEAD_LISTS_T] = {
     recLISTTWM000100A: { _created: ago(20), [LF.name]: 'Roofers', [LF.stage]: 'Uploaded', [LF.finalDirect]: 300, [LF.finalGeneric]: 100, [LLF.client]: ['recWSTWM00000010A'], [LLF.campaigns]: ['recCAMPTWM000010A'], [VL.directVerifier]: 'LeadMagic', [VL.genericVerifier]: 'MillionVerifier', [LF.completedAt]: ago(10) },
     recLISTONLY00010A: { [LF.name]: 'Just a list', [LF.stage]: 'Enrichment', [LLF.client]: ['recWSTWM00000010A'] },
@@ -400,9 +400,10 @@ test('campaigns: Campaign Center fields, sending accounts with their status, the
   const r = await call('GET', '/hq/api/campaigns', cookie);
   assert.equal(r.status, 200, r.text);
   const row = r.body.rows.find((x: any) => x.id === 'recCAMPTWM000010A');
-  assert.deepEqual([row.approach, row.strategy, row.accounts, row.sending.total, row.sending.healthy, row.sending.risk, row.sending.warmupOff], ['Case Study', 'Roofers who lost storm jobs', 2, 2, 1, 1, 1]);
+  assert.deepEqual([row.approach, row.strategy, row.accounts, row.sending.total, row.sending.healthy, row.sending.risk, row.sending.warmupOff], ['Case Study', 'Roofers who lost storm jobs Pain: missed calls', 2, 2, 1, 1, 1]);
   assert.deepEqual(r.body.clients.map((c: any) => c.key), ['twentywestmedia'], 'active clients only (no Lead Flo)');
   const d = await call('GET', '/hq/api/campaigns/recCAMPTWM000010A', cookie);
+  assert.equal(d.body.detail.thesis, 'Roofers who lost storm jobs\nPain: missed calls', 'round 7: the thesis keeps its lines (shown as sections)');
   assert.deepEqual(d.body.accounts.map((a: any) => [a.email, a.status, a.warmupOff]), [['d@twm-mail.com', 'risk', true], ['a@twm-mail.com', 'healthy', false]], 'worst first');
   assert.ok(!/airtable\.com/.test(d.text));
   const l = await call('GET', '/hq/api/campaigns/lists', cookie);

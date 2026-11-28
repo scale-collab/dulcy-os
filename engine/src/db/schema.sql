@@ -256,7 +256,7 @@ CREATE TABLE IF NOT EXISTS cole_reviews (
 );
 
 -- Campaign creation (Atlas, 2026-11-25): one row per trigger (campaign past 60%, or a new client).
--- state: planning → filters → sample → approval1 → approved (→ part 2/3) | rejected | stuck
+-- state: planning → filters → tam (Check TAM, 2026-11-28) → sample → approval1 → approved (→ part 2/3) | rejected | stuck
 CREATE TABLE IF NOT EXISTS campaign_plans (
   id             SERIAL PRIMARY KEY,
   trigger_key    TEXT NOT NULL UNIQUE,
@@ -597,7 +597,7 @@ CREATE TABLE IF NOT EXISTS hq_push_subscriptions (
   last_error   TEXT
 );
 CREATE INDEX IF NOT EXISTS hq_push_subscriptions_user ON hq_push_subscriptions (user_id);
--- Per person: which of the 4 kinds are on (default all), and the send limits' state
+-- Per person: which kinds are on (default all; on_step is added further down), and the send limits' state
 -- (last push, last decision push for grouping, pushes today in New York).
 CREATE TABLE IF NOT EXISTS hq_push_settings (
   user_id                INT PRIMARY KEY REFERENCES hq_users(id) ON DELETE CASCADE,
@@ -648,6 +648,10 @@ CREATE TABLE IF NOT EXISTS hq_push_presence (
   visible      BOOLEAN NOT NULL DEFAULT false,
   seen_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Step-by-step updates (Alex 2026-11-28): a push when a Lead List or Campaign Center step finishes
+-- (owner only, on by default). The index keeps the watch loop's "jobs finished lately" reads cheap.
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_step BOOLEAN NOT NULL DEFAULT true;
+CREATE INDEX IF NOT EXISTS jobs_status_updated ON jobs (status, updated_at);
 
 -- Finances → Personal (Alex 2026-11-28): Alex's own cards and bank accounts linked through Plaid,
 -- read only. access_token_enc is the Plaid access token sealed with AES-256-GCM (key derived from

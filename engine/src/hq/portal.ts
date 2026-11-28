@@ -204,9 +204,11 @@ const bookedAt = (f: Record<string, unknown>) => val(f[XF.meetingBookedAt]) || v
  * Feedback Sync writes a new date there), so the day after it; with only "Meeting Booked At" (the day
  * it was booked, not held: UNKNOWN when the call is), two days after booking.
  */
+/** Today in New York (Dulcy's day): the UTC day turned over at 7-8 pm ET. */
+const etDay = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 export const callHappened = (f: Record<string, unknown>, now: number) => {
   const callDay = val(f[XF.callBookedAt]).slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(callDay)) return callDay < new Date(now).toISOString().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(callDay)) return callDay < etDay(now);
   const t = Date.parse(val(f[XF.meetingBookedAt]));
   return Number.isFinite(t) && t <= now - 2 * DAY;
 };
@@ -412,7 +414,7 @@ export function buildDocuments(mine: Mine) {
 }
 
 export function buildOurMeetings(mine: Mine, now = new Date()) {
-  const today = now.toISOString().slice(0, 10);
+  const today = etDay(now.getTime());
   const rows = mine.meetings.map((m) => ({ key: opaque(m.id), title: val(m.fields[MEET.title]) || 'Meeting with Dulcy', summary: txt(m.fields[MEET.summary]), day: isoDay(val(m.fields[MEET.date])), recording: /^https:\/\//.test(val(m.fields[MEET.recording])) ? val(m.fields[MEET.recording]) : '' }));
   return { upcoming: rows.filter((r) => r.day && r.day >= today).sort((a, b) => a.day.localeCompare(b.day)), past: rows.filter((r) => !r.day || r.day < today).sort((a, b) => b.day.localeCompare(a.day)) };
 }

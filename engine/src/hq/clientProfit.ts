@@ -33,7 +33,8 @@ export function meetingsByWorkspace(rows: AirtableRecord[], r: Pick<Range, 'from
   for (const e of rows) {
     const at = bookedAt(e);
     if (!at || !Number.isFinite(Date.parse(at))) continue;
-    const d = ymd(Date.parse(at));
+    // The New York day (a plain date stays as written): by the UTC day a 9 pm ET booking on the 30th was next month's.
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(at) ? at : new Date(Date.parse(at)).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     if (d < r.from || d >= r.to) continue;
     const ws = val(e.fields['Workspace ID (Bison)']);
     if (ws) out.set(ws, (out.get(ws) ?? 0) + 1);
@@ -42,8 +43,9 @@ export function meetingsByWorkspace(rows: AirtableRecord[], r: Pick<Range, 'from
 }
 /** The Emails rows that can hold a booking in [from, to): one bounded read (20,000 rows at most). */
 export function readMeetingRows(at: HqAirtable, r: Pick<Range, 'from' | 'to'>): Promise<AirtableRecord[]> {
-  const after = ymd(day(r.from) - DAY);
-  const inside = (f: string) => `AND(IS_AFTER({${f}},'${after}'),IS_BEFORE({${f}},'${r.to}'))`;
+  // One day of margin on both sides: the rows are counted by their New York day (meetingsByWorkspace).
+  const after = ymd(day(r.from) - DAY); const before = ymd(day(r.to) + DAY);
+  const inside = (f: string) => `AND(IS_AFTER({${f}},'${after}'),IS_BEFORE({${f}},'${before}'))`;
   const won = `OR({Opportunity Status}='WON',{Pipeline Stage}='Booked Meeting',{Pipeline Stage}='Completed Meeting',{Pipeline Stage}='Closed Deal')`;
   const formula = `OR(${inside('Meeting Booked At')},${inside('Date of Call Booked')},AND(${won},${inside('Latest Reply Time')}))`;
   return at.list(EMAILS, formula, MEETING_FIELDS, 20000, { byName: true });
