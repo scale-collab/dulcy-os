@@ -72,7 +72,9 @@ export async function afterJob(db: Db, cfg: Config, job: Pick<Job, 'id' | 'kind'
       if (job.kind === 'campaign.pipeline' || job.kind === 'campaign.plan_approved' || job.kind === 'atlas.plan') { const n = await planWork(db, cfg); if (n) out.push(`plan-work:${n}`); }
       if (PIPELINE_FEEDERS.test(job.kind)) {
         // A list / campaign step: let the bridge write its result to Airtable first (the pipeline reads it there).
-        if (BRIDGE_KINDS.test(job.kind) && isInstant(cfg, 'airtable.bridge')) {
+        // Always (Alex 2026-11-28, "did this really take nine minutes?"): the bridge's own timer is 30 s, but
+        // the pipeline read the step before the bridge wrote it and then waited for its next sweep.
+        if (BRIDGE_KINDS.test(job.kind)) {
           void kick('airtable.bridge').then(() => trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `${job.kind} ${job.id} done` })).catch(() => undefined);
           out.push('campaign.pipeline:after-bridge'); bridgeKicked = true;
         } else await go('campaign.pipeline', 'campaign-pipeline', `${job.kind} ${job.id} done`);
