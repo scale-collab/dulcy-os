@@ -81,7 +81,7 @@ function SalesHome({ view, days }: { view: View; days: 30 | 90 }) {
     <div>
       {title}
       <ColeTake g={goals.g} error={goals.error} />
-      <KeyNumbers now={d.top.thisMonth} last={d.top.lastMonth} />
+      <KeyNumbers now={d.top.thisMonth} last={d.top.lastMonth} onNumbers={view === 'numbers'} />
       {(view === 'action' || view === 'numbers') && goals.g && <GoalsCard g={goals.g} />}
       <div role="tablist" aria-label="Sales views" className="mt-5 grid grid-cols-3 gap-1 sm:flex">
         {VIEWS.map((x) => {
@@ -121,7 +121,7 @@ function SalesHome({ view, days }: { view: View; days: 30 | 90 }) {
 /** Round 4 (Alex 2026-11-28): one short row of the key numbers for the month (vs last), above Needs action:
  *  meetings booked, show rate, close rate, revenue signed. Percentages are the headline, counts underneath.
  *  Round 5: the "<month> so far vs <last>" line is gone; Cole's take sits above the row instead. */
-function KeyNumbers({ now, last }: { now: SalesMonth; last: SalesMonth }) {
+function KeyNumbers({ now, last, onNumbers }: { now: SalesMonth; last: SalesMonth; onNumbers?: boolean }) {
   const p = (r?: SalesRate) => (r?.pct === null || r?.pct === undefined ? '–' : `${Math.round(r.pct)}%`);
   const prev = last.label.slice(0, 3);
   const tiles: { label: string; v: string; unit?: string; up: number | null; sub: string }[] = [
@@ -134,7 +134,8 @@ function KeyNumbers({ now, last }: { now: SalesMonth; last: SalesMonth }) {
     <section aria-label={`Key numbers for ${now.label}`}>
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted">{now.label}</span>
-        <button onClick={() => go('sales/numbers')} className="inline-flex min-h-8 items-center gap-1 text-xs font-semibold text-accent-ink hover:underline">All numbers<Icon name="chevronRight" size={13} /></button>
+        {/* QA 11/28: on the Numbers view this link pointed at the page already open (a button that did nothing). */}
+        {!onNumbers && <button onClick={() => go('sales/numbers')} className="inline-flex min-h-8 items-center gap-1 text-xs font-semibold text-accent-ink hover:underline">All numbers<Icon name="chevronRight" size={13} /></button>}
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map((t) => (

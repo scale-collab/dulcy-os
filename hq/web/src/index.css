@@ -164,6 +164,15 @@
   :root.hq .sticky-first :is(thead, tfoot) :is(th, td):first-child { background: var(--sunken); }
 }
 
+/*
+ * QA 11/28: iPhone Safari zooms the whole page into a field whose text is under 16 px when it gets focus
+ * (and stays zoomed after the keyboard closes): 41 HQ fields were 14-15 px (search boxes, filters, the
+ * contract and campaign forms). Fields read 16 px under 768 px (HQ and portal); the computer is unchanged.
+ */
+@media (max-width: 767px) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), textarea, select { font-size: 16px; }
+}
+
 .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
 .tabular { font-variant-numeric: tabular-nums; }
 .no-scrollbar { scrollbar-width: none; }
