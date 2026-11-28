@@ -11,7 +11,7 @@ import type { Config } from '../config.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { AGENTS, AGENT_NAMES, OWNER_ONLY, agentByName, pilesFor, type AgentName } from './agents.js';
 import {
-  OAUTH_COOKIE, SESSION_COOKIE, VIEW_HEADER, cookie, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, passwordLogin, sessionUser, userByEmail, viewAs, type HqUser,
+  MONEY_GOOGLE_ERROR, OAUTH_COOKIE, SESSION_COOKIE, VIEW_HEADER, cookie, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, type HqUser,
 } from './auth.js';
 import { fixIt } from './fixIt.js';
 import { recentFires } from '../agents/fire.js';
@@ -182,6 +182,17 @@ export function clientMayCall(user: Pick<HqUser, 'role'>, pathname: string): boo
   return CLIENT_API_ALLOW.some((re) => re.test(pathname));
 }
 
+/**
+ * The owner-only money routes (MONEY_REQUIRES_GOOGLE gates exactly these): Finances (company, Personal /
+ * Plaid, expense edits, invoices), agency numbers / client finance / profit, Sales (Dulcy's deals, pricing),
+ * and the deliverability inbox cost + Buy (purchase requests). Each still checks owner itself.
+ */
+export function isMoneyRoute(p: string): boolean {
+  return p === '/hq/api/finances' || p.startsWith('/hq/api/finances/')
+    || p === '/hq/api/clients/numbers' || p === '/hq/api/clients/finance' || p === '/hq/api/clients/profit'
+    || p === '/hq/api/sales' || p.startsWith('/hq/api/sales/')
+    || p === '/hq/api/deliverability/costs' || p === '/hq/api/deliverability/buy';
+}
 const PUBLIC = new Set(['/hq/api/auth/signup', '/hq/api/auth/login', '/hq/api/auth/config', '/hq/api/auth/google/start', '/hq/api/auth/google/callback', '/hq/api/auth/logout', '/hq/api/auth/forgot', '/hq/api/auth/set-password']);
 
 /**
@@ -310,7 +321,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           if (user && user.role !== 'client') { redirect(res, `${cfg.hqPublicUrl}/`, { 'set-cookie': clear }); return true; }
           if (!user && g.email && at) user = await portalGoogleNewUser(db, at, g.email).catch(() => null);
           await db.query(`INSERT INTO hq_login_attempts (email, ip, ok) VALUES ($1,$2,$3)`, [g.email ?? 'google', ip, Boolean(user)]);
-          if (user) { redirect(res, '/', { 'set-cookie': [clear, await createSession(db, cfg, user.id)] }); return true; }
+          if (user) { redirect(res, '/', { 'set-cookie': [clear, await createSession(db, cfg, user.id, 'google')] }); return true; }
           if (g.email) {
             const s = await googleSignUp(db, g.email, ip, { portal: true });
             redirect(res, `/#/login?${s.ok ? `notice=${encodeURIComponent(PORTAL_SIGNUP_SENT)}` : `error=${encodeURIComponent(s.error ?? 'Try again.')}`}`, { 'set-cookie': clear });
@@ -327,7 +338,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           return true;
         }
         if (!user) { redirect(res, `${home(req)}#/login?error=${encodeURIComponent(g.error ?? 'That Google account has no HQ access.')}`, { 'set-cookie': clear }); return true; }
-        redirect(res, home(req), { 'set-cookie': [clear, await createSession(db, cfg, user.id)] });
+        redirect(res, home(req), { 'set-cookie': [clear, await createSession(db, cfg, user.id, 'google')] });
         return true;
       }
 
@@ -342,6 +353,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (onPortalHost && user.role !== 'client') { json(res, 403, { error: 'Dulcy team logins sign in at HQ.', redirect: `${cfg.hqPublicUrl}/` }); return true; }
       if (PUBLIC.has(p)) { json(res, 405, { error: 'method not allowed' }); return true; }
       const owner = user.role === 'owner';
+      // Money needs Google sign-in (MONEY_REQUIRES_GOOGLE, 2026-11-28): an owner whose session did not come
+      // from Google gets 403 on every money route, and Clients without the money. Members keep their own 403s.
+      const lock = owner ? moneyLock(cfg, user) : null;
+      if (lock && isMoneyRoute(p)) { json(res, 403, { error: MONEY_GOOGLE_ERROR, moneyLock: lock }); return true; }
+      const seesMoney = owner && !lock;
 
       // ---- Client portal (Step 4): read only; the client is the session's, never the URL's ----
       if (p.startsWith('/hq/api/portal/')) {
@@ -360,7 +376,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         return true;
       }
 
-      if (p === '/hq/api/me' && req.method === 'GET') { json(res, 200, { user: publicUser(user), google: googleOn(cfg), ...(owner ? { signups: await pendingCount(db) } : {}), ...(viewing ? { viewing: 'member' } : {}) }); return true; }
+      if (p === '/hq/api/me' && req.method === 'GET') { json(res, 200, { user: publicUser(user), google: googleOn(cfg), ...(owner ? { signups: await pendingCount(db) } : {}), ...(viewing ? { viewing: 'member' } : {}), ...(lock ? { moneyLock: lock } : {}) }); return true; }
 
       // ---- Phone notifications (2026-11-27): key, settings, devices, test, presence (push.ts pushRoute) ----
       if (p.startsWith('/hq/api/push/')) {
@@ -483,7 +499,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         xero: deps.xero ?? (cfg.xeroClientId && cfg.xeroClientSecret ? createXeroClient(db, cfg, deps.fetchImpl) : undefined),
       });
       if (p === '/hq/api/clients' && req.method === 'GET') {
-        json(res, 200, await listClients(needAt(), db, owner, { all: url.searchParams.get('all') === '1', refresh: url.searchParams.get('refresh') === '1', window: parseWindow(url.searchParams.get('window')), finance: owner ? financeDeps() : undefined }));
+        json(res, 200, await listClients(needAt(), db, seesMoney, { all: url.searchParams.get('all') === '1', refresh: url.searchParams.get('refresh') === '1', window: parseWindow(url.searchParams.get('window')), finance: seesMoney ? financeDeps() : undefined }));
         return true;
       }
       // Round 4: results for a custom range (from / to, both days included). Not money: everyone reads.
@@ -546,7 +562,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
       m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})$/);
       if (m && req.method === 'GET') {
-        const d = await clientDetail(needAt(), db, m[1], owner, { finance: owner ? financeDeps() : undefined, window: parseWindow(url.searchParams.get('window')) });
+        const d = await clientDetail(needAt(), db, m[1], seesMoney, { finance: seesMoney ? financeDeps() : undefined, window: parseWindow(url.searchParams.get('window')) });
         if (!d) json(res, 404, { error: 'no such client' }); else json(res, 200, d);
         return true;
       }

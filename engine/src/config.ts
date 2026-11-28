@@ -270,6 +270,12 @@ export interface Config {
   hqGoogleClientSecret?: string;
   hqGoogleAuthUrl: string;
   hqGoogleTokenUrl: string;
+  /**
+   * MONEY_REQUIRES_GOOGLE=on (default off, Alex 2026-11-28 for Plaid's security review): every owner money
+   * route needs a session made through Google sign-in (Google's 2-step). Fails closed when Google sign-in is
+   * not set up. Switch on only after Google sign-in is confirmed working.
+   */
+  moneyRequiresGoogle: boolean;
   hqWebDir: string;
   hqChatMaxRounds: number;
   hqChatMaxTokens: number;
@@ -474,6 +480,7 @@ export function loadConfig(env = process.env): Config {
     hqGoogleClientSecret: env.HQ_GOOGLE_CLIENT_SECRET || undefined,
     hqGoogleAuthUrl: env.HQ_GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth',
     hqGoogleTokenUrl: env.HQ_GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token',
+    moneyRequiresGoogle: (env.MONEY_REQUIRES_GOOGLE || 'off').trim().toLowerCase() === 'on',
     hqWebDir: env.HQ_WEB_DIR || '/app/hq-web',
     portalHost: (env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase(),
     portalPublicUrl: (env.PORTAL_PUBLIC_URL || `https://${(env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase()}`).replace(/\/+$/, ''),

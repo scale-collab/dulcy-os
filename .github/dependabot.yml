@@ -1,0 +1,15 @@
+# Security alerts and update PRs for the engine, HQ web app and Docker base image
+# (company/security-policy.md, Plaid review 2026-11-28). PRs are reviewed and merged by hand.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /engine
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /hq/web
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: docker
+    directory: /engine
+    schedule: { interval: weekly }

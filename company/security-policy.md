@@ -16,6 +16,7 @@ This policy covers Dulcy Media LLC's internal systems: the Dulcy HQ dashboard (h
 - Sessions: random IDs in **HttpOnly, Secure, SameSite=Strict** cookies; only a hash of the session ID is stored.
 - Failed logins are **rate limited** per email and per IP address, and every attempt is logged.
 - **Multi-factor authentication** is required on the owner's accounts for Google, Plaid, GitHub, the domain/DNS provider and banks.
+- When MONEY_REQUIRES_GOOGLE is on, financial pages require Google sign-in, protected by Google 2-step verification.
 
 ## 4. Data protection
 - All traffic uses **HTTPS (TLS)**.
