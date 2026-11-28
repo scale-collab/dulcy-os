@@ -17,8 +17,9 @@ import { loadSettings, parseSettings, settingsBlock, blockedBy, typeAllowed, aut
 import { logActivity } from '../activity.js';
 import { rememberOffered } from './calendar.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
-import { redoOf, redoKey, redoProblem, redoInstruction, redoTitle, pendingDecisionFor } from './redo.js';
-import { trackClose, trackTask } from '../hq/agentTasks.js';
+import { redoOf, redoKey, redoProblem, redoInstruction, redoTitle, pendingDecisionFor, askOf, askTag, redoDone } from './redo.js';
+import { recordDraftEvent } from '../hq/draftHistory.js';
+import { trackTask } from '../hq/agentTasks.js';
 
 export { DEFAULT_PLAN, CLOSE_LOOP, parsePlan, allSteps, dueAfter, type FollowupStep, type FollowupPlan } from './followupPlan.js';
 import { DEFAULT_PLAN, parsePlan, allSteps, dueAfter, type FollowupPlan } from './followupPlan.js';
@@ -87,11 +88,14 @@ export const seanFollowupStage: Stage = async (ctx) => {
   const fields = [...Object.values(EF), RA.clients, RA.wsRecord, RA.policy, RA.dueAt, RA.followupType, RA.intent];
   // "Have Echo redo it" (HQ): this one pending follow-up only, drafted again with two times.
   const redo = redoOf(ctx.job.input);
+  // "Ask Echo to rewrite" (HQ Inbox): the person's request for this one draft ('' = the older link redo).
+  const ask = redo ? askOf(ctx.job.input) : '';
+  const jobId = Number(ctx.job.id) || null;
   let recs: Awaited<ReturnType<typeof at.list>>, todo: typeof recs;
   if (redo) {
     const one = await at.get(EMAILS, redo, [...fields, RA.state, RA.humanAction, RA.draft, RA.updatedAt, RA.ownership]);
     const why = one ? redoProblem(one.fields, 'followup') : 'the thread is gone';
-    if (why) { await trackClose(ctx.db, redoKey(redo), `Not redone: ${why}`); return { message: `Redo not done: ${why}`, redo, drafted: 0 }; }
+    if (why) { await redoDone(ctx.db, redo, `Not redone: ${why}`, { ask, jobId }); return { message: `Redo not done: ${why}`, redo, drafted: 0 }; }
     recs = [one!]; todo = recs;
   } else {
     recs = await at.list(EMAILS, dueFormula(), fields, 200);
@@ -114,11 +118,11 @@ export const seanFollowupStage: Stage = async (ctx) => {
     const wsRec = wsRecordOf(f);
     const policy = policyOf(f);
     const sent = Number(policy.seanFollowupsSent ?? 0) || 0;
-    const logKey = redo ? `redo:followup:${val(f[RA.dueAt])}:${val(f[RA.updatedAt])}` : `followup:${val(f[RA.dueAt])}`;
+    const logKey = redo ? `redo:followup:${val(f[RA.dueAt])}:${val(f[RA.updatedAt])}${askTag(ask)}` : `followup:${val(f[RA.dueAt])}`;
     const record = (action: string, reason: string, decisionId = '') => ctx.db.query(
       `INSERT INTO sean_drafts (email_record, reply_at, action, reason, decision_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (email_record, reply_at) DO UPDATE SET action = EXCLUDED.action, reason = EXCLUDED.reason, decision_id = EXCLUDED.decision_id WHERE sean_drafts.action = 'dry_run'`,
       [r.id, logKey, ctx.dryRun ? 'dry_run' : action, reason.slice(0, 500), decisionId || null]);
-    const notRedone = async (why: string) => { if (redo) await trackClose(ctx.db, redoKey(redo), `Not redone: ${why}`); };
+    const notRedone = async (why: string) => { if (redo) await redoDone(ctx.db, redo, `Not redone: ${why}`, { ask, jobId }); };
 
     // The prospect answered after our last email: that is a reply for Echo's normal drafting, not a follow-up.
     if (type === 'No Response' && val(f[EF.lastSent]) === 'Last Email Sent By Prospect') { if (redo) { await notRedone('the prospect answered since; Echo drafts a reply instead'); continue; } await record('answered', 'prospect wrote after our last email'); counts.answered++; continue; }
@@ -155,18 +159,18 @@ export const seanFollowupStage: Stage = async (ctx) => {
       `Lead status: ${val(f[EF.leadStatus])}`,
       `\nConversation (oldest first, latest at the end):\n${trimHistory(val(f[EF.history]) || val(f[EF.latestReply]))}`,
       `\nThe prospect's last message:\n${val(f[EF.latestReply])}`,
-      ...(redo ? [redoInstruction(val(f[RA.draft]))] : []),
+      ...(redo ? [redoInstruction(val(f[RA.draft]), ask)] : []),
     ].join('\n');
 
     const d: Draft = await ctx.paid({
-      callKey: redo ? `redo-followup:${r.id}:${val(f[RA.dueAt])}:${val(f[RA.updatedAt])}` : `followup:${r.id}:${val(f[RA.dueAt])}`, provider: 'anthropic', units: 1,
+      callKey: redo ? `redo-followup:${r.id}:${val(f[RA.dueAt])}:${val(f[RA.updatedAt])}${askTag(ask)}` : `followup:${r.id}:${val(f[RA.dueAt])}`, provider: 'anthropic', units: 1,
       run: () => claude!.structured(DraftSchema, [shared, FOLLOWUP_BRIEF, block], varying, user),
       dryRunResult: () => ({ action: 'skip', intent: 'Other', reason: 'dry run: Claude not called', they_said: '', draft: '', question_for_alex: '', confidence: 0, follow_up_on: '', time_choice: 'none', chosen_time: '' }),
     });
 
     // A redo that Echo now thinks is not worth sending leaves the old draft as it was (a person decides).
     if (redo && d.action === 'skip') {
-      if (ctx.dryRun) await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (sean.followup is not in LIVE_STAGES): nothing redrafted' });
+      if (ctx.dryRun) { if (ask) await redoDone(ctx.db, redo, 'Not rewritten: dry run (sean.followup is not in LIVE_STAGES), Echo is not switched live', { ask, jobId }); else await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (sean.followup is not in LIVE_STAGES): nothing redrafted' }); }
       else await notRedone(`Echo now thinks this follow-up is not worth sending (${d.reason.slice(0, 160)}); the old draft is unchanged`);
       counts.skip++;
       continue;
@@ -191,6 +195,8 @@ export const seanFollowupStage: Stage = async (ctx) => {
           ...(wsRec ? { [RA.wsRecord]: wsRec } : {}),
           [RA.policy]: JSON.stringify({ agent: 'sean', kind: 'followup', followupType: type, followupNumber: n, seanFollowupsSent: sent, action, reason: d.reason, they_said: d.they_said, question_for_alex: question, confidence: d.confidence, autoSent: autoBefore + (auto.auto ? 1 : 0), ...(auto.auto ? { auto: true, autoWhy: auto.why } : { reviewWhy: auto.why }), calendarEvidence: { times: offer.times, slots: offer.slots, link: booking.link } }),
         });
+        // Draft history (HQ thread page): every version Echo wrote, and whether it was set to send by itself.
+        if (!redo && action !== 'skip') await recordDraftEvent(ctx.db, { rec: r.id, kind: 'echo_draft', by: 'Echo', text: d.draft, auto: auto.auto, jobId });
         if (auto.auto) {
           if (offer.slots.length) await rememberOffered(ctx.db, wsRec, offer.slots, r.id);
           await logActivity(cfg, { event: `Auto follow-up ${n} queued: ${val(f[EF.leadName]) || 'prospect'} (${client.name})`, type: 'Approved', agent: 'Echo', details: `Client setting: ${auto.why}. ${d.reason}`, jobId: ctx.job.id });
@@ -213,8 +219,8 @@ export const seanFollowupStage: Stage = async (ctx) => {
       }
       await record(action, d.reason, decisionId);
       if (redo) {
-        if (ctx.dryRun) await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (sean.followup is not in LIVE_STAGES): nothing redrafted' });
-        else await trackClose(ctx.db, redoKey(redo), offer.times.length >= 2 ? `Redrafted with two times: ${offer.times.slice(0, 2).join(' or ')}. Waiting for approval.` : `Redrafted, but ${client.name}'s calendar gave no two open times: check the new draft. Waiting for approval.`);
+        if (ctx.dryRun) { if (ask) await redoDone(ctx.db, redo, 'Not rewritten: dry run (sean.followup is not in LIVE_STAGES), Echo is not switched live', { ask, jobId }); else await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (sean.followup is not in LIVE_STAGES): nothing redrafted' }); }
+        else await redoDone(ctx.db, redo, ask ? (action === 'skip' ? 'Not rewritten: this follow-up type is switched off for the client' : 'Rewritten. Waiting for approval.') : offer.times.length >= 2 ? `Redrafted with two times: ${offer.times.slice(0, 2).join(' or ')}. Waiting for approval.` : `Redrafted, but ${client.name}'s calendar gave no two open times: check the new draft. Waiting for approval.`, { ask, jobId, done: action !== 'skip', text: d.draft });
       }
       counts[action as 'reply' | 'skip' | 'ask_alex']++;
       return { decisionId };

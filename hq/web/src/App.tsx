@@ -89,9 +89,9 @@ export default function App() {
   switch (page) {
     case 'decisions': body = <Decisions user={user} pile={a} client={b} />; break;
     case 'clients': body = a ? <ClientPage id={a} user={user} tab={b} sub={c} /> : <Clients user={user} />; break;
-    case 'inbox': body = <Inbox tab={a} client={b} />; break;
+    case 'inbox': body = <Inbox tab={a} client={b} user={user} />; break;
     case 'deliverability': body = <Deliverability tab={a} client={b} status={c} />; break;
-    case 'thread': body = <ThreadPage id={a ?? ''} />; break;
+    case 'thread': body = <ThreadPage id={a ?? ''} user={user} />; break;
     case 'campaigns': body = <Campaigns a={a} b={b} />; break;
     case 'content': body = user.role === 'owner' ? <Content a={a} b={b} c={c} /> : <Today user={user} />; break;
     case 'sales': body = user.role === 'owner' && user.moneyLock ? <MoneyGooglePage title="Sales" lock={user.moneyLock} /> : <Sales user={user} a={a} b={b} />; break;

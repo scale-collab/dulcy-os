@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, type AgentTask, type Client, type ClientCampaign, type ClientDetailResults, type InboxTab, type User } from '../api';
+import { api, type AgentTask, type Client, type ClientCampaign, type ClientDetailResults, type InboxFilter, type User } from '../api';
 import { Avatar, BackLink, Button, Card, cx, dueLabel, ErrorBox, go, Icon, Label, PageSkeleton, Pill, SectionHeader, timeAgo, usd } from '../ui';
 import { dealLine, HealthPill, InsightLines, num, pct1, WINDOW_LABEL } from './Clients';
 import { InboxPanel, INBOX_TABS } from './Inbox';
@@ -81,7 +81,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
       </div>
 
       {tab === 'inbox' ? (
-        <div className="mt-5"><InboxPanel fixedClient={{ key: c.key, name: c.name }} tab={(INBOX_TABS.some((x) => x.key === sub) ? sub : 'approve') as InboxTab} client="" route={(t) => go(`clients/${id}/inbox/${t}`)} /></div>
+        <div className="mt-5"><InboxPanel fixedClient={{ key: c.key, name: c.name }} tab={(INBOX_TABS.some((x) => x.key === sub) ? sub : 'needs') as InboxFilter} owner={owner} client="" route={(t) => go(`clients/${id}/inbox/${t}`)} /></div>
       ) : <>
       <section className="mt-6">
         <SectionHeader title="Results over time" icon="trendUp" right={<span className="text-xs text-muted">EmailBison</span>} />

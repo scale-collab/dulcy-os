@@ -1169,14 +1169,14 @@ function inboxTables() {
     recEMAIL000000004: thread({ [RA.state]: 'Sent', [EF.stage]: 'Booked Meeting', [XF.meetingBookedAt]: H(5) }),
     recEMAIL000000005: thread({ [RA.state]: 'Sent', [EF.clientHandling]: true }),
     recEMAIL000000006: thread({ [RA.state]: 'Skipped' }),
-    recEMAIL000000007: thread({ [RA.state]: 'Sent' }), // in no tab
+    recEMAIL000000007: thread({ [RA.state]: 'Sent' }), // they wrote after our send: no draft yet (needs a reply)
   };
 }
 
 test('inbox: tabs, one-line "they said", booking links, quoted history, latest first', () => {
   assert.equal(tabOf(thread()), 'approve');
   assert.equal(tabOf(thread({ [RA.state]: 'Scheduled', [EF.lastSent]: 'Last Email Sent By Dulcy' })), 'waiting');
-  assert.equal(tabOf(thread({ [RA.state]: 'Scheduled', [EF.lastSent]: 'Last Email Sent By Prospect' })), null, 'they wrote since: not waiting on them');
+  assert.equal(tabOf(thread({ [RA.state]: 'Scheduled', [EF.lastSent]: 'Last Email Sent By Prospect' })), 'nodraft', 'they wrote since: a reply is needed (never lost)');
   assert.equal(tabOf(thread({ [RA.state]: 'Sent', [EF.stage]: 'Completed Meeting' })), 'booked');
   assert.equal(tabOf(thread({ [RA.state]: 'Sent', [RA.ownership]: 'Handoff' })), 'handed');
   assert.equal(tabOf(thread({ [RA.state]: 'Needs Approval', [EF.stage]: 'Booked Meeting' })), 'approve', 'a draft to approve always shows in To approve');
@@ -1199,7 +1199,8 @@ test('inbox API: counts per tab, client chips and filter, follow-up dates, notes
   const { cookie } = await login();
   const r = await call('GET', '/hq/api/inbox', { cookie });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body.counts, { approve: 2, waiting: 1, booked: 1, handed: 1, skipped: 1 });
+  assert.deepEqual(r.body.counts, { approve: 2, nodraft: 1, waiting: 1, booked: 1, handed: 1, closed: 1 });
+  assert.deepEqual(r.body.check, { total: 7, sum: 7, ok: true, clientsSum: 2, clientsTotal: 2 }, 'every thread read is in one status');
   assert.equal(r.body.tab, 'approve');
   assert.deepEqual(r.body.rows.map((x: any) => x.id), ['recEMAIL000000002', 'recEMAIL000000001'], 'newest first');
   const [bob, jane] = r.body.rows;
@@ -1210,7 +1211,7 @@ test('inbox API: counts per tab, client chips and filter, follow-up dates, notes
   assert.equal(r.body.notes[0].data, 'Twenty West 1');
   const tw = await call('GET', '/hq/api/inbox?client=twentywestmedia', { cookie });
   assert.deepEqual(tw.body.rows.map((x: any) => x.id), ['recEMAIL000000002']);
-  assert.deepEqual(tw.body.counts, { approve: 1, waiting: 1, booked: 0, handed: 0, skipped: 0 }, 'both Twenty West workspaces are one client');
+  assert.deepEqual(tw.body.counts, { approve: 1, nodraft: 0, waiting: 1, booked: 0, handed: 0, closed: 0 }, 'both Twenty West workspaces are one client');
   const w = await call('GET', '/hq/api/inbox?tab=waiting', { cookie });
   assert.equal(w.body.rows[0].nextFollowUp, '2026-12-01T15:00:00.000Z');
   assert.equal((await call('GET', '/hq/api/inbox?tab=booked', { cookie })).body.rows[0].id, 'recEMAIL000000004');
