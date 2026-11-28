@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { api, type ChatMessage, type ChatSuggestions, type ChatThreadFull } from '../api';
 import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Markdown, timeAgo } from '../ui';
 import { TalkButton } from './VoiceMode';
+import { useChatPresence } from '../presence';
 
 export default function AgentChatBox({ agent, role, className }: { agent: string; role: string; className?: string }) {
   const [threadId, setThreadId] = useState<number | null | undefined>(undefined); // undefined = still looking
@@ -26,6 +27,8 @@ export default function AgentChatBox({ agent, role, className }: { agent: string
     } catch (e) { setThreadId(null); setError((e as Error).message); }
   }, [agent]);
   useEffect(() => { void open(); }, [open]);
+  // This chat is on screen: its answers are not pushed while you look at it (presence.ts).
+  useChatPresence(threadId === undefined ? null : { agent, conversationId: threadId });
   useEffect(() => {
     let live = true;
     api<ChatSuggestions>(`/chat/suggestions?agent=${agent}`).then((r) => { if (live) setQuestions(r.questions.slice(0, 3)); }).catch(() => undefined);

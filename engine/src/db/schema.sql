@@ -641,7 +641,7 @@ CREATE TABLE IF NOT EXISTS hq_push_seen (
   seen_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_push_seen_at ON hq_push_seen (seen_at);
--- Which screen each person has open (so a chat answer they are looking at is not pushed).
+-- Which screen each person had open (unused since 2026-11-28: chat presence is kept in memory, hq/presence.ts).
 CREATE TABLE IF NOT EXISTS hq_push_presence (
   user_id      INT PRIMARY KEY REFERENCES hq_users(id) ON DELETE CASCADE,
   route        TEXT NOT NULL DEFAULT '',

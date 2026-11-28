@@ -6,13 +6,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, type SalesCloseView, type SalesFunnelSide } from '../../api';
 import { Card, cx, Empty, ErrorBox, Icon, PageSkeleton, timeAgo, usd } from '../../ui';
-import { PeriodPicker, periodQuery, readPeriod, type PeriodState } from './period';
+import { PeriodPicker, periodQuery, periodReady, readPeriod, type PeriodState } from './period';
 
 function useClose() {
   const [period, setPeriod] = useState<PeriodState>(() => readPeriod('last30'));
   const [d, setD] = useState<SalesCloseView | null>(null);
   const [error, setError] = useState('');
-  const load = useCallback(() => { setError(''); api<SalesCloseView>(`/sales/close?${periodQuery(period)}`).then(setD).catch((e) => setError(e.message)); }, [period]);
+  const load = useCallback(() => { if (!periodReady(period)) return; setError(''); api<SalesCloseView>(`/sales/close?${periodQuery(period)}`).then(setD).catch((e) => setError(e.message)); }, [period]);
   useEffect(load, [load]);
   return { period, setPeriod, d, error, load };
 }

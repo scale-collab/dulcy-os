@@ -5,7 +5,7 @@
 // Day switcher (Alex 2026-11-25): Yesterday = what got handled; Today = the to-do; Tomorrow = back
 // from "Not now" + due tomorrow. Phone: one column, the action full width at the bottom of each card.
 import { useCallback, useEffect, useState } from 'react';
-import { api, type Need, type NeedCounts, type NeedDay, type NeedLink, type TodoItem, type User } from '../api';
+import { api, viewingAsMember, viewingAsWho, type Need, type NeedCounts, type NeedDay, type NeedLink, type TodoItem, type User } from '../api';
 import { slashDate } from '../dates';
 import { FixItButton } from '../fixIt';
 import { Avatar, Button, cx, Empty, ErrorBox, go, Icon, IconButton, Label, Markdown, PageSkeleton, PageTitle, Pill, setCount, timeAgo, useRoute } from '../ui';
@@ -97,7 +97,7 @@ export default function Needs({ user }: { user: User }) {
 
   const now = items.filter((i) => i.group === 'now');
   const later = items.filter((i) => i.group === 'later');
-  const first = (user.name || '').split(' ')[0] || 'you';
+  const first = ((viewingAsMember() ? viewingAsWho().name : user.name) || '').split(' ')[0] || 'you';
   const kicker = day === 'yesterday' ? `${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : 'Nothing'} handled on ${dateLabel(d.date)}`
     : day === 'tomorrow' ? `${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : 'Nothing'} coming up on ${dateLabel(d.date)}`
       : items.length ? `${items.length} thing${items.length === 1 ? '' : 's'} for ${first} today` : 'Nothing on your list';

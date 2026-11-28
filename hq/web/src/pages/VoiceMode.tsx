@@ -6,11 +6,14 @@
 // a decision or sends anything.
 // Speaker / Phone (round 7, 2026-11-28): Alex picks loudspeaker or earpiece (held to the ear like a call).
 // Remembered on this device; how it works and why these values: voiceSession.ts, "Where the sound plays".
+// After Alex's first iPhone test (2026-11-28): one mic and one audio setting per call (voiceSession.ts);
+// the page under the call screen is put back exactly as it was on close (holdPage below).
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { useChatPresence } from '../presence';
 import { AGENT_COLOR, Avatar, cx, Icon } from '../ui';
-import { audioRouteSupported, saveAudioRoute, savedAudioRoute, unlockAudio, voiceSupported, VoiceSession, type AudioRoute, type VoiceStatus } from './voiceSession';
+import { applyAudioRoute, audioRouteSupported, saveAudioRoute, savedAudioRoute, unlockAudio, voiceSupported, VoiceSession, type AudioRoute, type VoiceStatus } from './voiceSession';
 
 interface Status { on: boolean; reason: string; maxSeconds: number; turnsPerHour: number }
 interface Line { who: 'you' | 'agent'; text: string; key: number }
@@ -19,12 +22,49 @@ const LABEL: Record<VoiceStatus, string> = {
   starting: 'Starting…', listening: 'Listening', hearing: 'Listening', thinking: 'Thinking…', speaking: 'Speaking', stopped: 'Ended',
 };
 
+/**
+ * The Talk / Call tap: close the keyboard first, then set the call's audio and unlock sound (in the tap).
+ * Keyboard first (layout bug, Alex's iPhone 2026-11-28: after hanging up, Chat's message box and the bottom
+ * bar sat in the middle of the screen with an empty band below): tapping Talk with the keyboard up left
+ * the message box focused, so the keyboard went away only while the call screen locked the page; iPhone
+ * then kept the page sized and shifted for a keyboard that was gone.
+ */
+function startCall(): AudioContext | null {
+  const el = document.activeElement as HTMLElement | null;
+  if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) el.blur();
+  return unlockAudio(savedAudioRoute());
+}
+
+/**
+ * Lock the page under the call screen, and on close put it back: the body's own overflow value, the scroll
+ * position, and a nudge that makes iPhone re-measure the screen (its visual viewport can stay shifted
+ * after the keyboard or the call; window.innerHeight / 100dvh then stay too short until the next scroll).
+ */
+function holdPage(): () => void {
+  const body = document.body.style;
+  const prev = body.overflow; const x = window.scrollX; const y = window.scrollY;
+  body.overflow = 'hidden';
+  return () => {
+    body.overflow = prev;
+    // A 1 px nudge and back: a real scroll, so iPhone re-lays the fixed bottom bar at the screen's bottom.
+    const settle = (want: number) => {
+      const to = Math.min(want, Math.max(0, document.documentElement.scrollHeight - window.innerHeight));
+      window.scrollTo(x, to > 0 ? to - 1 : to + 1); window.scrollTo(x, to);
+    };
+    settle(y); // where the page was
+    // Again after iPhone's own keyboard / toolbar animation, where the page is then (Chat may have
+    // scrolled to the new answers meanwhile).
+    requestAnimationFrame(() => settle(window.scrollY));
+    window.setTimeout(() => settle(window.scrollY), 350);
+  };
+}
+
 /** The Talk button. `onClosed` gets the chat the voice turns went into (to reload it). */
 export function TalkButton({ agent, threadId, onClosed, size = 'md', className, disabled }: {
   agent: string; threadId: number | null; onClosed?: (threadId: number | null) => void; size?: 'md' | 'sm'; className?: string; disabled?: boolean;
 }) {
   const [ctx, setCtx] = useState<AudioContext | null | undefined>(undefined); // undefined = closed
-  const open = () => setCtx(unlockAudio()); // inside the tap: lets the phone play the answers
+  const open = () => setCtx(startCall()); // inside the tap: keyboard down, audio set, sound unlocked
   return (
     <>
       <button type="button" onClick={open} disabled={disabled} aria-label={`Talk to ${agent}`} title={`Talk to ${agent} by voice`}
@@ -59,7 +99,7 @@ export function CallButton({ agent = 'Ada', className }: { agent?: string; class
   }, [agent]);
   const call = () => {
     if (off) { setNote((v) => !v); return; }
-    setCtx(unlockAudio()); // inside the tap: lets the phone play the answers
+    setCtx(startCall()); // inside the tap: keyboard down, audio set, sound unlocked
   };
   return (
     <span className="relative inline-flex">
@@ -102,10 +142,12 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
   /** Mute (round 6): the mic is off, nothing is heard or sent; the agent can still finish speaking. */
   const toggleMute = () => { const on = !mutedRef.current; mutedRef.current = on; setMuted(on); session.current?.setMuted(on); };
   const color = AGENT_COLOR[agent] ?? '#4f46e5';
+  // On a call with this agent: its answers are not pushed to the phone (presence.ts). Ends with the call.
+  useChatPresence(off || problem?.fatal ? null : { agent, conversationId: threadId, voice: true });
 
   useEffect(() => {
     let live = true;
-    const prev = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    const release = holdPage();
     endBtn.current?.focus();
     (async () => {
       if (!voiceSupported() || !ctx) { setOff('This browser cannot record. Use Safari on iPhone or Chrome, Edge or Safari on a computer.'); return; }
@@ -123,14 +165,18 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
         },
         heard: (text) => { if (live) setLines((ls) => [...ls, { who: 'you' as const, text, key: ++key.current }].slice(-12)); },
         answer: (text) => { if (live) setLines((ls) => [...ls, { who: 'agent' as const, text, key: ++key.current }].slice(-12)); },
-        problem: (text, fatal) => { if (live) setProblem({ text, fatal }); },
+        problem: (text, fatal) => { if (live) setProblem((p) => (text ? { text, fatal } : p?.fatal ? p : null)); },
         headphones: (on) => { if (live) setHeadphones(on); },
       });
       session.current = s;
       if (mutedRef.current) s.setMuted(true);
       await s.start();
     })();
-    return () => { live = false; document.body.style.overflow = prev; session.current?.end(); };
+    return () => {
+      live = false; session.current?.end();
+      applyAudioRoute('speaker'); // also when no call started (voice off, no mic): the tap set the audio
+      release();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [lines.length]);
@@ -152,7 +198,7 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
     : shown === 'speaking' ? 'Talk to interrupt' : shown === 'thinking' ? `${agent} is looking it up` : shown === 'listening' || shown === 'hearing' ? 'Go ahead, I stop when you pause' : '';
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Voice with ${agent}`} className="fixed inset-0 z-[70] flex flex-col bg-bg anim-fade"
+    <div role="dialog" aria-modal="true" aria-label={`Voice with ${agent}`} onPointerDown={() => session.current?.wake()} className="fixed inset-0 z-[70] flex flex-col bg-bg anim-fade"
       style={{ backgroundImage: `radial-gradient(120% 70% at 50% 38%, ${color}26 0%, transparent 62%)` }}>
       {/* Top: who, and close */}
       <div className="mx-auto flex w-full max-w-3xl items-center gap-3 px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-6">

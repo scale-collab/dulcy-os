@@ -4,7 +4,7 @@
 // (this week vs the same days last week), Ada's brief, the team check (what each agent did in 24 h),
 // Content (once a week, so under the team check) and the reports.
 import { useCallback, useEffect, useState } from 'react';
-import { api, type CampaignHow, type Need, type NeedCounts, type Report, type TeamLine, type TodayAgentDay, type TodayCampaigns, type TodayWeek, type User } from '../api';
+import { api, viewingAsMember, viewingAsWho, type CampaignHow, type Need, type NeedCounts, type Report, type TeamLine, type TodayAgentDay, type TodayCampaigns, type TodayWeek, type User } from '../api';
 import {
   Avatar, Button, Card, cleanLine, cx, ErrorBox, go, Icon, IconButton, Inline, Markdown, PageSkeleton, PageTitle,
   Pill, setCount, StatusDot, teamTone, timeAgo, type Tone,
@@ -48,7 +48,9 @@ export default function Today({ user }: { user: User }) {
   useLive(['today', 'decisions', 'needs'], load, { delayMs: 3_000 });
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const first = (user.name || '').split(' ')[0] || user.name;
+  // QA 11/28: in "View as member" the page greets that person (it said "Good evening, Alex." while viewing as Josh).
+  const who = viewingAsMember() ? viewingAsWho().name : user.name;
+  const first = (who || '').split(' ')[0] || who;
   const actions = (
     <div className="flex items-center gap-2">
       <IconButton icon="refresh" label="Refresh" onClick={load} className={cx('border border-line bg-surface', refreshing && '[&_svg]:animate-spin')} />
@@ -374,12 +376,15 @@ function BriefBlock({ s, big }: { s: BriefSection; big?: boolean }) {
 // ---------- Team check: what each agent did in the last 24 h ----------
 function TeamCheck({ team, activity }: { team: TeamLine[]; activity: TodayAgentDay[] | null }) {
   const issues = team.filter((t) => t.ok === false);
+  // QA 11/28: "all ran fine" showed when no agent had run at all (every line "No runs in the last 14 days").
+  const ran = team.filter((t) => t.ok === true).length;
+  const verdict = issues.length ? `${issues.length} failed` : !ran ? 'no runs yet' : ran < team.length ? `${ran} ran fine, ${team.length - ran} no runs` : 'all ran fine';
   const by = new Map((activity ?? []).map((a) => [a.agent, a]));
   return (
     <Card className="p-0">
       <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-2.5">
         <span className="text-xs text-muted">{activity ? 'From the Activity Log and the agents’ runs' : 'Runs only (the Activity Log could not be read)'}</span>
-        <span className={cx('text-xs font-medium', issues.length ? 'text-bad' : 'text-good')}>{issues.length ? `${issues.length} failed` : 'all ran fine'}</span>
+        <span className={cx('text-xs font-medium', issues.length ? 'text-bad' : ran ? 'text-good' : 'text-muted')}>{verdict}</span>
       </div>
       <ul className="divide-y divide-line">
         {team.map((t) => {

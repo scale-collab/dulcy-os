@@ -1,7 +1,8 @@
 // HQ phone notifications (Web Push with VAPID), Alex 2026-11-27. Five kinds, each can be switched
 // off per person (all on by default; no quiet hours):
 //   decision  each new Decisions card (several within 3 minutes come as one "4 new decisions")
-//   agent     an agent's chat answer while the person is not on that chat, asks and tasks waiting on them
+//   agent     an agent's chat answer unless the person has that chat open or is on a call with that agent
+//             (presence.ts), asks and tasks waiting on them
 //   urgent    bounce over 4% / paused, inbox in spam, warm-up off, a failed run (owner)
 //   good      a meeting booked, a client signed or paid
 //   step      a Lead List / Campaign Center step finished (owner only; Alex 2026-11-28 "step by step")
@@ -21,6 +22,7 @@ import type { HqUser } from './auth.js';
 import { OWNER_ONLY } from './agents.js';
 import { cleanActionUrl } from './asks.js';
 import { nyDate } from './tasks.js';
+import { watchingChat } from './presence.js';
 
 export const PUSH_TYPES = ['decision', 'agent', 'urgent', 'good', 'step'] as const;
 export type PushType = (typeof PUSH_TYPES)[number];
@@ -39,8 +41,6 @@ export const PUSH_LIMITS = {
   maxFailures: 10,
   /** Devices kept per person (the oldest goes). */
   maxDevices: 10,
-  /** A screen the page reported within this long counts as "on it" (the page reports every 30 s). */
-  presenceMs: 75_000,
   /** A row still waiting after this long is dropped (old news). */
   staleMs: 30 * 60_000,
   /** How long the push service keeps a push for a phone that is off. */
@@ -371,24 +371,14 @@ export async function saveSettings(db: Db, user: Pick<HqUser, 'id'>, body: any):
   return next;
 }
 
-// ---------- "on this screen" (so a chat answer you are looking at is not pushed) ----------
-/** The page reports its screen (route) and whether it is visible, on change and every 30 s. */
-export async function setPresence(db: Db, user: Pick<HqUser, 'id'>, route: unknown, visible: boolean, now = new Date()): Promise<void> {
-  const r = pushText(String(route ?? '').replace(/^#?\/?/, '').split('?')[0], 120);
-  await db.query(`INSERT INTO hq_push_presence (user_id, route, visible, seen_at) VALUES ($1,$2,$3,$4)
-    ON CONFLICT (user_id) DO UPDATE SET route=EXCLUDED.route, visible=EXCLUDED.visible, seen_at=EXCLUDED.seen_at`, [user.id, r, visible === true, now]);
-}
-/** Is this person looking at this screen right now (visible, reported in the last 75 s)? prefix "chat/Ada" matches chat/Ada and chat/Ada/12. */
-export async function isOnScreen(db: Db, userId: number, prefix: string, now = new Date()): Promise<boolean> {
-  const r = (await db.query(`SELECT route, visible, seen_at FROM hq_push_presence WHERE user_id=$1`, [userId])).rows[0];
-  if (!r || !r.visible || now.getTime() - new Date(r.seen_at).getTime() > PUSH_LIMITS.presenceMs) return false;
-  const route = String(r.route).toLowerCase(), p = prefix.toLowerCase();
-  return route === p || route.startsWith(`${p}/`);
-}
-
-/** An agent's chat answer: pushed to the person who asked, unless they are on that chat right now. */
-export async function notifyChatReply(db: Db, user: Pick<HqUser, 'id'>, r: { agent: string; threadId: number; reply: { id: number; text: string } }, now = new Date()): Promise<number> {
-  if (await isOnScreen(db, user.id, `chat/${r.agent}`, now)) return 0;
+// ---------- an agent's chat answer ----------
+/**
+ * An agent's chat answer: pushed to the person who asked, unless they are on that chat right now: that same
+ * conversation open in a visible tab, or a voice call with that agent (presence.ts, reports from the last
+ * 45 s). newChat = the question started a new chat (asked without a chat id).
+ */
+export async function notifyChatReply(db: Db, user: Pick<HqUser, 'id'>, r: { agent: string; threadId: number; reply: { id: number; text: string } }, opts: { newChat?: boolean } = {}, now = new Date()): Promise<number> {
+  if (watchingChat(user.id, r.agent, r.threadId, opts, now.getTime())) return 0;
   return notify(db, {
     type: 'agent', audience: { userId: user.id }, agent: r.agent, title: `${r.agent} answered`,
     body: pushText(String(r.reply.text ?? '').replace(/[*_`#>]/g, ''), 200), url: `chat/${r.agent}/${r.threadId}`, dedupeKey: `chat:${r.reply.id}`,
@@ -410,8 +400,8 @@ export async function sendTestPush(db: Db, cfg: Parameters<typeof flushPush>[1],
 // ---------- the API (/hq/api/push/*) ----------
 /**
  * GET key · GET settings (switches + this person's devices) · PUT settings · POST subscribe ·
- * DELETE subscribe ({endpoint}) · DELETE devices/<id> · POST test · POST presence. Owners and
- * members only (the server's client guard refuses client logins before this).
+ * DELETE subscribe ({endpoint}) · DELETE devices/<id> · POST test. Owners and members only (the server's
+ * client guard refuses client logins before this). Which chat is open: POST /hq/api/presence (presence.ts).
  */
 export async function pushRoute(db: Db, cfg: Parameters<typeof flushPush>[1], sender: PushSender, user: HqUser, method: string, sub: string, body: any, userAgent: string): Promise<{ status: number; body: unknown }> {
   if (user.role !== 'owner' && user.role !== 'member') return { status: 403, body: { error: 'not for this login' } };
@@ -432,6 +422,5 @@ export async function pushRoute(db: Db, cfg: Parameters<typeof flushPush>[1], se
     const r = await sendTestPush(db, cfg, sender, user);
     return r.error ? { status: r.status, body: { error: r.error } } : { status: 200, body: { ok: true, ...r.result } };
   }
-  if (sub === '/presence' && method === 'POST') { await setPresence(db, user, body?.route, body?.visible === true); return { status: 200, body: { ok: true } }; }
   return { status: 404, body: { error: 'not found' } };
 }
