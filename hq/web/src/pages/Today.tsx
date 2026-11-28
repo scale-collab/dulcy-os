@@ -75,10 +75,10 @@ export default function Today({ user }: { user: User }) {
           <Block icon="megaphone" tone="accent" title="Campaigns" sub={d.campaigns ? `${d.campaigns.live} live, grouped by how they are doing` : 'How the live campaigns are doing'}>
             <CampaignsBlock c={d.campaigns ?? null} />
           </Block>
-          <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label}, the same days)` : 'This week vs last week'}>
+          <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label})` : 'This week vs last week'}>
             <WeekBlock w={d.week ?? null} />
           </Block>
-          <Block icon="sparkles" tone="accent" title="Ada's morning brief" sub="Top 3 and what happened overnight">
+          <Block icon="sparkles" tone="accent" title="Ada's morning brief" sub="Each area, what the agents did, and what needs you">
             <Brief brief={d.brief} />
           </Block>
           {suggestions.length > 0 && (
@@ -249,7 +249,7 @@ function WeekBlock({ w }: { w: TodayWeek | null }) {
           );
         })}
       </div>
-      <p className="mt-2 text-xs text-muted">This week = Monday to today; last week = the same days one week earlier. {w.sentNote}</p>
+      <p className="mt-2 text-xs text-muted">{w.sentNote}</p>
     </div>
   );
 }
@@ -310,11 +310,15 @@ export function briefSections(body: string): BriefSection[] {
   }
   return out;
 }
-/** Brief parts Today already shows as their own blocks (decisions, campaigns, agents, the scorecard): left out here. */
-const SHOWN_ELSEWHERE = /^(Waiting on you|Campaigns|Agents|What the agents did|Weekly scorecard)/i;
+/**
+ * Round 6 (Alex 2026-11-28: "the brief got short"): the whole brief shows again, in Ada's order, each
+ * area with its detail (Round 2 had cut Waiting on you, Campaigns, What the agents did and the
+ * scorecard because Today has blocks for them, and folded the rest). Only the per-agent team check
+ * is left out: the Team check block beside it shows the same lines.
+ */
+const SHOWN_ELSEWHERE = /^Team check/i;
 
 function Brief({ brief }: { brief: TodayData['brief'] }) {
-  const [open, setOpen] = useState(false);
   if (!brief) {
     return (
       <Card>
@@ -323,9 +327,7 @@ function Brief({ brief }: { brief: TodayData['brief'] }) {
     );
   }
   const sections = briefSections(brief.body).filter((s) => !SHOWN_ELSEWHERE.test(s.title));
-  const isKey = (s: BriefSection) => /^(Top \d|Overnight)/i.test(s.title);
-  const key = sections.filter(isKey);
-  const rest = sections.filter((s) => !isKey(s));
+  const isKey = (s: BriefSection) => /^(Top \d|Overnight|Waiting on you)/i.test(s.title);
   return (
     <Card className="p-0">
       <div className="flex items-center gap-3 border-b border-line px-5 py-4">
@@ -338,16 +340,8 @@ function Brief({ brief }: { brief: TodayData['brief'] }) {
       </div>
       <div className="space-y-5 px-5 py-5">
         {!sections.length && <Markdown text={brief.body} />}
-        {(key.length ? key : sections.slice(0, 2)).map((s, i) => <BriefBlock key={i} s={s} big />)}
-        {open && rest.length > 0 && (
-          <div className="space-y-4 border-t border-line pt-5 anim-fade">{rest.map((s, i) => <BriefBlock key={i} s={s} />)}</div>
-        )}
+        {sections.map((s, i) => <BriefBlock key={i} s={s} big={isKey(s)} />)}
       </div>
-      {rest.length > 0 && key.length > 0 && (
-        <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-h-12 w-full items-center justify-center gap-1.5 border-t border-line text-sm font-semibold text-accent-ink transition hover:bg-hover">
-          {open ? 'Show less' : `Read the whole brief (${rest.length} more)`}<Icon name="chevronDown" size={16} className={cx('transition', open && 'rotate-180')} />
-        </button>
-      )}
     </Card>
   );
 }

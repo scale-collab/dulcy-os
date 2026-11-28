@@ -3,7 +3,10 @@
 //     look. Judged on interested replies and meetings against emails sent and progress; bounce is one
 //     signal, not the headline (RULES "HQ round 2 rules"). Over 4% bounce still means a look (RULES #4).
 //   - The weekly scorecard: interested, meetings booked and emails sent, this week so far vs the same
-//     days last week (labelled with the dates).
+//     days last week (labelled with the dates). Round 6 (Alex 2026-11-28, "This week: 0 emails sent" is
+//     wrong): emails sent come from EmailBison itself (each active client's workspace totals, the same
+//     call as Clients → Custom range). The Airtable "Email Analytics" table it read before stopped
+//     getting rows on 2026-08-14 (its n8n flow no longer writes), so every week added up to 0.
 //   - What each agent did in the last 24 hours, in plain words (the Activity Log), for the team check.
 // Read only. Airtable reads are cached for 60 seconds, one copy for everyone.
 import type { Db } from '../db/pool.js';
@@ -12,6 +15,8 @@ import { buildRows, cachedCampaigns, CAMPAIGN_LIMITS, type CampaignRow } from '.
 import { ACTIVITY, canonAgent } from '../activity.js';
 import { EMAILS } from '../agents/emailsFields.js';
 import type { AgentName } from './agents.js';
+import type { BisonStatsFn } from './clientProfit.js';
+import { buildAll, cachedSource } from './clients.js';
 
 // ---------- campaigns: how each live campaign is doing ----------
 export type How = 'well' | 'pace' | 'time' | 'look';
@@ -88,8 +93,6 @@ export function campaignGroups(rows: CampaignRow[], readAt = '', max = 6): Campa
 }
 
 // ---------- the weekly scorecard ----------
-export const EMAIL_ANALYTICS = 'tblVqkbJyd6be1lJH'; // one row per campaign per day (n8n "Analytics Trend - EmailBison")
-export const EAF = { date: 'flda4C6QQN04OHkuM', sent: 'fldRyIaN7ieqpr0js' } as const;
 const INTERESTED = ['Interested', 'Meeting Request', 'Info Request', 'Information Request'];
 const TZ = 'America/New_York';
 const nyDay = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: TZ });
@@ -107,23 +110,60 @@ export function weekSpans(now: number): { thisWeek: WeekSpan; lastWeek: WeekSpan
   return { thisWeek: span(from, today), lastWeek: span(addDays(from, -7), addDays(today, -7)) };
 }
 export interface ReplyFact { status: string; repliedAt: string; bookedAt: string }
-export interface SentFact { date: string; sent: number }
+/** Emails sent this week and the same days last week (EmailBison totals); null = could not be read. */
+export interface WeekSent { thisWeek: number | null; lastWeek: number | null; note: string }
 export interface WeekNumbers { interested: number; booked: number; sent: number | null }
 export interface Scorecard { thisWeek: WeekSpan & WeekNumbers; lastWeek: WeekSpan & WeekNumbers; sentNote: string }
-/** Interested and booked from the Emails table (lead by lead), emails sent from Email Analytics (per day). Pure. */
-export function scorecard(replies: ReplyFact[], sent: SentFact[] | null, now: number): Scorecard {
+/** Interested and booked from the Emails table (lead by lead), emails sent from EmailBison (weekSent). Pure. */
+export function scorecard(replies: ReplyFact[], sent: WeekSent | null, now: number): Scorecard {
   const { thisWeek, lastWeek } = weekSpans(now);
   const dayOf = (iso: string) => { const t = Date.parse(iso); return iso && Number.isFinite(t) ? (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : nyDay(t)) : ''; };
   const inSpan = (d: string, s: WeekSpan) => !!d && d >= s.from && d <= s.to;
-  const count = (s: WeekSpan): WeekNumbers => ({
+  const count = (s: WeekSpan, sentN: number | null): WeekNumbers => ({
     interested: replies.filter((r) => INTERESTED.includes(r.status) && inSpan(dayOf(r.repliedAt), s)).length,
     booked: replies.filter((r) => inSpan(dayOf(r.bookedAt), s)).length,
-    sent: sent ? sent.filter((x) => inSpan(x.date.slice(0, 10), s)).reduce((a, x) => a + x.sent, 0) : null,
+    sent: sentN,
   });
   return {
-    thisWeek: { ...thisWeek, ...count(thisWeek) }, lastWeek: { ...lastWeek, ...count(lastWeek) },
-    sentNote: sent ? 'Emails sent: EmailBison daily numbers (Email Analytics, up to yesterday).' : 'Emails sent: could not be read (Email Analytics).',
+    thisWeek: { ...thisWeek, ...count(thisWeek, sent?.thisWeek ?? null) }, lastWeek: { ...lastWeek, ...count(lastWeek, sent?.lastWeek ?? null) },
+    sentNote: sent?.note ?? 'Emails sent: could not be read (EmailBison).',
   };
+}
+
+/**
+ * Emails sent Monday→today (New York) and the same days last week: EmailBison's own workspace totals
+ * (GET /api/workspaces/v1.1/stats, both days included, today so far counts), summed over the given
+ * workspaces, one after another (the shared key is switched per workspace). A workspace that fails is
+ * left out and named in the note; all failing = null (shown as ?), never 0. Pure apart from `stats`.
+ */
+export async function weekSent(workspaces: number[], stats: BisonStatsFn, now: number): Promise<WeekSent> {
+  const { thisWeek, lastWeek } = weekSpans(now);
+  const ids = [...new Set(workspaces.filter((x) => Number.isInteger(x) && x > 0))];
+  if (!ids.length) return { thisWeek: null, lastWeek: null, note: 'Emails sent: no EmailBison workspace on the active clients.' };
+  const t = { now: 0, last: 0 }; const got = { now: 0, last: 0 }; const failed: number[] = [];
+  for (const id of ids) {
+    try { t.now += (await stats(id, thisWeek.from, thisWeek.to)).sent; got.now++; } catch { failed.push(id); continue; }
+    try { t.last += (await stats(id, lastWeek.from, lastWeek.to)).sent; got.last++; } catch { if (!failed.includes(id)) failed.push(id); }
+  }
+  const part = failed.length ? ` ${failed.length} of ${ids.length} workspaces not read (${failed.slice(0, 5).join(', ')}): those are left out.` : '';
+  return {
+    thisWeek: got.now ? t.now : null, lastWeek: got.last ? t.last : null,
+    note: got.now || got.last ? `Emails sent: EmailBison, ${ids.length - failed.length} workspace${ids.length - failed.length === 1 ? '' : 's'} of the active clients, today so far included.${part}` : 'Emails sent: could not be read (EmailBison).',
+  };
+}
+let sentCache: { key: string; at: number; data: Promise<WeekSent> } | null = null;
+/** weekSent for the active clients' workspaces, cached 5 minutes (one copy for everyone). */
+export function cachedWeekSent(at: HqAirtable, db: Db, stats: BisonStatsFn, now = Date.now()): Promise<WeekSent> {
+  const { thisWeek } = weekSpans(now);
+  const key = `${thisWeek.from}|${thisWeek.to}`;
+  if (sentCache && sentCache.key === key && now - sentCache.at < 5 * 60_000) return sentCache.data;
+  const data = cachedSource(at, db).then((src) => {
+    const ids = buildAll(src, false, new Date(now)).map((b) => b.row).filter((r) => r.active).flatMap((r) => r.workspaces.map((w) => Number(w.bisonId)));
+    return weekSent(ids, stats, now);
+  });
+  sentCache = { key, at: now, data };
+  data.catch(() => { if (sentCache?.data === data) sentCache = null; });
+  return data;
 }
 
 // ---------- what each agent did in the last 24 hours ----------
@@ -163,28 +203,25 @@ export function agentDay(rows: ActivityFact[], visible: readonly AgentName[]): A
 
 // ---------- reads (cached 60 seconds) ----------
 const v = (x: unknown): string => (Array.isArray(x) ? v(x[0]) : x === undefined || x === null ? '' : typeof x === 'object' ? String((x as any).name ?? (x as any).id ?? '') : String(x)).trim();
-const n = (x: unknown) => (Number.isFinite(Number(v(x))) ? Number(v(x)) : 0);
-export interface TodaySource { replies: ReplyFact[]; sent: SentFact[] | null; activity: ActivityFact[] | null; readAt: string }
+export interface TodaySource { replies: ReplyFact[]; activity: ActivityFact[] | null; readAt: string }
 export async function readTodaySource(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<TodaySource> {
   const { lastWeek } = weekSpans(now);
   const since = Math.max(15, Math.ceil((now - Date.parse(`${lastWeek.from}T00:00:00Z`)) / 86_400_000) + 1);
-  const [replies, sent, activity] = await Promise.all([
+  const [replies, activity] = await Promise.all([
     at.list(EMAILS, `OR(IS_AFTER({Latest Reply Time},DATEADD(NOW(),-${since},'days')),IS_AFTER({Meeting Booked At},DATEADD(NOW(),-${since},'days')),IS_AFTER({Date of Call Booked},DATEADD(NOW(),-${since},'days')))`,
       ['Lead Status', 'Latest Reply Time', 'Meeting Booked At', 'Date of Call Booked'], 5000, { byName: true }),
-    at.list(EMAIL_ANALYTICS, `IS_AFTER({Date},DATEADD(TODAY(),-${since},'days'))`, [EAF.date, EAF.sent], 5000).catch(() => null),
     at.list(ACTIVITY, `IS_AFTER({When},DATEADD(NOW(),-1,'days'))`, ['Agent', 'Type', 'Event', 'When'], 1000, { byName: true }).catch(() => null),
   ]);
   const day = now - 86_400_000;
   return {
     replies: replies.map((r) => ({ status: v(r.fields['Lead Status']), repliedAt: v(r.fields['Latest Reply Time']), bookedAt: v(r.fields['Meeting Booked At']) || v(r.fields['Date of Call Booked']) })),
-    sent: sent ? sent.map((r) => ({ date: v(r.fields[EAF.date]), sent: n(r.fields[EAF.sent]) })).filter((x) => x.date) : null,
     // The fake and some views ignore the formula: keep only the last 24 h here too.
     activity: activity ? activity.filter((r) => { const t = Date.parse(v(r.fields.When)); return !Number.isFinite(t) || t >= day; }).map((r) => ({ agent: v(r.fields.Agent), type: v(r.fields.Type), event: v(r.fields.Event) })) : null,
     readAt: new Date(now).toISOString(),
   };
 }
 let cache: { at: number; data: Promise<TodaySource> } | null = null;
-export function _resetTodayCache() { cache = null; }
+export function _resetTodayCache() { cache = null; sentCache = null; }
 export function cachedToday(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<TodaySource> {
   if (cache && now - cache.at < 60_000) return cache.data;
   const data = readTodaySource(at, now);
@@ -193,18 +230,25 @@ export function cachedToday(at: Pick<HqAirtable, 'list'>, now = Date.now()): Pro
   return data;
 }
 
+/** How long Today waits for the EmailBison totals; slower = "still reading" (the read goes on, cached). */
+export const SENT_WAIT_MS = 4000;
+const STILL_READING: WeekSent = { thisWeek: null, lastWeek: null, note: 'Emails sent: still being read from EmailBison. Refresh in a minute.' };
+const waitFor = (p: Promise<WeekSent>, ms: number): Promise<WeekSent | null> =>
+  Promise.race([p.catch(() => null), new Promise<WeekSent>((r) => { const t = setTimeout(() => r(STILL_READING), ms); t.unref?.(); })]);
+
 /** The three Today blocks. A read that fails is named in `errors`; the rest still shows. */
-export async function todayBlocks(at: HqAirtable | undefined, db: Db, visible: readonly AgentName[], now = Date.now()) {
+export async function todayBlocks(at: HqAirtable | undefined, db: Db, visible: readonly AgentName[], now = Date.now(), stats?: BisonStatsFn) {
   const errors: string[] = [];
   if (!at) return { campaigns: null, week: null, activity: null, errors: ['Airtable is not connected on this server'] };
-  const [camps, src] = await Promise.all([
+  const [camps, src, sent] = await Promise.all([
     cachedCampaigns(at, db, false, now).then((x) => campaignGroups(buildRows(x, now), x.readAt)).catch(() => { errors.push('Campaigns (Airtable)'); return null; }),
     cachedToday(at, now).catch(() => { errors.push('Replies and activity (Airtable)'); return null; }),
+    stats ? waitFor(cachedWeekSent(at, db, stats, now), SENT_WAIT_MS) : Promise.resolve(null),
   ]);
   if (src && !src.activity) errors.push('Activity Log (Airtable)');
   return {
     campaigns: camps,
-    week: src ? scorecard(src.replies, src.sent, now) : null,
+    week: src ? scorecard(src.replies, sent, now) : null,
     activity: src?.activity ? agentDay(src.activity, visible) : null,
     errors,
   };

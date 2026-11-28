@@ -787,3 +787,21 @@ CREATE TABLE IF NOT EXISTS hook_secrets (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   connected_at  TIMESTAMPTZ
 );
+
+-- Agent hand-offs (Round 6, Alex 2026-11-28: "Agent conversations is empty"). One row each time one agent
+-- passes work to another: a failed job goes to Riley, Atlas's campaign plan starts Scribe's copy or a
+-- Scout list step, Riley re-runs another agent's job. Written by recordHandoff() (hq/agentTalk.ts);
+-- read by HQ Team → Agent conversations. dedupe_key keeps one row per hand-off however often it is seen.
+CREATE TABLE IF NOT EXISTS hq_agent_handoffs (
+  id          BIGSERIAL PRIMARY KEY,
+  from_agent  TEXT NOT NULL,
+  to_agent    TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  detail      TEXT NOT NULL DEFAULT '',
+  job_kind    TEXT,
+  job_id      BIGINT,
+  dry_run     BOOLEAN NOT NULL DEFAULT false,
+  dedupe_key  TEXT UNIQUE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_agent_handoffs_recent ON hq_agent_handoffs (created_at DESC);

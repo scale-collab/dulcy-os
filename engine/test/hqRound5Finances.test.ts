@@ -44,7 +44,7 @@ test('personal cards: the five names, any case, extra words and one typo fine; b
 });
 
 test('linked accounts (Plaid) replace the sheet row of the same personal card', () => {
-  const acct = (name: string): PersonalAccount => ({ name, mask: '1', type: 'credit', subtype: 'credit card', currency: 'USD', current: 1, available: null, limit: null, statement: null, minimum: null, due: '', overdue: null, statementDate: '', lastPayment: null, lastPaymentDate: '' });
+  const acct = (name: string): PersonalAccount => ({ name, mask: '1', type: 'credit', subtype: 'credit card', currency: 'USD', current: 1, available: null, limit: null, statement: null, minimum: null, due: '', overdue: null, statementDate: '', lastPayment: null, lastPaymentDate: '', balanceAsOf: '' });
   assert.deepEqual(sheetReplaced([{ institution: 'American Express', accounts: [acct('Gold Card'), acct('Blue Cash Preferred')], error: null }]).sort(), ['amex gold', 'cash preferred']);
   assert.deepEqual(sheetReplaced([{ institution: 'American Express', accounts: [acct('Business Gold Card')], error: null }]), [], 'a business card replaces nothing');
   assert.deepEqual(sheetReplaced([{ institution: 'Discover', accounts: [acct('Card')], error: null }]), ['discover']);

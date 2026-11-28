@@ -29,6 +29,8 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const [error, setError] = useState('');
   const [showList, setShowList] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  // Round 6 (Alex 2026-11-28): archived chats older than 30 days stay hidden until "Show older".
+  const [showOlder, setShowOlder] = useState(false);
   const [questions, setQuestions] = useState<string[]>([]);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -160,7 +162,21 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
           <span className="inline-flex items-center gap-1.5"><Icon name="folder" size={14} />Archived</span><Icon name="chevronDown" size={14} className={cx('transition', showArchived && 'rotate-180')} />
         </button>
         {showArchived && (archived === null ? <div className="px-1 py-2 text-sm text-muted">Loading…</div>
-          : archived.length ? <ThreadLinks threads={archived} active={view?.threadId ?? null} onPick={pick} onRestore={(t) => void archive(t, false)} />
+          : archived.length ? (() => {
+            const { recent, older } = splitArchived(archived);
+            const shown = showOlder ? archived : recent;
+            return (
+              <>
+                {shown.length ? <ThreadLinks threads={shown} active={view?.threadId ?? null} onPick={pick} onRestore={(t) => void archive(t, false)} />
+                  : <div className="px-1 py-2 text-sm text-muted">Nothing archived in the last 30 days.</div>}
+                {older.length > 0 && (
+                  <button onClick={() => setShowOlder((v) => !v)} aria-expanded={showOlder} className="mt-1 inline-flex min-h-10 items-center gap-1 px-1 text-sm font-semibold text-accent-ink">
+                    {showOlder ? 'Hide older' : `Show older (${older.length})`}<Icon name="chevronDown" size={14} className={cx('transition', showOlder && 'rotate-180')} />
+                  </button>
+                )}
+              </>
+            );
+          })()
             : <div className="px-1 py-2 text-sm text-muted">Nothing archived.</div>)}
       </div>
     </div>
@@ -281,6 +297,13 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
       </div>
     </div>
   );
+}
+
+/** Archived chats: last 30 days (by last activity) vs older. A chat with no date counts as recent. */
+export function splitArchived<T extends { updated?: string }>(threads: T[], now = Date.now()): { recent: T[]; older: T[] } {
+  const cut = now - 30 * 86_400_000;
+  const old = (t: T) => { const x = Date.parse(t.updated ?? ''); return Number.isFinite(x) && x < cut; };
+  return { recent: threads.filter((t) => !old(t)), older: threads.filter(old) };
 }
 
 function ThreadLinks({ threads, active, onPick, prefix, onArchive, onRestore }: {

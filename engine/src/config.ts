@@ -99,7 +99,7 @@ export interface Config {
   plaidClientId?: string;
   plaidSecret?: string;
   plaidEnv: 'sandbox' | 'production';
-  /** Products Plaid Link starts with (PLAID_PRODUCTS, comma list of liabilities / transactions / investments; default liabilities). */
+  /** Products Plaid Link starts with (PLAID_PRODUCTS, comma list of liabilities / transactions / investments; default liabilities,transactions). */
   plaidProducts: string[];
   /** Ledger prepares reconciliation for Mercury lines from this date (YYYY-MM-DD), daily at LEDGER_PREP_HOUR ET. */
   ledgerPrepFrom: string;
@@ -373,7 +373,7 @@ export function loadConfig(env = process.env): Config {
     plaidSecret: (env.PLAID_SECRET ?? '').trim() || undefined,
     plaidEnv: (env.PLAID_ENV ?? '').trim().toLowerCase() === 'sandbox' ? 'sandbox' : 'production',
     // Read-only products only: anything else (transfer, payment_initiation, auth…) is dropped.
-    plaidProducts: ((p) => (p.length ? p : ['liabilities']))((env.PLAID_PRODUCTS || 'liabilities').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ['liabilities', 'transactions', 'investments'].includes(x))),
+    plaidProducts: ((p) => (p.length ? p : ['liabilities', 'transactions']))((env.PLAID_PRODUCTS || 'liabilities,transactions').split(',').map((x) => x.trim().toLowerCase()).filter((x) => ['liabilities', 'transactions', 'investments'].includes(x))),
     ledgerPrepFrom: (env.LEDGER_PREP_FROM || '2026-11-01').trim(),
     ledgerPrepHour: num('LEDGER_PREP_HOUR', 7, env),
     ledgerPrepWrite: (env.LEDGER_PREP_WRITE || 'off').toLowerCase() === 'on',

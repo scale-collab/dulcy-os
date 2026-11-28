@@ -25,6 +25,7 @@ import { LEAD_LISTS, F, FILTER_CLIENT_FIELDS } from '../airtable/bridge.js';
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const LL = { whichCampaign: 'fldepbn71awSjmZPV' } as const;
 import { logActivity } from '../activity.js';
+import { recordHandoff } from '../hq/handoffs.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, reviewSequenceFields, type CopyT } from './scribe.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
@@ -280,7 +281,13 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     if (!step) continue;
     if (st !== 'Done' && (jobKind === undefined || jobKind === step.after)) { await setState('stuck'); say(`${jobKind ?? 'step'} ${st}, stopped (see the Lead List: ${val(ll.fields[F.engineMessage]).slice(0, 200)})`); continue; }
     if (jobKind !== step.after) continue; // the bridge has not finished this plan's step yet
-    const press = async (action: string, extra: Record<string, unknown> = {}) => { if (!ctx.dryRun) await at.update(LEAD_LISTS, r.lead_list_rec!, { ...extra, [F.engineAction]: action }); };
+    const press = async (action: string, extra: Record<string, unknown> = {}) => {
+      if (ctx.dryRun) return;
+      await at.update(LEAD_LISTS, r.lead_list_rec!, { ...extra, [F.engineAction]: action });
+      // Atlas → Scout: the next list step of this campaign (HQ Team → Agent conversations). Round 6.
+      await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `${action}: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+        detail: `Plan ${r.id}, step "${r.state}" done on the Lead List. Atlas pressed ${action}; Scout's list stage runs it (the bridge starts it).`, jobKind: null, key: `plan:${r.id}:${r.state}:${action}:${ctx.job.id}` });
+    };
     switch (r.state) {
       case 'filters': await press('Run Company Sample'); await setState('sample'); say('filters done → first 100 sample'); break;
       case 'sample': {
@@ -358,6 +365,8 @@ export const planApprovedStage: Stage = async (ctx) => {
   if (r.state !== 'approval1') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
   if (ctx.dryRun) return { message: `Would approve the sample and press Expand Companies on ${r.plan?.campaign_name ?? r.lead_list_rec} (dry run)` };
   await ctx.step('expand', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.sampleApproved]: true, [F.engineAction]: 'Expand Companies' }));
+  await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Expand Companies: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+    detail: `Alex approved the plan and the first 100 companies. Atlas pressed Expand Companies; Scout's list stage builds the full list.`, key: `plan:${r.id}:approval1:Expand Companies` });
   await ctx.db.query(`UPDATE campaign_plans SET state='expand', copy_state='queued', updated_at=now() WHERE id=$1`, [r.id]);
   await logActivity(cfg, { event: `Campaign plan approved: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: 'Sample approved; Expand Companies pressed; Scribe is writing the copy.', jobId: ctx.job.id }, at);
   return { message: `Approved: ${r.plan?.campaign_name ?? ''}. Expand Companies pressed; the full list builds and Scribe writes the copy.` };

@@ -231,13 +231,14 @@ export function TeamBoardView() {
               {b.agents.map((a) => (
                 <li key={a.agent} className="min-w-0">
                   <div className="flex h-full min-w-0 flex-col rounded-2xl border border-line bg-surface p-4 shadow-card">
-                    <div className="flex items-center gap-3">
+                    {/* Round 6: the task counts wrap under the name when there is no room (they ran over "Atlas"). */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                       <Avatar name={a.agent} size="sm" />
-                      <button onClick={() => set({ agent: f.agent === a.agent ? '' : a.agent })} className="min-w-0 flex-1 text-left max-sm:min-h-10" aria-label={`Show only ${a.agent}`}>
-                        <span className="block text-[15px] font-semibold text-fg">{a.agent}</span>
-                        <span className="block text-xs text-muted sm:truncate">{a.role}</span>
+                      <button onClick={() => set({ agent: f.agent === a.agent ? '' : a.agent })} className="min-w-[7rem] flex-1 text-left max-sm:min-h-10" aria-label={`Show only ${a.agent}`}>
+                        <span className="block truncate text-[15px] font-semibold text-fg">{a.agent}</span>
+                        <span className="block text-xs leading-snug text-muted sm:truncate">{a.role}</span>
                       </button>
-                      <WorkChips w={{ open: a.open, inProgress: 0, waitingAlex: a.waitingAlex, overdue: a.late, stalled: a.stuck }} />
+                      <WorkChips className="ml-auto justify-end" w={{ open: a.open, inProgress: 0, waitingAlex: a.waitingAlex, overdue: a.late, stalled: a.stuck }} />
                     </div>
                     {a.current ? (
                       <div className="mt-3 min-w-0">
