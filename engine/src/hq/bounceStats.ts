@@ -20,6 +20,19 @@ import { codeLabel, smtpOf, ENHANCED_MEANING } from './smtpCodes.js';
 import { BK, EF } from '../agents/emailsFields.js';
 import { providersFor } from '../stages/bounceAgent.js';
 import { CAMPAIGNS_T, KF, LEAD_LISTS_T, WORKSPACES_T, clientIndex, factsOf } from './campaigns.js';
+import { bounceRate } from '../campaign/bounce.js';
+
+/**
+ * Round 6 audit (2026-11-28): Campaigns "Bounced" = EmailBison's own bounced count per campaign
+ * (written by the bounce check's stats sync), next to "Total Leads Contacted". Bounce % in HQ is
+ * bounced / contacted x 100 (campaign/bounce.ts, the same as the Airtable "Bounced %" formula and the
+ * 2.5% watch / 4% pause). The Emails rows (Lead Status Bounced) carry the bounce notices and codes,
+ * but not every EmailBison bounce has one (campaign 601: 1,008 bounced in EmailBison, 610 Emails
+ * rows), so HQ shows both counts instead of presenting the Emails rows as the total.
+ */
+export const CAMPAIGN_BOUNCED = 'fld3MHVEqXgHimKom';
+/** "EmailBison" in Emails "Email Sending Provider" is the sending tool, not where the bounce landed: treated as not recorded (the MX lookup fills it). Pure. */
+export const recipientProvider = (v: string) => (/^\s*email ?bison\s*$/i.test(v) ? '' : v);
 
 /** Emails fields read for a bounce (airtable/SCHEMA.md "Emails"). Never the conversation history. */
 export const BF = {
@@ -34,6 +47,8 @@ export const VL = {
   finalGeneric: 'fld0FHomkh3uyx0FD', finalDirect: 'fldQZJCpTofahmTkl', contactSource: 'fldwoK7IcKH6NYgVJ', sourceType: 'fldJSSY0QTMU5pzsQ',
   /** Round 4: the list-level verifier, the MillionVerifier job and the route the engine took ("MV-first v2", "Direct → LeadMagic"). */
   listProvider: 'fldscHbLN6C72xbRj', mvJob: 'fld4B7jLPdcgzdkgF', route: 'fldkSwOgZ3tqz8tx9',
+  /** Round 6: the Verify stage's own result counts (MillionVerifier verdicts; LeadMagic recoveries move Risky → Good; catch-all is Risky). */
+  good: 'fld8kUuSdLo5autI7', risky: 'fldXl4sV7ma4YAOv7', bad: 'fld9Jgzxc9JqeFAus',
 } as const;
 /** Verification Performance (the old n8n job's cohorts; read when present, may be stale). */
 export const VERIF_PERF = 'tblem2vNdX0hzHdxg';
@@ -93,7 +108,7 @@ export function bounceOf(r: AirtableRecord, clients: Map<string, { key: string; 
   const domain = lead.split('@')[1] ?? '';
   const text = strip(val(f[BF.latest]));
   const smtp = smtpOf(text, val(f[BF.code]) === 'Unk' ? '' : val(f[BF.code]));
-  const fromField = val(f[BF.provider]);
+  const fromField = recipientProvider(val(f[BF.provider]));
   const { landing, gateway } = landingOf(fromField || (mx.get(domain) ?? ''));
   const linkWs = (Array.isArray(f[BF.clients]) ? (f[BF.clients] as any[]).map((x) => (typeof x === 'string' ? x : x?.id)) : [])[0] ?? '';
   const c = clients.get(linkWs) ?? bisonToClient.get(val(f[BF.bisonWs])) ?? null;
@@ -218,10 +233,17 @@ export function bounceSummary(all: BounceRow[], f: BounceFilter) {
 export interface ListVerifiers {
   id: string; name: string; direct: string; generic: string; directCount: number; genericCount: number; source: string;
   /** Round 4: more evidence of who verified (see verifierFor). */ listProvider?: string; mvJob?: string; route?: string; clientVerified?: boolean;
+  /** Round 6: Verification Good / Risky / Bad Count (null = Verify not run on this list). */ good?: number | null; risky?: number | null; bad?: number | null;
 }
-export interface CampaignRef { id: string; name: string; clientKey: string; client: string; contacted: number; bounce: number; status: string; lists: string[]; /** Round 4: the client verified this campaign's list. */ clientVerified?: boolean }
-export interface Cohort { verifier: string; emailType: string; source: string; leads: number | null; contacted: number | null; contactedEstimated: boolean; bounces: number; notFound: number; rate: number | null }
-export interface VerifCampaign { id: string; name: string; client: string; clientKey: string; status: string; contacted: number; bounce: number; bounces: number; notFound: number; cohorts: Cohort[]; verdict: 'problem' | 'watch' | 'ok' | 'few'; line: string }
+export interface CampaignRef { id: string; name: string; clientKey: string; client: string; contacted: number; bounce: number; status: string; lists: string[]; /** Round 4: the client verified this campaign's list. */ clientVerified?: boolean; /** Round 6: EmailBison's bounced count (Campaigns "Bounced"). */ bisonBounced?: number }
+export interface Cohort {
+  verifier: string; emailType: string; source: string; leads: number | null; contacted: number | null; contactedEstimated: boolean; bounces: number; notFound: number; rate: number | null;
+  /** Round 6: the lead lists behind `leads` (id + count), so a list shared by two campaigns counts once in the totals. */ fromLists?: { id: string; n: number }[];
+}
+export interface VerifCampaign {
+  id: string; name: string; client: string; clientKey: string; status: string; contacted: number; bounce: number; bounces: number; notFound: number; cohorts: Cohort[]; verdict: 'problem' | 'watch' | 'ok' | 'few'; line: string;
+  /** Round 6: EmailBison's lifetime bounced count (null = not read); `bounces` is only the ones with a notice in the period. */ bisonBounced: number | null;
+}
 /** Per campaign and verifier: emails, contacted (from the old cohorts, else estimated from the list mix), bounces, "address not found". Pure. */
 export function verificationRows(campaigns: CampaignRef[], lists: Map<string, ListVerifiers>, bounces: BounceRow[], cohortRows: { campaignRec: string; campaignName: string; provider: string; emailType: string; leads: number; contacted: number; bounces: number }[]): VerifCampaign[] {
   const out: VerifCampaign[] = [];
@@ -242,8 +264,8 @@ export function verificationRows(campaigns: CampaignRef[], lists: Map<string, Li
     const listOf = (l: ListVerifiers, t: 'Direct' | 'Generic') => (byClient ? CLIENT_VERIFIED : verifierFor(l, t));
     const fallback = byClient ? CLIENT_VERIFIED : NOT_RECORDED;
     for (const l of ls) {
-      if (l.directCount) { const x = get(listOf(l, 'Direct'), 'Direct', l.source); x.leads = (x.leads ?? 0) + l.directCount; }
-      if (l.genericCount) { const x = get(listOf(l, 'Generic'), 'Generic', 'Company emails'); x.leads = (x.leads ?? 0) + l.genericCount; }
+      if (l.directCount) { const x = get(listOf(l, 'Direct'), 'Direct', l.source); x.leads = (x.leads ?? 0) + l.directCount; (x.fromLists ??= []).push({ id: `${l.id}|Direct`, n: l.directCount }); }
+      if (l.genericCount) { const x = get(listOf(l, 'Generic'), 'Generic', 'Company emails'); x.leads = (x.leads ?? 0) + l.genericCount; (x.fromLists ??= []).push({ id: `${l.id}|Generic`, n: l.genericCount }); }
     }
     // Untagged rows take the verifier of the list's emails of that type (any type the list has when the row has none).
     const fromList = (emailType: string) => {
@@ -268,20 +290,47 @@ export function verificationRows(campaigns: CampaignRef[], lists: Map<string, Li
       : verdict === 'problem' ? `${worst!.verifier === NOT_RECORDED ? 'Emails with no verifier recorded' : worst!.verifier === CLIENT_VERIFIED ? 'Client-verified emails' : `${worst!.verifier} emails`} (${worst!.emailType}): ${worst!.notFound} of ${worst!.bounces} bounces are "address not found" → a verification problem: re-verify ${worst!.verifier === CLIENT_VERIFIED ? 'with MillionVerifier ' : ''}before the next send.`
         : verdict === 'watch' ? `${pc(nf / bouncesN)} of ${bouncesN} bounces are "address not found", bounce ${c.bounce}% → watch the verifier.`
           : `Bounces are not mostly "address not found" (${pc(nf / Math.max(1, bouncesN))}) → verification looks fine.`;
-    out.push({ id: c.id, name: c.name, client: c.client, clientKey: c.clientKey, status: c.status, contacted: c.contacted, bounce: c.bounce, bounces: bouncesN, notFound: nf, cohorts: list, verdict, line });
+    out.push({ id: c.id, name: c.name, client: c.client, clientKey: c.clientKey, status: c.status, contacted: c.contacted, bounce: c.bounce, bounces: bouncesN, notFound: nf, cohorts: list, verdict, line, bisonBounced: typeof c.bisonBounced === 'number' ? c.bisonBounced : null });
   }
   const order = { problem: 0, watch: 1, ok: 2, few: 3 } as const;
   return out.sort((a, b) => order[a.verdict] - order[b.verdict] || b.bounces - a.bounces || a.name.localeCompare(b.name));
 }
-/** Per verifier, across the campaigns shown. Pure. */
+/**
+ * Per verifier, across the campaigns shown. Round 6 fix: a lead list linked to two campaigns (a top-up
+ * or a split) is counted once in "Emails" (before, each campaign added the whole list again). Pure.
+ */
 export function verifierTotals(rows: VerifCampaign[]) {
-  const m = new Map<string, { verifier: string; leads: number; contacted: number; bounces: number; notFound: number }>();
+  const m = new Map<string, { verifier: string; leads: number; contacted: number; bounces: number; notFound: number; seen: Set<string> }>();
   for (const r of rows) for (const c of r.cohorts) {
-    const x = m.get(c.verifier) ?? { verifier: c.verifier, leads: 0, contacted: 0, bounces: 0, notFound: 0 };
-    x.leads += c.leads ?? 0; x.contacted += c.contacted ?? 0; x.bounces += c.bounces; x.notFound += c.notFound;
+    const x = m.get(c.verifier) ?? { verifier: c.verifier, leads: 0, contacted: 0, bounces: 0, notFound: 0, seen: new Set<string>() };
+    if (c.fromLists?.length) { for (const l of c.fromLists) if (!x.seen.has(l.id)) { x.seen.add(l.id); x.leads += l.n; } }
+    else x.leads += c.leads ?? 0; // old n8n cohort leads (no list behind them)
+    x.contacted += c.contacted ?? 0; x.bounces += c.bounces; x.notFound += c.notFound;
     m.set(c.verifier, x);
   }
-  return [...m.values()].map((x) => ({ ...x, rate: x.contacted ? Math.round((x.bounces / x.contacted) * 1000) / 10 : null, notFoundShare: x.bounces ? x.notFound / x.bounces : null })).sort((a, b) => b.bounces - a.bounces);
+  return [...m.values()].map(({ seen: _s, ...x }) => ({ ...x, rate: x.contacted ? Math.round((x.bounces / x.contacted) * 1000) / 10 : null, notFoundShare: x.bounces ? x.notFound / x.bounces : null })).sort((a, b) => b.bounces - a.bounces);
+}
+
+export interface VerifyResults { lists: number; notRun: number; good: number; risky: number; bad: number; total: number; goodRate: number | null; riskyRate: number | null; badRate: number | null }
+/**
+ * Round 6: the Verify results of the lead lists behind the campaigns shown (each list once): Good /
+ * Risky / Bad from the list's own Verification counts, written by the engine's Verify stage on every
+ * run (MillionVerifier verdicts; catch-all and unknown are Risky, RULES 2026-11-17; LeadMagic
+ * recoveries move Risky → Good). Lists read live, so a new list adds to the counts as soon as it is
+ * verified and linked to a campaign. Client-verified lists have no Dulcy result and are left out. Pure.
+ */
+export function verifyResults(campaigns: Pick<CampaignRef, 'lists'>[], lists: Map<string, ListVerifiers>): VerifyResults {
+  const ids = [...new Set(campaigns.flatMap((c) => c.lists))];
+  let n = 0, notRun = 0, good = 0, risky = 0, bad = 0;
+  for (const id of ids) {
+    const l = lists.get(id);
+    if (!l || l.clientVerified) continue;
+    if (l.good == null && l.risky == null && l.bad == null) { notRun++; continue; }
+    n++; good += l.good ?? 0; risky += l.risky ?? 0; bad += l.bad ?? 0;
+  }
+  const total = good + risky + bad;
+  const r = (x: number) => (total ? Math.round((x / total) * 1000) / 10 : null);
+  return { lists: n, notRun, good, risky, bad, total, goodRate: r(good), riskyRate: r(risky), badRate: r(bad) };
 }
 
 /* ---------- Reads (batched, capped, cached 10 minutes) ---------- */
@@ -306,9 +355,15 @@ export const INTERESTED_STATUSES = ['Interested', 'Meeting Request', 'Info Reque
 /** One Emails row with a reply or a meeting in the period (never the message text). */
 export interface ActivityRow { clientKey: string; campaign: string; campaignRec: string; inbox: string; status: string; repliedAt: string; bookedAt: string }
 /** A campaign's own counters (Campaigns table: lifetime of the campaign). */
-export interface CampaignTotals { id: string; name: string; clientKey: string; sent: number; contacted: number; replies: number; interested: number; booked: number; bounce: number; activeInPeriod: boolean }
+export interface CampaignTotals { id: string; name: string; clientKey: string; sent: number; contacted: number; replies: number; interested: number; booked: number; bounce: number; activeInPeriod: boolean; /** Round 6: EmailBison's bounced count (Campaigns "Bounced"); undefined = not read. */ bounced?: number }
 const ACT_FIELDS = [BF.lead, BF.status, EF.latestReplyAt, BK.meetingBookedAt, BK.callDate, BF.campaignName, BF.campaign, BF.inbox, BF.clients, BF.bisonWs];
-export interface StatsRow { sent: number | null; contacted: number | null; campaigns: number; replies: number; interested: number; meetings: number; bounces: number; bounceRate: number | null; note: string }
+export interface StatsRow {
+  sent: number | null; contacted: number | null; campaigns: number; replies: number; interested: number; meetings: number;
+  /** Bounces with a notice in Airtable (Emails rows) in the period: what the codes below are read from. */ bounces: number;
+  /** Round 6: bounced / contacted x 100 of the campaigns counted (lifetime, EmailBison's numbers); null with an inbox filter. */ bounceRate: number | null;
+  /** Round 6: EmailBison's own bounced count for the same campaigns (lifetime); null with an inbox filter or when not read. */ bisonBounced: number | null;
+  note: string;
+}
 /**
  * The small stats row next to the bounces. Replies, interested and meetings are counted in the
  * period (Emails: Latest Reply Time / Meeting Booked At); sent is the campaign counters of the
@@ -325,11 +380,16 @@ export function statsRow(activity: ActivityRow[], campaigns: CampaignTotals[], b
   const contacted = f.account ? null : camps.reduce((a, c) => a + c.contacted, 0);
   const b = filterBounces(bounces, f).length;
   const one = f.campaign && camps.length === 1 ? camps[0] : null;
+  // Round 6: the same definition as the 2.5% watch / 4% pause (bounced / contacted), from EmailBison's numbers.
+  const known = camps.every((c) => typeof c.bounced === 'number');
+  const bisonBounced = f.account || !known ? null : camps.reduce((a, c) => a + (c.bounced ?? 0), 0);
+  const rate = f.account ? null : bisonBounced !== null && contacted ? bounceRate({ bounced: bisonBounced, contacted }) : one ? one.bounce : null;
+  const scope = f.campaign ? "this campaign's total" : `the total of the ${camps.length} campaign${camps.length === 1 ? '' : 's'} sending in the period`;
   return {
     sent, contacted, campaigns: camps.length, replies: replied.length, interested: replied.filter((r) => INTERESTED_STATUSES.includes(r.status)).length,
-    meetings: rows.filter((r) => inP(r.bookedAt)).length, bounces: b, bounceRate: one ? one.bounce : null,
+    meetings: rows.filter((r) => inP(r.bookedAt)).length, bounces: b, bounceRate: rate, bisonBounced,
     note: f.account ? 'Replies, interested and meetings in the period for this inbox; sends per inbox are on All inboxes.'
-      : `Replies, interested and meetings in the last ${days} days. Sent = ${f.campaign ? 'this campaign\'s total' : `the total of the ${camps.length} campaign${camps.length === 1 ? '' : 's'} sending in the period`}.`,
+      : `Replies, interested and meetings in the last ${days} days. Sent and bounce rate = ${scope} (EmailBison: bounced / contacted).${bisonBounced !== null && bisonBounced > b ? ` EmailBison counts ${bisonBounced.toLocaleString('en-US')} bounced on ${f.campaign ? 'it' : 'them'} (lifetime); the codes below come from the ${b.toLocaleString('en-US')} with a bounce notice in Airtable in the period.` : ''}`,
   };
 }
 /**
@@ -384,7 +444,7 @@ async function readBounceCore(at: Pick<HqAirtable, 'list'>, days: number, refres
     cachedClients(at, refresh),
   ]);
   // MX only for bounces whose provider is empty (bounded, cached a day).
-  const need = recs.filter((r) => !val(r.fields[BF.provider])).map((r) => val(r.fields[BF.lead]).toLowerCase().split('@')[1] ?? '');
+  const need = recs.filter((r) => !recipientProvider(val(r.fields[BF.provider]))).map((r) => val(r.fields[BF.lead]).toLowerCase().split('@')[1] ?? '');
   const mx = await mxFor(need);
   const active = activeKeys(clients);
   const rows = recs.filter((r) => /bounced/i.test(val(r.fields[BF.status])) || !val(r.fields[BF.status])).map((r) => bounceOf(r, clients, bison, mx));
@@ -396,7 +456,7 @@ async function readActivity(at: Pick<HqAirtable, 'list'>, days: number, refresh:
   const since = `DATEADD(NOW(),-${days},'days')`;
   const [act, camps, { clients, bison }] = await Promise.all([
     at.list(EMAILS, `OR(IS_AFTER({Latest Reply Time},${since}),IS_AFTER({Meeting Booked At},${since}),IS_AFTER({Date of Call Booked},${since}))`, ACT_FIELDS, BOUNCE_LIMITS.maxRows).catch(() => [] as AirtableRecord[]),
-    at.list(CAMPAIGNS_T, `{Emails Sent}>0`, [KF.name, KF.status, KF.client, KF.sent, KF.contacted, KF.replies, KF.interested, KF.booked, KF.bouncedPct, KF.statusModified, KF.completedAt], 3000).catch(() => [] as AirtableRecord[]),
+    at.list(CAMPAIGNS_T, `{Emails Sent}>0`, [KF.name, KF.status, KF.client, KF.sent, KF.contacted, KF.replies, KF.interested, KF.booked, KF.bouncedPct, KF.statusModified, KF.completedAt, CAMPAIGN_BOUNCED], 3000).catch(() => [] as AirtableRecord[]),
     cachedClients(at, refresh),
   ]);
   const wsOf = (f: Record<string, unknown>) => clients.get((Array.isArray(f[BF.clients]) ? (f[BF.clients] as any[]).map((x) => (typeof x === 'string' ? x : x?.id)) : [])[0] ?? '') ?? bison.get(val(f[BF.bisonWs])) ?? null;
@@ -412,7 +472,7 @@ async function readActivity(at: Pick<HqAirtable, 'list'>, days: number, refresh:
     const x = factsOf(r);
     const c = clients.get(x.clientRec);
     const changed = Math.max(Date.parse(x.statusModified) || 0, Date.parse(x.completedAt) || 0);
-    return { id: x.id, name: x.name, clientKey: c?.key ?? 'none', sent: x.sent, contacted: x.contacted, replies: x.replies, interested: x.interested, booked: x.booked, bounce: x.bounce, activeInPeriod: x.status === 'Active' || changed >= from, active: c?.active ?? false };
+    return { id: x.id, name: x.name, clientKey: c?.key ?? 'none', sent: x.sent, contacted: x.contacted, replies: x.replies, interested: x.interested, booked: x.booked, bounce: x.bounce, activeInPeriod: x.status === 'Active' || changed >= from, active: c?.active ?? false, bounced: Number(val(r.fields[CAMPAIGN_BOUNCED])) || 0 };
   }).filter((c) => c.active).map(({ active: _a, ...c }) => c);
   return { activity, campaigns };
 }
@@ -432,6 +492,7 @@ export async function bouncesView(at: Pick<HqAirtable, 'list'>, params: URLSearc
 
 type VerifSource = { campaigns: CampaignRef[]; lists: Map<string, ListVerifiers>; cohorts: Parameters<typeof verificationRows>[3]; readAt: string };
 let verifCache: { at: number; data: Promise<VerifSource> } | null = null;
+const count = (x: unknown): number | null => (val(x) === '' || !Number.isFinite(Number(val(x))) ? null : Number(val(x)));
 /** The lead list → who verified it (one paged read of every list: about 140 lists = 2 pages). Pure. */
 export function listVerifiersOf(r: AirtableRecord): ListVerifiers {
   const f = r.fields;
@@ -439,20 +500,21 @@ export function listVerifiersOf(r: AirtableRecord): ListVerifiers {
   return {
     id: r.id, name, direct: val(f[VL.directVerifier]), generic: val(f[VL.genericVerifier]), directCount: Number(val(f[VL.finalDirect])) || 0, genericCount: Number(val(f[VL.finalGeneric])) || 0,
     source: val(f[VL.contactSource]) || val(f[VL.sourceType]), listProvider: val(f[VL.listProvider]), mvJob: val(f[VL.mvJob]), route: val(f[VL.route]), clientVerified: isClientVerified(name),
+    good: count(f[VL.good]), risky: count(f[VL.risky]), bad: count(f[VL.bad]),
   };
 }
 async function readVerif(at: Pick<HqAirtable, 'list'>, refresh: boolean): Promise<VerifSource> {
   const [camps, { clients }, perf, listRecs] = await Promise.all([
-    at.list(CAMPAIGNS_T, `{Total Leads Contacted}>0`, [KF.name, KF.status, KF.client, KF.contacted, KF.bouncedPct, KF.lists, KF.sent], 1500),
+    at.list(CAMPAIGNS_T, `{Total Leads Contacted}>0`, [KF.name, KF.status, KF.client, KF.contacted, KF.bouncedPct, KF.lists, KF.sent, CAMPAIGN_BOUNCED], 1500),
     cachedClients(at, refresh),
     at.list(VERIF_PERF, 'TRUE()', Object.values(VP), 3000).catch(() => [] as AirtableRecord[]),
     at.list(LEAD_LISTS_T, 'TRUE()', Object.values(VL), 2000),
   ]);
   const lists = new Map<string, ListVerifiers>(listRecs.map((l) => [l.id, listVerifiersOf(l)]));
-  const campaigns: CampaignRef[] = camps.map((r) => factsOf(r)).map((f) => ({ f, c: clients.get(f.clientRec) })).filter((x) => x.c?.active)
-    .map(({ f, c }) => {
+  const campaigns: CampaignRef[] = camps.map((r) => ({ f: factsOf(r), bounced: Number(val(r.fields[CAMPAIGN_BOUNCED])) || 0 })).map(({ f, bounced }) => ({ f, bounced, c: clients.get(f.clientRec) })).filter((x) => x.c?.active)
+    .map(({ f, c, bounced }) => {
       const mine = f.listIds.map((id) => lists.get(id)).filter((x): x is ListVerifiers => !!x);
-      return { id: f.id, name: f.name, clientKey: c!.key, client: c!.name, contacted: f.contacted, bounce: f.bounce, status: f.status, lists: f.listIds, clientVerified: isClientVerified(f.name) || (mine.length > 0 && mine.every((l) => l.clientVerified)) };
+      return { id: f.id, name: f.name, clientKey: c!.key, client: c!.name, contacted: f.contacted, bounce: f.bounce, status: f.status, lists: f.listIds, clientVerified: isClientVerified(f.name) || (mine.length > 0 && mine.every((l) => l.clientVerified)), bisonBounced: bounced };
     });
   const cohorts = perf.map((r) => ({
     campaignRec: (Array.isArray(r.fields[VP.campaign]) ? val(r.fields[VP.campaign]) : '') || '', campaignName: val(r.fields[VP.campaignName]), provider: val(r.fields[VP.provider]), emailType: val(r.fields[VP.emailType]),
@@ -494,5 +556,7 @@ export async function verificationView(at: Pick<HqAirtable, 'list'>, _db: Db, pa
     : top ? { problem: `${top.verifier === NOT_RECORDED ? 'Emails with no verifier recorded' : top.verifier}: ${pc(top.notFoundShare!)} of their ${top.bounces} bounces are "address not found"`, decision: top.verifier === CLIENT_VERIFIED ? 'ask the client to re-verify their list (Atlas)' : top.verifier === NOT_RECORDED ? 're-verify with MillionVerifier before more sends (Scout)' : 'watch that verifier', support: `${top.notFound} of ${top.bounces} bounces.`, tone: 'warn', text: '' }
       : { problem: 'No verification problem in this view', decision: 'nothing to change', support: `${rows.length} campaigns, ${b.rows.length} bounces in ${days} days.`, tone: 'good', text: '' };
   conclusion.text = `${conclusion.problem} → ${conclusion.decision}`;
-  return { campaigns: rows.slice(0, 200), totals, conclusion, days, periods: BOUNCE_LIMITS.periods, oldCohorts: v.cohorts.length, readAt: v.readAt };
+  // fromLists is only for the totals (a list counted once); not sent to the screen.
+  const shown = rows.slice(0, 200).map((r) => ({ ...r, cohorts: r.cohorts.map(({ fromLists: _f, ...c }) => c) }));
+  return { campaigns: shown, totals, results: verifyResults(camps, v.lists), conclusion, days, periods: BOUNCE_LIMITS.periods, oldCohorts: v.cohorts.length, readAt: v.readAt };
 }

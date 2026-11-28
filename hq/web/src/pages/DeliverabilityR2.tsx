@@ -39,13 +39,28 @@ const BAND_TEXT = ['text-bad', 'text-warn', 'text-fg-2', 'text-good'];
 export interface PendingR4 { connected: boolean; waiting: number; since: string }
 export function PlacementRuns({ runs, bands, pending }: { runs: TestRunR2[]; bands: string[]; pending?: PendingR4 | null }) {
   if (!runs.length) return null;
-  const waiting = pending?.connected && pending.waiting > 0 && pending.since === runs[0].date ? pending.waiting : 0;
+  // Round 6 (Alex): one report per Friday run. Scores that EmailGuard finishes on Saturday belong to that Friday's run.
+  const latest = runs[0];
+  const waitingOf = (r: TestRunR2, i: number) => r.waiting ?? (i === 0 && pending?.connected && pending.since === r.date ? pending.waiting : 0);
+  const waiting = waitingOf(latest, 0);
+  const started = latest.started ?? latest.tested + waiting;
+  const late = (r: TestRunR2) => (r.scoredDays ?? []).filter((d) => d !== r.date);
+  const history = runs.slice(1);
+  const bar = (r: TestRunR2) => (
+    <div className="flex h-3 w-full overflow-hidden rounded-full bg-sunken" role="img" aria-label={r.bands.map((n, i) => `${bands[i]}: ${n}`).join(', ')}>
+      {r.bands.map((n, i) => n ? <div key={i} className={cx('h-3', BAND_TONE[i], i > 0 && 'border-l-2 border-surface')} style={{ width: `${(n / Math.max(1, r.tested)) * 100}%` }} title={`${bands[i]}: ${n} of ${r.tested}`} /> : null)}
+    </div>
+  );
   return (
     <Card className="min-w-0 overflow-hidden p-0">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5">
         <div className="min-w-0">
-          <h2 className="font-semibold text-fg">Inbox placement tests</h2>
-          <p className="tabular text-sm text-fg-2"><span className="font-semibold text-fg">{sd(runs[0].date)}</span> run: {nf(runs[0].tested)} scored{waiting ? <> · <span className="font-semibold text-warn">{nf(waiting)} waiting for EmailGuard</span></> : ''}</p>
+          <h2 className="font-semibold text-fg">Inbox placement: {sd(latest.date)} run</h2>
+          <p className="tabular text-sm text-fg-2">
+            <span className="font-semibold text-fg">{nf(started)}</span> started · <span className="font-semibold text-fg">{nf(latest.tested)}</span> scored
+            {waiting ? <> · <span className="font-semibold text-warn">{nf(waiting)} waiting for EmailGuard</span></> : ' · none waiting'}
+            {late(latest).length ? <span className="text-muted"> (scores came in {[latest.date, ...late(latest)].map(sd).join(' and ')})</span> : null}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted" aria-hidden="true">
           {bands.map((b, i) => <span key={b} className="inline-flex items-center gap-1.5"><span className={cx('h-2.5 w-2.5 rounded-sm', BAND_TONE[i])} />{b}</span>)}
@@ -53,27 +68,23 @@ export function PlacementRuns({ runs, bands, pending }: { runs: TestRunR2[]; ban
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[560px] text-left text-sm">
-          <caption className="sr-only">Accounts tested per test date and how many scored in each band</caption>
+          <caption className="sr-only">Inboxes scored per Friday run and how many scored in each band</caption>
           <thead className="border-b border-line bg-sunken text-xs text-muted">
-            <tr><th className="px-4 py-2 font-medium sm:px-5">Test date</th><th className="px-2 py-2 text-right font-medium">Scored</th>{bands.map((b) => <th key={b} className="w-16 px-2 py-2 text-right font-medium">{b}</th>)}<th className="w-[34%] px-4 py-2 font-medium"><span className="sr-only">Share</span></th></tr>
+            <tr><th className="px-4 py-2 font-medium sm:px-5">Run</th><th className="px-2 py-2 text-right font-medium">Scored</th>{bands.map((b) => <th key={b} className="w-16 px-2 py-2 text-right font-medium">{b}</th>)}<th className="w-[34%] px-4 py-2 font-medium"><span className="sr-only">Share</span></th></tr>
           </thead>
           <tbody className="divide-y divide-line">
             {runs.map((r, i) => (
-              <tr key={r.date}>
-                <td className="tabular px-4 py-2.5 font-semibold text-fg sm:px-5">{sd(r.date)}</td>
-                <td className="tabular px-2 py-2.5 text-right font-semibold text-fg">{nf(r.tested)}{waiting && i === 0 ? <div className="text-[11px] font-medium text-warn">+{nf(waiting)} waiting</div> : null}</td>
-                {r.bands.map((n, i) => <td key={i} className={cx('tabular px-2 py-2.5 text-right', n ? cx('font-semibold', BAND_TEXT[i]) : 'text-faint')}>{nf(n)}</td>)}
-                <td className="px-4 py-2.5">
-                  <div className="flex h-3 w-full overflow-hidden rounded-full bg-sunken" role="img" aria-label={r.bands.map((n, i) => `${bands[i]}: ${n}`).join(', ')}>
-                    {r.bands.map((n, i) => n ? <div key={i} className={cx('h-3', BAND_TONE[i], i > 0 && 'border-l-2 border-surface')} style={{ width: `${(n / Math.max(1, r.tested)) * 100}%` }} title={`${bands[i]}: ${n} of ${r.tested}`} /> : null)}
-                  </div>
-                </td>
+              <tr key={r.date} className={i === 1 ? 'border-t-2 border-line' : undefined}>
+                <td className="tabular px-4 py-2.5 sm:px-5"><span className="font-semibold text-fg">{sd(r.date)}</span>{i === 0 ? <div className="text-[11px] text-muted">latest</div> : i === 1 ? <div className="text-[11px] text-muted">history</div> : null}</td>
+                <td className="tabular px-2 py-2.5 text-right font-semibold text-fg">{nf(r.tested)}{waitingOf(r, i) ? <div className="text-[11px] font-medium text-warn">+{nf(waitingOf(r, i))} waiting</div> : null}</td>
+                {r.bands.map((n, j) => <td key={j} className={cx('tabular px-2 py-2.5 text-right', n ? cx('font-semibold', BAND_TEXT[j]) : 'text-faint')}>{nf(n)}</td>)}
+                <td className="px-4 py-2.5">{bar(r)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="border-t border-line px-4 py-2 text-xs text-muted sm:px-5">One row per test date: each inbox's score that day (overall placement %). Under 60% = rested 7 days. Waiting = tests started but not scored by EmailGuard yet (they are not skipped).</p>
+      <p className="border-t border-line px-4 py-2 text-xs text-muted sm:px-5">One row per Friday run, newest first{history.length ? `; ${history.length} earlier run${history.length === 1 ? '' : 's'} as history` : ''}. A test started Friday and scored by EmailGuard on Saturday counts in the Friday run. Each inbox once per run (its newest score). Under 60% = rested 7 days. Waiting = started but not scored yet (not skipped).</p>
     </Card>
   );
 }
@@ -119,8 +130,8 @@ export function StatsStrip({ s, days }: { s: StatsRowR2; days: number }) {
         {cell('Replies', nf(s.replies), `${days} days`)}
         {cell('Interested', nf(s.interested), s.replies ? `${Math.round((s.interested / s.replies) * 100)}% of replies` : undefined)}
         {cell('Meetings', nf(s.meetings), `${days} days`)}
-        {cell('Bounces', nf(s.bounces), `${days} days`)}
-        {cell('Bounce rate', s.bounceRate === null ? '–' : `${s.bounceRate}%`, s.bounceRate === null ? 'pick a campaign' : 'campaign')}
+        {cell('Bounces', nf(s.bounces), s.bisonBounced != null && s.bisonBounced !== s.bounces ? `${days} days with a notice · EmailBison ${nf(s.bisonBounced)} lifetime` : `${days} days`)}
+        {cell('Bounce rate', s.bounceRate === null ? '–' : `${s.bounceRate}%`, s.bounceRate === null ? 'pick a campaign' : `bounced / contacted${s.campaigns === 1 ? '' : `, ${s.campaigns} campaigns`}`)}
       </div>
       <p className="mt-1 text-[11px] text-muted max-sm:text-xs">{s.note}</p>
     </div>

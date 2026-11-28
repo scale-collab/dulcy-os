@@ -304,6 +304,8 @@ export interface PlanView {
   copyState: string; copyRound: number; created: string; updated: string; ended: boolean;
   /** What Alex decides now, if anything. */ waiting: '' | 'plan' | 'contacts' | 'copy';
   decisionRec: string; move: string; why: string; thesis: string; questions: string[];
+  /** Alex's New campaign brief (round 6) and his latest Request changes note on the plan, shown on the card. */
+  brief: string; changes: string;
   actions: ActionView[];
 }
 const planActions = (p: { state: string; copy_state: string | null; decision_rec: string | null; decision2_rec: string | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
@@ -341,10 +343,11 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
     copyState: String(x.copy_state ?? ''), copyRound: Number(x.copy_round ?? 1), created: new Date(x.created_at).toISOString(), updated: new Date(x.updated_at).toISOString(), ended: ENDED.has(String(x.state)),
     waiting, decisionRec: String((x.state === 'approval2' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: String(plan?.why_move ?? ''), thesis,
     questions: Array.isArray(plan?.questions_for_alex) ? plan.questions_for_alex.map(String) : [],
+    brief: String(x.brief ?? ''), changes: String(x.plan_feedback ?? ''),
     actions: planActions(x, canAct, cfg),
   };
 }
-const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, created_at, updated_at`;
+const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, created_at, updated_at`;
 
 /** Plans for the Campaign Center's "New campaigns" section: open first, then the last 30 days. */
 export async function listPlans(at: HqAirtable, db: Db, cfg: Config, opts: { client?: string; canAct: boolean }) {
@@ -362,6 +365,14 @@ export async function planForCampaign(db: Db, cfg: Config, campaignRec: string, 
   return r ? planViewOf(r, keyOf, canAct, cfg) : null;
 }
 
+/** The longest New campaign brief (characters). */
+export const BRIEF_MAX = 2_000;
+/** The brief as stored: trimmed, line breaks kept (at most 2 blank lines); null = too long. Pure. */
+export function planBrief(x: unknown): string | null {
+  const t = String(x ?? '').replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  return t.length > BRIEF_MAX ? null : t;
+}
+
 /** "New campaign" for a client: the same campaign_plans row Atlas's own trigger makes. */
 export async function createPlan(at: HqAirtable, db: Db, cfg: Config, body: any, actor: string): Promise<PressResult> {
   if (body?.confirm !== true) return refuse(400, 'confirm: true is required');
@@ -377,12 +388,15 @@ export async function createPlan(at: HqAirtable, db: Db, cfg: Config, body: any,
   const open = (await db.query(`SELECT id, state FROM campaign_plans WHERE ws_rec = ANY($1) AND state = ANY($2)`, [recs.map((r) => r.id), OPEN_STATES])).rows[0];
   if (open) return refuse(409, `${name} already has a plan being made (plan #${open.id}, ${PLAN_LABEL[open.state] ?? open.state}). Approve or stop it first.`);
   const note = String(body?.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  // Round 6 (Alex, 2026-11-28): "What should this campaign be about?" (optional). Atlas plans from it.
+  const brief = planBrief(body?.brief);
+  if (brief === null) return refuse(400, `Keep the brief under ${BRIEF_MAX.toLocaleString('en-US')} characters.`);
   const trigger = `hq:${main.id}:${new Date().toISOString().slice(0, 16)}`;
-  const id = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state) VALUES ($1,$2,$3,'planning') ON CONFLICT (trigger_key) DO NOTHING RETURNING id`, [trigger, main.id, name])).rows[0]?.id;
+  const id = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, brief) VALUES ($1,$2,$3,'planning',$4) ON CONFLICT (trigger_key) DO NOTHING RETURNING id`, [trigger, main.id, name, brief || null])).rows[0]?.id;
   if (!id) return refuse(409, 'A plan was just started for this client: wait a minute.');
-  await audit(db, actor, 'plan-create', main.id, { planId: Number(id), client: name, note });
+  await audit(db, actor, 'plan-create', main.id, { planId: Number(id), client: name, note, brief });
   const dr = dry(cfg, 'atlas.plan');
-  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `Atlas is planning ${name}'s next campaign (plan #${id}). Within a few minutes: the plan, the lead list and campaign records, Generate Filters, then the first-100 sample. Approval 1 comes to you.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
+  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `Atlas is planning ${name}'s next campaign (plan #${id})${brief ? ' from your brief' : ''}. Within a few minutes: the plan, the lead list and campaign records, Generate Filters, then the first-100 sample. Approval 1 comes to you.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
 }
 
 const PLAN_DECIDE: Record<string, { state: string; col: 'decision_rec' | 'decision2_rec'; verdict: 'approve' | 'reject'; done: string }> = {

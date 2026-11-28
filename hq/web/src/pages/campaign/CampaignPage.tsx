@@ -9,6 +9,7 @@
 // Copy: each email shown like an email (subject, body, then the signature the build adds), every
 // version of it, and what EmailBison gets (the spintax sequence fields) behind a toggle.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Readable } from '../../readable';
 import { api, type AtlasTakeR5, type CampaignAccountB3, type CampaignCenterR2, type CampaignDetailB3, type CopyR2 } from '../../api';
 import { Avatar, BackLink, Card, cx, ErrorBox, go, Icon, PageSkeleton, Pill, StatusDot, timeAgo } from '../../ui';
 import { Bar, NEED, Steps } from './bits';
@@ -202,7 +203,7 @@ function AtlasTakeCard({ take }: { take: AtlasTakeR5 }) {
         <Avatar name="Atlas" size="md" />
         <div className="min-w-0">
           <div className="text-sm font-semibold text-fg">Atlas's take</div>
-          <p className="mt-1 text-[15px] leading-6 text-fg-2">{take.text}</p>
+          <Readable text={take.text} className="mt-1 text-[15px] leading-6 text-fg-2" />
           <p className="mt-1.5 text-xs text-muted">{take.source}</p>
         </div>
       </div>

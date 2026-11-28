@@ -16,6 +16,7 @@ import {
 import { fixIt } from './fixIt.js';
 import { recentFires } from '../agents/fire.js';
 import { decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
+import { requestChanges, withFeedback } from './decisionFeedback.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
@@ -26,7 +27,8 @@ import { bisonStatsFrom, customResults, profitView, type BisonStatsFn } from './
 import { createSheetsClient, type SheetsClient } from '../providers/google.js';
 import { createXeroClient, type XeroClient } from '../providers/xero.js';
 import { PERIODS, type Period } from './clientDeals.js';
-import { readInvoice, XERO_ID, type FinanceDeps } from './finance.js';
+import { readInvoice, XERO_ID, PNL_SHEET_URL, writeExpense, _resetFinanceCache, type FinanceDeps, type SheetsWriter } from './finance.js';
+import { logActivity } from '../activity.js';
 import { PORTAL_SIGNUP_SENT, SIGNUP_SENT, addUser, googleSignUp, listUsers, manageUser, pendingCount, signUp } from './users.js';
 import { portalWrite, recentPortalWrites } from './portalWrites.js';
 import { forgotPassword, inviteSoftrUser, linkPortalUser, listSoftrUsers, makeSetupLink, portalGoogleNewUser, setPasswordWithToken, suggestedClient, updateOwnAccount } from './portalAccounts.js';
@@ -77,7 +79,7 @@ import { connectionsView } from './connections.js';
 export interface HqDeps {
   at?: HqAirtable; chatModel?: ChatModel; fetchImpl?: typeof fetch; webDir?: string;
   // Batch 2: read-only money sources for the owner's Clients screen (fakes in tests).
-  sheets?: Pick<SheetsClient, 'tab'>; xero?: Pick<XeroClient, 'get' | 'pages'>;
+  sheets?: Pick<SheetsClient, 'tab'> & Partial<Pick<SheetsClient, 'writeRanges' | 'batchUpdate' | 'meta'>>; xero?: Pick<XeroClient, 'get' | 'pages'>;
   /** Round 4: EmailBison workspace totals for a custom range (fake in tests). */
   bisonStats?: BisonStatsFn;
   // Batch 4a: Sales insights deps (Close, calendar; fakes in tests).
@@ -399,14 +401,22 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 404, { error: 'not found' }); return true;
       }
 
-      if (p === '/hq/api/today' && req.method === 'GET') { json(res, 200, await today(db, needAt(), user)); return true; }
+      if (p === '/hq/api/today' && req.method === 'GET') { json(res, 200, await today(db, needAt(), user, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl))); return true; }
 
       if (p === '/hq/api/decisions' && req.method === 'GET') {
-        const piles = groupByPile(await pendingDecisions(needAt()), owner);
+        const piles = groupByPile(await withFeedback(db, await pendingDecisions(needAt())), owner);
         json(res, 200, { piles, order: pilesFor(owner) });
         return true;
       }
-      let m = p.match(/^\/hq\/api\/decisions\/(rec[A-Za-z0-9]{14})$/);
+      // Request changes (round 6): Alex's notes go back to the agent that made the card (decisionFeedback.ts).
+      let m = p.match(/^\/hq\/api\/decisions\/(rec[A-Za-z0-9]{14})\/changes$/);
+      if (m && req.method === 'POST') {
+        const r = await requestChanges({ at: needAt(), db, cfg, user, owner }, m[1], await readJson(req, 20_000));
+        json(res, r.status, r.error ? { error: r.error } : { ok: true, routed: r.routed, note: r.note, closed: r.closed, feedback: r.feedback });
+        if (!r.error && r.routed !== 'task') await hqInstant(db, cfg, 'campaign'); // the re-plan / rewrite starts now
+        return true;
+      }
+      m = p.match(/^\/hq\/api\/decisions\/(rec[A-Za-z0-9]{14})$/);
       if (m && req.method === 'POST') {
         const b = await readJson(req);
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
@@ -486,6 +496,28 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!owner) { json(res, 403, { error: 'only the owner sees money' }); return true; }
         const r = await personalRoute(db, cfg, plaidFor(cfg, deps.fetchImpl), user, req.method ?? 'GET', p.slice('/hq/api/finances/personal'.length), write ? await readJson(req, 5_000) : {}, url.searchParams.get('refresh') === '1');
         json(res, r.status, r.body);
+        return true;
+      }
+      // Round 6: edit or add one P/L sheet expense line (personal or company). Owner only (money). Writes
+      // only that line's label + monthly cells of the sheet the page reads; never Xero, Plaid or a bank.
+      if (p === '/hq/api/finances/expenses' && req.method === 'POST') {
+        if (!owner) { json(res, 403, { error: 'only the owner sees money' }); return true; }
+        const sh = financeDeps().sheets as Partial<SheetsWriter> | undefined;
+        if (!sh?.tab || !sh.writeRanges || !sh.batchUpdate || !sh.meta) { json(res, 503, { error: `The P/L sheet cannot be written from this server: edit it in the sheet (${PNL_SHEET_URL}).` }); return true; }
+        const body = await readJson(req, 5_000);
+        let r: Awaited<ReturnType<typeof writeExpense>>;
+        try { r = await writeExpense(sh as SheetsWriter, body); } catch (e) {
+          json(res, 502, { error: `The P/L sheet refused the change: ${String((e as Error).message ?? e).replace(/\s+/g, ' ').slice(0, 160)}. Nothing else was changed; edit it in the sheet (${PNL_SHEET_URL}).` });
+          return true;
+        }
+        if (r.ok) {
+          _resetFinanceCache();
+          // The Activity Log is in Airtable, which members can open: no names or amounts there (money is owner-only).
+          await logActivity(cfg, { event: `P/L sheet ${r.added ? 'line added' : 'line edited'} in HQ (${body?.block === 'personal' ? 'personal' : 'company'} expenses)`, type: 'Step done', agent: 'Alex',
+            details: `By ${user.name} on Finances. Sheet row ${r.line?.row ?? '?'}. Names and amounts are kept out of this log (money is owner-only); see the P/L sheet.${r.warning ? ` ${r.warning}` : ''}` }, at);
+        }
+        const { status, ...rest } = r;
+        json(res, status, rest);
         return true;
       }
       // Round 5: one open client invoice in detail (Xero, read only: one GET). Owner only.
@@ -770,7 +802,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, { conversations: await agentConversations(db, user, { agent: a, limit: Number(url.searchParams.get('limit')) || 80 }) });
         return true;
       }
-      m = p.match(/^\/hq\/api\/team\/conversations\/(ask|handoff)-(\d{1,12})$/);
+      m = p.match(/^\/hq\/api\/team\/conversations\/(ask|handoff|pass)-(\d{1,12})$/);
       if (m && req.method === 'GET') {
         const x = await agentConversation(db, user, `${m[1]}-${m[2]}`);
         if (!x) json(res, 404, { error: 'not found' }); else json(res, 200, x);
@@ -1006,7 +1038,7 @@ function needExtras(db: Db, at: HqAirtable): NeedExtras {
  * scorecard, Ada's brief, the team check (what each agent did in 24 h; decisions are not repeated
  * there) and the latest reports.
  */
-async function today(db: Db, at: HqAirtable, user: HqUser) {
+async function today(db: Db, at: HqAirtable, user: HqUser, stats: BisonStatsFn) {
   const owner = user.role === 'owner';
   const visible = AGENT_NAMES.filter((a) => canTalkTo(user, a));
   const [decisions, health, brief, recent] = await Promise.all([
@@ -1022,7 +1054,7 @@ async function today(db: Db, at: HqAirtable, user: HqUser) {
     if (t) { const [first, ...rest] = t.split('\n'); briefOut = { title: first.replace(/\*/g, ''), body: slackToMarkdown(rest.join('\n')), created: new Date(j.updated_at).toISOString(), dryRun: j.dry_run }; }
   }
   const piles = groupByPile(decisions, owner);
-  const [needs, blocks] = await Promise.all([loadNeeds(db, at, user, { decisions, extras: needExtras(db, at) }), todayBlocks(at, db, visible)]);
+  const [needs, blocks] = await Promise.all([loadNeeds(db, at, user, { decisions, extras: needExtras(db, at) }), todayBlocks(at, db, visible, Date.now(), stats)]);
   return {
     user: publicUser(user),
     ...(owner ? { signups: await pendingCount(db) } : {}),

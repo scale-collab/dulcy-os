@@ -167,6 +167,15 @@ export function VerificationTab({ client, refresh }: { client: string; refresh: 
     <div className="space-y-4">
       <Select label="Bounces from" value={String(days)} onChange={(v) => setDays(Number(v))} options={d.periods.map((p) => ({ value: String(p), label: `Bounces: ${PERIOD_LABEL[p]?.toLowerCase() ?? `${p} days`}` }))} />
       <Conclusion c={d.conclusion} />
+      {d.results && d.results.total > 0 && (
+        <Card className="flex flex-wrap items-center gap-x-6 gap-y-2 p-4" aria-label="Verify results">
+          <div className="min-w-0"><div className="text-xs font-medium text-muted">Verify results</div><div className="tabular text-sm text-fg-2">{d.results.total.toLocaleString('en-US')} emails checked · {d.results.lists} list{d.results.lists === 1 ? '' : 's'}</div></div>
+          <div className="tabular text-sm"><span className="font-semibold text-good">{d.results.good.toLocaleString('en-US')} good</span> <span className="text-muted">({d.results.goodRate ?? 0}%)</span></div>
+          <div className="tabular text-sm"><span className="font-semibold text-warn">{d.results.risky.toLocaleString('en-US')} risky</span> <span className="text-muted">({d.results.riskyRate ?? 0}%, catch-all included)</span></div>
+          <div className="tabular text-sm"><span className="font-semibold text-bad">{d.results.bad.toLocaleString('en-US')} bad</span> <span className="text-muted">({d.results.badRate ?? 0}%)</span></div>
+          {d.results.notRun > 0 && <div className="text-xs text-muted">{d.results.notRun} list{d.results.notRun === 1 ? '' : 's'} with no Verify result</div>}
+        </Card>
+      )}
       {d.totals.length > 0 && (
         <Card className="overflow-x-auto p-0">
           <table className="sticky-first w-full min-w-[520px] text-left text-sm">
@@ -185,7 +194,7 @@ export function VerificationTab({ client, refresh }: { client: string; refresh: 
           {d.campaigns.map((c) => (
             <li key={c.id}>
               <Card className={cx('h-full p-4', c.verdict === 'problem' && 'border-bad-line')}>
-                <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="break-words text-[15px] font-semibold text-fg">{c.name}</div><div className="text-xs text-muted">{c.client} · {c.contacted.toLocaleString('en-US')} contacted · bounce {c.bounce}%</div></div><Pill tone={VERDICT[c.verdict].tone}>{VERDICT[c.verdict].label}</Pill></div>
+                <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="break-words text-[15px] font-semibold text-fg">{c.name}</div><div className="text-xs text-muted">{c.client} · {c.contacted.toLocaleString('en-US')} contacted · bounce {c.bounce}%{c.bisonBounced != null && c.bisonBounced > c.bounces ? ` (${c.bisonBounced.toLocaleString('en-US')} bounced in EmailBison; ${c.bounces.toLocaleString('en-US')} with a notice in this period)` : ''}</div></div><Pill tone={VERDICT[c.verdict].tone}>{VERDICT[c.verdict].label}</Pill></div>
                 <p className="mt-2 text-sm text-fg-2">{c.line}</p>
                 {c.cohorts.length > 0 && (
                   <ul className="mt-2 space-y-1 text-xs">

@@ -3,7 +3,7 @@
 // words, and the founder items in "Needs you" (sales calls today, clients at risk).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agencyRate, agentDay, campaignGroups, campaignHow, eventKind, scorecard, slashDay, weekSpans, type HowRow } from '../src/hq/today.js';
+import { agencyRate, agentDay, campaignGroups, campaignHow, eventKind, scorecard, slashDay, weekSent, weekSpans, type HowRow } from '../src/hq/today.js';
 import { aggregateNeeds } from '../src/hq/needs.js';
 import type { CampaignRow } from '../src/hq/campaigns.js';
 
@@ -52,11 +52,46 @@ test('weekly scorecard: Monday to today vs the same days last week, dates with s
     { status: 'Not Interested', repliedAt: '2026-11-25T15:00:00Z', bookedAt: '' },
     { status: 'Interested', repliedAt: '2026-11-17T15:00:00Z', bookedAt: '2026-11-18T15:00:00Z' },
     { status: 'Interested', repliedAt: '2026-11-21T15:00:00Z', bookedAt: '' }, // Saturday last week: after the same days
-  ], [{ date: '2026-11-24', sent: 300 }, { date: '2026-11-26', sent: 250 }, { date: '2026-11-17', sent: 400 }, { date: '2026-11-22', sent: 99 }], now);
+  ], { thisWeek: 550, lastWeek: 400, note: 'Emails sent: EmailBison' }, now);
   assert.deepEqual([s.thisWeek.interested, s.thisWeek.booked, s.thisWeek.sent], [2, 1, 550]);
   assert.deepEqual([s.lastWeek.interested, s.lastWeek.booked, s.lastWeek.sent], [1, 1, 400]);
-  assert.equal(scorecard([], null, now).thisWeek.sent, null, 'emails sent UNKNOWN when Email Analytics cannot be read');
+  assert.equal(scorecard([], null, now).thisWeek.sent, null, 'emails sent UNKNOWN (?) when EmailBison cannot be read, never 0');
   assert.equal(slashDay('2026-11-07'), '11/7');
+});
+
+// Round 6 bug (Alex 2026-11-28: "This week: 0 emails sent"). Today summed Airtable "Email Analytics" rows
+// for Monday→today, but that table's last row is dated 2026-08-14 (its n8n flow stopped writing), so
+// every week came to 0. Emails sent now come from EmailBison's workspace totals for the same days.
+test('emails sent this week: EmailBison totals Monday→today (New York), not the stale Email Analytics rows', async () => {
+  // The old way, reproduced: daily rows that stop in August add up to 0 for this week.
+  const now = Date.parse('2026-11-28T17:00:00Z'); // Saturday noon, New York
+  const w = weekSpans(now);
+  const staleRows = [{ date: '2026-08-13', sent: 277 }, { date: '2026-08-14', sent: 207 }];
+  assert.equal(staleRows.filter((x) => x.date >= w.thisWeek.from && x.date <= w.thisWeek.to).reduce((a, x) => a + x.sent, 0), 0, 'the bug: 0 sent');
+
+  // The fix: one EmailBison call per workspace and span, both days included.
+  const asked: string[] = [];
+  const sentBy: Record<string, number> = { '2|2026-11-23|2026-11-28': 1200, '66|2026-11-23|2026-11-28': 3400, '2|2026-11-16|2026-11-21': 1000, '66|2026-11-16|2026-11-21': 3000 };
+  const stats = async (team: number, from: string, to: string) => { asked.push(`${team}|${from}|${to}`); return { sent: sentBy[`${team}|${from}|${to}`] ?? 0, contacted: 0, replies: 0, interested: 0, bounced: 0 }; };
+  const r = await weekSent([2, 66, 66], stats, now);
+  assert.deepEqual([r.thisWeek, r.lastWeek], [4600, 4000]);
+  assert.deepEqual(asked, ['2|2026-11-23|2026-11-28', '2|2026-11-16|2026-11-21', '66|2026-11-23|2026-11-28', '66|2026-11-16|2026-11-21'], 'each workspace once, one after another');
+  assert.match(r.note, /EmailBison, 2 workspaces/);
+  assert.equal(scorecard([], r, now).thisWeek.sent, 4600);
+
+  // Monday boundary in New York: Sunday 11 PM New York is still last week (UTC is already Monday).
+  const sunNight = Date.parse('2026-11-23T04:00:00Z');
+  assert.deepEqual([weekSpans(sunNight).thisWeek.from, weekSpans(sunNight).thisWeek.to], ['2026-11-16', '2026-11-22']);
+  const monMorning = Date.parse('2026-11-23T05:30:00Z'); // 12:30 AM Monday, New York
+  assert.deepEqual([weekSpans(monMorning).thisWeek.from, weekSpans(monMorning).thisWeek.to], ['2026-11-23', '2026-11-23']);
+
+  // A workspace that fails is left out and named; all failing = unknown, never 0.
+  const half = await weekSent([2, 66], async (team, from, to) => { if (team === 66) throw new Error('down'); return stats(team, from, to); }, now);
+  assert.deepEqual([half.thisWeek, half.lastWeek], [1200, 1000]);
+  assert.match(half.note, /1 of 2 workspaces not read \(66\)/);
+  const none = await weekSent([2], async () => { throw new Error('down'); }, now);
+  assert.deepEqual([none.thisWeek, none.lastWeek], [null, null]);
+  assert.deepEqual((await weekSent([], stats, now)).thisWeek, null);
 });
 
 test('what each agent did in 24 h, in plain words; engine steps count for Atlas', () => {

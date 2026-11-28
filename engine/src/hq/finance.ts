@@ -6,7 +6,7 @@
 //     card debts across accounts. Round 5: the personal expense lines ("Home" block) are read out
 //     too, for Finances → Personal and Both (owner only). Nothing else of the tab leaves the server.
 // Members never reach this: the route answers 403 and the client list strips every money key.
-import type { SheetsClient } from '../providers/google.js';
+import { columnLetter, type SheetsClient } from '../providers/google.js';
 import type { XeroClient } from '../providers/xero.js';
 import { etYmd, parsePnl, xeroDate } from '../agents/ledger.js';
 import type { DealLine } from './clientDeals.js';
@@ -17,10 +17,15 @@ export const FINANCE_CACHE_MS = 5 * 60_000;
 
 export interface BillingLine { name: string; day: string; monthly: number; perCall: number; processor: string }
 export interface CardDebt { card: string; dueDate: string; statement: number; balance: number; minimum: number; available: number | null; apr: string }
-/** One personal expense line of the P/L sheet: amount = the monthly figure the sheet counts (column C). */
-export interface PersonalExpense { name: string; amount: number | null; note: string; aside: number | null }
+/**
+ * One expense line of the P/L sheet: amount = the monthly figure the sheet counts (column C).
+ * row = its 1-based sheet row (Round 6: HQ edits the line in place, checked against its name first).
+ */
+export interface PersonalExpense { name: string; amount: number | null; note: string; aside: number | null; row?: number }
 export interface PersonalExpenses {
   lines: PersonalExpense[];
+  /** 1-based sheet row of the block's total (the blank-label row under the list); null = none found. */
+  totalRow?: number | null;
   /** The sheet's own total of the block (blank-label row under it), else the sum of the counted lines. */
   total: number; totalFrom: 'sheet' | 'sum';
   /** Lines with a figure only beside the amount column (not in the sheet's total), e.g. paused savings. */
@@ -28,7 +33,13 @@ export interface PersonalExpenses {
   /** The card breakdown under the block ("which card pays these"), when the sheet has one. */
   paidWith: { name: string; amount: number }[];
 }
-export interface PnlSheet { billing: BillingLine[]; cards: CardDebt[]; cardTotals: { statement: number; balance: number; minimum: number }; personal?: PersonalExpenses | null }
+/**
+ * Round 6 (Alex 2026-11-28: "where are the rest of the numbers?"): the company's monthly costs the P/L
+ * sheet keeps under the personal block (tools, payroll, leads), down to its "TOTAL MONTHLY" row, and
+ * the sheet's own split under it (Client Operations, Business Operations).
+ */
+export interface CompanyExpenses { lines: PersonalExpense[]; total: number; totalFrom: 'sheet' | 'sum'; totalRow: number | null; asideTotal: number; parts: { name: string; amount: number }[] }
+export interface PnlSheet { billing: BillingLine[]; cards: CardDebt[]; cardTotals: { statement: number; balance: number; minimum: number }; personal?: PersonalExpenses | null; company?: CompanyExpenses | null }
 
 /** "$1,500.00", "-$1,664.26", "2000", " $ 120.00 " → a number; blank → null. */
 export function money(x: unknown): number | null {
@@ -79,7 +90,7 @@ export function parsePnlSheet(rows: string[][]): PnlSheet {
     }
   }
   const sum = (k: 'statement' | 'balance' | 'minimum') => Math.round(cards.reduce((a, c) => a + c[k], 0) * 100) / 100;
-  return { billing, cards, cardTotals: { statement: sum('statement'), balance: sum('balance'), minimum: sum('minimum') }, personal: parsePersonalExpenses(rows) };
+  return { billing, cards, cardTotals: { statement: sum('statement'), balance: sum('balance'), minimum: sum('minimum') }, personal: parsePersonalExpenses(rows), company: parseCompanyExpenses(rows) };
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -92,16 +103,20 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
  * blank label. The left-most column (due days, phone numbers) is never read out. Pure.
  */
 export function parsePersonalExpenses(rows: string[][]): PersonalExpenses | null {
+  return personalBlock(rows)?.expenses ?? null;
+}
+/** The personal block, where it ends (0-based row after it) and its label / amount / note columns. Pure. */
+function personalBlock(rows: string[][]): { expenses: PersonalExpenses; end: number; L: number; A: number; N: number } | null {
   const h = findHeader(rows, /^home$/i);
   if (!h) return null;
   const L = h.c + 1, A = h.c + 2, N = h.c + 3;
-  const lines: PersonalExpense[] = []; let total: number | null = null; let r = h.r;
+  const lines: PersonalExpense[] = []; let total: number | null = null; let totalRow: number | null = null; let r = h.r;
   for (; r < Math.min(rows.length, h.r + 80); r++) {
     const name = cell(rows, r, L); const amount = money(cell(rows, r, A)); const noteRaw = cell(rows, r, N);
-    if (!name) { if (amount !== null) { total = amount; r++; } break; }
+    if (!name) { if (amount !== null) { total = amount; totalRow = r + 1; r++; } break; }
     const asideN = amount === null ? money(noteRaw) : null;
     if (amount === null && asideN === null) continue; // a label with no figure
-    lines.push({ name, amount, note: asideN === null ? noteRaw.slice(0, 60) : '', aside: asideN });
+    lines.push({ name, amount, note: asideN === null ? noteRaw.slice(0, 60) : '', aside: asideN, row: r + 1 });
   }
   const paidWith: { name: string; amount: number }[] = [];
   let blanks = 0;
@@ -111,7 +126,105 @@ export function parsePersonalExpenses(rows: string[][]): PersonalExpenses | null
     if (amount !== null) paidWith.push({ name, amount: r2(amount) });
   }
   const counted = r2(lines.reduce((a, l) => a + (l.amount ?? 0), 0));
-  return { lines, total: total ?? counted, totalFrom: total === null ? 'sum' : 'sheet', asideTotal: r2(lines.reduce((a, l) => a + (l.aside ?? 0), 0)), paidWith };
+  return { expenses: { lines, total: total ?? counted, totalFrom: total === null ? 'sum' : 'sheet', totalRow, asideTotal: r2(lines.reduce((a, l) => a + (l.aside ?? 0), 0)), paidWith }, end: r, L, A, N };
+}
+
+/**
+ * Round 6: the company block under the personal one, in the same columns (label | monthly | note):
+ * every labelled row with a figure, from the end of the personal block down to the "TOTAL MONTHLY"
+ * row (blank and label-only rows inside it are skipped; they do not end it). The total is that row's
+ * amount; under it, the sheet's own split rows (label + amount) until the first blank label. No
+ * "TOTAL MONTHLY" row = no company block (null). The left-most column is never read out. Pure.
+ */
+export function parseCompanyExpenses(rows: string[][]): CompanyExpenses | null {
+  const p = personalBlock(rows);
+  if (!p) return null;
+  const { L, A, N } = p;
+  let t = -1;
+  for (let r = p.end; r < Math.min(rows.length, p.end + 200); r++) if (/^total monthly$/i.test(cell(rows, r, L))) { t = r; break; }
+  if (t < 0) return null;
+  const lines: PersonalExpense[] = [];
+  for (let r = p.end; r < t; r++) {
+    const name = cell(rows, r, L); if (!name) continue;
+    const amount = money(cell(rows, r, A)); const noteRaw = cell(rows, r, N);
+    const asideN = amount === null ? money(noteRaw) : null;
+    if (amount === null && asideN === null) continue;
+    // Only short notes are read out (a link or pasted plan terms is not).
+    const note = asideN === null && !/https?:\/\//i.test(noteRaw) ? noteRaw.slice(0, 60) : '';
+    lines.push({ name, amount, note, aside: asideN, row: r + 1 });
+  }
+  const parts: { name: string; amount: number }[] = [];
+  for (let r = t + 1; r < Math.min(rows.length, t + 6); r++) {
+    const name = cell(rows, r, L); const amount = money(cell(rows, r, A));
+    if (!name || amount === null) break;
+    parts.push({ name, amount: r2(amount) });
+  }
+  const sheetTotal = money(cell(rows, t, A));
+  const counted = r2(lines.reduce((a, l) => a + (l.amount ?? 0), 0));
+  return { lines, total: sheetTotal ?? counted, totalFrom: sheetTotal === null ? 'sum' : 'sheet', totalRow: t + 1, asideTotal: r2(lines.reduce((a, l) => a + (l.aside ?? 0), 0)), parts };
+}
+
+// ---------- Round 6: edit and add P/L sheet expense lines from HQ (owner only, checked in the route) ----------
+// The page reads the P/L sheet, so HQ writes the same cells: a line's label and its monthly amount
+// (the two cells HQ shows), nothing else. A new line is a new row inserted just above the block's last
+// row, so it falls inside the sheet's own SUM range and the total counts it. Xero (company costs from
+// the books), Plaid and the bank are never written: those say "edit in Xero" with a link.
+export type ExpenseBlock = 'personal' | 'company';
+export type SheetsWriter = Pick<SheetsClient, 'tab' | 'writeRanges' | 'batchUpdate' | 'meta'>;
+export const PNL_SHEET_URL = `https://docs.google.com/spreadsheets/d/${PNL_SHEET_ID}/edit`;
+export const XERO_URL = 'https://go.xero.com/Dashboard/';
+const blockOf = (sheet: PnlSheet, b: ExpenseBlock) => (b === 'personal' ? sheet.personal : sheet.company) ?? null;
+export interface CleanExpense { block: ExpenseBlock; row: number | null; expectName: string; name: string; amount: number }
+/** Checks one write's input: the clean name and amount, or the error line. Pure. */
+export function checkExpense(x: any): { error: string } | CleanExpense {
+  const block: ExpenseBlock | null = x?.block === 'personal' || x?.block === 'company' ? x.block : null;
+  if (!block) return { error: 'personal or company?' };
+  const name = String(x?.name ?? '').replace(/\s+/g, ' ').trim();
+  if (!name || name.length > 80) return { error: 'a name for the line, up to 80 characters' };
+  if (/^[=+\-@]/.test(name)) return { error: 'the name cannot start with = + - or @' };
+  const amount = typeof x?.amount === 'number' ? x.amount : Number(String(x?.amount ?? '').replace(/[\s$,]/g, ''));
+  if (String(x?.amount ?? '').trim() === '' || !Number.isFinite(amount) || amount < 0 || amount >= 1_000_000) return { error: 'the monthly amount: a number from 0 to 999,999.99' };
+  const row = x?.row === undefined || x?.row === null ? null : Number(x.row);
+  if (row !== null && !(Number.isInteger(row) && row >= 1 && row <= 5000)) return { error: 'which row?' };
+  return { block, row, expectName: String(x?.expectName ?? '').trim(), name, amount: r2(amount) };
+}
+export interface ExpenseResult { status: number; error?: string; ok?: boolean; added?: boolean; line?: PersonalExpense; total?: number; warning?: string }
+/**
+ * Edit one line (row + the name it has now, so a sheet that moved since it was read is refused) or add
+ * a line (no row). Reads the tab fresh, writes, reads it again to check the sheet's total moved by the
+ * change. Never throws for bad input (Google errors do throw: the route turns them into one line).
+ */
+export async function writeExpense(sheets: SheetsWriter, body: any): Promise<ExpenseResult> {
+  const c = checkExpense(body);
+  if ('error' in c) return { status: 400, error: c.error };
+  const rows = await sheets.tab(PNL_SHEET_ID, PNL_TAB);
+  const p = personalBlock(rows);
+  const blk = blockOf(parsePnlSheet(rows), c.block);
+  if (!blk || !p) return { status: 409, error: `No ${c.block} expense list found on the P/L sheet: edit it in the sheet.` };
+  const L = columnLetter(p.L), A = columnLetter(p.A);
+  const q = `'${PNL_TAB.replace(/'/g, "''")}'`;
+  let row: number; let delta: number;
+  if (c.row !== null) {
+    const old = blk.lines.find((l) => l.row === c.row);
+    if (!old || (c.expectName && old.name !== c.expectName)) return { status: 409, error: 'The sheet changed since this page read it. Refresh and try again.' };
+    row = c.row; delta = c.amount - (old.amount ?? 0);
+  } else {
+    if (!blk.totalRow || blk.totalRow < 3) return { status: 409, error: 'The list has no total row to add above: add the line in the sheet.' };
+    const tabId = (await sheets.meta(PNL_SHEET_ID)).sheets.map((x) => x.properties).find((x) => x.title === PNL_TAB)?.sheetId;
+    if (tabId === undefined) return { status: 409, error: `No "${PNL_TAB}" tab on the P/L sheet.` };
+    // Insert above the list's last row (still inside the SUM range), with the row above's look (currency format).
+    const at = blk.totalRow - 2; // 0-based index of the row just above the total
+    await sheets.batchUpdate(PNL_SHEET_ID, [{ insertDimension: { range: { sheetId: tabId, dimension: 'ROWS', startIndex: at, endIndex: at + 1 }, inheritFromBefore: true } }]);
+    row = at + 1; delta = c.amount;
+  }
+  await sheets.writeRanges(PNL_SHEET_ID, [{ range: `${q}!${L}${row}:${A}${row}`, values: [[c.name, c.amount]] }]);
+  const after = blockOf(parsePnlSheet(await sheets.tab(PNL_SHEET_ID, PNL_TAB)), c.block);
+  const line = after?.lines.find((l) => l.row === row && l.name === c.name);
+  if (!after || !line) return { status: 200, ok: true, added: c.row === null, warning: 'Written, but the line was not found when the sheet was read back: check the sheet.' };
+  const moved = r2(after.total - blk.total);
+  const warning = blk.totalFrom === 'sheet' && Math.abs(moved - r2(delta)) > 0.01
+    ? `Written, but the sheet's total moved by ${moved.toFixed(2)} instead of ${r2(delta).toFixed(2)}: check the total formula in the sheet.` : undefined;
+  return { status: 200, ok: true, added: c.row === null, line, total: after.total, ...(warning ? { warning } : {}) };
 }
 
 /** Billing lines grouped by client key (aliases resolved), for dealFor(). Pure. */
@@ -178,7 +291,7 @@ export async function readXeroMoney(x: Pick<XeroClient, 'get' | 'pages'>, now: D
   };
 }
 
-export interface FinanceDeps { sheets?: Pick<SheetsClient, 'tab'>; xero?: Pick<XeroClient, 'get' | 'pages'> }
+export interface FinanceDeps { sheets?: Pick<SheetsClient, 'tab'> & Partial<Pick<SheetsClient, 'writeRanges' | 'batchUpdate' | 'meta'>>; xero?: Pick<XeroClient, 'get' | 'pages'> }
 export interface Finance { sheet: PnlSheet | null; xero: XeroMoney | null; errors: string[]; readAt: string }
 let cache: { at: number; data: Promise<Finance> } | null = null;
 export function _resetFinanceCache() { cache = null; }
@@ -274,6 +387,9 @@ export interface FinancesView {
     cards: CardDebt[] | null; cardTotals: PnlSheet['cardTotals'] | null;
   };
   personal: { cards: KeyedCard[] | null; cardTotals: PnlSheet['cardTotals'] | null; expenses: PersonalExpenses | null };
+  /** Round 6: the P/L sheet's company cost lines (editable from HQ) and where each source is edited. */
+  companyExpenses: CompanyExpenses | null;
+  edit: { sheet: boolean; sheetUrl: string; xeroUrl: string; note: string };
   /** Round 5: Company + Personal, this month so far and last month. */
   both: { months: Leftover[]; notCounted: string[] };
   sources: { income: string; cards: string; personalRule: string; expenses: string };
@@ -286,7 +402,7 @@ export const NOT_COUNTED = [
   'Coming up: costs beside the list in the P/L sheet (e.g. HOA, health insurance, paused savings) are not paid yet, so they are not counted until you start paying them (Alex 2026-11-28).',
 ];
 /** GET /finances (owner only, checked in the route). Pure. */
-export function financesView(fin: Finance, mrr: number): FinancesView {
+export function financesView(fin: Finance, mrr: number, opts: { canWriteSheet?: boolean } = {}): FinancesView {
   const x = fin.xero;
   const split = fin.sheet ? splitCards(fin.sheet.cards) : null;
   const expenses = fin.sheet?.personal ?? null;
@@ -300,6 +416,11 @@ export function financesView(fin: Finance, mrr: number): FinancesView {
       cards: split ? split.company : null, cardTotals: split ? split.companyTotals : null,
     },
     personal: { cards: split ? split.personal : null, cardTotals: split ? split.personalTotals : null, expenses },
+    companyExpenses: fin.sheet?.company ?? null,
+    edit: {
+      sheet: !!opts.canWriteSheet && !!fin.sheet, sheetUrl: PNL_SHEET_URL, xeroUrl: XERO_URL,
+      note: 'Expense lines (personal and company) are the P/L sheet: edit or add them here and HQ writes the sheet. Xero costs come from the books: edit them in Xero. Accounts linked with Plaid are read only.',
+    },
     both: {
       months: months ? months.map((m) => leftover(m, personalMonthly)) : [leftover(null, personalMonthly, 'This month so far'), leftover(null, personalMonthly, 'Last month')],
       notCounted: NOT_COUNTED,

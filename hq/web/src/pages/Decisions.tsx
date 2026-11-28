@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type Client, type Decision, type Pile, type User } from '../api';
+import { api, type Client, type Decision, type DecisionFeedback, type Pile, type User } from '../api';
 import { ClientPicker, rememberedClient, type ClientOption } from '../clientPicker';
 import { findPlaceholders } from '../placeholders';
 import { Avatar, BackLink, Button, Card, clientKey, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, Label, Marked, PageSkeleton, PageTitle, Pill, Progress, setCount, showToast, timeAgo } from '../ui';
+import { Readable } from '../readable';
 
 // The piles (Alex, 2026-11-27): no "Other". Money and Content are owner-only (the server leaves them out for members).
 const PILES: { key: Pile; who: string; icon: string }[] = [
@@ -15,8 +16,9 @@ const PILES: { key: Pile; who: string; icon: string }[] = [
   { key: 'Money', who: 'Ledger', icon: 'dollar' },
   { key: 'Content', who: 'Sienna', icon: 'film' },
 ];
-type Outcome = 'approved' | 'rejected' | 'skipped';
-type Verdict = 'approve' | 'reject' | 'edited';
+type Outcome = 'approved' | 'rejected' | 'skipped' | 'changes';
+type Verdict = 'approve' | 'reject' | 'edited' | 'changes';
+interface ChangesAnswer { ok: true; routed: 'plan' | 'copy' | 'task'; note: string; closed: boolean; feedback: DecisionFeedback }
 /** How long a Reject waits before it is saved, so Undo is free (nothing is sent by a reject). */
 const UNDO_MS = 6000;
 
@@ -31,12 +33,12 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const [later, setLater] = useState<string[]>([]);
   const [cursor, setCursor] = useState(0);
   const [decided, setDecided] = useState<string[]>([]);
-  const [stats, setStats] = useState({ approved: 0, rejected: 0, skipped: 0 });
+  const [stats, setStats] = useState({ approved: 0, rejected: 0, skipped: 0, changes: 0 });
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [pick, setPick] = useState(() => rememberedClient('decisions', client));
   const load = useCallback(() => { setError(''); api<{ piles: Record<string, Decision[]>; order: Pile[] }>('/decisions').then((x) => { setData(x); setDecided([]); }).catch((e) => setError(e.message)); }, []);
   useEffect(load, [load]);
-  useEffect(() => { setHandled([]); setLater([]); setCursor(0); setStats({ approved: 0, rejected: 0, skipped: 0 }); }, [pile, client]);
+  useEffect(() => { setHandled([]); setLater([]); setCursor(0); setStats({ approved: 0, rejected: 0, skipped: 0, changes: 0 }); }, [pile, client]);
   // The client dropdown: active clients only (the Clients API answers active ones).
   useEffect(() => { api<{ clients: Client[] }>('/clients').then((r) => setClients(r.clients.filter((c) => c.active).map((c) => ({ key: c.key, name: c.name })))).catch(() => setClients([])); }, []);
   useEffect(() => { if (pile) setPick(client ?? ''); }, [pile, client]);
@@ -118,7 +120,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const changeClient = (k: string) => go(`decisions/${deck}${k ? `/${k}` : ''}`);
 
   if (!current) {
-    const any = stats.approved + stats.rejected + stats.skipped > 0;
+    const any = stats.approved + stats.rejected + stats.skipped + stats.changes > 0;
     return (
       <div className="mx-auto max-w-2xl">
         {back}
@@ -130,6 +132,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
             <div className="mt-5 flex flex-wrap justify-center gap-2 anim-in">
               <Pill tone="good" icon="check" className="px-3 py-1 text-sm">{stats.approved} approved</Pill>
               <Pill tone="bad" icon="x" className="px-3 py-1 text-sm">{stats.rejected} rejected</Pill>
+              {stats.changes > 0 && <Pill tone="info" icon="pen" className="px-3 py-1 text-sm">{stats.changes} sent back with changes</Pill>}
               <Pill icon="clock" className="px-3 py-1 text-sm">{stats.skipped} later</Pill>
             </div>
           )}
@@ -163,6 +166,23 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   /** Approve / send: saved now, the toast says what happens next. Reject: the card leaves at once and is saved after the Undo window. */
   const decide = async (d: Decision, verdict: Verdict | 'skip', text?: string): Promise<boolean> => {
     flush();
+    if (verdict === 'changes') {
+      // Request changes (round 6): Alex's notes go back to the agent. A plan or copy card closes (a
+      // revised card comes back); any other card stays here with the notes on it.
+      try {
+        const r = await api<ChangesAnswer>(`/decisions/${d.id}/changes`, { body: { text } });
+        if (r.closed) leave(d.id, 'changes');
+        else {
+          setData((x) => x && { ...x, piles: Object.fromEntries(Object.entries(x.piles).map(([k, v]) => [k, v.map((c) => (c.id === d.id ? { ...c, feedback: [...(c.feedback ?? []), r.feedback] } : c))])) });
+          setStats((s) => ({ ...s, changes: s.changes + 1 }));
+        }
+        showToast({ tone: 'good', text: r.note, ms: 8000 });
+        return true;
+      } catch (e) {
+        showToast({ tone: 'bad', text: `Not sent: ${(e as Error).message}`, ms: 8000 });
+        return false;
+      }
+    }
     if (verdict === 'skip') {
       leave(d.id, 'skipped');
       showToast({ text: queue.length > 1 ? 'Moved to the back of the queue. Nothing was decided.' : 'Kept for later. Nothing was decided.', undo: () => comeBack(d.id, 'skipped') });
@@ -210,6 +230,12 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
   const [more, setMore] = useState(false);
   const [draft, setDraft] = useState(d.fix);
   const box = useRef<HTMLTextAreaElement>(null);
+  // Request changes (round 6): a text box on every card except Echo's replies (those have "Your reply").
+  const canChange = !d.isReply;
+  const [changing, setChanging] = useState(false);
+  const [notes, setNotes] = useState('');
+  const notesBox = useRef<HTMLTextAreaElement>(null);
+  const openChanges = useCallback(() => { setChanging(true); setError(''); window.setTimeout(() => { notesBox.current?.focus(); notesBox.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 30); }, []);
   const edited = d.isReply && draft.trim() !== d.fix.trim();
   // Placeholder guard: what would go out must have no "[link]", "{{first_name}}", "<insert …>".
   const sends = d.isReply || d.action === 'Send Reply';
@@ -220,12 +246,20 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
 
   const send = useCallback(async (verdict: Verdict | 'skip') => {
     if (busy) return;
+    if (verdict === 'changes') {
+      if (notes.trim().length < 3) { setError('Write what should change first.'); notesBox.current?.focus(); return; }
+      setBusy(true); setError('');
+      const ok = await decide(d, 'changes', notes.trim());
+      setBusy(false);
+      if (ok) { setNotes(''); setChanging(false); }
+      return;
+    }
     if ((verdict === 'approve' || verdict === 'edited') && blocked) { setError(`Replace ${holes.length === 1 ? 'this' : 'these'} before sending: ${holes.join(', ')}`); return; }
     if (verdict === 'edited' && !draft.trim()) { setError('The reply is empty.'); return; }
     setBusy(true); setError('');
     const ok = await decide(d, verdict, verdict === 'edited' ? draft : undefined);
     if (!ok) setBusy(false);
-  }, [busy, blocked, holes, draft, decide, d]);
+  }, [busy, blocked, holes, draft, decide, d, notes]);
 
   const editNow = useCallback((select?: string) => {
     const t = box.current;
@@ -248,10 +282,11 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
       else if (k === 's') void send('skip');
       else if (k === 'a') void send(edited ? 'edited' : 'approve');
       else if (k === 'e' && d.isReply && d.canEdit) { e.preventDefault(); editNow(holes[0]); }
+      else if (k === 'c' && canChange) { e.preventDefault(); openChanges(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [send, edited, d.isReply, d.canEdit, editNow, holes, onMove]);
+  }, [send, edited, d.isReply, d.canEdit, editNow, holes, onMove, canChange, openChanges]);
 
   return (
     <>
@@ -325,6 +360,31 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
             </div>
           )}
 
+          {!!d.feedback?.length && <FeedbackList items={d.feedback} agent={d.agent || 'Ada'} />}
+
+          {canChange && (
+            <div className="mt-5">
+              {!changing ? (
+                <button onClick={openChanges} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line-strong px-4 text-[15px] font-semibold text-fg-2 transition hover:border-accent hover:text-fg sm:w-auto">
+                  <Icon name="pen" size={16} />Request changes<span className="hidden md:inline-flex"><Kbd>C</Kbd></span>
+                </button>
+              ) : (
+                <div className="rounded-2xl border-2 border-accent/50 bg-surface p-3 shadow-card anim-fade">
+                  <label htmlFor={`changes-${d.id}`} className="block text-sm font-semibold text-fg">What should {d.agent || 'Ada'} change?</label>
+                  <p className="mt-0.5 text-xs text-muted">{changesHint(d)}</p>
+                  <textarea id={`changes-${d.id}`} ref={notesBox} value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} maxLength={4000}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send('changes'); } }}
+                    placeholder="e.g. Only US companies with 11-50 staff; lead with the missed-calls angle."
+                    className="mt-2 w-full resize-y rounded-xl border border-line-strong bg-surface px-3.5 py-3 text-base leading-relaxed text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" />
+                  <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                    <Button disabled={busy} onClick={() => { setChanging(false); setNotes(''); setError(''); }}>Cancel</Button>
+                    <Button tone="primary" icon="send" disabled={busy || notes.trim().length < 3} onClick={() => void send('changes')}>{busy ? 'Sending…' : `Send to ${d.agent || 'Ada'}`}</Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {details && (
             <button onClick={() => setMore((v) => !v)} aria-expanded={more} className="mt-4 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-ink">
               {more ? 'Hide details' : d.isReply ? 'Campaign and thread details' : 'More details'}<Icon name="chevronDown" size={15} className={cx('transition', more && 'rotate-180')} />
@@ -353,6 +413,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
         {onMove && <span className="flex items-center gap-1"><Kbd>←</Kbd><Kbd>→</Kbd> move</span>}
         {d.isReply && d.canEdit && <span className="flex items-center gap-1"><Kbd>E</Kbd> edit</span>}
         {d.isReply && d.canEdit && <span className="flex items-center gap-1"><Kbd>Esc</Kbd> stop editing</span>}
+        {canChange && <span className="flex items-center gap-1"><Kbd>C</Kbd> request changes</span>}
       </div>
       {d.isReply && <p className="mt-2 text-center text-xs text-muted">The engine sends it from the right inbox and closes this card. "Later" puts it at the back of the queue.</p>}
     </>
@@ -374,12 +435,37 @@ function PlaceholderWarning({ holes, onPick, canEdit }: { holes: string[]; onPic
   );
 }
 
+/** Issue / Checked / Proposed as short lines (round 6): bullets, bold labels, numbers stand out. */
 function Block({ label, text, strong, marks = [] }: { label: string; text: string; strong?: boolean; marks?: string[] }) {
   if (!text) return null;
   return (
     <div className={cx('rounded-xl px-4 py-3', strong ? 'border border-accent/30 bg-accent-soft/40' : 'border border-line bg-sunken')}>
       <Label>{label}</Label>
-      <div className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-fg"><Marked text={text} marks={marks} /></div>
+      <Readable text={text} marks={marks} className="mt-1 text-[15px] leading-relaxed text-fg-2" />
+    </div>
+  );
+}
+
+/** What a Request changes note does on this card (so Alex knows before sending). */
+function changesHint(d: Decision): string {
+  if (d.action === 'Approve Campaign Plan') return 'Atlas re-plans with your notes (a new first-100 sample) and sends the revised plan back as a new card. This card closes.';
+  if (/campaign copy/i.test(d.action) || /^Approve copy \+ list/i.test(d.title)) return 'Scribe rewrites the copy with your notes and approval 2 comes back as a new card. This card closes.';
+  return `It goes on ${d.agent || 'Ada'}'s list${d.agent === 'Riley' || d.agent === 'Sienna' ? ' and starts them now' : ''}. This card stays here with your notes until you approve or reject the revised version.`;
+}
+
+/** Alex's Request changes notes on the card, newest last, with where each went. */
+function FeedbackList({ items, agent }: { items: DecisionFeedback[]; agent: string }) {
+  return (
+    <div className="mt-5 rounded-xl border border-info/30 bg-info-soft px-4 py-3">
+      <div className="flex items-center gap-2 text-sm font-semibold text-info"><Icon name="pen" size={15} />Changes requested{items.length > 1 ? ` (${items.length})` : ''}</div>
+      <ol className="mt-2 space-y-2.5">
+        {items.map((f, i) => (
+          <li key={i} className="text-sm">
+            <div className="text-xs text-muted">{f.by || 'You'} · {timeAgo(f.at)} · {f.routed === 'task' ? `sent to ${agent}` : f.routed === 'plan' ? 'Atlas re-plans' : f.routed === 'copy' ? 'Scribe rewrites' : 'sent'}</div>
+            <div className="mt-0.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-fg">{f.text}</div>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

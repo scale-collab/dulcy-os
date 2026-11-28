@@ -41,7 +41,10 @@ export interface Decision {
   issue: string; checked: string; fix: string; details: string; action: string; created: string; threadUrl: string; latestMessage: string;
   /** Unfilled placeholders in the reply draft (the server refuses to send them). */
   placeholders?: string[];
+  /** Alex's Request changes notes on this card (round 6), oldest first. */
+  feedback?: DecisionFeedback[];
 }
+export interface DecisionFeedback { text: string; by: string; at: string; routed: string; note: string }
 export interface Task { id: string; name: string; client: string; stage: string; due: string; priority: string; status: string; notes: string; clientFacing: boolean; overdue: boolean; box: Box; stale: boolean }
 export type Box = 'doNow' | 'schedule' | 'delegate' | 'later';
 /** One thing an agent needs from you (GET /needs). The server builds it; text is shown escaped. */
@@ -341,16 +344,22 @@ export interface FinanceInvoiceDetail {
   lines: { description: string; quantity: number | null; unitAmount: number | null; amount: number | null }[];
   xeroUrl: string;
 }
+/** One P/L sheet expense line; row = its sheet row (Round 6: edited in place from HQ). */
+export interface ExpenseLine { name: string; amount: number | null; note: string; aside: number | null; row?: number }
 export interface PersonalExpenses {
-  lines: { name: string; amount: number | null; note: string; aside: number | null }[];
-  total: number; totalFrom: 'sheet' | 'sum'; asideTotal: number; paidWith: { name: string; amount: number }[];
+  lines: ExpenseLine[];
+  total: number; totalFrom: 'sheet' | 'sum'; asideTotal: number; paidWith: { name: string; amount: number }[]; totalRow?: number | null;
 }
+/** Round 6: the P/L sheet's company cost lines, down to TOTAL MONTHLY, and the sheet's own split. */
+export interface CompanyExpenses { lines: ExpenseLine[]; total: number; totalFrom: 'sheet' | 'sum'; totalRow: number | null; asideTotal: number; parts: { name: string; amount: number }[] }
 /** Both (Round 5): left = company income − company costs − personal expenses; null = UNKNOWN (see unknown). */
 export interface FinanceLeftover { label: string; from: string; to: string; left: number | null; parts: { label: string; amount: number | null; source: string }[]; unknown: string[] }
 /** Owner only (members get 403). */
 export interface FinancesData {
   company: { xero: FinanceMonth[] | null; invoices: FinanceInvoice[]; mrr: number; cards: FinanceCard[] | null; cardTotals: { statement: number; balance: number; minimum: number } | null };
   personal: { cards: FinanceCard[] | null; cardTotals: { statement: number; balance: number; minimum: number } | null; expenses: PersonalExpenses | null };
+  companyExpenses?: CompanyExpenses | null;
+  edit?: { sheet: boolean; sheetUrl: string; xeroUrl: string; note: string };
   both: { months: FinanceLeftover[]; notCounted: string[] };
   sources: { income: string; cards: string; personalRule: string; expenses: string }; errors: string[]; readAt: string;
 }
@@ -359,14 +368,18 @@ export interface PersonalAccount {
   name: string; mask: string; type: string; subtype: string; currency: string;
   current: number | null; available: number | null; limit: number | null;
   statement: number | null; minimum: number | null; due: string; overdue: boolean | null; statementDate: string; lastPayment: number | null; lastPaymentDate: string;
+  /** When the balance is from ('' = Plaid's cached balance, no time given). */
+  balanceAsOf?: string;
 }
-export interface PersonalConnection { id: number; institution: string; linkedAt: string; accounts: PersonalAccount[]; error: string | null }
+export interface PersonalConnection { id: number; institution: string; linkedAt: string; accounts: PersonalAccount[]; error: string | null; live?: boolean; syncedAt?: string }
 export interface PersonalData {
   configured: boolean; message: string | null; env: 'sandbox' | 'production';
   connections: PersonalConnection[];
   totals: { cards: number; cardBalance: number; statement: number; minimum: number; cash: number } | null;
   /** Sheet personal cards (their keys: robinhood, discover, amex gold…) a linked account now replaces. */
   replaces: string[]; readAt: string;
+  /** true = live balances from the banks (Refresh), false = Plaid's cached balances. */
+  live?: boolean;
 }
 // ---------- Batch 4b: Needs you (to-do), Team board, Chat threads and suggestions ----------
 /** One to-do on "Needs you": the problem (title), what to do (todo), why (why), one action. */
@@ -543,8 +556,10 @@ export interface BouncesB3 {
 }
 export interface CohortB3 { verifier: string; emailType: string; source: string; leads: number | null; contacted: number | null; contactedEstimated: boolean; bounces: number; notFound: number; rate: number | null }
 export interface VerificationB3 {
-  campaigns: { id: string; name: string; client: string; clientKey: string; status: string; contacted: number; bounce: number; bounces: number; notFound: number; cohorts: CohortB3[]; verdict: 'problem' | 'watch' | 'ok' | 'few'; line: string }[];
+  campaigns: { id: string; name: string; client: string; clientKey: string; status: string; contacted: number; bounce: number; bounces: number; notFound: number; cohorts: CohortB3[]; verdict: 'problem' | 'watch' | 'ok' | 'few'; line: string; bisonBounced?: number | null }[];
   totals: { verifier: string; leads: number; contacted: number; bounces: number; notFound: number; rate: number | null; notFoundShare: number | null }[];
+  /** Round 6: Good / Risky / Bad of the lists behind these campaigns (each list once; catch-all is Risky). */
+  results?: { lists: number; notRun: number; good: number; risky: number; bad: number; total: number; goodRate: number | null; riskyRate: number | null; badRate: number | null };
   conclusion: ConclusionB3; days: number; periods: number[]; oldCohorts: number; readAt: string;
 }
 export interface RampProposalB3 { key: string; clientKey: string; client: string; step: number; from: { cold: number; warmup: number }; to: { cold: number; warmup: number }; accounts: string[]; emails: string[]; sendingSince: string; days: number; why: string }
@@ -581,6 +596,8 @@ export interface PlanR2 {
   id: number; client: string; clientKey: string; state: string; label: string; campaignName: string; campaignRec: string; leadListRec: string; error: string;
   copyState: string; copyRound: number; created: string; updated: string; ended: boolean; waiting: '' | 'plan' | 'contacts' | 'copy'; decisionRec: string;
   move: string; why: string; thesis: string; questions: string[]; actions: ActionR2[];
+  /** Round 6: Alex's New campaign brief and his latest Request changes note on the plan. */
+  brief?: string; changes?: string;
 }
 export interface PlansR2 { plans: PlanR2[]; atlasOn: boolean; planDryRun: boolean; canAct: boolean; readAt: string }
 export interface AutomationR2 { engineAction: string; engineStatus: string; engineMessage: string; processing: string; locked: boolean; topupStatus?: string; topupMessage?: string; workflowMessage?: string; error?: string }
@@ -618,8 +635,9 @@ export type WarmupWhyR2 = 'resting' | 'replacing' | 'spam' | 'bounces' | 'unexpe
 export interface WarmupSummaryR2 { off: number; expected: number; unexpected: number; disconnected: number; byWhy: Record<WarmupWhyR2, number>; line: string; owner: 'Atlas' }
 export interface RenewalGapR2 { missing: number; total: number; fromCheapInboxes: number; taskKey: string }
 export interface CodeRowR2 { key: string; label: string; n: number; share: number; code: string; meaning: string; detail: string; soft: boolean | null; enhanced: { code: string; n: number; meaning: string }[] }
-export interface StatsRowR2 { sent: number | null; contacted: number | null; campaigns: number; replies: number; interested: number; meetings: number; bounces: number; bounceRate: number | null; note: string }
-export interface TestRunR2 { date: string; tested: number; bands: number[]; avg: number | null; underRest: number }
+export interface StatsRowR2 { sent: number | null; contacted: number | null; campaigns: number; replies: number; interested: number; meetings: number; bounces: number; bounceRate: number | null; /** Round 6: EmailBison's bounced count (lifetime). */ bisonBounced?: number | null; note: string }
+/** Round 6: one row per Friday run (scores that arrive on Saturday belong to that Friday). */
+export interface TestRunR2 { date: string; tested: number; bands: number[]; avg: number | null; underRest: number; scoredDays?: string[]; waiting?: number; started?: number }
 export interface ClientCostR2 { key: string; name: string; domains: number; inboxes: number; monthly: number; perInbox: number; source: 'cheapinboxes' | 'default' | 'mixed' }
 export interface PurchaseR2 {
   id: string; request: string; status: string; domains: number | null; mailboxes: number | null; provider: string; approved: boolean; error: string; created: string;

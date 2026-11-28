@@ -104,6 +104,7 @@ export interface Freshness {
   newest: string; ageDays: number | null; stale: boolean; expectedFriday: string; fridayMissing: boolean;
   /** The next Friday test that has not run yet (Round 2: on Friday 11/27 with 11/27's scores in, it is 12/4). */ nextFriday: string; tests: number;
   /** The last test date (= newest) and the next one, for "Last test 11/27 · Next test 12/4" (Round 4: no weekday). */ lastTest: string; nextTest: string;
+  /** Round 6: the Friday run the newest score belongs to (a Saturday score is the Friday run's). */ lastRun: string;
 }
 export interface EngineRun { kind: string; status: string; at: string; message: string; dryRun: boolean }
 export interface EngineState { healthLoop: { everyMin: number; live: boolean; from: string }; runs: EngineRun[] }
@@ -122,6 +123,16 @@ const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) 
 const weekday = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay();
 /** The first Friday on or after a date (YYYY-MM-DD). Pure. */
 export function fridayOnOrAfter(d: string): string { return addDays(d, (5 - weekday(d) + 7) % 7); }
+/** The latest Friday on or before a date (YYYY-MM-DD). Pure. */
+export function fridayOnOrBefore(d: string): string { return addDays(d, -((weekday(d) - 5 + 7) % 7)); }
+/**
+ * Round 6 (Alex, 2026-11-28): which weekly run a placement score belongs to. n8n "[Inbox Placement
+ * Tests] Create Tests" starts the tests every Friday; "Check Results" writes a scored row whenever
+ * EmailGuard finishes, so a test started Friday and scored Saturday has a Saturday Test Date. A
+ * score belongs to the Friday run on or before its New York day, never to the day it arrived.
+ * Pure; '' for no date.
+ */
+export function placementRun(day: string): string { return /^\d{4}-\d{2}-\d{2}$/.test(day) ? fridayOnOrBefore(day) : ''; }
 /** "11/24" (Round 2 rule: dates in HQ use slashes, no leading zeros). */
 export const md = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '');
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / DAY);
@@ -143,7 +154,7 @@ export function placementFreshness(newestIso: string, now: Date, tests = 0): Fre
   if (newest && newest >= next) next = addDays(next, 7);
   return {
     newest, ageDays, stale: ageDays === null || ageDays > LIMITS.staleDays, expectedFriday: f,
-    fridayMissing: !newest || newest < f, nextFriday: next, tests, lastTest: newest, nextTest: next,
+    fridayMissing: !newest || newest < f, nextFriday: next, tests, lastTest: newest, nextTest: next, lastRun: placementRun(newest),
   };
 }
 
@@ -641,21 +652,50 @@ export function inboxCosts(m: Pick<DelivModel, 'domains' | 'clients' | 'cheap'>,
 }
 
 export const SCORE_BANDS = [{ key: '0-24', min: 0, max: 24 }, { key: '25-49', min: 25, max: 49 }, { key: '50-74', min: 50, max: 74 }, { key: '75-100', min: 75, max: 100 }] as const;
-export interface TestRun { date: string; tested: number; bands: number[]; avg: number | null; underRest: number }
-/** Round 2: per test date, inboxes tested and how many scored 0-24 / 25-49 / 50-74 / 75-100 (like the old Airtable screen). Pure. */
-export function testRuns(tests: (Pick<TestFacts, 'email' | 'score' | 'at' | 'date'> & { clientKey: string })[], client?: string): TestRun[] {
-  const per = new Map<string, Map<string, number>>();
+export interface TestRun {
+  /** The Friday the run started (Round 6: one row per Friday run, never per day a score arrived). */ date: string;
+  /** Inboxes scored in this run (each inbox once: its newest score of the run). */ tested: number; bands: number[]; avg: number | null; underRest: number;
+  /** Days the scores came in (YYYY-MM-DD, oldest first), e.g. Friday and Saturday. */ scoredDays: string[];
+  /** Tests of this run still waiting at EmailGuard (known for the runs the pending table covers, else 0). */ waiting: number;
+  /** Started = scored + waiting (a test n8n gave up on after 25 checks is in neither). */ started: number;
+}
+/**
+ * Placement runs, newest first: one row per Friday run (Round 6, Alex: "one report per Friday run";
+ * scores that arrive on Saturday belong to that Friday), with the inboxes scored, the bands 0-24 /
+ * 25-49 / 50-74 / 75-100 (like the old Airtable screen) and, when given, the tests still waiting at
+ * EmailGuard. A run with only waiting tests (Friday morning, nothing scored yet) is listed too. Pure.
+ */
+export function testRuns(tests: (Pick<TestFacts, 'email' | 'score' | 'at' | 'date'> & { clientKey: string })[], client?: string, pending: (PendingTest & { clientKey: string; date: string })[] | null = null): TestRun[] {
+  const per = new Map<string, { scores: Map<string, number>; days: Set<string> }>();
+  const runOf = (key: string) => { const x = per.get(key) ?? { scores: new Map<string, number>(), days: new Set<string>() }; per.set(key, x); return x; };
   for (const t of tests) {
     if (t.score === null || !t.clientKey || !matchClient(t.clientKey, client)) continue;
-    const d = t.date || nyDate(t.at);
-    const m = per.get(d) ?? new Map<string, number>();
-    if (!m.has(t.email)) m.set(t.email, t.score); // newest first: the first per inbox and day is its latest
-    per.set(d, m);
+    const day = t.date || nyDate(t.at);
+    const run = placementRun(day);
+    if (!run) continue;
+    const x = runOf(run);
+    if (!x.scores.has(t.email)) x.scores.set(t.email, t.score); // newest first: the first per inbox and run is its latest
+    x.days.add(day);
   }
-  return [...per.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([date, m]) => {
-    const scores = [...m.values()];
-    const bands = SCORE_BANDS.map((b) => scores.filter((x) => Math.round(x) >= b.min && Math.round(x) <= b.max).length);
-    return { date, tested: scores.length, bands, avg: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null, underRest: scores.filter((x) => x < LIMITS.placementRest).length };
+  const waitingBy = new Map<string, Set<string>>();
+  for (const p of pending ?? []) {
+    if (!p.clientKey || !matchClient(p.clientKey, client)) continue;
+    const run = placementRun(p.date);
+    if (!run) continue;
+    const scored = per.get(run)?.scores;
+    const key = p.email || `${p.workspaceId}:${p.at}`;
+    if (scored?.has(p.email)) continue; // already scored in this run: not waiting
+    waitingBy.set(run, (waitingBy.get(run) ?? new Set<string>()).add(key));
+  }
+  for (const run of waitingBy.keys()) runOf(run);
+  return [...per.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([date, x]) => {
+    const scores = [...x.scores.values()];
+    const bands = SCORE_BANDS.map((b) => scores.filter((v) => Math.round(v) >= b.min && Math.round(v) <= b.max).length);
+    const waiting = waitingBy.get(date)?.size ?? 0;
+    return {
+      date, tested: scores.length, bands, avg: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
+      underRest: scores.filter((v) => v < LIMITS.placementRest).length, scoredDays: [...x.days].sort(), waiting, started: scores.length + waiting,
+    };
   });
 }
 
@@ -741,10 +781,12 @@ export function placementView(m: DelivModel, client?: string) {
   }).sort((a, b) => b.spam - a.spam || a.name.localeCompare(b.name));
   // Active clients with inboxes but no test in the window.
   const untested = m.clients.filter((c) => !byClient.has(c.key) && matchClient(c.key, client)).map((c) => ({ key: c.key, name: c.name, inboxes: c.tiles.total }));
-  const runs = testRuns(m.tests, client);
-  // Round 4: the newest run's tests still waiting at EmailGuard ("249 scored · 149 waiting for EmailGuard").
+  // Round 6: one report per Friday run (latest first, earlier runs as history); waiting = still at EmailGuard.
+  // A run that started before the 21-day read window is only partly read (e.g. just its Saturday scores): left out.
+  const firstFull = fridayOnOrAfter(nyDate(Date.parse(m.readAt) - TEST_WINDOW_DAYS * DAY));
+  const runs = testRuns(m.tests, client, m.pending).filter((r) => r.date >= firstFull || r.scoredDays.includes(r.date));
   const since = runs[0]?.date ?? '';
-  const scored = new Set(m.tests.filter((t) => (t.date || nyDate(t.at)) >= since && matchClient(t.clientKey, client)).map((t) => t.email));
+  const scored = new Set(m.tests.filter((t) => placementRun(t.date || nyDate(t.at)) === since && matchClient(t.clientKey, client)).map((t) => t.email));
   return { freshness: m.freshness, notes: m.notes.filter((n) => n.owner === 'Riley'), clients, untested, runs, pending: waitingForRun(m.pending, since, scored, client), bands: SCORE_BANDS.map((b) => b.key), windowDays: TEST_WINDOW_DAYS, limits: { rest: LIMITS.placementRest, watch: LIMITS.placementWatch }, readAt: m.readAt };
 }
 

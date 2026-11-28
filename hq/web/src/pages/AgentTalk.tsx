@@ -26,7 +26,7 @@ export default function AgentTalk() {
   }, [agent]);
   useEffect(load, [load]);
   useEffect(() => setQ(agent, open), [agent, open]);
-  const title = <><PageTitle title="Team" kicker="Agent conversations" sub="Agents asking each other and handing work back. Read only." /><TeamTabs on="talk" /></>;
+  const title = <><PageTitle title="Team" kicker="Agent conversations" sub="Agents asking each other and handing work over. Read only." /><TeamTabs on="talk" /></>;
   if (error && !rows) return <>{title}<ErrorBox error={error} retry={load} /></>;
   if (!rows) return <>{title}<PageSkeleton kind="list" /></>;
   return (
@@ -38,7 +38,7 @@ export default function AgentTalk() {
       </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
         <Card className="overflow-hidden p-0">
-          {!rows.length ? <Empty icon="message" title="No agent conversations yet" sub="When Ada asks another agent or hands a task back, it shows here." /> : (
+          {!rows.length ? <Empty icon="message" title="No agent conversations yet" sub="When one agent hands work to another (a failed job to Riley, a plan to Scribe or Scout) or Ada asks an agent, it shows here." /> : (
             <ul className="divide-y divide-line">
               {rows.map((r) => (
                 <li key={r.id}>
