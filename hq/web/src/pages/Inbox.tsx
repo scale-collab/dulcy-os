@@ -29,7 +29,6 @@ export const INBOX_TABS: { key: InboxFilter; label: string; short: string; empty
   { key: 'followups', label: 'Follow-ups', short: 'Follow-ups', empty: 'No threads where we wrote last with a follow-up planned.' },
   { key: 'won', label: 'Won', short: 'Won', empty: 'No meetings booked in the last 60 days.' },
   { key: 'lost', label: 'Lost', short: 'Lost', empty: 'Nothing lost or skipped in the last 30 days.' },
-  { key: 'unsorted', label: 'Unsorted (no client)', short: 'Unsorted', empty: 'Every conversation has a client.' },
   { key: 'all', label: 'Everything', short: 'All', empty: 'No conversations in this view.' },
 ];
 /** Older links (#/inbox/needs, #/inbox/approve …) still open: the statuses before the categories. */
@@ -243,7 +242,7 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
 
 /** The counts that add up: every conversation is in exactly one category, Unsorted is its own box (Alex 2026-11-28). */
 function CountsLine({ d, onUnsorted, onNoDraft }: { d: InboxList; onUnsorted: () => void; onNoDraft: () => void }) {
-  const parts: [string, number][] = [...CATEGORY_KEYS.map((k) => [CATEGORY_LABEL[k], d.categories?.[k] ?? 0] as [string, number]), ['Unsorted', d.categories?.unsorted ?? 0]];
+  const parts: [string, number][] = [...CATEGORY_KEYS.map((k) => [CATEGORY_LABEL[k], d.categories?.[k] ?? 0] as [string, number])];
   const noDraft = Object.values(d.noDraftBy ?? {}).reduce((n, x) => n + x, 0);
   return (
     <div className="mt-4 space-y-2">
@@ -255,8 +254,8 @@ function CountsLine({ d, onUnsorted, onNoDraft }: { d: InboxList; onUnsorted: ()
       </p>
       {d.unsorted.total > 0 && (
         <div className="flex flex-col gap-2 rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-fg-2"><b className="text-warn">Unsorted: {plural(d.unsorted.total, 'conversation', 'conversations')}</b> where no client could be determined (the workspace is not in Workspaces). Tell Alex where {d.unsorted.total === 1 ? 'it belongs' : 'they belong'}.</span>
-          {d.tab !== 'unsorted' && <Button onClick={onUnsorted} icon="folder" className="min-h-10 shrink-0 px-3 text-sm">Show Unsorted</Button>}
+          <span className="text-fg-2"><b className="text-warn">{plural(d.unsorted.total, 'new reply', 'new replies')} with no client</b> (the workspace is not in Workspaces). They are in New replies; tell Alex where {d.unsorted.total === 1 ? 'it belongs' : 'they belong'}.</span>
+          {d.tab !== 'unsorted' && <Button onClick={onUnsorted} icon="folder" className="min-h-10 shrink-0 px-3 text-sm">Show them</Button>}
         </div>
       )}
     </div>

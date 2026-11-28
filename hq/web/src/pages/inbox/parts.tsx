@@ -26,7 +26,7 @@ export const CATEGORY_LABEL: Record<InboxCategory, string> = {
 /** Unsorted only when no client could be determined (a known client with no campaign is in its normal category). */
 export function HomePill({ r }: { r: Pick<InboxRow, 'home'> }) {
   if (r.home !== 'no-client') return null;
-  return <Pill tone="warn" icon="folder">Unsorted: no client</Pill>;
+  return <Pill tone="warn" icon="folder">Client unknown</Pill>;
 }
 
 /** "What happened" and "What happens next", big and plain, at the top of every conversation. */

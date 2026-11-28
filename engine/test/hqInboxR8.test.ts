@@ -163,7 +163,7 @@ test('queue order, all caught up, filters and counts that add up', () => {
   assert.equal(caughtUpOf(0, 1, false), false, 'a reply waiting for a draft is not caught up');
   assert.equal(caughtUpOf(0, 0, true), false, 'an incomplete read is never caught up');
   const una = rows.find((r) => r.prospect === 'Una Unsorted')!;
-  assert.deepEqual([una.home, una.clientKey, una.client, una.category], ['no-client', '', 'Workspace 99', 'unsorted']);
+  assert.deepEqual([una.home, una.clientKey, una.client, una.category], ['no-client', '', 'Workspace 99', 'new']);
   const cal = rows.find((r) => r.prospect === 'Cal NoCampaign')!;
   assert.deepEqual([cal.home, cal.category], ['', 'followups'], 'a known client with no campaign is not Unsorted (Alex 2026-11-28)');
   assert.equal(rows.find((r) => r.prospect === 'Ian Inactive')!.clientActive, false);
@@ -228,7 +228,7 @@ test('GET /inbox: categories add up, Unsorted, client and date filters, search b
   const cookie = await login();
   const r = (await call('GET', '/hq/api/inbox?tab=all', { cookie })).body;
   assert.deepEqual(r.counts, { approve: 5, nodraft: 1, waiting: 1, booked: 1, handed: 0, closed: 2 });
-  assert.deepEqual(r.categories, { meeting: 1, interested: 3, new: 0, followups: 2, won: 1, lost: 2, unsorted: 1 });
+  assert.deepEqual(r.categories, { meeting: 1, interested: 3, new: 1, followups: 2, won: 1, lost: 2, unsorted: 0 });
   assert.deepEqual([r.check.total, r.check.sum, r.check.ok, r.check.statusSum], [10, 10, true, 10]);
   assert.deepEqual(r.unsorted, { total: 1, noClient: 1 });
   assert.equal(r.noDraftBy.interested, 1, '"No draft yet" is a flag inside the category');
@@ -263,7 +263,7 @@ test('categories: each thread in exactly one of Meeting requested, Interested, N
   assert.equal(c({ tab: 'handed', intent: 'Meeting Request' }), 'meeting', 'handed to the client keeps its category');
   assert.equal(c({ untracked: true, intent: 'Interested', tab: 'nodraft' }), 'new', 'an untracked reply is a New reply');
   assert.equal(c({ untracked: true, tab: 'booked' }), 'won');
-  assert.equal(c({ home: 'no-client', tab: 'booked' }), 'unsorted', 'no client → its own box, whatever else');
+  assert.equal(c({ home: 'no-client', tab: 'booked' }), 'new', 'no client → New replies (Alex: Unsorted is New replies)');
   assert.deepEqual(Object.keys(CATEGORY_LABEL), [...CATEGORIES, 'unsorted']);
   assert.deepEqual(CATEGORIES.map((k) => CATEGORY_LABEL[k]), ['Meeting requested', 'Interested', 'New replies', 'Follow-ups', 'Won', 'Lost']);
   const counts = categoryCounts([{ category: 'meeting', tab: 'nodraft' }, { category: 'new', tab: 'approve' }, { category: 'unsorted', tab: 'nodraft' }]);
@@ -293,21 +293,21 @@ test('untracked replies: a known client → New replies (any type but the filter
   assert.equal(by('Otto Office'), undefined, 'auto-replies stay out');
   assert.equal(by('Ned Nope'), undefined);
   assert.equal(by('Sid Spam'), undefined, 'spam stays out');
-  assert.deepEqual([by('Una Nohome')?.category, by('Una Nohome')?.home], ['unsorted', 'no-client'], 'Unsorted only when the client is unknown');
+  assert.deepEqual([by('Una Nohome')?.category, by('Una Nohome')?.home], ['new', 'no-client'], 'no client → New replies, tagged Client unknown');
   assert.deepEqual([by('Mo Manual')?.category, by('Mo Manual')?.home, by('Mo Manual')?.tab], ['interested', '', 'nodraft'], 'no campaign but a known client: normal category');
   // The API: category filter, the "No draft yet" flag, counts that add up.
   const cookie = await login();
   const all = (await call('GET', '/hq/api/inbox?tab=all', { cookie })).body;
-  assert.deepEqual([all.check.total, all.check.ok, all.categories.new, all.categories.interested, all.categories.unsorted], [4, true, 2, 1, 1]);
+  assert.deepEqual([all.check.total, all.check.ok, all.categories.new, all.categories.interested, all.categories.unsorted], [4, true, 3, 1, 0]);
   const news = (await call('GET', '/hq/api/inbox?tab=new', { cookie })).body;
-  assert.deepEqual(news.rows.map((x: any) => x.prospect).sort(), ['Cara Colleague', 'Ivy Interested']);
-  assert.equal((await call('GET', '/hq/api/inbox?tab=new&nodraft=1', { cookie })).body.total, 2, 'both have no draft yet');
+  assert.deepEqual(news.rows.map((x: any) => x.prospect).sort(), ['Cara Colleague', 'Ivy Interested', 'Una Nohome'], 'no client → New replies too (Alex 2026-11-28)');
+  assert.equal((await call('GET', '/hq/api/inbox?tab=new&nodraft=1', { cookie })).body.total, 3, 'all three have no draft yet (the no-client one too)');
   await db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason) VALUES ($1,$2,'reply','drafted')`, ['recUNTRACKED00002', tables[EMAILS].recUNTRACKED00002[EF.latestReplyAt]]);
   tables[EMAILS].recUNTRACKED00002[RA.state] = 'Needs Approval'; tables[EMAILS].recUNTRACKED00002[RA.draft] = 'Hi Ivy, Tue 2pm?';
   _resetInboxCache();
   const after = (await call('GET', '/hq/api/inbox?tab=new&nodraft=1', { cookie })).body;
-  assert.deepEqual(after.rows.map((x: any) => x.prospect), ['Cara Colleague']);
-  assert.equal((await call('GET', '/hq/api/inbox?tab=new', { cookie })).body.total, 2, 'a draft does not move it out of New replies');
+  assert.deepEqual(after.rows.map((x: any) => x.prospect).sort(), ['Cara Colleague', 'Una Nohome']);
+  assert.equal((await call('GET', '/hq/api/inbox?tab=new', { cookie })).body.total, 3, 'a draft does not move it out of New replies');
 });
 
 test('GET /inbox/queue: biggest first, replies waiting for a draft apart, caught up only at zero', { skip }, async () => {
