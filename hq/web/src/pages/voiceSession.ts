@@ -7,6 +7,7 @@
 // Mute (round 6, 2026-11-28: "noisy places"): the microphone track is switched off (the browser sends
 // silence, so nothing around Alex is picked up or sent); the agent can still finish speaking; unmute
 // starts a fresh clip.
+// Speaker / Phone (round 7, 2026-11-28): see "Where the sound plays" below.
 import { viewingAsMember } from '../api';
 
 export type VoiceStatus = 'starting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'stopped';
@@ -18,8 +19,58 @@ export interface VoiceEvents {
   answer(text: string, threadId: number): void;
   /** fatal = voice mode cannot go on (off, limit, no mic). */
   problem(message: string, fatal: boolean): void;
+  /** Headphones / AirPods seem to be connected (then the phone itself decides where sound plays). */
+  headphones?(on: boolean): void;
 }
-export interface VoiceOptions { agent: string; threadId: number | null; maxSeconds: number }
+export interface VoiceOptions { agent: string; threadId: number | null; maxSeconds: number; route?: AudioRoute }
+
+/*
+ * Where the sound plays (round 7, Alex 2026-11-28: "Speaker or Phone, like a normal call").
+ *
+ * Web pages cannot pick an output device on iPhone (no setSinkId), but Safari 17+ has the Audio
+ * Session API: `navigator.audioSession.type` tells iOS what kind of audio the page makes, and iOS picks
+ * the route from that. While the microphone is open:
+ *   - Phone   → 'play-and-record' (the type for calls). iOS treats the page like a phone call and plays
+ *               through the receiver (the earpiece at the top), like the Phone app before you tap Speaker.
+ *               MDN notes this type can route audio to the earpiece on phones.
+ *   - Speaker → 'auto' (the default, what HQ did before this toggle). With the mic open WebKit itself picks
+ *               its own record-and-play setup (with echo cancellation on, as we ask), which plays on the
+ *               loudspeaker: what Alex heard in rounds 5-6.
+ * Not checked on a real iPhone from here: WebKit bug reports differ by iOS version. If Phone stays loud,
+ * the next thing to try is opening the mic without echo cancellation in Phone mode (reports say iOS then
+ * moves the sound to the earpiece); see the testing note in engine/GUIDE.md.
+ * Why not 'playback' for Speaker: 'playback' (and 'ambient' / 'transient*') are playback-only types. iOS
+ * may refuse or interrupt microphone capture under them, so the mic (and hands-free talking, barge-in)
+ * could stop mid-call. 'auto' keeps the mic and still plays out loud.
+ * The agent's voice is played through Web Audio (one AudioContext made in the Talk tap, so iPhone lets it
+ * play), not an <audio> element: both follow the page's audio session the same way, and Web Audio is what
+ * the barge-in level meter needs, so it stays.
+ * The type is set before the mic opens, again right after (iOS re-routes when the type is set while the
+ * mic is live), before each answer plays, and whenever Alex taps the toggle mid-call (the mic and the
+ * call keep running: only the type changes). On End it goes back to 'auto' so nothing stays in "call" mode.
+ * Headphones / AirPods: iOS always prefers them in both modes; we only show a note.
+ * No `navigator.audioSession` (computers, Chrome / Firefox, older iOS): nothing is set; the browser
+ * decides, and the screen says so.
+ */
+export type AudioRoute = 'speaker' | 'phone';
+interface AudioSessionLike { type: string }
+function audioSession(): AudioSessionLike | null {
+  const s = typeof navigator !== 'undefined' ? (navigator as unknown as { audioSession?: AudioSessionLike }).audioSession : undefined;
+  return s && typeof s.type === 'string' ? s : null;
+}
+export const audioRouteSupported = () => !!audioSession();
+const SESSION_TYPE: Record<AudioRoute, string> = { phone: 'play-and-record', speaker: 'auto' };
+/** Tell iOS where to play (see above). Returns false when the browser has no Audio Session API. */
+export function applyAudioRoute(route: AudioRoute): boolean {
+  const s = audioSession();
+  if (!s) return false;
+  try { if (s.type !== SESSION_TYPE[route]) s.type = SESSION_TYPE[route]; return true; } catch { return false; }
+}
+const ROUTE_KEY = 'hq.voice.route';
+/** The last choice on this device (default Speaker, the old behaviour). */
+export function savedAudioRoute(): AudioRoute { try { return localStorage.getItem(ROUTE_KEY) === 'phone' ? 'phone' : 'speaker'; } catch { return 'speaker'; } }
+export function saveAudioRoute(r: AudioRoute) { try { localStorage.setItem(ROUTE_KEY, r); } catch { /* private window: still used for this call */ } }
+const HEADPHONES = /airpods|bluetooth|headset|headphone|earpods|earphone|beats|buds|hands-?free/i;
 
 const FRAME_MS = 50;
 const START_FRAMES = 3;          // ~150 ms over the threshold = talking
@@ -85,9 +136,11 @@ export class VoiceSession {
   private abort: AbortController | null = null;
   private ended = false;
   private isMuted = false;
+  private route: AudioRoute;
+  private onDevices = () => { void this.checkHeadphones(); };
   threadId: number | null;
 
-  constructor(private ctx: AudioContext, private o: VoiceOptions, private ev: VoiceEvents) { this.threadId = o.threadId; }
+  constructor(private ctx: AudioContext, private o: VoiceOptions, private ev: VoiceEvents) { this.threadId = o.threadId; this.route = o.route ?? 'speaker'; }
 
   get status() { return this.st; }
   get muted() { return this.isMuted; }
@@ -104,9 +157,24 @@ export class VoiceSession {
     if (on && this.inSpeech) { this.inSpeech = false; if (this.st === 'hearing') this.set('listening'); }
     if (this.st === 'listening' || this.st === 'hearing' || this.st === 'speaking') this.newClip(); // the next clip starts clean
   }
+  /** Speaker or Phone, now (mid-call too): the mic, the clip and the playing answer carry on. */
+  setRoute(r: AudioRoute) {
+    this.route = r;
+    if (!this.ended) applyAudioRoute(r);
+  }
+  /** Headphones / AirPods: the mic in use, or any connected input or output, named like headphones. */
+  private async checkHeadphones() {
+    if (this.ended || !this.ev.headphones) return;
+    let on = this.stream?.getAudioTracks().some((t) => HEADPHONES.test(t.label)) ?? false;
+    try {
+      if (!on) on = (await navigator.mediaDevices.enumerateDevices()).some((d) => d.kind !== 'videoinput' && d.deviceId !== 'default' && HEADPHONES.test(d.label));
+    } catch { /* unknown: say nothing */ }
+    if (!this.ended) this.ev.headphones(on);
+  }
   private set(s: VoiceStatus) { if (this.st !== s) { this.st = s; this.ev.status(s); } }
 
   async start() {
+    applyAudioRoute(this.route); // before the mic opens (the order the Audio Session spec uses)
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch (e) {
@@ -117,6 +185,9 @@ export class VoiceSession {
       this.end(); return;
     }
     if (this.ended) { this.stopTracks(); return; }
+    applyAudioRoute(this.route); // again with the mic live: iOS re-routes now
+    navigator.mediaDevices.addEventListener?.('devicechange', this.onDevices);
+    void this.checkHeadphones();
     try { await this.ctx.resume(); } catch { /* resumed on the next tap */ }
     const src = this.ctx.createMediaStreamSource(this.stream);
     this.mic = this.ctx.createAnalyser(); this.mic.fftSize = 1024; src.connect(this.mic); // never to the speakers (no echo)
@@ -138,6 +209,8 @@ export class VoiceSession {
     try { if (this.clip && this.clip.rec.state !== 'inactive') this.clip.rec.stop(); } catch { /* already stopped */ }
     this.clip = null;
     this.stopTracks();
+    navigator.mediaDevices?.removeEventListener?.('devicechange', this.onDevices);
+    applyAudioRoute('speaker'); // back to 'auto': the page is not a call any more
     void this.ctx.close().catch(() => undefined);
     this.set('stopped');
   }
@@ -250,6 +323,7 @@ export class VoiceSession {
     if (this.ended) return;
     const audio = await this.ctx.decodeAudioData(data);
     if (this.ended) return;
+    applyAudioRoute(this.route); // before the answer plays
     try { await this.ctx.resume(); } catch { /* best effort */ }
     const src = this.ctx.createBufferSource();
     src.buffer = audio; src.connect(this.out ?? this.ctx.destination);

@@ -4,11 +4,13 @@
 // normal message there; the answers stay in the chat). Hands-free: it hears when you stop talking,
 // and talking while the agent speaks interrupts it. Read only like every chat: voice never approves
 // a decision or sends anything.
+// Speaker / Phone (round 7, 2026-11-28): Alex picks loudspeaker or earpiece (held to the ear like a call).
+// Remembered on this device; how it works and why these values: voiceSession.ts, "Where the sound plays".
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { AGENT_COLOR, Avatar, cx, Icon } from '../ui';
-import { unlockAudio, voiceSupported, VoiceSession, type VoiceStatus } from './voiceSession';
+import { audioRouteSupported, saveAudioRoute, savedAudioRoute, unlockAudio, voiceSupported, VoiceSession, type AudioRoute, type VoiceStatus } from './voiceSession';
 
 interface Status { on: boolean; reason: string; maxSeconds: number; turnsPerHour: number }
 interface Line { who: 'you' | 'agent'; text: string; key: number }
@@ -89,6 +91,14 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
   const key = useRef(0);
   const endBtn = useRef<HTMLButtonElement>(null);
   const mutedRef = useRef(false);
+  const [route, setRouteState] = useState<AudioRoute>(savedAudioRoute);
+  const routeRef = useRef(route);
+  const [headphones, setHeadphones] = useState(false);
+  const routeOk = audioRouteSupported();
+  // Phones and tablets only: on a computer there is no earpiece, so the toggle is not shown.
+  const [touch] = useState(() => { try { return window.matchMedia('(pointer: coarse)').matches; } catch { return false; } });
+  /** Speaker / Phone (round 7): applied at once, mid-call too; the mic and the call keep going. */
+  const pickRoute = (r: AudioRoute) => { if (!routeOk) return; routeRef.current = r; setRouteState(r); saveAudioRoute(r); session.current?.setRoute(r); };
   /** Mute (round 6): the mic is off, nothing is heard or sent; the agent can still finish speaking. */
   const toggleMute = () => { const on = !mutedRef.current; mutedRef.current = on; setMuted(on); session.current?.setMuted(on); };
   const color = AGENT_COLOR[agent] ?? '#4f46e5';
@@ -103,7 +113,7 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
       try { st = await api<Status>('/voice/status'); } catch (e) { if (live) setOff((e as Error).message); return; }
       if (!live) return;
       if (!st.on) { setOff(st.reason); return; }
-      const s = new VoiceSession(ctx, { agent, threadId, maxSeconds: st.maxSeconds }, {
+      const s = new VoiceSession(ctx, { agent, threadId, maxSeconds: st.maxSeconds, route: routeRef.current }, {
         status: (x) => { if (live) { setStatus(x); if (x === 'hearing') setProblem((p) => (p?.fatal ? p : null)); } },
         level: (v) => {
           // Straight to the DOM (20 times a second): no re-render.
@@ -114,6 +124,7 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
         heard: (text) => { if (live) setLines((ls) => [...ls, { who: 'you' as const, text, key: ++key.current }].slice(-12)); },
         answer: (text) => { if (live) setLines((ls) => [...ls, { who: 'agent' as const, text, key: ++key.current }].slice(-12)); },
         problem: (text, fatal) => { if (live) setProblem({ text, fatal }); },
+        headphones: (on) => { if (live) setHeadphones(on); },
       });
       session.current = s;
       if (mutedRef.current) s.setMuted(true);
@@ -185,8 +196,29 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
         {!lines.length && !off && <div className="pb-2 text-center text-sm text-muted">Ask {agent} anything. It answers in a sentence or two and the conversation is saved in Chat. Anything to approve stays a card in Decisions.</div>}
       </div>
 
+      {/* Speaker / Phone (round 7): one pill, two big halves, above Mute and End (phones and tablets). */}
+      {live && touch && (
+        <div className="flex flex-col items-center gap-1.5 px-4 pt-5">
+          <div role="radiogroup" aria-label="Where the sound plays"
+            className={cx('inline-flex rounded-full border-2 border-line-strong bg-surface p-1 shadow-pop', !routeOk && 'opacity-50')}>
+            {([['speaker', 'Speaker', 'speaker', 'Loudspeaker'], ['phone', 'Phone', 'phone', 'Earpiece: hold the phone to your ear']] as const).map(([r, label, icon, title]) => (
+              <button key={r} type="button" role="radio" aria-checked={routeOk && route === r} disabled={!routeOk} onClick={() => pickRoute(r)} title={title}
+                className={cx('inline-flex h-14 min-w-[8.25rem] items-center justify-center gap-2 rounded-full px-5 text-base font-semibold transition active:scale-95 disabled:active:scale-100',
+                  routeOk && route === r ? 'bg-ink text-ink-fg' : 'text-fg-2 hover:bg-hover disabled:hover:bg-transparent')}>
+                <Icon name={icon} size={20} strokeWidth={2.2} />{label}
+              </button>
+            ))}
+          </div>
+          <div className="flex min-h-5 items-center gap-1.5 text-center text-xs text-muted" aria-live="polite">
+            {!routeOk ? 'Your browser decides where sound plays'
+              : headphones ? <><Icon name="headphones" size={14} />Headphones in use: sound plays there</>
+              : route === 'phone' ? 'Hold the phone to your ear' : 'Sound plays out loud'}
+          </div>
+        </div>
+      )}
+
       {/* Mute and End (round 6): big round buttons, thumb-sized on a phone. */}
-      <div className="flex items-center justify-center gap-4 px-4 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-5">
+      <div className={cx('flex items-center justify-center gap-4 px-4 pb-[calc(env(safe-area-inset-bottom)+1.25rem)]', live && touch ? 'pt-3' : 'pt-5')}>
         {live && (
           <button type="button" onClick={toggleMute} aria-pressed={muted} aria-label={muted ? 'Unmute your microphone' : 'Mute your microphone'}
             title={muted ? 'Unmute (M)' : 'Mute: nothing around you is picked up (M)'}
