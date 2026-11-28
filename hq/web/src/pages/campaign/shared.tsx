@@ -16,14 +16,18 @@ export const rate = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 1
 /** A panel: from the bottom on the phone, from the right on a computer. Esc or ✕ closes. */
 export function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
+  // Keep the latest onClose without re-running the effect: callers pass a new arrow on every render,
+  // and re-running it re-focused the panel on each keystroke (the phone keyboard closed while typing).
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     panel.current?.focus();
     const was = document.body.style.overflow; document.body.style.overflow = 'hidden';
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
     window.addEventListener('keydown', key);
     return () => { document.body.style.overflow = was; window.removeEventListener('keydown', key); before?.focus?.(); };
-  }, [onClose]);
+  }, []);
   return createPortal(
     <div className="fixed inset-0 z-40">
       <button aria-label="Close" tabIndex={-1} onClick={onClose} className="absolute inset-0 h-full w-full cursor-default bg-black/40 anim-fade" />
