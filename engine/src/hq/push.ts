@@ -1,9 +1,10 @@
-// HQ phone notifications (Web Push with VAPID), Alex 2026-11-27. Four kinds, each can be switched
+// HQ phone notifications (Web Push with VAPID), Alex 2026-11-27. Five kinds, each can be switched
 // off per person (all on by default; no quiet hours):
 //   decision  each new Decisions card (several within 3 minutes come as one "4 new decisions")
 //   agent     an agent's chat answer while the person is not on that chat, asks and tasks waiting on them
 //   urgent    bounce over 4% / paused, inbox in spam, warm-up off, a failed run (owner)
 //   good      a meeting booked, a client signed or paid
+//   step      a Lead List / Campaign Center step finished (owner only; Alex 2026-11-28 "step by step")
 // Members (Josh) get only their own items (reply decisions, asks for everyone, their chats, meetings
 // booked): never money, Ledger, Sienna or owner-only content. mayReceive() decides, server-side.
 // Every event goes through notify(): it writes one row per person into hq_push_log (one per
@@ -21,11 +22,11 @@ import { OWNER_ONLY } from './agents.js';
 import { cleanActionUrl } from './asks.js';
 import { nyDate } from './tasks.js';
 
-export const PUSH_TYPES = ['decision', 'agent', 'urgent', 'good'] as const;
+export const PUSH_TYPES = ['decision', 'agent', 'urgent', 'good', 'step'] as const;
 export type PushType = (typeof PUSH_TYPES)[number];
 export const isPushType = (x: unknown): x is PushType => (PUSH_TYPES as readonly unknown[]).includes(x);
 export type PushSettings = Record<PushType, boolean>;
-export const DEFAULT_SETTINGS: PushSettings = { decision: true, agent: true, urgent: true, good: true };
+export const DEFAULT_SETTINGS: PushSettings = { decision: true, agent: true, urgent: true, good: true, step: true };
 
 export const PUSH_LIMITS = {
   /** At most one push per person per minute (what waits is grouped into the next one). */
@@ -99,14 +100,15 @@ const shortHash = (s: string) => createHash('sha256').update(s).digest('base64ur
 export interface PushRow { id?: number; type: string; title: string; body: string; url: string; dedupeKey: string; created?: string }
 export interface PushPayload { title: string; body: string; url: string; tag: string; count: number; type: PushType | 'test' | 'mixed'; ts: number }
 
-const ORDER: Record<string, number> = { urgent: 0, agent: 1, decision: 2, good: 3, test: 4 };
+const ORDER: Record<string, number> = { urgent: 0, agent: 1, decision: 2, good: 3, step: 4, test: 5 };
 const GROUP_TITLE: Record<PushType, (n: number) => string> = {
   decision: (n) => `${n} new decisions`,
   agent: (n) => `${n} messages from your agents`,
   urgent: (n) => `${n} urgent problems`,
   good: (n) => `${n} pieces of good news`,
+  step: (n) => `${n} step updates`,
 };
-const GROUP_URL: Record<PushType, string> = { decision: '#/decisions', agent: '#/needs', urgent: '#/today', good: '#/today' };
+const GROUP_URL: Record<PushType, string> = { decision: '#/decisions', agent: '#/needs', urgent: '#/today', good: '#/today', step: '#/campaigns' };
 
 /** One notification for the rows going out together: one row as it is; several as "4 new decisions". Pure. */
 export function buildPayload(rows: PushRow[], now = Date.now()): PushPayload {
@@ -214,7 +216,7 @@ export async function deliver(db: Db, keys: PushKeys, sender: PushSender, userId
 }
 
 // ---------- notify: one event → a row per person allowed and opted in ----------
-const COL: Record<PushType, string> = { decision: 'on_decision', agent: 'on_agent', urgent: 'on_urgent', good: 'on_good' };
+const COL: Record<PushType, string> = { decision: 'on_decision', agent: 'on_agent', urgent: 'on_urgent', good: 'on_good', step: 'on_step' };
 
 /** Queue one event for everyone who may get it, wants this kind and has a device. Returns the rows queued. Never pushes twice. */
 export async function notify(db: Db, ev: PushEvent, now = new Date()): Promise<number> {
@@ -222,7 +224,8 @@ export async function notify(db: Db, ev: PushEvent, now = new Date()): Promise<n
   const key = pushText(ev.dedupeKey, 200);
   if (!key) return 0;
   const users = (await db.query(
-    `SELECT u.id, u.role, COALESCE(s.on_decision,true) AS on_decision, COALESCE(s.on_agent,true) AS on_agent, COALESCE(s.on_urgent,true) AS on_urgent, COALESCE(s.on_good,true) AS on_good
+    `SELECT u.id, u.role, COALESCE(s.on_decision,true) AS on_decision, COALESCE(s.on_agent,true) AS on_agent, COALESCE(s.on_urgent,true) AS on_urgent, COALESCE(s.on_good,true) AS on_good,
+            COALESCE(s.on_step,true) AS on_step
      FROM hq_users u LEFT JOIN hq_push_settings s ON s.user_id=u.id
      WHERE u.role IN ('owner','member') AND NOT u.disabled AND NOT u.pending AND EXISTS (SELECT 1 FROM hq_push_subscriptions p WHERE p.user_id=u.id)`)).rows;
   let n = 0;
@@ -352,19 +355,19 @@ export async function listDevices(db: Db, user: Pick<HqUser, 'id'>): Promise<Dev
 
 // ---------- settings ----------
 export async function getSettings(db: Db, user: Pick<HqUser, 'id'>): Promise<PushSettings> {
-  const r = (await db.query(`SELECT on_decision, on_agent, on_urgent, on_good FROM hq_push_settings WHERE user_id=$1`, [user.id])).rows[0];
-  return r ? { decision: r.on_decision, agent: r.on_agent, urgent: r.on_urgent, good: r.on_good } : { ...DEFAULT_SETTINGS };
+  const r = (await db.query(`SELECT on_decision, on_agent, on_urgent, on_good, on_step FROM hq_push_settings WHERE user_id=$1`, [user.id])).rows[0];
+  return r ? { decision: r.on_decision, agent: r.on_agent, urgent: r.on_urgent, good: r.on_good, step: r.on_step } : { ...DEFAULT_SETTINGS };
 }
-/** Change some of the four switches (true/false each). Returns the settings, or the error text. */
+/** Change some of the five switches (true/false each). Returns the settings, or the error text. */
 export async function saveSettings(db: Db, user: Pick<HqUser, 'id'>, body: any): Promise<PushSettings | string> {
   const change = Object.entries(body ?? {}).filter(([k]) => isPushType(k));
-  if (!change.length) return 'Send at least one of decision, agent, urgent, good (true or false).';
+  if (!change.length) return 'Send at least one of decision, agent, urgent, good, step (true or false).';
   if (change.some(([, v]) => typeof v !== 'boolean')) return 'Each switch is true or false.';
   const next = { ...(await getSettings(db, user)), ...Object.fromEntries(change) } as PushSettings;
   await db.query(
-    `INSERT INTO hq_push_settings (user_id, on_decision, on_agent, on_urgent, on_good, updated_at) VALUES ($1,$2,$3,$4,$5,now())
-     ON CONFLICT (user_id) DO UPDATE SET on_decision=$2, on_agent=$3, on_urgent=$4, on_good=$5, updated_at=now()`,
-    [user.id, next.decision, next.agent, next.urgent, next.good]);
+    `INSERT INTO hq_push_settings (user_id, on_decision, on_agent, on_urgent, on_good, on_step, updated_at) VALUES ($1,$2,$3,$4,$5,$6,now())
+     ON CONFLICT (user_id) DO UPDATE SET on_decision=$2, on_agent=$3, on_urgent=$4, on_good=$5, on_step=$6, updated_at=now()`,
+    [user.id, next.decision, next.agent, next.urgent, next.good, next.step]);
   return next;
 }
 

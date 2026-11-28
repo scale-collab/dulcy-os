@@ -19,13 +19,14 @@ import { addAsk } from '../src/hq/asks.js';
 import { saveReport } from '../src/hq/reports.js';
 import type { ChatModel } from '../src/hq/chat.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
-import { CAMPAIGNS_T, KF } from '../src/hq/campaigns.js';
+import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF } from '../src/hq/campaigns.js';
 import { EMAILS, EF, BK } from '../src/agents/emailsFields.js';
 import {
   PUSH_LIMITS, buildPayload, deviceLabel, flushPush, mayReceive, notify, pushIdle, pushKeys, pushText, pushUrl, saveSubscription, setPresence, validSubscription,
   _resetPushKeys, type PushSender,
 } from '../src/hq/push.js';
-import { askEvent, decisionEvent, firstSeen, pushTick, type DealFacts, type InboxHealth } from '../src/hq/pushWatch.js';
+import { askEvent, decisionEvent, firstSeen, pushTick, stepBody, stepOf, LIST_STAGE_AFTER, CC_STEPS, type DealFacts, type InboxHealth } from '../src/hq/pushWatch.js';
+import { STAGE_AFTER } from '../src/airtable/bridge.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -109,7 +110,7 @@ after(async () => {
 beforeEach(async () => {
   tables = {}; reads = []; sent = []; answer = {};
   if (skip) return;
-  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_chat_threads, hq_chat_messages, hq_agent_tasks, hq_asks, hq_reports, jobs, steps, receipts, events, hq_push_watch, hq_push_seen RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_chat_threads, hq_chat_messages, hq_agent_tasks, hq_asks, hq_reports, jobs, steps, receipts, events, hq_push_watch, hq_push_seen, campaign_plans RESTART IDENTITY CASCADE');
   await upsertUser(db, OWNER, 'owner', PW, 'Owner');
   await upsertUser(db, MEMBER, 'member', PW, 'Member');
   owner = { id: Number((await db.query(`SELECT id FROM hq_users WHERE email=$1`, [OWNER])).rows[0].id) };
@@ -213,7 +214,7 @@ test('subscribe, settings, devices, unsubscribe and the test push (per person)',
   const s2 = await call('POST', '/hq/api/push/subscribe', { cookie, body: sub, ua: IPHONE });
   assert.equal(s2.body.id, s1.body.id, 'the same device again is the same row'); assert.equal(s2.body.created, false);
   const g = await call('GET', '/hq/api/push/settings', { cookie });
-  assert.deepEqual(g.body.settings, { decision: true, agent: true, urgent: true, good: true }, 'all four on by default');
+  assert.deepEqual(g.body.settings, { decision: true, agent: true, urgent: true, good: true, step: true }, 'all five on by default');
   assert.equal(g.body.devices.length, 1); assert.equal(g.body.devices[0].label, 'iPhone');
   assert.equal(JSON.stringify(g.body).includes(sub.keys.auth), false, 'device secrets are never sent back');
   const put = await call('PUT', '/hq/api/push/settings', { cookie, body: { good: false } });
@@ -434,4 +435,99 @@ test('chat answer: pushed when the person left that chat, not while they look at
   await call('POST', '/hq/api/chat', { cookie, body: { agent: 'Ada', message: 'Thanks', threadId: a.body.threadId } });
   await pushIdle();
   assert.equal((await logRows(owner.id)).length, 2);
+});
+
+// ---------- step-by-step updates (Alex 2026-11-28) ----------
+const LIST = 'recLISTSTEPSAAAAA', LIST2 = 'recLISTOTHERAAAAA', CAMP = 'recCAMPSTEPSAAAAA', PART = 'recCAMPPARTAAAAAA';
+/** A finished job (succeeded, live unless said) at a time. */
+async function doneJob(kind: string, recordId: string, when: Date, extra: { input?: unknown; result?: unknown; dryRun?: boolean; status?: string } = {}): Promise<number> {
+  const r = await db.query(`INSERT INTO jobs (kind, record_id, status, input, result, dry_run, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [kind, recordId, extra.status ?? 'succeeded', JSON.stringify(extra.input ?? {}), JSON.stringify(extra.result ?? {}), extra.dryRun ?? false, when]);
+  return Number(r.rows[0].id);
+}
+const stepRows = async (userId: number) => (await db.query(`SELECT title, body, url, status FROM hq_push_log WHERE user_id=$1 AND type='step' ORDER BY id`, [userId])).rows;
+const noAirtableDeps = { inboxes: async () => new Map<string, InboxHealth>(), deals: async () => [] as DealFacts[] };
+
+test('step text: HQ\'s own numbers (11 lead list stages, 6 Campaign Center stages), what is next, approvals', () => {
+  for (const [kind, stage] of Object.entries(STAGE_AFTER)) assert.equal(LIST_STAGE_AFTER[kind], stage, `${kind} matches the stage the bridge moves the list to`);
+  assert.deepEqual(CC_STEPS, ['Strategy draft', 'Internal review', 'Client review', 'Approved: spintax and build', 'Launch ready', 'Live']);
+  const s = (kind: string, rec = LIST, extra: Record<string, unknown> = {}) => stepOf({ id: 1, kind, rec, at: 0, ...extra })!;
+  assert.equal(stepBody([s('leadlist.expand')]), 'Step 5/11 done: Expand companies · next: Find contacts');
+  assert.equal(stepBody([s('leadlist.sample')]), 'Step 4/11 done: Company sample · next: Approve the company sample — ready for your approval');
+  assert.equal(stepBody([s('leadlist.contacts', LIST, { sample: true })]), 'Step 6/11 done: Find contacts · next: Approve the contact sample — ready for your approval');
+  assert.equal(stepBody([s('leadlist.contacts')]), 'Step 6/11 done: Find contacts · next: Verify');
+  assert.equal(stepBody([s('leadlist.qa', LIST, { listStage: 'Ready', qaPassed: true })]), 'Step 10/11 done: Automated QA · next: Build campaign (Campaign Center)');
+  assert.equal(stepBody([s('leadlist.qa', LIST, { listStage: 'QA', qaPassed: false })]), 'Step 9/11 done: Automated QA (failed) · next: Fix the flagged leads, then run QA again');
+  assert.equal(stepBody([s('leadlist.enrich', LIST, { listStage: 'QA' })]), 'Step 9/11 done: Enrichment · next: Automated QA');
+  assert.equal(stepBody([s('campaign.build', CAMP)]), 'Step 5/6 done: Build campaign · next: Launch');
+  assert.equal(stepBody([s('campaign.launch', CAMP)]), 'Step 6/6 done: Launch · it is live');
+  assert.equal(stepBody([s('campaign.senders', CAMP)]), 'Done: Update senders');
+  assert.equal(stepOf({ id: 1, kind: 'leadlist.expand', rec: 'not-a-record', at: 0 }), null, 'only real records');
+  assert.equal(stepOf({ id: 1, kind: 'reply.send', rec: LIST, at: 0 }), null, 'only lead list and campaign steps');
+});
+
+test('steps: the first run records only; a step done = one push to the owner with the right text, opening the list', { skip }, async () => {
+  const c = cfg();
+  await bothDevices();
+  await doneJob('leadlist.filters', LIST, plus(-30 * 60_000)); // finished before notifications were on
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, T0);
+  assert.equal((await stepRows(owner.id)).length, 0, 'first run: nothing old is pushed');
+  tables[LEAD_LISTS_T] = { [LIST]: { [LF.name]: 'Acme HVAC NJ' } };
+  await doneJob('leadlist.expand', LIST, plus(10_000), { input: { target: 1000 } });
+  await doneJob('leadlist.expand', LIST2, plus(10_000), { dryRun: true }); // a dry run changes nothing: no push
+  await doneJob('leadlist.contacts', LIST2, plus(10_000), { status: 'failed' }); // failures keep their own push
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, plus(61_000)); // 51 s after: inside the 60 s window
+  assert.equal((await stepRows(owner.id)).length, 0, 'waits 60 s for more steps of the same list');
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, plus(122_000));
+  const rows = await stepRows(owner.id);
+  assert.equal(rows.length, 1);
+  assert.deepEqual({ title: rows[0].title, body: rows[0].body, url: rows[0].url }, { title: 'Acme HVAC NJ', body: 'Step 5/11 done: Expand companies · next: Find contacts', url: '#/campaigns/list/recLISTSTEPSAAAAA' });
+  assert.equal((await stepRows(member.id)).length, 0, 'owner only');
+  const push = sent.filter((x) => x.endpoint === APPLE).map((x) => x.payload).find((p) => p.type === 'step');
+  assert.ok(push, 'sent to the owner\'s phone'); assert.equal(push.title, 'Acme HVAC NJ'); assert.equal(push.url, '#/campaigns/list/recLISTSTEPSAAAAA');
+  assert.ok(!sent.some((x) => x.endpoint === FCM && x.payload.type === 'step'));
+  assert.ok((await logRows(owner.id)).some((r) => r.dedupe_key === 'job:leadlist.contacts:2026-11-27'), 'the failed step still gets its failure push');
+  // The same step next minute: never twice.
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, plus(183_000));
+  assert.equal((await stepRows(owner.id)).length, 1);
+});
+
+test('steps: a burst on one list within 60 s = one push listing them; a campaign built in 2 parts = one push', { skip }, async () => {
+  const c = cfg();
+  await bothDevices();
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, T0); // baseline
+  tables[LEAD_LISTS_T] = { [LIST]: { [LF.name]: 'Beta Dental' } };
+  await doneJob('leadlist.filters', LIST, plus(5_000));
+  await doneJob('leadlist.sample', LIST, plus(40_000));
+  // Build Campaign: a Generic and a Direct part (child records) under the main campaign.
+  const g = await doneJob('campaign.build', CAMP, plus(30_000), { input: { name: 'Beta Dental Q1 - Generic Emails' } });
+  const d = await doneJob('campaign.build', PART, plus(35_000), { input: { name: 'Beta Dental Q1 - Direct Emails' } });
+  await db.query(`INSERT INTO airtable_jobs (job_id, record_id, action, target_table, target_record, parent_record) VALUES ($1,$2,'Build Campaign',$3,$4,$4), ($5,$2,'Build Campaign',$3,$6,$4)`, [g, LIST, CAMPAIGNS_T, CAMP, d, PART]);
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, plus(70_000));
+  assert.equal((await stepRows(owner.id)).length, 0, 'the sample finished 30 s ago: the list waits; so does the campaign');
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, plus(131_000));
+  const rows = await stepRows(owner.id);
+  assert.equal(rows.length, 2, 'one push per list or campaign, not per step');
+  const list = rows.find((r) => r.url === '#/campaigns/list/recLISTSTEPSAAAAA');
+  assert.equal(list.title, 'Beta Dental');
+  assert.equal(list.body, 'Steps 3–4/11 done: Generate filters, Company sample · next: Approve the company sample — ready for your approval');
+  const camp = rows.find((r) => r.url === '#/campaigns/recCAMPSTEPSAAAAA');
+  assert.equal(camp.title, 'Beta Dental Q1', 'named from the build, the part suffix dropped');
+  assert.equal(camp.body, 'Step 5/6 done: Build campaign · next: Launch');
+});
+
+test('steps: the "Step-by-step updates" switch off = no step push (failure pushes unchanged)', { skip }, async () => {
+  const c = cfg();
+  await bothDevices();
+  const cookie = await login(OWNER);
+  const put = await call('PUT', '/hq/api/push/settings', { cookie, body: { step: false } });
+  assert.equal(put.status, 200); assert.equal(put.body.settings.step, false); assert.equal(put.body.settings.urgent, true);
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, T0); // baseline
+  await doneJob('leadlist.verify', LIST, plus(1_000));
+  await doneJob('leadlist.qa', LIST2, plus(1_000), { status: 'failed' });
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, plus(61_000));
+  await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, plus(122_000));
+  assert.equal((await stepRows(owner.id)).length, 0, 'switched off: none');
+  assert.ok((await logRows(owner.id)).some((r) => r.dedupe_key === 'job:leadlist.qa:2026-11-27'), 'failures still push');
+  assert.equal((await call('GET', '/hq/api/push/settings', { cookie })).body.settings.step, false, 'kept with the other switches');
 });
