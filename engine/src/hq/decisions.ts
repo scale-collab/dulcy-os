@@ -79,6 +79,19 @@ export function replyButtons(verdict: Verdict, edited = ''): Record<string, stri
  * Echo's replies: only the Emails row's buttons are pressed (Approve Draft / Send Edited Reply with the
  * text in Custom Reply / Skip); the engine's reply sender sends and closes the decision.
  */
+/** The checks decide() makes before any write (who may decide, still pending), without writing.
+ *  The Inbox runs it BEFORE pressing an Emails button, so a refused decision never leaves a pressed
+ *  (sending) row behind. null = it may be decided. */
+export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, canSeeMoney: boolean): Promise<{ status: number; error: string } | null> {
+  if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a decision id' };
+  const r = await at.get(DECISIONS, id, FIELDS);
+  if (!r) return { status: 404, error: 'decision not found' };
+  const card = toCard(r);
+  if (!canSeeMoney && (card.pile === 'Money' || OWNER_ONLY.includes(card.agent))) return { status: 403, error: 'only the owner decides money and content' };
+  if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
+  return null;
+}
+
 export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string, verdict: Verdict, decidedBy: string, opts: { canSeeMoney: boolean; editedText?: string }, now = new Date()): Promise<{ status: number; error?: string; result?: string; placeholders?: string[]; todo?: { agent: string; title: string; detail: string; client: string } }> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a decision id' };
   const r = await at.get(DECISIONS, id, FIELDS);
