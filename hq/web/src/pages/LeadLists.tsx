@@ -7,6 +7,7 @@ import { api, type LeadListRowR2, type LeadListsR2 } from '../api';
 import { Card, cx, Empty, ErrorBox, go, PageSkeleton, Pill, timeAgo } from '../ui';
 import { Select } from '../charts';
 import { num, slash } from './campaign/shared';
+import { useLive } from '../live';
 
 const SHOW = [
   { value: 'all', label: 'All stages' }, { value: 'open', label: 'In progress + failed' }, { value: 'running', label: 'Running now' }, { value: 'done', label: 'Ready / uploaded' }, { value: 'listOnly', label: 'List only (no campaign)' },
@@ -27,6 +28,7 @@ export function LeadLists({ client, refresh }: { client: string; refresh: number
     const qs = new URLSearchParams({ ...(client ? { client } : {}), ...(refresh ? { refresh: '1' } : {}), ...(tests ? { tests: '1' } : {}), ...(old ? { old: '1' } : {}) });
     api<LeadListsR2>(`/campaigns/lists?${qs}`).then(setD).catch((e) => setError(e.message));
   }, [client, refresh, again, tests, old]);
+  useLive(['leadlist', 'campaign'], () => setAgain((n) => n + 1), { delayMs: 2_000 });
   const rows = useMemo(() => {
     const term = q.trim().toLowerCase();
     return (d?.rows ?? []).filter((r) => (show === 'all' || (show === 'open' ? r.group !== 'done' : show === 'running' ? r.running : show === 'done' ? r.group === 'done' : r.listOnly))

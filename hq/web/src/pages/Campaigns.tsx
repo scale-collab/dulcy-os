@@ -28,6 +28,7 @@ import { CampaignPage } from './campaign/CampaignPage';
 import { LeadListPage } from './campaign/LeadListPage';
 import { num, rate, slash } from './campaign/shared';
 import { Bar, NEED, Sending, StatusPill, Steps } from './campaign/bits';
+import { useLive } from '../live';
 
 const VIEWS = [
   { key: 'all', label: 'All (live + building)' }, { key: 'action', label: 'Needs action' }, { key: 'live', label: 'Live' }, { key: 'building', label: 'Building' }, { key: 'past', label: 'Past (finished)' },
@@ -72,6 +73,7 @@ function Shell({ channel, section, view = 'all', client }: { channel: string; se
     api<PlansR2>(`/campaigns/plans?${new URLSearchParams(client ? { client } : {})}`).then(setPlans).catch(() => setPlans(null));
   }, [client]);
   useEffect(() => load(), [load]);
+  useLive(['campaign', 'leadlist'], load, { delayMs: 2_000 });
   const pickClient = useCallback((k: string) => go(`campaigns/${section === 'lists' ? 'lists' : view}${k ? `/${encodeURIComponent(k)}` : ''}`), [section, view]);
   const channels = d?.channels?.length ? d.channels : DEFAULT_CHANNELS;
   const ch = channels.find((x) => x.key === channel);

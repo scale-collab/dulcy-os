@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, type AgentCard, type AgentWork, type Connection } from '../api';
 import { Avatar, Card, cleanLine, cx, ErrorBox, go, Icon, PageSkeleton, PageTitle, SectionHeader, StatusDot, teamTone, timeAgo, toneLabel, type Tone } from '../ui';
 import { TeamTabs, WorkChips, WorkSummary } from './AgentWork';
+import { useLive } from '../live';
 
 export default function Agents() {
   const [agents, setAgents] = useState<AgentCard[] | null>(null);
   const [work, setWork] = useState<({ agent: string } & AgentWork)[]>([]);
   const [error, setError] = useState('');
-  useEffect(() => { api<{ agents: AgentCard[]; work?: ({ agent: string } & AgentWork)[] }>('/agents').then((r) => { setAgents(r.agents); setWork(r.work ?? []); }).catch((e) => setError(e.message)); }, []);
+  const load = useCallback(() => { api<{ agents: AgentCard[]; work?: ({ agent: string } & AgentWork)[] }>('/agents').then((r) => { setAgents(r.agents); setWork(r.work ?? []); setError(''); }).catch((e) => setError(e.message)); }, []);
+  useEffect(load, [load]);
+  useLive(['team'], load, { delayMs: 3_000 });
   const title = <><PageTitle title="Team" kicker={agents ? `${agents.length} agents` : 'Agents'} sub="Everyone reports to Ada. Atlas runs Scribe and Scout." /><TeamTabs on="team" /></>;
   if (error) return <>{title}<ErrorBox error={error} /></>;
   if (!agents) return <>{title}<PageSkeleton kind="grid" /></>;

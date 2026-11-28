@@ -32,6 +32,13 @@ export type EnqueueResult =
   | { status: 'duplicate_request'; job: Job }
   | { status: 'already_active'; job: Job };
 
+// Jobs queued in this process wake the idle workers at once (worker.ts idle); a job that waits
+// (run_after in the future) or one queued by another process is found on the next 2-second look.
+const wakers = new Set<() => void>();
+/** Call fn when a job that can run now is queued here. Returns the unsubscribe. */
+export function onEnqueued(fn: () => void): () => void { wakers.add(fn); return () => { wakers.delete(fn); }; }
+function wake() { for (const f of [...wakers]) { try { f(); } catch { /* never fails the enqueue */ } } }
+
 /**
  * Queue a job. A repeated request id returns the original job; a second job for a
  * record that already has an active job of the same kind is refused (returns it).
@@ -49,6 +56,7 @@ export async function enqueue(db: Db, e: EnqueueInput): Promise<EnqueueResult> {
        RETURNING *`,
       [e.kind, e.recordId, e.clientId ?? null, e.input ?? {}, e.requestId ?? null, e.dryRun, e.maxAttempts ?? 3, e.deadlineMs ?? null, e.runAfterMs && e.runAfterMs > 0 ? Math.round(e.runAfterMs) : null],
     );
+    if (!(e.runAfterMs && e.runAfterMs > 0)) wake();
     return { status: 'queued', job: r.rows[0] };
   } catch (err: unknown) {
     if ((err as { code?: string }).code === '23505') {

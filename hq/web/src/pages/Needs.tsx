@@ -9,6 +9,7 @@ import { api, type Need, type NeedCounts, type NeedDay, type NeedLink, type Todo
 import { slashDate } from '../dates';
 import { FixItButton } from '../fixIt';
 import { Avatar, Button, cx, Empty, ErrorBox, go, Icon, IconButton, Label, Markdown, PageSkeleton, PageTitle, Pill, setCount, timeAgo, useRoute } from '../ui';
+import { useLive } from '../live';
 
 interface NeedsData { day?: NeedDay; date?: string; items: TodoItem[]; counts: NeedCounts; errors: string[] }
 const DAYS: NeedDay[] = ['yesterday', 'today', 'tomorrow'];
@@ -75,6 +76,7 @@ export default function Needs({ user }: { user: User }) {
       .catch((e) => setError(e.message)).finally(() => setRefreshing(false));
   }, [day]);
   useEffect(() => { setD(null); load(); }, [load]);
+  useLive(['needs', 'decisions'], load, { delayMs: 1_500 });
   const items = (d?.items ?? []).filter((i) => !gone.includes(i.key));
   useEffect(() => { if (d && day === 'today') setCount('needs', items.length); }, [d, day, items.length]);
   const pick = (x: NeedDay) => go(x === 'today' ? 'needs' : `needs/${x}`);

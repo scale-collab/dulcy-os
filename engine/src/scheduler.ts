@@ -18,9 +18,12 @@ import { skipBouncePauseIds } from './airtable/campaignActions.js';
 import { createSlackClient } from './providers/slack.js';
 import { decisionsTick } from './decisions/loop.js';
 import { repliesTick } from './agents/replies.js';
-import { accountHealthIsOn, bounceIsOn, coleIsOn, isInstant, ledgerCheckIsOn, seanIsOn, sweepEveryMin, wonSyncIsOn } from './instant/jobs.js';
+import { accountHealthIsOn, bounceIsOn, campaignsAreOn, coleIsOn, isInstant, ledgerCheckIsOn, seanIsOn, sweepEveryMin, wonSyncIsOn } from './instant/jobs.js';
 import { planWork } from './instant/afterJob.js';
 import { kick, registerLoop } from './instant/kick.js';
+import { trigger } from './instant/trigger.js';
+import { publish } from './instant/live.js';
+import { externalWaitPrint, waitsChanged } from './agents/campaignPlan.js';
 
 /**
  * EmailBison IDs the bounce check must never pause ("Skip Bounce Pause" ticked in Campaign
@@ -45,16 +48,37 @@ function loopEveryMs(cfg: Config, key: 'airtable.bridge' | 'decisions.loop', leg
 }
 
 /**
+ * One bridge tick plus what follows it (2026-11-28): open HQ pages of the records it wrote reload now, and a plan
+ * that waits on the client / the spintax workflow / Alex's inbox pick moves on the moment its campaign changes.
+ * `state.waits` keeps the last look at those campaigns (null = not looked yet).
+ */
+export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, state: { waits: string | null }): Promise<{ queued: number; wrote: number; tam: number; pipeline?: string }> {
+  const touched: string[] = [];
+  const r = await bridgeTick(db, cfg, at, touched);
+  if (r.queued || r.wrote || r.tam) publish(['leadlist', 'campaign'], { ids: r.queued ? [] : touched });
+  if (!campaignsAreOn(cfg)) return r;
+  let pipeline: string | undefined;
+  try {
+    const now = await externalWaitPrint(db, at);
+    if (state.waits !== null && waitsChanged(state.waits, now)) pipeline = await trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: 'a waiting plan\'s campaign changed in Airtable' });
+    state.waits = now;
+  } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'plan waits not read', err: String(e).slice(0, 200) })); }
+  return pipeline ? { ...r, pipeline } : r;
+}
+
+/**
  * Airtable bridge: the Engine buttons (Lead List Center, Campaign Center) and the job results written back.
- * Instant once HOOK_SECRET_AIRTABLE is set (the Airtable automations send /hooks/airtable engine_action, and every
- * engine list/campaign job kicks it); until then every AIRTABLE_POLL_MS. Off without a token or with AIRTABLE_POLL_MS=0.
+ * Every engine job of a list / campaign kicks it when it starts and ends, and every HQ button (always, 2026-11-28);
+ * a button pressed in Airtable itself is seen on the next AIRTABLE_POLL_MS tick (30 s) until HOOK_SECRET_AIRTABLE is
+ * set (then the Airtable automations send /hooks/airtable engine_action). Off without a token or with AIRTABLE_POLL_MS=0.
  */
 export function startAirtableBridge(db: Db, cfg: Config, signal: AbortSignal): void {
   if (!cfg.airtableApiKey || !cfg.airtablePollMs) return;
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  const state = { waits: null as string | null };
   registerLoop('airtable.bridge', async () => {
-    const r = await bridgeTick(db, cfg, at);
-    if (r.queued || r.wrote) console.log(JSON.stringify({ level: 'info', message: 'airtable bridge', ...r }));
+    const r = await bridgeLoopTick(db, cfg, at, state);
+    if (r.queued || r.wrote || r.pipeline) console.log(JSON.stringify({ level: 'info', message: 'airtable bridge', ...r }));
   });
   void kick('airtable.bridge');
   const every = loopEveryMs(cfg, 'airtable.bridge', cfg.airtablePollMs, 5_000);
@@ -214,24 +238,31 @@ export function startScheduler(db: Db, cfg: Config, signal: AbortSignal): void {
 }
 
 /**
- * Decisions loop (Slack ✅/❌ ↔ Airtable Decisions, and the Reply Queue buttons). Instant once HOOK_SECRET_SLACK and
- * HOOK_SECRET_AIRTABLE are both set: a Slack reaction, an Airtable decision/reply button, an HQ decision or a job
- * ending kicks it (reading only the reacted messages); the backup sweep reads everything. Until then every
- * DECISIONS_POLL_MS. Off without the bot token or the Airtable token.
+ * Decisions loop (Slack ✅/❌ ↔ Airtable Decisions, and the Reply Queue buttons). An HQ decision, a job ending
+ * (always, 2026-11-28), a Slack reaction (Slack Events) or an Airtable decision/reply button (its automation) kicks it;
+ * a kicked tick reads only the Slack messages Slack said were reacted on. The timed tick reads every reaction: every
+ * DECISIONS_POLL_MS until HOOK_SECRET_SLACK and HOOK_SECRET_AIRTABLE are both set, then the backup sweep.
+ * Off without the bot token or the Airtable token.
  */
 export function startDecisions(db: Db, cfg: Config, signal: AbortSignal): void {
   if (!cfg.slackBotToken || !cfg.airtableApiKey || !cfg.decisionsPollMs) return;
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
   const slack = createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl });
-  const instant = isInstant(cfg, 'decisions.loop');
   let full = true;
   registerLoop('decisions.loop', async () => {
-    const reactions = instant && !full ? 'priority' : 'all';
+    // Kicks (a job ended, an HQ press) need no Slack reactions read: those come by the timed tick or Slack Events.
+    const reactions = full ? 'all' : 'priority';
     full = false;
     const r = await decisionsTick(db, cfg, at, slack, { reactions });
-    if (r.posted || r.decided || r.started || r.finished) console.log(JSON.stringify({ level: 'info', message: 'decisions', ...r }));
+    if (r.posted || r.decided || r.started || r.finished) {
+      console.log(JSON.stringify({ level: 'info', message: 'decisions', ...r }));
+      publish(['decisions', 'needs', 'today']);
+    }
     const p = await repliesTick(db, cfg, at, slack);
-    if (p.queued || p.skipped || p.closed) console.log(JSON.stringify({ level: 'info', message: 'replies', ...p }));
+    if (p.queued || p.skipped || p.closed) {
+      console.log(JSON.stringify({ level: 'info', message: 'replies', ...p }));
+      publish(['inbox', 'decisions', 'needs']);
+    }
   });
   void kick('decisions.loop');
   const every = loopEveryMs(cfg, 'decisions.loop', cfg.decisionsPollMs, 10_000);

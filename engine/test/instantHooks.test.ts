@@ -255,14 +255,17 @@ test('an agent that is off is not started by its webhook', { skip }, () => {
 
 // ---------- Engine-internal events ----------
 test('afterJob: a failed job → Riley at once (never for Riley itself); a send → follow-ups; a bounce check → Atlas tasks + pipeline; a plan step → the pipeline', { skip }, async () => {
+  // A failed list step: Riley, and the pipeline too (after the bridge wrote it), so the plan is marked stuck now.
   await afterJob(db, cfg, { id: 41, kind: 'leadlist.verify', record_id: 'recX' }, 'failed');
   await afterJob(db, cfg, { id: 42, kind: 'riley.collect', record_id: 'riley-collect' }, 'failed');
-  assert.deepEqual((await jobs()).map((j) => j.kind), ['riley.collect']);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual((await jobs()).map((j) => j.kind).sort(), ['campaign.pipeline', 'riley.collect']);
+  await db.query(`UPDATE jobs SET status='succeeded'`);
   await afterJob(db, cfg, { id: 43, kind: 'reply.send', record_id: 'recY' }, 'succeeded');
   await afterJob(db, cfg, { id: 44, kind: 'bounce.check', record_id: 'bounce:all' }, 'succeeded');
-  assert.deepEqual((await jobs()).map((j) => j.kind), ['riley.collect', 'sean.followup', 'atlas.tasks', 'campaign.pipeline']);
+  assert.deepEqual((await jobs()).map((j) => j.kind).slice(2), ['sean.followup', 'atlas.tasks', 'campaign.pipeline']);
   await afterJob(db, cfg, { id: 45, kind: 'bounce.check', record_id: 'bounce:all' }, 'retrying');
-  assert.equal((await jobs()).length, 4, 'a retry starts nothing');
+  assert.equal((await jobs()).length, 5, 'a retry starts nothing');
   // A plan the pipeline started → Atlas plans it now; copy queued → Scribe writes it now.
   await db.query(`TRUNCATE campaign_plans RESTART IDENTITY CASCADE`);
   await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state) VALUES ('t1','recW','Acme','planning'), ('t2','recV','Beta','expand')`);

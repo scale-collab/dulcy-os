@@ -3,6 +3,7 @@ import { api, type AgencyNumbers, type Client, type ClientCustomResults, type Cl
 import { Card, cx, Empty, ErrorBox, go, Icon, IconButton, PageSkeleton, PageTitle, Pill, SectionHeader, setCount, StatusDot, timeAgo, usd, useCounts, type Tone } from '../ui';
 import { slashDate } from '../dates';
 import { MoneyGoogleCard } from './MoneyGoogle';
+import { useLive } from '../live';
 
 interface ClientsData { clients: Client[]; summary: ClientsSummary; window: ResultsWindow }
 
@@ -47,6 +48,7 @@ export default function Clients({ user }: { user: User }) {
       .catch((e) => setError(e.message)).finally(() => setBusy(false));
   }, [all, listWin]);
   useEffect(() => load(), [load]);
+  useLive(['clients'], load, { delayMs: 3_000 });
   useEffect(() => {
     setCustom(null); setCustomError('');
     if (win !== 'custom' || !rangeOk(winRange)) return;

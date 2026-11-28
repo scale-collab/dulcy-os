@@ -222,6 +222,8 @@ export async function readTodaySource(at: Pick<HqAirtable, 'list'>, now = Date.n
 }
 let cache: { at: number; data: Promise<TodaySource> } | null = null;
 export function _resetTodayCache() { cache = null; sentCache = null; }
+/** Replies and activity read again on the next look (the EmailBison week totals keep their 5 minutes). */
+export function invalidateToday() { cache = null; }
 export function cachedToday(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<TodaySource> {
   if (cache && now - cache.at < 60_000) return cache.data;
   const data = readTodaySource(at, now);
