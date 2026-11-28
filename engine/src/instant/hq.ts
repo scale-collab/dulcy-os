@@ -4,14 +4,17 @@
 //   campaign  (a Campaign Center / Lead List Center button, a plan created / approved / rewritten)
 //             → the Airtable bridge picks the button up, the Decisions loop starts the approval's action,
 //               Atlas / Scribe start a plan or copy that is ready
-// Never throws: the HQ answer was already sent.
+//   review    (a client approves or asks for changes in the portal) → the campaign pipeline reads the answer now
+//             (if Airtable's own automation writes it a moment later, the bridge's look at waiting plans sees it)
+// Never throws: the HQ answer was already sent. Open pages and caches are told by the route (hq/live.ts).
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { kick } from './kick.js';
 import { trigger } from './trigger.js';
 import { planWork } from './afterJob.js';
+import { campaignsAreOn } from './jobs.js';
 
-export type HqEvent = 'decision' | 'idea' | 'campaign';
+export type HqEvent = 'decision' | 'idea' | 'campaign' | 'review';
 
 export async function hqInstant(db: Db, cfg: Config, ev: HqEvent): Promise<string[]> {
   const out: string[] = [];
@@ -22,6 +25,9 @@ export async function hqInstant(db: Db, cfg: Config, ev: HqEvent): Promise<strin
       const n = await planWork(db, cfg); if (n) out.push(`plan-work:${n}`);
     }
     if (ev === 'idea' && cfg.siennaOn) out.push(`sienna.prep:${await trigger(db, cfg, { kind: 'sienna.prep', recordId: 'sienna-prep', reason: 'idea approved in HQ' })}`);
+    if (ev === 'review' && campaignsAreOn(cfg)) {
+      out.push(`campaign.pipeline:${await trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: 'client answered in the portal' })}`);
+    }
   } catch (e) {
     console.error(JSON.stringify({ level: 'error', message: 'hq instant trigger failed', ev, err: String(e) }));
   }

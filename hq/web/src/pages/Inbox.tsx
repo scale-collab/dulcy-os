@@ -8,6 +8,7 @@ import { api, type EchoLive, type InboxList, type InboxRow, type InboxTab, type 
 import { findPlaceholders } from '../placeholders';
 import { slashDate, slashDateTime } from '../dates';
 import { Avatar, BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, Label, PageSkeleton, PageTitle, Pill, setCount, timeAgo } from '../ui';
+import { useLive } from '../live';
 
 /** The inbox agent's face (renamed Echo by Alex; the face file is still the old name until the rename lands). */
 const INBOX_FACE = 'Echo';
@@ -69,6 +70,7 @@ export function InboxPanel({ tab, client, route, fixedClient, links }: { tab: In
       .catch((e) => { if (mine === seq.current) setError(e.message); }).finally(() => { if (mine === seq.current) setBusy(false); });
   }, [tab, page, key, search]);
   useEffect(() => load(), [load]);
+  useLive(['inbox'], load, { delayMs: 1_000 });
   useEffect(() => setPage(1), [tab, key, search]);
   useEffect(() => { const h = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(h); }, [q]);
 
@@ -358,6 +360,8 @@ export function ThreadPage({ id }: { id: string }) {
   const [error, setError] = useState('');
   const load = useCallback(() => { setError(''); api<InboxThread>(`/inbox/${encodeURIComponent(id)}`).then(setT).catch((e) => setError(e.message)); }, [id]);
   useEffect(load, [load]);
+  // Live: Echo's new draft, a send finishing, a reply arriving (the reply box keeps what is typed).
+  useLive(['inbox'], load, { id });
   const back = <BackLink label="Inbox" onClick={() => (window.history.length > 1 ? window.history.back() : go('inbox'))} />;
   if (error && !t) return <div className="mx-auto max-w-3xl">{back}<ErrorBox error={error} retry={load} /></div>;
   if (!t) return <div className="mx-auto max-w-3xl">{back}<PageSkeleton kind="deck" /></div>;

@@ -6,6 +6,7 @@ import { InboxPanel, INBOX_TABS } from './Inbox';
 import ReplierPanel from './Replier';
 import { FixItButton } from '../fixIt';
 import { slashDate } from '../dates';
+import { useLive } from '../live';
 
 interface Detail {
   client: Client;
@@ -34,6 +35,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
   const [error, setError] = useState('');
   const load = useCallback(() => { setError(''); api<Detail>(`/clients/${encodeURIComponent(id)}`).then(setD).catch((e) => setError(e.message)); }, [id]);
   useEffect(load, [load]);
+  useLive(['clients', 'campaign'], load, { delayMs: 3_000 });
   if (tab === 'replier') {
     return <><BackLink label={d?.client.name ?? 'Client'} onClick={() => go(`clients/${id}`)} /><h1 className="mb-4 text-[22px] font-bold tracking-tight">AI replier settings{d ? ` · ${d.client.name}` : ''}</h1><ReplierPanel clientId={id} /></>;
   }

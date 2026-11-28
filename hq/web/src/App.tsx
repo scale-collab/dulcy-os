@@ -22,6 +22,7 @@ import Sales from './pages/Sales';
 import Finances from './pages/Finances';
 import MoneyGooglePage from './pages/MoneyGoogle';
 import Notifications, { usePush } from './notifications';
+import { onLive, startLive } from './live';
 
 // Menu order (Alex, 2026-11-27): agency first, Content at the bottom, then Users (owner).
 const TABS: { key: string; label: string; icon: string; count: string; ownerOnly?: boolean }[] = [
@@ -73,6 +74,8 @@ export default function App() {
   }, []);
   // Phone notifications: service worker, fresh push address, open screen, tap → item (2026-11-27).
   usePush(user && user.role !== 'client' ? route.join('/') : null);
+  // Live updates (2026-11-28): one stream per tab; pages reload what changed, the menu counts follow.
+  useLiveChannel(!!user && user.role !== 'client');
 
   if (user === undefined) return <Loading what="Opening HQ" />;
   // After a password sign-in, read /me again: it says whether money needs Google sign-in (moneyLock).
@@ -121,6 +124,21 @@ export default function App() {
       <Toaster />
     </div>
   );
+}
+
+/** The live stream for this tab, and the menu counts (Decisions, To-do, Inbox) when something changes. */
+function useLiveChannel(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const stop = startLive(viewingAsMember());
+    let t: number | undefined;
+    const badges = () => { t = undefined; api<{ decisions: number; needs: number; inbox?: number }>('/badges').then((b) => { setCount('decisions', b.decisions); setCount('needs', b.needs); if (b.inbox !== undefined) setCount('inbox', b.inbox); }).catch(() => undefined); };
+    const off = onLive((c) => {
+      if (c !== 'resync' && !['decisions', 'needs', 'inbox'].includes(c.topic)) return;
+      if (t === undefined) t = window.setTimeout(badges, 2_500);
+    });
+    return () => { off(); stop(); window.clearTimeout(t); };
+  }, [on]);
 }
 
 function ViewingBanner() {

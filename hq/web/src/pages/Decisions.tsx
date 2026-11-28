@@ -4,6 +4,7 @@ import { ClientPicker, rememberedClient, type ClientOption } from '../clientPick
 import { findPlaceholders } from '../placeholders';
 import { Avatar, BackLink, Button, Card, clientKey, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, Label, Marked, PageSkeleton, PageTitle, Pill, Progress, setCount, showToast, timeAgo } from '../ui';
 import { Readable, ThesisView } from '../readable';
+import { useLive } from '../live';
 
 // The piles (Alex, 2026-11-27): no "Other". Money and Content are owner-only (the server leaves them out for members).
 const PILES: { key: Pile; who: string; icon: string }[] = [
@@ -47,6 +48,9 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const pending = useRef<{ id: string; timer: number; save: () => void } | null>(null);
   const flush = useCallback(() => { const p = pending.current; if (p) { window.clearTimeout(p.timer); pending.current = null; p.save(); } }, []);
   useEffect(() => { window.addEventListener('pagehide', flush); return () => { window.removeEventListener('pagehide', flush); flush(); }; }, [flush]);
+  // Live (2026-11-28): a new card or one decided elsewhere shows at once on the overview; never mid-undo.
+  const liveLoad = useCallback(() => { if (!pending.current) load(); }, [load]);
+  useLive(['decisions'], liveLoad, { enabled: !pile, delayMs: 1_000 });
 
   // Cards approved or rejected here leave every pile until the next load.
   const piles = useMemo(() => {

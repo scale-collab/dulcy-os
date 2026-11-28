@@ -4,6 +4,7 @@ import { Avatar, BackLink, Button, Card, cleanLine, cx, ErrorBox, go, Icon, Page
 import { ReportList } from './Reports';
 import { askForProgress, TaskList, TeamBoardView } from './AgentWork';
 import AgentTalk from './AgentTalk';
+import { useLive } from '../live';
 
 interface Run { id: number; kind: string; status: string; at: string; message: string; dryRun: boolean }
 interface Activity { id: string; event: string; when: string; type: string; details: string }
@@ -62,6 +63,7 @@ function AgentDetail({ name }: { name: string }) {
   const [showRuns, setShowRuns] = useState(false);
   const load = useCallback(() => { setError(''); api<Detail>(`/agents/${encodeURIComponent(name)}`).then(setD).catch((e) => setError(e.message)); }, [name]);
   useEffect(load, [load]);
+  useLive(['team', 'needs'], load, { delayMs: 2_000 });
   const finish = async (id: number) => { await api(`/agent-tasks/${id}/done`, { body: {} }).catch(() => undefined); load(); };
   const back = <BackLink label="Team" onClick={() => go('agents')} />;
   if (error) return <>{back}<ErrorBox error={error} retry={load} /></>;

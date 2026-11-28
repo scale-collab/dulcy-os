@@ -15,6 +15,7 @@ import { ContentCard } from './Content';
 import { FixItButton } from '../fixIt';
 import { dayAndDate } from '../dates';
 import { CallButton } from './VoiceMode';
+import { useLive } from '../live';
 
 interface TodayData {
   signups?: number;
@@ -44,6 +45,7 @@ export default function Today({ user }: { user: User }) {
     }).catch((e) => setError(e.message)).finally(() => setRefreshing(false));
   }, []);
   useEffect(load, [load]);
+  useLive(['today', 'decisions', 'needs'], load, { delayMs: 3_000 });
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const first = (user.name || '').split(' ')[0] || user.name;

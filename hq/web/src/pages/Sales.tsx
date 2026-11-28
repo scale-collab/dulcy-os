@@ -26,6 +26,7 @@ import { ColeTake, GoalsCard, useSalesGoals } from './sales/SalesGoals';
 import DealCalls from './sales/DealCalls';
 import { FixItButton } from '../fixIt';
 import type { DealCall, NoteAction } from './sales/types';
+import { useLive } from '../live';
 
 const ACTION: Record<SalesActionKind, { label: string; tone: 'bad' | 'warn' | 'info' | 'accent' | 'good' }> = {
   call_today: { label: 'Call today', tone: 'accent' }, call_tomorrow: { label: 'Tomorrow', tone: 'info' }, no_outcome: { label: 'No outcome', tone: 'warn' },
@@ -68,6 +69,7 @@ function SalesHome({ view, days }: { view: View; days: 30 | 90 }) {
       .catch((e) => setError(e instanceof ApiError && e.status === 403 ? 'Sales is not part of your HQ.' : e.message)).finally(() => setBusy(false));
     if (wantInsights) { setInsError(''); api<SalesInsights>(`/sales/insights${refresh ? '?refresh=1' : ''}`).then(setIns).catch((e) => setInsError(e.message)); }
   }, [days, wantInsights]);
+  useLive(['sales'], load, { delayMs: 3_000 });
   useEffect(() => load(), [load]);
   const title = (
     <PageTitle title="Sales" kicker={d ? `Dulcy's own deals · ${d.counts.action} need action` : "Dulcy's own deals"} sub="Booked call to signed and paid. What needs action first."

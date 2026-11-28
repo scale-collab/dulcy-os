@@ -10,7 +10,7 @@ import { EMAILS, EF, RA, val, wsRecordOf } from '../agents/emailsFields.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { shortClient } from '../agents/ada.js';
 import { clientKey } from './clients.js';
-import { decide, replyButtons, type HqAirtable, type Verdict } from './decisions.js';
+import { decide, decideRefusal, replyButtons, type HqAirtable, type Verdict } from './decisions.js';
 import { bookingOf, bookedLine } from '../agents/booking.js';
 import { buildTimeline, stepCopies, type StepCopy, type ThreadMsg } from './thread.js';
 import type { Db } from '../db/pool.js';
@@ -376,6 +376,9 @@ export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, 
   let out: { status: number; error?: string; result?: string };
   if (d?.isReply) out = await decide(at, d.id, verdict, by, { canSeeMoney: owner, editedText: verdict === 'edited' ? edited : undefined });
   else {
+    // Check the linked decision first: pressing the Emails button starts the send, so a decision that
+    // would be refused (already decided, money) must stop it before the press (code scrub #13, Alex OK 11/28).
+    if (d) { const refused = await decideRefusal(at, d.id, owner); if (refused) return refused; }
     await at.update(EMAILS, id, replyButtons(verdict, edited));
     out = d ? await decide(at, d.id, verdict === 'reject' ? 'reject' : 'approve', by, { canSeeMoney: owner }) : { status: 200, result: verdict === 'reject' ? 'Rejected' : 'Approved' };
     if (out.status === 200 && verdict === 'edited') out.result = 'Approved (edited)';

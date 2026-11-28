@@ -17,6 +17,7 @@ import { Select } from '../charts';
 import { BouncesTab, LimitEditor, LimitHistory, RampCard, useLimits, VerificationTab } from './DeliverabilityMore';
 import { BuyPanel, CostLine, CostTotal, PlacementRuns, RenewalCard, sd, WarmupLine, type PendingR4 } from './DeliverabilityR2';
 import { BulkLimits, type BulkScope } from './DeliverabilityBulk';
+import { useLive } from '../live';
 
 /* ---------- API shapes (engine/src/hq/deliverability.ts) ---------- */
 type Health = 'healthy' | 'risk' | 'spam' | 'resting';
@@ -133,6 +134,7 @@ function useView<T>(path: string, refresh: number, setBusy: (b: boolean) => void
     api<T>(`${path}${again ? `${path.includes('?') ? '&' : '?'}refresh=1` : ''}`).then(setD).catch((e) => setError(e.message)).finally(() => setBusy(false));
   }, [path, refresh, setBusy]);
   useEffect(() => load(), [load]);
+  useLive(['deliverability'], load, { delayMs: 2_000 });
   return { d, error, load };
 }
 
