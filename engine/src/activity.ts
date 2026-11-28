@@ -67,10 +67,20 @@ export const STEP_NAMES: Record<string, string> = {
   'campaign.senders': 'Update senders',
 };
 
+/**
+ * A step's name for logs and pushes. Expand names its rung (the SOP ladder, Alex 2026-11-28):
+ * "Expand companies to 4,000". Pure.
+ */
+export function stepLabel(kind: string, input?: { target?: unknown } | null): string {
+  const base = STEP_NAMES[kind] ?? kind;
+  const t = Math.round(Number(input?.target));
+  return kind === 'leadlist.expand' && t > 0 ? `${base} to ${t.toLocaleString('en-US')}` : base;
+}
+
 /** The worker's line for a finished lead list / campaign job (dry runs are not logged). */
 export async function logJobOutcome(cfg: Config, job: Job, ok: boolean, message: string): Promise<void> {
   const link = recordLinkFor(job.kind, String(job.record_id ?? ''));
   if (!link || job.dry_run) return;
-  const step = STEP_NAMES[job.kind] ?? job.kind;
+  const step = stepLabel(job.kind, job.input as { target?: unknown });
   await logActivity(cfg, { event: `${step}: ${ok ? 'done' : 'failed'}`, type: ok ? 'Step done' : 'Step failed', agent: 'Engine', details: message, jobId: job.id, ...link });
 }

@@ -30,6 +30,7 @@ import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 // Copy fields (Campaigns (Review) and sequence fields).
 import { CC } from '../agents/scribe.js';
 import { outputCopy, type SignatureInfo } from '../campaign/airtableCopy.js';
+import { ladderView, type LadderState, type LadderView } from '../leadlist/ladder.js';
 
 // ---------- fields ----------
 /** Lead Lists fields the HQ Lead List Center reads (engine fields from airtable/bridge.ts F). Never a key or password field. */
@@ -299,17 +300,21 @@ export async function pressCampaignAction(at: HqAirtable, db: Db, cfg: Config, i
 const OPEN_STATES = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 const ENDED = new Set(['rejected', 'copy_rejected', 'stuck', 'live']);
 /** States where Scribe may rewrite the copy (the client has not seen it yet). */
-const REWRITE_STATES = new Set(['expand', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected']);
+const REWRITE_STATES = new Set(['expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected']);
 export interface PlanView {
   id: number; client: string; clientKey: string; state: string; label: string; campaignName: string; campaignRec: string; leadListRec: string; error: string;
   copyState: string; copyRound: number; created: string; updated: string; ended: boolean;
-  /** What Alex decides now, if anything. */ waiting: '' | 'plan' | 'contacts' | 'copy';
+  /** What Alex decides now, if anything. */ waiting: '' | 'plan' | 'contacts' | 'size' | 'copy';
   decisionRec: string; move: string; why: string; thesis: string; questions: string[];
   /** Alex's New campaign brief (round 6) and his latest Request changes note on the plan, shown on the card. */
   brief: string; changes: string;
+  /** The list goal (SOP ladder, Alex 2026-11-28): "Goal: as many as possible (proven audience)" / "Goal: 2,000+ (new industry test)". */
+  goal: string;
+  /** The ladder so far (rung, yield, shortfall); null = no list yet. */
+  ladder: LadderView | null;
   actions: ActionView[];
 }
-const planActions = (p: { state: string; copy_state: string | null; decision_rec: string | null; decision2_rec: string | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
+const planActions = (p: { state: string; copy_state: string | null; decision_rec: string | null; decision2_rec: string | null; ladder?: { asked?: number } | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
   const who = canAct ? '' : OWNER_ONLY;
   const a = (key: string, label: string, does: string, ready: string, o: Partial<ActionView> = {}): ActionView => ({ key, label, section: 'plan', does, spends: '', enabled: !(who || ready), why: who || ready, comesNext: false, dryRun: false, tone: 'quiet', ...o });
   const out: ActionView[] = [];
@@ -322,6 +327,12 @@ const planActions = (p: { state: string; copy_state: string | null; decision_rec
     const no = p.decision_rec ? '' : 'The approval card is missing: see Decisions.';
     out.push(a('approve-contacts', 'Find all contacts anyway', 'The contact sample is under 70% usable: approve it and find all contacts.', no, { tone: 'primary', spends: 'DiscoLike contact credits', dryRun: dry(cfg, 'campaign.contacts_approved') }));
     out.push(a('reject-contacts', 'Stop plan', 'Stops the plan: fix the titles on the lead list first.', no, { tone: 'danger' }));
+  }
+  if (p.state === 'approval_ladder') {
+    const no = p.decision_rec ? '' : 'The approval card is missing: see Decisions.';
+    const to = Number(p.ladder?.asked) || 0;
+    out.push(a('approve-size', `Expand to ${to ? to.toLocaleString('en-US') : 'the next rung'}`, 'The list is short of its goal and the next rung is past what the plan approval covers (a test campaign: 4,000 companies). Expands the list; only new companies are searched and paid for.', no, { tone: 'primary', spends: 'DiscoLike, contact and MillionVerifier credits for the new companies only', dryRun: dry(cfg, 'campaign.ladder_approved') }));
+    out.push(a('reject-size', 'Keep this size', 'Keeps the list as it is and goes on to the copy and QA.', no));
   }
   if (p.state === 'approval2') {
     const no = p.decision2_rec ? '' : 'The approval card is missing: see Decisions.';
@@ -336,7 +347,8 @@ const planActions = (p: { state: string; copy_state: string | null; decision_rec
 };
 function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): PlanView {
   const plan = x.plan ?? null;
-  const waiting = x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval2' ? 'copy' : '';
+  const waiting = x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval_ladder' ? 'size' : x.state === 'approval2' ? 'copy' : '';
+  const ladder = ladderView(x.ladder ?? null, plan, lastRung(x.ladder));
   const thesis = plan ? [`ICP: ${plan.icp ?? ''}`, `Pain: ${plan.pain ?? ''}`, `Proof: ${plan.proof ?? ''}`, ...(Array.isArray(plan.angles) ? plan.angles.map((g: any, i: number) => `Angle ${i + 1}: ${g?.name ?? ''} (${g?.tests ?? ''}): ${g?.hypothesis ?? ''}`) : [])].join('\n') : '';
   return {
     id: Number(x.id), client: String(x.client ?? ''), clientKey: clientKeyOf(String(x.ws_rec)), state: String(x.state), label: PLAN_LABEL[x.state] ?? String(x.state),
@@ -345,10 +357,13 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
     waiting, decisionRec: String((x.state === 'approval2' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: String(plan?.why_move ?? ''), thesis,
     questions: Array.isArray(plan?.questions_for_alex) ? plan.questions_for_alex.map(String) : [],
     brief: String(x.brief ?? ''), changes: String(x.plan_feedback ?? ''),
+    goal: ladder?.goal ?? '', ladder,
     actions: planActions(x, canAct, cfg),
   };
 }
-const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, created_at, updated_at`;
+const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, created_at, updated_at`;
+/** The counts of the ladder's last measured rung (the plan card has no Lead List read). Pure. */
+const lastRung = (l: LadderState | null | undefined) => { const g = l?.rungs?.at(-1); return { companies: g?.usable ?? 0, usable: g?.usable ?? 0, leads: g?.leads ?? 0 }; };
 
 /** Plans for the Campaign Center's "New campaigns" section: open first, then the last 30 days. */
 export async function listPlans(at: HqAirtable, db: Db, cfg: Config, opts: { client?: string; canAct: boolean }) {
@@ -405,6 +420,8 @@ const PLAN_DECIDE: Record<string, { state: string; col: 'decision_rec' | 'decisi
   'reject-plan': { state: 'approval1', col: 'decision_rec', verdict: 'reject', done: 'Plan stopped: nothing more is spent.' },
   'approve-contacts': { state: 'approval_contacts', col: 'decision_rec', verdict: 'approve', done: 'Contact sample approved: finding all contacts.' },
   'reject-contacts': { state: 'approval_contacts', col: 'decision_rec', verdict: 'reject', done: 'Plan stopped.' },
+  'approve-size': { state: 'approval_ladder', col: 'decision_rec', verdict: 'approve', done: 'Bigger list approved: expanding to the next rung (new companies only).' },
+  'reject-size': { state: 'approval_ladder', col: 'decision_rec', verdict: 'reject', done: 'List kept at this size: it goes on to the copy and QA.' },
   'approve-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'approve', done: 'Copy + list approved: it goes to the client portal for approval.' },
   'reject-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'reject', done: 'Copy rejected: Scribe waits for your notes.' },
 };
@@ -559,7 +576,11 @@ export async function leadListDetail(at: HqAirtable, db: Db, cfg: Config, id: st
   const [history, activity] = await Promise.all([engineHistory(db, [id], plans), campaignActivity(at, { id: '', name: '', listIds: [id] }, owner).catch(() => [])]);
   const at1 = LIST_ORDER.indexOf(l.stage as (typeof LIST_ORDER)[number]);
   const pct = (v: unknown) => { const x = n(v); return x ? (x <= 1 ? Math.round(x * 1000) / 10 : x) : null; };
+  // The SOP ladder of the plan behind this list (Alex 2026-11-28): rung, companies, leads vs goal, yield.
+  const lp = (await db.query(`SELECT plan, ladder FROM campaign_plans WHERE lead_list_rec=$1 ORDER BY id DESC LIMIT 1`, [id])).rows[0];
+  const ladder = lp ? ladderView(lp.ladder ?? null, lp.plan ?? null, { companies: l.companies, usable: l.companyGood, leads: l.finalLeads }) : null;
   return {
+    ladder,
     list: {
       id, name: l.name, client: ref?.name ?? 'No client', clientKey: ref?.key ?? '', stage: l.stage || 'Not started', step: at1 < 0 ? 0 : at1 + 1, steps: LIST_ORDER.length, qa: l.qa,
       test: isTest(l.name), icp: l.icp, thesis: s(f[LX.thesis]).slice(0, 2000), persona: s(f[LX.personaDna]).slice(0, 1000), source: s(f[LX.contactSource]) || 'DiscoLike Contacts Run',

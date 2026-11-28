@@ -481,7 +481,7 @@ test('steps: the first run records only; a step done = one push to the owner wit
   await pushTick(db, c, { at: at as any, sender, ...noAirtableDeps }, plus(122_000));
   const rows = await stepRows(owner.id);
   assert.equal(rows.length, 1);
-  assert.deepEqual({ title: rows[0].title, body: rows[0].body, url: rows[0].url }, { title: 'Acme HVAC NJ', body: 'Step 5/11 done: Expand companies · next: Find contacts', url: '#/campaigns/list/recLISTSTEPSAAAAA' });
+  assert.deepEqual({ title: rows[0].title, body: rows[0].body, url: rows[0].url }, { title: 'Acme HVAC NJ', body: 'Step 5/11 done: Expand companies to 1,000 · next: Find contacts', url: '#/campaigns/list/recLISTSTEPSAAAAA' });
   assert.equal((await stepRows(member.id)).length, 0, 'owner only');
   const push = sent.filter((x) => x.endpoint === APPLE).map((x) => x.payload).find((p) => p.type === 'step');
   assert.ok(push, 'sent to the owner\'s phone'); assert.equal(push.title, 'Acme HVAC NJ'); assert.equal(push.url, '#/campaigns/list/recLISTSTEPSAAAAA');

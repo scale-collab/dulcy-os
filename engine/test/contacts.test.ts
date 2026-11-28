@@ -264,6 +264,25 @@ test('DiscoLike Contacts run (new API): our Tier 1/2 domains + persona in one ru
   assert.equal(d.job.status, 'succeeded');
 });
 
+test('SOP ladder (Alex 2026-11-28): each rung\'s contacts run searches only the new companies; no company is searched or paid for twice', { skip }, async () => {
+  const sent: string[][] = [];
+  // Rung 1: the 3 usable companies the list has now.
+  let j = await run({ personaDna: PERSONA, contactsRun: true });
+  assert.equal(j.job.status, 'succeeded', j.job.error); sent.push(runApi.lastBody.companies.domains);
+  // Rung 2: Expand added 2 more companies (a later batch); the next press sends only those.
+  for (const [d, batch] of [['t4.com', 2], ['t5.com', 2]] as const) await db.query(`INSERT INTO lead_companies (list_id, domain, tier, data, batch) VALUES ($1,$2,'Tier 1','{}',$3)`, [REC, d, batch]);
+  disco.people['t4.com'] = [person('Gil', 'Owner', 't4.com')]; disco.people['t5.com'] = [person('Hana', 'Founder', 't5.com')];
+  j = await run({ personaDna: PERSONA, contactsRun: true });
+  assert.equal(j.job.status, 'succeeded', j.job.error); sent.push(runApi.lastBody.companies.domains);
+  assert.deepEqual(sent, [['t1.com', 't2.com', 't3.com'], ['t4.com', 't5.com']]);
+  assert.equal(runApi.starts, 2, 'one paid run per rung');
+  const all = sent.flat();
+  assert.equal(all.length, new Set(all).size, 'no company in two runs');
+  // Rung 3 with nothing new: no run, nothing paid.
+  j = await run({ personaDna: PERSONA, contactsRun: true });
+  assert.equal(runApi.starts, 2); assert.match(j.job.result.message, /already been searched/);
+});
+
 test('DiscoLike Contacts run: a failed run stops for review and is not restarted', { skip }, async () => {
   runApi.status = 'failed'; runApi.pendingPolls = 0;
   const j = await run({ personaDna: PERSONA, contactsRun: true });

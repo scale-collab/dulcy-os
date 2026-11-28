@@ -22,7 +22,7 @@ import { cleanActionUrl } from './asks.js';
 import { firstSentence } from './needs.js';
 import { nyDate, addDays } from './tasks.js';
 import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF, LIST_ORDER, SECTIONS } from './campaigns.js';
-import { STEP_NAMES } from '../activity.js';
+import { STEP_NAMES, stepLabel } from '../activity.js';
 import { EMAILS, EF, BK } from '../agents/emailsFields.js';
 import { flushPush, notifySafe, pushKeys, pushText, webPushSender, PUSH_LIMITS, type PushEvent, type PushSender } from './push.js';
 
@@ -127,7 +127,7 @@ export interface StepDone {
   jobId: number; kind: string; page: 'list' | 'campaign'; rec: string; at: number;
   /** The HQ step number after this step (null = not a stage) and how many there are. */ step: number | null; of: number; label: string; next: StepNext | null;
 }
-export interface StepFacts { id: number; kind: string; rec: string; at: number; listStage?: string | null; sample?: boolean; qaPassed?: boolean | null }
+export interface StepFacts { id: number; kind: string; rec: string; at: number; listStage?: string | null; sample?: boolean; qaPassed?: boolean | null; /** Expand's rung (usable companies): "Expand companies to 4,000". */ target?: number | null }
 
 /** One finished job → the step it is, with HQ's number and what comes next. Null = not a step. Pure. */
 export function stepOf(j: StepFacts): StepDone | null {
@@ -137,7 +137,7 @@ export function stepOf(j: StepFacts): StepDone | null {
     const written = (LIST_ORDER as readonly string[]).includes(String(j.listStage ?? '')) ? String(j.listStage) : null;
     const stage = written ?? LIST_STAGE_AFTER[j.kind];
     const qaFailed = j.kind === 'leadlist.qa' && (j.qaPassed === false || stage === 'QA');
-    const label = STEP_NAMES[j.kind] ?? j.kind;
+    const label = stepLabel(j.kind, { target: j.target });
     const next = ((): StepNext | null => {
       switch (j.kind) {
         case 'leadlist.restart': case 'leadlist.filters': return { text: 'Company sample' };
@@ -281,7 +281,7 @@ const bookedJobsWatch: Detector = async (db, now) => {
  */
 async function stepsWatch(db: Db, at: Pick<HqAirtable, 'get'> | undefined, now: Date): Promise<number> {
   const rows = (await db.query(
-    `SELECT j.id, j.kind, j.record_id, j.updated_at, j.input->>'name' AS input_name, (j.input->'companies') IS NOT NULL AS sample,
+    `SELECT j.id, j.kind, j.record_id, j.updated_at, j.input->>'name' AS input_name, (j.input->'companies') IS NOT NULL AS sample, j.input->>'target' AS target,
             j.result->'airtableFields'->>'${LF.stage}' AS list_stage, j.result->'qa'->>'passed' AS qa_passed,
             a.parent_record, a.campaign_record, p.campaign_rec AS plan_campaign
      FROM jobs j
@@ -297,7 +297,7 @@ async function stepsWatch(db: Db, at: Pick<HqAirtable, 'get'> | undefined, now: 
       : kind === 'scribe.copy' ? String(r.plan_campaign ?? '')
         : kind === 'campaign.topup' ? String(r.campaign_record ?? '')
           : String(r.parent_record || r.campaign_record || r.record_id);
-    const st = stepOf({ id: Number(r.id), kind, rec, at: new Date(r.updated_at).getTime(), listStage: r.list_stage, sample: r.sample === true, qaPassed: r.qa_passed === 'true' ? true : r.qa_passed === 'false' ? false : null });
+    const st = stepOf({ id: Number(r.id), kind, rec, at: new Date(r.updated_at).getTime(), listStage: r.list_stage, sample: r.sample === true, target: Number(r.target) || null, qaPassed: r.qa_passed === 'true' ? true : r.qa_passed === 'false' ? false : null });
     if (!st) continue;
     steps.push(st);
     const nm = pushText(String(r.input_name ?? '').replace(PART_SUFFIX, ''), 80);

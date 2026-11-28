@@ -16,7 +16,7 @@ const REC = 'recExpandTest0001';
 let db: pg.Pool;
 let google: FakeGoogle;
 let server: http.Server;
-const disco = { url: '', pool: [] as any[], lists: new Map<string, Set<string>>(), discoverCalls: 0, lastMax: 0, balancedCap: Infinity, relevances: [] as string[] };
+const disco = { url: '', pool: [] as any[], lists: new Map<string, Set<string>>(), discoverCalls: 0, lastMax: 0, balancedCap: Infinity, relevances: [] as string[], returned: [] as string[] };
 
 const co = (i: number) => ({ domain: `co${i}.com`, name: `Co ${i}`, description: i % 10 === 0 ? 'Online directory of suppliers' : 'We manufacture outdoor furniture', keywords: { furniture: 1 }, industry_groups: { MANUFACTURING: 1 } });
 
@@ -61,7 +61,8 @@ before(async () => {
       const rel = u.searchParams.get('relevance') ?? ''; disco.relevances.push(rel);
       // BALANCED stops where the fit estimate drops: only the first balancedCap companies exist for it.
       const pool = rel === 'BALANCED' ? disco.pool.slice(0, disco.balancedCap) : disco.pool;
-      return res.end(JSON.stringify(pool.filter((r) => !ex.has(r.domain)).slice(0, max)));
+      const out = pool.filter((r) => !ex.has(r.domain)).slice(0, max); disco.returned.push(...out.map((r) => r.domain));
+      return res.end(JSON.stringify(out));
     }
     res.statusCode = 404; res.end('{}');
   });
@@ -73,7 +74,7 @@ before(async () => {
 after(async () => { google.close(); server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   disco.pool = Array.from({ length: 300 }, (_, i) => co(i + 1));
-  disco.lists = new Map(); disco.discoverCalls = 0; disco.balancedCap = Infinity; disco.relevances = [];
+  disco.lists = new Map(); disco.discoverCalls = 0; disco.balancedCap = Infinity; disco.relevances = []; disco.returned = [];
   google.written = {}; google.grid = {}; google.writes = 0; google.creates = 0; google.maxWriteBytes = 0;
   if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles RESTART IDENTITY CASCADE');
 });
@@ -124,6 +125,30 @@ test('raising the target continues from the last batch with new companies only',
   assert.ok(j.job.result.list.usable >= 150);
   const dupes = await db.query(`SELECT domain FROM lead_companies WHERE list_id=$1 GROUP BY domain HAVING COUNT(*) > 1`, [REC]);
   assert.equal(dupes.rowCount, 0);
+});
+
+test('SOP ladder (Alex 2026-11-28): sample → rung → rung → TAM; no company is ever searched or paid for twice', { skip }, async () => {
+  await sample();
+  const rungs: any[] = [];
+  for (const target of [60, 150, 1000]) { // 1,000 > what exists (300): the last rung uses up the TAM
+    const before = disco.returned.length;
+    const j = await expand({ target });
+    assert.equal(j.job.status, 'succeeded', j.job.error);
+    rungs.push(j.job.result);
+    const fresh = disco.returned.slice(before);
+    const earlier = new Set(disco.returned.slice(0, before));
+    assert.ok(fresh.every((d) => !earlier.has(d)), `rung ${target}: DiscoLike returned a company an earlier rung already had`);
+  }
+  assert.equal(disco.returned.length, new Set(disco.returned).size, 'every company DiscoLike returned (sample + 3 rungs) is new');
+  assert.equal(disco.returned.length, 300, 'the whole pool exactly once');
+  assert.deepEqual(rungs.map((r) => r.stoppedBecause), ['target', 'target', 'exhausted']);
+  assert.ok(rungs.every((r) => r.batches.every((b: any) => b.alreadyInList === 0)), 'the rolling exclusion kept every earlier company out');
+  const dupes = await db.query(`SELECT domain FROM lead_companies WHERE list_id=$1 GROUP BY domain HAVING COUNT(*) > 1`, [REC]);
+  assert.equal(dupes.rowCount, 0);
+  // Re-pressing the last rung finds no company again (the exclusion list holds all 300).
+  const again = await expand({ target: 1000 });
+  assert.equal(again.job.status, 'succeeded', again.job.error);
+  assert.equal(disco.returned.length, 300, 'a re-press never gets an already-searched company');
 });
 
 test('a sample below 80% fit is a warning only: once approved, Expand runs (Alex, 2026-11-23)', { skip }, async () => {

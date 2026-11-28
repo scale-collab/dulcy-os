@@ -57,7 +57,7 @@ test('Lead List fields: same fields as the Lead List Center screen, first 100 sa
   const f = leadListFields(PLAN, 'recW', 'recC');
   assert.equal(f[F.name], PLAN.campaign_name);
   assert.deepEqual(f[F.client], ['recW']); assert.deepEqual(f[LL.whichCampaign], ['recC']);
-  assert.equal(f[F.icp], PLAN.targeting); assert.equal(f[F.sampleSize], 100); assert.equal(f[F.expansionTarget], 500);
+  assert.equal(f[F.icp], PLAN.targeting); assert.equal(f[F.sampleSize], 100); assert.equal(f[F.expansionTarget], 1000, 'the first rung of the SOP ladder (was lead goal ÷ 4)');
   assert.equal(f[F.runsOnEngine], true); assert.equal(f[F.engineAction], 'Generate Filters');
   assert.match(String(f[F.thesis]), /Angles to test in Email 1:\n1\. Missed calls \(tests pain point\)/);
 });
@@ -255,15 +255,31 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.equal(tables[CAMPAIGNS][campRec][CC.seq[0][0].body], B1);
   assert.equal((await st()).copy_state, 'ready');
 
-  // 7. The list path: contacts sample (85% usable → continues by itself), all contacts, verify, skip enrichment, QA.
+  // 7. The list path: contacts sample (85% usable → continues by itself), all contacts, verify, the SOP ladder, skip enrichment, QA.
+  assert.equal(tables[LEAD_LISTS][listRec][F.expansionTarget], 1000, 'first rung: 1,000 usable companies');
+  // Acme's inboxes: 2 connected at 30/day = 280 leads in a 14-day run, so the proven goal is the 2,000 minimum.
+  tables.tblMSOBJ0wMgxSg4l = { recA0000000000091: { flduDcGap2GSsqUia: ['recW0000000000001'], fldBP1gljUUM44JMk: 30 }, recA0000000000092: { flduDcGap2GSsqUia: ['recW0000000000001'], fldBP1gljUUM44JMk: 30 } };
   await bridgeDone(listRec, 'leadlist.expand'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Find Contacts');
   await bridgeDone(listRec, 'leadlist.contacts', { [F.contactFitRate]: '85%' }); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.contactApproved], true); assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Find Contacts');
   await bridgeDone(listRec, 'leadlist.contacts'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Verify and Finalize');
-  await bridgeDone(listRec, 'leadlist.verify', { [F.leads]: 2400, [F.finalDirect]: 2000, [F.finalGeneric]: 400, [F.verifyGood]: 2300, [F.verifyRisky]: 100 }); await run('campaign.pipeline');
+  // Rung 1,000: 900 verified leads (0.9 per company) → projected 3,600 at 4,000 → Expand companies to 4,000.
+  await bridgeDone(listRec, 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 900 });
+  const r1 = await run('campaign.pipeline');
+  assert.match(String(r1.job.result.message), /Rung 1,000: 0\.9 leads\/company → 900 leads; going to 4,000 → Expand companies to 4,000/);
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Expand Companies'); assert.equal(tables[LEAD_LISTS][listRec][F.expansionTarget], 4000);
+  assert.equal((await st()).state, 'expand');
+  await bridgeDone(listRec, 'leadlist.expand'); await run('campaign.pipeline');
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Find Contacts'); assert.equal((await st()).state, 'contacts', 'a later rung skips the contact sample');
+  await bridgeDone(listRec, 'leadlist.contacts'); await run('campaign.pipeline');
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Verify and Finalize');
+  await bridgeDone(listRec, 'leadlist.verify', { [F.companyGood]: 3900, [F.leads]: 2400, [F.finalDirect]: 2000, [F.finalGeneric]: 400, [F.verifyGood]: 2300, [F.verifyRisky]: 100 }); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Skip Enrichment');
+  const lad = (await db.query('SELECT ladder FROM campaign_plans WHERE id=1')).rows[0].ladder;
+  assert.equal(lad.ended, 'goal'); assert.equal(lad.goalLeads, 2000); assert.equal(lad.capacity, 280);
+  assert.deepEqual(lad.rungs.map((g: any) => [g.companies, g.leads]), [[1000, 900], [4000, 2400]]);
   await bridgeDone(listRec, 'leadlist.skipenrich'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Run Automated QA');
   await bridgeDone(listRec, 'leadlist.qa'); await run('campaign.pipeline');
@@ -272,6 +288,7 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   const dec2 = Object.values(tables[DECISIONS]).find((d) => d[DF.action] === 'Approve Campaign Copy')!;
   assert.equal(dec2[DF.agent], 'Scribe');
   assert.match(String(dec2[DF.checked]), /List: 2400 leads \(2000 direct, 400 generic; 2300 good, 100 risky emails\)\. QA passed\./);
+  assert.match(String(dec2[DF.checked]), /Goal: as many as possible \(proven audience\); the client's inboxes can send ~280 leads in a campaign run\nRung 4,000: 0\.6 leads\/company → 2,400 leads; goal 2,000 reached/);
   assert.match(String(dec2[DF.checked]), /\*Email 1 · Variant 2 \(Speed to lead\)\*\nSubject: first to answer/);
   assert.equal((await st()).state, 'approval2');
 
@@ -398,7 +415,8 @@ test('Copy with a custom variable: the list is enriched for it (Prepare Enrichme
     email1: COPY.email1.map((v) => ({ ...v, body: v.body.replace('Most roofers', 'Most {KEYWORD} brands') })) };
   assert.deepEqual(lintCopy(withVar), [], 'a declared custom variable is allowed');
   tables[LEAD_LISTS] = { recL0000000000001: {} };
-  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(PLAN), JSON.stringify(withVar)]);
+  // The list ladder already reached its goal: this test is about the enrichment path after it.
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state, ladder) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready',$3)`, [JSON.stringify(PLAN), JSON.stringify(withVar), JSON.stringify({ ended: 'goal', rungs: [] })]);
   await bridgeDone('recL0000000000001', 'leadlist.verify'); await run('campaign.pipeline');
   const ll = tables[LEAD_LISTS].recL0000000000001;
   assert.equal(ll[F.engineAction], 'Prepare Enrichment Prompt');
@@ -476,7 +494,8 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
   assert.equal(planBrief(undefined), '');
   assert.equal(planBrief('x'.repeat(2001)), null);
   const a = approvalText(PLAN, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' }, { brief: 'Roofers in Texas only', changes: 'Lead with speed to lead' });
-  assert.deepEqual(a.issue.split('\n'), ['Your brief: Roofers in Texas only', 'Your changes: Lead with speed to lead', 'Move: top off', PLAN.why_move], 'short lines, Alex\'s words first');
+  assert.deepEqual(a.issue.split('\n'), ['Your brief: Roofers in Texas only', 'Your changes: Lead with speed to lead', 'Move: top off', PLAN.why_move, 'Goal: as many as possible (proven audience)',
+    'Companies: 1,000 first, then 4,000 → 10,000 → 20,000 → the TAM while there are more to get (stops at the TAM or what the client\'s inboxes can send).'], 'short lines, Alex\'s words first');
   assert.equal(alexInput({ brief: '', plan_feedback: '', plan: null }), '', 'nothing from Alex = nothing added');
 });
 
@@ -583,4 +602,117 @@ test('Request changes on Scribe\'s copy card = Rewrite with notes; on any other 
   assert.equal((await requestChanges(d, 'recD0000000000004', { text: 'Make it warmer' })).status, 400, 'Echo\'s replies use "Your reply"');
   const fb = (await db.query(`SELECT decision_rec, routed FROM hq_decision_feedback ORDER BY id`)).rows;
   assert.deepEqual(fb, [{ decision_rec: 'recD0000000000002', routed: 'copy' }, { decision_rec: 'recD0000000000003', routed: 'task' }]);
+});
+
+// ---------- The SOP list ladder in the pipeline (Alex, 2026-11-28) ----------
+const TEST_PLAN: PlanT = { ...PLAN, move: 'new_vertical', why_move: '40%+ below the agency average.', lead_goal: 2000 };
+/** A finished leadlist.expand job ON the list (the ladder reads its stoppedBecause). */
+async function expandDone(listRec: string, stoppedBecause: string) {
+  const q = await enqueue(db, { kind: 'leadlist.expand', recordId: listRec, input: {}, dryRun: false, maxAttempts: 1, deadlineMs: 60_000 });
+  await db.query(`UPDATE jobs SET status='succeeded', result=$2 WHERE id=$1`, [q.job.id, JSON.stringify({ stoppedBecause })]);
+}
+const planAt = async () => (await db.query('SELECT state, ladder, decision_rec FROM campaign_plans WHERE id=1')).rows[0];
+const TAM = (count: number) => JSON.stringify({ version: 1, status: 'complete', count });
+
+test('Ladder, approval needed: a test short of 2,000 at 1,000 companies whose next useful rung is past 4,000 asks Alex; ✅ expands to it (only new companies)', { skip }, async () => {
+  tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(60_000), [F.expansionTarget]: 1000 } };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(TEST_PLAN), JSON.stringify(COPY)]);
+  // 0.3 verified leads per company: 4,000 would give ~1,200, 10,000 ~3,000.
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 300 });
+  const p = await run('campaign.pipeline');
+  assert.match(String(p.job.result.message), /Rung 1,000: 0\.3 leads\/company → 300 leads; going to 10,000 \(4,000 would give only ~1,200\) → past your approval \(4,000 companies\): asked you/);
+  const ll = tables[LEAD_LISTS].recL0000000000001;
+  assert.equal(ll[F.engineAction], null, 'nothing pressed, nothing spent');
+  const s = await planAt();
+  assert.equal(s.state, 'approval_ladder'); assert.equal(s.ladder.asked, 10_000); assert.equal(s.ladder.type, 'test');
+  const card = tables[DECISIONS][s.decision_rec];
+  assert.equal(card[DF.action], 'Approve List Size'); assert.match(String(card[DF.title]), /^Expand companies to 10,000\? \[Acme\]/);
+  assert.match(String(card[DF.issue]), /^Goal: 2,000\+ \(new industry test\)\. The list is short/);
+  assert.match(String(card[DF.checked]), /Rung 1,000: 1,000 usable companies → 300 verified leads \(0\.3 per company\)/);
+  assert.match(String(card[DF.fix]), /❌ = keep the list as it is \(300 leads\)/);
+  // Waiting: the pipeline does nothing more.
+  await run('campaign.pipeline');
+  assert.equal((await planAt()).state, 'approval_ladder'); assert.equal(ll[F.engineAction], null);
+  // ✅ → Expand Companies to 10,000; the plan covers it now.
+  const ok = await run('campaign.ladder_approved', { planId: 1 });
+  assert.equal(ok.job.status, 'succeeded', ok.job.error ?? '');
+  assert.equal(ll[F.engineAction], 'Expand Companies'); assert.equal(ll[F.expansionTarget], 10_000);
+  const after = await planAt();
+  assert.equal(after.state, 'expand'); assert.equal(after.ladder.approvedTo, 10_000); assert.equal(after.ladder.asked, undefined);
+  // The rung after: expand done → contacts for the new companies only (sample already approved) → verify → goal met → QA path.
+  await bridgeDone('recL0000000000001', 'leadlist.expand'); await run('campaign.pipeline');
+  assert.equal((await planAt()).state, 'contacts');
+  await bridgeDone('recL0000000000001', 'leadlist.contacts'); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 9800, [F.leads]: 2900 }); await run('campaign.pipeline');
+  assert.equal(ll[F.engineAction], 'Skip Enrichment');
+  const done = await planAt();
+  assert.equal(done.ladder.ended, 'goal'); assert.deepEqual(done.ladder.rungs.map((g: any) => g.companies), [1000, 10_000]);
+});
+
+test('Ladder, ❌ on the size card: the list keeps its size, the shortfall is flagged, and it goes on to the copy and QA', { skip }, async () => {
+  tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(60_000), [F.expansionTarget]: 1000 } };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(TEST_PLAN), JSON.stringify(COPY)]);
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 300 });
+  await run('campaign.pipeline');
+  const s = await planAt();
+  tables[DECISIONS][s.decision_rec][DF.status] = 'Rejected';
+  const p = await run('campaign.pipeline');
+  assert.match(String(p.job.result.message), /list size ❌: You said no to 10,000 companies: the list stays at 300 leads/);
+  const after = await planAt();
+  assert.equal(after.state, 'verify'); assert.equal(after.ladder.ended, 'declined');
+  await run('campaign.pipeline');
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Skip Enrichment', 'on to QA, never stopped');
+  assert.equal((await planAt()).state, 'enrich');
+});
+
+test('Ladder, TAM used up: the list ends at what exists and says the TAM cannot supply 2,000 (never a stop)', { skip }, async () => {
+  tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(2_500), [F.expansionTarget]: 1000 } };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(TEST_PLAN), JSON.stringify(COPY)]);
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 900 });
+  const p = await run('campaign.pipeline');
+  assert.match(String(p.job.result.message), /going to 2,500 → Expand companies to 2,500/, 'TAM 2,500 is below the 4,000 rung: go to the TAM');
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.expansionTarget], 2500);
+  await expandDone('recL0000000000001', 'exhausted');
+  await bridgeDone('recL0000000000001', 'leadlist.expand'); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.contacts'); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1700, [F.leads]: 1530 });
+  const end = await run('campaign.pipeline');
+  assert.match(String(end.job.result.message), /DiscoLike has no more matching companies \(TAM used up\), so the ladder ends here ⚠️ The TAM can't supply more: 1,530 leads, short of the 2,000 goal/);
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Skip Enrichment');
+  const s = await planAt();
+  assert.equal(s.ladder.ended, 'tam'); assert.match(s.ladder.flag, /short of the 2,000 goal/);
+  // Approval 2 shows the goal and the shortfall with the list.
+  await bridgeDone('recL0000000000001', 'leadlist.skipenrich'); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.qa', { [F.leads]: 1530 }); await run('campaign.pipeline');
+  const dec2 = Object.values(tables[DECISIONS]).find((d) => d[DF.action] === 'Approve Campaign Copy')!;
+  assert.match(String(dec2[DF.checked]), /QA passed\.\nGoal: 2,000\+ \(new industry test\)\n.*\n⚠️ The TAM can't supply more: 1,530 leads, short of the 2,000 goal/);
+});
+
+test('Ladder on an older plan (no ladder yet, the 783-company Dulcy case): it measures the real yield and continues from its current size', { skip }, async () => {
+  // Planned before the ladder: 3,000 ÷ 4 = 750 companies; 783 usable, ~700 verified leads.
+  tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(18_000), [F.expansionTarget]: 750 } };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify({ ...TEST_PLAN, lead_goal: 3000 }), JSON.stringify(COPY)]);
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 783, [F.leads]: 700 });
+  const p = await run('campaign.pipeline');
+  // 0.89/company: 1,000 would give ~894, 4,000 ~3,576 ≥ 3,000 → straight to 4,000 (covered by the plan: a test up to 4,000).
+  assert.match(String(p.job.result.message), /Rung 750: 0\.9 leads\/company → 700 leads; going to 4,000 \(1,000 would give only ~894\) → Expand companies to 4,000/);
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Expand Companies');
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.expansionTarget], 4000);
+  const s = await planAt();
+  assert.equal(s.state, 'expand'); assert.equal(s.ladder.goalLeads, 3000); assert.deepEqual(s.ladder.rungs.map((g: any) => [g.companies, g.usable, g.leads]), [[750, 783, 700]]);
+  // Step history and pushes name the rung.
+  assert.equal(STEP_NAMES['leadlist.expand'], 'Expand companies');
+});
+
+test('Ladder in HQ: the plan card and the lead list show the goal type, the rung, leads vs goal and the yield', { skip }, async () => {
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, ladder) VALUES ('new:a','recW0000000000001','Acme','expand','recL0000000000001','recC0000000000001',$1,$2), ('new:b','recW0000000000001','Acme','approval1','recL0000000000002','recC0000000000002',$3,NULL)`,
+    [JSON.stringify(TEST_PLAN), JSON.stringify({ type: 'test', goalLeads: 2000, capacity: null, tam: 18_000, label: 'Goal: 2,000+ (new industry test)', target: 4000, approvedTo: 4000, rungs: [{ companies: 1000, usable: 1000, leads: 900, yield: 0.9, at: '' }], note: 'Rung 1,000: 0.9 leads/company → 900 leads; going to 4,000' }), JSON.stringify(PLAN)]);
+  tables[WS] = { recW0000000000001: { Name: 'Acme', Status: 'Active', 'Client Type': 'Paying Client' } };
+  const at = createAirtableClient({ apiKey: 'at', baseId: 'app', baseUrl: `${base}/a` });
+  const l = await listPlans(at as any, db, cfg('x'), { canAct: true });
+  const p1 = l.plans.find((p) => p.id === 1)!; const p2 = l.plans.find((p) => p.id === 2)!;
+  assert.equal(p1.goal, 'Goal: 2,000+ (new industry test)');
+  assert.deepEqual([p1.ladder?.rung, p1.ladder?.status, p1.ladder?.note], [4000, 'Building rung 4,000', 'Rung 1,000: 0.9 leads/company → 900 leads; going to 4,000']);
+  assert.equal(p2.goal, 'Goal: as many as possible (proven audience)', 'before approval 1: the goal from the plan\'s move');
+  assert.equal(PLAN_LABEL.approval_ladder, 'Waiting for your OK (list size)');
 });

@@ -6,7 +6,7 @@
 // writes; the engine runs it (dry run until its stage is in LIVE_STAGES). Build Campaign is on the
 // campaign (Campaign Center), as in Airtable.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, type LeadListDetailR2 } from '../../api';
+import { api, type LadderR2, type LeadListDetailR2 } from '../../api';
 import { BackLink, Card, cx, ErrorBox, ExtLink, go, Icon, PageSkeleton, Pill, SectionHeader, timeAgo } from '../../ui';
 import { ActionBar, AutomationStatus, num, slash, slashTime, Tabs } from './shared';
 import { ListCenterSection } from './CenterParity';
@@ -20,6 +20,38 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'verification', label: 'Verification' }, { key: 'enrichment', label: 'Enrichment' }, { key: 'qa', label: 'QA' },
 ];
 const SECTION_OF_STAGE: Record<string, Tab> = { Draft: 'source', 'Source & ICP': 'source', Targeting: 'source', Searching: 'companies', 'Source Imported': 'companies', 'Contacts Ready': 'contacts', Verification: 'verification', Enrichment: 'enrichment', QA: 'qa', Ready: 'qa', Uploaded: 'qa' };
+
+/** The SOP list ladder (Alex 2026-11-28): current rung, companies pulled, leads so far vs the goal, the measured yield. */
+function LadderCard({ v }: { v: LadderR2 }) {
+  const goal = v.goalLeads ? num(v.goalLeads) : 'as many as possible';
+  const pct = v.goalLeads ? Math.min(100, Math.round((v.leads / v.goalLeads) * 100)) : null;
+  return (
+    <Card className="p-4 sm:p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-[15px] font-semibold text-fg">List size · SOP ladder</h3>
+        <Pill tone={v.ended === 'goal' ? 'good' : v.flag ? 'warn' : v.asked ? 'accent' : 'info'}>{v.status}</Pill>
+      </div>
+      <div className="mt-1 text-sm font-semibold text-fg-2">{v.goal}</div>
+      <ol className="mt-3 flex flex-wrap gap-1.5 text-xs" aria-label="Ladder rungs">
+        {v.rungsPlanned.map((r, i) => (
+          <li key={r} className={cx('rounded-full border px-2.5 py-1 tabular', r === v.rung ? 'border-accent bg-accent-soft font-semibold text-accent-ink' : r < v.rung ? 'border-line text-fg-2' : 'border-line text-muted')}>
+            {i === 0 ? '' : '→ '}{num(r)}
+          </li>
+        ))}
+      </ol>
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[['Rung', `${v.rungNo}: ${num(v.rung)} companies`], ['Companies pulled', `${num(v.companies)} (${num(v.usable)} usable)`], ['Leads vs goal', `${num(v.leads)} of ${goal}`], ['Yield', v.yieldPerCompany !== null ? `${v.yieldPerCompany} leads/company` : '–']].map(([k, val]) => (
+          <div key={k}><div className="text-xs text-muted">{k}</div><div className="tabular mt-0.5 text-[15px] font-semibold text-fg">{val}</div></div>
+        ))}
+      </div>
+      {pct !== null && <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Leads vs goal" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} /></div>}
+      {v.note && <p className="mt-3 text-sm text-fg-2">{v.note}</p>}
+      {v.flag && <p className="mt-1 text-sm text-warn">⚠️ {v.flag}</p>}
+      {v.rungs.length > 1 && <ul className="mt-2 space-y-0.5 text-xs text-muted">{v.rungs.map((g) => <li key={g.companies + g.at} className="tabular">Rung {num(g.companies)}: {num(g.usable)} usable → {num(g.leads)} leads{g.yield !== null ? ` (${g.yield}/company)` : ''}</li>)}</ul>}
+      <p className="mt-2 text-xs text-muted">Each rung searches and pays for new companies only. A test campaign goes past 4,000 companies only with your OK.</p>
+    </Card>
+  );
+}
 
 export function LeadListPage({ id }: { id: string }) {
   const [d, setD] = useState<LeadListDetailR2 | null>(null);
@@ -75,6 +107,7 @@ export function LeadListPage({ id }: { id: string }) {
 
       {tab === 'overview' && (
         <div className="mt-4 space-y-4">
+          {d.ladder && <LadderCard v={d.ladder} />}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[['Companies', l.company.total], ['Usable companies', l.company.good], ['Usable contacts', l.contact.good], ['Verified good', l.verify.good], ['Final direct', l.final.direct], ['Final generic', l.final.generic]].map(([k, v]) => (
               <div key={String(k)} className="rounded-2xl border border-line bg-surface p-4 shadow-card"><div className="text-xs text-muted">{k}</div><div className="tabular mt-1 text-[22px] font-bold leading-none text-fg">{Number(v) ? num(Number(v)) : '–'}</div></div>
