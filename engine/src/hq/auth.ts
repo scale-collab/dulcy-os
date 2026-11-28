@@ -20,14 +20,19 @@ export const FAIL_WINDOW_MIN = 15;
  * role client (2026-11-26) = one client's portal login: clientRec is its Workspace IDs record. The
  * server's route guard (server.ts clientMayCall) lets it reach /hq/api/portal/* only.
  */
-export interface HqUser { id: number; email: string; name: string; role: 'owner' | 'member' | 'client'; clientRec?: string }
+export interface HqUser {
+  id: number; email: string; name: string; role: 'owner' | 'member' | 'client'; clientRec?: string;
+  /** How this session was made (sessionUser only). Money needs 'google' when MONEY_REQUIRES_GOOGLE is on. */
+  loginMethod?: LoginMethod;
+}
+export type LoginMethod = 'password' | 'google';
 export const MIN_PASSWORD = 12;
 const REC_RE = /^rec[A-Za-z0-9]{14}$/;
 
 /** A database row → the signed-in user. A client row without a valid client record gets no user at all (fail closed). */
 export function toUser(u: any): HqUser | null {
   if (!u) return null;
-  const base = { id: Number(u.id), email: String(u.email), name: String(u.name || firstName(String(u.email))) };
+  const base = { id: Number(u.id), email: String(u.email), name: String(u.name || firstName(String(u.email))), ...(u.login_method === 'google' || u.login_method === 'password' ? { loginMethod: u.login_method as LoginMethod } : {}) };
   if (u.role === 'owner') return { ...base, role: 'owner' };
   if (u.role === 'client') return REC_RE.test(String(u.client_rec ?? '')) ? { ...base, role: 'client', clientRec: String(u.client_rec) } : null;
   return { ...base, role: 'member' };
@@ -89,9 +94,10 @@ export function cookie(name: string, value: string, maxAgeSec: number, sameSite:
   return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`;
 }
 
-export async function createSession(db: Db, cfg: Pick<Config, 'hqSessionSecret'>, userId: number): Promise<string> {
+/** A new session. method = how the person signed in ('google' only from the Google callback; everything else is 'password'). */
+export async function createSession(db: Db, cfg: Pick<Config, 'hqSessionSecret'>, userId: number, method: LoginMethod = 'password'): Promise<string> {
   const id = randomBytes(32).toString('base64url');
-  await db.query(`INSERT INTO hq_sessions (id_hash, user_id, expires_at) VALUES ($1,$2, now() + make_interval(days => $3))`, [sha(id), userId, SESSION_DAYS]);
+  await db.query(`INSERT INTO hq_sessions (id_hash, user_id, expires_at, login_method) VALUES ($1,$2, now() + make_interval(days => $3), $4)`, [sha(id), userId, SESSION_DAYS, method === 'google' ? 'google' : 'password']);
   await db.query(`DELETE FROM hq_sessions WHERE expires_at < now()`);
   await db.query(`UPDATE hq_users SET last_login_at=now() WHERE id=$1`, [userId]);
   return cookie(SESSION_COOKIE, signValue(cfg.hqSessionSecret!, id), SESSION_DAYS * 86_400);
@@ -104,7 +110,7 @@ export async function sessionUser(db: Db, cfg: Pick<Config, 'hqSessionSecret'>, 
   const r = await db.query(
     `UPDATE hq_sessions s SET last_seen=now() FROM hq_users u
      WHERE s.id_hash=$1 AND s.expires_at > now() AND u.id = s.user_id AND NOT u.disabled AND NOT u.pending
-     RETURNING u.id, u.email, u.name, u.role, u.client_rec`, [sha(id)]);
+     RETURNING u.id, u.email, u.name, u.role, u.client_rec, s.login_method`, [sha(id)]);
   return toUser(r.rows[0]);
 }
 
@@ -197,6 +203,26 @@ export async function googleFinish(cfg: Config, query: URLSearchParams, cookieHe
   const issOk = claims?.iss === 'https://accounts.google.com' || claims?.iss === 'accounts.google.com';
   if (!issOk || claims?.aud !== cfg.hqGoogleClientId || !(Number(claims?.exp) * 1000 > Date.now()) || claims?.email_verified !== true) return done({ error: 'Google sign-in could not be verified.' });
   return done({ email: normEmail(claims.email) });
+}
+
+// ---------- Money needs Google sign-in (MONEY_REQUIRES_GOOGLE, 2026-11-28) ----------
+export const MONEY_GOOGLE_ERROR = 'sign in with Google to see money';
+/**
+ * Why this signed-in person may not see money right now, or null when they may.
+ * 'google': the flag is on and this session was not made through Google sign-in.
+ * 'google-off': the flag is on but Google sign-in is not set up on the server (fail closed: nobody sees money).
+ * Only owners reach money at all; members keep their own 403s.
+ */
+export function moneyLock(cfg: Pick<Config, 'moneyRequiresGoogle' | 'hqGoogleClientId' | 'hqGoogleClientSecret'>, user: Pick<HqUser, 'loginMethod'>): 'google' | 'google-off' | null {
+  if (!cfg.moneyRequiresGoogle) return null;
+  if (!googleOn(cfg)) return 'google-off';
+  return user.loginMethod === 'google' ? null : 'google';
+}
+/** The startup warning when the flag is on but Google sign-in is not set up (money stays locked). */
+export function moneyGoogleWarning(cfg: Pick<Config, 'moneyRequiresGoogle' | 'hqGoogleClientId' | 'hqGoogleClientSecret'>): string | null {
+  return cfg.moneyRequiresGoogle && !googleOn(cfg)
+    ? 'MONEY_REQUIRES_GOOGLE is on but Google sign-in is not set up (HQ_GOOGLE_CLIENT_ID / HQ_GOOGLE_CLIENT_SECRET): every money page stays locked until it is.'
+    : null;
 }
 
 export async function userByEmail(db: Db, email: string): Promise<HqUser | null> {

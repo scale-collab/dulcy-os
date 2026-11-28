@@ -1,5 +1,5 @@
 // Calls to the HQ API (/hq/api, same origin). The session is an httpOnly cookie the page never sees.
-export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class ApiError extends Error { constructor(public status: number, message: string, public data: any = null) { super(message); } }
 
 /**
  * "View as" (owner only, per browser tab), started from Users → a person → "View as member": every
@@ -30,11 +30,15 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   let data: any = null;
   try { data = await res.json(); } catch { /* not JSON */ }
   if (res.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('hq:signed-out'));
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
+  // Money needs Google sign-in (MONEY_REQUIRES_GOOGLE): tell the app so the money pages show the Google card.
+  if (res.status === 403 && (data?.moneyLock === 'google' || data?.moneyLock === 'google-off')) window.dispatchEvent(new CustomEvent('hq:money-lock', { detail: data.moneyLock }));
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data);
   return data as T;
 }
 
-export interface User { email: string; name: string; role: 'owner' | 'member' | 'client' }
+/** Why the owner cannot see money now (MONEY_REQUIRES_GOOGLE): a password session, or Google sign-in not set up. */
+export type MoneyLock = 'google' | 'google-off';
+export interface User { email: string; name: string; role: 'owner' | 'member' | 'client'; moneyLock?: MoneyLock }
 export type Pile = 'Replies' | 'Campaigns' | 'Fixes' | 'Money' | 'Sales' | 'Content' | 'Orchestrator';
 export interface Decision {
   id: string; title: string; agent: string; client: string; pile: Pile; status: string; isReply: boolean; canEdit: boolean;

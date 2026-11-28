@@ -233,6 +233,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 
 ## 9. Change log
 
+- **2026-11-28 (money needs Google sign-in):** `MONEY_REQUIRES_GOOGLE=on` (off by default) makes every owner money route need a Google sign-in session (Google 2-step); a password session gets "sign in with Google to see money" and a card with a sign-out-and-use-Google button. See "Money needs Google sign-in".
 - **2026-11-28 (HQ round 6):** Today's "emails sent this week" reads EmailBison (the Airtable Email Analytics table it read had no rows after 2026-08-14, so it said 0); Ada's brief has its detail back; Finances lists and edits every P/L sheet expense line (personal and company); Plaid reads saved balances by default and live ones only on Refresh live balance; Agent conversations shows real hand-offs. See "HQ round 6".
 - **2026-11-28:**
   - **HQ round 6** (Alex): each agent its own voice (table in "Talk to the agents"); **Mute** during a voice talk; a light-green **Call Ada** button on Today; a **brief** box on New campaign that Atlas plans from; **Request changes** on every Decision card (back to the agent that made it); Issue / Checked / Proposed as short readable lines. See "HQ round 6".
@@ -1523,6 +1524,19 @@ The text arrives inside a `<routine-fire-payload>` block; both runbooks (`agents
 4. Put the two values in `.env` as `HQ_GOOGLE_CLIENT_ID` and `HQ_GOOGLE_CLIENT_SECRET`, then deploy again.
 5. The Google button appears on the sign-in page. It only lets in emails that already have an HQ login (step 4 above). To make one for Google sign-in only, use `--google-only`.
 6. For the client portal on portal.dulcy.io, also add `https://portal.dulcy.io/hq/api/auth/google/callback` and make the consent screen External (see "Switch portal.dulcy.io" above). There, a Google-verified email that Airtable Portal Users links to one active client gets its client login at once; any other email becomes a request on Users.
+
+### Money needs Google sign-in (`MONEY_REQUIRES_GOOGLE`, 2026-11-28)
+For Plaid's security review: money pages can require a sign-in protected by **Google 2-step verification**. **Off by default**, so nobody is locked out before Google sign-in works.
+- **What it locks (owner only):** Finances (Company, Personal / Plaid, expense edits, invoices), the agency numbers, client finance and profit on Clients, Sales (deals, insights, goals, pricing, contracts), and Deliverability's inbox cost and Buy. On Clients the money is left out of the list and each client page.
+- **When on:** a session made with email + password gets `403 {"error":"sign in with Google to see money"}` on those routes. HQ shows "Finances need Google sign-in (2-step). Sign out and use Sign in with Google." with a button that signs you out and opens Google. A session made through **Sign in with Google** sees money as before. Members keep their own "only the owner sees money"; everything else in HQ works with a password session.
+- **Switch it on, in this order:**
+  1. Set up "Sign in with Google" (section above) and check it works: sign out, press **Sign in with Google**, land in HQ.
+  2. Make sure 2-step verification is on for that Google account (myaccount.google.com → Security → 2-Step Verification).
+  3. In the server `.env`: `MONEY_REQUIRES_GOOGLE=on`, then deploy again.
+  4. Sign out and sign in with Google. Sessions made before this change count as password sessions, so one fresh Google sign-in is needed.
+- **Switch it off:** remove the line (or `MONEY_REQUIRES_GOOGLE=off`) and deploy again.
+- **If Google sign-in is not set up while it is on:** the server logs a warning at startup and keeps money locked for everyone (fail closed); the card says Google sign-in isn't set up.
+- **How it works (for Riley):** each session row records how it was made (`hq_sessions.login_method`: `password` or `google`; only the Google callback writes `google`). `engine/src/hq/auth.ts` `moneyLock()`, the route list `isMoneyRoute()` in `engine/src/hq/server.ts`, `/hq/api/me` says `moneyLock: "google" | "google-off"`. Web: `hq/web/src/pages/MoneyGoogle.tsx`. Tests: `engine/test/hqMoneyGoogle.test.ts`.
 
 ### Server commands
 - `hq-user <email> --role=owner|member [--name=Josh] [--password-stdin] [--google-only]`: create or update a login.

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, type AgencyNumbers, type Client, type ClientCustomResults, type ClientHealth, type ClientInsight, type ClientPeriod, type ClientProfit, type ClientProfitView, type ClientsSummary, type CustomRange, type ResultsWindow, type User } from '../api';
 import { Card, cx, Empty, ErrorBox, go, Icon, IconButton, PageSkeleton, PageTitle, Pill, SectionHeader, setCount, StatusDot, timeAgo, usd, useCounts, type Tone } from '../ui';
 import { slashDate } from '../dates';
+import { MoneyGoogleCard } from './MoneyGoogle';
 
 interface ClientsData { clients: Client[]; summary: ClientsSummary; window: ResultsWindow }
 
@@ -75,7 +76,7 @@ export default function Clients({ user }: { user: User }) {
       {title}
       {error && <div className="mb-4"><ErrorBox error={error} retry={() => load()} /></div>}
       {owner && <OwnerLinks />}
-      {owner && <AgencyBlock />}
+      {owner && (user.moneyLock ? <MoneyGoogleCard lock={user.moneyLock} /> : <AgencyBlock />)}
 
       <SectionHeader title="Client health" icon="target" right={<span className="text-xs text-muted">Safe · At risk · Needs attention, on the promised KPI</span>} />
       {!shown.length && <Card><Empty icon="briefcase" title="No clients" sub="No active Workspace IDs records in Airtable." /></Card>}
@@ -97,7 +98,7 @@ export default function Clients({ user }: { user: User }) {
           : 'EmailBison numbers (Airtable "Email Analytics Overview", synced nightly). People contacted = unique leads emailed (Total Leads Contacted). Emails per meeting = emails sent ÷ meetings booked.'}</p>
       </section>
 
-      {owner && <ProfitBlock />}
+      {owner && !user.moneyLock && <ProfitBlock />}
       <p className="mt-6 text-xs text-muted">From Airtable, read {timeAgo(d.summary.readAt) || 'just now'}; kept for 5 minutes.</p>
     </div>
   );
