@@ -15,6 +15,7 @@ import { STAGES } from '../stages/index.js';
 import { consumeRerun, trigger } from './trigger.js';
 import { kick } from './kick.js';
 import { atlasTasksOn, campaignsAreOn, isInstant, seanIsOn } from './jobs.js';
+import { ownerOf, recordHandoff } from '../hq/handoffs.js';
 
 export type JobOutcome = 'succeeded' | 'failed' | 'needs_review' | 'retrying' | 'waiting';
 
@@ -34,10 +35,15 @@ export async function planWork(db: Db, cfg: Config): Promise<number> {
     const r = await enqueue(db, { kind: 'atlas.plan', recordId: `atlas-plan-${id}`, input: { planId: Number(id) }, requestId: `atlas-plan:${id}:${round}`, dryRun: !live('atlas.plan'), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
     if (r.status === 'queued') n++;
   }
-  for (const p of (await db.query(`SELECT id, copy_round FROM campaign_plans WHERE copy_state='queued' ORDER BY id LIMIT 1`)).rows) {
+  for (const p of (await db.query(`SELECT id, copy_round, COALESCE(plan->>'campaign_name','') AS campaign_name, client FROM campaign_plans WHERE copy_state='queued' ORDER BY id LIMIT 1`)).rows) {
     const d = STAGES['scribe.copy'];
     const r = await enqueue(db, { kind: 'scribe.copy', recordId: `scribe-copy-${p.id}`, input: { planId: Number(p.id) }, requestId: `scribe-copy:${p.id}:${p.copy_round}`, dryRun: !live('scribe.copy'), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
-    if (r.status === 'queued') n++;
+    if (r.status === 'queued') {
+      n++;
+      // Atlas → Scribe: the plan is ready, Scribe writes the copy (HQ Team → Agent conversations).
+      await recordHandoff(db, { from: 'Atlas', to: 'Scribe', title: `Write the copy for ${p.campaign_name || `campaign plan ${p.id}`}${Number(p.copy_round) > 1 ? ` (round ${p.copy_round})` : ''}`,
+        detail: `Plan ${p.id}${p.client ? ` for ${p.client}` : ''} is approved for copy. Scribe writes the sequence from the plan's offer and angles.`, jobKind: 'scribe.copy', jobId: r.job.id, dryRun: r.job.dry_run, key: `scribe-copy:${p.id}:${p.copy_round}` });
+    }
   }
   return n;
 }
@@ -48,6 +54,12 @@ export async function afterJob(db: Db, cfg: Config, job: Pick<Job, 'id' | 'kind'
   const go = async (kind: string, recordId: string, reason: string, input: Record<string, unknown> = {}) => {
     const r = await trigger(db, cfg, { kind, recordId, input, reason });
     out.push(`${kind}:${r}`);
+    // One agent's job starting another agent's work is a hand-off (HQ Team → Agent conversations).
+    const from = ownerOf(job.kind), to = ownerOf(kind);
+    if (r !== 'unknown_kind' && from !== to) {
+      const title = kind === 'riley.collect' ? `${job.kind} ${outcome === 'needs_review' ? 'needs a review' : 'failed'} (job ${job.id}): find the cause` : `${job.kind} done: start ${kind}`;
+      await recordHandoff(db, { from, to, title, detail: reason, jobKind: kind, jobId: job.id, dryRun: cfg.dryRun && !cfg.liveStages.includes(kind), key: `after:${job.id}:${kind}` });
+    }
   };
   let bridgeKicked = false;
   try {

@@ -341,16 +341,22 @@ export interface FinanceInvoiceDetail {
   lines: { description: string; quantity: number | null; unitAmount: number | null; amount: number | null }[];
   xeroUrl: string;
 }
+/** One P/L sheet expense line; row = its sheet row (Round 6: edited in place from HQ). */
+export interface ExpenseLine { name: string; amount: number | null; note: string; aside: number | null; row?: number }
 export interface PersonalExpenses {
-  lines: { name: string; amount: number | null; note: string; aside: number | null }[];
-  total: number; totalFrom: 'sheet' | 'sum'; asideTotal: number; paidWith: { name: string; amount: number }[];
+  lines: ExpenseLine[];
+  total: number; totalFrom: 'sheet' | 'sum'; asideTotal: number; paidWith: { name: string; amount: number }[]; totalRow?: number | null;
 }
+/** Round 6: the P/L sheet's company cost lines, down to TOTAL MONTHLY, and the sheet's own split. */
+export interface CompanyExpenses { lines: ExpenseLine[]; total: number; totalFrom: 'sheet' | 'sum'; totalRow: number | null; asideTotal: number; parts: { name: string; amount: number }[] }
 /** Both (Round 5): left = company income − company costs − personal expenses; null = UNKNOWN (see unknown). */
 export interface FinanceLeftover { label: string; from: string; to: string; left: number | null; parts: { label: string; amount: number | null; source: string }[]; unknown: string[] }
 /** Owner only (members get 403). */
 export interface FinancesData {
   company: { xero: FinanceMonth[] | null; invoices: FinanceInvoice[]; mrr: number; cards: FinanceCard[] | null; cardTotals: { statement: number; balance: number; minimum: number } | null };
   personal: { cards: FinanceCard[] | null; cardTotals: { statement: number; balance: number; minimum: number } | null; expenses: PersonalExpenses | null };
+  companyExpenses?: CompanyExpenses | null;
+  edit?: { sheet: boolean; sheetUrl: string; xeroUrl: string; note: string };
   both: { months: FinanceLeftover[]; notCounted: string[] };
   sources: { income: string; cards: string; personalRule: string; expenses: string }; errors: string[]; readAt: string;
 }
@@ -359,14 +365,18 @@ export interface PersonalAccount {
   name: string; mask: string; type: string; subtype: string; currency: string;
   current: number | null; available: number | null; limit: number | null;
   statement: number | null; minimum: number | null; due: string; overdue: boolean | null; statementDate: string; lastPayment: number | null; lastPaymentDate: string;
+  /** When the balance is from ('' = Plaid's cached balance, no time given). */
+  balanceAsOf?: string;
 }
-export interface PersonalConnection { id: number; institution: string; linkedAt: string; accounts: PersonalAccount[]; error: string | null }
+export interface PersonalConnection { id: number; institution: string; linkedAt: string; accounts: PersonalAccount[]; error: string | null; live?: boolean; syncedAt?: string }
 export interface PersonalData {
   configured: boolean; message: string | null; env: 'sandbox' | 'production';
   connections: PersonalConnection[];
   totals: { cards: number; cardBalance: number; statement: number; minimum: number; cash: number } | null;
   /** Sheet personal cards (their keys: robinhood, discover, amex gold…) a linked account now replaces. */
   replaces: string[]; readAt: string;
+  /** true = live balances from the banks (Refresh), false = Plaid's cached balances. */
+  live?: boolean;
 }
 // ---------- Batch 4b: Needs you (to-do), Team board, Chat threads and suggestions ----------
 /** One to-do on "Needs you": the problem (title), what to do (todo), why (why), one action. */

@@ -1,5 +1,8 @@
-// Ada, the COO (Alex 2026-11-25): one short business brief every weekday morning in Slack — what
+// Ada, the COO (Alex 2026-11-25): one business brief every weekday morning in Slack and HQ — what
 // happened, what is waiting on Alex, what to do first. Fridays add the weekly scorecard.
+// Round 6 (Alex 2026-11-28: "the brief got short"): each area has its status line AND the detail under
+// it again: the oldest decisions by agent, which campaigns to watch / plan / are ending, accounts even
+// when zero, a team check per agent, and what each agent did in plain words.
 // Read only: Ada changes nothing in Airtable. Everything comes from Airtable (the engine's own source
 // of truth), plus HQ's agent task lists: the "Agent work" section lists tasks that are overdue or
 // have not moved for 2+ days, and re-queues the engine job behind a stuck one (the only write).
@@ -14,6 +17,8 @@ import { ACTIVITY, canonAgent } from '../activity.js';
 import { ACCOUNTS, QUEUE } from '../stages/accountHealth.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { agentWorkLines, checkStaleTasks } from '../hq/agentTasks.js';
+import { jobHealth, teamCheck } from '../hq/team.js';
+import { AGENT_NAMES } from '../hq/agents.js';
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const WORKSPACES = 'tblcjRBGJEWh5KgOt';
@@ -24,6 +29,8 @@ const num = (x: unknown) => (Number.isFinite(Number(v(x))) ? Number(v(x)) : 0);
 const tally = (xs: string[]) => { const m = new Map<string, number>(); for (const x of xs) if (x) m.set(x, (m.get(x) ?? 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1]); };
 const fmt = (pairs: [string, number][], k = 4) => pairs.slice(0, k).map(([a, b]) => `${a} ${b}`).join(', ') + (pairs.length > k ? ', …' : '');
 const short = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** "3 h ago" / "2 days ago" for the oldest waiting decisions. */
+const ageOf = (iso: string, now: Date) => { const h = Math.max(0, Math.round((now.getTime() - Date.parse(iso)) / 3_600_000)); return !Number.isFinite(h) ? '' : h < 48 ? `${h} h` : `${Math.round(h / 24)} days`; };
 /** Readable client name: "Brilliant Jewelers / MJJ Inc. (MJJ Brilliant)" → "MJJ Brilliant", "Twenty West Media (Internal)" → "Twenty West". */
 export function shortClient(name: string): string {
   let n = String(name ?? '').trim();
@@ -52,7 +59,19 @@ export interface BriefData {
   week?: { client: string; interested: [number, number]; booked: [number, number]; sent: [number, number] }[];
   /** Agent tasks that are overdue or have not moved for 2+ days (HQ), one line each (agentWorkLines). */
   agentWork?: string[];
+  /** Team check (RULES 2026-11-25): one line per agent, whether its runs went fine (HQ teamCheck). */
+  team?: { agent: string; ok: boolean | null; line: string }[];
 }
+
+/** "Account rested 7 days: a@b.io" → "Account rested 7 days"; a status ending ("Launch: done") stays. Pure. */
+export function briefKind(event: string): string {
+  const e = String(event ?? '').replace(/\s+/g, ' ').trim();
+  const i = e.lastIndexOf(': ');
+  if (i < 0) return e.slice(0, 60);
+  const tail = e.slice(i + 2);
+  return /^(done|failed|started|skipped|paused|resumed|ok)\b/i.test(tail) ? e.slice(0, 60) : e.slice(0, i).slice(0, 60);
+}
+const names = (xs: string[], k = 4) => xs.slice(0, k).join('; ') + (xs.length > k ? `; +${xs.length - k} more` : '');
 
 /** The brief text (Slack mrkdwn). Pure, so it is tested with fixed data. */
 export function writeBrief(d: BriefData): string {
@@ -61,13 +80,19 @@ export function writeBrief(d: BriefData): string {
   const recent = (iso: string) => Date.parse(iso) >= since;
   const lines = [`*Good morning, ${day}*`];
 
-  // Waiting on Alex.
+  // Waiting on Alex: the count, by agent, and the oldest titles (Round 6: the detail is back).
   const replyDecisions = d.decisions.filter((x) => /^(Reply|Follow-up|Need your input)/i.test(x.title)).length;
   const bounceDecisions = d.decisions.filter((x) => /^(Fixed: )?Bounce /i.test(x.title)).length;
-  const oldest = [...d.decisions].sort((a, b) => a.created.localeCompare(b.created))[0];
+  const oldestFirst = [...d.decisions].sort((a, b) => a.created.localeCompare(b.created));
+  const oldest = oldestFirst[0];
+  const byAgentWaiting = tally(d.decisions.map((x) => x.agent || 'Other'));
   lines.push(d.decisions.length
     ? `*Waiting on you:* ${d.decisions.length} decision${d.decisions.length === 1 ? '' : 's'} (${replyDecisions} replies / follow-ups, ${bounceDecisions} bounce, ${d.purchases} purchase${d.purchases === 1 ? '' : 's'})${oldest ? `. Oldest: ${short(oldest.title)}` : ''}`
     : `*Waiting on you:* nothing${d.purchases ? ` (except ${d.purchases} purchase${d.purchases === 1 ? '' : 's'} in the Spam Remediation Queue)` : ''}`);
+  if (d.decisions.length) {
+    lines.push(`• By agent: ${byAgentWaiting.map(([a, n]) => `${a} ${n}`).join(', ')}`);
+    for (const x of oldestFirst.slice(0, 5)) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(x.title, 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
+  }
 
   // Overnight.
   const newInterested = d.replies.filter((r) => recent(r.repliedAt) && INTERESTED.includes(r.status));
@@ -76,11 +101,11 @@ export function writeBrief(d: BriefData): string {
   const waitingDrafts = d.replies.filter((r) => r.state === 'Needs Approval').length;
   lines.push(`*Overnight:* ${newInterested.length} new interested repl${newInterested.length === 1 ? 'y' : 'ies'}${newInterested.length ? ` (${fmt(tally(newInterested.map((r) => d.clientName(r.ws))))})` : ''} · ${booked.length} meeting${booked.length === 1 ? '' : 's'} booked${booked.length ? ` (${fmt(tally(booked.map((r) => d.clientName(r.ws))))})` : ''} · ${sent.length} repl${sent.length === 1 ? 'y' : 'ies'} sent · ${waitingDrafts} draft${waitingDrafts === 1 ? '' : 's'} waiting`);
 
-  // Campaigns.
+  // Campaigns: the one-line status, then which campaigns (names, numbers) under it.
   const active = d.campaigns.filter((c) => c.status === 'Active');
   const over4 = active.filter((c) => c.bounce > 4).sort((a, b) => b.bounce - a.bounce);
-  const watch = active.filter((c) => c.bounce > 2.5 && c.bounce <= 4);
-  const at60 = active.filter((c) => c.progress >= 0.6 && c.progress < 0.95);
+  const watch = active.filter((c) => c.bounce > 2.5 && c.bounce <= 4).sort((a, b) => b.bounce - a.bounce);
+  const at60 = active.filter((c) => c.progress >= 0.6 && c.progress < 0.95).sort((a, b) => b.progress - a.progress);
   const ending = active.filter((c) => c.progress >= 0.95);
   const pausedToday = d.campaigns.filter((c) => c.status === 'Paused' && recent(c.changed));
   const parts = [
@@ -91,16 +116,40 @@ export function writeBrief(d: BriefData): string {
     ending.length ? `🏁 ${ending.length} almost done (95%+)` : '',
   ].filter(Boolean);
   lines.push(`*Campaigns (${active.length} active):* ${parts.length ? parts.join(' · ') : 'all healthy'}`);
+  const camp = (c: BriefData['campaigns'][number], what: string) => `${shortClient(c.client)}: ${shortCampaign(c.name)} ${what}`;
+  if (watch.length) lines.push(`• To watch: ${names(watch.map((c) => camp(c, `${c.bounce}% bounce`)))}`);
+  if (pausedToday.length) lines.push(`• Paused: ${names(pausedToday.map((c) => camp(c, c.bounce ? `(${c.bounce}% bounce)` : '').trim()))}`);
+  if (at60.length) lines.push(`• Past 60%: ${names(at60.map((c) => camp(c, `${Math.round(c.progress * 100)}%`)))}`);
+  if (ending.length) lines.push(`• Almost done: ${names(ending.map((c) => camp(c, `${Math.round(c.progress * 100)}%`)))}`);
 
-  // Accounts.
+  // Accounts: always one line (a zero is a status too).
   const resting = d.accounts.filter((a) => a.stage === 'Resting 7 Days').length;
   const replace = d.accounts.filter((a) => a.stage.startsWith('Replace')).length;
-  if (resting || replace || d.purchases) lines.push(`*Accounts:* ${resting} resting · ${replace} to replace${d.purchases ? ` · ${d.purchases} purchase${d.purchases === 1 ? '' : 's'} waiting for your ✅` : ''}`);
+  lines.push(resting || replace || d.purchases
+    ? `*Accounts:* ${resting} resting · ${replace} to replace${d.purchases ? ` · ${d.purchases} purchase${d.purchases === 1 ? '' : 's'} waiting for your ✅` : ''}`
+    : '*Accounts:* none resting, none to replace');
 
-  // What the agents did.
+  // Team check (RULES 2026-11-25): did each agent do its job.
+  if (d.team?.length) {
+    const off = d.team.filter((t) => t.ok === false).length;
+    lines.push(`*Team check:* ${off ? `${off} agent${off === 1 ? '' : 's'} with a problem` : 'every agent ran fine or had nothing to do'}`);
+    for (const t of d.team) lines.push(`• ${t.agent}: ${t.line.replace(/^[✓⚠️·]+\s*/u, '')}`);
+  }
+
+  // What the agents did: one plain line per agent, with what it was (Alex 2026-11-27: "Atlas 9 steps"
+  // was unclear; Round 6: say what the things were).
   const byAgent = tally(d.activity.map((a) => a.agent));
-  // Plain words (Alex 2026-11-27: "Atlas 9 steps" was unclear): what was logged, per agent.
-  if (byAgent.length) lines.push(`*What the agents did (last 24 h):* ${byAgent.map(([agent, n]) => { const fixed = d.activity.filter((a) => a.agent === agent && a.type === 'Fixed').length; return `${agent}: ${n} thing${n === 1 ? '' : 's'} done${fixed ? `, ${fixed} of them fixes` : ''}`; }).join(' · ')}`);
+  if (byAgent.length) {
+    lines.push(`*What the agents did (last 24 h):* ${byAgent.map(([agent, n]) => { const fixed = d.activity.filter((a) => a.agent === agent && a.type === 'Fixed').length; return `${agent}: ${n} thing${n === 1 ? '' : 's'} done${fixed ? `, ${fixed} of them fixes` : ''}`; }).join(' · ')}`);
+    for (const [agent] of byAgent) {
+      const mine = d.activity.filter((a) => a.agent === agent);
+      const kinds = tally(mine.map((a) => briefKind(a.event) || a.type || 'Step'));
+      const failed = mine.filter((a) => a.type === 'Step failed').length;
+      const shown = kinds.slice(0, 3).map(([k, n]) => (n > 1 ? `${n}× ${k}` : k));
+      const rest = kinds.slice(3).reduce((a, [, n]) => a + n, 0);
+      lines.push(`• ${agent}: ${shown.join(' · ')}${rest ? ` · +${rest} more` : ''}${failed ? ` (${failed} failed)` : ''}`);
+    }
+  }
 
   // Agent work: tasks late or not moving (HQ task lists), one line each. Nothing late = one short line.
   if (d.agentWork) lines.push(d.agentWork.length ? `*Agent work (late or stuck):*\n${d.agentWork.join('\n')}` : '*Agent work:* every task is on time and moving');
@@ -175,7 +224,9 @@ export const adaBriefStage: Stage = async (ctx) => {
   // Ada's daily stale-task check: late or stuck agent tasks; a stuck one with an engine job is
   // re-queued (only when this brief runs live; each job's own LIVE_STAGES switch still applies).
   const stale = await checkStaleTasks(ctx.db, cfg, { now, apply: !ctx.dryRun }).catch(() => null);
-  const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale) : undefined });
+  const health = await jobHealth(ctx.db).catch(() => null);
+  const team = health ? teamCheck(health, [], now.getTime(), AGENT_NAMES).map((t) => ({ agent: t.agent, ok: t.ok, line: t.line })) : undefined;
+  const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale) : undefined, team });
   // HQ keeps every brief (Today shows the latest); Slack only while SLACK_REPORTS=on.
   const lines = text.split('\n');
   await saveReport(ctx.db, {

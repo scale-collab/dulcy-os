@@ -51,7 +51,7 @@ export default function AgentChatBox({ agent, role, className }: { agent: string
   const readOnly = !!thread && (thread.askedBy !== 'user' || thread.mine === false);
   return (
     <section aria-label={`Chat with ${agent}`} className={cx('flex flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-card', className)}>
-      <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-3">
         <Avatar name={agent} size="sm" />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-fg">{agent}</div>
@@ -64,7 +64,7 @@ export default function AgentChatBox({ agent, role, className }: { agent: string
         </button>
       </div>
 
-      <div ref={list} className="min-h-[12rem] flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3" aria-live="polite">
+      <div ref={list} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4" aria-live="polite">
         {threadId === undefined && <div className="space-y-2" aria-label="Opening your chat"><div className="skeleton h-3 w-2/3" /><div className="skeleton h-10 w-full" /></div>}
         {threadId !== undefined && !msgs.length && !pending && (
           <div className="py-2 text-sm text-muted">
@@ -88,7 +88,7 @@ export default function AgentChatBox({ agent, role, className }: { agent: string
       </div>
 
       {!readOnly && (
-        <form onSubmit={send} className="border-t border-line p-2">
+        <form onSubmit={send} className="shrink-0 border-t border-line p-3">
           <div className="flex items-end gap-2 rounded-xl border border-line-strong bg-bg p-1 pl-3 transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft">
             <textarea ref={input} value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={4000} placeholder={`Ask ${agent}…`} aria-label={`Message ${agent}`}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}

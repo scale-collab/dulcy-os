@@ -200,7 +200,9 @@ function SoftrUsers({ onChange }: { onChange: () => void }) {
   const rows = (d?.users ?? []).filter((u) => all || u.clientActive);
   return (
     <section className="mb-6">
-      <SectionHeader title="Softr portal users" icon="users" right={<Button onClick={() => setOpen((v) => !v)}>{open ? 'Hide' : 'Show who to invite'}</Button>} />
+      <SectionHeader title="Move old Softr portal users" icon="users" right={<Button onClick={() => setOpen((v) => !v)}>{open ? 'Hide' : 'Show who to invite'}</Button>} />
+      {/* Round 6 (Alex 2026-11-28: "explain or remove, Softr is being dropped"): kept until the portal switch, explained. */}
+      <p className="-mt-1 mb-3 text-xs text-muted">Softr is being dropped. This is the list of people who logged in to the old Softr client portal, so you can give each one a login on the new portal (switch step 6 in the guide). It goes away after the switch to portal.dulcy.io on HQ. Nothing here uses Softr.</p>
       {open && (
         <Card className="p-0">
           {error && <div className="p-4"><ErrorBox error={error} /></div>}

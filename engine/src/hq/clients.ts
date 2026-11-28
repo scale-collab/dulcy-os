@@ -328,7 +328,9 @@ export async function clientNumbers(at: HqAirtable, db: Db, period: Period | 'cu
 export async function companyFinances(at: HqAirtable, db: Db, finance: FinanceDeps, refresh = false) {
   const [src, fin] = await Promise.all([cachedSource(at, db), readFinance(finance, new Date(), refresh)]);
   const rows = buildClients(src, true, new Date(), { finance: fin });
-  return financesView(fin, summarize(rows, true, src.readAt).mrr ?? 0);
+  // Round 6: expense lines are editable when the server's Sheets client can write (it is the same client).
+  const canWriteSheet = typeof (finance.sheets as { writeRanges?: unknown } | undefined)?.writeRanges === 'function';
+  return financesView(fin, summarize(rows, true, src.readAt).mrr ?? 0, { canWriteSheet });
 }
 
 /** GET /clients/finance (owner only, checked in the route): Xero + P/L sheet money. */

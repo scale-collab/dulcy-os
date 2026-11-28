@@ -58,10 +58,10 @@ test('parse: balances, limit, and credit card statement / minimum / due date fro
 test('config: Plaid optional, production by default, read-only products only', () => {
   const base = { ENGINE_SECRET: SECRET, DATABASE_URL: 'postgres://x' };
   const off = loadConfig(base as NodeJS.ProcessEnv);
-  assert.deepEqual([off.plaidClientId, off.plaidSecret, off.plaidEnv, off.plaidProducts], [undefined, undefined, 'production', ['liabilities']]);
+  assert.deepEqual([off.plaidClientId, off.plaidSecret, off.plaidEnv, off.plaidProducts], [undefined, undefined, 'production', ['liabilities', 'transactions']], 'Alex enabled Liabilities and Transactions (2026-11-28)');
   const sb = loadConfig({ ...base, PLAID_CLIENT_ID: ' cid ', PLAID_SECRET: 's', PLAID_ENV: 'Sandbox', PLAID_PRODUCTS: 'transactions, transfer, payment_initiation, auth' } as NodeJS.ProcessEnv);
   assert.deepEqual([sb.plaidClientId, sb.plaidEnv, sb.plaidProducts], ['cid', 'sandbox', ['transactions']], 'money-moving products are dropped');
-  assert.deepEqual(loadConfig({ ...base, PLAID_PRODUCTS: 'transfer' } as NodeJS.ProcessEnv).plaidProducts, ['liabilities']);
+  assert.deepEqual(loadConfig({ ...base, PLAID_PRODUCTS: 'transfer' } as NodeJS.ProcessEnv).plaidProducts, ['liabilities', 'transactions']);
 });
 
 // ---------- the fake Plaid ----------
@@ -91,9 +91,12 @@ test('provider: link token asks only for read products; Balance not enabled fall
   const c = createPlaidClient({ clientId: 'cid-1', secret: PLAID_SECRET, env: 'sandbox' }, fakeFetch);
   assert.equal((await c.linkToken('hq-x')).link_token, 'link-sandbox-abc');
   assert.equal(calls[0].url, 'https://sandbox.plaid.com/link/token/create');
-  assert.deepEqual([calls[0].body.products, calls[0].body.user, calls[0].body.country_codes], [['liabilities'], { client_user_id: 'hq-x' }, ['US']]);
+  assert.deepEqual([calls[0].body.products, calls[0].body.user, calls[0].body.country_codes], [['liabilities', 'transactions'], { client_user_id: 'hq-x' }, ['US']]);
   assert.equal((await c.accounts(ACCESS)).accounts.length, 2);
   assert.deepEqual(calls.slice(1).map((x) => new URL(x.url).pathname), ['/accounts/balance/get', '/accounts/get']);
+  calls = [];
+  assert.equal((await c.cachedAccounts(ACCESS)).accounts.length, 2);
+  assert.deepEqual(calls.map((x) => new URL(x.url).pathname), ['/accounts/get'], 'the cached read never calls the billed balance endpoint');
   await assert.rejects(c.remove('access-wrong'), (e: unknown) => e instanceof PlaidError && e.code === 'INVALID_ACCESS_TOKEN' && !String((e as Error).message).includes('access-wrong'));
   const prod = createPlaidClient({ clientId: 'cid-1', secret: PLAID_SECRET, env: 'production', products: ['transactions'] }, fakeFetch);
   calls = []; await prod.linkToken('hq-x');
@@ -185,7 +188,9 @@ test('owner: link token, connect (token sealed in Postgres), accounts with card 
   const g = await call(portOn, 'GET', '/hq/api/finances/personal', { cookie: c });
   assert.equal(g.status, 200, g.text);
   assert.ok(!g.text.includes(ACCESS) && !g.text.includes('access_token') && !g.text.includes(PLAID_SECRET) && !g.text.includes('acc-card'));
-  assert.deepEqual(calls.map((k) => new URL(k.url).pathname).sort(), ['/accounts/balance/get', '/liabilities/get']);
+  assert.deepEqual(calls.map((k) => new URL(k.url).pathname).sort(), ['/accounts/get', '/liabilities/get'], 'opening the page reads the cached balances (no $0.10 balance call)');
+  assert.equal(g.body.live, false);
+  assert.deepEqual([g.body.connections[0].live, typeof g.body.connections[0].syncedAt, g.body.connections[0].accounts[0].balanceAsOf], [false, 'string', ''], 'a cached balance with no time from Plaid');
   assert.ok(calls.every((k) => k.body.access_token === ACCESS), 'the sealed token opens to the real one for Plaid only');
   const conn = g.body.connections[0];
   assert.deepEqual([g.body.configured, g.body.env, conn.institution, conn.error, conn.accounts.length], [true, 'sandbox', 'Discoverscript', null, 2]);
@@ -197,9 +202,15 @@ test('owner: link token, connect (token sealed in Postgres), accounts with card 
   calls = [];
   await call(portOn, 'GET', '/hq/api/finances/personal', { cookie: c });
   assert.equal(calls.length, 0, 'kept for an hour');
-  _resetPlaidCache();
+  const r1 = await call(portOn, 'GET', '/hq/api/finances/personal?refresh=1', { cookie: c });
+  assert.deepEqual(calls.map((k) => new URL(k.url).pathname).sort(), ['/accounts/balance/get', '/liabilities/get'], 'Refresh reads the live balance');
+  assert.equal(r1.body.live, true);
+  assert.equal(r1.body.connections[0].accounts[0].balanceAsOf, r1.body.readAt, 'a live balance is as of the read');
+  calls = [];
   await call(portOn, 'GET', '/hq/api/finances/personal?refresh=1', { cookie: c });
-  assert.equal(calls.length, 2, 'Refresh reads again');
+  assert.equal(calls.length, 0, 'a second Refresh inside 30 s is not billed again');
+  await call(portOn, 'GET', '/hq/api/finances/personal', { cookie: c });
+  assert.equal(calls.length, 0, 'the live answer is kept for the hour');
 
   // A connection whose sealed token no longer opens (ENGINE_SECRET changed) says so and is not called.
   await db.query(`UPDATE hq_plaid_items SET access_token_enc = $1`, [sealToken('z'.repeat(40), 'item-abc', ACCESS)]);

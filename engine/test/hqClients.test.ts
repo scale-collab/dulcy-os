@@ -165,7 +165,7 @@ test('P/L sheet: billing lines and card debts found by their headers; personal l
   assert.deepEqual(m.matched.get('acmeco'), [{ label: 'Monthly', monthly: 1000, perCall: 0 }, { label: 'Assets', monthly: 500, perCall: 75 }]);
   assert.deepEqual(m.matched.get('globalmediagroupltd'), [{ label: 'Per call', monthly: 0, perCall: 80 }], 'Scroll Stop = Global Media Group');
   assert.deepEqual(m.unmatched.map((x) => x.name), ['New Lead Inc']);
-  assert.deepEqual(parsePnlSheet([['nothing here']]), { billing: [], cards: [], cardTotals: { statement: 0, balance: 0, minimum: 0 }, personal: null });
+  assert.deepEqual(parsePnlSheet([['nothing here']]), { billing: [], cards: [], cardTotals: { statement: 0, balance: 0, minimum: 0 }, personal: null, company: null });
 });
 
 test('call feedback and onboarding: per client; secrets never; members miss the money answers', () => {

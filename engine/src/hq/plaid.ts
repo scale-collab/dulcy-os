@@ -52,8 +52,14 @@ export interface PersonalAccount {
   current: number | null; available: number | null; limit: number | null;
   /** Credit cards, when Plaid Liabilities has them (else null / ''). */
   statement: number | null; minimum: number | null; due: string; overdue: boolean | null; statementDate: string; lastPayment: number | null; lastPaymentDate: string;
+  /**
+   * When this balance is from (ISO): Plaid's own last update when it gives one, else the time HQ read a
+   * live balance; '' = a cached balance with no time from Plaid (Plaid refreshes those about daily).
+   */
+  balanceAsOf: string;
 }
-export interface PersonalConnection { id: number; institution: string; linkedAt: string; accounts: PersonalAccount[]; error: string | null }
+/** live = this read asked the bank (Refresh live balance, $0.10 per login); false = Plaid's cached balances (free). */
+export interface PersonalConnection { id: number; institution: string; linkedAt: string; accounts: PersonalAccount[]; error: string | null; live?: boolean; syncedAt?: string }
 export interface PersonalTotals { cards: number; cardBalance: number; statement: number; minimum: number; cash: number }
 export interface PersonalView {
   configured: boolean; message: string | null; env: 'sandbox' | 'production';
@@ -61,14 +67,17 @@ export interface PersonalView {
   /** P/L sheet personal cards (their keys: robinhood, discover, amex gold…) a linked account now stands in for. */
   replaces: PersonalCardKey[];
   readAt: string;
+  /** Round 6: true = the balances were read live from the banks (Refresh), false = Plaid's cached ones. */
+  live: boolean;
 }
 
 const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
 const ymd = (x: unknown): string => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : '');
+const isoOf = (x: unknown): string => { const t = typeof x === 'string' ? Date.parse(x) : NaN; return Number.isFinite(t) ? new Date(t).toISOString() : ''; };
 const text = (x: unknown, max = 80): string => String(x ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** Plaid accounts (+ credit liabilities when present) → what Personal shows. Pure. */
-export function parseAccounts(acc: Pick<PlaidAccountsResponse, 'accounts'>, li: PlaidLiabilitiesResponse | null): PersonalAccount[] {
+export function parseAccounts(acc: Pick<PlaidAccountsResponse, 'accounts'>, li: PlaidLiabilitiesResponse | null, liveAt = ''): PersonalAccount[] {
   const credit = new Map((li?.liabilities?.credit ?? []).filter((c) => c && c.account_id).map((c) => [String(c.account_id), c]));
   return (acc.accounts ?? []).map((a: PlaidAccount) => {
     const b = a.balances ?? {}; const c = credit.get(String(a.account_id));
@@ -79,6 +88,7 @@ export function parseAccounts(acc: Pick<PlaidAccountsResponse, 'accounts'>, li: 
       statement: num(c?.last_statement_balance), minimum: num(c?.minimum_payment_amount), due: ymd(c?.next_payment_due_date),
       overdue: typeof c?.is_overdue === 'boolean' ? c.is_overdue : null, statementDate: ymd(c?.last_statement_issue_date),
       lastPayment: num(c?.last_payment_amount), lastPaymentDate: ymd(c?.last_payment_date),
+      balanceAsOf: isoOf(b.last_updated_datetime) || liveAt,
     };
   });
 }
@@ -125,14 +135,26 @@ export function plaidFor(cfg: PlaidCfg, f?: typeof fetch): PlaidClient | null {
   return plaidOn(cfg) ? createPlaidClient({ clientId: cfg.plaidClientId!, secret: cfg.plaidSecret!, env: cfg.plaidEnv, products: cfg.plaidProducts }, f) : null;
 }
 
-let cache: { at: number; data: Promise<PersonalView> } | null = null;
-export function _resetPlaidCache() { cache = null; }
+let cache: { at: number; live: boolean; data: Promise<PersonalView> } | null = null;
+let lastLiveAt = 0;
+export function _resetPlaidCache() { cache = null; lastLiveAt = 0; }
 
-/** GET /finances/personal: every linked account, cached 1 hour (Refresh rereads, at most every 30 s). */
+/**
+ * GET /finances/personal: every linked account. Plaid billing (Alex 2026-11-28): opening the page reads
+ * Plaid's cached balances (/accounts/get, no per-call charge), kept 1 hour. Only Refresh
+ * (?refresh=1) reads live balances (/accounts/balance/get, $0.10 per login), at most once every 30 s;
+ * a Refresh inside those 30 s gets the last answer. Liabilities (statement, minimum, due) are read with
+ * both (billed per login per month, not per call).
+ */
 export function personalView(db: Db, cfg: PlaidCfg, plaid: PlaidClient | null, refresh = false): Promise<PersonalView> {
-  if (!plaid) return Promise.resolve({ configured: false, message: NOT_CONNECTED, env: cfg.plaidEnv, connections: [], totals: null, replaces: [], readAt: new Date().toISOString() });
-  if (cache && Date.now() - cache.at < (refresh ? PERSONAL_REFRESH_FLOOR_MS : PERSONAL_CACHE_MS)) return cache.data;
+  if (!plaid) return Promise.resolve({ configured: false, message: NOT_CONNECTED, env: cfg.plaidEnv, connections: [], totals: null, replaces: [], readAt: new Date().toISOString(), live: false });
+  const now = Date.now();
+  if (refresh) { if (cache && now - lastLiveAt < PERSONAL_REFRESH_FLOOR_MS) return cache.data; }
+  else if (cache && now - cache.at < PERSONAL_CACHE_MS) return cache.data;
+  const live = refresh;
+  if (live) lastLiveAt = now;
   const data = (async (): Promise<PersonalView> => {
+    const readAt = new Date().toISOString();
     const rows = await itemRows(db);
     // One Item after another: a handful of logins at most, and Plaid rate-limits per Item anyway.
     const connections: PersonalConnection[] = [];
@@ -144,16 +166,16 @@ export function personalView(db: Db, cfg: PlaidCfg, plaid: PlaidClient | null, r
         continue;
       }
       try {
-        const [acc, li] = await Promise.all([plaid.accounts(token), plaid.liabilities(token)]);
+        const [acc, li] = await Promise.all([live ? plaid.accounts(token) : plaid.cachedAccounts(token), plaid.liabilities(token)]);
         const institution = r.institution || text(acc.item?.institution_name);
-        connections.push({ ...base, institution, accounts: parseAccounts(acc, li), error: null });
-      } catch (e) { connections.push({ ...base, accounts: [], error: why(e, r.institution) }); }
+        connections.push({ ...base, institution, accounts: parseAccounts(acc, li, live ? readAt : ''), error: null, live, syncedAt: readAt });
+      } catch (e) { connections.push({ ...base, accounts: [], error: why(e, r.institution), live, syncedAt: readAt }); }
     }
-    return { configured: true, message: null, env: cfg.plaidEnv, connections, totals: personalTotals(connections), replaces: sheetReplaced(connections), readAt: new Date().toISOString() };
+    return { configured: true, message: null, env: cfg.plaidEnv, connections, totals: personalTotals(connections), replaces: sheetReplaced(connections), readAt, live };
   })();
-  cache = { at: Date.now(), data };
+  cache = { at: now, live, data };
   // A failed read is not kept for an hour: the next view tries again.
-  data.then((v) => { if (v.connections.some((c) => c.error) && cache?.data === data) cache = { at: Date.now() - PERSONAL_CACHE_MS + 5 * 60_000, data }; }, () => { if (cache?.data === data) cache = null; });
+  data.then((v) => { if (v.connections.some((c) => c.error) && cache?.data === data) cache = { at: Date.now() - PERSONAL_CACHE_MS + 5 * 60_000, live, data }; }, () => { if (cache?.data === data) cache = null; });
   return data;
 }
 

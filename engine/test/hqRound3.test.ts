@@ -306,7 +306,7 @@ beforeEach(async () => {
   _resetSalesCache(); _resetInsightCaches(); _resetCloseRangeCache(); _resetPricingCache(); closeCalls = [];
   deps.close = createCloseClient('k', fakeClose(closeCalls)); deps.pricingSheet = undefined;
   if (skip) return;
-  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_chat_threads, hq_chat_messages, hq_agent_tasks RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_chat_threads, hq_chat_messages, hq_agent_tasks, hq_agent_handoffs RESTART IDENTITY CASCADE');
   await upsertUser(db, 'alex@dulcy.io', 'owner', PW, 'Alex');
   await upsertUser(db, 'josh@dulcy.io', 'member', 'josh long password 1', 'Josh');
 });

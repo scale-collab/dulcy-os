@@ -16,7 +16,7 @@ export class PlaidError extends PermanentError {
 
 export interface PlaidAccount {
   account_id: string; name?: string; official_name?: string | null; mask?: string | null; type?: string; subtype?: string | null;
-  balances?: { current?: number | null; available?: number | null; limit?: number | null; iso_currency_code?: string | null; unofficial_currency_code?: string | null };
+  balances?: { current?: number | null; available?: number | null; limit?: number | null; iso_currency_code?: string | null; unofficial_currency_code?: string | null; last_updated_datetime?: string | null };
 }
 export interface PlaidCreditLiability {
   account_id: string | null; last_statement_balance?: number | null; minimum_payment_amount?: number | null; next_payment_due_date?: string | null;
@@ -51,7 +51,8 @@ export function createPlaidClient(cfg: PlaidCfg, f: typeof fetch = fetch) {
     if (res.status === 429 || res.status >= 500) throw new RetryableError(`Plaid ${path}: ${msg}`);
     throw new PlaidError(code, `Plaid ${path}: ${msg} (${code})`);
   }
-  const products = cfg.products?.length ? cfg.products : ['liabilities'];
+  // Alex 2026-11-28: Balance, Liabilities and Transactions are enabled on the Plaid account.
+  const products = cfg.products?.length ? cfg.products : ['liabilities', 'transactions'];
   return {
     /** A short-lived Link token for the browser. clientUserId is an opaque id, never an email or name. */
     linkToken(clientUserId: string): Promise<{ link_token: string; expiration: string }> {
@@ -65,7 +66,15 @@ export function createPlaidClient(cfg: PlaidCfg, f: typeof fetch = fetch) {
     exchange(publicToken: string): Promise<{ access_token: string; item_id: string }> {
       return post('/item/public_token/exchange', { public_token: publicToken });
     },
-    /** Live balances (/accounts/balance/get); if the Balance product is not enabled, the cached ones (/accounts/get). */
+    /**
+     * Billing (Alex 2026-11-28): /accounts/get returns the balances Plaid already holds (no per-call
+     * charge); /accounts/balance/get asks the bank right now and costs $0.10 a call. HQ reads the cached
+     * ones by default and the live ones only when Alex presses Refresh live balance.
+     */
+    cachedAccounts(accessToken: string): Promise<PlaidAccountsResponse> {
+      return post<PlaidAccountsResponse>('/accounts/get', { access_token: accessToken });
+    },
+    /** Live balances (/accounts/balance/get, billed); if the Balance product is not enabled, the cached ones (/accounts/get). */
     async accounts(accessToken: string): Promise<PlaidAccountsResponse> {
       try { return await post<PlaidAccountsResponse>('/accounts/balance/get', { access_token: accessToken }); } catch (e) {
         if (!plaidNotSupported(e)) throw e;

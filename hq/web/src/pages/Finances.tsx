@@ -4,20 +4,22 @@
 // Round 5 (Alex 2026-11-28 evening): personal cards Cash Preferred, Amex Gold, Chase Personal too
 // (with Robinhood, Discover); a Both tab (money left over at the end of the month); click an open
 // invoice or a month's costs for the detail; a Ledger chat beside it (the same chat as HQ Chat → Ledger).
-// Read only: nothing on this screen writes to Xero, the sheet or Airtable.
+// Round 6: expense lines (personal and company) are edited and added here, written to the P/L sheet
+// (FinancesExpenses.tsx). Nothing on this screen writes to Xero, Plaid, a bank or Airtable.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, type FinanceCard, type FinanceInvoice, type FinanceInvoiceDetail, type FinanceLeftover, type FinanceMonth, type FinancesData, type User } from '../api';
 import { Card, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, PageSkeleton, PageTitle, SectionHeader, Skeleton, timeAgo, usd } from '../ui';
 import { slashDate } from '../dates';
 import PersonalPlaid from './FinancesPersonal';
 import AgentChatBox from './AgentChatBox';
+import { cents, ExpenseList } from './FinancesExpenses';
 import { Sheet } from './campaign/shared';
 import type { PersonalData } from '../api';
 
 type View = 'company' | 'personal' | 'both';
 const VIEWS: { key: View; label: string }[] = [{ key: 'company', label: 'Company' }, { key: 'personal', label: 'Personal' }, { key: 'both', label: 'Both' }];
 const SUB: Record<View, string> = {
-  company: 'Income and costs from Xero. Read only.',
+  company: 'Income and costs from Xero (read only), and the P/L sheet costs you can edit.',
   personal: 'Your own cards and expenses, kept apart from the company.',
   both: 'Company and Personal together: what is left at the end of the month.',
 };
@@ -55,7 +57,7 @@ export default function Finances({ user, a }: { user: User; a?: string }) {
   else body = (
     <>
       {error && <div className="mb-4"><ErrorBox error={error} retry={() => load()} /></div>}
-      {view === 'company' ? <Company d={d} /> : view === 'personal' ? <Personal d={d} tick={tick} /> : <Both d={d} />}
+      {view === 'company' ? <Company d={d} reload={() => load()} /> : view === 'personal' ? <Personal d={d} tick={tick} reload={() => load()} /> : <Both d={d} />}
       {d.errors.map((e) => <Line key={e} warn>{e}</Line>)}
       <p className="mt-6 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'}; kept for 5 minutes.</p>
     </>
@@ -67,14 +69,16 @@ export default function Finances({ user, a }: { user: User; a?: string }) {
       {tabs}
       <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start xl:gap-6">
         <div className="min-w-0">{body}</div>
-        <AgentChatBox agent="Ledger" role="Money" className="mt-8 h-[30rem] xl:sticky xl:top-6 xl:mt-0 xl:h-[calc(100dvh-8rem)]" />
+        {/* Round 6: the box was taller than the screen under the page title (its input cut off): it now fits below the title and tabs. */}
+        <AgentChatBox agent="Ledger" role="Money" className="mt-10 h-[34rem] max-h-[calc(100dvh-9rem)] min-h-[26rem] xl:sticky xl:top-6 xl:mt-0 xl:h-[calc(100dvh-14rem)] xl:max-h-[48rem] xl:min-h-[26rem]" />
       </div>
     </div>
   );
 }
 
-function Company({ d }: { d: FinancesData }) {
+function Company({ d, reload }: { d: FinancesData; reload: () => void }) {
   const c = d.company;
+  const ce = d.companyExpenses ?? null;
   const [cur, last] = c.xero ?? [];
   const [costsOf, setCostsOf] = useState<FinanceMonth | null>(null);
   const [invoice, setInvoice] = useState<FinanceInvoice | null>(null);
@@ -110,8 +114,24 @@ function Company({ d }: { d: FinancesData }) {
               </Card>
             ))}
           </div>
+          {d.edit?.xeroUrl && <Line>Xero costs come from the books and are read only here: <ExtLink href={d.edit.xeroUrl}>edit them in Xero</ExtLink>.</Line>}
         </section>
       ) : null}
+
+      {/* Round 6: the P/L sheet's company costs, every line, editable (written to the sheet). */}
+      <section>
+        <SectionHeader title="Company costs every month" icon="list" right={<span className="text-xs text-muted">P/L sheet{d.edit?.sheetUrl ? <> · <ExtLink href={d.edit.sheetUrl}>open</ExtLink></> : null}</span>} />
+        {!ce ? <Card className="text-sm text-muted">{d.errors.some((x) => /P\/L sheet/.test(x)) ? 'P/L sheet not read: company costs UNKNOWN.' : 'No company cost list (TOTAL MONTHLY) on the P/L sheet.'}</Card> : (
+          <>
+            <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Tile label="Every month" v={cents(ce.total)} sub={ce.totalFrom === 'sheet' ? "the sheet's TOTAL MONTHLY" : `${ce.lines.length} lines added up`} />
+              {ce.parts.map((p) => <Tile key={p.name} label={p.name} v={cents(p.amount)} sub="the sheet's split" />)}
+            </div>
+            <ExpenseList block="company" lines={ce.lines} canEdit={!!d.edit?.sheet} sheetUrl={d.edit?.sheetUrl ?? ''} onChanged={reload} />
+            <Line>{d.edit?.note ?? ''}</Line>
+          </>
+        )}
+      </section>
 
       {c.invoices.length > 0 && (
         <section>
@@ -134,7 +154,7 @@ function Company({ d }: { d: FinancesData }) {
 
       <section>
         <SectionHeader title="Business cards" icon="layers" right={<span className="text-xs text-muted">P/L sheet</span>} />
-        <Cards cards={c.cards} totals={c.cardTotals} empty="No business cards on the P/L sheet." />
+        <Cards cards={c.cards} totals={c.cardTotals} empty="No business cards on the P/L sheet." source="Not linked: P/L sheet, kept by hand" />
         <Line>{d.sources.cards}. {d.sources.personalRule}</Line>
       </section>
 
@@ -221,7 +241,7 @@ function InvoiceSheet({ inv, onClose }: { inv: FinanceInvoice; onClose: () => vo
 const STATUS: Record<string, string> = { AUTHORISED: 'Awaiting payment', SUBMITTED: 'Awaiting approval', DRAFT: 'Draft', PAID: 'Paid', VOIDED: 'Voided', DELETED: 'Deleted' };
 const Fact = ({ k, v }: { k: string; v: string }) => <div className="min-w-0"><dt className="text-xs text-muted">{k}</dt><dd className="truncate font-medium text-fg">{v}</dd></div>;
 
-function Personal({ d, tick }: { d: FinancesData; tick: number }) {
+function Personal({ d, tick, reload }: { d: FinancesData; tick: number; reload: () => void }) {
   const p = d.personal;
   const [plaid, setPlaid] = useState<PersonalData | null>(null);
   // Linked accounts (Plaid) replace the sheet rows of the same personal cards.
@@ -243,16 +263,16 @@ function Personal({ d, tick }: { d: FinancesData; tick: number }) {
               <Tile label="Minimums due" v={usd(totals.minimum)} />
             </div>
           )}
-          <Cards cards={cards} totals={null} empty="No personal card on the P/L sheet." />
-          <Line>{d.sources.personalRule}{replaced.length ? ` Linked accounts replace the sheet's ${named(replaced)} rows.` : ''}</Line>
+          <Cards cards={cards} totals={null} empty="No personal card on the P/L sheet." source="Not linked: P/L sheet, kept by hand" />
+          <Line>{d.sources.personalRule}{replaced.length ? ` Linked accounts replace the sheet's ${named(replaced)} rows.` : ''} To see one of these live, link it with Plaid above.</Line>
         </section>
       )}
-      <Expenses d={d} />
+      <Expenses d={d} reload={reload} />
     </div>
   );
 }
 
-function Expenses({ d }: { d: FinancesData }) {
+function Expenses({ d, reload }: { d: FinancesData; reload: () => void }) {
   const e = d.personal.expenses;
   return (
     <section>
@@ -260,19 +280,10 @@ function Expenses({ d }: { d: FinancesData }) {
       {!e ? <Card className="text-sm text-muted">{d.errors.some((x) => /P\/L sheet/.test(x)) ? 'P/L sheet not read: personal expenses UNKNOWN.' : 'No personal expenses on the P/L sheet.'}</Card> : (
         <>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Tile label="Every month" v={usd(e.total)} sub={e.totalFrom === 'sheet' ? "the sheet's total" : `${e.lines.length} lines added up`} />
-            {e.asideTotal > 0 && <Tile label="Coming up" v={usd(e.asideTotal)} sub="not paying yet, not in left over" />}
+            <Tile label="Every month" v={cents(e.total)} sub={e.totalFrom === 'sheet' ? "the sheet's total" : `${e.lines.length} lines added up`} />
+            {e.asideTotal > 0 && <Tile label="Coming up" v={cents(e.asideTotal)} sub="not paying yet, not in left over" />}
           </div>
-          <Card className="p-0">
-            <ul className="divide-y divide-line">
-              {e.lines.map((l, i) => (
-                <li key={`${l.name}-${i}`} className="flex justify-between gap-3 px-4 py-2.5 text-sm sm:px-5">
-                  <span className="min-w-0"><span className="block truncate text-fg-2">{l.name}</span>{(l.note || l.aside !== null) && <span className="block truncate text-xs text-muted">{l.aside !== null ? 'coming up: not paying yet' : l.note}</span>}</span>
-                  <span className={cx('tabular shrink-0', l.amount === null ? 'text-muted' : 'font-semibold text-fg')}>{usd(l.amount ?? l.aside)}</span>
-                </li>
-              ))}
-            </ul>
-          </Card>
+          <ExpenseList block="personal" lines={e.lines} canEdit={!!d.edit?.sheet} sheetUrl={d.edit?.sheetUrl ?? ''} onChanged={reload} />
           {e.paidWith.length > 0 && <Line>Paid with: {e.paidWith.map((x) => `${x.name} ${usd(x.amount)}`).join(' · ')}</Line>}
           <Line>{d.sources.expenses}. Coming up = costs you will pay but not yet (beside the list in the sheet): shown here, left out of the total and of Both until you start paying them.</Line>
         </>
@@ -322,7 +333,7 @@ const sumCards = (cards: FinanceCard[]) => {
   return { statement: s('statement'), balance: s('balance'), minimum: s('minimum') };
 };
 
-function Cards({ cards, totals, empty }: { cards: FinanceCard[] | null; totals: FinancesData['company']['cardTotals']; empty: string }) {
+function Cards({ cards, totals, empty, source }: { cards: FinanceCard[] | null; totals: FinancesData['company']['cardTotals']; empty: string; source?: string }) {
   if (cards === null) return <Card className="text-sm text-muted">P/L sheet not read: cards UNKNOWN.</Card>;
   if (!cards.length) return <Card className="text-sm text-muted">{empty}</Card>;
   return (
@@ -330,7 +341,7 @@ function Cards({ cards, totals, empty }: { cards: FinanceCard[] | null; totals: 
       <table className="sticky-first w-full min-w-[520px] text-left text-sm">
         <thead className="border-b border-line bg-sunken text-xs text-muted"><tr><th className="px-5 py-2.5 font-medium">Card</th><th className="px-3 py-2.5 font-medium">Due</th><th className="px-3 py-2.5 text-right font-medium">Statement</th><th className="px-3 py-2.5 text-right font-medium">Balance</th><th className="px-5 py-2.5 text-right font-medium">Minimum</th></tr></thead>
         <tbody className="divide-y divide-line">
-          {cards.map((c) => <tr key={c.card}><td className="px-5 py-2.5 font-medium text-fg">{c.card}</td><td className="px-3 py-2.5 text-fg-2">{dueOf(c.dueDate)}</td><td className="tabular px-3 py-2.5 text-right text-fg-2">{usd(c.statement)}</td><td className="tabular px-3 py-2.5 text-right font-semibold text-fg">{usd(c.balance)}</td><td className="tabular px-5 py-2.5 text-right text-fg-2">{usd(c.minimum)}</td></tr>)}
+          {cards.map((c) => <tr key={c.card}><td className="px-5 py-2.5 font-medium text-fg">{c.card}{source && <span className="block text-xs font-normal text-muted">{source}</span>}</td><td className="px-3 py-2.5 text-fg-2">{dueOf(c.dueDate)}</td><td className="tabular px-3 py-2.5 text-right text-fg-2">{usd(c.statement)}</td><td className="tabular px-3 py-2.5 text-right font-semibold text-fg">{usd(c.balance)}</td><td className="tabular px-5 py-2.5 text-right text-fg-2">{usd(c.minimum)}</td></tr>)}
         </tbody>
         {totals && <tfoot className="border-t border-line bg-sunken"><tr><td className="px-5 py-2.5 font-semibold text-fg" colSpan={2}>Total</td><td className="tabular px-3 py-2.5 text-right text-fg-2">{usd(totals.statement)}</td><td className="tabular px-3 py-2.5 text-right font-bold text-fg">{usd(totals.balance)}</td><td className="tabular px-5 py-2.5 text-right text-fg-2">{usd(totals.minimum)}</td></tr></tfoot>}
       </table>

@@ -263,6 +263,10 @@ async function applyApproved(ctx: Parameters<Stage>[0], at: AirtableClient, issu
     if (!j || !STAGES[j.kind] || !['failed', 'needs_review', 'running'].includes(j.status)) continue;
     const r = await ctx.step(`retry:${id}`, async () => (await enqueue(ctx.db, { kind: j.kind, recordId: j.record_id, input: j.input, dryRun: j.dry_run, maxAttempts: STAGES[j.kind].maxAttempts, deadlineMs: STAGES[j.kind].deadlineMs, requestId: `riley-retry:${issue.id}:${id}` })).job.id);
     rerun.push(`${id} → ${r}`);
+    // Riley → the job's own agent: the fix is a re-run of its work (HQ Team → Agent conversations).
+    const { recordHandoff, ownerOf } = await import('../hq/handoffs.js');
+    await recordHandoff(ctx.db, { from: 'Riley', to: ownerOf(j.kind), title: `Re-run ${j.kind} (job ${id}) after Alex's ✅: ${val(issue.fields[IF.title])}`.slice(0, 200),
+      detail: `Riley's fix for "${val(issue.fields[IF.title])}" is a re-run. New job ${r}.`, jobKind: j.kind, jobId: r, dryRun: j.dry_run, key: `riley-retry:${issue.id}:${id}` });
   }
   await at.update(ISSUES, issue.id, { [IF.status]: 'Applied', [IF.appliedAt]: new Date().toISOString(), [IF.result]: `Re-ran on Alex's ✅: job ${rerun.join(', ') || 'none (already finished)'}. Riley checks the outcome on his next run.` });
   await logActivity(cfg, { event: `Riley re-ran: ${val(issue.fields[IF.title])}`, type: 'Step done', agent: 'Riley', details: rerun.join('\n'), jobId: ctx.job.id }, at);
