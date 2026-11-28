@@ -58,10 +58,15 @@ export function InboxPanel({ tab, client, route, fixedClient, links }: { tab: In
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
   const key = fixedClient?.key ?? client;
+  // Only the newest request may fill the list: a tab change on page 3 asks twice (page 3, then page 1)
+  // and typing a search asks per pause, so a slower older answer could land last and show the wrong list.
+  const seq = useRef(0);
   const load = useCallback((refresh = false) => {
+    const mine = ++seq.current;
     setBusy(true); setError('');
     const qs = new URLSearchParams({ tab, page: String(page), ...(key ? { client: key } : {}), ...(search ? { q: search } : {}), ...(refresh ? { refresh: '1' } : {}) });
-    api<InboxList>(`/inbox?${qs}`).then((x) => { setD(x); if (!key) setCount('inbox', x.counts.approve); }).catch((e) => setError(e.message)).finally(() => setBusy(false));
+    api<InboxList>(`/inbox?${qs}`).then((x) => { if (mine !== seq.current) return; setD(x); if (!key) setCount('inbox', x.counts.approve); })
+      .catch((e) => { if (mine === seq.current) setError(e.message); }).finally(() => { if (mine === seq.current) setBusy(false); });
   }, [tab, page, key, search]);
   useEffect(() => load(), [load]);
   useEffect(() => setPage(1), [tab, key, search]);

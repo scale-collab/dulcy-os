@@ -85,6 +85,8 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
       return send(res, 404, { error: 'not found' });
     } catch (e) {
       console.error(JSON.stringify({ level: 'error', message: 'http error', err: String(e) }));
+      // Headers already out (a streamed answer): end it; a second writeHead would throw out of this handler.
+      if (res.headersSent) { if (!res.writableEnded) res.end(); return; }
       return send(res, 500, { error: 'internal error' });
     }
   });

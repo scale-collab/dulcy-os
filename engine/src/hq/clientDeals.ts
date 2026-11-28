@@ -95,7 +95,8 @@ const addMonths = (y: number, m: number, n: number): [number, number] => { const
 const first = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}-01`;
 /** The period [from, to) and the one before it (same length; "this year" compares with the same days last year). Pure. */
 export function periodRanges(p: Period, now: Date): { cur: Range; prev: Range } {
-  const today = ymd(now.getTime()); const tomorrow = ymd(day(today) + DAY);
+  // Today in New York: the UTC day turned over at 7-8 pm ET (on the 30th, "This month" became December).
+  const today = now.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); const tomorrow = ymd(day(today) + DAY);
   const [y, m] = [Number(today.slice(0, 4)), Number(today.slice(5, 7))];
   if (p === 'this-month') { const [py, pm] = addMonths(y, m, -1); return { cur: { from: first(y, m), to: tomorrow, label: 'This month' }, prev: { from: first(py, pm), to: first(y, m), label: 'Last month' } }; }
   if (p === 'last-month') { const [a, b] = addMonths(y, m, -1); const [c, d] = addMonths(y, m, -2); return { cur: { from: first(a, b), to: first(y, m), label: 'Last month' }, prev: { from: first(c, d), to: first(a, b), label: 'The month before' } }; }

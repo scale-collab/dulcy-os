@@ -34,7 +34,10 @@ async function readBody(req: http.IncomingMessage, limit = 20_000): Promise<any>
   let size = 0; const chunks: Buffer[] = [];
   for await (const c of req) { size += (c as Buffer).length; if (size > limit) throw Object.assign(new Error('request too large'), { status: 413 }); chunks.push(c as Buffer); }
   const raw = Buffer.concat(chunks).toString('utf8');
-  try { return raw ? JSON.parse(raw) : {}; } catch { throw Object.assign(new Error('send JSON'), { status: 400 }); }
+  let v: unknown;
+  try { v = raw ? JSON.parse(raw) : {}; } catch { throw Object.assign(new Error('send JSON'), { status: 400 }); }
+  if (v === null || typeof v !== 'object') throw Object.assign(new Error('send a JSON object'), { status: 400 });
+  return v;
 }
 const REC = '(rec[A-Za-z0-9]{14})';
 const OWNER_ONLY = { status: 403, body: { error: 'only the owner presses campaign and lead list buttons' } };

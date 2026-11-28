@@ -8,7 +8,8 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type PriceInput, type PriceOutput, type PricingModel } from '../../api';
 import { Button, Card, cx, ErrorBox, PageSkeleton, Pill, SectionHeader, timeAgo, usd } from '../../ui';
 
-const money = (v: number) => (Math.abs(v) < 1 && v ? `$${v.toPrecision(2).replace(/0+$/, '')}` : Math.abs(v) < 100 && v % 1 ? `$${v.toFixed(2)}` : usd(v));
+// A negative result (a loss) reads "-$12.50", not "$-12.50".
+const money = (v: number): string => (v < 0 ? `-${money(-v)}` : Math.abs(v) < 1 && v ? `$${v.toPrecision(2).replace(/0+$/, '')}` : Math.abs(v) < 100 && v % 1 ? `$${v.toFixed(2)}` : usd(v));
 const show = (o: PriceOutput) => (o.value === null ? '–' : o.kind === 'pct' ? `${Math.round(o.value * 1000) / 10}%` : money(o.value));
 const GROUPS: { key: PriceInput['group']; title: string }[] = [
   { key: 'revenue', title: 'What the client pays a month' }, { key: 'volume', title: 'Volume' },
@@ -20,9 +21,12 @@ export default function SalesPricing() {
   const [error, setError] = useState('');
   const [fields, setFields] = useState<Record<string, string>>({});
   const timer = useRef<number | undefined>(undefined);
+  // Only the newest answer is shown: typing asks again every 300 ms, and a slower older answer landing
+  // last showed numbers for inputs that were no longer on screen.
+  const seq = useRef(0);
   const fill = (x: PricingModel) => { setM(x); setFields(Object.fromEntries(x.inputs.map((i) => [i.key, String(i.value)]))); };
-  const load = (plan?: string) => { setError(''); api<PricingModel>('/sales/pricing', plan ? { body: { plan, inputs: {} } } : undefined).then(fill).catch((e) => setError(e.message)); };
-  useEffect(() => load(), []);
+  const load = (plan?: string) => { window.clearTimeout(timer.current); const mine = ++seq.current; setError(''); api<PricingModel>('/sales/pricing', plan ? { body: { plan, inputs: {} } } : undefined).then((x) => { if (mine === seq.current) fill(x); }).catch((e) => { if (mine === seq.current) setError(e.message); }); };
+  useEffect(() => { load(); return () => window.clearTimeout(timer.current); }, []);
   const recalc = (next: Record<string, string>) => {
     setFields(next);
     window.clearTimeout(timer.current);
@@ -30,7 +34,8 @@ export default function SalesPricing() {
       if (!m) return;
       const inputs: Record<string, number> = {};
       for (const i of m.inputs) { const n = Number((next[i.key] ?? '').replace(/[$,\s]/g, '')); if (Number.isFinite(n)) inputs[i.key] = n; }
-      api<PricingModel>('/sales/pricing', { body: { plan: m.plan, inputs } }).then(setM).catch((e) => setError(e.message));
+      const mine = ++seq.current;
+      api<PricingModel>('/sales/pricing', { body: { plan: m.plan, inputs } }).then((x) => { if (mine === seq.current) setM(x); }).catch((e) => { if (mine === seq.current) setError(e.message); });
     }, 300);
   };
   if (error && !m) return <ErrorBox error={error} retry={() => load()} />;

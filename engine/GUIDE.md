@@ -233,6 +233,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 
 ## 9. Change log
 
+- **2026-11-28 (HQ code scrub, `hq/code-scrub-2026-11-28.md`):** an error after a voice answer has started streaming now ends that answer (it threw a second time past every catch, which can stop the whole engine process); a JSON body of `null` or a number answers 400 instead of 500; `?limit=-1` / `2.5` and over-long ids answer normally; Clients "This month" / profit periods, meetings counted per period, and the portal's upcoming meetings and "feedback due" use the New York day (the UTC day turned over at 7-8 pm ET: on the 30th, "This month" showed December). Tests: `engine/test/hqCodeScrub.test.ts`.
 - **2026-11-28 (money needs Google sign-in):** `MONEY_REQUIRES_GOOGLE=on` (off by default) makes every owner money route need a Google sign-in session (Google 2-step); a password session gets "sign in with Google to see money" and a card with a sign-out-and-use-Google button. See "Money needs Google sign-in".
 - **2026-11-28 (HQ round 6):** Today's "emails sent this week" reads EmailBison (the Airtable Email Analytics table it read had no rows after 2026-08-14, so it said 0); Ada's brief has its detail back; Finances lists and edits every P/L sheet expense line (personal and company); Plaid reads saved balances by default and live ones only on Refresh live balance; Agent conversations shows real hand-offs. See "HQ round 6".
 - **2026-11-28:**
