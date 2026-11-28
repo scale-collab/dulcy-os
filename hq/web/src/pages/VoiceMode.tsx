@@ -129,6 +129,7 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
   const ring = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const key = useRef(0);
+  const writing = useRef<number | null>(null); // the agent line being written (streamed answer)
   const endBtn = useRef<HTMLButtonElement>(null);
   const mutedRef = useRef(false);
   const [route, setRouteState] = useState<AudioRoute>(savedAudioRoute);
@@ -163,8 +164,18 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
           if (orb.current) orb.current.style.setProperty('--lvl', String(k));
           if (ring.current) ring.current.style.opacity = String(Math.min(0.6, v * 1.2));
         },
-        heard: (text) => { if (live) setLines((ls) => [...ls, { who: 'you' as const, text, key: ++key.current }].slice(-12)); },
-        answer: (text) => { if (live) setLines((ls) => [...ls, { who: 'agent' as const, text, key: ++key.current }].slice(-12)); },
+        heard: (text) => { if (live) { writing.current = null; setLines((ls) => [...ls, { who: 'you' as const, text, key: ++key.current }].slice(-12)); } },
+        // The answer appears as it is written (streamed turns), then is replaced by the final spoken text.
+        streaming: (text) => {
+          if (!live) return;
+          if (writing.current === null) { const k = ++key.current; writing.current = k; setLines((ls) => [...ls, { who: 'agent' as const, text, key: k }].slice(-12)); }
+          else { const k = writing.current; setLines((ls) => ls.map((l) => (l.key === k ? { ...l, text } : l))); }
+        },
+        answer: (text) => {
+          if (!live) return;
+          const k = writing.current; writing.current = null;
+          setLines((ls) => (k !== null && ls.some((l) => l.key === k) ? ls.map((l) => (l.key === k ? { ...l, text } : l)) : [...ls, { who: 'agent' as const, text, key: ++key.current }].slice(-12)));
+        },
         problem: (text, fatal) => { if (live) setProblem((p) => (text ? { text, fatal } : p?.fatal ? p : null)); },
         headphones: (on) => { if (live) setHeadphones(on); },
       });
@@ -179,7 +190,7 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [lines.length]);
+  useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [lines]);
 
   const end = () => { const id = session.current?.threadId ?? threadId; session.current?.end(); onClose(id); };
   useEffect(() => {

@@ -147,22 +147,23 @@ test('empty transcripts and voice state (VOICE switch, keys) read plainly', () =
   assert.match(voiceState(base, false, true).reason, /ANTHROPIC_API_KEY/);
   const off = loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', VOICE_MAX_SECONDS: '300' } as NodeJS.ProcessEnv);
   assert.deepEqual([off.voiceOn, off.voiceMaxSeconds, off.openAiSttModel, off.openAiTtsModel, off.openAiTtsVoice], [false, 60, 'gpt-4o-mini-transcribe', 'gpt-4o-mini-tts', 'coral'], 'off by default; clips never longer than 60 s');
-  assert.deepEqual([voiceFor(base, 'Atlas'), voiceFor(base, 'Ada')], ['ash', 'coral'], 'a voice per agent when OPENAI_TTS_VOICES names one');
+  assert.deepEqual([voiceFor(base, 'Atlas'), voiceFor(base, 'Ada')], ['ash', 'marin'], 'a voice per agent when OPENAI_TTS_VOICES names one');
   assert.ok(clipByteLimit(base) < 3_000_000);
 });
 
 test('each agent speaks with its own voice (round 6): one map, same voice every time, server override wins', () => {
   const plain = { openAiTtsVoice: 'alloy', openAiTtsVoices: {} as Record<string, string>, openAiTtsModel: 'gpt-4o-mini-tts' };
   const voices = AGENT_NAMES.map((a) => voiceFor(plain, a));
-  assert.deepEqual(voices, ['coral', 'ash', 'fable', 'nova', 'echo', 'sage', 'onyx', 'shimmer', 'marin'], 'Ada Atlas Scribe Scout Echo Riley Cole Ledger Sienna');
+  // Re-picked 2026-11-28 evening ("it sounds very AI"): newer, more natural voices for Ada and the men.
+  assert.deepEqual(voices, ['marin', 'ash', 'ballad', 'nova', 'verse', 'sage', 'cedar', 'shimmer', 'coral'], 'Ada Atlas Scribe Scout Echo Riley Cole Ledger Sienna');
   assert.equal(new Set(voices).size, AGENT_NAMES.length, 'no two agents share a voice');
   // The persona and avatar fit: Ada, Riley, Scout, Ledger, Sienna women; Cole, Echo, Atlas, Scribe men.
-  const women = new Set(['coral', 'nova', 'sage', 'shimmer', 'marin']); const men = new Set(['ash', 'fable', 'echo', 'onyx']);
+  const women = new Set(['coral', 'nova', 'sage', 'shimmer', 'marin']); const men = new Set(['ash', 'ballad', 'verse', 'cedar']);
   for (const a of ['Ada', 'Riley', 'Scout', 'Ledger', 'Sienna'] as const) assert.ok(women.has(AGENT_VOICES[a].voice), a);
   for (const a of ['Cole', 'Echo', 'Atlas', 'Scribe'] as const) assert.ok(men.has(AGENT_VOICES[a].voice), a);
-  assert.equal(voiceFor(plain, 'cole'), 'onyx', 'any spelling of the name');
+  assert.equal(voiceFor(plain, 'cole'), 'cedar', 'any spelling of the name');
   assert.equal(voiceFor(plain, 'Cole'), voiceFor(plain, 'Cole'), 'the same every time');
-  assert.equal(voiceFor({ ...plain, openAiTtsModel: 'tts-1' }, 'Sienna'), 'nova', 'tts-1 has no marin: her classic voice');
+  assert.deepEqual(['Ada', 'Scribe', 'Echo', 'Cole', 'Sienna'].map((a) => voiceFor({ ...plain, openAiTtsModel: 'tts-1' }, a)), ['coral', 'fable', 'echo', 'onyx', 'coral'], 'tts-1 has no marin, ballad, verse or cedar: their classic voices');
   assert.equal(voiceFor({ ...plain, openAiTtsVoices: { Cole: 'verse' } }, 'Cole'), 'verse', 'OPENAI_TTS_VOICES still wins');
   assert.equal(voiceFor(plain, 'Somebody'), 'alloy', 'not an agent: OPENAI_TTS_VOICE');
   assert.match(voiceStyle('Cole'), /confident man with a deep voice/);
@@ -199,7 +200,7 @@ test('a voice turn: transcribed, posted into the same chat as a normal message, 
   assert.equal(sp.headers['content-type'], 'audio/mpeg');
   assert.deepEqual(sp.buf, MP3);
   const tts = openai[1].json;
-  assert.deepEqual([tts.model, tts.voice, tts.input, tts.response_format], ['gpt-4o-mini-tts', 'coral', '12 replies came in today, 3 interested.', 'mp3']);
+  assert.deepEqual([tts.model, tts.voice, tts.input, tts.response_format], ['gpt-4o-mini-tts', 'marin', '12 replies came in today, 3 interested.', 'mp3']);
   assert.match(tts.instructions, /Ada/);
 
   // Keep talking in the same chat.

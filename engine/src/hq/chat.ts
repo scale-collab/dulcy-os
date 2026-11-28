@@ -21,7 +21,8 @@ import type { HqUser } from './auth.js';
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
 export interface ModelReply { content: any[]; stop_reason: string | null; usage?: Record<string, unknown> }
-export type ChatModel = (stable: string[], varying: string, messages: Msg[], tools: Tool[], maxTokens: number) => Promise<ModelReply>;
+/** live.onText (voice mode): the model streams and hands over each piece of text as it is written. */
+export type ChatModel = (stable: string[], varying: string, messages: Msg[], tools: Tool[], maxTokens: number, live?: { onText?: (delta: string) => void }) => Promise<ModelReply>;
 
 export interface ChatDeps { db: Db; cfg: Config; at?: HqAirtable; model?: ChatModel; user: HqUser }
 export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number }[]; created: string }
@@ -189,10 +190,10 @@ function history(rows: { role: string; text: string }[]): Msg[] {
 }
 
 export function defaultModel(cfg: Config): ChatModel {
-  return async (stable, varying, messages, tools, maxTokens) => {
+  return async (stable, varying, messages, tools, maxTokens, live) => {
     const { createClaude } = await import('../providers/claude.js');
     const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
-    const r = await c.chatTurn(stable, varying, messages, tools, maxTokens);
+    const r = await c.chatTurn(stable, varying, messages, tools, maxTokens, live?.onText);
     return { content: r.content as any[], stop_reason: r.stop_reason, usage: r.usage as any };
   };
 }
@@ -202,18 +203,29 @@ export function defaultModel(cfg: Config): ChatModel {
  * Same chat, same tools, same rules; only the answer is shorter and plain.
  */
 export interface TurnInput { agent: AgentName; message: string; threadId?: number; askedBy?: string; parentId?: number; voice?: boolean }
+/**
+ * Voice streaming (2026-11-28): onText gets the answer's text as it is written (each round's text; a
+ * model that does not stream hands its whole text over at the end of the round), onRoundEnd fires when
+ * a model call is finished (before its look-ups run), so a short "Let me check." can be spoken meanwhile.
+ */
+export interface TurnLive { onText?: (delta: string) => void; onRoundEnd?: () => void }
 
-/** What the agent is told when the answer will be spoken. Approval rules do not change by voice. */
+/**
+ * What the agent is told when the answer will be spoken (Alex 2026-11-28: "It sounds very AI ... I want it
+ * fluid, like how you can talk to ChatGPT"). Approval rules do not change by voice.
+ */
 export const VOICE_GUIDE = [
-  'VOICE MODE: the owner is talking to you out loud in HQ and your answer will be read aloud.',
-  '- Answer in 1 to 3 short spoken sentences: result first, exact numbers, no lists, no tables, no headings, no markdown, no links or IDs read out.',
+  'VOICE MODE: the owner is talking to you out loud in HQ. Your words are spoken to him while you write them, like a phone call.',
+  "- Talk like a colleague on a call: 1 to 3 short spoken sentences unless he asks for more. Result first, exact numbers, natural contractions (it's, we've, there's).",
+  "- Plain spoken sentences only: no lists, tables, headings, markdown, emojis, symbols or IDs. If a link helps, put it in the text and just say \"I've put the link in the chat\".",
+  '- If you need to look something up first, you may start with one very short lead-in (for example "Let me check the campaigns."), then look it up. No other filler, no "Great question".',
   '- Still end with the line "Sources: ..." (it is shown on screen, not spoken).',
   '- Voice never approves, sends, launches, pauses, spends or changes anything. If asked to, say it is waiting as a card in Decisions (or the right screen) for the owner to press, and do nothing else.',
   '- If the question needs a long answer, give the one-line headline and offer to put the detail in the chat.',
 ].join('\n');
 
 /** One chat turn: save the question, run the agent with its read-only tools, save and return the answer. */
-export async function chatTurn(deps: ChatDeps, t: TurnInput): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage }> {
+export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage }> {
   const { db, cfg, user } = deps;
   const model = deps.model ?? defaultModel(cfg);
   if (!canTalkTo(user, t.agent)) throw Object.assign(new Error(`${t.agent} is owner-only`), { status: 403 });
@@ -244,20 +256,34 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput): Promise<{ threadId
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
   const ctx = { asks: 0, threadId, agent: t.agent };
   let finalText = '';
+  // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
+  const saidBefore: string[] = [];
   const maxRounds = Math.max(0, cfg.hqChatMaxRounds);
   for (let round = 0; ; round++) {
     const lastRound = round >= maxRounds;
-    const res = await model(stable, varying, messages, lastRound ? [] : tools, Math.max(256, cfg.hqChatMaxTokens));
+    let streamed = false;
+    const onText = live?.onText ? (d: string) => { streamed = true; live.onText!(d); } : undefined;
+    const res = await model(stable, varying, messages, lastRound ? [] : tools, Math.max(256, cfg.hqChatMaxTokens), onText ? { onText } : undefined);
     usage.rounds++;
     for (const key of ['input_tokens', 'output_tokens', 'cache_read_input_tokens'] as const) usage[key] += Number((res.usage as any)?.[key] ?? 0);
     const textNow = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-    if (res.stop_reason === 'refusal') { finalText = "I can't help with that one. Ask Alex."; break; }
+    if (res.stop_reason === 'refusal') {
+      finalText = "I can't help with that one. Ask Alex.";
+      if (live?.onText && !streamed) live.onText(finalText);
+      live?.onRoundEnd?.();
+      break;
+    }
+    // A model that does not stream: its whole text is handed over now (it is spoken the same way).
+    if (live?.onText && !streamed && textNow) live.onText(textNow);
+    live?.onRoundEnd?.();
     const calls = res.content.filter((b) => b.type === 'tool_use');
     if (res.stop_reason !== 'tool_use' || !calls.length || lastRound) {
       finalText = textNow || (res.stop_reason === 'max_tokens' ? '' : 'No answer.');
       if (res.stop_reason === 'max_tokens') finalText = `${finalText}\n\n(Answer cut short: the length limit was reached. Ask a narrower question.)`.trim();
+      if (t.voice && live?.onText && saidBefore.length) finalText = [...saidBefore, finalText].join('\n\n');
       break;
     }
+    if (textNow) saidBefore.push(textNow);
     messages.push({ role: 'assistant', content: res.content as any });
     const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
     for (const c of calls) {

@@ -1077,10 +1077,17 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (p === '/hq/api/voice/turn' && req.method === 'POST') {
           const plan = await planTurn(db, cfg, user, await readJson(req, turnBodyLimit(cfg)));
           if ('error' in plan) { json(res, plan.status, { error: plan.error }); return true; }
-          // What was heard goes out first, then the answer: one JSON object per line.
+          // What was heard goes out first, then the answer: one JSON object per line (with plan.stream, the
+          // answer's text and its sound piece by piece as they are ready: see runTurn).
           res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', ...SECURITY_HEADERS });
-          const r = await runTurn({ db, cfg, at, chatModel: deps.chatModel, user, voice }, plan, (line) => { res.write(`${JSON.stringify(line)}\n`); });
-          res.end();
+          // The browser left or Alex talked over the agent (it cancels the request): no more speech is made.
+          const gone = new AbortController();
+          res.on('close', () => { if (!res.writableFinished) gone.abort(); });
+          res.flushHeaders?.();
+          const r = await runTurn({ db, cfg, at, chatModel: deps.chatModel, user, voice }, plan, (line) => {
+            if (!gone.signal.aborted && !res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(line)}\n`);
+          }, { signal: gone.signal });
+          if (!res.writableEnded) res.end();
           if (r) { try { if (await notifyChatReply(db, user, r, { newChat: !plan.threadId })) void kickFlush(db, cfg, pushSender); } catch { /* a push problem never fails the answer */ } }
           return true;
         }

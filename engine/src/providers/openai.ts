@@ -1,6 +1,7 @@
 // OpenAI client for the ONE call per lead list that turns the thesis + client context into a
 // list profile. Never called per company. Key and model from the server .env only.
-// Also HQ voice (2026-11-28): speech to text for one clip and text to speech for one answer.
+// Also HQ voice (2026-11-28): speech to text for one clip and text to speech for one answer (one mp3,
+// or streamed PCM piece by piece while the agent is still writing).
 import { PermanentError, RetryableError } from '../errors.js';
 
 export interface OpenAIOptions { apiKey?: string; model: string; baseUrl: string; timeoutMs?: number; fetchImpl?: typeof fetch }
@@ -94,6 +95,41 @@ export function createOpenAIClient(o: OpenAIOptions) {
       if (res.status === 404) throw new PermanentError(`OpenAI: voice model "${model}" not found; set OPENAI_TTS_MODEL`);
       if (!res.ok) { const t = await res.text().catch(() => ''); throw new PermanentError(`OpenAI text to speech refused: HTTP ${res.status} ${t.replace(/\s+/g, ' ').slice(0, 200)}`); }
       return new Uint8Array(await res.arrayBuffer());
+    },
+    /**
+     * Text to speech, streamed (HQ voice, 2026-11-28: "talk through the sentence as it's being written").
+     * One short piece of an answer → raw PCM (24 kHz, 16-bit little-endian, mono: no header, no padding,
+     * so pieces join without gaps), handed over as the bytes arrive. Same price as one mp3 of that text.
+     * `signal` stops it (Alex talked over the agent): the request is cancelled, nothing more is read.
+     */
+    async speechStream(text: string, model: string, voice: string, instructions: string | undefined, onBytes: (b: Uint8Array) => void, signal?: AbortSignal): Promise<void> {
+      if (!o.apiKey) throw new PermanentError('no OpenAI API key on the server (OPENAI_API_KEY)');
+      const timeout = AbortSignal.timeout(o.timeoutMs ?? 60_000);
+      let res: Response;
+      try {
+        res = await f(`${base}/v1/audio/speech`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${o.apiKey}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ model, voice, input: text, response_format: 'pcm', ...(instructions && model.startsWith('gpt-') ? { instructions } : {}) }),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        throw new RetryableError('OpenAI text to speech: network error or timeout');
+      }
+      if (res.status === 429 || res.status >= 500) throw new RetryableError(`OpenAI text to speech: HTTP ${res.status}`);
+      if (res.status === 401 || res.status === 403) throw new PermanentError(`OpenAI refused the key (HTTP ${res.status})`);
+      if (res.status === 404) throw new PermanentError(`OpenAI: voice model "${model}" not found; set OPENAI_TTS_MODEL`);
+      if (!res.ok) { const t = await res.text().catch(() => ''); throw new PermanentError(`OpenAI text to speech refused: HTTP ${res.status} ${t.replace(/\s+/g, ' ').slice(0, 200)}`); }
+      if (!res.body) { const all = new Uint8Array(await res.arrayBuffer()); if (all.length) onBytes(all); return; }
+      const reader = res.body.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (value?.length) onBytes(value);
+          if (done) break;
+        }
+      } finally { reader.releaseLock(); }
     },
   };
 }
