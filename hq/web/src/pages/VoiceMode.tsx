@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { useChatPresence } from '../presence';
 import { AGENT_COLOR, Avatar, cx, Icon } from '../ui';
 import { audioRouteSupported, saveAudioRoute, savedAudioRoute, unlockAudio, voiceSupported, VoiceSession, type AudioRoute, type VoiceStatus } from './voiceSession';
 
@@ -102,6 +103,8 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
   /** Mute (round 6): the mic is off, nothing is heard or sent; the agent can still finish speaking. */
   const toggleMute = () => { const on = !mutedRef.current; mutedRef.current = on; setMuted(on); session.current?.setMuted(on); };
   const color = AGENT_COLOR[agent] ?? '#4f46e5';
+  // On a call with this agent: its answers are not pushed to the phone (presence.ts). Ends with the call.
+  useChatPresence(off || problem?.fatal ? null : { agent, conversationId: threadId, voice: true });
 
   useEffect(() => {
     let live = true;

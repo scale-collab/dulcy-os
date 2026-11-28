@@ -1,8 +1,8 @@
 // Phone notifications (Web Push), Alex 2026-11-27. The Notifications screen (#/notifications): turn
 // them on for this device (the permission request comes from the tap: iOS requires it), the four
 // switches, a test, and this person's devices. Plus usePush(): registers the service worker
-// (/hq/sw.js), keeps this device's push address fresh, tells the server which screen is open (so a
-// chat answer you are looking at is not pushed), and opens the item when a notification is tapped.
+// (/hq/sw.js), keeps this device's push address fresh and opens the item when a notification is tapped.
+// (Which chat is open, so an answer you are looking at is not pushed: presence.ts.)
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, viewingAsMember, type User } from './api';
 import { Button, Card, cx, ErrorBox, Icon, PageSkeleton, PageTitle, Pill, SectionHeader, showToast, timeAgo } from './ui';
@@ -56,8 +56,8 @@ async function saveDevice(sub: PushSubscription): Promise<void> {
 
 /**
  * App-wide (call once, before any early return): the service worker, this device's push address
- * kept fresh (twice a day at most), the open screen reported every 30 s while visible, and a tapped
- * notification moving an open HQ window to its item. route = null: not signed in (does nothing).
+ * kept fresh (twice a day at most) and a tapped notification moving an open HQ window to its item.
+ * route = null: not signed in (does nothing).
  */
 export function usePush(route: string | null) {
   const on = route !== null;
@@ -79,24 +79,6 @@ export function usePush(route: string | null) {
     navigator.serviceWorker.startMessages?.();
     return () => navigator.serviceWorker.removeEventListener('message', onMsg);
   }, [on]);
-  // Which screen is open (a chat answer you are looking at is not pushed).
-  const last = useRef({ key: '', at: 0 });
-  useEffect(() => {
-    if (route === null || viewingAsMember()) return;
-    const send = (visible: boolean, force: boolean) => {
-      const key = `${route}|${visible}`;
-      if (!force && key === last.current.key && Date.now() - last.current.at < 25_000) return;
-      last.current = { key, at: Date.now() };
-      fetch('/hq/api/push/presence', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ route, visible }) }).catch(() => undefined);
-    };
-    send(document.visibilityState === 'visible', true);
-    const onVis = () => send(document.visibilityState === 'visible', true);
-    const onHide = () => send(false, true);
-    document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('pagehide', onHide);
-    const t = window.setInterval(() => { if (document.visibilityState === 'visible') send(true, false); }, 30_000);
-    return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pagehide', onHide); window.clearInterval(t); };
-  }, [route]);
 }
 
 // ---------- the screen ----------
@@ -104,14 +86,14 @@ const KINDS: PushKind[] = ['decision', 'agent', 'urgent', 'good', 'step'];
 const TEXT: Record<'owner' | 'member', Record<PushKind, { label: string; sub: string; icon: string }>> = {
   owner: {
     decision: { label: 'New decisions', sub: 'Each new card in Decisions. Several within 3 minutes come as one ("4 new decisions").', icon: 'inbox' },
-    agent: { label: 'Agent messages to you', sub: 'A chat answer when you are not on that chat, and asks or tasks waiting on you.', icon: 'message' },
+    agent: { label: 'Agent messages to you', sub: 'A chat answer unless you have that chat open or are on a call with that agent, and asks or tasks waiting on you.', icon: 'message' },
     urgent: { label: 'Urgent problems', sub: 'Bounce over 4% or a campaign paused, an inbox in spam, warm-up off, a failed run.', icon: 'alert' },
     good: { label: 'Good news', sub: 'A meeting booked, a client signed or paid.', icon: 'star' },
     step: { label: 'Step-by-step updates', sub: 'Each lead list and Campaign Center step that finishes ("Step 5/11 done: Expand companies · next: Find contacts"). Steps of one list within a minute come as one.', icon: 'layers' },
   },
   member: {
     decision: { label: 'New reply decisions', sub: 'Each new reply card waiting for an OK. Several within 3 minutes come as one.', icon: 'inbox' },
-    agent: { label: 'Agent messages to you', sub: 'A chat answer when you are not on that chat, and asks for the team.', icon: 'message' },
+    agent: { label: 'Agent messages to you', sub: 'A chat answer unless you have that chat open or are on a call with that agent, and asks for the team.', icon: 'message' },
     urgent: { label: 'Urgent problems', sub: 'These go to the owner.', icon: 'alert' },
     good: { label: 'Good news', sub: 'A meeting booked.', icon: 'star' },
     step: { label: 'Step-by-step updates', sub: 'These go to the owner.', icon: 'layers' },

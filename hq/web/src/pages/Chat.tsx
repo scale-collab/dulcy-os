@@ -10,6 +10,7 @@ import { api, type ChatMessage, type ChatSuggestions, type ChatThread, type Chat
 import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, timeAgo, useRoute } from '../ui';
 import { afterReply, parseChatHash, typingIn, type ChatView, type PendingAsk } from './chatState';
 import { TalkButton } from './VoiceMode';
+import { useChatPresence } from '../presence';
 
 const AGENTS = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
 const ROLE: Record<string, string> = { Ada: 'COO', Atlas: 'Clients + campaigns', Scribe: 'Copy and offers', Scout: 'Lead lists', Echo: 'Inbox', Riley: 'Automation', Cole: 'Sales', Ledger: 'Money', Sienna: 'Content' };
@@ -84,6 +85,9 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
     api<{ thread: ChatThreadFull }>(`/chat/threads/${view.threadId}`).then((r) => { if (live) setThread(r.thread); }).catch((e) => { if (live) setError(e.message); });
     return () => { live = false; };
   }, [view?.agent, view?.threadId]);
+
+  // This chat is on screen: its answers are not pushed to the phone while you look at it (presence.ts).
+  useChatPresence(view ? { agent: view.agent, conversationId: view.threadId } : null);
 
   const typing = view ? typingIn(view, pending) : null;
   useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [thread?.messages.length, typing]);
