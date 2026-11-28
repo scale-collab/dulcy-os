@@ -195,8 +195,24 @@ async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, 
   const want = secret ? `${base}/hooks/emailbison?key=${encodeURIComponent(secret)}` : '';
   const ours = (w: { name: string; url: string }) => w.name === BISON_WEBHOOK_NAME || w.url.startsWith(`${base}/hooks/emailbison`);
   const lines: string[] = []; let ok = 0, failed = 0;
-  for (const ws of names) {
-    const c = createBisonClient({ apiKey: cfg.emailBisonKeys[ws], baseUrl: cfg.emailBisonBaseUrl, teamId: cfg.emailBisonTeams[ws] || undefined, fetchImpl: f });
+  // One key can switch into every workspace (Alex 2026-11-28: "you can switch workspaces"): add the webhook in each one.
+  const targets: { ws: string; apiKey: string; teamId?: number }[] = [];
+  const seenTeams = new Set<number>();
+  for (const name of names) {
+    const apiKey = cfg.emailBisonKeys[name];
+    let teams: { id: number; name: string }[] = [];
+    try { teams = await createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, fetchImpl: f }).listWorkspaces(); } catch { teams = []; }
+    if (teams.length > 1) {
+      for (const t of teams) { if (seenTeams.has(Number(t.id))) continue; seenTeams.add(Number(t.id)); targets.push({ ws: `${t.name} (${t.id})`, apiKey, teamId: Number(t.id) }); }
+    } else {
+      const teamId = cfg.emailBisonTeams[name] || (teams[0] ? Number(teams[0].id) : undefined);
+      if (teamId && seenTeams.has(teamId)) continue;
+      if (teamId) seenTeams.add(teamId);
+      targets.push({ ws: name, apiKey, teamId: teamId || undefined });
+    }
+  }
+  for (const { ws, apiKey, teamId } of targets) {
+    const c = createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f });
     try {
       const hooks = await c.listWebhooks();
       const mine = hooks.filter(ours);
@@ -210,8 +226,8 @@ async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, 
       ok++; lines.push(`${ws}: ${first ? 'updated' : 'added'} the "Dulcy engine" webhook (5 events)${dup}`);
     } catch (e) { failed++; lines.push(`${ws}: not done: ${String((e as Error).message).slice(0, 200)}`); }
   }
-  if (yes && ok) { await markConnected(db, 'emailbison'); await setHookMeta(db, 'emailbison', { workspaces: names, connectedWorkspaces: ok, failedWorkspaces: failed, checkedAt: new Date().toISOString() }); }
-  const status: SourceStatus = failed ? 'error' : ok === names.length ? 'connected' : yes ? 'waiting' : 'planned';
+  if (yes && ok) { await markConnected(db, 'emailbison'); await setHookMeta(db, 'emailbison', { workspaces: targets.map((t) => t.ws), connectedWorkspaces: ok, failedWorkspaces: failed, checkedAt: new Date().toISOString() }); }
+  const status: SourceStatus = failed ? 'error' : ok === targets.length ? 'connected' : yes ? 'waiting' : 'planned';
   return { source: 'emailbison', status, lines };
 }
 

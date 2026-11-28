@@ -42,6 +42,7 @@ let creds: { id: string; name: string; type: string; data: any }[] = [];
 let calls: { method: string; url: string; body?: any }[] = [];
 let n8nNoCredList = false;
 let team = 0; let nextId = 100;
+let bisonWorkspaces: { id: number; name: string }[] | null = null;
 
 const fakeFetch: typeof fetch = async (input, init) => {
   const u = new URL(String(input)); const method = (init?.method ?? 'GET').toUpperCase();
@@ -53,6 +54,7 @@ const fakeFetch: typeof fetch = async (input, init) => {
     const key = String(h.authorization ?? '').replace('Bearer ', '');
     if (![KEYS.bisonDulcy, KEYS.bisonAcme].includes(key)) return json(401, { message: 'bad key' });
     if (u.pathname === '/api/workspaces/switch-workspace') { team = body.team_id; return json(200, { data: { ok: true } }); }
+    if (u.pathname === '/api/workspaces' && method === 'GET') return bisonWorkspaces ? json(200, { data: bisonWorkspaces }) : json(404, {});
     const list = (hooks[team] ??= []);
     if (u.pathname === '/api/webhook-url' && method === 'GET') return json(200, { data: list, meta: { last_page: 1 } });
     if (u.pathname === '/api/webhook-url' && method === 'POST') { const w = { id: nextId++, name: body.name, url: body.url, events: body.events }; list.push(w); return json(201, { data: w }); }
@@ -103,6 +105,7 @@ let db: Db;
 before(async () => { if (skip) return; db = createPool(url!); await migrate(db); });
 after(async () => { if (!skip) await db.end(); });
 beforeEach(async () => {
+  bisonWorkspaces = null;
   hooks = { 1: [{ id: 1, name: 'Slack alerts', url: 'https://hooks.example.test/x', events: ['email_sent'] }] };
   closeSubs = [{ id: 'whsub_other', url: 'https://zapier.example.test/hook', status: 'active', events: [] }];
   wfs = Object.fromEntries(HOOK_TARGETS.map((t) => [t.workflowId, snapshot(t.workflowId)]));
@@ -320,4 +323,12 @@ test('Error Workflow where none is set: allowed, and the rollback unsets it', ()
   const back = rollbackSettings(wf, v.patch);
   assert.equal(back.errorWorkflow, '', 'unset ("" = no error workflow in n8n)');
   assert.equal(patchState({ ...wf, settings: back }, v.patch), 'not_applied', 'after the rollback the fix is gone (and could be applied again)');
+});
+
+test('one EmailBison key that switches workspaces: the webhook goes into every workspace it reaches, once each', { skip }, async () => {
+  bisonWorkspaces = [{ id: 1, name: 'Dulcy' }, { id: 2, name: 'Acme' }, { id: 3, name: 'MJJ' }];
+  const c = conf();
+  await capture(() => hooksConnect(db, c, { yes: true, fetch: fakeFetch, airtable: fakeAirtable }));
+  for (const t of [1, 2, 3]) assert.equal((hooks[t] ?? []).filter((w) => w.name === 'Dulcy engine').length, 1, `workspace ${t}`);
+  assert.equal((await hookRow(db, 'emailbison'))?.state, 'connected');
 });
