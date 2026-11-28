@@ -22,6 +22,9 @@ export interface InstantJob {
 }
 
 export const INSTANT_JOBS: InstantJob[] = [
+  // Not a timer agent: the reply check runs RECONCILE_DELAY_MIN after each EmailBison reply webhook (that workspace only),
+  // plus an hourly backup sweep of all workspaces either way (Alex 2026-11-28: "we don't lose any conversations").
+  { key: 'inbox.reconcile', recordId: 'inbox-reconcile', sources: ['emailbison'], legacyEveryMin: () => 60, event: 'an EmailBison reply (that workspace, after the n8n intake had its turn), plus every hour for all workspaces' },
   { key: 'sean.draft', recordId: 'sean', sources: ['n8n', 'emailbison', 'airtable'], legacyEveryMin: (c) => c.seanEveryMin, event: 'a prospect reply (n8n reply intake wrote the Emails row, or EmailBison "Contact Replied" / "Contact Interested")' },
   { key: 'bounce.check', recordId: 'bounce', sources: ['n8n', 'emailbison'], legacyEveryMin: (c) => c.bounceCheckEveryMin, event: 'a bounce: n8n Bounce Data Tracker or EmailBison "Email Bounced" (only that workspace is checked)' },
   { key: 'riley.collect', recordId: 'riley-collect', sources: ['n8n', 'make'], legacyEveryMin: (c) => c.rileyEveryMin, event: 'an engine job failing (inside the engine), the n8n Error Workflow, a Make error' },
@@ -63,4 +66,6 @@ export const ledgerCheckIsOn = (c: Config) => c.ledgerOn && !!c.slackBotToken &&
 export const campaignsAreOn = (c: Config) => c.atlasCampaignsOn;
 export const atlasTasksOn = (c: Config) => !!c.hqSessionSecret && !!c.airtableApiKey;
 export const coleIsOn = (c: Config) => c.coleOn && !!c.fathomApiKey;
+/** The reply check: on by default (report only until inbox.reconcile is in LIVE_STAGES), needs the EmailBison key and Airtable. */
+export const reconcileIsOn = (c: Config) => c.reconcileOn !== false && !!c.airtableApiKey && !!c.emailBisonKeys?.[c.bounceCheckKey];
 export const wonSyncIsOn = (c: Config) => !!c.closeApiKey && !!c.airtableApiKey && c.wonSyncEveryMin > 0;

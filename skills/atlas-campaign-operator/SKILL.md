@@ -78,6 +78,8 @@ Do not invent client proof, guarantees, pain points, results, or targeting crite
 
 ## New client workflow
 
+**AI reply settings (Alex 2026-11-28):** when a new client starts, Atlas drafts its AI replier settings (engine `atlas.replier_draft`: default template + onboarding answers + client file; Approval Required, every reply type reviewed) and posts one Decision card "Approve AI reply settings for <client>". ✅ writes them, Request changes redrafts, ❌ keeps the defaults. Never switch on automatic sending; Alex does that. Check any client with HQ `GET /hq/api/clients/<id>/replier/check`. See `engine/GUIDE.md` → "AI reply settings per client".
+
 For a new client or a campaign that has not yet been validated:
 
 1. Collect or retrieve:

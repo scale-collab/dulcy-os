@@ -49,7 +49,7 @@ export function agentByName(x: string): AgentName | null {
 export function agentForJob(kind: string): AgentName | null {
   const k = String(kind ?? '');
   const p = k.split('.')[0];
-  if (p === 'sean' || p === 'reply' || k === 'decision.send_reply' || k === 'calendar.book') return 'Echo';
+  if (p === 'sean' || p === 'reply' || k === 'decision.send_reply' || k === 'calendar.book' || k === 'inbox.reconcile') return 'Echo';
   if (p === 'atlas' || p === 'campaign' || p === 'bounce' || p === 'account') return 'Atlas';
   if (p === 'scribe') return 'Scribe';
   if (p === 'leadlist') return 'Scout';
@@ -64,7 +64,7 @@ export function agentForJob(kind: string): AgentName | null {
 /** SQL LIKE patterns for an agent's job kinds (the inverse of agentForJob). */
 export function jobPatternsFor(agent: AgentName): string[] {
   switch (agent) {
-    case 'Echo': return ['sean.%', 'reply.%', 'decision.send_reply'];
+    case 'Echo': return ['sean.%', 'reply.%', 'decision.send_reply', 'inbox.reconcile'];
     case 'Atlas': return ['atlas.%', 'campaign.%', 'bounce.%', 'account.%'];
     case 'Scribe': return ['scribe.%'];
     case 'Scout': return ['leadlist.%'];

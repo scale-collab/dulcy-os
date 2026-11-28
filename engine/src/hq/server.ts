@@ -38,7 +38,11 @@ import { todayBlocks } from './today.js';
 import { workSummary } from './agentTasks.js';
 import { actOnThread, echoLive, listInbox, threadDetail } from './inbox.js';
 import { linkDraftsReport, redoLinkDrafts } from './inboxRedo.js';
-import { calendarInvite, replierDetail, replierModeFor, saveReplier } from './replier.js';
+import { SF as REPLIER_FIELDS, calendarInvite, load as loadReplier, replierDetail, replierModeFor, saveReplier } from './replier.js';
+// Inbox engine (Alex 2026-11-28): the reply check's numbers, the AI replier settings check, Atlas's new-client setup.
+import { replierCheck, replierCheckAll } from './replierCheck.js';
+import { reconcileView } from '../agents/reconcile.js';
+import { requestDraft, setupState } from '../agents/replierSetup.js';
 import { campaignDetail, listCampaigns, listLeadLists } from './campaigns.js';
 import { howOfRows, parityRoutes, round2Campaigns } from './campaignRoutes.js';
 import { senderIndex } from './sendingAccounts.js';
@@ -613,6 +617,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, r.status, 'error' in r ? { error: r.error } : { ok: true, queued: r.queued, skipped: r.skipped });
         return true;
       }
+      // "No lost conversations" (2026-11-28): replies recovered today, the unmatched list, the last reply check.
+      if (p === '/hq/api/inbox/reconcile' && req.method === 'GET') {
+        json(res, 200, await reconcileView(db, cfg));
+        return true;
+      }
       if (p === '/hq/api/inbox/live' && req.method === 'GET') {
         json(res, 200, await echoLive(needAt(), db));
         return true;
@@ -688,6 +697,27 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const d = await campaignDetail(needAt(), db, m[1], owner, await senderIndex(needAt(), db, cfg));
         if (!d) json(res, 404, { error: 'no such campaign' }); else json(res, 200, d);
         return true;
+      }
+      // AI replier settings check (2026-11-28): every active client, or one; read only. "Have Atlas draft them": owner only.
+      if (p === '/hq/api/clients/replier/check' && req.method === 'GET') { json(res, 200, await replierCheckAll(needAt())); return true; }
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/replier\/(check|draft)$/);
+      if (m) {
+        if (m[2] === 'check' && req.method === 'GET') {
+          const c = await replierCheck(needAt(), m[1]);
+          if (!c) { json(res, 404, { error: 'no such client' }); return true; }
+          const l = await loadReplier(needAt(), m[1]);
+          json(res, 200, { ...c, setup: l ? await setupState(db, l.group.map((w) => w.id)) : null });
+          return true;
+        }
+        if (m[2] === 'draft' && req.method === 'POST') {
+          if (!owner) { json(res, 403, { error: 'only the owner asks Atlas to set up the AI replier' }); return true; }
+          const l = await loadReplier(needAt(), m[1]);
+          if (!l) { json(res, 404, { error: 'no such client' }); return true; }
+          const r = await requestDraft(db, cfg, (l.row ? String(l.row.fields[REPLIER_FIELDS.wsRec] ?? '') : '') || l.group[0].id, l.group.map((w) => w.id), user.name);
+          json(res, r.status, r.error ? { error: r.error } : { ok: true, jobId: r.jobId, message: r.message });
+          return true;
+        }
+        json(res, 405, { error: 'method not allowed' }); return true;
       }
       // Client hub → AI replier: everyone reads; only the owner saves or asks for a calendar link (checked here).
       m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/(replier|calendar-invite)$/);

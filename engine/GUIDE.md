@@ -238,6 +238,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 
 ## 9. Change log
 
+- **2026-11-28 (no lost replies + AI reply settings per client):** new engine job `inbox.reconcile` (Echo): 15 minutes after each EmailBison reply webhook and every hour, it checks every reply of the last 7 days has its Airtable Emails row, creates the missing ones the way the n8n intake does, adds a newest reply a row missed, and lists replies whose client or campaign is unknown (HQ `GET /hq/api/inbox/reconcile`: "N replies recovered today"). Dry run until `inbox.reconcile` is in LIVE_STAGES. New read-only settings check (`GET /hq/api/clients/<id>/replier/check`, `GET /hq/api/clients/replier/check`). New-client setup: Atlas drafts the client's AI reply settings (safe defaults) and posts one card; ✅ writes them (`atlas.replier_apply`), Request changes posts round 2, ❌ keeps the defaults. See "No lost replies" and "AI reply settings per client" and `hq/inbox-engine-2026-11-28.md`.
 - **2026-11-28 (everything writes back at once; HQ updates live):** Alex: "as soon as something finishes it should write back automatically … 9 minutes is a valuable amount of time." Every job end now kicks the Airtable bridge and the Decisions loop (always, with or without the Airtable webhook), so results, card result lines and new cards land in seconds; a plan step that presses a button gets its next job started at once; the worker wakes the moment a job is queued; a plan waiting on the client, the spintax or an inbox pick moves within 30 s of the change (was 5 minutes); a client's answer in the HQ portal starts the pipeline at once. HQ drops its cached copy of what changed and every open page updates itself (no refresh). See "Everything writes back at once" and `hq/instant-audit-2026-11-28.md`.
 - **2026-11-28 (HQ code scrub, `hq/code-scrub-2026-11-28.md`):** an error after a voice answer has started streaming now ends that answer (it threw a second time past every catch, which can stop the whole engine process); a JSON body of `null` or a number answers 400 instead of 500; `?limit=-1` / `2.5` and over-long ids answer normally; Clients "This month" / profit periods, meetings counted per period, and the portal's upcoming meetings and "feedback due" use the New York day (the UTC day turned over at 7-8 pm ET: on the 30th, "This month" showed December). Tests: `engine/test/hqCodeScrub.test.ts`.
 - **2026-11-28 (Check TAM before the sample):** the campaign pipeline runs Check TAM (free count) right after Generate Filters and before the first 100 companies, writes it to TAM Check (same shape as the button) with a plain "small" note when needed, and never blocks on a failed count. New plan state `tam` ("Check TAM"), engine step `leadlist.tam`. See "Check TAM" in section 2.
@@ -518,6 +519,54 @@ The link's page shows these steps too.
   - GoHighLevel shows no account email for a token, so the check is that the token works on that Location ID, plus the one-time link.
   - Without Edit Calendar Events / Edit Contacts, the first booking is refused and the status says "reconnect to allow booking". Then they make a new token with all 4 scopes and use a new link.
   - To stop Dulcy: delete the Private Integration.
+
+## No lost replies: the reply check (Echo, `inbox.reconcile`, 2026-11-28)
+Your words: "we don't lose any conversations."
+
+**What it does.** The n8n "[INBOX MANAGER] Receive Replies from EmailBison" workflow writes every reply to the Airtable Emails table. If that webhook or run is lost, Echo and HQ Inbox never see the reply. The reply check looks in EmailBison itself:
+1. **Reads** each workspace's replies of the last **7 days** (the Dulcy key + switch-workspace, like the bounce check; at most 20 pages of 15 per workspace; 0.3 s between reads; one retry after a 429, then that workspace waits for the next run).
+2. **Checks** each conversation (workspace + lead + campaign, the same key n8n uses) has its Emails row.
+   - **Captured:** the row is there with this reply. Nothing to do.
+   - **Missing:** no row. It is created with the same fields the n8n intake writes (lead, campaign, client, reply id, Latest Reply, Last Email Sent By Prospect, …). EmailBison says interested → Lead Status Interested + New Interested; "remove me" → Not Interested; otherwise no status (n8n's "Not sure"). Echo then starts at once and drafts (for approval, as always).
+   - **Behind:** the row is there but the newest reply never reached it. Latest Reply, the reply id and Last Email Sent By Prospect are written (what n8n's "Update record" does). Do Not Contact rows are left alone.
+   - **Unmatched:** the workspace is not in Workspace IDs, the reply has no campaign (untracked), or its campaign is not in Airtable. Nothing is written; it is listed in HQ for a person.
+   - **Skipped:** bounces, automatic replies (out of office) and newsletters: n8n files or drops those itself on purpose.
+3. **Leaves new replies alone:** a reply under 10 minutes old is the n8n intake's (it may still be working on it).
+4. **Never twice:** every write is claimed in the engine's database first, so two runs never create the same row. At most 50 rows created and 50 updated a run; the rest next run.
+
+**When it runs.**
+- 15 minutes after each EmailBison reply webhook ("Contact Replied / Interested / Untracked Reply"), for that workspace only (after n8n had its turn). A burst of replies = one check.
+- Every hour for all 35 workspaces (the backup sweep), webhooks set up or not.
+
+**Where you see it.**
+- HQ Inbox (engine side: `GET /hq/api/inbox/reconcile`): "N replies recovered today", the recovered threads (7 days), the **unmatched** list (who, which workspace, why, a link to the EmailBison inbox), and the last run.
+- Activity Log: one row per run that found something (Echo: "Inbox check: 2 replies recovered, 0 updated, 1 unmatched").
+
+**Switch it on (Alex, once).** It runs now as a **dry run**: it reads EmailBison and lists what is missing, writes nothing. To let it write the missing rows, add `inbox.reconcile` to `LIVE_STAGES` in the server `.env` and redeploy. `INBOX_RECONCILE=off` stops it. Settings: `RECONCILE_DAYS` (7), `RECONCILE_MAX_PAGES` (20), `RECONCILE_GRACE_MIN` (10), `RECONCILE_MAX_WRITES` (50), `RECONCILE_PACE_MS` (300), `RECONCILE_DELAY_MIN` (15), `INBOX_RECONCILE_BACKUP_EVERY_MIN` (60).
+
+**Never:** it writes only our own Airtable Emails table. Nothing goes to EmailBison, Slack, a client or a prospect.
+
+## AI reply settings per client: the check and Atlas's new-client setup (2026-11-28)
+Your words: "make sure the AI reply settings work for every specific client the way that we want" and "it's important that Atlas can do this when we start a new client."
+
+**The settings check (read only).** For each client's Reply Agent settings row it names, in plain English, what is **missing** (empty: Echo falls back to a default nobody chose), **invalid** (Echo or the sender cannot use it) or worth a look (**warning**):
+- send mode, minimum confidence, max automatic replies (per thread; there is no per-day field), always-review types (at least Cost Objection);
+- out-of-office handling, the not-interested nudge (on but Not Interested not ticked = never drafted);
+- office hours (time zone, start, end, end after start);
+- tone, length, the client's rules (inbox manager instructions), who signs (agent name), company name and website;
+- the booking link when there is one (must be a web address), and the JSON settings the sender reads (CC/BCC, routing, follow-up plan).
+- One client: `GET /hq/api/clients/<id>/replier/check`. Every active client (incomplete first, Dulcy and Dulcy Free Campaigns separate): `GET /hq/api/clients/replier/check` ("3 of 6 active clients have incomplete AI reply settings: …"). It never changes a value.
+
+**Atlas sets up a new client.**
+1. **When:** the campaign pipeline's new-client trigger (an active paying client with no campaign sent yet), once per client. Or press "Have Atlas draft them" in HQ (`POST /hq/api/clients/<id>/replier/draft`, owner only).
+2. **Draft (`atlas.replier_draft`):** the default template (the n8n "04 Provision Client" defaults) + the onboarding answers (who takes the sales calls = who signs, company, website, calendar link, what they sell, who they sell to, guarantee, time to results) + the client file. A value already on the client's row is kept. Safe defaults: **Approval Required**, every reply type always reviewed, 0 automatic replies, out-of-office for approval, no nudge, 09:00–17:00 New York, no weekends or US holidays. Pricing from onboarding is never put in the reply rules (price questions go to you). What it can't find is written UNKNOWN.
+3. **One card in Decisions:** "Approve AI reply settings for <client>", the settings in short lines.
+   - **✅** writes them to the client's settings row (`atlas.replier_apply`; creates the row when there is none). A setting someone changed after the draft is kept.
+   - **Request changes:** write lines like `Tone: Professional`, `Booking link: https://…`, `Signed by: Jane Doe`, `Office hours: 8:00-16:30`; any other text is added to the client's rules. Atlas posts round 2 at once; the old card closes.
+   - **❌** nothing is written; the defaults stay.
+4. **Never automatic:** send mode and out-of-office stay Approval Required whatever a note says. You switch automatic sending on yourself in Clients → AI replier.
+
+**Switch it on (Alex, once):** add `atlas.replier_draft` (posts the card) and `atlas.replier_apply` (✅ writes the settings) to `LIVE_STAGES`. Until then both are dry runs: the job result shows the draft, nothing is posted or written. The new-client trigger needs the campaign pipeline on (`ATLAS_CAMPAIGNS=on`).
 
 ## Bounce agent (Atlas, 2026-11-25)
 Follows Alex's method (RULES.md 2026-11-25). Over 4% bounce = pause and investigate.
