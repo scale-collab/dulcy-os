@@ -16,6 +16,7 @@ import {
 import { fixIt } from './fixIt.js';
 import { recentFires } from '../agents/fire.js';
 import { decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
+import { requestChanges, withFeedback } from './decisionFeedback.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
@@ -402,11 +403,19 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (p === '/hq/api/today' && req.method === 'GET') { json(res, 200, await today(db, needAt(), user)); return true; }
 
       if (p === '/hq/api/decisions' && req.method === 'GET') {
-        const piles = groupByPile(await pendingDecisions(needAt()), owner);
+        const piles = groupByPile(await withFeedback(db, await pendingDecisions(needAt())), owner);
         json(res, 200, { piles, order: pilesFor(owner) });
         return true;
       }
-      let m = p.match(/^\/hq\/api\/decisions\/(rec[A-Za-z0-9]{14})$/);
+      // Request changes (round 6): Alex's notes go back to the agent that made the card (decisionFeedback.ts).
+      let m = p.match(/^\/hq\/api\/decisions\/(rec[A-Za-z0-9]{14})\/changes$/);
+      if (m && req.method === 'POST') {
+        const r = await requestChanges({ at: needAt(), db, cfg, user, owner }, m[1], await readJson(req, 20_000));
+        json(res, r.status, r.error ? { error: r.error } : { ok: true, routed: r.routed, note: r.note, closed: r.closed, feedback: r.feedback });
+        if (!r.error && r.routed !== 'task') await hqInstant(db, cfg, 'campaign'); // the re-plan / rewrite starts now
+        return true;
+      }
+      m = p.match(/^\/hq\/api\/decisions\/(rec[A-Za-z0-9]{14})$/);
       if (m && req.method === 'POST') {
         const b = await readJson(req);
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }

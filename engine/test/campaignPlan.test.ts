@@ -14,7 +14,13 @@ import { LEAD_LISTS, F } from '../src/airtable/bridge.js';
 import { CAMPAIGNS, LL } from '../src/airtable/campaignBuild.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { lintCopy, copyFields, words, CC, parseVariants, reviewSequenceFields, type CopyT } from '../src/agents/scribe.js';
-import { addWeekdayHours } from '../src/agents/campaignPlan.js';
+import { addWeekdayHours, alexInput } from '../src/agents/campaignPlan.js';
+import { createPlan, listPlans, planBrief } from '../src/hq/centerActions.js';
+import { requestChanges, withFeedback } from '../src/hq/decisionFeedback.js';
+import { clientIndex } from '../src/hq/campaigns.js';
+import { createAirtableClient } from '../src/providers/airtable.js';
+import { fireRuntime, settleFires } from '../src/agents/fire.js';
+import type { HqUser } from '../src/hq/auth.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const url = process.env.TEST_DATABASE_URL;
@@ -382,4 +388,122 @@ test('A failed Lead List step stops the plan (stuck) and posts nothing', { skip 
   assert.match(String(p.job.result.message), /plan 1: step Failed, stopped/);
   assert.equal((await db.query('SELECT state FROM campaign_plans WHERE id=1')).rows[0].state, 'stuck');
   assert.equal(tables[DECISIONS], undefined);
+});
+
+// ---------- HQ round 6 (Alex, 2026-11-28): the New campaign brief and Request changes ----------
+const ALEX: HqUser = { id: 1, email: 'alex@example.com', name: 'Alex', role: 'owner' };
+const hqAt = () => createAirtableClient({ apiKey: 'at', baseId: 'appTest00000000000', baseUrl: `${base}/a` });
+
+test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
+  assert.equal(planBrief('  US roofers\r\n\r\n\r\nOffer: free audit  '), 'US roofers\n\nOffer: free audit');
+  assert.equal(planBrief(undefined), '');
+  assert.equal(planBrief('x'.repeat(2001)), null);
+  const a = approvalText(PLAN, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' }, { brief: 'Roofers in Texas only', changes: 'Lead with speed to lead' });
+  assert.deepEqual(a.issue.split('\n'), ['Your brief: Roofers in Texas only', 'Your changes: Lead with speed to lead', 'Move: top off', PLAN.why_move], 'short lines, Alex\'s words first');
+  assert.equal(alexInput({ brief: '', plan_feedback: '', plan: null }), '', 'nothing from Alex = nothing added');
+});
+
+test('New campaign brief reaches Atlas: HQ stores it, the planner gets it in its input, the plan card shows it', { skip }, async () => {
+  tables[WS] = { recW0000000000001: { Name: 'Acme', fld48x6Yg3v6RP30W: 'Acme', ID: 7, Status: 'Active', 'Client Type': 'Paying Client' } };
+  tables[CAMPAIGNS] = {};
+  const c = { ...cfg('atlas.plan'), atlasCampaignsOn: true };
+  const key = clientIndex([{ id: 'recW0000000000001', fields: { Name: 'Acme', Status: 'Active' } } as any]).get('recW0000000000001')!.key;
+  const brief = 'US roofing companies, 11-50 staff.\nOffer: the free missed-call audit. Angle: jobs lost to slow callbacks.';
+  const r = await createPlan(hqAt(), db, c, { client: key, brief, confirm: true }, 'Alex');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(String(r.body.message), /from your brief/);
+  assert.equal((await db.query('SELECT brief FROM campaign_plans WHERE id=1')).rows[0].brief, brief);
+  assert.equal((await createPlan(hqAt(), db, c, { client: key, brief: 'y'.repeat(2001), confirm: true }, 'Alex')).status, 409, 'one open plan per client');
+
+  claudeAnswers = [PLAN];
+  const a = await run('atlas.plan', { planId: 1 });
+  assert.equal(a.job.status, 'succeeded', a.job.error ?? '');
+  const input = JSON.stringify(claudeCalls[0].messages);
+  assert.match(input, /Alex's brief for this campaign/);
+  assert.match(input, /US roofing companies, 11-50 staff\.\\nOffer: the free missed-call audit/, 'the brief, word for word');
+  assert.match(input, /Alex pressed New campaign in HQ/);
+  const plans = await listPlans(hqAt(), db, c, { canAct: true });
+  assert.equal(plans.plans[0].brief, brief, 'shown on the plan card');
+});
+
+test('Request changes on Atlas\'s plan card: the plan goes back with the notes, the card closes, Atlas re-plans on the same campaign with a new list', { skip }, async () => {
+  tables[WS] = { recW0000000000001: { Name: 'Acme', fld48x6Yg3v6RP30W: 'Acme', ID: 7, Status: 'Active' } };
+  tables[CAMPAIGNS] = { recC0000000000001: { [CP.name]: PLAN.campaign_name, [CP.client]: ['recW0000000000001'] } };
+  tables[LEAD_LISTS] = { recL0000000000001: { [F.name]: PLAN.campaign_name, [LL.whichCampaign]: ['recC0000000000001'] } };
+  tables[DECISIONS] = { recD0000000000001: { [DF.title]: `Approve campaign plan: ${PLAN.campaign_name}`, [DF.agent]: 'Atlas', [DF.status]: 'Waiting', [DF.issue]: 'Move: top off', [DF.action]: 'Approve Campaign Plan', [DF.actionInput]: '{"planId":1}' } };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, decision_rec, plan, brief) VALUES ('hq:a','recW0000000000001','Acme','approval1','recL0000000000001','recC0000000000001','recD0000000000001',$1,'Roofers')`, [JSON.stringify(PLAN)]);
+  await db.query('TRUNCATE hq_decision_feedback');
+  const c = cfg('atlas.plan');
+
+  assert.equal((await requestChanges({ at: hqAt(), db, cfg: c, user: ALEX, owner: true }, 'recD0000000000001', { text: 'x' })).status, 400, 'too short');
+  assert.equal((await requestChanges({ at: hqAt(), db, cfg: c, user: { ...ALEX, role: 'member' }, owner: false }, 'recD0000000000001', { text: 'Texas only' })).status, 403, 'plans are owner only');
+  const r = await requestChanges({ at: hqAt(), db, cfg: c, user: ALEX, owner: true }, 'recD0000000000001', { text: 'Texas only, and lead with speed to lead.' });
+  assert.equal(r.status, 200, r.error);
+  assert.deepEqual([r.routed, r.closed], ['plan', true]);
+  const p = (await db.query('SELECT state, plan_round, plan_feedback FROM campaign_plans WHERE id=1')).rows[0];
+  assert.deepEqual(p, { state: 'planning', plan_round: 2, plan_feedback: 'Texas only, and lead with speed to lead.' });
+  const dec = tables[DECISIONS].recD0000000000001;
+  assert.equal(dec[DF.status], 'Rejected'); assert.equal(dec[DF.decidedBy], 'Alex');
+  assert.match(String(dec[DF.result]), /^Changes requested by Alex: Texas only/);
+  // The notes show on the card (kept in Postgres: the Decisions table has no feedback field).
+  const [card] = await withFeedback(db, [{ id: 'recD0000000000001' } as { id: string; feedback?: any }]);
+  assert.deepEqual(card.feedback!.map((f: any) => [f.text, f.by, f.routed]), [['Texas only, and lead with speed to lead.', 'Alex', 'plan']]);
+  assert.equal((await requestChanges({ at: hqAt(), db, cfg: c, user: ALEX, owner: true }, 'recD0000000000001', { text: 'again' })).status, 409, 'a closed card takes no more');
+
+  // Atlas re-plans: the old plan + Alex's notes + the brief are in its input; same Campaign, new list, old list unlinked.
+  claudeAnswers = [{ ...PLAN, campaign_name: '[Acme] TX Roofers (Speed to lead)' }];
+  const a = await run('atlas.plan', { planId: 1 });
+  assert.equal(a.job.status, 'succeeded', a.job.error ?? '');
+  assert.match(String(a.job.result.message), /^Revised \[Acme\] TX Roofers/);
+  const input = JSON.stringify(claudeCalls[0].messages);
+  assert.match(input, /Alex requested these changes to the plan[^"]*Texas only, and lead with speed to lead\./);
+  assert.match(input, /Your previous plan \(round 1\)/);
+  assert.match(input, /Alex's brief for this campaign[^"]*Roofers/);
+  assert.equal(tables[CAMPAIGNS].recC0000000000001[CP.name], '[Acme] TX Roofers (Speed to lead)', 'the same Campaign record, renamed');
+  assert.deepEqual(tables[LEAD_LISTS].recL0000000000001[LL.whichCampaign], [], 'the old list is unlinked');
+  const row = (await db.query('SELECT state, lead_list_rec, campaign_rec FROM campaign_plans WHERE id=1')).rows[0];
+  assert.equal(row.state, 'filters'); assert.equal(row.campaign_rec, 'recC0000000000001'); assert.notEqual(row.lead_list_rec, 'recL0000000000001');
+  assert.deepEqual(tables[LEAD_LISTS][row.lead_list_rec][LL.whichCampaign], ['recC0000000000001']);
+  assert.equal(Object.keys(tables[CAMPAIGNS]).length, 1, 'no second campaign');
+});
+
+test('Request changes on Scribe\'s copy card = Rewrite with notes; on any other card = a task on that agent\'s list that starts Riley now', { skip }, async () => {
+  await db.query('TRUNCATE hq_decision_feedback, hq_agent_tasks, agent_fire_pending, agent_fires, agent_fire_state RESTART IDENTITY CASCADE');
+  tables[DECISIONS] = {
+    recD0000000000002: { [DF.title]: `Approve copy + list: ${PLAN.campaign_name}`, [DF.agent]: 'Scribe', [DF.status]: 'Waiting', [DF.action]: 'Approve Campaign Copy' },
+    recD0000000000003: { [DF.title]: 'Riley: n8n reply webhook drops long messages', [DF.agent]: 'Riley', [DF.status]: 'New', [DF.client]: 'Dulcy (systems)', [DF.issue]: 'Replies over 4,000 characters are cut.', [DF.fix]: 'Raise the limit to 20,000.', [DF.action]: 'Apply Riley Fix' },
+    recD0000000000004: { [DF.title]: 'Reply to Jo', [DF.agent]: 'Echo', [DF.status]: 'New', [DF.action]: 'Approve Reply' },
+  };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, decision2_rec, plan, copy, copy_state) VALUES ('hq:b','recW0000000000001','Acme','approval2','recL0000000000001','recC0000000000001','recD0000000000002',$1,$2,'ready')`, [JSON.stringify(PLAN), JSON.stringify(COPY)]);
+  const c = { ...cfg('scribe.copy'), agentFire: { Riley: { url: 'https://api.anthropic.com/v1/claude_code/routines/trig_riley_test/fire', token: 'tok-test' } } };
+  const d = { at: hqAt(), db, cfg: c, user: ALEX, owner: true };
+
+  const copy = await requestChanges(d, 'recD0000000000002', { text: 'Shorter Email 2, no question in the subject.' });
+  assert.equal(copy.status, 200, copy.error);
+  assert.deepEqual([copy.routed, copy.closed], ['copy', true]);
+  const p = (await db.query(`SELECT state, copy_state, copy_round, copy_feedback FROM campaign_plans WHERE decision2_rec='recD0000000000002'`)).rows[0];
+  assert.deepEqual(p, { state: 'approval2_wait', copy_state: 'queued', copy_round: 2, copy_feedback: 'Shorter Email 2, no question in the subject.' }, 'Scribe rewrites with the notes');
+  assert.equal(tables[DECISIONS].recD0000000000002[DF.status], 'Rejected');
+
+  const fired: { url: string; text: string }[] = [];
+  const realFetch = fireRuntime.fetch;
+  fireRuntime.fetch = (async (u: any, init: any) => { fired.push({ url: String(u), text: JSON.parse(String(init?.body ?? '{}')).text }); return new Response(JSON.stringify({ claude_code_session_id: 's1', claude_code_session_url: 'https://claude.ai/code/s1' }), { status: 200, headers: { 'content-type': 'application/json' } }); }) as typeof fetch;
+  try {
+    const fix = await requestChanges(d, 'recD0000000000003', { text: 'Do not raise it: split long replies into two messages.' });
+    assert.equal(fix.status, 200, fix.error);
+    assert.deepEqual([fix.routed, fix.closed], ['task', false]);
+    assert.match(String(fix.note), /Sent to Riley \(HQ task #\d+\)/);
+    await settleFires();
+  } finally { fireRuntime.fetch = realFetch; }
+  assert.equal(tables[DECISIONS].recD0000000000003[DF.status], 'New', 'the card stays open');
+  const task = (await db.query(`SELECT agent, title, notes AS details, status FROM hq_agent_tasks ORDER BY id DESC LIMIT 1`)).rows[0];
+  assert.equal(task.agent, 'Riley'); assert.match(task.title, /^Changes requested: Riley: n8n reply webhook/);
+  assert.match(task.details, /Alex requested changes on Decision recD0000000000003[\s\S]*split long replies into two messages[\s\S]*Proposed: Raise the limit/);
+  assert.equal(fired.length, 1, 'Riley\'s routine started at once');
+  assert.match(fired[0].text, /Alex requested changes: Changes requested: Riley/);
+  assert.match(fired[0].text, /split long replies into two messages/);
+
+  assert.equal((await requestChanges(d, 'recD0000000000004', { text: 'Make it warmer' })).status, 400, 'Echo\'s replies use "Your reply"');
+  const fb = (await db.query(`SELECT decision_rec, routed FROM hq_decision_feedback ORDER BY id`)).rows;
+  assert.deepEqual(fb, [{ decision_rec: 'recD0000000000002', routed: 'copy' }, { decision_rec: 'recD0000000000003', routed: 'task' }]);
 });

@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { api, type PlanR2, type PlansR2, type PressR2 } from '../../api';
 import { Avatar, Button, Card, cx, go, Pill, showToast } from '../../ui';
 import { ActionBar, Sheet, slash } from './shared';
+import { Readable } from '../../readable';
 
 const WAIT: Record<string, string> = { plan: 'Waiting for your OK: the plan and the first 100 companies', contacts: 'Waiting for your OK: the contact sample is low', copy: 'Waiting for your OK: the copy and the list' };
 
@@ -24,12 +25,14 @@ export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void
           </div>
           {p.waiting && <div className="mt-2 text-sm font-semibold text-accent-ink">{WAIT[p.waiting]}</div>}
           {p.error && <div className="mt-2 break-words text-sm text-bad">{p.error}</div>}
-          {p.move && <div className="mt-2 text-sm text-fg-2"><span className="font-medium">Move: {p.move}.</span> {p.why}</div>}
+          {p.brief && <div className="mt-2 rounded-lg border border-accent/30 bg-accent-soft/40 px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-fg">Your brief: </span><span className="whitespace-pre-wrap break-words">{p.brief}</span></div>}
+          {p.changes && <div className="mt-2 rounded-lg border border-info/30 bg-info-soft px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-info">Your changes: </span><span className="whitespace-pre-wrap break-words">{p.changes}</span></div>}
+          {p.move && <div className="mt-2 text-sm text-fg-2"><div className="font-semibold text-fg">Move: {p.move}</div><Readable text={p.why} className="mt-0.5" /></div>}
           {p.questions.length > 0 && <div className="mt-2 text-sm text-warn">Questions for you: {p.questions.join(' · ')}</div>}
           {!compact && p.thesis && (
             <>
               <button onClick={() => setMore(!more)} className="mt-1.5 min-h-8 text-sm font-semibold text-accent-ink hover:underline">{more ? 'Hide the plan' : 'Read the plan'}</button>
-              {more && <div className="mt-1 whitespace-pre-wrap rounded-xl bg-sunken p-3 text-sm leading-6 text-fg-2">{p.thesis}</div>}
+              {more && <Readable text={p.thesis} className="mt-1 rounded-xl bg-sunken p-3 text-sm leading-6 text-fg-2" />}
             </>
           )}
           <div className="mt-2 flex flex-wrap gap-2 text-sm">
@@ -57,12 +60,13 @@ export function PlansSection({ d, onDone }: { d: PlansR2 | null; onDone: () => v
 /** The "New campaign" sheet: pick a client, see what happens and what it spends, confirm. */
 export function NewCampaignSheet({ clients, client, atlasOn, dryRun, onClose, onDone }: { clients: { key: string; name: string }[]; client: string; atlasOn: boolean; dryRun: boolean; onClose: () => void; onDone: () => void }) {
   const [pick, setPick] = useState(client || clients[0]?.key || '');
+  const [brief, setBrief] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const start = async () => {
     setBusy(true); setError('');
     try {
-      const r = await api<PressR2>('/campaigns/plans', { body: { client: pick, confirm: true } });
+      const r = await api<PressR2>('/campaigns/plans', { body: { client: pick, brief: brief.trim(), confirm: true } });
       showToast({ text: r.message, tone: 'good', ms: 8000 }); onDone(); onClose();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
@@ -76,9 +80,18 @@ export function NewCampaignSheet({ clients, client, atlasOn, dryRun, onClose, on
           {clients.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
         </select>
       </label>
+      {/* Round 6 (Alex, 2026-11-28): say what the campaign is about before Atlas plans it. Optional. */}
+      <label className="mt-5 block">
+        <span className="text-[15px] font-semibold text-fg">What should this campaign be about?</span>
+        <span className="mt-0.5 block text-sm text-muted">Audience, offer, angle, anything. Atlas plans from it. Optional: empty = Atlas picks from the client's numbers.</span>
+        <textarea value={brief} onChange={(e) => setBrief(e.target.value)} rows={4} maxLength={2000}
+          placeholder="e.g. US roofing companies with 11-50 staff. Offer: the free missed-call audit. Angle: jobs lost to slow callbacks."
+          className="mt-2 w-full resize-y rounded-xl border-2 border-line-strong bg-surface px-3.5 py-3 text-base leading-relaxed text-fg outline-none transition focus:border-accent focus:ring-4 focus:ring-accent-soft" />
+        <span className="mt-1 block text-right text-xs text-muted tabular">{brief.length ? `${brief.length.toLocaleString('en-US')} / 2,000` : ''}</span>
+      </label>
       <ol className="mt-5 space-y-2 text-[15px] leading-6 text-fg-2">
         {[
-          'Atlas writes the plan: the move (top off, new vertical, new offer), ICP, one pain, proof, 2 Email-1 angles. Proof it cannot find is marked UNKNOWN, never made up.',
+          'Atlas writes the plan (following your brief, if you wrote one): the move (top off, new vertical, new offer), ICP, one pain, proof, 2 Email-1 angles. Proof it cannot find is marked UNKNOWN, never made up.',
           'It makes the campaign and lead list records, presses Generate filters, then the first-100 company sample.',
           'Approval 1 comes to you here (and in Decisions): the plan and the sample.',
           'After your OK: the full list (expand, contacts, verify, QA) and Scribe writes the copy.',

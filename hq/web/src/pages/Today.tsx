@@ -14,6 +14,7 @@ import { NeedFace, whoLabel } from './Needs';
 import { ContentCard } from './Content';
 import { FixItButton } from '../fixIt';
 import { dayAndDate } from '../dates';
+import { CallButton } from './VoiceMode';
 
 interface TodayData {
   signups?: number;
@@ -50,6 +51,7 @@ export default function Today({ user }: { user: User }) {
     <div className="flex items-center gap-2">
       <IconButton icon="refresh" label="Refresh" onClick={load} className={cx('border border-line bg-surface', refreshing && '[&_svg]:animate-spin')} />
       <span className="hidden sm:block"><Button icon="message" onClick={() => go('chat/Ada')}>Ask Ada</Button></span>
+      <CallButton agent="Ada" />
     </div>
   );
   const head = <PageTitle kicker={dayAndDate()} title={`${hello}, ${first}.`} right={actions} />;

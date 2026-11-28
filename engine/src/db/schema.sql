@@ -280,6 +280,10 @@ ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_feedback TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS plan_round INT NOT NULL DEFAULT 1;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS plan_error TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS launch_tries INT NOT NULL DEFAULT 0;
+-- HQ round 6 (Alex, 2026-11-28): what Alex says the campaign should be about (the New campaign brief,
+-- optional) and his "Request changes" notes on approval 1 (Atlas re-plans with them, one round each).
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS brief TEXT;
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS plan_feedback TEXT;
 
 -- ---------- Dulcy HQ (the private web app), 2026-11-25 ----------
 -- Logins. Passwords are scrypt hashes (never stored or printed in clear). role: owner | member.
@@ -684,6 +688,21 @@ CREATE TABLE IF NOT EXISTS hq_voice_uses (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_voice_uses_recent ON hq_voice_uses (user_id, kind, created_at DESC);
+
+-- HQ Decisions "Request changes" (Alex, 2026-11-28, round 6). The Airtable Decisions table has no
+-- notes/feedback field, so Alex's text lives here, keyed by the Decision record, and shows on the card.
+-- routed = where it went ('plan' Atlas re-plans, 'copy' Scribe rewrites, 'task' the agent's HQ list).
+CREATE TABLE IF NOT EXISTS hq_decision_feedback (
+  id            BIGSERIAL PRIMARY KEY,
+  decision_rec  TEXT NOT NULL,
+  agent         TEXT NOT NULL DEFAULT '',
+  text          TEXT NOT NULL,
+  by_name       TEXT NOT NULL DEFAULT '',
+  routed        TEXT NOT NULL DEFAULT '',
+  note          TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_decision_feedback_rec ON hq_decision_feedback (decision_rec, created_at);
 
 -- Agents start instantly (Alex 2026-11-28: "like an instant webhook, not a schedule"). The engine
 -- starts an agent's Claude Code routine through its API trigger when the agent has work. One row per

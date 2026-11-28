@@ -95,6 +95,7 @@ const ICONS: Record<string, ReactNode> = {
   // Voice mode (2026-11-28)
   mic: <><rect x="9" y="2" width="6" height="12" rx="3" />{P('M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8')}</>,
   waves: P('M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4'),
+  micOff: <>{P('M2 2l20 20M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.7')}{P('M17 16.9A7 7 0 0 1 5 11v-1M19 10v1a7 7 0 0 1-.1 1.2M12 18v4M8 22h8')}</>,
   'chevron-down': P('m6 9 6 6 6-6'),
   menu: P('M4 6h16M4 12h16M4 18h16'),
   target: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></>,

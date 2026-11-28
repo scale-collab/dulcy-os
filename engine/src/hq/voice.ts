@@ -82,8 +82,52 @@ export function isEmptyTranscript(text: string): boolean {
   return (String(text ?? '').match(/\p{L}/gu) ?? []).length < 2;
 }
 
-/** The voice an agent speaks with (OPENAI_TTS_VOICES per agent, else OPENAI_TTS_VOICE). */
-export const voiceFor = (cfg: Pick<Config, 'openAiTtsVoice' | 'openAiTtsVoices'>, agent: string) => cfg.openAiTtsVoices[agent] ?? cfg.openAiTtsVoice;
+/**
+ * Each agent's own voice (Alex, 2026-11-28, round 6: "each agent its own voice matching the persona and
+ * the picture"). ONE map, easy to change: the OpenAI text-to-speech voice, the speaking style it is told,
+ * and a classic voice for the older tts-1 models (which do not have marin). The same agent always gets
+ * the same voice. Picked from the avatar (hq/web/public/agents/*.svg) and the role:
+ *   Ada     woman, long dark hair; COO      → coral   (warm, clear, composed)
+ *   Atlas   man, curly hair, hoodie         → ash     (steady, grounded)
+ *   Scribe  man, waving, expressive writer  → fable   (expressive storyteller)
+ *   Scout   woman, sunglasses and a bow     → nova    (bright, quick)
+ *   Echo    man, open collar; the inbox     → echo    (friendly, easy)
+ *   Riley   woman, glasses; systems fixer   → sage    (calm, precise)
+ *   Cole    man, shirt and tie; closer      → onyx    (deep, confident)
+ *   Ledger  woman, bob cut, blazer; money   → shimmer (clear, measured)
+ *   Sienna  woman, ponytail; content        → marin   (lively, natural; tts-1 → nova)
+ * OPENAI_TTS_VOICES="Agent:voice,…" on the server still wins for an agent (a quick swap without a deploy);
+ * OPENAI_TTS_VOICE is only the voice for a speaker not in this map.
+ */
+export const AGENT_VOICES: Record<AgentName, { voice: string; style: string; classic: string }> = {
+  Ada: { voice: 'coral', style: 'a warm, clear, composed woman who runs the team', classic: 'coral' },
+  Atlas: { voice: 'ash', style: 'a steady, grounded man who runs the campaigns', classic: 'ash' },
+  Scribe: { voice: 'fable', style: 'an expressive man with a writer\'s ear', classic: 'fable' },
+  Scout: { voice: 'nova', style: 'a bright, quick woman who finds the right companies', classic: 'nova' },
+  Echo: { voice: 'echo', style: 'a friendly, easy-going man who handles the inbox', classic: 'echo' },
+  Riley: { voice: 'sage', style: 'a calm, precise woman who fixes systems', classic: 'sage' },
+  Cole: { voice: 'onyx', style: 'a confident man with a deep voice, a sales closer', classic: 'onyx' },
+  Ledger: { voice: 'shimmer', style: 'a clear, measured woman who keeps the books', classic: 'shimmer' },
+  Sienna: { voice: 'marin', style: 'a lively, natural woman who makes the content', classic: 'nova' },
+};
+/** Voices the older tts-1 / tts-1-hd models have (the gpt-4o TTS models have these and more). */
+const CLASSIC_VOICES = new Set(['alloy', 'ash', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer']);
+
+/** The voice an agent speaks with: OPENAI_TTS_VOICES for that agent, else AGENT_VOICES, else OPENAI_TTS_VOICE. Pure. */
+export function voiceFor(cfg: Pick<Config, 'openAiTtsVoice' | 'openAiTtsVoices'> & Partial<Pick<Config, 'openAiTtsModel'>>, agent: string): string {
+  const name = agentByName(agent);
+  const set = cfg.openAiTtsVoices[agent] ?? (name ? cfg.openAiTtsVoices[name] : undefined);
+  if (set) return set;
+  const v = name ? AGENT_VOICES[name] : undefined;
+  if (!v) return cfg.openAiTtsVoice;
+  const classicOnly = /^tts-1/i.test(cfg.openAiTtsModel ?? '');
+  return classicOnly && !CLASSIC_VOICES.has(v.voice) ? v.classic : v.voice;
+}
+
+/** How the agent is told to speak (its persona in the voice). Pure. */
+export function voiceStyle(agent: AgentName): string {
+  return `You are ${agent}, Dulcy's ${AGENTS[agent].role}: ${AGENT_VOICES[agent].style}, talking to a colleague. Speak naturally, warm and brisk, like a quick spoken update.`;
+}
 
 async function usesLastHour(db: Db, userId: number, kind: 'turn' | 'speak'): Promise<number> {
   return Number((await db.query(`SELECT count(*)::int AS n FROM hq_voice_uses WHERE user_id=$1 AND kind=$2 AND created_at > now() - interval '1 hour'`, [userId, kind])).rows[0].n);
@@ -171,8 +215,7 @@ export async function speakMessage(d: Pick<VoiceTurnDeps, 'db' | 'cfg' | 'user' 
   if (!text) return { status: 400, error: 'Nothing to read out.' };
   if (await usesLastHour(d.db, d.user.id, 'speak') >= d.cfg.voiceTurnsPerHour * 2) return { status: 429, error: 'Too many read-alouds this hour. Try again later.' };
   const speaker = agentByName(String(m.author)) ?? agent;
-  const audio = await d.voice.speech(text, d.cfg.openAiTtsModel, voiceFor(d.cfg, speaker),
-    `You are ${speaker}, Dulcy's ${AGENTS[speaker].role}, talking to a colleague. Speak naturally, warm and brisk, like a quick spoken update.`);
+  const audio = await d.voice.speech(text, d.cfg.openAiTtsModel, voiceFor(d.cfg, speaker), voiceStyle(speaker));
   await logUse(d.db, d.user.id, 'speak', null, text.length);
   return { audio };
 }

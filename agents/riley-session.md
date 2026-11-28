@@ -41,6 +41,12 @@ Issues with Status **Approved** (Alex ✅'d). The engine already did two kinds i
   - Worked: Status **Fixed**, with the evidence in Result.
   - Didn't: Status **Fix failed** with what happened, then go back to step 3 for it.
 
+### 1b. Changes Alex requested (HQ Decisions → Request changes, 2026-11-28)
+A start that says "Alex requested changes: Changes requested: Riley: …" carries his notes and the HQ task number. The Decision stays **open**.
+- Read his notes, then revise the fix on the System Issue (Why / Fix / Rollback) exactly as he asked.
+- Update the same Decision's Issue / Checked / Fix (short lines, see step 3.4) and keep it **New**; or, if the fix changes completely, post a new Decision and set the old one to **Rejected**.
+- Mark the HQ task done and say in the report what you changed.
+
 ### 2. Close rejected ones
 Issue in **Waiting for Alex** and its Decision is **Rejected**: set the issue to **Rejected**.
 A Decision can cover several issues (Action Input `{"issueIds": [...]}`, made by the engine's `hooks connect`, Signature `hooks-connect:…`): it applies or rejects all of them; close each. Don't diagnose `hooks-connect:` issues as errors: they are the instant-webhook set-up (each holds its exact `n8nPatch`); verify them like any applied n8n fix (the next event shows in `hooks`).
@@ -67,6 +73,7 @@ A Decision can cover several issues (Action Input `{"issueIds": [...]}`, made by
 4. **Create the Decision:**
    - Title "Riley: <short title>", Agent "Riley", Status "New", Client "Dulcy (systems)".
    - Issue = Why in 1-2 lines. Checked = the evidence. Fix = the prepared fix.
+   - **Short lines, never one big paragraph** (Alex 2026-11-28): one fact per line, a short label first where it helps ("Error: …", "Since: 11/27", "Runs lost: 14"), numbers as digits. HQ shows each line as a bullet.
    - Details = issue record ID, job/execution IDs, PR link.
    - Action "Apply Riley Fix", Action Input `{"issueId":"<System Issues record ID>"}`. Manual fixes take Action "None".
    - Then set the issue Status to **Waiting for Alex** and save the Decision record ID on it.
