@@ -1,12 +1,20 @@
 // Voice mode's engine (2026-11-28), no React: the microphone, a simple voice-activity check (talking
 // starts when the level stays over the room's noise for ~150 ms; a turn ends after ~1 s of quiet),
-// the recorder (MediaRecorder; webm/Opus on Chrome and Firefox, mp4/AAC on iPhone Safari), the upload
-// (POST /hq/api/voice/turn, answered line by line: what was heard, then the agent's answer) and the
-// read-aloud (POST /hq/api/voice/speak → one mp3, played through Web Audio so iPhone allows it after
-// the first tap). Talking while the agent speaks stops the playback (barge-in).
-// Mute (round 6, 2026-11-28: "noisy places"): the microphone track is switched off (the browser sends
-// silence, so nothing around Alex is picked up or sent); the agent can still finish speaking; unmute
-// starts a fresh clip.
+// the recording, the upload (POST /hq/api/voice/turn, answered line by line: what was heard, then the
+// agent's answer) and the read-aloud (POST /hq/api/voice/speak → one mp3, played through Web Audio so
+// iPhone allows it after the first tap). Talking while the agent speaks stops the playback (barge-in).
+// One call = one of everything (round 7 fix, Alex's iPhone test 2026-11-28: "it kept showing up as if
+// I'm doing a voice recording … I kept hearing a beep", and Phone mode "auto-switched back to speaker"):
+// the microphone is opened ONCE (one getUserMedia) and never paused, re-opened or switched off until End;
+// the audio session type is set ONCE (in the Talk tap) and changed again only when Alex taps Speaker /
+// Phone or ends the call; one AudioContext for the whole call. Before, every clip was a new MediaRecorder
+// (after every answer, after every 5 s of quiet, on mute / unmute), Mute switched the mic track off and
+// on, and the session type was set again before every answer: each of these makes iOS re-set the
+// page's audio (the recording sign and a click/beep each time) and can re-pick the loudspeaker.
+// Now the words are taken straight from the open mic inside Web Audio (16 kHz WAV, with ~0.5 s from
+// just before the talking started so the first word is kept); nothing about the mic changes per turn.
+// Mute (round 6, "noisy places"): the sound from the mic is ignored (not recorded, not measured, never
+// sent); the mic itself stays open so iOS does not re-set the audio. The agent can still finish speaking.
 // Speaker / Phone (round 7, 2026-11-28): see "Where the sound plays" below.
 import { viewingAsMember } from '../api';
 
@@ -17,7 +25,7 @@ export interface VoiceEvents {
   level(v: number): void;
   heard(text: string): void;
   answer(text: string, threadId: number): void;
-  /** fatal = voice mode cannot go on (off, limit, no mic). */
+  /** fatal = voice mode cannot go on (off, limit, no mic). An empty message clears a non-fatal one. */
   problem(message: string, fatal: boolean): void;
   /** Headphones / AirPods seem to be connected (then the phone itself decides where sound plays). */
   headphones?(on: boolean): void;
@@ -36,21 +44,29 @@ export interface VoiceOptions { agent: string; threadId: number | null; maxSecon
  *   - Speaker → 'auto' (the default, what HQ did before this toggle). With the mic open WebKit itself picks
  *               its own record-and-play setup (with echo cancellation on, as we ask), which plays on the
  *               loudspeaker: what Alex heard in rounds 5-6.
- * Not checked on a real iPhone from here: WebKit bug reports differ by iOS version. If Phone stays loud,
- * the next thing to try is opening the mic without echo cancellation in Phone mode (reports say iOS then
- * moves the sound to the earpiece); see the testing note in engine/GUIDE.md.
  * Why not 'playback' for Speaker: 'playback' (and 'ambient' / 'transient*') are playback-only types. iOS
  * may refuse or interrupt microphone capture under them, so the mic (and hands-free talking, barge-in)
  * could stop mid-call. 'auto' keeps the mic and still plays out loud.
- * The agent's voice is played through Web Audio (one AudioContext made in the Talk tap, so iPhone lets it
- * play), not an <audio> element: both follow the page's audio session the same way, and Web Audio is what
- * the barge-in level meter needs, so it stays.
- * The type is set before the mic opens, again right after (iOS re-routes when the type is set while the
- * mic is live), before each answer plays, and whenever Alex taps the toggle mid-call (the mic and the
- * call keep running: only the type changes). On End it goes back to 'auto' so nothing stays in "call" mode.
+ * WHEN it is set (fix after Alex's first iPhone test, 2026-11-28: in Phone mode the sound jumped back to
+ * the loudspeaker the first time he held the phone to his ear): only at these moments, never per turn.
+ *   1. In the Talk / Call tap, BEFORE the AudioContext is made (unlockAudio), so the call's audio starts
+ *      in the right mode and iOS never has to move a running sound from one route to another.
+ *   2. When Alex taps Speaker or Phone (the mic and the call keep running: only the type changes).
+ *   3. On End (or closing the screen): back to 'auto' so nothing stays in "call" mode.
+ * It used to be set again after the mic opened and before every answer, and the mic was re-armed per
+ * clip; each of those makes WebKit re-work the page's audio, and it can fall back to its own default
+ * (the loudspeaker) mid-call. Now nothing about the audio changes between turns while Phone is selected.
+ * Safety net (Phone mode only): the agent's voice plays at ROUTE_GAIN.phone (0.35, a GainNode after the
+ * level meter), so if iOS ever does put a Phone-mode call on the loudspeaker it is quiet, not ear-
+ * splitting. At the earpiece 0.35 is still clear (Alex can turn the volume up with the side buttons).
+ * Speaker mode plays at full volume (1.0). Switching mid-call changes the volume with the route.
+ * The agent's voice is played through Web Audio (the one AudioContext made in the Talk tap, so iPhone lets
+ * it play), not an <audio> element: both follow the page's audio session the same way, and Web Audio is
+ * what the barge-in level meter and the Phone-mode volume need.
  * Headphones / AirPods: iOS always prefers them in both modes; we only show a note.
  * No `navigator.audioSession` (computers, Chrome / Firefox, older iOS): nothing is set; the browser
- * decides, and the screen says so.
+ * decides, and the screen says so. Not checked on a real iPhone from here: see the testing note in
+ * engine/GUIDE.md ("Talk to the agents").
  */
 export type AudioRoute = 'speaker' | 'phone';
 interface AudioSessionLike { type: string }
@@ -60,6 +76,8 @@ function audioSession(): AudioSessionLike | null {
 }
 export const audioRouteSupported = () => !!audioSession();
 const SESSION_TYPE: Record<AudioRoute, string> = { phone: 'play-and-record', speaker: 'auto' };
+/** The volume of the agent's voice per route (see "Safety net" above). */
+export const ROUTE_GAIN: Record<AudioRoute, number> = { phone: 0.35, speaker: 1 };
 /** Tell iOS where to play (see above). Returns false when the browser has no Audio Session API. */
 export function applyAudioRoute(route: AudioRoute): boolean {
   const s = audioSession();
@@ -77,25 +95,25 @@ const START_FRAMES = 3;          // ~150 ms over the threshold = talking
 const BARGE_FRAMES = 6;          // ~300 ms (louder) while the agent speaks
 const END_SILENCE_MS = 1000;     // ~1 s of quiet ends the turn
 const MIN_SPEECH_MS = 400;       // shorter = a click or a cough: dropped
-const IDLE_RESTART_MS = 5000;    // no talking: start a fresh clip (so clips start near the words)
+const PREROLL_MS = 500;          // kept from just before talking was noticed (the first word)
+const CLIP_RATE = 16_000;        // the clip's sample rate: speech to text needs no more (32 KB a second)
 
-/** The best recording format this browser has. */
-export function pickMime(): string {
-  const MR = (globalThis as any).MediaRecorder as typeof MediaRecorder | undefined;
-  if (!MR?.isTypeSupported) return '';
-  for (const t of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/mp4;codecs=mp4a.40.2']) if (MR.isTypeSupported(t)) return t;
-  return '';
-}
-export const voiceSupported = () => typeof window !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof (window as any).MediaRecorder === 'function'
+export const voiceSupported = () => typeof window !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
   && !!((window as any).AudioContext || (window as any).webkitAudioContext);
 
-/** Made inside the Talk tap (iPhone only lets sound play from an audio context started by a tap). */
-export function unlockAudio(): AudioContext | null {
+/**
+ * Made inside the Talk / Call tap: sets the audio session for the call FIRST (see "Where the sound plays"),
+ * then makes the one AudioContext of the call and unlocks it with a silent sound in the tap (iPhone only
+ * lets a page play sound from an audio context started by a tap).
+ */
+export function unlockAudio(route: AudioRoute = savedAudioRoute()): AudioContext | null {
   const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
   if (!AC) return null;
-  const ctx: AudioContext = new AC();
+  applyAudioRoute(route);
+  let ctx: AudioContext;
+  try { ctx = new AC({ latencyHint: 'interactive' }); } catch { try { ctx = new AC(); } catch { return null; } }
   try {
-    void ctx.resume();
+    void ctx.resume().catch(() => undefined);
     const b = ctx.createBuffer(1, 1, 22050); const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0);
   } catch { /* nothing to unlock */ }
   return ctx;
@@ -103,7 +121,20 @@ export function unlockAudio(): AudioContext | null {
 
 export class VoiceError extends Error { constructor(public status: number, message: string) { super(message); } }
 
-interface Clip { rec: MediaRecorder; startedAt: number; done: Promise<Blob> }
+/** Samples (16-bit mono) collected for one turn. */
+interface Clip { chunks: Int16Array[]; samples: number }
+
+/** A WAV file (16-bit mono PCM) of the clip. */
+export function wavBlob(chunks: Int16Array[], samples: number, rate: number): Blob {
+  const b = new ArrayBuffer(44 + samples * 2); const v = new DataView(b);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + samples * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, samples * 2, true);
+  const out = new Int16Array(b, 44, samples); let o = 0;
+  for (const c of chunks) { const n = Math.min(c.length, samples - o); out.set(n === c.length ? c : c.subarray(0, n), o); o += n; if (o >= samples) break; }
+  return new Blob([b], { type: 'audio/wav' });
+}
 
 function b64(bytes: Uint8Array): string {
   let s = '';
@@ -120,12 +151,20 @@ async function failure(res: Response): Promise<VoiceError> {
 
 export class VoiceSession {
   private stream: MediaStream | null = null;
+  private src: MediaStreamAudioSourceNode | null = null;
   private mic: AnalyserNode | null = null;
+  private tap: ScriptProcessorNode | null = null;
+  private sink: GainNode | null = null;
   private out: AnalyserNode | null = null;
+  private vol: GainNode | null = null;
   private buf = new Uint8Array(1024);
   private timer: number | null = null;
+  // The words: `clip` while a turn is being heard; `pre` is always the last PREROLL_MS (unless muted).
   private clip: Clip | null = null;
-  private mime = '';
+  private pre: Int16Array[] = [];
+  private preSamples = 0;
+  private rate = CLIP_RATE;
+  private step = 1; private acc = 0; private accN = 0; private pos = 0;
   private st: VoiceStatus = 'starting';
   private floor = 0.01;
   private loud = 0;
@@ -136,8 +175,14 @@ export class VoiceSession {
   private abort: AbortController | null = null;
   private ended = false;
   private isMuted = false;
+  private tapToHear = false;
   private route: AudioRoute;
   private onDevices = () => { void this.checkHeadphones(); };
+  private onState = () => {
+    if (this.ended) return;
+    if (this.ctx.state === 'running') { if (this.tapToHear) { this.tapToHear = false; this.ev.problem('', false); } return; }
+    void this.ctx.resume().catch(() => undefined); // iOS 'interrupted' (a phone call, Siri): back when allowed
+  };
   threadId: number | null;
 
   constructor(private ctx: AudioContext, private o: VoiceOptions, private ev: VoiceEvents) { this.threadId = o.threadId; this.route = o.route ?? 'speaker'; }
@@ -146,22 +191,25 @@ export class VoiceSession {
   get muted() { return this.isMuted; }
 
   /**
-   * Mute or unmute the microphone. Muted: the track is disabled (silence; no level, no talking detected,
-   * no barge-in) and a clip being heard is dropped, never sent. The agent's answer still plays.
+   * Mute or unmute. Muted: what the mic hears is ignored (no level, no talking detected, no barge-in,
+   * nothing recorded or sent) and a clip being heard is dropped. The mic itself stays open (see the top
+   * of this file). The agent's answer still plays.
    */
   setMuted(on: boolean) {
     if (this.ended || on === this.isMuted) return;
     this.isMuted = on;
-    this.stream?.getAudioTracks().forEach((t) => { t.enabled = !on; });
-    this.loud = 0;
-    if (on && this.inSpeech) { this.inSpeech = false; if (this.st === 'hearing') this.set('listening'); }
-    if (this.st === 'listening' || this.st === 'hearing' || this.st === 'speaking') this.newClip(); // the next clip starts clean
+    this.loud = 0; this.clip = null; this.pre = []; this.preSamples = 0;
+    if (this.inSpeech) { this.inSpeech = false; if (this.st === 'hearing') this.set('listening'); }
   }
   /** Speaker or Phone, now (mid-call too): the mic, the clip and the playing answer carry on. */
   setRoute(r: AudioRoute) {
     this.route = r;
-    if (!this.ended) applyAudioRoute(r);
+    if (this.ended) return;
+    applyAudioRoute(r);
+    if (this.vol) this.vol.gain.value = ROUTE_GAIN[r];
   }
+  /** A tap on the call screen: lets iPhone play sound if it had not allowed it yet. */
+  wake() { if (!this.ended && this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined); }
   /** Headphones / AirPods: the mic in use, or any connected input or output, named like headphones. */
   private async checkHeadphones() {
     if (this.ended || !this.ev.headphones) return;
@@ -172,9 +220,14 @@ export class VoiceSession {
     if (!this.ended) this.ev.headphones(on);
   }
   private set(s: VoiceStatus) { if (this.st !== s) { this.st = s; this.ev.status(s); } }
+  /** ctx.resume(), but never waits more than a moment (on iPhone it can stay pending until a tap). */
+  private async resumeSoon() {
+    if (this.ctx.state === 'running') return;
+    try { await Promise.race([this.ctx.resume(), new Promise((r) => setTimeout(r, 400))]); } catch { /* the next tap */ }
+  }
 
   async start() {
-    applyAudioRoute(this.route); // before the mic opens (the order the Audio Session spec uses)
+    applyAudioRoute(this.route); // already set in the Talk tap (unlockAudio): normally nothing changes here
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch (e) {
@@ -185,18 +238,27 @@ export class VoiceSession {
       this.end(); return;
     }
     if (this.ended) { this.stopTracks(); return; }
-    applyAudioRoute(this.route); // again with the mic live: iOS re-routes now
     navigator.mediaDevices.addEventListener?.('devicechange', this.onDevices);
+    this.ctx.addEventListener?.('statechange', this.onState);
     void this.checkHeadphones();
-    try { await this.ctx.resume(); } catch { /* resumed on the next tap */ }
-    const src = this.ctx.createMediaStreamSource(this.stream);
-    this.mic = this.ctx.createAnalyser(); this.mic.fftSize = 1024; src.connect(this.mic); // never to the speakers (no echo)
-    this.out = this.ctx.createAnalyser(); this.out.fftSize = 1024; this.out.connect(this.ctx.destination);
-    this.mime = pickMime();
-    if (this.isMuted) this.stream.getAudioTracks().forEach((t) => { t.enabled = false; }); // muted before the mic was ready
-    this.newClip();
+    await this.resumeSoon();
+    if (this.ended) return;
+    // The mic's one path through Web Audio, built once: the level meter and the recorder tap. Never to the speakers.
+    this.src = this.ctx.createMediaStreamSource(this.stream);
+    this.mic = this.ctx.createAnalyser(); this.mic.fftSize = 1024; this.src.connect(this.mic);
+    this.rate = Math.min(CLIP_RATE, Math.round(this.ctx.sampleRate)); this.step = this.ctx.sampleRate / this.rate;
+    this.tap = this.ctx.createScriptProcessor(4096, 1, 1);
+    this.tap.onaudioprocess = (e) => this.take(e.inputBuffer.getChannelData(0));
+    this.sink = this.ctx.createGain(); this.sink.gain.value = 0; // a processor only runs when connected: silent
+    this.src.connect(this.tap); this.tap.connect(this.sink); this.sink.connect(this.ctx.destination);
+    // The agent's voice: level meter, then the route's volume (Phone 0.35, Speaker 1), then out.
+    this.out = this.ctx.createAnalyser(); this.out.fftSize = 1024;
+    this.vol = this.ctx.createGain(); this.vol.gain.value = ROUTE_GAIN[this.route];
+    this.out.connect(this.vol); this.vol.connect(this.ctx.destination);
     this.set('listening');
     this.timer = window.setInterval(() => this.tick(), FRAME_MS);
+    // iPhone did not let the call's audio start (it then hears and plays nothing): one tap fixes it.
+    if (this.ctx.state !== 'running') { this.tapToHear = true; this.ev.problem('Tap the screen to start the call.', false); }
   }
 
   /** End: mic off, playback off, request cancelled. Safe to call twice. */
@@ -206,15 +268,39 @@ export class VoiceSession {
     if (this.timer !== null) window.clearInterval(this.timer);
     this.abort?.abort();
     this.stopPlayback();
-    try { if (this.clip && this.clip.rec.state !== 'inactive') this.clip.rec.stop(); } catch { /* already stopped */ }
-    this.clip = null;
+    this.clip = null; this.pre = [];
+    if (this.tap) this.tap.onaudioprocess = null;
+    for (const n of [this.src, this.tap, this.sink, this.mic, this.out, this.vol]) { try { n?.disconnect(); } catch { /* gone */ } }
     this.stopTracks();
     navigator.mediaDevices?.removeEventListener?.('devicechange', this.onDevices);
+    this.ctx.removeEventListener?.('statechange', this.onState);
     applyAudioRoute('speaker'); // back to 'auto': the page is not a call any more
     void this.ctx.close().catch(() => undefined);
     this.set('stopped');
   }
   private stopTracks() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; }
+
+  /** The open mic's sound, ~10 times a second: down to `rate`, kept as pre-roll and in the clip being heard. */
+  private take(data: Float32Array) {
+    if (this.ended || this.isMuted) return; // muted: ignored, never kept
+    const out = new Int16Array(Math.ceil(data.length / this.step) + 1); let n = 0;
+    for (let i = 0; i < data.length; i++) {
+      this.acc += data[i]; this.accN++; this.pos += 1;
+      if (this.pos >= this.step) {
+        this.pos -= this.step;
+        const v = Math.max(-1, Math.min(1, this.acc / this.accN)); out[n++] = v < 0 ? v * 0x8000 : v * 0x7fff;
+        this.acc = 0; this.accN = 0;
+      }
+    }
+    if (!n) return;
+    const c = out.subarray(0, n);
+    if (this.clip) { this.clip.chunks.push(c); this.clip.samples += n; }
+    this.pre.push(c); this.preSamples += n;
+    const keep = (this.rate * PREROLL_MS) / 1000;
+    while (this.pre.length > 1 && this.preSamples - this.pre[0].length >= keep) this.preSamples -= this.pre.shift()!.length;
+  }
+  /** Talking started: the clip begins with the pre-roll (so the first word is in it). */
+  private beginClip() { this.clip = { chunks: [...this.pre], samples: this.preSamples }; }
 
   private level(a: AnalyserNode | null): number {
     if (!a) return 0;
@@ -225,28 +311,13 @@ export class VoiceSession {
   }
   private threshold() { return Math.min(0.08, Math.max(0.012, this.floor * 3)); }
 
-  private newClip() {
-    if (!this.stream || this.ended) return;
-    try { if (this.clip && this.clip.rec.state !== 'inactive') this.clip.rec.stop(); } catch { /* old clip dropped */ }
-    const rec = new MediaRecorder(this.stream, this.mime ? { mimeType: this.mime, audioBitsPerSecond: 64_000 } : { audioBitsPerSecond: 64_000 });
-    const chunks: Blob[] = [];
-    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const done = new Promise<Blob>((res) => { rec.onstop = () => res(new Blob(chunks, { type: (rec.mimeType || this.mime || 'audio/webm').split(';')[0] })); });
-    rec.start();
-    this.clip = { rec, startedAt: performance.now(), done };
-  }
-
   private tick() {
     if (this.ended) return;
     const now = performance.now();
     const rms = this.isMuted ? 0 : this.level(this.mic);
     const speaking = this.st === 'speaking';
     this.ev.level(Math.min(1, (speaking ? this.level(this.out) : rms) * 7));
-    if (this.st === 'thinking' || this.st === 'starting') return;
-    if (this.isMuted) { // nothing is heard while muted; keep the waiting clip short
-      if (!speaking && this.clip && now - this.clip.startedAt > IDLE_RESTART_MS) this.newClip();
-      return;
-    }
+    if (this.st === 'thinking' || this.st === 'starting' || this.isMuted) return; // nothing is heard
     const th = speaking ? Math.max(0.05, this.threshold() * 2.5) : this.threshold();
     const loud = rms > th;
     if (!this.inSpeech) {
@@ -254,28 +325,25 @@ export class VoiceSession {
       else { this.loud = 0; if (!speaking) this.floor = this.floor * 0.95 + rms * 0.05; }
       if (this.loud >= (speaking ? BARGE_FRAMES : START_FRAMES)) {
         this.inSpeech = true; this.speechAt = now - this.loud * FRAME_MS; this.lastLoud = now; this.loud = 0;
+        this.beginClip();
         if (speaking) this.stopPlayback(); // talk to interrupt
         this.set('hearing');
-      } else if (!this.loud && this.clip && now - this.clip.startedAt > (speaking ? IDLE_RESTART_MS * 2 : IDLE_RESTART_MS)) {
-        this.newClip();
       }
       return;
     }
     if (loud) this.lastLoud = now;
-    const long = this.clip ? now - this.clip.startedAt >= (this.o.maxSeconds - 0.5) * 1000 : false;
-    if (now - this.lastLoud >= END_SILENCE_MS || long) { this.inSpeech = false; void this.finish(now); }
+    const long = this.clip ? this.clip.samples >= (this.o.maxSeconds - 0.5) * this.rate : false;
+    if (now - this.lastLoud >= END_SILENCE_MS || long) { this.inSpeech = false; void this.finish(); }
   }
 
-  private async finish(now: number) {
+  private async finish() {
     const clip = this.clip;
-    if (!clip) return;
-    if (this.lastLoud - this.speechAt < MIN_SPEECH_MS) { this.newClip(); this.set('listening'); return; }
-    this.set('thinking');
     this.clip = null;
-    const seconds = Math.min(this.o.maxSeconds, Math.max(0.5, (now - clip.startedAt) / 1000));
-    try { clip.rec.stop(); } catch { /* stopped */ }
-    const blob = await clip.done;
-    if (this.ended) return;
+    if (!clip || this.lastLoud - this.speechAt < MIN_SPEECH_MS || clip.samples < this.rate * 0.3) { this.listen(); return; }
+    this.set('thinking');
+    const samples = Math.min(clip.samples, this.o.maxSeconds * this.rate);
+    const seconds = Math.max(0.5, samples / this.rate);
+    const blob = wavBlob(clip.chunks, samples, this.rate);
     try { await this.send(blob, seconds); } catch (e) {
       if (this.ended || (e as Error)?.name === 'AbortError') return;
       const st = e instanceof VoiceError ? e.status : 0;
@@ -286,7 +354,7 @@ export class VoiceSession {
     }
   }
 
-  private listen() { if (this.ended) return; this.newClip(); this.set('listening'); }
+  private listen() { if (this.ended) return; this.inSpeech = false; this.loud = 0; this.set('listening'); }
 
   private async send(blob: Blob, seconds: number) {
     const audio = b64(new Uint8Array(await blob.arrayBuffer()));
@@ -323,16 +391,18 @@ export class VoiceSession {
     if (this.ended) return;
     const audio = await this.ctx.decodeAudioData(data);
     if (this.ended) return;
-    applyAudioRoute(this.route); // before the answer plays
-    try { await this.ctx.resume(); } catch { /* best effort */ }
+    // No audio-session change here (see "Where the sound plays"): the route stays what the call was set to.
+    await this.resumeSoon();
+    if (this.ended) return;
     const src = this.ctx.createBufferSource();
     src.buffer = audio; src.connect(this.out ?? this.ctx.destination);
     src.onended = () => { if (this.playing === src) { this.playing = null; if (!this.inSpeech) this.listen(); } };
     this.playing = src;
-    this.newClip(); // listen for an interruption while it speaks
     this.inSpeech = false; this.loud = 0;
     this.set('speaking');
     src.start();
+    // iPhone has not allowed sound yet (it waits for a tap): the answer starts the moment Alex taps.
+    if (this.ctx.state !== 'running') { this.tapToHear = true; this.ev.problem(`Tap the screen to hear ${this.o.agent}.`, false); }
   }
 
   private stopPlayback() {
