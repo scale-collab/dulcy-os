@@ -64,7 +64,8 @@ const NOT_NEW_INTENT = ['Not Interested', 'Out of Office', 'Do Not Contact', 'Au
 
 /** Which category a thread is in (each thread exactly one). Pure. */
 export function categoryOf(r: Pick<InboxRow, 'tab' | 'home' | 'intent' | 'kind' | 'booksAt' | 'untracked'>): InboxCategory {
-  if (r.home === 'no-client') return 'unsorted';
+  // Alex 2026-11-28: "there shouldn't be an Unsorted, Unsorted is New replies": no client = New replies (tagged "Client unknown").
+  if (r.home === 'no-client') return 'new';
   if (r.tab === 'booked') return 'won';
   if (r.tab === 'closed') return 'lost';
   if (r.tab === 'waiting' || r.kind === 'followup') return 'followups';
@@ -340,11 +341,12 @@ export function inWhen(at: string, when: InboxWhen, now = Date.now()): boolean {
   return t >= now - (when === '7d' ? 7 : 30) * 86_400_000;
 }
 /** Does a row fit the filter (and, with onlyNoDraft, the "No draft yet" flag)? Pure. */
-export function inFilter(r: Pick<InboxRow, 'tab' | 'category'>, f: InboxFilter, onlyNoDraft = false): boolean {
+export function inFilter(r: Pick<InboxRow, 'tab' | 'category'> & Partial<Pick<InboxRow, 'home'>>, f: InboxFilter, onlyNoDraft = false): boolean {
   if (onlyNoDraft && r.tab !== 'nodraft') return false;
   if (f === 'all') return true;
   if (f === 'needs') return r.tab === 'approve' || r.tab === 'nodraft';
-  if ((CATEGORIES as readonly string[]).includes(f) || f === 'unsorted') return r.category === f;
+  if (f === 'unsorted') return r.home === 'no-client'; // old links: the New replies with no client
+  if ((CATEGORIES as readonly string[]).includes(f)) return r.category === f;
   return r.tab === f;
 }
 /** Old links (#/inbox/skipped) still work: Skipped is part of Closed (Lost) now. No filter = Draft ready (the API's old default; HQ always names one). */
@@ -432,7 +434,8 @@ export async function listInbox(at: HqAirtable, q: { tab?: string; client?: stri
   const inFilterRows = dated.filter((r) => inFilter(r, filter, onlyNoDraft));
   const clients = clientCounts(inFilterRows);
   const check = { total: forClient.length, sum: cat.sum, ok: cat.ok, statusSum: TABS.reduce((n, t) => n + counts[t], 0), clientsSum: clients.reduce((n, c) => n + c.count, 0), clientsTotal: inFilterRows.length };
-  const unsorted = { total: cat.categories.unsorted, noClient: cat.categories.unsorted };
+  const noClientN = forClient.filter((r) => r.home === 'no-client').length;
+  const unsorted = { total: noClientN, noClient: noClientN };
   const sorter = (ALL_CATEGORIES as readonly string[]).includes(filter) ? CATEGORY_SORT[filter as InboxCategory] : (TABS as readonly string[]).includes(filter) ? SORT[filter as InboxTab] : newest;
   const rows = forClient.filter((r) => inFilter(r, filter, onlyNoDraft) && (!needle || `${r.prospect} ${r.email} ${r.company} ${r.theySaid} ${r.campaign}`.toLowerCase().includes(needle))).sort(sorter);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
