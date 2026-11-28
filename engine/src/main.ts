@@ -6,12 +6,17 @@ import { startAirtableBridge, startDecisions, startScheduler } from './scheduler
 import { startPushLoop } from './hq/pushWatch.js';
 import { startAgentFires } from './agents/fire.js';
 import { refreshHookSecrets, startHookSecretRefresh } from './instant/secrets.js';
+import { moneyGoogleWarning } from './hq/auth.js';
 
 const cfg = loadConfig();
 const db = createPool(cfg.databaseUrl);
 await migrate(db);
 // Webhook secrets from the hook_secrets table (hooks connect / hooks secret) join the .env ones before anything starts.
 await refreshHookSecrets(db, cfg).catch((e) => console.error(JSON.stringify({ level: 'error', message: 'hook secrets not loaded', err: String(e) })));
+
+// MONEY_REQUIRES_GOOGLE on without Google sign-in: money stays locked (fail closed); say so once at startup.
+const moneyWarn = moneyGoogleWarning(cfg);
+if (moneyWarn) console.warn(JSON.stringify({ level: 'warn', message: moneyWarn }));
 
 const server = createServer(db, cfg);
 server.listen(cfg.port, () => console.log(JSON.stringify({ level: 'info', message: 'engine listening', port: cfg.port, dryRun: cfg.dryRun })));

@@ -19,6 +19,7 @@ import Deliverability from './pages/Deliverability';
 import Content from './pages/Content';
 import Sales from './pages/Sales';
 import Finances from './pages/Finances';
+import MoneyGooglePage from './pages/MoneyGoogle';
 import Notifications, { usePush } from './notifications';
 
 // Menu order (Alex, 2026-11-27): agency first, Content at the bottom, then Users (owner).
@@ -51,8 +52,8 @@ export default function App() {
   const [viewing, setViewing] = useState(false);
   const route = useRoute();
   const load = useCallback(() => {
-    api<{ user: User; signups?: number; viewing?: string }>('/me').then((r) => {
-      setUser(r.user); setCount('signups', r.signups ?? 0);
+    api<{ user: User; signups?: number; viewing?: string; moneyLock?: User['moneyLock'] }>('/me').then((r) => {
+      setUser(r.moneyLock ? { ...r.user, moneyLock: r.moneyLock } : r.user); setCount('signups', r.signups ?? 0);
       const on = r.viewing === 'member';
       if (!on && viewingAsMember()) setViewAsMember(false); // not an owner (or the server said no): forget it
       setViewing(on);
@@ -62,11 +63,17 @@ export default function App() {
       .catch(() => setUser(null));
   }, []);
   useEffect(() => { load(); const out = () => setUser(null); window.addEventListener('hq:signed-out', out); return () => window.removeEventListener('hq:signed-out', out); }, [load]);
+  // A money route answered "sign in with Google to see money": show the Google card on the money pages.
+  useEffect(() => {
+    const locked = (e: Event) => { const l = (e as CustomEvent).detail; if (l === 'google' || l === 'google-off') setUser((u) => (u && u.role === 'owner' && u.moneyLock !== l ? { ...u, moneyLock: l } : u)); };
+    window.addEventListener('hq:money-lock', locked); return () => window.removeEventListener('hq:money-lock', locked);
+  }, []);
   // Phone notifications: service worker, fresh push address, open screen, tap → item (2026-11-27).
   usePush(user && user.role !== 'client' ? route.join('/') : null);
 
   if (user === undefined) return <Loading what="Opening HQ" />;
-  if (!user) return <Login onIn={(u) => { setUser(u); go(u.role === 'client' ? 'overview' : 'today'); }} />;
+  // After a password sign-in, read /me again: it says whether money needs Google sign-in (moneyLock).
+  if (!user) return <Login onIn={(u) => { setUser(u); go(u.role === 'client' ? 'overview' : 'today'); if (u.role !== 'client') load(); }} />;
 
   const [page, a, b, c] = route;
   const signOut = async () => { try { await api('/auth/logout', { body: {} }); } catch { /* signed out anyway */ } setUser(null); };
@@ -81,8 +88,8 @@ export default function App() {
     case 'thread': body = <ThreadPage id={a ?? ''} />; break;
     case 'campaigns': body = <Campaigns a={a} b={b} />; break;
     case 'content': body = user.role === 'owner' ? <Content a={a} b={b} c={c} /> : <Today user={user} />; break;
-    case 'sales': body = <Sales user={user} a={a} b={b} />; break;
-    case 'finances': body = user.role === 'owner' ? <Finances user={user} a={a} /> : <Today user={user} />; break;
+    case 'sales': body = user.role === 'owner' && user.moneyLock ? <MoneyGooglePage title="Sales" lock={user.moneyLock} /> : <Sales user={user} a={a} b={b} />; break;
+    case 'finances': body = user.role !== 'owner' ? <Today user={user} /> : user.moneyLock ? <MoneyGooglePage title="Finances" lock={user.moneyLock} /> : <Finances user={user} a={a} />; break;
     case 'users': body = <Users user={user} />; break;
     case 'needs': body = <Needs user={user} />; break;
     // The old Eisenhower to-do (Airtable Tasks): still at #/tasks, out of the main navigation.

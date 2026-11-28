@@ -306,6 +306,11 @@ CREATE TABLE IF NOT EXISTS hq_sessions (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- How the session was made (2026-11-28, MONEY_REQUIRES_GOOGLE): 'password' or 'google'. Sessions from before
+-- this column count as password (fail closed: money needs a fresh Google sign-in once the flag is on).
+ALTER TABLE hq_sessions ADD COLUMN IF NOT EXISTS login_method TEXT NOT NULL DEFAULT 'password';
+ALTER TABLE hq_sessions DROP CONSTRAINT IF EXISTS hq_sessions_login_method_check;
+ALTER TABLE hq_sessions ADD CONSTRAINT hq_sessions_login_method_check CHECK (login_method IN ('password','google'));
 -- Login attempts, for the rate limit (failed tries per email and per address in 15 minutes).
 CREATE TABLE IF NOT EXISTS hq_login_attempts (
   id          BIGSERIAL PRIMARY KEY,
