@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, ApiError, setViewAsMember, switchViewAsMember, viewingAsMember, viewingAsWho, type PortalMe, type User } from './api';
 import { cx, go, Icon, IconButton, Loading, Logo, setCount, Toaster, useCounts, useRoute, useTheme, type ThemeMode } from './ui';
 import Login from './pages/Login';
@@ -40,6 +41,8 @@ const TABS: { key: string; label: string; icon: string; count: string; ownerOnly
   // Content is Alex-only (members get 403). On the phone it is a card on Today, not a 7th header icon.
   { key: 'content', label: 'Content', icon: 'film', count: 'content', ownerOnly: true },
 ];
+// Phone bottom bar, in order (Round 7, Alex 2026-11-28: Campaigns where Inbox was; Inbox is in the top bar).
+const BAR = ['today', 'decisions', 'campaigns', 'needs', 'clients', 'chat'];
 const THEMES: { mode: ThemeMode; icon: string; label: string }[] = [
   { mode: 'system', icon: 'monitor', label: 'System' },
   { mode: 'light', icon: 'sun', label: 'Light' },
@@ -106,7 +109,7 @@ export default function App() {
     <div className="min-h-dvh">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:shadow-pop">Skip to content</a>
       <Sidebar active={active} user={user} onSignOut={signOut} viewing={viewing} />
-      <MobileHeader onSignOut={signOut} owner={user.role === 'owner'} active={active} />
+      <MobileHeader onSignOut={signOut} user={user} viewing={viewing} active={active} />
       <div className="md:pl-64">
         {viewing && <ViewingBanner />}
         <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 md:pb-14 md:pt-10 lg:px-10">
@@ -188,31 +191,113 @@ function Sidebar({ active, user, onSignOut, viewing }: { active: string; user: U
   );
 }
 
-function MobileHeader({ onSignOut, owner, active }: { onSignOut: () => void; owner: boolean; active: string }) {
-  const [mode, setMode] = useTheme();
+// Round 7 phone (Alex, 2026-11-28): the header keeps Inbox (moved up from the bottom bar), Team and Deliverability.
+// Users, Notifications, Theme and Sign out moved into the profile sheet the Dulcy logo opens. Desktop unchanged.
+function MobileHeader({ onSignOut, user, viewing, active }: { onSignOut: () => void; user: User; viewing: boolean; active: string }) {
   const c = useCounts();
-  const i = THEMES.findIndex((t) => t.mode === mode);
-  const next = THEMES[(i + 1) % THEMES.length];
+  const [open, setOpen] = useState(false);
+  const owner = user.role === 'owner';
+  const dot = owner && !!c.signups; // sign-ups wait behind the logo now (the Users row)
+  const inbox = c.inbox ?? 0;
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-bg/85 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden">
-      <div className="flex h-14 items-center justify-between pl-4 pr-2">
-        <button onClick={() => go('today')} className="flex min-h-11 items-center gap-2.5 font-semibold tracking-tight"><Logo className="h-7 w-7" /><span className="sr-only">Dulcy HQ</span></button>
+      <div className="flex h-14 items-center justify-between pl-2 pr-2">
+        <button onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}
+          aria-label={dot ? `Profile and settings: ${c.signups} sign-up${c.signups === 1 ? '' : 's'} waiting` : 'Profile and settings'}
+          className="relative flex min-h-11 min-w-11 items-center justify-center rounded-xl px-2 active:bg-hover">
+          <Logo className="h-7 w-7" />
+          {dot && <span aria-hidden="true" className="pointer-events-none absolute right-1 top-1.5 h-2.5 w-2.5 rounded-full border-2 border-bg bg-bad" />}
+        </button>
         <div className="flex items-center">
-          <IconButton icon="megaphone" label="Campaigns" active={active === 'campaigns'} onClick={() => go('campaigns')} />
+          <span className="relative">
+            <IconButton icon="reply" label={inbox ? `Inbox: ${inbox} to approve` : 'Inbox'} active={active === 'inbox'} onClick={() => go('inbox')} />
+            {!!inbox && <span aria-hidden="true" className="tabular pointer-events-none absolute right-0.5 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-bold leading-none text-accent-fg">{inbox > 99 ? '99+' : inbox}</span>}
+          </span>
           <IconButton icon="users" label="Team" active={active === 'agents'} onClick={() => go('agents')} />
           <IconButton icon="mail" label={c.deliverability ? `Deliverability: ${c.deliverability} need attention` : 'Deliverability'} active={active === 'deliverability'} onClick={() => go('deliverability')} />
-          {owner && (
-            <span className="relative">
-              <IconButton icon="shield" label={c.signups ? `Users: ${c.signups} sign-up${c.signups === 1 ? '' : 's'} waiting` : 'Users'} active={active === 'users'} onClick={() => go('users')} />
-              {!!c.signups && <span aria-hidden="true" className="tabular pointer-events-none absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-bad px-1 text-[10px] font-bold leading-none text-surface">{c.signups}</span>}
-            </span>
-          )}
-          <IconButton icon="bell" label="Notifications" active={active === 'notifications'} onClick={() => go('notifications')} />
-          <IconButton icon={THEMES[i].icon} label={`Theme: ${THEMES[i].label}. Switch to ${next.label}`} onClick={() => setMode(next.mode)} />
-          <IconButton icon="logout" label="Sign out" onClick={onSignOut} />
         </div>
       </div>
+      {open && <ProfileSheet user={user} viewing={viewing} active={active} onSignOut={onSignOut} onClose={() => setOpen(false)} />}
     </header>
+  );
+}
+
+/** Phone profile sheet (Round 7): who is signed in, then Users, Notifications, Theme, Sign out. ✕, tap outside, swipe down or Esc closes. */
+function ProfileSheet({ user, viewing, active, onSignOut, onClose }: { user: User; viewing: boolean; active: string; onSignOut: () => void; onClose: () => void }) {
+  const c = useCounts();
+  const [mode, setMode] = useTheme();
+  const panel = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const [drag, setDrag] = useState(0);
+  const start = useRef<number | null>(null);
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    panel.current?.focus();
+    const was = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
+    // Rotated or resized to a computer-sized screen: the sidebar has all of this, so close.
+    const wide = window.matchMedia('(min-width: 768px)');
+    const grow = () => { if (wide.matches) closeRef.current(); };
+    window.addEventListener('keydown', key); wide.addEventListener('change', grow);
+    return () => { document.body.style.overflow = was; window.removeEventListener('keydown', key); wide.removeEventListener('change', grow); before?.focus?.(); };
+  }, []);
+  const to = (path: string) => { onClose(); go(path); };
+  const row = 'flex min-h-14 w-full items-center gap-3.5 rounded-2xl px-3 text-left text-[16px] font-medium transition active:bg-hover';
+  const who = viewing ? `Viewing as ${viewingAsWho().name}` : user.role === 'owner' ? 'Owner' : 'Member';
+  const theme = THEMES.find((t) => t.mode === mode) ?? THEMES[0];
+  return createPortal(
+    <div className="fixed inset-0 z-40 md:hidden">
+      <button aria-label="Close" tabIndex={-1} onClick={onClose} className="absolute inset-0 h-full w-full cursor-default bg-black/40 anim-fade" />
+      <div ref={panel} role="dialog" aria-modal="true" aria-label="Profile and settings" tabIndex={-1}
+        style={drag ? { translate: `0 ${drag}px` } : undefined /* translate, not transform: the open animation holds transform */}
+        onTouchStart={(e) => { start.current = e.touches[0].clientY; }}
+        onTouchMove={(e) => { if (start.current !== null) setDrag(Math.max(0, e.touches[0].clientY - start.current)); }}
+        onTouchEnd={() => { const d = drag; start.current = null; setDrag(0); if (d > 70) onClose(); }}
+        className="sheet-panel absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-3xl border border-line bg-bg shadow-pop outline-none">
+        <div aria-hidden="true" className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-line-strong" />
+        <div className="flex shrink-0 items-center gap-3 pb-3 pl-4 pr-2 pt-2">
+          <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-sunken text-base font-semibold text-fg-2">{(user.name || user.email).slice(0, 1).toUpperCase()}</span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[16px] font-semibold text-fg">{user.name || user.email}</div>
+            <div className="truncate text-sm text-muted">{user.email}</div>
+            <div className="truncate text-sm text-muted">{who}</div>
+          </div>
+          <IconButton icon="x" label="Close" onClick={onClose} />
+        </div>
+        <div className="safe-bottom min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-line px-2 pb-4 pt-2">
+          {user.role === 'owner' && (
+            <button onClick={() => to('users')} aria-current={active === 'users' ? 'page' : undefined} className={cx(row, active === 'users' ? 'bg-hover text-fg' : 'text-fg')}>
+              <Icon name="shield" size={20} className="text-muted" /><span className="flex-1">Users</span>
+              {!!c.signups && <span className="tabular rounded-full bg-ink px-2 py-0.5 text-xs font-semibold text-ink-fg" aria-label={`${c.signups} sign-up${c.signups === 1 ? '' : 's'} waiting`}>{c.signups}</span>}
+              <Icon name="chevronRight" size={18} className="text-muted" />
+            </button>
+          )}
+          <button onClick={() => to('notifications')} aria-current={active === 'notifications' ? 'page' : undefined} className={cx(row, active === 'notifications' ? 'bg-hover text-fg' : 'text-fg')}>
+            <Icon name="bell" size={20} className="text-muted" /><span className="flex-1">Notifications</span>
+            <Icon name="chevronRight" size={18} className="text-muted" />
+          </button>
+          {/* The monitor icon was the theme switch (System → Light → Dark, one per tap). Here all three are one tap away. */}
+          <div className="flex min-h-14 w-full flex-wrap items-center gap-x-3.5 gap-y-2 px-3 py-2 text-[16px] font-medium text-fg">
+            <Icon name={theme.icon} size={20} className="text-muted" />
+            <span className="flex-1">Theme</span>
+            <div role="radiogroup" aria-label="Theme" className="grid basis-full grid-cols-3 gap-1 rounded-xl border border-line bg-sunken p-1">
+              {THEMES.map((t) => (
+                <button key={t.mode} role="radio" aria-checked={mode === t.mode} onClick={() => setMode(t.mode)}
+                  className={cx('flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm font-medium transition', mode === t.mode ? 'bg-surface text-fg shadow-card' : 'text-muted')}>
+                  <Icon name={t.icon} size={15} />{t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mx-3 my-1 border-t border-line" />
+          <button onClick={() => { onClose(); onSignOut(); }} className={cx(row, 'text-bad')}>
+            <Icon name="logout" size={20} /><span className="flex-1">Sign out</span>
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -221,17 +306,17 @@ function TabBar({ active }: { active: string }) {
   return (
     <nav aria-label="Main" className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur-md md:hidden">
       <div className="mx-auto grid max-w-lg grid-cols-6">
-        {/* Phone: Team, Campaigns and Deliverability are icons in the top bar (six tabs fit). */}
-        {TABS.filter((t) => t.key !== 'agents' && t.key !== 'campaigns' && t.key !== 'deliverability' && t.key !== 'content' && t.key !== 'sales' && t.key !== 'finances').map((t) => {
+        {/* Phone: Inbox, Team and Deliverability are icons in the top bar (six tabs fit). Round 7 (Alex, 2026-11-28): Campaigns took Inbox's slot. */}
+        {BAR.map((k) => TABS.find((t) => t.key === k)!).map((t) => {
           const on = active === t.key;
-          const n = t.key === 'decisions' || t.key === 'needs' || t.key === 'inbox' ? c[t.key] : 0;
+          const n = t.key === 'decisions' || t.key === 'needs' || t.key === 'campaigns' ? c[t.key] : 0;
           return (
             <button key={t.key} onClick={() => go(t.key)} aria-current={on ? 'page' : undefined}
               className={cx('relative flex min-h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium transition', on ? 'text-fg' : 'text-muted')}>
               {on && <span aria-hidden="true" className="absolute top-0 h-0.5 w-8 rounded-full bg-accent" />}
               <span className="relative">
                 <Icon name={t.icon} size={22} strokeWidth={on ? 2.1 : 1.8} />
-                {!!n && <span className={cx('tabular absolute -right-2.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-bold leading-none', t.key === 'needs' || t.key === 'inbox' ? 'bg-accent text-accent-fg' : 'bg-bad text-surface')}>{n > 99 ? '99+' : n}</span>}
+                {!!n && <span className={cx('tabular absolute -right-2.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-bold leading-none', t.key === 'needs' || t.key === 'campaigns' ? 'bg-accent text-accent-fg' : 'bg-bad text-surface')}>{n > 99 ? '99+' : n}</span>}
               </span>
               {t.label}
             </button>
