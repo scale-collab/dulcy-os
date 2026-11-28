@@ -25,6 +25,7 @@ The engine builds lead lists and campaigns. It replaces the old n8n list workflo
 | # | Engine Action | What it does | Paid? | What you check |
 |---|---|---|---|---|
 | 0 | **Generate Filters** | Reads the list's ICP and client context and writes DiscoLike search filters (the old n8n "Generate filters"), checks the plan is big enough for the lead goal and widens it by itself if not. See section 2a. | Small (500 DiscoLike records = about $1, + 1 AI call; the size checks are free) | The filters and the size line in the message look right |
+| 0b | **Check TAM** (automatic in the campaign pipeline; also the button, any time) | Counts how many companies the saved filters match (DiscoLike's free count) and writes it to **TAM Check**, with a plain note when it is small for the size goal. In the campaign pipeline it runs by itself right after Generate Filters, before the sample (Alex, 2026-11-28). | Free | The TAM line on Source & ICP |
 | 1 | **Run Company Sample** | Pulls up to 100 companies with the filters and checks each one for fit. Shows how many companies match in total. | Yes (up to 100 companies) | Sample quality, then tick the sample approval box |
 | 2 | **Expand Companies** | Grows the approved sample to the **Expansion Target** (number of usable companies). Never pulls the same company twice. | Yes (per company) | Usable count, shortfall if DiscoLike runs out |
 | 2b | **Deep Review Companies** (optional, automatic) | DiscoGen web review of each company against your deep-review prompt. Fails are cut. **Runs by itself** after the sample (first 100) and after each expand (the rest) when "Use DiscoGen Deep Review" is ticked and a prompt is written; there is no separate button. | Yes | AI Company Review tab |
@@ -38,6 +39,10 @@ The engine builds lead lists and campaigns. It replaces the old n8n list workflo
 **Refit Companies** (any time, free): re-checks every saved company with the current profile, e.g. after you change the thesis. (Not on the Lead List Center screen.)
 
 **Check TAM** (any time, free): the TAM Finder on Source & ICP. Counts how many companies match the saved filters (DiscoLike's free count); the engine answers within about 30 seconds. Market size only, not a lead count.
+- **Automatic between the filters and the sample (Alex, 2026-11-28):** "The TAM should be run after the filters and before the 100 companies, to make sure of the filter size." In the campaign pipeline (Atlas's plans), once Generate Filters is done the engine runs Check TAM by itself (engine step `leadlist.tam`, "Check TAM" in HQ's stage history and the activity log), then presses Run Company Sample. It uses the same code as the button, so HQ and the Airtable TAM Finder show the answer the same way.
+- **The note** (TAM Check `notes`, shown under the TAM line in HQ) compares the count with the size goal Generate Filters used (count x 60% real vs companies needed), e.g. "TAM 1,240 companies (~744 real) — small; filters were widened as far as allowed. Goal ~7,500 companies (3,000 leads)." or "TAM 18,400 companies (~11,040 real) — big enough. ...".
+- **Never blocks:** if the count fails (DiscoLike down, rate limited, filters not countable), TAM Check says `error` with the reason and the sample starts anyway (the filter stage already widens a small plan). If the check has not finished after 15 minutes, the sample starts too.
+- **Free in every mode:** no credits; like the button it runs and writes TAM Check in dry run as well (it writes only that field). Nothing to switch on: it runs when the campaign pipeline does.
 
 **Restart Companies** (Company Review, free): start the company list over. The engine first backs up every company, contact and review of the list, then clears them and the sheet tabs, and resets the approvals, counts, verify and QA. Next step: run the first 100 companies again (free if the filters did not change). Emails already checked by MillionVerifier are never paid for again.
 
@@ -233,6 +238,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 
 ## 9. Change log
 
+- **2026-11-28 (Check TAM before the sample):** the campaign pipeline runs Check TAM (free count) right after Generate Filters and before the first 100 companies, writes it to TAM Check (same shape as the button) with a plain "small" note when needed, and never blocks on a failed count. New plan state `tam` ("Check TAM"), engine step `leadlist.tam`. See "Check TAM" in section 2.
 - **2026-11-28 (money needs Google sign-in):** `MONEY_REQUIRES_GOOGLE=on` (off by default) makes every owner money route need a Google sign-in session (Google 2-step); a password session gets "sign in with Google to see money" and a card with a sign-out-and-use-Google button. See "Money needs Google sign-in".
 - **2026-11-28 (HQ round 6):** Today's "emails sent this week" reads EmailBison (the Airtable Email Analytics table it read had no rows after 2026-08-14, so it said 0); Ada's brief has its detail back; Finances lists and edits every P/L sheet expense line (personal and company); Plaid reads saved balances by default and live ones only on Refresh live balance; Agent conversations shows real hand-offs. See "HQ round 6".
 - **2026-11-28:**
@@ -713,7 +719,7 @@ Production Stage becomes "Script Ready". Nothing is posted.
    - no data yet → first campaign.
    Writes one thesis (ICP, one pain, dream outcome, proof, structure) with **2 Email-1 angles**. Proof it can't find is written `UNKNOWN: ask Alex`, never made up.
 2. **Creates the Campaign and Lead List records** and presses **Generate Filters**.
-3. **Presses Run Company Sample** (first 100 companies, about $1) when the filters are done.
+3. **Checks the TAM** (free DiscoLike count of the saved filters, written to TAM Check with a note if it is small; Alex, 2026-11-28), then **presses Run Company Sample** (first 100 companies, about $1). A failed TAM count never stops the plan. See "Check TAM" in section 2.
 4. **Approval 1 in Slack:** plan + ICP + sample result (fit / not fit). ✅ = sample approved + **Expand Companies** pressed. ❌ = stops; nothing more is spent.
 
 5. **After ✅, two things run at once:**

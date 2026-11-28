@@ -295,7 +295,7 @@ export async function pressCampaignAction(at: HqAirtable, db: Db, cfg: Config, i
 
 // ---------- campaign plans (new campaigns) ----------
 /** Plan states where the plan is still being made before approval 1 (one open plan per client). */
-const OPEN_STATES = ['planning', 'filters', 'sample', 'approval1'];
+const OPEN_STATES = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 const ENDED = new Set(['rejected', 'copy_rejected', 'stuck', 'live']);
 /** States where Scribe may rewrite the copy (the client has not seen it yet). */
 const REWRITE_STATES = new Set(['expand', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected']);
@@ -531,7 +531,9 @@ export async function campaignCenterView(at: HqAirtable, db: Db, cfg: Config, id
 }
 
 // ---------- one lead list (the Lead List Center's record panel) ----------
-const tamOf = (raw: string) => { try { const x = JSON.parse(raw || '{}'); return x && typeof x === 'object' ? { status: String(x.status ?? ''), count: Number.isFinite(Number(x.count)) ? Number(x.count) : null, message: String(x.message ?? '').slice(0, 300), checkedAt: String(x.checkedAt ?? '') } : null; } catch { return null; } };
+const tamOf = (raw: string) => { try { const x = JSON.parse(raw || '{}'); return x && typeof x === 'object' ? { status: String(x.status ?? ''), count: Number.isFinite(Number(x.count)) ? Number(x.count) : null, message: String(x.message ?? '').slice(0, 300), checkedAt: String(x.checkedAt ?? ''),
+  // The pipeline's Check TAM (2026-11-28) adds one plain note, e.g. "TAM 1,240 companies (~744 real) — small; ...".
+  note: Array.isArray(x.notes) && typeof x.notes[0] === 'string' ? x.notes[0].slice(0, 300) : '' } : null; } catch { return null; } };
 /** The saved company filters in one plain line (e.g. "country: US · employee_range: 11-50"). Pure. */
 export function filtersLine(raw: string): string {
   if (!raw) return '';

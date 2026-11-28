@@ -89,7 +89,7 @@ export interface Step { key: StepKey; label: string; state: StepState; note: str
 
 /** campaign_plans states in plain words. */
 export const PLAN_LABEL: Record<string, string> = {
-  planning: 'Atlas is planning', filters: 'Filters', sample: 'Company sample', approval1: 'Waiting for your OK (plan)', expand: 'Expanding companies',
+  planning: 'Atlas is planning', filters: 'Filters', tam: 'Check TAM', sample: 'Company sample', approval1: 'Waiting for your OK (plan)', expand: 'Expanding companies',
   contacts_sample: 'Contact sample', approval_contacts: 'Waiting for your OK (contacts)', contacts: 'Finding contacts', verify: 'Verifying', enrich: 'Enrichment',
   enrich_prompt: 'Enrichment prompt', enrich_run: 'Enrichment', qa: 'List QA', approval2: 'Waiting for your OK (copy + list)', approval2_wait: 'Scribe rewriting the copy',
   client_review: 'Client review', client_approved: 'Client approved', spintax: 'Spintax', need_inboxes: 'Needs inboxes', building: 'Building', launching: 'Launching',

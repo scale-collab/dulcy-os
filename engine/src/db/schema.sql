@@ -256,7 +256,7 @@ CREATE TABLE IF NOT EXISTS cole_reviews (
 );
 
 -- Campaign creation (Atlas, 2026-11-25): one row per trigger (campaign past 60%, or a new client).
--- state: planning → filters → sample → approval1 → approved (→ part 2/3) | rejected | stuck
+-- state: planning → filters → tam (Check TAM, 2026-11-28) → sample → approval1 → approved (→ part 2/3) | rejected | stuck
 CREATE TABLE IF NOT EXISTS campaign_plans (
   id             SERIAL PRIMARY KEY,
   trigger_key    TEXT NOT NULL UNIQUE,

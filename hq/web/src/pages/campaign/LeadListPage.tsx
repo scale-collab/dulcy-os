@@ -87,7 +87,8 @@ export function LeadListPage({ id }: { id: string }) {
             <Row k="Targeting sentence (ICP)">{l.icp || <span className="text-warn">Not written yet (Lead List Center)</span>}</Row>
             {l.thesis && <Row k="Campaign thesis"><span className="whitespace-pre-line">{l.thesis}</span></Row>}
             <Row k="Company filters">{l.hasFilters ? l.filters : <span className="text-muted">Not generated yet</span>}</Row>
-            <Row k="TAM (free count)">{l.tam ? (l.tam.status === 'complete' && l.tam.count !== null ? `${num(l.tam.count)} companies match (checked ${slash(l.tam.checkedAt)})` : l.tam.status === 'requested' ? 'Counting…' : l.tam.message || l.tam.status) : 'Not checked'}</Row>
+            <Row k="TAM (free count)">{l.tam ? (l.tam.status === 'complete' && l.tam.count !== null ? `${num(l.tam.count)} companies match (checked ${slash(l.tam.checkedAt)})` : l.tam.status === 'requested' ? 'Counting…' : l.tam.message || l.tam.status) : 'Not checked'}
+              {l.tam?.note && l.tam.status !== 'requested' && <div className="mt-0.5 text-xs text-muted">{l.tam.note}</div>}</Row>
           </Card>
           {bar('source')}
         </div>
