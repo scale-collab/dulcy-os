@@ -13,7 +13,8 @@ Engine side only (the Inbox screens are a separate build). Guide: `engine/GUIDE.
    - captured: the row holds this reply (same reply id, or updated after it arrived);
    - missing: no row → created with the n8n intake's fields; Echo starts at once;
    - behind: the row missed the newest reply → Latest Reply, reply id, Last Email Sent By Prospect written;
-   - unmatched: no client (workspace not in Workspace IDs), no campaign, or campaign not in Airtable → listed, not written;
+   - untracked (Alex 2026-11-28): no campaign but a known client → the existing filter (automatic, bulk, then the n8n untracked intake's classifier: spam dropped) → written like that intake ("Untracked Reply"), shown in HQ under New replies;
+   - unmatched: no client (workspace not in Workspace IDs), or campaign not in Airtable → listed, not written;
    - skipped: bounces, automatic replies, newsletters (n8n handles or drops those on purpose); replies under 10 minutes old wait for n8n.
 4. Claims every write in Postgres first (`inbox_reconcile_items`), so a webhook run and the hourly sweep never write the same conversation twice. At most 50 creates + 50 updates a run.
 5. Reports: a row in `inbox_reconcile_runs`, an Activity Log row when it found something, and HQ `GET /hq/api/inbox/reconcile` (`line` = "N replies recovered today", `recovered`, `unmatched`, `lastRun`).

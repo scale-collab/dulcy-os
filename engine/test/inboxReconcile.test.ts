@@ -97,12 +97,20 @@ beforeEach(async () => {
 });
 
 const sleeps: number[] = [];
+/** A fake of the untracked filter (the n8n intake's classifier): "buy now" = spam, "tell me more" = interested, else not sure. */
+const classified: number[] = [];
+const fakeClassify = async (r: any) => {
+  classified.push(Number(r.id));
+  const t = String(r.text_body ?? '');
+  return /buy now|limited offer/i.test(t) ? 'Spam' as const : /tell me more|interested/i.test(t) ? 'Interested' as const : 'Not Sure' as const;
+};
 function deps(over: Partial<Parameters<typeof reconcileReplies>[1]> = {}) {
   return {
     at,
     workspaces: () => createBisonClient({ apiKey: KEY, baseUrl: bison.url }).listWorkspaces(),
     bison: (teamId: number) => createBisonClient({ apiKey: KEY, baseUrl: bison.url, teamId }),
     sleep: async (ms: number) => { sleeps.push(ms); },
+    classify: fakeClassify,
     ...over,
   };
 }
@@ -139,19 +147,21 @@ test('pure: the created row has the n8n intake fields; bounces and bulk mail are
 test('dry run: counts captured / missing / behind / unmatched / skipped; writes nothing to Airtable', { skip }, async () => {
   const r = await reconcileReplies(db, deps(), { live: false, paceMs: 0 });
   assert.deepEqual({ ws: r.workspaces, checked: r.checked, conv: r.conversations, captured: r.captured, missing: r.missing, behind: r.behind, unmatched: r.unmatched, skipped: r.skipped, tooNew: r.tooNew, created: r.created, updated: r.updated },
-    { ws: 2, checked: 15, conv: 14, captured: 6, missing: 2, behind: 1, unmatched: 3, skipped: 2, tooNew: 1, created: 0, updated: 0 });
+    { ws: 2, checked: 15, conv: 14, captured: 6, missing: 3, behind: 1, unmatched: 2, skipped: 2, tooNew: 1, created: 0, updated: 0 });
   assert.ok(!at.calls.some((c) => c.startsWith('create') || c.startsWith('update')), 'nothing written');
-  assert.deepEqual(r.unmatchedList.map((u) => u.why).sort(), ['campaign 777 is not in Airtable Campaigns', 'the reply has no campaign (an untracked reply)', 'workspace 9 (Unknown WS) is not in Airtable Workspace IDs']);
+  // Alex 2026-11-28: the untracked reply to a known client is not Unsorted any more (it would be written after the filter).
+  assert.deepEqual(r.unmatchedList.map((u) => u.why).sort(), ['campaign 777 is not in Airtable Campaigns', 'workspace 9 (Unknown WS) is not in Airtable Workspace IDs']);
+  assert.equal(classified.length, 0, 'a dry run never calls the filter (no Claude)');
   assert.ok(r.unmatchedList.every((u) => !/pat\d+@example/.test(u.from)), 'emails are masked in the list');
   // Bounded pages: the window ends on page 2, page 3 is never read.
   assert.ok(bison.calls.some((c) => c.includes('page=2')) && !bison.calls.some((c) => c.includes('page=3')));
   const items = (await db.query(`SELECT status, count(*)::int AS n FROM inbox_reconcile_items GROUP BY status ORDER BY status`)).rows;
-  assert.deepEqual(Object.fromEntries(items.map((x) => [x.status, x.n])), { skipped: 2, unmatched: 3, would_create: 2, would_update: 1 });
+  assert.deepEqual(Object.fromEntries(items.map((x) => [x.status, x.n])), { skipped: 2, unmatched: 2, would_create: 3, would_update: 1 });
 });
 
 test('live: missing rows created like the n8n intake, the behind row updated; a second run writes nothing', { skip }, async () => {
   const r = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
-  assert.equal(r.created, 2); assert.equal(r.updated, 1);
+  assert.equal(r.created, 3, 'two campaign replies + the untracked one (known client)'); assert.equal(r.updated, 1);
   const rows = Object.values(tables[EMAILS]);
   const lead11 = rows.filter((x) => x[XE.leadId] === 11);
   assert.equal(lead11.length, 1, 'one row per conversation');
@@ -162,19 +172,66 @@ test('live: missing rows created like the n8n intake, the behind row updated; a 
   assert.equal(behind[EF.replyId], '1003'); assert.equal(behind[EF.latestReply], 'Following up on my question.'); assert.equal(behind[EF.lastSent], 'Last Email Sent By Prospect');
   assert.ok(!rows.some((x) => [15, 16, 17, 19, 50].includes(Number(x[XE.leadId]))), 'automatic, bulk and unmatched replies get no row');
   // The fake sets Latest Reply Time the way Airtable does (last modified) for the next run.
-  for (const x of Object.values(tables[EMAILS])) if (x[EF.replyId] === '1001' || x[EF.replyId] === '1011' || x[EF.replyId] === '1003') x[EF.latestReplyAt] = new Date().toISOString();
+  for (const x of Object.values(tables[EMAILS])) if (['1001', '1011', '1003', '1006'].includes(String(x[EF.replyId]))) x[EF.latestReplyAt] = new Date().toISOString();
   at.calls.length = 0;
   const again = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
   assert.equal(again.created, 0); assert.equal(again.updated, 0); assert.equal(again.missing, 0); assert.equal(again.behind, 0);
-  assert.equal(again.unmatched, 3, 'still listed while they are unmatched');
+  assert.equal(again.unmatched, 2, 'still listed while they are unmatched');
   assert.ok(!at.calls.some((c) => c.startsWith('create') || c.startsWith('update')));
 });
 
 test('never twice: a conversation already recovered is not created again even if Airtable has not shown the row yet', { skip }, async () => {
   await db.query(`INSERT INTO inbox_reconcile_items (conv_key, team_id, reply_id, status) VALUES ('2:11:501', 2, 1001, 'created')`);
   const r = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
-  assert.equal(r.created, 1, 'only lead 20');
+  assert.equal(r.created, 2, 'only lead 20 and the untracked reply');
   assert.equal(Object.values(tables[EMAILS]).filter((x) => x[XE.leadId] === 11).length, 0);
+});
+
+test('untracked replies (Alex 2026-11-28): known client → written as "Untracked Reply" after the existing filter; spam, automatic and bulk never written; no client = unmatched; never judged twice', { skip }, async () => {
+  classified.length = 0;
+  const loose = (id: number, mins: number, over: Record<string, unknown>) => reply(id, 0, null, mins, { lead_id: null, lead: null, ...over });
+  bison.replies = {
+    2: [
+      loose(7001, 60, { from_name: 'Cara Colleague', from_email_address: 'cara@forward-example.test', text_body: 'Pat forwarded me your note. Tell me more about how it works.' }),
+      loose(7002, 61, { from_name: 'Promo Bot', from_email_address: 'deals@promo-example.test', text_body: 'Limited offer: buy now and save 50%' }),
+      loose(7003, 62, { from_email_address: 'away@ooo-example.test', automated_reply: true, text_body: 'I am away until Monday.' }),
+      loose(7004, 63, { from_email_address: 'news@letter-example.test', text_body: 'You are receiving this email because you subscribed to our newsletter.' }),
+      loose(7005, 64, { from_name: 'Sam Unsure', from_email_address: 'sam@who-example.test', text_body: 'Who is this?' }),
+    ],
+    9: [loose(7100, 65, { from_email_address: 'x@unknown-example.test', text_body: 'Tell me more' })],
+  };
+  tables[EMAILS] = {};
+  const r = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
+  const rows = Object.values(tables[EMAILS]);
+  assert.equal(rows.length, 2, 'the interested and the not-sure reply');
+  const cara = rows.find((x) => x[EF.leadEmail] === 'cara@forward-example.test')!;
+  assert.deepEqual([cara[EF.campaign], cara[EF.leadStatus], cara[EF.stage], cara[EF.workspace], cara[EF.lastSent], cara[EF.replyId]], ['Untracked Reply', 'Interested', 'New Interested', '2', 'Last Email Sent By Prospect', '7001']);
+  assert.deepEqual(cara[XE.clients], [WS_REC], 'the client is known: it goes to the Inbox, not Unsorted');
+  assert.equal(rows.find((x) => x[EF.leadEmail] === 'sam@who-example.test')![EF.leadStatus], undefined, 'not sure: no status, like the n8n intake');
+  assert.deepEqual(classified.sort(), [7001, 7002, 7005], 'automatic and bulk mail are filtered before the classifier');
+  assert.equal(r.created, 2); assert.equal(r.skipped, 3, 'spam, automatic, bulk');
+  assert.equal(r.unmatched, 1); assert.match(r.unmatchedList[0].why, /workspace 9/);
+  const items = (await db.query(`SELECT conv_key, status, why FROM inbox_reconcile_items`)).rows;
+  assert.ok(items.every((x) => !String(x.conv_key).includes('@') && !String(x.why).includes('@')), 'no email in the engine database');
+  assert.ok(items.some((x) => x.status === 'skipped' && /spam/.test(String(x.why))));
+  // Next run: nothing written again, and the spam is not judged again (no second call).
+  classified.length = 0;
+  for (const x of Object.values(tables[EMAILS])) x[EF.latestReplyAt] = minsAgo(55);
+  const again = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
+  assert.equal(again.created, 0); assert.equal(again.missing, 0);
+  assert.deepEqual(classified, [], 'nothing classified twice');
+  // Cara writes again: her row is behind and gets the newest message; an auto-reply from her later would not.
+  bison.replies[2].unshift(loose(7006, 30, { from_name: 'Cara Colleague', from_email_address: 'cara@forward-example.test', text_body: 'Can we talk Tuesday?' }));
+  const third = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
+  assert.equal(third.updated, 1); assert.equal(third.created, 0);
+  assert.deepEqual([cara[EF.replyId], cara[EF.latestReply]], ['7006', 'Can we talk Tuesday?']);
+  assert.equal(Object.values(tables[EMAILS]).length, 2, 'one row per untracked sender');
+});
+
+test('untracked replies: no filter available (no Claude key, live) → listed for a person, never written unfiltered', { skip }, async () => {
+  const r = await reconcileReplies(db, deps({ classify: undefined }), { live: true, paceMs: 0 });
+  assert.equal(r.created, 2, 'only the campaign replies');
+  assert.ok(r.unmatchedList.some((u) => /untracked filter is not available/.test(u.why)));
 });
 
 test('rate limits: one 429 waits and retries the page; two 429s skip only that workspace; reads are paced', { skip }, async () => {
@@ -182,7 +239,7 @@ test('rate limits: one 429 waits and retries the page; two 429s skip only that w
   bison.rateLimit = { 2: 1 };
   const r = await reconcileReplies(db, deps(), { live: false, paceMs: 250, backoffMs: 5000 });
   assert.equal(r.failed.length, 0);
-  assert.equal(r.missing, 2);
+  assert.equal(r.missing, 3);
   assert.ok(sleeps.includes(5000), 'backed off after the 429');
   assert.ok(sleeps.includes(250), 'paced between pages');
   bison.rateLimit = { 2: 2 };
@@ -193,7 +250,7 @@ test('rate limits: one 429 waits and retries the page; two 429s skip only that w
 
 test('caps: at most maxWrites rows written a run; the rest wait for the next run', { skip }, async () => {
   const r = await reconcileReplies(db, deps(), { live: true, paceMs: 0, maxWrites: 1 });
-  assert.equal(r.created, 1); assert.equal(r.capped, 1);
+  assert.equal(r.created, 1); assert.equal(r.capped, 2);
   assert.match(r.message, /left for the next run/);
 });
 
@@ -220,9 +277,9 @@ test('stage: dry run until inbox.reconcile is in LIVE_STAGES; runs + Activity Lo
     const dry = await enqueue(db, { kind: 'inbox.reconcile', recordId: 'inbox-reconcile', input: {}, dryRun: true, maxAttempts: 2, deadlineMs: 60_000 });
     const j = await settle(cfg(srv.url), Number(dry.job.id));
     assert.equal(j.status, 'succeeded', JSON.stringify(j.error));
-    assert.equal(j.result.dryRun, true); assert.equal(j.result.missing, 2); assert.equal(j.result.created, 0);
+    assert.equal(j.result.dryRun, true); assert.equal(j.result.missing, 3, 'the untracked reply to a known client counts as missing'); assert.equal(j.result.created, 0);
     let view = await reconcileView(db, { dryRun: true, liveStages: [] });
-    assert.equal(view.live, false); assert.match(view.line, /dry run/); assert.equal(view.unmatched.length, 3); assert.equal(view.lastRun!.dryRun, true);
+    assert.equal(view.live, false); assert.match(view.line, /dry run/); assert.equal(view.unmatched.length, 2); assert.equal(view.lastRun!.dryRun, true);
     assert.equal(Object.values(tables[ACTIVITY]).length, 1, 'a run that found something is logged');
     const live = cfg(srv.url, { liveStages: ['inbox.reconcile'] });
     const lj = await enqueue(db, { kind: 'inbox.reconcile', recordId: 'inbox-reconcile', input: {}, dryRun: false, maxAttempts: 2, deadlineMs: 60_000 });

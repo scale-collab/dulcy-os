@@ -111,8 +111,10 @@ export interface Thread { id: number; agent: string; askedBy: string; parentId: 
 /* ---------- Inbox (Step 3) ---------- */
 /** A thread's status (each thread has exactly one; the counts add up). */
 export type InboxTab = 'approve' | 'nodraft' | 'waiting' | 'booked' | 'handed' | 'closed';
-/** The full view's status filter: a status, every one that needs a reply, the Unsorted ones, or all. */
-export type InboxFilter = InboxTab | 'needs' | 'unsorted' | 'all';
+/** Alex's categories (2026-11-28, like the Airtable Inbox tabs): each thread is in exactly one; Unsorted = no client. */
+export type InboxCategory = 'meeting' | 'interested' | 'new' | 'followups' | 'won' | 'lost' | 'unsorted';
+/** The full view's filter: a category, Unsorted, everything, or (old links) a status. */
+export type InboxFilter = InboxCategory | 'all' | InboxTab | 'needs';
 export type InboxWhen = '' | 'today' | '7d' | '30d';
 /** A short status line written by the server: Problem → Data → Fix. */
 export interface Note { problem: string; data: string; fix: string }
@@ -128,14 +130,18 @@ export interface InboxRow {
   /** A pending draft with a booking link instead of two specific times. */
   linkDraft: { links: string[]; times: number; noTimesThen: boolean; askedForLink: boolean } | null;
   /** Round 8: the campaign, Unsorted ("needs a home"), the client still active, priority and the plain summary. */
-  campaign: string; home: '' | 'no-client' | 'no-campaign'; clientActive: boolean;
+  campaign: string; home: '' | 'no-client'; clientActive: boolean;
   priority: 1 | 2 | 3 | 4; priorityLabel: string; summary: { said: string; next: string }; echoNote: string;
+  /** 2026-11-28: the category, "No draft yet", an untracked reply, whether Echo drafts this type, Echo gave up (3 tries). */
+  category: InboxCategory; noDraft: boolean; untracked: boolean; echoDrafts: boolean; echoFailed: boolean;
 }
 export interface InboxList {
-  tab: InboxFilter; when: InboxWhen; client: string; rows: InboxRow[]; total: number; page: number; pages: number; counts: Record<InboxTab, number>;
-  /** Every status count adds up to the total; the client counts add up to the filter's total. */
-  check: { total: number; sum: number; ok: boolean; clientsSum: number; clientsTotal: number };
-  unsorted: { total: number; noClient: number; noCampaign: number };
+  tab: InboxFilter; nodraft: boolean; when: InboxWhen; client: string; rows: InboxRow[]; total: number; page: number; pages: number; counts: Record<InboxTab, number>;
+  /** Per category (they add up to the total) and "No draft yet" inside each. */
+  categories: Record<InboxCategory, number>; noDraftBy: Record<InboxCategory, number>;
+  /** Every category count adds up to the total; the client counts add up to the filter's total. */
+  check: { total: number; sum: number; ok: boolean; statusSum: number; clientsSum: number; clientsTotal: number };
+  unsorted: { total: number; noClient: number };
   truncated: boolean;
   clients: { key: string; name: string; count: number; active: boolean }[]; notes: Note[]; readAt: string;
   /** Every client with threads: its workspace record opens #/clients/<wsRec>/replier. */
@@ -161,6 +167,8 @@ export interface AppliedSettings {
 }
 export interface RewriteState {
   busy: boolean; busyDryRun: boolean; live: boolean; left: number;
+  /** Alex 2026-11-28: 5 per conversation per day, 30 per person per hour. */
+  leftThisHour?: number; perDay?: number; perHour?: number;
   last: { ask: string; by: string; at: string; outcome: 'done' | 'failed' | 'working' | 'unknown'; note: string } | null;
   quick: { key: string; label: string }[];
 }

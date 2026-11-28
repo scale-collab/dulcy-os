@@ -73,6 +73,12 @@ Opens by default for the owner (`#/inbox`, or `#/inbox/<status>[/<client>]`).
 3. **Unsorted includes "no campaign".** If many real replies have no campaign (manual "interested" marks), this bucket may be noisy. Say if it should be "no client" only.
 4. **Rewrite stays dry run** until `sean.draft` (and `sean.followup`) are live.
 
+## Alex's answers (2026-11-28) and what changed
+1. **Categories like Airtable:** All conversations is filtered by Meeting requested, Interested, New replies, Follow-ups, Won, Lost (+ Unsorted, Everything); each conversation in exactly one; "No draft yet" is a flag and a filter inside them. Details: `engine/GUIDE.md` → HQ Inbox → "Categories like Airtable".
+2. **Unsorted = no client only.** No campaign with a known client is a normal category. Untracked replies to a known client are New replies (after the existing filter).
+3. **Echo catch-up:** every run and at least hourly, all replies of the last 14 days with no draft; 3 failed runs → "Echo couldn't draft: <reason>" + Activity Log + Riley. `engine/GUIDE.md` → Echo → "Catch-up".
+4. **Rewrite limits confirmed:** 5 per conversation per day, 30 per person per hour; Josh may rewrite.
+
 ## Screenshots (fake data)
 
 Folder: `/tmp/claude-0/-home-user/db7020bc-dbef-5a56-b01f-97e50047dc04/scratchpad/inbox-shots/`. Each one comes at 1440 px (`desktop-…`) and 390 px (`phone-…`):

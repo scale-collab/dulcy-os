@@ -20,6 +20,7 @@ import { decisionsTick } from './decisions/loop.js';
 import { repliesTick } from './agents/replies.js';
 import { accountHealthIsOn, bounceIsOn, campaignsAreOn, coleIsOn, isInstant, ledgerCheckIsOn, reconcileIsOn, seanIsOn, sweepEveryMin, wonSyncIsOn } from './instant/jobs.js';
 import { planWork } from './instant/afterJob.js';
+import { catchUpEveryMin } from './agents/echoCatchUp.js';
 import { kick, registerLoop } from './instant/kick.js';
 import { trigger } from './instant/trigger.js';
 import { publish } from './instant/live.js';
@@ -115,14 +116,15 @@ export async function seanTick(db: Db, cfg: Config, now = Date.now()): Promise<n
   if (!seanIsOn(cfg)) return 0;
   const dryRun = cfg.dryRun && !cfg.liveStages.includes('sean.draft');
   let n = 0;
-  const every = sweepEveryMin(cfg, 'sean.draft');
+  // Echo's catch-up sweep (Alex 2026-11-28): at least hourly, whatever the backup / old timer setting says.
+  const every = catchUpEveryMin(sweepEveryMin(cfg, 'sean.draft'));
   if (every) {
     const def = STAGES['sean.draft'];
     const r = await enqueue(db, { kind: 'sean.draft', recordId: 'sean', input: {}, requestId: slotId(cfg, 'sean.draft', (s) => `sean:${s}`, every, now), dryRun, maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
     if (r.status === 'queued') n++;
   }
   // Follow-ups act when one is due (not on an event), so they keep a sweep; replies and sends also start them at once.
-  const fEvery = isInstant(cfg, 'sean.draft') ? cfg.seanFollowupEveryMin : every;
+  const fEvery = isInstant(cfg, 'sean.draft') ? cfg.seanFollowupEveryMin : sweepEveryMin(cfg, 'sean.draft');
   if (cfg.seanFollowupsOn && fEvery) {
     const fd = STAGES['sean.followup'];
     const slot = Math.floor(now / (fEvery * 60_000));

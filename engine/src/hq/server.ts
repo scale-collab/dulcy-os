@@ -36,7 +36,7 @@ import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk
 import { isNeedDay, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
 import { todayBlocks } from './today.js';
 import { workSummary } from './agentTasks.js';
-import { actOnThread, echoLive, listInbox, threadDetail } from './inbox.js';
+import { actOnThread, echoLive, listInbox, threadDetail, withEchoNotes } from './inbox.js';
 import { linkDraftsReport, redoLinkDrafts } from './inboxRedo.js';
 import { SF as REPLIER_FIELDS, calendarInvite, load as loadReplier, replierDetail, replierModeFor, saveReplier } from './replier.js';
 // Inbox engine (Alex 2026-11-28): the reply check's numbers, the AI replier settings check, Atlas's new-client setup.
@@ -622,7 +622,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Inbox (Step 3): every reply thread; Send / Send edited / Skip press the same buttons as the Decisions reply card.
       if (p === '/hq/api/inbox' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined }, db));
+        json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined, nodraft: sp.get('nodraft') === '1' }, db));
         return true;
       }
       // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.
@@ -654,6 +654,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (m && req.method === 'GET') {
         const t = await threadDetail(needAt(), m[1]);
         if (!t) { json(res, 404, { error: 'no such thread' }); return true; }
+        // Echo's run log and failed tries on this reply ("Echo couldn't draft: …").
+        [t.row] = await withEchoNotes(db, [t.row]);
         // Inbox redevelopment: who sent what, every draft version, the approval trail, the settings that applied.
         const extra = await threadExtras({ at: needAt(), db, cfg }, t, user);
         json(res, 200, { ...t, ...extra });

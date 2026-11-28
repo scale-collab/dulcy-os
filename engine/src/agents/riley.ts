@@ -20,6 +20,7 @@ import { logActivity } from '../activity.js';
 import { saveReport } from '../hq/reports.js';
 import { maskEmail } from '../verify/rules.js';
 import { fireAgent } from './fire.js';
+import { echoProblems } from './echoCatchUp.js';
 
 export const ISSUES = 'tblZvXQongRlV0vsl';
 export const IF = {
@@ -173,6 +174,8 @@ export const rileyCollectStage: Stage = async (ctx) => {
   const since = last ? new Date(last) : new Date(Date.now() - 24 * 3_600_000);
   const found = await engineProblems(ctx.db, since);
   found.push(...await hookProblems(ctx.db, since, !cfg.n8nApiKey));
+  // Echo catch-up (Alex 2026-11-28): replies Echo gave up on after 3 tries are a system problem for Riley too.
+  found.push(...await echoProblems(ctx.db, since));
   let n8nNote = '';
   if (cfg.n8nApiKey) { try { found.push(...await n8nProblems(cfg.n8nBaseUrl, cfg.n8nApiKey, since)); } catch (e) { n8nNote = ` (n8n not read: ${(e as Error).message})`; } }
   if (ctx.dryRun) return { message: `Would log ${found.length} problem(s) to System Issues (dry run)${n8nNote}` };

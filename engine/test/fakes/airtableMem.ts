@@ -10,6 +10,7 @@ const IDS: Record<string, string[]> = {
   'Workspace ID (Bison)': ['fldCjo0mB0snziNZQ'], lead_id: ['fldv66oGZQQ9Qscmb'], 'Workspace Record ID': ['fldBh0ugOqXpBy1I1'],
   Status: ['fldtrMYNj5kHZgtf2'], 'Emails Record': ['fldfFXcrX5ZoGbVkp'], Name: ['fld48x6Yg3v6RP30W'],
   ID: ['fldxSETE3D66RyWRH'], 'EmailBison Direct Campaign ID': ['fldpwHUDMMDeXORek'], 'EmailBison Generic Campaign ID': ['fld6h6ZPDeu2cgdTe'],
+  reply_message_id: ['fldvARFWnr4H2wC8V'], 'Leads Email': ['fldVkWkLFCGP9O1Aw'], 'Campaign Name': ['fldEv7oM5BJPKJpiR'],
 };
 const plain = (v: unknown): string => (Array.isArray(v) ? plain(v[0]) : v && typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : v === undefined || v === null ? '' : String(v));
 

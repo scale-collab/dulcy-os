@@ -902,3 +902,21 @@ CREATE TABLE IF NOT EXISTS hq_draft_events (
 );
 CREATE INDEX IF NOT EXISTS hq_draft_events_rec ON hq_draft_events (email_record, id);
 CREATE INDEX IF NOT EXISTS hq_draft_events_asks ON hq_draft_events (kind, created_at DESC);
+
+-- Echo catch-up (Alex 2026-11-28: "a reply that failed today gets drafted next run"). One row per prospect reply
+-- (Emails record + reply time) Echo tried and failed to draft. Each Echo run counts one try (the same job never twice);
+-- at 3 tries Echo stops retrying it (gave_up_at), the Inbox says "Echo couldn't draft: <reason>", and the Activity Log +
+-- Riley (riley.collect → System Issues) are told once (reported_at). A draft that works removes the row. No prospect data.
+CREATE TABLE IF NOT EXISTS echo_draft_failures (
+  email_record  TEXT NOT NULL,
+  reply_at      TEXT NOT NULL,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  last_error    TEXT NOT NULL DEFAULT '',
+  last_job      BIGINT,
+  gave_up_at    TIMESTAMPTZ,
+  reported_at   TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (email_record, reply_at)
+);
+CREATE INDEX IF NOT EXISTS echo_draft_failures_gave_up ON echo_draft_failures (gave_up_at);

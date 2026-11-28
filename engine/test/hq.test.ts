@@ -1200,7 +1200,7 @@ test('inbox API: counts per tab, client chips and filter, follow-up dates, notes
   const r = await call('GET', '/hq/api/inbox', { cookie });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.counts, { approve: 2, nodraft: 1, waiting: 1, booked: 1, handed: 1, closed: 1 });
-  assert.deepEqual(r.body.check, { total: 7, sum: 7, ok: true, clientsSum: 2, clientsTotal: 2 }, 'every thread read is in one status');
+  assert.deepEqual(r.body.check, { total: 7, sum: 7, ok: true, statusSum: 7, clientsSum: 2, clientsTotal: 2 }, 'every thread read is in one status (and one category)');
   assert.equal(r.body.tab, 'approve');
   assert.deepEqual(r.body.rows.map((x: any) => x.id), ['recEMAIL000000002', 'recEMAIL000000001'], 'newest first');
   const [bob, jane] = r.body.rows;
