@@ -1,12 +1,14 @@
 import type { Db } from './db/pool.js';
 import type { Config } from './config.js';
-import { claim, fail, finish, renewLease, snooze, type Job } from './queue.js';
+import { claim, fail, finish, onEnqueued, renewLease, snooze, type Job } from './queue.js';
 import { JobContext } from './context.js';
 import { STAGES } from './stages/index.js';
 import { NeedsReviewError, PermanentError, WaitError } from './errors.js';
 import { alert, logEvent } from './log.js';
 import { logJobOutcome } from './activity.js';
-import { afterJob } from './instant/afterJob.js';
+import { afterJob, BRIDGE_KINDS } from './instant/afterJob.js';
+import { kick } from './instant/kick.js';
+import { publishJob } from './instant/live.js';
 
 /** Run one job if there is one. Returns true when a job was processed. */
 export async function runOnce(db: Db, cfg: Config): Promise<boolean> {
@@ -30,6 +32,10 @@ async function runJob(db: Db, cfg: Config, job: Job): Promise<void> {
     await afterJob(db, cfg, job, 'failed');
     return;
   }
+  // Started (2026-11-28): "Running" goes on the Lead List / Campaign record now, not on the bridge's next
+  // tick, and open HQ pages show it (instant/live.ts).
+  if (BRIDGE_KINDS.test(job.kind)) void kick('airtable.bridge');
+  publishJob(job, 'start');
   // Keep the lease alive while the stage runs.
   const renew = setInterval(() => { void renewLease(db, job.id, cfg.workerId, cfg.leaseMs); }, Math.max(1000, cfg.leaseMs / 3));
   try {
@@ -70,11 +76,25 @@ function notify(cfg: Config, job: Job, outcome: string, msg: string) {
   return alert(cfg.slackWebhookUrl, `:warning: Lead engine job ${job.id} (${job.kind}, record ${job.record_id}) ${outcome}: ${msg}`);
 }
 
-/** Loop forever, idling briefly when the queue is empty. */
+/**
+ * Idle wait: up to `ms`, or until a job is queued in this process (an HQ press, a webhook, a job's
+ * follow-up), so the next job starts at once, not on the next 2-second look (2026-11-28).
+ */
+export function idle(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    let off = () => {};
+    const done = () => { clearTimeout(t); off(); signal?.removeEventListener('abort', done); resolve(); };
+    const t = setTimeout(done, ms);
+    off = onEnqueued(done);
+    signal?.addEventListener('abort', done);
+  });
+}
+
+/** Loop forever, idling briefly when the queue is empty (woken at once when a job is queued). */
 export async function workLoop(db: Db, cfg: Config, signal: AbortSignal): Promise<void> {
   while (!signal.aborted) {
     let did = false;
     try { did = await runOnce(db, cfg); } catch (e) { console.error(JSON.stringify({ level: 'error', message: 'worker loop error', err: String(e) })); }
-    if (!did) await new Promise((r) => setTimeout(r, 2000));
+    if (!did) await idle(2000, signal);
   }
 }

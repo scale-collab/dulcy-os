@@ -17,6 +17,7 @@ import { PlanCard } from './Plans';
 import { CampaignCenterSection } from './CenterParity';
 import { CompactActions, num, rate, slash, slashTime, Tabs } from './shared';
 import type { AutomationR2 } from '../../api';
+import { useLive, useLiveUp } from '../../live';
 
 type Tab = 'overview' | 'copy' | 'sequence' | 'settings' | 'list' | 'senders' | 'variants' | 'plan' | 'history' | 'more';
 // Center parity (2026-11-28): Sequence, Settings, Variants and More are the Airtable Campaign Center's
@@ -40,12 +41,20 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
     api<CampaignCenterR2>(`/campaigns/${encodeURIComponent(id)}/center`).then(setCenter).catch(() => setCenter(null));
   }, [id]);
   useEffect(load, [load]);
-  // While the engine works on a press, look again every 15 seconds.
+  // Updates by itself (Alex 2026-11-28): live, the moment the engine starts, moves or finishes a press on this
+  // campaign or one of its lists (GET /hq/api/events). The look every 60 s stays as a backup (every 15 s while
+  // the engine works on a press and the live stream is down), only while the page is visible.
+  useLive(['campaign', 'leadlist', 'decisions'], load, { id, idTopics: ['campaign'], fallbackMs: 0, delayMs: 1_000 });
+  const liveUp = useLiveUp();
+  const busy = !!center?.automation.locked;
   useEffect(() => {
-    if (!center?.automation.locked) return;
-    const timer = window.setInterval(() => api<CampaignCenterR2>(`/campaigns/${encodeURIComponent(id)}/center`).then(setCenter).catch(() => undefined), 15_000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (busy && !liveUp) api<CampaignCenterR2>(`/campaigns/${encodeURIComponent(id)}/center`).then(setCenter).catch(() => undefined);
+      else load();
+    }, busy && !liveUp ? 15_000 : 60_000);
     return () => window.clearInterval(timer);
-  }, [center?.automation.locked, id]);
+  }, [busy, liveUp, id, load]);
   const back = <BackLink label="Campaign Center" onClick={() => go(`campaigns${d?.campaign.clientKey ? `/all/${encodeURIComponent(d.campaign.clientKey)}` : ''}`)} />;
   if (error) return <>{back}<ErrorBox error={error} retry={load} /></>;
   if (!d) return <>{back}<PageSkeleton kind="list" /></>;

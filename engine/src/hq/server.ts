@@ -74,6 +74,9 @@ import { personalRoute, plaidFor } from './plaid.js';
 import { planTurn, runTurn, speakMessage, turnBodyLimit, voiceProvider, voiceState, type VoiceProvider } from './voice.js';
 // Agents start instantly (Alex 2026-11-28): an HQ action that makes work ready starts that work now.
 import { hqInstant } from '../instant/hq.js';
+// Live updates (Alex 2026-11-28): GET /hq/api/events, caches dropped on a change, writes tell the open pages.
+import { eventsRoute, publishWrite, registerHqCaches } from './live.js';
+import { publish } from '../instant/live.js';
 import { connectionsView } from './connections.js';
 
 export interface HqDeps {
@@ -237,6 +240,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const pushSender: PushSender = deps.pushSender ?? webPushSender();
   const takeModel: TakeModel | null = deps.coleTakeModel !== undefined ? deps.coleTakeModel : defaultTakeModel(cfg);
   const voice: VoiceProvider = deps.voice ?? voiceProvider(cfg, deps.fetchImpl);
+  registerHqCaches();
 
   return async function handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
     const host = hostOf(req);
@@ -362,6 +366,16 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       const lock = owner ? moneyLock(cfg, user) : null;
       if (lock && isMoneyRoute(p)) { json(res, 403, { error: MONEY_GOOGLE_ERROR, moneyLock: lock }); return true; }
       const seesMoney = owner && !lock;
+      // A write that worked tells the open HQ pages what changed and drops those caches (hq/live.ts).
+      if (write && !p.startsWith('/hq/api/portal/')) res.on('finish', () => { if (res.statusCode < 300) publishWrite(p); });
+
+      // ---- Live updates: one Server-Sent Events stream per open tab (hq/live.ts). EventSource cannot send
+      // the view-as header, so "view as member" comes as ?view=member (a downgrade only, as viewAs). ----
+      if (p === '/hq/api/events' && req.method === 'GET') {
+        const as = viewAs(signedIn, url.searchParams.get('view') === 'member' ? 'member' : req.headers[VIEW_HEADER]).user;
+        eventsRoute(db, cfg, req, res, as, SECURITY_HEADERS);
+        return true;
+      }
 
       // ---- Client portal (Step 4): read only; the client is the session's, never the URL's ----
       if (p.startsWith('/hq/api/portal/')) {
@@ -377,9 +391,20 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         }
         const r = await portalWrite(needAt(), db, user, sub, await readJson(req, 60_000));
         json(res, r.status, r.body);
+        // A client's answer on a campaign: the pipeline reads it now (not on its 5-minute sweep); HQ pages reload.
+        if (r.status < 300 && /^\/campaign\//.test(sub)) { publish(['campaign', 'needs']); await hqInstant(db, cfg, 'review'); }
         return true;
       }
 
+      // Badges (live updates): the menu counts, read when a change arrives on a page that does not show them.
+      if (p === '/hq/api/badges' && req.method === 'GET') {
+        const a = needAt();
+        const decisions = await pendingDecisions(a);
+        const piles = groupByPile(decisions, owner);
+        const [needs, inbox] = await Promise.all([loadNeeds(db, a, user, { decisions, extras: needExtras(db, a) }), listInbox(a, {}).catch(() => null)]);
+        json(res, 200, { decisions: pilesFor(owner).reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}) });
+        return true;
+      }
       if (p === '/hq/api/me' && req.method === 'GET') { json(res, 200, { user: publicUser(user), google: googleOn(cfg), ...(owner ? { signups: await pendingCount(db) } : {}), ...(viewing ? { viewing: 'member' } : {}), ...(lock ? { moneyLock: lock } : {}) }); return true; }
 
       // ---- Phone notifications (2026-11-27): key, settings, devices, test, presence (push.ts pushRoute) ----

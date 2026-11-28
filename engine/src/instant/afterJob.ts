@@ -5,8 +5,9 @@
 //                                              and Atlas / Scribe start the plan or copy it made ready
 //   • a bounce check wrote new numbers       → Atlas's to-do list (atlas.tasks) and the pipeline's 60% trigger
 //   • any job ended                          → its queued rerun (an event that came in while it ran)
-// Once the Airtable / Slack webhooks are set up, the bridge and the Decisions loop are kicked too, so a
-// job's result shows in Airtable and its new decision card goes to Slack right away.
+// The bridge and the Decisions loop are kicked after every job (always, webhooks set up or not), so a
+// job's result shows in Airtable and its new decision card goes to Slack right away; open HQ pages are
+// told at the same time (instant/live.ts).
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { Job } from '../queue.js';
@@ -14,7 +15,8 @@ import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { consumeRerun, trigger } from './trigger.js';
 import { kick } from './kick.js';
-import { atlasTasksOn, campaignsAreOn, isInstant, seanIsOn } from './jobs.js';
+import { atlasTasksOn, campaignsAreOn, seanIsOn } from './jobs.js';
+import { publishJob } from './live.js';
 import { ownerOf, recordHandoff } from '../hq/handoffs.js';
 
 export type JobOutcome = 'succeeded' | 'failed' | 'needs_review' | 'retrying' | 'waiting';
@@ -24,6 +26,8 @@ export const BRIDGE_KINDS = /^(leadlist\.|campaign\.(build|topup|launch|pause|se
 /** Steps the campaign pipeline waits on. */
 export const PIPELINE_FEEDERS = /^(leadlist\.|campaign\.(build|topup|launch|plan_approved|contacts_approved|copy_approved)$|atlas\.plan$|scribe\.copy$|bounce\.check$)/;
 const SENT = new Set(['reply.send', 'decision.send_reply', 'calendar.book']);
+/** Plan steps that press an Engine button in Airtable (the bridge picks the press up, so it is kicked right after). */
+export const PRESSES = /^(campaign\.(pipeline|plan_approved|contacts_approved|copy_approved)|atlas\.plan)$/;
 
 /** Atlas plans and Scribe copy that are ready to write (one of each at a time, one Claude call each). */
 export async function planWork(db: Db, cfg: Config): Promise<number> {
@@ -68,19 +72,28 @@ export async function afterJob(db: Db, cfg: Config, job: Pick<Job, 'id' | 'kind'
     if ((outcome === 'failed' || outcome === 'needs_review') && !job.kind.startsWith('riley.') && cfg.rileyOn) await go('riley.collect', 'riley-collect', `job ${job.id} (${job.kind}) ${outcome}`);
     if (outcome === 'succeeded' && SENT.has(job.kind) && seanIsOn(cfg) && cfg.seanFollowupsOn) await go('sean.followup', 'sean-followup', `${job.kind} ${job.id} sent`);
     if (outcome === 'succeeded' && job.kind === 'bounce.check' && atlasTasksOn(cfg)) await go('atlas.tasks', 'atlas-tasks', `bounce check ${job.id} wrote campaign numbers`);
-    if (outcome === 'succeeded' && campaignsAreOn(cfg)) {
-      if (job.kind === 'campaign.pipeline' || job.kind === 'campaign.plan_approved' || job.kind === 'atlas.plan') { const n = await planWork(db, cfg); if (n) out.push(`plan-work:${n}`); }
+    if (ended && campaignsAreOn(cfg)) {
+      if (outcome === 'succeeded' && (job.kind === 'campaign.pipeline' || job.kind === 'campaign.plan_approved' || job.kind === 'atlas.plan')) { const n = await planWork(db, cfg); if (n) out.push(`plan-work:${n}`); }
+      // A failed step too (2026-11-28): the pipeline marks that plan stuck now, so it shows in HQ at once.
       if (PIPELINE_FEEDERS.test(job.kind)) {
         // A list / campaign step: let the bridge write its result to Airtable first (the pipeline reads it there).
-        if (BRIDGE_KINDS.test(job.kind) && isInstant(cfg, 'airtable.bridge')) {
+        // Always (Alex 2026-11-28, "did this really take nine minutes?"): the bridge's own timer is 30 s, but
+        // the pipeline read the step before the bridge wrote it and then waited for its next sweep.
+        if (BRIDGE_KINDS.test(job.kind)) {
           void kick('airtable.bridge').then(() => trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `${job.kind} ${job.id} done` })).catch(() => undefined);
           out.push('campaign.pipeline:after-bridge'); bridgeKicked = true;
         } else await go('campaign.pipeline', 'campaign-pipeline', `${job.kind} ${job.id} done`);
       }
     }
-    // Write-backs: the bridge (job progress/result on the record) and the Decisions loop (result line, new cards).
-    if (!bridgeKicked && BRIDGE_KINDS.test(job.kind) && isInstant(cfg, 'airtable.bridge')) { void kick('airtable.bridge'); out.push('kick:airtable.bridge'); }
-    if (ended && isInstant(cfg, 'decisions.loop')) { void kick('decisions.loop'); out.push('kick:decisions.loop'); }
+    // Write-backs, always (Alex 2026-11-28: "as soon as something finishes it writes back"). Both are
+    // in-process loops, so a kick is always safe, whether or not their webhook source is set up:
+    //   - the bridge: this job's progress / result on its Lead List or Campaign record, and the button a
+    //     plan step just pressed (Generate Filters, Run Company Sample, Expand, Find Contacts, Build, Launch);
+    //   - the Decisions loop: the result line of the card that started this job, and the new cards it made.
+    if (!bridgeKicked && (BRIDGE_KINDS.test(job.kind) || (outcome === 'succeeded' && PRESSES.test(job.kind)))) { void kick('airtable.bridge'); out.push('kick:airtable.bridge'); }
+    if (ended) { void kick('decisions.loop'); out.push('kick:decisions.loop'); }
+    // Open HQ pages that show this job reload now (GET /hq/api/events); its caches are dropped first.
+    if (outcome !== 'retrying') publishJob(job);
   } catch (e) {
     console.error(JSON.stringify({ level: 'error', message: 'after-job triggers failed', job: job.id, kind: job.kind, err: String(e) }));
   }

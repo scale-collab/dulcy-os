@@ -564,3 +564,34 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
     }
   }
 }
+
+// ---------- Waits on someone outside the engine (2026-11-28: "as soon as something finishes it writes back") ----------
+/**
+ * Plan states that wait on a change the engine does not make itself: the client's answer in the portal (or the
+ * 48-hour auto-approve), the spintax workflow (n8n), the inboxes Alex picks on the Campaign. No webhook tells the
+ * engine about these while the Airtable source is left as is, so the Airtable bridge (its 30-second loop, which
+ * reads Airtable anyway) looks at just these campaigns and starts the pipeline the moment one of them changes,
+ * instead of the pipeline's 5-minute sweep.
+ */
+export const EXTERNAL_WAITS = ['client_review', 'spintax', 'need_inboxes'] as const;
+
+/** true when a plan that was already waiting shows something new (a plan that just started waiting is not a change). */
+export function waitsChanged(prev: string, next: string): boolean {
+  const lines = (t: string) => new Map(t.split('\n').filter(Boolean).map((l) => [l.split('|')[0], l] as const));
+  const a = lines(prev);
+  return [...lines(next)].some(([id, l]) => a.has(id) && a.get(id) !== l);
+}
+
+/** A short fingerprint of what those campaigns show now ('' = no plan waits on anyone). One Airtable read, capped at 50 campaigns. */
+export async function externalWaitPrint(db: Db, at: Pick<AirtableClient, 'list'>): Promise<string> {
+  const rows = (await db.query(`SELECT id, state, campaign_rec FROM campaign_plans WHERE state = ANY($1) AND campaign_rec IS NOT NULL ORDER BY id LIMIT 50`, [[...EXTERNAL_WAITS]])).rows as { id: number; state: string; campaign_rec: string }[];
+  const ids = [...new Set(rows.map((r) => r.campaign_rec).filter((x) => /^rec[A-Za-z0-9]{14}$/.test(x)))];
+  if (!ids.length) return '';
+  const recs = await at.list(CAMPAIGNS, `OR(${ids.map((id) => `RECORD_ID()='${id}'`).join(',')})`, [CC.workflow, CC.clientFeedback, CX.status, CX.processing, CX.accounts], 50);
+  const byId = new Map(recs.map((r) => [r.id, r]));
+  return rows.map((r) => {
+    const f = byId.get(r.campaign_rec)?.fields ?? {};
+    return [r.id, r.state, val(f[CC.workflow]), val(f[CC.clientFeedback]).slice(0, 200), val(f[CX.status]), val(f[CX.processing]), linkIds(f[CX.accounts]).length].join('|');
+  }).join('\n');
+}
+

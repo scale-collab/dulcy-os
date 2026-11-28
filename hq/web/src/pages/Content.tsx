@@ -22,6 +22,7 @@ import ContentResource from './content/ContentResource';
 import { DecideButtons, GammaBlock, Head, Notes, dateOnly, day, shortLabel } from './content/shared';
 import { RunButton } from './content/ContentActions';
 import { AddIdea, ChannelPicker, ContentSettings } from './content/ContentCenterParts';
+import { useLive } from '../live';
 
 const VIEWS = [
   { key: 'needs', label: 'Needs you', short: 'Needs' },
@@ -47,6 +48,7 @@ export default function Content({ a, b, c }: { a?: string; b?: string; c?: strin
     api<ContentCenterView>(`/content${q ? `?${q}` : ''}`).then((x) => { setD(x); setCount('content', x.counts.total); }).catch((e) => setError(e.message)).finally(() => setBusy(false));
   }, [history]);
   useEffect(() => load(), [load]);
+  useLive(['content'], load, { delayMs: 1_500 });
 
   const fri = d?.friday;
   const kicker = fri ? `Recording ${dateOnly(fri.date)} · ${fri.channels.map((x) => `${x.label} ${x.ready}/${x.target} ready`).join(' · ')}` : 'Alex Woung and Alex Woung Raw';

@@ -374,8 +374,8 @@ export const STAGE_AFTER: Record<string, string> = {
 };
 const stageRank = (x: string) => STAGE_ORDER.indexOf(x);
 
-/** Step 4: write progress and results of every job the bridge queued, once per change. */
-export async function syncResults(db: Db, at: AirtableClient): Promise<number> {
+/** Step 4: write progress and results of every job the bridge queued, once per change. `touched` gets the records written. */
+export async function syncResults(db: Db, at: AirtableClient, touched?: string[]): Promise<number> {
   const r = await db.query(
     `SELECT a.job_id, a.record_id, a.action, a.written, a.target_table, a.target_record, a.parent_record, a.output, a.press, a.campaign_record,
             j.kind, j.status, j.progress, j.error, j.result, j.dry_run, j.attempts
@@ -388,6 +388,7 @@ export async function syncResults(db: Db, at: AirtableClient): Promise<number> {
     const live = state === 'Running' && j.progress ? String(j.progress) : '';
     const key = `${state}|${waiting ? j.progress : live}`;
     if (key === j.written) continue;
+    touched?.push(...[j.record_id, j.target_record, j.campaign_record, j.parent_record].filter(Boolean));
     if (j.target_table === CAMPAIGNS) {
       // Build Campaign (from the Lead List or the campaign) vs the other Campaign Center buttons.
       if (j.action === 'Build Campaign') await syncCampaignJob(db, at, j, state, key);
@@ -466,7 +467,7 @@ export async function tamAnswer(disco: Pick<DiscoLikeClient, 'count'>, snap: { r
 }
 
 /** Answer every requested TAM check. A rate limit leaves it requested for the next tick. */
-export async function pollTam(cfg: Config, at: AirtableClient, disco: Pick<DiscoLikeClient, 'count'> = createDiscoLikeClient({ apiKey: cfg.discoLikeApiKey, baseUrl: cfg.discoLikeBaseUrl })): Promise<number> {
+export async function pollTam(cfg: Config, at: AirtableClient, disco: Pick<DiscoLikeClient, 'count'> = createDiscoLikeClient({ apiKey: cfg.discoLikeApiKey, baseUrl: cfg.discoLikeBaseUrl }), touched?: string[]): Promise<number> {
   const recs = await at.list(LEAD_LISTS, TAM_FORMULA, [F.tamCheck]);
   let answered = 0;
   for (const rec of recs) {
@@ -479,16 +480,20 @@ export async function pollTam(cfg: Config, at: AirtableClient, disco: Pick<Disco
       throw e;
     }
     await at.update(LEAD_LISTS, rec.id, { [F.tamCheck]: JSON.stringify(out) });
+    touched?.push(rec.id);
     answered++;
   }
   return answered;
 }
 
-/** One bridge tick: results first (cheap), then new button presses (Lead Lists, then Campaigns), then TAM checks (free). */
-export async function bridgeTick(db: Db, cfg: Config, at: AirtableClient): Promise<{ queued: number; wrote: number; tam: number }> {
-  const wrote = await syncResults(db, at);
+/**
+ * One bridge tick: results first (cheap), then new button presses (Lead Lists, then Campaigns), then TAM checks (free).
+ * `touched` gets the Lead List / Campaign records it wrote (HQ reloads those pages: instant/live.ts).
+ */
+export async function bridgeTick(db: Db, cfg: Config, at: AirtableClient, touched?: string[]): Promise<{ queued: number; wrote: number; tam: number }> {
+  const wrote = await syncResults(db, at, touched);
   const queued = await pollActions(db, cfg, at) + await pollCampaignActions(db, cfg, at);
-  const tam = await pollTam(cfg, at);
+  const tam = await pollTam(cfg, at, undefined, touched);
   return { queued, wrote, tam };
 }
 

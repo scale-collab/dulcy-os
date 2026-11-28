@@ -12,6 +12,7 @@ import { ActionBar, AutomationStatus, num, slash, slashTime, Tabs } from './shar
 import { ListCenterSection } from './CenterParity';
 import { FilterView } from './FilterView';
 import { Readable, ThesisView } from '../../readable';
+import { useLive, useLiveUp } from '../../live';
 
 type Tab = 'overview' | 'source' | 'companies' | 'contacts' | 'verification' | 'enrichment' | 'qa';
 const TABS: { key: Tab; label: string }[] = [
@@ -26,11 +27,16 @@ export function LeadListPage({ id }: { id: string }) {
   const [tab, setTab] = useState<Tab>('overview');
   const load = useCallback(() => { setError(''); api<LeadListDetailR2>(`/campaigns/lists/${encodeURIComponent(id)}`).then(setD).catch((e) => setError(e.message)); }, [id]);
   useEffect(load, [load]);
+  // Updates by itself (Alex 2026-11-28: "does it not update automatically?"): live, the moment a step of
+  // this list starts, moves or finishes (GET /hq/api/events). The look every 60 s stays as a backup
+  // (every 15 s while a step or a TAM count runs and the live stream is down); only while the page is visible.
+  useLive(['leadlist'], load, { id, fallbackMs: 0, delayMs: 500 });
+  const liveUp = useLiveUp();
+  const busy = !!d?.list.automation.locked || d?.list.tam?.status === 'requested';
   useEffect(() => {
-    if (!d?.list.automation.locked) return;
-    const timer = window.setInterval(load, 15_000);
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') load(); }, busy && !liveUp ? 15_000 : 60_000);
     return () => window.clearInterval(timer);
-  }, [d?.list.automation.locked, load]);
+  }, [busy, liveUp, load]);
   const back = <BackLink label="Lead List Center" onClick={() => go(`campaigns/lists${d?.list.clientKey ? `/${encodeURIComponent(d.list.clientKey)}` : ''}`)} />;
   if (error) return <>{back}<ErrorBox error={error} retry={load} /></>;
   if (!d) return <>{back}<PageSkeleton kind="list" /></>;
