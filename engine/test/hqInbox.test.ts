@@ -156,7 +156,7 @@ test('Echo redo: who can be redone, by which stage, and the extra instruction', 
   assert.match(redoBlock({ ...base, lastSentByUs: true }), /already answered/);
   assert.equal(redoBlock({ ...base, kind: 'followup', lastSentByUs: true }), '', 'a follow-up always follows our own email');
   assert.match(redoBlock({ ...base, pressed: 'Approve Draft' }), /already pressed/);
-  assert.match(redoBlock({ ...base, tab: 'skipped' }), /not waiting/);
+  assert.match(redoBlock({ ...base, tab: 'closed' }), /not waiting/);
   const f = (over: Record<string, unknown> = {}) => ({ [RA.state]: 'Needs Approval', [RA.humanAction]: 'None', [EF.lastSent]: 'Last Email Sent By Prospect', [RA.policy]: '{}', ...over });
   assert.equal(redoProblem(f(), 'reply'), '');
   assert.match(redoProblem(f({ [RA.state]: 'Sent' }), 'reply'), /not waiting/);

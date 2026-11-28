@@ -43,6 +43,10 @@ import { SF as REPLIER_FIELDS, calendarInvite, load as loadReplier, replierDetai
 import { replierCheck, replierCheckAll } from './replierCheck.js';
 import { reconcileView } from '../agents/reconcile.js';
 import { requestDraft, setupState } from '../agents/replierSetup.js';
+import { inboxQueue } from './inboxQueue.js';
+import { askRewrite } from './inboxRewrite.js';
+import { threadExtras } from './inboxThread.js';
+import { recordDraftEvent } from './draftHistory.js';
 import { campaignDetail, listCampaigns, listLeadLists } from './campaigns.js';
 import { howOfRows, parityRoutes, round2Campaigns } from './campaignRoutes.js';
 import { senderIndex } from './sendingAccounts.js';
@@ -618,7 +622,12 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Inbox (Step 3): every reply thread; Send / Send edited / Skip press the same buttons as the Decisions reply card.
       if (p === '/hq/api/inbox' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1' }));
+        json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined }, db));
+        return true;
+      }
+      // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.
+      if (p === '/hq/api/inbox/queue' && req.method === 'GET') {
+        json(res, 200, await inboxQueue(needAt(), db, { client: url.searchParams.get('client') ?? undefined, refresh: url.searchParams.get('refresh') === '1' }));
         return true;
       }
       // Inbox round (2026-11-28): old drafts with a booking link (read only) + "Have Echo redo it", and Echo live.
@@ -645,16 +654,26 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (m && req.method === 'GET') {
         const t = await threadDetail(needAt(), m[1]);
         if (!t) { json(res, 404, { error: 'no such thread' }); return true; }
-        const replier = await replierModeFor({ at: needAt(), cfg }, t.row.wsRec).catch(() => null);
-        json(res, 200, { ...t, replier });
+        // Inbox redevelopment: who sent what, every draft version, the approval trail, the settings that applied.
+        const extra = await threadExtras({ at: needAt(), db, cfg }, t, user);
+        json(res, 200, { ...t, ...extra });
         return true;
       }
       if (m && req.method === 'POST') {
         const b = await readJson(req, 50_000);
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
         const r = await actOnThread(needAt(), m[1], b.verdict, user.name, owner, typeof b.text === 'string' ? b.text : undefined);
-        json(res, r.status, r.error ? { error: r.error } : { ok: true, status: r.result });
+        // Who pressed what goes in the draft history before the answer (the thread page reads it next).
+        if (!r.error) await recordDraftEvent(db, { rec: m[1], kind: b.verdict === 'reject' ? 'skipped' : r.result === 'Approved (edited)' ? 'edit_sent' : 'sent', by: user.name, role: user.role, text: r.sent ?? '' });
+        json(res, r.status, r.error ? { error: r.error, ...(r.placeholders ? { placeholders: r.placeholders } : {}) } : { ok: true, status: r.result });
         if (!r.error) await hqInstant(db, cfg, 'decision');
+        return true;
+      }
+      // "Ask Echo to rewrite" (Inbox redevelopment): one Echo redraft of this draft with the person's change. Nothing is sent.
+      m = p.match(/^\/hq\/api\/inbox\/(rec[A-Za-z0-9]{14})\/rewrite$/);
+      if (m && req.method === 'POST') {
+        const r = await askRewrite(needAt(), db, cfg, user, m[1], await readJson(req, 5_000));
+        json(res, r.status, r.error ? { error: r.error } : { ok: true, jobId: r.jobId, dryRun: r.dryRun, ask: r.ask });
         return true;
       }
       // Round 2 deliverability (Alex 2026-11-27): bulk limits preview; round 3: Buy (purchase request) and inbox cost. Owner only.

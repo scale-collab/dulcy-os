@@ -109,7 +109,11 @@ export interface UserEvent { id: number; actor: string; action: string; target: 
 export interface Thread { id: number; agent: string; askedBy: string; parentId: number | null; title: string; updated?: string; messages?: number }
 
 /* ---------- Inbox (Step 3) ---------- */
-export type InboxTab = 'approve' | 'waiting' | 'booked' | 'handed' | 'skipped';
+/** A thread's status (each thread has exactly one; the counts add up). */
+export type InboxTab = 'approve' | 'nodraft' | 'waiting' | 'booked' | 'handed' | 'closed';
+/** The full view's status filter: a status, every one that needs a reply, the Unsorted ones, or all. */
+export type InboxFilter = InboxTab | 'needs' | 'unsorted' | 'all';
+export type InboxWhen = '' | 'today' | '7d' | '30d';
 /** A short status line written by the server: Problem → Data → Fix. */
 export interface Note { problem: string; data: string; fix: string }
 export interface InboxRow {
@@ -123,10 +127,17 @@ export interface InboxRow {
   kind: 'reply' | 'followup'; lastSentByUs: boolean;
   /** A pending draft with a booking link instead of two specific times. */
   linkDraft: { links: string[]; times: number; noTimesThen: boolean; askedForLink: boolean } | null;
+  /** Round 8: the campaign, Unsorted ("needs a home"), the client still active, priority and the plain summary. */
+  campaign: string; home: '' | 'no-client' | 'no-campaign'; clientActive: boolean;
+  priority: 1 | 2 | 3 | 4; priorityLabel: string; summary: { said: string; next: string }; echoNote: string;
 }
 export interface InboxList {
-  tab: InboxTab; client: string; rows: InboxRow[]; total: number; page: number; pages: number; counts: Record<InboxTab, number>;
-  clients: { key: string; name: string; count: number }[]; notes: Note[]; readAt: string;
+  tab: InboxFilter; when: InboxWhen; client: string; rows: InboxRow[]; total: number; page: number; pages: number; counts: Record<InboxTab, number>;
+  /** Every status count adds up to the total; the client counts add up to the filter's total. */
+  check: { total: number; sum: number; ok: boolean; clientsSum: number; clientsTotal: number };
+  unsorted: { total: number; noClient: number; noCampaign: number };
+  truncated: boolean;
+  clients: { key: string; name: string; count: number; active: boolean }[]; notes: Note[]; readAt: string;
   /** Every client with threads: its workspace record opens #/clients/<wsRec>/replier. */
   replierClients: { key: string; name: string; wsRec: string }[];
   /** Pending drafts with a booking link (the "Old drafts with a link" filter). */
@@ -137,12 +148,36 @@ export interface InboxMsg { who: 'them' | 'us' | 'unknown'; head: string; body: 
 export interface ThreadMsg {
   who: 'them' | 'us' | 'unknown'; name: string; email: string; at: string; body: string; quoted: string;
   kind: 'sequence' | 'reply' | 'message'; step: number | null; stepFrom: 'copy' | 'order' | null; latest: boolean;
+  /** Who sent one of ours: "AI auto", "Josh (VA)", "Alex", "Campaign" ('' = not known). */
+  by?: string;
+}
+export interface DraftVersion { n: number; text: string; who: string; at: string; how: 'echo' | 'rewrite' | 'edited' | 'sent' | 'now'; ask: string }
+export interface TrailItem { at: string; who: string; what: string; tone: 'echo' | 'person' | 'sent' | 'skip' | 'fail' | 'plain' }
+export interface AppliedSettings {
+  found: boolean; clientId: string; clientName: string; rulesLine: string; mode: ReplierMode | null;
+  defaultMode: string; minConfidence: number | null; maxAuto: number | null; alwaysReview: string[]; replyTypes: string[];
+  tone: string; length: string; handoff: string; enabled: boolean | null; officeHours: string; calendar: string;
+  echoConfidence: number | null; why: string; auto: boolean; thisTypeAlwaysReview: boolean;
+}
+export interface RewriteState {
+  busy: boolean; busyDryRun: boolean; live: boolean; left: number;
+  last: { ask: string; by: string; at: string; outcome: 'done' | 'failed' | 'working' | 'unknown'; note: string } | null;
+  quick: { key: string; label: string }[];
+}
+export interface InboxQueue {
+  client: string; items: InboxRow[]; noDraft: InboxRow[]; sending: number; byPriority: Record<1 | 2 | 3 | 4, number>;
+  caughtUp: boolean; clients: { key: string; name: string; count: number; active: boolean }[]; unsorted: number; truncated: boolean; readAt: string;
 }
 export interface ReplierMode { mode: 'off' | 'draft-only' | 'approval' | 'auto'; label: string; why: string; lines: string[]; clientId: string; clientName: string; found: boolean }
 export interface InboxThread {
   row: InboxRow; subject: string; campaign: string; latest: string; messages: InboxMsg[]; timeline: ThreadMsg[]; stepsFromCopy: boolean; draft: string; reason: string; question: string;
   offeredTimes: string[]; bookingLinks: string[]; threadUrl: string; decisionId: string; canAct: boolean; canEdit: boolean; sentAt: string; dueAt: string; notes: Note[];
   replier: ReplierMode | null;
+  /** Round 8: the lead's record, Echo's send check, the last edit that went out, the history and the settings. */
+  lead?: { status: string; stage: string; dnc: boolean; lastSentBy: string };
+  policy?: { confidence: number | null; auto: boolean; why: string; action: string };
+  customReply?: string; updatedAt?: string;
+  versions?: DraftVersion[]; trail?: TrailItem[]; settings?: AppliedSettings; ourInbox?: { name: string; email: string } | null; rewrite?: RewriteState;
 }
 export interface LinkDraftRow {
   id: string; prospect: string; company: string; client: string; clientKey: string; wsRec: string; at: string; kind: 'reply' | 'followup';

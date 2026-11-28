@@ -5,6 +5,11 @@
 //   Tabs: To approve (State Needs Approval, follow-ups included) · Waiting on prospect (we wrote
 //   last, a follow-up is Scheduled) · Booked · Handed to client (Client Handling / Reply Ownership
 //   Handoff) · Skipped. One Airtable read for everyone, kept 60 seconds.
+// Inbox redevelopment (Alex 2026-11-28: "we don't lose any conversations"): every thread read has
+// exactly one status, so the status counts add up to the total: needs reply (approve = Echo's draft is
+// ready, nodraft = the prospect wrote and no draft yet), waiting on prospect, booked, handed to client,
+// closed (skipped, lost). A thread with no client or no campaign is also flagged "needs a home"
+// (Unsorted), whatever its status. Per-client counts (with "No client") add up to the total too.
 import type { AirtableRecord } from '../providers/airtable.js';
 import { EMAILS, EF, RA, val, wsRecordOf } from '../agents/emailsFields.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
@@ -12,39 +17,68 @@ import { shortClient } from '../agents/ada.js';
 import { clientKey } from './clients.js';
 import { decide, decideRefusal, replyButtons, type HqAirtable, type Verdict } from './decisions.js';
 import { bookingOf, bookedLine } from '../agents/booking.js';
+import { findPlaceholders, placeholderProblem } from '../agents/placeholders.js';
 import { buildTimeline, stepCopies, type StepCopy, type ThreadMsg } from './thread.js';
 import type { Db } from '../db/pool.js';
+import { priorityOf, summaryOf, PRIORITY_LABEL, type Priority, type Summary } from './inboxSummary.js';
 
 export const WORKSPACES = 'tblcjRBGJEWh5KgOt';
 /** Emails fields only the Inbox reads (kept here so Echo's own read lists stay as they are). */
 export const XF = { meetingBookedAt: 'fld7kOIDWTVycZtdA', callBookedAt: 'fldTFmYUnIXPxgJQS' } as const;
-export const TABS = ['approve', 'waiting', 'booked', 'handed', 'skipped'] as const;
+export const TABS = ['approve', 'nodraft', 'waiting', 'booked', 'handed', 'closed'] as const;
 export type InboxTab = (typeof TABS)[number];
 export const INBOX_CACHE_MS = 60_000;
 export const PAGE_SIZE = 50;
 const BOOKED = ['Booked Meeting', 'Completed Meeting', 'Closed Deal'];
+const LOST = ['Closed -- Not Moving Forward', 'Lost'];
+/** Reply types Echo drafts for every client (the same list as waitingFormula): a new one with no draft = needs reply. */
+const DRAFTED_INTENTS = ['Interested', 'Info Request', 'Meeting Request', 'Cost Objection', 'Process Objection'];
+const DRAFTED_STATUS = ['Interested', 'Meeting Request', 'Info Request', 'Information Request'];
+/** The Airtable read stops here; at the limit the page says the list may be incomplete. */
+export const INBOX_READ_LIMIT = 3000;
 
 const READ = [...new Set([EF.leadEmail, EF.leadName, EF.company, EF.subject, EF.latestReply, EF.latestReplyAt, EF.lastSent, EF.leadStatus, EF.stage,
   EF.workspace, EF.campaign, EF.replyUuid, EF.clientHandling, EF.dnc, RA.state, RA.intent, RA.draft, RA.policy, RA.humanAction, RA.wsRecord, RA.clients,
-  RA.ownership, RA.seanReason, RA.seanInput, RA.dueAt, RA.followupType, RA.sentAt, RA.updatedAt, RA.lastError, XF.meetingBookedAt, XF.callBookedAt])];
+  RA.ownership, RA.seanReason, RA.seanInput, RA.dueAt, RA.followupType, RA.sentAt, RA.updatedAt, RA.lastError, XF.meetingBookedAt, XF.callBookedAt, EF.dnc])];
 
-/** The rows any tab can show (bounded: booked 60 days, handed and skipped 30 days). */
+/** The rows any tab can show (bounded: booked 60 days, handed and closed 30 days, no draft yet 14 days). */
 export function inboxFormula(): string {
   const recent = (d: number) => `IS_AFTER({Latest Reply Time},DATEADD(NOW(),-${d},'days'))`;
+  const any = (field: string, vals: string[]) => `OR(${vals.map((v) => `{${field}}='${v}'`).join(',')})`;
+  // The prospect wrote last on an interested-type thread Dulcy owns and Echo has no pending draft for it.
+  const noDraft = `AND({Last Email Sent}='Last Email Sent By Prospect',NOT({DNC}),NOT({Client Handling}),{Reply Ownership}!='Handoff',${recent(14)},`
+    + `OR(${any('Lead Status', DRAFTED_STATUS)},${any('Dulcy Reply Agent Intent', DRAFTED_INTENTS)}),`
+    + `NOT(${any('Pipeline Stage', [...BOOKED, ...LOST])}),{Dulcy Reply Agent State}!='Needs Approval',`
+    + `OR({Dulcy Reply Agent State}!='Skipped',IS_AFTER({Latest Reply Time},{Dulcy Reply Agent Updated At})))`;
   return `OR({Dulcy Reply Agent State}='Needs Approval',`
     + `AND({Dulcy Reply Agent State}='Scheduled',{Last Email Sent}='Last Email Sent By Dulcy'),`
     + `AND(OR(${BOOKED.map((s) => `{Pipeline Stage}='${s}'`).join(',')},{Meeting Booked At}!=''),OR(${recent(60)},IS_AFTER({Meeting Booked At},DATEADD(NOW(),-60,'days')))),`
     + `AND(OR({Client Handling},{Reply Ownership}='Handoff'),${recent(30)}),`
-    + `AND({Dulcy Reply Agent State}='Skipped',${recent(30)}))`;
+    + `AND(OR({Dulcy Reply Agent State}='Skipped',${any('Pipeline Stage', LOST)}),${recent(30)}),`
+    + `${noDraft})`;
 }
 
-/** Which tab a thread belongs to (null = none). To approve wins; then booked, handed, skipped, waiting. Pure. */
+/** An interested-type thread (the types Echo drafts for every client). Pure. */
+export function draftedType(f: Record<string, unknown>): boolean {
+  return DRAFTED_INTENTS.includes(val(f[RA.intent])) || DRAFTED_STATUS.includes(val(f[EF.leadStatus]));
+}
+
+/**
+ * Which status a thread is in (null = none). To approve wins; then booked, handed, closed (lost), no
+ * draft yet (the prospect wrote last on an interested-type thread: someone must answer), closed
+ * (skipped), waiting. Pure.
+ */
 export function tabOf(f: Record<string, unknown>): InboxTab | null {
   const state = val(f[RA.state]);
   if (state === 'Needs Approval') return 'approve';
   if (BOOKED.includes(val(f[EF.stage])) || val(f[XF.meetingBookedAt])) return 'booked';
   if (f[EF.clientHandling] === true || val(f[RA.ownership]) === 'Handoff') return 'handed';
-  if (state === 'Skipped') return 'skipped';
+  if (LOST.includes(val(f[EF.stage]))) return 'closed';
+  const theyWroteLast = val(f[EF.lastSent]) === 'Last Email Sent By Prospect';
+  // A skipped thread the prospect wrote to again (after the skip) needs a reply again.
+  const newerThanSkip = state === 'Skipped' && !!val(f[RA.updatedAt]) && val(f[EF.latestReplyAt]) > val(f[RA.updatedAt]);
+  if (theyWroteLast && f[EF.dnc] !== true && draftedType(f) && (state !== 'Skipped' || newerThanSkip)) return 'nodraft';
+  if (state === 'Skipped') return 'closed';
   if (state === 'Scheduled' && val(f[EF.lastSent]) === 'Last Email Sent By Dulcy') return 'waiting';
   return null;
 }
@@ -124,13 +158,26 @@ export interface InboxRow {
   lastSentByUs: boolean;
   /** A pending draft that offers a booking link instead of two specific times (null = fine). */
   linkDraft: LinkDraft | null;
+  /** Inbox redevelopment: the campaign the reply came from ('' = none). */
+  campaign: string;
+  /** Needs a home (Unsorted): no client matched, or no campaign ('' = it has a home). */
+  home: '' | 'no-client' | 'no-campaign';
+  /** The client is not active any more (its threads still show; never lost). */
+  clientActive: boolean;
+  /** Biggest first in the VA queue (1 wants to talk … 4 other) and its plain label. */
+  priority: Priority; priorityLabel: string;
+  /** Plain English: what the prospect said, and what happens next. */
+  summary: Summary;
+  /** Why a "no draft yet" thread has none (Echo's run log): '' = Echo has not looked yet. */
+  echoNote: string;
 }
 export interface Note { problem: string; data: string; fix: string }
 
-export interface WorkspaceName { rec: Map<string, string>; bison: Map<string, string> }
+export interface WorkspaceName { rec: Map<string, string>; bison: Map<string, string>; /** Client keys with an Active workspace (undefined = not read: every client counts as active). */ active?: Set<string> }
 export async function workspaceNames(at: Pick<HqAirtable, 'list'>): Promise<WorkspaceName> {
-  const ws = await at.list(WORKSPACES, `{Name}!=''`, ['ID', 'Name'], 300, { byName: true }).catch(() => [] as AirtableRecord[]);
-  return { rec: new Map(ws.map((w) => [w.id, val(w.fields.Name)])), bison: new Map(ws.filter((w) => val(w.fields.ID)).map((w) => [val(w.fields.ID), val(w.fields.Name)])) };
+  const ws = await at.list(WORKSPACES, `{Name}!=''`, ['ID', 'Name', 'Status'], 300, { byName: true }).catch(() => [] as AirtableRecord[]);
+  const active = new Set(ws.filter((w) => val(w.fields.Status) === 'Active').map((w) => clientKey(val(w.fields.Name))));
+  return { rec: new Map(ws.map((w) => [w.id, val(w.fields.Name)])), bison: new Map(ws.filter((w) => val(w.fields.ID)).map((w) => [val(w.fields.ID), val(w.fields.Name)])), ...(ws.length ? { active } : {}) };
 }
 
 /** One Emails row → an Inbox row (null = not in any tab). Pure. */
@@ -144,39 +191,52 @@ export function toRow(r: AirtableRecord, names: WorkspaceName, any = false): Inb
   const draft = val(f[RA.draft]);
   const kind = p.kind === 'followup';
   const booking = bookingOf(p);
+  const key = wsName ? clientKey(wsName) : '';
+  const intent = val(f[RA.intent]) || val(f[EF.leadStatus]);
+  const pressed = ['', 'None'].includes(val(f[RA.humanAction])) ? '' : val(f[RA.humanAction]);
+  const booksAt = booking?.status === 'pending' ? booking.label : '';
+  const theySaid = oneLine(String(p.they_said ?? '') || val(f[EF.latestReply]));
+  const bookingLink = tab === 'approve' && bookingLinks(draft, String(p.calendarEvidence?.link ?? '')).length > 0;
+  const followupN = kind ? Number(p.followupNumber) || 1 : 0, followupType = kind ? String(p.followupType ?? '') : '';
+  const nextFollowUp = tab === 'waiting' ? val(f[RA.dueAt]) || null : null;
+  const priority = priorityOf({ intent, kind: kind ? 'followup' : 'reply', booksAt });
+  const offered: string[] = Array.isArray(p.calendarEvidence?.times) ? p.calendarEvidence.times.map(String).filter(Boolean) : [];
+  const gap = /\[GAP|\{\{/.test(draft);
   return {
+    campaign: val(f[EF.campaign]), home: !wsName ? 'no-client' : !val(f[EF.campaign]) ? 'no-campaign' : '', clientActive: !key || !names.active || names.active.has(key),
+    priority, priorityLabel: PRIORITY_LABEL[priority], echoNote: '',
+    summary: summaryOf({ intent, theySaid, kind: kind ? 'followup' : 'reply', followup: followupN, followupType, status: tab, booksAt, bookedLine: bookedLine(booking), gap, question: val(f[RA.seanInput]), offered, bookingLink, nextFollowUp, pressed, hasDraft: !!draft }),
     id: r.id, tab, prospect: val(f[EF.leadName]) || val(f[EF.leadEmail]) || 'Unknown prospect', email: val(f[EF.leadEmail]), company: val(f[EF.company]),
-    client: wsName ? shortClient(wsName) : (val(f[EF.workspace]) ? `Workspace ${val(f[EF.workspace])}` : 'UNKNOWN client'), clientKey: wsName ? clientKey(wsName) : '', wsRec,
-    intent: val(f[RA.intent]) || val(f[EF.leadStatus]), at: val(f[EF.latestReplyAt]),
-    theySaid: oneLine(String(p.they_said ?? '') || val(f[EF.latestReply])),
-    followup: kind ? Number(p.followupNumber) || 1 : 0, followupType: kind ? String(p.followupType ?? '') : '',
-    nextFollowUp: tab === 'waiting' ? val(f[RA.dueAt]) || null : null,
+    client: wsName ? shortClient(wsName) : (val(f[EF.workspace]) ? `Workspace ${val(f[EF.workspace])}` : 'UNKNOWN client'), clientKey: key, wsRec,
+    intent, at: val(f[EF.latestReplyAt]), theySaid, followup: followupN, followupType, nextFollowUp,
     bookedAt: val(f[XF.meetingBookedAt]) || val(f[XF.callBookedAt]),
-    state: val(f[RA.state]), pressed: ['', 'None'].includes(val(f[RA.humanAction])) ? '' : val(f[RA.humanAction]), error: val(f[RA.lastError]),
-    bookingLink: tab === 'approve' && bookingLinks(draft, String(p.calendarEvidence?.link ?? '')).length > 0, gap: /\[GAP|\{\{/.test(draft),
+    state: val(f[RA.state]), pressed, error: val(f[RA.lastError]), bookingLink, gap,
     bookedLine: bookedLine(booking), bookedUrl: booking?.status === 'booked' ? String(booking.meetLink || booking.htmlLink || '') : '',
-    booksAt: booking?.status === 'pending' ? booking.label : '',
+    booksAt,
     kind: kind ? 'followup' : 'reply', lastSentByUs: val(f[EF.lastSent]) === 'Last Email Sent By Dulcy',
     linkDraft: tab === 'approve' ? linkDraftOf(draft, p, val(f[EF.latestReply])) : null,
   };
 }
 
+const newest = (a: InboxRow, b: InboxRow) => b.at.localeCompare(a.at);
 const SORT: Record<InboxTab, (a: InboxRow, b: InboxRow) => number> = {
-  approve: (a, b) => b.at.localeCompare(a.at),
+  approve: newest,
+  // No draft yet: the longest waiting first (replies are answered within 1 hour, RULES 2026-11-25).
+  nodraft: (a, b) => a.at.localeCompare(b.at),
   waiting: (a, b) => String(a.nextFollowUp ?? '9').localeCompare(String(b.nextFollowUp ?? '9')),
   booked: (a, b) => (b.bookedAt || b.at).localeCompare(a.bookedAt || a.at),
-  handed: (a, b) => b.at.localeCompare(a.at),
-  skipped: (a, b) => b.at.localeCompare(a.at),
+  handed: newest,
+  closed: newest,
 };
 
-interface Source { rows: InboxRow[]; readAt: string }
+interface Source { rows: InboxRow[]; readAt: string; /** The read hit INBOX_READ_LIMIT: there may be more threads than shown. */ truncated: boolean }
 let cache: { at: number; data: Promise<Source> } | null = null;
 export function _resetInboxCache() { cache = null; }
 export function cachedInbox(at: HqAirtable, refresh = false, now = Date.now()): Promise<Source> {
   if (cache && now - cache.at < (refresh ? 10_000 : INBOX_CACHE_MS)) return cache.data;
   const data = (async () => {
-    const [recs, names] = await Promise.all([at.list(EMAILS, inboxFormula(), READ, 3000), workspaceNames(at)]);
-    return { rows: recs.map((r) => toRow(r, names)).filter((x): x is InboxRow => !!x), readAt: new Date().toISOString() };
+    const [recs, names] = await Promise.all([at.list(EMAILS, inboxFormula(), READ, INBOX_READ_LIMIT), workspaceNames(at)]);
+    return { rows: recs.map((r) => toRow(r, names)).filter((x): x is InboxRow => !!x), readAt: new Date().toISOString(), truncated: recs.length >= INBOX_READ_LIMIT };
   })();
   cache = { at: now, data };
   data.catch(() => { if (cache?.data === data) cache = null; });
@@ -199,25 +259,92 @@ export function inboxNotes(tab: InboxTab, rows: InboxRow[], now = Date.now()): N
   return out;
 }
 
-/** GET /inbox: one tab, optional client filter and search, 50 a page, counts per tab and per client. */
-export async function listInbox(at: HqAirtable, q: { tab?: string; client?: string; page?: number; q?: string; refresh?: boolean }) {
+/** The status filter of the full view: one status, all that need a reply, the Unsorted ones, or everything. */
+export const FILTERS = ['needs', ...TABS, 'unsorted', 'all'] as const;
+export type InboxFilter = (typeof FILTERS)[number];
+/** The date filter: the prospect's latest message today (New York), in the last 7 / 30 days, or any time. */
+export const WHENS = ['', 'today', '7d', '30d'] as const;
+export type InboxWhen = (typeof WHENS)[number];
+const nyDay = (t: string | number) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+/** Does a row fit the date filter? Rows with no time fit only "any time". Pure. */
+export function inWhen(at: string, when: InboxWhen, now = Date.now()): boolean {
+  if (!when) return true;
+  const t = Date.parse(at);
+  if (!Number.isFinite(t)) return false;
+  if (when === 'today') return nyDay(t) === nyDay(now);
+  return t >= now - (when === '7d' ? 7 : 30) * 86_400_000;
+}
+/** Does a row fit the status filter? Pure. */
+export const inFilter = (r: Pick<InboxRow, 'tab' | 'home'>, f: InboxFilter) => f === 'all' || (f === 'needs' ? r.tab === 'approve' || r.tab === 'nodraft' : f === 'unsorted' ? !!r.home : r.tab === f);
+/** Old links (#/inbox/skipped) still work: Skipped is part of Closed now. */
+export const filterOf = (t: string | undefined): InboxFilter => (t === 'skipped' ? 'closed' : (FILTERS as readonly string[]).includes(t ?? '') ? (t as InboxFilter) : 'approve');
+/** The client filter: a client key, '_none' (no client matched) or '_inactive' (clients no longer active). Pure. */
+export const inClient = (r: Pick<InboxRow, 'clientKey' | 'clientActive'>, c: string) => !c || (c === '_none' ? !r.clientKey : c === '_inactive' ? !!r.clientKey && !r.clientActive : r.clientKey === c);
+
+/**
+ * "No draft yet" threads, with Echo's own run log (sean_drafts) for that exact reply: the client's
+ * settings leave it to the client → Handed (with why); a dry run or a refused write → say so. Returns
+ * new rows (the cached ones are shared).
+ */
+export async function withEchoNotes(db: Db | undefined, rows: InboxRow[]): Promise<InboxRow[]> {
+  const ids = rows.filter((r) => r.tab === 'nodraft').map((r) => r.id);
+  if (!db || !ids.length) return rows;
+  const log = (await db.query(`SELECT email_record, reply_at, action, reason FROM sean_drafts WHERE email_record = ANY($1)`, [ids]).catch(() => ({ rows: [] as any[] }))).rows;
+  const by = new Map(log.map((x: any) => [`${x.email_record}|${x.reply_at}`, x]));
+  return rows.map((r) => {
+    if (r.tab !== 'nodraft') return r;
+    const x: any = by.get(`${r.id}|${r.at}`);
+    if (!x) return r;
+    const why = String(x.reason ?? '').slice(0, 200);
+    if (x.action === 'client_off') return { ...r, tab: 'handed', echoNote: why || 'Left to the client (AI replier settings)', summary: { ...r.summary, next: 'The client answers this one (their AI replier settings); Dulcy does not send here.' } };
+    if (x.action === 'dry_run') return { ...r, echoNote: 'Echo ran in dry run (sean.draft is not live): no draft was written' };
+    return { ...r, echoNote: `Echo looked at it (${String(x.action)}) but no draft is on the thread${why ? `: ${why}` : ''}` };
+  });
+}
+
+/** Per client (with "No client"), counts adding up to the rows given; active clients first. Pure. */
+export function clientCounts(rows: InboxRow[]): { key: string; name: string; count: number; active: boolean }[] {
+  const m = new Map<string, { key: string; name: string; count: number; active: boolean }>();
+  for (const r of rows) {
+    const key = r.clientKey || '_none';
+    const c = m.get(key) ?? { key, name: r.clientKey ? r.client : 'No client', count: 0, active: r.clientKey ? r.clientActive : true };
+    c.count++; m.set(key, c);
+  }
+  return [...m.values()].sort((a, b) => Number(a.key === '_none') - Number(b.key === '_none') || Number(b.active) - Number(a.active) || b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/** GET /inbox: one status filter, client and date filters, search, 50 a page, counts that add up. */
+export async function listInbox(at: HqAirtable, q: { tab?: string; client?: string; page?: number; q?: string; refresh?: boolean; when?: string }, db?: Db) {
   const src = await cachedInbox(at, q.refresh);
-  const tab: InboxTab = (TABS as readonly string[]).includes(q.tab ?? '') ? (q.tab as InboxTab) : 'approve';
-  const client = String(q.client ?? '').trim();
+  const all = await withEchoNotes(db, src.rows);
+  const filter = filterOf(q.tab);
+  const tab: InboxTab = (TABS as readonly string[]).includes(filter) ? (filter as InboxTab) : 'approve';
+  const when: InboxWhen = (WHENS as readonly string[]).includes(q.when ?? '') ? (q.when as InboxWhen) : '';
+  const client = String(q.client ?? '').trim().slice(0, 80);
   const needle = String(q.q ?? '').trim().toLowerCase().slice(0, 100);
-  const forClient = src.rows.filter((r) => !client || r.clientKey === client);
+  const dated = all.filter((r) => inWhen(r.at, when));
+  const forClient = dated.filter((r) => inClient(r, client));
   const counts = Object.fromEntries(TABS.map((t) => [t, forClient.filter((r) => r.tab === t).length])) as Record<InboxTab, number>;
-  const inTab = src.rows.filter((r) => r.tab === tab);
-  const clients = [...inTab.reduce((m, r) => { if (r.clientKey) { const c = m.get(r.clientKey) ?? { key: r.clientKey, name: r.client, count: 0 }; c.count++; m.set(r.clientKey, c); } return m; }, new Map<string, { key: string; name: string; count: number }>()).values()]
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  const rows = forClient.filter((r) => r.tab === tab && (!needle || `${r.prospect} ${r.email} ${r.company} ${r.theySaid}`.toLowerCase().includes(needle))).sort(SORT[tab]);
+  // The status counts add up to the total, and the client counts add up too (Alex: "we don't lose any conversations").
+  const sum = TABS.reduce((n, t) => n + counts[t], 0);
+  const inFilterRows = dated.filter((r) => inFilter(r, filter));
+  const clients = clientCounts(inFilterRows);
+  const check = { total: forClient.length, sum, ok: sum === forClient.length, clientsSum: clients.reduce((n, c) => n + c.count, 0), clientsTotal: inFilterRows.length };
+  const unsorted = { total: forClient.filter((r) => r.home).length, noClient: forClient.filter((r) => r.home === 'no-client').length, noCampaign: forClient.filter((r) => r.home === 'no-campaign').length };
+  const sorter = (TABS as readonly string[]).includes(filter) ? SORT[filter as InboxTab] : newest;
+  const rows = forClient.filter((r) => inFilter(r, filter) && (!needle || `${r.prospect} ${r.email} ${r.company} ${r.theySaid} ${r.campaign}`.toLowerCase().includes(needle))).sort(sorter);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const page = Math.min(pages, Math.max(1, Math.floor(Number(q.page) || 1)));
   // Every client with a thread here, for the "Replier settings" links (#/clients/<workspace>/replier).
-  const replierClients = [...src.rows.reduce((m, r) => { if (r.clientKey && r.wsRec && !m.has(r.clientKey)) m.set(r.clientKey, { key: r.clientKey, name: r.client, wsRec: r.wsRec }); return m; }, new Map<string, { key: string; name: string; wsRec: string }>()).values()]
+  const replierClients = [...all.reduce((m, r) => { if (r.clientKey && r.wsRec && !m.has(r.clientKey)) m.set(r.clientKey, { key: r.clientKey, name: r.client, wsRec: r.wsRec }); return m; }, new Map<string, { key: string; name: string; wsRec: string }>()).values()]
     .sort((a, b) => a.name.localeCompare(b.name));
   const linkDrafts = forClient.filter((r) => r.tab === 'approve' && r.linkDraft).length;
-  return { tab, client, rows: rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), total: rows.length, page, pages, counts, clients, replierClients, linkDrafts, notes: inboxNotes(tab, rows), readAt: src.readAt };
+  const notes = inboxNotes(tab, rows.filter((r) => r.tab === 'approve'));
+  if (src.truncated) notes.unshift({ problem: 'The list may be incomplete', data: `Airtable returned ${INBOX_READ_LIMIT} threads, the most one read takes`, fix: 'Narrow it with the client or date filter; Riley should raise the limit.' });
+  return {
+    tab: filter, when, client, rows: rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), total: rows.length, page, pages, counts, check, unsorted, clients, replierClients, linkDrafts,
+    notes, readAt: src.readAt, truncated: src.truncated,
+  };
 }
 
 // ---------- Echo live (Alex 2026-11-27: "Echo watched live") ----------
@@ -351,6 +478,10 @@ export async function threadDetail(at: HqAirtable, id: string) {
     question: val(f[RA.seanInput]) || String(p.question_for_alex ?? ''), offeredTimes: times, bookingLinks: links,
     threadUrl: uuid ? `https://send.dulcy.io/inbox?reply_uuid=${encodeURIComponent(uuid)}` : '',
     decisionId: decision?.id ?? '', canAct, canEdit: canAct, sentAt: val(f[RA.sentAt]), dueAt: val(f[RA.dueAt]), notes,
+    // Inbox redevelopment: the lead's record, what Echo's send check said, and an edit that went out.
+    lead: { status: val(f[EF.leadStatus]), stage: val(f[EF.stage]), dnc: f[EF.dnc] === true, lastSentBy: val(f[EF.lastSent]).replace(/^Last Email Sent By /, '') },
+    policy: { confidence: Number.isFinite(Number(p.confidence)) && p.confidence !== undefined ? Number(p.confidence) : null, auto: p.auto === true, why: String(p.autoWhy ?? p.reviewWhy ?? ''), action: String(p.action ?? '') },
+    customReply: val(f[RA.customReply]), updatedAt: val(f[RA.updatedAt]),
   };
 }
 
@@ -360,7 +491,7 @@ export async function threadDetail(at: HqAirtable, id: string) {
  * Emails buttons (what the Airtable Reply Queue presses). A "need your input" decision (no Approve
  * Reply action) gets the Emails buttons and is then marked the same way decide() marks any decision.
  */
-export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, by: string, owner: boolean, text?: string): Promise<{ status: number; error?: string; result?: string }> {
+export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, by: string, owner: boolean, text?: string): Promise<{ status: number; error?: string; result?: string; sent?: string; placeholders?: string[] }> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a thread id' };
   const r = await at.get(EMAILS, id, [RA.state, RA.humanAction, RA.draft]);
   if (!r) return { status: 404, error: 'thread not found' };
@@ -372,8 +503,14 @@ export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, 
     if (!edited || edited.length > 20_000) return { status: 400, error: 'the edited reply is empty or too long' };
     if (edited === val(r.fields[RA.draft]).trim()) { verdict = 'approve'; edited = ''; }
   }
+  const outgoing = verdict === 'reject' ? '' : verdict === 'edited' ? edited : val(r.fields[RA.draft]);
+  // Placeholder guard (Alex 2026-11-27) on every Inbox send, with or without a Decisions card.
+  if (verdict !== 'reject') {
+    const problem = placeholderProblem(outgoing);
+    if (problem) return { status: 422, error: problem[0].toUpperCase() + problem.slice(1) + '.', placeholders: findPlaceholders(outgoing) };
+  }
   const d = await linkedDecision(at, id);
-  let out: { status: number; error?: string; result?: string };
+  let out: { status: number; error?: string; result?: string; sent?: string; placeholders?: string[] };
   if (d?.isReply) out = await decide(at, d.id, verdict, by, { canSeeMoney: owner, editedText: verdict === 'edited' ? edited : undefined });
   else {
     // Check the linked decision first: pressing the Emails button starts the send, so a decision that
@@ -383,7 +520,7 @@ export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, 
     out = d ? await decide(at, d.id, verdict === 'reject' ? 'reject' : 'approve', by, { canSeeMoney: owner }) : { status: 200, result: verdict === 'reject' ? 'Rejected' : 'Approved' };
     if (out.status === 200 && verdict === 'edited') out.result = 'Approved (edited)';
   }
-  if (out.status === 200) markPressed(id, verdict === 'reject' ? 'Skip' : verdict === 'edited' ? 'Send Edited Reply' : 'Approve Draft');
+  if (out.status === 200) { markPressed(id, verdict === 'reject' ? 'Skip' : verdict === 'edited' ? 'Send Edited Reply' : 'Approve Draft'); out.sent = outgoing; }
   return out;
 }
 
