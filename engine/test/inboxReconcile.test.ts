@@ -1,0 +1,254 @@
+// inbox.reconcile (Alex 2026-11-28: "we don't lose any conversations"): every EmailBison reply has its Airtable
+// Emails row. Fake EmailBison (workspaces, switch, paged replies, 429s) + in-memory Airtable. Fake people only.
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createPool, migrate, type Db } from '../src/db/pool.js';
+import { loadConfig, type Config } from '../src/config.js';
+import { runOnce } from '../src/worker.js';
+import { getJob } from '../src/queue.js';
+import { createBisonClient } from '../src/providers/emailbison.js';
+import { emailsRowFor, isBounce, looksBulk, maskEmail, reconcileReplies, reconcileView, XE } from '../src/agents/reconcile.js';
+import { EF, EMAILS } from '../src/agents/emailsFields.js';
+import { routeEvent } from '../src/instant/hooks.js';
+import { trigger } from '../src/instant/trigger.js';
+import { agentsTick } from '../src/scheduler.js';
+import { ACTIVITY } from '../src/activity.js';
+import { memAirtable, serveAirtable, type MemAirtable, type Tables } from './fakes/airtableMem.js';
+
+const url = process.env.TEST_DATABASE_URL;
+const skip = !url ? 'TEST_DATABASE_URL not set' : false;
+const KEY = 'bison-test-key';
+const WS = 'tblcjRBGJEWh5KgOt', CAMPAIGNS = 'tblAVAA6uBPaMj28P';
+const WS_REC = 'recWSACME00000002', CAMP_REC = 'recCAMP0000000501';
+let db: Db;
+let bison: { url: string; close: () => void; calls: string[]; replies: Record<number, any[]>; rateLimit: Record<number, number>; team: number };
+let tables: Tables; let at: MemAirtable;
+
+const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+function reply(id: number, lead: number, campaign: number | null, mins: number, over: Record<string, unknown> = {}) {
+  return { id, uuid: `uuid-${id}`, folder: 'Inbox', subject: 'Re: quick idea', interested: false, automated_reply: false, text_body: `Reply ${id}`, html_body: '', date_received: minsAgo(mins), type: 'Tracked Reply',
+    campaign_id: campaign, lead_id: lead, lead: { id: lead, first_name: 'Pat', last_name: `Test${lead}`, email: `pat${lead}@example.test`, company: `Example ${lead} Co`, custom_variables: [{ name: 'phone', value: '555-0100' }] },
+    sender_email_id: 77, from_name: `Pat Test${lead}`, from_email_address: `pat${lead}@example.test`, primary_to_email_address: 'sender@dulcy-mail.test', ...over };
+}
+function seed() {
+  const fillers = [30, 31, 32, 33, 34].map((l, i) => reply(2000 + i, l, 501, 100 + i));
+  bison.replies = {
+    2: [
+      reply(1008, 18, 501, 2), // too new: left to the n8n intake
+      reply(1001, 11, 501, 60, { interested: true, text_body: 'Yes, tell me more.' }), // missing → created (Interested)
+      reply(1002, 12, 501, 70), // captured (row has this reply id)
+      reply(1003, 13, 501, 80, { text_body: 'Following up on my question.' }), // behind (row has an older reply)
+      reply(1004, 14, 501, 81, { type: 'Bounced', subject: 'Delivery Status Notification (Failure)' }), // bounce: ignored
+      reply(1005, 15, 501, 82, { automated_reply: true, text_body: 'I am out of the office.' }), // automatic: skipped
+      reply(1006, 16, null, 83), // untracked: unmatched
+      reply(1007, 17, 777, 84), // campaign not in Airtable: unmatched
+      reply(1009, 19, 501, 85, { text_body: 'Weekly digest. You are receiving this email because you subscribed to our newsletter.' }), // bulk: skipped
+      reply(1010, 11, 501, 90), // the same conversation as 1001, older
+      reply(1011, 20, 501, 95, { text_body: 'Please remove me from your list.' }), // missing → created (Not Interested)
+      ...fillers,
+      reply(1099, 40, 501, 60 * 24 * 10), // 10 days old: outside the window
+      ...Array.from({ length: 20 }, (_, i) => reply(3000 + i, 60 + i, 501, 60 * 24 * 11)),
+    ],
+    9: [reply(5001, 50, 501, 120, { interested: true })], // workspace 9 is not in Workspace IDs: unmatched
+  };
+  tables = {
+    [WS]: { [WS_REC]: { Name: 'Acme Test', Status: 'Active', ID: 2, fld48x6Yg3v6RP30W: 'Acme Test' } },
+    [CAMPAIGNS]: { [CAMP_REC]: { fldxSETE3D66RyWRH: '501', fldSsb4QjS9UyvKhj: '[Acme] Test campaign' } },
+    [EMAILS]: {
+      recEMAIL000000012: { [EF.workspace]: '2', [XE.leadId]: 12, [XE.campaignId]: '501', [EF.replyId]: '1002', [EF.latestReplyAt]: minsAgo(65) },
+      recEMAIL000000013: { [EF.workspace]: '2', [XE.leadId]: 13, [XE.campaignId]: '501', [EF.replyId]: '900', [EF.latestReplyAt]: minsAgo(60 * 72) },
+      ...Object.fromEntries(fillers.map((r) => [`recEMAIL0000000${r.lead_id}`, { [EF.workspace]: '2', [XE.leadId]: r.lead_id, [XE.campaignId]: '501', [EF.replyId]: String(r.id), [EF.latestReplyAt]: minsAgo(50) }])),
+    },
+    [ACTIVITY]: {},
+  };
+  at = memAirtable(tables);
+}
+
+before(async () => {
+  bison = { url: '', close: () => undefined, calls: [], replies: {}, rateLimit: {}, team: 0 };
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url ?? '/', 'http://x');
+    const send = (s: number, b: unknown) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
+    if (req.headers.authorization !== `Bearer ${KEY}`) return send(401, { message: 'no' });
+    let body = ''; req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      bison.calls.push(`${req.method} ${u.pathname}${u.search}`);
+      if (u.pathname === '/api/workspaces' && req.method === 'GET') return send(200, { data: [{ id: 2, name: 'Acme Test' }, { id: 9, name: 'Unknown WS' }] });
+      if (u.pathname === '/api/workspaces/switch-workspace') { bison.team = Number(JSON.parse(body).team_id); return send(200, { data: { success: true } }); }
+      if (u.pathname === '/api/replies' && req.method === 'GET') {
+        if ((bison.rateLimit[bison.team] ?? 0) > 0) { bison.rateLimit[bison.team]--; return send(429, { message: 'Too Many Attempts.' }); }
+        const all = (bison.replies[bison.team] ?? []).filter((r) => u.searchParams.get('folder') !== 'inbox' || r.folder === 'Inbox');
+        const page = Number(u.searchParams.get('page') ?? 1), per = 15, last = Math.max(1, Math.ceil(all.length / per));
+        return send(200, { data: all.slice((page - 1) * per, page * per), meta: { current_page: page, last_page: last, per_page: per, total: all.length } });
+      }
+      return send(404, { message: 'not found' });
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  bison.url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  bison.close = () => server.close();
+  if (!skip) { db = createPool(url!); await migrate(db); }
+});
+after(async () => { bison.close(); if (!skip) await db.end(); });
+beforeEach(async () => {
+  seed(); bison.calls = []; bison.rateLimit = {};
+  if (!skip) await db.query('TRUNCATE inbox_reconcile_items, inbox_reconcile_runs, jobs, steps, receipts, events RESTART IDENTITY CASCADE');
+});
+
+const sleeps: number[] = [];
+function deps(over: Partial<Parameters<typeof reconcileReplies>[1]> = {}) {
+  return {
+    at,
+    workspaces: () => createBisonClient({ apiKey: KEY, baseUrl: bison.url }).listWorkspaces(),
+    bison: (teamId: number) => createBisonClient({ apiKey: KEY, baseUrl: bison.url, teamId }),
+    sleep: async (ms: number) => { sleeps.push(ms); },
+    ...over,
+  };
+}
+
+test('pure: the created row has the n8n intake fields; bounces and bulk mail are recognised; emails masked', () => {
+  const r = reply(1001, 11, 501, 60, { interested: true });
+  const f = emailsRowFor(r, { teamId: 2, wsRec: WS_REC }, { rec: CAMP_REC, name: '[Acme] Test campaign' });
+  assert.equal(f[EF.leadStatus], 'Interested');
+  assert.equal(f[EF.stage], 'New Interested');
+  assert.equal(f[EF.lastSent], 'Last Email Sent By Prospect');
+  assert.equal(f[EF.workspace], '2');
+  assert.equal(f[XE.leadId], 11);
+  assert.equal(f[XE.campaignId], '501');
+  assert.equal(f[EF.replyId], '1001');
+  assert.equal(f[EF.replyUuid], 'uuid-1001');
+  assert.equal(f[XE.esp], 'Bison');
+  assert.deepEqual(f[XE.campaignLink], [CAMP_REC]);
+  assert.deepEqual(f[XE.clients], [WS_REC]);
+  assert.equal(f[EF.campaign], '[Acme] Test campaign');
+  assert.equal(f[EF.phone], '555-0100');
+  const no = emailsRowFor(reply(1, 1, 501, 60, { text_body: 'Please remove me.' }), { teamId: 2, wsRec: WS_REC }, { rec: CAMP_REC, name: 'x' });
+  assert.equal(no[EF.leadStatus], 'Not Interested');
+  assert.equal(no[EF.stage], undefined, 'only interested replies start in New Interested');
+  const unsure = emailsRowFor(reply(1, 1, 501, 60, { text_body: 'Who is this?' }), { teamId: 2, wsRec: WS_REC }, { rec: CAMP_REC, name: 'x' });
+  assert.equal(unsure[EF.leadStatus], undefined, 'no status, like the n8n "Not Sure" path');
+  assert.ok(isBounce({ type: 'Bounced' }) && isBounce({ subject: 'Delivery Status Notification (Failure)' }) && isBounce({ from_name: 'Mail Delivery Subsystem' }));
+  assert.ok(!isBounce(reply(1, 1, 501, 1)));
+  assert.ok(looksBulk({ text_body: 'You are receiving this email because you subscribed to our newsletter.' }));
+  assert.ok(looksBulk({ headers: { 'List-Unsubscribe': '<mailto:x>' } }));
+  assert.ok(!looksBulk(reply(1, 1, 501, 1)));
+  assert.equal(maskEmail('Pat.Test@Example.test'), 'p***@example.test');
+});
+
+test('dry run: counts captured / missing / behind / unmatched / skipped; writes nothing to Airtable', { skip }, async () => {
+  const r = await reconcileReplies(db, deps(), { live: false, paceMs: 0 });
+  assert.deepEqual({ ws: r.workspaces, checked: r.checked, conv: r.conversations, captured: r.captured, missing: r.missing, behind: r.behind, unmatched: r.unmatched, skipped: r.skipped, tooNew: r.tooNew, created: r.created, updated: r.updated },
+    { ws: 2, checked: 15, conv: 14, captured: 6, missing: 2, behind: 1, unmatched: 3, skipped: 2, tooNew: 1, created: 0, updated: 0 });
+  assert.ok(!at.calls.some((c) => c.startsWith('create') || c.startsWith('update')), 'nothing written');
+  assert.deepEqual(r.unmatchedList.map((u) => u.why).sort(), ['campaign 777 is not in Airtable Campaigns', 'the reply has no campaign (an untracked reply)', 'workspace 9 (Unknown WS) is not in Airtable Workspace IDs']);
+  assert.ok(r.unmatchedList.every((u) => !/pat\d+@example/.test(u.from)), 'emails are masked in the list');
+  // Bounded pages: the window ends on page 2, page 3 is never read.
+  assert.ok(bison.calls.some((c) => c.includes('page=2')) && !bison.calls.some((c) => c.includes('page=3')));
+  const items = (await db.query(`SELECT status, count(*)::int AS n FROM inbox_reconcile_items GROUP BY status ORDER BY status`)).rows;
+  assert.deepEqual(Object.fromEntries(items.map((x) => [x.status, x.n])), { skipped: 2, unmatched: 3, would_create: 2, would_update: 1 });
+});
+
+test('live: missing rows created like the n8n intake, the behind row updated; a second run writes nothing', { skip }, async () => {
+  const r = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
+  assert.equal(r.created, 2); assert.equal(r.updated, 1);
+  const rows = Object.values(tables[EMAILS]);
+  const lead11 = rows.filter((x) => x[XE.leadId] === 11);
+  assert.equal(lead11.length, 1, 'one row per conversation');
+  assert.equal(lead11[0][EF.replyId], '1001', 'the newest reply of the conversation');
+  assert.equal(lead11[0][EF.leadStatus], 'Interested');
+  assert.equal(rows.find((x) => x[XE.leadId] === 20)![EF.leadStatus], 'Not Interested');
+  const behind = tables[EMAILS].recEMAIL000000013;
+  assert.equal(behind[EF.replyId], '1003'); assert.equal(behind[EF.latestReply], 'Following up on my question.'); assert.equal(behind[EF.lastSent], 'Last Email Sent By Prospect');
+  assert.ok(!rows.some((x) => [15, 16, 17, 19, 50].includes(Number(x[XE.leadId]))), 'automatic, bulk and unmatched replies get no row');
+  // The fake sets Latest Reply Time the way Airtable does (last modified) for the next run.
+  for (const x of Object.values(tables[EMAILS])) if (x[EF.replyId] === '1001' || x[EF.replyId] === '1011' || x[EF.replyId] === '1003') x[EF.latestReplyAt] = new Date().toISOString();
+  at.calls.length = 0;
+  const again = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
+  assert.equal(again.created, 0); assert.equal(again.updated, 0); assert.equal(again.missing, 0); assert.equal(again.behind, 0);
+  assert.equal(again.unmatched, 3, 'still listed while they are unmatched');
+  assert.ok(!at.calls.some((c) => c.startsWith('create') || c.startsWith('update')));
+});
+
+test('never twice: a conversation already recovered is not created again even if Airtable has not shown the row yet', { skip }, async () => {
+  await db.query(`INSERT INTO inbox_reconcile_items (conv_key, team_id, reply_id, status) VALUES ('2:11:501', 2, 1001, 'created')`);
+  const r = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
+  assert.equal(r.created, 1, 'only lead 20');
+  assert.equal(Object.values(tables[EMAILS]).filter((x) => x[XE.leadId] === 11).length, 0);
+});
+
+test('rate limits: one 429 waits and retries the page; two 429s skip only that workspace; reads are paced', { skip }, async () => {
+  sleeps.length = 0;
+  bison.rateLimit = { 2: 1 };
+  const r = await reconcileReplies(db, deps(), { live: false, paceMs: 250, backoffMs: 5000 });
+  assert.equal(r.failed.length, 0);
+  assert.equal(r.missing, 2);
+  assert.ok(sleeps.includes(5000), 'backed off after the 429');
+  assert.ok(sleeps.includes(250), 'paced between pages');
+  bison.rateLimit = { 2: 2 };
+  const s = await reconcileReplies(db, deps(), { live: false, paceMs: 0, backoffMs: 1 });
+  assert.equal(s.failed.length, 1); assert.match(s.failed[0], /Acme Test \(2\).*rate limited/);
+  assert.equal(s.unmatched, 1, 'workspace 9 still checked');
+});
+
+test('caps: at most maxWrites rows written a run; the rest wait for the next run', { skip }, async () => {
+  const r = await reconcileReplies(db, deps(), { live: true, paceMs: 0, maxWrites: 1 });
+  assert.equal(r.created, 1); assert.equal(r.capped, 1);
+  assert.match(r.message, /left for the next run/);
+});
+
+test('one workspace (webhook run): only that workspace is read', { skip }, async () => {
+  const r = await reconcileReplies(db, deps(), { live: false, paceMs: 0, onlyTeamId: 9 });
+  assert.equal(r.workspaces, 1); assert.equal(r.unmatched, 1); assert.equal(r.missing, 0);
+  assert.equal(bison.calls.filter((c) => c.startsWith('GET /api/replies')).length, 1, 'one page of workspace 9 only');
+  assert.equal(bison.team, 9);
+});
+
+function cfg(atUrl: string, over: Partial<Config> = {}): Config {
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
+    emailBisonKeys: { dulcy: KEY }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, reconcilePaceMs: 0, dryRun: true, liveStages: [], ...over };
+}
+async function settle(conf: Config, id: number) {
+  for (let i = 0; i < 10; i++) { await runOnce(db, conf); const j = await getJob(db, id); if (['succeeded', 'failed', 'needs_review'].includes(j!.job.status)) return j!.job; }
+  throw new Error('job did not settle');
+}
+
+test('stage: dry run until inbox.reconcile is in LIVE_STAGES; runs + Activity Log + HQ numbers', { skip }, async () => {
+  const srv = await serveAirtable(at);
+  try {
+    const { enqueue } = await import('../src/queue.js');
+    const dry = await enqueue(db, { kind: 'inbox.reconcile', recordId: 'inbox-reconcile', input: {}, dryRun: true, maxAttempts: 2, deadlineMs: 60_000 });
+    const j = await settle(cfg(srv.url), Number(dry.job.id));
+    assert.equal(j.status, 'succeeded', JSON.stringify(j.error));
+    assert.equal(j.result.dryRun, true); assert.equal(j.result.missing, 2); assert.equal(j.result.created, 0);
+    let view = await reconcileView(db, { dryRun: true, liveStages: [] });
+    assert.equal(view.live, false); assert.match(view.line, /dry run/); assert.equal(view.unmatched.length, 3); assert.equal(view.lastRun!.dryRun, true);
+    assert.equal(Object.values(tables[ACTIVITY]).length, 1, 'a run that found something is logged');
+    const live = cfg(srv.url, { liveStages: ['inbox.reconcile'] });
+    const lj = await enqueue(db, { kind: 'inbox.reconcile', recordId: 'inbox-reconcile', input: {}, dryRun: false, maxAttempts: 2, deadlineMs: 60_000 });
+    const l = await settle(live, Number(lj.job.id));
+    assert.equal(l.status, 'succeeded', JSON.stringify(l.error));
+    assert.equal(l.result.created, 2); assert.equal(l.result.updated, 1);
+    view = await reconcileView(db, { dryRun: true, liveStages: ['inbox.reconcile'] });
+    assert.equal(view.recoveredToday, 2); assert.equal(view.updatedToday, 1); assert.equal(view.line, '2 replies recovered today');
+    assert.equal(view.recovered.length, 3); assert.ok(view.recovered.every((x) => /\*\*\*@/.test(x.from)));
+    const runs = (await db.query(`SELECT dry_run, created FROM inbox_reconcile_runs ORDER BY id`)).rows;
+    assert.deepEqual(runs.map((x) => [x.dry_run, x.created]), [[true, 0], [false, 2]]);
+  } finally { srv.close(); }
+});
+
+test('event-driven: an EmailBison reply webhook queues that workspace\'s check, 15 minutes later, once per burst; hourly sweep for all', { skip }, async () => {
+  const c = cfg('http://127.0.0.1:1');
+  const r = routeEvent('emailbison', { event: { type: 'lead_replied', workspace_id: 2, workspace_name: 'Acme Test' }, data: {} }, {}, c);
+  const job = r.jobs.find((j) => j.kind === 'inbox.reconcile');
+  assert.ok(job); assert.deepEqual(job!.input, { teamId: 2 }); assert.equal(job!.recordId, 'inbox-reconcile:2');
+  assert.equal(await trigger(db, c, job!), 'queued');
+  assert.equal(await trigger(db, c, job!), 'coalesced', 'a burst is one check');
+  const q = (await db.query(`SELECT run_after > now() + interval '14 minutes' AS later, input FROM jobs WHERE kind='inbox.reconcile'`)).rows;
+  assert.equal(q.length, 1); assert.equal(q[0].later, true); assert.deepEqual(q[0].input, { teamId: 2 });
+  // Off without the EmailBison key, or with INBOX_RECONCILE=off.
+  assert.equal(routeEvent('emailbison', { event: { type: 'lead_replied', workspace_id: 2 } }, {}, { ...c, reconcileOn: false }).jobs.filter((j) => j.kind === 'inbox.reconcile').length, 0);
+  await agentsTick(db, c);
+  const sweep = (await db.query(`SELECT record_id, input FROM jobs WHERE kind='inbox.reconcile' AND record_id='inbox-reconcile'`)).rows;
+  assert.equal(sweep.length, 1); assert.deepEqual(sweep[0].input, {});
+});

@@ -91,6 +91,30 @@ export interface Change { field: string; from: unknown; to: unknown }
  * ID; only what changed) and the log lines, or the first problem in plain words. Pure.
  */
 export function validateSave(input: unknown, current: ReplierValues): { fields: Record<string, unknown>; changes: Change[] } | { error: string } {
+  const m = mergeValues(input, current);
+  if ('error' in m) return m;
+  const next = m.values;
+  const fields: Record<string, unknown> = {}; const changes: Change[] = [];
+  for (const k of KEYS) {
+    const a = current[k], z = next[k];
+    if (JSON.stringify(a) === JSON.stringify(z)) continue;
+    fields[SF[k]] = fieldValue(k, z);
+    changes.push({ field: NAMES[k], from: a, to: z });
+  }
+  return { fields, changes };
+}
+
+/** The Airtable value of one form value (percent → fraction; an empty tone/length clears the select). Pure. */
+const fieldValue = (k: Key, z: unknown) => (k === 'minConfidence' ? Math.round((z as number) * 10) / 1000 : (k === 'tone' || k === 'length') && z === '' ? null : z);
+/** Every setting as Airtable fields (by field ID): a new settings row written in full (Atlas's new-client setup). Pure. */
+export function fieldsOfValues(v: ReplierValues): Record<string, unknown> {
+  return Object.fromEntries(KEYS.map((k) => [SF[k], fieldValue(k, v[k])]));
+}
+export const REPLIER_KEYS: readonly Key[] = KEYS;
+export const settingName = (k: keyof ReplierValues) => NAMES[k];
+
+/** A (partial) set of form values checked and merged onto the current ones, or the first problem in plain words. Pure. */
+export function mergeValues(input: unknown, current: ReplierValues): { values: ReplierValues } | { error: string } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return { error: 'send the settings as an object' };
   const b = input as Record<string, unknown>;
   const unknown = Object.keys(b).filter((k) => !KEYS.includes(k as Key));
@@ -120,14 +144,7 @@ export function validateSave(input: unknown, current: ReplierValues): { fields: 
     (next as any)[k] = t;
   }
   if (next.officeStart >= next.officeEnd) return { error: 'Office end must be after office start' };
-  const fields: Record<string, unknown> = {}; const changes: Change[] = [];
-  for (const k of KEYS) {
-    const a = current[k], z = next[k];
-    if (JSON.stringify(a) === JSON.stringify(z)) continue;
-    fields[SF[k]] = k === 'minConfidence' ? Math.round((z as number) * 10) / 1000 : (k === 'tone' || k === 'length') && z === '' ? null : (typeof z === 'string' && z === '' ? '' : z);
-    changes.push({ field: NAMES[k], from: a, to: z });
-  }
-  return { fields, changes };
+  return { values: next };
 }
 
 const json = (s: string): any => { try { const j = JSON.parse(s || 'null'); return j && typeof j === 'object' ? j : {}; } catch { return null; } };
@@ -222,7 +239,7 @@ export async function replierModeFor(c: { at: HqAirtable; cfg: Pick<Config, 'rep
 export interface ReplierCtx { db: Db; cfg: Config; at: HqAirtable; fetchImpl?: typeof fetch }
 
 /** The client (workspace group) and its settings row. */
-async function load(at: HqAirtable, id: string) {
+export async function load(at: HqAirtable, id: string) {
   const ws = await at.list(WORKSPACES, `{Name}!=''`, ['ID', 'Name', 'Status', 'Client', 'Client Type'], 300, { byName: true });
   const group = groupWorkspaces(ws).find((g) => g.some((w) => w.id === id));
   if (!group) return null;

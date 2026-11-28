@@ -284,6 +284,9 @@ ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS launch_tries INT NOT NULL DE
 -- optional) and his "Request changes" notes on approval 1 (Atlas re-plans with them, one round each).
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS brief TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS plan_feedback TEXT;
+-- The SOP list ladder (Alex, 2026-11-28): goal type, current rung, every measured rung (yield), the end
+-- reason and any shortfall flag (leadlist/ladder.ts LadderState). Null = a plan before approval 1.
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS ladder JSONB;
 
 -- ---------- Dulcy HQ (the private web app), 2026-11-25 ----------
 -- Logins. Passwords are scrypt hashes (never stored or printed in clear). role: owner | member.
@@ -814,3 +817,68 @@ CREATE TABLE IF NOT EXISTS hq_agent_handoffs (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_agent_handoffs_recent ON hq_agent_handoffs (created_at DESC);
+
+-- inbox.reconcile (Alex 2026-11-28: "we don't lose any conversations"). One row per conversation (EmailBison
+-- workspace + lead + campaign) the reply check found missing, behind, unmatched or skipped, and what it did.
+-- Prospect data kept to what HQ shows: name, a masked email, company. Never in git.
+-- status: would_create / would_update (dry run), writing (claimed), created, updated, unmatched, resolved, skipped, failed.
+CREATE TABLE IF NOT EXISTS inbox_reconcile_items (
+  id            BIGSERIAL PRIMARY KEY,
+  conv_key      TEXT NOT NULL UNIQUE,
+  team_id       INTEGER NOT NULL,
+  reply_id      BIGINT NOT NULL,
+  status        TEXT NOT NULL,
+  workspace     TEXT NOT NULL DEFAULT '',
+  from_name     TEXT NOT NULL DEFAULT '',
+  from_masked   TEXT NOT NULL DEFAULT '',
+  company       TEXT NOT NULL DEFAULT '',
+  campaign_id   BIGINT,
+  reply_at      TIMESTAMPTZ,
+  reply_uuid    TEXT NOT NULL DEFAULT '',
+  why           TEXT NOT NULL DEFAULT '',
+  emails_rec    TEXT,
+  recovered_at  TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS inbox_reconcile_items_status ON inbox_reconcile_items (status, updated_at DESC);
+CREATE TABLE IF NOT EXISTS inbox_reconcile_runs (
+  id            BIGSERIAL PRIMARY KEY,
+  job_id        BIGINT,
+  scope         TEXT NOT NULL,
+  dry_run       BOOLEAN NOT NULL,
+  workspaces    INTEGER NOT NULL DEFAULT 0,
+  checked       INTEGER NOT NULL DEFAULT 0,
+  conversations INTEGER NOT NULL DEFAULT 0,
+  missing       INTEGER NOT NULL DEFAULT 0,
+  created       INTEGER NOT NULL DEFAULT 0,
+  behind        INTEGER NOT NULL DEFAULT 0,
+  updated       INTEGER NOT NULL DEFAULT 0,
+  unmatched     INTEGER NOT NULL DEFAULT 0,
+  skipped       INTEGER NOT NULL DEFAULT 0,
+  failed        JSONB NOT NULL DEFAULT '[]',
+  finished_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Atlas drafts a new client's AI reply settings (Alex 2026-11-28: "Atlas can do this when we start a new client").
+-- One row per round. draft = the drafted settings (hq/replier.ts form shape); base = the settings row's values
+-- when drafted (on ✅ a field changed since by someone else is kept). Drafted once per client by itself; again only
+-- when Alex asks (HQ) or requests changes. state: posted (card waiting), applied, rejected (❌: defaults stay),
+-- changes (Alex asked for changes: the next round is posted), failed.
+CREATE TABLE IF NOT EXISTS replier_drafts (
+  id            BIGSERIAL PRIMARY KEY,
+  ws_rec        TEXT NOT NULL,
+  client        TEXT NOT NULL,
+  round         INTEGER NOT NULL DEFAULT 1,
+  state         TEXT NOT NULL DEFAULT 'posted',
+  draft         JSONB NOT NULL,
+  base          JSONB,
+  row_id        TEXT,
+  notes         TEXT,
+  sources       JSONB NOT NULL DEFAULT '[]',
+  decision_rec  TEXT,
+  result        TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS replier_drafts_ws ON replier_drafts (ws_rec, id DESC);

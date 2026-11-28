@@ -27,7 +27,7 @@ The engine builds lead lists and campaigns. It replaces the old n8n list workflo
 | 0 | **Generate Filters** | Reads the list's ICP and client context and writes DiscoLike search filters (the old n8n "Generate filters"), checks the plan is big enough for the lead goal and widens it by itself if not. See section 2a. | Small (500 DiscoLike records = about $1, + 1 AI call; the size checks are free) | The filters and the size line in the message look right |
 | 0b | **Check TAM** (automatic in the campaign pipeline; also the button, any time) | Counts how many companies the saved filters match (DiscoLike's free count) and writes it to **TAM Check**, with a plain note when it is small for the size goal. In the campaign pipeline it runs by itself right after Generate Filters, before the sample (Alex, 2026-11-28). | Free | The TAM line on Source & ICP |
 | 1 | **Run Company Sample** | Pulls up to 100 companies with the filters and checks each one for fit. Shows how many companies match in total. | Yes (up to 100 companies) | Sample quality, then tick the sample approval box |
-| 2 | **Expand Companies** | Grows the approved sample to the **Expansion Target** (number of usable companies). Never pulls the same company twice. | Yes (per company) | Usable count, shortfall if DiscoLike runs out |
+| 2 | **Expand Companies** | Grows the approved sample to the **Expansion Target** (number of usable companies). Never pulls the same company twice. In the campaign pipeline the target follows the SOP ladder (1,000 → 4,000 → 10,000 → 20,000 → TAM; see "The list ladder" under Campaign creation). | Yes (per company) | Usable count, shortfall if DiscoLike runs out |
 | 2b | **Deep Review Companies** (optional, automatic) | DiscoGen web review of each company against your deep-review prompt. Fails are cut. **Runs by itself** after the sample (first 100) and after each expand (the rest) when "Use DiscoGen Deep Review" is ticked and a prompt is written; there is no separate button. | Yes | AI Company Review tab |
 | 3 | **Find Contacts** | Finds people at the Tier 1/2 companies (see section 3 for the options). Before the contact sample is approved it searches 100 companies; after, all the rest. | Yes | Usable %, then tick contact approval |
 | 3b | **Deep Review Contacts** (optional) | DiscoGen persona review of each contact. Only a clear "yes" stays. | Yes | Contact Review tab |
@@ -237,6 +237,9 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+
+- **2026-11-28 (no lost replies + AI reply settings per client):** new engine job `inbox.reconcile` (Echo): 15 minutes after each EmailBison reply webhook and every hour, it checks every reply of the last 7 days has its Airtable Emails row, creates the missing ones the way the n8n intake does, adds a newest reply a row missed, and lists replies whose client or campaign is unknown (HQ `GET /hq/api/inbox/reconcile`: "N replies recovered today"). Dry run until `inbox.reconcile` is in LIVE_STAGES. New read-only settings check (`GET /hq/api/clients/<id>/replier/check`, `GET /hq/api/clients/replier/check`). New-client setup: Atlas drafts the client's AI reply settings (safe defaults) and posts one card; ✅ writes them (`atlas.replier_apply`), Request changes posts round 2, ❌ keeps the defaults. See "No lost replies" and "AI reply settings per client" and `hq/inbox-engine-2026-11-28.md`.
+- **2026-11-28 (the SOP list ladder):** Alex: "It's 3000+. Also at the end it's very rare to find 4 valid contacts per company. Look at my original SOP." and "a minimum of 2,000–3,000 leads, but the idea is as many as possible … if this was a full campaign I'd want to go all the way, like 10/20k". The lead list no longer pulls lead goal ÷ 4 companies: it climbs 1,000 → 4,000 → 10,000 → 20,000 → TAM, measuring verified leads per company after each rung. Proven audience (top off) = as many as the TAM and the client's inboxes allow; a test = 2,000+ and stops at the first rung that reaches it, past 4,000 companies only with your ✅ (new Decision "Approve List Size", engine step `campaign.ladder_approved`, plan state `approval_ladder`). Each rung searches and pays for new companies only. HQ shows the ladder on the lead list page; pushes say "Expand companies to 4,000". See "The list ladder" under Campaign creation, part 1.
 
 - **2026-11-28 (everything writes back at once; HQ updates live):** Alex: "as soon as something finishes it should write back automatically … 9 minutes is a valuable amount of time." Every job end now kicks the Airtable bridge and the Decisions loop (always, with or without the Airtable webhook), so results, card result lines and new cards land in seconds; a plan step that presses a button gets its next job started at once; the worker wakes the moment a job is queued; a plan waiting on the client, the spintax or an inbox pick moves within 30 s of the change (was 5 minutes); a client's answer in the HQ portal starts the pipeline at once. HQ drops its cached copy of what changed and every open page updates itself (no refresh). See "Everything writes back at once" and `hq/instant-audit-2026-11-28.md`.
 - **2026-11-28 (HQ code scrub, `hq/code-scrub-2026-11-28.md`):** an error after a voice answer has started streaming now ends that answer (it threw a second time past every catch, which can stop the whole engine process); a JSON body of `null` or a number answers 400 instead of 500; `?limit=-1` / `2.5` and over-long ids answer normally; Clients "This month" / profit periods, meetings counted per period, and the portal's upcoming meetings and "feedback due" use the New York day (the UTC day turned over at 7-8 pm ET: on the 30th, "This month" showed December). Tests: `engine/test/hqCodeScrub.test.ts`.
@@ -519,6 +522,54 @@ The link's page shows these steps too.
   - Without Edit Calendar Events / Edit Contacts, the first booking is refused and the status says "reconnect to allow booking". Then they make a new token with all 4 scopes and use a new link.
   - To stop Dulcy: delete the Private Integration.
 
+## No lost replies: the reply check (Echo, `inbox.reconcile`, 2026-11-28)
+Your words: "we don't lose any conversations."
+
+**What it does.** The n8n "[INBOX MANAGER] Receive Replies from EmailBison" workflow writes every reply to the Airtable Emails table. If that webhook or run is lost, Echo and HQ Inbox never see the reply. The reply check looks in EmailBison itself:
+1. **Reads** each workspace's replies of the last **7 days** (the Dulcy key + switch-workspace, like the bounce check; at most 20 pages of 15 per workspace; 0.3 s between reads; one retry after a 429, then that workspace waits for the next run).
+2. **Checks** each conversation (workspace + lead + campaign, the same key n8n uses) has its Emails row.
+   - **Captured:** the row is there with this reply. Nothing to do.
+   - **Missing:** no row. It is created with the same fields the n8n intake writes (lead, campaign, client, reply id, Latest Reply, Last Email Sent By Prospect, …). EmailBison says interested → Lead Status Interested + New Interested; "remove me" → Not Interested; otherwise no status (n8n's "Not sure"). Echo then starts at once and drafts (for approval, as always).
+   - **Behind:** the row is there but the newest reply never reached it. Latest Reply, the reply id and Last Email Sent By Prospect are written (what n8n's "Update record" does). Do Not Contact rows are left alone.
+   - **Unmatched:** the workspace is not in Workspace IDs, the reply has no campaign (untracked), or its campaign is not in Airtable. Nothing is written; it is listed in HQ for a person.
+   - **Skipped:** bounces, automatic replies (out of office) and newsletters: n8n files or drops those itself on purpose.
+3. **Leaves new replies alone:** a reply under 10 minutes old is the n8n intake's (it may still be working on it).
+4. **Never twice:** every write is claimed in the engine's database first, so two runs never create the same row. At most 50 rows created and 50 updated a run; the rest next run.
+
+**When it runs.**
+- 15 minutes after each EmailBison reply webhook ("Contact Replied / Interested / Untracked Reply"), for that workspace only (after n8n had its turn). A burst of replies = one check.
+- Every hour for all 35 workspaces (the backup sweep), webhooks set up or not.
+
+**Where you see it.**
+- HQ Inbox (engine side: `GET /hq/api/inbox/reconcile`): "N replies recovered today", the recovered threads (7 days), the **unmatched** list (who, which workspace, why, a link to the EmailBison inbox), and the last run.
+- Activity Log: one row per run that found something (Echo: "Inbox check: 2 replies recovered, 0 updated, 1 unmatched").
+
+**Switch it on (Alex, once).** It runs now as a **dry run**: it reads EmailBison and lists what is missing, writes nothing. To let it write the missing rows, add `inbox.reconcile` to `LIVE_STAGES` in the server `.env` and redeploy. `INBOX_RECONCILE=off` stops it. Settings: `RECONCILE_DAYS` (7), `RECONCILE_MAX_PAGES` (20), `RECONCILE_GRACE_MIN` (10), `RECONCILE_MAX_WRITES` (50), `RECONCILE_PACE_MS` (300), `RECONCILE_DELAY_MIN` (15), `INBOX_RECONCILE_BACKUP_EVERY_MIN` (60).
+
+**Never:** it writes only our own Airtable Emails table. Nothing goes to EmailBison, Slack, a client or a prospect.
+
+## AI reply settings per client: the check and Atlas's new-client setup (2026-11-28)
+Your words: "make sure the AI reply settings work for every specific client the way that we want" and "it's important that Atlas can do this when we start a new client."
+
+**The settings check (read only).** For each client's Reply Agent settings row it names, in plain English, what is **missing** (empty: Echo falls back to a default nobody chose), **invalid** (Echo or the sender cannot use it) or worth a look (**warning**):
+- send mode, minimum confidence, max automatic replies (per thread; there is no per-day field), always-review types (at least Cost Objection);
+- out-of-office handling, the not-interested nudge (on but Not Interested not ticked = never drafted);
+- office hours (time zone, start, end, end after start);
+- tone, length, the client's rules (inbox manager instructions), who signs (agent name), company name and website;
+- the booking link when there is one (must be a web address), and the JSON settings the sender reads (CC/BCC, routing, follow-up plan).
+- One client: `GET /hq/api/clients/<id>/replier/check`. Every active client (incomplete first, Dulcy and Dulcy Free Campaigns separate): `GET /hq/api/clients/replier/check` ("3 of 6 active clients have incomplete AI reply settings: …"). It never changes a value.
+
+**Atlas sets up a new client.**
+1. **When:** the campaign pipeline's new-client trigger (an active paying client with no campaign sent yet), once per client. Or press "Have Atlas draft them" in HQ (`POST /hq/api/clients/<id>/replier/draft`, owner only).
+2. **Draft (`atlas.replier_draft`):** the default template (the n8n "04 Provision Client" defaults) + the onboarding answers (who takes the sales calls = who signs, company, website, calendar link, what they sell, who they sell to, guarantee, time to results) + the client file. A value already on the client's row is kept. Safe defaults: **Approval Required**, every reply type always reviewed, 0 automatic replies, out-of-office for approval, no nudge, 09:00–17:00 New York, no weekends or US holidays. Pricing from onboarding is never put in the reply rules (price questions go to you). What it can't find is written UNKNOWN.
+3. **One card in Decisions:** "Approve AI reply settings for <client>", the settings in short lines.
+   - **✅** writes them to the client's settings row (`atlas.replier_apply`; creates the row when there is none). A setting someone changed after the draft is kept.
+   - **Request changes:** write lines like `Tone: Professional`, `Booking link: https://…`, `Signed by: Jane Doe`, `Office hours: 8:00-16:30`; any other text is added to the client's rules. Atlas posts round 2 at once; the old card closes.
+   - **❌** nothing is written; the defaults stay.
+4. **Never automatic:** send mode and out-of-office stay Approval Required whatever a note says. You switch automatic sending on yourself in Clients → AI replier.
+
+**Switch it on (Alex, once):** add `atlas.replier_draft` (posts the card) and `atlas.replier_apply` (✅ writes the settings) to `LIVE_STAGES`. Until then both are dry runs: the job result shows the draft, nothing is posted or written. The new-client trigger needs the campaign pipeline on (`ATLAS_CAMPAIGNS=on`).
+
 ## Bounce agent (Atlas, 2026-11-25)
 Follows Alex's method (RULES.md 2026-11-25). Over 4% bounce = pause and investigate.
 1. **When.** Every bounce check: each campaign it pauses, or flags over 4% with Skip Bounce Pause ticked (once every 3 days per campaign).
@@ -722,7 +773,17 @@ Production Stage becomes "Script Ready". Nothing is posted.
    Writes one thesis (ICP, one pain, dream outcome, proof, structure) with **2 Email-1 angles**. Proof it can't find is written `UNKNOWN: ask Alex`, never made up.
 2. **Creates the Campaign and Lead List records** and presses **Generate Filters**.
 3. **Checks the TAM** (free DiscoLike count of the saved filters, written to TAM Check with a note if it is small; Alex, 2026-11-28), then **presses Run Company Sample** (first 100 companies, about $1). A failed TAM count never stops the plan. See "Check TAM" in section 2.
-4. **Approval 1 in Slack:** plan + ICP + sample result (fit / not fit). ✅ = sample approved + **Expand Companies** pressed. ❌ = stops; nothing more is spent.
+4. **Approval 1 in Slack:** plan + ICP + sample result (fit / not fit) + **the goal** ("Goal: as many as possible (proven audience)" or "Goal: 2,000+ (new industry test)") and how the list will grow. ✅ = sample approved + **Expand companies to 1,000** pressed (the first rung of the ladder below, or the TAM when it is smaller). ❌ = stops; nothing more is spent.
+
+   **The list ladder (your SOP, Alex 2026-11-28):** the list grows in rungs and the engine measures the real yield after each one, instead of guessing "4 contacts per company" (the old lead goal ÷ 4 gave a 3,000-lead plan only 750 companies and ended with 732 contacts, about 0.9 per company).
+   - **Rungs (usable companies):** 100 sample → **1,000 → 4,000 → 10,000 → 20,000 → the TAM**. Each rung = Expand Companies (new target) → Find Contacts (only the new companies) → Verify and Finalize (only new emails are paid). Then the yield is noted on the plan and the list: "Rung 1,000: 0.9 leads/company → 900 leads; going to 4,000".
+   - **Goal by campaign type** (from Atlas's move):
+     - **Top off / lookalike (proven audience):** as many as possible. It climbs one rung at a time, past 10,000 (20,000, then the TAM), and stops when the TAM is used up or when the leads fill what the client's connected inboxes can send in a campaign run (daily cold limits x 14 days / 3 steps, the same number Generate Filters sizes with; never under 2,000). Your plan approval covers all of it.
+     - **New vertical, new offer or copy test, first campaign (a test):** 2,000 leads (more only if the plan says so), and it stops at the first rung that reaches it (usually 1,000-4,000 companies). A rung the measured yield says can't help is skipped (e.g. 0.9/company: straight from 750 to 4,000, because 1,000 would give only ~900). **Past 4,000 companies it asks you first** with a Decision card "Expand companies to 10,000?": ✅ = it expands; ❌ = the list keeps its size and goes on to the copy and QA.
+   - **Never below 2,000 leads unless the TAM can't supply it:** TAM smaller than the next rung = it goes to the TAM; DiscoLike out of matches = the ladder ends there and the plan, the list and approval 2 say "The TAM can't supply more: 1,530 leads, short of the 2,000 goal". If even the top rung is projected to miss the goal, it says so and goes on to what is available.
+   - **Scribe writes the copy at the same time** (from approval 1); the list waits for nothing but the ladder, and the build waits until the ladder ends (goal met, TAM used up, top rung, or you kept the size).
+   - **HQ:** the lead list page shows a "List size · SOP ladder" card (goal, current rung, companies pulled, leads vs goal, yield, every rung so far); the plan card shows the goal and the last note; step notifications say "Expand companies to 4,000".
+   - **Older plans** (made before 2026-11-28) get their ladder at their next verify: it starts from the list's current Expansion Target and measured yield.
 
 5. **After ✅, two things run at once:**
    - **The list:** Atlas presses each Lead List button in order: Find Contacts (sample of 100 companies; 70%+ usable continues by itself, lower asks you in Slack), Find Contacts (all), Verify and Finalize, then (once the copy is in) **Prepare Enrichment Prompt + Run Enrichment** when the copy uses custom variables (at most 2, e.g. {KEYWORD}, each with a fallback), otherwise Skip Enrichment, then Run Automated QA.
@@ -734,7 +795,7 @@ If a step fails, the plan stops (`stuck`, the reason shows in `campaign-plans`).
 
 **See plans:** `campaign-plans`. **Rewrite copy:** `campaign-copy <plan id> "<notes>"`.
 
-**Switch on:** `ATLAS_CAMPAIGNS=on`, and add `atlas.plan,campaign.pipeline,campaign.plan_approved,campaign.contacts_approved,scribe.copy,campaign.copy_approved` to `LIVE_STAGES` (plus `campaign.build` and `campaign.launch`, already live).
+**Switch on:** `ATLAS_CAMPAIGNS=on`, and add `atlas.plan,campaign.pipeline,campaign.plan_approved,campaign.contacts_approved,campaign.ladder_approved,scribe.copy,campaign.copy_approved` to `LIVE_STAGES` (plus `campaign.build` and `campaign.launch`, already live).
 
 
 ## Riley, systems repair (2026-11-25)

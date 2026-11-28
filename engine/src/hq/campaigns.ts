@@ -21,7 +21,7 @@
 import type { Db } from '../db/pool.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
-import { ACTIVITY, AF, STEP_NAMES, canonAgent } from '../activity.js';
+import { ACTIVITY, AF, canonAgent, stepLabel } from '../activity.js';
 import { rate } from '../agents/campaignPlan.js';
 import { clientKey, groupWorkspaces } from './clients.js';
 import { OWNER_ONLY, type AgentName } from './agents.js';
@@ -90,7 +90,7 @@ export interface Step { key: StepKey; label: string; state: StepState; note: str
 /** campaign_plans states in plain words. */
 export const PLAN_LABEL: Record<string, string> = {
   planning: 'Atlas is planning', filters: 'Filters', tam: 'Check TAM', sample: 'Company sample', approval1: 'Waiting for your OK (plan)', expand: 'Expanding companies',
-  contacts_sample: 'Contact sample', approval_contacts: 'Waiting for your OK (contacts)', contacts: 'Finding contacts', verify: 'Verifying', enrich: 'Enrichment',
+  contacts_sample: 'Contact sample', approval_contacts: 'Waiting for your OK (contacts)', approval_ladder: 'Waiting for your OK (list size)', contacts: 'Finding contacts', verify: 'Verifying', enrich: 'Enrichment',
   enrich_prompt: 'Enrichment prompt', enrich_run: 'Enrichment', qa: 'List QA', approval2: 'Waiting for your OK (copy + list)', approval2_wait: 'Scribe rewriting the copy',
   client_review: 'Client review', client_approved: 'Client approved', spintax: 'Spintax', need_inboxes: 'Needs inboxes', building: 'Building', launching: 'Launching',
   live: 'Live', rejected: 'Stopped (rejected)', copy_rejected: 'Copy rejected: waiting for notes', stuck: 'Stuck',
@@ -486,10 +486,10 @@ export async function campaignActivity(at: Pick<HqAirtable, 'list'>, c: { id: st
 /** The engine's stage history: its jobs on the campaign, its parts and lead lists, and the campaign plan's state. */
 export async function engineHistory(db: Db, recs: string[], plans: PlanInfo[], limit = 40): Promise<HistoryRow[]> {
   const r = await db.query(
-    `SELECT j.id, j.kind, j.status, j.updated_at, j.dry_run, COALESCE(j.result->>'message', j.error, j.progress, '') AS message FROM jobs j
+    `SELECT j.id, j.kind, j.status, j.updated_at, j.dry_run, j.input->>'target' AS target, COALESCE(j.result->>'message', j.error, j.progress, '') AS message FROM jobs j
      WHERE j.record_id = ANY($1) OR j.id IN (SELECT job_id FROM airtable_jobs WHERE campaign_record = ANY($1) OR target_record = ANY($1) OR parent_record = ANY($1))
      ORDER BY j.id DESC LIMIT $2`, [recs, limit]);
-  const jobs: HistoryRow[] = r.rows.map((x) => ({ at: new Date(x.updated_at).toISOString(), source: 'engine', what: STEP_NAMES[x.kind] ?? String(x.kind), status: String(x.status), message: String(x.message ?? '').replace(/\s+/g, ' ').slice(0, 300), dryRun: Boolean(x.dry_run) }));
+  const jobs: HistoryRow[] = r.rows.map((x) => ({ at: new Date(x.updated_at).toISOString(), source: 'engine', what: stepLabel(String(x.kind), { target: x.target }), status: String(x.status), message: String(x.message ?? '').replace(/\s+/g, ' ').slice(0, 300), dryRun: Boolean(x.dry_run) }));
   const planRows: HistoryRow[] = plans.flatMap((p) => [
     { at: p.updated, source: 'plan' as const, what: `Campaign plan #${p.id}: ${p.label}`, status: p.state, message: p.error, dryRun: false },
     ...(p.created !== p.updated ? [{ at: p.created, source: 'plan' as const, what: `Campaign plan #${p.id} started`, status: 'started', message: '', dryRun: false }] : []),

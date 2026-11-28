@@ -259,6 +259,15 @@ export function createBisonClient(o: BisonOptions) {
       }
       return out;
     },
+    /**
+     * One page of the workspace's received replies (GET /api/replies?folder=inbox), newest first, 15 a page.
+     * Read only (inbox.reconcile, 2026-11-28: every reply must have its Airtable Emails row). last = no more pages.
+     */
+    async repliesPage(page: number, folder = 'inbox'): Promise<{ rows: any[]; last: boolean }> {
+      const r = await call('GET', `/api/replies?folder=${encodeURIComponent(folder)}&page=${Math.max(1, Math.floor(page))}`);
+      const last = Number(r?.meta?.last_page ?? 0);
+      return { rows: unwrapList(r), last: !(last > page || r?.links?.next) };
+    },
     /** Bounce notices for a campaign (the "bounced" folder), newest first, at most maxPages pages. */
     async bouncedReplies(campaignId: number, maxPages = 5): Promise<any[]> {
       const out: any[] = [];

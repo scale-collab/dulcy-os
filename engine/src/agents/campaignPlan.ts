@@ -8,8 +8,13 @@
 //   2. campaign.pipeline (every few minutes): after the filters, runs Check TAM (leadlist.tam: the
 //      free count of the saved filters, written to TAM Check; Alex 2026-11-28), then presses Run
 //      Company Sample (first 100, about $1); after the sample, posts approval 1 (plan + ICP + sample).
-//   3. ✅ (campaign.plan_approved): ticks Company Sample Approved and presses Expand Companies.
+//   3. ✅ (campaign.plan_approved): ticks Company Sample Approved and presses Expand Companies to the
+//      first rung of the SOP ladder (1,000 usable companies, or the TAM when smaller).
 //      ❌: nothing more is spent; the plan is closed.
+//   4. The list ladder (Alex, 2026-11-28; leadlist/ladder.ts): after each rung's contacts + verify the
+//      pipeline measures the real yield (verified leads per usable company) and climbs 1,000 → 4,000 →
+//      10,000 → 20,000 → TAM until the goal (2,000+ for a test; as many as possible for a proven
+//      audience) or the TAM; a test past 4,000 companies asks Alex first (Decision card).
 // Nothing is sent to anyone and nothing is launched here. Credits spent before approval: the
 // filters and first-100 sample only (Alex: approve before credits go to the full list).
 import { z } from 'zod';
@@ -30,6 +35,7 @@ import { recordHandoff } from '../hq/handoffs.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, reviewSequenceFields, type CopyT } from './scribe.js';
+import { LADDER_RUNGS, goalTypeOf, ladderGoal, nextRung, startLadder, TEST_APPROVED_COMPANIES, type LadderState } from '../leadlist/ladder.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
 
@@ -76,7 +82,7 @@ export const Plan = z.object({
   structure: z.enum(['Question → Proof → CTA', 'Offer → Proof → CTA']),
   angles: z.array(z.object({ name: z.string(), tests: z.enum(['USP', 'pain point', 'solution angle', 'proof', 'offer']), hypothesis: z.string() })).describe('Exactly 2 Email-1 angles in the same direction that test something meaningful'),
   objections_to_preempt: z.array(z.string()).describe('Recurring objections from the replies to answer earlier in the sequence'),
-  lead_goal: z.number().int().describe('Contacts to build for this campaign'),
+  lead_goal: z.number().int().describe('Verified leads to build (Alex 2026-11-28). top_off (proven audience): 10000, the engine builds as many as the TAM and the client\'s inboxes allow. A test (new vertical, new offer or copy test, first campaign): 2000, more only if Alex\'s brief asks. Never below 2000.'),
   questions_for_alex: z.array(z.string()).describe('Only what blocks the plan (missing proof, unclear offer)'),
 });
 export type PlanT = z.infer<typeof Plan>;
@@ -114,20 +120,20 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
 }
 const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
-const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1','expand', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'client_approved', 'spintax', 'need_inboxes', 'building', 'launching'];
-const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval2: true };
+const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'client_approved', 'spintax', 'need_inboxes', 'building', 'launching'];
+const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval_ladder: true, approval2: true };
 /** The Lead List job each state waits for. */
 const STEPS: Record<string, { after: string }> = {
   filters: { after: 'leadlist.filters' }, sample: { after: 'leadlist.sample' }, expand: { after: 'leadlist.expand' }, contacts_sample: { after: 'leadlist.contacts' },
   contacts: { after: 'leadlist.contacts' }, verify: { after: 'leadlist.verify' }, enrich: { after: 'leadlist.skipenrich' }, enrich_prompt: { after: 'leadlist.enrichprompt' }, enrich_run: { after: 'leadlist.enrich' }, qa: { after: 'leadlist.qa' },
 };
-interface PlanRowX extends PlanRow { decision2_rec: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number }
+interface PlanRowX extends PlanRow { decision2_rec: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null }
 
 /** Lead list record fields for a plan (the same fields Alex fills on the Lead List Center screen). */
 export function leadListFields(p: PlanT, wsRec: string, campaignRec: string): Record<string, unknown> {
   return {
     [F.name]: p.campaign_name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
-    [F.sampleSize]: 100, [F.expansionTarget]: Math.max(300, Math.round(p.lead_goal / 4)), [F.includeDirect]: true, [F.includeGeneric]: true,
+    [F.sampleSize]: 100, [F.expansionTarget]: LADDER_RUNGS[0], [F.includeDirect]: true, [F.includeGeneric]: true,
     [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec], [F.engineAction]: 'Generate Filters',
   };
 }
@@ -204,14 +210,19 @@ export const atlasPlanStage: Stage = async (ctx) => {
 export function approvalText(p: PlanT, sample: { good: number; bad: number; fitRate: string; summary: string; sheet: string }, alex: { brief?: string | null; changes?: string | null } = {}): { title: string; issue: string; checked: string; fix: string } {
   // Short lines (round 6: "not one big paragraph"): your brief / your changes, then the move and why.
   const mine = [alex.brief?.trim() && `Your brief: ${alex.brief.trim()}`, alex.changes?.trim() && `Your changes: ${alex.changes.trim()}`].filter(Boolean);
+  const goal = ladderGoal(p);
+  const climb = goal.type === 'max'
+    ? 'Companies: 1,000 first, then 4,000 → 10,000 → 20,000 → the TAM while there are more to get (stops at the TAM or what the client\'s inboxes can send).'
+    : `Companies: 1,000 first, then 4,000 only if the leads are short of ${goal.leads!.toLocaleString('en-US')}; past ${TEST_APPROVED_COMPANIES.toLocaleString('en-US')} companies only with your OK.`;
   return {
     title: `Approve campaign plan: ${p.campaign_name}`,
-    issue: [...mine, `Move: ${p.move.replace(/_/g, ' ')}`, p.why_move].filter(Boolean).join('\n'),
+    issue: [...mine, `Move: ${p.move.replace(/_/g, ' ')}`, p.why_move, goal.label, climb].filter(Boolean).join('\n'),
     checked: `${thesisText(p)}\n\nFirst 100 companies: ${sample.good} fit, ${sample.bad} not (${sample.fitRate || 'fit rate UNKNOWN'}).${sample.summary ? `\n${sample.summary.slice(0, 600)}` : ''}${sample.sheet ? `\nSample sheet: ${sample.sheet}` : ''}${p.questions_for_alex.length ? `\n\nQuestions for you: ${p.questions_for_alex.join(' · ')}` : ''}`,
-    fix: '✅ = build the full list (expand, contacts, verify, plus enrichment for any variables the copy needs) and write the copy. ❌ = stop here; nothing more is spent.',
+    fix: `✅ = build the list to the goal (${goal.type === 'max' ? 'as many as possible' : `${goal.leads!.toLocaleString('en-US')}+ leads`}: expand, contacts, verify, one rung at a time; plus enrichment for any variables the copy needs) and write the copy. ❌ = stop here; nothing more is spent.`,
   };
 }
 
+let replierFallbackAt = 0;
 /** Every few minutes: start plans for triggers, press the next Lead List button, post approval 1. */
 export const campaignPipelineStage: Stage = async (ctx) => {
   const cfg = ctx.cfg;
@@ -220,10 +231,13 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   const out: string[] = [];
   // 1. Triggers (at most one new plan per run; at most cfg.campaignPlansMaxOpen open at a time).
   const open = (await ctx.db.query(`SELECT ws_rec FROM campaign_plans WHERE state = ANY($1)`, [OPEN])).rows.map((r) => String(r.ws_rec));
+  /** New clients (active, paying, no campaign sent yet): the same "new:" trigger also starts Atlas's AI replier setup (2026-11-28). */
+  let newClients: { ws: string; client: string }[] | null = null;
   if (open.length < cfg.campaignPlansMaxOpen) {
     const all = await campaignStats(at);
     const seen = new Set((await ctx.db.query('SELECT trigger_key FROM campaign_plans')).rows.map((r) => String(r.trigger_key)));
     const clients = await at.list(WORKSPACES, `AND({Status}='Active',FIND('Paying',{Client Type}))`, ['Name'], 200, { byName: true });
+    newClients = clients.filter((w) => !all.some((c) => c.client === w.id)).map((w) => ({ ws: w.id, client: val(w.fields.Name) }));
     const candidates: { key: string; ws: string; client: string }[] = [];
     for (const c of all.filter((x) => /active/i.test(x.status) && x.progress >= 0.6 && x.progress < 1)) {
       const cl = clients.find((w) => w.id === c.client); if (cl) candidates.push({ key: `next:${c.id}`, ws: c.client, client: val(cl.fields.Name) });
@@ -234,6 +248,18 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       const id = (await ctx.db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state) VALUES ($1,$2,$3,'planning') ON CONFLICT (trigger_key) DO NOTHING RETURNING id`, [next.key, next.ws, next.client])).rows[0]?.id;
       if (id) out.push(`plan ${id} started for ${next.client} (${next.key})`);
     } else if (next) out.push(`would start a plan for ${next.client} (${next.key})`);
+  }
+  // 1a. A new client's AI reply settings: Atlas drafts them once and posts one card (agents/replierSetup.ts).
+  // (Plans maxed out: the client list was not read above; read it here at most once an hour.)
+  if (newClients === null && Date.now() - replierFallbackAt > 3_600_000) {
+    replierFallbackAt = Date.now();
+    const all = await campaignStats(at);
+    const clients = await at.list(WORKSPACES, `AND({Status}='Active',FIND('Paying',{Client Type}))`, ['Name'], 200, { byName: true });
+    newClients = clients.filter((w) => !all.some((c) => c.client === w.id)).map((w) => ({ ws: w.id, client: val(w.fields.Name) }));
+  }
+  if (newClients?.length) {
+    const { replierSetupForNew } = await import('./replierSetup.js');
+    out.push(...await replierSetupForNew(ctx.db, cfg, at, newClients, ctx.dryRun));
   }
   // 1b. A plan whose planning job failed is set aside (stuck) so it stops blocking new plans; retry with campaign-plan-retry.
   for (const p of (await ctx.db.query(`SELECT p.id, p.plan_round, j.error FROM campaign_plans p
@@ -252,6 +278,12 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     if (WAITING[r.state]) {
       const dec = r.state === 'approval2' ? r.decision2_rec : r.decision_rec;
       const d = dec ? await at.get(DECISIONS, dec, [DF.status]) : null;
+      // ❌ on a list-size card ends the ladder only: the list keeps what it has and goes on to the copy and QA.
+      if (r.state === 'approval_ladder' && val(d?.fields[DF.status]) === 'Rejected') {
+        const lad = { ...(r.ladder as LadderState), ended: 'declined', flag: `You said no to ${(r.ladder?.asked ?? 0).toLocaleString('en-US')} companies: the list stays at ${(r.ladder?.rungs.at(-1)?.leads ?? 0).toLocaleString('en-US')} leads`, asked: undefined };
+        if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='verify', ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(lad)]);
+        say(`list size ❌: ${lad.flag}; going on with the list as it is`); continue;
+      }
       if (val(d?.fields[DF.status]) === 'Rejected') { await setState(r.state === 'approval2' ? 'copy_rejected' : 'rejected'); say(r.state === 'approval2' ? 'copy ❌: waiting for your notes (campaign-copy <plan> "<notes>")' : '❌: stopped, nothing more is spent'); }
       continue;
     }
@@ -275,7 +307,7 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       if (r.copy_state === 'ready') { if (!ctx.dryRun) await postApproval2(ctx, at, r); say('rewritten copy → approval 2 posted'); }
       continue;
     }
-    const ll = await at.get(LEAD_LISTS, r.lead_list_rec, [F.engineStatus, F.engineAction, F.engineJobId, F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.contactGood, F.contactBad, F.contactFitRate, F.contactSummary, F.leads, F.finalDirect, F.finalGeneric, F.verifyGood, F.verifyRisky, F.verifyBad, F.engineMessage]);
+    const ll = await at.get(LEAD_LISTS, r.lead_list_rec, [F.engineStatus, F.engineAction, F.engineJobId, F.expansionTarget, F.tamCheck, F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.contactGood, F.contactBad, F.contactFitRate, F.contactSummary, F.leads, F.finalDirect, F.finalGeneric, F.verifyGood, F.verifyRisky, F.verifyBad, F.engineMessage]);
     if (!ll) continue;
     const st = val(ll.fields[F.engineStatus]); const pending = !!val(ll.fields[F.engineAction]);
     if (pending || !['Done', 'Failed', 'Needs Review'].includes(st)) continue;
@@ -307,7 +339,11 @@ export const campaignPipelineStage: Stage = async (ctx) => {
         }
         say('sample done → approval 1 posted'); break;
       }
-      case 'expand': await press('Find Contacts'); await setState('contacts_sample'); say('companies expanded → contact sample'); break;
+      case 'expand': {
+        // A later rung of the ladder: the contact sample is already approved, so Find Contacts searches only the new companies.
+        if (r.ladder?.rungs.length) { await press('Find Contacts'); await setState('contacts'); say(`companies expanded to ${(r.ladder.target).toLocaleString('en-US')} → contacts for the new companies`); break; }
+        await press('Find Contacts'); await setState('contacts_sample'); say('companies expanded → contact sample'); break;
+      }
       case 'contacts_sample': {
         const rate = pctNum(val(ll.fields[F.contactFitRate]));
         if (rate !== undefined && rate >= CONTACT_OK) { await press('Find Contacts', { [F.contactApproved]: true }); await setState('contacts'); say(`contact sample ${rate}% usable → all contacts`); }
@@ -324,6 +360,8 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       }
       case 'contacts': await press('Verify and Finalize'); await setState('verify'); say('contacts found → verify'); break;
       case 'verify': {
+        // The SOP ladder first: short of the goal = the next rung (or a size card for Alex); the copy keeps going meanwhile.
+        if (await climbLadder(ctx, at, r, ll.fields, press, say)) break;
         // The copy decides whether the list needs enrichment (its custom {VARIABLES}), so wait for it.
         if (r.copy_state !== 'ready' || !r.copy) { say(`verified (${num(ll.fields[F.leads])} leads), waiting for the copy`); break; }
         const req = enrichmentRequest(r.copy);
@@ -334,7 +372,7 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       case 'enrich_prompt': await press('Run Enrichment'); await setState('enrich_run'); say('enrichment prompt ready → enriching'); break;
       case 'enrich_run': case 'enrich':
         await press('Run Automated QA'); await setState('qa'); say('list + copy ready → automated QA'); break;
-      case 'qa': if (!ctx.dryRun) await postApproval2(ctx, at, r, { leads: num(ll.fields[F.leads]), direct: num(ll.fields[F.finalDirect]), generic: num(ll.fields[F.finalGeneric]), good: num(ll.fields[F.verifyGood]), risky: num(ll.fields[F.verifyRisky]), sheet: val(ll.fields[F.sheetLink]) }); say('QA passed → approval 2 posted'); break;
+      case 'qa': if (!ctx.dryRun) await postApproval2(ctx, at, r, { leads: num(ll.fields[F.leads]), direct: num(ll.fields[F.finalDirect]), generic: num(ll.fields[F.finalGeneric]), good: num(ll.fields[F.verifyGood]), risky: num(ll.fields[F.verifyRisky]), sheet: val(ll.fields[F.sheetLink]), ladder: ladderLine(r.ladder) }); say('QA passed → approval 2 posted'); break;
     }
   }
   const planning = (await ctx.db.query(`SELECT id FROM campaign_plans WHERE state='planning'`)).rows.map((x) => Number(x.id));
@@ -388,13 +426,13 @@ export const pctNum = (s: string) => {
 /** Contact sample usable % at which Atlas continues by itself (below it: asks Alex). */
 const CONTACT_OK = 70;
 
-interface ListFacts { leads: number; direct: number; generic: number; good: number; risky: number; sheet: string }
+interface ListFacts { leads: number; direct: number; generic: number; good: number; risky: number; sheet: string; /** The SOP ladder: goal, last rung, any shortfall. */ ladder?: string }
 /** Approval 2: the final copy + the list. ✅ sends it to the client portal. */
 export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string[]; left?: string[] } | null, list?: ListFacts): { title: string; issue: string; checked: string; fix: string } {
   return {
     title: `Approve copy + list: ${p.campaign_name}`,
     issue: copy.notes,
-    checked: `${list ? `List: ${list.leads} leads (${list.direct} direct, ${list.generic} generic; ${list.good} good, ${list.risky} risky emails). QA passed.${list.sheet ? ` Sheet: ${list.sheet}` : ''}\n\n` : ''}${copyText(copy)}`
+    checked: `${list ? `List: ${list.leads} leads (${list.direct} direct, ${list.generic} generic; ${list.good} good, ${list.risky} risky emails). QA passed.${list.sheet ? ` Sheet: ${list.sheet}` : ''}${list.ladder ? `\n${list.ladder}` : ''}\n\n` : ''}${copyText(copy)}`
       + `${issues?.left?.length ? `\n\n⚠️ Still flagged: ${issues.left.join(' · ')}` : ''}${copy.questions_for_alex.length ? `\n\nQuestions for you: ${copy.questions_for_alex.join(' · ')}` : ''}`,
     fix: '✅ = send to the client portal for approval (auto-approves after 48 business hours). ❌ = Scribe waits for your notes.',
   };
@@ -406,6 +444,101 @@ async function postApproval2(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
   await ctx.db.query(`UPDATE campaign_plans SET state='approval2', decision2_rec=$2, updated_at=now() WHERE id=$1`, [r.id, dec]);
 }
 
+
+// ---------- The SOP list ladder (Alex, 2026-11-28; the rules are in leadlist/ladder.ts) ----------
+/** The ladder in short lines for approval 2 (goal, last rung, a shortfall). Pure. */
+export const ladderLine = (l: LadderState | null | undefined) => (l ? [l.label, l.note, l.flag && `⚠️ ${l.flag}`].filter(Boolean).join('\n') : undefined);
+/** The free TAM count from the list's TAM Check JSON (null = not counted). Pure. */
+export function tamCount(raw: string): number | null {
+  try { const x = JSON.parse(raw || '{}'); const c = Number(x?.count); return x?.status === 'complete' && Number.isFinite(c) && c > 0 ? c : null; } catch { return null; }
+}
+/** Email Accounts: the daily cold limit (airtable/campaignBuild.ts EA.dailyLimit). */
+const ACCOUNT_DAILY_LIMIT = 'fldBP1gljUUM44JMk';
+/** The same run Generate filters sizes a campaign with (airtable/campaignBuild.ts GOAL_DAYS / GOAL_STEPS). */
+const RUN_DAYS = 14, RUN_STEPS = 3;
+/**
+ * The client's sending capacity in leads: its connected inboxes' daily cold limits (15 when empty, as
+ * Build Campaign counts them) x 14 days / 3 steps, the number Generate filters already sizes a campaign
+ * with. Null = no connected inbox found (then a proven audience climbs to the TAM).
+ */
+export async function clientCapacity(at: Pick<AirtableClient, 'list'>, wsRec: string): Promise<number | null> {
+  const rows = await at.list(ACCOUNTS, `LOWER({email_status})='connected'`, [AX.client, ACCOUNT_DAILY_LIMIT], 3000);
+  const mine = rows.filter((r) => linkIds(r.fields[AX.client]).includes(wsRec));
+  if (!mine.length) return null;
+  const perDay = mine.reduce((a, r) => a + (Number(val(r.fields[ACCOUNT_DAILY_LIMIT])) || 15), 0);
+  return Math.round((perDay * RUN_DAYS) / RUN_STEPS);
+}
+/** The ladder a plan has (an older plan gets one now, from its current expansion target). */
+async function currentLadder(at: Pick<AirtableClient, 'list'>, r: PlanRowX, fields: Record<string, unknown>): Promise<LadderState> {
+  const tam = tamCount(val(fields[F.tamCheck]));
+  const capacity = goalTypeOf(r.plan!.move) === 'max' ? await clientCapacity(at, r.ws_rec) : null;
+  const goal = ladderGoal(r.plan!, capacity);
+  const base = r.ladder ?? startLadder(goal, tam);
+  // Inboxes and the TAM can change between rungs: the goal follows them; the rungs measured so far stay.
+  return { ...base, goalLeads: goal.leads, capacity: goal.capacity, label: goal.label, tam: tam ?? base.tam, target: num(fields[F.expansionTarget]) || base.target };
+}
+
+/**
+ * State "verify", once Verify is done: measure the rung (verified leads per usable company), then stop
+ * (goal, TAM, top), climb (Expand Companies with the next rung's target; only new companies are
+ * searched and paid for), or ask Alex on a Decision card when the rung is past what his approvals
+ * cover. true = it pressed or asked (the plan moved); false = the list is done growing.
+ */
+async function climbLadder(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, fields: Record<string, unknown>, press: (action: string, extra?: Record<string, unknown>) => Promise<void>, say: (s: string) => void): Promise<boolean> {
+  if (r.ladder?.ended) return false;
+  const lad = await currentLadder(at, r, fields);
+  const last = (await ctx.db.query(`SELECT result->>'stoppedBecause' AS stop FROM jobs WHERE kind='leadlist.expand' AND record_id=$1 AND status='succeeded' AND NOT dry_run ORDER BY id DESC LIMIT 1`, [r.lead_list_rec])).rows[0];
+  const now = { target: lad.target, usable: num(fields[F.companyGood]), leads: num(fields[F.leads]), exhausted: last?.stop === 'exhausted' };
+  const step = nextRung(lad, now);
+  const next: LadderState = { ...lad, note: step.note, flag: step.flag, asked: undefined,
+    rungs: [...lad.rungs, { companies: now.target, usable: now.usable, leads: now.leads, yield: now.usable ? Math.round((now.leads / now.usable) * 1000) / 1000 : null, at: new Date().toISOString() }] };
+  const name = r.plan?.campaign_name ?? `campaign plan ${r.id}`;
+  const log = (event: string) => logActivity(ctx.cfg, { event, type: 'Step done', agent: 'Atlas', details: [next.label, step.note, step.flag].filter(Boolean).join('\n'), leadListRecordIds: [r.lead_list_rec!], jobId: ctx.job.id }, at);
+  if (step.action === 'done') {
+    next.ended = step.reason;
+    if (!ctx.dryRun) { await ctx.db.query(`UPDATE campaign_plans SET ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(next)]); await log(`List ladder done: ${name}`); }
+    say(`${step.note}${step.flag ? ` ⚠️ ${step.flag}` : ''}`);
+    return false;
+  }
+  if (step.action === 'expand') {
+    next.target = step.to;
+    await press('Expand Companies', { [F.expansionTarget]: step.to });
+    if (!ctx.dryRun) { await ctx.db.query(`UPDATE campaign_plans SET state='expand', ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(next)]); await log(`Expand companies to ${step.to.toLocaleString('en-US')}: ${name}`); }
+    say(`${step.note} → Expand companies to ${step.to.toLocaleString('en-US')}`);
+    return true;
+  }
+  next.asked = step.to;
+  if (!ctx.dryRun) {
+    const dec = await at.create(DECISIONS, { [DF.title]: `Expand companies to ${step.to.toLocaleString('en-US')}? ${name}`, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: r.client,
+      [DF.issue]: `${next.label}. The list is short: ${step.note}.${step.flag ? `\n${step.flag}.` : ''}`,
+      [DF.checked]: next.rungs.map((g) => `Rung ${g.companies.toLocaleString('en-US')}: ${g.usable.toLocaleString('en-US')} usable companies → ${g.leads.toLocaleString('en-US')} verified leads${g.yield !== null ? ` (${g.yield} per company)` : ''}`).join('\n')
+        + `\nThis is a test campaign: your plan approval covers up to ${next.approvedTo.toLocaleString('en-US')} companies. Only new companies are searched and paid for (DiscoLike, contacts, MillionVerifier).`,
+      [DF.fix]: `✅ = expand to ${step.to.toLocaleString('en-US')} companies, then contacts and verify for the new ones. ❌ = keep the list as it is (${now.leads.toLocaleString('en-US')} leads) and go on to the copy and QA.`,
+      [DF.details]: `Plan ${r.id}, Lead List ${r.lead_list_rec}.`, [DF.action]: 'Approve List Size', [DF.actionInput]: JSON.stringify({ planId: r.id }) });
+    await ctx.db.query(`UPDATE campaign_plans SET state='approval_ladder', decision_rec=$2, ladder=$3, updated_at=now() WHERE id=$1`, [r.id, dec, JSON.stringify(next)]);
+  }
+  say(`${step.note} → past your approval (${lad.approvedTo.toLocaleString('en-US')} companies): asked you`);
+  return true;
+}
+
+/** ✅ on a list-size card: expand to the asked rung (only new companies are searched and paid for). */
+export const ladderApprovedStage: Stage = async (ctx) => {
+  const cfg = ctx.cfg; const i = ctx.job.input as { planId: number };
+  const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  const r = (await ctx.db.query('SELECT * FROM campaign_plans WHERE id=$1', [i.planId])).rows[0] as PlanRowX | undefined;
+  if (!r?.lead_list_rec) throw new PermanentError(`campaign plan ${i.planId} not found or has no lead list`);
+  if (r.state !== 'approval_ladder') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
+  const to = Number(r.ladder?.asked);
+  if (!(to > 0)) throw new PermanentError(`campaign plan ${r.id} has no list size waiting for approval`);
+  if (ctx.dryRun) return { message: `Would expand ${r.plan?.campaign_name ?? r.lead_list_rec} to ${to.toLocaleString('en-US')} companies (dry run)` };
+  await ctx.step('expand', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.expansionTarget]: to, [F.engineAction]: 'Expand Companies' }));
+  const lad: LadderState = { ...(r.ladder as LadderState), approvedTo: Math.max(to, r.ladder!.approvedTo), target: to, asked: undefined };
+  await ctx.db.query(`UPDATE campaign_plans SET state='expand', ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(lad)]);
+  await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Expand companies to ${to.toLocaleString('en-US')}: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+    detail: `Alex approved the bigger list. Atlas pressed Expand Companies (target ${to.toLocaleString('en-US')}); only new companies are searched.`, key: `plan:${r.id}:ladder:${to}` });
+  return { message: `Approved: expanding to ${to.toLocaleString('en-US')} companies (only new companies are searched and paid for).` };
+};
+
 /** ✅ on approval 1: approve the sample and press Expand Companies; Scribe starts the copy at the same time. */
 export const planApprovedStage: Stage = async (ctx) => {
   const cfg = ctx.cfg; const i = ctx.job.input as { planId: number };
@@ -413,13 +546,19 @@ export const planApprovedStage: Stage = async (ctx) => {
   const r = (await ctx.db.query('SELECT * FROM campaign_plans WHERE id=$1', [i.planId])).rows[0] as PlanRowX | undefined;
   if (!r?.lead_list_rec) throw new PermanentError(`campaign plan ${i.planId} not found or has no lead list`);
   if (r.state !== 'approval1') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
-  if (ctx.dryRun) return { message: `Would approve the sample and press Expand Companies on ${r.plan?.campaign_name ?? r.lead_list_rec} (dry run)` };
-  await ctx.step('expand', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.sampleApproved]: true, [F.engineAction]: 'Expand Companies' }));
-  await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Expand Companies: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
-    detail: `Alex approved the plan and the first 100 companies. Atlas pressed Expand Companies; Scout's list stage builds the full list.`, key: `plan:${r.id}:approval1:Expand Companies` });
-  await ctx.db.query(`UPDATE campaign_plans SET state='expand', copy_state='queued', updated_at=now() WHERE id=$1`, [r.id]);
-  await logActivity(cfg, { event: `Campaign plan approved: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: 'Sample approved; Expand Companies pressed; Scribe is writing the copy.', jobId: ctx.job.id }, at);
-  return { message: `Approved: ${r.plan?.campaign_name ?? ''}. Expand Companies pressed; the full list builds and Scribe writes the copy.` };
+  // The SOP ladder starts at its first rung (1,000 usable companies, or the TAM when smaller).
+  const lad = await ctx.step('ladder', async () => {
+    const ll = await at.get(LEAD_LISTS, r.lead_list_rec!, [F.tamCheck]);
+    const capacity = goalTypeOf(r.plan?.move) === 'max' ? await clientCapacity(at, r.ws_rec) : null;
+    return startLadder(ladderGoal(r.plan ?? {}, capacity), tamCount(val(ll?.fields[F.tamCheck])));
+  });
+  if (ctx.dryRun) return { message: `Would approve the sample and press Expand Companies to ${lad.target.toLocaleString('en-US')} on ${r.plan?.campaign_name ?? r.lead_list_rec} (dry run). ${lad.label}` };
+  await ctx.step('expand', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.sampleApproved]: true, [F.expansionTarget]: lad.target, [F.engineAction]: 'Expand Companies' }));
+  await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Expand companies to ${lad.target.toLocaleString('en-US')}: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+    detail: `Alex approved the plan and the first 100 companies. Atlas pressed Expand Companies (first rung of the SOP ladder: ${lad.target.toLocaleString('en-US')}); Scout's list stage builds it. ${lad.label}.`, key: `plan:${r.id}:approval1:Expand Companies` });
+  await ctx.db.query(`UPDATE campaign_plans SET state='expand', copy_state='queued', ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(lad)]);
+  await logActivity(cfg, { event: `Campaign plan approved: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `Sample approved; Expand companies to ${lad.target.toLocaleString('en-US')} pressed; Scribe is writing the copy. ${lad.label}.`, jobId: ctx.job.id }, at);
+  return { message: `Approved: ${r.plan?.campaign_name ?? ''}. Expand companies to ${lad.target.toLocaleString('en-US')} pressed (SOP ladder; ${lad.label}); Scribe writes the copy.` };
 };
 
 /** ✅ on a low contact sample: approve it and find all contacts. */

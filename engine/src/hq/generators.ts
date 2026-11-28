@@ -96,6 +96,7 @@ export function planTaskView(p: PlanState): PlanTaskView {
     case 'expand': return go('Plan approved: expanding the companies');
     case 'contacts_sample': return go('Finding a contact sample');
     case 'approval_contacts': return ask('Contact sample is low: waiting for your OK');
+    case 'approval_ladder': return ask('List short of the goal: a bigger list (next rung) is waiting for your OK');
     case 'contacts': return go('Finding all contacts');
     case 'verify': return go(p.copy_state === 'ready' ? 'Verifying the emails' : 'Verifying the emails; Scribe is writing the copy');
     case 'enrich': case 'enrich_prompt': case 'enrich_run': return go('Enriching the list for the copy');
