@@ -882,3 +882,23 @@ CREATE TABLE IF NOT EXISTS replier_drafts (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS replier_drafts_ws ON replier_drafts (ws_rec, id DESC);
+-- Inbox redevelopment (Alex 2026-11-28: "you can see the AI-generated responses, and if you don't like one you can
+-- tweak/change it"). One row per thing that happened to a reply draft, so the thread shows every version and who did
+-- what: Echo wrote a draft (echo_draft; auto = it was set to send by itself), a person asked Echo to rewrite it
+-- (rewrite_ask) and how that went (rewrite_done / rewrite_failed), a person sent it as is (sent), sent an edit
+-- (edit_sent) or skipped it (skipped). email_record = the Airtable Emails row; text = the draft or the sent text.
+-- Written by hq/draftHistory.ts (HQ routes and Echo's drafting stages); read by the HQ thread page. Sends nothing.
+CREATE TABLE IF NOT EXISTS hq_draft_events (
+  id            BIGSERIAL PRIMARY KEY,
+  email_record  TEXT NOT NULL,
+  kind          TEXT NOT NULL CHECK (kind IN ('echo_draft', 'rewrite_ask', 'rewrite_done', 'rewrite_failed', 'sent', 'edit_sent', 'skipped')),
+  by_name       TEXT NOT NULL DEFAULT '',
+  by_role       TEXT NOT NULL DEFAULT '',
+  text          TEXT NOT NULL DEFAULT '',
+  ask           TEXT NOT NULL DEFAULT '',
+  job_id        BIGINT,
+  auto          BOOLEAN NOT NULL DEFAULT false,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_draft_events_rec ON hq_draft_events (email_record, id);
+CREATE INDEX IF NOT EXISTS hq_draft_events_asks ON hq_draft_events (kind, created_at DESC);

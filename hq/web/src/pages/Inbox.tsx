@@ -1,29 +1,37 @@
-// Inbox (Step 3): every reply thread, every client. Echo drafts; you Send, Send edited or Skip,
-// the same buttons as the Decisions reply card. Everything is rendered as escaped text.
-// Inbox round (2026-11-28): the thread reads as one conversation (Email 1 / 2 / 3, the prospect's
-// messages apart from ours, quoted text folded, newest at the bottom, Echo's draft last), each
-// client's AI replier mode and settings link, "Old drafts with a link" (Have Echo redo it), Echo live.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, type EchoLive, type InboxList, type InboxRow, type InboxTab, type InboxThread, type LinkDraftRow, type LinkDraftsReport, type Note, type RedoResult, type ReplierMode, type ThreadMsg } from '../api';
-import { findPlaceholders } from '../placeholders';
-import { slashDate, slashDateTime } from '../dates';
-import { Avatar, BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, Label, PageSkeleton, PageTitle, Pill, setCount, timeAgo } from '../ui';
+// Inbox: every reply thread, every client. Echo drafts; a person sends, edits or skips (the same
+// buttons as the Decisions reply card). Everything is rendered as escaped text.
+// Inbox round (2026-11-28): readable threads (Email 1 / 2 / 3), the replier settings link, "Old drafts
+// with a link" (Have Echo redo it), Echo live.
+// Inbox redevelopment (Round 8, Alex 2026-11-28): two ways in.
+//   - One at a time (VA mode, the default for members like Josh): pages/inbox/Queue.tsx.
+//   - All conversations (Alex's default): dropdown filters (status, client, date), search, counts that
+//     add up (every thread in exactly one status), the Unsorted bucket ("needs a home"), and each
+//     thread with the full conversation, who sent what, every draft version, the approval trail and
+//     the client's AI replier settings that applied.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, ApiError, viewingAsMember, type EchoLive, type InboxFilter, type InboxList, type InboxRow, type InboxThread, type InboxWhen, type LinkDraftRow, type LinkDraftsReport, type Note, type RedoResult, type ThreadMsg, type User } from '../api';
+import { slashDate, nyDateTime } from '../dates';
+import { ClientPicker } from '../clientPicker';
+import { Avatar, BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, PageSkeleton, PageTitle, Pill, setCount, showToast, timeAgo } from '../ui';
 import { useLive } from '../live';
+import { Queue } from './inbox/Queue';
+import { Conversation, DetailsCard, HistoryCard, HomePill, INBOX_FACE, PriorityPill, STATUS_LABEL, SettingsCard, SummaryBox, TrailCard, plural } from './inbox/parts';
+import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
 
-/** The inbox agent's face (renamed Echo by Alex; the face file is still the old name until the rename lands). */
-const INBOX_FACE = 'Echo';
-
-export const INBOX_TABS: { key: InboxTab; label: string; short: string; empty: string }[] = [
-  { key: 'approve', label: 'To approve', short: 'To approve', empty: 'Nothing waiting for your OK. New drafts land here.' },
+/** The full view's status filter (a dropdown), in order; the client hub uses the same keys. */
+export const INBOX_TABS: { key: InboxFilter; label: string; short: string; empty: string; indent?: boolean }[] = [
+  { key: 'needs', label: 'Needs reply', short: 'Needs reply', empty: 'No reply is waiting for anyone.' },
+  { key: 'approve', label: 'Draft ready', short: 'Draft ready', empty: 'Nothing waiting for your OK. New drafts land here.', indent: true },
+  { key: 'nodraft', label: 'No draft yet', short: 'No draft', empty: 'Every reply that needs an answer has a draft.', indent: true },
   { key: 'waiting', label: 'Waiting on prospect', short: 'Waiting', empty: 'No threads where we wrote last with a follow-up planned.' },
-  { key: 'booked', label: 'Booked', short: 'Booked', empty: 'No meetings booked in the last 60 days.' },
+  { key: 'booked', label: 'Meeting booked', short: 'Booked', empty: 'No meetings booked in the last 60 days.' },
   { key: 'handed', label: 'Handed to client', short: 'Handed', empty: 'No threads handed to a client in the last 30 days.' },
-  { key: 'skipped', label: 'Skipped', short: 'Skipped', empty: 'Nothing skipped in the last 30 days.' },
+  { key: 'closed', label: 'Closed', short: 'Closed', empty: 'Nothing skipped or lost in the last 30 days.' },
+  { key: 'unsorted', label: 'Unsorted (needs a home)', short: 'Unsorted', empty: 'Every conversation has a client and a campaign.' },
+  { key: 'all', label: 'Everything', short: 'All', empty: 'No conversations in this view.' },
 ];
-const isTab = (t?: string): t is InboxTab => INBOX_TABS.some((x) => x.key === t);
-
-/** Dates in HQ use slashes (11/27). */
-const dateLabel = (iso: string | null | undefined) => (iso ? slashDate(iso) : '');
+const isFilter = (t?: string): t is InboxFilter => INBOX_TABS.some((x) => x.key === t);
+const WHENS: { key: InboxWhen; label: string }[] = [{ key: '', label: 'Any time' }, { key: 'today', label: 'Today (New York)' }, { key: '7d', label: 'Last 7 days' }, { key: '30d', label: 'Last 30 days' }];
 
 /** Problem → Data → Fix, one or two short lines each. */
 export function NoteList({ notes, className }: { notes: Note[]; className?: string }) {
@@ -43,87 +51,129 @@ export function NoteList({ notes, className }: { notes: Note[]; className?: stri
   );
 }
 
-/** Full page: #/inbox[/<tab>[/<client key>]]; #/inbox/links[/<client key>] = Old drafts with a link. */
-export default function Inbox({ tab, client }: { tab?: string; client?: string }) {
-  const links = tab === 'links';
-  const t: InboxTab = isTab(tab) ? tab : 'approve';
-  return <InboxPanel tab={t} links={links} client={client ?? ''} route={(nt, nc) => go(`inbox/${nt}${nc ? `/${encodeURIComponent(nc)}` : ''}`)} />;
+// ---------- mode: one at a time (VA) or all conversations ----------
+type Mode = 'queue' | 'full';
+const MODE_KEY = 'hq.inbox.mode';
+const savedMode = (): Mode | '' => { try { const m = localStorage.getItem(MODE_KEY); return m === 'queue' || m === 'full' ? m : ''; } catch { return ''; } };
+const saveMode = (m: Mode) => { try { localStorage.setItem(MODE_KEY, m); } catch { /* private window */ } };
+/** Members (and "view as member") start in VA mode; the owner in all conversations; a saved choice wins. */
+export const defaultMode = (user?: User): Mode => savedMode() || (!user || user.role !== 'owner' || viewingAsMember() ? 'queue' : 'full');
+
+function ModeSwitch({ mode }: { mode: Mode }) {
+  const pick = (m: Mode) => { saveMode(m); go(m === 'queue' ? 'inbox/queue' : 'inbox/needs'); };
+  return (
+    <div role="radiogroup" aria-label="Inbox view" className="inline-grid grid-cols-2 gap-1 rounded-xl border border-line bg-sunken p-1">
+      {([['queue', 'One at a time', 'target'], ['full', 'All conversations', 'list']] as const).map(([m, label, icon]) => (
+        <button key={m} role="radio" aria-checked={mode === m} onClick={() => pick(m)}
+          className={cx('inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition', mode === m ? 'bg-surface text-fg shadow-card' : 'text-muted hover:text-fg')}>
+          <Icon name={icon} size={15} />{label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
-/** The list (also the client hub's Inbox tab, with fixedClient). */
-export function InboxPanel({ tab, client, route, fixedClient, links }: { tab: InboxTab; client: string; route: (tab: InboxTab | 'links', client: string) => void; fixedClient?: { key: string; name: string }; links?: boolean }) {
+/** Full page: #/inbox (your view) · #/inbox/queue (one at a time) · #/inbox/<status>[/<client>] · #/inbox/links[/<client>]. */
+export default function Inbox({ tab, client, user }: { tab?: string; client?: string; user?: User }) {
+  const owner = user?.role === 'owner' && !viewingAsMember();
+  const mode: Mode = tab === 'queue' ? 'queue' : !tab ? defaultMode(user) : 'full';
+  const links = tab === 'links';
+  const t: InboxFilter = tab === 'skipped' ? 'closed' : isFilter(tab) ? tab : 'needs';
+  if (mode === 'queue') {
+    return (
+      <div>
+        <PageTitle title="Inbox" kicker="One at a time · biggest first" sub="Read what happened, check Echo's reply, then Send, Edit or Skip." right={<ModeSwitch mode="queue" />} />
+        <Queue owner={owner} />
+      </div>
+    );
+  }
+  return <InboxPanel tab={t} links={links} client={client ?? ''} owner={owner} route={(nt, nc) => go(`inbox/${nt}${nc ? `/${encodeURIComponent(nc)}` : ''}`)} />;
+}
+
+// ---------- all conversations (the full view; also the client hub's Inbox tab, with fixedClient) ----------
+export function InboxPanel({ tab, client, route, fixedClient, links, owner = false }: { tab: InboxFilter; client: string; route: (tab: InboxFilter | 'links', client: string) => void; fixedClient?: { key: string; name: string }; links?: boolean; owner?: boolean }) {
   const [d, setD] = useState<InboxList | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
+  const [when, setWhen] = useState<InboxWhen>(() => { try { return (localStorage.getItem('hq.inbox.when') ?? '') as InboxWhen; } catch { return ''; } });
   const key = fixedClient?.key ?? client;
-  // Only the newest request may fill the list: a tab change on page 3 asks twice (page 3, then page 1)
+  // Only the newest request may fill the list: a filter change on page 3 asks twice (page 3, then page 1)
   // and typing a search asks per pause, so a slower older answer could land last and show the wrong list.
   const seq = useRef(0);
   const load = useCallback((refresh = false) => {
     const mine = ++seq.current;
     setBusy(true); setError('');
-    const qs = new URLSearchParams({ tab, page: String(page), ...(key ? { client: key } : {}), ...(search ? { q: search } : {}), ...(refresh ? { refresh: '1' } : {}) });
-    api<InboxList>(`/inbox?${qs}`).then((x) => { if (mine !== seq.current) return; setD(x); if (!key) setCount('inbox', x.counts.approve); })
+    const qs = new URLSearchParams({ tab, page: String(page), ...(key ? { client: key } : {}), ...(search ? { q: search } : {}), ...(when ? { when } : {}), ...(refresh ? { refresh: '1' } : {}) });
+    api<InboxList>(`/inbox?${qs}`).then((x) => { if (mine !== seq.current) return; setD(x); if (!key && !when) setCount('inbox', x.counts.approve); })
       .catch((e) => { if (mine === seq.current) setError(e.message); }).finally(() => { if (mine === seq.current) setBusy(false); });
-  }, [tab, page, key, search]);
+  }, [tab, page, key, search, when]);
   useEffect(() => load(), [load]);
   useLive(['inbox'], load, { delayMs: 1_000 });
-  useEffect(() => setPage(1), [tab, key, search]);
+  useEffect(() => setPage(1), [tab, key, search, when]);
   useEffect(() => { const h = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(h); }, [q]);
+  const pickWhen = (w: InboxWhen) => { setWhen(w); try { if (w) localStorage.setItem('hq.inbox.when', w); else localStorage.removeItem('hq.inbox.when'); } catch { /* private window */ } };
 
-  const info = INBOX_TABS.find((x) => x.key === tab)!;
+  const info = INBOX_TABS.find((x) => x.key === tab) ?? INBOX_TABS[0];
   const here = d?.replierClients.find((c) => c.key === key);
+  const needs = d ? d.counts.approve + d.counts.nodraft : 0;
+  const countOf = (k: InboxFilter) => !d ? undefined : k === 'needs' ? needs : k === 'unsorted' ? d.unsorted.total : k === 'all' ? d.check.total : d.counts[k];
+  // Client dropdown: active clients, then "Inactive clients" and "No client" when they have threads (nothing is lost).
+  const clientOptions = d ? [
+    ...d.clients.filter((c) => c.active && c.key !== '_none').map((c) => ({ key: c.key, name: c.name, count: c.count })),
+    ...(d.clients.some((c) => !c.active) ? [{ key: '_inactive', name: 'Inactive clients', count: d.clients.filter((c) => !c.active).reduce((n, c) => n + c.count, 0) }] : []),
+    ...d.clients.filter((c) => c.key === '_none').map((c) => ({ key: '_none', name: 'No client (needs a home)', count: c.count })),
+  ] : [];
   const header = fixedClient ? null : (
-    <PageTitle title="Inbox" kicker={d ? `${d.counts.approve} to approve${client && d.rows[0] ? ` · ${d.clients.find((c) => c.key === client)?.name ?? d.rows[0].client}` : ''}` : 'Every reply, every client'}
-      sub="Echo drafts every answer. You send, edit or skip."
-      right={d ? <ReplierLinks clients={d.replierClients} current={here} /> : undefined} />
+    <PageTitle title="Inbox" kicker={d ? `${needs} need${needs === 1 ? 's' : ''} a reply · ${d.counts.approve} with a draft ready` : 'Every reply, every client'}
+      sub="Every conversation, every client. Echo drafts every answer; you send, edit or skip."
+      right={<div className="flex flex-wrap items-center gap-2"><ModeSwitch mode="full" />{d && <ReplierLinks clients={d.replierClients} current={here} />}</div>} />
   );
   return (
     <div>
       {header}
       {!fixedClient && <EchoLiveStrip />}
       {fixedClient && here && <div className="mb-3 flex justify-end"><ReplierLinks clients={[]} current={here} /></div>}
-      <div role="tablist" aria-label="Inbox tabs" className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 [scrollbar-width:none]">
-        {INBOX_TABS.map((x) => {
-          const on = x.key === tab && !links, n = d?.counts[x.key];
-          return (
-            <button key={x.key} role="tab" aria-selected={on} onClick={() => route(x.key, client)}
-              className={cx('flex min-h-11 shrink-0 items-center gap-2 rounded-xl px-3.5 text-sm font-semibold transition', on ? 'bg-ink text-ink-fg shadow-card' : 'text-muted hover:bg-hover hover:text-fg')}>
-              <span className="sm:hidden">{x.short}</span><span className="hidden sm:inline">{x.label}</span>
-              {n !== undefined && <span className={cx('tabular rounded-full px-1.5 text-xs', on ? 'bg-ink-fg/15' : 'bg-sunken border border-line text-fg-2', x.key === 'approve' && n > 0 && !on && 'bg-accent text-accent-fg border-transparent')}>{n}</span>}
-            </button>
-          );
-        })}
+
+      {/* Filters: dropdowns (RULES 2026-11-27), then search. */}
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,15rem)_minmax(0,16rem)_minmax(0,12rem)_1fr] sm:items-center">
+        <label className="relative inline-flex min-h-10 items-center">
+          <span className="sr-only">Status</span>
+          <Icon name="inbox" size={16} className="pointer-events-none absolute left-3 text-muted" />
+          <select value={links ? 'links' : tab} onChange={(e) => route(e.target.value as InboxFilter | 'links', client)}
+            className="min-h-10 w-full appearance-none rounded-xl border border-line bg-surface py-2 pl-9 pr-9 text-sm font-medium text-fg focus:outline-none focus:ring-2 focus:ring-accent">
+            {INBOX_TABS.map((x) => <option key={x.key} value={x.key}>{x.indent ? '   · ' : ''}{x.label}{countOf(x.key) !== undefined ? ` (${countOf(x.key)})` : ''}</option>)}
+            {!fixedClient && d && d.linkDrafts > 0 && <option value="links">Old drafts with a link ({d.linkDrafts})</option>}
+          </select>
+          <Icon name="chevron-down" size={16} className="pointer-events-none absolute right-3 text-muted" />
+        </label>
+        {!fixedClient && <ClientPicker screen="inbox" value={client} options={clientOptions} onChange={(k) => route(tab, k)} allLabel="All clients" className="[&_select]:sm:w-full" />}
+        <label className="relative inline-flex min-h-10 items-center">
+          <span className="sr-only">Date</span>
+          <Icon name="calendar" size={16} className="pointer-events-none absolute left-3 text-muted" />
+          <select value={when} onChange={(e) => pickWhen(e.target.value as InboxWhen)} className="min-h-10 w-full appearance-none rounded-xl border border-line bg-surface py-2 pl-9 pr-9 text-sm font-medium text-fg focus:outline-none focus:ring-2 focus:ring-accent">
+            {WHENS.map((w) => <option key={w.key} value={w.key}>{w.label}</option>)}
+          </select>
+          <Icon name="chevron-down" size={16} className="pointer-events-none absolute right-3 text-muted" />
+        </label>
+        {!links && (
+          <div className="flex items-center gap-2">
+            <label className="relative min-w-0 flex-1">
+              <span className="sr-only">Search by name, company or email</span>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, company, email" maxLength={100}
+                className="min-h-10 w-full rounded-xl border border-line bg-surface px-3.5 text-[15px] text-fg outline-none placeholder:text-faint focus:border-accent focus:ring-4 focus:ring-accent-soft" />
+            </label>
+            <IconButton icon="refresh" label="Refresh" onClick={() => load(true)} className={cx('border border-line bg-surface', busy && '[&_svg]:animate-spin')} />
+          </div>
+        )}
       </div>
 
-      {!fixedClient && d && d.clients.length > 1 && !links && (
-        <div aria-label="Filter by client" className="-mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none]">
-          <Chip on={!client} onClick={() => route(tab, '')}>All clients</Chip>
-          {d.clients.map((c) => <Chip key={c.key} on={client === c.key} onClick={() => route(tab, client === c.key ? '' : c.key)}>{c.name} <span className="tabular opacity-70">{c.count}</span></Chip>)}
-        </div>
-      )}
-
-      {!fixedClient && d && (tab === 'approve' || links) && (d.linkDrafts > 0 || links) && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted">Filter:</span>
-          <Chip on={!!links} onClick={() => route(links ? 'approve' : 'links', client)}><Icon name="link" size={13} />Old drafts with a link <span className="tabular opacity-70">{d.linkDrafts}</span></Chip>
-        </div>
-      )}
+      {d && !links && <CountsLine d={d} onUnsorted={() => route('unsorted', client)} />}
 
       {links ? <LinkDraftsPanel client={key} /> : (
         <>
-          <div className="mt-4 flex items-center gap-2">
-            <label className="relative min-w-0 flex-1 sm:max-w-sm">
-              <span className="sr-only">Search prospects</span>
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, company, words" maxLength={100}
-                className="min-h-11 w-full rounded-xl border border-line bg-surface px-3.5 text-[15px] text-fg outline-none placeholder:text-faint focus:border-accent focus:ring-4 focus:ring-accent-soft" />
-            </label>
-            {<IconButton icon="refresh" label="Refresh" onClick={() => load(true)} className={cx('border border-line bg-surface', busy && '[&_svg]:animate-spin')} />}
-          </div>
-
           {error && <div className="mt-4"><ErrorBox error={error} retry={() => load()} /></div>}
           {!d && !error && <div className="mt-4"><PageSkeleton kind="list" /></div>}
           {d && (
@@ -132,9 +182,9 @@ export function InboxPanel({ tab, client, route, fixedClient, links }: { tab: In
               <Card className="mt-4 overflow-hidden p-0">
                 {d.rows.length ? (
                   <ul className="divide-y divide-line">
-                    {d.rows.map((r) => <Row key={r.id} r={r} showClient={!fixedClient && !client} />)}
+                    {d.rows.map((r) => <Row key={r.id} r={r} showClient={!fixedClient && !client} showStatus={tab === 'needs' || tab === 'unsorted' || tab === 'all'} />)}
                   </ul>
-                ) : <Empty icon={tab === 'approve' ? 'check' : 'inbox'} tone={tab === 'approve' ? 'good' : 'plain'} title={search ? 'No match' : tab === 'approve' ? 'All clear' : `No threads in ${info.label}`} sub={search ? `Nothing in ${info.label} matches "${search}".` : info.empty} />}
+                ) : <Empty icon={tab === 'needs' || tab === 'approve' ? 'check' : 'inbox'} tone={(tab === 'needs' || tab === 'approve') && !search ? 'good' : 'plain'} title={search ? 'No match' : tab === 'needs' ? (d.truncated ? 'Nothing in this read' : 'All caught up') : `Nothing in ${info.label}`} sub={search ? `Nothing in ${info.label} matches "${search}".` : info.empty} />}
               </Card>
               {d.pages > 1 && (
                 <div className="mt-3 flex items-center justify-between gap-2 text-sm text-muted">
@@ -143,7 +193,7 @@ export function InboxPanel({ tab, client, route, fixedClient, links }: { tab: In
                   <Button disabled={d.page >= d.pages} onClick={() => setPage(d.page + 1)}>Older<Icon name="arrowRight" size={17} /></Button>
                 </div>
               )}
-              <p className="mt-4 text-xs text-muted">From Airtable (Emails), read {timeAgo(d.readAt) || 'just now'}; kept for 1 minute.</p>
+              <p className="mt-4 text-xs text-muted">From Airtable (Emails), read {timeAgo(d.readAt) || 'just now'}; updates by itself. Times in New York (ET).</p>
             </>
           )}
         </>
@@ -152,8 +202,24 @@ export function InboxPanel({ tab, client, route, fixedClient, links }: { tab: In
   );
 }
 
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
-  return <button onClick={onClick} aria-pressed={on} className={cx('inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm font-medium transition', on ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface text-fg-2 hover:bg-hover')}>{children}</button>;
+/** The counts that add up: every conversation is in exactly one status; Unsorted ones are counted inside them. */
+function CountsLine({ d, onUnsorted }: { d: InboxList; onUnsorted: () => void }) {
+  const parts: [string, number][] = [['Needs reply', d.counts.approve + d.counts.nodraft], ['Waiting', d.counts.waiting], ['Booked', d.counts.booked], ['Handed', d.counts.handed], ['Closed', d.counts.closed]];
+  return (
+    <div className="mt-4 space-y-2">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-sunken/70 px-4 py-2.5 text-sm text-fg-2">
+        {parts.map(([label, n], i) => <span key={label} className="whitespace-nowrap">{i > 0 && <span className="pr-2 text-faint">+</span>}{label} <b className="tabular text-fg">{n}</b></span>)}
+        <span className="whitespace-nowrap"><span className="pr-2 text-faint">=</span><b className="tabular text-fg">{d.check.total}</b> conversations</span>
+        {d.check.ok ? <span className="inline-flex items-center gap-1 text-good"><Icon name="check" size={14} />all accounted for</span> : <span className="font-semibold text-bad">counts do not add up ({d.check.sum} of {d.check.total}): tell Riley</span>}
+      </p>
+      {d.unsorted.total > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+          <span className="text-fg-2"><b className="text-warn">{plural(d.unsorted.total, 'conversation needs', 'conversations need')} a home</b> (counted above): {[d.unsorted.noClient && `${d.unsorted.noClient} matched no client`, d.unsorted.noCampaign && `${d.unsorted.noCampaign} with no campaign`].filter(Boolean).join(', ')}.</span>
+          {d.tab !== 'unsorted' && <Button onClick={onUnsorted} icon="folder" className="min-h-10 shrink-0 px-3 text-sm">Show Unsorted</Button>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** "Replier settings": a direct link for the client in view, else a small menu of every client. */
@@ -193,26 +259,29 @@ function RowPills({ r }: { r: InboxRow }) {
       {r.booksAt && <Pill tone="accent" icon="calendar">Books {r.booksAt}</Pill>}
       {r.bookedLine && <Pill tone="good" icon="calendar">{r.bookedLine}</Pill>}
       {r.gap && !r.pressed && <Pill tone="warn">Needs a fact</Pill>}
+      <HomePill r={r} />
     </>
   );
 }
 
-function Row({ r, showClient }: { r: InboxRow; showClient: boolean }) {
-  const when = r.tab === 'waiting' ? (r.nextFollowUp ? `follow-up ${dateLabel(r.nextFollowUp)}` : 'no date') : r.tab === 'booked' && r.bookedAt ? `booked ${dateLabel(r.bookedAt)}` : timeAgo(r.at);
+function Row({ r, showClient, showStatus }: { r: InboxRow; showClient: boolean; showStatus: boolean }) {
+  const when = r.tab === 'waiting' ? (r.nextFollowUp ? `follow-up ${slashDate(r.nextFollowUp)}` : 'no date') : r.tab === 'booked' && r.bookedAt ? `booked ${slashDate(r.bookedAt)}` : timeAgo(r.at);
   return (
     <li>
-      <button onClick={() => go(`thread/${r.id}`)} className="group flex w-full items-start gap-3 px-4 py-3.5 text-left transition hover:bg-hover sm:px-5">
+      <button onClick={() => go(`thread/${r.id}`)} className="group flex w-full items-start gap-3 px-4 py-4 text-left transition hover:bg-hover sm:px-5">
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-3">
             <div className="min-w-0 break-words text-[15px] font-semibold text-fg sm:truncate">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</div>
-            <span className={cx('tabular shrink-0 text-xs', r.tab === 'waiting' ? 'font-medium text-fg-2' : 'text-muted')}>{when}</span>
+            <span className={cx('tabular shrink-0 text-xs', r.tab === 'waiting' ? 'font-medium text-fg-2' : 'text-muted')} title={r.at ? nyDateTime(r.at) : undefined}>{when}</span>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {showStatus && r.tab && <Pill tone={r.tab === 'approve' || r.tab === 'nodraft' ? 'accent' : 'plain'}>{STATUS_LABEL[r.tab]}</Pill>}
+            {(r.tab === 'approve' || r.tab === 'nodraft') && <PriorityPill r={r} />}
             {showClient && <Pill>{r.client}</Pill>}
-            {r.intent && <Pill tone={/interest|meeting|info/i.test(r.intent) ? 'accent' : 'plain'}>{r.intent}</Pill>}
             <RowPills r={r} />
           </div>
-          {r.theySaid && <div className="mt-1.5 line-clamp-2 text-sm leading-snug text-fg-2 sm:line-clamp-1"><span className="text-muted">They said: </span>{r.theySaid}</div>}
+          <div className="mt-2 text-sm leading-snug text-fg"><span className="line-clamp-2 sm:line-clamp-1">{r.summary.said}</span></div>
+          <div className="mt-0.5 text-sm leading-snug text-muted"><span className="line-clamp-2 sm:line-clamp-1">{r.summary.next}{r.campaign ? ` · ${r.campaign}` : ''}</span></div>
         </div>
         <Icon name="chevronRight" size={18} className="mt-1 text-faint group-hover:text-muted" />
       </button>
@@ -221,7 +290,6 @@ function Row({ r, showClient }: { r: InboxRow; showClient: boolean }) {
 }
 
 // ---------- Echo live (read only) ----------
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 function EchoLiveStrip() {
   const [d, setD] = useState<EchoLive | null>(null);
   const [error, setError] = useState('');
@@ -330,7 +398,7 @@ function LinkDraftItem({ r, busy, disabled, redo }: { r: LinkDraftRow; busy: boo
       <button onClick={() => go(`thread/${r.id}`)} className="min-w-0 flex-1 text-left">
         <div className="flex items-baseline justify-between gap-3">
           <div className="min-w-0 truncate text-[15px] font-semibold text-fg">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</div>
-          <span className="tabular shrink-0 text-xs text-muted">{dateLabel(r.at)}</span>
+          <span className="tabular shrink-0 text-xs text-muted">{slashDate(r.at)}</span>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           <Pill>{r.client}</Pill>
@@ -352,10 +420,9 @@ function LinkDraftItem({ r, busy, disabled, redo }: { r: LinkDraftRow; busy: boo
   );
 }
 
-// ---------- Thread ----------
-const BOOKING = /https?:\/\/[^\s)>\]"']*(?:calendly\.com|cal\.com|hubspot\.com\/meetings|meetings[^\s/]*\.hubspot\.com|leadconnectorhq\.com\/widget\/booking|savvycal\.com|zcal\.co|tidycal\.com|acuityscheduling\.com|youcanbook\.me|calendar\.app\.google|calendar\.google\.com\/calendar\/appointments)/i;
-
-export function ThreadPage({ id }: { id: string }) {
+// ---------- Thread (full detail) ----------
+export function ThreadPage({ id, user }: { id: string; user?: User }) {
+  const owner = user?.role === 'owner' && !viewingAsMember();
   const [t, setT] = useState<InboxThread | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(() => { setError(''); api<InboxThread>(`/inbox/${encodeURIComponent(id)}`).then(setT).catch((e) => setError(e.message)); }, [id]);
@@ -365,216 +432,142 @@ export function ThreadPage({ id }: { id: string }) {
   const back = <BackLink label="Inbox" onClick={() => (window.history.length > 1 ? window.history.back() : go('inbox'))} />;
   if (error && !t) return <div className="mx-auto max-w-3xl">{back}<ErrorBox error={error} retry={load} /></div>;
   if (!t) return <div className="mx-auto max-w-3xl">{back}<PageSkeleton kind="deck" /></div>;
-  return <div className="mx-auto max-w-3xl">{back}<ThreadBody key={t.row.id} t={t} reload={load} /></div>;
+  return <div className="mx-auto max-w-6xl">{back}<ThreadBody key={t.row.id} t={t} reload={load} owner={owner} /></div>;
 }
 
 type Done = '' | 'sent' | 'edited' | 'skipped';
-function ThreadBody({ t, reload }: { t: InboxThread; reload: () => void }) {
+function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; owner: boolean }) {
   const r = t.row;
-  const [draft, setDraft] = useState(t.draft);
+  const s = useDraft(t.draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState<Done>('');
-  const box = useRef<HTMLTextAreaElement>(null);
-  const edited = draft.trim() !== t.draft.trim();
-  const live = useMemo(() => { const holes = findPlaceholders(draft); return { link: BOOKING.test(draft), gap: holes.length > 0, holes }; }, [draft]);
+  const editor = useRef<DraftEditorHandle>(null);
   const act = t.canAct && !done;
-  // The reply box grows with the text (no inner scroll on a phone).
-  useEffect(() => { const b = box.current; if (b) { b.style.height = 'auto'; b.style.height = `${Math.min(b.scrollHeight + 2, 900)}px`; } }, [draft, act]);
+  // While Echo rewrites, look every 4 s as well (the live channel may be down), for at most 2 minutes.
+  const [watch, setWatch] = useState(0);
+  useEffect(() => {
+    if (!watch && !t.rewrite?.busy) return;
+    const started = Date.now();
+    const h = window.setInterval(() => { if (Date.now() - started > 120_000) { window.clearInterval(h); setWatch(0); return; } reload(); }, 4_000);
+    return () => window.clearInterval(h);
+  }, [watch, t.rewrite?.busy, reload]);
 
   const send = useCallback(async (verdict: 'approve' | 'edited' | 'reject') => {
     if (busy || !act) return;
-    if (verdict === 'edited' && !draft.trim()) { setError('The reply is empty.'); return; }
+    if (verdict !== 'reject' && (s.holes.length || !s.draft.trim())) return;
     setBusy(true); setError('');
     try {
-      await api(`/inbox/${r.id}`, { body: verdict === 'edited' ? { verdict, text: draft } : { verdict } });
+      await api(`/inbox/${r.id}`, { body: verdict === 'edited' ? { verdict, text: s.draft } : { verdict } });
       setDone(verdict === 'reject' ? 'skipped' : verdict === 'edited' ? 'edited' : 'sent');
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  }, [busy, act, draft, r.id]);
+      if (verdict === 'reject') showToast({ text: `Skipped: nothing is sent to ${r.prospect}.` }); else toastSent(r.prospect, verdict === 'edited');
+    } catch (e) { const err = e as ApiError; setError(err.message); if (err.status === 409) reload(); } finally { setBusy(false); }
+  }, [busy, act, s, r.id, r.prospect, reload]);
+  const sendNow = () => void send(s.edited ? 'edited' : 'approve');
 
+  // Keyboard (computer), the same as One at a time: S send · E edit · X skip · W rewrite · Esc stop typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && ['TEXTAREA', 'INPUT', 'SELECT'].includes(el.tagName)) { if (e.key === 'Escape') el.blur(); return; }
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !act) return;
       const k = e.key.toLowerCase();
-      if (k === 'a' && !live.gap) void send(edited ? 'edited' : 'approve');
-      else if (k === 'r') void send('reject');
-      else if (k === 'e' && box.current) { e.preventDefault(); const b = box.current; b.focus(); b.setSelectionRange(b.value.length, b.value.length); }
+      if (k === 's') { e.preventDefault(); sendNow(); }
+      else if (k === 'x') { e.preventDefault(); void send('reject'); }
+      else if (k === 'e') { e.preventDefault(); editor.current?.focus(); }
+      else if (k === 'w') { e.preventDefault(); editor.current?.focusRewrite(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [send, edited, live.gap]);
+  });
 
-  const status = r.tab === 'waiting' ? `We wrote last. Next follow-up ${t.dueAt ? dateLabel(t.dueAt) : 'not set'}.`
-    : r.tab === 'booked' ? `Booked${r.bookedAt ? ` ${dateLabel(r.bookedAt)}` : ''}.` : r.tab === 'handed' ? 'The client handles this thread; Dulcy does not send here.'
-    : r.tab === 'skipped' ? 'Skipped: nothing was sent.' : r.state === 'Sent' ? `Sent${t.sentAt ? ` ${timeAgo(t.sentAt)}` : ''}.` : '';
+  const status = r.tab === 'waiting' ? `We wrote last. Next follow-up ${t.dueAt ? nyDateTime(t.dueAt) : 'not set'}.`
+    : r.tab === 'booked' ? `Booked${r.bookedAt ? ` ${slashDate(r.bookedAt)}` : ''}.` : r.tab === 'handed' ? 'The client handles this thread; Dulcy does not send here.'
+    : r.tab === 'closed' ? 'Closed: nothing more is sent.' : r.tab === 'nodraft' ? 'The prospect wrote and Echo has no draft yet: it shows here as soon as Echo writes one.' : r.state === 'Sent' ? `Sent${t.sentAt ? ` ${timeAgo(t.sentAt)}` : ''}.` : '';
   const timeline = t.timeline?.length ? t.timeline : (t.latest || r.theySaid) ? [{ who: 'them', name: r.prospect, email: r.email, at: r.at, body: t.latest || r.theySaid, quoted: '', kind: 'reply', step: null, stepFrom: null, latest: true } as ThreadMsg] : [];
 
   return (
-    <>
-      <Card className="p-0 anim-in">
-        <div className="flex items-start gap-3 px-5 py-4 sm:px-6">
-          <div className="min-w-0 flex-1">
-            <h1 className="break-words text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</h1>
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <Pill>{r.client}</Pill>
-              {r.intent && <Pill tone="accent">{r.intent}</Pill>}
-              <RowPills r={{ ...r, pressed: done ? (done === 'skipped' ? 'Skip' : 'Approve Draft') : r.pressed, bookingLink: false, gap: false }} />
-              <span className="text-xs text-muted">{timeAgo(r.at)}</span>
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="min-w-0 space-y-4">
+        <Card className="p-0 anim-in">
+          <div className="flex items-start gap-3 px-5 pt-4 sm:px-6 sm:pt-5">
+            <div className="min-w-0 flex-1">
+              <h1 className="break-words text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</h1>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <Pill>{r.client}</Pill>
+                {r.tab && <Pill tone={r.tab === 'approve' || r.tab === 'nodraft' ? 'accent' : 'plain'}>{STATUS_LABEL[r.tab]}</Pill>}
+                {(r.tab === 'approve' || r.tab === 'nodraft') && <PriorityPill r={r} />}
+                {r.intent && <Pill tone="plain">{r.intent}</Pill>}
+                <RowPills r={{ ...r, pressed: done ? (done === 'skipped' ? 'Skip' : 'Approve Draft') : r.pressed, bookingLink: false, gap: false }} />
+              </div>
+              {(t.subject || r.email) && <div className="mt-1.5 break-words text-xs text-muted [overflow-wrap:anywhere] sm:truncate">{[r.email, t.subject && `“${t.subject}”`].filter(Boolean).join(' · ')}</div>}
             </div>
-            {(t.subject || r.email) && <div className="mt-1.5 break-words text-xs text-muted [overflow-wrap:anywhere] sm:truncate">{[r.email, t.subject && `“${t.subject}”`].filter(Boolean).join(' · ')}</div>}
+            {t.threadUrl && <ExtLink href={t.threadUrl} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-sm"><Icon name="external" size={14} /><span className="hidden sm:inline">Open in EmailBison</span><span className="sm:hidden">EmailBison</span></ExtLink>}
           </div>
-          {t.threadUrl && <ExtLink href={t.threadUrl} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-sm"><Icon name="external" size={14} /><span className="hidden sm:inline">Open in EmailBison</span><span className="sm:hidden">EmailBison</span></ExtLink>}
-        </div>
-        {t.replier && <ReplierPanel m={t.replier} />}
-      </Card>
-
-      {(r.bookedLine || status || (!done && t.notes.length > 0)) && (
-        <div className="mt-4 space-y-3">
-          {r.bookedLine && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-good-soft px-4 py-3 text-sm font-medium text-good">
-              <Icon name="calendar" size={15} />{r.bookedLine}
-              {r.bookedUrl && <a href={r.bookedUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center underline underline-offset-2">Open</a>}
-            </div>
-          )}
-          {status && <div className="rounded-xl bg-sunken px-4 py-3 text-sm text-fg-2">{status}</div>}
-          <NoteList notes={done ? [] : t.notes} />
-        </div>
-      )}
-
-      <Conversation msgs={timeline} campaign={t.campaign} fromCopy={t.stepsFromCopy} threadUrl={t.threadUrl} />
-
-      {(t.reason || t.question) && (
-        <div className="mt-4 space-y-2">
-          {t.reason && (
-            <div className="flex gap-2.5 rounded-xl bg-info-soft px-4 py-3 text-sm leading-relaxed text-fg-2">
-              <Avatar name={INBOX_FACE} size="xs" className="mt-0.5" />
-              <div className="min-w-0"><span className="font-semibold text-info">Echo · why this reply: </span><span className="whitespace-pre-wrap">{t.reason}</span></div>
-            </div>
-          )}
-          {t.question && <div className="flex gap-2.5 rounded-xl bg-warn-soft px-4 py-3 text-sm leading-relaxed text-fg-2"><Icon name="alert" size={16} className="mt-0.5 text-warn" /><div><span className="font-semibold text-warn">Echo needs from you: </span>{t.question}</div></div>}
-        </div>
-      )}
-
-      {(t.draft || t.canAct) && (
-        <section aria-label="Echo's draft" className="mt-4 rounded-2xl border-2 border-dashed border-accent/50 bg-surface p-4 shadow-card sm:p-5">
-          <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Avatar name={INBOX_FACE} size="sm" />
-              <div><div className="text-sm font-semibold text-fg">{act ? "Echo's draft: your reply" : "Echo's draft"}</div><div className="text-xs text-muted">{act ? 'Not sent. Edit it here, then Send or Skip.' : done ? 'Handled.' : 'Not waiting for approval.'}</div></div>
-              {edited && <Pill tone="accent" icon="pen">edited</Pill>}
-            </div>
-            {edited && act && <button onClick={() => setDraft(t.draft)} className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted hover:bg-hover hover:text-fg"><Icon name="undo" size={13} />Undo edits</button>}
-          </div>
-          {t.offeredTimes.length > 0 && (
-            <div className="mb-2 flex flex-wrap items-center gap-1.5 text-sm"><span className="font-medium text-fg-2">Offered times:</span>{t.offeredTimes.map((x) => <Pill key={x} tone="good" icon="clock">{x}</Pill>)}</div>
-          )}
-          {act ? (
-            <textarea ref={box} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Reply" rows={Math.min(16, Math.max(5, draft.split('\n').length + 1))}
-              className="w-full resize-y rounded-xl border border-accent/40 bg-accent-soft/40 px-4 py-3.5 text-base leading-relaxed text-fg outline-none transition focus:border-accent focus:bg-surface focus:ring-4 focus:ring-accent-soft" />
-          ) : <div className="whitespace-pre-wrap break-words rounded-xl border-l-2 border-accent bg-accent-soft/40 px-4 py-3.5 text-base leading-relaxed text-fg">{done === 'edited' ? draft : t.draft || '(no draft)'}</div>}
-          {act && edited && live.link && <p className="mt-2 flex items-center gap-1.5 text-sm text-warn"><Icon name="link" size={14} />Still a booking link: two specific times book far more calls.</p>}
-          {act && live.gap && <p className="mt-2 flex items-center gap-1.5 text-sm text-warn"><Icon name="alert" size={14} />Replace this before sending: {live.holes.slice(0, 3).join(', ')}</p>}
-          {error && <div className="mt-4"><ErrorBox error={error} /></div>}
-        </section>
-      )}
-      {error && !(t.draft || t.canAct) && <div className="mt-4"><ErrorBox error={error} /></div>}
-
-      {done && (
-        <Card className="mt-4 flex flex-col items-center gap-3 py-6 text-center anim-in">
-          <span className="grid h-12 w-12 place-items-center rounded-full bg-accent text-accent-fg"><Icon name={done === 'skipped' ? 'x' : 'check'} size={24} strokeWidth={2.4} /></span>
-          <div className="text-lg font-semibold">{done === 'skipped' ? 'Skipped. Nothing is sent.' : done === 'edited' ? 'Your edit goes out within a minute.' : 'It goes out within a minute.'}</div>
-          <div className="text-sm text-muted">The engine sends from the right inbox, then closes the decision.</div>
-          <div className="mt-1 flex gap-2"><Button onClick={() => go('inbox')} icon="inbox">Back to Inbox</Button><Button onClick={reload} icon="refresh">Refresh</Button></div>
+          <div className="px-5 pb-5 pt-3 sm:px-6"><SummaryBox r={r} /></div>
         </Card>
-      )}
 
-      {act && (
-        <>
-          <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-3 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
-            <div className="grid grid-cols-[1fr_1.4fr] gap-2">
-              <Button tone="danger" disabled={busy} onClick={() => void send('reject')} icon="x" kbd="R">Skip reply</Button>
-              <Button tone="accent" disabled={busy || live.gap} onClick={() => void send(edited ? 'edited' : 'approve')} icon="send" kbd="A">{busy ? 'Saving…' : edited ? 'Send edited' : 'Send'}</Button>
+        {(r.bookedLine || status || (!done && t.notes.length > 0)) && (
+          <div className="space-y-3">
+            {r.bookedLine && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-good-soft px-4 py-3 text-sm font-medium text-good">
+                <Icon name="calendar" size={15} />{r.bookedLine}
+                {r.bookedUrl && <a href={r.bookedUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center underline underline-offset-2">Open</a>}
+              </div>
+            )}
+            {status && <div className="rounded-xl bg-sunken px-4 py-3 text-sm text-fg-2">{status}{r.echoNote ? ` ${r.echoNote}.` : ''}</div>}
+            <NoteList notes={done ? [] : t.notes} />
+          </div>
+        )}
+
+        <Conversation msgs={timeline} campaign={t.campaign} fromCopy={t.stepsFromCopy} threadUrl={t.threadUrl} />
+
+        {(t.reason || t.question) && (
+          <div className="space-y-2">
+            {t.reason && (
+              <div className="flex gap-2.5 rounded-xl bg-info-soft px-4 py-3 text-sm leading-relaxed text-fg-2">
+                <Avatar name={INBOX_FACE} size="xs" className="mt-0.5" />
+                <div className="min-w-0"><span className="font-semibold text-info">Echo · why this reply: </span><span className="whitespace-pre-wrap">{t.reason}</span></div>
+              </div>
+            )}
+            {t.question && <div className="flex gap-2.5 rounded-xl bg-warn-soft px-4 py-3 text-sm leading-relaxed text-fg-2"><Icon name="alert" size={16} className="mt-0.5 text-warn" /><div><span className="font-semibold text-warn">Echo needs from you: </span>{t.question}</div></div>}
+          </div>
+        )}
+
+        {(t.draft || t.canAct) && !done && <DraftEditor ref={editor} t={t} s={s} act={act} busy={busy} onSend={sendNow} onRewriting={() => setWatch((w) => w + 1)} />}
+        {t.customReply && !act && <div className="rounded-xl border border-line bg-surface p-4 text-sm"><div className="mb-1 font-semibold text-fg">The edited reply that went out</div><div className="whitespace-pre-wrap break-words text-fg-2">{t.customReply}</div></div>}
+        {error && <ErrorBox error={error} />}
+
+        {done && (
+          <Card className="flex flex-col items-center gap-3 py-6 text-center anim-in">
+            <span className="grid h-12 w-12 place-items-center rounded-full bg-accent text-accent-fg"><Icon name={done === 'skipped' ? 'x' : 'check'} size={24} strokeWidth={2.4} /></span>
+            <div className="text-lg font-semibold">{done === 'skipped' ? 'Skipped. Nothing is sent.' : done === 'edited' ? 'Your edit goes out within a minute.' : 'It goes out within a minute.'}</div>
+            <div className="text-sm text-muted">The engine sends from the right inbox, then closes the decision.</div>
+            <div className="mt-1 flex flex-wrap justify-center gap-2"><Button onClick={() => go('inbox')} icon="inbox">Back to Inbox</Button><Button onClick={reload} icon="refresh">Refresh</Button></div>
+          </Card>
+        )}
+
+        {act && (
+          <>
+            <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
+              <div className="grid grid-cols-[1fr_1.4fr] gap-2">
+                <Button tone="danger" disabled={busy} onClick={() => void send('reject')} icon="x" kbd="X">Skip (no reply)</Button>
+                <Button tone="accent" disabled={busy || s.holes.length > 0 || !s.draft.trim()} onClick={sendNow} icon="send" kbd="S">{busy ? 'Sending…' : s.edited ? 'Send my edit' : 'Send'}</Button>
+              </div>
             </div>
-          </div>
-          <div className="mt-2 hidden items-center justify-center gap-3 text-xs text-muted md:flex">
-            <Icon name="keyboard" size={15} /><span className="flex items-center gap-1"><Kbd>A</Kbd> send</span><span className="flex items-center gap-1"><Kbd>R</Kbd> skip reply</span><span className="flex items-center gap-1"><Kbd>E</Kbd> edit</span><span className="flex items-center gap-1"><Kbd>Esc</Kbd> stop editing</span>
-          </div>
-        </>
-      )}
-    </>
-  );
-}
-
-/** Which AI replier mode applies to this client, and the link to its settings. Read only. */
-const MODE_TONE: Record<ReplierMode['mode'], 'plain' | 'good' | 'warn' | 'info' | 'accent'> = { off: 'plain', 'draft-only': 'warn', approval: 'good', auto: 'info' };
-function ReplierPanel({ m }: { m: ReplierMode }) {
-  return (
-    <div className="flex flex-col gap-2 border-t border-line bg-sunken/60 px-5 py-3 sm:flex-row sm:items-start sm:justify-between sm:px-6">
-      <div className="min-w-0 text-sm">
-        <div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-fg">AI replier</span><Pill tone={MODE_TONE[m.mode]}>{m.label}</Pill></div>
-        <p className="mt-1 text-fg-2">{m.why}</p>
-        {m.lines.length > 0 && <p className="mt-0.5 text-muted">{m.lines.join(' ')}</p>}
+            <div className="hidden items-center justify-center gap-3 text-xs text-muted md:flex">
+              <Icon name="keyboard" size={15} /><span className="flex items-center gap-1"><Kbd>S</Kbd> send</span><span className="flex items-center gap-1"><Kbd>E</Kbd> edit</span><span className="flex items-center gap-1"><Kbd>X</Kbd> skip</span><span className="flex items-center gap-1"><Kbd>W</Kbd> rewrite</span><span className="flex items-center gap-1"><Kbd>Esc</Kbd> stop editing</span>
+            </div>
+          </>
+        )}
       </div>
-      <Button icon="wrench" onClick={() => go(`clients/${m.clientId}/replier`)} className="min-h-10 shrink-0 self-start px-3 text-sm">Replier settings</Button>
+
+      <aside className="min-w-0 space-y-4">
+        <DetailsCard t={t} />
+        <SettingsCard s={t.settings} owner={owner} />
+        {t.versions && <HistoryCard versions={t.versions} />}
+        {t.trail && <TrailCard trail={t.trail} />}
+      </aside>
     </div>
-  );
-}
-
-/** The conversation, oldest first; long ones open scrolled to the newest message. */
-function Conversation({ msgs, campaign, fromCopy, threadUrl }: { msgs: ThreadMsg[]; campaign: string; fromCopy: boolean; threadUrl: string }) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const seq = msgs.filter((m) => m.kind === 'sequence');
-  useLayoutEffect(() => { const s = scroller.current; if (s) s.scrollTop = s.scrollHeight; }, [msgs]);
-  const byOrder = seq.some((m) => m.stepFrom === 'order');
-  return (
-    <section aria-label="Conversation" className="mt-4">
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className="flex items-center gap-2 text-sm font-semibold"><Icon name="history" size={16} className="text-muted" />Conversation · {plural(msgs.length, 'message')}</h2>
-        {msgs.length > 3 && <span className="text-xs text-muted">Oldest at the top · newest at the bottom</span>}
-      </div>
-      {msgs.length ? (
-        <div ref={scroller} tabIndex={0} aria-label="Messages, scroll up for older ones" className="max-h-[min(72vh,960px)] space-y-4 overflow-y-auto overscroll-contain rounded-2xl border border-line bg-sunken/50 p-3 outline-none focus-visible:ring-4 focus-visible:ring-accent-soft sm:p-4">
-          {msgs.map((m, i) => <Message key={i} m={m} />)}
-        </div>
-      ) : <Card className="text-sm text-muted">No messages saved on this thread. {threadUrl ? 'Open it in EmailBison for the full history.' : ''}</Card>}
-      {(campaign || seq.length > 0) && (
-        <p className="mt-2 text-xs text-muted">
-          {campaign && <>Campaign: {campaign}. </>}
-          {seq.length > 0 && (byOrder ? 'Email numbers follow the order they were sent (the campaign copy could not be matched).' : fromCopy ? 'Email numbers come from the campaign\'s step copy.' : '')}
-        </p>
-      )}
-    </section>
-  );
-}
-
-function Message({ m }: { m: ThreadMsg }) {
-  const [open, setOpen] = useState(false);
-  const us = m.who === 'us';
-  const label = m.kind === 'sequence' ? (m.step ? `Email ${m.step}` : 'Our cold email') : us ? 'Our reply' : m.who === 'them' ? 'Prospect' : 'Message';
-  const who = m.name || m.email || (us ? 'Us' : 'Prospect');
-  return (
-    <article className={cx('rounded-2xl border px-4 py-3.5 shadow-card', us ? 'border-accent/25 bg-accent-soft/40 sm:ml-12' : 'border-line bg-surface sm:mr-12', !us && 'border-l-4 border-l-info', m.latest && 'ring-2 ring-info/40')}>
-      <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line/70 pb-2">
-        <Avatar name={who} size="sm" round />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="truncate text-sm font-semibold text-fg">{who}</span>
-            <Pill tone={m.kind === 'sequence' ? 'accent' : us ? 'plain' : 'info'}>{label}</Pill>
-            {m.latest && <Pill tone="info">Latest</Pill>}
-          </div>
-          {m.email && m.name && <div className="truncate text-xs text-muted">{m.email}</div>}
-        </div>
-        <time dateTime={m.at || undefined} className="tabular shrink-0 text-xs text-muted" title={m.kind === 'sequence' && m.at ? 'From the quoted header (time zone not given)' : undefined}>{m.at ? slashDateTime(m.at) : 'Time unknown'}</time>
-      </header>
-      {m.body && <div className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-fg">{m.body}</div>}
-      {m.quoted && (
-        <>
-          <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="mt-2 inline-flex min-h-9 items-center gap-1 rounded-lg px-1 text-xs font-medium text-muted hover:text-fg">{open ? 'Hide earlier quoted text' : 'Show earlier quoted text'}<Icon name="chevronDown" size={13} className={cx('transition', open && 'rotate-180')} /></button>
-          {open && <div className="mt-1 max-h-96 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-line-strong pl-3 text-sm leading-relaxed text-muted">{m.quoted.replace(/^(?:[ \t]*[│>][ \t]?)+/gm, '').replace(/\n{3,}/g, '\n\n')}</div>}
-        </>
-      )}
-    </article>
   );
 }
