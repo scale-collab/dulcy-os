@@ -148,7 +148,7 @@ test('what the engine is doing: rested + retest Friday, health loop next run / s
 test('placement freshness: fine at 5 days; Friday missing from Sunday; stale after 7 days', () => {
   const newest = '2026-11-21T15:00:00.000Z';
   const thu = placementFreshness(newest, new Date('2026-11-26T15:00:00Z'), 12);
-  assert.deepEqual(thu, { newest: '2026-11-21', ageDays: 5, stale: false, expectedFriday: '2026-11-20', fridayMissing: false, nextFriday: '2026-11-27', tests: 12, lastTest: '2026-11-21', nextTest: '2026-11-27' });
+  assert.deepEqual(thu, { newest: '2026-11-21', ageDays: 5, stale: false, expectedFriday: '2026-11-20', fridayMissing: false, nextFriday: '2026-11-27', tests: 12, lastTest: '2026-11-21', nextTest: '2026-11-27', lastRun: '2026-11-20' }, 'Round 6: a Saturday score belongs to the Friday 11/20 run');
   const sat = placementFreshness(newest, new Date('2026-11-28T15:00:00Z'));
   assert.deepEqual([sat.expectedFriday, sat.fridayMissing, sat.ageDays, sat.stale], ['2026-11-20', false, 7, false], 'Friday results may still come in on Saturday; 7 days is not "more than 7"');
   const sun = placementFreshness(newest, new Date('2026-11-29T15:00:00Z'));

@@ -50,6 +50,31 @@ const v = (x: unknown): string => (Array.isArray(x) ? v(x[0]) : x === undefined 
 const links = (x: unknown): string[] => (Array.isArray(x) ? x.map((y) => (typeof y === 'string' ? y : (y as any)?.id)).filter(Boolean) : []);
 const n = (x: unknown, d = 0) => (Number.isFinite(Number(v(x))) && v(x) !== '' ? Number(v(x)) : d);
 
+/**
+ * When the retest is due. Bounce rests (and anything not from a weekly test): 6.5 days after the rest.
+ * Round 6 fix (2026-11-28): a rest from a placement score is retested by the NEXT Friday run, even
+ * when EmailGuard finished the failing score on Saturday: e.g. scored Sat 11/28 20:00 ET, 6.5 days
+ * alone = Fri 12/4 08:00 ET, so a 12/4 score that arrived at 07:00 would only "hold" and the inbox
+ * would sit at 0/day a second week. Due = the earlier of start + 6.5 days and 00:00 New York on the
+ * Friday after the score's run (the Friday on or before its New York day). Pure.
+ */
+export function retestDueFor(startIso: string, fromPlacement: boolean): string {
+  const start = Date.parse(startIso);
+  const plain = new Date(start + 6.5 * DAY);
+  if (!fromPlacement || !Number.isFinite(start)) return plain.toISOString();
+  const nyDay = new Date(start).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const wd = new Date(`${nyDay}T12:00:00Z`).getUTCDay();
+  const run = Date.parse(`${nyDay}T12:00:00Z`) - ((wd - 5 + 7) % 7) * DAY;
+  const next = new Date(run + 7 * DAY).toISOString().slice(0, 10);
+  // 00:00 in New York that day: noon UTC minus New York's offset, minus 12 hours.
+  const noon = Date.parse(`${next}T12:00:00Z`);
+  const nyNoonHour = Number(new Date(noon).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }));
+  const midnight = noon + (12 - nyNoonHour) * 3_600_000 - 12 * 3_600_000;
+  // A mid-week test (the "Run test" button on a Thursday) still rests about a week: never a retest within 4 days.
+  if (midnight - start < 4 * DAY) return plain.toISOString();
+  return new Date(Math.min(plain.getTime(), midnight)).toISOString();
+}
+
 export type HealthAction = 'rest' | 'recover' | 'replace' | 'hold' | 'none';
 /** Pure decision: what to do with this account after this test. */
 export function decide(a: { stage: string; retestDue: string }, test: { score: number; at: string }): HealthAction {
@@ -93,18 +118,19 @@ export async function restAccount(ctx: JobContext, at: Pick<AirtableClient, 'upd
   const previous = current > 1 ? current : n(f[EA.previousLimit], 15) || 15;
   const limit = await restLimit(ctx, b, i.senderId, i.testId || i.restAt || 'bounce');
   const start = i.restAt ?? new Date().toISOString();
+  const due = retestDueFor(start, i.score !== undefined && !!i.testId);
   const reasons = [...new Set([...(Array.isArray(f[EA.healthReason]) ? (f[EA.healthReason] as any[]).map(v) : []), i.reason.startsWith('Bounce') ? 'High Bounce Rate' : 'Poor Inbox Placement'])];
   await at.update(ACCOUNTS, i.accountRecordId, {
     [EA.stage]: 'Resting 7 Days', [EA.status]: 'Resting', [EA.healthReason]: reasons, [EA.dailyLimit]: limit, [EA.previousLimit]: previous,
-    // Retest = the first weekly test 6.5+ days after the rest started (so next Friday's test counts).
-    [EA.restStarted]: start, [EA.retestDue]: new Date(Date.parse(start) + 6.5 * DAY).toISOString(),
+    // Retest = the next Friday run (6.5 days, or the next Friday's 00:00 New York for a Saturday score).
+    [EA.restStarted]: start, [EA.retestDue]: due,
     // Last Spam Protocol Action is a dateTime field: the time only (the what is in the activity log).
     [EA.failedTests]: n(f[EA.failedTests]) + 1, [EA.lastAction]: new Date().toISOString(), [EA.error]: '',
     ...(i.score !== undefined ? { [EA.lastScore]: i.score } : {}), ...(i.testId ? { [EA.lastTestId]: i.testId } : {}),
   });
   await logActivity(ctx.cfg, { event: `Account rested 7 days: ${i.email}`, type: 'Fixed', agent: 'Atlas', details: `${i.reason}\nDaily limit ${previous} → ${limit} until the next weekly placement test.`, emailAccountRecordIds: [i.accountRecordId], clientRecordIds: i.clientIds ?? links(f[EA.client]), campaignRecordIds: i.campaignIds ?? links(f[EA.campaigns]), jobId: ctx.job.id });
   // HQ: Riley's task until the retest (a planned wait: not "stalled" before the retest is due).
-  const retest = new Date(Date.parse(start) + 6.5 * DAY);
+  const retest = new Date(due);
   await trackTask(ctx.db, {
     agent: 'Atlas', key: restTaskKey(i.accountRecordId), title: `Rest ${i.email} until its retest`, status: 'in_progress', priority: 'normal',
     note: `Resting: daily limit ${previous} → ${limit}. ${i.reason}`, due: retest, waitingUntil: retest, link: null, decision: null,
