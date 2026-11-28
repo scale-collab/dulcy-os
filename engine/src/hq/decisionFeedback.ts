@@ -26,13 +26,14 @@ import { FIELDS, toCard, type DecisionCard, type HqAirtable } from './decisions.
 import { OWNER_ONLY } from './agents.js';
 import { pressPlanAction } from './centerActions.js';
 import { fixIt } from './fixIt.js';
+import { SETUP_ACTION, replierChanges } from '../agents/replierSetup.js';
 
 export const FEEDBACK_MIN = 3;
 export const FEEDBACK_MAX = 4_000;
 const PENDING = ['New', 'Waiting'];
 const isRec = (x: unknown): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x);
 
-export type Routed = 'plan' | 'copy' | 'task';
+export type Routed = 'plan' | 'copy' | 'task' | 'settings';
 export interface ChangesResult {
   status: number; error?: string;
   /** Where the notes went, in plain words for the toast and the card. */
@@ -106,6 +107,20 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     const note = String((p.body as any).message ?? 'Scribe rewrites the copy with your notes; approval 2 comes back as a new card.');
     const s = await save(d.db, id, card.agent || 'Scribe', text, by, 'copy', note);
     return { status: 200, routed: 'copy', note, closed: true, feedback: s.feedback };
+  }
+
+  // Atlas's new-client AI reply settings (2026-11-28): the notes (and the HQ form's values) make the next round at once;
+  // the old card is closed and the revised settings come back as a new card. Automatic sending stays off.
+  if (card.action === SETUP_ACTION) {
+    if (!d.owner) return { status: 403, error: 'only the owner changes a client\'s AI reply settings' };
+    let draftId = 0; try { draftId = Number(JSON.parse(String((r.fields as any)[DF.actionInput] ?? '{}')).draftId) || 0; } catch { draftId = 0; }
+    const own = (await d.db.query(`SELECT id FROM replier_drafts WHERE decision_rec=$1 AND state='posted' ORDER BY id DESC LIMIT 1`, [id])).rows[0];
+    if (!own || (draftId && Number(own.id) !== draftId)) return { status: 409, error: 'This settings card moved on meanwhile: reload.' };
+    const c = await replierChanges({ db: d.db, at: d.at }, Number(own.id), text, body?.values, by);
+    if (c.status !== 200) return { status: c.status, error: c.error };
+    await d.at.update(DECISIONS, id, { [DF.status]: 'Rejected', [DF.decidedBy]: by, [DF.decidedAt]: now.toISOString(), [DF.result]: result(text) });
+    const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'settings', c.note ?? '');
+    return { status: 200, routed: 'settings', note: c.note, closed: true, feedback: s.feedback };
   }
 
   // Every other card: the owning agent's HQ task list (and its routine starts now, when it has one).

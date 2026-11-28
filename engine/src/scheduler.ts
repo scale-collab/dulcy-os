@@ -18,7 +18,7 @@ import { skipBouncePauseIds } from './airtable/campaignActions.js';
 import { createSlackClient } from './providers/slack.js';
 import { decisionsTick } from './decisions/loop.js';
 import { repliesTick } from './agents/replies.js';
-import { accountHealthIsOn, bounceIsOn, campaignsAreOn, coleIsOn, isInstant, ledgerCheckIsOn, seanIsOn, sweepEveryMin, wonSyncIsOn } from './instant/jobs.js';
+import { accountHealthIsOn, bounceIsOn, campaignsAreOn, coleIsOn, isInstant, ledgerCheckIsOn, reconcileIsOn, seanIsOn, sweepEveryMin, wonSyncIsOn } from './instant/jobs.js';
 import { planWork } from './instant/afterJob.js';
 import { kick, registerLoop } from './instant/kick.js';
 import { trigger } from './instant/trigger.js';
@@ -211,6 +211,9 @@ export async function agentsTick(db: Db, cfg: Config, now = new Date()): Promise
   // Close → Airtable Won sync (Alex 2026-11-28): on each Close opportunity change; dry run unless in LIVE_STAGES.
   if (wonSyncOn(cfg)) n += await sweep('sales.won_sync', (s) => `won-sync:${s}`);
   if (cfg.rileyOn) n += await sweep('riley.collect', (s) => `riley:${s}`);
+  // The reply check (Alex 2026-11-28: "we don't lose any conversations"): every workspace, hourly, besides the
+  // per-workspace check after each EmailBison reply webhook. Report only until inbox.reconcile is in LIVE_STAGES.
+  if (reconcileIsOn(cfg)) n += await sweep('inbox.reconcile', (s) => `inbox-reconcile:${s}`);
   if (coleIsOn(cfg)) n += await sweep('cole.review', (s) => `cole:${s}`);
   // Alex 2026-11-25: ideas land Friday morning (for the next Friday's recording).
   if (cfg.siennaOn && et.getDay() === 5 && et.getHours() >= cfg.siennaIdeasHour) n += await q('sienna.ideas', `sienna-ideas:${date}`);

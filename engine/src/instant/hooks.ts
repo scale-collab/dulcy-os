@@ -10,7 +10,7 @@ import type { Config, HookSource } from '../config.js';
 import { HOOK_SOURCES } from '../config.js';
 import { trigger, type TriggerSpec, type TriggerResult } from './trigger.js';
 import { kick } from './kick.js';
-import { accountHealthIsOn, bounceIsOn, campaignsAreOn, atlasTasksOn, coleIsOn, ledgerCheckIsOn, seanIsOn, wonSyncIsOn } from './jobs.js';
+import { accountHealthIsOn, bounceIsOn, campaignsAreOn, atlasTasksOn, coleIsOn, ledgerCheckIsOn, reconcileIsOn, seanIsOn, wonSyncIsOn } from './jobs.js';
 import { wantReactions } from '../decisions/loop.js';
 import { hookSecretNow, promoteOnEvent } from './secrets.js';
 
@@ -90,6 +90,12 @@ function campaignJobs(cfg: Config, reason: string): TriggerSpec[] {
 const healthJobs = (cfg: Config, reason: string): TriggerSpec[] => (accountHealthIsOn(cfg) ? [{ kind: 'account.health', recordId: 'account-health', reason }] : []);
 const rileyJobs = (cfg: Config, reason: string): TriggerSpec[] => (cfg.rileyOn ? [{ kind: 'riley.collect', recordId: 'riley-collect', reason }] : []);
 
+/** The reply check for the workspace a reply came from (it starts RECONCILE_DELAY_MIN later: the n8n intake goes first). */
+export function reconcileJobs(cfg: Config, teamId: number, reason: string): TriggerSpec[] {
+  if (!reconcileIsOn(cfg) || !(teamId > 0)) return [];
+  return [{ kind: 'inbox.reconcile', recordId: `inbox-reconcile:${teamId}`, input: { teamId }, reason }];
+}
+
 /** The bounce check for the workspace a bounce came from (only that one; with BOUNCE_CHECK_WORKSPACES=all, by its team id). */
 export function bounceJobs(cfg: Config, teamId: number, name: string, reason: string): TriggerSpec[] {
   if (!bounceIsOn(cfg)) return [];
@@ -107,7 +113,7 @@ export function routeEvent(source: HookSource, body: any, headers: http.Incoming
     // { event: { type: "LEAD_REPLIED", workspace_id, workspace_name }, data: {...} }
     const type = str(b.event?.type ?? b.event_type ?? b.type).toLowerCase();
     const why = `EmailBison ${type} (${str(b.event?.workspace_name) || 'workspace ?'})`;
-    if (['lead_replied', 'lead_interested', 'untracked_reply_received'].includes(type)) return { event: type, jobs: echoJobs(cfg, why), kicks: [] };
+    if (['lead_replied', 'lead_interested', 'untracked_reply_received'].includes(type)) return { event: type, jobs: [...echoJobs(cfg, why), ...reconcileJobs(cfg, Number(b.event?.workspace_id) || 0, why)], kicks: [] };
     if (type === 'email_bounced') return { event: type, jobs: bounceJobs(cfg, Number(b.event?.workspace_id) || 0, str(b.event?.workspace_name), why), kicks: [] };
     if (type === 'manual_email_sent') return { event: type, jobs: seanIsOn(cfg) && cfg.seanFollowupsOn ? [{ kind: 'sean.followup', recordId: 'sean-followup', reason: why }] : [], kicks: [] };
     return { event: type || 'unknown', jobs: [], kicks: [], ignored: 'event not used' };

@@ -13,7 +13,7 @@ function num(name: string, fallback: number, env: NodeJS.ProcessEnv = process.en
 export const HOOK_SOURCES = ['emailbison', 'n8n', 'make', 'airtable', 'slack', 'fathom', 'close'] as const;
 export type HookSource = (typeof HOOK_SOURCES)[number];
 /** The jobs and loops that now start on events; each keeps a slow backup sweep (<KEY>_BACKUP_EVERY_MIN, default 60 (Alex 2026-11-28: hourly), 0 = off). */
-export const INSTANT_KEYS = ['sean.draft', 'bounce.check', 'riley.collect', 'cole.review', 'sales.won_sync', 'sienna.prep', 'campaign.pipeline', 'atlas.tasks', 'ledger.check', 'account.health', 'airtable.bridge', 'decisions.loop'] as const;
+export const INSTANT_KEYS = ['inbox.reconcile', 'sean.draft', 'bounce.check', 'riley.collect', 'cole.review', 'sales.won_sync', 'sienna.prep', 'campaign.pipeline', 'atlas.tasks', 'ledger.check', 'account.health', 'airtable.bridge', 'decisions.loop'] as const;
 export const backupEnvName = (key: string) => `${key.replace(/[._]/g, '_').toUpperCase()}_BACKUP_EVERY_MIN`;
 
 export interface Config {
@@ -231,6 +231,20 @@ export interface Config {
   bounceCheckWorkspaces: string[];
   /** With BOUNCE_CHECK_WORKSPACES=all: the key (EMAILBISON_KEY_<NAME>) used to reach every workspace. */
   bounceCheckKey: string;
+  /**
+   * inbox.reconcile (Alex 2026-11-28: "we don't lose any conversations"): every EmailBison reply has its Airtable
+   * Emails row. INBOX_RECONCILE=off stops it (default on: a dry run only reports until inbox.reconcile is in LIVE_STAGES).
+   * RECONCILE_DAYS (7), RECONCILE_MAX_PAGES per workspace (20 × 15 replies), RECONCILE_GRACE_MIN (10: newer replies are
+   * left to the n8n intake), RECONCILE_MAX_WRITES per run (50), RECONCILE_PACE_MS between EmailBison reads (300),
+   * RECONCILE_DELAY_MIN after a reply webhook (15: the n8n intake goes first).
+   */
+  reconcileOn: boolean;
+  reconcileDays: number;
+  reconcileMaxPages: number;
+  reconcileGraceMin: number;
+  reconcileMaxWrites: number;
+  reconcilePaceMs: number;
+  reconcileDelayMin: number;
   /** DiscoLike API key (server .env only) and base URL. */
   discoLikeApiKey?: string;
   discoLikeBaseUrl: string;
@@ -458,6 +472,13 @@ export function loadConfig(env = process.env): Config {
     bounceCheckEveryMin: num('BOUNCE_CHECK_EVERY_MIN', 0, env),
     bounceCheckWorkspaces: (env.BOUNCE_CHECK_WORKSPACES ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
     bounceCheckKey: (env.BOUNCE_CHECK_KEY || 'dulcy').trim().toLowerCase(),
+    reconcileOn: (env.INBOX_RECONCILE || 'on').toLowerCase() !== 'off',
+    reconcileDays: Math.max(1, Math.min(30, num('RECONCILE_DAYS', 7, env))),
+    reconcileMaxPages: Math.max(1, Math.min(100, num('RECONCILE_MAX_PAGES', 20, env))),
+    reconcileGraceMin: Math.max(0, Math.min(240, num('RECONCILE_GRACE_MIN', 10, env))),
+    reconcileMaxWrites: Math.max(0, Math.min(500, num('RECONCILE_MAX_WRITES', 50, env))),
+    reconcilePaceMs: Math.max(0, Math.min(10_000, num('RECONCILE_PACE_MS', 300, env))),
+    reconcileDelayMin: Math.max(1, Math.min(120, num('RECONCILE_DELAY_MIN', 15, env))),
     discoLikeApiKey: env.DISCOLIKE_API_KEY || undefined,
     discoLikeBaseUrl: env.DISCOLIKE_BASE_URL || 'https://api.discolike.com',
     openAiApiKey: env.OPENAI_API_KEY || undefined,

@@ -212,6 +212,7 @@ export function approvalText(p: PlanT, sample: { good: number; bad: number; fitR
   };
 }
 
+let replierFallbackAt = 0;
 /** Every few minutes: start plans for triggers, press the next Lead List button, post approval 1. */
 export const campaignPipelineStage: Stage = async (ctx) => {
   const cfg = ctx.cfg;
@@ -220,10 +221,13 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   const out: string[] = [];
   // 1. Triggers (at most one new plan per run; at most cfg.campaignPlansMaxOpen open at a time).
   const open = (await ctx.db.query(`SELECT ws_rec FROM campaign_plans WHERE state = ANY($1)`, [OPEN])).rows.map((r) => String(r.ws_rec));
+  /** New clients (active, paying, no campaign sent yet): the same "new:" trigger also starts Atlas's AI replier setup (2026-11-28). */
+  let newClients: { ws: string; client: string }[] | null = null;
   if (open.length < cfg.campaignPlansMaxOpen) {
     const all = await campaignStats(at);
     const seen = new Set((await ctx.db.query('SELECT trigger_key FROM campaign_plans')).rows.map((r) => String(r.trigger_key)));
     const clients = await at.list(WORKSPACES, `AND({Status}='Active',FIND('Paying',{Client Type}))`, ['Name'], 200, { byName: true });
+    newClients = clients.filter((w) => !all.some((c) => c.client === w.id)).map((w) => ({ ws: w.id, client: val(w.fields.Name) }));
     const candidates: { key: string; ws: string; client: string }[] = [];
     for (const c of all.filter((x) => /active/i.test(x.status) && x.progress >= 0.6 && x.progress < 1)) {
       const cl = clients.find((w) => w.id === c.client); if (cl) candidates.push({ key: `next:${c.id}`, ws: c.client, client: val(cl.fields.Name) });
@@ -234,6 +238,18 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       const id = (await ctx.db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state) VALUES ($1,$2,$3,'planning') ON CONFLICT (trigger_key) DO NOTHING RETURNING id`, [next.key, next.ws, next.client])).rows[0]?.id;
       if (id) out.push(`plan ${id} started for ${next.client} (${next.key})`);
     } else if (next) out.push(`would start a plan for ${next.client} (${next.key})`);
+  }
+  // 1a. A new client's AI reply settings: Atlas drafts them once and posts one card (agents/replierSetup.ts).
+  // (Plans maxed out: the client list was not read above; read it here at most once an hour.)
+  if (newClients === null && Date.now() - replierFallbackAt > 3_600_000) {
+    replierFallbackAt = Date.now();
+    const all = await campaignStats(at);
+    const clients = await at.list(WORKSPACES, `AND({Status}='Active',FIND('Paying',{Client Type}))`, ['Name'], 200, { byName: true });
+    newClients = clients.filter((w) => !all.some((c) => c.client === w.id)).map((w) => ({ ws: w.id, client: val(w.fields.Name) }));
+  }
+  if (newClients?.length) {
+    const { replierSetupForNew } = await import('./replierSetup.js');
+    out.push(...await replierSetupForNew(ctx.db, cfg, at, newClients, ctx.dryRun));
   }
   // 1b. A plan whose planning job failed is set aside (stuck) so it stops blocking new plans; retry with campaign-plan-retry.
   for (const p of (await ctx.db.query(`SELECT p.id, p.plan_round, j.error FROM campaign_plans p
