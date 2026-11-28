@@ -68,6 +68,7 @@ import { agentConversation, agentConversations } from './agentTalk.js';
 import { createInDulcySign, draftForm, pullFromClose, saveDraft } from './contracts.js';
 // Phone notifications (Web Push), Alex 2026-11-27.
 import { kickFlush, notifyChatReply, pushRoute, webPushSender, type PushSender } from './push.js';
+import { reportPresence } from './presence.js';
 // Finances → Personal through Plaid (read only, owner only), Alex 2026-11-28.
 import { personalRoute, plaidFor } from './plaid.js';
 // Voice mode (talk to the agents), Alex 2026-11-28.
@@ -411,6 +412,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (p.startsWith('/hq/api/push/')) {
         const r = await pushRoute(db, cfg, pushSender, user, req.method ?? 'GET', p.slice('/hq/api/push'.length), write ? await readJson(req, 10_000) : {}, String(req.headers['user-agent'] ?? ''));
         json(res, r.status, r.body);
+        return true;
+      }
+
+      // ---- Chat presence (Alex 2026-11-28): which chat each tab shows, so an answer you are looking at
+      //      (or hearing on a call) is not pushed. In memory, 45 s (presence.ts). Owners and members. ----
+      if (p === '/hq/api/presence' && req.method === 'POST') {
+        if (user.role !== 'owner' && user.role !== 'member') { json(res, 403, { error: 'not for this login' }); return true; }
+        const err = reportPresence(user.id, await readJson(req, 2_000));
+        json(res, err ? 400 : 200, err ? { error: err } : { ok: true });
         return true;
       }
 
@@ -1000,7 +1010,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!deps.chatModel && !cfg.anthropicApiKey) { json(res, 503, { error: 'Chat is off: no ANTHROPIC_API_KEY on the server.' }); return true; }
         const r = await chatTurn({ db, cfg, at, model: deps.chatModel, user }, { agent: a, message: text, threadId: b.threadId ? Number(b.threadId) : undefined });
         // Phone notification when the person is no longer on this chat (a push problem never fails the answer).
-        try { if (await notifyChatReply(db, user, r)) void kickFlush(db, cfg, pushSender); } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'chat push not queued', err: String((e as Error).message ?? e).slice(0, 200) })); }
+        try { if (await notifyChatReply(db, user, r, { newChat: !b.threadId })) void kickFlush(db, cfg, pushSender); } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'chat push not queued', err: String((e as Error).message ?? e).slice(0, 200) })); }
         json(res, 200, r);
         return true;
       }
@@ -1017,7 +1027,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', ...SECURITY_HEADERS });
           const r = await runTurn({ db, cfg, at, chatModel: deps.chatModel, user, voice }, plan, (line) => { res.write(`${JSON.stringify(line)}\n`); });
           res.end();
-          if (r) { try { if (await notifyChatReply(db, user, r)) void kickFlush(db, cfg, pushSender); } catch { /* a push problem never fails the answer */ } }
+          if (r) { try { if (await notifyChatReply(db, user, r, { newChat: !plan.threadId })) void kickFlush(db, cfg, pushSender); } catch { /* a push problem never fails the answer */ } }
           return true;
         }
         if (p === '/hq/api/voice/speak' && req.method === 'POST') {

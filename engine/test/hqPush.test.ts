@@ -22,9 +22,10 @@ import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF } from '../src/hq/campaigns.js';
 import { EMAILS, EF, BK } from '../src/agents/emailsFields.js';
 import {
-  PUSH_LIMITS, buildPayload, deviceLabel, flushPush, mayReceive, notify, pushIdle, pushKeys, pushText, pushUrl, saveSubscription, setPresence, validSubscription,
+  PUSH_LIMITS, buildPayload, deviceLabel, flushPush, mayReceive, notify, pushIdle, pushKeys, pushText, pushUrl, saveSubscription, validSubscription,
   _resetPushKeys, type PushSender,
 } from '../src/hq/push.js';
+import { PRESENCE_LIMITS, _resetPresence, parsePresence, reportPresence, watchingChat } from '../src/hq/presence.js';
 import { askEvent, decisionEvent, firstSeen, pushTick, stepBody, stepOf, LIST_STAGE_AFTER, CC_STEPS, type DealFacts, type InboxHealth } from '../src/hq/pushWatch.js';
 import { STAGE_AFTER } from '../src/airtable/bridge.js';
 
@@ -108,7 +109,7 @@ after(async () => {
   fs.rmSync(webDir, { recursive: true, force: true });
 });
 beforeEach(async () => {
-  tables = {}; reads = []; sent = []; answer = {};
+  tables = {}; reads = []; sent = []; answer = {}; _resetPresence();
   if (skip) return;
   await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_chat_threads, hq_chat_messages, hq_agent_tasks, hq_asks, hq_reports, jobs, steps, receipts, events, hq_push_watch, hq_push_seen, campaign_plans RESTART IDENTITY CASCADE');
   await upsertUser(db, OWNER, 'owner', PW, 'Owner');
@@ -235,7 +236,7 @@ test('subscribe, settings, devices, unsubscribe and the test push (per person)',
   assert.equal((await call('DELETE', '/hq/api/push/subscribe', { cookie, body: { endpoint: APPLE } })).body.ok, true);
   assert.equal((await call('GET', '/hq/api/push/settings', { cookie })).body.devices.length, 0);
   // Writes need a same-origin JSON request like every HQ write (no Origin = refused).
-  assert.equal((await call('POST', '/hq/api/push/presence', { cookie })).status, 403);
+  assert.equal((await call('POST', '/hq/api/push/test', { cookie })).status, 403);
 });
 
 test('the service worker and manifest are always revalidated; the worker may control the whole site', { skip }, async () => {
@@ -413,28 +414,100 @@ test('firstSeen: a key still there stays seen; a detector baselines once', { ski
   assert.deepEqual(await firstSeen(db, 'w', 'x', ['a', 'c'], T0), ['c'], 'an empty run does not reset the baseline');
 });
 
-// ---------- chat answer ----------
-test('chat answer: pushed when the person left that chat, not while they look at it', { skip }, async () => {
+// ---------- chat answer + chat presence (Alex 2026-11-28: no push while the chat is open or on a call) ----------
+const TAB = 'tabAAAAAAAA1', TAB2 = 'tabBBBBBBBB2';
+const here = (cookie: string, tab: string, visible: boolean, views: unknown[]) => call('POST', '/hq/api/presence', { cookie, body: { tab, visible, views } });
+
+test('presence: what a tab may report, and when it counts as watching', () => {
+  assert.equal(typeof parsePresence({ tab: 'short', visible: true }), 'string', 'tab id too short');
+  assert.equal(typeof parsePresence({ tab: TAB, visible: 'yes' }), 'string');
+  assert.equal(typeof parsePresence({ tab: TAB, visible: true, views: [{ agent: 'Nobody' }] }), 'string', 'unknown agent');
+  assert.equal(typeof parsePresence({ tab: TAB, visible: true, views: [{ agent: 'Ada', conversationId: -3 }] }), 'string');
+  assert.equal(typeof parsePresence({ tab: TAB, visible: true, views: Array(5).fill({ agent: 'Ada' }) }), 'string', 'at most 4 views');
+  assert.deepEqual(parsePresence({ tab: TAB, visible: true, views: [{ agent: 'ada', conversationId: 7, voice: 'x' }] }), { tab: TAB, visible: true, views: [{ agent: 'Ada', conversationId: 7, voice: false }] });
+  const t = 1_000_000;
+  assert.equal(reportPresence(1, { tab: TAB, visible: true, views: [{ agent: 'Ada', conversationId: 7 }] }, t), null);
+  assert.equal(watchingChat(1, 'Ada', 7, {}, t + 1000), true, 'that conversation, visible');
+  assert.equal(watchingChat(1, 'Ada', 8, {}, t + 1000), false, 'another conversation of the same agent');
+  assert.equal(watchingChat(1, 'Riley', 7, {}, t + 1000), false, 'another agent');
+  assert.equal(watchingChat(2, 'Ada', 7, {}, t + 1000), false, 'another person');
+  assert.equal(watchingChat(1, 'Ada', 7, {}, t + PRESENCE_LIMITS.ttlMs + 1), false, 'older than 45 s');
+  reportPresence(1, { tab: TAB, visible: false, views: [{ agent: 'Ada', conversationId: 7 }] }, t);
+  assert.equal(watchingChat(1, 'Ada', 7, {}, t), false, 'a hidden tab is not looking');
+  reportPresence(1, { tab: TAB, visible: true, views: [{ agent: 'Ada', conversationId: null }] }, t);
+  assert.equal(watchingChat(1, 'Ada', 9, { newChat: true }, t), true, 'a new chat on screen gets its first answer');
+  assert.equal(watchingChat(1, 'Ada', 9, {}, t), false, 'but not an answer in an older chat');
+  reportPresence(1, { tab: TAB2, visible: false, views: [{ agent: 'Echo', conversationId: null, voice: true }] }, t);
+  assert.equal(watchingChat(1, 'Echo', 42, {}, t + 1000), true, 'a call counts in a background tab too, any conversation');
+  reportPresence(1, { tab: TAB2, visible: true, views: [] }, t);
+  assert.equal(watchingChat(1, 'Echo', 42, {}, t), false, 'call ended');
+  for (let i = 0; i < PRESENCE_LIMITS.maxTabs + 3; i++) reportPresence(3, { tab: `tab${String(i).padStart(8, '0')}`, visible: true, views: [{ agent: 'Ada', conversationId: i + 1 }] }, t + i);
+  assert.equal(watchingChat(3, 'Ada', 1, {}, t + 20), false, 'oldest tab dropped past the limit');
+  assert.equal(watchingChat(3, 'Ada', PRESENCE_LIMITS.maxTabs + 3, {}, t + 20), true);
+});
+
+test('POST /hq/api/presence: session, same-site Origin, owners and members, a valid report', { skip }, async () => {
+  assert.equal((await call('POST', '/hq/api/presence', { body: { tab: TAB, visible: true, views: [] } })).status, 401, 'no session');
+  const cookie = await login(OWNER), mem = await login(MEMBER);
+  assert.equal((await call('POST', '/hq/api/presence', { cookie })).status, 403, 'no Origin');
+  assert.equal((await here(cookie, 'x', true, [])).status, 400);
+  assert.equal((await here(cookie, TAB, true, [{ agent: 'Ada', conversationId: 'abc' }])).status, 400);
+  assert.equal((await here(mem, TAB, true, [{ agent: 'Echo', conversationId: 5 }])).status, 200);
+  assert.equal(watchingChat(member.id, 'Echo', 5), true);
+  assert.equal(watchingChat(owner.id, 'Echo', 5), false, 'per person');
+});
+
+test('chat answer: no push while that chat is open or on a call; a push once you left, it went stale or it is another agent', { skip }, async () => {
   await bothDevices();
   const cookie = await login(OWNER);
-  await setPresence(db, owner, 'chat/Ada', true);
-  const a = await call('POST', '/hq/api/chat', { cookie, body: { agent: 'Ada', message: 'Which campaigns are past 60%?' } });
-  assert.equal(a.status, 200);
-  await pushIdle();
-  assert.equal((await logRows(owner.id)).length, 0, 'on the chat: no push');
-  await call('POST', '/hq/api/push/presence', { cookie, body: { route: 'decisions/Replies', visible: true } });
-  const b = await call('POST', '/hq/api/chat', { cookie, body: { agent: 'Ada', message: 'And bounce?', threadId: a.body.threadId } });
-  assert.equal(b.status, 200);
-  await pushIdle();
-  const rows = await logRows(owner.id);
-  assert.equal(rows.length, 1); assert.equal(rows[0].type, 'agent'); assert.equal(rows[0].url, `#/chat/Ada/${a.body.threadId}`);
+  const ask = async (agent: string, message: string, threadId?: number) => {
+    const r = await call('POST', '/hq/api/chat', { cookie, body: { agent, message, ...(threadId ? { threadId } : {}) } });
+    assert.equal(r.status, 200); await pushIdle(); return r.body.threadId as number;
+  };
+  const pushes = async () => (await logRows(owner.id)).filter((r) => r.type === 'agent');
+  // A new chat with Ada on screen: its first answer is not pushed.
+  await here(cookie, TAB, true, [{ agent: 'Ada', conversationId: null }]);
+  const ada = await ask('Ada', 'Which campaigns are past 60%?');
+  assert.equal((await pushes()).length, 0, 'viewing: no push');
+  // That conversation on screen: no push.
+  await here(cookie, TAB, true, [{ agent: 'Ada', conversationId: ada }]);
+  await ask('Ada', 'And bounce?', ada);
+  assert.equal((await pushes()).length, 0, 'viewing that chat: no push');
+  // Stale (the tab stopped reporting more than 45 s ago, e.g. the phone slept): pushed.
+  reportPresence(owner.id, { tab: TAB, visible: true, views: [{ agent: 'Ada', conversationId: ada }] }, Date.now() - PRESENCE_LIMITS.ttlMs - 1000);
+  await ask('Ada', 'And replies?', ada);
+  const rows = await pushes();
+  assert.equal(rows.length, 1, 'stale presence: push'); assert.equal(rows[0].url, `#/chat/Ada/${ada}`);
   assert.equal(sent.length, 1); assert.equal(sent[0].payload.title, 'Ada answered');
+  // Another agent's chat on screen: Ada's answer is pushed.
+  await here(cookie, TAB, true, [{ agent: 'Riley', conversationId: null }]);
+  await ask('Ada', 'Thanks', ada);
+  assert.equal((await pushes()).length, 2, 'different agent: push');
+  // Another of Ada's chats on screen: pushed too (it is about the chat, not just the agent).
+  await here(cookie, TAB, true, [{ agent: 'Ada', conversationId: ada + 1000 }]);
+  await ask('Ada', 'One more', ada);
+  assert.equal((await pushes()).length, 3, 'different conversation: push');
+  // The chat open but the tab hidden (phone locked): pushed.
+  await here(cookie, TAB, false, [{ agent: 'Ada', conversationId: ada }]);
+  await ask('Ada', 'Hidden?', ada);
+  assert.equal((await pushes()).length, 4, 'hidden tab: push');
+  // On a call with Ada (Today → Call Ada; the tab may even be in the background): no push.
+  await here(cookie, TAB2, false, [{ agent: 'Ada', conversationId: null, voice: true }]);
+  await ask('Ada', 'On the call', ada);
+  assert.equal((await pushes()).length, 4, 'voice call active: no push');
+  // The call ended (the page reports at once): pushed again.
+  await here(cookie, TAB2, true, []);
+  await ask('Ada', 'After the call', ada);
+  assert.equal((await pushes()).length, 5);
   assert.equal((await logRows(member.id)).length, 0, 'only the person who asked');
-  // A hidden page (phone locked) counts as away too.
-  await call('POST', '/hq/api/push/presence', { cookie, body: { route: 'chat/Ada', visible: false } });
-  await call('POST', '/hq/api/chat', { cookie, body: { agent: 'Ada', message: 'Thanks', threadId: a.body.threadId } });
-  await pushIdle();
-  assert.equal((await logRows(owner.id)).length, 2);
+});
+
+test('chat presence never holds back other pushes (a decision while the chat is open)', { skip }, async () => {
+  await bothDevices();
+  const cookie = await login(OWNER);
+  await here(cookie, TAB, true, [{ agent: 'Echo', conversationId: null }]);
+  assert.equal(await notify(db, { type: 'decision', audience: 'owner', agent: 'Echo', title: 'Reply to approve', url: 'decisions/recDECPRESAAAAAAA', dedupeKey: 'decision:recDECPRESAAAAAAA' }), 1);
+  assert.equal(await notify(db, { type: 'urgent', audience: 'owner', title: 'Bounce 5%', url: 'campaigns', dedupeKey: 'bounce:pres' }), 1);
 });
 
 // ---------- step-by-step updates (Alex 2026-11-28) ----------
