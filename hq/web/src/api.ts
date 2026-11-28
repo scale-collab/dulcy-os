@@ -624,7 +624,7 @@ export interface LeadListDetailR2 {
     filtersJson?: string; contactFiltersJson?: string; sampleSize: number; target: number; sampleApproved: boolean; contactApproved: boolean; includeDirect: boolean; includeGeneric: boolean; useLeadMagic: boolean; useDeepReview: boolean; customVars: string;
     company: { total: number; good: number; bad: number; rate: number | null; status: string; summary: string }; contact: { good: number; bad: number; rate: number | null; status: string; summary: string };
     verify: { good: number; risky: number; bad: number }; final: { direct: number; generic: number; leads: number }; verifiers: string;
-    tam: { status: string; count: number | null; message: string; checkedAt: string } | null; sheet: string; campaigns: { id: string; name: string }[]; automation: AutomationR2; added: string;
+    tam: { status: string; count: number | null; message: string; checkedAt: string; note?: string } | null; sheet: string; campaigns: { id: string; name: string }[]; automation: AutomationR2; added: string;
   };
   next: string; actions: ActionR2[]; history: CampaignDetailB3['history']; activity: CampaignDetailB3['activity']; canAct: boolean; readAt: string;
 }

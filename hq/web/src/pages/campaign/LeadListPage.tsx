@@ -101,6 +101,7 @@ export function LeadListPage({ id }: { id: string }) {
             {l.filtersJson !== undefined || !l.hasFilters
               ? <FilterView json={l.filtersJson} kind="company" tam={l.tam} none="Not generated yet: press Generate filters." />
               : <p className="break-words text-sm text-fg-2">{l.filters}</p>}
+            {l.tam?.note && l.tam.status !== 'requested' && <p className="mt-2 text-xs leading-[1.6] text-muted">{l.tam.note}</p>}
           </Card>
           {bar('source')}
         </div>

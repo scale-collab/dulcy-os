@@ -5,8 +5,9 @@
 //      (top off / same offer new vertical / new offer or copy test) and writes the thesis (ICP, pain,
 //      dream outcome, proof, structure, 2 angles). Creates the Lead List + Campaign records and presses
 //      Generate Filters on the Lead List (the same button Alex presses; the bridge runs it).
-//   2. campaign.pipeline (every few minutes): after the filters, presses Run Company Sample (first
-//      100, about $1); after the sample, posts approval 1 to Slack (plan + ICP + sample).
+//   2. campaign.pipeline (every few minutes): after the filters, runs Check TAM (leadlist.tam: the
+//      free count of the saved filters, written to TAM Check; Alex 2026-11-28), then presses Run
+//      Company Sample (first 100, about $1); after the sample, posts approval 1 (plan + ICP + sample).
 //   3. ✅ (campaign.plan_approved): ticks Company Sample Approved and presses Expand Companies.
 //      ❌: nothing more is spent; the plan is closed.
 // Nothing is sent to anyone and nothing is launched here. Credits spent before approval: the
@@ -26,6 +27,8 @@ const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const LL = { whichCampaign: 'fldepbn71awSjmZPV' } as const;
 import { logActivity } from '../activity.js';
 import { recordHandoff } from '../hq/handoffs.js';
+import { enqueue } from '../queue.js';
+import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, reviewSequenceFields, type CopyT } from './scribe.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
@@ -109,9 +112,9 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
   if (changes) out.push(`Alex requested these changes to the plan (revise it so it does exactly this; keep what he did not mention):\n${changes}`);
   return out.join('\n\n');
 }
-const OPEN = ['planning', 'filters', 'sample', 'approval1'];
+const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
-const ACTIVE = ['planning', 'filters', 'sample', 'approval1', 'expand', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'client_approved', 'spintax', 'need_inboxes', 'building', 'launching'];
+const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1','expand', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'client_approved', 'spintax', 'need_inboxes', 'building', 'launching'];
 const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval2: true };
 /** The Lead List job each state waits for. */
 const STEPS: Record<string, { after: string }> = {
@@ -276,6 +279,7 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     if (!ll) continue;
     const st = val(ll.fields[F.engineStatus]); const pending = !!val(ll.fields[F.engineAction]);
     if (pending || !['Done', 'Failed', 'Needs Review'].includes(st)) continue;
+    if (r.state === 'tam') { await advanceTam(ctx, at, r, setState, say); continue; }
     const jobKind = (await ctx.db.query('SELECT kind FROM jobs WHERE id = $1', [Number(String(val(ll.fields[F.engineJobId])).split(',')[0]) || 0])).rows[0]?.kind as string | undefined;
     const step = STEPS[r.state];
     if (!step) continue;
@@ -289,7 +293,12 @@ export const campaignPipelineStage: Stage = async (ctx) => {
         detail: `Plan ${r.id}, step "${r.state}" done on the Lead List. Atlas pressed ${action}; Scout's list stage runs it (the bridge starts it).`, jobKind: null, key: `plan:${r.id}:${r.state}:${action}:${ctx.job.id}` });
     };
     switch (r.state) {
-      case 'filters': await press('Run Company Sample'); await setState('sample'); say('filters done → first 100 sample'); break;
+      case 'filters': {
+        // Alex 2026-11-28: the TAM runs after the filters and before the 100 companies (confirm the filter size first).
+        const filtersJob = Number(String(val(ll.fields[F.engineJobId])).split(',')[0]) || 0;
+        if (!ctx.dryRun) await queueTam(ctx, r, filtersJob);
+        await setState('tam'); say('filters done → Check TAM (free count)'); break;
+      }
       case 'sample': {
         const a = approvalText(r.plan, { good: num(ll.fields[F.companyGood]), bad: num(ll.fields[F.companyBad]), fitRate: val(ll.fields[F.companyFitRate]), summary: val(ll.fields[F.companySummary]), sheet: val(ll.fields[F.sheetLink]) }, { brief: r.brief, changes: r.plan_feedback });
         if (!ctx.dryRun) {
@@ -334,7 +343,41 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   return { message: out.length ? out.join('; ') : 'Nothing to do', planning };
 };
 
-const pctNum = (s: string) => { const m = /(\d+(?:\.\d+)?)/.exec(s); return m ? Number(m[1]) : undefined; };
+// ---------- Check TAM between the filters and the sample (Alex, 2026-11-28) ----------
+/** How long the pipeline waits for a Check TAM job before it starts the sample anyway (never blocks). */
+export const TAM_WAIT_MS = 15 * 60_000;
+const tamRequestId = (planId: number, filtersJob: number) => `plan-tam:${planId}:${filtersJob}`;
+
+/** Queue the free Check TAM job (leadlist.tam) on the plan's Lead List, with the filter stage's size goal. */
+async function queueTam(ctx: Parameters<Stage>[0], r: PlanRowX, filtersJob: number) {
+  const res = filtersJob ? (await ctx.db.query(`SELECT result FROM jobs WHERE id=$1 AND kind='leadlist.filters'`, [filtersJob])).rows[0]?.result : null;
+  const z = res?.sizing ?? {};
+  const sizing = { leadGoal: z.leadGoal, companiesNeeded: z.companiesNeeded, countYield: z.countYield, enough: z.enough ?? null, widened: Array.isArray(z.widened) ? z.widened : [] };
+  const kind = 'leadlist.tam'; const d = STAGES[kind];
+  const q = await enqueue(ctx.db, { kind, recordId: r.lead_list_rec!, input: { planId: r.id, filtersJobId: filtersJob, requestId: tamRequestId(r.id, filtersJob), sizing },
+    // Live whenever the pipeline is (this only runs on a live pipeline): free, and it writes only TAM Check, like the button in every mode.
+    requestId: tamRequestId(r.id, filtersJob), dryRun: false, maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
+  await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Check TAM: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+    detail: `Plan ${r.id}: filters done. Scout counts the market for the saved filters (free) before the first 100 companies.`, jobKind: kind, jobId: q.job.id, dryRun: q.job.dry_run, key: `plan:${r.id}:filters:Check TAM:${filtersJob}` });
+}
+
+/** State "tam": once its Check TAM job has ended (done or not: it never blocks), press Run Company Sample. */
+async function advanceTam(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, setState: (s: string) => Promise<void>, say: (s: string) => void) {
+  const j = (await ctx.db.query(`SELECT id, status, result, error, created_at FROM jobs WHERE kind='leadlist.tam' AND record_id=$1 AND request_id LIKE $2 ORDER BY id DESC LIMIT 1`,
+    [r.lead_list_rec, `plan-tam:${r.id}:%`])).rows[0];
+  const ended = !j || ['succeeded', 'failed', 'needs_review'].includes(j.status);
+  if (!ended && Date.now() - new Date(j.created_at).getTime() < TAM_WAIT_MS) { say('Check TAM running'); return; }
+  const why = !j ? 'no TAM check found' : j.status === 'succeeded' ? String(j.result?.message ?? 'TAM checked')
+    : !ended ? `TAM check still running after ${TAM_WAIT_MS / 60_000} min` : `TAM check ${j.status}: ${String(j.error ?? '').slice(0, 120)}`;
+  if (!ctx.dryRun) {
+    await at.update(LEAD_LISTS, r.lead_list_rec!, { [F.engineAction]: 'Run Company Sample' });
+    await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Run Company Sample: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+      detail: `Plan ${r.id}, step "tam" done (${why}). Atlas pressed Run Company Sample; Scout's list stage runs it (the bridge starts it).`, jobKind: null, key: `plan:${r.id}:tam:Run Company Sample:${ctx.job.id}` });
+  }
+  await setState('sample'); say(`${why} → first 100 sample`);
+}
+
+const pctNum = (s: string) =>{ const m = /(\d+(?:\.\d+)?)/.exec(s); return m ? Number(m[1]) : undefined; };
 /** Contact sample usable % at which Atlas continues by itself (below it: asks Alex). */
 const CONTACT_OK = 70;
 

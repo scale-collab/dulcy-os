@@ -17,7 +17,9 @@ import { lintCopy, copyFields, words, CC, parseVariants, reviewSequenceFields, t
 import { addWeekdayHours, alexInput } from '../src/agents/campaignPlan.js';
 import { createPlan, listPlans, planBrief } from '../src/hq/centerActions.js';
 import { requestChanges, withFeedback } from '../src/hq/decisionFeedback.js';
-import { clientIndex } from '../src/hq/campaigns.js';
+import { clientIndex, PLAN_LABEL } from '../src/hq/campaigns.js';
+import { tamNote } from '../src/stages/tamCheck.js';
+import { STEP_NAMES } from '../src/activity.js';
 import { createAirtableClient } from '../src/providers/airtable.js';
 import { fireRuntime, settleFires } from '../src/agents/fire.js';
 import type { HqUser } from '../src/hq/auth.js';
@@ -114,6 +116,7 @@ test('Client review clock: 48 weekday hours (Friday noon → Tuesday noon)', () 
 let db: Db, server: http.Server, base = '';
 let tables: Record<string, Record<string, Record<string, unknown>>> = {};
 let claudeAnswers: unknown[] = []; let claudeCalls: any[] = [];
+let discoCount: number | 'fail' = 18_400; let discoCalls: Record<string, string>[] = [];
 const WS = 'tblcjRBGJEWh5KgOt';
 before(async () => {
   server = http.createServer((req, res) => {
@@ -124,6 +127,11 @@ before(async () => {
       if (u.pathname.startsWith('/c/')) {
         claudeCalls.push(JSON.parse(raw));
         return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: JSON.stringify(claudeAnswers.shift()) }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+      }
+      if (u.pathname === '/d/v1/count') { // DiscoLike's free count (Check TAM)
+        discoCalls.push(Object.fromEntries(u.searchParams));
+        if (discoCount === 'fail') { res.statusCode = 500; return res.end('{}'); }
+        return res.end(JSON.stringify({ count: discoCount }));
       }
       if (u.pathname.startsWith('/a/')) {
         const table = u.pathname.split('/')[4]; const rows = (tables[table] ??= {});
@@ -149,12 +157,12 @@ before(async () => {
 });
 after(async () => { server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
-  tables = {}; claudeAnswers = []; claudeCalls = [];
+  tables = {}; claudeAnswers = []; claudeCalls = []; discoCount = 18_400; discoCalls = [];
   if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans RESTART IDENTITY CASCADE');
 });
 function cfg(stage: string): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
-    dryRun: false, liveStages: [stage], knowledgeDir: REPO, anthropicApiKey: 'sk-test', anthropicBaseUrl: `${base}/c`, airtableApiKey: 'at', airtableBaseUrl: `${base}/a` };
+    dryRun: false, liveStages: [stage], knowledgeDir: REPO, anthropicApiKey: 'sk-test', anthropicBaseUrl: `${base}/c`, airtableApiKey: 'at', airtableBaseUrl: `${base}/a`, discoLikeApiKey: 'dk', discoLikeBaseUrl: `${base}/d` };
 }
 let n = 0;
 async function run(kind: string, input: Record<string, unknown> = {}) {
@@ -197,9 +205,23 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   const plan = (await db.query('SELECT * FROM campaign_plans WHERE id=1')).rows[0];
   assert.equal(plan.state, 'filters'); assert.equal(plan.plan.angles.length, 2, 'only 2 angles kept');
 
-  // 3. Filters done → the pipeline presses Run Company Sample.
-  await bridgeDone(listRec, 'leadlist.filters');
+  // 3. Filters done → Check TAM (free count, Alex 2026-11-28) → TAM Check written → the pipeline presses Run Company Sample.
+  const FILTERS = { country: 'US', employee_range: '11,50' };
+  await bridgeDone(listRec, 'leadlist.filters', { [F.filtersJson]: JSON.stringify(FILTERS) });
+  await db.query(`UPDATE jobs SET result=$2 WHERE id=$1`, [Number(tables[LEAD_LISTS][listRec][F.engineJobId]), JSON.stringify({ sizing: { leadGoal: 3000, companiesNeeded: 7500, countYield: 0.6, enough: true, widened: [] } })]);
   await run('campaign.pipeline');
+  assert.equal((await db.query('SELECT state FROM campaign_plans WHERE id=1')).rows[0].state, 'tam');
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], null, 'the sample waits for the TAM');
+  const tamJobs = (await db.query(`SELECT record_id, status, dry_run, input FROM jobs WHERE kind='leadlist.tam'`)).rows;
+  assert.equal(tamJobs.length, 1); assert.equal(tamJobs[0].record_id, listRec); assert.equal(tamJobs[0].status, 'queued');
+  assert.equal(tamJobs[0].input.sizing.companiesNeeded, 7500, 'the filter stage\'s size goal goes with it');
+  await run('campaign.pipeline'); // the worker runs the queued Check TAM first, then the pipeline
+  const tam = JSON.parse(String(tables[LEAD_LISTS][listRec][F.tamCheck]));
+  assert.equal(tam.status, 'complete'); assert.equal(tam.count, 18_400); assert.equal(tam.version, 1);
+  assert.equal(tam.source, JSON.stringify(FILTERS), 'the saved filters, as the Check TAM button sends them');
+  assert.equal(tam.params.country, 'US'); assert.ok(tam.checkedAt); assert.match(String(tam.requestId), /^plan-tam:1:\d+$/);
+  assert.deepEqual(tam.notes, ['TAM 18,400 companies (~11,040 real) — big enough. Goal ~7,500 companies (3,000 leads).']);
+  assert.equal(discoCalls.length, 1, 'one free count');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Run Company Sample');
   assert.equal((await db.query('SELECT state FROM campaign_plans WHERE id=1')).rows[0].state, 'sample');
 
@@ -314,6 +336,61 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   await campaignDone('campaign.launch'); const live = await run('campaign.pipeline');
   assert.match(String(live.job.result.message), /LIVE/);
   assert.equal((await db.query('SELECT state FROM campaign_plans WHERE id=1')).rows[0].state, 'live');
+});
+
+test('Check TAM note: big enough / small after widening / small / failed / no size goal (pure)', () => {
+  const sz = { leadGoal: 3000, companiesNeeded: 7500, countYield: 0.6, enough: false, widened: ['employees 11-50 → 1-200'] };
+  assert.deepEqual(tamNote({ status: 'complete', count: 1240 }, sz), { note: 'TAM 1,240 companies (~744 real) — small; filters were widened as far as allowed. Goal ~7,500 companies (3,000 leads).', small: true });
+  assert.match(tamNote({ status: 'complete', count: 1240 }, { ...sz, enough: true, widened: [] }).note, /— small; below the size goal\./);
+  assert.deepEqual(tamNote({ status: 'complete', count: 20_000 }, sz), { note: 'TAM 20,000 companies (~12,000 real) — big enough. Goal ~7,500 companies (3,000 leads).', small: false });
+  assert.deepEqual(tamNote({ status: 'complete', count: 900 }), { note: 'TAM 900 companies.', small: null });
+  assert.deepEqual(tamNote({ status: 'error', message: 'The saved company filters are not valid JSON.' }, sz), { note: 'TAM check failed: The saved company filters are not valid JSON. The sample runs anyway.', small: null });
+  assert.equal(STEP_NAMES['leadlist.tam'], 'Check TAM', 'the step\'s name in HQ history, the activity log and step notifications');
+  assert.equal(PLAN_LABEL.tam, 'Check TAM');
+});
+
+/** A plan whose filters just finished on recL0000000000001 (the filter stage's size goal in its result). */
+async function planAtFilters(sizing: Record<string, unknown>) {
+  tables[LEAD_LISTS] = { recL0000000000001: { [F.filtersJson]: JSON.stringify({ country: 'US', phrase_match: ['roofing'] }) } };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan) VALUES ('new:t','recW0000000000001','Acme','filters','recL0000000000001','recC0000000000001',$1)`, [JSON.stringify(PLAN)]);
+  await bridgeDone('recL0000000000001', 'leadlist.filters');
+  await db.query(`UPDATE jobs SET result=$2 WHERE id=$1`, [Number(tables[LEAD_LISTS].recL0000000000001[F.engineJobId]), JSON.stringify({ sizing })]);
+  await run('campaign.pipeline'); // → state tam, Check TAM queued
+  await run('campaign.pipeline'); // Check TAM runs, then the pipeline presses the sample
+  return { ll: tables[LEAD_LISTS].recL0000000000001, state: (await db.query('SELECT state FROM campaign_plans WHERE id=1')).rows[0].state as string };
+}
+
+test('Check TAM small: the note says so plainly, and the sample still starts', { skip }, async () => {
+  discoCount = 1240;
+  const { ll, state } = await planAtFilters({ leadGoal: 3000, companiesNeeded: 7500, countYield: 0.6, enough: false, widened: ['employees 11-50 → 1-200'] });
+  const tam = JSON.parse(String(ll[F.tamCheck]));
+  assert.equal(tam.status, 'complete'); assert.equal(tam.count, 1240);
+  assert.deepEqual(tam.notes, ['TAM 1,240 companies (~744 real) — small; filters were widened as far as allowed. Goal ~7,500 companies (3,000 leads).']);
+  assert.equal(ll[F.engineAction], 'Run Company Sample'); assert.equal(state, 'sample');
+  const job = (await db.query(`SELECT status, result FROM jobs WHERE kind='leadlist.tam'`)).rows[0];
+  assert.equal(job.status, 'succeeded'); assert.equal(job.result.small, true); assert.equal(job.result.count, 1240);
+});
+
+test('Check TAM fails: status error with the reason, the pipeline goes on to the sample', { skip }, async () => {
+  discoCount = 'fail';
+  const { ll, state } = await planAtFilters({ leadGoal: 3000, companiesNeeded: 7500, countYield: 0.6, enough: true, widened: [] });
+  const tam = JSON.parse(String(ll[F.tamCheck]));
+  assert.equal(tam.status, 'error'); assert.match(tam.message, /free count did not answer \(DiscoLike: HTTP 500\)/);
+  assert.match(tam.notes[0], /^TAM check failed: .*The sample runs anyway\.$/);
+  const job = (await db.query(`SELECT status, attempts FROM jobs WHERE kind='leadlist.tam'`)).rows[0];
+  assert.equal(job.status, 'succeeded', 'a failed count never fails (or blocks) the step'); assert.equal(job.attempts, 1);
+  assert.equal(ll[F.engineAction], 'Run Company Sample'); assert.equal(state, 'sample');
+
+  // A Check TAM that never ends (worker down) does not hold the plan either: after TAM_WAIT_MS the sample starts.
+  await db.query('TRUNCATE jobs, campaign_plans RESTART IDENTITY CASCADE');
+  tables[LEAD_LISTS].recL0000000000001[F.engineAction] = null;
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan) VALUES ('new:u','recW0000000000001','Acme','tam','recL0000000000001','recC0000000000001',$1)`, [JSON.stringify(PLAN)]);
+  await enqueue(db, { kind: 'leadlist.tam', recordId: 'recL0000000000001', input: {}, requestId: 'plan-tam:1:0', dryRun: false });
+  await db.query(`UPDATE jobs SET status='running', lease_until=now() + interval '1 hour', created_at=now() - interval '20 minutes' WHERE kind='leadlist.tam'`);
+  await bridgeDone('recL0000000000001', 'leadlist.filters');
+  const p = await run('campaign.pipeline');
+  assert.match(String(p.job.result.message), /TAM check still running after 15 min → first 100 sample/);
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Run Company Sample');
 });
 
 test('Copy with a custom variable: the list is enriched for it (Prepare Enrichment Prompt → Run Enrichment → QA)', { skip }, async () => {
