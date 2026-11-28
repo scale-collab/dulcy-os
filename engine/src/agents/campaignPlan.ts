@@ -377,7 +377,14 @@ async function advanceTam(ctx: Parameters<Stage>[0], at: AirtableClient, r: Plan
   await setState('sample'); say(`${why} → first 100 sample`);
 }
 
-const pctNum = (s: string) =>{ const m = /(\d+(?:\.\d+)?)/.exec(s); return m ? Number(m[1]) : undefined; };
+/** A percent as 0-100. Airtable percent fields hand back a fraction ("0.886" = 88.6%); text like "89%" is
+ *  already a percent. Bug 2026-11-28: 0.886 was read as 0.886% and a 89%-usable contact sample asked Alex. */
+export const pctNum = (s: string) => {
+  const m = /(\d+(?:\.\d+)?)/.exec(s);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return !/%/.test(s) && n <= 1 ? Math.round(n * 1000) / 10 : n;
+};
 /** Contact sample usable % at which Atlas continues by itself (below it: asks Alex). */
 const CONTACT_OK = 70;
 
