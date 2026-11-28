@@ -40,12 +40,17 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
     api<CampaignCenterR2>(`/campaigns/${encodeURIComponent(id)}/center`).then(setCenter).catch(() => setCenter(null));
   }, [id]);
   useEffect(load, [load]);
-  // While the engine works on a press, look again every 15 seconds.
+  // Updates by itself (Alex 2026-11-28): every 15 s while the engine works on a press, otherwise every
+  // 60 s (the page and its steps), only while the page is visible.
+  const busy = !!center?.automation.locked;
   useEffect(() => {
-    if (!center?.automation.locked) return;
-    const timer = window.setInterval(() => api<CampaignCenterR2>(`/campaigns/${encodeURIComponent(id)}/center`).then(setCenter).catch(() => undefined), 15_000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (busy) api<CampaignCenterR2>(`/campaigns/${encodeURIComponent(id)}/center`).then(setCenter).catch(() => undefined);
+      else load();
+    }, busy ? 15_000 : 60_000);
     return () => window.clearInterval(timer);
-  }, [center?.automation.locked, id]);
+  }, [busy, id, load]);
   const back = <BackLink label="Campaign Center" onClick={() => go(`campaigns${d?.campaign.clientKey ? `/all/${encodeURIComponent(d.campaign.clientKey)}` : ''}`)} />;
   if (error) return <>{back}<ErrorBox error={error} retry={load} /></>;
   if (!d) return <>{back}<PageSkeleton kind="list" /></>;
