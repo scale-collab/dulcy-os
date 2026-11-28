@@ -294,7 +294,7 @@ export interface Config {
   /** OPENAI_TTS_MODEL (default gpt-4o-mini-tts) and OPENAI_TTS_VOICE (default coral). */
   openAiTtsModel: string;
   openAiTtsVoice: string;
-  /** Optional voice per agent: OPENAI_TTS_VOICES="Ada:coral,Atlas:ash" (others use OPENAI_TTS_VOICE). */
+  /** Optional override per agent: OPENAI_TTS_VOICES="Cole:verse" (else the built-in AGENT_VOICES in hq/voice.ts; OPENAI_TTS_VOICE for anyone else). */
   openAiTtsVoices: Record<string, string>;
   /** Longest clip (seconds, at most 60) and voice turns per person per hour. */
   voiceMaxSeconds: number;

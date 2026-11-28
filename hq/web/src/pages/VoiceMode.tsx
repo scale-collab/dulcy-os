@@ -38,17 +38,59 @@ export function TalkButton({ agent, threadId, onClosed, size = 'md', className, 
   );
 }
 
+/**
+ * Today's "Call Ada" (round 6, 2026-11-28): a light-green phone button that starts a voice talk with
+ * Ada straight away (the same as Chat → Ada → Talk, in her latest chat or a new one). When voice is
+ * off on the server it says so (and how to switch it on) instead of opening a dead call screen.
+ */
+export function CallButton({ agent = 'Ada', className }: { agent?: string; className?: string }) {
+  const [ctx, setCtx] = useState<AudioContext | null | undefined>(undefined); // undefined = closed
+  const [off, setOff] = useState('');
+  const [note, setNote] = useState(false);
+  const [threadId, setThreadId] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<Status>('/voice/status').then((st) => { if (live) setOff(st.on ? '' : st.reason); }).catch(() => undefined);
+    // Ada's latest chat, so the call carries on there (the same chat Chat → Ada opens).
+    api<{ threadId: number | null }>(`/chat/latest?agent=${encodeURIComponent(agent)}`).then((r) => { if (live) setThreadId(r.threadId ?? null); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [agent]);
+  const call = () => {
+    if (off) { setNote((v) => !v); return; }
+    setCtx(unlockAudio()); // inside the tap: lets the phone play the answers
+  };
+  return (
+    <span className="relative inline-flex">
+      <button type="button" onClick={call} aria-label={`Call ${agent} (voice)`} title={off ? 'Voice is off on the server' : `Talk to ${agent} by voice`} aria-expanded={off ? note : undefined}
+        className={cx('inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-good/25 bg-good-soft px-4 text-[15px] font-semibold text-good transition duration-150 hover:brightness-95 active:scale-[0.98]', className)}>
+        <Icon name="phone" size={17} strokeWidth={2.1} />Call {agent}
+      </button>
+      {note && off && (
+        <div role="status" className="absolute right-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-surface p-3 text-sm text-fg-2 shadow-pop anim-fade">
+          <div className="mb-1 font-semibold text-fg">Voice is off</div>{off}
+          <button type="button" onClick={() => setNote(false)} className="mt-2 block min-h-9 text-sm font-semibold text-accent-ink">OK</button>
+        </div>
+      )}
+      {ctx !== undefined && createPortal(<VoiceMode agent={agent} threadId={threadId} ctx={ctx} onClose={(id) => { void ctx?.close().catch(() => undefined); setCtx(undefined); if (id) setThreadId(id); }} />, document.body)}
+    </span>
+  );
+}
+
 export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: string; threadId: number | null; ctx: AudioContext | null; onClose: (threadId: number | null) => void }) {
   const [status, setStatus] = useState<VoiceStatus>('starting');
   const [off, setOff] = useState<string>('');
   const [problem, setProblem] = useState<{ text: string; fatal: boolean } | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
+  const [muted, setMuted] = useState(false);
   const session = useRef<VoiceSession | null>(null);
   const orb = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const key = useRef(0);
   const endBtn = useRef<HTMLButtonElement>(null);
+  const mutedRef = useRef(false);
+  /** Mute (round 6): the mic is off, nothing is heard or sent; the agent can still finish speaking. */
+  const toggleMute = () => { const on = !mutedRef.current; mutedRef.current = on; setMuted(on); session.current?.setMuted(on); };
   const color = AGENT_COLOR[agent] ?? '#4f46e5';
 
   useEffect(() => {
@@ -74,6 +116,7 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
         problem: (text, fatal) => { if (live) setProblem({ text, fatal }); },
       });
       session.current = s;
+      if (mutedRef.current) s.setMuted(true);
       await s.start();
     })();
     return () => { live = false; document.body.style.overflow = prev; session.current?.end(); };
@@ -83,14 +126,19 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
 
   const end = () => { const id = session.current?.threadId ?? threadId; session.current?.end(); onClose(id); };
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') end(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') end();
+      else if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey && !e.altKey) toggleMute();
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const shown: VoiceStatus = off || problem?.fatal ? 'stopped' : status;
-  const hint = off ? '' : problem?.fatal ? '' : shown === 'speaking' ? 'Talk to interrupt' : shown === 'thinking' ? `${agent} is looking it up` : shown === 'listening' || shown === 'hearing' ? 'Go ahead, I stop when you pause' : '';
+  const live = !off && !problem?.fatal && shown !== 'stopped';
+  const hint = off ? '' : problem?.fatal ? '' : muted && live ? (shown === 'speaking' ? `Your mic is off. ${agent} keeps talking; unmute to answer.` : shown === 'thinking' ? `${agent} is looking it up. Your mic is off.` : 'Your mic is off: nothing is heard or sent. Tap Unmute to talk.')
+    : shown === 'speaking' ? 'Talk to interrupt' : shown === 'thinking' ? `${agent} is looking it up` : shown === 'listening' || shown === 'hearing' ? 'Go ahead, I stop when you pause' : '';
 
   return (
     <div role="dialog" aria-modal="true" aria-label={`Voice with ${agent}`} className="fixed inset-0 z-[70] flex flex-col bg-bg anim-fade"
@@ -117,7 +165,7 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
           </div>
         </div>
         <div className="mt-8 text-center" aria-live="polite">
-          <div className="text-lg font-semibold tracking-tight text-fg">{off ? 'Voice is off' : problem?.fatal ? 'Voice stopped' : LABEL[shown]}</div>
+          <div className="text-lg font-semibold tracking-tight text-fg">{off ? 'Voice is off' : problem?.fatal ? 'Voice stopped' : muted && (shown === 'listening' || shown === 'hearing') ? 'Muted' : LABEL[shown]}</div>
           {hint && <div className="mt-1 text-sm text-muted">{hint}</div>}
           {(off || problem) && (
             <div className={cx('mx-auto mt-3 max-w-sm rounded-xl border px-3 py-2 text-sm', problem && !problem.fatal && !off ? 'border-line bg-surface text-fg-2' : 'border-bad-line bg-bad-soft text-bad')}>
@@ -137,9 +185,17 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
         {!lines.length && !off && <div className="pb-2 text-center text-sm text-muted">Ask {agent} anything. It answers in a sentence or two and the conversation is saved in Chat. Anything to approve stays a card in Decisions.</div>}
       </div>
 
-      {/* End */}
-      <div className="flex flex-col items-center gap-1.5 px-4 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-5">
-        <button ref={endBtn} type="button" onClick={end} className="inline-flex h-16 min-w-[9rem] items-center justify-center gap-2 rounded-full px-8 text-base font-semibold text-white shadow-pop transition hover:brightness-110 active:scale-95" style={{ background: "#dc2626" }}>
+      {/* Mute and End (round 6): big round buttons, thumb-sized on a phone. */}
+      <div className="flex items-center justify-center gap-4 px-4 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-5">
+        {live && (
+          <button type="button" onClick={toggleMute} aria-pressed={muted} aria-label={muted ? 'Unmute your microphone' : 'Mute your microphone'}
+            title={muted ? 'Unmute (M)' : 'Mute: nothing around you is picked up (M)'}
+            className={cx('inline-flex h-16 min-w-[8.5rem] items-center justify-center gap-2 rounded-full px-6 text-base font-semibold shadow-pop transition active:scale-95',
+              muted ? 'bg-ink text-ink-fg ring-4 ring-warn/50' : 'border-2 border-line-strong bg-surface text-fg hover:bg-hover')}>
+            <Icon name={muted ? 'micOff' : 'mic'} size={20} strokeWidth={2.2} />{muted ? 'Unmute' : 'Mute'}
+          </button>
+        )}
+        <button ref={endBtn} type="button" onClick={end} className="inline-flex h-16 min-w-[8.5rem] items-center justify-center gap-2 rounded-full px-8 text-base font-semibold text-white shadow-pop transition hover:brightness-110 active:scale-95" style={{ background: "#dc2626" }}>
           <Icon name="x" size={20} strokeWidth={2.4} />{off || problem?.fatal ? 'Close' : 'End'}
         </button>
       </div>

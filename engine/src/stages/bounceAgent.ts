@@ -117,7 +117,7 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
     decisionId = await ctx.step('decision', () => at.create(DECISIONS, {
       [DF.title]: `${autoDone ? 'Fixed: ' : ''}Bounce ${st.bounce}% on ${i.name}: ${d.headline}`,
       [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: String(i.workspaceName ?? ''),
-      [DF.issue]: `${state}. Bounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate).`,
+      [DF.issue]: `${state}.\nBounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate).`,
       [DF.checked]: d.facts.join('\n'),
       [DF.fix]: autoDone ? `Done automatically: ${autoDone}` : d.fix,
       [DF.details]: `EmailBison campaign ${id}, workspace ${i.workspaceName ?? ''} (${teamId}).\nCause: ${d.cause}.`,

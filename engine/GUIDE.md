@@ -234,6 +234,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ## 9. Change log
 
 - **2026-11-28:**
+  - **HQ round 6** (Alex): each agent its own voice (table in "Talk to the agents"); **Mute** during a voice talk; a light-green **Call Ada** button on Today; a **brief** box on New campaign that Atlas plans from; **Request changes** on every Decision card (back to the agent that made it); Issue / Checked / Proposed as short readable lines. See "HQ round 6".
   - **One command connects every service** (Alex: "all the tools should be connected to the agents"): `hooks connect` (dry run) then `hooks connect --yes` wires EmailBison (every workspace with a key), Close and n8n (credential, error workflow, and cards for the n8n changes); secrets are made and kept sealed in Postgres (`hook_secrets`). Alex's part is Slack and Fathom only (`hooks secret slack|fathom`, hidden). HQ → Team → Connections shows each source. See "Agents start instantly (engine)" → Set it up.
   - **Agents start instantly** (Alex): Echo, the bounce check, Riley, Cole, the Won sync, Sienna's scripts, the campaign pipeline (Atlas plans, Scribe copy), Atlas's to-do list, Ledger's purchase check, account health, the Airtable buttons and the Decisions loop now start on their event (webhook `/hooks/<source>`, an HQ action, or another job finishing), with an hourly backup sweep instead of their timers once each webhook is set up. Set-up and the full table: "Agents start instantly (engine)".
 - **2026-11-24:**
@@ -1359,6 +1360,17 @@ Your own cards and bank accounts (Robinhood, Discover…) on **Finances → Pers
 
 **How it works (for Riley):** `engine/src/providers/plaid.ts` (fetch on Plaid's REST API: `/link/token/create`, `/item/public_token/exchange`, `/accounts/balance/get` with `/accounts/get` as fallback, `/liabilities/get`, `/item/remove`; nothing else) and `engine/src/hq/plaid.ts` (routes, cache, parsing). Routes: `GET /hq/api/finances/personal[?refresh=1]`, `POST …/personal/link-token`, `POST …/personal/connect`, `POST …/personal/<id>/remove`. Owner only: members and "view as" get 403; POSTs need the same-site Origin like every HQ write. Access tokens are sealed with **AES-256-GCM** in Postgres (`hq_plaid_items.access_token_enc`; key derived from `ENGINE_SECRET` with HKDF, bound to the item id). They are never logged, returned or shown. **If `ENGINE_SECRET` ever changes**, saved connections can't be read: Remove them and connect again. The HQ page's Content-Security-Policy allows only Plaid's Link script and frame (`cdn.plaid.com`); the portal and the API keep the strict policy. Web: `hq/web/src/pages/FinancesPersonal.tsx`.
 
+### HQ round 6: New campaign brief, Decisions "Request changes", readable cards (Alex, 2026-11-28)
+- **New campaign brief.** Campaigns → **New campaign** (Atlas plans it) first asks **"What should this campaign be about?"**: audience, offer, angle, anything, in your words (optional, up to 2,000 characters). Atlas's planner gets it at the top of its input and follows it (it wins over the computed move where they differ; proof is still never invented). The brief shows on the plan card ("Your brief") and on the approval 1 card. Empty = Atlas plans from the client's numbers as before. **By hand** is unchanged. Stored on the plan (`campaign_plans.brief`).
+- **Request changes on every Decision card** (besides Approve / Later / Reject; key C). Write what should change and press **Send to <agent>**. Where it goes:
+  - **Atlas's plan card (approval 1):** the plan goes back to Atlas with your notes; he re-plans at once (his previous plan, your notes and your brief are in his input), on the same Campaign record with a new lead list for the new targeting (the old list is unlinked), and the new first-100 sample comes back as a new card. The old card closes (Rejected, Result "Changes requested by Alex: …").
+  - **Scribe's copy card (approval 2):** the same as "Rewrite copy with notes": Scribe rewrites and approval 2 comes back as a new card.
+  - **Every other card** (Riley, Sienna, Cole, Ledger, Ada, Atlas's other cards, Scout): a task on that agent's HQ list ("Changes requested: …", with your notes and the card), which starts the agent's routine at once where it has one (Riley, Sienna). The card **stays open** with your notes on it until you approve or reject the revised version.
+  - **Echo's reply cards:** no Request changes; edit the text under **Your reply** and send (as before).
+  - Your notes show on the card ("Changes requested", who, when, where they went). The Airtable Decisions table has **no notes/feedback field** and no "Changes requested" status (checked 2026-11-28), so the notes are kept in the engine's database (`hq_decision_feedback`); nothing was added to Airtable. Plans and copy are owner only; money and content cards stay owner only.
+- **Readable cards.** Issue / Checked / Proposed (and Atlas's plan, "Atlas's take") show as short lines: split on line breaks, numbered parts, semicolons and sentences; several lines become bullets; a short "Label:" start is bold; numbers, money, percents and dates are bold. The text itself is not changed. Going forward the engine and the agents write these fields as short lines (approval 1, the bounce card, the domain-replacement card; Riley's and Sienna's runbooks).
+- **How it works (for Riley):** `engine/src/hq/decisionFeedback.ts` (`requestChanges`, `withFeedback`), route `POST /hq/api/decisions/:id/changes` (`{text}`), `GET /hq/api/decisions` adds `feedback` to each card; the brief: `createPlan` (`brief`), `alexInput` + `approvalText` in `engine/src/agents/campaignPlan.ts`; the web: `hq/web/src/readable.tsx`, `pages/Decisions.tsx`, `pages/campaign/Plans.tsx`. Tests: `engine/test/campaignPlan.test.ts` (brief reaches the planner; Request changes on a plan, copy and Riley card).
+
 ### Talk to the agents (voice mode) (2026-11-28)
 Talk to Ada (or any agent you can chat with) out loud, like ChatGPT voice. In **Chat**, press **Talk** (next to Send; also on the agent chat box beside Finances). A full screen opens: the orb shows **Listening**, **Thinking…** or **Speaking**, your words and the answers show underneath, **End** closes it.
 - **Hands-free:** just talk. About 1 second of quiet ends your turn; the agent answers in 1 to 3 sentences and reads it out; then it listens again. **Talk while it speaks to interrupt it.** A clip is at most 60 seconds.
@@ -1367,6 +1379,23 @@ Talk to Ada (or any agent you can chat with) out loud, like ChatGPT voice. In **
 - **Limits:** 60 voice turns per person per hour (`VOICE_TURNS_PER_HOUR`), 60 s per clip (`VOICE_MAX_SECONDS`, never more). Recordings are **not stored**: each clip is sent once to OpenAI to be turned into text and dropped; HQ keeps only a count (time, length) for the limit and the cost.
 - **iPhone (Home Screen app):** the first Talk asks for the microphone: Allow. iPhone may ask again after HQ was closed. With the mic on, iPhone plays a little quieter; AirPods or headphones work best (and stop the agent hearing itself). Said no by mistake: **Settings → Apps → Safari → Microphone → Ask**, then open HQ again.
 - **Off:** without `VOICE=on` the Talk button opens a screen that says voice is off and how to switch it on.
+- **Mute** (round 6): a big **Mute** button next to **End** (or the M key). Muted, your microphone is switched off: nothing around you is heard or sent, the screen says **Muted**, and the agent can still finish speaking. **Unmute** to talk again. Works the same on a phone.
+- **Call Ada** (round 6): on **Today**, the light-green **Call Ada** button (phone icon, next to Ask Ada; also on the phone) starts a voice talk with Ada straight away, in her latest chat. With voice off on the server it says so and how to switch it on, instead of opening the call.
+- **Each agent has its own voice** (round 6), picked to fit its persona and avatar; the same agent always speaks with the same voice. One map in `engine/src/hq/voice.ts` (`AGENT_VOICES`):
+
+| Agent | Voice | Why |
+|---|---|---|
+| Ada | coral | woman, COO: warm, clear, composed |
+| Atlas | ash | man (curly hair, hoodie): steady, grounded |
+| Scribe | fable | man, the writer: expressive |
+| Scout | nova | woman (sunglasses, bow): bright, quick |
+| Echo | echo | man, the inbox: friendly, easy |
+| Riley | sage | woman (glasses), systems: calm, precise |
+| Cole | onyx | man (shirt and tie), sales closer: deep, confident |
+| Ledger | shimmer | woman (bob, blazer), money: clear, measured |
+| Sienna | marin | woman (ponytail), content: lively (on the old `tts-1` model: nova) |
+
+  To change one: edit that line in `AGENT_VOICES` and deploy, or, without a deploy, set `OPENAI_TTS_VOICES=Cole:verse` on the server (it wins for that agent). Voices OpenAI offers: alloy, ash, ballad, coral, echo, fable, nova, onyx, sage, shimmer, verse, marin, cedar (the last four need a `gpt-4o` TTS model, the default).
 
 **Switch it on (Alex, once).** `OPENAI_API_KEY` is already on the server (lead-list profiles); voice uses it.
 ```
@@ -1377,7 +1406,7 @@ grep -c '^OPENAI_API_KEY=.' .env     # expect 1 (counts, shows no value)
 sed -i '/^VOICE=/d' .env && echo 'VOICE=on' >> .env
 bash /opt/dulcy-os/engine/deploy/deploy.sh
 ```
-Optional settings: `OPENAI_STT_MODEL` (default `gpt-4o-mini-transcribe`; `whisper-1` also works), `OPENAI_TTS_MODEL` (default `gpt-4o-mini-tts`), `OPENAI_TTS_VOICE` (default `coral`), `OPENAI_TTS_VOICES=Ada:coral,Atlas:ash` (a voice per agent).
+Optional settings: `OPENAI_STT_MODEL` (default `gpt-4o-mini-transcribe`; `whisper-1` also works), `OPENAI_TTS_MODEL` (default `gpt-4o-mini-tts`), `OPENAI_TTS_VOICE` (default `coral`: only for a speaker that is not one of the 9 agents), `OPENAI_TTS_VOICES=Cole:verse` (overrides the built-in voice for that agent).
 
 **Cost (estimate, from OpenAI's and Anthropic's public prices; check the bills):**
 | Part | Price used | Per minute of talking |

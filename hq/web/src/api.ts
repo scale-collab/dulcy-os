@@ -41,7 +41,10 @@ export interface Decision {
   issue: string; checked: string; fix: string; details: string; action: string; created: string; threadUrl: string; latestMessage: string;
   /** Unfilled placeholders in the reply draft (the server refuses to send them). */
   placeholders?: string[];
+  /** Alex's Request changes notes on this card (round 6), oldest first. */
+  feedback?: DecisionFeedback[];
 }
+export interface DecisionFeedback { text: string; by: string; at: string; routed: string; note: string }
 export interface Task { id: string; name: string; client: string; stage: string; due: string; priority: string; status: string; notes: string; clientFacing: boolean; overdue: boolean; box: Box; stale: boolean }
 export type Box = 'doNow' | 'schedule' | 'delegate' | 'later';
 /** One thing an agent needs from you (GET /needs). The server builds it; text is shown escaped. */
@@ -581,6 +584,8 @@ export interface PlanR2 {
   id: number; client: string; clientKey: string; state: string; label: string; campaignName: string; campaignRec: string; leadListRec: string; error: string;
   copyState: string; copyRound: number; created: string; updated: string; ended: boolean; waiting: '' | 'plan' | 'contacts' | 'copy'; decisionRec: string;
   move: string; why: string; thesis: string; questions: string[]; actions: ActionR2[];
+  /** Round 6: Alex's New campaign brief and his latest Request changes note on the plan. */
+  brief?: string; changes?: string;
 }
 export interface PlansR2 { plans: PlanR2[]; atlasOn: boolean; planDryRun: boolean; canAct: boolean; readAt: string }
 export interface AutomationR2 { engineAction: string; engineStatus: string; engineMessage: string; processing: string; locked: boolean; topupStatus?: string; topupMessage?: string; workflowMessage?: string; error?: string }

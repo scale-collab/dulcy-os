@@ -194,7 +194,7 @@ export const accountHealthStage: Stage = async (ctx) => {
           });
           decisionId = await at.create(DECISIONS, {
             [DF.title]: `Replace ${dom}? (${email} failed its retest at ${score}%)`, [DF.agent]: 'Atlas', [DF.status]: 'New',
-            [DF.issue]: reason, [DF.checked]: `${blText} The account stays at 0/day meanwhile.`, [DF.fix]: spec,
+            [DF.issue]: reason, [DF.checked]: `${blText}\nThe account stays at 0/day meanwhile.`, [DF.fix]: spec,
             [DF.details]: `Spam Remediation Queue record ${qId}. ✅ ticks Approve Purchase there; the card is charged only in Buy Domains & Inboxes.`,
             [DF.action]: 'Approve Purchase', [DF.actionInput]: JSON.stringify({ queueRecordId: qId }),
           });

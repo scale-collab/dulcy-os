@@ -91,7 +91,23 @@ Follow Alex's rules exactly (next-campaign rules and campaign SOP below; RULES.m
 - Never invent client results, proof, prices or promises; never reuse another client's facts. Unknown = UNKNOWN.`;
 
 // ---------- Plans table ----------
-export interface PlanRow { id: number; trigger_key: string; ws_rec: string; client: string; state: string; lead_list_rec: string | null; campaign_rec: string | null; decision_rec: string | null; plan: PlanT | null }
+export interface PlanRow { id: number; trigger_key: string; ws_rec: string; client: string; state: string; lead_list_rec: string | null; campaign_rec: string | null; decision_rec: string | null; plan: PlanT | null; brief?: string | null; plan_feedback?: string | null; plan_round?: number }
+
+/**
+ * Alex's own words for the plan (HQ round 6, 2026-11-28): the New campaign brief ("what should this
+ * campaign be about?") and his Request changes notes on approval 1. They lead the planner's input and
+ * win over the computed move where they differ (facts still come only from the client data: no
+ * invented proof). Empty when Alex gave neither. Pure.
+ */
+export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' | 'plan_round'>): string {
+  const brief = String(row.brief ?? '').trim();
+  const changes = String(row.plan_feedback ?? '').trim();
+  const out: string[] = [];
+  if (brief) out.push(`Alex's brief for this campaign (follow it: audience, offer and angle as he says; it wins over the recommended move where they differ, but never invent proof or facts):\n${brief}`);
+  if (changes && row.plan) out.push(`Your previous plan (round ${Math.max(1, Number(row.plan_round ?? 2) - 1)}), which Alex sent back:\n${thesisText(row.plan)}`);
+  if (changes) out.push(`Alex requested these changes to the plan (revise it so it does exactly this; keep what he did not mention):\n${changes}`);
+  return out.join('\n\n');
+}
 const OPEN = ['planning', 'filters', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
 const ACTIVE = ['planning', 'filters', 'sample', 'approval1', 'expand', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'client_approved', 'spintax', 'need_inboxes', 'building', 'launching'];
@@ -135,15 +151,17 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const offer = Object.entries(FILTER_CLIENT_FIELDS).map(([id, label]) => (val(ws?.fields[id]) ? `${label}: ${val(ws?.fields[id])}` : '')).filter(Boolean).join('\n');
   const file = bisonId ? clientFileFor(cfg.knowledgeDir, bisonId) : null;
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
+  const fromAlex = alexInput(row);
   const user = [
-    `Client: ${wsName}. Trigger: ${row.trigger_key.startsWith('new:') ? 'new client, first campaign' : `campaign past 60% sent (${row.trigger_key})`}.`,
+    `Client: ${wsName}. Trigger: ${row.trigger_key.startsWith('new:') ? 'new client, first campaign' : row.trigger_key.startsWith('hq:') ? 'Alex pressed New campaign in HQ' : `campaign past 60% sent (${row.trigger_key})`}.`,
+    ...(fromAlex ? [fromAlex] : []),
     `Recommended move (Alex's SOP, computed): ${rec.move}. ${rec.why}`,
     `Offer (Airtable):\n${offer || 'UNKNOWN'}`,
     `Past campaigns (sent / interested / progress):\n${own.map((c) => `- ${c.name}: ${c.sent} sent, ${c.interested} interested (${c.sent ? ((c.interested / c.sent) * 100).toFixed(2) : '0'}%), ${Math.round(c.progress * 100)}%, ${c.status}`).join('\n') || 'none'}`,
     `Interested replies:\n${pick(/interested|meeting|info/i, 25) || 'none'}`,
     `Objections and not-interested replies:\n${pick(/objection|not interested/i, 20) || 'none'}`,
   ].join('\n\n');
-  if (ctx.dryRun) return { message: `Would plan ${wsName}'s next campaign (dry run: Claude not called). Recommended move: ${rec.move}`, recommended: rec };
+  if (ctx.dryRun) return { message: `Would plan ${wsName}'s next campaign (dry run: Claude not called). Recommended move: ${rec.move}${row.brief ? '. With your brief.' : ''}${row.plan_feedback ? ' Revising with your changes.' : ''}`, recommended: rec };
   const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const plan = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
@@ -160,17 +178,31 @@ export const atlasPlanStage: Stage = async (ctx) => {
     await ctx.db.query(`UPDATE campaign_plans SET campaign_rec=$2, updated_at=now() WHERE id=$1`, [row.id, id]);
     return id;
   });
+  // A revised plan (Alex pressed Request changes on approval 1): the same Campaign record takes the new
+  // name and thesis; the old lead list (the old targeting and sample) is unlinked from it, and a new list
+  // is made for the new targeting, so the campaign keeps exactly one list.
+  if (row.lead_list_rec && row.plan_feedback) {
+    const old = row.lead_list_rec;
+    await ctx.step('revise', async () => {
+      await at.update(CAMPAIGNS, campaignRec, { [CP.name]: plan.campaign_name, [CP.thesis]: thesisText(plan) });
+      await at.update(LEAD_LISTS, old, { [LL.whichCampaign]: [] });
+      return old;
+    });
+  }
   const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, leadListFields(plan, row.ws_rec, campaignRec)));
   await ctx.db.query(`UPDATE campaign_plans SET state='filters', plan=$2, campaign_rec=$3, lead_list_rec=$4, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), campaignRec, listRec]);
-  await logActivity(cfg, { event: `Next campaign planned: ${plan.campaign_name}`, type: 'Step done', agent: 'Atlas', details: thesisText(plan), jobId: ctx.job.id }, at);
-  return { message: `Planned ${plan.campaign_name} (${plan.move.replace(/_/g, ' ')}); Generate Filters pressed`, campaignRec, listRec };
+  const revised = Boolean(row.plan_feedback && row.lead_list_rec);
+  await logActivity(cfg, { event: `${revised ? 'Campaign plan revised with your changes' : 'Next campaign planned'}: ${plan.campaign_name}`, type: 'Step done', agent: 'Atlas', details: thesisText(plan), jobId: ctx.job.id }, at);
+  return { message: `${revised ? 'Revised' : 'Planned'} ${plan.campaign_name} (${plan.move.replace(/_/g, ' ')}); Generate Filters pressed`, campaignRec, listRec };
 };
 
 /** Approval 1 message: the plan + what the first 100 companies look like. */
-export function approvalText(p: PlanT, sample: { good: number; bad: number; fitRate: string; summary: string; sheet: string }): { title: string; issue: string; checked: string; fix: string } {
+export function approvalText(p: PlanT, sample: { good: number; bad: number; fitRate: string; summary: string; sheet: string }, alex: { brief?: string | null; changes?: string | null } = {}): { title: string; issue: string; checked: string; fix: string } {
+  // Short lines (round 6: "not one big paragraph"): your brief / your changes, then the move and why.
+  const mine = [alex.brief?.trim() && `Your brief: ${alex.brief.trim()}`, alex.changes?.trim() && `Your changes: ${alex.changes.trim()}`].filter(Boolean);
   return {
     title: `Approve campaign plan: ${p.campaign_name}`,
-    issue: `${p.move.replace(/_/g, ' ')}: ${p.why_move}`,
+    issue: [...mine, `Move: ${p.move.replace(/_/g, ' ')}`, p.why_move].filter(Boolean).join('\n'),
     checked: `${thesisText(p)}\n\nFirst 100 companies: ${sample.good} fit, ${sample.bad} not (${sample.fitRate || 'fit rate UNKNOWN'}).${sample.summary ? `\n${sample.summary.slice(0, 600)}` : ''}${sample.sheet ? `\nSample sheet: ${sample.sheet}` : ''}${p.questions_for_alex.length ? `\n\nQuestions for you: ${p.questions_for_alex.join(' · ')}` : ''}`,
     fix: '✅ = build the full list (expand, contacts, verify, plus enrichment for any variables the copy needs) and write the copy. ❌ = stop here; nothing more is spent.',
   };
@@ -252,7 +284,7 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     switch (r.state) {
       case 'filters': await press('Run Company Sample'); await setState('sample'); say('filters done → first 100 sample'); break;
       case 'sample': {
-        const a = approvalText(r.plan, { good: num(ll.fields[F.companyGood]), bad: num(ll.fields[F.companyBad]), fitRate: val(ll.fields[F.companyFitRate]), summary: val(ll.fields[F.companySummary]), sheet: val(ll.fields[F.sheetLink]) });
+        const a = approvalText(r.plan, { good: num(ll.fields[F.companyGood]), bad: num(ll.fields[F.companyBad]), fitRate: val(ll.fields[F.companyFitRate]), summary: val(ll.fields[F.companySummary]), sheet: val(ll.fields[F.sheetLink]) }, { brief: r.brief, changes: r.plan_feedback });
         if (!ctx.dryRun) {
           const dec = await at.create(DECISIONS, { [DF.title]: a.title, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: r.client, [DF.issue]: a.issue, [DF.checked]: a.checked, [DF.fix]: a.fix, [DF.details]: `Lead List ${r.lead_list_rec}, Campaign ${r.campaign_rec}. Plan ${r.id}.`, [DF.action]: 'Approve Campaign Plan', [DF.actionInput]: JSON.stringify({ planId: r.id }) });
           await ctx.db.query(`UPDATE campaign_plans SET state='approval1', decision_rec=$2, updated_at=now() WHERE id=$1`, [r.id, dec]);

@@ -19,6 +19,8 @@ export interface DecisionCard {
   threadUrl: string; latestMessage: string; canEdit: boolean;
   /** Unfilled placeholders in the reply draft ("[link]", "{{first_name}}"): Send stays off until they are replaced. */
   placeholders: string[];
+  /** Alex's "Request changes" notes on this card (HQ round 6), oldest first; filled by withFeedback. */
+  feedback?: { text: string; by: string; at: string; routed: string; note: string }[];
 }
 
 /** "Thread: <url>" and "Latest message:" / "Their last message:" from a Echo decision's Details. Pure. */
@@ -30,7 +32,7 @@ export function replyContext(details: string): { threadUrl: string; latestMessag
 
 const text = (v: unknown): string => (v === undefined || v === null ? '' : Array.isArray(v) ? v.map(text).filter(Boolean).join(', ') : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();
 const PENDING = ['New', 'Waiting'];
-const FIELDS = [DF.title, DF.agent, DF.status, DF.client, DF.issue, DF.checked, DF.fix, DF.details, DF.action, DF.actionInput, DF.emailsRecord, DF.decidedBy, DF.decidedAt];
+export const FIELDS = [DF.title, DF.agent, DF.status, DF.client, DF.issue, DF.checked, DF.fix, DF.details, DF.action, DF.actionInput, DF.emailsRecord, DF.decidedBy, DF.decidedAt];
 /** Actions that send a message to a prospect: approving them sends text, so the placeholder guard applies. */
 const SENDS = ['Approve Reply', 'Send Reply'];
 

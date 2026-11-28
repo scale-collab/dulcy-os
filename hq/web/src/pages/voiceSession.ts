@@ -4,6 +4,9 @@
 // (POST /hq/api/voice/turn, answered line by line: what was heard, then the agent's answer) and the
 // read-aloud (POST /hq/api/voice/speak → one mp3, played through Web Audio so iPhone allows it after
 // the first tap). Talking while the agent speaks stops the playback (barge-in).
+// Mute (round 6, 2026-11-28: "noisy places"): the microphone track is switched off (the browser sends
+// silence, so nothing around Alex is picked up or sent); the agent can still finish speaking; unmute
+// starts a fresh clip.
 import { viewingAsMember } from '../api';
 
 export type VoiceStatus = 'starting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'stopped';
@@ -81,11 +84,26 @@ export class VoiceSession {
   private playing: AudioBufferSourceNode | null = null;
   private abort: AbortController | null = null;
   private ended = false;
+  private isMuted = false;
   threadId: number | null;
 
   constructor(private ctx: AudioContext, private o: VoiceOptions, private ev: VoiceEvents) { this.threadId = o.threadId; }
 
   get status() { return this.st; }
+  get muted() { return this.isMuted; }
+
+  /**
+   * Mute or unmute the microphone. Muted: the track is disabled (silence; no level, no talking detected,
+   * no barge-in) and a clip being heard is dropped, never sent. The agent's answer still plays.
+   */
+  setMuted(on: boolean) {
+    if (this.ended || on === this.isMuted) return;
+    this.isMuted = on;
+    this.stream?.getAudioTracks().forEach((t) => { t.enabled = !on; });
+    this.loud = 0;
+    if (on && this.inSpeech) { this.inSpeech = false; if (this.st === 'hearing') this.set('listening'); }
+    if (this.st === 'listening' || this.st === 'hearing' || this.st === 'speaking') this.newClip(); // the next clip starts clean
+  }
   private set(s: VoiceStatus) { if (this.st !== s) { this.st = s; this.ev.status(s); } }
 
   async start() {
@@ -104,6 +122,7 @@ export class VoiceSession {
     this.mic = this.ctx.createAnalyser(); this.mic.fftSize = 1024; src.connect(this.mic); // never to the speakers (no echo)
     this.out = this.ctx.createAnalyser(); this.out.fftSize = 1024; this.out.connect(this.ctx.destination);
     this.mime = pickMime();
+    if (this.isMuted) this.stream.getAudioTracks().forEach((t) => { t.enabled = false; }); // muted before the mic was ready
     this.newClip();
     this.set('listening');
     this.timer = window.setInterval(() => this.tick(), FRAME_MS);
@@ -147,10 +166,14 @@ export class VoiceSession {
   private tick() {
     if (this.ended) return;
     const now = performance.now();
-    const rms = this.level(this.mic);
+    const rms = this.isMuted ? 0 : this.level(this.mic);
     const speaking = this.st === 'speaking';
     this.ev.level(Math.min(1, (speaking ? this.level(this.out) : rms) * 7));
     if (this.st === 'thinking' || this.st === 'starting') return;
+    if (this.isMuted) { // nothing is heard while muted; keep the waiting clip short
+      if (!speaking && this.clip && now - this.clip.startedAt > IDLE_RESTART_MS) this.newClip();
+      return;
+    }
     const th = speaking ? Math.max(0.05, this.threshold() * 2.5) : this.threshold();
     const loud = rms > th;
     if (!this.inSpeech) {
