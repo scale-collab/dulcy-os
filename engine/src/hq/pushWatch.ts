@@ -4,6 +4,9 @@
 //   every minute (Postgres, cheap): asks waiting on a person, agent tasks waiting on Alex, urgent
 //     agent reports (campaign paused for bounces, launch refused), failed / needs-review engine runs
 //     (once per kind per day), meetings Echo booked (calendar.book)
+//   every minute (Postgres; Airtable only for the name of a list or campaign that has a push): each
+//     Lead List / Campaign Center step that finished (owner, the "Step-by-step updates" switch;
+//     several steps of one list within 60 s come as one push)
 //   every 2 minutes (Airtable): new Decisions cards
 //   every 10 minutes (Airtable): active campaigns over 4% bounce; meetings booked (Emails: WON / Meeting Booked At)
 //   every 15 minutes (Airtable): inboxes in spam, warm-up off (the Deliverability model); clients signed or paid (Sales)
@@ -18,13 +21,14 @@ import { pendingDecisions, type DecisionCard, type HqAirtable } from './decision
 import { cleanActionUrl } from './asks.js';
 import { firstSentence } from './needs.js';
 import { nyDate, addDays } from './tasks.js';
-import { CAMPAIGNS_T, KF } from './campaigns.js';
+import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF, LIST_ORDER, SECTIONS } from './campaigns.js';
+import { STEP_NAMES } from '../activity.js';
 import { EMAILS, EF, BK } from '../agents/emailsFields.js';
 import { flushPush, notifySafe, pushKeys, pushText, webPushSender, PUSH_LIMITS, type PushEvent, type PushSender } from './push.js';
 
 /** Decisions a member (Josh) is pushed: the reply cards (the inbox is his job). Owners get every pile. */
 export const MEMBER_PILES: readonly Pile[] = ['Replies'];
-export const WATCH_EVERY = { fast: 60_000, decisions: 2 * 60_000, campaigns: 10 * 60_000, emails: 10 * 60_000, inboxes: 15 * 60_000, sales: 15 * 60_000, prune: 60 * 60_000 } as const;
+export const WATCH_EVERY = { fast: 60_000, steps: 60_000, decisions: 2 * 60_000, campaigns: 10 * 60_000, emails: 10 * 60_000, inboxes: 15 * 60_000, sales: 15 * 60_000, prune: 60 * 60_000 } as const;
 /** At most this many new items per detector per run (the rest wait for the next run). */
 export const WATCH_MAX = 50;
 
@@ -88,6 +92,100 @@ export function askEvent(a: AskFacts): PushEvent {
     title: `${a.agent} needs you: ${a.title}`, body: a.why, url: hqRoute(a.action_url, 'needs'), dedupeKey: `ask:${a.id}`,
   };
 }
+
+// ---------- step-by-step updates (Alex 2026-11-28, pure) ----------
+// "Can we add a phone notification for when it goes step by step, like the 11 steps for creating a
+// lead list and the Campaign Center steps." One push per step that finished (live runs only; a failed
+// run keeps its own "failed" push). The numbers are the ones HQ shows: a lead list is "Step N of 11"
+// by its Lead List Stage (campaigns.ts LIST_ORDER), so a step reports the stage it leaves the list in
+// (Expand companies → Source Imported = 5/11, what the list page shows right after). A campaign is on
+// the Campaign Center's stages: Strategy draft → Internal review → Client review → Approved: spintax
+// and build → Launch ready → Live (6). Pause, Update senders and Top up are not stages: "Done: Pause".
+/** The Lead List Stage each step leaves the list in (airtable/bridge.ts STAGE_AFTER, plus the steps that write the stage themselves or leave it as it is). */
+export const LIST_STAGE_AFTER: Record<string, (typeof LIST_ORDER)[number]> = {
+  'leadlist.restart': 'Source & ICP', 'leadlist.filters': 'Targeting', 'leadlist.sample': 'Searching',
+  'leadlist.expand': 'Source Imported', 'leadlist.refit': 'Source Imported', 'leadlist.deepreview': 'Source Imported',
+  'leadlist.contacts': 'Contacts Ready', 'leadlist.deepcontacts': 'Contacts Ready',
+  'leadlist.verify': 'Verification', 'leadlist.enrichprompt': 'Verification',
+  'leadlist.enrich': 'QA', 'leadlist.skipenrich': 'QA', 'leadlist.qa': 'Ready',
+};
+/** The Campaign Center stages in build order (campaigns.ts SECTIONS lists them live first). */
+export const CC_STEPS: string[] = (['draft', 'internal', 'review', 'build', 'launch', 'live'] as const).map((k) => SECTIONS.find((x) => x.key === k)!.label);
+/** Campaign steps: the Campaign Center stage (1-based) each leaves the campaign in (null = not a stage). */
+export const CAMPAIGN_STEP: Record<string, { stage: number | null; label: string }> = {
+  'scribe.copy': { stage: 2, label: 'Copy written' }, 'campaign.build': { stage: 5, label: STEP_NAMES['campaign.build'] },
+  'campaign.launch': { stage: 6, label: STEP_NAMES['campaign.launch'] }, 'campaign.pause': { stage: null, label: STEP_NAMES['campaign.pause'] },
+  'campaign.senders': { stage: null, label: STEP_NAMES['campaign.senders'] }, 'campaign.topup': { stage: null, label: STEP_NAMES['campaign.topup'] },
+};
+export const STEP_KINDS = [...Object.keys(LIST_STAGE_AFTER), ...Object.keys(CAMPAIGN_STEP)];
+/** Steps of one list within this long come as one push; a list that keeps finishing steps is pushed after 5 minutes anyway. */
+export const STEP_COALESCE_MS = 60_000;
+export const STEP_MAX_WAIT_MS = 5 * 60_000;
+
+export interface StepNext { text: string; /** Waits on Alex: "ready for your approval". */ alex?: boolean }
+export interface StepDone {
+  jobId: number; kind: string; page: 'list' | 'campaign'; rec: string; at: number;
+  /** The HQ step number after this step (null = not a stage) and how many there are. */ step: number | null; of: number; label: string; next: StepNext | null;
+}
+export interface StepFacts { id: number; kind: string; rec: string; at: number; listStage?: string | null; sample?: boolean; qaPassed?: boolean | null }
+
+/** One finished job → the step it is, with HQ's number and what comes next. Null = not a step. Pure. */
+export function stepOf(j: StepFacts): StepDone | null {
+  if (!/^rec[A-Za-z0-9]{14}$/.test(j.rec)) return null;
+  const base = { jobId: j.id, kind: j.kind, rec: j.rec, at: j.at };
+  if (LIST_STAGE_AFTER[j.kind]) {
+    const written = (LIST_ORDER as readonly string[]).includes(String(j.listStage ?? '')) ? String(j.listStage) : null;
+    const stage = written ?? LIST_STAGE_AFTER[j.kind];
+    const qaFailed = j.kind === 'leadlist.qa' && (j.qaPassed === false || stage === 'QA');
+    const label = STEP_NAMES[j.kind] ?? j.kind;
+    const next = ((): StepNext | null => {
+      switch (j.kind) {
+        case 'leadlist.restart': case 'leadlist.filters': return { text: 'Company sample' };
+        case 'leadlist.sample': return { text: 'Approve the company sample', alex: true };
+        case 'leadlist.expand': case 'leadlist.refit': case 'leadlist.deepreview': return { text: 'Find contacts' };
+        case 'leadlist.contacts': return j.sample ? { text: 'Approve the contact sample', alex: true } : { text: 'Verify' };
+        case 'leadlist.deepcontacts': return { text: 'Verify' };
+        case 'leadlist.verify': return { text: 'Enrichment (or skip it)' };
+        case 'leadlist.enrichprompt': return { text: 'Review the enrichment prompt, then Run enrichment', alex: true };
+        case 'leadlist.enrich': case 'leadlist.skipenrich': return { text: 'Automated QA' };
+        case 'leadlist.qa': return qaFailed ? { text: 'Fix the flagged leads, then run QA again' } : { text: 'Build campaign (Campaign Center)' };
+        default: return null;
+      }
+    })();
+    return { ...base, page: 'list', step: LIST_ORDER.indexOf(stage as (typeof LIST_ORDER)[number]) + 1, of: LIST_ORDER.length, label: qaFailed ? `${label} (failed)` : label, next };
+  }
+  const c = CAMPAIGN_STEP[j.kind];
+  if (!c) return null;
+  const next: StepNext | null = j.kind === 'scribe.copy' ? { text: 'Approve copy + list', alex: true } : j.kind === 'campaign.build' ? { text: 'Launch' } : null;
+  return { ...base, page: 'campaign', step: c.stage, of: CC_STEPS.length, label: c.label, next };
+}
+
+/** "Step 5/11 done: Expand companies · next: Find contacts" (several: "Steps 3–4/11 done: Generate filters, Company sample · next: …"). Pure. */
+export function stepBody(steps: StepDone[]): string {
+  const list = [...steps].sort((a, b) => a.at - b.at || a.jobId - b.jobId);
+  if (!list.length) return '';
+  const nums = [...new Set(list.map((x) => x.step).filter((x): x is number => typeof x === 'number' && x > 0))].sort((a, b) => a - b);
+  const of = list[0].of;
+  const head = !nums.length ? 'Done' : nums.length === 1 ? `Step ${nums[0]}/${of} done` : `Steps ${nums[0]}–${nums[nums.length - 1]}/${of} done`;
+  const labels = [...new Set(list.map((x) => x.label))].join(', ');
+  const last = list[list.length - 1];
+  const tail = last.next ? ` · next: ${last.next.text}${last.next.alex ? ' — ready for your approval' : ''}`
+    : last.kind === 'campaign.launch' ? ' · it is live' : '';
+  return `${head}: ${labels}${tail}`;
+}
+/** The push for the steps of one list or campaign: title = its name, a tap opens its page in HQ. Owner only. Pure. */
+export function stepEvent(name: string, steps: StepDone[]): PushEvent {
+  const first = steps[0];
+  const ids = [...new Set(steps.map((x) => x.jobId))].sort((a, b) => a - b);
+  return {
+    type: 'step', audience: 'owner', agent: first.page === 'list' ? 'Scout' : 'Atlas',
+    title: pushText(name, 60) || (first.page === 'list' ? 'Lead list' : 'Campaign'), body: stepBody(steps),
+    url: first.page === 'list' ? `campaigns/list/${first.rec}` : `campaigns/${first.rec}`,
+    dedupeKey: `steps:${first.rec}:${ids.join(',')}`.slice(0, 200),
+  };
+}
+/** "Acme - Generic Emails" (a built part) → "Acme". */
+const PART_SUFFIX = /\s+-\s+(?:Generic|Direct) Emails\s*$/i;
 
 // ---------- detectors ----------
 type Detector = (db: Db, now: Date) => Promise<number>;
@@ -174,6 +272,61 @@ const bookedJobsWatch: Detector = async (db, now) => {
   }
   return n;
 };
+
+/**
+ * Lead List / Campaign Center steps that finished (live runs, last 2 h). First run: records only.
+ * A list's new steps wait until it has been quiet for 60 s (or 5 minutes passed), then go as ONE push.
+ * Names: the job's own input when it has one, else one Airtable read per list or campaign that has a
+ * push (at most 10 a run; without Airtable: "Lead list" / "Campaign").
+ */
+async function stepsWatch(db: Db, at: Pick<HqAirtable, 'get'> | undefined, now: Date): Promise<number> {
+  const rows = (await db.query(
+    `SELECT j.id, j.kind, j.record_id, j.updated_at, j.input->>'name' AS input_name, (j.input->'companies') IS NOT NULL AS sample,
+            j.result->'airtableFields'->>'${LF.stage}' AS list_stage, j.result->'qa'->>'passed' AS qa_passed,
+            a.parent_record, a.campaign_record, p.campaign_rec AS plan_campaign
+     FROM jobs j
+       LEFT JOIN airtable_jobs a ON a.job_id = j.id
+       LEFT JOIN campaign_plans p ON j.kind = 'scribe.copy' AND p.id::text = substring(j.record_id from '^scribe-copy-([0-9]{1,9})$')
+     WHERE j.status = 'succeeded' AND NOT j.dry_run AND j.kind = ANY($1) AND j.updated_at > $2
+     ORDER BY j.id DESC LIMIT 200`, [STEP_KINDS, new Date(now.getTime() - 2 * 3_600_000)])).rows;
+  const names = new Map<string, string>();
+  const steps: StepDone[] = [];
+  for (const r of rows) {
+    const kind = String(r.kind);
+    const rec = kind.startsWith('leadlist.') ? String(r.record_id)
+      : kind === 'scribe.copy' ? String(r.plan_campaign ?? '')
+        : kind === 'campaign.topup' ? String(r.campaign_record ?? '')
+          : String(r.parent_record || r.campaign_record || r.record_id);
+    const st = stepOf({ id: Number(r.id), kind, rec, at: new Date(r.updated_at).getTime(), listStage: r.list_stage, sample: r.sample === true, qaPassed: r.qa_passed === 'true' ? true : r.qa_passed === 'false' ? false : null });
+    if (!st) continue;
+    steps.push(st);
+    const nm = pushText(String(r.input_name ?? '').replace(PART_SUFFIX, ''), 80);
+    if (nm && !names.has(`${st.page}:${rec}`)) names.set(`${st.page}:${rec}`, nm);
+  }
+  const keys = steps.map((x) => String(x.jobId));
+  const w = (await db.query(`SELECT baseline_at FROM hq_push_watch WHERE name='steps'`)).rows[0];
+  if (!w?.baseline_at) { await firstSeen(db, 'steps', 'step', keys, now); return 0; }
+  const seen = new Set((await db.query(`SELECT key FROM hq_push_seen WHERE key = ANY($1)`, [keys.map((k) => `step:${k}`)])).rows.map((x: any) => String(x.key).slice(5)));
+  const groups = new Map<string, StepDone[]>();
+  for (const x of steps) if (!seen.has(String(x.jobId))) groups.set(`${x.page}:${x.rec}`, [...(groups.get(`${x.page}:${x.rec}`) ?? []), x]);
+  const t = now.getTime();
+  const ready = [...groups.entries()].filter(([, g]) => Math.max(...g.map((x) => x.at)) <= t - STEP_COALESCE_MS || Math.min(...g.map((x) => x.at)) <= t - STEP_MAX_WAIT_MS).slice(0, WATCH_MAX);
+  let reads = 0, n = 0;
+  for (const [key, g] of ready) {
+    const fresh = new Set(await firstSeen(db, 'steps', 'step', g.map((x) => String(x.jobId)), now));
+    const mine = g.filter((x) => fresh.has(String(x.jobId)));
+    if (!mine.length) continue;
+    let name = names.get(key) ?? '';
+    if (!name && at && reads < 10) {
+      reads++;
+      const isList = mine[0].page === 'list';
+      const rec = await at.get(isList ? LEAD_LISTS_T : CAMPAIGNS_T, mine[0].rec, isList ? [LF.name, LF.fileName] : [KF.name]).catch(() => null);
+      name = pushText(String((isList ? rec?.fields[LF.name] || rec?.fields[LF.fileName] : rec?.fields[KF.name]) ?? '').replace(PART_SUFFIX, ''), 80);
+    }
+    n += await notifySafe(db, stepEvent(name, mine), now);
+  }
+  return n;
+}
 
 /** Active campaigns over 4% bounce (the rule: over 4% = paused and investigated). Owner only. */
 async function campaignsWatch(db: Db, at: HqAirtable, now: Date): Promise<number> {
@@ -268,6 +421,7 @@ export async function pushTick(db: Db, cfg: Config, deps: WatchDeps = {}, now = 
   };
   await run('fast', WATCH_EVERY.fast, async () => (await asksWatch(db, now)) + (await tasksWatch(db, now)) + (await reportsWatch(db, now)) + (await jobsWatch(db, now)) + (await bookedJobsWatch(db, now)));
   const at = deps.at;
+  await run('steps', WATCH_EVERY.steps, () => stepsWatch(db, at, now));
   if (at) {
     await run('decisions', WATCH_EVERY.decisions, () => decisionsWatch(db, at, now));
     await run('campaigns', WATCH_EVERY.campaigns, () => campaignsWatch(db, at, now));
