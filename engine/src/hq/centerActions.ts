@@ -43,6 +43,7 @@ export const LX = {
   contactGood: 'fldkWL67N8ZaBIaDi', contactBad: 'flda4qjRC0sCeStBg', contactFitRate: 'fldbiciFuOmAzv38D', contactStatus: 'fldVH77A3Ozjh4t8k', contactSummary: 'fldnScb360OZ17VRt',
   verifyGood: 'fld8kUuSdLo5autI7', verifyRisky: 'fldXl4sV7ma4YAOv7', verifyBad: 'fld9Jgzxc9JqeFAus',
   useDeepReview: 'fldsYFrdNF2VBS6SQ', tamCheck: 'fldKNUnxiySLsIUny', customVars: 'fldTYRjTrpVW27tmG',
+  contactFiltersJson: 'fld8Y8iYpvUV4FDDX',
 } as const;
 /** Campaigns fields for the Campaign Center buttons (airtable/campaignActions.ts CE + campaignBuild.ts CF). */
 export const CX = {
@@ -560,7 +561,9 @@ export async function leadListDetail(at: HqAirtable, db: Db, cfg: Config, id: st
     list: {
       id, name: l.name, client: ref?.name ?? 'No client', clientKey: ref?.key ?? '', stage: l.stage || 'Not started', step: at1 < 0 ? 0 : at1 + 1, steps: LIST_ORDER.length, qa: l.qa,
       test: isTest(l.name), icp: l.icp, thesis: s(f[LX.thesis]).slice(0, 2000), persona: s(f[LX.personaDna]).slice(0, 1000), source: s(f[LX.contactSource]) || 'DiscoLike Contacts Run',
-      filters: filtersLine(l.filters), hasFilters: !!l.filters, sampleSize: n(f[LX.sampleSize]) || 100, target: l.target, sampleApproved: l.sampleApproved, contactApproved: l.contactApproved,
+      filters: filtersLine(l.filters), hasFilters: !!l.filters,
+      // Round 7 (Alex 2026-11-28, "easier to read"): the saved JSON as it is, for the readable filter rows on screen (display only).
+      filtersJson: l.filters.slice(0, 20_000), contactFiltersJson: s(f[LX.contactFiltersJson]).slice(0, 20_000), sampleSize: n(f[LX.sampleSize]) || 100, target: l.target, sampleApproved: l.sampleApproved, contactApproved: l.contactApproved,
       includeDirect: l.includeDirect, includeGeneric: l.includeGeneric, useLeadMagic: l.useLeadMagic, useDeepReview: yes(f[LX.useDeepReview]), customVars: l.customVars.slice(0, 3000),
       company: { total: l.companies, good: l.companyGood, bad: n(f[LX.companyBad]), rate: pct(f[LX.companyFitRate]), status: s(f[LX.companyStatus]), summary: s(f[LX.companySummary]).slice(0, 1500) },
       contact: { good: l.contactGood, bad: n(f[LX.contactBad]), rate: pct(f[LX.contactFitRate]), status: s(f[LX.contactStatus]), summary: s(f[LX.contactSummary]).slice(0, 1500) },

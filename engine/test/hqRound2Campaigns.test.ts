@@ -300,6 +300,7 @@ test('API: one lead list with its buttons; a press writes exactly what the Airta
   const d = await call('GET', '/hq/api/campaigns/lists/recLISTNEW000100A', cookie);
   assert.equal(d.status, 200, d.text);
   assert.equal(d.body.list.filters, 'country: US');
+  assert.deepEqual([d.body.list.filtersJson, d.body.list.contactFiltersJson], ['{"country":["US"]}', ''], 'round 7: the saved JSON as it is, for the readable rows');
   assert.equal(d.body.next, 'Run the company sample (first 100).');
   const sample = d.body.actions.find((a: any) => a.key === 'sample');
   assert.deepEqual([sample.enabled, sample.dryRun, sample.spends], [true, true, 'Up to 100 companies (about $1)']);

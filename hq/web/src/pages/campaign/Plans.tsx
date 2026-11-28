@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { api, type PlanR2, type PlansR2, type PressR2 } from '../../api';
 import { Avatar, Button, Card, cx, go, Pill, showToast } from '../../ui';
 import { ActionBar, Sheet, slash } from './shared';
-import { Readable } from '../../readable';
+import { Readable, ThesisView } from '../../readable';
 
 const WAIT: Record<string, string> = { plan: 'Waiting for your OK: the plan and the first 100 companies', contacts: 'Waiting for your OK: the contact sample is low', copy: 'Waiting for your OK: the copy and the list' };
 
@@ -32,7 +32,7 @@ export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void
           {!compact && p.thesis && (
             <>
               <button onClick={() => setMore(!more)} className="mt-1.5 min-h-8 text-sm font-semibold text-accent-ink hover:underline">{more ? 'Hide the plan' : 'Read the plan'}</button>
-              {more && <Readable text={p.thesis} className="mt-1 rounded-xl bg-sunken p-3 text-sm leading-6 text-fg-2" />}
+              {more && <div className="mt-1 rounded-xl bg-sunken p-4"><ThesisView text={p.thesis} /></div>}
             </>
           )}
           <div className="mt-2 flex flex-wrap gap-2 text-sm">
