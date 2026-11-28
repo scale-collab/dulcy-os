@@ -4,7 +4,8 @@
 // follow-ups) with input { redo, ask }: the same path as "Have Echo redo it", so the client's settings,
 // calendar, placeholder guard and "a redo always waits for a person" all apply. Nothing is sent: the
 // new draft waits for Send like every other. Dry run unless that stage is in LIVE_STAGES.
-// Each rewrite is one Claude call, so it is bounded: 5 per thread a day, 30 per person an hour.
+// Each rewrite is one Claude call, so it is bounded: 5 per conversation per day, 30 per person per hour
+// (Alex confirmed 2026-11-28; members such as Josh may rewrite).
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { HqUser } from './auth.js';
@@ -22,7 +23,9 @@ export const QUICK_ASKS: Record<string, { label: string; ask: string }> = {
   times: { label: 'Offer two times', ask: 'Offer two specific times from the calendar list instead of a link or a vague ask.' },
   answer: { label: 'Answer the question first', ask: 'Answer exactly what they asked first, in one or two sentences, then the next step.' },
 };
+/** Confirmed by Alex 2026-11-28: 5 per conversation per day, 30 per person per HOUR (a rolling hour); Josh may rewrite. */
 export const REWRITE_LIMITS = { perThreadPerDay: 5, perPersonPerHour: 30 } as const;
+export const REWRITE_HOUR_MS = 3_600_000;
 
 const policyOf = (f: Record<string, unknown>): Record<string, any> => { try { const j = JSON.parse(val(f[RA.policy]) || '{}'); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
 
@@ -37,8 +40,8 @@ export async function askRewrite(at: HqAirtable, db: Db, cfg: Pick<Config, 'dryR
   const followup = policyOf(r.fields).kind === 'followup';
   const why = redoProblem(r.fields, followup ? 'followup' : 'reply');
   if (why) return { status: 409, error: `Echo can't rewrite this one: ${why}.` };
-  if (await recentAsks(db, { rec: id, ms: 86_400_000 }) >= REWRITE_LIMITS.perThreadPerDay) return { status: 429, error: `This draft was rewritten ${REWRITE_LIMITS.perThreadPerDay} times today: edit it by hand instead.` };
-  if (await recentAsks(db, { by: user.name, ms: 3_600_000 }) >= REWRITE_LIMITS.perPersonPerHour) return { status: 429, error: `${REWRITE_LIMITS.perPersonPerHour} rewrites in the last hour is the limit: edit by hand, or try again later.` };
+  if (await recentAsks(db, { rec: id, ms: 86_400_000 }) >= REWRITE_LIMITS.perThreadPerDay) return { status: 429, error: `This conversation was rewritten ${REWRITE_LIMITS.perThreadPerDay} times today (the limit is ${REWRITE_LIMITS.perThreadPerDay} per conversation per day): edit it by hand instead.` };
+  if (await recentAsks(db, { by: user.name, ms: REWRITE_HOUR_MS }) >= REWRITE_LIMITS.perPersonPerHour) return { status: 429, error: `You asked for ${REWRITE_LIMITS.perPersonPerHour} rewrites in the last hour (the limit is ${REWRITE_LIMITS.perPersonPerHour} per person per hour): edit by hand, or try again later.` };
   const { STAGES } = await import('../stages/index.js'); // loaded on use: the stages import HQ files
   const kind = followup ? 'sean.followup' : 'sean.draft';
   const def = STAGES[kind];

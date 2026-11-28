@@ -15,6 +15,9 @@ import { freeSlots, rememberOffered, pickTwo } from '../src/agents/calendar.js';
 import { parsePlan, dueAfter, armFields, allSteps, DEFAULT_PLAN, dueFormula } from '../src/agents/followups.js';
 import { redoKey, redoTitle } from '../src/agents/redo.js';
 import { upsertAgentTask } from '../src/hq/agentTasks.js';
+import { catchUpEveryMin, echoProblems, hasDraftFor, isTransient } from '../src/agents/echoCatchUp.js';
+import { toRow, withEchoNotes } from '../src/hq/inbox.js';
+import { ACTIVITY, AF } from '../src/activity.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -24,6 +27,8 @@ let atServer: http.Server, claudeServer: http.Server, atUrl = '', claudeUrl = ''
 let emails: Record<string, Record<string, unknown>>, decisions: Record<string, Record<string, unknown>>, booked: Record<string, unknown>[], settings: Record<string, unknown>[], formulas: string[];
 let claudeAnswers: Record<string, unknown>[], claudeCalls: any[];
 let due: Record<string, Record<string, unknown>>;
+let failPatch = new Set<string>();
+let posted: { table: string; fields: Record<string, unknown> }[] = [];
 
 function cfg(over: Partial<Config> = {}): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
@@ -58,6 +63,9 @@ before(async () => {
     let body = ''; req.on('data', (c) => (body += c));
     req.on('end', () => {
       const b = JSON.parse(body);
+      // A row Airtable refuses to update (Echo catch-up tests): 422, like a bad field value.
+      if (req.method === 'PATCH' && b.records.some((r: any) => failPatch.has(r.id))) { res.statusCode = 422; return res.end(JSON.stringify({ error: { type: 'INVALID_VALUE_FOR_COLUMN', message: 'Field cannot accept the provided value' } })); }
+      if (req.method === 'POST' && table !== DECISIONS) { posted.push({ table, fields: b.records[0]?.fields ?? {} }); return res.end(JSON.stringify({ records: b.records.map((r: any, i: number) => ({ id: `recPost${String(posted.length + i).padStart(10, '0')}`, fields: r.fields })) })); }
       const out = b.records.map((r: any) => {
         if (req.method === 'PATCH') { Object.assign((due[r.id] ? due : emails)[r.id] ??= {}, r.fields); return r; }
         const id = `recDec${String(Object.keys(decisions).length).padStart(11, '0')}`; decisions[id] = r.fields; return { id, fields: r.fields };
@@ -81,7 +89,8 @@ before(async () => {
 after(async () => { atServer.close(); claudeServer.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   emails = {}; due = {}; decisions = {}; claudeAnswers = []; claudeCalls = []; booked = []; formulas = []; settings = [{ 'Enabled': true, 'Calendar Link': 'https://calendly.com/client/intro', 'Calendar Settings JSON': '{}' }];
-  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, sean_drafts, offered_slots RESTART IDENTITY CASCADE');
+  failPatch = new Set(); posted = [];
+  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, sean_drafts, offered_slots, echo_draft_failures RESTART IDENTITY CASCADE');
 });
 
 test('client file found by workspace ID; formula keeps client-handled and closed threads out', () => {
@@ -382,4 +391,116 @@ test('redo: a pending follow-up with a link is drafted again by sean.followup, n
   assert.equal(due.recREDO0000000003[RA.humanAction], 'None');
   assert.equal(due.recREDO0000000003[RA.state], 'Needs Approval');
   assert.equal((await db.query(`SELECT status FROM hq_agent_tasks WHERE source_key=$1`, [redoKey('recREDO0000000003')])).rows[0].status, 'done');
+});
+
+// ---------- Echo catch-up (Alex 2026-11-28): no draft yet → drafted next run; 3 failed runs → stop + tell ----------
+const answer = (n: string) => ({ action: 'reply', intent: 'Interested', reason: 'fit', they_said: 'Wants to know more', draft: `Hi ${n}, does Tue 2pm ET work?`, question_for_alex: '', confidence: 99 });
+const failRow = async (rec: string) => (await db.query(`SELECT attempts, gave_up_at, reported_at, last_error FROM echo_draft_failures WHERE email_record = $1`, [rec])).rows[0];
+
+test('catch-up: a reply that fails never stops the others; tried again each run; after 3 runs Echo stops, the Inbox says why, Activity Log + Riley see it once', { skip }, async () => {
+  emails.recBAD = thread({ [EF.leadName]: 'Bea Broken', [EF.replyId]: '601', [EF.latestReplyAt]: '2026-11-24T10:00:00.000Z' });
+  emails.recOK = thread({ [EF.leadName]: 'Olly Okay', [EF.replyId]: '602', [EF.latestReplyAt]: '2026-11-24T12:00:00.000Z' });
+  failPatch.add('recBAD');
+  claudeAnswers = [answer('Bea'), answer('Olly')];
+  const j1 = await run(cfg());
+  assert.equal(j1.job.status, 'succeeded', j1.job.error ?? '');
+  assert.equal(emails.recOK[RA.state], 'Needs Approval', 'the other reply is drafted');
+  assert.equal(emails.recOK[RA.humanAction], 'None', 'Approval Required (the default): a draft waits for a person');
+  assert.match(String(j1.job.result.message), /1 could not be drafted \(tried again next run\)/);
+  let f = await failRow('recBAD');
+  assert.deepEqual([f.attempts, f.gave_up_at], [1, null]); assert.match(f.last_error, /HTTP 422/);
+  assert.equal(JSON.stringify(f).match(/Bea|Broken/), null, 'no prospect data in the engine database');
+  // Run 2: only the failed one is tried again (the drafted one is not drafted twice).
+  claudeAnswers = [answer('Bea')];
+  const j2 = await run(cfg());
+  assert.equal(j2.job.status, 'succeeded', j2.job.error ?? '');
+  assert.equal(claudeCalls.length, 3);
+  assert.equal((await failRow('recBAD')).attempts, 2);
+  assert.equal(posted.filter((p) => p.table === ACTIVITY).length, 0, 'nothing reported before the third try');
+  // Run 3: the third failure → Echo stops, tells the Activity Log once.
+  claudeAnswers = [answer('Bea')];
+  const j3 = await run(cfg());
+  assert.match(String(j3.job.result.message), /1 given up after 3 tries/);
+  f = await failRow('recBAD');
+  assert.equal(f.attempts, 3); assert.ok(f.gave_up_at && f.reported_at);
+  const act = posted.filter((p) => p.table === ACTIVITY);
+  assert.equal(act.length, 1);
+  assert.match(String(act[0].fields[AF.event]), /Echo couldn't draft 1 reply after 3 tries/);
+  assert.match(String(act[0].fields[AF.details]), /Bea Broken at Acme .*HTTP 422/);
+  assert.equal(act[0].fields[AF.agent], 'Echo');
+  // Run 4: not tried again, not told again.
+  const j4 = await run(cfg());
+  assert.equal(claudeCalls.length, 4, 'no Claude call for a reply Echo gave up on');
+  assert.match(String(j4.job.result.message), /1 Echo gave up on \(3 tries/);
+  assert.equal(posted.filter((p) => p.table === ACTIVITY).length, 1, 'told once');
+  // Riley (riley.collect → System Issues): one problem, record ids only.
+  const probs = await echoProblems(db, new Date(Date.now() - 3_600_000));
+  assert.equal(probs.length, 1);
+  assert.equal(probs[0].where, 'sean.draft');
+  assert.deepEqual(probs[0].details.emailsRecords, ['recBAD']);
+  assert.match(probs[0].error, /^Echo could not draft: .*422/);
+  assert.equal(JSON.stringify(probs).match(/Bea|@/), null);
+  // The Inbox: "Echo couldn't draft: <reason>" on the No draft yet thread.
+  const names = { rec: new Map([['recynyHPighsOPpjd', 'Twenty West Roofing']]), bison: new Map<string, string>() };
+  const row = toRow({ id: 'recBAD', fields: { ...emails.recBAD, [EF.lastSent]: 'Last Email Sent By Prospect', [EF.leadStatus]: 'Interested' } } as any, names)!;
+  assert.equal(row.tab, 'nodraft');
+  const [noted] = await withEchoNotes(db, [row]);
+  assert.equal(noted.echoFailed, true);
+  assert.match(noted.echoNote, /^Echo couldn't draft: .*422/);
+  assert.match(noted.summary.next, /couldn't draft this one \(tried 3 times\)/);
+  // A new message from the prospect is a new reply: Echo tries it afresh.
+  failPatch.clear();
+  emails.recBAD[EF.latestReplyAt] = '2026-11-25T10:00:00.000Z';
+  claudeAnswers = [answer('Bea')];
+  await run(cfg());
+  assert.equal(emails.recBAD[RA.state], 'Needs Approval');
+  assert.equal(emails.recBAD[RA.draft], 'Hi Bea, does Tue 2pm ET work?');
+});
+
+test('catch-up: an outage (every reply failing the same way) is not counted against the replies; the run fails instead', { skip }, async () => {
+  emails.recX1 = thread({ [EF.replyId]: '701' });
+  emails.recX2 = thread({ [EF.leadName]: 'Bob', [EF.replyId]: '702', [EF.latestReplyAt]: '2026-11-24T16:00:00.000Z' });
+  failPatch.add('recX1'); failPatch.add('recX2');
+  claudeAnswers = [answer('Jane'), answer('Bob')];
+  const q = await enqueue(db, { kind: 'sean.draft', recordId: 'sean', input: {}, dryRun: false, maxAttempts: 1, deadlineMs: 60_000 });
+  let job: any;
+  for (let i = 0; i < 10; i++) { await runOnce(db, cfg()); job = (await getJob(db, q.job.id))!.job; if (['succeeded', 'failed', 'needs_review'].includes(job.status)) break; }
+  assert.equal(job.status, 'failed');
+  assert.match(String(job.error), /not counted against them/);
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM echo_draft_failures`)).rows[0].n, 0);
+});
+
+test('catch-up never drafts twice: a row already holding a draft for this message is left alone; a reply with no client file counts as a try', { skip }, async () => {
+  emails.recP = thread({ [RA.state]: 'Needs Approval', [RA.draft]: 'Hi Jane, Tue 2pm?', [RA.policy]: JSON.stringify({ agent: 'sean', latestReplyAt: '2026-11-24T15:00:00.000Z' }) });
+  emails.recL = thread({ [EF.leadName]: 'Leo Legacy', [EF.replyId]: '557', [RA.state]: 'Needs Approval', [RA.draft]: 'Hi Leo', [RA.updatedAt]: '2026-11-24T15:30:00.000Z' });
+  emails.recN = thread({ [EF.leadName]: 'Nia Newer', [EF.replyId]: '558', [RA.state]: 'Needs Approval', [RA.draft]: 'Old draft', [RA.policy]: JSON.stringify({ agent: 'sean', latestReplyAt: '2026-11-23T09:00:00.000Z' }) });
+  emails.recW = thread({ [EF.leadName]: 'Wes Nofile', [EF.replyId]: '559', [EF.workspace]: '999' });
+  claudeAnswers = [answer('Nia')];
+  const j = await run(cfg());
+  assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+  assert.equal(claudeCalls.length, 1, 'only the reply whose draft answers an older message');
+  assert.equal(emails.recP[RA.draft], 'Hi Jane, Tue 2pm?');
+  assert.equal(emails.recL[RA.draft], 'Hi Leo');
+  assert.equal(emails.recN[RA.draft], 'Hi Nia, does Tue 2pm ET work?');
+  assert.match(String(j.job.result.message), /2 already had a draft/);
+  assert.deepEqual(Object.values(decisions).map((d) => d[DF.emailsRecord]), ['recN'], 'one card, for the new draft only');
+  assert.match((await failRow('recW')).last_error, /no client file for workspace 999/);
+  const again = await run(cfg());
+  assert.equal(again.job.status, 'succeeded');
+  assert.equal(claudeCalls.length, 1, 'nothing drafted twice');
+  assert.equal(Object.keys(decisions).length, 1);
+  assert.equal((await failRow('recW')).attempts, 2, 'one try per run');
+});
+
+test('catch-up helpers: the sweep is at least hourly; transient errors; which drafts answer this message', () => {
+  assert.equal(catchUpEveryMin(0), 60); assert.equal(catchUpEveryMin(360), 60); assert.equal(catchUpEveryMin(15), 15); assert.equal(catchUpEveryMin(60), 60);
+  assert.equal(isTransient(new Error('Claude: 529 overloaded')), true);
+  assert.equal(isTransient(new Error('Airtable: HTTP 429')), true);
+  assert.equal(isTransient(new Error('Airtable refused the request: HTTP 422 bad value')), false);
+  const at = '2026-11-24T15:00:00.000Z';
+  assert.equal(hasDraftFor({ [RA.state]: 'Needs Approval', [RA.draft]: 'x', [RA.policy]: JSON.stringify({ latestReplyAt: at }) }, at), true);
+  assert.equal(hasDraftFor({ [RA.state]: 'Needs Approval', [RA.draft]: 'x', [RA.policy]: JSON.stringify({ latestReplyAt: '2026-11-20T00:00:00.000Z' }) }, at), false, 'a draft for an older message');
+  assert.equal(hasDraftFor({ [RA.state]: 'Needs Approval', [RA.draft]: 'x', [RA.updatedAt]: '2026-11-24T16:00:00.000Z' }, at), true, 'an older draft written after the message');
+  assert.equal(hasDraftFor({ [RA.state]: 'Sent', [RA.draft]: 'x', [RA.policy]: JSON.stringify({ latestReplyAt: at }) }, at), false);
+  assert.equal(hasDraftFor({ [RA.state]: 'Needs Approval', [RA.draft]: '' }, at), false);
 });

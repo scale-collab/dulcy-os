@@ -3,7 +3,7 @@
 // times), the client's AI replier settings that applied, the draft history and the approval trail.
 // Everything is rendered as escaped text.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { AppliedSettings, DraftVersion, InboxRow, InboxThread, ReplierMode, ThreadMsg, TrailItem } from '../../api';
+import type { AppliedSettings, DraftVersion, InboxCategory, InboxRow, InboxThread, ReplierMode, ThreadMsg, TrailItem } from '../../api';
 import { nyDateTime } from '../../dates';
 import { Avatar, Button, Card, cx, go, Icon, Pill, timeAgo } from '../../ui';
 import { diffWords } from './draftTools';
@@ -19,9 +19,14 @@ const PRIORITY_TONE: Record<number, 'accent' | 'info' | 'warn' | 'plain'> = { 1:
 export function PriorityPill({ r }: { r: Pick<InboxRow, 'priority' | 'priorityLabel'> }) {
   return <Pill tone={PRIORITY_TONE[r.priority] ?? 'plain'} icon={r.priority === 1 ? 'star' : undefined}>{r.priorityLabel}</Pill>;
 }
+/** Alex's categories (2026-11-28, like the Airtable Inbox tabs). */
+export const CATEGORY_LABEL: Record<InboxCategory, string> = {
+  meeting: 'Meeting requested', interested: 'Interested', new: 'New replies', followups: 'Follow-ups', won: 'Won', lost: 'Lost', unsorted: 'Unsorted',
+};
+/** Unsorted only when no client could be determined (a known client with no campaign is in its normal category). */
 export function HomePill({ r }: { r: Pick<InboxRow, 'home'> }) {
-  if (!r.home) return null;
-  return <Pill tone="warn" icon="folder">{r.home === 'no-client' ? 'Needs a home: no client' : 'Needs a home: no campaign'}</Pill>;
+  if (r.home !== 'no-client') return null;
+  return <Pill tone="warn" icon="folder">Unsorted: no client</Pill>;
 }
 
 /** "What happened" and "What happens next", big and plain, at the top of every conversation. */

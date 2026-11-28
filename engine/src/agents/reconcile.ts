@@ -12,8 +12,12 @@
 //               those itself or drops them as spam on purpose; they are counted as skipped;
 //   • behind    the row exists but the newest reply never reached it: Latest Reply, reply id and "Last Email
 //               Sent By Prospect" are written, as n8n's own "Update record" does;
-//   • unmatched the workspace is not in Workspace IDs, or the reply has no campaign or its campaign is not in
-//               Airtable: nothing is written, the reply is listed in HQ for a person.
+//   • untracked no campaign (an EmailBison untracked reply: someone outside the campaign wrote to a known client;
+//               Alex 2026-11-28): the existing filter first (automatic replies, bulk mail, then the n8n untracked
+//               intake's own classifier: spam / promotions / cold emails are dropped), then the row is written the way
+//               that intake writes it (Campaign Name "Untracked Reply"), so HQ Inbox shows it under New replies;
+//   • unmatched the workspace is not in Workspace IDs (no client: Unsorted), or its campaign is not in Airtable:
+//               nothing is written, the reply is listed in HQ for a person.
 // Writes go only to our own Airtable Emails table, never to EmailBison, Slack or a prospect. Dry run (report
 // only) unless 'inbox.reconcile' is in LIVE_STAGES. Every write is claimed in Postgres first
 // (inbox_reconcile_items), so two runs never create the same row twice.
@@ -22,11 +26,14 @@ import type { Stage } from '../stages/index.js';
 import type { AirtableClient } from '../providers/airtable.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { createBisonClient } from '../providers/emailbison.js';
+import { createClaude } from '../providers/claude.js';
 import { PermanentError, RetryableError } from '../errors.js';
 import { EMAILS, EF, val } from './emailsFields.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { CAMPAIGNS_TABLE } from '../airtable/campaignLookup.js';
 import { logActivity } from '../activity.js';
+import { createHash } from 'node:crypto';
+import { UNTRACKED_FILTER_PROMPT, UntrackedSchema, untrackedInput, untrackedStatus, type UntrackedCategory } from './untrackedFilter.js';
 
 const WORKSPACES = 'tblcjRBGJEWh5KgOt';
 /** Emails fields the n8n intake writes that Echo's own list (EF) does not name. Checked in airtable/SCHEMA.md 2026-11-28. */
@@ -57,6 +64,8 @@ export interface ReconcileDeps {
   at: Pick<AirtableClient, 'list' | 'create' | 'update'>;
   workspaces: () => Promise<{ id: number; name: string }[]>;
   bison: (teamId: number) => { repliesPage(page: number, folder?: string): Promise<{ rows: any[]; last: boolean }> };
+  /** The untracked-reply filter (the n8n untracked intake's classifier, untrackedFilter.ts). Missing = untracked replies are only listed. */
+  classify?: (r: any, teamId: number) => Promise<UntrackedCategory>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -113,6 +122,28 @@ export function emailsRowFor(r: any, ws: { teamId: number; wsRec: string }, camp
     ...(phone ? { [EF.phone]: str(phone) } : {}), [XE.campaignLink]: [campaign.rec], [XE.clients]: [ws.wsRec],
   };
 }
+
+/** The campaign name the n8n untracked intake gives every untracked reply (the HQ Inbox puts them in New replies). */
+export const UNTRACKED_CAMPAIGN = 'Untracked Reply';
+/**
+ * The Emails row for an untracked reply the n8n untracked intake never wrote: the same fields its "Create Lead +
+ * Response" nodes write (Campaign Name "Untracked Reply", the client, the reply ids, Lead Status from the filter).
+ * Spam is never written (the filter drops it, as n8n does). Pure.
+ */
+export function untrackedRowFor(r: any, ws: { teamId: number; wsRec: string }, category: UntrackedCategory): Record<string, unknown> {
+  const text = replyText(r);
+  const status = untrackedStatus(category);
+  return {
+    [EF.leadEmail]: str(r?.from_email_address).toLowerCase(), [EF.leadName]: str(r?.from_name), [EF.subject]: str(r?.subject ?? r?.email_subject),
+    [EF.latestReply]: text, [EF.history]: text, ...(status ? { [EF.leadStatus]: status } : {}), ...(category === 'Interested' ? { [EF.stage]: 'New Interested' } : {}),
+    [EF.lastSent]: 'Last Email Sent By Prospect', [XE.inboxEmail]: str(r?.primary_to_email_address).toLowerCase(), [EF.campaign]: UNTRACKED_CAMPAIGN,
+    [EF.replyUuid]: str(r?.uuid), [XE.emailStatsId]: String(num(r?.sender_email_id) || ''), [EF.replyId]: String(num(r?.id)), [XE.esp]: 'Bison',
+    [EF.workspace]: String(ws.teamId), ...(str(r?.lead?.company) ? { [EF.company]: str(r.lead.company) } : {}), [XE.clients]: [ws.wsRec],
+  };
+}
+/** Untracked conversations are keyed by the sender (hashed: no email in the engine database). Pure. */
+export const untrackedKey = (teamId: number, email: string) => `${teamId}:u:${createHash('sha256').update(str(email).toLowerCase()).digest('hex').slice(0, 20)}`;
+const quoteF = (s: string) => `'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 
 const ago = (now: number, d: string) => now - Date.parse(d);
 const isRateLimit = (e: unknown) => e instanceof RetryableError && /429|rate limit/i.test(String((e as Error).message));
@@ -203,7 +234,8 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
       if (isBounce(r) || !str(r?.from_email_address)) continue;
       if (ago(now, str(r.date_received ?? r.created_at)) < grace) { res.tooNew++; continue; }
       res.checked++;
-      const key = `${t.id}:${num(r.lead_id ?? r.lead?.id) || `r${num(r.id)}`}:${num(r.campaign_id) || 'none'}`;
+      // An untracked reply (no campaign) is one conversation per sender, like the n8n untracked intake's rows.
+      const key = num(r.campaign_id) ? `${t.id}:${num(r.lead_id ?? r.lead?.id) || `r${num(r.id)}`}:${num(r.campaign_id)}` : untrackedKey(t.id, str(r.from_email_address));
       const prev = conv.get(key);
       if (!prev || Date.parse(str(r.date_received)) > Date.parse(str(prev.date_received))) conv.set(key, r);
     }
@@ -217,6 +249,20 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
       existing.push(...await deps.at.list(EMAILS, `AND({Workspace ID (Bison)}&''='${t.id}',OR(${part.map((id) => `{lead_id}=${id}`).join(',')}))`,
         [XE.leadId, XE.campaignId, EF.replyId, EF.latestReplyAt, EF.dnc, EF.workspace], 400));
     }
+    // Untracked replies: their rows (n8n's untracked intake, or ours) by reply id, and by sender on "Untracked Reply" rows.
+    const untrackedRows: { id: string; fields: Record<string, unknown> }[] = [];
+    const loose = [...conv.values()].filter((r) => !num(r.campaign_id));
+    if (ws && loose.length) {
+      const readF = [EF.replyId, EF.latestReplyAt, EF.dnc, EF.workspace, EF.leadEmail, EF.campaign];
+      for (let i = 0; i < loose.length; i += 40) {
+        const part = loose.slice(i, i + 40);
+        untrackedRows.push(...await deps.at.list(EMAILS, `AND({Workspace ID (Bison)}&''='${t.id}',OR(${part.map((r) => `{reply_message_id}='${num(r.id)}'`).join(',')}))`, readF, 100));
+        untrackedRows.push(...await deps.at.list(EMAILS, `AND({Workspace ID (Bison)}&''='${t.id}',{Campaign Name}='${UNTRACKED_CAMPAIGN}',OR(${part.map((r) => `{Leads Email}=${quoteF(str(r.from_email_address).toLowerCase())}`).join(',')}))`, readF, 200));
+      }
+    }
+    const untrackedRowOf = (r: any) => untrackedRows.find((x) => num(val(x.fields[EF.replyId])) === num(r.id))
+      ?? untrackedRows.filter((x) => val(x.fields[EF.leadEmail]).toLowerCase() === str(r.from_email_address).toLowerCase() && val(x.fields[EF.campaign]) === UNTRACKED_CAMPAIGN)
+        .sort((a, b) => val(b.fields[EF.latestReplyAt]).localeCompare(val(a.fields[EF.latestReplyAt])))[0];
     const stillUnmatched: string[] = [];
     for (const [key, r] of conv) {
       const replyId = num(r.id), leadId = num(r.lead_id ?? r.lead?.id), campaignId = num(r.campaign_id);
@@ -228,12 +274,14 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
         res.unmatchedList.push(u); stillUnmatched.push(key);
         await note(db, key, 'unmatched', replyId, { ...item, why });
       };
-      const row = leadId ? existing.find((x) => num(x.fields[XE.leadId]) === leadId && num(val(x.fields[XE.campaignId])) === campaignId) : undefined;
+      const row = !campaignId ? untrackedRowOf(r) : leadId ? existing.find((x) => num(x.fields[XE.leadId]) === leadId && num(val(x.fields[XE.campaignId])) === campaignId) : undefined;
       if (row) {
         const latest = Date.parse(val(row.fields[EF.latestReplyAt]));
         if (num(val(row.fields[EF.replyId])) === replyId || (Number.isFinite(latest) && latest >= Date.parse(str(r.date_received)) - 120_000)) { res.captured++; continue; }
         // The row exists but the newest reply never reached it.
         res.behind++;
+        // The same filter on a newer untracked message: an automatic reply or bulk mail never replaces the real one.
+        if (!campaignId && (r.automated_reply === true || r.automated_reply === 1 || looksBulk(r))) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'untracked automatic reply / bulk mail: the row is left as is' }); continue; }
         if (row.fields[EF.dnc] === true) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'behind, but the row is Do Not Contact: left as is' }); continue; }
         if (!opts.live) { await note(db, key, 'would_update', replyId, { ...item, why: 'the newest reply is not on its Emails row' }, row.id); continue; }
         if (updates >= maxWrites) { res.capped++; continue; }
@@ -247,7 +295,35 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
       }
       // No row for this conversation.
       if (!ws) { await unmatched(`workspace ${t.id} (${t.name}) is not in Airtable Workspace IDs`); continue; }
-      if (!campaignId) { await unmatched('the reply has no campaign (an untracked reply)'); continue; }
+      if (!campaignId) {
+        // Alex 2026-11-28: an untracked reply to a known client goes to the Inbox (New replies), never Unsorted. The
+        // existing filter applies first: automatic replies and bulk mail here, then the n8n intake's own classifier
+        // (spam, promotions, other people's cold emails are dropped, never written).
+        if (r.automated_reply === true || r.automated_reply === 1) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'untracked automatic reply (out of office): not written' }); continue; }
+        if (looksBulk(r)) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'untracked bulk mail / newsletter: not written' }); continue; }
+        const before = (await db.query(`SELECT status FROM inbox_reconcile_items WHERE conv_key=$1 AND reply_id=$2`, [key, replyId])).rows[0];
+        if (before && ['skipped', 'created'].includes(String(before.status))) { res.skipped += before.status === 'skipped' ? 1 : 0; res.captured += before.status === 'created' ? 1 : 0; continue; }
+        if (!deps.classify) { await unmatched('an untracked reply (the untracked filter is not available: no ANTHROPIC_API_KEY)'); continue; }
+        res.missing++;
+        if (!opts.live) { await note(db, key, 'would_create', replyId, { ...item, why: 'untracked reply to a known client: the filter runs, then it is written (dry run: not created)' }); continue; }
+        if (writes >= maxWrites) { res.capped++; continue; }
+        if (!await claim(db, key, 'create', replyId, { ...item, why: 'untracked' })) continue;
+        let category: UntrackedCategory;
+        try { category = await deps.classify(r, t.id); } catch (e) {
+          await note(db, key, 'failed', replyId, { ...item, why: `untracked filter failed: ${String((e as Error).message).slice(0, 160)}` });
+          res.failed.push(`${t.name}: an untracked reply could not be checked (next run tries again)`); continue;
+        }
+        if (category === 'Spam') { res.missing--; res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'untracked: spam / promotion / cold email (the untracked filter): not written' }); continue; }
+        try {
+          const id = await deps.at.create(EMAILS, untrackedRowFor(r, { teamId: t.id, wsRec: ws.rec }, category));
+          writes++; res.created++; res.createdIds.push(id);
+          await note(db, key, 'created', replyId, { ...item, why: `recovered: untracked reply (${category})` }, id);
+        } catch (e) {
+          await note(db, key, 'failed', replyId, { ...item, why: `create failed: ${String((e as Error).message).slice(0, 160)}` });
+          res.failed.push(`${t.name}: an untracked reply could not be written`);
+        }
+        continue;
+      }
       const camp = await campaignOf(campaignId);
       if (!camp) { await unmatched(`campaign ${campaignId} is not in Airtable Campaigns`); continue; }
       if (r.automated_reply === true || r.automated_reply === 1) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'automatic reply (out of office): not recreated' }); continue; }
@@ -306,8 +382,16 @@ export const reconcileStage: Stage = async (ctx) => {
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
   const onlyTeamId = num(ctx.job.input.teamId);
   const live = !ctx.dryRun;
+  // The untracked-reply filter: the n8n untracked intake's classifier, one call per reply (a receipt each; a reply
+  // already judged is never sent again: inbox_reconcile_items). Only live runs call it.
+  const claude = live && cfg.anthropicApiKey ? createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl }) : null;
+  const classify = claude ? (x: any, teamId: number) => ctx.paid({
+    callKey: `untracked:${teamId}:${num(x?.id)}`, provider: 'anthropic', units: 1,
+    run: async () => (await claude.structured(UntrackedSchema, [UNTRACKED_FILTER_PROMPT], '', untrackedInput(str(x?.subject ?? x?.email_subject), replyText(x)), 'low')).category,
+    dryRunResult: () => 'Not Sure' as UntrackedCategory,
+  }) : (!live ? async () => 'Not Sure' as UntrackedCategory : undefined); // a dry run never calls it (it only lists)
   const r = await reconcileReplies(ctx.db, {
-    at,
+    at, classify,
     workspaces: () => createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl }).listWorkspaces(),
     bison: (teamId) => createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, teamId }),
     ...(cfg.reconcilePaceMs === 0 ? { sleep: async () => undefined } : {}),

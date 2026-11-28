@@ -36,7 +36,7 @@ import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk
 import { isNeedDay, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
 import { todayBlocks } from './today.js';
 import { workSummary } from './agentTasks.js';
-import { actOnThread, echoLive, listInbox, threadDetail } from './inbox.js';
+import { actOnThread, echoLive, listInbox, threadDetail, withEchoNotes } from './inbox.js';
 import { linkDraftsReport, redoLinkDrafts } from './inboxRedo.js';
 import { SF as REPLIER_FIELDS, calendarInvite, load as loadReplier, replierDetail, replierModeFor, saveReplier } from './replier.js';
 // Inbox engine (Alex 2026-11-28): the reply check's numbers, the AI replier settings check, Atlas's new-client setup.
@@ -622,7 +622,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Inbox (Step 3): every reply thread; Send / Send edited / Skip press the same buttons as the Decisions reply card.
       if (p === '/hq/api/inbox' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined }, db));
+        json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined, nodraft: sp.get('nodraft') === '1' }, db));
         return true;
       }
       // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.
@@ -654,6 +654,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (m && req.method === 'GET') {
         const t = await threadDetail(needAt(), m[1]);
         if (!t) { json(res, 404, { error: 'no such thread' }); return true; }
+        // Echo's run log and failed tries on this reply ("Echo couldn't draft: …").
+        [t.row] = await withEchoNotes(db, [t.row]);
         // Inbox redevelopment: who sent what, every draft version, the approval trail, the settings that applied.
         const extra = await threadExtras({ at: needAt(), db, cfg }, t, user);
         json(res, 200, { ...t, ...extra });
@@ -1077,10 +1079,17 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (p === '/hq/api/voice/turn' && req.method === 'POST') {
           const plan = await planTurn(db, cfg, user, await readJson(req, turnBodyLimit(cfg)));
           if ('error' in plan) { json(res, plan.status, { error: plan.error }); return true; }
-          // What was heard goes out first, then the answer: one JSON object per line.
+          // What was heard goes out first, then the answer: one JSON object per line (with plan.stream, the
+          // answer's text and its sound piece by piece as they are ready: see runTurn).
           res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', ...SECURITY_HEADERS });
-          const r = await runTurn({ db, cfg, at, chatModel: deps.chatModel, user, voice }, plan, (line) => { res.write(`${JSON.stringify(line)}\n`); });
-          res.end();
+          // The browser left or Alex talked over the agent (it cancels the request): no more speech is made.
+          const gone = new AbortController();
+          res.on('close', () => { if (!res.writableFinished) gone.abort(); });
+          res.flushHeaders?.();
+          const r = await runTurn({ db, cfg, at, chatModel: deps.chatModel, user, voice }, plan, (line) => {
+            if (!gone.signal.aborted && !res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(line)}\n`);
+          }, { signal: gone.signal });
+          if (!res.writableEnded) res.end();
           if (r) { try { if (await notifyChatReply(db, user, r, { newChat: !plan.threadId })) void kickFlush(db, cfg, pushSender); } catch { /* a push problem never fails the answer */ } }
           return true;
         }

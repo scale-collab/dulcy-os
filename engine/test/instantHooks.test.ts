@@ -322,7 +322,13 @@ test('backup sweep: old timer until the webhook has a secret, then every hour (e
   await db.query(`UPDATE jobs SET status='succeeded'`);
   assert.equal(await seanTick(db, only(cfg), t0 + 6 * 3_600_000), 2, 'a later hourly slot');
   assert.ok((await jobs('sean.draft')).every((j) => j.request_id.startsWith('backup:sean.draft:60:')));
-  assert.equal(await seanTick(db, conf({ SEAN_DRAFT_BACKUP_EVERY_MIN: '0', SEAN_FOLLOWUP_EVERY_MIN: '0' }), t0 + 12 * 3_600_000), 0, '0 = off');
+  assert.equal(await seanTick(db, conf({ SEAN_DRAFT_BACKUP_EVERY_MIN: '0', SEAN_FOLLOWUP_EVERY_MIN: '0' }), t0 + 12 * 3_600_000), 0, 'nothing while Echo\'s last run is still active');
+  await db.query(`UPDATE jobs SET status='succeeded'`);
+  // Echo catch-up (Alex 2026-11-28): Echo's sweep runs at least hourly, so 0 no longer switches it off (follow-ups: 0 = off).
+  assert.equal(await seanTick(db, conf({ SEAN_DRAFT_BACKUP_EVERY_MIN: '0', SEAN_FOLLOWUP_EVERY_MIN: '0' }), t0 + 12 * 3_600_000), 1, 'Echo\'s hourly catch-up stays');
+  await db.query(`UPDATE jobs SET status='succeeded'`);
+  assert.equal(await seanTick(db, conf({ SEAN_DRAFT_BACKUP_EVERY_MIN: '0', SEAN_FOLLOWUP_EVERY_MIN: '0' }), t0 + 12 * 3_600_000 + 5 * 60_000), 0, 'the same hourly slot is not run twice');
+  assert.equal(await seanTick(db, conf({ SEAN_DRAFT_BACKUP_EVERY_MIN: '360', SEAN_FOLLOWUP_EVERY_MIN: '0' }), t0 + 14 * 3_600_000 + 60_000), 1, '6 hours set → still hourly for Echo');
   await db.query('TRUNCATE jobs RESTART IDENTITY CASCADE');
   // The other sweeps: one per hour, then nothing until the next slot.
   const quiet = { ...cfg, atlasOn: false, siennaOn: true, hqSessionSecret: undefined } as Config;

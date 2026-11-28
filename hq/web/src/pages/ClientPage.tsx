@@ -81,7 +81,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
       </div>
 
       {tab === 'inbox' ? (
-        <div className="mt-5"><InboxPanel fixedClient={{ key: c.key, name: c.name }} tab={(INBOX_TABS.some((x) => x.key === sub) ? sub : 'needs') as InboxFilter} owner={owner} client="" route={(t) => go(`clients/${id}/inbox/${t}`)} /></div>
+        <div className="mt-5"><InboxPanel fixedClient={{ key: c.key, name: c.name }} tab={(INBOX_TABS.some((x) => x.key === sub) ? sub : 'all') as InboxFilter} owner={owner} client="" route={(t) => go(`clients/${id}/inbox/${t}`)} /></div>
       ) : <>
       <section className="mt-6">
         <SectionHeader title="Results over time" icon="trendUp" right={<span className="text-xs text-muted">EmailBison</span>} />

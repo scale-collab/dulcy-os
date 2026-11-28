@@ -68,17 +68,24 @@ export function createClaude(o: ClaudeOptions) {
     /**
      * One request of a tool-use chat (HQ chat): the caller runs the tool loop and passes the whole
      * response content back on the next request. stable = cached system blocks (max 3).
+     * onText (voice mode): stream the answer and get each piece of text as it is written.
      */
-    async chatTurn(stable: string[], varying: string, messages: Anthropic.Beta.BetaMessageParam[], tools: Anthropic.Beta.BetaTool[], maxTokens: number): Promise<Anthropic.Beta.BetaMessage> {
+    async chatTurn(stable: string[], varying: string, messages: Anthropic.Beta.BetaMessageParam[], tools: Anthropic.Beta.BetaTool[], maxTokens: number, onText?: (delta: string) => void): Promise<Anthropic.Beta.BetaMessage> {
       const system = [
         ...stable.filter(Boolean).slice(0, 3).map((text) => ({ type: 'text' as const, text, cache_control: { type: 'ephemeral' as const, ttl: '1h' as const } })),
         ...(varying ? [{ type: 'text' as const, text: varying }] : []),
       ];
+      const params = {
+        model: o.model, max_tokens: maxTokens, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+        output_config: { effort: 'low' }, system, messages, ...(tools.length ? { tools } : {}),
+      };
       try {
-        return await client.beta.messages.create({
-          model: o.model, max_tokens: maxTokens, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-          output_config: { effort: 'low' }, system, messages, ...(tools.length ? { tools } : {}),
-        } as any) as Anthropic.Beta.BetaMessage;
+        if (!onText) return await client.beta.messages.create(params as any) as Anthropic.Beta.BetaMessage;
+        // Voice (2026-11-28): the same request, streamed, so the answer can be spoken while it is written.
+        // Same price as the call above; the text arrives piece by piece and the whole message at the end.
+        const stream = client.beta.messages.stream(params as any);
+        stream.on('text', (delta) => { try { onText(delta); } catch { /* a listener problem never breaks the answer */ } });
+        return await stream.finalMessage() as Anthropic.Beta.BetaMessage;
       } catch (e) {
         if (e instanceof Anthropic.RateLimitError || e instanceof Anthropic.InternalServerError || e instanceof Anthropic.APIConnectionError) throw new RetryableError(`Claude: ${(e as Error).message}`);
         if (e instanceof Anthropic.APIError) throw new PermanentError(`Claude refused the request: ${e.status} ${e.message}`.slice(0, 300));

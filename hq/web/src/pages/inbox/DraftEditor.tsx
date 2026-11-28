@@ -138,10 +138,10 @@ export const DraftEditor = forwardRef<DraftEditorHandle, {
 
       {act && rw && (
         <div className="mt-4 border-t border-line pt-4">
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-sm"><Icon name="sparkles" size={15} className="text-accent-ink" /><span className="font-semibold text-fg">Don't like it? Ask Echo to rewrite</span>{!rw.live && <Pill>Echo not live yet: dry run</Pill>}<span className="text-xs text-muted">{rw.left} left today</span></div>
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-sm"><Icon name="sparkles" size={15} className="text-accent-ink" /><span className="font-semibold text-fg">Don't like it? Ask Echo to rewrite</span>{!rw.live && <Pill>Echo not live yet: dry run</Pill>}<span className="text-xs text-muted">{rw.left} of {rw.perDay ?? 5} left today for this conversation{rw.leftThisHour !== undefined ? ` · you have ${rw.leftThisHour} of ${rw.perHour ?? 30} left this hour` : ''}</span></div>
           <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] sm:flex-wrap">
             {rw.quick.map((q) => (
-              <button key={q.key} disabled={busyRewrite || rw.left <= 0 || busy} onClick={() => void rewrite({ quick: q.key }, q.label)}
+              <button key={q.key} disabled={busyRewrite || rw.left <= 0 || rw.leftThisHour === 0 || busy} onClick={() => void rewrite({ quick: q.key }, q.label)}
                 className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-sm font-medium text-fg-2 transition hover:bg-hover disabled:opacity-45">
                 {asking === q.label ? 'Asking…' : q.label}
               </button>
@@ -153,8 +153,11 @@ export const DraftEditor = forwardRef<DraftEditorHandle, {
                 onKeyDown={(e) => { if (e.key === 'Escape') (e.target as HTMLInputElement).blur(); }}
                 className="min-h-11 w-full rounded-xl border border-line bg-surface px-3.5 text-[15px] text-fg outline-none placeholder:text-faint focus:border-accent focus:ring-4 focus:ring-accent-soft" />
             </label>
-            <Button type="submit" icon="sparkles" disabled={!ask.trim() || busyRewrite || rw.left <= 0 || busy} className="min-h-11 shrink-0 px-3 text-sm">Rewrite</Button>
+            <Button type="submit" icon="sparkles" disabled={!ask.trim() || busyRewrite || rw.left <= 0 || rw.leftThisHour === 0 || busy} className="min-h-11 shrink-0 px-3 text-sm">Rewrite</Button>
           </form>
+          {!askMsg && (rw.left <= 0 || rw.leftThisHour === 0) && (
+            <p role="status" className="mt-2 text-sm text-warn">{rw.left <= 0 ? `This conversation was rewritten ${rw.perDay ?? 5} times today (the limit is ${rw.perDay ?? 5} per conversation per day): edit it by hand.` : `You used ${rw.perHour ?? 30} rewrites in the last hour (the limit is ${rw.perHour ?? 30} per person per hour): edit by hand, or try again later.`}</p>
+          )}
           {(askMsg || lastLine || rw.busy) && (
             <p role="status" className={cx('mt-2 text-sm', askMsg?.tone === 'bad' ? 'text-bad' : askMsg?.tone === 'good' || rw.busy ? 'text-info' : 'text-muted')}>
               {rw.busy && !askMsg ? <><span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-info align-middle" />Echo is rewriting it… the new version appears here.</> : askMsg?.text || lastLine}

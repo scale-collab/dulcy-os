@@ -1,8 +1,15 @@
 // Voice mode's engine (2026-11-28), no React: the microphone, a simple voice-activity check (talking
-// starts when the level stays over the room's noise for ~150 ms; a turn ends after ~1 s of quiet),
+// starts when the level stays over the room's noise for ~150 ms; a turn ends after ~0.8 s of quiet),
 // the recording, the upload (POST /hq/api/voice/turn, answered line by line: what was heard, then the
-// agent's answer) and the read-aloud (POST /hq/api/voice/speak → one mp3, played through Web Audio so
-// iPhone allows it after the first tap). Talking while the agent speaks stops the playback (barge-in).
+// agent's answer as it is written AND its voice, sentence by sentence, as raw PCM: see "Streamed
+// answers" below), played through Web Audio so iPhone allows it after the first tap. Talking while
+// the agent speaks stops the playback and cancels the rest of the answer's speech (barge-in).
+// Streamed answers (Alex 2026-11-28, after his iPhone test: "Can the responses be quicker? As soon as it
+// gets the answer back it should continue to talk through the sentence as it's being written"): the
+// server speaks each sentence as soon as the agent has written it; PcmPlayer queues the pieces back to
+// back on the AudioContext's clock (no gaps, no decoding), through the same level meter and Phone/Speaker
+// volume as before. Time to first audio (from the end of Alex's words) is logged in the console and sent
+// with the next turn for the server log.
 // One call = one of everything (round 7 fix, Alex's iPhone test 2026-11-28: "it kept showing up as if
 // I'm doing a voice recording … I kept hearing a beep", and Phone mode "auto-switched back to speaker"):
 // the microphone is opened ONCE (one getUserMedia) and never paused, re-opened or switched off until End;
@@ -24,6 +31,8 @@ export interface VoiceEvents {
   /** 0..1, about 20 times a second: the mic while listening, the agent's voice while speaking. */
   level(v: number): void;
   heard(text: string): void;
+  /** The agent's answer so far, while it is being written (streamed turns). */
+  streaming?(text: string): void;
   answer(text: string, threadId: number): void;
   /** fatal = voice mode cannot go on (off, limit, no mic). An empty message clears a non-fatal one. */
   problem(message: string, fatal: boolean): void;
@@ -93,7 +102,7 @@ const HEADPHONES = /airpods|bluetooth|headset|headphone|earpods|earphone|beats|b
 const FRAME_MS = 50;
 const START_FRAMES = 3;          // ~150 ms over the threshold = talking
 const BARGE_FRAMES = 6;          // ~300 ms (louder) while the agent speaks
-const END_SILENCE_MS = 1000;     // ~1 s of quiet ends the turn
+const END_SILENCE_MS = 800;      // ~0.8 s of quiet ends the turn (was 1 s; 2026-11-28 "responses quicker")
 const MIN_SPEECH_MS = 400;       // shorter = a click or a cough: dropped
 const PREROLL_MS = 500;          // kept from just before talking was noticed (the first word)
 const CLIP_RATE = 16_000;        // the clip's sample rate: speech to text needs no more (32 KB a second)
@@ -121,6 +130,83 @@ export function unlockAudio(route: AudioRoute = savedAudioRoute()): AudioContext
 
 export class VoiceError extends Error { constructor(public status: number, message: string) { super(message); } }
 
+/** The answer's text as it is being written, for the screen: no "Sources:" line (also not half-written), no markdown marks. */
+export function liveText(raw: string): string {
+  const lines = raw.split('\n');
+  const last = (lines[lines.length - 1] ?? '').replace(/\*/g, '').trim().toLowerCase();
+  if (last && 'sources:'.startsWith(last.slice(0, 8))) lines.pop();
+  return lines.filter((l) => !/^\s*\**\s*sources?\s*\**\s*:/i.test(l)).join(' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>|]/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+/** Raw PCM from the server (24 kHz 16-bit little-endian mono) → samples (a byte left over is kept for the next piece). */
+function pcmSamples(bytes: Uint8Array, carry: number | null): { samples: Float32Array; carry: number | null } {
+  let b = bytes;
+  if (carry !== null) { const j = new Uint8Array(b.length + 1); j[0] = carry; j.set(b, 1); b = j; }
+  const n = b.length >> 1;
+  const out = new Float32Array(n);
+  const v = new DataView(b.buffer, b.byteOffset, n * 2);
+  for (let i = 0; i < n; i++) out[i] = v.getInt16(i * 2, true) / 32768;
+  return { samples: out, carry: b.length & 1 ? b[b.length - 1] : null };
+}
+
+/**
+ * Plays a streamed answer: PCM pieces are put back to back on the AudioContext's clock (each starts
+ * exactly where the one before ends, so there are no gaps), batched to ~0.15 s so the clock is never
+ * starved. stop() (barge-in, End) silences everything at once. Plays into `dest` (the level meter → the
+ * Phone/Speaker volume), so it is as loud as the route says.
+ */
+export class PcmPlayer {
+  private next = 0;
+  private carry: number | null = null;
+  private pend: Float32Array[] = [];
+  private pendN = 0;
+  private live = new Set<AudioBufferSourceNode>();
+  private started = false;
+  private finished = false;
+  private stopped = false;
+  constructor(private ctx: AudioContext, private dest: AudioNode, private on: { start(atCtxTime: number): void; idle(): void }, private rate = 24_000) {}
+
+  get playing() { return this.live.size > 0; }
+  push(bytes: Uint8Array) {
+    if (this.stopped || !bytes.length) return;
+    const { samples, carry } = pcmSamples(bytes, this.carry);
+    this.carry = carry;
+    if (samples.length) { this.pend.push(samples); this.pendN += samples.length; }
+    if (this.pendN >= this.rate * 0.15) this.schedule();
+  }
+  /** The end of one piece: play what is left of it now. */
+  endPart() { this.carry = null; this.schedule(); }
+  /** No more sound is coming: idle() when the last piece has played. */
+  finish() {
+    this.schedule();
+    this.finished = true;
+    if (!this.live.size && !this.stopped) this.on.idle();
+  }
+  stop() {
+    this.stopped = true; this.pend = []; this.pendN = 0;
+    for (const s of this.live) { try { s.stop(); } catch { /* already done */ } try { s.disconnect(); } catch { /* gone */ } }
+    this.live.clear();
+  }
+  private schedule() {
+    if (this.stopped || !this.pendN) return;
+    const buf = this.ctx.createBuffer(1, this.pendN, this.rate);
+    const ch = buf.getChannelData(0); let o = 0;
+    for (const p of this.pend) { ch.set(p, o); o += p.length; }
+    this.pend = []; this.pendN = 0;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf; src.connect(this.dest);
+    const now = this.ctx.currentTime;
+    // Back to back with the piece before; after a gap in the stream (or at the start), a little ahead of now.
+    const when = this.next > now + 0.01 ? this.next : now + (this.started ? 0.03 : 0.06);
+    src.onended = () => { this.live.delete(src); if (!this.stopped && this.finished && !this.live.size) this.on.idle(); };
+    this.live.add(src);
+    src.start(when);
+    this.next = when + buf.duration;
+    if (!this.started) { this.started = true; this.on.start(when); }
+  }
+}
+
 /** Samples (16-bit mono) collected for one turn. */
 interface Clip { chunks: Int16Array[]; samples: number }
 
@@ -136,6 +222,11 @@ export function wavBlob(chunks: Int16Array[], samples: number, rate: number): Bl
   return new Blob([b], { type: 'audio/wav' });
 }
 
+function unb64(s: string): Uint8Array {
+  const bin = atob(s); const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
 function b64(bytes: Uint8Array): string {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -172,7 +263,11 @@ export class VoiceSession {
   private speechAt = 0;
   private lastLoud = 0;
   private playing: AudioBufferSourceNode | null = null;
+  private player: PcmPlayer | null = null;
   private abort: AbortController | null = null;
+  /** When Alex's last words ended (performance.now()), and the last time to first audio (ms, sent with the next turn). */
+  private spokeEnd = 0;
+  private lastTtfa: number | null = null;
   private ended = false;
   private isMuted = false;
   private tapToHear = false;
@@ -326,14 +421,14 @@ export class VoiceSession {
       if (this.loud >= (speaking ? BARGE_FRAMES : START_FRAMES)) {
         this.inSpeech = true; this.speechAt = now - this.loud * FRAME_MS; this.lastLoud = now; this.loud = 0;
         this.beginClip();
-        if (speaking) this.stopPlayback(); // talk to interrupt
+        if (speaking) { this.stopPlayback(); this.abort?.abort(); } // talk to interrupt: the rest is not spoken
         this.set('hearing');
       }
       return;
     }
     if (loud) this.lastLoud = now;
     const long = this.clip ? this.clip.samples >= (this.o.maxSeconds - 0.5) * this.rate : false;
-    if (now - this.lastLoud >= END_SILENCE_MS || long) { this.inSpeech = false; void this.finish(); }
+    if (now - this.lastLoud >= END_SILENCE_MS || long) { this.inSpeech = false; this.spokeEnd = this.lastLoud; void this.finish(); }
   }
 
   private async finish() {
@@ -358,30 +453,63 @@ export class VoiceSession {
 
   private async send(blob: Blob, seconds: number) {
     const audio = b64(new Uint8Array(await blob.arrayBuffer()));
-    this.abort = new AbortController();
+    const ctrl = new AbortController();
+    this.abort = ctrl;
     const res = await fetch('/hq/api/voice/turn', {
-      method: 'POST', credentials: 'same-origin', headers: headers(), signal: this.abort.signal,
-      body: JSON.stringify({ agent: this.o.agent, threadId: this.threadId ?? undefined, audio, mime: blob.type, seconds: Math.round(seconds * 10) / 10 }),
+      method: 'POST', credentials: 'same-origin', headers: headers(), signal: ctrl.signal,
+      body: JSON.stringify({ agent: this.o.agent, threadId: this.threadId ?? undefined, audio, mime: blob.type, seconds: Math.round(seconds * 10) / 10, speak: 'stream', ...(this.lastTtfa ? { ttfa: this.lastTtfa } : {}) }),
     });
     if (!res.ok || !res.body) throw await failure(res);
     const reader = res.body.getReader(); const dec = new TextDecoder();
-    let rest = ''; let said: { id: number; speak: string } | null = null; let empty = false;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (value) rest += dec.decode(value, { stream: true });
-      let i: number;
-      while ((i = rest.indexOf('\n')) >= 0) {
-        const line = rest.slice(0, i).trim(); rest = rest.slice(i + 1);
-        if (!line) continue;
-        const l = JSON.parse(line);
-        if (l.error) throw new VoiceError(Number(l.status) || 500, l.error);
-        if ('heard' in l) { if (l.empty) empty = true; else this.ev.heard(l.heard); }
-        if (l.done) { this.threadId = l.threadId; this.ev.answer(l.speak || l.reply.text, l.threadId); said = { id: l.reply.id, speak: l.speak }; }
+    let rest = ''; let empty = false; let text = ''; let sound = false; let audioEnd = false;
+    let said: { id: number; speak: string } | null = null;
+    const endedAt = this.spokeEnd;
+    // This turn's player: its sound goes through the level meter and the Phone/Speaker volume.
+    const player = new PcmPlayer(this.ctx, this.out ?? this.ctx.destination, {
+      start: (when) => {
+        if (this.player !== player || this.ended) return;
+        const ttfa = Math.round(performance.now() + Math.max(0, when - this.ctx.currentTime) * 1000 - endedAt);
+        if (endedAt > 0) { this.lastTtfa = ttfa; console.info(`[voice] time to first audio: ${ttfa} ms after you stopped talking`); }
+        this.inSpeech = false; this.loud = 0;
+        this.set('speaking');
+        // iPhone has not allowed sound yet (it waits for a tap): the answer starts the moment Alex taps.
+        if (this.ctx.state !== 'running') { this.tapToHear = true; this.ev.problem(`Tap the screen to hear ${this.o.agent}.`, false); }
+      },
+      idle: () => { if (this.player === player) { this.player = null; if (!this.inSpeech) this.listen(); } },
+    });
+    this.stopPlayback();
+    this.player = player;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (value) rest += dec.decode(value, { stream: true });
+        let i: number;
+        while ((i = rest.indexOf('\n')) >= 0) {
+          const line = rest.slice(0, i).trim(); rest = rest.slice(i + 1);
+          if (!line) continue;
+          const l = JSON.parse(line);
+          if (l.error) throw new VoiceError(Number(l.status) || 500, l.error);
+          if ('heard' in l) { if (l.empty) empty = true; else this.ev.heard(l.heard); }
+          else if (typeof l.text === 'string') { text += l.text; const t = liveText(text); if (t) this.ev.streaming?.(t); }
+          else if (typeof l.audio === 'string') {
+            if (!sound) { sound = true; await this.resumeSoon(); }
+            if (this.player === player) player.push(unb64(l.audio));
+          }
+          else if (l.end || l.failed) { if (this.player === player) player.endPart(); }
+          else if (l.speakError) this.ev.problem(l.speakError, false);
+          else if (l.done) { this.threadId = l.threadId; this.ev.answer(l.speak || liveText(l.reply.text) || l.reply.text, l.threadId); said = { id: l.reply.id, speak: l.speak }; }
+          else if (l.audioEnd) audioEnd = true;
+        }
+        if (done) break;
       }
-      if (done) break;
+    } catch (e) {
+      if (this.player === player) { player.stop(); this.player = null; }
+      throw e;
     }
-    if (empty || !said || !said.speak) { this.listen(); return; }
-    await this.speak(said.id);
+    if (this.player !== player || this.ended) return; // talked over (barge-in) or ended: the next turn has it
+    // An older server (no streamed sound): read the answer out the old way, as one mp3.
+    if (!audioEnd && !empty && said?.speak) { this.player = null; await this.speak(said.id); return; }
+    player.finish(); // → idle() → listening again, once the last piece has played (at once if there was none)
   }
 
   private async speak(messageId: number) {
@@ -408,5 +536,7 @@ export class VoiceSession {
   private stopPlayback() {
     const p = this.playing; this.playing = null;
     if (p) { try { p.stop(); } catch { /* already done */ } }
+    const q = this.player; this.player = null;
+    q?.stop();
   }
 }
