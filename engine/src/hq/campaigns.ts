@@ -110,6 +110,8 @@ export interface CampaignFacts {
   thesis: string; approach: string; launchDate: string; accountIds: string[];
 }
 const plain = (x: string) => x.replace(/<[^>]*>/g, ' ').replace(/[*_#>`]/g, '').replace(/\s+/g, ' ').trim();
+/** Plain text that keeps its line breaks (the thesis's own sections and bullets; round 7: shown as labelled sections). */
+const plainLines = (x: string) => x.replace(/<\/(?:p|div|li|h\d)>|<br\s*\/?>/gi, '\n').split('\n').map(plain).filter(Boolean).join('\n');
 export function factsOf(r: AirtableRecord): CampaignFacts {
   const f = r.fields;
   return {
@@ -120,7 +122,7 @@ export function factsOf(r: AirtableRecord): CampaignFacts {
     reviewSubmitted: s(f[KF.reviewSubmitted]), autoApprove: s(f[KF.autoApprove]), processing: s(f[KF.processing]), workflowError: s(f[KF.workflowError]),
     engineStatus: s(f[KF.engineStatus]), engineMessage: s(f[KF.engineMessage]), skipBouncePause: f[KF.skipBouncePause] === true, bisonUrl: s(f[KF.bisonUrl]),
     created: s(f[KF.created]) || r.createdTime || '', statusModified: s(f[KF.statusModified]), updatedAt: s(f[KF.updatedAt]), startedAt: s(f[KF.startedAt]), completedAt: s(f[KF.completedAt]),
-    thesis: plain(s(f[KF.thesis])).slice(0, 1200), approach: s(f[KF.approach]), launchDate: s(f[KF.launchDate]).slice(0, 10), accountIds: ids(f[KF.emailAccounts]),
+    thesis: plainLines(s(f[KF.thesis])).slice(0, 4000), approach: s(f[KF.approach]), launchDate: s(f[KF.launchDate]).slice(0, 10), accountIds: ids(f[KF.emailAccounts]),
   };
 }
 export function listOf(r: AirtableRecord): ListInfo {
@@ -304,7 +306,7 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
       flag: group === 'live' && c.bounce > CAMPAIGN_LIMITS.pause ? 'pause' : group === 'live' && c.bounce > CAMPAIGN_LIMITS.watch ? 'watch' : null,
       planned: !!next && !PLAN_ENDED.has(next.state), steps, now: cur ? { key: cur.key, label: cur.label, note: cur.note, state: cur.state } : null,
       lastChange, needs, owner: needs[0]?.agent ?? null, listIds: c.listIds,
-      approach: c.approach, strategy: c.thesis.slice(0, 220), launchDate: c.launchDate, accounts: c.accountIds.length, sending: sendingOf(c.accountIds, inboxes),
+      approach: c.approach, strategy: c.thesis.replace(/\n+/g, ' ').slice(0, 220), launchDate: c.launchDate, accounts: c.accountIds.length, sending: sendingOf(c.accountIds, inboxes),
       section: sectionOf(group, c.stage), test: isTest(c.name),
       started: c.startedAt || c.launchDate, ended: group === 'done' ? endedAt(c) : '',
     };

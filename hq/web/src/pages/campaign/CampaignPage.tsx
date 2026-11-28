@@ -9,7 +9,7 @@
 // Copy: each email shown like an email (subject, body, then the signature the build adds), every
 // version of it, and what EmailBison gets (the spintax sequence fields) behind a toggle.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Readable } from '../../readable';
+import { Readable, ThesisView } from '../../readable';
 import { api, type AtlasTakeR5, type CampaignAccountB3, type CampaignCenterR2, type CampaignDetailB3, type CopyR2 } from '../../api';
 import { Avatar, BackLink, Card, cx, ErrorBox, go, Icon, PageSkeleton, Pill, StatusDot, timeAgo } from '../../ui';
 import { Bar, NEED, Steps } from './bits';
@@ -134,12 +134,13 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
       {t === 'plan' && (
         <div className="mt-3 space-y-3">
           {plan ? <PlanCard p={plan} onDone={load} /> : <Card className="p-4"><div className="text-sm text-muted">No Atlas plan on this campaign (it was made by hand or before Atlas planned campaigns).</div></Card>}
-          <Card className="space-y-2 p-4 text-[15px] text-fg-2">
-            <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+          <Card className="p-4 text-[15px] text-fg-2 sm:p-6">
+            <h3 className="text-[15px] font-semibold text-fg">Campaign thesis</h3>
+            <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1 text-sm">
               <span><span className="text-muted">Strategy: </span>{d.detail.approach || 'UNKNOWN'}</span>
               {d.detail.launchDate && <span><span className="text-muted">Planned launch: </span>{slash(d.detail.launchDate)}</span>}
             </div>
-            {d.detail.thesis ? <Clamp text={d.detail.thesis} /> : <p className="text-sm text-muted">No campaign thesis written yet.</p>}
+            {d.detail.thesis ? <ThesisView text={d.detail.thesis} className="mt-4" /> : <p className="mt-3 text-sm text-muted">No campaign thesis written yet.</p>}
           </Card>
           {d.next && <p className="text-sm text-fg-2">Next campaign: plan #{d.next.id}, <span className="font-medium">{d.next.label}</span> (started {slash(d.next.created)}).</p>}
         </div>
@@ -228,17 +229,6 @@ function AutomationLine({ a }: { a: AutomationR2 }) {
         {text && <span className={cx('break-words', !more && 'line-clamp-1')}>{text}</span>}
         {text.length > 90 && <button onClick={() => setMore(!more)} className="ml-1 text-xs font-semibold text-accent-ink hover:underline max-sm:-my-3 max-sm:inline-block max-sm:py-3">{more ? 'less' : 'more'}</button>}
       </div>
-    </div>
-  );
-}
-
-function Clamp({ text, lines = 6 }: { text: string; lines?: number }) {
-  const [open, setOpen] = useState(false);
-  const long = text.split('\n').length > lines || text.length > 600;
-  return (
-    <div>
-      <p className={cx('whitespace-pre-line text-sm leading-6', !open && long && 'line-clamp-6')}>{text}</p>
-      {long && <button onClick={() => setOpen(!open)} className="mt-1 text-sm font-semibold text-accent-ink hover:underline">{open ? 'Show less' : 'Show all'}</button>}
     </div>
   );
 }

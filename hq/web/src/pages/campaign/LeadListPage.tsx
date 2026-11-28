@@ -10,6 +10,8 @@ import { api, type LeadListDetailR2 } from '../../api';
 import { BackLink, Card, cx, ErrorBox, ExtLink, go, Icon, PageSkeleton, Pill, SectionHeader, timeAgo } from '../../ui';
 import { ActionBar, AutomationStatus, num, slash, slashTime, Tabs } from './shared';
 import { ListCenterSection } from './CenterParity';
+import { FilterView } from './FilterView';
+import { Readable, ThesisView } from '../../readable';
 
 type Tab = 'overview' | 'source' | 'companies' | 'contacts' | 'verification' | 'enrichment' | 'qa';
 const TABS: { key: Tab; label: string }[] = [
@@ -82,12 +84,23 @@ export function LeadListPage({ id }: { id: string }) {
       )}
 
       {tab === 'source' && (
-        <div className="mt-4">
-          <Card className="p-4 text-sm text-fg-2">
-            <Row k="Targeting sentence (ICP)">{l.icp || <span className="text-warn">Not written yet (Lead List Center)</span>}</Row>
-            {l.thesis && <Row k="Campaign thesis"><span className="whitespace-pre-line">{l.thesis}</span></Row>}
-            <Row k="Company filters">{l.hasFilters ? l.filters : <span className="text-muted">Not generated yet</span>}</Row>
-            <Row k="TAM (free count)">{l.tam ? (l.tam.status === 'complete' && l.tam.count !== null ? `${num(l.tam.count)} companies match (checked ${slash(l.tam.checkedAt)})` : l.tam.status === 'requested' ? 'Counting…' : l.tam.message || l.tam.status) : 'Not checked'}</Row>
+        <div className="mt-4 space-y-3">
+          {/* Round 7 (Alex 2026-11-28): targeting, thesis and filters as short labelled rows with room between them. */}
+          <Card className="p-4 sm:p-6">
+            <h3 className="text-[15px] font-semibold text-fg">Targeting sentence (ICP)</h3>
+            {l.icp ? <Readable text={l.icp} className="mt-2 text-[15px] leading-[1.6] text-fg-2" /> : <p className="mt-2 text-[15px] text-warn">Not written yet (Lead List Center)</p>}
+          </Card>
+          {l.thesis && (
+            <Card className="p-4 sm:p-6">
+              <h3 className="mb-3 text-[15px] font-semibold text-fg">Campaign thesis</h3>
+              <ThesisView text={l.thesis} />
+            </Card>
+          )}
+          <Card className="p-4 sm:p-6">
+            <h3 className="mb-3 text-[15px] font-semibold text-fg">Company filters <span className="font-normal text-muted">· DiscoLike</span></h3>
+            {l.filtersJson !== undefined || !l.hasFilters
+              ? <FilterView json={l.filtersJson} kind="company" tam={l.tam} none="Not generated yet: press Generate filters." />
+              : <p className="break-words text-sm text-fg-2">{l.filters}</p>}
           </Card>
           {bar('source')}
         </div>
@@ -110,11 +123,17 @@ export function LeadListPage({ id }: { id: string }) {
       {tab === 'contacts' && (
         <div className="mt-4">
           <Card className="p-4 text-sm text-fg-2">
-            <Row k="Who to contact (Persona DNA)">{l.persona || <span className="text-muted">Not written</span>}</Row>
+            <Row k="Who to contact (Persona DNA)">{l.persona ? <Readable text={l.persona} className="leading-[1.6]" /> : <span className="text-muted">Not written</span>}</Row>
             <Row k="Contacts">{l.contact.good || l.contact.bad ? `${num(l.contact.good)} usable, ${num(l.contact.bad)} cut${l.contact.rate !== null ? ` (${l.contact.rate}% usable)` : ''}${l.contact.status ? ` · ${l.contact.status}` : ''}` : 'Not run yet'}</Row>
             <Row k="Contact sample approved">{l.contactApproved ? 'Yes' : 'No'}</Row>
             {l.contact.summary && <Row k="Summary"><span className="whitespace-pre-wrap">{l.contact.summary}</span></Row>}
           </Card>
+          {l.contactFiltersJson !== undefined && (
+            <Card className="mt-3 p-4 sm:p-6">
+              <h3 className="mb-3 text-[15px] font-semibold text-fg">Contact filters <span className="font-normal text-muted">· DiscoLike Contacts</span></h3>
+              <FilterView json={l.contactFiltersJson} kind="contact" none="None saved: Find contacts uses its defaults (5 people per company, email required)." />
+            </Card>
+          )}
           {bar('contacts')}
         </div>
       )}
