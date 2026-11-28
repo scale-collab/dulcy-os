@@ -58,7 +58,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const options = useMemo(() => clients.map((c) => ({ ...c, count: all.filter((d) => clientKey(d.client) === c.key).length })), [clients, all]);
   const mine = (d: Decision, k: string) => !k || clientKey(d.client) === k;
 
-  const picker = (onChange: (k: string) => void, value: string) => clients.length > 0 && <ClientPicker screen="decisions" value={value} options={options} onChange={onChange} />;
+  const picker = (onChange: (k: string) => void, value: string, opts = options) => clients.length > 0 && <ClientPicker screen="decisions" value={value} options={opts} onChange={onChange} />;
 
   if (error && !data) return <><PageTitle title="Decisions" /><ErrorBox error={error} retry={load} /></>;
   if (!data) return <><PageTitle title="Decisions" /><PageSkeleton kind={pile ? 'deck' : 'grid'} /></>;
@@ -118,6 +118,10 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const title = `${deck === 'all' ? 'All decisions' : deck}${client ? ` · ${clientName}` : ''}`;
   const back = <BackLink label="Piles" onClick={() => go('decisions')} />;
   const changeClient = (k: string) => go(`decisions/${deck}${k ? `/${k}` : ''}`);
+  // QA 11/28: inside a pile the client counts are that pile's cards (they counted every pile, so a client
+  // showing (1) in Replies could open an empty deck).
+  const pool = deck === 'all' ? all : (piles[deck] ?? []);
+  const deckOptions = clients.map((c) => ({ ...c, count: pool.filter((d) => clientKey(d.client) === c.key).length }));
 
   if (!current) {
     const any = stats.approved + stats.rejected + stats.skipped + stats.changes > 0;
@@ -217,7 +221,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   return (
     <div className="mx-auto max-w-2xl">
       <div className="flex flex-wrap items-center justify-between gap-3">{back}<span className="mb-3 text-sm font-semibold text-fg">{title}</span></div>
-      {clients.length > 0 && <div className="mb-3">{picker(changeClient, client ?? '')}</div>}
+      {clients.length > 0 && <div className="mb-3">{picker(changeClient, client ?? '', deckOptions)}</div>}
       <Progress done={done} total={total} />
       <DecisionDeckCard key={current.id} d={current} decide={decide} position={`${at + 1} of ${queue.length} left`} onMove={queue.length > 1 ? move : undefined} />
     </div>

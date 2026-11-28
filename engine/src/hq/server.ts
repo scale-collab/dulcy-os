@@ -131,6 +131,11 @@ export function clientIp(req: http.IncomingMessage): string {
   return String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
 }
 
+/** QA 11/28: a ?limit= for a SQL LIMIT: a whole number from 1 to max, else the default ("2.5" or "-5" answered 500). */
+export const limitParam = (v: string | null, def: number, max: number): number => {
+  const n = Math.trunc(Number(v));
+  return v !== null && v.trim() !== '' && Number.isFinite(n) && n >= 1 ? Math.min(max, n) : def;
+};
 /** CSRF: a write must come from a page on this same host. */
 export function sameOrigin(req: http.IncomingMessage): boolean {
   const origin = String(req.headers.origin ?? '');
@@ -815,7 +820,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (p === '/hq/api/team/conversations' && req.method === 'GET') {
         const a = url.searchParams.get('agent') ? agentByName(url.searchParams.get('agent')!) : null;
         if (url.searchParams.get('agent') && (!a || !canTalkTo(user, a))) { json(res, 404, { error: 'no such agent' }); return true; }
-        json(res, 200, { conversations: await agentConversations(db, user, { agent: a, limit: Number(url.searchParams.get('limit')) || 80 }) });
+        json(res, 200, { conversations: await agentConversations(db, user, { agent: a, limit: limitParam(url.searchParams.get('limit'), 80, 200) }) });
         return true;
       }
       m = p.match(/^\/hq\/api\/team\/conversations\/(ask|handoff|pass)-(\d{1,12})$/);
@@ -903,7 +908,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
 
       if (p === '/hq/api/reports' && req.method === 'GET') {
         const a = url.searchParams.get('agent') ? agentByName(url.searchParams.get('agent')!) : null;
-        json(res, 200, { reports: await reports(db, owner, a, Math.min(50, Number(url.searchParams.get('limit')) || 20)) });
+        json(res, 200, { reports: await reports(db, owner, a, limitParam(url.searchParams.get('limit'), 20, 50)) });
         return true;
       }
       m = p.match(/^\/hq\/api\/reports\/(\d+)$/);

@@ -16,8 +16,12 @@ const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x);
 export function readPeriod(fallback: SalesPeriodKey): PeriodState {
   const q = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
   const k = q.get('period') as SalesPeriodKey | null;
-  return { key: k && KEYS.includes(k) ? k : fallback, from: isDay(q.get('from') ?? '') ? q.get('from')! : '', to: isDay(q.get('to') ?? '') ? q.get('to')! : '' };
+  const from = isDay(q.get('from') ?? '') ? q.get('from')! : ''; const to = isDay(q.get('to') ?? '') ? q.get('to')! : '';
+  // "Custom" with no dates yet (a refresh after tapping Custom) opens on the default period.
+  return { key: k && KEYS.includes(k) && (k !== 'custom' || (from && to)) ? k : fallback, from, to };
 }
+/** QA 11/28: a Custom period is only read once both dates are picked (the server answers 400 without them). */
+export const periodReady = (p: PeriodState) => p.key !== 'custom' || (isDay(p.from) && isDay(p.to));
 export const periodQuery = (p: PeriodState) => `period=${p.key}${p.key === 'custom' && p.from && p.to ? `&from=${p.from}&to=${p.to}` : ''}`;
 export function savePeriod(p: PeriodState) {
   const base = window.location.hash.split('?')[0];

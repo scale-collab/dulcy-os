@@ -5,13 +5,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type SalesCapacityR3, type SalesCapacitySettings, type SalesInsights, type SalesNumbers as NumbersT, type SalesRate } from '../../api';
 import { Button, Card, cx, ErrorBox, ExtLink, Icon, PageSkeleton, SectionHeader, usd } from '../../ui';
-import { CompareChart, PeriodPicker, periodQuery, readPeriod, type PeriodState } from './period';
+import { CompareChart, PeriodPicker, periodQuery, periodReady, readPeriod, type PeriodState } from './period';
 
 export default function SalesNumbers({ ins, onSaved }: { ins: SalesInsights | null; onSaved: () => void }) {
   const [period, setPeriod] = useState<PeriodState>(() => readPeriod('month'));
   const [d, setD] = useState<NumbersT | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(() => {
+    if (!periodReady(period)) return;
     setError('');
     api<NumbersT>(`/sales/numbers?${periodQuery(period)}`).then(setD).catch((e) => setError(e.message));
   }, [period]);
