@@ -280,14 +280,17 @@ test('limits: 60 s per clip, size, format, turns per hour', { skip }, async () =
   assert.equal((await turn(alex, { seconds: undefined })).status, 400);
   assert.equal(openai.length, 0);
 
-  conf.voiceTurnsPerHour = 2;
+  conf.voiceTurnsPerHour = 3;
   assert.equal((await turn(alex)).status, 200);
   assert.equal((await turn(alex, { mime: 'audio/mp4' })).status, 200);
   assert.equal(openai[1].fileName, 'clip.mp4', 'iPhone Safari records mp4');
-  const third = await turn(alex);
-  assert.equal(third.status, 429);
-  assert.match(third.body.error, /2 voice turns this hour/);
-  assert.equal(openai.length, 2, 'the third clip is not sent');
+  // HQ web sends 16 kHz 16-bit mono WAV since round 7 (one open mic per call): a full 60 s clip fits.
+  assert.equal((await turn(alex, { mime: 'audio/wav', audio: clip(60 * 32_000 + 44), seconds: 60 })).status, 200);
+  assert.deepEqual([openai[2].fileName, openai[2].fileType], ['clip.wav', 'audio/wav']);
+  const fourth = await turn(alex);
+  assert.equal(fourth.status, 429);
+  assert.match(fourth.body.error, /3 voice turns this hour/);
+  assert.equal(openai.length, 3, 'the fourth clip is not sent');
   const josh = await login('josh@dulcy.io', JOSH_PW);
   assert.equal((await turn(josh, { agent: 'Echo' })).status, 200, 'the limit is per person');
 });

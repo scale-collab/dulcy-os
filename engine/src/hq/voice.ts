@@ -28,8 +28,13 @@ export function voiceProvider(cfg: Config, fetchImpl?: typeof fetch): VoiceProvi
   return createOpenAIClient({ apiKey: cfg.openAiApiKey, model: cfg.openAiModel, baseUrl: cfg.openAiBaseUrl, fetchImpl, timeoutMs: 60_000 });
 }
 
-/** Clip formats the recorder makes (Chrome/Firefox: webm or ogg with Opus; iPhone Safari: mp4/AAC) → file name OpenAI reads. */
+/**
+ * Clip formats → the file name OpenAI reads. HQ web sends WAV (16 kHz, 16-bit mono: 32 KB a second) since
+ * 2026-11-28 (round 7 fix: one open mic per call on iPhone, no recorder per turn); the recorder formats
+ * (Chrome/Firefox: webm or ogg with Opus; iPhone Safari: mp4/AAC) stay accepted.
+ */
 export const CLIP_TYPES: Record<string, string> = {
+  'audio/wav': 'clip.wav', 'audio/x-wav': 'clip.wav', 'audio/wave': 'clip.wav',
   'audio/webm': 'clip.webm', 'audio/ogg': 'clip.ogg', 'audio/mp4': 'clip.mp4', 'audio/x-m4a': 'clip.m4a', 'audio/m4a': 'clip.m4a', 'audio/mpeg': 'clip.mp3',
 };
 /** Bytes per second a clip may use (generous: 320 kbps), so a 60 s clip is at most ~2.4 MB. */
@@ -155,7 +160,7 @@ export async function planTurn(db: Db, cfg: Config, user: HqUser, b: any): Promi
   }
   const mime = String(b?.mime ?? '').split(';')[0].trim().toLowerCase();
   const fileName = CLIP_TYPES[mime];
-  if (!fileName) return { status: 415, error: 'That recording format is not supported (webm, ogg or mp4 audio).' };
+  if (!fileName) return { status: 415, error: 'That recording format is not supported (wav, webm, ogg or mp4 audio).' };
   const seconds = Number(b?.seconds);
   if (!Number.isFinite(seconds) || seconds <= 0) return { status: 400, error: 'clip length missing' };
   if (seconds > cfg.voiceMaxSeconds + 1) return { status: 413, error: `A clip can be at most ${cfg.voiceMaxSeconds} seconds.` };
