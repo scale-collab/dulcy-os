@@ -598,10 +598,18 @@ export interface SendingBoxR2 {
 }
 export interface PlanR2 {
   id: number; client: string; clientKey: string; state: string; label: string; campaignName: string; campaignRec: string; leadListRec: string; error: string;
-  copyState: string; copyRound: number; created: string; updated: string; ended: boolean; waiting: '' | 'plan' | 'contacts' | 'copy'; decisionRec: string;
+  copyState: string; copyRound: number; created: string; updated: string; ended: boolean; waiting: '' | 'plan' | 'contacts' | 'size' | 'copy'; decisionRec: string;
   move: string; why: string; thesis: string; questions: string[]; actions: ActionR2[];
+  /** SOP list ladder (2026-11-28): "Goal: as many as possible (proven audience)" / "Goal: 2,000+ (new industry test)". */
+  goal?: string; ladder?: LadderR2 | null;
   /** Round 6: Alex's New campaign brief and his latest Request changes note on the plan. */
   brief?: string; changes?: string;
+}
+/** The SOP list ladder (engine leadlist/ladder.ts LadderView): 1,000 → 4,000 → 10,000 (→ 20,000 → TAM for a proven audience). */
+export interface LadderR2 {
+  goal: string; type: 'max' | 'test'; goalLeads: number | null; capacity: number | null; tam: number | null;
+  rung: number; rungNo: number; rungsPlanned: number[]; companies: number; usable: number; leads: number; yieldPerCompany: number | null;
+  rungs: { companies: number; usable: number; leads: number; yield: number | null; at: string }[]; note: string; flag: string; ended: string; asked: number | null; status: string;
 }
 export interface PlansR2 { plans: PlanR2[]; atlasOn: boolean; planDryRun: boolean; canAct: boolean; readAt: string }
 export interface AutomationR2 { engineAction: string; engineStatus: string; engineMessage: string; processing: string; locked: boolean; topupStatus?: string; topupMessage?: string; workflowMessage?: string; error?: string }
@@ -627,6 +635,8 @@ export interface LeadListDetailR2 {
     tam: { status: string; count: number | null; message: string; checkedAt: string; note?: string } | null; sheet: string; campaigns: { id: string; name: string }[]; automation: AutomationR2; added: string;
   };
   next: string; actions: ActionR2[]; history: CampaignDetailB3['history']; activity: CampaignDetailB3['activity']; canAct: boolean; readAt: string;
+  /** The SOP list ladder of the plan behind this list (null = a list made by hand). */
+  ladder?: LadderR2 | null;
 }
 
 /* ---------- Today, round 2 (2026-11-27): campaigns by how they are doing, the weekly scorecard, agents' 24 h ---------- */

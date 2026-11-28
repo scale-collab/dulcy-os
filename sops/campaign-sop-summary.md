@@ -90,5 +90,5 @@ Rules in `rules/RULES.md` win where they differ. The conflicts are listed at the
 | Variants | 3–5 drafts, ship one | 2–3 labelled variants to test |
 | CTA | no "book a call" | a meeting is OK as a clear next step |
 | Daily caps | 2,500–10,000 | inboxes × per-inbox limit |
-| Scaling | 100 → 1k → 4k → 10k | the size Alex authorised; default 3,000 |
+| Scaling | 100 → 1k → 4k → 10k | the same ladder, measured yield between rungs (+ 20k → TAM for a proven audience); goal: as many as possible for a top-off, 2,000+ for a test, never under 2,000 unless the TAM is smaller (Alex, 2026-11-28) |
 | Next-campaign metric | email-to-lead vs agency average | interested ≥15% of replies |

@@ -284,6 +284,9 @@ ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS launch_tries INT NOT NULL DE
 -- optional) and his "Request changes" notes on approval 1 (Atlas re-plans with them, one round each).
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS brief TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS plan_feedback TEXT;
+-- The SOP list ladder (Alex, 2026-11-28): goal type, current rung, every measured rung (yield), the end
+-- reason and any shortfall flag (leadlist/ladder.ts LadderState). Null = a plan before approval 1.
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS ladder JSONB;
 
 -- ---------- Dulcy HQ (the private web app), 2026-11-25 ----------
 -- Logins. Passwords are scrypt hashes (never stored or printed in clear). role: owner | member.
