@@ -126,7 +126,7 @@ function NoDraftList({ rows }: { rows: InboxRow[] }) {
             <li key={r.id}>
               <button onClick={() => go(`thread/${r.id}`)} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-hover sm:px-5">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[15px] font-medium text-fg">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</div>
+                  <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-[15px] font-medium text-fg">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</span>{r.echoFailed && <Pill tone="bad" icon="alert">Echo couldn't draft</Pill>}{r.untracked && <Pill tone="info">Untracked</Pill>}</div>
                   <div className="mt-0.5 truncate text-sm text-muted">{r.client} · {r.summary.said}{r.echoNote ? ` · ${r.echoNote}` : ''}</div>
                 </div>
                 <span className={cx('tabular shrink-0 text-xs', r.at && Date.now() - Date.parse(r.at) > 3_600_000 ? 'font-semibold text-warn' : 'text-muted')}>{timeAgo(r.at)}</span>
@@ -135,7 +135,7 @@ function NoDraftList({ rows }: { rows: InboxRow[] }) {
           ))}
         </ul>
       </Card>
-      {rows.length > 20 && <p className="mt-2 text-xs text-muted">And {rows.length - 20} more: see them in All conversations → No draft yet.</p>}
+      {rows.length > 20 && <p className="mt-2 text-xs text-muted">And {rows.length - 20} more: see them in All conversations → Everything → No draft yet.</p>}
     </section>
   );
 }
@@ -224,7 +224,7 @@ function QueueItem({ r, owner, remaining, next, onSent, onSkip, onLater, onGone,
           <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-5"><SummaryBox r={r} /></div>
         </Card>
 
-        {r.home && <p className="rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">{r.home === 'no-client' ? 'This reply matched no client. Answer it if you can, and tell Alex which client it belongs to.' : 'This reply has no campaign. It still needs an answer; tell Alex if it looks wrong.'}</p>}
+        {r.home === 'no-client' && <p className="rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">This reply matched no client. Answer it if you can, and tell Alex which client it belongs to.</p>}
         {error && <ErrorBox error={error} retry={load} />}
         {!t && !error && <PageSkeleton kind="deck" />}
 

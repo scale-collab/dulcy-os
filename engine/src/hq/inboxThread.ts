@@ -16,7 +16,7 @@ import { DECISIONS, DF } from '../decisions/fields.js';
 import { val } from '../agents/emailsFields.js';
 import { draftEvents, draftVersions, recentAsks, type DraftEvent } from './draftHistory.js';
 import { replierDetail, replierModeOf, type ReplierMode } from './replier.js';
-import { REWRITE_LIMITS, QUICK_ASKS } from './inboxRewrite.js';
+import { REWRITE_LIMITS, REWRITE_HOUR_MS, QUICK_ASKS } from './inboxRewrite.js';
 import type { ThreadMsg } from './thread.js';
 import type { threadDetail } from './inbox.js';
 
@@ -113,12 +113,13 @@ export function appliedSettings(rep: Awaited<ReturnType<typeof replierDetail>> |
 export async function threadExtras(c: { at: HqAirtable; db: Db; cfg: Config }, t: Detail, user: HqUser) {
   const id = t.row.id;
   const owner = user.role === 'owner';
-  const [events, decisions, rep, active, asksToday] = await Promise.all([
+  const [events, decisions, rep, active, asksToday, asksHour] = await Promise.all([
     draftEvents(c.db, id),
     decisionTrail(c.at, id).catch(() => [] as Awaited<ReturnType<typeof decisionTrail>>),
     /^rec[A-Za-z0-9]{14}$/.test(t.row.wsRec) ? replierDetail({ at: c.at, db: c.db, cfg: c.cfg }, t.row.wsRec, owner).catch(() => null) : Promise.resolve(null),
     c.db.query(`SELECT id, dry_run FROM jobs WHERE record_id = $1 AND kind IN ('sean.draft','sean.followup') AND status IN ('queued','running') ORDER BY id DESC LIMIT 1`, [id]),
     recentAsks(c.db, { rec: id, ms: 86_400_000 }),
+    recentAsks(c.db, { by: user.name, ms: REWRITE_HOUR_MS }),
   ]);
   const engine = { senderLive: c.cfg.replySenderOn && (!c.cfg.dryRun || c.cfg.liveStages.includes('reply.send')), autoOn: c.cfg.seanAutoSendOn };
   const mode: ReplierMode | null = rep ? { ...replierModeOf(rep.found, rep.values, rep.summaries, engine), clientId: rep.client.id, clientName: rep.client.name } : null;
@@ -139,6 +140,8 @@ export async function threadExtras(c: { at: HqAirtable; db: Db; cfg: Config }, t
       busy: active.rows.length > 0, busyDryRun: active.rows[0]?.dry_run === true,
       live: !c.cfg.dryRun || c.cfg.liveStages.includes(stage),
       left: Math.max(0, REWRITE_LIMITS.perThreadPerDay - asksToday),
+      // Alex 2026-11-28: 5 per conversation per day and 30 per person per hour.
+      leftThisHour: Math.max(0, REWRITE_LIMITS.perPersonPerHour - asksHour), perDay: REWRITE_LIMITS.perThreadPerDay, perHour: REWRITE_LIMITS.perPersonPerHour,
       last: lastAsk ? { ask: lastAsk.ask, by: lastAsk.who, at: lastAsk.at, outcome: lastOutcome ? (lastOutcome.kind === 'rewrite_done' ? 'done' : 'failed') : (active.rows.length ? 'working' : 'unknown'), note: lastOutcome?.kind === 'rewrite_failed' ? lastOutcome.text : '' } : null,
       quick: Object.entries(QUICK_ASKS).map(([key, q]) => ({ key, label: q.label })),
     },

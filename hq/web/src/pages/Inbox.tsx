@@ -15,22 +15,35 @@ import { ClientPicker } from '../clientPicker';
 import { Avatar, BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, PageSkeleton, PageTitle, Pill, setCount, showToast, timeAgo } from '../ui';
 import { useLive } from '../live';
 import { Queue } from './inbox/Queue';
-import { Conversation, DetailsCard, HistoryCard, HomePill, INBOX_FACE, PriorityPill, STATUS_LABEL, SettingsCard, SummaryBox, TrailCard, plural } from './inbox/parts';
+import { CATEGORY_LABEL, Conversation, DetailsCard, HistoryCard, HomePill, INBOX_FACE, PriorityPill, STATUS_LABEL, SettingsCard, SummaryBox, TrailCard, plural } from './inbox/parts';
 import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
 
-/** The full view's status filter (a dropdown), in order; the client hub uses the same keys. */
+/**
+ * The full view's filter (a dropdown): Alex's categories (2026-11-28, like the Airtable Inbox tabs), each thread in
+ * exactly one, then Unsorted (no client could be determined) and Everything. The client hub uses the same keys.
+ */
 export const INBOX_TABS: { key: InboxFilter; label: string; short: string; empty: string; indent?: boolean }[] = [
-  { key: 'needs', label: 'Needs reply', short: 'Needs reply', empty: 'No reply is waiting for anyone.' },
-  { key: 'approve', label: 'Draft ready', short: 'Draft ready', empty: 'Nothing waiting for your OK. New drafts land here.', indent: true },
-  { key: 'nodraft', label: 'No draft yet', short: 'No draft', empty: 'Every reply that needs an answer has a draft.', indent: true },
-  { key: 'waiting', label: 'Waiting on prospect', short: 'Waiting', empty: 'No threads where we wrote last with a follow-up planned.' },
-  { key: 'booked', label: 'Meeting booked', short: 'Booked', empty: 'No meetings booked in the last 60 days.' },
-  { key: 'handed', label: 'Handed to client', short: 'Handed', empty: 'No threads handed to a client in the last 30 days.' },
-  { key: 'closed', label: 'Closed', short: 'Closed', empty: 'Nothing skipped or lost in the last 30 days.' },
-  { key: 'unsorted', label: 'Unsorted (needs a home)', short: 'Unsorted', empty: 'Every conversation has a client and a campaign.' },
+  { key: 'meeting', label: 'Meeting requested', short: 'Meeting', empty: 'Nobody is asking for a meeting right now. A request is not a booking: booked ones are in Won.' },
+  { key: 'interested', label: 'Interested', short: 'Interested', empty: 'No interested replies, questions or objections in this view.' },
+  { key: 'new', label: 'New replies', short: 'New', empty: 'No other new replies (untracked replies to a client land here too).' },
+  { key: 'followups', label: 'Follow-ups', short: 'Follow-ups', empty: 'No threads where we wrote last with a follow-up planned.' },
+  { key: 'won', label: 'Won', short: 'Won', empty: 'No meetings booked in the last 60 days.' },
+  { key: 'lost', label: 'Lost', short: 'Lost', empty: 'Nothing lost or skipped in the last 30 days.' },
+  { key: 'unsorted', label: 'Unsorted (no client)', short: 'Unsorted', empty: 'Every conversation has a client.' },
   { key: 'all', label: 'Everything', short: 'All', empty: 'No conversations in this view.' },
 ];
-const isFilter = (t?: string): t is InboxFilter => INBOX_TABS.some((x) => x.key === t);
+/** Older links (#/inbox/needs, #/inbox/approve …) still open: the statuses before the categories. */
+const OLD_TABS: { key: InboxFilter; label: string; short: string; empty: string }[] = [
+  { key: 'needs', label: 'Needs reply (older view)', short: 'Needs reply', empty: 'No reply is waiting for anyone.' },
+  { key: 'approve', label: 'Draft ready (older view)', short: 'Draft ready', empty: 'Nothing waiting for your OK.' },
+  { key: 'nodraft', label: 'No draft yet (older view)', short: 'No draft', empty: 'Every reply that needs an answer has a draft.' },
+  { key: 'waiting', label: 'Waiting on prospect (older view)', short: 'Waiting', empty: 'Nothing waiting on a prospect.' },
+  { key: 'booked', label: 'Meeting booked (older view)', short: 'Booked', empty: 'No meetings booked in the last 60 days.' },
+  { key: 'handed', label: 'Handed to client (older view)', short: 'Handed', empty: 'No threads handed to a client in the last 30 days.' },
+  { key: 'closed', label: 'Closed (older view)', short: 'Closed', empty: 'Nothing skipped or lost in the last 30 days.' },
+];
+const isFilter = (t?: string): t is InboxFilter => INBOX_TABS.some((x) => x.key === t) || OLD_TABS.some((x) => x.key === t);
+const CATEGORY_KEYS = ['meeting', 'interested', 'new', 'followups', 'won', 'lost'] as const;
 const WHENS: { key: InboxWhen; label: string }[] = [{ key: '', label: 'Any time' }, { key: 'today', label: 'Today (New York)' }, { key: '7d', label: 'Last 7 days' }, { key: '30d', label: 'Last 30 days' }];
 
 /** Problem → Data → Fix, one or two short lines each. */
@@ -60,7 +73,7 @@ const saveMode = (m: Mode) => { try { localStorage.setItem(MODE_KEY, m); } catch
 export const defaultMode = (user?: User): Mode => savedMode() || (!user || user.role !== 'owner' || viewingAsMember() ? 'queue' : 'full');
 
 function ModeSwitch({ mode }: { mode: Mode }) {
-  const pick = (m: Mode) => { saveMode(m); go(m === 'queue' ? 'inbox/queue' : 'inbox/needs'); };
+  const pick = (m: Mode) => { saveMode(m); go(m === 'queue' ? 'inbox/queue' : 'inbox/all'); };
   return (
     <div role="radiogroup" aria-label="Inbox view" className="inline-grid grid-cols-2 gap-1 rounded-xl border border-line bg-sunken p-1">
       {([['queue', 'One at a time', 'target'], ['full', 'All conversations', 'list']] as const).map(([m, label, icon]) => (
@@ -78,7 +91,7 @@ export default function Inbox({ tab, client, user }: { tab?: string; client?: st
   const owner = user?.role === 'owner' && !viewingAsMember();
   const mode: Mode = tab === 'queue' ? 'queue' : !tab ? defaultMode(user) : 'full';
   const links = tab === 'links';
-  const t: InboxFilter = tab === 'skipped' ? 'closed' : isFilter(tab) ? tab : 'needs';
+  const t: InboxFilter = tab === 'skipped' ? 'lost' : isFilter(tab) ? tab : 'all';
   if (mode === 'queue') {
     return (
       <div>
@@ -99,6 +112,8 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
   const [q, setQ] = useState('');
   const [search, setSearch] = useState('');
   const [when, setWhen] = useState<InboxWhen>(() => { try { return (localStorage.getItem('hq.inbox.when') ?? '') as InboxWhen; } catch { return ''; } });
+  // "No draft yet" is a flag inside every category (Alex 2026-11-28): this narrows the category to those.
+  const [noDraftOnly, setNoDraftOnly] = useState(false);
   const key = fixedClient?.key ?? client;
   // Only the newest request may fill the list: a filter change on page 3 asks twice (page 3, then page 1)
   // and typing a search asks per pause, so a slower older answer could land last and show the wrong list.
@@ -106,20 +121,29 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
   const load = useCallback((refresh = false) => {
     const mine = ++seq.current;
     setBusy(true); setError('');
-    const qs = new URLSearchParams({ tab, page: String(page), ...(key ? { client: key } : {}), ...(search ? { q: search } : {}), ...(when ? { when } : {}), ...(refresh ? { refresh: '1' } : {}) });
+    const qs = new URLSearchParams({ tab, page: String(page), ...(key ? { client: key } : {}), ...(search ? { q: search } : {}), ...(when ? { when } : {}), ...(noDraftOnly ? { nodraft: '1' } : {}), ...(refresh ? { refresh: '1' } : {}) });
     api<InboxList>(`/inbox?${qs}`).then((x) => { if (mine !== seq.current) return; setD(x); if (!key && !when) setCount('inbox', x.counts.approve); })
       .catch((e) => { if (mine === seq.current) setError(e.message); }).finally(() => { if (mine === seq.current) setBusy(false); });
-  }, [tab, page, key, search, when]);
+  }, [tab, page, key, search, when, noDraftOnly]);
   useEffect(() => load(), [load]);
   useLive(['inbox'], load, { delayMs: 1_000 });
-  useEffect(() => setPage(1), [tab, key, search, when]);
+  useEffect(() => setPage(1), [tab, key, search, when, noDraftOnly]);
   useEffect(() => { const h = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(h); }, [q]);
   const pickWhen = (w: InboxWhen) => { setWhen(w); try { if (w) localStorage.setItem('hq.inbox.when', w); else localStorage.removeItem('hq.inbox.when'); } catch { /* private window */ } };
 
-  const info = INBOX_TABS.find((x) => x.key === tab) ?? INBOX_TABS[0];
+  const oldTab = OLD_TABS.find((x) => x.key === tab);
+  const info = INBOX_TABS.find((x) => x.key === tab) ?? oldTab ?? INBOX_TABS[INBOX_TABS.length - 1];
   const here = d?.replierClients.find((c) => c.key === key);
   const needs = d ? d.counts.approve + d.counts.nodraft : 0;
-  const countOf = (k: InboxFilter) => !d ? undefined : k === 'needs' ? needs : k === 'unsorted' ? d.unsorted.total : k === 'all' ? d.check.total : d.counts[k];
+  const noDraftTotal = d ? Object.values(d.noDraftBy ?? {}).reduce((n, x) => n + x, 0) : 0;
+  const countOf = (k: InboxFilter): number | undefined => {
+    if (!d) return undefined;
+    if (k === 'all') return d.check.total;
+    if (k === 'needs') return needs;
+    if (k in (d.categories ?? {})) return d.categories[k as keyof InboxList['categories']];
+    return d.counts[k as keyof InboxList['counts']];
+  };
+  const noDraftIn = d ? (tab === 'all' ? noDraftTotal : (d.noDraftBy?.[tab as keyof InboxList['noDraftBy']] ?? (tab === 'nodraft' || tab === 'needs' ? d.counts.nodraft : 0))) : 0;
   // Client dropdown: active clients, then "Inactive clients" and "No client" when they have threads (nothing is lost).
   const clientOptions = d ? [
     ...d.clients.filter((c) => c.active && c.key !== '_none').map((c) => ({ key: c.key, name: c.name, count: c.count })),
@@ -138,17 +162,30 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
       {fixedClient && here && <div className="mb-3 flex justify-end"><ReplierLinks clients={[]} current={here} /></div>}
 
       {/* Filters: dropdowns (RULES 2026-11-27), then search. */}
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,15rem)_minmax(0,16rem)_minmax(0,12rem)_1fr] sm:items-center">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,15rem)_minmax(0,12rem)_minmax(0,14rem)_minmax(0,11rem)_1fr] sm:items-center">
         <label className="relative inline-flex min-h-10 items-center">
-          <span className="sr-only">Status</span>
+          <span className="sr-only">Category</span>
           <Icon name="inbox" size={16} className="pointer-events-none absolute left-3 text-muted" />
           <select value={links ? 'links' : tab} onChange={(e) => route(e.target.value as InboxFilter | 'links', client)}
             className="min-h-10 w-full appearance-none rounded-xl border border-line bg-surface py-2 pl-9 pr-9 text-sm font-medium text-fg focus:outline-none focus:ring-2 focus:ring-accent">
-            {INBOX_TABS.map((x) => <option key={x.key} value={x.key}>{x.indent ? '   · ' : ''}{x.label}{countOf(x.key) !== undefined ? ` (${countOf(x.key)})` : ''}</option>)}
+            {INBOX_TABS.map((x) => <option key={x.key} value={x.key}>{x.label}{countOf(x.key) !== undefined ? ` (${countOf(x.key)})` : ''}</option>)}
+            {oldTab && <option value={oldTab.key}>{oldTab.label}{countOf(oldTab.key) !== undefined ? ` (${countOf(oldTab.key)})` : ''}</option>}
             {!fixedClient && d && d.linkDrafts > 0 && <option value="links">Old drafts with a link ({d.linkDrafts})</option>}
           </select>
           <Icon name="chevron-down" size={16} className="pointer-events-none absolute right-3 text-muted" />
         </label>
+        {!links && (
+          <label className="relative inline-flex min-h-10 items-center">
+            <span className="sr-only">Draft</span>
+            <Icon name="sparkles" size={16} className="pointer-events-none absolute left-3 text-muted" />
+            <select value={noDraftOnly ? 'nodraft' : ''} onChange={(e) => setNoDraftOnly(e.target.value === 'nodraft')}
+              className={cx('min-h-10 w-full appearance-none rounded-xl border bg-surface py-2 pl-9 pr-9 text-sm font-medium text-fg focus:outline-none focus:ring-2 focus:ring-accent', noDraftOnly ? 'border-accent' : 'border-line')}>
+              <option value="">Any draft</option>
+              <option value="nodraft">No draft yet{d ? ` (${noDraftIn})` : ''}</option>
+            </select>
+            <Icon name="chevron-down" size={16} className="pointer-events-none absolute right-3 text-muted" />
+          </label>
+        )}
         {!fixedClient && <ClientPicker screen="inbox" value={client} options={clientOptions} onChange={(k) => route(tab, k)} allLabel="All clients" className="[&_select]:sm:w-full" />}
         <label className="relative inline-flex min-h-10 items-center">
           <span className="sr-only">Date</span>
@@ -170,7 +207,7 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
         )}
       </div>
 
-      {d && !links && <CountsLine d={d} onUnsorted={() => route('unsorted', client)} />}
+      {d && !links && <CountsLine d={d} onUnsorted={() => route('unsorted', client)} onNoDraft={() => setNoDraftOnly(true)} />}
 
       {links ? <LinkDraftsPanel client={key} /> : (
         <>
@@ -182,9 +219,11 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
               <Card className="mt-4 overflow-hidden p-0">
                 {d.rows.length ? (
                   <ul className="divide-y divide-line">
-                    {d.rows.map((r) => <Row key={r.id} r={r} showClient={!fixedClient && !client} showStatus={tab === 'needs' || tab === 'unsorted' || tab === 'all'} />)}
+                    {d.rows.map((r) => <Row key={r.id} r={r} showClient={!fixedClient && !client} showCategory={tab === 'all' || !!oldTab} />)}
                   </ul>
-                ) : <Empty icon={tab === 'needs' || tab === 'approve' ? 'check' : 'inbox'} tone={(tab === 'needs' || tab === 'approve') && !search ? 'good' : 'plain'} title={search ? 'No match' : tab === 'needs' ? (d.truncated ? 'Nothing in this read' : 'All caught up') : `Nothing in ${info.label}`} sub={search ? `Nothing in ${info.label} matches "${search}".` : info.empty} />}
+                ) : <Empty icon={noDraftOnly || tab === 'needs' || tab === 'approve' ? 'check' : 'inbox'} tone={(noDraftOnly || tab === 'needs' || tab === 'approve') && !search ? 'good' : 'plain'}
+                  title={search ? 'No match' : noDraftOnly ? 'Every reply here has a draft' : tab === 'needs' ? (d.truncated ? 'Nothing in this read' : 'All caught up') : `Nothing in ${info.label}`}
+                  sub={search ? `Nothing in ${info.label} matches "${search}".` : noDraftOnly ? `No reply in ${info.label} is waiting for Echo's draft.` : info.empty} />}
               </Card>
               {d.pages > 1 && (
                 <div className="mt-3 flex items-center justify-between gap-2 text-sm text-muted">
@@ -202,19 +241,21 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
   );
 }
 
-/** The counts that add up: every conversation is in exactly one status; Unsorted ones are counted inside them. */
-function CountsLine({ d, onUnsorted }: { d: InboxList; onUnsorted: () => void }) {
-  const parts: [string, number][] = [['Needs reply', d.counts.approve + d.counts.nodraft], ['Waiting', d.counts.waiting], ['Booked', d.counts.booked], ['Handed', d.counts.handed], ['Closed', d.counts.closed]];
+/** The counts that add up: every conversation is in exactly one category, Unsorted is its own box (Alex 2026-11-28). */
+function CountsLine({ d, onUnsorted, onNoDraft }: { d: InboxList; onUnsorted: () => void; onNoDraft: () => void }) {
+  const parts: [string, number][] = [...CATEGORY_KEYS.map((k) => [CATEGORY_LABEL[k], d.categories?.[k] ?? 0] as [string, number]), ['Unsorted', d.categories?.unsorted ?? 0]];
+  const noDraft = Object.values(d.noDraftBy ?? {}).reduce((n, x) => n + x, 0);
   return (
     <div className="mt-4 space-y-2">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-sunken/70 px-4 py-2.5 text-sm text-fg-2">
         {parts.map(([label, n], i) => <span key={label} className="whitespace-nowrap">{i > 0 && <span className="pr-2 text-faint">+</span>}{label} <b className="tabular text-fg">{n}</b></span>)}
         <span className="whitespace-nowrap"><span className="pr-2 text-faint">=</span><b className="tabular text-fg">{d.check.total}</b> conversations</span>
         {d.check.ok ? <span className="inline-flex items-center gap-1 text-good"><Icon name="check" size={14} />all accounted for</span> : <span className="font-semibold text-bad">counts do not add up ({d.check.sum} of {d.check.total}): tell Riley</span>}
+        {noDraft > 0 && <button onClick={onNoDraft} className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded-lg px-1.5 font-medium text-accent-ink underline-offset-2 hover:underline">· {noDraft} with no draft yet</button>}
       </p>
       {d.unsorted.total > 0 && (
         <div className="flex flex-col gap-2 rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-fg-2"><b className="text-warn">{plural(d.unsorted.total, 'conversation needs', 'conversations need')} a home</b> (counted above): {[d.unsorted.noClient && `${d.unsorted.noClient} matched no client`, d.unsorted.noCampaign && `${d.unsorted.noCampaign} with no campaign`].filter(Boolean).join(', ')}.</span>
+          <span className="text-fg-2"><b className="text-warn">Unsorted: {plural(d.unsorted.total, 'conversation', 'conversations')}</b> where no client could be determined (the workspace is not in Workspaces). Tell Alex where {d.unsorted.total === 1 ? 'it belongs' : 'they belong'}.</span>
           {d.tab !== 'unsorted' && <Button onClick={onUnsorted} icon="folder" className="min-h-10 shrink-0 px-3 text-sm">Show Unsorted</Button>}
         </div>
       )}
@@ -259,12 +300,14 @@ function RowPills({ r }: { r: InboxRow }) {
       {r.booksAt && <Pill tone="accent" icon="calendar">Books {r.booksAt}</Pill>}
       {r.bookedLine && <Pill tone="good" icon="calendar">{r.bookedLine}</Pill>}
       {r.gap && !r.pressed && <Pill tone="warn">Needs a fact</Pill>}
+      {r.untracked && <Pill tone="info">Untracked reply</Pill>}
+      {r.echoFailed && <Pill tone="bad" icon="alert">Echo couldn't draft</Pill>}
       <HomePill r={r} />
     </>
   );
 }
 
-function Row({ r, showClient, showStatus }: { r: InboxRow; showClient: boolean; showStatus: boolean }) {
+function Row({ r, showClient, showCategory }: { r: InboxRow; showClient: boolean; showCategory: boolean }) {
   const when = r.tab === 'waiting' ? (r.nextFollowUp ? `follow-up ${slashDate(r.nextFollowUp)}` : 'no date') : r.tab === 'booked' && r.bookedAt ? `booked ${slashDate(r.bookedAt)}` : timeAgo(r.at);
   return (
     <li>
@@ -275,7 +318,8 @@ function Row({ r, showClient, showStatus }: { r: InboxRow; showClient: boolean; 
             <span className={cx('tabular shrink-0 text-xs', r.tab === 'waiting' ? 'font-medium text-fg-2' : 'text-muted')} title={r.at ? nyDateTime(r.at) : undefined}>{when}</span>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {showStatus && r.tab && <Pill tone={r.tab === 'approve' || r.tab === 'nodraft' ? 'accent' : 'plain'}>{STATUS_LABEL[r.tab]}</Pill>}
+            {showCategory && r.category && <Pill tone={r.category === 'unsorted' ? 'warn' : 'plain'}>{CATEGORY_LABEL[r.category]}</Pill>}
+            {r.tab && <Pill tone={r.tab === 'approve' || r.tab === 'nodraft' ? 'accent' : 'plain'}>{STATUS_LABEL[r.tab]}</Pill>}
             {(r.tab === 'approve' || r.tab === 'nodraft') && <PriorityPill r={r} />}
             {showClient && <Pill>{r.client}</Pill>}
             <RowPills r={r} />
@@ -483,7 +527,8 @@ function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; 
 
   const status = r.tab === 'waiting' ? `We wrote last. Next follow-up ${t.dueAt ? nyDateTime(t.dueAt) : 'not set'}.`
     : r.tab === 'booked' ? `Booked${r.bookedAt ? ` ${slashDate(r.bookedAt)}` : ''}.` : r.tab === 'handed' ? 'The client handles this thread; Dulcy does not send here.'
-    : r.tab === 'closed' ? 'Closed: nothing more is sent.' : r.tab === 'nodraft' ? 'The prospect wrote and Echo has no draft yet: it shows here as soon as Echo writes one.' : r.state === 'Sent' ? `Sent${t.sentAt ? ` ${timeAgo(t.sentAt)}` : ''}.` : '';
+    : r.tab === 'closed' ? 'Closed: nothing more is sent.'
+    : r.tab === 'nodraft' ? (r.echoFailed ? 'Echo tried 3 times and stopped: answer it in EmailBison. Riley has the error.' : !r.echoDrafts ? 'A new reply Echo does not draft (not an interested type): read it and answer in EmailBison if it needs one.' : 'The prospect wrote and Echo has no draft yet: it shows here as soon as Echo writes one.') : r.state === 'Sent' ? `Sent${t.sentAt ? ` ${timeAgo(t.sentAt)}` : ''}.` : '';
   const timeline = t.timeline?.length ? t.timeline : (t.latest || r.theySaid) ? [{ who: 'them', name: r.prospect, email: r.email, at: r.at, body: t.latest || r.theySaid, quoted: '', kind: 'reply', step: null, stepFrom: null, latest: true } as ThreadMsg] : [];
 
   return (
@@ -495,6 +540,7 @@ function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; 
               <h1 className="break-words text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 <Pill>{r.client}</Pill>
+                {r.category && <Pill tone={r.category === 'unsorted' ? 'warn' : 'plain'}>{CATEGORY_LABEL[r.category]}</Pill>}
                 {r.tab && <Pill tone={r.tab === 'approve' || r.tab === 'nodraft' ? 'accent' : 'plain'}>{STATUS_LABEL[r.tab]}</Pill>}
                 {(r.tab === 'approve' || r.tab === 'nodraft') && <PriorityPill r={r} />}
                 {r.intent && <Pill tone="plain">{r.intent}</Pill>}

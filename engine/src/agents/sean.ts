@@ -4,9 +4,13 @@
 // threads that booked a meeting and the replies Alex approved before. The draft lands on the
 // reply's own Airtable row (Reply Queue: Approve / Send Edited) and in Slack (✅ = the same Approve).
 // Nothing is sent from here; the reply sender sends after approval.
+// Catch-up (Alex 2026-11-28): each run (every event and the at-least-hourly sweep) drafts every reply of the last
+// 14 days that has no draft yet, longest waiting first; a reply that fails is tried again next run, and after 3
+// failed runs Echo stops, the Inbox says "Echo couldn't draft: <reason>" and Riley is told (echoCatchUp.ts).
 import { z } from 'zod';
 import type { Stage } from '../stages/index.js';
-import { PermanentError } from '../errors.js';
+import { PermanentError, RetryableError } from '../errors.js';
+import { ECHO_MAX_TRIES, ReplyProblem, clearFailure, gaveUpKeys, hasDraftFor, isTransient, reasonOf, recordFailure, takeUnreported } from './echoCatchUp.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { createClaude } from '../providers/claude.js';
 import { EMAILS, EF, RA, INTENTS, SETTINGS, REPLY_LEARNING, waitingFormula, extraTypeOf, val, wsRecordOf } from './emailsFields.js';
@@ -136,13 +140,15 @@ export const seanDraftStage: Stage = async (ctx) => {
   const days = Number(ctx.job.input.days ?? cfg.seanDays) || 14;
   const max = Number(ctx.job.input.max ?? cfg.seanMaxPerRun) || 20;
 
-  const read = [...Object.values(EF), RA.clients, RA.wsRecord, RA.policy, RA.intent];
+  // State, draft and updated-at: the catch-up never drafts a reply whose row already holds a draft for it.
+  const read = [...Object.values(EF), RA.clients, RA.wsRecord, RA.policy, RA.intent, RA.state, RA.draft, RA.updatedAt];
   // "Have Echo redo it" (HQ): this one pending draft only, drafted again with two times.
   const redo = redoOf(ctx.job.input);
   // "Ask Echo to rewrite" (HQ Inbox): the person's request for this one draft ('' = the older link redo).
   const ask = redo ? askOf(ctx.job.input) : '';
   const jobId = Number(ctx.job.id) || null;
   let recs: Awaited<ReturnType<typeof at.list>>, todo: typeof recs;
+  let existing = 0, gaveUpCount = 0;
   if (redo) {
     const one = await at.get(EMAILS, redo, [...read, RA.state, RA.humanAction, RA.draft, RA.updatedAt, RA.ownership]);
     const why = one ? redoProblem(one.fields, 'reply') : 'the thread is gone';
@@ -153,19 +159,28 @@ export const seanDraftStage: Stage = async (ctx) => {
     const main = await at.list(EMAILS, waitingFormula(days), read, 200);
     const seen = new Set(main.map((r) => r.id));
     recs = [...main, ...(await at.list(EMAILS, waitingFormula(days, true), read, 200)).filter((r) => !seen.has(r.id))];
+    // Catch-up (Alex 2026-11-28): every reply of the window with no draft yet, the longest waiting first. Not again:
+    // one Echo handled (its run log), one whose row already has a draft for this message, one Echo gave up on (3 tries).
     const done = new Set((await ctx.db.query(`SELECT email_record || '|' || reply_at AS k FROM sean_drafts WHERE action <> 'dry_run'`)).rows.map((r: any) => String(r.k)));
-    todo = recs.filter((r) => !done.has(`${r.id}|${val(r.fields[EF.latestReplyAt])}`)).slice(0, max);
+    const gaveUp = await gaveUpKeys(ctx.db);
+    const open = recs.filter((r) => !done.has(`${r.id}|${val(r.fields[EF.latestReplyAt])}`) && !gaveUp.has(`${r.id}|${val(r.fields[EF.latestReplyAt])}`));
+    existing = open.filter((r) => hasDraftFor(r.fields, val(r.fields[EF.latestReplyAt]))).length;
+    gaveUpCount = recs.filter((r) => gaveUp.has(`${r.id}|${val(r.fields[EF.latestReplyAt])}`)).length;
+    todo = open.filter((r) => !hasDraftFor(r.fields, val(r.fields[EF.latestReplyAt])))
+      .sort((a, b) => val(a.fields[EF.latestReplyAt]).localeCompare(val(b.fields[EF.latestReplyAt]))).slice(0, max);
   }
-  if (!todo.length) return { message: `${recs.length} waiting replies, none new`, waiting: recs.length, drafted: 0 };
+  const already = `${existing ? `; ${existing} already had a draft` : ''}${gaveUpCount ? `; ${gaveUpCount} Echo gave up on (3 tries: shown in the Inbox)` : ''}`;
+  if (!todo.length) return { message: `${recs.length} waiting replies, none new${already}`, waiting: recs.length, drafted: 0, existing, gaveUp: gaveUpCount };
 
   const dir = cfg.knowledgeDir;
   const shared = sharedKnowledge(dir);
 
   const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const perClient = new Map<string, { block: string; booking: Booking; settings: ClientSettings }>();
-  const counts = { reply: 0, skip: 0, ask_alex: 0, auto: 0, noClientFile: 0, clientOff: 0, typeOff: 0 };
+  const counts = { reply: 0, skip: 0, ask_alex: 0, auto: 0, noClientFile: 0, clientOff: 0, typeOff: 0, failed: 0, gaveUp: 0 };
 
-  for (const r of todo) {
+  // One reply at a time; in a normal run one failing reply never stops the others (Echo catch-up, Alex 2026-11-28).
+  const draftOne = async (r: (typeof todo)[number]): Promise<void> => {
     const f = r.fields;
     const replyAt = val(f[EF.latestReplyAt]);
     // A redo is logged under its own key, so the normal run's "already drafted" list is unchanged.
@@ -173,7 +188,11 @@ export const seanDraftStage: Stage = async (ctx) => {
     const ws = Number(val(f[EF.workspace]));
     const wsRec = wsRecordOf(f);
     const client = clientFileFor(dir, ws);
-    if (!client) { counts.noClientFile++; if (redo) await redoDone(ctx.db, redo, 'Not redone: no client file for this workspace', { ask, jobId }); continue; }
+    if (!client) {
+      if (redo) { counts.noClientFile++; await redoDone(ctx.db, redo, 'Not redone: no client file for this workspace', { ask, jobId }); return; }
+      // A try that fails for this reply (after 3 runs: "Echo couldn't draft: …" in the Inbox, and Riley is told).
+      throw new ReplyProblem(`no client file for workspace ${ws || '(none)'}: add it under clients/ with its workspace ID`);
+    }
     if (!perClient.has(String(ws))) {
       const settings = ctx.dryRun ? parseSettings(null) : await loadSettings(at, wsRec);
       perClient.set(String(ws), {
@@ -191,7 +210,7 @@ export const seanDraftStage: Stage = async (ctx) => {
       await ctx.db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [r.id, logKey, ctx.dryRun ? 'dry_run' : 'client_off', blocked]);
       if (redo) await redoDone(ctx.db, redo, `Not redone: ${blocked}`, { ask, jobId });
       if (extra && !blockedBy(settings, { weReplied: !!val(f[RA.sentAt]) })) counts.typeOff++; else counts.clientOff++;
-      continue;
+      return;
     }
     const now = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' });
     const offer = await bookingForDraft(ctx.db, booking, wsRec, r.id);
@@ -240,7 +259,7 @@ export const seanDraftStage: Stage = async (ctx) => {
       if (ctx.dryRun) { if (ask) await redoDone(ctx.db, redo, 'Not rewritten: dry run (sean.draft is not in LIVE_STAGES), Echo is not switched live', { ask, jobId }); else await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (sean.draft is not in LIVE_STAGES): nothing redrafted' }); }
       else await redoDone(ctx.db, redo, `Not redone: Echo now thinks no reply is needed (${d.reason.slice(0, 160)}); the old draft is unchanged`, { ask, jobId });
       counts.skip++;
-      continue;
+      return;
     }
 
     await ctx.step(`${redo ? 'redo-write' : 'write'}:${r.id}:${replyAt}`, async () => {
@@ -316,9 +335,43 @@ export const seanDraftStage: Stage = async (ctx) => {
       if (auto.auto) counts.auto++;
       return { decisionId };
     });
+  };
+  const failures: { rec: string; replyAt: string; reason: string; problem: boolean; transient: boolean; who: string }[] = [];
+  let worked = 0;
+  for (const r of todo) {
+    if (redo) { await draftOne(r); continue; }
+    const replyAt = val(r.fields[EF.latestReplyAt]);
+    try {
+      await draftOne(r);
+      worked++;
+      await clearFailure(ctx.db, r.id, replyAt);
+    } catch (e) {
+      failures.push({ rec: r.id, replyAt, reason: reasonOf(e), problem: e instanceof ReplyProblem, transient: !(e instanceof ReplyProblem) && isTransient(e),
+        who: `${val(r.fields[EF.leadName]) || 'a prospect'}${val(r.fields[EF.company]) ? ` at ${val(r.fields[EF.company])}` : ''}` });
+    }
   }
+  // An outage is not the replies' fault: a rate limit / connection error, or every reply failing the same unknown way.
+  const unknown = failures.filter((x) => !x.problem);
+  const outage = unknown.some((x) => x.transient) || (!worked && unknown.length >= 2 && new Set(unknown.map((x) => x.reason)).size === 1);
+  const counted = outage ? failures.filter((x) => x.problem) : failures;
+  for (const x of counted) {
+    const t = await recordFailure(ctx.db, { rec: x.rec, replyAt: x.replyAt, reason: x.reason, jobId });
+    if (t.gaveUp) counts.gaveUp++; else counts.failed++;
+  }
+  // Told once: the Activity Log and Riley (riley.collect -> System Issues) see every reply Echo gave up on.
+  const told = await takeUnreported(ctx.db);
+  if (told.length) {
+    const by = new Map(failures.map((x) => [`${x.rec}|${x.replyAt}`, x.who]));
+    await logActivity(cfg, {
+      event: `Echo couldn't draft ${told.length} repl${told.length === 1 ? 'y' : 'ies'} after ${ECHO_MAX_TRIES} tries: a person answers ${told.length === 1 ? 'it' : 'them'}`,
+      type: 'Step failed', agent: 'Echo', jobId: ctx.job.id,
+      details: told.map((x) => `${by.get(`${x.rec}|${x.replyAt}`) ?? 'A reply'} (thread ${x.rec}, reply ${x.replyAt}): ${x.reason}`).join('\n').slice(0, 5000),
+    });
+    if (cfg.rileyOn) { const { trigger } = await import('../instant/trigger.js'); await trigger(ctx.db, cfg, { kind: 'riley.collect', recordId: 'riley-collect', reason: `Echo gave up on ${told.length} repl${told.length === 1 ? 'y' : 'ies'} (sean.draft ${ctx.job.id})` }).catch(() => undefined); }
+  }
+  if (outage && unknown.length) throw new RetryableError(`Echo could not draft ${unknown.length} of ${todo.length} replies (${unknown[0].reason}); not counted against them, the next run tries again`);
   return {
-    message: `${recs.length} waiting replies; ${todo.length} new: ${counts.reply} drafted (Reply Queue + Slack ✅)${counts.auto ? ` of which ${counts.auto} auto-send (client settings)` : ''}, ${counts.ask_alex} need your input, ${counts.skip} no reply needed${counts.clientOff ? `, ${counts.clientOff} left to the client (Inbox Manager settings)` : ''}${counts.typeOff ? `, ${counts.typeOff} out-of-office / not-interested not answered for that client (setting off)` : ''}${counts.noClientFile ? `, ${counts.noClientFile} skipped (no client file for the workspace)` : ''}${ctx.dryRun ? ' (dry run: Claude not called, nothing written)' : ''}`,
-    waiting: recs.length, ...counts, dryRun: ctx.dryRun,
+    message: `${recs.length} waiting replies; ${todo.length} new: ${counts.reply} drafted (Reply Queue + Slack ✅)${counts.auto ? ` of which ${counts.auto} auto-send (client settings)` : ''}, ${counts.ask_alex} need your input, ${counts.skip} no reply needed${counts.clientOff ? `, ${counts.clientOff} left to the client (Inbox Manager settings)` : ''}${counts.typeOff ? `, ${counts.typeOff} out-of-office / not-interested not answered for that client (setting off)` : ''}${counts.noClientFile ? `, ${counts.noClientFile} skipped (no client file for the workspace)` : ''}${counts.failed ? `, ${counts.failed} could not be drafted (tried again next run)` : ''}${counts.gaveUp ? `, ${counts.gaveUp} given up after ${ECHO_MAX_TRIES} tries (Inbox + Riley)` : ''}${already}${ctx.dryRun ? ' (dry run: Claude not called, nothing written)' : ''}`,
+    waiting: recs.length, ...counts, existing, gaveUpTotal: gaveUpCount + counts.gaveUp, dryRun: ctx.dryRun,
   };
 };
