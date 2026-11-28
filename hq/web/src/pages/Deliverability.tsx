@@ -27,7 +27,7 @@ interface DNote { level: 'bad' | 'warn' | 'info'; problem: string; data: string;
 interface Tiles { healthy: number; risk: number; spam: number; resting: number; total: number }
 interface ClientTiles { key: string; name: string; tiles: Tiles; domains: number }
 interface Item { key: string; kind: 'inbox' | 'domain'; status: Health; title: string; client: string; clientKey: string; reason: string; owner: string; doing: string; links: DLink[]; inboxes?: number; redFlag: boolean }
-interface Freshness { newest: string; ageDays: number | null; stale: boolean; expectedFriday: string; fridayMissing: boolean; nextFriday: string; tests: number; lastTest: string; nextTest: string }
+interface Freshness { newest: string; ageDays: number | null; stale: boolean; expectedFriday: string; fridayMissing: boolean; nextFriday: string; tests: number; lastTest: string; nextTest: string; lastRun?: string }
 interface EngineRun { kind: string; status: string; at: string; message: string; dryRun: boolean }
 interface Attention {
   tiles: Tiles; clients: ClientTiles[]; client: string; items: Item[]; counts: { spam: number; resting: number; risk: number; warmupOff: number }; notes: DNote[]; freshness: Freshness;
@@ -501,8 +501,9 @@ function PlacementTab({ client, refresh, setBusy }: { client: string; refresh: n
   return (
     <div className="space-y-4">
       <Card className={cx('flex flex-wrap items-center gap-x-6 gap-y-3', bad && 'border-bad-line')}>
-        <Fact label="Last test" v={f.lastTest ? md(f.lastTest) : 'none'} sub={f.ageDays === null ? 'no tests found' : `${f.ageDays === 0 ? 'today' : `${f.ageDays} day${f.ageDays === 1 ? '' : 's'} ago`}${f.fridayMissing ? ` · ${md(f.expectedFriday)} scores missing` : ''}`} bad={f.stale || f.fridayMissing} />
-        <Fact label="Next test" v={md(f.nextTest)} sub="weekly test" />
+        {/* Round 6: the run is the Friday the tests started; a Saturday score is that run's ("newest score 11/28"). */}
+        <Fact label="Last run" v={f.lastRun || f.lastTest ? md(f.lastRun || f.lastTest) : 'none'} sub={f.ageDays === null ? 'no tests found' : `${f.lastRun && f.lastTest && f.lastRun !== f.lastTest ? `newest score ${md(f.lastTest)}` : f.ageDays === 0 ? 'scored today' : `${f.ageDays} day${f.ageDays === 1 ? '' : 's'} ago`}${f.fridayMissing ? ` · ${md(f.expectedFriday)} scores missing` : ''}`} bad={f.stale || f.fridayMissing} />
+        <Fact label="Next run" v={md(f.nextTest)} sub="every Friday" />
         <Fact label="Tests read" v={f.tests.toLocaleString('en-US')} sub={`last ${d.windowDays} days`} />
         <div className="text-xs text-muted sm:ml-auto">Under {d.limits.rest}% = rested 7 days · under {d.limits.watch}% = at risk</div>
       </Card>

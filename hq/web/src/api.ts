@@ -543,8 +543,10 @@ export interface BouncesB3 {
 }
 export interface CohortB3 { verifier: string; emailType: string; source: string; leads: number | null; contacted: number | null; contactedEstimated: boolean; bounces: number; notFound: number; rate: number | null }
 export interface VerificationB3 {
-  campaigns: { id: string; name: string; client: string; clientKey: string; status: string; contacted: number; bounce: number; bounces: number; notFound: number; cohorts: CohortB3[]; verdict: 'problem' | 'watch' | 'ok' | 'few'; line: string }[];
+  campaigns: { id: string; name: string; client: string; clientKey: string; status: string; contacted: number; bounce: number; bounces: number; notFound: number; cohorts: CohortB3[]; verdict: 'problem' | 'watch' | 'ok' | 'few'; line: string; bisonBounced?: number | null }[];
   totals: { verifier: string; leads: number; contacted: number; bounces: number; notFound: number; rate: number | null; notFoundShare: number | null }[];
+  /** Round 6: Good / Risky / Bad of the lists behind these campaigns (each list once; catch-all is Risky). */
+  results?: { lists: number; notRun: number; good: number; risky: number; bad: number; total: number; goodRate: number | null; riskyRate: number | null; badRate: number | null };
   conclusion: ConclusionB3; days: number; periods: number[]; oldCohorts: number; readAt: string;
 }
 export interface RampProposalB3 { key: string; clientKey: string; client: string; step: number; from: { cold: number; warmup: number }; to: { cold: number; warmup: number }; accounts: string[]; emails: string[]; sendingSince: string; days: number; why: string }
@@ -618,8 +620,9 @@ export type WarmupWhyR2 = 'resting' | 'replacing' | 'spam' | 'bounces' | 'unexpe
 export interface WarmupSummaryR2 { off: number; expected: number; unexpected: number; disconnected: number; byWhy: Record<WarmupWhyR2, number>; line: string; owner: 'Atlas' }
 export interface RenewalGapR2 { missing: number; total: number; fromCheapInboxes: number; taskKey: string }
 export interface CodeRowR2 { key: string; label: string; n: number; share: number; code: string; meaning: string; detail: string; soft: boolean | null; enhanced: { code: string; n: number; meaning: string }[] }
-export interface StatsRowR2 { sent: number | null; contacted: number | null; campaigns: number; replies: number; interested: number; meetings: number; bounces: number; bounceRate: number | null; note: string }
-export interface TestRunR2 { date: string; tested: number; bands: number[]; avg: number | null; underRest: number }
+export interface StatsRowR2 { sent: number | null; contacted: number | null; campaigns: number; replies: number; interested: number; meetings: number; bounces: number; bounceRate: number | null; /** Round 6: EmailBison's bounced count (lifetime). */ bisonBounced?: number | null; note: string }
+/** Round 6: one row per Friday run (scores that arrive on Saturday belong to that Friday). */
+export interface TestRunR2 { date: string; tested: number; bands: number[]; avg: number | null; underRest: number; scoredDays?: string[]; waiting?: number; started?: number }
 export interface ClientCostR2 { key: string; name: string; domains: number; inboxes: number; monthly: number; perInbox: number; source: 'cheapinboxes' | 'default' | 'mixed' }
 export interface PurchaseR2 {
   id: string; request: string; status: string; domains: number | null; mailboxes: number | null; provider: string; approved: boolean; error: string; created: string;

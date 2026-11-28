@@ -23,7 +23,7 @@
 import type { Db } from '../db/pool.js';
 import type { HqAirtable } from './decisions.js';
 import type { AirtableRecord } from '../providers/airtable.js';
-import { buildDeliverability, cachedDeliv, EX, TEST_WINDOW_DAYS, type InboxRow } from './deliverability.js';
+import { buildDeliverability, cachedDeliv, EX, placementRun, TEST_WINDOW_DAYS, type InboxRow } from './deliverability.js';
 import { cachedCampaigns, clientIndex, factsOf, type InboxLite } from './campaigns.js';
 
 export type Bucket = 'available' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';
@@ -96,7 +96,9 @@ export function placementOf(i: Pick<InboxRow, 'score' | 'scoreAt'>, lastTest: st
   if (i.score === null) return { text: 'Not tested', why: `No inbox placement test for this inbox in the last ${TEST_WINDOW_DAYS} days: ask Riley why it is missing from the weekly test.` };
   const pct = `${Math.round(i.score)}%`;
   if (!i.scoreAt) return { text: pct, why: `From an older test (over ${TEST_WINDOW_DAYS} days ago, Email Accounts → Last Inbox Placement Score): not in the recent weekly tests.` };
-  if (lastTest && i.scoreAt < lastTest) return { text: `${pct} · ${md(i.scoreAt)}`, why: `No ${md(lastTest)} score yet (EmailGuard may still be testing it): this is its ${md(i.scoreAt)} score.` };
+  // Round 6: compared by Friday run, so a Friday score is not "old" because others arrived on Saturday.
+  const run = placementRun(lastTest), mine = placementRun(i.scoreAt);
+  if (lastTest && run && mine && mine < run) return { text: `${pct} · ${md(i.scoreAt)}`, why: `No score from the ${md(run)} run yet (EmailGuard may still be testing it): this is its ${md(i.scoreAt)} score.` };
   return { text: pct, why: `Tested ${md(i.scoreAt)}.` };
 }
 /** The newest test date per client (from the inboxes' own scores). Pure. */
