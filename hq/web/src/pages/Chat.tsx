@@ -216,9 +216,9 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
       </aside>
 
       <div className="flex min-h-[calc(100dvh-13rem)] min-w-0 flex-col md:min-h-[calc(100dvh-6rem)]">
-        {/* Pinned under the top menu (phone) / the top of the page (computer): who you are talking to, the
+        {/* Phone and tablet (Alex 2026-11-29; the computer keeps its side rail and this row as before): pinned under the top menu: who you are talking to, the
             agent picker, Chats, Archive and New stay one tap away however far down the conversation is. */}
-        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-4 mb-4 border-b border-line bg-bg/90 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 md:top-0 lg:mx-0 lg:px-0">
+        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-4 mb-4 border-b border-line bg-bg/90 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 md:top-0 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pb-4 lg:pt-0 lg:backdrop-blur-none">
           <div className="flex items-center justify-between gap-2">
             <button onClick={() => { setShowAgents((v) => !v); setShowList(false); }} aria-haspopup="listbox" aria-expanded={showAgents}
               aria-label={`Talking to ${shownAgent}. Switch agent`}
