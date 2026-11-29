@@ -331,5 +331,6 @@ export const calendarBookStage: Stage = async (ctx) => {
     });
     return { job: q.job.id };
   });
-  return { message: `Booked ${b.label} on the client's calendar${res.location ? ` (${res.location})` : ''}; confirmation queued`, booked: true, eventId: res.eventId };
+  // start / who: for the urgent call "a meeting booked for today" (hq/urgentCalls.ts).
+  return { message: `Booked ${b.label} on the client's calendar${res.location ? ` (${res.location})` : ''}; confirmation queued`, booked: true, eventId: res.eventId, start: b.start, who: `${who}${val(f[EF.company]) ? ` at ${val(f[EF.company])}` : ''}` };
 };

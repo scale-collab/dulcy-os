@@ -6,6 +6,7 @@ import { enqueue, getJob } from './queue.js';
 import { STAGES } from './stages/index.js';
 import { createHqHandler, type HqDeps } from './hq/server.js';
 import { handleHook } from './instant/hooks.js';
+import { handleTwilio } from './hq/urgentCalls.js';
 
 /**
  * Requests are signed: header `x-dulcy-timestamp` (ms since epoch) and
@@ -55,6 +56,8 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
       // Each source has its own secret or provider signature (src/instant/hooks.ts); no ENGINE_SECRET signature here.
       const host = String(req.headers.host ?? '').split(':')[0].toLowerCase();
       if (url.pathname.startsWith('/hooks/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleHook(db, cfg, req, res, url)) return;
+      // Urgent phone calls (2026-11-29): the signed 15-minute audio link Twilio plays and Twilio's status callback (signature checked).
+      if (url.pathname.startsWith('/twilio/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTwilio(db, cfg, req, res, url)) return;
       // Dulcy HQ: /hq/* on any host, everything on HQ_HOST (the engine's signed API is not reachable there).
       if (await hq(req, res, url)) return;
 

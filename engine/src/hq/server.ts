@@ -82,6 +82,8 @@ import { personalRoute, plaidFor } from './plaid.js';
 // Voice mode (talk to the agents), Alex 2026-11-28.
 import { planTurn, runTurn, speakMessage, turnBodyLimit, voiceProvider, voiceState, type VoiceProvider } from './voice.js';
 import { greetCall, prepareGreeting } from './voiceGreeting.js';
+// Urgent phone calls (Alex 2026-11-29): owner-only settings, test call, the last 10 calls.
+import { urgentRoute, type UrgentDeps } from './urgentCalls.js';
 // Agents start instantly (Alex 2026-11-28): an HQ action that makes work ready starts that work now.
 import { hqInstant } from '../instant/hq.js';
 // Live updates (Alex 2026-11-28): GET /hq/api/events, caches dropped on a change, writes tell the open pages.
@@ -103,6 +105,8 @@ export interface HqDeps {
   coleTakeModel?: TakeModel | null;
   /** Voice: speech to text and text to speech (default: OpenAI through fetchImpl). */
   voice?: VoiceProvider;
+  /** Urgent phone calls: Twilio's fetch and the call's text to speech (tests pass fakes; nothing goes out from tests). */
+  urgent?: UrgentDeps;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -425,6 +429,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // ---- Phone notifications (2026-11-27): key, settings, devices, test, presence (push.ts pushRoute) ----
       if (p.startsWith('/hq/api/push/')) {
         const r = await pushRoute(db, cfg, pushSender, user, req.method ?? 'GET', p.slice('/hq/api/push'.length), write ? await readJson(req, 10_000) : {}, String(req.headers['user-agent'] ?? ''));
+        json(res, r.status, r.body);
+        return true;
+      }
+
+      // ---- Urgent phone calls (2026-11-29): owner only (urgentCalls.ts urgentRoute) ----
+      if (p === '/hq/api/urgent' || p.startsWith('/hq/api/urgent/')) {
+        const r = await urgentRoute(db, cfg, deps.urgent ?? {}, user, req.method ?? 'GET', p.slice('/hq/api/urgent'.length), write ? await readJson(req, 5_000) : {});
         json(res, r.status, r.body);
         return true;
       }

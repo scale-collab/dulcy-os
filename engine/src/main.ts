@@ -4,6 +4,7 @@ import { createServer } from './http.js';
 import { workLoop } from './worker.js';
 import { startAirtableBridge, startDecisions, startScheduler } from './scheduler.js';
 import { startPushLoop } from './hq/pushWatch.js';
+import { startUrgentLoop } from './hq/urgentCalls.js';
 import { startAgentFires } from './agents/fire.js';
 import { refreshHookSecrets, startHookSecretRefresh } from './instant/secrets.js';
 import { moneyGoogleWarning } from './hq/auth.js';
@@ -30,6 +31,8 @@ startAirtableBridge(db, cfg, stop.signal);
 startDecisions(db, cfg, stop.signal);
 // HQ phone notifications (Web Push): the watch loop, every minute while a device has them on.
 startPushLoop(db, cfg, stop.signal);
+// Urgent phone calls to Alex's mobile (Twilio), every minute; off unless URGENT_CALLS=on and Twilio is set up.
+startUrgentLoop(db, cfg, stop.signal);
 // Agents start instantly: sends the routine starts that waited out their 2-minute window (or a 429).
 startAgentFires(db, cfg, stop.signal);
 
