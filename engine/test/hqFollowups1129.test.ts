@@ -34,7 +34,7 @@ before(async () => { if (skip) return; db = createPool(url!); await migrate(db);
 after(async () => { if (!skip) await db.end(); });
 beforeEach(async () => {
   if (skip) return;
-  await db.query(`DELETE FROM hq_auto_prepare; DELETE FROM campaign_plans; DELETE FROM hq_signed_won; DELETE FROM echo_ai_usage WHERE kind <> 'start'`);
+  await db.query(`DELETE FROM hq_auto_prepare; DELETE FROM hq_auto_launch; DELETE FROM campaign_plans; DELETE FROM hq_signed_won; DELETE FROM echo_ai_usage WHERE kind <> 'start'`);
 });
 const cfg = (o: Partial<Config> = {}): Config => ({ ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST: 'hq.test' } as NodeJS.ProcessEnv), airtableApiKey: undefined, anthropicApiKey: undefined, ...o });
 

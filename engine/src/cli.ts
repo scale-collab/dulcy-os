@@ -421,6 +421,13 @@ async function main() {
       const r = (await db.query(`UPDATE campaign_plans SET state='spintax', plan_error=NULL, updated_at=now() WHERE id=$1 AND state='stuck' AND campaign_rec IS NOT NULL AND copy IS NOT NULL RETURNING id`, [id])).rows[0];
       if (r) await (await import('./instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `plan ${id} resumed` });
       console.log(r ? `Plan ${id}: back at the inbox step; Atlas picks the inboxes and presses Build Campaign now.` : `Plan ${id} is not stuck after client approval (nothing changed).`);
+    } else if (cmd === 'hand-launch-resume') {
+      // The same for a hand-built campaign (Alex 2026-11-29): stuck in its launch steps (spintax QA, build failed, a launch
+      // check failed) → back at the spintax step once fixed; the engine checks the spintax, picks the inboxes, builds, launches.
+      const rec = String(args[0] ?? ''); if (!/^rec[A-Za-z0-9]{14}$/.test(rec)) throw new Error('usage: hand-launch-resume <Campaign record id>');
+      const r = (await db.query(`UPDATE hq_auto_launch SET state='spintax', error='', launch_tries=0, updated_at=now() WHERE campaign_rec=$1 AND state='stuck' RETURNING campaign_rec`, [rec])).rows[0];
+      if (r) await (await import('./instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `hand-built ${rec} resumed` });
+      console.log(r ? `${rec}: back at the spintax step; the engine picks the inboxes and presses Build Campaign once the spintax is done.` : `${rec} is not stuck in its launch steps (nothing changed).`);
     } else if (cmd === 'hooks' && args[0] === 'connect') {
       // Connect every service to the engine's webhooks (2026-11-28). Dry run unless --yes. Never prints a secret.
       const { hooksConnect } = await import('./instant/connect.js');
@@ -490,7 +497,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

@@ -35,7 +35,7 @@ import { recordHandoff } from '../hq/handoffs.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
-import { approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ } from '../campaign/approvedPrepare.js';
+import { AP, approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ } from '../campaign/approvedPrepare.js';
 import { reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
 import { LADDER_RUNGS, goalTypeOf, ladderGoal, nextRung, startLadder, TEST_APPROVED_COMPANIES, type LadderState } from '../leadlist/ladder.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -331,7 +331,7 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       continue;
     }
     // After the client approves (Alex 2026-11-25): copy back in place → spintax → free healthy inboxes → Build → Launch.
-    if (LAUNCH_STATES.has(r.state)) { if (r.campaign_rec && r.copy) await advanceLaunch(ctx, at, r, setState, say); continue; }
+    if (LAUNCH_STATES.has(r.state)) { if (r.campaign_rec && r.copy) await advanceToLive(ctx, at, planLaunchItem(r), planLaunchStore(ctx.db, r.id), say); continue; }
     // Dulcy Free Campaigns (Alex 2026-11-29): Atlas (re)drafts the prospect email and posts its card; then the plan
     // waits for the prospect's answer, which Alex marks in HQ (no auto-approve).
     if (r.state === 'prospect_draft') { const { draft } = await draftFreeEmail(ctx, at, r); say(`prospect email drafted (round ${draft.round}) → card posted`); continue; }
@@ -411,6 +411,9 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   // 3. Hand-built campaigns (no plan) the client approved: the same step as a plan's (Alex 2026-11-29).
   try { out.push(...await handBuiltApprovals(ctx.db, at, { dryRun: ctx.dryRun, jobId: ctx.job.id })); }
   catch (e) { out.push(`hand-built approvals not read: ${String((e as Error).message ?? e).slice(0, 160)}`); }
+  // 4. ...and after their spintax: inboxes, Build, Launch, the plan's own steps (Alex 2026-11-29).
+  try { out.push(...await handBuiltLaunches(ctx, at)); }
+  catch (e) { out.push(`hand-built launches not moved: ${String((e as Error).message ?? e).slice(0, 160)}`); }
   const planning = (await ctx.db.query(`SELECT id FROM campaign_plans WHERE state='planning'`)).rows.map((x) => Number(x.id));
   // HQ: Atlas's task per plan follows its state (loaded on use; a task-list problem never stops the pipeline).
   await (await import('../hq/generators.js')).syncPlanTasks(ctx.db).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'plan tasks not synced', err: String(e).slice(0, 200) })));
@@ -667,7 +670,8 @@ export async function plansDue(db: Db): Promise<number[]> {
 }
 
 // ---------- Part 3: from client approval to live (Alex 2026-11-25: free healthy inboxes; auto-launch when every launch check passes) ----------
-const LAUNCH_STATES = new Set(['client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching']);
+// Since 2026-11-29 the same steps (advanceToLive) also take a hand-built campaign from its spintax to live (handBuiltLaunches).
+export const LAUNCH_STATES = new Set(['client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching']);
 /** Campaigns fields for the Campaign Center buttons and the build (kept here: importing campaignActions would loop). */
 const CX = {
   status: 'fldZABZwE9SmnwMv3', accounts: 'fldi906rwZ9YOpU64', createSpintax: 'fldsvgKf6U5zDOygf', automationRequest: 'fldKZKnaFMiAHrDEE',
@@ -702,29 +706,87 @@ async function inboxTargetFor(at: Pick<AirtableClient, 'get'>, listRec: string |
 }
 
 /**
- * New-client onboarding (Alex 2026-11-29: "set to launch the day warm-up finishes"): a client Atlas is onboarding has its
- * campaign built ahead (list, copy, approvals, spintax), then the plan waits here, before its inboxes are picked, until
- * the warm-up end day (launch_not_before). true = it waits (state warmup_wait). Clients without onboarding never wait.
+ * One campaign on its way from client approval to live (Alex 2026-11-29: "hand-built campaigns also pick inboxes, build
+ * and launch by themselves after the spintax, the same way Atlas's plan campaigns do"): an Atlas plan (campaign_plans)
+ * or a hand-built campaign (hq_auto_launch). advanceToLive moves both through the same steps.
  */
-async function warmupWait(ctx: Parameters<Stage>[0], r: PlanRowX, setState: (s: string) => Promise<void>, say: (s: string) => void): Promise<boolean> {
+export interface LaunchItem {
+  state: string; campaignRec: string; wsRec: string; client: string; name: string;
+  /** The lead list whose Final Generic / Final Direct leads set the inbox count (inboxTarget). */
+  listRec: string | null;
+  launchNotBefore: Date | string | null;
+  /** Where it comes from, for the Decision card and the notes: "Plan 12" / "Hand-built campaign". */
+  ref: string;
+  /** What to run after fixing a stop (shown in the note). */
+  resume: string;
+  /** Scribe's copy as sequence fields (a plan whose review fields are empty); only the client_approved step uses it. */
+  fallback: Record<string, unknown> | null;
+  /** The Activity details when it goes live. */
+  liveDetails: string;
+}
+/** Where the steps keep their state. Only called outside a dry run. */
+export interface LaunchStore {
+  setState(state: string): Promise<void>;
+  stuck(msg: string): Promise<void>;
+  needInboxes(decisionRec: string): Promise<void>;
+  setLaunchNotBefore(day: string | null): Promise<void>;
+  /** When the state last changed (the spintax and the launch retries wait on it). */
+  since(): Promise<Date | null>;
+  launchTries(): Promise<number>;
+  bumpLaunchTries(): Promise<void>;
+}
+const none = () => undefined;
+
+/** A plan in the launch steps, as advanceToLive sees it. */
+function planLaunchItem(r: PlanRowX): LaunchItem {
+  return {
+    state: r.state, campaignRec: r.campaign_rec!, wsRec: r.ws_rec, client: r.client, name: r.plan?.campaign_name ?? r.campaign_rec!, listRec: r.lead_list_rec,
+    launchNotBefore: (r as { launch_not_before?: Date | string | null }).launch_not_before ?? null, ref: `Plan ${r.id}`, resume: 'campaign-plan-retry',
+    fallback: r.copy ? sequenceFields(r.copy) : null, liveDetails: 'Planned, approved twice by Alex, approved by the client, built and launched.',
+  };
+}
+function planLaunchStore(db: Db, id: number): LaunchStore {
+  return {
+    setState: (s) => db.query(`UPDATE campaign_plans SET state=$2, updated_at=now() WHERE id=$1`, [id, s]).then(none),
+    stuck: (msg) => db.query(`UPDATE campaign_plans SET state='stuck', plan_error=$2, updated_at=now() WHERE id=$1`, [id, msg.slice(0, 1000)]).then(none),
+    needInboxes: (dec) => db.query(`UPDATE campaign_plans SET state='need_inboxes', decision2_rec=$2, updated_at=now() WHERE id=$1`, [id, dec]).then(none),
+    setLaunchNotBefore: (day) => db.query(`UPDATE campaign_plans SET launch_not_before=$2::date WHERE id=$1`, [id, day]).then(none),
+    since: async () => (await db.query('SELECT updated_at FROM campaign_plans WHERE id=$1', [id])).rows[0]?.updated_at ?? null,
+    launchTries: async () => Number((await db.query('SELECT launch_tries FROM campaign_plans WHERE id=$1', [id])).rows[0]?.launch_tries ?? 0),
+    bumpLaunchTries: () => db.query('UPDATE campaign_plans SET launch_tries=launch_tries+1, updated_at=now() WHERE id=$1', [id]).then(none),
+  };
+}
+
+/**
+ * New-client onboarding (Alex 2026-11-29: "set to launch the day warm-up finishes"): a client Atlas is onboarding has its
+ * campaign built ahead (list, copy, approvals, spintax), then it waits here, before its inboxes are picked, until the
+ * warm-up end day (launch_not_before). true = it waits (state warmup_wait). Clients without onboarding never wait.
+ */
+async function warmupWait(ctx: Parameters<Stage>[0], item: LaunchItem, store: LaunchStore, say: (s: string) => void): Promise<boolean> {
   if (!onboardingIsOn(ctx.cfg)) return false;
   const { launchGateFor } = await import('./onboarding.js');
-  const g = await launchGateFor(ctx.db, r.ws_rec);
-  const cur = (r as { launch_not_before?: Date | string | null }).launch_not_before ?? null;
+  const g = await launchGateFor(ctx.db, item.wsRec);
+  const cur = item.launchNotBefore;
   const curDay = cur instanceof Date ? `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}` : cur;
-  if (!ctx.dryRun && (g.until ?? null) !== curDay) {
-    await ctx.db.query(`UPDATE campaign_plans SET launch_not_before=$2::date WHERE id=$1`, [r.id, g.until]);
-  }
+  if (!ctx.dryRun && (g.until ?? null) !== curDay) await store.setLaunchNotBefore(g.until ?? null);
   if (!g.wait) return false;
-  if (r.state !== 'warmup_wait') { await setState('warmup_wait'); say(`ready to build: waits for the warm-up end (${g.reason})`); }
+  if (item.state !== 'warmup_wait') { if (!ctx.dryRun) await store.setState('warmup_wait'); say(`ready to build: waits for the warm-up end (${g.reason})`); }
   return true;
 }
 
-async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, setState: (s: string) => Promise<void>, say: (s: string) => void) {
-  const camp = r.campaign_rec!;
-  const name = r.plan?.campaign_name ?? camp;
+/**
+ * The launch steps, ONE code path for an Atlas plan and a hand-built campaign: the approved copy back in place
+ * (client_approved, plans only) → spintax done → the warm-up hold → the inbox pick (at most inboxTarget, the old Campaign
+ * Center's cap per part; free healthy inboxes; linked inboxes cut to the target; none free = the "Pick inboxes" card)
+ * → Build Campaign (a failed build stops it: no loop) → Launch Campaign (every launch check runs in that stage; any
+ * fail = nothing launched, it stops and says why) → live. Each run does at most one step; a re-run waits on the press.
+ */
+export async function advanceToLive(ctx: Parameters<Stage>[0], at: AirtableClient, item: LaunchItem, store: LaunchStore, say: (s: string) => void): Promise<void> {
+  const camp = item.campaignRec;
+  const name = item.name || camp;
   const c = await at.get(CAMPAIGNS, camp, [CX.status, CX.accounts, CX.engineAction, CX.engineStatus, CX.engineJobId, CX.engineMessage, CX.processing, CC.workflow, CC.approvalSource, ...CC.review.flatMap((x) => [x.subject, x.body])]);
   if (!c) return;
+  const setState = async (s: string) => { if (!ctx.dryRun) await store.setState(s); };
   const press = async (action: string, extra: Record<string, unknown> = {}) => { if (!ctx.dryRun) await at.update(CAMPAIGNS, camp, { ...extra, [CX.runsOnEngine]: true, [CX.engineAction]: action }); };
   const engineDone = async (kind: string): Promise<'wait' | 'done' | 'failed'> => {
     if (val(c.fields[CX.engineAction])) return 'wait';
@@ -733,44 +795,51 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
     if (jobKind !== kind) return 'wait';
     return st === 'Done' ? 'done' : ['Failed', 'Needs Review'].includes(st) ? 'failed' : 'wait';
   };
-  const stuck = async (msg: string) => { if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='stuck', plan_error=$2, updated_at=now() WHERE id=$1`, [r.id, msg.slice(0, 1000)]); say(msg.slice(0, 200)); };
-  switch (r.state) {
+  const stuck = async (msg: string) => {
+    if (!ctx.dryRun) {
+      await store.stuck(msg);
+      await logActivity(ctx.cfg, { event: `Stopped before live: ${name}`, type: 'Step failed', agent: 'Atlas', details: `${item.ref}. ${msg}`.slice(0, 2000), campaignRecordIds: [camp], jobId: ctx.job.id }, at);
+    }
+    say(msg.slice(0, 200));
+  };
+  const target = () => inboxTargetFor(at, item.listRec);
+  switch (item.state) {
     case 'client_approved': {
       // The Campaign Center's "approve and prepare sequence": the approved copy into the sequence fields (Email 1 as 2 variants),
       // the approval recorded, then the spintax button (create_spintax), exactly as the page does it.
       // Refresh copy: from the review copy as approved (any number of variants, edits kept); Scribe's copy if the review fields are empty.
       // The same step a hand-built campaign gets (campaign/approvedPrepare.ts, Alex 2026-11-29).
-      if (!ctx.dryRun) await at.update(CAMPAIGNS, camp, approvedSequenceUpdate(c.fields, sequenceFields(r.copy!)));
+      if (!ctx.dryRun) await at.update(CAMPAIGNS, camp, approvedSequenceUpdate(c.fields, item.fallback));
       await setState('spintax'); say('client approved → copy in place, spintax requested'); return;
     }
     case 'spintax': {
       // The spintax workflow's own QA held it back: stop now and show why (not after 3 hours).
-      if (/needs review/i.test(val(c.fields[CX.processing])) && val(c.fields[CC.workflow]) === 'Internal Review') { await stuck('spintax QA needs review: see Workflow Error on the Campaign, fix the copy, then campaign-plan-retry'); return; }
+      if (/needs review/i.test(val(c.fields[CX.processing])) && val(c.fields[CC.workflow]) === 'Internal Review') { await stuck(`spintax QA needs review: see Workflow Error on the Campaign, fix the copy, then ${item.resume}`); return; }
       if (val(c.fields[CX.status]) !== 'Spintax Generated') {
-        const since = (await ctx.db.query('SELECT updated_at FROM campaign_plans WHERE id=$1', [r.id])).rows[0]?.updated_at;
+        const since = await store.since();
         if (since && Date.now() - new Date(since).getTime() > SPINTAX_WAIT_MS) await stuck('spintax not done after 3 hours: stopped (see the Campaign)');
         return;
       }
-      if (await warmupWait(ctx, r, setState, say)) return;
+      if (await warmupWait(ctx, item, store, say)) return;
       // falls through to the inbox pick
     }
     // falls through
     case 'warmup_wait': {
       // A new client's first campaign (Alex 2026-11-29): everything is ready; it waits here until the warm-up end day.
-      if (r.state === 'warmup_wait' && await warmupWait(ctx, r, setState, say)) return;
+      if (item.state === 'warmup_wait' && await warmupWait(ctx, item, store, say)) return;
       // Atlas picks the inboxes, never more than the campaign can keep busy (inboxTarget: the old Campaign Center's cap per part).
       const linked = linkIds(c.fields[CX.accounts]);
-      const target = await inboxTargetFor(at, r.lead_list_rec);
-      const pool = linked.length ? linked : await freeInboxes(at, r.ws_rec, camp);
-      const chosen = target > 0 ? pool.slice(0, target) : pool;
+      const cap = await target();
+      const pool = linked.length ? linked : await freeInboxes(at, item.wsRec, camp);
+      const chosen = cap > 0 ? pool.slice(0, cap) : pool;
       const trimmed = chosen.length < pool.length;
       if (!chosen.length) {
         if (!ctx.dryRun) {
-          const dec = await at.create(DECISIONS, { [DF.title]: `Pick inboxes: ${name}`, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: r.client,
+          const dec = await at.create(DECISIONS, { [DF.title]: `Pick inboxes: ${name}`, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: item.client,
             [DF.issue]: 'The client approved the copy and spintax is done, but the client has no free healthy inboxes (all are resting, disconnected, or sending in another active campaign).',
             [DF.checked]: 'Email Accounts for this client: Healthy or ungraded, connected, not resting/replacing, warmup 70+, not in an Active/Uploaded campaign.',
-            [DF.fix]: 'Select the inboxes on the Campaign in Campaign Center (Email Accounts). Atlas builds and launches as soon as they are there.', [DF.action]: 'None', [DF.details]: `Plan ${r.id}, Campaign ${camp}.` });
-          await ctx.db.query(`UPDATE campaign_plans SET state='need_inboxes', decision2_rec=$2, updated_at=now() WHERE id=$1`, [r.id, dec]);
+            [DF.fix]: 'Select the inboxes on the Campaign in Campaign Center (Email Accounts). Atlas builds and launches as soon as they are there.', [DF.action]: 'None', [DF.details]: `${item.ref}, Campaign ${camp}.` });
+          await store.needInboxes(dec);
         }
         say('no free healthy inboxes → asked you'); return;
       }
@@ -780,8 +849,8 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
     case 'need_inboxes': {
       const picked = linkIds(c.fields[CX.accounts]);
       if (!picked.length) return;
-      const target = await inboxTargetFor(at, r.lead_list_rec);
-      const keep = target > 0 && picked.length > target ? picked.slice(0, target) : picked;
+      const cap = await target();
+      const keep = cap > 0 && picked.length > cap ? picked.slice(0, cap) : picked;
       await press('Build Campaign', keep.length < picked.length ? { [CX.accounts]: keep } : {}); await setState('building');
       say(`inboxes picked (${keep.length}${keep.length < picked.length ? ` of ${picked.length}; the most this list can keep busy` : ''}) → Build Campaign`); return;
     }
@@ -796,18 +865,18 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
       if (d === 'wait') return;
       if (d === 'failed') {
         // Leads still loading into EmailBison is normal right after a build: press Launch again (every 15 min, 8 tries).
-        const tries = Number((await ctx.db.query('SELECT launch_tries FROM campaign_plans WHERE id=$1', [r.id])).rows[0]?.launch_tries ?? 0);
+        const tries = await store.launchTries();
         if (/no leads|leads/i.test(val(c.fields[CX.engineMessage])) && tries < 8) {
-          const last = (await ctx.db.query('SELECT updated_at FROM campaign_plans WHERE id=$1', [r.id])).rows[0]?.updated_at;
+          const last = await store.since();
           if (last && Date.now() - new Date(last).getTime() < 15 * 60_000) return;
           await press('Launch Campaign');
-          if (!ctx.dryRun) await ctx.db.query('UPDATE campaign_plans SET launch_tries=launch_tries+1, updated_at=now() WHERE id=$1', [r.id]);
+          if (!ctx.dryRun) await store.bumpLaunchTries();
           say(`leads still loading into EmailBison → launch again (try ${tries + 2})`); return;
         }
         await stuck(`launch refused: ${val(c.fields[CX.engineMessage])}`); return;
       }
       await setState('live');
-      await logActivity(ctx.cfg, { event: `Campaign live: ${name}`, type: 'Step done', agent: 'Atlas', details: `Planned, approved twice by Alex, approved by the client, built and launched. ${val(c.fields[CX.engineMessage]).slice(0, 500)}`, campaignRecordIds: [camp], jobId: ctx.job.id }, at);
+      await logActivity(ctx.cfg, { event: `Campaign live: ${name}`, type: 'Step done', agent: 'Atlas', details: `${item.liveDetails} ${val(c.fields[CX.engineMessage]).slice(0, 500)}`, campaignRecordIds: [camp], jobId: ctx.job.id }, at);
       say('LIVE'); return;
     }
   }
@@ -822,6 +891,8 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
  * instead of the pipeline's 5-minute sweep.
  */
 export const EXTERNAL_WAITS = ['client_review', 'spintax', 'need_inboxes'] as const;
+/** The same waits for a hand-built campaign in the launch steps (hq_auto_launch). */
+const HAND_WAITS = ['spintax', 'need_inboxes'];
 
 /** true when a plan that was already waiting shows something new (a plan that just started waiting is not a change). */
 export function waitsChanged(prev: string, next: string): boolean {
@@ -831,14 +902,16 @@ export function waitsChanged(prev: string, next: string): boolean {
 }
 
 /**
- * A short fingerprint of what those campaigns show now ('' = nothing waits on anyone): the plans' campaigns
- * (one Airtable read, capped at 50) and, since 2026-11-29, hand-built campaigns in Client Review (one more
- * read, capped at 50), so a client approval moves those on too.
+ * A short fingerprint of what those campaigns show now ('' = nothing waits on anyone): the plans' campaigns and
+ * hand-built campaigns waiting for their spintax or inboxes (one Airtable read, capped at 50 of each) and, since
+ * 2026-11-29, hand-built campaigns in Client Review (one more read, capped at 50), so a client approval moves those on too.
  */
 export async function externalWaitPrint(db: Db, at: Pick<AirtableClient, 'list'>): Promise<string> {
   const rows = (await db.query(`SELECT id, state, campaign_rec FROM campaign_plans WHERE state = ANY($1) AND campaign_rec IS NOT NULL ORDER BY id LIMIT 50`, [[...EXTERNAL_WAITS]])).rows as { id: number; state: string; campaign_rec: string }[];
-  const ids = [...new Set(rows.map((r) => r.campaign_rec).filter((x) => /^rec[A-Za-z0-9]{14}$/.test(x)))];
-  const recs = ids.length ? await at.list(CAMPAIGNS, `OR(${ids.map((id) => `RECORD_ID()='${id}'`).join(',')})`, [CC.workflow, CC.clientFeedback, CX.status, CX.processing, CX.accounts], 50) : [];
+  // Hand-built campaigns in the launch steps that wait on someone else (the spintax workflow, Alex's inbox pick): 2026-11-29.
+  const hands = (await db.query(`SELECT campaign_rec, state FROM hq_auto_launch WHERE state = ANY($1) ORDER BY campaign_rec LIMIT 50`, [HAND_WAITS])).rows as { campaign_rec: string; state: string }[];
+  const ids = [...new Set([...rows, ...hands].map((r) => r.campaign_rec).filter((x) => /^rec[A-Za-z0-9]{14}$/.test(x)))];
+  const recs = ids.length ? await at.list(CAMPAIGNS, `OR(${ids.map((id) => `RECORD_ID()='${id}'`).join(',')})`, [CC.workflow, CC.clientFeedback, CX.status, CX.processing, CX.accounts], ids.length) : [];
   const byId = new Map(recs.map((r) => [r.id, r]));
   const planLines = rows.map((r) => {
     const f = byId.get(r.campaign_rec)?.fields ?? {};
@@ -849,7 +922,11 @@ export async function externalWaitPrint(db: Db, at: Pick<AirtableClient, 'list'>
   const hand = (await at.list(CAMPAIGNS, `{Workflow Stage}='Client Review'`, [CC.workflow, CC.clientFeedback, CC.approvalSource], 50))
     .filter((c) => !planCamps.has(c.id))
     .map((c) => [`hand:${c.id}`, val(c.fields[CC.workflow]), feedbackText(c.fields[CC.clientFeedback]).slice(0, 200), val(c.fields[CC.approvalSource])].join('|'));
-  return [...planLines, ...hand].join('\n');
+  const launchLines = hands.map((r) => {
+    const f = byId.get(r.campaign_rec)?.fields ?? {};
+    return [`launch:${r.campaign_rec}`, r.state, val(f[CC.workflow]), val(f[CX.status]), val(f[CX.processing]), linkIds(f[CX.accounts]).length].join('|');
+  });
+  return [...planLines, ...hand, ...launchLines].join('\n');
 }
 const feedbackText = (v: unknown) => (Array.isArray(v) ? v.map(val).join(', ') : val(v));
 
@@ -859,7 +936,7 @@ const feedbackText = (v: unknown) => (Array.isArray(v) ? v.map(val).join(', ') :
  * exactly the plan's client_approved step (campaign/approvedPrepare.ts): sequence from the approved copy,
  * approval recorded, spintax requested. Each approval round once (hq_auto_prepare); a failure is kept and
  * shown in HQ with "Retry prepare sequence" (only = that campaign, retry = try a failed round again).
- * Build and launch of a hand-built campaign stay with the Campaign Center buttons.
+ * Since 2026-11-29 (Alex) a prepared campaign then also picks inboxes, builds and launches by itself (handBuiltLaunches).
  */
 export async function handBuiltApprovals(db: Db, at: Pick<AirtableClient, 'list' | 'update'>, o: { dryRun: boolean; jobId: number | null; only?: string; retry?: boolean }): Promise<string[]> {
   const out: string[] = [];
@@ -889,6 +966,8 @@ export async function handBuiltApprovals(db: Db, at: Pick<AirtableClient, 'list'
       continue;
     }
     await save('done', 'Approved copy in the sequence; spintax requested.');
+    // Then it picks inboxes, builds and launches by itself, the plan's own steps (Alex 2026-11-29; handBuiltLaunches).
+    await startHandLaunch(db, { campaignRec: c.id, round, wsRec: linkIds(c.fields[AP.client])[0] ?? '', name: val(c.fields[AP_NAME]), jobId: o.jobId });
     out.push(`${name}: client approved → approved copy in the sequence, spintax requested`);
   }
   return out;
@@ -904,3 +983,94 @@ export async function planOwnsCampaign(db: Db, campaignRec: string): Promise<boo
   return (await db.query(`SELECT 1 FROM campaign_plans WHERE campaign_rec=$1 AND state = ANY($2) LIMIT 1`, [campaignRec, ACTIVE])).rows.length > 0;
 }
 
+
+// ---------- Hand-built campaigns: from the spintax to live by themselves (Alex 2026-11-29) ----------
+// "Hand-built campaigns (not made by an Atlas plan) should, after the client approves and the spintax is done, also
+// pick inboxes, build and launch by themselves, the same way Atlas's plan campaigns do." The steps are the plan's own
+// (advanceToLive); only where the state is kept differs (hq_auto_launch, one row per campaign). A row starts when the
+// engine has prepared the client-approved sequence (handBuiltApprovals). Before the build it stops, and leaves the
+// campaign alone, when someone built or launched it by hand (manual) or sent it back for review (stopped: the next
+// approval starts it again). Gated like the plans: the campaign.pipeline run (ATLAS_CAMPAIGNS on; a dry run writes nothing).
+/** Hand-built launch states that end it (no more steps). */
+export const HAND_LAUNCH_ENDED = ['live', 'stuck', 'manual', 'stopped'] as const;
+/** Campaign Status values that mean it is built in EmailBison already (or done): the engine does not build it again. */
+const BUILT_BY_HAND = ['Uploaded', 'Active', 'Paused', 'Completed', 'Inactive'];
+/** Workflow Stages that mean it went back to review: wait for the next approval. */
+const BACK_IN_REVIEW = ['Client Review', 'Changes Requested'];
+/** Before the build: the steps where a hand change stops the engine's own. */
+const BEFORE_BUILD = new Set(['spintax', 'warmup_wait', 'need_inboxes']);
+
+interface HandLaunchRow { campaign_rec: string; round: string; ws_rec: string; client: string; name: string; state: string; error: string; decision_rec: string | null; launch_tries: number; launch_not_before: Date | string | null; updated_at: Date }
+
+/** A new approval round (or the first one) starts the launch steps at the spintax; the same round never restarts one. */
+export async function startHandLaunch(db: Db, x: { campaignRec: string; round: string; wsRec: string; name: string; jobId: number | null }): Promise<void> {
+  await db.query(`INSERT INTO hq_auto_launch (campaign_rec, round, ws_rec, name, state, job_id) VALUES ($1,$2,$3,$4,'spintax',$5)
+    ON CONFLICT (campaign_rec) DO UPDATE SET round=EXCLUDED.round, ws_rec=EXCLUDED.ws_rec, name=EXCLUDED.name, state='spintax', error='', decision_rec=NULL,
+      launch_tries=0, launch_not_before=NULL, job_id=EXCLUDED.job_id, updated_at=now()
+    WHERE hq_auto_launch.round IS DISTINCT FROM EXCLUDED.round`, [x.campaignRec, x.round, x.wsRec, x.name.slice(0, 300), x.jobId]);
+}
+
+function handLaunchStore(db: Db, rec: string): LaunchStore {
+  return {
+    setState: (s) => db.query(`UPDATE hq_auto_launch SET state=$2, updated_at=now() WHERE campaign_rec=$1`, [rec, s]).then(none),
+    stuck: (msg) => db.query(`UPDATE hq_auto_launch SET state='stuck', error=$2, updated_at=now() WHERE campaign_rec=$1`, [rec, msg.slice(0, 1000)]).then(none),
+    needInboxes: (dec) => db.query(`UPDATE hq_auto_launch SET state='need_inboxes', decision_rec=$2, updated_at=now() WHERE campaign_rec=$1`, [rec, dec]).then(none),
+    setLaunchNotBefore: (day) => db.query(`UPDATE hq_auto_launch SET launch_not_before=$2::date WHERE campaign_rec=$1`, [rec, day]).then(none),
+    since: async () => (await db.query('SELECT updated_at FROM hq_auto_launch WHERE campaign_rec=$1', [rec])).rows[0]?.updated_at ?? null,
+    launchTries: async () => Number((await db.query('SELECT launch_tries FROM hq_auto_launch WHERE campaign_rec=$1', [rec])).rows[0]?.launch_tries ?? 0),
+    bumpLaunchTries: () => db.query('UPDATE hq_auto_launch SET launch_tries=launch_tries+1, updated_at=now() WHERE campaign_rec=$1', [rec]).then(none),
+  };
+}
+
+/**
+ * Every hand-built campaign in the launch steps, moved one step (campaign.pipeline). Campaigns the engine prepared
+ * before this step existed (a done hq_auto_prepare row, no launch row) start at the spintax too; one already built
+ * by hand ends as "manual" on its first look.
+ */
+export async function handBuiltLaunches(ctx: Parameters<Stage>[0], at: AirtableClient): Promise<string[]> {
+  const out: string[] = [];
+  if (!ctx.dryRun) {
+    await ctx.db.query(`INSERT INTO hq_auto_launch (campaign_rec, round, state) SELECT p.campaign_rec, p.round, 'spintax' FROM hq_auto_prepare p
+      WHERE p.state='done' AND NOT EXISTS (SELECT 1 FROM hq_auto_launch l WHERE l.campaign_rec=p.campaign_rec) ON CONFLICT DO NOTHING`);
+  }
+  const rows = (await ctx.db.query(`SELECT * FROM hq_auto_launch WHERE state = ANY($1) ORDER BY updated_at LIMIT 50`, [[...LAUNCH_STATES]])).rows as HandLaunchRow[];
+  if (!rows.length) return out;
+  const planCamps = new Set((await ctx.db.query(`SELECT campaign_rec FROM campaign_plans WHERE campaign_rec = ANY($1) AND state = ANY($2)`, [rows.map((r) => r.campaign_rec), ACTIVE])).rows.map((r) => String(r.campaign_rec)));
+  for (const r of rows) {
+    if (planCamps.has(r.campaign_rec)) continue; // Atlas's plan moves it
+    const store = handLaunchStore(ctx.db, r.campaign_rec);
+    const label = () => r.name || r.campaign_rec;
+    let listRec: string | null = null;
+    if (BEFORE_BUILD.has(r.state)) {
+      const c = await at.get(CAMPAIGNS, r.campaign_rec, [CX.status, CC.workflow, AP.client, AP_NAME, CP.leadList]);
+      if (!c) continue;
+      const end = async (state: 'manual' | 'stopped', why: string) => {
+        if (!ctx.dryRun) await ctx.db.query(`UPDATE hq_auto_launch SET state=$2, error=$3, updated_at=now() WHERE campaign_rec=$1`, [r.campaign_rec, state, why]);
+        out.push(`${label()}: ${why}`);
+      };
+      const status = val(c.fields[CX.status]); const wf = val(c.fields[CC.workflow]);
+      if (BUILT_BY_HAND.includes(status)) { await end('manual', `Campaign Status is ${status}: built or launched by hand, the engine leaves it`); continue; }
+      if (BACK_IN_REVIEW.includes(wf)) { await end('stopped', `back in ${wf}: the next client approval starts the launch steps again`); continue; }
+      // A row the backfill made (or an older one) learns its client and name from the Campaign.
+      const ws = linkIds(c.fields[AP.client])[0] ?? '';
+      if (!r.ws_rec && ws) r.ws_rec = ws;
+      if (!r.name) r.name = val(c.fields[AP_NAME]);
+      if (r.ws_rec && !r.client) r.client = val((await at.get(WORKSPACES, r.ws_rec, ['fld48x6Yg3v6RP30W']))?.fields['fld48x6Yg3v6RP30W']);
+      if (!ctx.dryRun) await ctx.db.query(`UPDATE hq_auto_launch SET ws_rec=$2, name=$3, client=$4 WHERE campaign_rec=$1 AND (ws_rec<>$2 OR name<>$3 OR client<>$4)`, [r.campaign_rec, r.ws_rec, r.name.slice(0, 300), r.client]);
+      listRec = linkIds(c.fields[CP.leadList])[0] ?? null;
+    }
+    const item: LaunchItem = {
+      state: r.state, campaignRec: r.campaign_rec, wsRec: r.ws_rec, client: r.client, name: r.name, listRec, launchNotBefore: r.launch_not_before,
+      ref: 'Hand-built campaign (no Atlas plan)', resume: `hand-launch-resume ${r.campaign_rec}`, fallback: null,
+      liveDetails: 'Hand-built, approved by the client; the engine put the approved copy in the sequence, asked for the spintax, picked the inboxes, built and launched it.',
+    };
+    await advanceToLive(ctx, at, item, store, (s) => out.push(`${label()}: ${s}`));
+  }
+  return out;
+}
+
+/** What HQ shows on a hand-built campaign in the launch steps (null = none). */
+export async function handLaunchRow(db: Db, campaignRec: string): Promise<{ state: string; error: string; client: string; launchNotBefore: string; updated: string } | null> {
+  const r = (await db.query(`SELECT state, error, client, to_char(launch_not_before,'YYYY-MM-DD') AS lnb, updated_at FROM hq_auto_launch WHERE campaign_rec=$1`, [campaignRec])).rows[0];
+  return r ? { state: String(r.state), error: String(r.error ?? ''), client: String(r.client ?? ''), launchNotBefore: String(r.lnb ?? ''), updated: new Date(r.updated_at).toISOString() } : null;
+}

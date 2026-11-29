@@ -123,6 +123,8 @@ export const PLAN_LABEL: Record<string, string> = {
   enrich_prompt: 'Enrichment prompt', enrich_run: 'Enrichment', qa: 'List QA', approval2: 'Waiting for your OK (copy + list)', approval2_wait: 'Scribe rewriting the copy',
   client_review: 'Client review', prospect_draft: 'Atlas drafting the prospect email', prospect_email: 'Waiting for your OK (email to the prospect)', prospect_review: 'Emailed to the prospect: waiting for their OK', client_approved: 'Client approved', spintax: 'Spintax', warmup_wait: 'Waiting for warm-up to end', need_inboxes: 'Needs inboxes', building: 'Building', launching: 'Launching',
   live: 'Live', rejected: 'Stopped (rejected)', copy_rejected: 'Copy rejected: waiting for notes', stuck: 'Stuck',
+  // Hand-built campaigns in the launch steps (2026-11-29) also end as:
+  manual: 'Built by hand', stopped: 'Back in review',
 };
 const PLAN_ENDED = new Set(['rejected', 'copy_rejected', 'stuck']);
 

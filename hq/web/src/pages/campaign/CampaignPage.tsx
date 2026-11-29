@@ -24,7 +24,7 @@ import { CampaignCenterSection } from './CenterParity';
 import { CompactActions, num, rate, slash, slashTime, Tabs } from './shared';
 import { KpiPill, PhaseChip } from './CampaignTable';
 import type { CampaignRowR2, KpiCell } from '../../api';
-import type { AutomationR2 } from '../../api';
+import type { AutomationR2, HandLaunchR2 } from '../../api';
 import { useLive, useLiveUp } from '../../live';
 
 type Tab = 'overview' | 'copy' | 'sequence' | 'settings' | 'list' | 'senders' | 'variants' | 'plan' | 'history' | 'more';
@@ -109,6 +109,7 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
               ))}
             </ul>
           )}
+          {center?.launch && !plan && <HandLaunchCard l={center.launch} />}
           <Card className="p-4">
             <Steps steps={c.steps} />
             {c.now && <div className="mt-2 text-sm text-fg-2">Now: <span className="font-semibold">{c.now.label}</span>{c.now.note && <span className="text-muted"> · {c.now.note}</span>}</div>}
@@ -290,6 +291,27 @@ function AutomationLine({ a }: { a: AutomationR2 }) {
         {text.length > 90 && <button onClick={() => setMore(!more)} className="ml-1 text-xs font-semibold text-accent-ink hover:underline max-sm:-my-3 max-sm:inline-block max-sm:py-3">{more ? 'less' : 'more'}</button>}
       </div>
     </div>
+  );
+}
+
+/** A hand-built campaign picking its inboxes, building and launching by itself (Alex 2026-11-29): the plan's step labels and progress. */
+function HandLaunchCard({ l }: { l: HandLaunchR2 }) {
+  const pct = l.total ? Math.round((l.step / l.total) * 100) : 0;
+  return (
+    <Card className={cx('p-4', l.state === 'need_inboxes' && 'border-accent')}>
+      <div className="flex items-start gap-3">
+        <Avatar name="Atlas" size="sm" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[15px] font-semibold text-fg">Launching by itself</span>
+            <Pill tone={l.tone}>{l.label}</Pill>
+            {l.step > 0 && !l.ended && <span className="text-xs text-muted">Step {l.step} of {l.total}: {l.stepLabel}</span>}
+          </div>
+          {l.step > 0 && !l.ended && <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sunken"><div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} /></div>}
+          <div className={cx('mt-2 break-words text-sm', l.state === 'stuck' ? 'text-bad' : 'text-fg-2')}>{l.note}</div>
+        </div>
+      </div>
+    </Card>
   );
 }
 
