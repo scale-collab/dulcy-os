@@ -590,7 +590,10 @@ const SETTINGS = ['executionOrder', 'errorWorkflow', 'timezone', 'saveDataErrorE
 for (const k of Object.keys(WORKFLOW_SETTINGS)) if (!SETTINGS.includes(k)) throw new Error(`workflowSetting ${k} must be in putBody's SETTINGS`);
 /** Only the fields the public API PUT accepts: name, nodes, connections, settings, staticData. */
 export function putBody(w: any): Record<string, unknown> {
-  const settings = Object.fromEntries(Object.entries(w.settings ?? {}).filter(([k]) => SETTINGS.includes(k)));
+  const settings: Record<string, unknown> = Object.fromEntries(Object.entries(w.settings ?? {}).filter(([k]) => SETTINGS.includes(k)));
+  // A workflow the engine saves stays readable by the n8n connector (Alex 2026-11-29: workflows the engine saved
+  // vanished from the connector and he had to switch "Available in MCP" back on by hand). Only an explicit false stays.
+  if (settings.availableInMCP === undefined) settings.availableInMCP = true;
   return { name: w.name, nodes: w.nodes, connections: w.connections ?? {}, settings, ...(w.staticData ? { staticData: w.staticData } : {}) };
 }
 
@@ -604,6 +607,16 @@ export function n8nClient(base: string, key: string, fetchImpl: typeof fetch = f
     return t ? JSON.parse(t) : {};
   }
   return {
+    /** Every workflow (summary fields), all pages. */
+    list: async (): Promise<any[]> => {
+      const out: any[] = []; let cursor = '';
+      for (let i = 0; i < 50; i++) {
+        const r = await api('GET', `/workflows?limit=250${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+        out.push(...(Array.isArray(r.data) ? r.data : []));
+        if (!r.nextCursor) break; cursor = String(r.nextCursor);
+      }
+      return out;
+    },
     get: (id: string) => api('GET', `/workflows/${encodeURIComponent(id)}`),
     put: (id: string, w: any) => api('PUT', `/workflows/${encodeURIComponent(id)}`, putBody(w)),
     /** n8n re-registers triggers and webhooks only on (re)activation. */
@@ -759,4 +772,29 @@ export async function rollbackN8nFix(db: Db, cfg: Pick<Config, 'n8nApiKey' | 'n8
     else airtable = ' (no Airtable key: issue not updated)';
   } catch (e) { airtable = ` (System Issue not updated: ${(e as Error).message})`; }
   return `Done: ${plan}.${airtable}`;
+}
+
+
+/**
+ * Switch "Available in MCP" on for every n8n workflow, so the n8n connector (Riley, Claude) can read all of them
+ * (Alex 2026-11-29: "is there any way to make it have access to every workflow… I can't keep adding workflows").
+ * Only that one setting changes; nodes, connections and on/off state are kept (an active workflow that the save
+ * switched off is switched back on). Without yes it only counts. Returns a plain report.
+ */
+export async function n8nMcpAll(cfg: Pick<Config, 'n8nApiKey' | 'n8nBaseUrl'>, opts: { yes?: boolean; fetchImpl?: typeof fetch } = {}): Promise<string> {
+  if (!cfg.n8nApiKey) return 'No N8N_API_KEY on the server: nothing done.';
+  const n8n = n8nClient(cfg.n8nBaseUrl, cfg.n8nApiKey, opts.fetchImpl);
+  const all = await n8n.list();
+  const off = all.filter((w) => w?.settings?.availableInMCP !== true);
+  if (!opts.yes) return `${all.length} workflows, ${off.length} not readable by the n8n connector. Run again with --yes to switch "Available in MCP" on for those ${off.length} (only that setting changes).`;
+  let done = 0; const failed: string[] = [];
+  for (const s of off) {
+    try {
+      const w = await n8n.get(String(s.id));
+      const saved = await n8n.put(String(s.id), { ...w, settings: { ...(w.settings ?? {}), availableInMCP: true } });
+      if (w.active && saved && saved.active === false) await n8n.reactivate(String(s.id));
+      done++;
+    } catch (e) { failed.push(`${s.name ?? s.id}: ${String((e as Error).message ?? e).slice(0, 120)}`); }
+  }
+  return `Switched "Available in MCP" on for ${done} of ${off.length} workflows (${all.length} in total).${failed.length ? `\nFailed (${failed.length}):\n- ${failed.join('\n- ')}` : ''}`;
 }

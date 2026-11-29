@@ -9,7 +9,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { ISSUES, IF } from '../src/agents/riley.js';
-import { findN8nPatch, planN8nPatch, rollbackN8nFix, validateN8nPatch, putBody, patchState, describeN8nChange, rollbackSettings, type N8nPatch } from '../src/agents/rileyN8n.js';
+import { n8nMcpAll, findN8nPatch, planN8nPatch, rollbackN8nFix, validateN8nPatch, putBody, patchState, describeN8nChange, rollbackSettings, type N8nPatch } from '../src/agents/rileyN8n.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -129,7 +129,8 @@ test('Patch format: found in Details or in a JSON block in Fix; credential-looki
   assert.deepEqual(Object.keys(putBody(workflow())).sort(), ['connections', 'name', 'nodes', 'settings', 'staticData']);
   // availableInMCP is sent back (n8n 1.119+ accepts it), so a fix never hides a workflow from the n8n connector.
   assert.deepEqual(putBody(workflow()).settings, { executionOrder: 'v1', timezone: 'America/New_York', availableInMCP: true });
-  assert.deepEqual(putBody({ ...workflow(), settings: { executionOrder: 'v1', timeSavedMode: 'fixed' } }).settings, { executionOrder: 'v1' }, 'keys the API does not accept are dropped');
+  assert.deepEqual(putBody({ ...workflow(), settings: { executionOrder: 'v1', timeSavedMode: 'fixed' } }).settings, { executionOrder: 'v1', availableInMCP: true }, 'keys the API does not accept are dropped; a saved workflow stays readable by the connector');
+  assert.equal((putBody({ ...workflow(), settings: { availableInMCP: false } }).settings as any).availableInMCP, false, 'an explicit false is kept');
 });
 
 test('Riley n8n apply: ✅ checks the old value, saves the previous workflow, PUTs only accepted fields, re-activates, marks Applied', { skip }, async () => {
@@ -540,4 +541,32 @@ test('hooks connect cards: one ✅ applies a group of issues (each with its own 
   assert.equal(j.status, 'succeeded'); assert.match(String(j.result.message), /0 applied, 1 already handled/);
   assert.equal(puts().length, before);
   await db.query(`DELETE FROM hook_secrets`);
+});
+
+
+test('n8n-mcp-all: counts without --yes; with --yes switches only "Available in MCP" on and keeps active workflows on', async () => {
+  const wfs: Record<string, any> = {
+    a: { id: 'a', name: 'A', active: true, nodes: [{ name: 'n' }], connections: {}, settings: { executionOrder: 'v1' } },
+    b: { id: 'b', name: 'B', active: false, nodes: [], connections: {}, settings: { availableInMCP: true } },
+    c: { id: 'c', name: 'C', active: true, nodes: [], connections: {}, settings: { availableInMCP: false } },
+  };
+  const calls: string[] = [];
+  const fetchImpl = (async (url: string, init: any) => {
+    const u = new URL(url); const m = init?.method ?? 'GET'; calls.push(`${m} ${u.pathname}${u.search}`);
+    const id = u.pathname.split('/')[4];
+    if (m === 'GET' && u.pathname.endsWith('/workflows')) return new Response(JSON.stringify({ data: Object.values(wfs).map((w) => ({ id: w.id, name: w.name, active: w.active, settings: w.settings })), nextCursor: null }));
+    if (m === 'GET') return new Response(JSON.stringify(wfs[id]));
+    if (m === 'PUT') { const b = JSON.parse(init.body); wfs[id] = { ...wfs[id], ...b, active: false }; return new Response(JSON.stringify(wfs[id])); }
+    if (m === 'POST' && u.pathname.endsWith('/activate')) { wfs[id].active = true; return new Response('{}'); }
+    return new Response('{}');
+  }) as unknown as typeof fetch;
+  const cfg = { n8nApiKey: 'k', n8nBaseUrl: 'https://n8n.test' };
+  assert.match(await n8nMcpAll(cfg, { fetchImpl }), /3 workflows, 2 not readable/);
+  assert.equal(calls.filter((c) => c.startsWith('PUT')).length, 0, 'count only');
+  assert.match(await n8nMcpAll(cfg, { yes: true, fetchImpl }), /on for 2 of 2 workflows \(3 in total\)/);
+  assert.equal(wfs.a.settings.availableInMCP, true); assert.equal(wfs.c.settings.availableInMCP, true);
+  assert.deepEqual(wfs.a.nodes, [{ name: 'n' }], 'nodes kept');
+  assert.equal(wfs.a.active, true, 'an active workflow is switched back on'); assert.equal(wfs.c.active, true);
+  assert.equal(wfs.b.active, false, 'untouched');
+  assert.match(await n8nMcpAll({ n8nApiKey: '', n8nBaseUrl: 'x' }), /No N8N_API_KEY/);
 });
