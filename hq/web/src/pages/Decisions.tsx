@@ -403,7 +403,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
       </Card>
 
       {/* Buttons and keyboard hints in the same order: Reject, Later, Approve. */}
-      <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
+      <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
         {error && <p role="alert" className="mb-2 text-center text-sm font-medium text-bad">{error}</p>}
         <div className="grid grid-cols-[1fr_1fr_1.4fr] gap-2">
           <Button tone="danger" disabled={busy} onClick={() => void send('reject')} icon="x" kbd="R" compact>{d.isReply ? 'Skip reply' : 'Reject'}</Button>

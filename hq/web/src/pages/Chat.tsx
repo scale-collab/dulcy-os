@@ -284,7 +284,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
         </div>
 
         {!readOnly && view && (
-          <form onSubmit={send} className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
+          <form onSubmit={send} className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
             <div className="flex items-end gap-2 rounded-2xl border border-line-strong bg-surface p-1.5 pl-4 shadow-pop transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft">
               <textarea ref={input} value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={4000} placeholder={view.threadId ? `Reply to ${name}…` : `Message ${name}…`} aria-label={`Message ${name}`}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}

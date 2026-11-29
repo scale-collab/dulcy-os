@@ -140,7 +140,7 @@ function Header({ session, tab, needs }: { session: Session; tab: Tab; needs: nu
 /** Phone: the same three tabs at the bottom. */
 function BottomBar({ tab, needs }: { tab: Tab; needs: number }) {
   return (
-    <nav aria-label="Main" className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur-md md:hidden">
+    <nav aria-label="Main" className="vv-shift safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur-md md:hidden">
       <div className="mx-auto grid max-w-lg grid-cols-3">
         {TABS.map((t) => {
           const on = tab === t.key;
