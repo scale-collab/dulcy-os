@@ -35,6 +35,7 @@ import { recordHandoff } from '../hq/handoffs.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, reviewSequenceFields, type CopyT } from './scribe.js';
+import { reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
 import { LADDER_RUNGS, goalTypeOf, ladderGoal, nextRung, startLadder, TEST_APPROVED_COMPANIES, type LadderState } from '../leadlist/ladder.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
@@ -120,14 +121,14 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
 }
 const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
-const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'client_approved', 'spintax', 'need_inboxes', 'building', 'launching'];
-const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval_ladder: true, approval2: true };
+const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'need_inboxes', 'building', 'launching'];
+const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval_ladder: true, approval2: true, prospect_email: true };
 /** The Lead List job each state waits for. */
 const STEPS: Record<string, { after: string }> = {
   filters: { after: 'leadlist.filters' }, sample: { after: 'leadlist.sample' }, expand: { after: 'leadlist.expand' }, contacts_sample: { after: 'leadlist.contacts' },
   contacts: { after: 'leadlist.contacts' }, verify: { after: 'leadlist.verify' }, enrich: { after: 'leadlist.skipenrich' }, enrich_prompt: { after: 'leadlist.enrichprompt' }, enrich_run: { after: 'leadlist.enrich' }, qa: { after: 'leadlist.qa' },
 };
-interface PlanRowX extends PlanRow { decision2_rec: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null }
+interface PlanRowX extends PlanRow { decision2_rec: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
 
 /** Lead list record fields for a plan (the same fields Alex fills on the Lead List Center screen). */
 export function leadListFields(p: PlanT, wsRec: string, campaignRec: string): Record<string, unknown> {
@@ -276,7 +277,8 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     const setState = async (state: string, extra = '') => { if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state=$2${extra}, updated_at=now() WHERE id=$1`, [r.id, state]); };
     // Waiting on a ✅/❌: a ❌ ends the plan (approval 2 ❌: the copy waits for Alex's notes).
     if (WAITING[r.state]) {
-      const dec = r.state === 'approval2' ? r.decision2_rec : r.decision_rec;
+      const two = r.state === 'approval2' || r.state === 'prospect_email';
+      const dec = two ? r.decision2_rec : r.decision_rec;
       const d = dec ? await at.get(DECISIONS, dec, [DF.status]) : null;
       // ❌ on a list-size card ends the ladder only: the list keeps what it has and goes on to the copy and QA.
       if (r.state === 'approval_ladder' && val(d?.fields[DF.status]) === 'Rejected') {
@@ -284,12 +286,14 @@ export const campaignPipelineStage: Stage = async (ctx) => {
         if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='verify', ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(lad)]);
         say(`list size ❌: ${lad.flag}; going on with the list as it is`); continue;
       }
-      if (val(d?.fields[DF.status]) === 'Rejected') { await setState(r.state === 'approval2' ? 'copy_rejected' : 'rejected'); say(r.state === 'approval2' ? 'copy ❌: waiting for your notes (campaign-copy <plan> "<notes>")' : '❌: stopped, nothing more is spent'); }
+      if (val(d?.fields[DF.status]) === 'Rejected') { await setState(two ? 'copy_rejected' : 'rejected'); say(r.state === 'prospect_email' ? 'prospect email ❌: nothing sent; the copy waits for your notes' : two ? 'copy ❌: waiting for your notes (campaign-copy <plan> "<notes>")' : '❌: stopped, nothing more is spent'); }
       continue;
     }
     // With the client: read the portal answer on the Campaign.
     if (r.state === 'client_review') {
       if (!r.campaign_rec) continue;
+      // Dulcy's own campaign (Alex 2026-11-29): no client review, even for a plan already waiting in it.
+      if (reviewPath(r.ws_rec) === 'dulcy') { await skipClientReview(ctx, at, r); say(`${SKIP_NOTE} → spintax, inboxes, build`); continue; }
       const c = await at.get(CAMPAIGNS, r.campaign_rec, [CC.workflow, CC.clientFeedback, CC.selectChanges, CC.reviewFeedback, CC.additionalContext, CC.approvalSource]);
       const wf = val(c?.fields[CC.workflow]); const fb = val(c?.fields[CC.clientFeedback]);
       if (wf === 'Approved' || /approve campaign/i.test(fb)) { await setState('client_approved'); say(`client approved (${val(c?.fields[CC.approvalSource]) || 'portal'})`); }
@@ -303,6 +307,10 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     }
     // After the client approves (Alex 2026-11-25): copy back in place → spintax → free healthy inboxes → Build → Launch.
     if (LAUNCH_STATES.has(r.state)) { if (r.campaign_rec && r.copy) await advanceLaunch(ctx, at, r, setState, say); continue; }
+    // Dulcy Free Campaigns (Alex 2026-11-29): Atlas (re)drafts the prospect email and posts its card; then the plan
+    // waits for the prospect's answer, which Alex marks in HQ (no auto-approve).
+    if (r.state === 'prospect_draft') { const { draft } = await draftFreeEmail(ctx, at, r); say(`prospect email drafted (round ${draft.round}) → card posted`); continue; }
+    if (r.state === 'prospect_review') continue;
     if (r.state === 'approval2_wait') { // copy rewrite after client feedback → approval 2 again
       if (r.copy_state === 'ready') { if (!ctx.dryRun) await postApproval2(ctx, at, r); say('rewritten copy → approval 2 posted'); }
       continue;
@@ -428,17 +436,23 @@ const CONTACT_OK = 70;
 
 interface ListFacts { leads: number; direct: number; generic: number; good: number; risky: number; sheet: string; /** The SOP ladder: goal, last rung, any shortfall. */ ladder?: string }
 /** Approval 2: the final copy + the list. ✅ sends it to the client portal. */
-export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string[]; left?: string[] } | null, list?: ListFacts): { title: string; issue: string; checked: string; fix: string } {
+/** What ✅ on approval 2 does, by who reviews the campaign (Alex 2026-11-29). Pure. */
+export const APPROVAL2_FIX: Record<ReviewPath, string> = {
+  portal: '✅ = send to the client portal for approval (auto-approves after 48 business hours). ❌ = Scribe waits for your notes.',
+  dulcy: "✅ = Dulcy's own campaign: no client review, straight to spintax → inboxes → build → launch (only if every launch check passes). ❌ = Scribe waits for your notes.",
+  free: '✅ = Atlas drafts the email to the prospect (the copy + the lead list link) and posts it for your OK; nothing is sent without it. No client portal. ❌ = Scribe waits for your notes.',
+};
+export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string[]; left?: string[] } | null, list?: ListFacts, path: ReviewPath = 'portal'): { title: string; issue: string; checked: string; fix: string } {
   return {
     title: `Approve copy + list: ${p.campaign_name}`,
     issue: copy.notes,
     checked: `${list ? `List: ${list.leads} leads (${list.direct} direct, ${list.generic} generic; ${list.good} good, ${list.risky} risky emails). QA passed.${list.sheet ? ` Sheet: ${list.sheet}` : ''}${list.ladder ? `\n${list.ladder}` : ''}\n\n` : ''}${copyText(copy)}`
       + `${issues?.left?.length ? `\n\n⚠️ Still flagged: ${issues.left.join(' · ')}` : ''}${copy.questions_for_alex.length ? `\n\nQuestions for you: ${copy.questions_for_alex.join(' · ')}` : ''}`,
-    fix: '✅ = send to the client portal for approval (auto-approves after 48 business hours). ❌ = Scribe waits for your notes.',
+    fix: APPROVAL2_FIX[path],
   };
 }
 async function postApproval2(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, list?: ListFacts) {
-  const a = approval2Text(r.plan!, r.copy!, r.copy_issues, list);
+  const a = approval2Text(r.plan!, r.copy!, r.copy_issues, list, reviewPath(r.ws_rec));
   const dec = await at.create(DECISIONS, { [DF.title]: a.title, [DF.agent]: 'Scribe', [DF.status]: 'New', [DF.client]: r.client, [DF.issue]: a.issue, [DF.checked]: a.checked, [DF.fix]: a.fix,
     [DF.details]: `Campaign ${r.campaign_rec}, Lead List ${r.lead_list_rec}. Plan ${r.id}, copy round ${r.copy_round}.`, [DF.action]: 'Approve Campaign Copy', [DF.actionInput]: JSON.stringify({ planId: r.id }) });
   await ctx.db.query(`UPDATE campaign_plans SET state='approval2', decision2_rec=$2, updated_at=now() WHERE id=$1`, [r.id, dec]);
@@ -587,6 +601,17 @@ export const copyApprovedStage: Stage = async (ctx) => {
   const r = (await ctx.db.query('SELECT * FROM campaign_plans WHERE id=$1', [i.planId])).rows[0] as PlanRowX | undefined;
   if (!r?.campaign_rec) throw new PermanentError(`campaign plan ${i.planId} not found`);
   if (r.state !== 'approval2') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
+  const path = reviewPath(r.ws_rec);
+  if (path === 'dulcy') {
+    if (ctx.dryRun) return { message: `Would skip the client review for ${r.plan?.campaign_name} (Dulcy's own campaign) and go on to spintax (dry run)` };
+    await skipClientReview(ctx, at, r);
+    return { message: `${SKIP_NOTE}: ${r.plan?.campaign_name ?? ''}. Next: spintax, inboxes, build, launch.` };
+  }
+  if (path === 'free') {
+    const { draft } = await draftFreeEmail(ctx, at, r);
+    if (ctx.dryRun) return { message: `Would draft the email to ${draft.to.email || 'UNKNOWN prospect'} for your OK (dry run)` };
+    return { message: `Free campaign: Atlas drafted the email to ${draft.to.email || 'UNKNOWN prospect (who is it for? press Request changes on the card)'}; it waits for your ✅ (nothing sent).` };
+  }
   if (ctx.dryRun) return { message: `Would send ${r.plan?.campaign_name} to the client portal (dry run)` };
   const now = new Date();
   await ctx.step('client-review', () => at.update(CAMPAIGNS, r.campaign_rec!, { [CC.workflow]: 'Client Review', [CC.submittedAt]: now.toISOString(), [CC.autoApproveAt]: addWeekdayHours(now, 48).toISOString(), [CC.approvalSource]: '' }));
@@ -594,6 +619,20 @@ export const copyApprovedStage: Stage = async (ctx) => {
   await logActivity(cfg, { event: `Sent for client approval: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: 'Client Review in the portal; auto-approves after 48 business hours.', campaignRecordIds: [r.campaign_rec], jobId: ctx.job.id }, at);
   return { message: `Sent to the client portal: ${r.plan?.campaign_name ?? ''} (auto-approves after 48 business hours)` };
 };
+
+/**
+ * Dulcy's own campaign (Alex 2026-11-29): no client review. The Campaign's Approval Source says why (an
+ * existing one is kept), the plan logs it, and the plan goes on as if the client approved.
+ */
+async function skipClientReview(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX) {
+  if (ctx.dryRun) return;
+  if (r.campaign_rec) {
+    const c = await at.get(CAMPAIGNS, r.campaign_rec, [CC.approvalSource]);
+    if (!val(c?.fields[CC.approvalSource])) await at.update(CAMPAIGNS, r.campaign_rec, { [CC.approvalSource]: SKIP_NOTE });
+  }
+  await ctx.db.query(`UPDATE campaign_plans SET state='client_approved', review_note=$2, updated_at=now() WHERE id=$1`, [r.id, SKIP_NOTE]);
+  await logActivity(ctx.cfg, { event: `${SKIP_NOTE}: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: 'Approval 2 approved by Alex; no client portal for Dulcy (Alex 2026-11-29). Next: spintax, inboxes, build, launch.', campaignRecordIds: r.campaign_rec ? [r.campaign_rec] : [], jobId: ctx.job.id }, at);
+}
 
 export async function plansDue(db: Db): Promise<number[]> {
   return (await db.query(`SELECT id FROM campaign_plans WHERE state='planning'`)).rows.map((r) => Number(r.id));

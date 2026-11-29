@@ -641,7 +641,11 @@ export interface SendingBoxR2 {
 }
 export interface PlanR2 {
   id: number; client: string; clientKey: string; state: string; label: string; campaignName: string; campaignRec: string; leadListRec: string; error: string;
-  copyState: string; copyRound: number; created: string; updated: string; ended: boolean; waiting: '' | 'plan' | 'contacts' | 'size' | 'copy'; decisionRec: string;
+  copyState: string; copyRound: number; created: string; updated: string; ended: boolean; waiting: '' | 'plan' | 'contacts' | 'size' | 'copy' | 'email' | 'prospect'; decisionRec: string;
+  /** Who reviews after approval 2 (Alex 2026-11-29): the client portal, none (Dulcy's own), or the prospect by email (Dulcy Free Campaigns). */
+  review?: 'portal' | 'dulcy' | 'free'; reviewNote?: string;
+  /** A free campaign's email to the prospect, once Atlas drafted it (the engine never sends it). */
+  prospectEmail?: { to: string; subject: string; body: string; status: string } | null;
   move: string; why: string; thesis: string; questions: string[]; actions: ActionR2[];
   /** SOP list ladder (2026-11-28): "Goal: as many as possible (proven audience)" / "Goal: 2,000+ (new industry test)". */
   goal?: string; ladder?: LadderR2 | null;

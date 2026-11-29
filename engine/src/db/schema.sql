@@ -287,6 +287,14 @@ ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS plan_feedback TEXT;
 -- The SOP list ladder (Alex, 2026-11-28): goal type, current rung, every measured rung (yield), the end
 -- reason and any shortfall flag (leadlist/ladder.ts LadderState). Null = a plan before approval 1.
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS ladder JSONB;
+-- Who reviews after approval 2 (Alex, 2026-11-29; agents/freeCampaign.ts): Dulcy's own campaigns skip the client
+-- review (review_note says so on the plan); Dulcy Free Campaigns go to the prospect by email: prospect = who it is
+-- for ({name, email, company, source}; never in git), prospect_email = Atlas's draft ({to, subject, body, sheet,
+-- round, status}), prospect_feedback = Alex's Request changes notes on that card. Nothing is sent by the engine.
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS review_note TEXT;
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS prospect JSONB;
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS prospect_email JSONB;
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS prospect_feedback TEXT;
 
 -- ---------- Dulcy HQ (the private web app), 2026-11-25 ----------
 -- Logins. Passwords are scrypt hashes (never stored or printed in clear). role: owner | member.

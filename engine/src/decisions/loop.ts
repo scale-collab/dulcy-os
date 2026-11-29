@@ -18,7 +18,10 @@ import { fireAgent } from '../agents/fire.js';
 const YES = new Set(['white_check_mark', 'heavy_check_mark', 'ballot_box_with_check', '+1']);
 const NO = new Set(['x', 'negative_squared_cross_mark', 'no_entry', 'no_entry_sign', '-1']);
 const NAMES: Record<string, string> = { U070Z26377C: 'Alex', U0ADSEJ9SDR: 'Josh' };
-const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Apply Riley Fix': 'riley.apply', 'Apply Reply Settings': 'atlas.replier_apply' };
+const ALEX = 'U070Z26377C';
+/** Cards only Alex's own ✅ approves (Josh's ❌ still stops them). */
+const ALEX_ONLY = new Set(['Email Free Campaign']);
+const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Apply Reply Settings': 'atlas.replier_apply' };
 const ALL = Object.values(DF);
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();
@@ -99,7 +102,9 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
     }
     lastRead.set(r.id, Date.now());
     const by = (set: Set<string>) => reacts.filter((x) => set.has(x.name)).flatMap((x) => x.users).find((u) => cfg.slackApprovers.includes(u));
-    const no = by(NO), yes = by(YES);
+    const no = by(NO);
+    // An email to a prospect (free campaign, 2026-11-29) needs Alex's own ✅; another approver's ✅ does not count.
+    const yes = ALEX_ONLY.has(text(r.fields[DF.action])) ? reacts.filter((x) => YES.has(x.name)).flatMap((x) => x.users).find((u) => u === ALEX && cfg.slackApprovers.includes(u)) : by(YES);
     const who = no ?? yes;
     if (!who) continue;
     await at.update(DECISIONS, r.id, { [DF.status]: no ? 'Rejected' : 'Approved', [DF.decidedBy]: NAMES[who] ?? who, [DF.decidedAt]: now() });

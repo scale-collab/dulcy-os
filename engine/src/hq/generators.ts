@@ -104,6 +104,9 @@ export function planTaskView(p: PlanState): PlanTaskView {
     case 'approval2': return ask('Copy + list waiting for your OK (approval 2)');
     case 'approval2_wait': return go('Scribe is rewriting the copy', p.copy_state === 'queued' ? { kind: 'scribe.copy', recordId: `scribe-copy-${p.id}`, input: { planId: p.id } } : pipeline);
     case 'client_review': return { ...go('With the client for approval (48 business hours)'), waitingUntil: new Date(Date.parse(p.updated_at) + 4 * 86_400_000).toISOString() };
+    case 'prospect_draft': return go('Free campaign: drafting the email to the prospect');
+    case 'prospect_email': return ask('Free campaign: the email to the prospect is waiting for your OK');
+    case 'prospect_review': return ask("Free campaign: waiting for the prospect's answer to your email (mark it in HQ: Prospect said OK, or Rewrite copy with their notes)", 'campaigns');
     case 'client_approved': case 'spintax': case 'building': case 'launching': return go('Client approved: spintax, inboxes, build, launch');
     case 'need_inboxes': return ask('No free healthy inboxes: pick them in Campaign Center');
     case 'copy_rejected': return ask('Copy ❌: waiting for your notes (campaign-copy)', null);

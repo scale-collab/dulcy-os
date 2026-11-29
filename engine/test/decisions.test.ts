@@ -151,3 +151,20 @@ test('Reaction polling: fresh decisions every tick, older ones less often (Slack
   assert.equal(reactionDue('c', now - 5 * 3_600_000, now, now - 130_000), true);
   assert.equal(reactionDue('d', now - 3 * 86_400_000, now, now - 5 * 60_000), false, 'days old → every 10 min');
 });
+
+test('Free campaign email to a prospect (2026-11-29): only Alex\'s own ✅ approves it (Josh\'s does not); then campaign.free_email_approved runs', { skip }, async () => {
+  const JOSH = 'U0ADSEJ9SDR';
+  rows.rec9 = { [DF.title]: 'Email the free campaign to Jane Doe <jane@example.com>', [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.action]: 'Email Free Campaign', [DF.actionInput]: JSON.stringify({ planId: 1 }) };
+  const conf = cfg({ slackApprovers: [ALEX, JOSH] });
+  await decisionsTick(db, conf, at as any, slack as any);
+  const ts = String(rows.rec9[DF.slackTs]);
+  reacts[ts] = [{ name: 'white_check_mark', users: [JOSH] }];
+  await decisionsTick(db, conf, at as any, slack as any);
+  assert.equal(rows.rec9[DF.status], 'Waiting', "Josh's ✅ does not approve an email to a prospect");
+  reacts[ts] = [{ name: 'white_check_mark', users: [JOSH, ALEX] }];
+  await decisionsTick(db, conf, at as any, slack as any);
+  assert.equal(rows.rec9[DF.status], 'Approved'); assert.equal(rows.rec9[DF.decidedBy], 'Alex');
+  await decisionsTick(db, conf, at as any, slack as any);
+  const job = (await db.query(`SELECT kind FROM jobs WHERE request_id='decision:rec9'`)).rows[0];
+  assert.equal(job?.kind, 'campaign.free_email_approved');
+});
