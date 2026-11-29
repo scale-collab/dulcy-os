@@ -238,6 +238,9 @@ export function startScheduler(db: Db, cfg: Config, signal: AbortSignal): void {
     if (minutes++ % 60 === 0) void pruneHookEvents(db).catch(err);
   };
   tick();
+  // After a deploy / restart the campaign pipeline looks once at once (Alex 2026-11-29): with its backup sweep
+  // hourly, a plan that a new rule frees (e.g. Dulcy skipping client review) otherwise waited up to an hour.
+  if (campaignsAreOn(cfg)) void trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: 'engine started' }).catch(err);
   const t = setInterval(tick, 60_000);
   signal.addEventListener('abort', () => clearInterval(t));
 }
