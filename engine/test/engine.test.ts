@@ -6,7 +6,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { enqueue, claim, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { JobContext } from '../src/context.js';
-import { NeedsReviewError, WaitError } from '../src/errors.js';
+import { NeedsReviewError, RetryableError, WaitError } from '../src/errors.js';
 import { sign, verifySignature, createServer } from '../src/http.js';
 import { STAGES } from '../src/stages/index.js';
 
@@ -150,4 +150,25 @@ test('every stage has a time limit', () => {
 
 test('bounce.investigate waits up to 2 hours in the queue (jobs queued during a deploy were expiring before they ran)', () => {
   assert.ok(STAGES['bounce.investigate'].deadlineMs >= 2 * 60 * 60_000);
+});
+
+test('a rate limit (Airtable 429) waits without using an attempt; after 2 hours it retries normally', { skip }, async () => {
+  const def = STAGES['engine.selftest'];
+  const run = def.run;
+  (def as any).run = async () => { throw new RetryableError('Airtable: HTTP 429 (too many requests)', 30_000); };
+  try {
+    const q = await enqueue(db, { kind: 'engine.selftest', recordId: REC, dryRun: true });
+    assert.equal(await runOnce(db, cfg({ dryRun: true })), true);
+    const j = (await db.query(`SELECT status, attempts, progress, run_after > now() + interval '25 seconds' AS later FROM jobs WHERE id=$1`, [q.job.id])).rows[0];
+    assert.equal(j.status, 'queued');
+    assert.equal(j.attempts, 0, 'no attempt used');
+    assert.equal(j.later, true, 'waits about 30 s');
+    assert.match(j.progress, /429.*waiting \d+ s/);
+    // An old job (past the 2-hour window) uses the normal retry path.
+    await db.query(`UPDATE jobs SET created_at = now() - interval '3 hours', run_after = now() WHERE id=$1`, [q.job.id]);
+    assert.equal(await runOnce(db, cfg({ dryRun: true })), true);
+    const k = (await db.query(`SELECT status, attempts, error FROM jobs WHERE id=$1`, [q.job.id])).rows[0];
+    assert.equal(k.attempts, 1);
+    assert.match(k.error, /429/);
+  } finally { (def as any).run = run; }
 });

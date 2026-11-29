@@ -404,6 +404,9 @@ test('HQ: settings, test call and the last 10 calls are owner-only; the test cal
 });
 
 test('engine host: the audio link serves the mp3 until it expires; the status webhook needs Twilio\'s signature', { skip }, async () => {
+  // Real time is used here (the link's expiry is checked against the clock), so turn quiet hours off
+  // (start = end): run at 10 pm New York this test used to find no call to inspect.
+  await db.query(`INSERT INTO hq_urgent_settings (id, calls_on, quiet_start, quiet_end) VALUES (1, true, '00:00', '00:00') ON CONFLICT (id) DO UPDATE SET quiet_start='00:00', quiet_end='00:00'`);
   await queueUrgent(db, C, item('ready:http'), new Date());
   await urgentTick(db, C, deps, new Date());
   const call1 = sent.find((x) => x.kind === 'call')!;

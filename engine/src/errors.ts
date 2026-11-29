@@ -1,6 +1,8 @@
 /** A failure that may succeed if tried again later (timeouts, 5xx, rate limits). */
 export class RetryableError extends Error {
-  constructor(message: string) { super(message); this.name = 'RetryableError'; }
+  /** Set for a rate limit ("slow down, try in N ms"): a job waits that long instead of using up an attempt
+   *  (worker.ts, within RATE_LIMIT_WAIT_WINDOW_MS of the job's creation). Code that catches RetryableError works as before. */
+  constructor(message: string, readonly retryAfterMs?: number) { super(message); this.name = 'RetryableError'; }
 }
 
 /** A failure a retry won't fix (bad input, rule broken). The job fails and says why. */
