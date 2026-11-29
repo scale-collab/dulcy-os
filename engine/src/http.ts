@@ -51,7 +51,8 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
       const url = new URL(req.url ?? '/', 'http://local');
       if (req.method === 'GET' && url.pathname === '/health') {
         await db.query('SELECT 1');
-        return send(res, 200, { ok: true, dryRun: cfg.dryRun });
+        // commit: the short commit this engine was deployed from (ENGINE_COMMIT), or null when unknown.
+        return send(res, 200, { ok: true, dryRun: cfg.dryRun, commit: cfg.engineCommit ? cfg.engineCommit.slice(0, 7) : null });
       }
       // Instant webhooks (2026-11-28): POST /hooks/<source> on the engine host (never on HQ_HOST / PORTAL_HOST).
       // Each source has its own secret or provider signature (src/instant/hooks.ts); no ENGINE_SECRET signature here.

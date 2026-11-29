@@ -9,6 +9,7 @@ import { startAgentFires } from './agents/fire.js';
 import { startTaskListener } from './instant/taskNotify.js';
 import { refreshHookSecrets, startHookSecretRefresh } from './instant/secrets.js';
 import { moneyGoogleWarning } from './hq/auth.js';
+import { startDeployWatch } from './hq/deployNeeded.js';
 
 const cfg = loadConfig();
 const db = createPool(cfg.databaseUrl);
@@ -38,6 +39,8 @@ startUrgentLoop(db, cfg, stop.signal);
 startAgentFires(db, cfg, stop.signal);
 // HQ task changes (also from the agent-task CLI) move the open Team pages at once (progress bars).
 startTaskListener(cfg.databaseUrl, stop.signal);
+// Deploy needed: every 3 minutes, what GitHub main has that this engine does not (owner's To-do, Today, one push).
+startDeployWatch(db, cfg, stop.signal);
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, async () => {

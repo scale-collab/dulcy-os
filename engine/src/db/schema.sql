@@ -1031,3 +1031,24 @@ CREATE TABLE IF NOT EXISTS hq_urgent_audio (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_urgent_audio_expires ON hq_urgent_audio (expires_at);
+
+-- Deploy needed (Alex 2026-11-29): what GitHub main has that the running engine does not (one row).
+-- running = the commit this engine was deployed from (ENGINE_COMMIT); view = what HQ shows (titles,
+-- PR numbers, who), never the GitHub token. pushed_main / pushed_running: the batch already pushed,
+-- so the owner's phone gets one push per waiting batch and never twice for the same main commit.
+CREATE TABLE IF NOT EXISTS hq_deploy_state (
+  id              INT PRIMARY KEY CHECK (id = 1),
+  running         TEXT,
+  main_sha        TEXT,
+  ahead_by        INT NOT NULL DEFAULT 0,
+  waiting         BOOLEAN NOT NULL DEFAULT false,
+  view            JSONB,
+  status          TEXT,                        -- ok | unknown | off | auth | rate | error
+  problem         TEXT,                        -- the last problem said in the log (said once), cleared on success
+  checked_at      TIMESTAMPTZ,
+  backoff_until   TIMESTAMPTZ,
+  pushed_main     TEXT,
+  pushed_running  TEXT,
+  pushed_at       TIMESTAMPTZ,
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);

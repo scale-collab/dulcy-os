@@ -90,6 +90,8 @@ import { hqInstant } from '../instant/hq.js';
 import { eventsRoute, publishWrite, registerHqCaches } from './live.js';
 import { publish } from '../instant/live.js';
 import { connectionsView } from './connections.js';
+// Deploy needed (Alex 2026-11-29): merged on GitHub main, not running on the server yet (owner only).
+import { deployPageLook, deployView } from './deployNeeded.js';
 
 export interface HqDeps {
   at?: HqAirtable; chatModel?: ChatModel; fetchImpl?: typeof fetch; webDir?: string;
@@ -420,7 +422,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const a = needAt();
         const decisions = await pendingDecisions(a);
         const piles = groupByPile(decisions, owner);
-        const [needs, inbox] = await Promise.all([loadNeeds(db, a, user, { decisions, extras: needExtras(db, a) }), listInbox(a, {}).catch(() => null)]);
+        const [needs, inbox] = await Promise.all([loadNeeds(db, a, user, { decisions, extras: needExtras(db, a, cfg) }), listInbox(a, {}).catch(() => null)]);
         json(res, 200, { decisions: pilesFor(owner).reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}) });
         return true;
       }
@@ -481,7 +483,18 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 404, { error: 'not found' }); return true;
       }
 
-      if (p === '/hq/api/today' && req.method === 'GET') { json(res, 200, await today(db, needAt(), user, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl))); return true; }
+      if (p === '/hq/api/today' && req.method === 'GET') {
+        void deployPageLook(db, cfg, user, { fetchImpl: deps.fetchImpl });
+        json(res, 200, await today(db, cfg, needAt(), user, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl)));
+        return true;
+      }
+      // Deploy needed (owner only): what is merged on main and not running yet, or null. Never the token.
+      if (p === '/hq/api/deploy' && req.method === 'GET') {
+        if (!owner) { json(res, 403, { error: 'owner only' }); return true; }
+        void deployPageLook(db, cfg, user, { fetchImpl: deps.fetchImpl });
+        json(res, 200, { deploy: await deployView(db, cfg, user) });
+        return true;
+      }
 
       if (p === '/hq/api/decisions' && req.method === 'GET') {
         const piles = groupByPile(await withFeedback(db, await pendingDecisions(needAt())), owner);
@@ -513,7 +526,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         // ?day=yesterday|today|tomorrow (default today): what got handled / what is due now / what comes back.
         const day = url.searchParams.get('day') ?? 'today';
         if (!isNeedDay(day)) { json(res, 400, { error: 'day must be yesterday, today or tomorrow' }); return true; }
-        json(res, 200, await loadNeedsDay(db, at, user, day, new Date(), at ? needExtras(db, at) : undefined));
+        if (day === 'today') void deployPageLook(db, cfg, user, { fetchImpl: deps.fetchImpl });
+        json(res, 200, await loadNeedsDay(db, at, user, day, new Date(), needExtras(db, at, cfg)));
         return true;
       }
       m = p.match(/^\/hq\/api\/needs\/issue\/(rec[A-Za-z0-9]{14})\/snooze$/);
@@ -1168,8 +1182,11 @@ async function reports(db: Db, owner: boolean, agent: AgentName | null, limit: n
  * The founder items in "Needs you" (Round 2): sales calls today (Sales Data) and clients at risk
  * (Clients health). Both reads are cached (60 s / 5 min) and only run for the owner (needs.ts).
  */
-function needExtras(db: Db, at: HqAirtable): NeedExtras {
+function needExtras(db: Db, at: HqAirtable | undefined, cfg: Config): NeedExtras {
+  const deploy = () => deployView(db, cfg, { role: 'owner' });
+  if (!at) return { deploy };
   return {
+    deploy,
     calls: async () => {
       const now = Date.now();
       const { deals } = await allDeals(at, db, false, now);
@@ -1189,7 +1206,7 @@ function needExtras(db: Db, at: HqAirtable): NeedExtras {
  * scorecard, Ada's brief, the team check (what each agent did in 24 h; decisions are not repeated
  * there) and the latest reports.
  */
-async function today(db: Db, at: HqAirtable, user: HqUser, stats: BisonStatsFn) {
+async function today(db: Db, cfg: Config, at: HqAirtable, user: HqUser, stats: BisonStatsFn) {
   const owner = user.role === 'owner';
   const visible = AGENT_NAMES.filter((a) => canTalkTo(user, a));
   const [decisions, health, brief, recent] = await Promise.all([
@@ -1205,7 +1222,7 @@ async function today(db: Db, at: HqAirtable, user: HqUser, stats: BisonStatsFn) 
     if (t) { const [first, ...rest] = t.split('\n'); briefOut = { title: first.replace(/\*/g, ''), body: slackToMarkdown(rest.join('\n')), created: new Date(j.updated_at).toISOString(), dryRun: j.dry_run }; }
   }
   const piles = groupByPile(decisions, owner);
-  const [needs, blocks] = await Promise.all([loadNeeds(db, at, user, { decisions, extras: needExtras(db, at) }), todayBlocks(at, db, visible, Date.now(), stats)]);
+  const [needs, blocks] = await Promise.all([loadNeeds(db, at, user, { decisions, extras: needExtras(db, at, cfg) }), todayBlocks(at, db, visible, Date.now(), stats)]);
   return {
     user: publicUser(user),
     ...(owner ? { signups: await pendingCount(db) } : {}),
@@ -1214,7 +1231,9 @@ async function today(db: Db, at: HqAirtable, user: HqUser, stats: BisonStatsFn) 
     team: teamCheck(health, [], Date.now(), visible),
     activity: blocks.activity,
     decisions: Object.fromEntries(pilesFor(owner).map((k) => [k, piles[k]?.length ?? 0])),
-    needs: { top: needs.items.slice(0, 5), counts: needCounts(needs.items), errors: needs.errors },
+    // Deploy needed shows as the banner at the top of Today (owner only), so not again in Do now.
+    needs: { top: needs.items.filter((i) => i.kind !== 'deploy').slice(0, 5), counts: needCounts(needs.items), errors: needs.errors },
+    ...(owner ? { deploy: needs.items.find((i) => i.kind === 'deploy')?.deploy ?? null } : {}),
     campaigns: blocks.campaigns,
     week: blocks.week,
     blockErrors: blocks.errors,
