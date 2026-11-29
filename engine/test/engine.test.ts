@@ -51,6 +51,15 @@ test('self-test job runs end to end in dry-run and spends nothing', { skip }, as
   assert.deepEqual(r.rows.map((x) => x.status), ['dry_run']);
 });
 
+test('a delayed job keeps its full time limit: the deadline starts at run_after (Riley 2026-11-29)', { skip }, async () => {
+  const q = await enqueue(db, { kind: 'engine.selftest', recordId: REC, dryRun: true, deadlineMs: 30 * 60_000, runAfterMs: 15 * 60_000 });
+  const r = (await db.query(`SELECT EXTRACT(EPOCH FROM (deadline_at - run_after))::int AS slack FROM jobs WHERE id=$1`, [q.job.id])).rows[0];
+  assert.equal(r.slack, 30 * 60);
+  const now = await enqueue(db, { kind: 'engine.selftest', recordId: 'recBBBBBBBBBBBBBB', dryRun: true, deadlineMs: 60_000 });
+  const n = (await db.query(`SELECT EXTRACT(EPOCH FROM (deadline_at - created_at))::int AS lim FROM jobs WHERE id=$1`, [now.job.id])).rows[0];
+  assert.equal(n.lim, 60);
+});
+
 test('a crashed worker never blocks the queue: expired lease is reclaimed', { skip }, async () => {
   const q = await enqueue(db, { kind: 'engine.selftest', recordId: REC, dryRun: true });
   const first = await claim(db, 'dead-worker', 1); // 1 ms lease

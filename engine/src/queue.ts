@@ -44,6 +44,8 @@ function wake() { for (const f of [...wakers]) { try { f(); } catch { /* never f
  * Queue a job. A repeated request id returns the original job; a second job for a
  * record that already has an active job of the same kind is refused (returns it).
  */
+// The time limit (deadlineMs) starts when the job may start (run_after), not when it is queued: a job held back on
+// purpose (the reply check waits RECONCILE_DELAY_MIN after a webhook) keeps its full limit (Riley 2026-11-29).
 export async function enqueue(db: Db, e: EnqueueInput): Promise<EnqueueResult> {
   if (e.requestId) {
     const prior = await db.query<Job>('SELECT * FROM jobs WHERE request_id = $1', [e.requestId]);
@@ -52,7 +54,7 @@ export async function enqueue(db: Db, e: EnqueueInput): Promise<EnqueueResult> {
   try {
     const r = await db.query<Job>(
       `INSERT INTO jobs (kind, record_id, client_id, input, request_id, dry_run, max_attempts, deadline_at, run_after)
-       VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $8::bigint IS NULL THEN NULL ELSE now() + ($8::bigint * interval '1 millisecond') END,
+       VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $8::bigint IS NULL THEN NULL ELSE now() + ((COALESCE($9::bigint, 0) + $8::bigint) * interval '1 millisecond') END,
                now() + (COALESCE($9::bigint, 0) * interval '1 millisecond'))
        RETURNING *`,
       [e.kind, e.recordId, e.clientId ?? null, e.input ?? {}, e.requestId ?? null, e.dryRun, e.maxAttempts ?? 3, e.deadlineMs ?? null, e.runAfterMs && e.runAfterMs > 0 ? Math.round(e.runAfterMs) : null],
