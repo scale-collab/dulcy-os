@@ -215,7 +215,9 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
         </div>
       </aside>
 
-      <div className="flex min-h-[calc(100dvh-13rem)] min-w-0 flex-col md:min-h-[calc(100dvh-6rem)]">
+      {/* Phone (Alex 2026-11-29: the reply box rose as he scrolled to the end): the page's bottom padding is swapped
+          for exactly the bottom bar's height, so at the end of the chat the pinned reply box sits where it always does. */}
+      <div className="-mb-[calc(6.5rem+env(safe-area-inset-bottom))] flex min-h-[calc(100dvh-13rem)] min-w-0 flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:mb-0 md:min-h-[calc(100dvh-6rem)] md:pb-0">
         {/* Phone and tablet (Alex 2026-11-29; the computer keeps its side rail and this row as before): pinned under the top menu: who you are talking to, the
             agent picker, Chats, Archive and New stay one tap away however far down the conversation is. */}
         <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-4 mb-4 border-b border-line bg-bg/90 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 md:top-0 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pb-4 lg:pt-0 lg:backdrop-blur-none">
