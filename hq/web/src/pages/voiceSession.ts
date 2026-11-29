@@ -118,16 +118,23 @@ export function applyAudioRoute(route: AudioRoute): boolean {
   try { if (s.type !== SESSION_TYPE[route]) s.type = SESSION_TYPE[route]; return true; } catch { return false; }
 }
 /** Set the route again even when the type already reads right. Alex 2026-11-29: the call showed Phone but
- *  started on the loudspeaker, and tapping Speaker then Phone fixed it. Opening the mic makes iOS rebuild the
+ *  started on the loudspeaker; tapping Speaker, then Phone, fixed it. Opening the mic makes iOS rebuild the
  *  page's audio on its loudspeaker default while `type` still reads 'play-and-record', so a plain set changes
- *  nothing. Flipping the type through 'auto' does what the two taps did. Used once, after the mic opens and
- *  before the greeting plays, so no running sound is moved. */
-export function reapplyAudioRoute(route: AudioRoute): boolean {
+ *  nothing, and two sets in the same instant were not enough either (2nd test, same evening): iOS acts on
+ *  the type a moment later and sees no change. So this does what his two taps did, a moment apart:
+ *  'auto', a pause, then 'play-and-record'. Used after the mic opens and before the first sound. */
+export async function reapplyAudioRoute(route: AudioRoute, gapMs = ROUTE_FLIP_GAP_MS): Promise<boolean> {
   const s = audioSession();
   if (!s) return false;
   if (route !== 'phone') return applyAudioRoute(route);
-  try { s.type = SESSION_TYPE.speaker; s.type = SESSION_TYPE.phone; return true; } catch { return applyAudioRoute(route); }
+  try {
+    s.type = SESSION_TYPE.speaker;
+    await new Promise((r) => setTimeout(r, gapMs));
+    s.type = SESSION_TYPE.phone;
+    return true;
+  } catch { return applyAudioRoute(route); }
 }
+const ROUTE_FLIP_GAP_MS = 400;
 /** The pause between the mic opening and the greeting (Alex 2026-11-29: "wait a second before speaking"). */
 const GREET_DELAY_MS = 1500;
 const ROUTE_KEY = 'hq.voice.route';
@@ -311,6 +318,7 @@ export class VoiceSession {
   private tapToHear = false;
   private route: AudioRoute;
   private micOpenAt = 0;
+  private routeFixed: Promise<boolean> = Promise.resolve(false);
   private onDevices = () => { void this.checkHeadphones(); };
   /** The greeting being fetched (asked with the call), and its playing. */
   private greetRes: Promise<Response | null> | null = null;
@@ -402,7 +410,6 @@ export class VoiceSession {
     }
     if (this.ended) { this.stopTracks(); return; }
     // The mic just opened: iOS may have put the call back on the loudspeaker. Set Phone again, before any sound.
-    reapplyAudioRoute(this.route);
     this.micOpenAt = Date.now();
     navigator.mediaDevices.addEventListener?.('devicechange', this.onDevices);
     void this.checkHeadphones();
@@ -424,6 +431,9 @@ export class VoiceSession {
     this.timer = window.setInterval(() => this.tick(), FRAME_MS);
     // iPhone did not let the call's audio start (it then hears and plays nothing): one tap fixes it.
     if (this.ctx.state !== 'running') { this.tapToHear = true; this.ev.problem('Tap the screen to start the call.', false); }
+    // Everything audio is built now: set Phone again the way Alex's two taps did (see reapplyAudioRoute),
+    // during the greeting's wait, before any sound.
+    this.routeFixed = reapplyAudioRoute(this.route).then((ok) => { if (!this.ended) applyAudioRoute(this.route); return ok; });
     if (this.greetRes) void this.playGreeting(this.greetRes).finally(() => this.greetChatDone());
   }
 
@@ -446,9 +456,8 @@ export class VoiceSession {
     // Phone again right before the first sound: building the mic's audio path can put iOS back on the
     // loudspeaker after the re-set in start(). Nothing is playing yet, so no sound is moved.
     const waitMs = GREET_DELAY_MS - (Date.now() - this.micOpenAt);
-    const [res] = await Promise.all([resP, waitMs > 0 ? new Promise((r) => setTimeout(r, waitMs)) : null]);
+    const [res] = await Promise.all([resP, this.routeFixed, waitMs > 0 ? new Promise((r) => setTimeout(r, waitMs)) : null]);
     if (!res?.body || this.ended) return;
-    reapplyAudioRoute(this.route);
     const ctrl = this.greetCtrl;
     const reader = res.body.getReader(); const dec = new TextDecoder();
     let rest = ''; let player: PcmPlayer | null = null; let skip = false;
