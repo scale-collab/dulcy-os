@@ -25,7 +25,8 @@ import {
   DEAL_LABEL, HEALTH_LABEL, NO_FIXED_KPI, SHEET_ALIASES, WINDOWS, agencyNumbers, customRanges, dealFor, healthOf, kpiNumber, ltvOf, monthsBetween, resultsFor,
   type BookClient, type Deal, type DealLine, type DealType, type Health, type Insight, type OverviewRow, type Period, type Results, type Window,
 } from './clientDeals.js';
-import { billingByClient, financesView, readFinance, type Finance, type FinanceDeps } from './finance.js';
+import { billingByClient, financesView, readFinance, type Finance, type FinanceDeps, type MonthRecord } from './finance.js';
+import { keepMonth, keptMonths, monthOf } from './financeMonths.js';
 
 export const CACHE_MS = 5 * 60_000;
 /** Bounce over 2.5% = watch, over 4% = pause (RULES.md); 60%+ sent = plan the next campaign. */
@@ -330,7 +331,11 @@ export async function companyFinances(at: HqAirtable, db: Db, finance: FinanceDe
   const rows = buildClients(src, true, new Date(), { finance: fin });
   // Round 6: expense lines are editable when the server's Sheets client can write (it is the same client).
   const canWriteSheet = typeof (finance.sheets as { writeRanges?: unknown } | undefined)?.writeRanges === 'function';
-  return financesView(fin, summarize(rows, true, src.readAt).mrr ?? 0, { canWriteSheet });
+  // Round 9: keep this month's split, and read the months kept before it (a database error never hides the page).
+  const now = new Date();
+  const month = await keepMonth(db, fin.sheet, now).catch(() => monthOf(now));
+  const history: MonthRecord[] = await keptMonths(db, month).catch(() => []);
+  return financesView(fin, summarize(rows, true, src.readAt).mrr ?? 0, { canWriteSheet, month, history });
 }
 
 /** GET /clients/finance (owner only, checked in the route): Xero + P/L sheet money. */

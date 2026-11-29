@@ -426,14 +426,19 @@ export interface FinanceInvoiceDetail {
   lines: { description: string; quantity: number | null; unitAmount: number | null; amount: number | null }[];
   xeroUrl: string;
 }
-/** One P/L sheet expense line; row = its sheet row (Round 6: edited in place from HQ). */
-export interface ExpenseLine { name: string; amount: number | null; note: string; aside: number | null; row?: number }
+/** One expense line; row = where it is kept (Round 6: edited in place from HQ). Round 9: the name has no M / C / P mark; group = which part of the month it counts in. */
+export type CostGroup = 'client' | 'business' | 'personal';
+export interface ExpenseLine { name: string; amount: number | null; note: string; aside: number | null; row?: number; group?: CostGroup }
 export interface PersonalExpenses {
   lines: ExpenseLine[];
   total: number; totalFrom: 'sheet' | 'sum'; asideTotal: number; paidWith: { name: string; amount: number }[]; totalRow?: number | null;
 }
-/** Round 6: the P/L sheet's company cost lines, down to TOTAL MONTHLY, and the sheet's own split. */
-export interface CompanyExpenses { lines: ExpenseLine[]; total: number; totalFrom: 'sheet' | 'sum'; totalRow: number | null; asideTotal: number; parts: { name: string; amount: number }[] }
+/** Round 6: the company cost lines. Round 9: the split is `monthly` (HQ's own), not sent here. */
+export interface CompanyExpenses { lines: ExpenseLine[]; total: number; totalFrom: 'sheet' | 'sum'; totalRow: number | null; asideTotal: number }
+/** Round 9: one month's costs; null = UNKNOWN (that list was not read). month = "YYYY-MM"; live = this month, from the lists as they are now. */
+export interface FinanceMonthSplit { month: string; live: boolean; client: number | null; business: number | null; personal: number | null; all: number | null }
+/** Round 9: one of the biggest recurring company costs; last / change null = UNKNOWN (last month not kept). */
+export interface FinanceBigCost { name: string; group: CostGroup; amount: number; last: number | null; change: number | null; isNew: boolean }
 /** Both (Round 5): left = company income − company costs − personal expenses; null = UNKNOWN (see unknown). */
 export interface FinanceLeftover { label: string; from: string; to: string; left: number | null; parts: { label: string; amount: number | null; source: string }[]; unknown: string[] }
 /** Owner only (members get 403). */
@@ -441,6 +446,8 @@ export interface FinancesData {
   company: { xero: FinanceMonth[] | null; invoices: FinanceInvoice[]; mrr: number; cards: FinanceCard[] | null; cardTotals: { statement: number; balance: number; minimum: number } | null };
   personal: { cards: FinanceCard[] | null; cardTotals: { statement: number; balance: number; minimum: number } | null; expenses: PersonalExpenses | null };
   companyExpenses?: CompanyExpenses | null;
+  monthly?: { months: FinanceMonthSplit[]; since: string | null };
+  biggest?: { month: string; lastMonth: string; lastKnown: boolean; lines: FinanceBigCost[] };
   edit?: { sheet: boolean; sheetUrl: string; xeroUrl: string; note: string };
   both: { months: FinanceLeftover[]; notCounted: string[] };
   sources: { income: string; cards: string; personalRule: string; expenses: string }; errors: string[]; readAt: string;

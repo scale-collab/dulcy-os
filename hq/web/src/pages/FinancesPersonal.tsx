@@ -85,8 +85,8 @@ export default function PersonalPlaid({ tick, onData }: { tick: number; onData: 
   // the reason, when the server has no Plaid keys; the P/L sheet figures below stay as they are).
   const linkedAccounts = d?.connections.reduce((a, c) => a + (c.error ? 0 : c.accounts.length), 0) ?? 0;
   const status = !d ? '' : !d.configured ? `Not linked: ${d.message ?? 'Plaid is not set up on this server'} (PLAID_CLIENT_ID and PLAID_SECRET).`
-    : !d.connections.length ? 'Nothing linked live yet: every card below is from the P/L sheet.'
-      : `${linkedAccounts} account${linkedAccounts === 1 ? '' : 's'} linked live through Plaid, in ${d.connections.length} login${d.connections.length === 1 ? '' : 's'}${d.connections.some((c) => c.error) ? ` (${d.connections.filter((c) => c.error).length} not syncing)` : ''}. Cards not linked come from the P/L sheet.`;
+    : !d.connections.length ? 'Nothing linked live yet: every card below is typed in by hand.'
+      : `${linkedAccounts} account${linkedAccounts === 1 ? '' : 's'} linked live through Plaid, in ${d.connections.length} login${d.connections.length === 1 ? '' : 's'}${d.connections.some((c) => c.error) ? ` (${d.connections.filter((c) => c.error).length} not syncing)` : ''}. Cards not linked are typed in by hand.`;
   return (
     <section>
       <SectionHeader title="Linked cards and banks" icon="link" />
