@@ -131,9 +131,10 @@ export function reapplyAudioRoute(route: AudioRoute): boolean {
 /** The pause between the mic opening and the greeting (Alex 2026-11-29: "wait a second before speaking"). */
 const GREET_DELAY_MS = 1500;
 const ROUTE_KEY = 'hq.voice.route';
-/** The last choice on this device (default Speaker, the old behaviour). */
-export function savedAudioRoute(): AudioRoute { try { return localStorage.getItem(ROUTE_KEY) === 'phone' ? 'phone' : 'speaker'; } catch { return 'speaker'; } }
-export function saveAudioRoute(r: AudioRoute) { try { localStorage.setItem(ROUTE_KEY, r); } catch { /* private window: still used for this call */ } }
+/** Every call starts on Phone (the earpiece), like a real phone call (Alex 2026-11-29). Speaker is one tap
+ *  during the call and lasts for that call only. Where the browser cannot pick a route, this changes nothing. */
+export function savedAudioRoute(): AudioRoute { return 'phone'; }
+export function saveAudioRoute(_r: AudioRoute) { try { localStorage.removeItem(ROUTE_KEY); } catch { /* nothing saved */ } }
 const HEADPHONES = /airpods|bluetooth|headset|headphone|earpods|earphone|beats|buds|hands-?free/i;
 
 const FRAME_MS = 50;
