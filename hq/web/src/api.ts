@@ -708,7 +708,9 @@ export interface LadderR2 {
 }
 export interface PlansR2 { plans: PlanR2[]; atlasOn: boolean; planDryRun: boolean; canAct: boolean; readAt: string }
 export interface AutomationR2 { engineAction: string; engineStatus: string; engineMessage: string; processing: string; locked: boolean; topupStatus?: string; topupMessage?: string; workflowMessage?: string; error?: string }
-export interface CampaignCenterR2 { actions: ActionR2[]; automation: AutomationR2; bison: number[]; bisonIds?: { label: string; id: number }[]; inboxes: number; plan: PlanR2 | null; canAct: boolean }
+/** A hand-built campaign on its way to live by itself after the spintax (2026-11-29): the plan's own step labels and progress. */
+export interface HandLaunchR2 { state: string; label: string; step: number; total: number; stepLabel: string; note: string; ended: boolean; tone: 'info' | 'accent' | 'good' | 'bad'; updated: string }
+export interface CampaignCenterR2 { actions: ActionR2[]; automation: AutomationR2; bison: number[]; bisonIds?: { label: string; id: number }[]; inboxes: number; plan: PlanR2 | null; launch?: HandLaunchR2 | null; canAct: boolean }
 export interface CopyR2 {
   id: string; name: string; stage: string; sequence: { step: number; variant: number; subject: string; body: string }[];
   /** Round 4: each email's versions (Scribe's "Variant N"), with the signature + P.S. the build adds, and the spintax sequence fields the build sends. */

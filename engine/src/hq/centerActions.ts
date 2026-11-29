@@ -32,6 +32,7 @@ import { CC } from '../agents/scribe.js';
 import { reviewPath, prospectLabel, UNKNOWN_PROSPECT, type ReviewPath } from '../agents/freeCampaign.js';
 import { outputCopy, type SignatureInfo } from '../campaign/airtableCopy.js';
 import { ladderView, type LadderState, type LadderView } from '../leadlist/ladder.js';
+import { planStep } from './generators.js';
 
 // ---------- fields ----------
 /** Lead Lists fields the HQ Lead List Center reads (engine fields from airtable/bridge.ts F). Never a key or password field. */
@@ -405,6 +406,40 @@ export async function planForCampaign(db: Db, cfg: Config, campaignRec: string, 
   return r ? planViewOf(r, keyOf, canAct, cfg) : null;
 }
 
+/**
+ * A hand-built campaign on its way to live by itself (Alex 2026-11-29: after the client approval and the spintax it picks
+ * inboxes, builds and launches like a plan campaign): its step with the plan's own step labels and progress
+ * (PLAN_STEPS / PLAN_LABEL). Pure.
+ */
+export interface HandLaunchView { state: string; label: string; step: number; total: number; stepLabel: string; note: string; ended: boolean; tone: 'info' | 'accent' | 'good' | 'bad'; updated: string }
+export function handLaunchView(r: { state: string; error: string; launchNotBefore: string; updated: string }, campaignRec: string): HandLaunchView {
+  const st = planStep(r.state);
+  const why = r.error.replace(/\s+/g, ' ').trim().slice(0, 300);
+  const notes: Record<string, string> = {
+    spintax: 'Client approved: the spintax is being made. Then the engine picks the inboxes, builds and launches it (only if every launch check passes).',
+    warmup_wait: `Ready to build: waiting for the new inboxes to finish warm-up${r.launchNotBefore ? ` (${r.launchNotBefore})` : ''}; then inboxes, build, launch.`,
+    need_inboxes: 'No free healthy inboxes: pick them in Campaign Center (Email Accounts). It builds and launches as soon as they are there.',
+    building: 'Building in EmailBison. Next: Launch (the launch checks run first).',
+    launching: 'Launching: every launch check runs first; any fail = nothing launched.',
+    live: 'Live: picked its inboxes, built and launched by itself after the spintax.',
+    stuck: `Stopped: ${why || 'see the history'}. After the fix: hand-launch-resume ${campaignRec} (engine CLI), or build and launch it in Campaign Center.`,
+    manual: `Left to you: ${why}.`,
+    stopped: `Paused: ${why}.`,
+  };
+  const ended = ['live', 'stuck', 'manual', 'stopped'].includes(r.state);
+  return {
+    state: r.state, label: PLAN_LABEL[r.state] ?? r.state, step: st?.step ?? 0, total: st?.total ?? 0, stepLabel: st?.label ?? '', note: notes[r.state] ?? `Step: ${r.state}`, ended,
+    tone: r.state === 'live' ? 'good' : r.state === 'stuck' ? 'bad' : r.state === 'need_inboxes' ? 'accent' : 'info', updated: r.updated,
+  };
+}
+/** The hand-built launch steps of one campaign (null = none, or Atlas's plan owns it). */
+export async function handLaunchFor(db: Db, campaignRec: string): Promise<HandLaunchView | null> {
+  const plan = await import('../agents/campaignPlan.js');
+  const r = await plan.handLaunchRow(db, campaignRec);
+  if (!r || await plan.planOwnsCampaign(db, campaignRec)) return null;
+  return handLaunchView(r, campaignRec);
+}
+
 /** The longest New campaign brief (characters). */
 export const BRIEF_MAX = 2_000;
 /** The brief as stored: trimmed, line breaks kept (at most 2 blank lines); null = too long. Pure. */
@@ -594,6 +629,8 @@ export async function campaignCenterView(at: HqAirtable, db: Db, cfg: Config, id
     automation: { engineAction: c.engineAction, engineStatus: c.engineStatus, engineMessage: s(rec.fields[CX.engineMessage]).slice(0, 1500), processing: s(rec.fields[CX.processing]), topupStatus: s(rec.fields[CX.topupStatus]), topupMessage: s(rec.fields[CX.topupMessage]).slice(0, 600), locked: campaignLocked(c) },
     bison: c.bison, bisonIds: bisonIdsOf(rec.fields), inboxes: c.accounts.length,
     plan: await planForCampaign(db, cfg, id, listIds, (r) => ws.get(r)?.key ?? '', canAct),
+    // A hand-built campaign's launch steps (Alex 2026-11-29): the same step labels and progress as a plan's.
+    launch: await handLaunchFor(db, id).catch(() => null),
     canAct,
   };
 }

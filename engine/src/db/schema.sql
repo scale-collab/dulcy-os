@@ -1169,3 +1169,23 @@ CREATE TABLE IF NOT EXISTS hq_auto_prepare (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE hq_auto_prepare ADD COLUMN IF NOT EXISTS round TEXT NOT NULL DEFAULT '';
+-- Hand-built campaigns also pick inboxes, build and launch by themselves after the spintax (Alex 2026-11-29): the same
+-- steps as an Atlas plan (agents/campaignPlan.ts advanceToLive). One row per campaign; it starts when the engine has
+-- prepared the client-approved sequence (hq_auto_prepare done) and moves spintax → warmup_wait / need_inboxes →
+-- building → launching → live. Other ends: stuck (build failed or a launch check failed: error says why), manual
+-- (built or launched by hand first: the engine leaves it), stopped (sent back for review: the next approval restarts it).
+CREATE TABLE IF NOT EXISTS hq_auto_launch (
+  campaign_rec      TEXT PRIMARY KEY,
+  round             TEXT NOT NULL DEFAULT '',     -- the approval round (hq_auto_prepare.round) it belongs to
+  ws_rec            TEXT NOT NULL DEFAULT '',
+  client            TEXT NOT NULL DEFAULT '',
+  name              TEXT NOT NULL DEFAULT '',
+  state             TEXT NOT NULL,
+  error             TEXT NOT NULL DEFAULT '',
+  decision_rec      TEXT,
+  launch_tries      INT NOT NULL DEFAULT 0,
+  launch_not_before DATE,
+  job_id            BIGINT,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
