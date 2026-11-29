@@ -4,22 +4,25 @@
 // Round 5 (Alex 2026-11-28 evening): personal cards Cash Preferred, Amex Gold, Chase Personal too
 // (with Robinhood, Discover); a Both tab (money left over at the end of the month); click an open
 // invoice or a month's costs for the detail; a Ledger chat beside it (the same chat as HQ Chat → Ledger).
-// Round 6: expense lines (personal and company) are edited and added here, written to the P/L sheet
-// (FinancesExpenses.tsx). Nothing on this screen writes to Xero, Plaid, a bank or Airtable.
+// Round 6: expense lines (personal and company) are edited and added here (FinancesExpenses.tsx).
+// Nothing on this screen writes to Xero, Plaid, a bank or Airtable.
+// Round 9 (Alex 2026-11-29): no M / C / P marks; Biggest costs = the top recurring costs this month with
+// the change from last month; Every month = client operations, business operations, personal and all
+// combined, month by month. The page never says where a list is kept (Alex is moving off the P/L sheet).
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, ApiError, type FinanceCard, type FinanceInvoice, type FinanceInvoiceDetail, type FinanceLeftover, type FinanceMonth, type FinancesData, type User } from '../api';
+import { api, ApiError, type FinanceBigCost, type FinanceCard, type FinanceInvoice, type FinanceInvoiceDetail, type FinanceLeftover, type FinanceMonth, type FinanceMonthSplit, type FinancesData, type User } from '../api';
 import { Card, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, PageSkeleton, PageTitle, SectionHeader, Skeleton, timeAgo, usd } from '../ui';
 import { slashDate } from '../dates';
 import PersonalPlaid from './FinancesPersonal';
 import AgentChatBox from './AgentChatBox';
-import { cents, ExpenseList } from './FinancesExpenses';
+import { cents, ExpenseList, GROUP_LABEL } from './FinancesExpenses';
 import { Sheet } from './campaign/shared';
 import type { PersonalData } from '../api';
 
 type View = 'company' | 'personal' | 'both';
 const VIEWS: { key: View; label: string }[] = [{ key: 'company', label: 'Company' }, { key: 'personal', label: 'Personal' }, { key: 'both', label: 'Both' }];
 const SUB: Record<View, string> = {
-  company: 'Income and costs from Xero (read only), and the P/L sheet costs you can edit.',
+  company: 'Income and costs from Xero (read only), and the monthly costs you can edit.',
   personal: 'Your own cards and expenses, kept apart from the company.',
   both: 'Company and Personal together: what is left at the end of the month.',
 };
@@ -34,7 +37,7 @@ export default function Finances({ user, a }: { user: User; a?: string }) {
   const [tick, setTick] = useState(0);
   const load = useCallback((refresh = false) => {
     setBusy(true); setError('');
-    api<FinancesData>(`/finances${refresh ? '?refresh=1' : ''}`).then(setD)
+    return api<FinancesData>(`/finances${refresh ? '?refresh=1' : ''}`).then(setD)
       .catch((e) => setError(e instanceof ApiError && e.status === 403 ? 'Not available.' : e.message)).finally(() => setBusy(false));
   }, []);
   useEffect(() => { if (user.role === 'owner') load(); }, [load, user.role]);
@@ -76,7 +79,7 @@ export default function Finances({ user, a }: { user: User; a?: string }) {
   );
 }
 
-function Company({ d, reload }: { d: FinancesData; reload: () => void }) {
+function Company({ d, reload }: { d: FinancesData; reload: () => Promise<unknown> }) {
   const c = d.company;
   const ce = d.companyExpenses ?? null;
   const [cur, last] = c.xero ?? [];
@@ -100,33 +103,16 @@ function Company({ d, reload }: { d: FinancesData; reload: () => void }) {
         )}
       </section>
 
-      {c.xero && (cur.lines?.length || last.lines?.length) ? (
-        <section>
-          <SectionHeader title="Biggest costs" icon="list" right={<span className="text-xs text-muted">Xero profit and loss</span>} />
-          <div className="grid gap-3 md:grid-cols-2">
-            {[cur, last].map((m) => (
-              <Card key={m.label} className="text-sm">
-                <div className="mb-2 text-xs font-medium text-muted">{m.label} ({rangeOf(m)})</div>
-                {!m.lines?.length ? <div className="text-muted">No cost lines.</div> : (
-                  <ul className="space-y-1">{m.lines.map((l) => <li key={`${l.section}/${l.name}`} className="flex justify-between gap-3"><span className="truncate text-fg-2">{l.name}</span><span className="tabular shrink-0 font-semibold text-fg">{usd(l.amount)}</span></li>)}</ul>
-                )}
-                <button onClick={() => setCostsOf(m)} className="mt-3 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-accent-ink">Every cost line ({(m.allLines ?? m.lines ?? []).length})<Icon name="arrowRight" size={14} /></button>
-              </Card>
-            ))}
-          </div>
-          {d.edit?.xeroUrl && <Line>Xero costs come from the books and are read only here: <ExtLink href={d.edit.xeroUrl}>edit them in Xero</ExtLink>.</Line>}
-        </section>
-      ) : null}
+      {d.edit?.xeroUrl && c.xero && <Line>Xero costs come from the books and are read only here: <ExtLink href={d.edit.xeroUrl}>edit them in Xero</ExtLink>. Tap a month's costs for every line.</Line>}
 
-      {/* Round 6: the P/L sheet's company costs, every line, editable (written to the sheet). */}
+      <BiggestCosts d={d} />
+      <EveryMonth d={d} />
+
+      {/* Round 6: the company costs, every line, editable. Round 9: no marks; each line says where it counts. */}
       <section>
-        <SectionHeader title="Company costs every month" icon="list" right={<span className="text-xs text-muted">P/L sheet{d.edit?.sheetUrl ? <> · <ExtLink href={d.edit.sheetUrl}>open</ExtLink></> : null}</span>} />
-        {!ce ? <Card className="text-sm text-muted">{d.errors.some((x) => /P\/L sheet/.test(x)) ? 'P/L sheet not read: company costs UNKNOWN.' : 'No company cost list (TOTAL MONTHLY) on the P/L sheet.'}</Card> : (
+        <SectionHeader title="Company costs" icon="list" right={ce ? <span className="text-xs text-muted">{ce.lines.length} lines · {cents(ce.lines.reduce((a, l) => a + (l.amount ?? 0), 0))} a month</span> : undefined} />
+        {!ce ? <Card className="text-sm text-muted">{notRead(d) ? 'Not read: company costs UNKNOWN.' : 'No company costs yet.'}</Card> : (
           <>
-            <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <Tile label="Every month" v={cents(ce.total)} sub={ce.totalFrom === 'sheet' ? "the sheet's TOTAL MONTHLY" : `${ce.lines.length} lines added up`} />
-              {ce.parts.map((p) => <Tile key={p.name} label={p.name} v={cents(p.amount)} sub="the sheet's split" />)}
-            </div>
             <ExpenseList block="company" lines={ce.lines} canEdit={!!d.edit?.sheet} sheetUrl={d.edit?.sheetUrl ?? ''} onChanged={reload} />
             <Line>{d.edit?.note ?? ''}</Line>
           </>
@@ -153,14 +139,82 @@ function Company({ d, reload }: { d: FinancesData; reload: () => void }) {
       )}
 
       <section>
-        <SectionHeader title="Business cards" icon="layers" right={<span className="text-xs text-muted">P/L sheet</span>} />
-        <Cards cards={c.cards} totals={c.cardTotals} empty="No business cards on the P/L sheet." source="Not linked: P/L sheet, kept by hand" />
+        <SectionHeader title="Business cards" icon="layers" />
+        <Cards cards={c.cards} totals={c.cardTotals} empty="No business cards." source="Not linked: typed in by hand" />
         <Line>{d.sources.cards}. {d.sources.personalRule}</Line>
       </section>
 
       {costsOf && <CostsSheet m={costsOf} onClose={() => setCostsOf(null)} />}
       {invoice && <InvoiceSheet inv={invoice} onClose={() => setInvoice(null)} />}
     </div>
+  );
+}
+
+/** "2026-11" → "Nov 2026". */
+const monthName = (m: string) => { const [y, mo] = m.split('-').map(Number); return y && mo ? `${new Date(Date.UTC(y, mo - 1, 15)).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${y}` : m; };
+/** The page could not read the cost lists (the reason is in d.errors). */
+const notRead = (d: FinancesData) => d.errors.some((x) => /^(Cost lists|P\/L sheet)/.test(x));
+/** "+$50" / "−$30" / "same" / "new" / "UNKNOWN": a cost going up is the bad direction. */
+function Change({ x }: { x: FinanceBigCost }) {
+  if (x.change === null) return <span className="text-xs font-medium text-muted">UNKNOWN</span>;
+  if (x.isNew) return <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-semibold text-warn">new</span>;
+  if (Math.abs(x.change) < 0.005) return <span className="text-xs font-medium text-muted">same</span>;
+  return <span className={cx('tabular text-xs font-semibold', x.change > 0 ? 'text-bad' : 'text-good')}>{x.change > 0 ? '+' : '−'}{cents(Math.abs(x.change))}</span>;
+}
+
+/** Round 9: the biggest recurring company costs this month, with the change from last month. */
+function BiggestCosts({ d }: { d: FinancesData }) {
+  const b = d.biggest;
+  if (!b || !d.companyExpenses) return null;
+  const since = d.monthly?.since;
+  return (
+    <section>
+      <SectionHeader title="Biggest costs" icon="list" right={<span className="text-xs text-muted">every month · vs {monthName(b.lastMonth)}</span>} />
+      {!b.lines.length ? <Card className="text-sm text-muted">No company costs yet.</Card> : (
+        <Card className="p-0">
+          <ul className="divide-y divide-line">
+            {b.lines.map((l) => (
+              <li key={l.name} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm sm:px-5">
+                <span className="min-w-0 flex-1"><span className="block break-words text-fg-2 sm:truncate">{l.name}</span><span className="block text-xs text-muted">{GROUP_LABEL[l.group]}</span></span>
+                <span className="flex shrink-0 flex-col items-end gap-0.5"><span className="tabular font-semibold text-fg">{cents(l.amount)}</span><Change x={l} /></span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      {!b.lastKnown && <Line>Change from {monthName(b.lastMonth)} UNKNOWN: HQ keeps each month from {since ? monthName(since) : 'now'} on, so the change shows from next month.</Line>}
+    </section>
+  );
+}
+
+const SPLIT_ROWS: { key: 'client' | 'business' | 'personal' | 'all'; label: string }[] = [
+  { key: 'client', label: 'Client operations' }, { key: 'business', label: 'Business operations' }, { key: 'personal', label: 'Personal' }, { key: 'all', label: 'All combined' },
+];
+/** Round 9: every month's costs, split; months across (newest first), the four parts down. */
+function EveryMonth({ d }: { d: FinancesData }) {
+  const months: FinanceMonthSplit[] = d.monthly?.months ?? [];
+  if (!months.length) return null;
+  const cell = (v: number | null) => (v === null ? <span className="text-muted">UNKNOWN</span> : usd(v));
+  return (
+    <section>
+      <SectionHeader title="Every month" icon="calendar" right={<span className="text-xs text-muted">what is paid each month</span>} />
+      <Card className="overflow-x-auto p-0">
+        <table className="sticky-first w-full text-left text-sm">
+          <thead className="border-b border-line bg-sunken text-xs text-muted">
+            <tr><th className="px-4 py-2.5 font-medium sm:px-5">Costs</th>{months.map((m) => <th key={m.month} className="whitespace-nowrap px-3 py-2.5 text-right font-medium last:pr-4 sm:last:pr-5">{m.live ? 'This month' : monthName(m.month)}</th>)}</tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {SPLIT_ROWS.map((r) => (
+              <tr key={r.key} className={r.key === 'all' ? 'bg-sunken' : undefined}>
+                <td className={cx('px-4 py-2.5 sm:px-5', r.key === 'all' ? 'font-semibold text-fg' : 'text-fg-2')}>{r.label}</td>
+                {months.map((m) => <td key={m.month} className={cx('tabular whitespace-nowrap px-3 py-2.5 text-right last:pr-4 sm:last:pr-5', r.key === 'all' ? 'font-bold text-fg' : 'font-semibold text-fg')}>{cell(m[r.key])}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+      <Line>This month changes as soon as a line is edited; earlier months stay as they were{d.monthly?.since ? ` (kept from ${monthName(d.monthly.since)} on)` : ''}. Coming-up costs are not counted.</Line>
+    </section>
   );
 }
 
@@ -241,7 +295,7 @@ function InvoiceSheet({ inv, onClose }: { inv: FinanceInvoice; onClose: () => vo
 const STATUS: Record<string, string> = { AUTHORISED: 'Awaiting payment', SUBMITTED: 'Awaiting approval', DRAFT: 'Draft', PAID: 'Paid', VOIDED: 'Voided', DELETED: 'Deleted' };
 const Fact = ({ k, v }: { k: string; v: string }) => <div className="min-w-0"><dt className="text-xs text-muted">{k}</dt><dd className="truncate font-medium text-fg">{v}</dd></div>;
 
-function Personal({ d, tick, reload }: { d: FinancesData; tick: number; reload: () => void }) {
+function Personal({ d, tick, reload }: { d: FinancesData; tick: number; reload: () => Promise<unknown> }) {
   const p = d.personal;
   const [plaid, setPlaid] = useState<PersonalData | null>(null);
   // Linked accounts (Plaid) replace the sheet rows of the same personal cards.
@@ -255,7 +309,7 @@ function Personal({ d, tick, reload }: { d: FinancesData; tick: number; reload: 
       <PersonalPlaid tick={tick} onData={setPlaid} />
       {!allReplaced && (
         <section>
-          <SectionHeader title="Personal cards" icon="layers" right={<span className="text-xs text-muted">P/L sheet</span>} />
+          <SectionHeader title="Personal cards" icon="layers" />
           {totals && cards && cards.length > 0 && (
             <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
               <Tile label="Balance" v={usd(totals.balance)} sub={`${cards.length} card${cards.length === 1 ? '' : 's'}`} />
@@ -263,8 +317,8 @@ function Personal({ d, tick, reload }: { d: FinancesData; tick: number; reload: 
               <Tile label="Minimums due" v={usd(totals.minimum)} />
             </div>
           )}
-          <Cards cards={cards} totals={null} empty="No personal card on the P/L sheet." source="Not linked: P/L sheet, kept by hand" />
-          <Line>{d.sources.personalRule}{replaced.length ? ` Linked accounts replace the sheet's ${named(replaced)} rows.` : ''} To see one of these live, link it with Plaid above.</Line>
+          <Cards cards={cards} totals={null} empty="No personal card yet." source="Not linked: typed in by hand" />
+          <Line>{d.sources.personalRule}{replaced.length ? ` Linked accounts replace the typed-in ${named(replaced)} rows.` : ''} To see one of these live, link it with Plaid above.</Line>
         </section>
       )}
       <Expenses d={d} reload={reload} />
@@ -272,20 +326,20 @@ function Personal({ d, tick, reload }: { d: FinancesData; tick: number; reload: 
   );
 }
 
-function Expenses({ d, reload }: { d: FinancesData; reload: () => void }) {
+function Expenses({ d, reload }: { d: FinancesData; reload: () => Promise<unknown> }) {
   const e = d.personal.expenses;
   return (
     <section>
-      <SectionHeader title="Personal expenses" icon="list" right={<span className="text-xs text-muted">P/L sheet · monthly</span>} />
-      {!e ? <Card className="text-sm text-muted">{d.errors.some((x) => /P\/L sheet/.test(x)) ? 'P/L sheet not read: personal expenses UNKNOWN.' : 'No personal expenses on the P/L sheet.'}</Card> : (
+      <SectionHeader title="Personal expenses" icon="list" right={<span className="text-xs text-muted">every month</span>} />
+      {!e ? <Card className="text-sm text-muted">{notRead(d) ? 'Not read: personal expenses UNKNOWN.' : 'No personal expenses yet.'}</Card> : (
         <>
           <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Tile label="Every month" v={cents(e.total)} sub={e.totalFrom === 'sheet' ? "the sheet's total" : `${e.lines.length} lines added up`} />
+            <Tile label="Every month" v={cents(e.lines.reduce((a, l) => a + (l.amount ?? 0), 0))} sub={`${e.lines.filter((l) => l.amount !== null).length} lines`} />
             {e.asideTotal > 0 && <Tile label="Coming up" v={cents(e.asideTotal)} sub="not paying yet, not in left over" />}
           </div>
           <ExpenseList block="personal" lines={e.lines} canEdit={!!d.edit?.sheet} sheetUrl={d.edit?.sheetUrl ?? ''} onChanged={reload} />
           {e.paidWith.length > 0 && <Line>Paid with: {e.paidWith.map((x) => `${x.name} ${usd(x.amount)}`).join(' · ')}</Line>}
-          <Line>{d.sources.expenses}. Coming up = costs you will pay but not yet (beside the list in the sheet): shown here, left out of the total and of Both until you start paying them.</Line>
+          <Line>Coming up = costs you will pay but not yet: shown here, left out of the total and of Both until you start paying them.</Line>
         </>
       )}
     </section>
@@ -334,7 +388,7 @@ const sumCards = (cards: FinanceCard[]) => {
 };
 
 function Cards({ cards, totals, empty, source }: { cards: FinanceCard[] | null; totals: FinancesData['company']['cardTotals']; empty: string; source?: string }) {
-  if (cards === null) return <Card className="text-sm text-muted">P/L sheet not read: cards UNKNOWN.</Card>;
+  if (cards === null) return <Card className="text-sm text-muted">Not read: cards UNKNOWN.</Card>;
   if (!cards.length) return <Card className="text-sm text-muted">{empty}</Card>;
   return (
     <Card className="overflow-x-auto p-0">

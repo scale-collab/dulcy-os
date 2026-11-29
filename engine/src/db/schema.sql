@@ -712,6 +712,18 @@ CREATE TABLE IF NOT EXISTS hq_plaid_items (
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Finances, every month (HQ round 9, Alex 2026-11-29): the monthly costs split (client operations,
+-- business operations, personal) and the counted lines, one row per New York month ('YYYY-MM'). This
+-- month's row is replaced on each owner read; past months stay as they were. Owner only (money).
+CREATE TABLE IF NOT EXISTS hq_finance_months (
+  month       TEXT PRIMARY KEY,
+  client      NUMERIC,
+  business    NUMERIC,
+  personal    NUMERIC,
+  lines       JSONB NOT NULL DEFAULT '[]',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- HQ Content round 5 (Alex 2026-11-28): "complete distribution stats" inside HQ. Per video and per
 -- platform slot (a Content Distribution record id, or 'TikTok', which has no draft row in the
 -- Content OS): where and when it was posted, and its views, likes and comments, typed in by Alex.

@@ -60,7 +60,7 @@ test('P/L sheet: every company cost line down to TOTAL MONTHLY, with sheet rows;
 });
 
 test('expense input: a name and a number; no formulas, no negative or huge amounts', () => {
-  assert.deepEqual(checkExpense({ block: 'company', name: '  Slack  (M) ', amount: '$17.50' }), { block: 'company', row: null, expectName: '', name: 'Slack (M)', amount: 17.5 });
+  assert.deepEqual(checkExpense({ block: 'company', name: '  Slack  (M) ', amount: '$17.50' }), { block: 'company', row: null, expectName: '', name: 'Slack', amount: 17.5 }, 'round 9: the old M / C / P marks are dropped');
   for (const bad of [{ block: 'x', name: 'A', amount: 1 }, { block: 'personal', name: '', amount: 1 }, { block: 'personal', name: '=IMPORTXML("x")', amount: 1 }, { block: 'personal', name: 'A', amount: -1 }, { block: 'personal', name: 'A', amount: 2_000_000 }, { block: 'personal', name: 'A', amount: '' }, { block: 'personal', name: 'A', amount: 1, row: 0 }]) {
     assert.ok('error' in checkExpense(bad), JSON.stringify(bad));
   }
@@ -112,9 +112,9 @@ test('add a line: a row inserted just above the last row of the list, inside the
   const s = fakeSheet();
   const r = await writeExpense(s, { block: 'company', name: 'Slack (M)', amount: 17.5 });
   assert.deepEqual([r.status, r.added, r.line?.row, r.total], [200, true, 18, 1311]);
-  assert.deepEqual(s.log, ['insert 17 inherit=true', `'goal'!B18:C18=[["Slack (M)",17.5]]`]);
+  assert.deepEqual(s.log, ['insert 17 inherit=true', `'goal'!B18:C18=[["Slack",17.5]]`], 'round 9: written without the old mark');
   const c = parseCompanyExpenses(await s.tab('x', 'goal'))!;
-  assert.deepEqual([c.totalRow, c.lines.map((l) => l.name)], [20, ['Payroll (P)', 'Xero (M)', 'Calendly (M)', 'Framer (M)', 'DiscoLike (C)', 'Slack (M)']]);
+  assert.deepEqual([c.totalRow, c.lines.map((l) => l.name)], [20, ['Payroll (P)', 'Xero (M)', 'Calendly (M)', 'Framer (M)', 'DiscoLike (C)', 'Slack']]);
   const p = await writeExpense(s, { block: 'personal', name: 'Gym', amount: 30 });
   assert.deepEqual([p.status, p.line?.row, p.total], [200, 4, 1330], 'personal: above the last line, inside SUM(C1:C4)');
   assert.deepEqual(parsePnlSheet(await s.tab('x', 'goal')).personal!.lines.map((l) => l.name), ['Rent', 'Taxes', 'HOA', 'Gym', 'Loan']);
