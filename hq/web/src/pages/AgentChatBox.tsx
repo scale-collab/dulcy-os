@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type ChatMessage, type ChatSuggestions, type ChatThreadFull } from '../api';
 import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Markdown, timeAgo } from '../ui';
+import { MessageFiles } from './chatFiles';
 import { TalkButton } from './VoiceMode';
 import { useChatPresence } from '../presence';
 
@@ -113,6 +114,8 @@ function Line({ m, mine }: { m: ChatMessage; mine: boolean }) {
     <div className="min-w-0">
       <div className="mb-0.5 flex items-baseline gap-2 text-xs"><span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span></div>
       <div className="rounded-2xl rounded-tl-md border border-line bg-bg px-3 py-2"><Markdown text={m.text} small /></div>
+      {/* An agent may attach a file to its answer (HQ Chat files, 2026-11-29). */}
+      <MessageFiles files={m.files} />
     </div>
   );
 }

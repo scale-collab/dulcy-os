@@ -20,7 +20,7 @@ import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js'
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
 // Chat files (Alex 2026-11-29): attach files both ways in HQ chat; owner only, files stay in HQ.
-import { claimable, removePending, serveFile, uploadFile } from './chatFiles.js';
+import { ALLOWED_EXTENSIONS, claimable, removePending, serveFile, uploadFile } from './chatFiles.js';
 import { clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow } from './clients.js';
 // Round 4 (2026-11-28): custom range results, profit per client, Finances (company + personal).
 import { bisonStatsFrom, customResults, profitView, type BisonStatsFn } from './clientProfit.js';
@@ -1157,6 +1157,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!owner) { req.resume(); json(res, 403, { error: 'Only the owner can attach files in HQ chat.' }); return true; }
         const r = await uploadFile(db, cfg, user, req, url.searchParams.get('name') ?? '');
         json(res, r.status, r.body);
+        return true;
+      }
+      if (p === '/hq/api/chat/files/limits' && req.method === 'GET') {
+        if (!owner) { json(res, 403, { error: 'Chat files are for the owner only.' }); return true; }
+        json(res, 200, { maxBytes: cfg.hqChatFileMaxBytes, perMessage: cfg.hqChatFilesPerMessage, extensions: ALLOWED_EXTENSIONS });
         return true;
       }
       m = p.match(/^\/hq\/api\/chat\/files\/(\d{1,15})\/remove$/);

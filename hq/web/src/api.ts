@@ -107,7 +107,23 @@ export type TaskProgressView =
   | { mode: 'stage'; stage: AgentTaskStatus; filled: number; of: number; text: string };
 /** "Usually ~2 h · expected by 4:30 PM ET", "No estimate yet", "Taking longer than usual (usually ~2 h)", "Done in 1 h 20 m". */
 export interface TaskEta { text: string; tone: 'muted' | 'warn' | 'good'; late: boolean; medianMs: number | null; samples: number; basis: 'kind' | 'agent' | null; expectedAt: string | null }
-export interface ChatMessage { id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number }[]; created: string }
+export interface ChatMessage { id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number }[]; created: string; files?: ChatFile[] }
+/** A file on a chat message (Alex 2026-11-29): 'in' = Alex attached it, 'out' = the agent sent it. Owner only. */
+export interface ChatFile { id: number; name: string; mime: string; kind: 'image' | 'pdf' | 'docx' | 'xlsx' | 'csv' | 'txt' | 'md'; size: number; direction: 'in' | 'out'; uploader: string; created: string }
+export interface ChatFileLimits { maxBytes: number; perMessage: number; extensions: string[] }
+export const chatFileUrl = (id: number, inline = false) => `/hq/api/chat/files/${id}${inline ? '?inline=1' : ''}`;
+/** One upload: the raw bytes (not JSON), same origin, owner only. The server decides the type from the content. */
+export async function uploadChatFile(file: Blob, name: string): Promise<ChatFile> {
+  const res = await fetch(`/hq/api/chat/files?name=${encodeURIComponent(name)}`, {
+    method: 'POST', credentials: 'same-origin', body: file,
+    headers: { 'content-type': 'application/octet-stream', ...(viewingAsMember() ? { 'x-hq-view': 'member' } : {}) },
+  });
+  let data: any = null;
+  try { data = await res.json(); } catch { /* not JSON */ }
+  if (res.status === 401) window.dispatchEvent(new Event('hq:signed-out'));
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? (res.status === 413 ? 'The file is too large.' : `Upload failed (${res.status})`), data);
+  return data.file as ChatFile;
+}
 export type Light = 'red' | 'yellow' | 'green' | 'inactive';
 export interface ClientCampaign { id: string; name: string; progress: number; bounce: number; sent: number; interested: number; perThousand: number | null; flag: 'pause' | 'watch' | null; next: boolean; planExists: boolean }
 /** Only in the owner's answers: the server leaves it out for members. */

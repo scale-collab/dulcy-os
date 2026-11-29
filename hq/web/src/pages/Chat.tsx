@@ -6,7 +6,9 @@
 // The "… is looking it up" line belongs to the question in flight: its agent, its chat only
 // (chatState.ts; it used to follow whichever agent was on screen).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type ChatMessage, type ChatSuggestions, type ChatThread, type ChatThreadFull, type User } from '../api';
+import { api, type ChatFile, type ChatMessage, type ChatSuggestions, type ChatThread, type ChatThreadFull, type User } from '../api';
+// Chat files (Alex 2026-11-29): 📎 / paste / drop to attach (owner only); files on messages with Open + Download.
+import { AttachmentChips, CHAT_FILE_ACCEPT, MessageFiles, useAttachments } from './chatFiles';
 import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, timeAgo, useRoute } from '../ui';
 import { afterReply, parseChatHash, typingIn, type ChatView, type PendingAsk } from './chatState';
 import { TalkButton } from './VoiceMode';
@@ -42,6 +44,11 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   // Round 6 (Alex 2026-11-28): archived chats older than 30 days stay hidden until "Show older".
   const [showOlder, setShowOlder] = useState(false);
   const [questions, setQuestions] = useState<string[]>([]);
+  const owner = user.role === 'owner';
+  const att = useAttachments(owner);
+  const [pendingFiles, setPendingFiles] = useState<ChatFile[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const viewRef = useRef<ChatView | null>(null);
@@ -105,12 +112,13 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
     const msg = text.trim();
-    if (!msg || pending || !view) return;
+    const files = att.ready;
+    if ((!msg && !files.length) || pending || !view || att.busy) return;
     // The question remembers who was asked and in which chat (the bug: it used whatever was on screen).
     const asked: PendingAsk = { agent: view.agent, threadId: view.threadId, text: msg };
-    setPending(asked); setError(''); setText('');
+    setPending(asked); setPendingFiles(files); setError(''); setText(''); att.clear();
     try {
-      const r = await api<{ threadId: number; agent: string }>('/chat', { body: { agent: asked.agent, message: msg, threadId: asked.threadId ?? undefined } });
+      const r = await api<{ threadId: number; agent: string }>('/chat', { body: { agent: asked.agent, message: msg, threadId: asked.threadId ?? undefined, ...(files.length ? { files: files.map((f) => f.id) } : {}) } });
       const now = viewRef.current;
       if (now) {
         const next = afterReply(now, asked, r.threadId);
@@ -124,7 +132,9 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
     } catch (err) {
       const v = viewRef.current;
       if (v && v.agent === asked.agent && v.threadId === asked.threadId) { setError((err as Error).message); setText(msg); }
-    } finally { setPending(null); }
+      // Not sent: the files go back into the box (they are still waiting on the server).
+      att.restore(files);
+    } finally { setPending(null); setPendingFiles([]); }
   };
 
   // Voice mode talked into this chat (or started one): show what was said.
@@ -217,7 +227,10 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
 
       {/* Phone (Alex 2026-11-29: the reply box rose as he scrolled to the end): the page's bottom padding is swapped
           for exactly the bottom bar's height, so at the end of the chat the pinned reply box sits where it always does. */}
-      <div className="-mb-[calc(6.5rem+env(safe-area-inset-bottom))] flex min-h-[calc(100dvh-13rem)] min-w-0 flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:mb-0 md:min-h-[calc(100dvh-6rem)] md:pb-0">
+      <div className="-mb-[calc(6.5rem+env(safe-area-inset-bottom))] flex min-h-[calc(100dvh-13rem)] min-w-0 flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:mb-0 md:min-h-[calc(100dvh-6rem)] md:pb-0"
+        onDragOver={owner && !readOnly ? (e) => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } } : undefined}
+        onDragLeave={owner ? (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); } : undefined}
+        onDrop={owner && !readOnly ? (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); setDragging(false); void att.add(e.dataTransfer.files); input.current?.focus(); } : undefined}>
         {/* Phone and tablet (Alex 2026-11-29; the computer keeps its side rail and this row as before): pinned under the top menu: who you are talking to, the
             agent picker, Chats, Archive and New stay one tap away however far down the conversation is. */}
         <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-4 mb-4 border-b border-line bg-bg/90 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 md:top-0 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pb-4 lg:pt-0 lg:backdrop-blur-none">
@@ -290,7 +303,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
           )}
           {thread?.parentId && <button onClick={() => go(`chat/Ada/${thread.parentId}`)} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent-ink"><Icon name="arrowLeft" size={15} />Back to Ada's chat</button>}
           {thread?.messages.map((m) => <Bubble key={m.id} m={m} mine={m.role === 'user' && !readOnly} />)}
-          {typing && pending && !(thread?.messages.at(-1)?.role === 'user' && thread.messages.at(-1)?.text === pending.text) && <Bubble m={{ id: -1, role: 'user', author: user.name, text: pending.text, sources: [], tools: [], created: new Date().toISOString() }} mine />}
+          {typing && pending && !(thread?.messages.at(-1)?.role === 'user' && thread.messages.at(-1)?.text === pending.text) && <Bubble m={{ id: -1, role: 'user', author: user.name, text: pending.text, sources: [], tools: [], created: new Date().toISOString(), files: pendingFiles }} mine />}
           {typing && (
             <div className="flex items-end gap-2.5 anim-fade">
               <Avatar name={typing} size="sm" />
@@ -314,17 +327,32 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
 
         {!readOnly && view && (
           <form onSubmit={send} className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
-            <div className="flex items-end gap-2 rounded-2xl border border-line-strong bg-surface p-1.5 pl-4 shadow-pop transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft">
-              <textarea ref={input} value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={4000} placeholder={view.threadId ? `Reply to ${name}…` : `Message ${name}…`} aria-label={`Message ${name}`}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
-                className="max-h-[200px] min-h-11 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-6 text-fg outline-none placeholder:text-muted focus-visible:outline-none" />
-              <TalkButton agent={name} threadId={view.threadId} disabled={!!pending} onClosed={(id) => void afterVoice(name, id)} />
-              <button type="submit" disabled={!!pending || !text.trim()} aria-label="Send"
-                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-ink text-ink-fg transition hover:bg-ink-hover active:scale-95 disabled:opacity-35">
-                <Icon name="send" size={18} strokeWidth={2} />
-              </button>
+            <div className={cx('rounded-2xl border border-line-strong bg-surface p-1.5 shadow-pop transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft', owner ? 'pl-1.5' : 'pl-4', dragging && 'border-accent ring-4 ring-accent-soft')}>
+              {owner && <AttachmentChips items={att.items} onRemove={att.remove} />}
+              {dragging && <div className="px-2 pb-1 text-xs font-medium text-accent-ink">Drop to attach (up to {att.limits.perMessage} files)</div>}
+              <div className="flex items-end gap-2">
+                {owner && (
+                  <>
+                    <input ref={fileInput} type="file" multiple accept={CHAT_FILE_ACCEPT} className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="chat-file-input"
+                      onChange={(e) => { void att.add(e.target.files); e.target.value = ''; }} />
+                    <button type="button" onClick={() => fileInput.current?.click()} disabled={!!pending} aria-label="Attach files" title="Attach photos, PDFs, Word, Excel, CSV or text"
+                      className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-fg-2 transition hover:bg-hover hover:text-fg disabled:opacity-35">
+                      <Icon name="paperclip" size={18} />
+                    </button>
+                  </>
+                )}
+                <textarea ref={input} value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={4000} placeholder={view.threadId ? `Reply to ${name}…` : `Message ${name}…`} aria-label={`Message ${name}`}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
+                  onPaste={owner ? (e) => { const fs = e.clipboardData?.files; if (fs && fs.length) { e.preventDefault(); void att.add(fs); } } : undefined}
+                  className="max-h-[200px] min-h-11 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-6 text-fg outline-none placeholder:text-muted focus-visible:outline-none" />
+                <TalkButton agent={name} threadId={view.threadId} disabled={!!pending} onClosed={(id) => void afterVoice(name, id)} />
+                <button type="submit" disabled={!!pending || att.busy || (!text.trim() && !att.ready.length)} aria-label="Send"
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-ink text-ink-fg transition hover:bg-ink-hover active:scale-95 disabled:opacity-35">
+                  <Icon name="send" size={18} strokeWidth={2} />
+                </button>
+              </div>
             </div>
-            <div className="mt-1.5 hidden px-1 text-xs text-muted md:block">Enter to send · Shift + Enter for a new line · Talk to speak with {name}{view.threadId ? ' · this chat keeps going: no need to start over' : ''}</div>
+            <div className="mt-1.5 hidden px-1 text-xs text-muted md:block">Enter to send · Shift + Enter for a new line{owner ? ' · 📎, paste or drop files' : ''} · Talk to speak with {name}{view.threadId ? ' · this chat keeps going: no need to start over' : ''}</div>
           </form>
         )}
       </div>
@@ -366,10 +394,13 @@ function Bubble({ m, mine }: { m: ChatMessage; mine: boolean }) {
   const asks = m.tools.filter((t) => t.name === 'ask_agent' && t.threadId);
   if (mine) {
     return (
-      <div className="flex justify-end anim-fade">
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-ink-fg shadow-card sm:max-w-[75%]">
-          <div className="whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div>
-        </div>
+      <div className="flex flex-col items-end anim-fade">
+        {m.text && (
+          <div className="max-w-[85%] rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-ink-fg shadow-card sm:max-w-[75%]">
+            <div className="whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div>
+          </div>
+        )}
+        <div className="max-w-[85%] sm:max-w-[75%]"><MessageFiles files={m.files} mine /></div>
       </div>
     );
   }
@@ -381,6 +412,7 @@ function Bubble({ m, mine }: { m: ChatMessage; mine: boolean }) {
         <div className="rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-3 shadow-card">
           <Markdown text={m.text} />
         </div>
+        <MessageFiles files={m.files} />
         {asks.map((t, i) => <AskThread key={i} agent={String(t.input?.agent ?? '')} threadId={t.threadId!} />)}
         {m.sources.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
