@@ -1168,3 +1168,4 @@ CREATE TABLE IF NOT EXISTS hq_auto_prepare (
   job_id        BIGINT,
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE hq_auto_prepare ADD COLUMN IF NOT EXISTS round TEXT NOT NULL DEFAULT '';

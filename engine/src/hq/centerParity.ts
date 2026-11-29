@@ -277,7 +277,7 @@ export function variantRows(rows: AirtableRecord[], campaignId: string) {
  * Retry button is the way. null = nothing to prepare (not approved, or already prepared).
  */
 export type AutoPrepareState = 'plan' | 'waiting' | 'done' | 'failed' | 'off';
-async function autoPrepareOf(db: Db, id: string, f: Record<string, unknown>, cfg?: Partial<Pick<Config, 'atlasCampaignsOn' | 'dryRun' | 'liveStages'>>): Promise<{ state: AutoPrepareState; message: string } | null> {
+export async function autoPrepareOf(db: Db, id: string, f: Record<string, unknown>, cfg?: Partial<Pick<Config, 'atlasCampaignsOn' | 'dryRun' | 'liveStages'>>): Promise<{ state: AutoPrepareState; message: string } | null> {
   if (!clientApprovedWaiting(f).ok) return null;
   const plan = await import('../agents/campaignPlan.js');
   if (await plan.planOwnsCampaign(db, id)) return { state: 'plan', message: "Atlas's plan puts the approved copy into the sequence and asks for the spintax." };
