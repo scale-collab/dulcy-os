@@ -414,6 +414,13 @@ async function main() {
       const r = (await db.query(`UPDATE campaign_plans SET state='planning', plan_round=plan_round+1, plan_error=NULL, updated_at=now() WHERE id=$1 AND state IN ('stuck','planning') RETURNING plan_round`, [id])).rows[0];
       if (r) await (await import('./instant/afterJob.js')).planWork(db, cfg); // Atlas starts now
       console.log(r ? `Plan ${id}: planning again (round ${r.plan_round}) now.` : `Plan ${id} is not stuck.`);
+    } else if (cmd === 'campaign-plan-resume') {
+      // A plan stuck AFTER client approval (e.g. "build failed: 105 senders…") goes back to the inbox step: the engine picks
+      // the inboxes again (inboxTarget, the old Campaign Center's cap) and presses Build Campaign. No re-planning, no new copy.
+      const id = Number(args[0]); if (!id) throw new Error('usage: campaign-plan-resume <plan id>');
+      const r = (await db.query(`UPDATE campaign_plans SET state='spintax', plan_error=NULL, updated_at=now() WHERE id=$1 AND state='stuck' AND campaign_rec IS NOT NULL AND copy IS NOT NULL RETURNING id`, [id])).rows[0];
+      if (r) await (await import('./instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `plan ${id} resumed` });
+      console.log(r ? `Plan ${id}: back at the inbox step; Atlas picks the inboxes and presses Build Campaign now.` : `Plan ${id} is not stuck after client approval (nothing changed).`);
     } else if (cmd === 'hooks' && args[0] === 'connect') {
       // Connect every service to the engine's webhooks (2026-11-28). Dry run unless --yes. Never prints a secret.
       const { hooksConnect } = await import('./instant/connect.js');
@@ -483,7 +490,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();
