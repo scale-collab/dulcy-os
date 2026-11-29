@@ -1,7 +1,8 @@
 // Round 9 (Alex 2026-11-29): sales history, 3-4 years back, from Close (engine/src/hq/salesHistory.ts).
 // The period picker works on it (quarter vs last, year vs last, custom up to 4 years): meetings booked,
 // show rate, close rate, days to close, this period vs the previous one, and every year in a table.
-// Reading Close is a background engine job started by a button, never on page load. Nothing read = no
+// Reading Close is a background engine job the engine starts by itself (never on page load; a quiet "Read again" /
+// "Try again" link is the only fallback). Nothing read = no
 // number (UNKNOWN), never a guess. Calendly's own history is not read by the engine: UNKNOWN.
 // Under it: "Mark past deals Won" (Cole, you confirm). Since 2026-11-29 (Alex: signed contract = Won in Close
 // and Airtable, always the same) it is the catch-up that makes both sides match: deals Won on one side only.
@@ -29,24 +30,32 @@ export default function SalesHistory({ period }: { period: PeriodState }) {
     api<SalesHistoryView>(`/sales/history?${periodQuery(period)}`).then(setD).catch((e) => setError(e.message));
   }, [period]);
   useEffect(load, [load]);
-  // While the job reads Close, look again every 5 seconds.
-  useEffect(() => { if (d?.state.status !== 'running' && d?.state.status !== 'partial') return; const t = window.setTimeout(load, 5_000); return () => window.clearTimeout(t); }, [d, load]);
+  // The engine reads Close by itself (Alex 2026-11-29: "I don't need a button"). While it reads (or is about to
+  // start), look again every 5 seconds (15 before it starts).
+  const status = d?.state.status;
+  const connected = !!d && d.source.close !== 'not_connected';
+  useEffect(() => {
+    if (!connected || (status !== 'running' && status !== 'partial' && status !== 'never')) return;
+    const t = window.setTimeout(load, status === 'never' ? 15_000 : 5_000); return () => window.clearTimeout(t);
+  }, [d, load, status, connected]);
   const read = (restart = false) => {
     setBusy(true); setMsg('');
     api<{ message: string }>('/sales/history', { body: { restart } }).then((r) => { setMsg(r.message); load(); }).catch((e) => setMsg(e.message)).finally(() => setBusy(false));
   };
   const st = d?.state;
-  const reading = st?.status === 'running' || st?.status === 'partial';
+  const reading = status === 'running' || status === 'partial' || status === 'never';
+  // A quiet fallback only: "Read again" once it is done (to bring it up to date), "Try again" when it stopped.
+  const fallback = connected && !reading ? (status === 'done' ? 'Read again' : 'Try again') : '';
   return (
     <section className="space-y-3">
-      <SectionHeader title="Sales history (Close)" icon="history" right={d && d.source.close !== 'not_connected' ? (
-        <Button onClick={() => read(st?.status === 'done')} disabled={busy || reading} icon="refresh" className="min-h-10 px-3 text-sm">{reading ? 'Reading Close…' : st?.status === 'done' ? 'Read again' : 'Read history from Close'}</Button>
-      ) : undefined} />
+      <SectionHeader title="Sales history (Close)" icon="history" />
       {d?.period && <div className="text-xs text-muted">{d.period.now.label} vs {d.period.prev.label} (the period picked above)</div>}
       {error && !d ? <ErrorBox error={error} retry={load} /> : !d ? <PageSkeleton kind="grid" /> : (
         <>
-          <p className={cx('rounded-xl px-4 py-2.5 text-sm', st?.status === 'failed' ? 'border border-bad-line bg-bad-soft text-bad' : d.now ? 'text-muted' : 'border border-warn/30 bg-warn-soft text-fg-2')}>
-            {d.text}{st?.finishedAt && st.status === 'done' ? ` Read ${timeAgo(st.finishedAt) || 'just now'}.` : ''}{msg ? ` ${msg}` : ''}
+          <p className={cx('flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-4 py-2.5 text-sm', st?.status === 'failed' ? 'border border-bad-line bg-bad-soft text-bad' : d.now ? 'text-muted' : 'border border-warn/30 bg-warn-soft text-fg-2')}>
+            {reading && connected && <span aria-hidden="true" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent" />}
+            <span className="min-w-0">{d.text}{st?.finishedAt && st.status === 'done' ? ` Read ${timeAgo(st.finishedAt) || 'just now'}.` : ''}{msg ? ` ${msg}` : ''}</span>
+            {fallback && <button type="button" onClick={() => read(status === 'done')} disabled={busy} className="min-h-9 font-medium text-accent-ink underline-offset-2 hover:underline disabled:opacity-60">{busy ? 'Starting…' : fallback}</button>}
           </p>
           {d.now && d.prev ? <Compare now={d.now} prev={d.prev} airtable={d.airtableBooked} /> : null}
           {d.years.length > 0 && <Years years={d.years} />}

@@ -260,6 +260,18 @@ export async function agentsTick(db: Db, cfg: Config, now = new Date()): Promise
   return n;
 }
 
+/**
+ * Sales history from Close (Alex 2026-11-29: "I don't need a button, just fix it"): while the backfill has never
+ * finished, one sales.history run is queued (one at a time; the next after each partial run). Read only on Close.
+ * HQ on (HQ_SESSION_SECRET) and Close connected only. Looks at one row of HQ's own table; never calls Close itself.
+ */
+export async function salesHistoryTick(db: Db, cfg: Config, now = Date.now()): Promise<number> {
+  if (!cfg.hqSessionSecret || !cfg.closeApiKey) return 0;
+  const { autoBackfill } = await import('./hq/salesHistory.js');
+  const r = await autoBackfill(db, { closeConnected: true, now });
+  return r.queued ? 1 : 0;
+}
+
 /** hook_events keeps 30 days (enough to check a webhook works and for Riley's Make errors). */
 export async function pruneHookEvents(db: Db): Promise<number> {
   return (await db.query(`DELETE FROM hook_events WHERE received_at < now() - interval '30 days'`)).rowCount ?? 0;
@@ -271,6 +283,7 @@ export function startScheduler(db: Db, cfg: Config, signal: AbortSignal): void {
   const tick = () => {
     void scheduleTick(db, cfg).catch(err); void seanTick(db, cfg).catch(err); void accountHealthTick(db, cfg).catch(err);
     void adaTick(db, cfg).catch(err); void ledgerTick(db, cfg).catch(err); void agentsTick(db, cfg).catch(err);
+    void salesHistoryTick(db, cfg).catch(err);
     if (minutes++ % 60 === 0) void pruneHookEvents(db).catch(err);
   };
   tick();
