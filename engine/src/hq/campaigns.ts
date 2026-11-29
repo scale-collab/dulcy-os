@@ -26,6 +26,7 @@ import { rate } from '../agents/campaignPlan.js';
 import { clientKey, groupWorkspaces } from './clients.js';
 import { OWNER_ONLY, type AgentName } from './agents.js';
 import { atlasTake } from './atlasTake.js';
+import { campaignKpis, type CampaignKpis } from './campaignKpi.js';
 
 export const CAMPAIGNS_T = 'tblAVAA6uBPaMj28P';
 export const LEAD_LISTS_T = 'tblVOg9BkPOMmnitt';
@@ -49,6 +50,8 @@ export const KF = {
   bisonUrl: 'fldkCJDOFglvhcvD6', processing: 'fldCebt3IMI8ZxdQq', workflowError: 'fld1ZYViMpvLDoBy2',
   engineStatus: 'fldBIuY7HML1wycLr', engineMessage: 'fldtsSMcX9XX4h1Vc', skipBouncePause: 'fldjpNVGqOLFJbcEX',
   thesis: 'fldlixHfhzrd7nuSc', approach: 'fldclFGDzjg4nvfxL', launchDate: 'fldhyq0anpSO1r0bV', emailAccounts: 'fldi906rwZ9YOpU64',
+  /** The old Campaign Center's rate columns (2026-11-29): the Bounced count and the table's own rate formulas (campaignKpi.ts). */
+  bounced: 'fld3MHVEqXgHimKom', replyRate: 'fldjZzJHEuIQoMUbb', interestedRate: 'fldPx4lkp0XeXtamH', meetingRate: 'fldTFkLcWvTI5Zrex',
 } as const;
 /** Lead Lists field IDs (airtable/SCHEMA.md; engine fields from airtable/bridge.ts F). */
 export const LF = {
@@ -62,6 +65,8 @@ const L_READ = Object.values(LF);
 // ---------- small helpers (pure) ----------
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();
 const n = (v: unknown): number => { const t = s(v); const x = Number(t); return t !== '' && Number.isFinite(x) ? x : 0; };
+/** A number, or null when the field is empty (the old Campaign Center shows "—" then). */
+const nn = (v: unknown): number | null => { const t = s(v); const x = Number(t); return t !== '' && Number.isFinite(x) ? x : null; };
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v : v ? [v] : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x));
 const prog = (v: unknown) => { const p = n(v); return p > 1 ? p / 100 : p; };
 const pct = (x: number) => `${Number.isInteger(x) ? x : x.toFixed(1)}%`;
@@ -108,6 +113,8 @@ export interface CampaignFacts {
   created: string; statusModified: string; updatedAt: string; startedAt: string; completedAt: string;
   /** The strategy (Campaign Center "Campaign strategy"): thesis in plain text, approach, planned launch. */
   thesis: string; approach: string; launchDate: string; accountIds: string[];
+  /** The Bounced count and Airtable's own rate fields (percent points); null = empty. */
+  bounced: number | null; replyRate: number | null; bounceRate: number | null; interestedRate: number | null; meetingRate: number | null;
 }
 const plain = (x: string) => x.replace(/<[^>]*>/g, ' ').replace(/[*_#>`]/g, '').replace(/\s+/g, ' ').trim();
 /** Plain text that keeps its line breaks (the thesis's own sections and bullets; round 7: shown as labelled sections). */
@@ -123,6 +130,7 @@ export function factsOf(r: AirtableRecord): CampaignFacts {
     engineStatus: s(f[KF.engineStatus]), engineMessage: s(f[KF.engineMessage]), skipBouncePause: f[KF.skipBouncePause] === true, bisonUrl: s(f[KF.bisonUrl]),
     created: s(f[KF.created]) || r.createdTime || '', statusModified: s(f[KF.statusModified]), updatedAt: s(f[KF.updatedAt]), startedAt: s(f[KF.startedAt]), completedAt: s(f[KF.completedAt]),
     thesis: plainLines(s(f[KF.thesis])).slice(0, 4000), approach: s(f[KF.approach]), launchDate: s(f[KF.launchDate]).slice(0, 10), accountIds: ids(f[KF.emailAccounts]),
+    bounced: nn(f[KF.bounced]), replyRate: nn(f[KF.replyRate]), bounceRate: nn(f[KF.bouncedPct]), interestedRate: nn(f[KF.interestedRate]), meetingRate: nn(f[KF.meetingRate]),
   };
 }
 export function listOf(r: AirtableRecord): ListInfo {
@@ -228,6 +236,8 @@ export interface CampaignRow {
   section: SectionKey; test: boolean;
   /** Round 5: when it started sending and when it ended (Completed / Inactive: Completed At, else the last status change). */
   started: string; ended: string;
+  /** 2026-11-29 (the old Campaign Center's columns): the Bounced count (null = empty) and each rate with its Good / Bad pill (campaignKpi.ts). */
+  bounced: number | null; kpi: CampaignKpis;
 }
 /** Round 2 (Alex 2026-11-27): campaigns by stage, as in the Airtable Campaign Center (Workflow Stage), live first. */
 export const SECTIONS = [
@@ -309,6 +319,7 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
       approach: c.approach, strategy: c.thesis.replace(/\n+/g, ' ').slice(0, 220), launchDate: c.launchDate, accounts: c.accountIds.length, sending: sendingOf(c.accountIds, inboxes),
       section: sectionOf(group, c.stage), test: isTest(c.name),
       started: c.startedAt || c.launchDate, ended: group === 'done' ? endedAt(c) : '',
+      bounced: c.bounced, kpi: campaignKpis(c),
     };
   });
 }

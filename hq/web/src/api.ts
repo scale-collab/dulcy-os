@@ -248,7 +248,14 @@ export interface CampaignRow {
   progress: number; sent: number; replies: number; interested: number; booked: number; bounce: number; contacted: number; totalLeads: number; perThousand: number | null;
   flag: 'pause' | 'watch' | null; planned: boolean; steps: CampaignStep[]; now: { key: StepKey; label: string; note: string; state: StepState } | null;
   lastChange: string | null; needs: CampaignNeed[]; owner: string | null; listIds: string[];
+  /** 2026-11-29 (the old Campaign Center's columns): the Bounced count (null = empty) and each rate with its pill (engine hq/campaignKpi.ts). Optional: an older engine has none. */
+  bounced?: number | null; kpi?: CampaignKpis;
 }
+/** The old Airtable Campaign Center's pills (its own thresholds, engine hq/campaignKpi.ts). */
+export type KpiRating = 'Bad' | 'Not ideal' | 'Average' | 'Ideal' | 'Good';
+/** One rate cell: the count, its rate in percent points (null = unknown, "—") and its pill (null = none). */
+export interface KpiCell { count: number | null; rate: number | null; rating: KpiRating | null }
+export interface CampaignKpis { replies: KpiCell; bounces: KpiCell; interested: KpiCell; meetings: KpiCell; perPositive: number | null; perMeeting: number | null }
 export interface Channel { key: 'email' | 'linkedin' | 'caller'; label: string; live: boolean; reason: string }
 export interface CampaignList {
   rows: CampaignRow[]; counts: { action: number; live: number; building: number }; client: string;
