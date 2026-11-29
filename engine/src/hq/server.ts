@@ -81,6 +81,7 @@ import { reportPresence } from './presence.js';
 import { personalRoute, plaidFor } from './plaid.js';
 // Voice mode (talk to the agents), Alex 2026-11-28.
 import { planTurn, runTurn, speakMessage, turnBodyLimit, voiceProvider, voiceState, type VoiceProvider } from './voice.js';
+import { greetCall, prepareGreeting } from './voiceGreeting.js';
 // Agents start instantly (Alex 2026-11-28): an HQ action that makes work ready starts that work now.
 import { hqInstant } from '../instant/hq.js';
 // Live updates (Alex 2026-11-28): GET /hq/api/events, caches dropped on a change, writes tell the open pages.
@@ -1091,6 +1092,24 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           }, { signal: gone.signal });
           if (!res.writableEnded) res.end();
           if (r) { try { if (await notifyChatReply(db, user, r, { newChat: !plan.threadId })) void kickFlush(db, cfg, pushSender); } catch { /* a push problem never fails the answer */ } }
+          return true;
+        }
+        // The call greeting (2026-11-29): `prepare` makes the next one's sound ahead; a call is greeted once.
+        if (p === '/hq/api/voice/greet' && req.method === 'POST') {
+          const b = await readJson(req, 2_000);
+          if (b?.prepare === true) {
+            const r = await prepareGreeting({ db, cfg, user, voice }, b);
+            json(res, 'error' in r ? r.status : 200, r); return true;
+          }
+          let started = false;
+          const gone = new AbortController();
+          res.on('close', () => { if (!res.writableFinished) gone.abort(); });
+          const fail = await greetCall({ db, cfg, user, voice }, b, (line) => {
+            if (!started) { started = true; res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', ...SECURITY_HEADERS }); res.flushHeaders?.(); }
+            if (!gone.signal.aborted && !res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(line)}\n`);
+          }, { signal: gone.signal });
+          if (fail) { json(res, fail.status, { error: fail.error }); return true; }
+          if (!res.writableEnded) res.end();
           return true;
         }
         if (p === '/hq/api/voice/speak' && req.method === 'POST') {

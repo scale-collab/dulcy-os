@@ -4,6 +4,7 @@ import { api, ApiError, setViewAsMember, switchViewAsMember, viewingAsMember, vi
 import { cx, go, Icon, IconButton, Loading, Logo, setCount, Toaster, useCounts, useRoute, useTheme, type ThemeMode } from './ui';
 import Login from './pages/Login';
 import Today from './pages/Today';
+import { VoiceHost } from './pages/VoiceMode';
 import Decisions from './pages/Decisions';
 import Tasks from './pages/Tasks';
 import Needs from './pages/Needs';
@@ -122,6 +123,8 @@ export default function App() {
       {/* Phone pass (2026-11-28): Sales and Finances are not in the bottom bar, so nothing is highlighted there (it used to light up Clients). */}
       <TabBar active={active} />
       <Toaster />
+      {/* The voice call screen (one per tab): outside the pages, so loading or leaving a page never ends a call. */}
+      <VoiceHost />
     </div>
   );
 }

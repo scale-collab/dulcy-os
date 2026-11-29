@@ -13,6 +13,9 @@
 //     closed (Rejected, Result "Changes requested: …"); the revised plan comes back as a new card.
 //   - Scribe's approval 2 (copy + list): the same as the plan's "Rewrite copy with notes": Scribe
 //     rewrites, approval 2 comes back as a new card (the old one is closed).
+//   - Atlas's free campaign email to the prospect (Alex 2026-11-29): Atlas redrafts it with the notes (an email
+//     address in them is the recipient; the rest rewrites the note and the ask). The old card is closed; the
+//     new draft comes back as a new card. Nothing is sent.
 //   - Every other card: a task on the owning agent's HQ list with the notes ("Have <agent> fix it"),
 //     which starts that agent's routine at once where it has one (Riley, Sienna). The card stays open
 //     (status unchanged) with the notes on it, until Alex approves or rejects the revised version.
@@ -33,7 +36,7 @@ export const FEEDBACK_MAX = 4_000;
 const PENDING = ['New', 'Waiting'];
 const isRec = (x: unknown): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x);
 
-export type Routed = 'plan' | 'copy' | 'task' | 'settings';
+export type Routed = 'plan' | 'copy' | 'task' | 'settings' | 'email';
 export interface ChangesResult {
   status: number; error?: string;
   /** Where the notes went, in plain words for the toast and the card. */
@@ -107,6 +110,19 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     const note = String((p.body as any).message ?? 'Scribe rewrites the copy with your notes; approval 2 comes back as a new card.');
     const s = await save(d.db, id, card.agent || 'Scribe', text, by, 'copy', note);
     return { status: 200, routed: 'copy', note, closed: true, feedback: s.feedback };
+  }
+
+  // Atlas's free campaign email to the prospect (Alex 2026-11-29): redrafted with the notes, a new card comes back.
+  const free = (await d.db.query(`SELECT id FROM campaign_plans WHERE decision2_rec=$1 AND state='prospect_email' ORDER BY id DESC LIMIT 1`, [id])).rows[0];
+  if (free) {
+    if (!d.owner) return { status: 403, error: 'only the owner changes the email to a prospect' };
+    // The plan first (so the pipeline never reads the closed card as a ❌), then the card.
+    const u = await d.db.query(`UPDATE campaign_plans SET state='prospect_draft', prospect_feedback=$2, updated_at=now() WHERE id=$1 AND state='prospect_email' AND decision2_rec=$3`, [free.id, text, id]);
+    if (!u.rowCount) return { status: 409, error: 'The plan moved on meanwhile: reload.' };
+    const note = `Atlas redrafts the email with your changes (plan #${free.id}); it comes back as a new card. Nothing is sent.`;
+    await d.at.update(DECISIONS, id, { [DF.status]: 'Rejected', [DF.decidedBy]: by, [DF.decidedAt]: now.toISOString(), [DF.result]: result(text) });
+    const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'email', note);
+    return { status: 200, routed: 'email', note, closed: true, feedback: s.feedback };
   }
 
   // Atlas's new-client AI reply settings (2026-11-28): the notes (and the HQ form's values) make the next round at once;

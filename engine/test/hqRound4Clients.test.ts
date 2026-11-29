@@ -202,7 +202,7 @@ beforeEach(async () => {
     },
     tblZkEi6qylqfOj9Z: { recOV1: { 'Client ID': '5', 'Date Period': 'Last 30 days', 'Emails Sent': 40000, 'Total Leads Contacted': 15000, Interested: 90, 'Meetings Booked': 9, 'Updated At': today } },
     tblAVAA6uBPaMj28P: { recC1: { Name: 'Acme - X', Client: ['recACME0000000001'], 'Campaign Status': 'Active', Progress: 0.2 } },
-    tblADFhWhTcLrl1UY: { recE1: { 'Workspace ID (Bison)': '5', 'Meeting Booked At': `${today.slice(0, 10)}T12:00:00.000Z` } },
+    tblADFhWhTcLrl1UY: { recE1: { 'Workspace ID (Bison)': '5', 'Meeting Booked At': new Date(Date.parse(today) - 60_000).toISOString() } },
   };
   await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts RESTART IDENTITY CASCADE');
   await upsertUser(db, 'alex@dulcy.io', 'owner', PW, 'Alex');

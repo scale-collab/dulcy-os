@@ -8,7 +8,7 @@ import { Avatar, Button, Card, cx, go, Pill, showToast } from '../../ui';
 import { ActionBar, Sheet, slash } from './shared';
 import { Readable, ThesisView } from '../../readable';
 
-const WAIT: Record<string, string> = { plan: 'Waiting for your OK: the plan and the first 100 companies', contacts: 'Waiting for your OK: the contact sample is low', size: 'Waiting for your OK: a bigger list (the next rung is past 4,000 companies)', copy: 'Waiting for your OK: the copy and the list' };
+const WAIT: Record<string, string> = { plan: 'Waiting for your OK: the plan and the first 100 companies', contacts: 'Waiting for your OK: the contact sample is low', size: 'Waiting for your OK: a bigger list (the next rung is past 4,000 companies)', copy: 'Waiting for your OK: the copy and the list', email: 'Waiting for your OK: the email to the prospect (free campaign)', prospect: "Waiting for the prospect's answer to your email: mark it below" };
 
 export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void; compact?: boolean }) {
   const [more, setMore] = useState(false);
@@ -25,6 +25,14 @@ export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void
           </div>
           {p.waiting && <div className="mt-2 text-sm font-semibold text-accent-ink">{WAIT[p.waiting]}</div>}
           {p.error && <div className="mt-2 break-words text-sm text-bad">{p.error}</div>}
+          {p.reviewNote && <div className="mt-2 text-sm text-fg-2">{p.reviewNote}</div>}
+          {p.prospectEmail && (
+            <div className="mt-2 rounded-lg border border-line bg-sunken px-3 py-2 text-sm text-fg-2">
+              <div className="font-semibold text-fg">{p.prospectEmail.status === 'handed_to_alex' ? 'Email for you to send' : 'Draft email'} to {p.prospectEmail.to}</div>
+              <div className="mt-0.5">Subject: {p.prospectEmail.subject}</div>
+              {!compact && <div className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words">{p.prospectEmail.body}</div>}
+            </div>
+          )}
           {p.brief && <div className="mt-2 rounded-lg border border-accent/30 bg-accent-soft/40 px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-fg">Your brief: </span><span className="whitespace-pre-wrap break-words">{p.brief}</span></div>}
           {p.changes && <div className="mt-2 rounded-lg border border-info/30 bg-info-soft px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-info">Your changes: </span><span className="whitespace-pre-wrap break-words">{p.changes}</span></div>}
           {p.move && <div className="mt-2 text-sm text-fg-2"><div className="font-semibold text-fg">Move: {p.move}</div><Readable text={p.why} className="mt-0.5" /></div>}

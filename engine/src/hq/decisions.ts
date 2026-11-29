@@ -35,6 +35,8 @@ const PENDING = ['New', 'Waiting'];
 export const FIELDS = [DF.title, DF.agent, DF.status, DF.client, DF.issue, DF.checked, DF.fix, DF.details, DF.action, DF.actionInput, DF.emailsRecord, DF.decidedBy, DF.decidedAt];
 /** Actions that send a message to a prospect: approving them sends text, so the placeholder guard applies. */
 const SENDS = ['Approve Reply', 'Send Reply'];
+/** The free campaign's email to a prospect (agents/freeCampaign.ts FREE_EMAIL_ACTION; kept literal here to avoid an import loop): Alex's ✅ only (2026-11-29). */
+const OWNER_EMAIL_ACTION = 'Email Free Campaign';
 
 export function toCard(r: AirtableRecord): DecisionCard {
   const f = r.fields;
@@ -88,6 +90,7 @@ export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, can
   if (!r) return { status: 404, error: 'decision not found' };
   const card = toCard(r);
   if (!canSeeMoney && (card.pile === 'Money' || OWNER_ONLY.includes(card.agent))) return { status: 403, error: 'only the owner decides money and content' };
+  if (!canSeeMoney && card.action === OWNER_EMAIL_ACTION) return { status: 403, error: 'only Alex approves an email to a prospect' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   return null;
 }
@@ -98,6 +101,7 @@ export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string,
   if (!r) return { status: 404, error: 'decision not found' };
   const card = toCard(r);
   if (!opts.canSeeMoney && (card.pile === 'Money' || OWNER_ONLY.includes(card.agent))) return { status: 403, error: 'only the owner decides money and content' };
+  if (!opts.canSeeMoney && card.action === OWNER_EMAIL_ACTION) return { status: 403, error: 'only Alex approves an email to a prospect' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   const emailRec = text(r.fields[DF.emailsRecord]);
   let edited = verdict === 'edited' ? String(opts.editedText ?? '').replace(/\r\n/g, '\n').trim() : '';

@@ -29,6 +29,7 @@ import { CAMPAIGNS_T, LEAD_LISTS_T, LIST_ORDER, LLF, campaignActivity, cachedCam
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 // Copy fields (Campaigns (Review) and sequence fields).
 import { CC } from '../agents/scribe.js';
+import { reviewPath, prospectLabel, UNKNOWN_PROSPECT, type ReviewPath } from '../agents/freeCampaign.js';
 import { outputCopy, type SignatureInfo } from '../campaign/airtableCopy.js';
 import { ladderView, type LadderState, type LadderView } from '../leadlist/ladder.js';
 
@@ -300,11 +301,19 @@ export async function pressCampaignAction(at: HqAirtable, db: Db, cfg: Config, i
 const OPEN_STATES = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 const ENDED = new Set(['rejected', 'copy_rejected', 'stuck', 'live']);
 /** States where Scribe may rewrite the copy (the client has not seen it yet). */
-const REWRITE_STATES = new Set(['expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected']);
+const REWRITE_STATES = new Set(['expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected', 'prospect_email', 'prospect_review']);
+/** States the rewrite sends back to approval 2 (the copy goes round again; a free campaign's email is redrafted after). */
+const REWRITE_BACK = ['copy_rejected', 'approval2', 'prospect_email', 'prospect_review'];
 export interface PlanView {
   id: number; client: string; clientKey: string; state: string; label: string; campaignName: string; campaignRec: string; leadListRec: string; error: string;
   copyState: string; copyRound: number; created: string; updated: string; ended: boolean;
-  /** What Alex decides now, if anything. */ waiting: '' | 'plan' | 'contacts' | 'size' | 'copy';
+  /** What Alex decides now, if anything. email = the free campaign's email to the prospect; prospect = mark the prospect's answer. */ waiting: '' | 'plan' | 'contacts' | 'size' | 'copy' | 'email' | 'prospect';
+  /** Who reviews after approval 2 (Alex 2026-11-29): the client portal, none (Dulcy's own), or the prospect by email (Dulcy Free Campaigns). */
+  review: ReviewPath;
+  /** E.g. "Client review skipped: Dulcy's own campaign". */
+  reviewNote: string;
+  /** A free campaign's email to the prospect (to, subject, body), once Atlas drafted it. */
+  prospectEmail: { to: string; subject: string; body: string; status: string } | null;
   decisionRec: string; move: string; why: string; thesis: string; questions: string[];
   /** Alex's New campaign brief (round 6) and his latest Request changes note on the plan, shown on the card. */
   brief: string; changes: string;
@@ -314,7 +323,7 @@ export interface PlanView {
   ladder: LadderView | null;
   actions: ActionView[];
 }
-const planActions = (p: { state: string; copy_state: string | null; decision_rec: string | null; decision2_rec: string | null; ladder?: { asked?: number } | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
+const planActions = (p: { state: string; ws_rec?: string; copy_state: string | null; decision_rec: string | null; decision2_rec: string | null; ladder?: { asked?: number } | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
   const who = canAct ? '' : OWNER_ONLY;
   const a = (key: string, label: string, does: string, ready: string, o: Partial<ActionView> = {}): ActionView => ({ key, label, section: 'plan', does, spends: '', enabled: !(who || ready), why: who || ready, comesNext: false, dryRun: false, tone: 'quiet', ...o });
   const out: ActionView[] = [];
@@ -336,32 +345,47 @@ const planActions = (p: { state: string; copy_state: string | null; decision_rec
   }
   if (p.state === 'approval2') {
     const no = p.decision2_rec ? '' : 'The approval card is missing: see Decisions.';
-    out.push(a('approve-copy', 'Approve copy + list', 'Sends the campaign to the client portal for approval (Client Review; auto-approves after 48 business hours). After the client approves: spintax, free healthy inboxes, Build, Launch (only if every launch check passes).', no, { tone: 'primary', dryRun: dry(cfg, 'campaign.copy_approved') }));
+    const path = reviewPath(p.ws_rec);
+    const does = path === 'dulcy' ? "Dulcy's own campaign: no client review. Goes straight to spintax, free healthy inboxes, Build, Launch (only if every launch check passes)."
+      : path === 'free' ? 'Free campaign: no client portal. Atlas drafts the email to the prospect (the copy + the lead list link) and posts it for your OK; nothing is sent without it.'
+        : 'Sends the campaign to the client portal for approval (Client Review; auto-approves after 48 business hours). After the client approves: spintax, free healthy inboxes, Build, Launch (only if every launch check passes).';
+    out.push(a('approve-copy', 'Approve copy + list', does, no, { tone: 'primary', dryRun: dry(cfg, 'campaign.copy_approved') }));
     out.push(a('reject-copy', 'Reject copy', 'Rejects the copy: Scribe waits for your notes (use Rewrite with notes).', no, { tone: 'danger' }));
   }
+  if (p.state === 'prospect_email') {
+    const no = p.decision2_rec ? '' : 'The email card is missing: see Decisions.';
+    out.push(a('approve-email', 'Approve email to the prospect', "The engine has no approved way to send from your own email: the ready-to-paste email and recipient go in the card's result, and you send it. Then the plan waits for the prospect's answer (no auto-approve).", no, { tone: 'primary', dryRun: dry(cfg, 'campaign.free_email_approved') }));
+    out.push(a('reject-email', "Don't email it", 'Nothing is sent: the copy waits for your notes (use Rewrite with notes).', no, { tone: 'danger' }));
+  }
+  if (p.state === 'prospect_review') {
+    out.push(a('prospect-approved', 'Prospect said OK', 'The prospect approved the copy and the list (their reply to your email). The plan goes on: spintax, free healthy inboxes, Build, Launch (only if every launch check passes). If they asked for changes, use Rewrite copy with notes instead.', '', { tone: 'primary' }));
+  }
   const writing = REWRITE_STATES.has(p.state) && p.copy_state === 'queued';
-  const canRewrite = REWRITE_STATES.has(p.state) && (p.copy_state === 'ready' || p.state === 'copy_rejected' || p.state === 'approval2');
-  out.push(a('rewrite', 'Rewrite copy with notes', 'Scribe rewrites the copy with your notes (a new round); approval 2 comes back to you.', writing ? 'Scribe is already writing it.' : canRewrite ? '' : p.state === 'client_review' ? 'The client is reviewing it: their change request goes to Scribe by itself.' : 'There is no copy to rewrite at this step.',
+  const canRewrite = REWRITE_STATES.has(p.state) && (p.copy_state === 'ready' || REWRITE_BACK.includes(p.state));
+  out.push(a('rewrite', 'Rewrite copy with notes', p.state === 'prospect_review' ? "Scribe rewrites the copy with the prospect's notes (a new round); approval 2 comes back to you, then a new email to the prospect." : 'Scribe rewrites the copy with your notes (a new round); approval 2 comes back to you.', writing ? 'Scribe is already writing it.' : canRewrite ? '' : p.state === 'client_review' ? 'The client is reviewing it: their change request goes to Scribe by itself.' : 'There is no copy to rewrite at this step.',
     { needsNotes: true, spends: '2 AI calls (draft + review)', dryRun: dry(cfg, 'scribe.copy') }));
   return out;
 };
 function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): PlanView {
   const plan = x.plan ?? null;
-  const waiting = x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval_ladder' ? 'size' : x.state === 'approval2' ? 'copy' : '';
+  const waiting = x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval_ladder' ? 'size' : x.state === 'approval2' ? 'copy' : x.state === 'prospect_email' ? 'email' : x.state === 'prospect_review' ? 'prospect' : '';
+  const pe = x.prospect_email ?? null;
   const ladder = ladderView(x.ladder ?? null, plan, lastRung(x.ladder));
   const thesis = plan ? [`ICP: ${plan.icp ?? ''}`, `Pain: ${plan.pain ?? ''}`, `Proof: ${plan.proof ?? ''}`, ...(Array.isArray(plan.angles) ? plan.angles.map((g: any, i: number) => `Angle ${i + 1}: ${g?.name ?? ''} (${g?.tests ?? ''}): ${g?.hypothesis ?? ''}`) : [])].join('\n') : '';
   return {
     id: Number(x.id), client: String(x.client ?? ''), clientKey: clientKeyOf(String(x.ws_rec)), state: String(x.state), label: PLAN_LABEL[x.state] ?? String(x.state),
     campaignName: String(plan?.campaign_name ?? ''), campaignRec: String(x.campaign_rec ?? ''), leadListRec: String(x.lead_list_rec ?? ''), error: String(x.plan_error ?? '').slice(0, 400),
     copyState: String(x.copy_state ?? ''), copyRound: Number(x.copy_round ?? 1), created: new Date(x.created_at).toISOString(), updated: new Date(x.updated_at).toISOString(), ended: ENDED.has(String(x.state)),
-    waiting, decisionRec: String((x.state === 'approval2' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: String(plan?.why_move ?? ''), thesis,
+    waiting, decisionRec: String((x.state === 'approval2' || x.state === 'prospect_email' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: String(plan?.why_move ?? ''), thesis,
     questions: Array.isArray(plan?.questions_for_alex) ? plan.questions_for_alex.map(String) : [],
     brief: String(x.brief ?? ''), changes: String(x.plan_feedback ?? ''),
     goal: ladder?.goal ?? '', ladder,
+    review: reviewPath(x.ws_rec), reviewNote: String(x.review_note ?? ''),
+    prospectEmail: pe ? { to: prospectLabel(pe.to ?? UNKNOWN_PROSPECT), subject: String(pe.subject ?? ''), body: String(pe.body ?? ''), status: String(pe.status ?? '') } : null,
     actions: planActions(x, canAct, cfg),
   };
 }
-const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, created_at, updated_at`;
+const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, review_note, prospect_email, created_at, updated_at`;
 /** The counts of the ladder's last measured rung (the plan card has no Lead List read). Pure. */
 const lastRung = (l: LadderState | null | undefined) => { const g = l?.rungs?.at(-1); return { companies: g?.usable ?? 0, usable: g?.usable ?? 0, leads: g?.leads ?? 0 }; };
 
@@ -424,6 +448,8 @@ const PLAN_DECIDE: Record<string, { state: string; col: 'decision_rec' | 'decisi
   'reject-size': { state: 'approval_ladder', col: 'decision_rec', verdict: 'reject', done: 'List kept at this size: it goes on to the copy and QA.' },
   'approve-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'approve', done: 'Copy + list approved: it goes to the client portal for approval.' },
   'reject-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'reject', done: 'Copy rejected: Scribe waits for your notes.' },
+  'approve-email': { state: 'prospect_email', col: 'decision2_rec', verdict: 'approve', done: "Email approved: the ready-to-paste email and recipient go in the card's result for you to send (the engine sends nothing)." },
+  'reject-email': { state: 'prospect_email', col: 'decision2_rec', verdict: 'reject', done: 'Not emailed: the copy waits for your notes.' },
 };
 /** A plan button: approvals go through the plan's own Decisions card (the same decide() as the Decisions screen); a rewrite is the CLI's campaign-copy. */
 export async function pressPlanAction(at: HqAirtable, db: Db, cfg: Config, planId: number, body: any, actor: string, owner: boolean): Promise<PressResult> {
@@ -436,11 +462,22 @@ export async function pressPlanAction(at: HqAirtable, db: Db, cfg: Config, planI
     if (notes.length < 3 || notes.length > 4000) return refuse(400, 'write what to change (3 to 4,000 characters)');
     const v = planActions(row, true, cfg).find((a) => a.key === 'rewrite')!;
     if (!v.enabled) return refuse(409, v.why);
-    const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=$2, state=CASE WHEN state IN ('copy_rejected','approval2') THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 RETURNING copy_round`, [planId, notes])).rows[0];
-    // The old approval 2 card is answered (the rewrite replaces it; a new card comes with the new copy).
-    if (row.state === 'approval2' && isRec(row.decision2_rec)) await decide(at, row.decision2_rec, 'reject', actor, { canSeeMoney: owner }).catch(() => null);
+    const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=$2, state=CASE WHEN state = ANY($3) THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 RETURNING copy_round`, [planId, notes, REWRITE_BACK])).rows[0];
+    // The old approval 2 (or prospect email) card is answered (the rewrite replaces it; a new card comes with the new copy).
+    if ((row.state === 'approval2' || row.state === 'prospect_email') && isRec(row.decision2_rec)) await decide(at, row.decision2_rec, 'reject', actor, { canSeeMoney: owner }).catch(() => null);
     await audit(db, actor, 'plan-rewrite', String(row.campaign_rec ?? ''), { planId, round: r.copy_round, notes });
     return { status: 200, body: { ok: true, dryRun: dry(cfg, 'scribe.copy'), message: `Scribe rewrites the copy (round ${r.copy_round}) within a few minutes; approval 2 comes back to you.${cfg.atlasCampaignsOn ? '' : ' Note: ATLAS_CAMPAIGNS is off on the server, so it waits until that is on.'}` } };
+  }
+  if (key === 'prospect-approved') {
+    // Dulcy Free Campaigns (Alex 2026-11-29): the prospect's OK comes by email to Alex; he marks it here.
+    if (!owner) return refuse(403, 'only the owner marks the prospect\'s answer');
+    if (row.state !== 'prospect_review') return refuse(409, `The plan is at "${PLAN_LABEL[row.state] ?? row.state}", not waiting for the prospect.`);
+    const u = await db.query(`UPDATE campaign_plans SET state='client_approved', review_note=$2, updated_at=now() WHERE id=$1 AND state='prospect_review'`, [planId, `Prospect approved by email (marked by ${actor})`]);
+    if (!u.rowCount) return refuse(409, 'The plan moved on meanwhile: reload.');
+    if (isRec(row.campaign_rec)) await at.update(CAMPAIGNS_T, row.campaign_rec, { [CC.approvalSource]: `Prospect approved by email (marked by ${actor})` });
+    await audit(db, actor, key, String(row.campaign_rec ?? ''), { planId });
+    _resetCampaignsCache();
+    return { status: 200, body: { ok: true, message: 'Prospect approved: spintax, free healthy inboxes, Build, Launch (only if every launch check passes). The engine picks it up within a few minutes.' } };
   }
   const d = PLAN_DECIDE[key];
   if (!d) return refuse(400, 'unknown action');
