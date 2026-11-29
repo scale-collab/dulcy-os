@@ -15,9 +15,118 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 export const STATUS_LABEL: Record<string, string> = {
   approve: 'Draft ready', nodraft: 'No draft yet', waiting: 'Waiting on prospect', booked: 'Meeting booked', handed: 'Handed to client', closed: 'Closed',
 };
-const PRIORITY_TONE: Record<number, 'accent' | 'info' | 'warn' | 'plain'> = { 1: 'accent', 2: 'info', 3: 'warn', 4: 'plain' };
+/**
+ * Round 9 (Alex 2026-11-29: "a small legend of the tags, few tags only; tags styled so they don't blend in").
+ * Every Inbox tag has one of four meanings, and its colour says which:
+ *   you  = Needs you (amber, bold, outlined): someone must do something before it can go.
+ *   wait = Waiting (blue): time is passing, or Echo / the sender is working on it.
+ *   good = Good news (green): a meeting is booked or will be.
+ *   info = Info (grey): who, which client, what kind of reply.
+ */
+export type TagKind = 'you' | 'wait' | 'good' | 'info';
+const TAG_STYLE: Record<TagKind, string> = {
+  you: 'bg-warn-soft text-warn ring-1 ring-inset ring-warn/45 font-semibold',
+  wait: 'bg-info-soft text-info',
+  good: 'bg-good-soft text-good',
+  info: 'bg-sunken text-fg-2 border border-line',
+};
+export function Tag({ kind, icon, children, className }: { kind: TagKind; icon?: string; children: ReactNode; className?: string }) {
+  const body = typeof children === 'string' || typeof children === 'number' ? <span className="max-sm:min-w-0 max-sm:truncate">{children}</span> : children;
+  return <span data-tag={kind} className={cx('inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium', TAG_STYLE[kind], className)}>{icon && <Icon name={icon} size={12} strokeWidth={2.2} />}{body}</span>;
+}
+
+/** What the prospect wants (biggest first). The 4th group names itself ("Follow-up 2 due", "Out of office", "New reply"). */
 export function PriorityPill({ r }: { r: Pick<InboxRow, 'priority' | 'priorityLabel'> }) {
-  return <Pill tone={PRIORITY_TONE[r.priority] ?? 'plain'} icon={r.priority === 1 ? 'star' : undefined}>{r.priorityLabel}</Pill>;
+  return <Tag kind="info" icon={r.priority === 1 ? 'star' : undefined}>{r.priorityLabel}</Tag>;
+}
+
+/** Time since the prospect's last message: "25 min", "28 h", "3 d" ('' = unknown). */
+export function waitedFor(at: string | null | undefined, now = Date.now()): string {
+  const m = at ? Math.round((now - Date.parse(at)) / 60_000) : NaN;
+  if (!Number.isFinite(m)) return '';
+  if (m < 1) return 'a moment';
+  if (m < 60) return `${m} min`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h`;
+  return `${Math.round(m / 1440)} d`;
+}
+/** Replies are answered within 1 hour (RULES 2026-11-25): after that the wait needs you. */
+export const waitedLong = (at: string | null | undefined, now = Date.now()) => !!at && now - Date.parse(at) > 3_600_000;
+/** "Waiting 28 h" since the prospect's last message (a follow-up: since we last heard from them). */
+export function WaitTag({ r }: { r: Pick<InboxRow, 'at' | 'kind'> }) {
+  const w = waitedFor(r.at);
+  if (!w) return null;
+  if (r.kind === 'followup') return <Tag kind="info" icon="clock">Last heard {w} ago</Tag>;
+  return <Tag kind={waitedLong(r.at) ? 'you' : 'wait'} icon="clock">Waiting {w}</Tag>;
+}
+
+/** The "needs you / waiting" flags of a thread, in plain words (the same set everywhere). */
+export function FlagTags({ r }: { r: InboxRow }) {
+  return (
+    <>
+      {r.pressed && <Tag kind="wait" icon={r.pressed === 'Skip' ? 'x' : 'send'}>{r.pressed === 'Skip' ? 'Skipping…' : 'Sending…'}</Tag>}
+      {!r.pressed && r.error && <Tag kind="you" icon="alert">Not sent: send failed</Tag>}
+      {r.bookingLink && !r.pressed && <Tag kind="you" icon="link">Draft has link (not 2 times)</Tag>}
+      {r.gap && !r.pressed && <Tag kind="you" icon="alert">Draft needs a fact</Tag>}
+      {r.echoFailed && <Tag kind="you" icon="alert">Echo couldn't draft</Tag>}
+      {r.home === 'no-client' && <Tag kind="you" icon="folder">Client unknown</Tag>}
+      {r.booksAt && <Tag kind="good" icon="calendar">Send books {r.booksAt}</Tag>}
+      {r.bookedLine && <Tag kind="good" icon="calendar">{r.bookedLine}</Tag>}
+      {r.untracked && <Tag kind="info">From outside the campaign</Tag>}
+    </>
+  );
+}
+
+const LEGEND: { kind: TagKind; title: string; line: string; tags: [string, string][] }[] = [
+  { kind: 'you', title: 'Amber = needs you', line: 'Do something before it can go.', tags: [
+    ['Waiting 2 h', 'The prospect wrote over 1 hour ago. Answer it now (we answer within 1 hour).'],
+    ['Draft has link (not 2 times)', "Echo's draft sends a calendar link instead of two specific times. Put two times in, or tap Rewrite → Offer two times."],
+    ['Draft needs a fact', 'Echo left a gap it could not fill (for example a price). Fill it in, or ask Alex.'],
+    ['Not sent: send failed', 'The draft was not sent: the last try to send it failed. Check it and press Send again.'],
+    ["Echo couldn't draft", 'Echo tried 3 times and stopped. Write the answer yourself in EmailBison.'],
+    ['Client unknown', 'The reply matched no client. Answer it if you can and tell Alex which client it is.'],
+  ] },
+  { kind: 'wait', title: 'Blue = waiting', line: 'Time is passing, or something is working on it.', tags: [
+    ['Waiting 25 min', 'Time since the prospect\'s last message (under 1 hour).'],
+    ['No draft yet', 'The prospect wrote and Echo is still writing the draft.'],
+    ['Sending…', 'Someone pressed Send (or Skip). It finishes within a minute.'],
+  ] },
+  { kind: 'good', title: 'Green = good news', line: 'A meeting is booked, or Send will book it.', tags: [
+    ['Send books Wed 5:00 PM', 'They agreed a time: Send books it on the client\'s calendar.'],
+  ] },
+  { kind: 'info', title: 'Grey = info', line: 'Who and what. Nothing to do because of it.', tags: [
+    ['Wants to talk', 'What they want. Biggest first: Wants to talk, Has a question, Has a concern.'],
+    ['Follow-up 2 due', 'Our next follow-up email. The prospect has not answered yet.'],
+    ['Out of office', 'Other replies say what they are: Out of office, Check back later, Wrong person, New reply.'],
+    ['From outside the campaign', 'Someone who is not in the campaign wrote to the client.'],
+  ] },
+];
+/** "What the tags mean": one tap opens it (inline, so it never covers the conversation). */
+export function TagLegend({ className }: { className?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={className}>
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-1.5 text-sm font-medium text-accent-ink hover:underline">
+        <span aria-hidden="true" className="grid h-5 w-5 place-items-center rounded-full border border-current text-[11px] font-bold">?</span>What the tags mean
+        <Icon name="chevronDown" size={14} className={cx('transition', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <Card className="mt-2 p-4 sm:p-5 anim-in">
+          <div className="grid gap-5 md:grid-cols-2">
+            {LEGEND.map((g) => (
+              <section key={g.kind} aria-label={g.title}>
+                <h3 className="text-sm font-semibold text-fg">{g.title}</h3>
+                <p className="text-sm text-muted">{g.line}</p>
+                <ul className="mt-2 space-y-2.5">
+                  {g.tags.map(([t, line]) => <li key={t} className="text-sm leading-snug text-fg-2"><Tag kind={g.kind}>{t}</Tag><div className="mt-1">{line}</div></li>)}
+                </ul>
+              </section>
+            ))}
+          </div>
+          <button onClick={() => setOpen(false)} className="mt-4 inline-flex min-h-10 items-center rounded-lg px-1.5 text-sm font-medium text-accent-ink hover:underline">Close</button>
+        </Card>
+      )}
+    </div>
+  );
 }
 /** Alex's categories (2026-11-28, like the Airtable Inbox tabs). */
 export const CATEGORY_LABEL: Record<InboxCategory, string> = {
@@ -26,7 +135,13 @@ export const CATEGORY_LABEL: Record<InboxCategory, string> = {
 /** Unsorted only when no client could be determined (a known client with no campaign is in its normal category). */
 export function HomePill({ r }: { r: Pick<InboxRow, 'home'> }) {
   if (r.home !== 'no-client') return null;
-  return <Pill tone="warn" icon="folder">Client unknown</Pill>;
+  return <Tag kind="you" icon="folder">Client unknown</Tag>;
+}
+/** The one status tag of a thread, coloured by meaning (Draft ready = needs you, No draft yet / waiting = waiting …). */
+const STATUS_KIND: Record<string, TagKind> = { approve: 'you', nodraft: 'wait', waiting: 'wait', booked: 'good', handed: 'info', closed: 'info' };
+export function StatusTag({ tab }: { tab: InboxRow['tab'] }) {
+  if (!tab) return null;
+  return <Tag kind={STATUS_KIND[tab] ?? 'info'}>{STATUS_LABEL[tab]}</Tag>;
 }
 
 /** "What happened" and "What happens next", big and plain, at the top of every conversation. */

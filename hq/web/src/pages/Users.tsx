@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, switchViewAsMember, type Client, type HqUserRow, type SoftrUser, type User, type UserEvent } from '../api';
+import { api, switchViewAsMember, type Client, type HqUserRow, type User, type UserEvent } from '../api';
 import { slashDate } from '../dates';
 import { Button, Card, cx, Empty, ErrorBox, go, Icon, Label, PageSkeleton, PageTitle, Pill, SectionHeader, setCount, timeAgo } from '../ui';
 
@@ -75,8 +75,6 @@ export default function Users({ user }: { user: User }) {
             : <Empty icon="briefcase" title="No client logins yet" sub="Add one to let a client see their own results: leads, meetings and live campaigns. Never money, notes or other clients." />}
         </Card>
       </section>
-
-      <SoftrUsers onChange={load} />
 
       <section>
         <SectionHeader title="Log" icon="history" right={<span className="text-xs text-muted">last 30</span>} />
@@ -183,60 +181,7 @@ function LinkBox({ url, expires }: { url: string; expires: string }) {
   );
 }
 
-/** The Softr portal's users (Airtable Portal Users): who to invite to the new portal. */
-function SoftrUsers({ onChange }: { onChange: () => void }) {
-  const [d, setD] = useState<{ users: SoftrUser[]; counts: { total: number; linked: number; activeClients: number; withLogin: number } } | null>(null);
-  const [open, setOpen] = useState(false); const [all, setAll] = useState(false);
-  const [error, setError] = useState(''); const [busy, setBusy] = useState(''); const [links, setLinks] = useState<Record<string, { url: string; expires: string }>>({});
-  const load = useCallback(() => { setError(''); api<NonNullable<typeof d>>('/users/softr').then(setD).catch((e) => setError(e.message)); }, []);
-  useEffect(() => { if (open && !d) load(); }, [open, d, load]);
-  const invite = async (s: SoftrUser) => {
-    setBusy(s.rec); setError('');
-    try {
-      const r = await api<{ url: string; expires: string }>(s.hq === 'client' && s.hqId ? `/users/${s.hqId}/setup-link` : `/users/softr/${s.rec}/invite`, { body: {} });
-      setLinks((x) => ({ ...x, [s.rec]: r })); load(); onChange();
-    } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
-  };
-  const rows = (d?.users ?? []).filter((u) => all || u.clientActive);
-  return (
-    <section className="mb-6">
-      <SectionHeader title="Move old Softr portal users" icon="users" right={<Button onClick={() => setOpen((v) => !v)}>{open ? 'Hide' : 'Show who to invite'}</Button>} />
-      {/* Round 6 (Alex 2026-11-28: "explain or remove, Softr is being dropped"): kept until the portal switch, explained. */}
-      <p className="-mt-1 mb-3 text-xs text-muted">Softr is being dropped. This is the list of people who logged in to the old Softr client portal, so you can give each one a login on the new portal (switch step 6 in the guide). It goes away after the switch to portal.dulcy.io on HQ. Nothing here uses Softr.</p>
-      {open && (
-        <Card className="p-0">
-          {error && <div className="p-4"><ErrorBox error={error} /></div>}
-          {!d ? <div className="p-5"><PageSkeleton kind="list" /></div> : (
-            <>
-              <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3 text-sm text-fg-2">
-                <span>{d.counts.total} in Softr · {d.counts.activeClients} for active clients · {d.counts.withLogin} with a new portal login</span>
-                <label className="ml-auto flex min-h-10 items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={all} onChange={(e) => setAll(e.target.checked)} />Show inactive clients too</label>
-              </div>
-              <p className="border-b border-line px-5 py-2 text-xs text-muted">Softr passwords cannot be moved. "Make login + link" creates their portal login (no password) and a one-time link to set one. Send it to them yourself.</p>
-              <ul className="divide-y divide-line">
-                {rows.map((s) => (
-                  <li key={s.rec} className="px-5 py-3">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5"><span className="truncate font-semibold text-fg">{s.name}</span>{s.client ? <span className="text-xs font-medium text-fg-2">{s.client}</span> : <Pill tone="warn">no client</Pill>}{!s.clientActive && s.client && <Pill>inactive</Pill>}</div>
-                        <div className="truncate text-sm text-muted">{s.email}{s.lastSeen ? ` · last in Softr ${timeAgo(s.lastSeen)}` : ''}</div>
-                      </div>
-                      {s.hq === 'other' ? <Pill>has an HQ login</Pill> : s.hq === 'pending' ? <Pill tone="info">asked on the portal</Pill>
-                        : !s.client || s.client === 'More than one client' ? <span className="text-xs text-muted">Fix the client link in Airtable</span>
-                          : <Button icon="link" disabled={busy === s.rec} onClick={() => void invite(s)}>{s.hq === 'client' ? 'New setup link' : 'Make login + link'}</Button>}
-                    </div>
-                    {links[s.rec] && <div className="mt-2"><LinkBox url={links[s.rec].url} expires={links[s.rec].expires} /></div>}
-                  </li>
-                ))}
-                {!rows.length && <li className="px-5 py-4 text-sm text-muted">No Softr users{all ? '' : ' for active clients'}.</li>}
-              </ul>
-            </>
-          )}
-        </Card>
-      )}
-    </section>
-  );
-}
+// Round 9 (Alex 2026-11-29): the "Move old Softr portal users / Show who to invite" section is gone: Alex invites people himself.
 
 function UserLine({ u, self, lastOwner, act }: { u: HqUserRow; self: boolean; lastOwner: boolean; act: (u: HqUserRow, a: string, b?: Record<string, unknown>) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);

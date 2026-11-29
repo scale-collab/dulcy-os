@@ -11,7 +11,8 @@ import type { Config } from '../config.js';
 import type { HqUser } from './auth.js';
 import type { HqAirtable } from './decisions.js';
 import { enqueue } from '../queue.js';
-import { EMAILS, EF, RA, val } from '../agents/emailsFields.js';
+import { EMAILS, EF, RA, val, wsRecordOf } from '../agents/emailsFields.js';
+import { recordLesson } from '../agents/echoLessons.js';
 import { askOf, redoProblem } from '../agents/redo.js';
 import { recentAsks, recordDraftEvent } from './draftHistory.js';
 
@@ -35,7 +36,7 @@ export async function askRewrite(at: HqAirtable, db: Db, cfg: Pick<Config, 'dryR
   const quick = typeof body?.quick === 'string' ? QUICK_ASKS[body.quick] : undefined;
   const ask = quick ? quick.ask : askOf({ ask: body?.ask });
   if (!ask) return { status: 400, error: 'Say what Echo should change (for example "shorter" or "offer Tuesday").' };
-  const r = await at.get(EMAILS, id, [RA.state, RA.humanAction, RA.policy, RA.draft, RA.ownership, EF.lastSent, EF.clientHandling]);
+  const r = await at.get(EMAILS, id, [RA.state, RA.humanAction, RA.policy, RA.draft, RA.ownership, EF.lastSent, EF.clientHandling, RA.clients, RA.wsRecord]);
   if (!r) return { status: 404, error: 'thread not found' };
   const followup = policyOf(r.fields).kind === 'followup';
   const why = redoProblem(r.fields, followup ? 'followup' : 'reply');
@@ -50,5 +51,7 @@ export async function askRewrite(at: HqAirtable, db: Db, cfg: Pick<Config, 'dryR
   if (q.status === 'already_active') return { status: 409, error: 'Echo is already working on this draft: the new version shows here in a moment.' };
   const jobId = Number(q.job.id);
   await recordDraftEvent(db, { rec: id, kind: 'rewrite_ask', by: user.name, role: user.role, ask, text: val(r.fields[RA.draft]), jobId });
+  // Echo learns from the note (round 9): this client's next drafts see what people asked to change.
+  await recordLesson(db, { wsRec: wsRecordOf(r.fields), rec: id, kind: 'rewrite', echoDraft: val(r.fields[RA.draft]), note: ask, by: user.name });
   return { status: 200, jobId, dryRun: q.job.dry_run, ask };
 }

@@ -47,6 +47,7 @@ import { inboxQueue } from './inboxQueue.js';
 import { askRewrite } from './inboxRewrite.js';
 import { threadExtras } from './inboxThread.js';
 import { recordDraftEvent } from './draftHistory.js';
+import { recordLesson } from '../agents/echoLessons.js';
 import { campaignDetail, listCampaigns, listLeadLists } from './campaigns.js';
 import { howOfRows, parityRoutes, round2Campaigns } from './campaignRoutes.js';
 import { senderIndex } from './sendingAccounts.js';
@@ -705,6 +706,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const r = await actOnThread(needAt(), m[1], b.verdict, user.name, owner, typeof b.text === 'string' ? b.text : undefined);
         // Who pressed what goes in the draft history before the answer (the thread page reads it next).
         if (!r.error) await recordDraftEvent(db, { rec: m[1], kind: b.verdict === 'reject' ? 'skipped' : r.result === 'Approved (edited)' ? 'edit_sent' : 'sent', by: user.name, role: user.role, text: r.sent ?? '' });
+        // Echo learns from the edit (round 9): its draft as it stood → what went out, for this client's next drafts.
+        if (!r.error && r.result === 'Approved (edited)') await recordLesson(db, { wsRec: r.wsRec ?? '', rec: m[1], kind: 'edit', echoDraft: r.draft, finalText: r.sent, by: user.name });
         json(res, r.status, r.error ? { error: r.error, ...(r.placeholders ? { placeholders: r.placeholders } : {}) } : { ok: true, status: r.result });
         if (!r.error) await hqInstant(db, cfg, 'decision');
         return true;

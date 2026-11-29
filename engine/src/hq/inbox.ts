@@ -24,7 +24,7 @@ import { bookingOf, bookedLine } from '../agents/booking.js';
 import { findPlaceholders, placeholderProblem } from '../agents/placeholders.js';
 import { buildTimeline, stepCopies, type StepCopy, type ThreadMsg } from './thread.js';
 import type { Db } from '../db/pool.js';
-import { priorityOf, summaryOf, PRIORITY_LABEL, type Priority, type Summary } from './inboxSummary.js';
+import { priorityOf, priorityLabelOf, summaryOf, type Priority, type Summary } from './inboxSummary.js';
 import { failureNote, failuresFor, type EchoFailure } from '../agents/echoCatchUp.js';
 
 export const WORKSPACES = 'tblcjRBGJEWh5KgOt';
@@ -267,7 +267,7 @@ export function toRow(r: AirtableRecord, names: WorkspaceName, any = false): Inb
   return {
     campaign: val(f[EF.campaign]), home, clientActive: !key || !names.active || names.active.has(key),
     category: categoryOf({ tab, home, intent, kind: kind ? 'followup' : 'reply', booksAt, untracked }), noDraft: tab === 'nodraft', untracked, echoDrafts, echoFailed: false,
-    priority, priorityLabel: PRIORITY_LABEL[priority], echoNote: tab === 'nodraft' && !echoDrafts ? 'Echo drafts interested-type replies only: a person reads this one' : '',
+    priority, priorityLabel: priorityLabelOf({ priority, intent, kind: kind ? 'followup' : 'reply', followup: followupN }), echoNote: tab === 'nodraft' && !echoDrafts ? 'Echo drafts interested-type replies only: a person reads this one' : '',
     summary,
     id: r.id, tab, prospect: val(f[EF.leadName]) || val(f[EF.leadEmail]) || 'Unknown prospect', email: val(f[EF.leadEmail]), company: val(f[EF.company]),
     client: wsName ? shortClient(wsName) : (val(f[EF.workspace]) ? `Workspace ${val(f[EF.workspace])}` : 'UNKNOWN client'), clientKey: key, wsRec,
@@ -599,9 +599,9 @@ export async function threadDetail(at: HqAirtable, id: string) {
  * Emails buttons (what the Airtable Reply Queue presses). A "need your input" decision (no Approve
  * Reply action) gets the Emails buttons and is then marked the same way decide() marks any decision.
  */
-export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, by: string, owner: boolean, text?: string): Promise<{ status: number; error?: string; result?: string; sent?: string; placeholders?: string[] }> {
+export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, by: string, owner: boolean, text?: string): Promise<{ status: number; error?: string; result?: string; sent?: string; placeholders?: string[]; wsRec?: string; draft?: string }> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a thread id' };
-  const r = await at.get(EMAILS, id, [RA.state, RA.humanAction, RA.draft]);
+  const r = await at.get(EMAILS, id, [RA.state, RA.humanAction, RA.draft, RA.clients, RA.wsRecord]);
   if (!r) return { status: 404, error: 'thread not found' };
   const state = val(r.fields[RA.state]), pressed = val(r.fields[RA.humanAction]);
   if (state !== 'Needs Approval') return { status: 409, error: `already ${state || 'handled'}` };
@@ -629,7 +629,8 @@ export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, 
     if (out.status === 200 && verdict === 'edited') out.result = 'Approved (edited)';
   }
   if (out.status === 200) { markPressed(id, verdict === 'reject' ? 'Skip' : verdict === 'edited' ? 'Send Edited Reply' : 'Approve Draft'); out.sent = outgoing; }
-  return out;
+  // The client and Echo's draft as it stood: an edit becomes a lesson for Echo (round 9, echoLessons.ts).
+  return { ...out, wsRec: wsRecordOf(r.fields), draft: val(r.fields[RA.draft]) };
 }
 
 /** Keep the cached list in step with a press, so the row shows "Sending…" / "Skipping…" at once. */
