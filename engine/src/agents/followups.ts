@@ -131,7 +131,7 @@ export const seanFollowupStage: Stage = async (ctx) => {
     if (!perClient.has(String(ws))) {
       const settings = ctx.dryRun ? parseSettings(null) : await loadSettings(at, wsRec);
       perClient.set(String(ws), {
-        block: [`# Client file: ${client.name}\n${client.text}`, settingsBlock(settings, 'followup'), ctx.dryRun ? '' : await realExamples(at, ws, wsRec)].filter(Boolean).join('\n\n'),
+        block: [`# Client file: ${client.name}\n${client.text}`, settingsBlock(settings, 'followup'), ctx.dryRun ? '' : await realExamples(at, ws, wsRec, ctx.db)].filter(Boolean).join('\n\n'),
         booking: ctx.dryRun ? { slots: [], tz: 'America/New_York', link: '' } : await bookingFor(cfg, settings, wsRec),
         plan: settings.plan, settings,
       });

@@ -7,12 +7,15 @@
 //   Phone / tablet: one card per campaign, the same numbers in a 2-column grid, progress bar full width.
 // The pills (Good / Ideal / Average / Not ideal / Bad) come from the engine (hq/campaignKpi.ts: the old
 // interface's own thresholds); "—" = unknown, never a guess. The long issue text is in a tap/hover popover.
+// Round 9 (Alex 2026-11-29): under the name, ONE status chip worked out from the real data (engine
+// campaignStatus.phaseOf; never the stale Workflow Stage, which said "Build Ready" on 100% campaigns) and
+// the inboxes as "100 inboxes" plus one health chip whose popover has the counts and a Deliverability link.
 // Actions: Pause and Launch are the same engine path as the campaign page's buttons (POST
 // /campaigns/:id/action; the server checks everything again). Pause acts at once; Launch asks once more
 // (the existing confirm sheet). Owner only; members see no Actions.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { api, type ActionR2, type CampaignCenterR2, type CampaignRowR2, type KpiCell, type KpiRating, type NeedKind, type PressR2, type SendingSummaryB3 } from '../../api';
+import { api, type ActionR2, type CampaignCenterR2, type CampaignRowR2, type KpiCell, type KpiRating, type NeedKind, type PhaseR9, type PressR2, type SendingSummaryB3 } from '../../api';
 import { cx, go, Icon, Pill, showToast } from '../../ui';
 import { ConfirmSheet, num, slash } from './shared';
 import { NEED, Steps } from './bits';
@@ -42,64 +45,37 @@ function RateCell({ c, big, on = true }: { c: KpiCell | undefined; big?: boolean
   );
 }
 
-/** "12 inboxes" with small coloured counts (spam, resting, at risk, warm-up off), each a chip. */
-export function InboxChips({ n, s, live }: { n: number; s: SendingSummaryB3 | null; live: boolean }) {
-  if (!n) return <span className={cx('text-xs', live ? 'font-semibold text-warn' : 'text-muted')}>{live ? 'No inboxes' : 'No inboxes yet'}</span>;
-  const chips = s ? [
-    s.spam ? { t: `${s.spam} spam`, c: 'bg-bad-soft text-bad' } : null,
-    s.warmupOff ? { t: `${s.warmupOff} warm-up off`, c: 'bg-bad-soft text-bad' } : null,
-    s.risk ? { t: `${s.risk} at risk`, c: 'bg-warn-soft text-warn' } : null,
-    s.resting ? { t: `${s.resting} resting`, c: 'bg-info-soft text-info' } : null,
-  ].filter((x): x is { t: string; c: string } => !!x) : [];
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      <span className="inline-flex items-center gap-1 text-xs text-muted"><Icon name="mail" size={13} /><span className="tabular font-semibold text-fg-2">{num(n)}</span> inbox{n === 1 ? '' : 'es'}</span>
-      {chips.map((x) => <span key={x.t} className={cx('tabular whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-semibold leading-4', x.c)}>{x.t}</span>)}
-    </span>
-  );
-}
-
-/** One short issue chip; the long text opens in a popover (tap) and shows on hover. */
-export function IssueChip({ r }: { r: CampaignRowR2 }) {
-  const need = r.needs[0];
+/**
+ * A small chip that opens a popover (tap) and shows its title on hover. Esc, a tap elsewhere, scroll or
+ * resize closes it. The popover is rendered in <body> so the table never clips it.
+ */
+function ChipPopover({ id, cls, title, label, children }: { id: string; cls: string; title: string; label: ReactNode; children: ReactNode }) {
   const btn = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ top: number; left: number; width: number } | null>(null);
   const close = () => setAt(null);
   useEffect(() => {
     if (!at) return;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { close(); btn.current?.focus(); } };
-    const away = (e: PointerEvent) => { const t = e.target as Node; if (!btn.current?.contains(t) && !document.getElementById(`issue-${r.id}`)?.contains(t)) close(); };
+    const away = (e: PointerEvent) => { const t = e.target as Node; if (!btn.current?.contains(t) && !document.getElementById(id)?.contains(t)) close(); };
     window.addEventListener('keydown', key); window.addEventListener('pointerdown', away); window.addEventListener('resize', close); window.addEventListener('scroll', close, true);
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('pointerdown', away); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true); };
-  }, [at, r.id]);
-  if (!need) return null;
-  const n = NEED[need.kind as NeedKind];
+  }, [at, id]);
   const open = () => {
     const b = btn.current?.getBoundingClientRect(); if (!b) return;
     const width = Math.min(300, window.innerWidth - 16);
     setAt({ top: b.bottom + 6, left: Math.max(8, Math.min(b.left, window.innerWidth - width - 8)), width });
   };
-  const more = r.needs.length - 1;
   return (
     <>
-      <button ref={btn} type="button" aria-expanded={!!at} aria-controls={`issue-${r.id}`} title={need.text}
+      <button ref={btn} type="button" aria-expanded={!!at} aria-controls={id} title={title}
         onClick={(e) => { e.stopPropagation(); if (at) close(); else open(); }}
-        className={cx('inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold leading-4 transition hover:brightness-95 max-sm:min-h-7',
-          n.tone === 'bad' ? 'bg-bad-soft text-bad' : n.tone === 'warn' ? 'bg-warn-soft text-warn' : n.tone === 'info' ? 'bg-info-soft text-info' : 'bg-accent-soft text-accent-ink')}>
-        {n.label}{more > 0 && <span className="opacity-75">+{more}</span>}<Icon name="chevronDown" size={12} />
+        className={cx('inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold leading-4 transition hover:brightness-95 max-sm:min-h-7', cls)}>
+        {label}<Icon name="chevronDown" size={12} />
       </button>
       {at && createPortal(
-        <div id={`issue-${r.id}`} role="dialog" aria-label={`${n.label}: ${r.name}`} style={{ top: at.top, left: at.left, width: at.width }}
+        <div id={id} role="dialog" aria-label={title} style={{ top: at.top, left: at.left, width: at.width }}
           className="fixed z-50 rounded-xl border border-line bg-raised p-3.5 text-left shadow-pop anim-fade" onClick={(e) => e.stopPropagation()}>
-          <ul className="space-y-2.5">
-            {r.needs.map((x, i) => (
-              <li key={i} className="text-sm leading-5 text-fg-2">
-                <div className="flex items-center gap-2"><Pill tone={NEED[x.kind as NeedKind].tone}>{NEED[x.kind as NeedKind].label}</Pill><span className="text-xs text-muted">{x.agent}</span></div>
-                <p className="mt-1 break-words">{x.text}</p>
-              </li>
-            ))}
-          </ul>
-          <button type="button" onClick={() => { close(); go(`campaigns/${r.id}`); }} className="mt-3 inline-flex min-h-9 items-center gap-1 text-sm font-semibold text-accent-ink hover:underline">Open the campaign <Icon name="chevronRight" size={14} /></button>
+          {children}
         </div>,
         document.body,
       )}
@@ -107,16 +83,99 @@ export function IssueChip({ r }: { r: CampaignRowR2 }) {
   );
 }
 
-/** Small chips under the name: client, stage, status (when it says something the section does not), one issue, test. */
-function Chips({ r, showClient, past }: { r: CampaignRowR2; showClient: boolean; past?: boolean }) {
-  // The stage chip, unless the section or the issue chip already says it (Live; "Client review").
-  const stage = r.stage && !(r.group === 'live' && r.stage === 'Live') && !(r.needs[0] && NEED[r.needs[0].kind as NeedKind].label.toLowerCase() === r.stage.toLowerCase()) ? r.stage : '';
-  const status = past ? r.status : r.group === 'building' && r.status && r.status !== 'Draft' ? r.status : '';
+/**
+ * Round 9 (Alex: "inbox health in the list: cleaner"): "100 inboxes" and ONE health chip ("10 need attention",
+ * red when any is in spam or has warm-up off, amber otherwise). The counts by kind are in the chip's popover
+ * and in Deliverability (the link opens the client's inboxes that need attention).
+ */
+export function InboxChips({ n, s, live, clientKey, rowId }: { n: number; s: SendingSummaryB3 | null; live: boolean; clientKey?: string; rowId?: string }) {
+  if (!n) return <span className={cx('text-xs', live ? 'font-semibold text-warn' : 'text-muted')}>{live ? 'No inboxes' : 'No inboxes yet'}</span>;
+  const count = <span className="inline-flex items-center gap-1 text-xs text-muted"><Icon name="mail" size={13} /><span className="tabular font-semibold text-fg-2">{num(n)}</span> inbox{n === 1 ? '' : 'es'}</span>;
+  if (!s) return count;
+  const attention = s.attention ?? (s.spam + s.risk + s.resting);
+  const red = s.spam > 0 || s.warmupOff > 0;
+  const parts = ([
+    [s.spam, 'in spam', 'text-bad'], [s.warmupOff, 'warm-up off', 'text-bad'], [s.risk, 'at risk', 'text-warn'], [s.resting, 'resting (rested for a week)', 'text-info'],
+    [s.unknown, 'not found in Deliverability', 'text-muted'],
+  ] as [number, string, string][]).filter(([k]) => k > 0);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      {count}
+      {attention > 0 ? (
+        <ChipPopover id={`inbox-${rowId ?? 'x'}`} cls={red ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}
+          title={`${attention} of ${n} inboxes need attention: ${parts.map(([k, t]) => `${k} ${t}`).join(', ')}`} label={<span className="tabular">{num(attention)} need attention</span>}>
+          <div className="text-sm font-semibold text-fg">{num(attention)} of {num(n)} inboxes need attention</div>
+          <ul className="mt-2 space-y-1 text-sm">
+            {parts.map(([k, t, c]) => <li key={t} className="flex justify-between gap-3"><span className="text-fg-2">{t}</span><span className={cx('tabular font-semibold', c)}>{num(k)}</span></li>)}
+          </ul>
+          <p className="mt-2 text-xs text-muted">An inbox counts once, even with two problems (warm-up can be off on a healthy inbox).</p>
+          <button type="button" onClick={() => go(`deliverability/attention${clientKey ? `/${encodeURIComponent(clientKey)}` : ''}`)} className="mt-2.5 inline-flex min-h-9 items-center gap-1 text-sm font-semibold text-accent-ink hover:underline">See them in Deliverability <Icon name="chevronRight" size={14} /></button>
+        </ChipPopover>
+      ) : s.unknown === 0 ? <span className="inline-flex whitespace-nowrap rounded-full bg-good-soft px-1.5 py-px text-[11px] font-semibold leading-4 text-good" title="Every inbox is healthy with warm-up on">all healthy</span> : null}
+    </span>
+  );
+}
+
+/** Round 9: one status per row (engine campaignStatus.phaseOf), coloured by what it means. */
+export const PHASE_CLS: Record<PhaseR9, string> = {
+  live: 'bg-good-soft text-good', finishing: 'bg-info-soft text-info', ready: 'border border-accent/25 bg-accent-soft text-accent-ink',
+  building: 'border border-line bg-sunken text-fg-2', paused: 'bg-warn-soft text-warn', completed: 'border border-line bg-surface text-muted',
+};
+const PHASE_HELP_FALLBACK: Record<PhaseR9, string> = {
+  building: 'Not built yet.', ready: 'Built, not sending yet.', live: 'Sending.', finishing: 'Bulk done: only follow-ups left.', paused: 'Stopped before the end.', completed: 'Finished.',
+};
+export function PhaseChip({ r, help, big }: { r: Pick<CampaignRowR2, 'phase' | 'phaseLabel'>; help?: string; big?: boolean }) {
+  if (!r.phase) return null;
+  const tip = `${r.phaseLabel}: ${help ?? PHASE_HELP_FALLBACK[r.phase]}`;
+  return <span title={tip} className={cx('inline-flex items-center whitespace-nowrap rounded-full font-semibold', big ? 'min-h-9 gap-2 px-3.5 text-[15px]' : 'px-2 py-px text-[11px] leading-4', PHASE_CLS[r.phase])}>{r.phaseLabel}</span>;
+}
+
+/** The status legend: each status in plain words (under the list, closed by default). */
+export function PhaseLegend({ phases }: { phases: { key: PhaseR9; label: string; help: string }[] }) {
+  if (!phases.length) return null;
+  return (
+    <details className="mt-4 rounded-xl border border-line bg-surface px-3.5 py-2 text-sm">
+      <summary className="flex min-h-9 cursor-pointer items-center font-semibold text-fg-2">What the statuses mean</summary>
+      <dl className="mt-1 grid gap-x-4 gap-y-2 pb-1.5 sm:grid-cols-2">
+        {phases.map((p) => (
+          <div key={p.key} className="flex items-start gap-2">
+            <dt className="shrink-0"><span className={cx('inline-flex whitespace-nowrap rounded-full px-2 py-px text-[11px] font-semibold leading-4', PHASE_CLS[p.key])}>{p.label}</span></dt>
+            <dd className="text-xs leading-5 text-muted">{p.help}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+/** One short issue chip; the long text opens in a popover (tap) and shows on hover. */
+export function IssueChip({ r }: { r: CampaignRowR2 }) {
+  const need = r.needs[0];
+  if (!need) return null;
+  const n = NEED[need.kind as NeedKind];
+  const more = r.needs.length - 1;
+  const cls = n.tone === 'bad' ? 'bg-bad-soft text-bad' : n.tone === 'warn' ? 'bg-warn-soft text-warn' : n.tone === 'info' ? 'bg-info-soft text-info' : 'bg-accent-soft text-accent-ink';
+  return (
+    <ChipPopover id={`issue-${r.id}`} cls={cls} title={need.text} label={<>{n.label}{more > 0 && <span className="opacity-75">+{more}</span>}</>}>
+      <ul className="space-y-2.5">
+        {r.needs.map((x, i) => (
+          <li key={i} className="text-sm leading-5 text-fg-2">
+            <div className="flex items-center gap-2"><Pill tone={NEED[x.kind as NeedKind].tone}>{NEED[x.kind as NeedKind].label}</Pill><span className="text-xs text-muted">{x.agent}</span></div>
+            <p className="mt-1 break-words">{x.text}</p>
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => go(`campaigns/${r.id}`)} className="mt-3 inline-flex min-h-9 items-center gap-1 text-sm font-semibold text-accent-ink hover:underline">Open the campaign <Icon name="chevronRight" size={14} /></button>
+    </ChipPopover>
+  );
+}
+
+/** Small chips under the name: client, ONE status (round 9: from the real data, never a stale stage), one issue, test. */
+function Chips({ r, showClient, past, help }: { r: CampaignRowR2; showClient: boolean; past?: boolean; help?: Record<string, string> }) {
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-1">
       {showClient && r.client && <span className="mr-0.5 max-w-full truncate text-xs text-muted">{r.client}</span>}
-      {stage && !past && <span className="inline-flex whitespace-nowrap rounded-full border border-accent/25 bg-accent-soft px-2 py-px text-[11px] font-semibold leading-4 text-accent-ink">{stage}</span>}
-      {status && <span className={cx('inline-flex whitespace-nowrap rounded-full px-2 py-px text-[11px] font-semibold leading-4', /pause/i.test(status) ? 'bg-warn-soft text-warn' : 'border border-line bg-sunken text-fg-2')}>{status}</span>}
+      {r.phase ? <PhaseChip r={r} help={help?.[r.phase]} /> : past && r.status && <span className="inline-flex whitespace-nowrap rounded-full border border-line bg-sunken px-2 py-px text-[11px] font-semibold leading-4 text-fg-2">{r.status}</span>}
       {past && r.ended && <span className="text-xs text-muted">ended {slash(r.ended)}</span>}
       {!past && <IssueChip r={r} />}
       {r.test && <span className="inline-flex rounded-full border border-line bg-sunken px-2 py-px text-[11px] font-medium leading-4 text-muted">test</span>}
@@ -173,7 +232,7 @@ const TH = 'px-2 py-3 text-left align-bottom text-[10px] font-semibold uppercase
 const TD = 'px-2 py-4 align-top';
 const NUM = 'tabular text-[15px] font-semibold text-fg';
 
-export function CampaignTable({ rows, showClient, canAct, past, onChanged }: { rows: CampaignRowR2[]; showClient: boolean; canAct: boolean; past?: boolean; onChanged: () => void }) {
+export function CampaignTable({ rows, showClient, canAct, past, onChanged, help }: { rows: CampaignRowR2[]; showClient: boolean; canAct: boolean; past?: boolean; onChanged: () => void; help?: Record<string, string> }) {
   const actions = canAct && !past;
   return (
     <div className="hidden overflow-hidden rounded-2xl border border-line bg-surface shadow-card xl:block">
@@ -198,8 +257,8 @@ export function CampaignTable({ rows, showClient, canAct, past, onChanged }: { r
                 <tr key={r.id} onClick={() => go(`campaigns/${r.id}`)} className="cursor-pointer transition hover:bg-hover">
                   <td className={cx(TD, 'pl-5')}>
                     <a href={`#/campaigns/${r.id}`} title={r.name} onClick={(e) => e.stopPropagation()} className="line-clamp-2 break-words text-[15px] font-semibold leading-snug text-fg hover:underline">{r.name}</a>
-                    <Chips r={r} showClient={showClient} past={past} />
-                    {!past && <div className="mt-1.5"><InboxChips n={r.accounts} s={r.sending} live={r.group === 'live'} /></div>}
+                    <Chips r={r} showClient={showClient} past={past} help={help} />
+                    {!past && <div className="mt-1.5"><InboxChips n={r.accounts} s={r.sending} live={r.group === 'live'} clientKey={r.clientKey} rowId={`t-${r.id}`} /></div>}
                   </td>
                   <td className={TD}>{on
                     ? <><div className={NUM}>{Math.round(r.progress * 100)}%</div><div className="mt-2"><ProgressBar v={r.progress} /></div></>
@@ -235,7 +294,7 @@ function Metric({ label, children }: { label: string; children: ReactNode }) {
 }
 const Big = ({ children }: { children: ReactNode }) => <span className="tabular block text-lg font-semibold leading-tight text-fg">{children}</span>;
 
-export function CampaignCards({ rows, showClient, canAct, past, onChanged }: { rows: CampaignRowR2[]; showClient: boolean; canAct: boolean; past?: boolean; onChanged: () => void }) {
+export function CampaignCards({ rows, showClient, canAct, past, onChanged, help }: { rows: CampaignRowR2[]; showClient: boolean; canAct: boolean; past?: boolean; onChanged: () => void; help?: Record<string, string> }) {
   return (
     <ul className="grid gap-3 md:grid-cols-2 xl:hidden">
       {rows.map((r) => {
@@ -243,7 +302,7 @@ export function CampaignCards({ rows, showClient, canAct, past, onChanged }: { r
         return (
           <li key={r.id} onClick={() => go(`campaigns/${r.id}`)} className="min-w-0 cursor-pointer rounded-2xl border border-line bg-surface p-4 shadow-card transition hover:border-line-strong">
             <a href={`#/campaigns/${r.id}`} title={r.name} onClick={(e) => e.stopPropagation()} className="line-clamp-2 break-words text-base font-semibold leading-snug text-fg">{r.name}</a>
-            <Chips r={r} showClient={showClient} past={past} />
+            <Chips r={r} showClient={showClient} past={past} help={help} />
             {on ? (
               <>
                 <div className="mt-3.5 flex items-baseline justify-between gap-2"><span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted">Progress</span><span className="tabular text-base font-semibold text-fg">{Math.round(r.progress * 100)}%</span></div>
@@ -258,14 +317,14 @@ export function CampaignCards({ rows, showClient, canAct, past, onChanged }: { r
                   <Metric label="Meetings · %"><RateCell c={r.kpi?.meetings} big /></Metric>
                   <Metric label="Emails / positive reply"><Big>{per(r.kpi?.perPositive)}</Big></Metric>
                   <Metric label="Emails / meeting"><Big>{per(r.kpi?.perMeeting)}</Big></Metric>
-                  {!past && <Metric label="Sending inboxes"><InboxChips n={r.accounts} s={r.sending} live={r.group === 'live'} /></Metric>}
+                  {!past && <Metric label="Sending inboxes"><InboxChips n={r.accounts} s={r.sending} live={r.group === 'live'} clientKey={r.clientKey} rowId={`c-${r.id}`} /></Metric>}
                 </div>
               </>
             ) : (
               <>
                 <Steps steps={r.steps} small className="mt-3.5" />
                 <div className="mt-2 text-sm text-fg-2">{r.now ? <><span className="font-semibold">{r.now.label}</span>{r.now.note && <span className="text-muted">: {r.now.note}</span>}</> : DASH}</div>
-                {!past && <div className="mt-2.5"><InboxChips n={r.accounts} s={r.sending} live={false} /></div>}
+                {!past && <div className="mt-2.5"><InboxChips n={r.accounts} s={r.sending} live={false} clientKey={r.clientKey} rowId={`c-${r.id}`} /></div>}
               </>
             )}
             {canAct && !past && <div className="mt-4 border-t border-line pt-3"><RowActions r={r} onDone={onChanged} labels /></div>}

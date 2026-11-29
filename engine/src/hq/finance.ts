@@ -174,21 +174,103 @@ export type SheetsWriter = Pick<SheetsClient, 'tab' | 'writeRanges' | 'batchUpda
 export const PNL_SHEET_URL = `https://docs.google.com/spreadsheets/d/${PNL_SHEET_ID}/edit`;
 export const XERO_URL = 'https://go.xero.com/Dashboard/';
 const blockOf = (sheet: PnlSheet, b: ExpenseBlock) => (b === 'personal' ? sheet.personal : sheet.company) ?? null;
-export interface CleanExpense { block: ExpenseBlock; row: number | null; expectName: string; name: string; amount: number }
+// ---------- Round 9 (Alex 2026-11-29): no M / C / P marks; the monthly split is HQ's own ----------
+// The sheet's names carried marks: (M) mandatory and (O) optional software (Alex: "luxury vs regular"),
+// (P) payroll, (C) client fulfilment. HQ never shows them. (C) still says a cost is client operations
+// (the same lines the sheet's own Client Operations row adds up); everything else is business
+// operations. HQ adds the split up itself from the lines, so an edit moves every figure at once.
+export type CostGroup = 'client' | 'business' | 'personal';
+const MARK = /\((?:M|C|P|O)\)/g;
+/** "Framer ($600/yr) (8/30) (M)" → "Framer ($600/yr) (8/30)"; "Opus Clip (O) Paid Annual*" → "Opus Clip Paid Annual*". Pure. */
+export function cleanName(name: string): string { return String(name ?? '').replace(MARK, ' ').replace(/\s+/g, ' ').trim(); }
+/** Which part of the month a line belongs to. Pure. */
+export function costGroupOf(name: string, block: ExpenseBlock): CostGroup {
+  return block === 'personal' ? 'personal' : /\(C\)/.test(String(name ?? '')) ? 'client' : 'business';
+}
+/**
+ * The label HQ writes for a line. An unchanged name in an unchanged group keeps the label as it is
+ * (marks included), so a money-only edit touches nothing else; a new name keeps the old line's marks;
+ * a group change (or a new line) writes "(C)" for client operations and no mark for the rest. Pure.
+ */
+export function labelFor(c: Pick<CleanExpense, 'block' | 'name' | 'group'>, oldName: string | null): string {
+  if (c.block === 'personal') return oldName !== null && cleanName(oldName) === c.name ? oldName : c.name;
+  const oldGroup = oldName === null ? null : costGroupOf(oldName, 'company');
+  const group = c.group ?? oldGroup ?? 'business';
+  if (oldName !== null && group === oldGroup) {
+    if (cleanName(oldName) === c.name) return oldName;
+    return [c.name, ...(oldName.match(MARK) ?? [])].join(' ');
+  }
+  return group === 'client' ? `${c.name} (C)` : c.name;
+}
+export type ViewLine = PersonalExpense & { group: CostGroup };
+/** A line as the page shows it: no marks, with its group. Pure. */
+export function viewLine(l: PersonalExpense, block: ExpenseBlock): ViewLine { return { ...l, name: cleanName(l.name), group: costGroupOf(l.name, block) }; }
+export interface MonthlySplit { client: number | null; business: number | null; personal: number | null; all: number | null }
+const sumOf = (ls: PersonalExpense[]) => r2(ls.reduce((a, l) => a + (l.amount ?? 0), 0));
+/**
+ * Client operations, business operations, personal and all combined, from the lines themselves (figures
+ * beside a list, "coming up", are not counted, as in the totals). A list that was not read is UNKNOWN
+ * (null), and so is All combined then. Pure.
+ */
+export function monthlySplit(company: CompanyExpenses | null | undefined, personal: PersonalExpenses | null | undefined): MonthlySplit {
+  const client = company ? sumOf(company.lines.filter((l) => costGroupOf(l.name, 'company') === 'client')) : null;
+  const business = company ? sumOf(company.lines.filter((l) => costGroupOf(l.name, 'company') === 'business')) : null;
+  const pers = personal ? sumOf(personal.lines) : null;
+  return { client, business, personal: pers, all: client === null || business === null || pers === null ? null : r2(client + business + pers) };
+}
+/** One month as HQ keeps it (hq_finance_months): the split and every counted line, names without marks. */
+export interface MonthRecord extends MonthlySplit { month: string; lines: { name: string; group: CostGroup; amount: number }[] }
+/** This month's record from the lists just read; null when neither list was read (nothing is saved then). Pure. */
+export function monthRecord(sheet: PnlSheet | null, month: string): MonthRecord | null {
+  if (!sheet || (!sheet.company && !sheet.personal)) return null;
+  const lines = [
+    ...(sheet.company?.lines ?? []).map((l) => viewLine(l, 'company')),
+    ...(sheet.personal?.lines ?? []).map((l) => viewLine(l, 'personal')),
+  ].filter((l) => l.amount !== null).map((l) => ({ name: l.name, group: l.group, amount: r2(l.amount ?? 0) }));
+  return { month, ...monthlySplit(sheet.company, sheet.personal), lines };
+}
+export interface BigCost { name: string; group: CostGroup; amount: number; last: number | null; change: number | null; isNew: boolean }
+const nameKey = (x: string) => cleanName(x).toLowerCase();
+/**
+ * The biggest recurring company costs this month, largest first, each with last month's figure and the
+ * change. No record of last month = last and change UNKNOWN (null), never guessed; a line that was not
+ * there last month is new (change = its whole amount). Pure.
+ */
+export function biggestCosts(lines: ViewLine[], last: MonthRecord | null, max = 8): BigCost[] {
+  const before = new Map<string, number>();
+  for (const l of last?.lines ?? []) if (l.group !== 'personal') before.set(nameKey(l.name), r2((before.get(nameKey(l.name)) ?? 0) + l.amount));
+  return lines.filter((l) => l.group !== 'personal' && l.amount !== null && l.amount > 0)
+    .sort((a, b) => (b.amount ?? 0) - (a.amount ?? 0)).slice(0, max)
+    .map((l) => {
+      const amount = r2(l.amount ?? 0);
+      if (!last) return { name: l.name, group: l.group, amount, last: null, change: null, isNew: false };
+      const was = before.get(nameKey(l.name));
+      return { name: l.name, group: l.group, amount, last: was ?? 0, change: r2(amount - (was ?? 0)), isNew: was === undefined };
+    });
+}
+/** "2026-11" → "2026-10". Pure. */
+export function prevMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+export interface CleanExpense { block: ExpenseBlock; row: number | null; expectName: string; name: string; amount: number; group?: 'client' | 'business' }
 /** Checks one write's input: the clean name and amount, or the error line. Pure. */
 export function checkExpense(x: any): { error: string } | CleanExpense {
   const block: ExpenseBlock | null = x?.block === 'personal' || x?.block === 'company' ? x.block : null;
   if (!block) return { error: 'personal or company?' };
-  const name = String(x?.name ?? '').replace(/\s+/g, ' ').trim();
+  // Round 9: the old M / C / P / O marks are not part of a name any more (the group is its own field).
+  const name = cleanName(String(x?.name ?? ''));
   if (!name || name.length > 80) return { error: 'a name for the line, up to 80 characters' };
   if (/^[=+\-@]/.test(name)) return { error: 'the name cannot start with = + - or @' };
   const amount = typeof x?.amount === 'number' ? x.amount : Number(String(x?.amount ?? '').replace(/[\s$,]/g, ''));
   if (String(x?.amount ?? '').trim() === '' || !Number.isFinite(amount) || amount < 0 || amount >= 1_000_000) return { error: 'the monthly amount: a number from 0 to 999,999.99' };
   const row = x?.row === undefined || x?.row === null ? null : Number(x.row);
   if (row !== null && !(Number.isInteger(row) && row >= 1 && row <= 5000)) return { error: 'which row?' };
-  return { block, row, expectName: String(x?.expectName ?? '').trim(), name, amount: r2(amount) };
+  const group = block === 'company' && (x?.group === 'client' || x?.group === 'business') ? x.group as 'client' | 'business' : undefined;
+  return { block, row, expectName: String(x?.expectName ?? '').trim(), name, amount: r2(amount), ...(group ? { group } : {}) };
 }
-export interface ExpenseResult { status: number; error?: string; ok?: boolean; added?: boolean; line?: PersonalExpense; total?: number; warning?: string }
+export interface ExpenseResult { status: number; error?: string; ok?: boolean; added?: boolean; line?: ViewLine; total?: number; warning?: string }
 /**
  * Edit one line (row + the name it has now, so a sheet that moved since it was read is refused) or add
  * a line (no row). Reads the tab fresh, writes, reads it again to check the sheet's total moved by the
@@ -203,12 +285,14 @@ export async function writeExpense(sheets: SheetsWriter, body: any): Promise<Exp
   if (!blk || !p) return { status: 409, error: `No ${c.block} expense list found on the P/L sheet: edit it in the sheet.` };
   const L = columnLetter(p.L), A = columnLetter(p.A);
   const q = `'${PNL_TAB.replace(/'/g, "''")}'`;
-  let row: number; let delta: number;
+  let row: number; let delta: number; let label: string;
   if (c.row !== null) {
     const old = blk.lines.find((l) => l.row === c.row);
-    if (!old || (c.expectName && old.name !== c.expectName)) return { status: 409, error: 'The sheet changed since this page read it. Refresh and try again.' };
-    row = c.row; delta = c.amount - (old.amount ?? 0);
+    // The page shows the name without its old mark, so either spelling is the same line.
+    if (!old || (c.expectName && old.name !== c.expectName && cleanName(old.name) !== c.expectName)) return { status: 409, error: 'The sheet changed since this page read it. Refresh and try again.' };
+    row = c.row; delta = c.amount - (old.amount ?? 0); label = labelFor(c, old.name);
   } else {
+    label = labelFor(c, null);
     if (!blk.totalRow || blk.totalRow < 3) return { status: 409, error: 'The list has no total row to add above: add the line in the sheet.' };
     const tabId = (await sheets.meta(PNL_SHEET_ID)).sheets.map((x) => x.properties).find((x) => x.title === PNL_TAB)?.sheetId;
     if (tabId === undefined) return { status: 409, error: `No "${PNL_TAB}" tab on the P/L sheet.` };
@@ -217,9 +301,10 @@ export async function writeExpense(sheets: SheetsWriter, body: any): Promise<Exp
     await sheets.batchUpdate(PNL_SHEET_ID, [{ insertDimension: { range: { sheetId: tabId, dimension: 'ROWS', startIndex: at, endIndex: at + 1 }, inheritFromBefore: true } }]);
     row = at + 1; delta = c.amount;
   }
-  await sheets.writeRanges(PNL_SHEET_ID, [{ range: `${q}!${L}${row}:${A}${row}`, values: [[c.name, c.amount]] }]);
+  await sheets.writeRanges(PNL_SHEET_ID, [{ range: `${q}!${L}${row}:${A}${row}`, values: [[label, c.amount]] }]);
   const after = blockOf(parsePnlSheet(await sheets.tab(PNL_SHEET_ID, PNL_TAB)), c.block);
-  const line = after?.lines.find((l) => l.row === row && l.name === c.name);
+  const found = after?.lines.find((l) => l.row === row && l.name === label);
+  const line = found ? viewLine(found, c.block) : undefined;
   if (!after || !line) return { status: 200, ok: true, added: c.row === null, warning: 'Written, but the line was not found when the sheet was read back: check the sheet.' };
   const moved = r2(after.total - blk.total);
   const warning = blk.totalFrom === 'sheet' && Math.abs(moved - r2(delta)) > 0.01
@@ -370,7 +455,7 @@ export function leftover(m: { label: string; from: string; to: string; income: n
   const parts: LeftoverPart[] = [
     { label: 'Company income', amount: m?.income ?? null, source: 'Xero profit and loss' },
     { label: 'Company costs', amount: m?.costs === null || m?.costs === undefined ? null : -m.costs, source: 'Xero profit and loss' },
-    { label: 'Personal expenses', amount: personalMonthly === null ? null : -personalMonthly, source: 'P/L sheet, monthly list' },
+    { label: 'Personal expenses', amount: personalMonthly === null ? null : -personalMonthly, source: 'Personal expenses, every month' },
   ];
   const unknown = parts.filter((p) => p.amount === null).map((p) => p.label);
   const left = unknown.length ? null : r2(parts.reduce((a, p) => a + (p.amount ?? 0), 0));
@@ -386,9 +471,21 @@ export interface FinancesView {
     mrr: number;
     cards: CardDebt[] | null; cardTotals: PnlSheet['cardTotals'] | null;
   };
-  personal: { cards: KeyedCard[] | null; cardTotals: PnlSheet['cardTotals'] | null; expenses: PersonalExpenses | null };
-  /** Round 6: the P/L sheet's company cost lines (editable from HQ) and where each source is edited. */
-  companyExpenses: CompanyExpenses | null;
+  personal: { cards: KeyedCard[] | null; cardTotals: PnlSheet['cardTotals'] | null; expenses: (Omit<PersonalExpenses, 'lines'> & { lines: ViewLine[] }) | null };
+  /**
+   * Round 6: the company cost lines (editable from HQ) and where each source is edited. Round 9: names
+   * without the old marks, each with its group; the sheet's own split rows are not sent (see monthly).
+   */
+  companyExpenses: (Omit<CompanyExpenses, 'lines' | 'parts'> & { lines: ViewLine[] }) | null;
+  /**
+   * Round 9 (Alex 2026-11-29): the monthly costs split into client operations, business operations,
+   * personal and all combined, for every month: this month from the lists as they are now (an edit
+   * shows at once), earlier months as HQ kept them at the time (newest first). since = the first month
+   * HQ kept; months before it are not known.
+   */
+  monthly: { months: (MonthlySplit & { month: string; live: boolean })[]; since: string | null };
+  /** Round 9: the biggest recurring company costs this month with the change from last month (null = UNKNOWN). */
+  biggest: { month: string; lastMonth: string; lastKnown: boolean; lines: BigCost[] };
   edit: { sheet: boolean; sheetUrl: string; xeroUrl: string; note: string };
   /** Round 5: Company + Personal, this month so far and last month. */
   both: { months: Leftover[]; notCounted: string[] };
@@ -399,13 +496,23 @@ export const NOT_COUNTED = [
   'Personal income from outside Dulcy: not tracked (UNKNOWN), not counted.',
   'Card balances and minimums: the spending on the cards is in the costs and expenses already, so card payments are not counted again.',
   'This month so far: company income and costs to today; personal expenses for the whole month.',
-  'Coming up: costs beside the list in the P/L sheet (e.g. HOA, health insurance, paused savings) are not paid yet, so they are not counted until you start paying them (Alex 2026-11-28).',
+  'Coming up: costs you will pay but not yet (e.g. HOA, health insurance, paused savings) are not counted until you start paying them (Alex 2026-11-28).',
 ];
 /** GET /finances (owner only, checked in the route). Pure. */
-export function financesView(fin: Finance, mrr: number, opts: { canWriteSheet?: boolean } = {}): FinancesView {
+export function financesView(fin: Finance, mrr: number, opts: { canWriteSheet?: boolean; month?: string; history?: MonthRecord[] } = {}): FinancesView {
   const x = fin.xero;
   const split = fin.sheet ? splitCards(fin.sheet.cards) : null;
-  const expenses = fin.sheet?.personal ?? null;
+  const pe = fin.sheet?.personal ?? null;
+  const expenses = pe ? { ...pe, lines: pe.lines.map((l) => viewLine(l, 'personal')) } : null;
+  const ce = fin.sheet?.company ?? null;
+  const companyLines = ce ? ce.lines.map((l) => viewLine(l, 'company')) : [];
+  const thisMonth = opts.month ?? etYmd(new Date(fin.readAt || Date.now())).slice(0, 7);
+  const lastMonth = prevMonth(thisMonth);
+  // Earlier months only (this month is always the live lists), newest first, at most 11 of them.
+  const history = (opts.history ?? []).filter((h) => h.month < thisMonth).sort((a, b) => b.month.localeCompare(a.month)).slice(0, 11);
+  const last = history.find((h) => h.month === lastMonth) ?? null;
+  const { lines: _cl, parts: _parts, ...ceRest } = ce ?? { lines: [], parts: [] };
+  const firstKept = [...history].map((h) => h.month).sort()[0] ?? (fin.sheet ? thisMonth : null);
   const month = (m: XeroMoney['thisMonth'], label: string) => ({ ...m, label, net: Math.round((m.income - m.costs) * 100) / 100 });
   const months = x ? [month(x.thisMonth, 'This month so far'), month(x.lastMonth, 'Last month')] : null;
   const personalMonthly = expenses ? expenses.total : null;
@@ -416,10 +523,15 @@ export function financesView(fin: Finance, mrr: number, opts: { canWriteSheet?: 
       cards: split ? split.company : null, cardTotals: split ? split.companyTotals : null,
     },
     personal: { cards: split ? split.personal : null, cardTotals: split ? split.personalTotals : null, expenses },
-    companyExpenses: fin.sheet?.company ?? null,
+    companyExpenses: ce ? { ...(ceRest as Omit<CompanyExpenses, 'lines' | 'parts'>), lines: companyLines } : null,
+    monthly: {
+      months: [{ month: thisMonth, live: true, ...monthlySplit(ce, pe) }, ...history.map((h) => ({ month: h.month, live: false, client: h.client, business: h.business, personal: h.personal, all: h.all }))],
+      since: firstKept,
+    },
+    biggest: { month: thisMonth, lastMonth, lastKnown: !!last, lines: biggestCosts(companyLines, last) },
     edit: {
       sheet: !!opts.canWriteSheet && !!fin.sheet, sheetUrl: PNL_SHEET_URL, xeroUrl: XERO_URL,
-      note: 'Expense lines (personal and company) are the P/L sheet: edit or add them here and HQ writes the sheet. Xero costs come from the books: edit them in Xero. Accounts linked with Plaid are read only.',
+      note: 'Edit or add a line here and every total updates. Xero costs come from the books: edit them in Xero. Accounts linked with Plaid are read only.',
     },
     both: {
       months: months ? months.map((m) => leftover(m, personalMonthly)) : [leftover(null, personalMonthly, 'This month so far'), leftover(null, personalMonthly, 'Last month')],
@@ -427,11 +539,12 @@ export function financesView(fin: Finance, mrr: number, opts: { canWriteSheet?: 
     },
     sources: {
       income: 'Xero profit and loss (read only)',
-      cards: 'Dulcy Media P/L sheet (kept by hand; Xero has no card balances in HQ yet)',
+      cards: 'Card balances are typed in by hand (not linked yet)',
       personalRule: 'Personal cards = Cash Preferred, Amex Gold, Chase Personal, Robinhood and Discover (Alex, 2026-11-28). A card marked business, and every other card, shows under Company.',
-      expenses: 'Dulcy Media P/L sheet, personal expenses (monthly list; read only)',
+      expenses: 'Personal expenses, every month',
     },
-    errors: fin.errors, readAt: fin.readAt,
+    // The page names what was not read, not where it is kept.
+    errors: fin.errors.map((e) => e.replace(/^P\/L sheet( not read)?:/, 'Cost lists and cards$1:')), readAt: fin.readAt,
   };
 }
 

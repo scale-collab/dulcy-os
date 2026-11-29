@@ -29,6 +29,23 @@ const oneLine = (x: unknown, max: number) => String(x ?? '').replace(/\s+/g, ' '
 export const fixItKey = (agent: string, title: string, client: string) =>
   `fixit:${agent}:${createHash('sha256').update(`${client.toLowerCase()}|${title.toLowerCase()}`).digest('hex').slice(0, 16)}`;
 
+/**
+ * Round 9 (Alex 2026-11-29: "Have Cole fix it" → after a refresh it looked un-clicked): which of these
+ * suggestions already have an OPEN task on the agent's list, so a screen can show "On Cole's list"
+ * instead of the button again. Same key as fixIt() (agent name as stored, title, client). A done task
+ * shows the button again (pressing it reopens the task).
+ */
+export async function openFixIts(db: Db, items: { agent: string; title: string; client?: string }[]): Promise<Set<string>> {
+  const keys = new Map<string, string>();
+  for (const x of items) {
+    const agent = agentByName(x.agent); const title = oneLine(x.title, 200);
+    if (agent && title) keys.set(fixItKey(agent, title, oneLine(x.client ?? '', 120)), `${x.agent}|${x.client ?? ''}|${x.title}`);
+  }
+  if (!keys.size) return new Set();
+  const rows = (await db.query(`SELECT source_key FROM hq_agent_tasks WHERE source_key = ANY($1) AND status='open'`, [[...keys.keys()]])).rows;
+  return new Set(rows.map((r) => keys.get(r.source_key)!).filter(Boolean));
+}
+
 /** Turn a suggestion into a task on that agent's list. Returns the HTTP status and the task. */
 export async function fixIt(db: Db, user: HqUser, body: any, opts: { cfg?: FireCfg; how?: FixItHow; fireKey?: string } = {}): Promise<{ status: number; error?: string; task?: { id: number; agent: string; created: boolean; title: string } }> {
   const agent = agentByName(String(body?.agent ?? ''));

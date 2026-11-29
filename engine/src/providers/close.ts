@@ -56,6 +56,10 @@ export interface CloseClient {
   leadDetail(leadId: string): Promise<CloseLeadDetail | null>;
   /** WRITE (the only one): confidence / value / value period of one opportunity. Returns the opportunity after the change. */
   updateOpportunity(oppId: string, patch: OpportunityPatch): Promise<CloseOpportunity>;
+  /** HQ round 9 (sales history backfill): ONE page of opportunities created since an ISO time, oldest first. Read only. */
+  opportunitiesPage(createdGteIso: string, skip: number, limit?: number): Promise<{ opps: CloseOpportunity[]; hasMore: boolean }>;
+  /** HQ round 9: ONE page of opportunity status changes since an ISO time. Read only. */
+  statusChangesPage(sinceIso: string, skip: number, limit?: number): Promise<{ changes: CloseStatusChange[]; hasMore: boolean }>;
 }
 
 const str = (v: unknown) => (v === undefined || v === null ? '' : String(v)).trim();
@@ -233,6 +237,19 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
       catch (e) { if (e instanceof PermanentError && /HTTP 404/.test(e.message)) return null; throw e; }
       const d = toLeadDetail(j);
       return d.id === leadId ? d : null;
+    },
+    async opportunitiesPage(createdGteIso, skip, limit = 100) {
+      const n = Math.min(100, Math.max(1, Math.floor(limit)));
+      const j = await get('opportunity/', { date_created__gte: createdGteIso, _limit: n, _skip: Math.max(0, Math.floor(skip)), _order_by: 'date_created' });
+      const rows: any[] = Array.isArray(j?.data) ? j.data : [];
+      const lo = Date.parse(createdGteIso);
+      return { opps: rows.map(toOpportunity).filter((o) => o.id && leadOk(o.leadId) && !(Date.parse(o.created) < lo)), hasMore: !!j?.has_more && rows.length >= n };
+    },
+    async statusChangesPage(sinceIso, skip, limit = 100) {
+      const n = Math.min(100, Math.max(1, Math.floor(limit)));
+      const j = await get('activity/status_change/opportunity/', { date_created__gte: sinceIso, _limit: n, _skip: Math.max(0, Math.floor(skip)) });
+      const rows: any[] = Array.isArray(j?.data) ? j.data : [];
+      return { changes: rows.map(toStatusChange).filter((c) => c.oppId && c.at && !(Date.parse(c.at) < Date.parse(sinceIso))), hasMore: !!j?.has_more && rows.length >= n };
     },
     async updateOpportunity(oppId, patch) {
       if (!oppOk(oppId)) throw new PermanentError('Close: not an opportunity id');

@@ -27,6 +27,7 @@ import { clientKey } from './clients.js';
 import { WORKSPACES_T } from './campaigns.js';
 import { closeUpdatesFor } from './closeUpdates.js';
 import { dealCalls } from './salesCalls.js';
+import { openFixIts } from './fixIt.js';
 
 // ---------- tables and fields (airtable/SCHEMA.md; field IDs, so a rename never breaks HQ) ----------
 export const SALES_T = 'tblmEyHVAXDRwPxN9'; // Sales Data: one row per opportunity (Make 1.0 Booked Meeting; stage from Close)
@@ -531,7 +532,7 @@ export function topNumbers(deals: Deal[], today: string, canSeeMoney: boolean) {
 }
 
 /** Round 5: one "Have <agent> fix it" task per agent named in the fix (Fix it queues it on that agent's list; nothing changes until Alex approves). */
-export interface NoteAction { agent: 'Cole' | 'Atlas' | 'Ledger' | 'Riley'; title: string; detail: string }
+export interface NoteAction { agent: 'Cole' | 'Atlas' | 'Ledger' | 'Riley'; title: string; detail: string; queued?: boolean }
 export interface Note { problem: string; data: string; fix: string; why: string; owner: Owner | 'Riley'; actions?: NoteAction[] }
 const FIX_AGENTS = ['Cole', 'Atlas', 'Ledger', 'Riley'] as const;
 /**
@@ -652,6 +653,14 @@ export async function allDeals(at: Pick<HqAirtable, 'list'>, db: Db, refresh: bo
   return { src, deals: buildDeals(src, { now, reports, xero }), xeroConnected: xero !== null };
 }
 
+/** Round 9: each note's Fix it button says "On <agent>'s list" when that task is already open (it looked un-clicked after a refresh). */
+export async function withQueued(db: Db, notes: Note[]): Promise<Note[]> {
+  const all = notes.flatMap((n) => n.actions ?? []);
+  if (!all.length) return notes;
+  const open = await openFixIts(db, all).catch(() => new Set<string>());
+  return notes.map((n) => (n.actions ? { ...n, actions: n.actions.map((a) => ({ ...a, queued: open.has(`${a.agent}||${a.title}`) })) } : n));
+}
+
 /** GET /sales: top numbers, needs action, the pipeline (30 or 90 days) and data notes. */
 export async function salesView(at: Pick<HqAirtable, 'list'>, db: Db, canSeeMoney: boolean, opts: { days?: number; refresh?: boolean; now?: number; extras?: SalesExtras } = {}) {
   const now = opts.now ?? Date.now();
@@ -661,7 +670,7 @@ export async function salesView(at: Pick<HqAirtable, 'list'>, db: Db, canSeeMone
   const action = deals.filter((d) => d.needs.length).sort((a, b) => ACTION_ORDER.indexOf(a.needs[0].kind) - ACTION_ORDER.indexOf(b.needs[0].kind) || (a.callDate || a.startDay).localeCompare(b.callDate || b.startDay));
   const view = {
     today, top: topNumbers(deals, today, canSeeMoney), action: action.map((d) => lite(d, today)), pipeline: pipelineOf(deals, days, today),
-    notes: salesNotes(deals, src, today), counts: { action: action.length, deals: deals.length }, readAt: src.readAt,
+    notes: await withQueued(db, salesNotes(deals, src, today)), counts: { action: action.length, deals: deals.length }, readAt: src.readAt,
     limits: SALES_LIMITS, xeroConnected,
   };
   return canSeeMoney ? view : cutMoney(view);
@@ -697,7 +706,7 @@ export async function dealDetail(at: Pick<HqAirtable, 'list'>, db: Db, id: strin
       // Dulcy Sign only (SignWell / PandaDoc are retired): the manage page and the review document.
       agreements: deal.agreements.filter((x) => x.tool === 'Dulcy Sign').map((x) => ({ id: x.id, tool: x.tool, title: x.title, state: x.state, url: x.url, reviewDoc: x.reviewDoc })),
     },
-    notes: salesNotes([deal], src, today),
+    notes: await withQueued(db, salesNotes([deal], src, today)),
     readAt: src.readAt,
     // Round 3: what Cole changed (or would change) in Close after each call review, old → new.
     closeUpdates: await closeUpdatesFor(db, deal).catch(() => []),

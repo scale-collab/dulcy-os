@@ -21,7 +21,7 @@ export interface WonSync {
   live: boolean; lastRun: string;
   marked: number; markedThisMonth: number; planned: number; already: number;
   text: string;
-  skipped: { oppId: string; leadName: string; wonDate: string; status: 'ambiguous' | 'no_match' | 'failed' | string; note: string; closeUrl: string; fix: { agent: string; title: string; detail: string } }[];
+  skipped: { oppId: string; leadName: string; wonDate: string; status: 'ambiguous' | 'no_match' | 'failed' | string; note: string; closeUrl: string; fix: { agent: string; title: string; detail: string; queued?: boolean } }[];
 }
 export type CallStatus = 'Held' | 'Booked' | 'No-show' | 'Canceled' | 'Rescheduled' | 'No outcome' | 'Recorded' | '';
 export interface DealCall {
@@ -29,4 +29,25 @@ export interface DealCall {
   about: string; aboutBy: 'fathom' | 'cole' | 'feedback' | '';
   link: string; linkKind: 'fathom' | 'link' | ''; score: number | null; reviewId: number | null;
 }
-export interface NoteAction { agent: string; title: string; detail: string }
+export interface NoteAction { agent: string; title: string; detail: string; queued?: boolean }
+
+// ---------- Round 9 (engine/src/hq/pricingCalc.ts, salesHistory.ts, salesInsights.ts) ----------
+export interface CalcAverage { key: string; label: string; value: number; kind: 'pct' | 'money' | 'number'; source: 'live' | 'default' | 'changed'; note: string }
+export interface CalcLine { key: string; label: string; value: number | null; kind: 'money' | 'number' | 'pct'; note?: string }
+export interface CalcResult {
+  inputs: { mode: 'meetings' | 'clients'; amount: number; costPerService: number; ltvMonths: number; businessNetRate: number; ownerTakeRate: number };
+  averages: CalcAverage[]; funnel: CalcLine[]; volume: CalcLine[]; dulcy: CalcLine[]; client: CalcLine[]; problem: string; readAt: string; emailError: string;
+}
+export interface HistRate { n: number; of: number; pct: number | null }
+export interface HistSide {
+  label: string; from: string; to: string; booked: number; showed: number; noShow: number; canceled: number; noOutcome: number; won: number;
+  showRate: HistRate; closeRate: HistRate; wonInPeriod: number; daysToClose: { median: number | null; avg: number | null; n: number };
+}
+export interface BackfillState { status: 'never' | 'running' | 'partial' | 'done' | 'failed'; from: string; phase: string; opps: number; changes: number; runs: number; startedAt: string; finishedAt: string; error: string }
+export interface SalesHistoryView {
+  state: BackfillState; source: { close: 'read' | 'not_read' | 'not_connected'; calendly: 'UNKNOWN'; airtable: 'live' };
+  period: import('../../api').SalesPeriodPick | null; now: HistSide | null; prev: HistSide | null; years: HistSide[];
+  airtableBooked: { now: number; prev: number } | null; text: string;
+}
+export interface WonCandidate { recordId: string; label: string; company: string; source: 'close' | 'signed'; wonDay: string; why: string; changes: { field: string; from: string; to: string }[]; oppId: string; blocked: string }
+export interface SlotLength { minutes: number; source: 'setting' | 'calendar' | 'default'; calendarMinutes: number | null; text: string }

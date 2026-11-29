@@ -88,7 +88,7 @@ test('capacity: open slots, % booked, rates, days to close, at capacity, and the
   const at = (min: number) => new Date(t0 + min * 60_000).toISOString();
   assert.equal(countSlots([at(0), at(5), at(10), at(30), at(60), at(60), 'junk'], 30), 3, '5-minute steps collapse into whole 30-minute meetings');
   assert.equal(countSlots([at(0), at(30), at(60)], 45), 2);
-  assert.deepEqual(cleanSettings({ calendars: '2', slotMinutes: 5, slotsPerMonth: 'x' }), { calendars: 2, slotMinutes: 30, slotsPerMonth: null }, 'settings are checked, never trusted');
+  assert.deepEqual(cleanSettings({ calendars: '2', slotMinutes: 5, slotsPerMonth: 'x' }), { calendars: 2, slotMinutes: null, slotsPerMonth: null }, 'settings are checked, never trusted (round 9: no call length = from the calendar)');
   const signed = { airtableStage: 'Won', heldFlag: true, agreement: agr('signed') };
   const past = [
     mk({ callDate: day(-20), f: signed, signedDay: day(-13) }),

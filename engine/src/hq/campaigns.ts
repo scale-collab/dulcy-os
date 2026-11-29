@@ -27,6 +27,8 @@ import { clientKey, groupWorkspaces } from './clients.js';
 import { OWNER_ONLY, type AgentName } from './agents.js';
 import { atlasTake } from './atlasTake.js';
 import { campaignKpis, type CampaignKpis } from './campaignKpi.js';
+import { bulkDoneBy, nextPlanText, phaseOf, PHASE_HELP, PHASE_LABEL, PHASE_ORDER, type BulkDone, type Phase } from './campaignStatus.js';
+import { CC } from '../agents/scribe.js';
 
 export const CAMPAIGNS_T = 'tblAVAA6uBPaMj28P';
 export const LEAD_LISTS_T = 'tblVOg9BkPOMmnitt';
@@ -59,7 +61,29 @@ export const LF = {
   finalDirect: 'fldQZJCpTofahmTkl', finalGeneric: 'fld0FHomkh3uyx0FD', startedAt: 'fldUZOY2Ubs58DQ3V', completedAt: 'fldMSv3547BOvfdmH',
   lastError: 'fldBiCrm8Xm1V6FxF', engineStatus: 'fldpuekpeAVeP0Kqn', engineMessage: 'fld37FC33xjt25nSQ',
 } as const;
-const C_READ = Object.values(KF);
+/** Round 9: the schedule the bulk-done date needs (Settings tab fields; airtable/SCHEMA.md) and what says how many emails the sequence has. */
+export const SCHED = {
+  maxEmails: 'fld0PxY90RaShLgvw', maxNewLeads: 'fldPRrn97ehpYGomi', daysBetween: 'fldbX8yCSVIhfJ6v7', startDate: 'fldZGNVkmKEzcq4yj',
+  days: ['fldEX5XHj8lIkkp4g', 'fldLoKQBjHmvA0sVd', 'fldWdOeNb5mc95BZp', 'fldnJtB1br2i2zkLx', 'fldsOIQHZfuILVYyx', 'fld9ybdYVtipVAQ7g', 'fldhasNVsPOKuTQSC'],
+} as const;
+const C_READ = [...new Set([...Object.values(KF), SCHED.maxEmails, SCHED.maxNewLeads, SCHED.daysBetween, SCHED.startDate, ...SCHED.days,
+  ...CC.variants, CC.thread[2], CC.thread[3], CC.thread[4], ...CC.seq.map((v) => v[0].subject)])];
+/**
+ * How many emails the sequence has (1-4), 0 = unknown: the last step with a variant count ("Number of
+ * variants - Step N"), a thread-reply tick or a sequence subject. Pure.
+ */
+export function stepCountOf(f: Record<string, unknown>): number {
+  let out = 0;
+  for (let k = 1; k <= 4; k++) {
+    const variants = Number(s(f[CC.variants[k - 1]])) > 0;
+    const thread = k > 1 && f[CC.thread[k]] === true;
+    const subject = !!s(f[CC.seq[k - 1][0].subject]);
+    if (variants || thread || subject) out = k;
+  }
+  return out;
+}
+/** Today in New York (YYYY-MM-DD). */
+export const nyDay = (now: number) => new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const L_READ = Object.values(LF);
 
 // ---------- small helpers (pure) ----------
@@ -115,6 +139,8 @@ export interface CampaignFacts {
   thesis: string; approach: string; launchDate: string; accountIds: string[];
   /** The Bounced count and Airtable's own rate fields (percent points); null = empty. */
   bounced: number | null; replyRate: number | null; bounceRate: number | null; interestedRate: number | null; meetingRate: number | null;
+  /** Round 9 (the bulk-done date): emails in the sequence (0 = unknown), days between emails, daily caps (0 = empty), sending days (Monday first), start date. */
+  steps: number; daysBetween: number; maxEmails: number; maxNewLeads: number; days: boolean[]; startDate: string;
 }
 const plain = (x: string) => x.replace(/<[^>]*>/g, ' ').replace(/[*_#>`]/g, '').replace(/\s+/g, ' ').trim();
 /** Plain text that keeps its line breaks (the thesis's own sections and bullets; round 7: shown as labelled sections). */
@@ -131,7 +157,23 @@ export function factsOf(r: AirtableRecord): CampaignFacts {
     created: s(f[KF.created]) || r.createdTime || '', statusModified: s(f[KF.statusModified]), updatedAt: s(f[KF.updatedAt]), startedAt: s(f[KF.startedAt]), completedAt: s(f[KF.completedAt]),
     thesis: plainLines(s(f[KF.thesis])).slice(0, 4000), approach: s(f[KF.approach]), launchDate: s(f[KF.launchDate]).slice(0, 10), accountIds: ids(f[KF.emailAccounts]),
     bounced: nn(f[KF.bounced]), replyRate: nn(f[KF.replyRate]), bounceRate: nn(f[KF.bouncedPct]), interestedRate: nn(f[KF.interestedRate]), meetingRate: nn(f[KF.meetingRate]),
+    steps: stepCountOf(f), daysBetween: n(f[SCHED.daysBetween]) || 2, maxEmails: n(f[SCHED.maxEmails]), maxNewLeads: n(f[SCHED.maxNewLeads]),
+    days: SCHED.days.map((k) => f[k] === true), startDate: s(f[SCHED.startDate]).slice(0, 10),
   };
+}
+/**
+ * The bulk-done date of one campaign (campaignStatus.bulkDoneBy). Daily cap = max emails per day, lowered to
+ * the inboxes' combined daily limit when the inboxes are known (RULES 2026-11-23). Pure.
+ */
+export function bulkOf(c: CampaignFacts, now: number, inboxes?: Map<string, InboxLite>): BulkDone {
+  const limits = inboxes ? c.accountIds.map((id) => inboxes.get(id)?.dailyLimit ?? null).filter((x): x is number => x !== null && x > 0) : [];
+  const inboxDay = limits.length ? limits.reduce((a, b) => a + b, 0) : 0;
+  const perDay = [c.maxEmails, inboxDay].filter((x) => x > 0).reduce((a, b) => Math.min(a, b), Infinity);
+  return bulkDoneBy({
+    totalLeads: c.totalLeads, contacted: c.contacted, sent: c.sent, steps: c.steps, daysBetween: c.daysBetween,
+    perDay: Number.isFinite(perDay) ? perDay : 0, newPerDay: c.maxNewLeads, days: c.days,
+    start: c.startedAt || c.startDate || c.launchDate, today: nyDay(now),
+  });
 }
 export function listOf(r: AirtableRecord): ListInfo {
   const f = r.fields;
@@ -171,7 +213,7 @@ export function stepsOf(c: CampaignFacts, lists: ListInfo[], next: PlanInfo | nu
   const engineFailed = failed(c.processing) || failed(c.engineStatus);
   const launchStep = on ? st('launch', 'done')
     : engineFailed && (LAUNCH_STAGES.has(c.stage) || BUILT_STATUSES.has(c.status)) ? st('launch', 'bad', 'build or launch failed')
-      : LAUNCH_STAGES.has(c.stage) || BUILT_STATUSES.has(c.status) ? st('launch', 'now', c.stage || c.status)
+      : LAUNCH_STAGES.has(c.stage) || BUILT_STATUSES.has(c.status) ? st('launch', 'now', c.status === 'Uploaded' ? 'built: ready to launch' : c.stage || c.status)
         : st('launch', 'todo');
   const p = Math.round(c.progress * 100);
   const liveStep = g === 'live' ? st('live', c.progress >= CAMPAIGN_LIMITS.next ? 'done' : 'now', `${p}% sent`) : g === 'done' ? st('live', 'done', c.status.toLowerCase()) : st('live', 'todo');
@@ -238,6 +280,8 @@ export interface CampaignRow {
   started: string; ended: string;
   /** 2026-11-29 (the old Campaign Center's columns): the Bounced count (null = empty) and each rate with its Good / Bad pill (campaignKpi.ts). */
   bounced: number | null; kpi: CampaignKpis;
+  /** Round 9: one clear status per row (campaignStatus.phaseOf) and the bulk-done date (null date = UNKNOWN, see bulk.unknown). */
+  phase: Phase; phaseLabel: string; bulk: BulkDone;
 }
 /** Round 2 (Alex 2026-11-27): campaigns by stage, as in the Airtable Campaign Center (Workflow Stage), live first. */
 export const SECTIONS = [
@@ -255,16 +299,24 @@ export const sectionOf = (group: Group, stage: string): SectionKey => (group ===
 /** A test by its name ("NJ Real Estate Test", "ENGINE TEST - bridge check"). Pure. */
 export const isTest = (name: string) => /\b(test|testing|tests)\b|engine test|bridge check|\bdemo\b|\bsandbox\b/i.test(name);
 /** The campaign's sending inboxes by status (from Deliverability), when that read is there. */
-export interface SendingSummary { total: number; healthy: number; risk: number; spam: number; resting: number; warmupOff: number; unknown: number }
+export interface SendingSummary {
+  total: number; healthy: number; risk: number; spam: number; resting: number; warmupOff: number; unknown: number;
+  /** Round 9: inboxes that need attention (spam, at risk, resting or warm-up off; each inbox once). */
+  attention: number;
+}
 export interface InboxLite {
   status: 'healthy' | 'risk' | 'spam' | 'resting'; warmupOff: boolean; email: string; dailyLimit: number | null; warmupLimit: number | null; warmup: number | null; score: number | null;
-  /** Round 4 (sendingAccounts.senderIndex): the score's test date and the placement cell with its reason (never a blank). */ scoreAt?: string; placement?: { text: string; why: string };
+  /** Round 4 (sendingAccounts.senderIndex): the score's test date and the placement cell with its reason (never a blank). */ scoreAt?: string; placement?: { text: string; why: string; tested?: string; stale?: boolean };
 }
 /** Sending accounts summary from an inbox index. Pure. */
 export function sendingOf(accountIds: string[], inboxes?: Map<string, InboxLite>): SendingSummary | null {
   if (!inboxes) return null;
-  const out: SendingSummary = { total: accountIds.length, healthy: 0, risk: 0, spam: 0, resting: 0, warmupOff: 0, unknown: 0 };
-  for (const id of accountIds) { const i = inboxes.get(id); if (!i) { out.unknown++; continue; } out[i.status]++; if (i.warmupOff) out.warmupOff++; }
+  const out: SendingSummary = { total: accountIds.length, healthy: 0, risk: 0, spam: 0, resting: 0, warmupOff: 0, unknown: 0, attention: 0 };
+  for (const id of accountIds) {
+    const i = inboxes.get(id); if (!i) { out.unknown++; continue; }
+    out[i.status]++; if (i.warmupOff) out.warmupOff++;
+    if (i.status !== 'healthy' || i.warmupOff) out.attention++;
+  }
   return out;
 }
 
@@ -308,6 +360,8 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
     const needs = needsFor(c, steps, { now, agencyRate, lastChange, next });
     const ref = clients.get(c.clientRec);
     const cur = stepNow(steps);
+    const bulk = bulkOf(c, now, inboxes);
+    const phase = phaseOf({ status: c.status, stage: c.stage, progress: c.progress, bulk, today: nyDay(now) });
     return {
       id: c.id, name: c.name, client: ref?.name ?? '', clientKey: ref?.key ?? '', clientRec: c.clientRec, clientActive: ref ? ref.active : null,
       status: c.status, stage: c.stage, group, old: group === 'building' && !!lastChange && now - Date.parse(lastChange) >= CAMPAIGN_LIMITS.oldDays * DAY,
@@ -317,9 +371,11 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
       planned: !!next && !PLAN_ENDED.has(next.state), steps, now: cur ? { key: cur.key, label: cur.label, note: cur.note, state: cur.state } : null,
       lastChange, needs, owner: needs[0]?.agent ?? null, listIds: c.listIds,
       approach: c.approach, strategy: c.thesis.replace(/\n+/g, ' ').slice(0, 220), launchDate: c.launchDate, accounts: c.accountIds.length, sending: sendingOf(c.accountIds, inboxes),
-      section: sectionOf(group, c.stage), test: isTest(c.name),
+      // Round 9: a built campaign (Ready to launch) sits under "Launch ready" whatever its old stage says.
+      section: phase === 'ready' && group === 'building' ? 'launch' : sectionOf(group, c.stage), test: isTest(c.name),
       started: c.startedAt || c.launchDate, ended: group === 'done' ? endedAt(c) : '',
       bounced: c.bounced, kpi: campaignKpis(c),
+      phase, phaseLabel: PHASE_LABEL[phase], bulk,
     };
   });
 }
@@ -453,6 +509,8 @@ export async function listCampaigns(at: Pick<HqAirtable, 'list'>, db: Db, opts: 
     notes: campaignNotes(client ? all.filter((r) => r.clientKey === client) : all),
     channels: CHANNELS, limits: CAMPAIGN_LIMITS, agencyPerThousand: agencyRate ? Math.round(agencyRate * 10_000) / 10 : null, readAt: src.readAt,
     sections: SECTIONS.map((x) => ({ key: x.key, label: x.label })),
+    // Round 9: the status legend (one status per row).
+    phases: PHASE_ORDER.map((k) => ({ key: k, label: PHASE_LABEL[k], help: PHASE_HELP[k] })),
   };
 }
 
@@ -548,6 +606,8 @@ export async function campaignDetail(at: Pick<HqAirtable, 'list' | 'get'>, db: D
     accounts: f.accountIds.map((rec) => ({ id: rec, ...(inboxes?.get(rec) ?? { status: null, warmupOff: false, email: '', dailyLimit: null, warmupLimit: null, warmup: null, score: null, placement: { text: 'Not tested', why: 'This inbox is not in Email Accounts for an active client, so it has no placement test here.' } }) }))
       .sort((a, b) => ACC_RANK(a.status) - ACC_RANK(b.status) || Number(b.warmupOff) - Number(a.warmupOff) || a.email.localeCompare(b.email)),
     plan: ownPlans[0] ?? null, next, take,
+    // Round 9: the next-campaign plan in plain words ("Next campaign: live since 11/28").
+    nextText: nextPlanText(next),
     history, activity,
     links: { bison: /^https:\/\//i.test(f.bisonUrl) ? f.bisonUrl : '' },
     readAt: src.readAt,

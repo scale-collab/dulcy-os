@@ -30,7 +30,8 @@ const facts = (o: Partial<CampaignFacts> = {}): CampaignFacts => ({
   progress: 0.3, sent: 1000, replies: 20, interested: 5, booked: 1, bounce: 1, contacted: 1000, totalLeads: 3000,
   approvalSource: '', approvalException: false, approvalDecision: '', reviewSubmitted: '', autoApprove: '', processing: '', workflowError: '', engineStatus: '', engineMessage: '',
   skipBouncePause: false, bisonUrl: '', created: D(40, NOW), statusModified: '', updatedAt: '', startedAt: '', completedAt: '', thesis: '', approach: '', launchDate: '', accountIds: [],
-  bounced: null, replyRate: null, bounceRate: null, interestedRate: null, meetingRate: null, ...o,
+  bounced: null, replyRate: null, bounceRate: null, interestedRate: null, meetingRate: null,
+  steps: 0, daysBetween: 2, maxEmails: 0, maxNewLeads: 0, days: [true, true, true, true, true, false, false], startDate: '', ...o,
 });
 const list = (o: Partial<ListInfo> = {}): ListInfo => ({ id: 'recL00000000000001', name: 'L', stage: 'Ready', qa: 'Passed', processing: 'Completed', leads: 2400, engineStatus: '', message: '', startedAt: '', completedAt: '', ...o });
 const plan = (o: Partial<PlanInfo> = {}): PlanInfo => ({ id: 1, triggerKey: 'next:recC00000000000001', wsRec: 'recW00000000000001', client: 'C', state: 'sample', label: 'Company sample', campaignRec: 'recC00000000000009', leadListRec: '', error: '', created: D(1, NOW), updated: D(1, NOW), ...o });

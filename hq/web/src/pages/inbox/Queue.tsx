@@ -3,23 +3,25 @@
 // each with what happened in plain English at the top, the client and the inbox it came from, the
 // client's rules in one line, the prospect's latest message, Echo's draft in an editable box and three
 // big buttons: Send, Edit & send, Skip (plus Later, and "Ask Echo to rewrite"). Keyboard shortcuts on
-// a computer; big buttons on a phone. Live: new replies join the end of the line; the one on screen
+// a computer; big buttons on a phone. Round 9 (Alex 2026-11-29): only this one conversation on screen (no "Up next"
+// list, no other names under it), how long it has waited ("Waiting 28 h"), tags coloured by meaning with a one-tap
+// "What the tags mean", and no rules blurb. Live: new replies join the end of the line; the one on screen
 // never changes under someone's fingers. Sending goes through the same Inbox route as always (the
 // Emails buttons / decide()); a Skip waits 6 seconds so Undo is free; nothing sends by itself.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type InboxQueue, type InboxRow, type InboxThread } from '../../api';
 import { nyDateTime } from '../../dates';
 import { ClientPicker, rememberedClient } from '../../clientPicker';
-import { Button, Card, cx, ErrorBox, go, Icon, Kbd, PageSkeleton, Pill, Progress, showToast, timeAgo } from '../../ui';
+import { Button, Card, cx, ErrorBox, go, Icon, Kbd, PageSkeleton, Progress, showToast } from '../../ui';
 import { useLive } from '../../live';
-import { Conversation, HomePill, PriorityPill, RulesLine, SummaryBox, plural } from './parts';
+import { Conversation, FlagTags, PriorityPill, SummaryBox, Tag, TagLegend, WaitTag, plural } from './parts';
 import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './DraftEditor';
 
 const UNDO_MS = 6000;
 /** gone = sent or skipped by someone else while it was open (not counted as this person's). */
 type Outcome = 'sent' | 'skipped' | 'gone';
 
-export function Queue({ owner }: { owner: boolean }) {
+export function Queue() {
   const [q, setQ] = useState<InboxQueue | null>(null);
   const [error, setError] = useState('');
   const [client, setClient] = useState(() => rememberedClient('inbox-queue', undefined));
@@ -51,7 +53,6 @@ export function Queue({ owner }: { owner: boolean }) {
   // The one on screen stays on screen until it is handled (a live reload never swaps it).
   useEffect(() => { if (!order.length) { if (current) setCurrent(''); return; } if (!current || !order.some((r) => r.id === current)) setCurrent(order[0].id); }, [order, current]);
   const row = order.find((r) => r.id === current) ?? null;
-  const next = order.filter((r) => r.id !== current);
   const doneCount = Object.values(handled).filter((x) => x !== 'gone').length;
   const stats = { sent: Object.values(handled).filter((x) => x === 'sent').length, skipped: Object.values(handled).filter((x) => x === 'skipped').length };
 
@@ -86,13 +87,17 @@ export function Queue({ owner }: { owner: boolean }) {
         </div>
         <ClientPicker screen="inbox-queue" value={client} options={clients} onChange={setClient} allLabel="All clients" />
       </div>
-      {total > 0 && <Progress done={doneCount} total={total} className="mb-4" />}
+      {total > 0 && <Progress done={doneCount} total={total} className="mb-2" />}
+      <TagLegend className="mb-3" />
       {q.truncated && <p className="mb-4 rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">The list may be incomplete (Airtable gave the most it gives in one read). Pick a client to see all of theirs.</p>}
 
-      {row ? <QueueItem key={row.id} r={row} owner={owner} remaining={order.length} next={next} onSent={(edited) => { toastSent(row.prospect, edited); leave(row.id, 'sent'); }} onSkip={() => skip(row)} onLater={() => putOff(row)} onGone={() => { leave(row.id, 'gone'); load(true); }} onPick={(id) => setCurrent(id)} />
+      {row ? <QueueItem key={row.id} r={row} remaining={order.length} onSent={(edited) => { toastSent(row.prospect, edited); leave(row.id, 'sent'); }} onSkip={() => skip(row)} onLater={() => putOff(row)} onGone={() => { leave(row.id, 'gone'); load(true); }} />
         : <CaughtUp q={q} done={stats} />}
 
-      {q.noDraft.length > 0 && <NoDraftList rows={q.noDraft} />}
+      {/* One at a time: while a conversation is on screen, the ones waiting for Echo are a count, not a list of names. */}
+      {q.noDraft.length > 0 && (row
+        ? <p className="mt-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted"><Icon name="clock" size={15} />{plural(q.noDraft.length, 'reply is', 'replies are')} waiting for Echo's draft: each joins the line when its draft is ready.<button onClick={() => go('inbox/all')} className="inline-flex min-h-9 items-center rounded-lg px-1 font-medium text-accent-ink hover:underline">See them</button></p>
+        : <NoDraftList rows={q.noDraft} />)}
     </div>
   );
 }
@@ -126,10 +131,10 @@ function NoDraftList({ rows }: { rows: InboxRow[] }) {
             <li key={r.id}>
               <button onClick={() => go(`thread/${r.id}`)} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-hover sm:px-5">
                 <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-[15px] font-medium text-fg">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</span>{r.echoFailed && <Pill tone="bad" icon="alert">Echo couldn't draft</Pill>}{r.untracked && <Pill tone="info">Untracked</Pill>}</div>
+                  <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-[15px] font-medium text-fg">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</span>{r.echoFailed && <Tag kind="you" icon="alert">Echo couldn't draft</Tag>}{r.untracked && <Tag kind="info">From outside the campaign</Tag>}</div>
                   <div className="mt-0.5 truncate text-sm text-muted">{r.client} · {r.summary.said}{r.echoNote ? ` · ${r.echoNote}` : ''}</div>
                 </div>
-                <span className={cx('tabular shrink-0 text-xs', r.at && Date.now() - Date.parse(r.at) > 3_600_000 ? 'font-semibold text-warn' : 'text-muted')}>{timeAgo(r.at)}</span>
+                <span className="shrink-0"><WaitTag r={r} /></span>
               </button>
             </li>
           ))}
@@ -140,9 +145,9 @@ function NoDraftList({ rows }: { rows: InboxRow[] }) {
   );
 }
 
-function QueueItem({ r, owner, remaining, next, onSent, onSkip, onLater, onGone, onPick }: {
-  r: InboxRow; owner: boolean; remaining: number; next: InboxRow[];
-  onSent: (edited: boolean) => void; onSkip: () => void; onLater: () => void; onGone: () => void; onPick: (id: string) => void;
+function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
+  r: InboxRow; remaining: number;
+  onSent: (edited: boolean) => void; onSkip: () => void; onLater: () => void; onGone: () => void;
 }) {
   const [t, setT] = useState<InboxThread | null>(null);
   const [error, setError] = useState('');
@@ -200,26 +205,30 @@ function QueueItem({ r, owner, remaining, next, onSent, onSkip, onLater, onGone,
   }, [send, onSkip, onLater, act]);
 
   const latest = t?.timeline?.filter((m) => m.who !== 'us').slice(-1)[0];
-  const waitedLong = !!r.at && Date.now() - Date.parse(r.at) > 3_600_000;
+  // Who, where from: one item per line on a phone, spaced out on a computer (round 9: the line was cramped).
+  const where = [
+    r.email && { icon: 'mail', text: r.email },
+    t?.ourInbox?.email && { icon: 'inbox', text: `To our inbox ${t.ourInbox.email}` },
+    r.campaign && { icon: 'megaphone', text: `Campaign: ${r.campaign}` },
+  ].filter(Boolean) as { icon: string; text: string }[];
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
+    <div className="max-w-4xl">
       <div className="min-w-0 space-y-4">
         <Card className="p-0 anim-in">
           <div className="px-4 pt-4 sm:px-6 sm:pt-5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-semibold text-muted tabular">{remaining === 1 ? 'Last one' : `${remaining} left`}</span>
+              <span className="pr-1 text-xs font-semibold text-muted tabular">{remaining === 1 ? 'Last one' : `${remaining} left`}</span>
+              <WaitTag r={r} />
               <PriorityPill r={r} />
-              <Pill>{r.client}</Pill>
-              {r.kind === 'followup' && <Pill tone="info">Follow-up {r.followup}</Pill>}
-              <HomePill r={r} />
-              {r.error && <Pill tone="bad" icon="alert">Not sent last time</Pill>}
-              <span className={cx('text-xs', waitedLong ? 'font-semibold text-warn' : 'text-muted')}>waiting {timeAgo(r.at).replace(/ ago$/, '') || 'a moment'}</span>
+              <Tag kind="info">{r.client}</Tag>
+              <FlagTags r={r} />
             </div>
-            <h2 className="mt-2 break-words text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</h2>
-            <div className="mt-1 break-words text-sm text-muted [overflow-wrap:anywhere]">
-              {[r.email, t?.ourInbox?.email && `to our inbox ${t.ourInbox.email}`, r.campaign && `campaign ${r.campaign}`].filter(Boolean).join(' · ')}
-            </div>
-            <div className="mt-3"><RulesLine s={t?.settings} owner={owner} /></div>
+            <h2 className="mt-3 break-words text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</h2>
+            {where.length > 0 && (
+              <ul className="mt-2.5 flex flex-col gap-1.5 text-sm leading-relaxed text-muted sm:flex-row sm:flex-wrap sm:gap-x-5">
+                {where.map((x) => <li key={x.icon} className="flex min-w-0 items-start gap-1.5"><Icon name={x.icon} size={15} className="mt-[3px] shrink-0 text-faint" /><span className="min-w-0 break-words [overflow-wrap:anywhere]">{x.text}</span></li>)}
+              </ul>
+            )}
           </div>
           <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-5"><SummaryBox r={r} /></div>
         </Card>
@@ -273,36 +282,7 @@ function QueueItem({ r, owner, remaining, next, onSent, onSkip, onLater, onGone,
         )}
       </div>
 
-      <aside className="min-w-0 space-y-4">
-        <Card className="p-4">
-          <h3 className="mb-2 text-sm font-semibold text-fg">Up next</h3>
-          {next.length ? (
-            <ol className="space-y-1">
-              {next.slice(0, 6).map((x) => (
-                <li key={x.id}>
-                  <button onClick={() => onPick(x.id)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-hover">
-                    <span className={cx('h-2 w-2 shrink-0 rounded-full', x.priority === 1 ? 'bg-accent' : x.priority === 2 ? 'bg-info' : x.priority === 3 ? 'bg-warn' : 'bg-line-strong')} />
-                    <span className="min-w-0 flex-1 truncate"><span className="font-medium text-fg">{x.prospect}</span><span className="text-muted"> · {x.client}</span></span>
-                    <span className="tabular shrink-0 text-xs text-muted">{timeAgo(x.at).replace(/ ago$/, '')}</span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          ) : <p className="text-sm text-muted">This is the last one.</p>}
-          {next.length > 6 && <p className="mt-1 px-2 text-xs text-muted">+ {next.length - 6} more</p>}
-        </Card>
-        <Card className="p-4 text-sm">
-          <h3 className="mb-1.5 font-semibold text-fg">How it works</h3>
-          <ul className="space-y-1.5 text-fg-2">
-            <li><b>Send</b>: Echo's reply goes out within a minute, from the right inbox.</li>
-            <li><b>Edit &amp; send</b>: change the words in the box, then Send.</li>
-            <li><b>Skip</b>: no reply is sent. 6 seconds to undo.</li>
-            <li><b>Later</b>: moves it to the end of the line.</li>
-            <li><b>Rewrite</b>: tell Echo what to change; the new version lands in the box. Nothing is sent by it.</li>
-          </ul>
-        </Card>
-        <Button icon="external" onClick={() => go(`thread/${r.id}`)} className="w-full">Open full details</Button>
-      </aside>
+      <div className="mt-4 flex justify-center"><Button icon="external" onClick={() => go(`thread/${r.id}`)} className="min-h-10 px-3 text-sm">Open full details</Button></div>
     </div>
   );
 }

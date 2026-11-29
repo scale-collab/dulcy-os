@@ -61,7 +61,7 @@ function WonSyncRow({ w }: { w: WonSync }) {
               <div className="font-semibold text-fg">{x.leadName}<span className="font-normal text-muted"> · won in Close{x.wonDate ? ` ${slashDate(x.wonDate)}` : ''}, not marked Won in Sales Data</span></div>
               <div className="mt-0.5 break-words text-fg-2">{x.note}</div>
               {x.closeUrl && <a href={x.closeUrl} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex min-h-9 items-center text-sm font-medium text-accent-ink underline-offset-2 hover:underline">Open in Close</a>}
-              <FixItButton agent={x.fix.agent} title={x.fix.title} detail={x.fix.detail} className="pt-1.5" />
+              <FixItButton agent={x.fix.agent} title={x.fix.title} detail={x.fix.detail} queued={x.fix.queued} className="pt-1.5" />
             </li>
           ))}
         </ul>
