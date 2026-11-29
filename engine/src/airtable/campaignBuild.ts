@@ -17,6 +17,7 @@ import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { campaignSettings, outputCopy, readSequence, sendingLimits } from '../campaign/airtableCopy.js';
+import { senderCap } from '../campaign/rules.js';
 
 export const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 export const EMAIL_ACCOUNTS = 'tblMSOBJ0wMgxSg4l';
@@ -50,6 +51,25 @@ export function splitSenders(total: number, generic: number, direct: number) {
     return { generic: total - d, direct: d };
   }
   return { generic: generic > 0 ? total : 0, direct: direct > 0 ? total : 0 };
+}
+
+/**
+ * Sender limit at press time (same rule the campaign.build job enforces): no output may get more
+ * inboxes than its leads can keep busy. Checked before child records or jobs are made, so a
+ * too-big inbox selection is a plain message on the list, not a failed engine job.
+ */
+export function checkSenderCaps(split: { generic: number; direct: number }, leads: { generic: number; direct: number }, daysBetween: number, dailyLimit: number) {
+  const over: string[] = [];
+  let maxTotal = 0;
+  for (const t of ['generic', 'direct'] as const) {
+    if (!split[t]) continue;
+    const cap = senderCap(leads[t], daysBetween, dailyLimit);
+    maxTotal += cap;
+    if (split[t] > cap) over.push(`${t}: ${split[t]} inboxes for ${leads[t]} leads, at most ${cap}`);
+  }
+  if (over.length) {
+    throw new BuildInputError(`too many inboxes selected (${over.join('; ')}); select at most ${maxTotal} inbox${maxTotal === 1 ? '' : 'es'} in the campaign's Email Accounts, then press Build Campaign again`);
+  }
 }
 
 /** Days of sending and sequence steps behind a campaign's lead goal (Alex, 2026-11-23). */
@@ -116,6 +136,7 @@ export async function planBuild(db: Db, at: AirtableClient, listId: string, list
   const dailyLimit = limits[Math.floor(limits.length / 2)];
 
   const split = splitSenders(senderIds.length, generic, direct);
+  checkSenderCaps(split, { generic, direct }, Number(settings.daysBetween ?? 2) || 2, dailyLimit);
   for (const n of [split.generic, split.direct]) if (n) {
     try { sendingLimits(n, dailyLimit, settings.maxEmailsPerDay, settings.maxNewLeadsPerDay); } catch (e) { throw new BuildInputError((e as Error).message); }
   }

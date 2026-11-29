@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { campaignSettings, outputCopy, readSequence, sendingLimits } from '../src/campaign/airtableCopy.js';
-import { splitSenders } from '../src/airtable/campaignBuild.js';
+import { checkSenderCaps, splitSenders } from '../src/airtable/campaignBuild.js';
 import { validateCopy } from '../src/campaign/rules.js';
 
 const SIG = '--\n{Best regards|Kind regards|Warm regards|Sincerely|Thank you|Thanks|Yours truly|With best wishes|Best wishes|Warm wishes},\n{SENDER_FULL_NAME}\nFounder, Dulcy';
@@ -88,4 +88,11 @@ test('daily limits: a value copied from a bigger campaign is lowered to what the
   assert.deepEqual(sendingLimits(7, 15, 2325, 775), { max_emails_per_day: 105, max_new_leads_per_day: 105 });
   assert.deepEqual(sendingLimits(7, 15, 2325, null), { max_emails_per_day: 105, max_new_leads_per_day: 84 });
   assert.deepEqual(sendingLimits(10, 15, 5000, 60), { max_emails_per_day: 150, max_new_leads_per_day: 60 });
+});
+
+test('Build Campaign: too many inboxes for the leads is refused at press time', () => {
+  // 401 direct leads, 2 days between, 15/day: at most 14 inboxes (same rule as campaign.build).
+  assert.throws(() => checkSenderCaps({ generic: 0, direct: 105 }, { generic: 0, direct: 401 }, 2, 15), /direct: 105 inboxes for 401 leads, at most 14\); select at most 14 inboxes/);
+  assert.doesNotThrow(() => checkSenderCaps({ generic: 0, direct: 14 }, { generic: 0, direct: 401 }, 2, 15));
+  assert.throws(() => checkSenderCaps({ generic: 50, direct: 55 }, { generic: 300, direct: 401 }, 2, 15), /generic: 50 inboxes for 300 leads, at most 10; direct: 55 inboxes for 401 leads, at most 14\); select at most 24 inboxes/);
 });

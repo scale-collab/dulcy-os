@@ -452,7 +452,7 @@ test('top-up rule enforced: interested under 15% of replies stops it (nothing up
 
 test('Build Campaign pressed on the campaign: the same build jobs as the Lead List press; result shown on the campaign', { skip }, async () => {
   await db.query(`INSERT INTO lead_list_sheets (list_id, kind, sheet_id, tab) VALUES ($1,'companies','sheetMed','Engine Companies')`, [LIST]);
-  Object.assign(fake.tables[LEAD_LISTS][LIST], { fldepbn71awSjmZPV: [CAMP], fld8nrebRFL0O8kgj: 'Ready', [F.finalDirect]: 3, [F.finalGeneric]: 0 });
+  Object.assign(fake.tables[LEAD_LISTS][LIST], { fldepbn71awSjmZPV: [CAMP], fld8nrebRFL0O8kgj: 'Ready', [F.finalDirect]: 60, [F.finalGeneric]: 0 });
   Object.assign(camp(), { [C['Campaign Status']]: 'Spintax Generated', [C.ID]: null, [C['EmailBison Direct Campaign ID']]: null });
   press('Build Campaign');
   assert.equal(await pollCampaignActions(db, cfg({ liveStages: ['campaign.build'] }), at()), 1);
