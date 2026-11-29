@@ -184,6 +184,9 @@ test('chat files: only the owner uploads and downloads; members, the client port
   assert.equal((await upload(josh, 'photo.png', PNG)).status, 403, 'member');
   assert.equal((await upload(client, 'photo.png', PNG)).status, 403, 'client portal login');
   assert.equal((await upload('', 'photo.png', PNG)).status, 401, 'no login');
+  const lim = await call('GET', '/hq/api/chat/files/limits', { cookie: alex });
+  assert.deepEqual([lim.status, lim.body.maxBytes, lim.body.perMessage], [200, 512 * 1024, 5]);
+  assert.equal((await call('GET', '/hq/api/chat/files/limits', { cookie: josh })).status, 403);
   // Download: owner only, with Content-Disposition and the sniffed type.
   const dl = await call('GET', `/hq/api/chat/files/${id}`, { cookie: alex });
   assert.equal(dl.status, 200); assert.equal(dl.raw.equals(PNG), true);
