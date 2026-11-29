@@ -24,8 +24,9 @@ export function subscribeLive(fn: Listener): () => void { listeners.add(fn); ret
 export const liveListeners = () => listeners.size;
 
 /** Drop this cache whenever its topic changes (hq/live.ts registers HQ's caches once). */
-export function registerLiveCache(topic: LiveTopic, reset: () => void): void {
+export function registerLiveCache(topic: LiveTopic, reset: () => void): () => void {
   const s = caches.get(topic) ?? new Set(); s.add(reset); caches.set(topic, s);
+  return () => { s.delete(reset); };
 }
 
 /** Only Airtable record ids travel with an event (anything else is dropped). */

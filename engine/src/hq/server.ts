@@ -97,6 +97,8 @@ import { deployPageLook, deployView } from './deployNeeded.js';
 
 export interface HqDeps {
   at?: HqAirtable; chatModel?: ChatModel; fetchImpl?: typeof fetch; webDir?: string;
+  /** Keep HQ Today warm in the background (TODAY_REFRESH_MIN). Default: on with the real Airtable client, off with a fake one (tests opt in). */
+  todayRefresh?: boolean;
   // Batch 2: read-only money sources for the owner's Clients screen (fakes in tests).
   sheets?: Pick<SheetsClient, 'tab'> & Partial<Pick<SheetsClient, 'writeRanges' | 'batchUpdate' | 'meta'>>; xero?: Pick<XeroClient, 'get' | 'pages'>;
   /** Round 4: EmailBison workspace totals for a custom range (fake in tests). */
@@ -265,6 +267,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const voice: VoiceProvider = deps.voice ?? voiceProvider(cfg, deps.fetchImpl);
   registerHqCaches();
   const todayView = createTodayView({ db, at, stats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), reports: (owner) => reports(db, owner, null, 8), extras: needExtras(db, at, cfg) });
+  // Today never waits on Airtable (2026-11-29): its copies are re-read in the background while an owner uses HQ.
+  if (at && (deps.todayRefresh ?? !deps.at)) todayView.startRefresher(cfg.todayRefreshMin * 60_000);
 
   return async function handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
     const host = hostOf(req);
@@ -385,6 +389,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (onPortalHost && user.role !== 'client') { json(res, 403, { error: 'Dulcy team logins sign in at HQ.', redirect: `${cfg.hqPublicUrl}/` }); return true; }
       if (PUBLIC.has(p)) { json(res, 405, { error: 'method not allowed' }); return true; }
       const owner = user.role === 'owner';
+      if (owner && !viewing) todayView.seen(user);
       // Money needs Google sign-in (MONEY_REQUIRES_GOOGLE, 2026-11-28): an owner whose session did not come
       // from Google gets 403 on every money route, and Clients without the money. Members keep their own 403s.
       const lock = owner ? moneyLock(cfg, user) : null;

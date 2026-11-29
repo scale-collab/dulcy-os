@@ -25,6 +25,7 @@ import { catchUpEveryMin } from './agents/echoCatchUp.js';
 import { kick, registerLoop } from './instant/kick.js';
 import { trigger } from './instant/trigger.js';
 import { publish } from './instant/live.js';
+import { nudgeToday } from './hq/todayView.js';
 import { externalWaitPrint, waitsChanged } from './agents/campaignPlan.js';
 
 /**
@@ -64,6 +65,8 @@ export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, st
   const touched: string[] = [];
   const r: { queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string; signed?: string } = await bridgeTick(db, cfg, at, touched);
   if (r.queued || r.wrote || r.tam) publish(['leadlist', 'campaign'], { ids: r.queued ? [] : touched });
+  // HQ Today's warm copy: read again soon (debounced, at most once a minute; hq/todayView.ts).
+  if (r.queued || r.wrote || r.tam) nudgeToday();
   // New-client onboarding (2026-11-29): n8n writes the quote on Atlas's purchase request; the card updates within 30 s.
   if (onboardingIsOn(cfg)) {
     try {
