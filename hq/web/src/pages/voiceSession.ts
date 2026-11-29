@@ -117,6 +117,17 @@ export function applyAudioRoute(route: AudioRoute): boolean {
   if (!s) return false;
   try { if (s.type !== SESSION_TYPE[route]) s.type = SESSION_TYPE[route]; return true; } catch { return false; }
 }
+/** Set the route again even when the type already reads right. Alex 2026-11-29: the call showed Phone but
+ *  started on the loudspeaker, and tapping Speaker then Phone fixed it. Opening the mic makes iOS rebuild the
+ *  page's audio on its loudspeaker default while `type` still reads 'play-and-record', so a plain set changes
+ *  nothing. Flipping the type through 'auto' does what the two taps did. Used once, after the mic opens and
+ *  before the greeting plays, so no running sound is moved. */
+export function reapplyAudioRoute(route: AudioRoute): boolean {
+  const s = audioSession();
+  if (!s) return false;
+  if (route !== 'phone') return applyAudioRoute(route);
+  try { s.type = SESSION_TYPE.speaker; s.type = SESSION_TYPE.phone; return true; } catch { return applyAudioRoute(route); }
+}
 const ROUTE_KEY = 'hq.voice.route';
 /** The last choice on this device (default Speaker, the old behaviour). */
 export function savedAudioRoute(): AudioRoute { try { return localStorage.getItem(ROUTE_KEY) === 'phone' ? 'phone' : 'speaker'; } catch { return 'speaker'; } }
@@ -386,6 +397,8 @@ export class VoiceSession {
       this.end(); return;
     }
     if (this.ended) { this.stopTracks(); return; }
+    // The mic just opened: iOS may have put the call back on the loudspeaker. Set Phone again, before any sound.
+    reapplyAudioRoute(this.route);
     navigator.mediaDevices.addEventListener?.('devicechange', this.onDevices);
     void this.checkHeadphones();
     await this.resumeSoon();
