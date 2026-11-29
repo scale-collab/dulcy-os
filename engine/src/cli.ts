@@ -157,6 +157,7 @@ async function main() {
         const r = await T.upsertAgentTask(db, {
           agent: opt('agent') ?? '', key: opt('key') ?? '', title: opt('title') ?? '', note: opt('note'), due: opt('due'), link: opt('link'), client: opt('client'),
           status: opt('status') as never, priority: opt('priority') as never,
+          ...(rest.includes('--no-steps') ? { progress: null } : opt('step') !== undefined || opt('total') !== undefined ? { progress: { step: Number(opt('step')), total: Number(opt('total')), label: opt('step-label') } } : {}),
         });
         if ('error' in r) throw new Error(r.error);
         console.log(`${r.created ? 'Opened' : r.changed ? 'Updated' : 'Unchanged'}: task ${r.id} (${r.status})`);
@@ -167,9 +168,9 @@ async function main() {
         const { agentByName } = await import('./hq/agents.js');
         const list = await T.listAgentTasks(db, { agent: a ? agentByName(a) ?? undefined : undefined });
         if (!list.length) console.log('No open agent tasks.');
-        for (const t of list) console.log(`${t.id}\t${t.agent}\t${t.status}${t.overdue ? ' (overdue)' : ''}${t.stalled ? ' (stalled)' : ''}\t${t.due ?? '-'}\t${t.title}\t${t.note}`);
+        for (const t of list) console.log(`${t.id}\t${t.agent}\t${t.status}${t.overdue ? ' (overdue)' : ''}${t.stalled ? ' (stalled)' : ''}\t${t.due ?? "-"}\t${t.title}\t${t.note}\t${t.progress.text}\t${t.eta.text}`);
       } else {
-        throw new Error('usage: agent-task upsert --agent=Riley --key=<key> --title="..." [--status=open|in_progress|waiting_alex|done] [--note="..."] [--due=YYYY-MM-DD] [--link=decisions/Fixes] [--client=...] [--priority=high|normal|low]\n       agent-task done --key=<key> [--note="..."]\n       agent-task list [--agent=Riley]');
+        throw new Error('usage: agent-task upsert --agent=Riley --key=<key> --title="..." [--status=open|in_progress|waiting_alex|done] [--note="..."] [--due=YYYY-MM-DD] [--link=decisions/Fixes] [--client=...] [--priority=high|normal|low] [--step=N --total=M [--step-label="..."] | --no-steps]\n       agent-task done --key=<key> [--note="..."]\n       agent-task list [--agent=Riley]');
       }
     } else if (cmd === 'verify') {
       const recordId = args[0];

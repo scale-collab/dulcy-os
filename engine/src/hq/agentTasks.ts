@@ -16,6 +16,8 @@ import { enqueue } from '../queue.js';
 import { AGENT_NAMES, OWNER_ONLY, agentByName, type AgentName } from './agents.js';
 import { cleanActionUrl } from './asks.js';
 import { addDays, nyDate } from './tasks.js';
+import { checkSteps, etaStats, etaView, progressView, taskKind, type EtaStats, type EtaView, type ProgressView, type TaskSteps } from './taskProgress.js';
+import { publish } from '../instant/live.js';
 
 export const TASK_STATUSES = ['open', 'in_progress', 'waiting_alex', 'done'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -52,6 +54,11 @@ export interface UpsertAgentTask {
   waitingUntil?: string | Date | null;
   /** The Airtable Decision this task waits on (waiting_alex). null clears it. */
   decision?: string | null;
+  /**
+   * Real steps (2026-11-29): {step, total, label?}, 0 ≤ step ≤ total ≤ 50. null clears them; left out keeps
+   * them (a done task reopened starts with none). Only real, known steps: never an invented share.
+   */
+  progress?: { step: number; total: number; label?: string } | null;
 }
 
 const oneLine = (x: unknown, max: number) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -89,17 +96,20 @@ export async function upsertAgentTask(db: Db, t: UpsertAgentTask): Promise<{ id:
   const note = t.note === undefined ? undefined : oneLine(t.note, 300);
   const job = t.job === undefined ? undefined : t.job && t.job.kind && t.job.recordId ? { kind: oneLine(t.job.kind, 80), recordId: oneLine(t.job.recordId, 200), input: t.job.input ?? {} } : null;
   const decision = t.decision === undefined ? undefined : t.decision && /^rec[A-Za-z0-9]{14}$/.test(t.decision) ? t.decision : null;
+  let steps: TaskSteps | null | undefined;
+  if (t.progress !== undefined) { const c = checkSteps(t.progress); if (c && 'error' in c) return { error: c.error }; steps = c; }
 
   const old = (await db.query(`SELECT *, to_char(due_date,'YYYY-MM-DD') AS due_ymd FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0];
   if (!old) {
     const status = t.status ?? 'open';
     const r = await db.query(
-      `INSERT INTO hq_agent_tasks (agent, title, due_date, status, client, link, notes, source_key, progress_note, priority, job_kind, job_record, job_input, waiting_until, decision_rec, done_at, done_note)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $4='done' THEN now() END, CASE WHEN $4='done' THEN $9 END)
+      `INSERT INTO hq_agent_tasks (agent, title, due_date, status, client, link, notes, source_key, progress_note, priority, job_kind, job_record, job_input, waiting_until, decision_rec, done_at, done_note, progress_step, progress_total, progress_label)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $4='done' THEN now() END, CASE WHEN $4='done' THEN $9 END, $16, $17, $18)
        ON CONFLICT (source_key) DO NOTHING RETURNING id`,
       [agent, title, due ?? null, status, oneLine(t.client, 120), link ?? null, String(t.details ?? '').slice(0, 2000), key, note ?? '', t.priority ?? 'normal',
-        job?.kind ?? null, job?.recordId ?? null, job ? JSON.stringify(job.input) : null, iso(t.waitingUntil) ?? null, decision ?? null]);
-    if (r.rows[0]) return { id: Number(r.rows[0].id), created: true, changed: true, status };
+        job?.kind ?? null, job?.recordId ?? null, job ? JSON.stringify(job.input) : null, iso(t.waitingUntil) ?? null, decision ?? null,
+        steps?.step ?? null, steps?.total ?? null, steps ? steps.label || null : null]);
+    if (r.rows[0]) { told(agent); return { id: Number(r.rows[0].id), created: true, changed: true, status }; }
     return upsertAgentTask(db, t); // someone else inserted it a moment ago: update that one
   }
   const next = {
@@ -108,7 +118,12 @@ export async function upsertAgentTask(db: Db, t: UpsertAgentTask): Promise<{ id:
     link: link === undefined ? (old.link ?? null) : link,
   };
   const oldDue = old.due_ymd ?? null;
-  const changed = next.title !== old.title || next.status !== old.status || next.note !== String(old.progress_note ?? '') || next.due !== oldDue || (next.link ?? null) !== (old.link ?? null);
+  // A done task given another status is a new round of work: it starts now, without the old steps.
+  const reopened = old.status === 'done' && next.status !== 'done';
+  const oldSteps: TaskSteps | null = old.progress_total ? { step: Number(old.progress_step), total: Number(old.progress_total), label: String(old.progress_label ?? '') } : null;
+  const nextSteps: TaskSteps | null = steps !== undefined ? steps : reopened ? null : oldSteps;
+  const stepsChanged = (nextSteps?.step ?? null) !== (oldSteps?.step ?? null) || (nextSteps?.total ?? null) !== (oldSteps?.total ?? null) || (nextSteps?.label || '') !== (oldSteps?.label || '');
+  const changed = next.title !== old.title || next.status !== old.status || next.note !== String(old.progress_note ?? '') || next.due !== oldDue || (next.link ?? null) !== (old.link ?? null) || stepsChanged;
   await db.query(
     `UPDATE hq_agent_tasks SET title=$2, status=$3, progress_note=$4, due_date=$5, link=$6,
        client=COALESCE($7, client), priority=COALESCE($8, priority), notes=COALESCE($9, notes),
@@ -117,14 +132,23 @@ export async function upsertAgentTask(db: Db, t: UpsertAgentTask): Promise<{ id:
        decision_rec=CASE WHEN $16 THEN $17 ELSE decision_rec END,
        done_at=CASE WHEN $3='done' THEN COALESCE(CASE WHEN status='done' THEN done_at END, now()) ELSE NULL END,
        done_note=CASE WHEN $3='done' THEN $4 ELSE NULL END,
-       updated_at=CASE WHEN $18 THEN now() ELSE updated_at END
+       updated_at=CASE WHEN $18 THEN now() ELSE updated_at END,
+       progress_step=$19, progress_total=$20, progress_label=$21,
+       started_at=CASE WHEN $22 THEN now() ELSE started_at END
      WHERE id=$1`,
     [old.id, next.title, next.status, next.note, next.due, next.link,
       t.client === undefined ? null : oneLine(t.client, 120), t.priority ?? null, t.details === undefined ? null : String(t.details).slice(0, 2000),
       job !== undefined, job?.kind ?? null, job?.recordId ?? null, job ? JSON.stringify(job.input) : null,
       t.waitingUntil !== undefined, iso(t.waitingUntil) ?? null,
-      decision !== undefined, decision ?? null, changed]);
+      decision !== undefined, decision ?? null, changed,
+      nextSteps?.step ?? null, nextSteps?.total ?? null, nextSteps ? nextSteps.label || null : null, reopened]);
+  if (changed) told(agent);
   return { id: Number(old.id), created: false, changed, status: next.status };
+}
+
+/** A task moved: the open HQ pages (Team, the agent's page, Needs you) reload at once. Never throws. */
+function told(agent: string): void {
+  try { publish(['team', 'needs'], { ownerOnly: OWNER_ONLY.includes(agent) }); } catch { /* a page that could not be told never fails the task */ }
 }
 
 /** Close the task with this key (done + a note). False when there is no such open task. */
@@ -160,16 +184,28 @@ export interface AgentTaskRow {
   id: number; key: string; agent: string; title: string; due: string | null; status: TaskStatus; client: string; note: string; notes: string;
   link: string | null; priority: TaskPriority; created: string; updated: string; done: string | null;
   jobKind: string | null; waitingUntil: string | null; decision: string | null; requeues: number;
+  /** When this round of work began (created, or reopened after done). */
+  started: string;
+  /** The task key's prefix ("fixit", "plan", "bounce"): what the estimate compares with. */
+  kind: string;
+  step: number | null; total: number | null; label: string | null;
 }
+/** The bar and the estimate line (2026-11-29): from real steps or the stage, and the agent's own history. */
+export interface TaskProgress { progress: ProgressView; eta: EtaView }
 export interface TaskFlags { overdue: boolean; stalled: boolean; daysLate: number; daysQuiet: number }
-export type AgentTask = AgentTaskRow & TaskFlags;
+export type AgentTask = AgentTaskRow & TaskFlags & TaskProgress;
 
 const toRow = (x: any): AgentTaskRow => ({
   id: Number(x.id), key: String(x.source_key ?? ''), agent: String(x.agent), title: String(x.title), due: x.due ?? null, status: x.status,
   client: String(x.client ?? ''), note: String(x.progress_note || ''), notes: String(x.notes ?? ''), link: x.link ?? null, priority: (x.priority ?? 'normal') as TaskPriority,
   created: new Date(x.created_at).toISOString(), updated: new Date(x.updated_at).toISOString(), done: x.done_at ? new Date(x.done_at).toISOString() : null,
   jobKind: x.job_kind ?? null, waitingUntil: x.waiting_until ? new Date(x.waiting_until).toISOString() : null, decision: x.decision_rec ?? null, requeues: Number(x.requeues ?? 0),
+  started: new Date(x.started_at ?? x.created_at).toISOString(), kind: taskKind(x.source_key),
+  step: x.progress_total ? Number(x.progress_step) : null, total: x.progress_total ? Number(x.progress_total) : null, label: x.progress_total ? (x.progress_label ?? '') : null,
 });
+/** A task with its flags, bar and estimate. Pure. */
+export const withProgress = (t: AgentTaskRow, stats: EtaStats, now: Date): AgentTask =>
+  ({ ...t, ...taskFlags(t, now), progress: progressView(t), eta: etaView(t, stats, now) });
 
 /** Overdue = due before today (New York); stalled = not done, no change for STALE_DAYS, not in a planned wait. Pure. */
 export function taskFlags(t: Pick<AgentTaskRow, 'status' | 'due' | 'updated' | 'waitingUntil'>, now = new Date()): TaskFlags {
@@ -190,7 +226,8 @@ export async function listAgentTasks(db: Db, opts: { agent?: AgentName; doneDays
      WHERE ($1::text IS NULL OR agent=$1) AND (status<>'done' OR ($2::int > 0 AND done_at > now() - ($2::int * interval '1 day')))
      ORDER BY status='done', CASE status WHEN 'waiting_alex' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, due_date NULLS LAST, updated_at, id LIMIT $3`,
     [opts.agent ?? null, Math.max(0, opts.doneDays ?? 0), Math.min(500, opts.limit ?? 200)]);
-  return r.rows.map(toRow).filter((t) => opts.owner !== false || !OWNER_ONLY.includes(t.agent)).map((t) => ({ ...t, ...taskFlags(t, now) }));
+  const stats = r.rows.length ? await etaStats(db, now) : new Map();
+  return r.rows.map(toRow).filter((t) => opts.owner !== false || !OWNER_ONLY.includes(t.agent)).map((t) => withProgress(t, stats, now));
 }
 
 export interface WorkSummary { agent: AgentName; open: number; inProgress: number; waitingAlex: number; overdue: number; stalled: number }
@@ -229,7 +266,7 @@ export async function checkStaleTasks(db: Db, cfg: Pick<Config, 'dryRun' | 'live
   const kinds = new Set(Object.keys(STAGES));
   const out: StaleLine[] = [];
   const raw = (await db.query(`SELECT *, to_char(due_date,'YYYY-MM-DD') AS due FROM hq_agent_tasks WHERE status<>'done' ORDER BY due_date NULLS LAST, updated_at, id`)).rows;
-  for (const t of staleTasks(raw.map(toRow).map((x) => ({ ...x, ...taskFlags(x, now) })))) {
+  for (const t of staleTasks(raw.map(toRow).map((x) => withProgress(x, new Map(), now)))) {
     const line: StaleLine = { taskId: t.id, agent: t.agent, title: t.title, why: staleWhy(t), action: 'flagged' };
     if (canRequeue(t, kinds)) {
       if (!opts.apply) line.action = 'would_requeue';

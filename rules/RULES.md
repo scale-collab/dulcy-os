@@ -252,6 +252,12 @@ Format: `- [date] rule. (why / source)`
 - **Owners:** campaigns, bounce checks and inbox rests → Atlas (matches Decisions and the Activity Log). Riley stays systems-only.
 - **Why:** Alex: "it all gets sent to my project management, it's a little too much… the task should be assigned to them, and we could see and ask for progress." And: "I need this to be very autonomous."
 
+## Task progress bars and estimates (Alex, 2026-11-29)
+- **Rule:** every agent task in HQ shows a progress bar and an estimated completion time. The bar fills **only from real data**: the task's real steps ("Step 3 of 5 · <label>") when the agent knows them, otherwise the status stage (Not started → In progress → Waiting on you → Done). **Never an invented percentage**, and no percentage number anywhere.
+- **Estimate:** only from the agent's own history: the median time of its done tasks of the same kind (task key before the first ":") in the last 90 days, else all its done tasks; at least 3, otherwise "No estimate yet". Past it: "Taking longer than usual"; a planned wait says "Waiting until <time>"; waiting on Alex is not flagged as late.
+- **Agent routines move their own tasks** with the signed 72-hour update link in each start (status, steps, a one-line note only; 30 updates per task per hour); a task still "Not started" 30 minutes after its start is re-sent once.
+- **Why:** Alex: "Can we start a small like estimated completion time and a progress bar that fills as it progresses for all agents." The no-invented-percentages rule (CLAUDE.md non-negotiable 6) stands. Riley's routine was started 5 times and its tasks still read "Not started" because a routine could not reach HQ. How it works: `engine/GUIDE.md` → "Task progress and estimates".
+
 ## Agents may commit and push their own fixes (Alex, 2026-11-26)
 - **Rule:** agents (Riley's scheduled runs included) may `git add`, `git commit` and push to their own `claude/...` branches. Allowed in `.claude/settings.json`.
 - **Still needs Alex:** merging to `main` and deploying stay with Alex or the main session after tests pass; live system changes (n8n, Make, Airtable automations) still need Alex's ✅ until he says fix freely.

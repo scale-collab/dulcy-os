@@ -6,6 +6,7 @@ import { startAirtableBridge, startDecisions, startScheduler } from './scheduler
 import { startPushLoop } from './hq/pushWatch.js';
 import { startUrgentLoop } from './hq/urgentCalls.js';
 import { startAgentFires } from './agents/fire.js';
+import { startTaskListener } from './instant/taskNotify.js';
 import { refreshHookSecrets, startHookSecretRefresh } from './instant/secrets.js';
 import { moneyGoogleWarning } from './hq/auth.js';
 
@@ -35,6 +36,8 @@ startPushLoop(db, cfg, stop.signal);
 startUrgentLoop(db, cfg, stop.signal);
 // Agents start instantly: sends the routine starts that waited out their 2-minute window (or a 429).
 startAgentFires(db, cfg, stop.signal);
+// HQ task changes (also from the agent-task CLI) move the open Team pages at once (progress bars).
+startTaskListener(cfg.databaseUrl, stop.signal);
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, async () => {

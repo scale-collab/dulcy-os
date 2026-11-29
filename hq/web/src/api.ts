@@ -78,7 +78,16 @@ export interface AgentTask {
   /** One line: where it is now. */
   note: string; link: string | null; priority: 'high' | 'normal' | 'low'; created: string; updated: string; done: string | null;
   overdue: boolean; stalled: boolean; daysLate: number; daysQuiet: number;
+  /** Task progress and estimates (2026-11-29). The bar fills from real steps or the status stage, never an invented share. */
+  started?: string;
+  progress?: TaskProgressView;
+  eta?: TaskEta;
 }
+export type TaskProgressView =
+  | { mode: 'steps'; step: number; total: number; label: string; filled: number; of: number; text: string }
+  | { mode: 'stage'; stage: AgentTaskStatus; filled: number; of: number; text: string };
+/** "Usually ~2 h · expected by 4:30 PM ET", "No estimate yet", "Taking longer than usual (usually ~2 h)", "Done in 1 h 20 m". */
+export interface TaskEta { text: string; tone: 'muted' | 'warn' | 'good'; late: boolean; medianMs: number | null; samples: number; basis: 'kind' | 'agent' | null; expectedAt: string | null }
 export interface ChatMessage { id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number }[]; created: string }
 export type Light = 'red' | 'yellow' | 'green' | 'inactive';
 export interface ClientCampaign { id: string; name: string; progress: number; bounce: number; sent: number; interested: number; perThousand: number | null; flag: 'pause' | 'watch' | null; next: boolean; planExists: boolean }

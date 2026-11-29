@@ -49,7 +49,7 @@ export function topicsForPath(p: string): LiveTopic[] {
   if (s('/hq/api/inbox')) return ['inbox', 'decisions', 'needs', 'today'];
   if (s('/hq/api/campaigns')) return ['campaign', 'leadlist', 'needs', 'decisions'];
   if (s('/hq/api/content')) return ['content'];
-  if (s('/hq/api/tasks') || s('/hq/api/needs') || s('/hq/api/asks') || s('/hq/api/fix-it') || s('/hq/api/agents')) return ['needs', 'team', 'today'];
+  if (s('/hq/api/tasks') || s('/hq/api/needs') || s('/hq/api/asks') || s('/hq/api/fix-it') || s('/hq/api/agents') || s('/hq/api/agent-tasks')) return ['needs', 'team', 'today'];
   if (s('/hq/api/deliverability')) return ['deliverability'];
   if (s('/hq/api/clients')) return ['clients'];
   if (s('/hq/api/sales')) return ['sales'];
