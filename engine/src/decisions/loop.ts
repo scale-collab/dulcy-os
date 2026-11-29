@@ -20,8 +20,8 @@ const NO = new Set(['x', 'negative_squared_cross_mark', 'no_entry', 'no_entry_si
 const NAMES: Record<string, string> = { U070Z26377C: 'Alex', U0ADSEJ9SDR: 'Josh' };
 const ALEX = 'U070Z26377C';
 /** Cards only Alex's own ✅ approves (Josh's ❌ still stops them). */
-const ALEX_ONLY = new Set(['Email Free Campaign']);
-const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Apply Reply Settings': 'atlas.replier_apply' };
+const ALEX_ONLY = new Set(['Email Free Campaign', 'Approve Onboarding Purchase']);
+const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Apply Reply Settings': 'atlas.replier_apply', 'Approve Onboarding Purchase': 'atlas.onboard_approve' };
 const ALL = Object.values(DF);
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();
@@ -138,7 +138,11 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
       finished++;
       continue;
     }
-    const requestId = `decision:${r.id}`;
+    // A card an agent reopened for a new round (the Onboard card, 2026-11-29: same record, a new quote) has a round in its
+    // Action Input: each round is its own run. Every other card: one run per Decision, as before.
+    let round = 0;
+    try { round = Number(JSON.parse(text(r.fields[DF.actionInput]) || '{}')?.round) || 0; } catch { round = 0; }
+    const requestId = round > 1 ? `decision:${r.id}:r${round}` : `decision:${r.id}`;
     const job = (await db.query(`SELECT id, status, result, error FROM jobs WHERE request_id=$1`, [requestId])).rows[0];
     if (!job) {
       let input: Record<string, unknown>;

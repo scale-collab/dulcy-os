@@ -71,7 +71,7 @@ const money = (x: number) => `$${x.toFixed(2)}`;
 const STEP_FIELDS = [DPR.request, DPR.status, DPR.approve, DPR.quoteToday, DPR.client, DPR.count, DPR.quoteAt, DPR.orderId];
 
 /** POST /deliverability/buy (owner only, checked by the route). */
-export async function buyAction(at: HqAirtable, _db: Db, cfg: Pick<Config, 'airtableApiKey' | 'airtableBaseId' | 'airtableBaseUrl'>, body: any, by: string): Promise<{ status: number; body: Record<string, unknown> }> {
+export async function buyAction(at: HqAirtable, _db: Db, cfg: BuyCfg, body: any, by: string): Promise<BuyStepResult> {
   const p = parseBuy(body);
   if (!p.ok) return { status: 400, body: { error: p.error } };
   const r = p.req;
@@ -79,33 +79,64 @@ export async function buyAction(at: HqAirtable, _db: Db, cfg: Pick<Config, 'airt
     const ws = await at.list(WORKSPACES, `{Name}!=''`, ['Name', 'ID', 'Status', 'Client', 'Client Type'], 300, { byName: true });
     const w = workspaceFor(ws, r.client);
     if (!w) return { status: 404, body: { error: 'no active client with that name' } };
-    const inboxes = r.domains * BUY_LIMITS.inboxesPerDomain;
-    const title = `${w.name} - ${r.domains} domain${r.domains === 1 ? '' : 's'}, ${inboxes} inboxes (HQ, ${by}, ${md(nyDate(new Date()))})`.slice(0, 200);
-    const id = await at.create(PURCHASES, { [DPR.request]: title, [DPR.client]: [w.id], [DPR.count]: r.domains, [DPR.tlds]: r.tlds, [DPR.provider]: r.provider, [DPR.status]: 'Draft' });
-    await logActivity(cfg, { event: `Purchase request made in HQ: ${r.domains} domains / ${inboxes} inboxes for ${w.name}`, type: 'Waiting for approval', agent: 'Alex', details: `By ${by}. ${r.provider}, ${r.tlds.join(' ')}. Status Draft: nothing is bought. Next: Get a quote (no charge), then Approve.${r.note ? ` Note: ${r.note}` : ''}`, clientRecordIds: [w.id] }, at);
-    _resetDelivCache();
-    return { status: 200, body: { ok: true, id, status: 'Draft', summary: `${r.domains} domains, ${inboxes} inboxes for ${w.name}: saved as a Draft. Nothing is bought.` } };
+    const c = await createPurchaseRequest(at, cfg, w, r, hqActor(by));
+    return { status: 200, body: { ok: true, id: c.id, status: 'Draft', summary: `${r.domains} domains, ${c.inboxes} inboxes for ${w.name}: saved as a Draft. Nothing is bought.` } };
   }
-  const rec = await at.get(PURCHASES, r.id, STEP_FIELDS as unknown as string[]);
+  if (r.action === 'quote') return quotePurchaseRequest(at, cfg, r.id, hqActor(by));
+  // approve: Alex's ✅ for that exact quote.
+  return approvePurchaseRequest(at, cfg, r.id, r.total, hqActor(by));
+}
+
+type BuyCfg = Pick<Config, 'airtableApiKey' | 'airtableBaseId' | 'airtableBaseUrl'>;
+type BuyStepResult = { status: number; body: Record<string, unknown> };
+/** Who pressed it: Alex in HQ, or Atlas (new-client onboarding, 2026-11-29). Only the Activity Log line differs. */
+export interface BuyActor { by: string; agent: 'Alex' | 'Atlas'; via: string }
+const hqActor = (by: string): BuyActor => ({ by, agent: 'Alex', via: 'HQ' });
+const viaText = (who: BuyActor) => (who.agent === 'Atlas' ? ' by Atlas' : ' in HQ');
+
+/**
+ * Step 1, Buy: a new Domain Purchase Request with Status Draft (nothing runs on Draft). Shared by HQ Buy and
+ * Atlas's onboarding (agents/onboarding.ts): the SAME record the Airtable Buy screen makes.
+ */
+export async function createPurchaseRequest(at: HqAirtable, cfg: BuyCfg, ws: { id: string; name: string }, r: { domains: number; provider: string; tlds: string[]; note: string }, who: BuyActor): Promise<{ id: string; title: string; inboxes: number }> {
+  const inboxes = r.domains * BUY_LIMITS.inboxesPerDomain;
+  const title = `${ws.name} - ${r.domains} domain${r.domains === 1 ? '' : 's'}, ${inboxes} inboxes (${who.via}, ${who.by}, ${md(nyDate(new Date()))})`.slice(0, 200);
+  const id = await at.create(PURCHASES, { [DPR.request]: title, [DPR.client]: [ws.id], [DPR.count]: r.domains, [DPR.tlds]: r.tlds, [DPR.provider]: r.provider, [DPR.status]: 'Draft' });
+  await logActivity(cfg, { event: `Purchase request made${viaText(who)}: ${r.domains} domains / ${inboxes} inboxes for ${ws.name}`, type: 'Waiting for approval', agent: who.agent, details: `By ${who.by}. ${r.provider}, ${r.tlds.join(' ')}. Status Draft: nothing is bought. Next: Get a quote (no charge), then Approve.${r.note ? ` Note: ${r.note}` : ''}`, clientRecordIds: [ws.id] }, at);
+  _resetDelivCache();
+  return { id, title, inboxes };
+}
+
+/** Step 2, Quote (free): a Draft becomes "Generate Domains"; n8n picks the names and asks Cheap Inboxes for the price. */
+export async function quotePurchaseRequest(at: HqAirtable, cfg: BuyCfg, id: string, who: BuyActor): Promise<BuyStepResult> {
+  const rec = await at.get(PURCHASES, id, STEP_FIELDS as unknown as string[]);
+  if (!rec) return { status: 404, body: { error: 'no such purchase request' } };
+  const status = val(rec.fields[DPR.status]) || 'Draft';
+  const name = val(rec.fields[DPR.request]) || 'Purchase request';
+  if (status !== 'Draft') return { status: 409, body: { error: `only a Draft gets a new quote (this one is ${status})` } };
+  await at.update(PURCHASES, id, { [DPR.status]: 'Generate Domains', [DPR.error]: '' });
+  await logActivity(cfg, { event: `Quote asked${viaText(who)}: ${name}`.slice(0, 250), type: 'Info', agent: who.agent, details: `By ${who.by}. n8n picks the domains and asks Cheap Inboxes for a quote. No charge.` }, at);
+  _resetDelivCache();
+  return { status: 200, body: { ok: true, id, status: 'Generate Domains', summary: 'Quote asked: n8n picks the domains and gets the price. No charge.' } };
+}
+
+/**
+ * Step 3, Approve: ticks "Approve Purchase" for that exact quote (Alex's ✅). The request must be Ready for Approval,
+ * not approved yet, and its quote must equal `total` (the one Alex saw). The Airtable automation then has n8n buy.
+ */
+export async function approvePurchaseRequest(at: HqAirtable, cfg: BuyCfg, id: string, total: number | null, who: BuyActor): Promise<BuyStepResult> {
+  const rec = await at.get(PURCHASES, id, STEP_FIELDS as unknown as string[]);
   if (!rec) return { status: 404, body: { error: 'no such purchase request' } };
   const f = rec.fields;
   const status = val(f[DPR.status]) || 'Draft';
   const name = val(f[DPR.request]) || 'Purchase request';
-  if (r.action === 'quote') {
-    if (status !== 'Draft') return { status: 409, body: { error: `only a Draft gets a new quote (this one is ${status})` } };
-    await at.update(PURCHASES, r.id, { [DPR.status]: 'Generate Domains', [DPR.error]: '' });
-    await logActivity(cfg, { event: `Quote asked in HQ: ${name}`.slice(0, 250), type: 'Info', agent: 'Alex', details: `By ${by}. n8n picks the domains and asks Cheap Inboxes for a quote. No charge.` }, at);
-    _resetDelivCache();
-    return { status: 200, body: { ok: true, id: r.id, status: 'Generate Domains', summary: 'Quote asked: n8n picks the domains and gets the price. No charge.' } };
-  }
-  // approve: Alex's ✅ for that exact quote.
   const quote = Number(val(f[DPR.quoteToday]));
   if (status !== 'Ready for Approval') return { status: 409, body: { error: `only a request Ready for Approval can be approved (this one is ${status})` } };
   if (f[DPR.approve] === true) return { status: 409, body: { error: 'already approved' } };
   if (!val(f[DPR.quoteToday]) || !Number.isFinite(quote)) return { status: 409, body: { error: 'no quote on this request yet' } };
-  if (Math.abs(quote - (r.total ?? -1)) > 0.005) return { status: 409, body: { error: `the quote is now ${money(quote)}, not ${money(r.total ?? 0)}: look again before approving` } };
-  await at.update(PURCHASES, r.id, { [DPR.approve]: true });
-  await logActivity(cfg, { event: `Purchase approved in HQ: ${name} (${money(quote)} today)`.slice(0, 250), type: 'Approved', agent: 'Alex', details: `By ${by}. n8n places the Cheap Inboxes order in batches and adds the domains and inboxes to Airtable.` }, at);
+  if (total === null || !Number.isFinite(total) || Math.abs(quote - total) > 0.005) return { status: 409, body: { error: `the quote is now ${money(quote)}, not ${money(total ?? 0)}: look again before approving` } };
+  await at.update(PURCHASES, id, { [DPR.approve]: true });
+  await logActivity(cfg, { event: `Purchase approved${who.agent === 'Atlas' ? ' (onboarding card)' : ' in HQ'}: ${name} (${money(quote)} today)`.slice(0, 250), type: 'Approved', agent: who.agent, details: `By ${who.by}. n8n places the Cheap Inboxes order in batches and adds the domains and inboxes to Airtable.` }, at);
   _resetDelivCache();
-  return { status: 200, body: { ok: true, id: r.id, status: 'Approved', summary: `Approved: ${money(quote)} today. n8n places the order.` } };
+  return { status: 200, body: { ok: true, id, status: 'Approved', summary: `Approved: ${money(quote)} today. n8n places the order.` } };
 }

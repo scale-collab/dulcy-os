@@ -35,6 +35,9 @@ export const INSTANT_JOBS: InstantJob[] = [
   { key: 'atlas.tasks', recordId: 'atlas-tasks', sources: ['airtable', 'emailbison'], legacyEveryMin: () => 30, event: 'new campaign numbers (after each bounce check) or a campaign change in Airtable' },
   { key: 'ledger.check', recordId: 'ledger-check', sources: ['slack'], legacyEveryMin: (c) => c.ledgerCheckEveryMin, event: 'a purchase question posted in the Ledger check channel (Slack Events)' },
   { key: 'account.health', recordId: 'account-health', sources: ['n8n', 'airtable'], legacyEveryMin: (c) => c.accountHealthEveryMin, event: 'new placement test results (n8n "Check Results" or the Airtable automation)' },
+  // Alex 2026-11-29: Atlas runs new-client onboarding. A signing / payment / form event (Airtable or n8n), an HQ press,
+  // or the quote landing on the purchase request (the bridge's 30-second look) starts it; hourly backup sweep.
+  { key: 'atlas.onboard_prepare', recordId: 'atlas-onboard', sources: ['airtable', 'n8n'], legacyEveryMin: () => 60, event: 'a new client signed or paid, the onboarding form came in, the quote landed (Airtable / n8n / HQ), plus every hour' },
   { key: 'airtable.bridge', recordId: '', sources: ['airtable'], legacyEveryMin: (c) => c.airtablePollMs / 60_000, event: 'an Engine button pressed in Airtable (Lead List Center / Campaign Center), and every engine job step' },
   { key: 'decisions.loop', recordId: '', sources: ['slack', 'airtable'], all: true, legacyEveryMin: (c) => c.decisionsPollMs / 60_000, event: 'a ✅/❌ in Slack, a decision or Reply Queue button in Airtable, an HQ decision, a new decision card' },
 ];
@@ -69,3 +72,5 @@ export const coleIsOn = (c: Config) => c.coleOn && !!c.fathomApiKey;
 /** The reply check: on by default (report only until inbox.reconcile is in LIVE_STAGES), needs the EmailBison key and Airtable. */
 export const reconcileIsOn = (c: Config) => c.reconcileOn !== false && !!c.airtableApiKey && !!c.emailBisonKeys?.[c.bounceCheckKey];
 export const wonSyncIsOn = (c: Config) => !!c.closeApiKey && !!c.airtableApiKey && c.wonSyncEveryMin > 0;
+/** New-client onboarding (Alex 2026-11-29): ATLAS_ONBOARDING=on and Airtable connected. Card + purchase steps are dry runs unless in LIVE_STAGES. */
+export const onboardingIsOn = (c: Config) => !!c.atlasOnboardingOn && !!c.airtableApiKey;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, type AgentTask, type Client, type ClientCampaign, type ClientDetailResults, type InboxFilter, type User } from '../api';
+import { api, type AgentTask, type Client, type ClientCampaign, type ClientDetailResults, type InboxFilter, type OnboardingChecklist, type User } from '../api';
 import { Avatar, BackLink, Button, Card, cx, dueLabel, ErrorBox, go, Icon, Label, PageSkeleton, Pill, SectionHeader, timeAgo, usd } from '../ui';
 import { dealLine, HealthPill, InsightLines, num, pct1, WINDOW_LABEL } from './Clients';
 import { InboxPanel, INBOX_TABS } from './Inbox';
@@ -8,6 +8,7 @@ import { FixItButton } from '../fixIt';
 import { slashDate } from '../dates';
 import { useLive } from '../live';
 import { TaskProgress } from './AgentWork';
+import { OnboardingPanel } from './OnboardingPanel';
 
 interface Detail {
   client: Client;
@@ -15,6 +16,8 @@ interface Detail {
   tasks: AgentTask[];
   decisions: { id: string; title: string; agent: string; pile: string; created: string }[];
   results: ClientDetailResults;
+  /** Atlas's new-client onboarding checklist (null = none). */
+  onboardingChecklist?: OnboardingChecklist | null;
   readAt: string;
 }
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -84,6 +87,12 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
       {tab === 'inbox' ? (
         <div className="mt-5"><InboxPanel fixedClient={{ key: c.key, name: c.name }} tab={(INBOX_TABS.some((x) => x.key === sub) ? sub : 'all') as InboxFilter} owner={owner} client="" route={(t) => go(`clients/${id}/inbox/${t}`)} /></div>
       ) : <>
+      {(d.onboardingChecklist || (owner && c.active && !c.campaigns.length)) && (
+        <section className="mt-6">
+          <SectionHeader title="Onboarding" icon="list" right={<span className="text-xs text-muted">Atlas · read from Airtable, Close and EmailBison</span>} />
+          <OnboardingPanel wsRec={id} data={d.onboardingChecklist ?? null} owner={owner} reload={load} />
+        </section>
+      )}
       <section className="mt-6">
         <SectionHeader title="Results over time" icon="trendUp" right={<span className="text-xs text-muted">EmailBison</span>} />
         <ResultsOverTime d={d} />

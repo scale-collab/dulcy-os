@@ -13,7 +13,7 @@ function num(name: string, fallback: number, env: NodeJS.ProcessEnv = process.en
 export const HOOK_SOURCES = ['emailbison', 'n8n', 'make', 'airtable', 'slack', 'fathom', 'close'] as const;
 export type HookSource = (typeof HOOK_SOURCES)[number];
 /** The jobs and loops that now start on events; each keeps a slow backup sweep (<KEY>_BACKUP_EVERY_MIN, default 60 (Alex 2026-11-28: hourly), 0 = off). */
-export const INSTANT_KEYS = ['inbox.reconcile', 'sean.draft', 'bounce.check', 'riley.collect', 'cole.review', 'sales.won_sync', 'sienna.prep', 'campaign.pipeline', 'atlas.tasks', 'ledger.check', 'account.health', 'airtable.bridge', 'decisions.loop'] as const;
+export const INSTANT_KEYS = ['atlas.onboard_prepare', 'inbox.reconcile', 'sean.draft', 'bounce.check', 'riley.collect', 'cole.review', 'sales.won_sync', 'sienna.prep', 'campaign.pipeline', 'atlas.tasks', 'ledger.check', 'account.health', 'airtable.bridge', 'decisions.loop'] as const;
 export const backupEnvName = (key: string) => `${key.replace(/[._]/g, '_').toUpperCase()}_BACKUP_EVERY_MIN`;
 
 export interface Config {
@@ -111,6 +111,8 @@ export interface Config {
   atlasOn: boolean;
   /** Campaign creation (ATLAS_CAMPAIGNS=on): Atlas plans next campaigns every CAMPAIGN_PIPELINE_EVERY_MIN; at most CAMPAIGN_PLANS_MAX_OPEN at once. */
   atlasCampaignsOn: boolean;
+  /** New-client onboarding (ATLAS_ONBOARDING=on, Alex 2026-11-29): Atlas keeps one checklist + one "Onboard <client>" card per new client and holds the first campaign until the onboarding call info is in. */
+  atlasOnboardingOn: boolean;
   campaignPipelineEveryMin: number;
   campaignPlansMaxOpen: number;
   atlasHour: number;
@@ -434,6 +436,7 @@ export function loadConfig(env = process.env): Config {
     ledgerPrepWrite: (env.LEDGER_PREP_WRITE || 'off').toLowerCase() === 'on',
     atlasOn: (env.ATLAS || 'off').toLowerCase() === 'on',
     atlasCampaignsOn: (env.ATLAS_CAMPAIGNS || 'off').toLowerCase() === 'on',
+    atlasOnboardingOn: (env.ATLAS_ONBOARDING || 'off').toLowerCase() === 'on',
     campaignPipelineEveryMin: num('CAMPAIGN_PIPELINE_EVERY_MIN', 5, env),
     campaignPlansMaxOpen: num('CAMPAIGN_PLANS_MAX_OPEN', 2, env),
     atlasHour: num('ATLAS_HOUR', 9, env),

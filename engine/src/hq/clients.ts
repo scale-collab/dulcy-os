@@ -421,7 +421,10 @@ export async function clientDetail(at: HqAirtable, db: Db, id: string, canSeeMon
     },
     onboarding: { linked: !!onboardingId, answers: onboardingOut(onboarding, canSeeMoney) },
   };
-  return { client, activity, tasks, decisions, results, readAt: src.readAt };
+  // New-client onboarding (Atlas, 2026-11-29): the live checklist; the quote's price for the owner only.
+  const { onboardingView } = await import('../agents/onboarding.js');
+  const onboardingChecklist = await onboardingView(db, client.workspaces.map((w) => w.id), canSeeMoney).catch(() => null);
+  return { client, activity, tasks, decisions, results, onboardingChecklist, readAt: src.readAt };
 }
 
 /** The client's closed deals (Airtable "Client Closed Deals", linked to Emails rows of its workspaces). */
