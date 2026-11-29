@@ -16,6 +16,8 @@
 //   9. Round 2 (Alex 2026-11-27: "what must I do today as founder"): sales calls today (Sales Data,
 //      owner only) and clients at risk / needing a lot of attention (Clients health, owner only).
 //      Read through `extras` (the server passes the readers; both are cached), one line each.
+//  10. Deploy needed (owner only, Alex 2026-11-29): code merged on GitHub main that the server is not
+//      running yet (deployNeeded.ts), with what is in it and the command to copy. Gone after a deploy.
 // Members never get money, Ledger, Sienna, Riley's manual fixes or sign-ups (built server-side).
 // Order (Ada's rules, rankNeeds): importance (rank) first, then "Do now" before "When you can", then
 // money and client-facing, then the oldest. Items disappear when resolved; "Not now" hides an ask or
@@ -34,6 +36,7 @@ import { addDays, nyDate } from './tasks.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { ISSUES, IF } from '../agents/riley.js';
 import { val } from '../agents/emailsFields.js';
+import type { DeployView } from './deployNeeded.js';
 
 export type NeedGroup = 'now' | 'later';
 /**
@@ -41,7 +44,7 @@ export type NeedGroup = 'now' | 'later';
  * checkin = talk to an agent (failed runs, late or stuck tasks); task = an agent's task waiting on
  * Alex with no Decision behind it; handled = done or decided (Yesterday).
  */
-export type NeedKind = 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients';
+export type NeedKind = 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy';
 export type NeedDay = 'yesterday' | 'today' | 'tomorrow';
 export const isNeedDay = (x: unknown): x is NeedDay => x === 'yesterday' || x === 'today' || x === 'tomorrow';
 export interface NeedLink { label: string; href: string }
@@ -73,11 +76,13 @@ export interface NeedItem {
   outcome?: string;
   /** Yesterday: when it was handled. Tomorrow: when it comes back. */
   when?: string;
+  /** Deploy needed (owner only): what is merged on GitHub main and not running yet, and the command to copy. */
+  deploy?: DeployView;
 }
 export interface RileyIssue { id: string; title: string; why: string; fix: string; decision: string; seen: string }
 
 /** Importance per kind (Ada's order, lower first). */
-export const RANK = { decisions: 1, calls: 2, askHigh: 2, campaigns: 2, clients: 3, money: 3, issue: 4, task: 4, failed: 5, late: 6, ask: 6, signups: 7 } as const;
+export const RANK = { decisions: 1, calls: 2, askHigh: 2, campaigns: 2, clients: 3, money: 3, deploy: 4, issue: 4, task: 4, failed: 5, late: 6, ask: 6, signups: 7 } as const;
 
 /** The face for a pile (Yesterday's items). Unknown piles (renamed later) → Ada. */
 const PILE_FACE: Record<string, string> = { Replies: 'Echo', Campaigns: 'Atlas', Fixes: 'Riley', Money: 'Ledger', Sales: 'Cole', Content: 'Sienna' };
@@ -145,6 +150,8 @@ export interface NeedSources {
   failed?: FailedRuns[];
   /** Ledger's urgent money reports from the last 3 days (owner only). */
   moneyReports?: MoneyReport[];
+  /** Deploy needed (owner only): GitHub main has merged code the server is not running. */
+  deploy?: DeployView | null;
   now?: number;
 }
 
@@ -177,6 +184,19 @@ export function aggregateNeeds(s: NeedSources): NeedItem[] {
   const today = nyDate(new Date(now));
   const out: NeedItem[] = [];
   const base = { steps: '', link: null, canDone: false, canSnooze: false, money: false, clientFacing: false };
+
+  // Deploy needed (owner only, Alex 2026-11-29): merged on GitHub, not on the server yet. Gone after a deploy.
+  if (s.owner && s.deploy && s.deploy.changes > 0) {
+    const d = s.deploy;
+    out.push({
+      ...base, key: `deploy:${d.main || d.running}`, kind: 'deploy', group: 'now', agent: 'Deploy', icon: 'terminal', count: d.changes,
+      title: `Deploy needed: ${plural(d.changes, 'change', 'changes')} waiting`,
+      todo: 'Copy the command and run it on the server.',
+      why: `Merged on GitHub, but the server still runs ${d.running}, so these changes are not live yet.`,
+      steps: d.command, action: null, link: { label: 'See on GitHub', href: d.compareUrl },
+      at: d.since, rank: RANK.deploy, deploy: d,
+    });
+  }
 
   // 4. Riley's manual fixes (owner only). Their Decisions are covered by the issue card, not the Decisions line.
   const issueDecisions = new Set<string>();
@@ -489,7 +509,7 @@ export async function manualIssues(at: Pick<HqAirtable, 'list'>): Promise<RileyI
 
 /** Read every source and build the list. A source that fails is named in `errors`; the rest still shows. */
 /** Optional readers for the founder items (the server passes them; tests leave them out). */
-export interface NeedExtras { calls?: () => Promise<CallToday[]>; clients?: () => Promise<ClientRisk[]> }
+export interface NeedExtras { calls?: () => Promise<CallToday[]>; clients?: () => Promise<ClientRisk[]>; deploy?: () => Promise<DeployView | null> }
 export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; extras?: NeedExtras } = {}): Promise<{ items: NeedItem[]; errors: string[] }> {
   const owner = user.role === 'owner';
   const errors: string[] = [];
@@ -507,12 +527,14 @@ export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser
     soft('Agent runs', jobHealth(db), new Map()),
     owner ? soft('Ledger reports', urgentMoneyReports(db), []) : Promise.resolve([] as MoneyReport[]),
   ]);
-  const [calls, clients] = await Promise.all([
+  const [calls, clients, deploy] = await Promise.all([
     owner && pre.extras?.calls ? soft('Sales calls (Airtable)', pre.extras.calls(), [] as CallToday[]) : Promise.resolve([] as CallToday[]),
     owner && pre.extras?.clients ? soft('Client health (Airtable)', pre.extras.clients(), [] as ClientRisk[]) : Promise.resolve([] as ClientRisk[]),
+    // A deploy-state read problem never shows an error line: nothing is shown instead (never a false alarm).
+    owner && pre.extras?.deploy ? pre.extras.deploy().catch(() => null) : Promise.resolve(null),
   ]);
   const failed: FailedRuns[] = [...health].map(([agent, h]) => ({ agent, fails: h.openFails }));
-  return { items: aggregateNeeds({ owner, decisions, issues, signups, asks, quiet, tasks, failed, moneyReports, calls, clients }), errors };
+  return { items: aggregateNeeds({ owner, decisions, issues, signups, asks, quiet, tasks, failed, moneyReports, calls, clients, deploy }), errors };
 }
 
 /** Ledger's urgent reports from the last 3 days (owner only: the caller checks). */

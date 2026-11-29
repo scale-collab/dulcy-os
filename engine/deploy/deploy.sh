@@ -5,6 +5,10 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ -f .env ] || { echo "Missing engine/deploy/.env (copy .env.example first)"; exit 1; }
 git -C ../.. pull --ff-only
+# The commit this engine runs (HQ's "Deploy needed" compares it with GitHub main; /health shows it short).
+ENGINE_COMMIT="$(git -C ../.. rev-parse HEAD)"
+export ENGINE_COMMIT
+echo "Deploying commit ${ENGINE_COMMIT:0:7}"
 # Key files go in a private folder only the engine (container user 1000) can read.
 mkdir -p secrets
 if [ -f google-sa.json ]; then mv google-sa.json secrets/google-sa.json; fi

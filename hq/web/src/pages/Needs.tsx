@@ -10,6 +10,7 @@ import { slashDate } from '../dates';
 import { FixItButton } from '../fixIt';
 import { Avatar, Button, cx, Empty, ErrorBox, go, Icon, IconButton, Label, Markdown, PageSkeleton, PageTitle, Pill, setCount, timeAgo, useRoute } from '../ui';
 import { useLive } from '../live';
+import { DeployDetails } from '../deploy';
 
 interface NeedsData { day?: NeedDay; date?: string; items: TodoItem[]; counts: NeedCounts; errors: string[] }
 const DAYS: NeedDay[] = ['yesterday', 'today', 'tomorrow'];
@@ -215,6 +216,8 @@ function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (
         )}
       </div>
 
+      {/* Deploy needed (owner only): who made what, the PRs, the command and Copy, instead of the usual buttons. */}
+      {n.deploy ? <DeployDetails d={n.deploy} /> : <>
       {fixIt && <FixItButton agent="Riley" title={`Fix the failed run: ${n.title.replace(/^Check with [A-Za-z]+: /, '')}`} detail={n.why} className="mt-3 sm:justify-end" />}
 
       {open && hasSteps && (
@@ -250,6 +253,7 @@ function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (
           )}
         </div>
       )}
+      </>}
     </article>
   );
 }

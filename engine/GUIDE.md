@@ -238,6 +238,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 
 ## 9. Change log
 
+- **2026-11-29 (Deploy needed):** HQ now tells you when code is merged on GitHub but not running on the server yet (before, Riley only said so in a Slack DM). To-do gets one item "Deploy needed: 5 changes waiting" with who made what (Riley / Sienna / Claude, from the merged branch names), up to 8 PR titles with links and a **Copy command** button; Today gets a small banner at the top; your phone gets one push per waiting batch. It goes away by itself after a deploy. Owner only. Needs a read-only `GITHUB_TOKEN` (one-time setup in "Deploy needed"); `deploy.sh` now bakes the running commit into the engine (`ENGINE_COMMIT`, also on `/health` as `commit`). See "Deploy needed".
 - **2026-11-29 (task progress and estimates; agents move their own tasks):** every agent task in HQ (Team, "Working on", the agent's page, a client's page; phone and desktop) has a slim progress bar and one line: "Step 3 of 5 · Testing the fix" (or the stage: Not started / In progress / Waiting on you / Done) and the estimate "Usually ~2 h · expected by 4:30 PM ET" from the agent's own past tasks (median of 3+, else "No estimate yet"). Never a percentage. The campaign pipeline fills its 17 real steps. Riley's and Sienna's routines now get a signed 72-hour update link per HQ task in each start and post in progress / steps / done to it; a task still "Not started" 30 minutes after its start is re-sent once. Task changes move open HQ pages live. See "Task progress and estimates".
 - **2026-11-29 (urgent phone calls):** for something urgent the agent now phones Alex's mobile (only `URGENT_CALL_TO`, never a prospect or client) from the Twilio number in its own voice, then texts the HQ link: ready to sign / start / onboard (Echo, conservative), a meeting booked for today, a campaign auto-paused for bounces or a launch refused, Riley system down. Quiet hours 22:00-07:00 New York (push only; called at 07:00 if not handled; system down calls anyway), each item once, 3 calls an hour, 10 a day. HQ → Notifications → Urgent phone calls (owner only, Test call). Off until `URGENT_CALLS=on` and the Twilio values are set. See "Urgent phone calls".
 - **2026-11-29 (voice: the first Call Ada tap, the call greeting):** the first Call Ada tap on a phone no longer closes the call (it was re-made with Today's header when Today's data arrived; calls now live in one `VoiceHost` outside the pages); while iPhone asks for the mic the call waits, and "denied" is a message on the call screen. Every call opens with the agent greeting you (New York time of day, "Alexander" / the member's first name, 13 phrasings per agent, never one of its last 3, made ahead so it plays ~0.2 s after the tap, saved in the chat, once per call). Route `POST /hq/api/voice/greet`, table `hq_voice_greetings`. See "Talk to the agents". Tests: `engine/test/hqVoiceGreeting.test.ts`, browser check `hq/web/scripts/voice-call-check.mjs`.
@@ -1667,6 +1668,39 @@ Then in HQ: **Notifications → Urgent phone calls → Test call**. Your phone r
 - **Cost:** Twilio's per-minute call and per-text prices: UNKNOWN until checked on your Twilio pricing page (a call is about 10-15 seconds; at most 10 calls and 20 texts a day). The voice is one short OpenAI text to speech per call (about 200 characters, well under a cent).
 
 **How it works (for Riley):** `engine/src/hq/urgentQueue.ts` (types, `urgentState`, `queueUrgent`, Echo's conservative `readyToSign`), `engine/src/hq/urgentCalls.ts` (Twilio REST through fetch with the only-Alex guard `isAlexNumber`, quiet hours, limits, the detectors, `urgentTick` every minute from `startUrgentLoop` in `main.ts`, the signed audio link, the Twilio signature check, the HQ routes). Echo flags `ready_to_sign` in its draft (`engine/src/agents/sean.ts`, `DraftSchema`); `calendar.book` now also returns the meeting's `start` and `who`. Routes: `GET /hq/api/urgent`, `PUT /hq/api/urgent/settings` (`{on?, quietStart?, quietEnd?, types?}`), `POST /hq/api/urgent/test`, `POST /hq/api/urgent/calls/<id>/handled` (owner only); on the engine host only: `GET /twilio/audio/<id>.mp3?e=&s=`, `POST /twilio/status`. Tables: `hq_urgent_calls` (one row per item; no phone number), `hq_urgent_settings`, `hq_urgent_audio` (deleted after 15 minutes). The phone notification uses the push's own keys (`report:<id>`, `booked:<rec>`), so a thing is pushed once. Web: `UrgentCalls` in `hq/web/src/notifications.tsx`. Tests: `engine/test/hqUrgentCalls.test.ts` (fake Twilio fetch and fake text to speech: only `URGENT_CALL_TO`, dedupe, limits, quiet hours, owner-only test call, link expiry, webhook signature) and the Echo case in `engine/test/booking.test.ts`.
+
+### Deploy needed (2026-11-29)
+Alex didn't know when code was merged and waiting to deploy (Riley told him only by Slack DM). Now HQ says it.
+
+**What you see (owner only; Josh never sees it):**
+- **To-do:** one item **"Deploy needed: 5 changes waiting"**. It shows who made what (from the merged branch names: `claude/riley-*` = Riley, `claude/sienna-*` = Sienna, any other `claude/*` = Claude, anything else = Other), for example "Riley: 3 fixes merged · Claude: 2 changes", then up to 8 PR titles (newest first, each links to its PR on GitHub), the command, **Copy command** and **See on GitHub**.
+- **Today:** a small banner at the top: "Deploy needed: 5 changes waiting", with **Details** and **Copy command**. Phone and desktop.
+- **Phone:** one push per waiting batch ("Deploy needed: 5 changes waiting"). More merges on the same waiting batch update the item but do not push again; the same main commit is never pushed twice. After a deploy, the next batch pushes once.
+- **It goes away by itself** after a deploy: the new engine runs the new commit, so the item disappears at once and the next look finds main caught up. Open pages update without a refresh.
+
+**What to do when it shows:** copy the command and run it on the server:
+```
+ssh -o ServerAliveInterval=30 root@178.156.132.86
+cd /opt/dulcy-os && git pull && bash engine/deploy/deploy.sh
+```
+
+**Set it up (Alex, once, about 3 minutes).**
+1. On GitHub: Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token. Name "Dulcy engine deploy check", Resource owner **scale-collab**, Repository access **Only select repositories → scale-collab/dulcy-os**, Permissions → Repository → **Contents: Read-only** (GitHub adds Metadata: Read-only by itself). Nothing else. Copy the token.
+2. On the server (the token is typed with hidden input, never shown):
+```
+cd /opt/dulcy-os/engine/deploy && cp .env .env.bak-$(date +%F-%H%M) && chmod 600 .env.bak-*
+sed -i '/^GITHUB_TOKEN=/d' .env && read -s -p 'GitHub token: ' V && echo && printf 'GITHUB_TOKEN=%s\n' "$V" >> .env; unset V
+grep -c '^GITHUB_TOKEN=.' .env   # expect 1
+cd /opt/dulcy-os && git pull && bash engine/deploy/deploy.sh
+```
+3. Check: `curl -s http://127.0.0.1:8090/health` shows `"commit":"<7 letters>"`. When something is merged and not deployed, To-do shows the item within 3 minutes.
+
+**Safety and limits:**
+- The token is read only and only for this repo. It is only ever sent to GitHub in the request header: never logged, never stored in the database, never shown in HQ or an API answer.
+- **Never a false alarm:** no running commit known (the engine was started without `deploy.sh`) = nothing shown. No token = the feature is off (said once in the log). GitHub refuses the token (401/403) = one Riley-style line in the engine log ("Deploy needed: GitHub refused the token" with the fix), nothing shown, and GitHub is left alone for an hour. A rate limit = wait until GitHub's reset (the item stays as it was).
+- GitHub is asked every 3 minutes, and when you open To-do or Today (at most once a minute). About 20-80 calls an hour; GitHub allows 5,000 an hour for a token. No cost.
+
+**How it works (for Riley):** `engine/deploy/deploy.sh` exports `ENGINE_COMMIT=$(git -C ../.. rev-parse HEAD)` after `git pull`; `docker-compose.yml` passes it in (`ENGINE_COMMIT: ${ENGINE_COMMIT:-}`). `engine/src/hq/deployNeeded.ts`: `checkDeploy` calls `GET https://api.github.com/repos/<GITHUB_REPO>/compare/<ENGINE_COMMIT>...main` (default repo `scale-collab/dulcy-os`), uses `ahead_by` and the commits' first-parent line (merge commits = merged PRs, other commits = direct pushes; a PR's own commits are not counted twice), stores the batch in `hq_deploy_state` (one row), pushes once per batch (dedupe `deploy:<main sha>`, push type "agent" from Riley, through the normal push limits), and publishes `needs` + `today` (owner only) when it changes. `startDeployWatch` (every 3 minutes, `main.ts`). The To-do item is kind `deploy` in `needs.ts`; Today's `deploy` field feeds the banner (`hq/web/src/deploy.tsx`). Route `GET /hq/api/deploy` (owner only; members get 403). `/health` adds `commit` (short). Env: `GITHUB_TOKEN`, `GITHUB_REPO` (optional), `ENGINE_COMMIT` (set by deploy.sh only). Tests: `engine/test/deployNeeded.test.ts` (fake GitHub fetch).
 
 ### Agents start instantly (2026-11-28)
 Alex: "I don't want any agents to run on schedules; it should be like an instant webhook." Riley and Sienna's editor are Claude Code **routines**. The engine now starts a routine **the moment that agent has work**, through the routine's API trigger, instead of waiting for a timer.

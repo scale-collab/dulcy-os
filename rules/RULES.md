@@ -327,6 +327,12 @@ Format: `- [date] rule. (why / source)`
 - **The HQ in-app voice call stays exactly as it is.** This is an addition.
 - **Why:** Alex: "Is it possible for the agent to call me when there is something urgent, like 'hey, this client said they're ready to sign and want to be onboarded'?" Setup: `engine/GUIDE.md` → "Urgent phone calls".
 
+## Deploy needed: To-do item, Today banner, one push (Alex, 2026-11-29)
+- **Rule:** when GitHub `main` has merged code the server is not running, HQ says so to the owner: one **To-do** item "Deploy needed: N changes waiting" (who made what from the branch names: Riley / Sienna / Claude, up to 8 PR titles with links, a Copy button for `cd /opt/dulcy-os && git pull && bash engine/deploy/deploy.sh`), a small banner at the top of **Today** (phone and desktop), and **one phone push per waiting batch** (never twice for the same main commit). It disappears by itself after a deploy. Owner only; members never see it.
+- **Never a false alarm:** an unknown running commit or no GitHub token shows nothing; a refused token is one Riley-style log line and nothing shown. The GitHub token is read only (Contents: read, this repo only), lives in the server .env only, and is never logged, stored or shown.
+- Deploying still stays with Alex (2026-11-26 rule above): HQ only tells him and hands him the command.
+- **Why:** Alex didn't know when merged code was waiting to deploy (Riley told him only by Slack DM). Setup: `engine/GUIDE.md` → "Deploy needed".
+
 ## HQ round 2 rules (Alex, 2026-11-27 evening)
 - **Bounce is one signal, not the headline.** Don't make HQ or the agents bounce-centric; group campaigns by how they're doing (performing well, on pace, needs more time, needs a look).
 - **Soft bounce = any 4xx code.** Show bounce codes as SMTP codes (550, 551, 552…), with the 5.x.x enhanced code only as detail.

@@ -22,6 +22,8 @@ services:
       GOOGLE_IMPERSONATE_USER: ${GOOGLE_IMPERSONATE_USER:-scale@dulcy.io}
       HQ_HOST: ${HQ_HOST:-hq.dulcy.io}
       PORTAL_HOST: ${PORTAL_HOST:-portal.dulcy.io}
+      # Set by deploy.sh (git rev-parse HEAD): the commit this engine runs. Empty = unknown (HQ's "Deploy needed" stays quiet).
+      ENGINE_COMMIT: ${ENGINE_COMMIT:-}
     ports:
       - "127.0.0.1:8090:8080"
     # n8n's network: reaches the calendar service (dulcy-calendar:8789) for client availability.

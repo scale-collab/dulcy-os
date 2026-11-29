@@ -4,7 +4,7 @@
 // (this week vs the same days last week), Ada's brief, the team check (what each agent did in 24 h),
 // Content (once a week, so under the team check) and the reports.
 import { useCallback, useEffect, useState } from 'react';
-import { api, viewingAsMember, viewingAsWho, type CampaignHow, type Need, type NeedCounts, type Report, type TeamLine, type TodayAgentDay, type TodayCampaigns, type TodayWeek, type User } from '../api';
+import { api, viewingAsMember, viewingAsWho, type CampaignHow, type DeployView, type Need, type NeedCounts, type Report, type TeamLine, type TodayAgentDay, type TodayCampaigns, type TodayWeek, type User } from '../api';
 import {
   Avatar, Button, Card, cleanLine, cx, ErrorBox, go, Icon, IconButton, Inline, Markdown, PageSkeleton, PageTitle,
   Pill, setCount, StatusDot, teamTone, timeAgo, type Tone,
@@ -16,6 +16,7 @@ import { FixItButton } from '../fixIt';
 import { dayAndDate } from '../dates';
 import { CallButton } from './VoiceMode';
 import { useLive } from '../live';
+import { DeployBanner } from '../deploy';
 
 interface TodayData {
   signups?: number;
@@ -28,6 +29,8 @@ interface TodayData {
   week?: TodayWeek | null;
   blockErrors?: string[];
   reports: Report[];
+  /** Deploy needed (owner only; null or absent = nothing waiting). */
+  deploy?: DeployView | null;
 }
 export const PILE_ICON: Record<string, string> = { Replies: 'reply', Campaigns: 'megaphone', Fixes: 'wrench', Money: 'dollar', Sales: 'trendUp', Content: 'film', Orchestrator: 'sparkles' };
 
@@ -73,6 +76,7 @@ export default function Today({ user }: { user: User }) {
     <div>
       {head}
       {error && <div className="mb-4"><ErrorBox error={error} retry={load} /></div>}
+      {d.deploy && d.deploy.changes > 0 && <DeployBanner d={d.deploy} />}
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 space-y-8">
