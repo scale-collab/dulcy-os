@@ -254,6 +254,7 @@ export function startAgentFires(db: Db, cfg: FireCfg, signal: AbortSignal): void
   const tick = async () => {
     if (busy) return; busy = true;
     try {
+      await sendUnsentTasks(db, agents);
       await resendStaleTasks(db);
       const due = (await db.query(`SELECT DISTINCT agent FROM agent_fire_pending WHERE fire_id IS NULL`)).rows.map((r) => String(r.agent)).filter((x) => agents.includes(x));
       for (const a of due) await track(flushAgent(db, cfg, a));
@@ -286,6 +287,33 @@ export async function resendStaleTasks(db: Db): Promise<number> {
       [r.agent, oneLine(`Again (still "Not started" 30 min after the last start): ${r.reason}`, 400), String(r.details ?? ''), `resend-task:${r.task_id}`, now, r.task_id]);
     await db.query(`UPDATE agent_fire_pending SET resent_at=$2 WHERE id=$1`, [r.id, now]);
     if (ins.rowCount) { n++; fireRuntime.log({ level: 'info', message: 'agent task re-sent', agent: r.agent, taskId: Number(r.task_id) }); }
+  }
+  return n;
+}
+
+/** How old an open task must be before the sweep sends it (its own Fix it / approval start goes first). */
+export const UNSENT_AFTER_MS = 2 * 60_000;
+/**
+ * An open HQ task of an agent with a routine that was never sent to it (made before tasks carried links,
+ * or by a path that starts nothing): queued once, with its link (Alex 2026-11-29: Riley's 6 tasks sat at
+ * "Not started" for 27 h, and the task list has no button to send them). Key first-send-task:<id>, so once
+ * only; the 30-minute re-send then covers it like any other start. Returns how many were queued.
+ */
+export async function sendUnsentTasks(db: Db, agents: string[]): Promise<number> {
+  if (!agents.length) return 0;
+  const now = fireRuntime.now();
+  const rows = (await db.query(
+    `SELECT t.id, t.agent, t.title, t.notes, t.client, t.link FROM hq_agent_tasks t
+      WHERE t.status = 'open' AND t.agent = ANY($1) AND t.created_at < $2
+        AND NOT EXISTS (SELECT 1 FROM agent_fire_pending p WHERE p.task_id = t.id)
+      ORDER BY t.id LIMIT 10`, [agents, new Date(now.getTime() - UNSENT_AFTER_MS)])).rows;
+  let n = 0;
+  for (const r of rows) {
+    const reason = oneLine(`Open HQ task, not sent before: ${r.title} (HQ task #${r.id}${r.client ? `, ${r.client}` : ''})`, 400);
+    const details = [String(r.notes ?? '').trim(), r.link ? `HQ link: ${r.link}` : '', `Do this now and say in your report what you did and what is left (HQ task #${r.id}).`].filter(Boolean).join('\n');
+    const ins = await db.query(`INSERT INTO agent_fire_pending (agent, reason, details, dedupe_key, created_at, task_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+      [r.agent, reason, details.slice(0, 4000), `first-send-task:${r.id}`, now, r.id]);
+    if (ins.rowCount) { n++; fireRuntime.log({ level: 'info', message: 'agent task sent (never sent before)', agent: r.agent, taskId: Number(r.id) }); }
   }
   return n;
 }
