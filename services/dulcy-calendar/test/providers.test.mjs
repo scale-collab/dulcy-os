@@ -6,7 +6,7 @@ import http from 'node:http';
 import {CalendarStore} from '../calendar-store.mjs';
 import {CalendarFlow} from '../calendar-flow.mjs';
 import {calendarHandler} from '../calendar-http.mjs';
-import {providerJson, maskSecrets, HOSTS} from '../calendar-provider.mjs';
+import {providerJson, maskSecrets, HOSTS, minutesOf} from '../calendar-provider.mjs';
 import {PROVIDERS, PASTE_PROVIDERS, beginConnection, exchangeConnection, bookingTag, calcomStarts, ghlStarts, hubspotStarts, slotCollection, calcomAnswers, hubspotForm, microsoftFreeBusy, KEY_EXPIRES} from '../calendar.mjs';
 
 const WS = 'recAAAAAAAAAAAAAA', WS2 = 'recCCCCCCCCCCCCCC';
@@ -521,4 +521,12 @@ test('no secret in errors or logs: provider reasons are masked (key, bearer toke
   const r = await book(req());
   assert.equal(r.status, 400);
   assert.ok(!JSON.stringify([r.body, httpLogs, logs]).includes('pit-deadbeef'), JSON.stringify(r.body));
+});
+
+test('call length (HQ round 9): the event type length, else the rules duration, else the saved duration; unknown = null', () => {
+  assert.equal(minutesOf({provider: 'calendly', eventMinutes: 45}), 45);
+  assert.equal(minutesOf({provider: 'google', rules: {durationMinutes: 30}}), 30);
+  assert.equal(minutesOf({provider: 'hubspot', durationMs: 2700000}), 45);
+  assert.equal(minutesOf({provider: 'calendly'}), null, 'an older Calendly connection: read from the event type at the next availability call');
+  assert.equal(minutesOf(null), null);
 });

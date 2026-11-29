@@ -21,6 +21,7 @@ import { logActivity } from '../activity.js';
 import { PermanentError } from '../errors.js';
 import type { Stage } from '../stages/index.js';
 import { SALES_T, SF, companyKey } from './sales.js';
+import { openFixIts } from './fixIt.js';
 
 export const WON_SYNC_STAGE = 'sales.won_sync';
 /** Close reads per run: won opportunities updated in the last LOOKBACK_DAYS, at most MAX_PAGES x 100; at most MAX_LEADS lead reads. */
@@ -214,7 +215,7 @@ export interface WonSyncView {
   /** One line for the goals card. */
   text: string;
   /** Won in Close but not marked in Sales Data: each with why, for "Have Cole fix it". */
-  skipped: { oppId: string; leadName: string; wonDate: string; status: WonStatus; note: string; closeUrl: string; fix: { agent: 'Cole'; title: string; detail: string } }[];
+  skipped: { oppId: string; leadName: string; wonDate: string; status: WonStatus; note: string; closeUrl: string; fix: { agent: 'Cole'; title: string; detail: string; queued: boolean } }[];
 }
 const plural = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
 /** What HQ shows: counts and the skipped deals (no money). month = YYYY-MM (New York). */
@@ -233,13 +234,18 @@ export async function wonSyncView(db: Db, cfg: Pick<Config, 'dryRun' | 'liveStag
     : live
       ? `${plural(marked, 'deal')} marked Won from Close${markedThisMonth ? ` (${markedThisMonth} this month)` : ''}${already ? `, ${already} already Won` : ''}${skippedRows.length ? `, ${skippedRows.length} skipped` : ''}.`
       : `Not switched on yet: ${plural(planned, 'deal')} would be marked Won from Close${already ? `, ${already} already Won` : ''}${skippedRows.length ? `, ${skippedRows.length} skipped` : ''}.`;
+  // Round 9 bug (Alex 2026-11-29): "Have Cole fix it" looked un-clicked after a refresh, because the
+  // button only remembered the press in the page. The server now says which ones are already on Cole's list.
+  const fixTitle = (r: WonSyncRow) => `Won in Close, not marked Won in Sales Data: ${r.leadName}`.slice(0, 200);
+  const shown = skippedRows.slice(0, 20);
+  const queued = await openFixIts(db, shown.map((r) => ({ agent: 'Cole', title: fixTitle(r) }))).catch(() => new Set<string>());
   return {
     live, lastRun: last ? new Date(last).toISOString() : '', marked, markedThisMonth, planned, already, text,
-    skipped: skippedRows.slice(0, 20).map((r) => ({
+    skipped: shown.map((r) => ({
       oppId: r.oppId, leadName: r.leadName, wonDate: r.wonDate, status: r.status, note: r.note, closeUrl: r.closeUrl,
       fix: {
-        agent: 'Cole',
-        title: `Won in Close, not marked Won in Sales Data: ${r.leadName}`.slice(0, 200),
+        agent: 'Cole', queued: queued.has(`Cole||${fixTitle(r)}`),
+        title: fixTitle(r),
         detail: [`Close opportunity ${r.oppId} (${r.closeUrl || r.leadId}), won ${r.wonDate || 'date unknown'}.`, `Why it was skipped: ${r.note}`,
           'Your part: find the right Sales Data row (or say none exists) so the sync can mark it Won: fix the contact email or company on the row, or remove the duplicate row.',
           "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing Airtable. Never change Close; nothing is sent to anyone."].join('\n').slice(0, 2000),

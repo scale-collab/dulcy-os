@@ -48,6 +48,8 @@ const UTC_PREFER={Prefer:'outlook.timezone="UTC"'};
 const iso=t=>new Date(t).toISOString();
 const validTz=tz=>{try{new Intl.DateTimeFormat('en-US',{timeZone:tz});return Boolean(tz);}catch{return false;}};
 /** What the client chose: a change of any of these during a check means the answer is about another calendar. */
+/** The call length a connection books, in minutes (null = not known): the event type's own length, else the rules' duration. */
+export const minutesOf=c=>{const m=Number(c?.eventMinutes)||Number(c?.rules?.durationMinutes)||(Number(c?.durationMs)>0?Math.round(Number(c.durationMs)/60000):0);return m>0?m:null;};
 const selectionKey=c=>JSON.stringify([c.calendarIds||null,c.eventType||null,c.eventTypeId||null,c.calendarId||null,c.slug||null,c.durationMs||null,c.rules||null]);
 
 /** The provider's list rows → the {id, name} choices on /calendar/select. */
@@ -138,7 +140,7 @@ export class CalendarProvider {
     if(c.provider==='calendly'){
       const event=items.find(x=>x.uri===selection.eventType&&x.active===true);
       if(!event)throw Error('Choose an event type owned by the connected account');
-      next={...c,eventType:event.uri,eventName:event.name,schedulingUrl:event.scheduling_url,status:'Connected'};
+      next={...c,eventType:event.uri,eventName:event.name,schedulingUrl:event.scheduling_url,eventMinutes:Number(event.duration)>0?Number(event.duration):null,status:'Connected'};
     }else if(RULE_PROVIDERS.includes(c.provider)){
       const ids=[...new Set(selection.calendarIds||[])];
       if(!ids.length||ids.length>50||ids.some(id=>!items.some(x=>x.id===id&&!x.deleted)))throw Error('Choose accessible calendars');
@@ -177,7 +179,7 @@ export class CalendarProvider {
     const label=booking==='ready'?'Connected – booking allowed':c?.status==='Connected'?'Connected – reconnect to allow booking'
       :c?.status==='Reconnect Required'?'Reconnect required – the calendar access expired or lost a permission; send the client a new calendar link':(c?.status||'Not Connected');
     return {workspaceId:workspace,status:c?.status||'Not Connected',provider:c?.provider||null,providerName:PROVIDER_NAMES[c?.provider]||null,accountEmail:c?.accountEmail||null,eventName:c?.eventName||null,revision:s?.revision||0,
-      canBook:booking==='ready',booking,label,timezone:c?.rules?.timezone||c?.timezone||null};
+      canBook:booking==='ready',booking,label,timezone:c?.rules?.timezone||c?.timezone||null,eventMinutes:c?minutesOf(c):null};
   }
   /** Outlook busy times on the selected calendars, in Google's free/busy shape. */
   async microsoftBusy(c,workspace,timeMin,timeMax){
@@ -213,9 +215,12 @@ export class CalendarProvider {
   async availability(workspace,{start,end}){
     const c=await this.token(workspace);if(c.status!=='Connected')throw Error('Select a calendar first');
     const headers={Authorization:'Bearer '+c.accessToken};let result;
+    // HQ round 9: the meeting length of the linked event type, so Sales capacity counts 45-minute calls, not 30.
+    let eventMinutes=minutesOf(c);
     if(c.provider==='calendly'){
       if(!/^https:\/\/api\.calendly\.com\/event_types\/[A-Za-z0-9-]+$/.test(c.eventType||''))throw Error('Invalid saved event type');
       const event=(await this.fetchJson(c.eventType,{headers})).resource;
+      if(Number(event?.duration)>0)eventMinutes=Number(event.duration);
       const url=new URL('https://api.calendly.com/event_type_available_times');url.search=new URLSearchParams({event_type:c.eventType,start_time:start,end_time:end}).toString();
       const response=await this.fetchJson(url.href,{headers});
       result=normalizeCalendly({connection:c,workspace,event,response,start,end,now:this.now()});
@@ -234,7 +239,7 @@ export class CalendarProvider {
     if(!latest||latest.status!=='Connected'||latest.providerUserId!==c.providerUserId||selectionKey(latest)!==selectionKey(c))throw Error('Calendar changed during availability check');
     const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0,16);
     const eventType=c.provider==='calendly'?c.eventType:c.provider==='google'?'google:'+workspace+':'+hash([c.providerUserId,c.calendarIds,c.rules]):c.provider+':'+workspace+':'+hash([c.providerUserId,selectionKey(c)]);
-    return {...result,eventType,connection:{workspaceId:workspace,eventType,timezone:c.rules?.timezone||c.timezone||'America/New_York',provider:c.provider,status:'Connected',canBook:canBook(c)}};
+    return {...result,eventType,connection:{workspaceId:workspace,eventType,timezone:c.rules?.timezone||c.timezone||'America/New_York',provider:c.provider,status:'Connected',canBook:canBook(c),eventMinutes}};
   }
 
   /** Is this exact slot free right now (live provider read)? {free, reason: '' | taken | outside_hours | notice}. */

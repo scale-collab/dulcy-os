@@ -21,7 +21,7 @@ export interface WonSync {
   live: boolean; lastRun: string;
   marked: number; markedThisMonth: number; planned: number; already: number;
   text: string;
-  skipped: { oppId: string; leadName: string; wonDate: string; status: 'ambiguous' | 'no_match' | 'failed' | string; note: string; closeUrl: string; fix: { agent: string; title: string; detail: string } }[];
+  skipped: { oppId: string; leadName: string; wonDate: string; status: 'ambiguous' | 'no_match' | 'failed' | string; note: string; closeUrl: string; fix: { agent: string; title: string; detail: string; queued?: boolean } }[];
 }
 export type CallStatus = 'Held' | 'Booked' | 'No-show' | 'Canceled' | 'Rescheduled' | 'No outcome' | 'Recorded' | '';
 export interface DealCall {
@@ -29,4 +29,4 @@ export interface DealCall {
   about: string; aboutBy: 'fathom' | 'cole' | 'feedback' | '';
   link: string; linkKind: 'fathom' | 'link' | ''; score: number | null; reviewId: number | null;
 }
-export interface NoteAction { agent: string; title: string; detail: string }
+export interface NoteAction { agent: string; title: string; detail: string; queued?: boolean }

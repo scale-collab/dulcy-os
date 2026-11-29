@@ -365,7 +365,7 @@ function Notes({ notes, fold }: { notes: SalesNote[]; fold?: number }) {
                 <div className="break-words text-fg-2"><span className="text-muted">Fix: </span>{n.fix}</div>
                 <div className="break-words text-muted">Why: {n.why}</div>
                 {/* Round 5: the right agent's button; it queues a task on that agent's list (approval rules apply). */}
-                {(n as typeof n & { actions?: NoteAction[] }).actions?.map((a) => <FixItButton key={a.agent + a.title} agent={a.agent} title={a.title} detail={a.detail} className="pt-1.5" />)}
+                {(n as typeof n & { actions?: NoteAction[] }).actions?.map((a) => <FixItButton key={a.agent + a.title} agent={a.agent} title={a.title} detail={a.detail} queued={a.queued} className="pt-1.5" />)}
               </div>
             </div>
           </li>

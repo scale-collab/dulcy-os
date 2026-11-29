@@ -15,9 +15,8 @@ import type { Config } from '../config.js';
 import { createXeroClient } from '../providers/xero.js';
 import { createCloseClient, type CloseActivity, type CloseClient, type CloseOpportunity } from '../providers/close.js';
 import { calendarStatus, type CalendarState } from '../agents/calendar.js';
-import { createSheetsClient } from '../providers/google.js';
-import { pricingSheetReader } from './pricing.js';
 import { coleNext, companyKey, latestReview, nyDay, pipelineOf, rate, shortDay, type Deal, type Rate, type XeroPayment } from './sales.js';
+import { historyRows, recentDaysToClose, wonMarks } from './salesHistory.js';
 
 const DAY = 86_400_000;
 /** Dulcy's own Workspace IDs record: its calendar is Alex's sales calendar (clients/dulcy.md). */
@@ -98,12 +97,29 @@ export function periodConclusion(p: Period): string {
 }
 
 // ---------- capacity ----------
-export interface CapacitySettings { calendars: number; slotMinutes: number; slotsPerMonth: number | null }
-export const CAPACITY_DEFAULTS: CapacitySettings = { calendars: 1, slotMinutes: 30, slotsPerMonth: null };
+/**
+ * Round 9 (Alex 2026-11-29: "read the call length from Calendly, 45 min, not 30"): the call length comes
+ * from the linked calendar's meeting type. slotMinutes is now only the owner's OVERRIDE (null = use the
+ * calendar's length; no calendar length = 30). A row saved before round 9 always held 30 (the old
+ * default, saved with the other settings), so a saved 30 without the round 9 marker is not an override.
+ */
+export interface CapacitySettings { calendars: number; slotMinutes: number | null; slotsPerMonth: number | null }
+export const CAPACITY_DEFAULTS: CapacitySettings = { calendars: 1, slotMinutes: null, slotsPerMonth: null };
+/** The call length when neither the owner nor the calendar gives one. */
+export const DEFAULT_SLOT_MINUTES = 30;
 /** Settings from a saved row, each value checked (never trusted as-is). Pure. */
 export function cleanSettings(x: any): CapacitySettings {
   const int = (v: unknown, lo: number, hi: number, dflt: number | null) => { const n = Number(v); return v !== null && v !== '' && v !== undefined && Number.isInteger(n) && n >= lo && n <= hi ? n : dflt; };
-  return { calendars: int(x?.calendars, 1, 20, 1) as number, slotMinutes: int(x?.slotMinutes, 15, 120, 30) as number, slotsPerMonth: int(x?.slotsPerMonth, 0, 2000, null) };
+  const slot = int(x?.slotMinutes, 15, 120, null);
+  return { calendars: int(x?.calendars, 1, 20, 1) as number, slotMinutes: slot === 30 && x?.v !== 2 ? null : slot, slotsPerMonth: int(x?.slotsPerMonth, 0, 2000, null) };
+}
+export interface SlotLength { minutes: number; source: 'setting' | 'calendar' | 'default'; calendarMinutes: number | null; text: string }
+/** The call length capacity counts with: the owner's override, else the calendar's meeting type, else 30. Pure. */
+export function slotLength(settings: Pick<CapacitySettings, 'slotMinutes'>, calendarMinutes: number | null | undefined): SlotLength {
+  const cal = Number.isFinite(calendarMinutes) && (calendarMinutes as number) > 0 ? Math.round(calendarMinutes as number) : null;
+  if (settings.slotMinutes !== null) return { minutes: settings.slotMinutes, source: 'setting', calendarMinutes: cal, text: `${settings.slotMinutes} min (your setting${cal && cal !== settings.slotMinutes ? `; the calendar says ${cal}` : ''})` };
+  if (cal) return { minutes: cal, source: 'calendar', calendarMinutes: cal, text: `${cal} min (from the calendar's meeting type)` };
+  return { minutes: DEFAULT_SLOT_MINUTES, source: 'default', calendarMinutes: null, text: `${DEFAULT_SLOT_MINUTES} min (UNKNOWN from the calendar; default)` };
 }
 /** Open meeting slots from a list of free start times: the most meetings of `minutes` that fit without overlapping. Pure. */
 export function countSlots(starts: string[], minutes: number): number {
@@ -115,16 +131,16 @@ export function countSlots(starts: string[], minutes: number): number {
 export interface OpenSlots { n: number | null; source: 'calendar' | 'setting' | 'none'; note: string }
 export interface Touches { avg: number | null; n: number; source: 'close' | 'none'; note: string }
 export interface Capacity {
-  calendars: number; slotMinutes: number; open: OpenSlots; bookedNext30: number; availability: number | null;
+  calendars: number; slotMinutes: number; slot?: SlotLength; open: OpenSlots; bookedNext30: number; availability: number | null;
   booked: Rate | null; bookedPct: number | null; showRate: Rate; qualifiedRate: Rate; closeRate: Rate;
-  daysToClose: { median: number | null; n: number; text: string }; touchesPerClose: Touches;
+  daysToClose: { median: number | null; n: number; text: string; source?: 'sales_data' | 'close_history' }; touchesPerClose: Touches;
   atCapacity: { calls: number; shows: number; closes: number; text: string } | null;
   limit: { key: 'calendar' | 'show' | 'close' | 'volume' | 'unknown'; text: string };
 }
 const median = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2); };
 
 /** The Closers.io capacity chain for Dulcy's own calendar. Rates: the last 90 days. Pure. */
-export function capacityMath(deals: Deal[], today: string, open: OpenSlots, settings: CapacitySettings, touches: Touches): Capacity {
+export function capacityMath(deals: Deal[], today: string, open: OpenSlots, settings: CapacitySettings, touches: Touches, slot: SlotLength = slotLength(settings, null)): Capacity {
   const end = addDays(today, 30);
   const bookedNext30 = deals.filter((d) => d.salesRec && d.callDate >= today && d.callDate < end && d.airtableStage !== 'Canceled' && !d.stages.showed).length;
   const availability = open.n === null ? null : open.source === 'calendar' ? open.n + bookedNext30 : Math.max(open.n, bookedNext30);
@@ -144,7 +160,7 @@ export function capacityMath(deals: Deal[], today: string, open: OpenSlots, sett
   else if (p.closeRate.of >= 3 && (close ?? 1) < 0.25) limit = { key: 'close', text: `Close rate is the limit (${p.closeRate.text}, under 25%): review the calls with Cole.` };
   else limit = { key: 'volume', text: `Volume is the limit: ${availability - bookedNext30} of ${availability} slots in the next 30 days are open. More booked calls = more closes.` };
   return {
-    calendars: settings.calendars, slotMinutes: settings.slotMinutes, open, bookedNext30, availability, booked, bookedPct,
+    calendars: settings.calendars, slotMinutes: slot.minutes, slot, open, bookedNext30, availability, booked, bookedPct,
     showRate: p.showRate, qualifiedRate: p.qualifiedRate, closeRate: p.closeRate,
     daysToClose: { median: md, n: closed.length, text: md === null ? 'UNKNOWN: no signed deal with a call date in the last year' : `${md} days (middle of ${closed.length} signed deal${closed.length === 1 ? '' : 's'}, call → signed)` },
     touchesPerClose: touches, atCapacity, limit,
@@ -330,7 +346,7 @@ export function availabilityWindows(now: number, days = 30, step = AVAILABILITY_
   for (let t = now + 2 * 3_600_000; t < end; t += step * DAY) out.push({ start: new Date(t).toISOString(), end: new Date(Math.min(end, t + step * DAY)).toISOString() });
   return out;
 }
-export interface DulcySlots { starts: string[]; timezone: string; days?: number; error?: string }
+export interface DulcySlots { starts: string[]; timezone: string; days?: number; error?: string; /** Round 9: the meeting type's length (calendar service). */ eventMinutes?: number | null }
 /** Dulcy's free start times for the next 30 days (calendar service, read-only token, 6-day windows). null = not readable. */
 export function dulcySlotsReader(cfg: Pick<Config, 'calendarUrl' | 'calendarReaderToken'>, f: typeof fetch = fetch): (() => Promise<DulcySlots | null>) | undefined {
   if (!cfg.calendarReaderToken || !cfg.calendarUrl) return undefined;
@@ -338,7 +354,7 @@ export function dulcySlotsReader(cfg: Pick<Config, 'calendarUrl' | 'calendarRead
     const now = Date.now();
     if (slotCache && now - slotCache.at < 10 * 60_000) return slotCache.data;
     const data = (async (): Promise<DulcySlots | null> => {
-      const starts: string[] = []; let timezone = 'America/New_York'; let days = 0; let error = '';
+      const starts: string[] = []; let timezone = 'America/New_York'; let days = 0; let error = ''; let eventMinutes: number | null = null;
       for (const w of availabilityWindows(now)) {
         try {
           const r = await f(`${cfg.calendarUrl.replace(/\/+$/, '')}/calendar/admin/availability`, {
@@ -349,12 +365,13 @@ export function dulcySlotsReader(cfg: Pick<Config, 'calendarUrl' | 'calendarRead
           if (!r.ok || !Array.isArray(b?.collection)) { error = String(b?.error ?? `calendar service ${r.status}`).slice(0, 200); break; }
           starts.push(...b.collection.filter((s: any) => s?.status === 'available').map((s: any) => String(s.start_time)));
           timezone = String(b.connection?.timezone ?? timezone);
+          if (Number(b.connection?.eventMinutes) > 0) eventMinutes = Math.round(Number(b.connection.eventMinutes));
           days += (Date.parse(w.end) - Date.parse(w.start)) / DAY;
         } catch { error = 'the calendar service did not answer'; break; }
       }
       // The first window failing = not readable; a later one = what was read, and how many days.
       if (!days) return null;
-      return { starts, timezone, days: Math.min(30, Math.round(days)), ...(error ? { error } : {}) };
+      return { starts, timezone, days: Math.min(30, Math.round(days)), eventMinutes, ...(error ? { error } : {}) };
     })();
     slotCache = { at: now, data };
     // A failed read is retried after 1 minute, not 10.
@@ -384,8 +401,9 @@ export async function readCapacitySettings(db: Db): Promise<CapacitySettings> {
   return cleanSettings(r?.value ?? CAPACITY_DEFAULTS);
 }
 export async function saveCapacitySettings(db: Db, body: any, by: string): Promise<CapacitySettings> {
-  const s = cleanSettings({ ...(await readCapacitySettings(db)), ...body });
-  await db.query(`INSERT INTO hq_sales_settings (key, value, updated_by) VALUES ('capacity', $1, $2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify(s), by]);
+  const s = cleanSettings({ ...(await readCapacitySettings(db)), ...body, v: 2 });
+  // v: 2 = saved with round 9's meaning (slotMinutes is an override; empty = from the calendar).
+  await db.query(`INSERT INTO hq_sales_settings (key, value, updated_by) VALUES ('capacity', $1, $2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`, [JSON.stringify({ ...s, v: 2 }), by]);
   return s;
 }
 
@@ -398,15 +416,12 @@ export interface SalesDeps {
   calendarStatus?: () => Promise<CalendarState | null>;
   /** The server can ask the calendar service for a connect link (CALENDAR_ADMIN_TOKEN). */
   canInvite?: boolean;
-  /** The P/L sheet's pricing calculator tab (Round 3; pricing.ts). */
-  pricingSheet?: () => Promise<import('./pricing.js').SheetGrid | null>;
 }
 /** The live readers from the server config (each one optional; nothing is called here). */
 export function salesDeps(db: Db, cfg: Config, f: typeof fetch = fetch): SalesDeps {
   return {
     close: createCloseClient(cfg.closeApiKey, f), xero: xeroPaymentsReader(db, cfg, f), calendar: dulcySlotsReader(cfg, f),
     calendarStatus: cfg.calendarReaderToken ? () => calendarStatus(cfg, DULCY_WS, f) : undefined, canInvite: !!cfg.calendarAdminToken,
-    pricingSheet: pricingSheetReader(() => (cfg.googleKeyFile ? createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl, fetchImpl: f }) : null)),
   };
 }
 export interface CalendarLink { readable: boolean; connected: boolean | null; status: string; canInvite: boolean; text: string }
@@ -432,11 +447,18 @@ export async function insightsView(deals: Deal[], db: Db, deps: SalesDeps, canSe
   const st = !cal && deps.calendarStatus ? await deps.calendarStatus().catch(() => null) : null;
   const link = calendarLinkState(cal, st, !!deps.calendar, deps.canInvite === true);
   const days = cal?.days ?? 30;
+  const slot = slotLength(settings, cal?.eventMinutes ?? st?.eventMinutes ?? null);
+  const mins = slot.minutes;
   const open: OpenSlots = cal
-    ? { n: countSlots(cal.starts, settings.slotMinutes), source: 'calendar', note: `From Alex's calendar (Dulcy): ${countSlots(cal.starts, settings.slotMinutes)} free ${settings.slotMinutes}-minute slots in the next ${days} days${cal.error ? ` (${cal.error})` : ''}` }
+    ? { n: countSlots(cal.starts, mins), source: 'calendar', note: `From Alex's calendar (Dulcy): ${countSlots(cal.starts, mins)} free ${mins}-minute slots in the next ${days} days${cal.error ? ` (${cal.error})` : ''}` }
     : settings.slotsPerMonth !== null ? { n: settings.slotsPerMonth, source: 'setting', note: `Setting: ${settings.slotsPerMonth} slots a month (${link.text || 'the calendar could not be read'})` }
     : { n: null, source: 'none', note: `UNKNOWN: ${link.text || 'Dulcy\'s calendar could not be read.'} No setting is saved.` };
-  const capacity = { ...capacityMath(deals, today, open, settings, touchesPerClose(snap)), calendar: link };
+  const capacity = { ...capacityMath(deals, today, open, settings, touchesPerClose(snap), slot), calendar: link };
+  // Round 9 (Alex: "Days to close shows ?"): no signed deal with a call date in Sales Data → the Close history (backfilled).
+  if (capacity.daysToClose.median === null) {
+    const h = await Promise.all([historyRows(db), wonMarks(db)]).then(([rows, marks]) => recentDaysToClose(rows, today, 365, marks)).catch(() => null);
+    if (h && h.median !== null) capacity.daysToClose = { median: Math.round(h.median), n: h.n, source: 'close_history', text: `${Math.round(h.median)} days (middle of ${h.n} deal${h.n === 1 ? '' : 's'} won in Close in the last year, booked → won)` };
+  } else capacity.daysToClose = { ...capacity.daysToClose, source: 'sales_data' };
   const hottest = rankHottest(deals, snap, today);
   const out = {
     today, ...comparePeriods(deals, today, canSeeMoney), capacity, settings, hottest,
