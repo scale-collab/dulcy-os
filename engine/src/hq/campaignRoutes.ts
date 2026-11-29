@@ -96,7 +96,7 @@ export async function parityRoutes(p: string, req: http.IncomingMessage, needAt:
   }
   m = p.match(new RegExp(`^/hq/api/campaigns/${REC}/(fields|edit|do)$`));
   if (m) {
-    if (m[2] === 'fields' && get) { const d = await campaignFieldsView(needAt(), db, m[1], owner); return d ? { status: 200, body: d } : { status: 404, body: { error: 'no such campaign' } }; }
+    if (m[2] === 'fields' && get) { const d = await campaignFieldsView(needAt(), db, m[1], owner, cfg); return d ? { status: 200, body: d } : { status: 404, body: { error: 'no such campaign' } }; }
     if (m[2] !== 'fields' && post) { if (!owner) return OWNER_ONLY; const body = await readBody(req, 600_000); return answer(m[2] === 'edit' ? await editCampaign(needAt(), db, m[1], body, user.name) : await campaignDo(needAt(), db, cfg, m[1], body, user.name)); }
   }
   return null;

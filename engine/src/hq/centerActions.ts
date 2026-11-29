@@ -567,6 +567,19 @@ export async function campaignCopy(at: HqAirtable, db: Db, cfg: Config, id: stri
   };
 }
 
+/**
+ * Round 9 (Alex: "EmailBison 626 + 626: unclear"): the EmailBison campaign IDs with a label each, each ID
+ * once. The main ID is often the same number as the Direct (or Generic) part. Pure.
+ */
+export function bisonIdsOf(f: Record<string, unknown>): { label: string; id: number }[] {
+  const out: { label: string; id: number }[] = [];
+  for (const [label, k] of [['Campaign', BISON.id], ['Direct emails part', BISON.direct], ['Generic emails part', BISON.generic]] as const) {
+    const id = n(f[k]);
+    if (Number.isSafeInteger(id) && id > 0 && !out.some((x) => x.id === id)) out.push({ label, id });
+  }
+  return out;
+}
+
 // ---------- the campaign page: buttons + the automation status ----------
 export async function campaignCenterView(at: HqAirtable, db: Db, cfg: Config, id: string, canAct: boolean) {
   const rec = await at.get(CAMPAIGNS_T, id, CAMPAIGN_READ);
@@ -579,7 +592,7 @@ export async function campaignCenterView(at: HqAirtable, db: Db, cfg: Config, id
   return {
     actions: campaignActions(c, canAct, cfg),
     automation: { engineAction: c.engineAction, engineStatus: c.engineStatus, engineMessage: s(rec.fields[CX.engineMessage]).slice(0, 1500), processing: s(rec.fields[CX.processing]), topupStatus: s(rec.fields[CX.topupStatus]), topupMessage: s(rec.fields[CX.topupMessage]).slice(0, 600), locked: campaignLocked(c) },
-    bison: c.bison, inboxes: c.accounts.length,
+    bison: c.bison, bisonIds: bisonIdsOf(rec.fields), inboxes: c.accounts.length,
     plan: await planForCampaign(db, cfg, id, listIds, (r) => ws.get(r)?.key ?? '', canAct),
     canAct,
   };
