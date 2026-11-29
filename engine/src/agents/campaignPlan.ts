@@ -34,7 +34,8 @@ import { logActivity } from '../activity.js';
 import { recordHandoff } from '../hq/handoffs.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
-import { CC, copyText, enrichmentRequest, sequenceFields, reviewSequenceFields, type CopyT } from './scribe.js';
+import { CC, copyText, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
+import { approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ } from '../campaign/approvedPrepare.js';
 import { reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
 import { LADDER_RUNGS, goalTypeOf, ladderGoal, nextRung, startLadder, TEST_APPROVED_COMPANIES, type LadderState } from '../leadlist/ladder.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -407,6 +408,9 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       case 'qa': if (!ctx.dryRun) await postApproval2(ctx, at, r, { leads: num(ll.fields[F.leads]), direct: num(ll.fields[F.finalDirect]), generic: num(ll.fields[F.finalGeneric]), good: num(ll.fields[F.verifyGood]), risky: num(ll.fields[F.verifyRisky]), sheet: val(ll.fields[F.sheetLink]), ladder: ladderLine(r.ladder) }); say('QA passed → approval 2 posted'); break;
     }
   }
+  // 3. Hand-built campaigns (no plan) the client approved: the same step as a plan's (Alex 2026-11-29).
+  try { out.push(...await handBuiltApprovals(ctx.db, at, { dryRun: ctx.dryRun, jobId: ctx.job.id })); }
+  catch (e) { out.push(`hand-built approvals not read: ${String((e as Error).message ?? e).slice(0, 160)}`); }
   const planning = (await ctx.db.query(`SELECT id FROM campaign_plans WHERE state='planning'`)).rows.map((x) => Number(x.id));
   // HQ: Atlas's task per plan follows its state (loaded on use; a task-list problem never stops the pipeline).
   await (await import('../hq/generators.js')).syncPlanTasks(ctx.db).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'plan tasks not synced', err: String(e).slice(0, 200) })));
@@ -735,14 +739,8 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
       // The Campaign Center's "approve and prepare sequence": the approved copy into the sequence fields (Email 1 as 2 variants),
       // the approval recorded, then the spintax button (create_spintax), exactly as the page does it.
       // Refresh copy: from the review copy as approved (any number of variants, edits kept); Scribe's copy if the review fields are empty.
-      const fromReview = reviewSequenceFields(CC.review.map((x) => ({ subject: val(c.fields[x.subject]), body: val(c.fields[x.body]) })));
-      const seq = fromReview.counts[1] ? fromReview.fields : sequenceFields(r.copy!);
-      if (!ctx.dryRun) await at.update(CAMPAIGNS, camp, {
-        ...seq,
-        ...(val(c.fields[CC.approvalSource]) ? {} : { [CC.approvalSource]: 'Client approved' }),
-        [CC.workflow]: 'Spintax in Progress', [CX.createSpintax]: true,
-        [CX.automationRequest]: JSON.stringify({ kind: 'spintax', label: 'Generate and validate spintax', requestedAt: new Date().toISOString(), baselineStatus: val(c.fields[CX.status]), baselineBisonId: '' }),
-      });
+      // The same step a hand-built campaign gets (campaign/approvedPrepare.ts, Alex 2026-11-29).
+      if (!ctx.dryRun) await at.update(CAMPAIGNS, camp, approvedSequenceUpdate(c.fields, sequenceFields(r.copy!)));
       await setState('spintax'); say('client approved → copy in place, spintax requested'); return;
     }
     case 'spintax': {
@@ -832,16 +830,77 @@ export function waitsChanged(prev: string, next: string): boolean {
   return [...lines(next)].some(([id, l]) => a.has(id) && a.get(id) !== l);
 }
 
-/** A short fingerprint of what those campaigns show now ('' = no plan waits on anyone). One Airtable read, capped at 50 campaigns. */
+/**
+ * A short fingerprint of what those campaigns show now ('' = nothing waits on anyone): the plans' campaigns
+ * (one Airtable read, capped at 50) and, since 2026-11-29, hand-built campaigns in Client Review (one more
+ * read, capped at 50), so a client approval moves those on too.
+ */
 export async function externalWaitPrint(db: Db, at: Pick<AirtableClient, 'list'>): Promise<string> {
   const rows = (await db.query(`SELECT id, state, campaign_rec FROM campaign_plans WHERE state = ANY($1) AND campaign_rec IS NOT NULL ORDER BY id LIMIT 50`, [[...EXTERNAL_WAITS]])).rows as { id: number; state: string; campaign_rec: string }[];
   const ids = [...new Set(rows.map((r) => r.campaign_rec).filter((x) => /^rec[A-Za-z0-9]{14}$/.test(x)))];
-  if (!ids.length) return '';
-  const recs = await at.list(CAMPAIGNS, `OR(${ids.map((id) => `RECORD_ID()='${id}'`).join(',')})`, [CC.workflow, CC.clientFeedback, CX.status, CX.processing, CX.accounts], 50);
+  const recs = ids.length ? await at.list(CAMPAIGNS, `OR(${ids.map((id) => `RECORD_ID()='${id}'`).join(',')})`, [CC.workflow, CC.clientFeedback, CX.status, CX.processing, CX.accounts], 50) : [];
   const byId = new Map(recs.map((r) => [r.id, r]));
-  return rows.map((r) => {
+  const planLines = rows.map((r) => {
     const f = byId.get(r.campaign_rec)?.fields ?? {};
     return [r.id, r.state, val(f[CC.workflow]), val(f[CC.clientFeedback]).slice(0, 200), val(f[CX.status]), val(f[CX.processing]), linkIds(f[CX.accounts]).length].join('|');
-  }).join('\n');
+  });
+  // Hand-built campaigns waiting for the client (2026-11-29): an approval moves them on the same way.
+  const planCamps = new Set((await db.query(`SELECT campaign_rec FROM campaign_plans WHERE campaign_rec IS NOT NULL AND state = ANY($1)`, [ACTIVE])).rows.map((r) => String(r.campaign_rec)));
+  const hand = (await at.list(CAMPAIGNS, `{Workflow Stage}='Client Review'`, [CC.workflow, CC.clientFeedback, CC.approvalSource], 50))
+    .filter((c) => !planCamps.has(c.id))
+    .map((c) => [`hand:${c.id}`, val(c.fields[CC.workflow]), feedbackText(c.fields[CC.clientFeedback]).slice(0, 200), val(c.fields[CC.approvalSource])].join('|'));
+  return [...planLines, ...hand].join('\n');
+}
+const feedbackText = (v: unknown) => (Array.isArray(v) ? v.map(val).join(', ') : val(v));
+
+/**
+ * Hand-built campaigns (no Atlas plan) the client approved (Alex 2026-11-29: "when the client approves the copy,
+ * the engine itself refreshes the sequence from the approved copy and then continues as the pipeline does"):
+ * exactly the plan's client_approved step (campaign/approvedPrepare.ts): sequence from the approved copy,
+ * approval recorded, spintax requested. Each approval round once (hq_auto_prepare); a failure is kept and
+ * shown in HQ with "Retry prepare sequence" (only = that campaign, retry = try a failed round again).
+ * Build and launch of a hand-built campaign stay with the Campaign Center buttons.
+ */
+export async function handBuiltApprovals(db: Db, at: Pick<AirtableClient, 'list' | 'update'>, o: { dryRun: boolean; jobId: number | null; only?: string; retry?: boolean }): Promise<string[]> {
+  const out: string[] = [];
+  const formula = o.only && /^rec[A-Za-z0-9]{14}$/.test(o.only) ? `RECORD_ID()='${o.only}'` : `{Workflow Stage}='Client Review'`;
+  const recs = await at.list(CAMPAIGNS, formula, PREPARE_READ, 100);
+  if (!recs.length) return out;
+  const planCamps = new Set((await db.query(`SELECT campaign_rec FROM campaign_plans WHERE campaign_rec = ANY($1) AND state = ANY($2)`, [recs.map((r) => r.id), ACTIVE])).rows.map((r) => String(r.campaign_rec)));
+  const prior = new Map((await db.query(`SELECT campaign_rec, round, state FROM hq_auto_prepare WHERE campaign_rec = ANY($1)`, [recs.map((r) => r.id)])).rows.map((r) => [String(r.campaign_rec), r]));
+  for (const c of recs) {
+    const name = val(c.fields[AP_NAME]) || c.id;
+    if (planCamps.has(c.id)) { if (o.only) out.push(`${name}: Atlas's plan moves this campaign on (not hand-built)`); continue; }
+    const w = clientApprovedWaiting(c.fields);
+    if (!w.ok) { if (o.only) out.push(`${name}: nothing to prepare (${w.why})`); continue; }
+    const round = approvalRound(c.fields);
+    const p = prior.get(c.id);
+    if (p && p.round === round && (p.state === 'done' || (p.state === 'failed' && !o.retry))) continue;
+    if (o.dryRun) { out.push(`${name}: client approved → would put the approved copy into the sequence and ask for the spintax (dry run)`); continue; }
+    const save = (state: 'done' | 'failed', message: string) => db.query(`INSERT INTO hq_auto_prepare (campaign_rec, round, state, message, tries, job_id) VALUES ($1,$2,$3,$4,1,$5)
+      ON CONFLICT (campaign_rec) DO UPDATE SET round=EXCLUDED.round, state=EXCLUDED.state, message=EXCLUDED.message,
+        tries=CASE WHEN hq_auto_prepare.round=EXCLUDED.round THEN hq_auto_prepare.tries+1 ELSE 1 END, job_id=EXCLUDED.job_id, updated_at=now()`, [c.id, round, state, message.slice(0, 1000), o.jobId]);
+    try {
+      await at.update(CAMPAIGNS, c.id, approvedSequenceUpdate(c.fields, null));
+    } catch (e) {
+      const msg = String((e as Error).message ?? e).slice(0, 300);
+      await save('failed', msg);
+      out.push(`${name}: client approved, but the sequence was not prepared (${msg})`);
+      continue;
+    }
+    await save('done', 'Approved copy in the sequence; spintax requested.');
+    out.push(`${name}: client approved → approved copy in the sequence, spintax requested`);
+  }
+  return out;
+}
+const AP_NAME = 'fldSsb4QjS9UyvKhj';
+/** What HQ shows on a hand-built campaign the client approved: the automatic step's result (null = not tried yet). */
+export async function autoPrepareRow(db: Db, campaignRec: string): Promise<{ round: string; state: 'done' | 'failed'; message: string; tries: number; updated: string } | null> {
+  const r = (await db.query(`SELECT round, state, message, tries, updated_at FROM hq_auto_prepare WHERE campaign_rec=$1`, [campaignRec])).rows[0];
+  return r ? { round: String(r.round), state: r.state, message: String(r.message ?? ''), tries: Number(r.tries), updated: new Date(r.updated_at).toISOString() } : null;
+}
+/** true when a plan in an active state owns this campaign (the plan's own step prepares it). */
+export async function planOwnsCampaign(db: Db, campaignRec: string): Promise<boolean> {
+  return (await db.query(`SELECT 1 FROM campaign_plans WHERE campaign_rec=$1 AND state = ANY($2) LIMIT 1`, [campaignRec, ACTIVE])).rows.length > 0;
 }
 

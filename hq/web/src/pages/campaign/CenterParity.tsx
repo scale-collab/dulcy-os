@@ -21,7 +21,11 @@ interface Def { kind: Kind; label: string; choices: string[] | null }
 type Val = string | number | boolean | string[] | null;
 export interface CampaignFieldsP {
   id: string; values: Record<string, Val>; defs: Record<string, Def>; status: string; stage: string; clientKey: string; client: string;
-  approval: { byDulcy: boolean; approved: boolean; changes: boolean; decision: string; source: string; changeArea: string; feedback: string; submittedAt: string; autoApproveAt: string; more: { label: string; text: string }[] };
+  approval: {
+    byDulcy: boolean; approved: boolean; changes: boolean; decision: string; source: string; changeArea: string; feedback: string; submittedAt: string; autoApproveAt: string; more: { label: string; text: string }[];
+    /** 2026-11-29: the engine prepares the sequence itself after a client approval; null = nothing to prepare. */
+    prepare?: { state: 'plan' | 'waiting' | 'done' | 'failed' | 'off'; message: string } | null;
+  };
   saved: { processing: string; message: string; error: string; request: string; bisonAction: string; spintax: boolean };
   lists: { id: string; name: string; stage: string; qa: string }[]; listId: string; accounts: string[];
   topup: { list: { id: string; name: string; stage: string; qa: string; leads: number } | null; ruleMet: boolean; interestedRate: number | null; status: string; added: number; skipped: number; failed: number; lastRun: string; message: string };
@@ -276,7 +280,7 @@ function ApprovalStatus({ d }: { d: CampaignFieldsP }) {
     : a.changes
       ? { tone: 'warn', kicker: 'Client decision', title: 'Client asked for changes', text: 'Make the revisions in the copy below, then send it for client approval again.' }
       : a.approved
-        ? { tone: 'good', kicker: 'Client decision', title: 'Client approved', text: prepared ? 'The approved copy is in the sequence.' : 'Next: put the approved copy into the sequence (Sequence tab → Prepare sequence).' }
+        ? { tone: 'good', kicker: 'Client decision', title: 'Client approved', text: prepared ? 'The approved copy is in the sequence.' : prepareText(a.prepare) }
         : d.stage === 'Client Review'
           ? { tone: 'plain', kicker: 'Client decision', title: a.decision || 'Waiting for the client', text: `Sent ${slash(a.submittedAt) || 'UNKNOWN'}${a.autoApproveAt ? `; approves by itself ${slashTime(a.autoApproveAt)} unless the client answers` : ''}.` }
           : { tone: 'plain', kicker: 'Client decision', title: 'Not sent to the client yet', text: 'Send it for client approval below, or skip client approval when the agreement does not need it.' };
@@ -300,6 +304,14 @@ function ApprovalStatus({ d }: { d: CampaignFieldsP }) {
       {a.more.map((m) => <div key={m.label} className="mt-2 text-sm text-fg-2"><span className="font-semibold text-fg">{m.label}: </span>{m.text}</div>)}
     </Card>
   );
+}
+
+/** After a client approval the engine prepares the sequence itself (Alex 2026-11-29); the text says where that step is. */
+function prepareText(p: CampaignFieldsP['approval']['prepare']): string {
+  if (!p) return 'The engine puts the approved copy into the sequence and asks for the spintax.';
+  if (p.state === 'failed') return `The engine could not put the approved copy into the sequence: ${p.message} Fix it, then Sequence tab → Retry prepare sequence.`;
+  if (p.state === 'off') return `${p.message} Sequence tab → Retry prepare sequence does the same step.`;
+  return p.message;
 }
 
 /** Review copy, laid out like the old Campaign Center's Copy tab: one card per email, then the two approval boxes. */
@@ -375,7 +387,11 @@ function SequenceEditor({ d, path, doPath, onDone }: { d: CampaignFieldsP; path:
   useEffect(() => setSteps((x) => Math.max(x, lastStep)), [lastStep]);
   const [busyGap, setBusyGap] = useState(false);
   const gap = str(d.values.daysBetween) || '2';
+  // Round 9's "Prepare sequence" button is gone (Alex 2026-11-29): the engine does it after the client approves.
+  // Only when that automatic step failed (or does not run on this server) is there a fallback: Retry prepare sequence.
   const needsPrepare = d.approval.approved && !APPROVED_STAGES.has(d.stage);
+  const prep = d.approval.prepare;
+  const retry = needsPrepare && !!prep && (prep.state === 'failed' || prep.state === 'off');
   const subject1 = str(d.values.seq1v1s || d.values.subject1).replace(/^re:\s*/i, '');
   return (
     <>
@@ -388,11 +404,11 @@ function SequenceEditor({ d, path, doPath, onDone }: { d: CampaignFieldsP; path:
       </div>
       {d.saved.spintax && <div className="rounded-xl bg-info-soft px-3 py-2 text-sm text-info">Spintax is being generated (status {d.status || 'unknown'}).</div>}
       <div className="flex flex-wrap gap-2">
-        {needsPrepare && <DoButton label="Prepare sequence" tone="primary" path={doPath} body={{ action: 'approve-prepare' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
-          does="The client approved: copies the approved review copy into the sequence (Version 1 of each email), sets Workflow Stage to Approved and records Client approved. Then Refresh from approved copy (variants) and Generate spintax." />}
+        {retry && <DoButton label="Retry prepare sequence" tone="primary" path={doPath} body={{ action: 'retry-prepare' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
+          does="The step the engine does by itself after the client approves: the approved review copy into the sequence (every variant), Client approved recorded, then the spintax requested (Workflow Stage = Spintax in Progress). Uses AI credits in the spintax automation." />}
         <DoButton label="Refresh from approved copy" path={doPath} body={{ action: 'refresh-sequence' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
           does="Reads the review copy's Variant 1 / Variant 2 labels and writes each variant into the sequence fields (and the variant counts). Variants above the detected ones stay unchanged." />
-        <DoButton label="Generate + validate spintax" tone={needsPrepare ? 'quiet' : 'primary'} path={doPath} body={{ action: 'spintax' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
+        <DoButton label="Generate + validate spintax" tone={retry ? 'quiet' : 'primary'} path={doPath} body={{ action: 'spintax' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
           does="Sends this final sequence to the spintax generation and validation automation (create_spintax + the automation request; Workflow Stage = Spintax in Progress). Uses AI credits in that automation." />
       </div>
       {Array.from({ length: steps }, (_, i) => i + 1).map((st) => {

@@ -50,5 +50,6 @@ export interface SalesHistoryView {
   period: import('../../api').SalesPeriodPick | null; now: HistSide | null; prev: HistSide | null; years: HistSide[];
   airtableBooked: { now: number; prev: number } | null; text: string;
 }
-export interface WonCandidate { recordId: string; label: string; company: string; source: 'close' | 'signed'; wonDay: string; why: string; changes: { field: string; from: string; to: string }[]; oppId: string; blocked: string }
+/** 2026-11-29: the catch-up lists mismatches either way; side = where Won is set on confirm (Close included). */
+export interface WonCandidate { key: string; recordId: string; label: string; company: string; source: 'close' | 'signed' | 'airtable'; side: 'airtable' | 'close' | 'both'; wonDay: string; why: string; changes: { field: string; from: string; to: string }[]; oppId: string; closeOpp: string; blocked: string }
 export interface SlotLength { minutes: number; source: 'setting' | 'calendar' | 'default'; calendarMinutes: number | null; text: string }

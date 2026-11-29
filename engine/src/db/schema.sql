@@ -1161,6 +1161,7 @@ CREATE TABLE IF NOT EXISTS hq_signed_won (
 -- One row per campaign and approval; state = done | failed; a failure shows "Retry prepare sequence" in HQ.
 CREATE TABLE IF NOT EXISTS hq_auto_prepare (
   campaign_rec  TEXT PRIMARY KEY,
+  round         TEXT NOT NULL DEFAULT '',        -- Client Review Submitted At of the approval it handled
   state         TEXT NOT NULL,
   message       TEXT NOT NULL DEFAULT '',
   tries         INT NOT NULL DEFAULT 0,

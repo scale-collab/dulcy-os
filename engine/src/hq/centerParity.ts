@@ -30,6 +30,7 @@ import { CAMPAIGNS_T, LEAD_LISTS_T, WORKSPACES_T, cachedCampaigns, clientIndex, 
 import { CX, LX, campaignLocked, campaignState, isRec, listLocked, listState } from './centerActions.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { CC } from '../agents/scribe.js';
+import { approvalRound, clientApprovedWaiting } from '../campaign/approvedPrepare.js';
 import { sendingAccountsView } from './sendingAccounts.js';
 import { inboxCap, plainToRich, richToPlain, variantRead } from './campaignStatus.js';
 
@@ -269,7 +270,25 @@ export function variantRows(rows: AirtableRecord[], campaignId: string) {
 }
 
 /** GET /hq/api/campaigns/:rec/fields: every editable field and the Campaign Center's extra panels. */
-export async function campaignFieldsView(at: HqAirtable, db: Db, id: string, canAct: boolean, cfg?: Parameters<typeof sendingAccountsView>[2]) {
+/**
+ * The client approved a hand-built campaign (Alex 2026-11-29): the engine prepares the sequence itself (campaign.pipeline →
+ * handBuiltApprovals). What HQ shows: plan = Atlas's plan does it; waiting = the engine does it in a moment; done; failed =
+ * "Retry prepare sequence"; off = the automatic step is not running here (campaigns off or the pipeline is a dry run), so the
+ * Retry button is the way. null = nothing to prepare (not approved, or already prepared).
+ */
+export type AutoPrepareState = 'plan' | 'waiting' | 'done' | 'failed' | 'off';
+async function autoPrepareOf(db: Db, id: string, f: Record<string, unknown>, cfg?: Partial<Pick<Config, 'atlasCampaignsOn' | 'dryRun' | 'liveStages'>>): Promise<{ state: AutoPrepareState; message: string } | null> {
+  if (!clientApprovedWaiting(f).ok) return null;
+  const plan = await import('../agents/campaignPlan.js');
+  if (await plan.planOwnsCampaign(db, id)) return { state: 'plan', message: "Atlas's plan puts the approved copy into the sequence and asks for the spintax." };
+  const row = await plan.autoPrepareRow(db, id);
+  if (row && row.round === approvalRound(f)) return { state: row.state, message: row.message };
+  const on = !!cfg?.atlasCampaignsOn && (cfg.dryRun === false || (cfg.liveStages ?? []).includes('campaign.pipeline'));
+  return on ? { state: 'waiting', message: 'The engine is putting the approved copy into the sequence and asking for the spintax.' }
+    : { state: 'off', message: `The automatic step is not running on this server (${cfg?.atlasCampaignsOn ? 'campaign.pipeline is a dry run' : 'ATLAS_CAMPAIGNS is off'}).` };
+}
+
+export async function campaignFieldsView(at: HqAirtable, db: Db, id: string, canAct: boolean, cfg?: Parameters<typeof sendingAccountsView>[2] & Partial<Pick<Config, 'atlasCampaignsOn' | 'dryRun' | 'liveStages'>>) {
   const rec = await at.get(CAMPAIGNS_T, id, CAMPAIGN_READ);
   if (!rec) return null;
   const f = rec.fields;
@@ -299,7 +318,8 @@ export async function campaignFieldsView(at: HqAirtable, db: Db, id: string, can
     status: s(f[CX.status]), stage: s(f[CX.stage]), clientKey: ref?.key ?? '', client: ref?.name ?? '',
     approval: { ...ap, source: s(f[CC.approvalSource]), changeArea: s(f[CC.selectChanges]), feedback: s(f[CC.reviewFeedback]), submittedAt: s(f[CC.submittedAt]), autoApproveAt: s(f[CC.autoApproveAt]),
       more: ([[CF.companyFeedback, 'Company feedback'], [CF.geographyFeedback, 'Geography feedback'], [CF.industryFeedback, 'Industry feedback'], [CF.titleFeedback, 'Title feedback'], [CC.additionalContext, 'Additional context']] as [string, string][])
-        .map(([k, label]) => ({ label, text: s(f[k]) })).filter((x) => x.text) },
+        .map(([k, label]) => ({ label, text: s(f[k]) })).filter((x) => x.text),
+      prepare: await autoPrepareOf(db, id, f, cfg).catch(() => null) },
     saved: { processing: s(f[CX.processing]), message: s(f[CF.message]).slice(0, 1500), error: s(f[CF.error]).slice(0, 1500), request: s(f[CF.automationRequest]).slice(0, 600), bisonAction: s(f[CF.bisonAction]), spintax: f[CF.createSpintax] === true },
     lists, listId: ids(f[CX.lists])[0] ?? '', accounts: ids(f[CX.accounts]),
     topup: { list: top ? { id: top.id, name: s(top.fields[LX.name]) || 'Top-up list', stage: s(top.fields[LX.stage]), qa: s(top.fields[LX.qa]), leads: n(top.fields[LX.finalDirect]) + n(top.fields[LX.finalGeneric]) } : null,
@@ -383,7 +403,7 @@ export async function editList(at: HqAirtable, db: Db, id: string, body: any, ac
 }
 
 // ---------- campaign actions ----------
-const CAMPAIGN_DO = ['send-review', 'changes-requested', 'approve-prepare', 'refresh-sequence', 'spintax', 'delete-variant', 'clone', 'delete', 'clear-status', 'link-list', 'set-accounts', 'pivot', 'create-topup'] as const;
+const CAMPAIGN_DO = ['send-review', 'changes-requested', 'approve-prepare', 'retry-prepare', 'refresh-sequence', 'spintax', 'delete-variant', 'clone', 'delete', 'clear-status', 'link-list', 'set-accounts', 'pivot', 'create-topup'] as const;
 export type CampaignDo = (typeof CAMPAIGN_DO)[number];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export interface ParityDeps { delayMs?: number; now?: () => Date; rnd?: () => number }
@@ -431,6 +451,20 @@ export async function campaignDo(at: HqAirtable, db: Db, cfg: Config, id: string
       update[CC.approvalSource] = exception ? 'Internal approval exception' : 'Client approved';
       await write(update, { exception });
       return ok(exception ? `"${name}" approved by Dulcy (exception) and the sequence is prepared.` : `"${name}" approved and the sequence is prepared. Next: Refresh from approved copy if it has variants, then Generate spintax.`);
+    }
+    case 'retry-prepare': {
+      // "Retry prepare sequence" (Alex 2026-11-29): the same automatic step (campaign/approvedPrepare.ts via
+      // handBuiltApprovals), for this campaign only, when it failed or does not run here. No new path.
+      const w = clientApprovedWaiting(f);
+      if (!w.ok) return refuse(409, `Nothing to prepare: ${w.why}.`);
+      const plan = await import('../agents/campaignPlan.js');
+      if (await plan.planOwnsCampaign(db, id)) return refuse(409, "Atlas's plan prepares this campaign's sequence itself.");
+      const lines = await plan.handBuiltApprovals(db, at, { dryRun: false, jobId: null, only: id, retry: true });
+      const row = await plan.autoPrepareRow(db, id);
+      await audit(db, actor, 'campaign-retry-prepare', id, { campaign: name, result: row?.state ?? 'none' });
+      _resetCampaignsCache();
+      if (row?.state !== 'done' || row.round !== approvalRound(f)) return refuse(409, lines[0] ?? row?.message ?? 'The sequence was not prepared.');
+      return ok(`"${name}": the approved copy is in the sequence and the spintax is requested.`);
     }
     case 'refresh-sequence': {
       let r: ReturnType<typeof sequenceFromReview>;

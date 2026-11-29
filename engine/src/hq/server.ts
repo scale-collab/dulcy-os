@@ -1016,7 +1016,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           if (b.confirm !== true) { json(res, 400, { error: 'Confirm first: tick the deals and press "Mark Won".' }); return true; }
           const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 200) : [];
           if (!ids.length) { json(res, 400, { error: 'Tick at least one deal.' }); return true; }
-          const r = await markWonBulk({ db, cfg, at: needAt(), candidates, ids, by: user.name });
+          const r = await markWonBulk({ db, cfg, at: needAt(), close: sales.close, candidates, ids, by: user.name });
           _resetSalesCacheR9();
           json(res, 200, { ok: true, ...r });
           return true;

@@ -15,9 +15,10 @@
 //   SALES_HISTORY.paceMs), at most SALES_HISTORY.pagesPerRun pages per run, resumable from its saved
 //   cursor; it continues in a new run (at most maxRuns) until everything is read. Never on page load.
 //   It only READS Close and writes HQ's own tables (hq_sales_history*). Nothing is sent or changed in Close.
-// Bulk "Mark Won" (Cole, owner-confirmed): past deals that are Won in Close (or signed in HQ) but not
-// Won in Sales Data. Writes ONLY the same four Won fields of Sales Data the Close → Airtable sync
-// writes (wonPatch), only on the rows the owner ticked, at most 25 a press, each with an Activity row.
+// Bulk "Mark Won" (Cole, owner-confirmed): since 2026-11-29 the catch-up that makes Close and Sales Data
+// match (signed = Won on both sides): the mismatches either way; on confirm, Won on the missing side: the same
+// four Won fields of Sales Data the Close → Airtable sync writes (wonPatch), or the Close opportunity's status
+// (re-checked live), only on the deals the owner ticked, at most 25 a press, each with an Activity row.
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AirtableRecord } from '../providers/airtable.js';
@@ -26,7 +27,7 @@ import { logActivity } from '../activity.js';
 import { PermanentError } from '../errors.js';
 import { enqueue } from '../queue.js';
 import type { Stage } from '../stages/index.js';
-import { nyDay, SALES_T, type Deal } from './sales.js';
+import { companyKey, nyDay, SALES_T, type Deal } from './sales.js';
 import { matchSalesRow, salesRowOf, wonPatch, WON_FIELDS, type SalesRow, type WonChange } from './wonSync.js';
 import type { PeriodPick, Window } from './salesPeriods.js';
 
@@ -262,47 +263,103 @@ export const salesHistoryStage: Stage = async (ctx) => {
   return { status: s.status, opps: s.opps, changes: s.changes, runs: s.runs, ...(s.error ? { error: s.error } : {}) };
 };
 
-// ---------- bulk Mark Won (Cole, owner-confirmed) ----------
+// ---------- Mark past deals Won: the catch-up that makes Close and Sales Data match (Cole, owner-confirmed) ----------
+// Round 9 marked Sales Data only. 2026-11-29 (Alex: signed contract = Won in Close and Airtable, always the same):
+// the list now holds the mismatches EITHER way, and on the owner's confirm each ticked deal gets Won on whichever
+// side is missing it:
+//   side 'airtable': Won in Close (or signed in HQ), not Won in Sales Data → the four Won fields (wonPatch);
+//   side 'close':    signed / Won in Sales Data, its Close opportunity still open → that opportunity to Won (its status only);
+//   side 'both':     signed in HQ, Won on neither side.
+// The Close side comes from the history read from Close (Read history from Close); it is re-checked live in Close
+// before the write (signedWon.closeWonPlan: one open opportunity, one Won status; never guessed).
+export type WonSide = 'airtable' | 'close' | 'both';
 export interface WonCandidate {
-  recordId: string; label: string; company: string; source: 'close' | 'signed';
+  /** What the owner ticks: the Sales Data record id, or "opp:<Close opportunity>" when there is no row to change. */
+  key: string;
+  recordId: string; label: string; company: string; source: 'close' | 'signed' | 'airtable';
+  /** Which side gets Won on confirm. */
+  side: WonSide;
   /** The won day that would be written (Close's won date, else the signing day). */
   wonDay: string; why: string; changes: WonChange[]; oppId: string;
+  /** The Close opportunity to set Won (side close / both) and its lead; '' otherwise. */
+  closeOpp: string; closeLead: string;
   /** The exact Sales Data fields to write (wonPatch: Stage, Deal Closed?, Deal Closed Date, Offer Amount only). Never sent to the browser. */
   fields: Record<string, unknown>;
-  /** Not selectable: no single Sales Data row (Cole fixes the row first). */
+  /** Not selectable: no single Sales Data row, or no single open Close opportunity (Cole fixes it first). */
   blocked: string;
 }
+type CloseSide = { kind: 'none' } | { kind: 'ok' } | { kind: 'mark'; oppId: string; leadId: string; note: string } | { kind: 'blocked'; note: string };
+/** The Close side of a deal that is Won (signed, or Won in Sales Data), from the history read from Close. Pure. */
+export function closeSideOf(d: { closeLead?: string; email?: string; company?: string }, history: HistoryRow[], marked: Set<string>): CloseSide {
+  if (!history.length) return { kind: 'none' };
+  const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))];
+  let leads: string[] = d.closeLead ? [d.closeLead] : [];
+  const email = (d.email ?? '').trim().toLowerCase();
+  if (!leads.length && email) leads = uniq(history.filter((h) => h.emails.includes(email)).map((h) => h.leadId));
+  if (!leads.length) {
+    const key = companyKey(d.company ?? '');
+    if (key.length >= 3) leads = uniq(history.filter((h) => h.leadName && companyKey(h.leadName) === key).map((h) => h.leadId));
+  }
+  if (!leads.length) return { kind: 'none' };
+  if (leads.length > 1) return { kind: 'blocked', note: `${leads.length} Close leads match "${d.company || email}": not guessed.` };
+  const opps = history.filter((h) => h.leadId === leads[0]);
+  if (!opps.length) return { kind: 'none' };
+  if (opps.some((h) => h.statusType === 'won' || marked.has(`opp:${h.oppId}`))) return { kind: 'ok' };
+  const open = opps.filter((h) => h.statusType === 'active');
+  if (open.length === 1) return { kind: 'mark', oppId: open[0].oppId, leadId: leads[0], note: `Close: "${open[0].status || 'open'}" → Won.` };
+  return { kind: 'blocked', note: open.length ? `${open.length} open opportunities on the Close lead: not guessed.` : `Close has it as ${opps.map((h) => `"${h.status || h.statusType}"`).join(', ')}: not changed (a person decides).` };
+}
 /**
- * Past deals that are Won (in Close, or signed in HQ) but not Won in Sales Data. Close first: each won
- * opportunity matched to its Sales Data row the same way the sync does (contact email, then company;
- * never guessed). Then deals signed in HQ (Dulcy Sign or an old agreement) whose row is not Won. Pure.
+ * Past deals that are Won on one side only. Close first: each won opportunity matched to its Sales Data row the
+ * same way the sync does (contact email, then company; never guessed). Then deals signed in HQ (Dulcy Sign or an
+ * old agreement): their Sales Data row and their Close opportunity. Then deals Won in Sales Data whose Close
+ * opportunity is still open. Pure.
  */
-export function wonCandidates(history: HistoryRow[], salesRecs: AirtableRecord[], deals: Pick<Deal, 'salesRec' | 'name' | 'company' | 'stages' | 'signedDay' | 'money'>[], marked: Set<string>): WonCandidate[] {
+export function wonCandidates(history: HistoryRow[], salesRecs: AirtableRecord[], deals: (Pick<Deal, 'salesRec' | 'name' | 'company' | 'stages' | 'signedDay' | 'money'> & Partial<Pick<Deal, 'email' | 'closeLead'>>)[], marked: Set<string>): WonCandidate[] {
   const rows: SalesRow[] = salesRecs.map(salesRowOf);
   const out: WonCandidate[] = []; const seen = new Set<string>();
+  const base = { closeOpp: '', closeLead: '', side: 'airtable' as WonSide };
   for (const h of history.filter((x) => x.statusType === 'won').sort((a, b) => b.won.localeCompare(a.won))) {
     const name = h.leadName || h.contact || h.oppId;
     const m = matchSalesRow({ name, emails: h.emails.filter((e) => e !== '-') }, rows);
     const wonDay = dayOf(h.won) || dayOf(h.created);
     if (m.kind !== 'match') {
-      if (!seen.has(`opp:${h.oppId}`)) { seen.add(`opp:${h.oppId}`); out.push({ recordId: '', label: name, company: h.leadName, source: 'close', wonDay, why: `Won in Close ${wonDay}.`, changes: [], fields: {}, oppId: h.oppId, blocked: m.note }); }
+      if (!seen.has(`opp:${h.oppId}`)) { seen.add(`opp:${h.oppId}`); out.push({ ...base, key: `opp:${h.oppId}`, recordId: '', label: name, company: h.leadName, source: 'close', wonDay, why: `Won in Close ${wonDay}.`, changes: [], fields: {}, oppId: h.oppId, blocked: m.note }); }
       continue;
     }
     if (seen.has(m.row.id) || marked.has(m.row.id)) continue;
     const p = wonPatch(m.row, { won: wonDay, value: h.value, valuePeriod: h.valuePeriod });
-    if (!p.changes.length) continue;
     seen.add(m.row.id);
-    out.push({ recordId: m.row.id, label: m.row.label, company: m.row.company, source: 'close', wonDay, why: `Won in Close ${wonDay}. ${m.note}`, changes: p.changes, fields: p.fields, oppId: h.oppId, blocked: '' });
+    if (!p.changes.length) continue;
+    out.push({ ...base, key: m.row.id, recordId: m.row.id, label: m.row.label, company: m.row.company, source: 'close', wonDay, why: `Won in Close ${wonDay}. ${m.note}`, changes: p.changes, fields: p.fields, oppId: h.oppId, blocked: '' });
   }
   for (const d of deals) {
-    if (!d.salesRec || !d.stages.signed || seen.has(d.salesRec) || marked.has(d.salesRec)) continue;
-    const rec = salesRecs.find((r) => r.id === d.salesRec);
-    if (!rec) continue;
-    const row = salesRowOf(rec);
-    const p = wonPatch(row, { won: d.signedDay, value: d.money?.monthly ?? null, valuePeriod: 'monthly' });
-    if (!p.changes.length) continue;
-    seen.add(d.salesRec);
-    out.push({ recordId: d.salesRec, label: row.label, company: row.company || d.company, source: 'signed', wonDay: d.signedDay, why: `Signed ${d.signedDay || '(date unknown)'} in HQ's contract records; not Won in Close or Sales Data.`, changes: p.changes, fields: p.fields, oppId: '', blocked: '' });
+    if (!d.stages.signed) continue;
+    const rec = d.salesRec ? salesRecs.find((r) => r.id === d.salesRec) : undefined;
+    const row = rec ? salesRowOf(rec) : null;
+    if (row && (seen.has(row.id) || marked.has(row.id))) continue;
+    const p = row ? wonPatch(row, { won: d.signedDay, value: d.money?.monthly ?? null, valuePeriod: 'monthly' }) : null;
+    const needsSales = !!p && p.changes.length > 0;
+    const cs = closeSideOf(d, history, marked);
+    const needsClose = cs.kind === 'mark';
+    if (row) seen.add(row.id);
+    if (!needsSales && !needsClose) {
+      // Won in Sales Data, Close not clear: listed (cannot be ticked) so the mismatch is seen.
+      if (cs.kind === 'blocked' && row && !seen.has(`blk:${row.id}`)) { seen.add(`blk:${row.id}`); out.push({ ...base, key: `blk:${row.id}`, recordId: row.id, label: row.label, company: row.company || d.company, source: 'airtable', side: 'close', wonDay: d.signedDay, why: `Won in ${d.signedDay ? `HQ (signed ${d.signedDay})` : 'Sales Data'}, not in Close.`, changes: [], fields: {}, oppId: '', blocked: cs.note }); }
+      continue;
+    }
+    const signedText = d.signedDay ? `Signed ${d.signedDay}` : 'Won in Sales Data';
+    const why = [needsSales ? `${signedText}; not Won in Sales Data.` : `${signedText}; Sales Data has it as Won.`,
+      needsClose ? `Not Won in Close (${cs.note.replace(/^Close: /, '')})` : cs.kind === 'blocked' ? `Close: ${cs.note}` : cs.kind === 'none' ? 'Close: no lead found in the history read from Close.' : 'Already Won in Close.'].join(' ');
+    const side: WonSide = needsSales && needsClose ? 'both' : needsClose ? 'close' : 'airtable';
+    const key = row ? row.id : `opp:${(cs as { oppId: string }).oppId}`;
+    if (seen.has(key) && !row) continue;
+    seen.add(key);
+    out.push({
+      key, recordId: row?.id ?? '', label: row?.label ?? (d.company || d.name), company: row?.company || d.company, source: d.signedDay ? 'signed' : 'airtable', side,
+      wonDay: d.signedDay, why, changes: needsSales ? p!.changes : [], fields: needsSales ? p!.fields : {}, oppId: '',
+      closeOpp: needsClose ? cs.oppId : '', closeLead: needsClose ? cs.leadId : '', blocked: '',
+    });
   }
   return out;
 }
@@ -310,34 +367,56 @@ export async function markedRecords(db: Db): Promise<Set<string>> {
   await ensureSalesHistory(db);
   return new Set((await db.query(`SELECT record_id FROM hq_sales_won_marks`)).rows.map((r) => r.record_id));
 }
-export interface MarkResult { marked: { recordId: string; label: string; line: string }[]; refused: { recordId: string; why: string }[]; failed: { recordId: string; why: string }[] }
+export interface MarkResult { marked: { recordId: string; key: string; label: string; line: string }[]; refused: { recordId: string; why: string }[]; failed: { recordId: string; why: string }[] }
 /**
- * Mark the owner's ticked rows Won. Only rows that are on the candidate list right now (recomputed
- * here, never trusted from the browser), only the Won fields wonPatch allows, at most markMax a press.
+ * Mark the owner's ticked deals Won on the side that is missing it. Only deals that are on the candidate list
+ * right now (recomputed here, never trusted from the browser), only the Won fields wonPatch allows in Sales Data,
+ * only the opportunity's status in Close (re-checked live first), at most markMax a press.
  */
 export async function markWonBulk(x: {
   db: Db; cfg: Pick<Config, 'airtableApiKey' | 'airtableBaseId' | 'airtableBaseUrl'>; at: { update: (t: string, id: string, f: Record<string, unknown>) => Promise<unknown> };
+  close?: Pick<CloseClient, 'leadOpportunities' | 'pipelines' | 'markOpportunityWon'> | null;
   candidates: WonCandidate[]; ids: string[]; by: string; pacing?: (ms: number) => Promise<void>; activityAt?: Parameters<typeof logActivity>[2];
 }): Promise<MarkResult> {
   await ensureSalesHistory(x.db);
   const res: MarkResult = { marked: [], refused: [], failed: [] };
-  const want = [...new Set(x.ids.filter((i) => /^rec[A-Za-z0-9]{14}$/.test(i)))];
+  const want = [...new Set(x.ids.filter((i) => /^rec[A-Za-z0-9]{14}$/.test(i) || /^opp:oppo_[A-Za-z0-9]+$/.test(i)))];
   const pace = x.pacing ?? sleep;
+  let pipelines: Awaited<ReturnType<CloseClient['pipelines']>> | null = null;
   for (const id of want) {
-    const c = x.candidates.find((k) => k.recordId === id && !k.blocked);
-    if (!c) { res.refused.push({ recordId: id, why: 'not on the list of deals to mark Won (already Won, or no single Sales Data row)' }); continue; }
+    const c = x.candidates.find((k) => k.key === id && !k.blocked);
+    if (!c) { res.refused.push({ recordId: id, why: 'not on the list of deals to mark Won (already Won on both sides, or not clear which record)' }); continue; }
     if (res.marked.length + res.failed.length >= SALES_HISTORY.markMax) { res.refused.push({ recordId: id, why: `at most ${SALES_HISTORY.markMax} a press: press again for the rest` }); continue; }
     if (res.marked.length + res.failed.length) await pace(SALES_HISTORY.markPaceMs);
-    const fields = { ...c.fields };
-    for (const k of Object.keys(fields)) if (!(Object.values(WON_FIELDS) as string[]).includes(k)) throw new Error(`mark won may not write ${k}`);
-    try { await x.at.update(SALES_T, id, fields); }
-    catch (e) { res.failed.push({ recordId: id, why: String((e as Error).message ?? e).slice(0, 200) }); continue; }
-    const line = c.changes.map((ch) => `${ch.field} ${ch.from || 'empty'} → ${ch.to}`).join(', ');
-    await x.db.query(`INSERT INTO hq_sales_won_marks (record_id, opp_id, won_day, source, label, changes, marked_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
-      ON CONFLICT (record_id) DO UPDATE SET opp_id=EXCLUDED.opp_id, won_day=EXCLUDED.won_day, source=EXCLUDED.source, label=EXCLUDED.label, changes=EXCLUDED.changes, marked_by=EXCLUDED.marked_by, marked_at=now()`,
-      [id, c.oppId, c.wonDay, c.source, c.label.slice(0, 200), JSON.stringify(c.changes), x.by.slice(0, 80)]);
-    res.marked.push({ recordId: id, label: c.label, line });
-    await logActivity(x.cfg, { event: `Cole marked a past deal Won (confirmed by ${x.by}): ${c.label}`.slice(0, 250), type: 'Step done', agent: 'Cole', details: `Sales Data "${c.label}" (${id}): ${line}\n${c.why}` }, x.activityAt);
+    const lines: string[] = [];
+    // Close first (re-checked live): only the opportunity's status, to its pipeline's Won status.
+    if (c.side !== 'airtable') {
+      if (!x.close) { res.failed.push({ recordId: id, why: 'Close is not connected on this server (CLOSE_API_KEY): Close was not changed' }); continue; }
+      try {
+        const { closeWonPlan } = await import('./signedWon.js');
+        pipelines ??= await x.close.pipelines();
+        const plan = closeWonPlan(await x.close.leadOpportunities(c.closeLead), pipelines, c.closeOpp);
+        if (plan.kind === 'skip') { res.failed.push({ recordId: id, why: `Close not changed: ${plan.note}` }); continue; }
+        if (plan.kind === 'mark') await x.close.markOpportunityWon(plan.opp.id, plan.statusId);
+        lines.push(plan.kind === 'mark' ? `Close ${plan.note}` : `Close: ${plan.note}`);
+        await x.db.query(`INSERT INTO hq_sales_won_marks (record_id, opp_id, won_day, source, label, changes, marked_by) VALUES ($1,$2,$3,'close',$4,'[]',$5) ON CONFLICT (record_id) DO UPDATE SET marked_by=EXCLUDED.marked_by, marked_at=now()`,
+          [`opp:${c.closeOpp}`, c.closeOpp, c.wonDay, c.label.slice(0, 200), x.by.slice(0, 80)]);
+      } catch (e) { res.failed.push({ recordId: id, why: `Close did not take the change: ${String((e as Error).message ?? e).slice(0, 200)}` }); continue; }
+    }
+    if (c.side !== 'close') {
+      const fields = { ...c.fields };
+      for (const k of Object.keys(fields)) if (!(Object.values(WON_FIELDS) as string[]).includes(k)) throw new Error(`mark won may not write ${k}`);
+      try { await x.at.update(SALES_T, c.recordId, fields); }
+      catch (e) { res.failed.push({ recordId: id, why: `${lines.length ? `${lines.join(' ')} But ` : ''}Airtable did not take the change: ${String((e as Error).message ?? e).slice(0, 200)}` }); continue; }
+      lines.push(`Sales Data: ${c.changes.map((ch) => `${ch.field} ${ch.from || 'empty'} → ${ch.to}`).join(', ')}`);
+      await x.db.query(`INSERT INTO hq_sales_won_marks (record_id, opp_id, won_day, source, label, changes, marked_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT (record_id) DO UPDATE SET opp_id=EXCLUDED.opp_id, won_day=EXCLUDED.won_day, source=EXCLUDED.source, label=EXCLUDED.label, changes=EXCLUDED.changes, marked_by=EXCLUDED.marked_by, marked_at=now()`,
+        [c.recordId, c.oppId, c.wonDay, c.source, c.label.slice(0, 200), JSON.stringify(c.changes), x.by.slice(0, 80)]);
+    }
+    const line = lines.join(' · ');
+    res.marked.push({ recordId: c.recordId, key: c.key, label: c.label, line });
+    const where = c.side === 'both' ? 'in Close and Sales Data' : c.side === 'close' ? 'in Close' : 'in Sales Data';
+    await logActivity(x.cfg, { event: `Cole marked a past deal Won ${where} (confirmed by ${x.by}): ${c.label}`.slice(0, 250), type: 'Step done', agent: 'Cole', details: `${c.recordId ? `Sales Data "${c.label}" (${c.recordId})` : c.label}${c.closeOpp ? `, Close opportunity ${c.closeOpp}` : ''}: ${line}\n${c.why}` }, x.activityAt);
   }
   return res;
 }

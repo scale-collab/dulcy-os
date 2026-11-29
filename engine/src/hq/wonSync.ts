@@ -7,7 +7,10 @@
 //   - What it writes (Sales Data only, only missing values, only toward Won):
 //       Sales Pipeline Stage = "Won", Deal Closed? = true, Deal Closed Date = Close's won date,
 //       Offer Amount (Revenue Closed) = Close's value (only when empty and the value is monthly or one-time).
-//     Nothing else: no other field, no other row, never Close, never a message.
+//     Nothing else: no other field, no other row, never a message. This part never writes Close.
+//   - 2026-11-29 (Alex: signed contract = Won in Close and Airtable, always the same): the same stage first runs
+//     the signed-contract step (hq/signedWon.ts): a signed contract's Close opportunity is set to Won (its status
+//     only) and its Sales Data row gets the Won fields, in one step. That is the only Close write here.
 //   - Matching: the Close lead's contact emails against Sales Data "Contact Email" first, then the
 //     company (lead name vs "Account/Company Name"). Never guessed: two rows (or none) = skipped, with why.
 //   - Gate: dry run ("would mark Won") unless sales.won_sync is in LIVE_STAGES (or DRY_RUN=false).
@@ -248,7 +251,7 @@ export async function wonSyncView(db: Db, cfg: Pick<Config, 'dryRun' | 'liveStag
         title: fixTitle(r),
         detail: [`Close opportunity ${r.oppId} (${r.closeUrl || r.leadId}), won ${r.wonDate || 'date unknown'}.`, `Why it was skipped: ${r.note}`,
           'Your part: find the right Sales Data row (or say none exists) so the sync can mark it Won: fix the contact email or company on the row, or remove the duplicate row.',
-          "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing Airtable. Never change Close; nothing is sent to anyone."].join('\n').slice(0, 2000),
+          "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing Airtable. Close changes only through Sales → Mark past deals Won (Alex confirms); nothing is sent to anyone."].join('\n').slice(0, 2000),
       },
     })),
   };
@@ -262,6 +265,9 @@ export const wonSyncStage: Stage = async (ctx) => {
   if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
   const close = createCloseClient(cfg.closeApiKey)!;
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  // 1. Signed contract = Won in Close and in Sales Data, in one step (Alex 2026-11-29; hq/signedWon.ts).
+  const signed = await signedStep(ctx, close, at);
+  // 2. Won in Close → Sales Data (2026-11-28).
   const r = await wonSync({
     db: ctx.db, cfg, close, at, live: !ctx.dryRun, jobId: ctx.job.id,
     // Receipted, so a write is never made twice; an unclear attempt is checked against the row first.
@@ -276,5 +282,35 @@ export const wonSyncStage: Stage = async (ctx) => {
     }).then(() => undefined),
   });
   await ctx.log('won sync', { marked: r.marked, planned: r.planned, already: r.already, skipped: r.skipped, failed: r.failed, lines: r.lines.slice(0, 30) });
-  return { ...r };
+  const signedLine = signed.read ? `; signed contracts: ${signed.done} marked Won in Close + Sales Data${signed.planned ? `, ${signed.planned} would be (dry run)` : ''}${signed.skipped ? `, ${signed.skipped} skipped` : ''}${signed.failed ? `, ${signed.failed} failed` : ''}` : '';
+  return { ...r, message: `${r.message}${signedLine}`, signed };
 };
+
+/** The signed-contract step inside sales.won_sync: both writes receipted (never made twice in a job). */
+async function signedStep(ctx: Parameters<Stage>[0], close: NonNullable<ReturnType<typeof createCloseClient>>, at: ReturnType<typeof createAirtableClient>) {
+  const { allDeals, nyDay } = await import('./sales.js');
+  const { signedItems, signedWonSync } = await import('./signedWon.js');
+  const now = Date.now();
+  const { src, deals } = await allDeals(at, ctx.db, true, now);
+  const r = await signedWonSync({
+    db: ctx.db, cfg: ctx.cfg, close, items: signedItems(deals, nyDay(now)), salesRecs: src.sales, live: !ctx.dryRun, jobId: ctx.job.id, now,
+    writeClose: (oppId, statusId, key) => ctx.paid({
+      callKey: key, provider: 'close', units: 0,
+      run: async () => { const o = await close.markOpportunityWon(oppId, statusId); return { ok: true, status: o.status }; },
+      dryRunResult: () => { throw new PermanentError('dry run: Close not changed'); },
+      // Setting the same Won status again changes nothing, so an unclear attempt is simply made again.
+      reconcile: async () => null,
+    }).then(() => undefined),
+    writeSales: (id, fields, key) => ctx.paid({
+      callKey: key, provider: 'airtable', units: 0,
+      run: async () => { await at.update(SALES_T, id, fields); return { ok: true }; },
+      dryRunResult: () => { throw new PermanentError('dry run: Sales Data not changed'); },
+      reconcile: async () => {
+        const cur = await at.get(SALES_T, id, Object.keys(fields));
+        return cur && Object.entries(fields).every(([k, v]) => (v === true ? yes(cur.fields[k]) : s(cur.fields[k]) === s(v))) ? { ok: true } : null;
+      },
+    }).then(() => undefined),
+  });
+  await ctx.log('signed contracts → Won', { read: r.read, done: r.done, planned: r.planned, already: r.already, skipped: r.skipped, failed: r.failed, lines: r.lines.slice(0, 30) });
+  return r;
+}

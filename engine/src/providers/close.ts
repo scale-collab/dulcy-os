@@ -2,9 +2,12 @@
 // HTTP Basic with the API key as the username and an empty password (CLOSE_API_KEY, server .env only;
 // the key never goes to the browser). Reads are GETs. Every list is bounded (pages and limits), so a
 // slow or big account never runs away.
-// Round 3 (Alex 2026-11-27, "Cole keeps Close current"): ONE write exists, updateOpportunity: an
-// opportunity's confidence (%), value and value period, on Dulcy's own Close. Nothing else is ever
-// written (no lead, contact, email, SMS, task or status change); the caller gates it (cole.close_update).
+// Round 3 (Alex 2026-11-27, "Cole keeps Close current"): updateOpportunity: an opportunity's confidence (%),
+// value and value period, on Dulcy's own Close; the caller gates it (cole.close_update).
+// 2026-11-29 (Alex: "when a contract gets signed, it updates Close won"): markOpportunityWon: ONE opportunity's
+// status set to a Won status of its own pipeline (status_id only). Callers: the signed-contract step of
+// sales.won_sync and the owner-confirmed catch-up (hq/signedWon.ts). Nothing else is ever written (no lead,
+// contact, email, SMS, task, value or other status change).
 // hooks connect (2026-11-28): closeWebhooks() lists the account's webhook subscriptions and creates / deletes
 // the engine's OWN one (its URL is the engine's /hooks/close); it never touches another subscription.
 import { PermanentError, RetryableError } from '../errors.js';
@@ -54,8 +57,10 @@ export interface CloseClient {
   leadOpportunities(leadId: string): Promise<CloseOpportunity[]>;
   /** One lead with its contacts, addresses, custom fields and opportunities (read only; null when not found). */
   leadDetail(leadId: string): Promise<CloseLeadDetail | null>;
-  /** WRITE (the only one): confidence / value / value period of one opportunity. Returns the opportunity after the change. */
+  /** WRITE: confidence / value / value period of one opportunity. Returns the opportunity after the change. */
   updateOpportunity(oppId: string, patch: OpportunityPatch): Promise<CloseOpportunity>;
+  /** WRITE (2026-11-29): one opportunity's status to a Won status (its id from pipelines()). Returns the opportunity after the change. */
+  markOpportunityWon(oppId: string, wonStatusId: string): Promise<CloseOpportunity>;
   /** HQ round 9 (sales history backfill): ONE page of opportunities created since an ISO time, oldest first. Read only. */
   opportunitiesPage(createdGteIso: string, skip: number, limit?: number): Promise<{ opps: CloseOpportunity[]; hasMore: boolean }>;
   /** HQ round 9: ONE page of opportunity status changes since an ISO time. Read only. */
@@ -255,6 +260,13 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
       if (!oppOk(oppId)) throw new PermanentError('Close: not an opportunity id');
       const j = await get(`opportunity/${oppId}/`, {}, 'PUT', opportunityBody(patch));
       return toOpportunity(j);
+    },
+    async markOpportunityWon(oppId, wonStatusId) {
+      if (!oppOk(oppId)) throw new PermanentError('Close: not an opportunity id');
+      if (!/^stat_[A-Za-z0-9]+$/.test(wonStatusId)) throw new PermanentError('Close: not a status id');
+      const o = toOpportunity(await get(`opportunity/${oppId}/`, {}, 'PUT', { status_id: wonStatusId }));
+      if (o.statusType && o.statusType !== 'won') throw new PermanentError(`Close: the opportunity is "${o.status || o.statusType}" after the change, not Won`);
+      return o;
     },
   };
 }
