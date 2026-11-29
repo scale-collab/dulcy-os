@@ -16,8 +16,16 @@ export function startViewportGuard(): void {
   if (!vv) return;
   const root = document.documentElement;
   let last = 0; let nudged = false;
+  // Pulling past the top or the end of the page (iOS rubber-band bounce) also makes the visual viewport
+  // reach past the layout one for a moment: not the bug (Alex 2026-11-29: the bar dropped and lost its
+  // labels when he scrolled past the last chat message). So: no gap while the page is bounced, and the gap
+  // is only taken once scrolling has stopped.
+  const bounced = () => {
+    const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    return window.scrollY < 0 || window.scrollY > max + 1;
+  };
   const set = () => {
-    const gap = vv.scale > 1.01 ? 0 : Math.max(0, Math.round(vv.offsetTop + vv.height - window.innerHeight));
+    const gap = vv.scale > 1.01 || bounced() ? 0 : Math.max(0, Math.round(vv.offsetTop + vv.height - window.innerHeight));
     const use = gap > 2 ? gap : 0;
     if (use !== last) { last = use; root.style.setProperty('--vv-gap', `${use}px`); }
     if (use && !nudged) {
@@ -28,10 +36,16 @@ export function startViewportGuard(): void {
     if (!use) nudged = false;
   };
   const later = () => { set(); window.setTimeout(set, 350); };
+  // While scrolling: only clear a gap at once (never add one mid-scroll); 200 ms after the last scroll, check.
+  let t = 0;
+  const onScroll = () => {
+    if (last && bounced()) { last = 0; root.style.setProperty('--vv-gap', '0px'); }
+    window.clearTimeout(t); t = window.setTimeout(set, 200);
+  };
   vv.addEventListener('resize', set);
-  vv.addEventListener('scroll', set);
+  vv.addEventListener('scroll', onScroll);
   window.addEventListener('resize', set);
-  window.addEventListener('scroll', set, { passive: true });
+  window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('focusout', later);
   window.addEventListener('pageshow', later);
   document.addEventListener('visibilitychange', later);
