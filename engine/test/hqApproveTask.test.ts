@@ -35,6 +35,22 @@ test('Riley sees what came into a failed n8n run: ids kept, emails masked, secre
   assert.ok(!lines.some((l) => /sk-secret|Bearer/.test(l)));
 });
 
+test('Riley run input: hides keys in fields not named like a key (EmailBison API) and key-shaped values', async () => {
+  const { executionInput, looksLikeSecret } = await import('../src/agents/riley.js');
+  const fake = '12|' + 'Ab3'.repeat(14);
+  const x = { data: { resultData: { runData: { T: [{ data: { main: [[{ json: { id: 'recBP0AXQ0UYfTYz1', fields: { Name: 'Acme', 'EmailBison API': fake, Notes: fake, 'Initial Payment Received': true, Rapid: 'ok' } } }]] } }] } } } };
+  const lines = executionInput(x);
+  assert.ok(lines.includes('id: recBP0AXQ0UYfTYz1'));
+  assert.ok(lines.includes('fields.Name: Acme'));
+  assert.ok(lines.includes('fields.Rapid: ok'), 'a word containing "api" is not dropped');
+  assert.ok(!lines.some((l) => l.includes(fake)));
+  assert.ok(!lines.some((l) => l.startsWith('fields.EmailBison API')));
+  assert.ok(lines.includes('fields.Notes: [hidden: looks like a key]'));
+  assert.equal(looksLikeSecret('recBP0AXQ0UYfTYz1'), false);
+  assert.equal(looksLikeSecret('https://n8n.dulcy.io/webhook/bison-replies-and-a-long-path-0123456789'), false);
+  assert.equal(looksLikeSecret('xoxb-123-abc'), true);
+});
+
 test('Cheap Inboxes: no renewal field → next yearly anniversary of created_at', async () => {
   const { parseDomain, nextAnniversary } = await import('../src/providers/cheapInboxes.js');
   assert.equal(nextAnniversary('2025-06-15T10:00:00.000Z', new Date('2026-11-28T00:00:00Z')), '2027-06-15');

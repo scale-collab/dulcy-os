@@ -76,6 +76,18 @@ export async function engineProblems(db: Db, since: Date): Promise<Found[]> {
 }
 
 
+/** Field names that hold secrets. Covers names like "EmailBison API" (no "key" in it; leaked into rec8rkIi3MU6mireP 2026-11-28). */
+const SECRET_PATH = /key|token|secret|passw|auth|cookie|signature|bearer|credential|(^|[^a-z])api([^a-z]|$)/i;
+/** Values shaped like a key whatever the field is called: EmailBison "<n>|<long>", sk-/xox?-/ghp_/github_pat_/pat tokens, JWTs, 40+ char random strings. */
+export function looksLikeSecret(t: string): boolean {
+  const v = t.trim();
+  if (/^\d+\|[A-Za-z0-9]{20,}$/.test(v)) return true;
+  if (/^(sk-|sk_|rk_|xox[abprs]-|ghp_|gho_|github_pat_|pat[A-Za-z0-9]{10,}\.)/.test(v)) return true;
+  if (/^eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./.test(v)) return true;
+  if (!/\s/.test(v) && v.length >= 40 && /^[A-Za-z0-9_\-+/=.]+$/.test(v) && !/^https?:/i.test(v) && /[0-9]/.test(v) && /[A-Za-z]/.test(v)) return true;
+  return false;
+}
+
 /**
  * What came into a failed n8n run, so Riley can see which lead/reply it was without opening n8n
  * (Alex 2026-11-27: "why can't she open the node and check herself?"). From the trigger node's
@@ -89,10 +101,11 @@ export function executionInput(x: any): string[] {
   const out: string[] = [];
   const walk = (v: any, path: string, depth: number) => {
     if (out.length >= 25) return;
-    if (/key|token|secret|password|auth|cookie|signature/i.test(path)) return;
+    if (SECRET_PATH.test(path)) return;
     if (v && typeof v === 'object' && depth < 4) { for (const [k, c] of Object.entries(v).slice(0, 30)) walk(c, path ? `${path}.${k}` : k, depth + 1); return; }
     if (v === null || v === undefined || v === '' || typeof v === 'object') return;
     let t = String(v).replace(/\s+/g, ' ');
+    if (looksLikeSecret(t)) { out.push(`${path}: [hidden: looks like a key]`); return; }
     t = t.replace(/[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}/gi, (m) => maskEmail(m));
     out.push(`${path}: ${t.slice(0, 120)}`);
   };
