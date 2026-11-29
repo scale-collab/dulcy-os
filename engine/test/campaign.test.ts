@@ -6,7 +6,8 @@ import { loadConfig, type Config } from '../src/config.js';
 import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { PermanentError } from '../src/errors.js';
-import { mergeTags, validateCopy, prepareLeads, senderCap, defaultSchedule, cleanCompany } from '../src/campaign/rules.js';
+import { mergeTags, validateCopy, prepareLeads, senderCap, inboxTarget, defaultSchedule, cleanCompany } from '../src/campaign/rules.js';
+import { splitSenders } from '../src/airtable/campaignBuild.js';
 import { startFakeGoogle, type FakeGoogle } from './fakes/google.js';
 import { startFakeBison, type FakeBison } from './fakes/bison.js';
 
@@ -348,4 +349,17 @@ test('Build Campaign queued message: one line per campaign, warns when many lead
   assert.match(msg, /\n• Generic emails: 277 leads, 1 inbox\n• Direct emails: 850 leads, 1 inbox/);
   assert.match(msg, /⚠ 850 leads on 1 inbox \(direct\): this will send slowly/);
   assert.doesNotMatch(msg, /277 leads on 1 inbox/, 'under 300 leads per inbox: no warning');
+});
+
+
+test('inboxTarget: each part up to its own cap, as the old Campaign Center (Dulcy test: 401 Direct + 196 Generic = 14 + 7 = 21)', () => {
+  assert.deepEqual(inboxTarget(196, 401), { generic: 7, direct: 14, total: 21 });
+  const split = splitSenders(21, 196, 401);
+  assert.ok(split.direct <= 14 && split.generic <= 7, `split ${JSON.stringify(split)} stays within each cap`);
+  assert.deepEqual(inboxTarget(0, 3761), { generic: 0, direct: 126, total: 126 });
+  assert.equal(inboxTarget(0, 0).total, 0, 'no leads known: no target');
+  for (const [g, d] of [[10, 990], [500, 500], [1, 2000], [333, 777]]) {
+    const t = inboxTarget(g, d); const sp = splitSenders(t.total, g, d);
+    assert.ok(sp.generic <= t.generic && sp.direct <= t.direct, `${g}/${d}: ${JSON.stringify(sp)} within ${JSON.stringify(t)}`);
+  }
 });

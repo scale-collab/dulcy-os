@@ -238,3 +238,20 @@ export function chunks<T>(rows: T[], size = CHUNK_ROWS): T[][] {
 export function senderCap(leads: number, daysBetween: number, dailyLimit = 15): number {
   return Math.max(1, Math.ceil(leads / Math.max(1, daysBetween) / Math.max(1, dailyLimit)));
 }
+
+/**
+ * How many inboxes a campaign gets (Alex 2026-11-29: "the exact way the old system worked"): each part (Generic,
+ * Direct) up to its own cap, so 401 Direct + 196 Generic leads = 14 + 7 = 21. The build then splits the inboxes by
+ * lead share; the total is lowered until that split keeps each part within its cap. 0 = no leads known.
+ */
+export function inboxTarget(generic: number, direct: number, daysBetween = 2, dailyLimit = 15): { generic: number; direct: number; total: number } {
+  const g = generic > 0 ? senderCap(generic, daysBetween, dailyLimit) : 0;
+  const d = direct > 0 ? senderCap(direct, daysBetween, dailyLimit) : 0;
+  let total = g + d;
+  if (g && d) {
+    // Same rounding as the build's split (airtable/campaignBuild.ts splitSenders).
+    const fits = (t: number) => { const dd = Math.min(t - 1, Math.max(1, Math.round((t * direct) / (generic + direct)))); return dd <= d && t - dd <= g; };
+    while (total > 2 && !fits(total)) total--;
+  }
+  return { generic: g, direct: d, total };
+}

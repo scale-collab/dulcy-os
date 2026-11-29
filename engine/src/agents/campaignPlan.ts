@@ -37,6 +37,7 @@ import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, reviewSequenceFields, type CopyT } from './scribe.js';
 import { reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
 import { LADDER_RUNGS, goalTypeOf, ladderGoal, nextRung, startLadder, TEST_APPROVED_COMPANIES, type LadderState } from '../leadlist/ladder.js';
+import { inboxTarget } from '../campaign/rules.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
 
@@ -666,6 +667,13 @@ export async function freeInboxes(at: Pick<AirtableClient, 'list'>, wsRec: strin
   return mine.filter((r) => !linkIds(r.fields[AX.campaigns]).some((id) => busy.has(id))).map((r) => r.id);
 }
 
+/** The inbox count for a plan's campaign: the list's Final Generic / Final Direct leads through inboxTarget. 0 = unknown. */
+async function inboxTargetFor(at: Pick<AirtableClient, 'get'>, listRec: string | null): Promise<number> {
+  if (!listRec) return 0;
+  const ll = await at.get(LEAD_LISTS, listRec, [F.finalGeneric, F.finalDirect]);
+  return inboxTarget(Number(val(ll?.fields[F.finalGeneric])) || 0, Number(val(ll?.fields[F.finalDirect])) || 0).total;
+}
+
 async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, setState: (s: string) => Promise<void>, say: (s: string) => void) {
   const camp = r.campaign_rec!;
   const name = r.plan?.campaign_name ?? camp;
@@ -703,7 +711,12 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
         if (since && Date.now() - new Date(since).getTime() > SPINTAX_WAIT_MS) await stuck('spintax not done after 3 hours: stopped (see the Campaign)');
         return;
       }
-      const chosen = linkIds(c.fields[CX.accounts]).length ? linkIds(c.fields[CX.accounts]) : await freeInboxes(at, r.ws_rec, camp);
+      // Atlas picks the inboxes, never more than the campaign can keep busy (inboxTarget: the old Campaign Center's cap per part).
+      const linked = linkIds(c.fields[CX.accounts]);
+      const target = await inboxTargetFor(at, r.lead_list_rec);
+      const pool = linked.length ? linked : await freeInboxes(at, r.ws_rec, camp);
+      const chosen = target > 0 ? pool.slice(0, target) : pool;
+      const trimmed = chosen.length < pool.length;
       if (!chosen.length) {
         if (!ctx.dryRun) {
           const dec = await at.create(DECISIONS, { [DF.title]: `Pick inboxes: ${name}`, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: r.client,
@@ -714,13 +727,16 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
         }
         say('no free healthy inboxes → asked you'); return;
       }
-      await press('Build Campaign', linkIds(c.fields[CX.accounts]).length ? {} : { [CX.accounts]: chosen });
-      await setState('building'); say(`spintax done → ${chosen.length} inbox(es) → Build Campaign`); return;
+      await press('Build Campaign', linked.length && !trimmed ? {} : { [CX.accounts]: chosen });
+      await setState('building'); say(`spintax done → ${chosen.length} inbox(es)${trimmed ? ` (of ${pool.length}; the most this list can keep busy)` : ''} → Build Campaign`); return;
     }
     case 'need_inboxes': {
       const picked = linkIds(c.fields[CX.accounts]);
       if (!picked.length) return;
-      await press('Build Campaign'); await setState('building'); say(`inboxes picked (${picked.length}) → Build Campaign`); return;
+      const target = await inboxTargetFor(at, r.lead_list_rec);
+      const keep = target > 0 && picked.length > target ? picked.slice(0, target) : picked;
+      await press('Build Campaign', keep.length < picked.length ? { [CX.accounts]: keep } : {}); await setState('building');
+      say(`inboxes picked (${keep.length}${keep.length < picked.length ? ` of ${picked.length}; the most this list can keep busy` : ''}) → Build Campaign`); return;
     }
     case 'building': {
       const d = await engineDone('campaign.build');
