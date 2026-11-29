@@ -9,7 +9,7 @@ import { loadConfig, fireTargets, type Config } from '../src/config.js';
 import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { ISSUES, IF } from '../src/agents/riley.js';
-import { fireAgent, flushAgent, fireRuntime, fireText, retryAfterMs, recentFires, resetFireWarnings, settleFires, FIRE_WINDOW_MS } from '../src/agents/fire.js';
+import { fireAgent, flushAgent, fireRuntime, sendUnsentTasks, fireText, retryAfterMs, recentFires, resetFireWarnings, settleFires, FIRE_WINDOW_MS } from '../src/agents/fire.js';
 import { fixIt } from '../src/hq/fixIt.js';
 import { decisionsTick } from '../src/decisions/loop.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
@@ -349,4 +349,22 @@ test('Hook: a Manual (Alex) Riley card approved in Slack (Action None) starts Ri
   await decisionsTick(db, cfg(), at as any, slack as any);
   assert.equal(calls.length, 2);
   assert.match(calls[1].body.text, /Alex approved: Riley: rotate the Close key \(Decision recD0000000000002\)[\s\S]*Approved fix: Alex makes a new Close key/);
+});
+
+
+test('Sweep: an open Riley task never sent to Riley is queued once with its task number; done or other agents are not', { skip }, async () => {
+  const ins = async (agent: string, title: string, status = 'open') => Number((await db.query(
+    `INSERT INTO hq_agent_tasks (agent, title, status, client, notes, created_at) VALUES ($1, $2, $3, 'Dulcy (systems)', 'Seen in the logs', now() - interval '27 hours') RETURNING id`, [agent, title, status])).rows[0].id);
+  const old = await ins('Riley', 'One EmailBison reply not saved to Airtable');
+  const done = await ins('Riley', 'Already fixed', 'done');
+  const atlas = await ins('Atlas', 'Not a routine agent');
+  assert.equal(await sendUnsentTasks(db, ['Riley', 'Sienna']), 1);
+  const rows = (await db.query(`SELECT task_id, reason, details, dedupe_key FROM agent_fire_pending WHERE agent='Riley'`)).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(Number(rows[0].task_id), old);
+  assert.match(rows[0].reason, new RegExp(`One EmailBison reply not saved to Airtable \\(HQ task #${old}, Dulcy \\(systems\\)\\)`));
+  assert.match(rows[0].details, /Seen in the logs/);
+  assert.equal(rows[0].dedupe_key, `first-send-task:${old}`);
+  assert.equal(await sendUnsentTasks(db, ['Riley', 'Sienna']), 0, 'once only');
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM agent_fire_pending WHERE task_id = ANY($1)`, [[done, atlas]])).rows[0].n, 0);
 });
