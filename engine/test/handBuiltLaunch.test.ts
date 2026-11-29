@@ -225,3 +225,98 @@ test('hand-built: an Atlas plan\'s campaign is never moved by these steps', { sk
   assert.equal(await state(), 'spintax');
   assert.equal(C()[K.action], undefined);
 });
+
+// ---------- Dulcy's own campaigns with "Skip client approval" (Alex 2026-11-29: "yes") ----------
+// Dulcy's own hand-built campaigns approved with Skip client approval also go through the launch steps once
+// their spintax is asked for: the same code (advanceToLive), the same gates and launch checks. Dulcy Free
+// Campaigns (its prospect approves by email) and client workspaces are never included.
+const DULCY = 'recJx0WwHsdsvcVIN';
+const FREE = 'recAz51KXdggxnb6c';
+/** A hand-built campaign of `ws`, approved by Dulcy with Skip client approval (HQ's approve-prepare with the exception). */
+function seedSkip(ws: string) {
+  seed({ [AP.client]: [ws], [CC.workflow]: 'Approved', [CC.approvalSource]: 'Internal approval exception', [CC.clientFeedback]: undefined, [AP.name]: '[Dulcy] Agencies hand built' });
+  tables[WORKSPACES][ws] = { fld48x6Yg3v6RP30W: ws === DULCY ? 'Dulcy' : ws === FREE ? 'Dulcy Free Campaigns' : 'Acme Roofing' };
+  for (const a of Object.values(tables[ACCOUNTS])) a[AX.client] = [ws];
+}
+/** Alex presses Generate spintax (HQ or the Campaign Center): what that writes on the Campaign. */
+const askSpintax = (at = '2026-11-29T20:00:00.000Z') => Object.assign(C(), {
+  [CC.workflow]: 'Spintax in Progress', [AP.createSpintax]: true, [AP.automationRequest]: JSON.stringify({ kind: 'spintax', label: 'Generate and validate spintax', requestedAt: at, baselineStatus: 'Draft', baselineBisonId: '' }),
+});
+
+test('Dulcy skip: no launch steps before the spintax is asked for; then spintax → inboxes → Build → checks pass → Launch → live, once', { skip }, async () => {
+  seedSkip(DULCY);
+  let j = await pipeline();
+  assert.equal(j.status, 'succeeded', JSON.stringify(j.error));
+  assert.equal(await state(), undefined, 'skipped, spintax not asked yet: nothing starts (Alex may still add variants)');
+  assert.equal(C()[K.action], undefined);
+  askSpintax();
+  j = await pipeline();
+  assert.match(String(j.result.message), /\[Dulcy\] Agencies hand built: Dulcy's own, approved with Skip client approval → launch steps start/);
+  assert.equal(await state(), 'spintax');
+  assert.equal((await db.query(`SELECT round FROM hq_auto_launch WHERE campaign_rec=$1`, [CAMP])).rows[0].round, 'skip:2026-11-29T20:00:00.000Z');
+  assert.equal(C()[K.action], undefined, 'waits for the spintax workflow');
+  // Spintax done → at most the 2 inboxes the list keeps busy → Build Campaign.
+  C()[K.status] = 'Spintax Generated';
+  j = await pipeline();
+  assert.match(String(j.result.message), /spintax done → 2 inbox\(es\) \(of 3; the most this list can keep busy\) → Build Campaign/);
+  assert.deepEqual(C()[K.accounts], ['recAcct0000000001', 'recAcct0000000002']);
+  assert.equal(C()[K.action], 'Build Campaign');
+  assert.equal(await state(), 'building');
+  await engineDone('campaign.build');
+  await pipeline();
+  assert.equal(C()[K.action], 'Launch Campaign', 'Launch: the launch checks run in that stage first');
+  await engineDone('campaign.launch', 'Done', 'launched 702 (active). All launch checks passed');
+  j = await pipeline();
+  assert.match(String(j.result.message), /\[Dulcy\] Agencies hand built: LIVE/);
+  assert.equal(await state(), 'live');
+  assert.ok(events().includes('Campaign live: [Dulcy] Agencies hand built'));
+  // Idempotent: the same spintax request never starts it again; a later spintax request on a live campaign neither.
+  C()[K.action] = null;
+  await pipeline();
+  askSpintax('2026-12-01T10:00:00.000Z');
+  await pipeline();
+  assert.equal(await state(), 'live');
+  assert.equal(C()[K.action], null, 'nothing pressed again');
+});
+
+test('Dulcy skip: a failing launch check stops it and says why (nothing launched, no loop); a dry run writes nothing', { skip }, async () => {
+  seedSkip(DULCY);
+  askSpintax();
+  const dry = await pipeline({ dryRun: true, liveStages: [] });
+  assert.match(String(dry.result.message), /Dulcy's own, Skip client approval, spintax asked for → would start the launch steps \(dry run\)/);
+  assert.equal(await state(), undefined);
+  await pipeline();
+  C()[K.status] = 'Spintax Generated';
+  await pipeline();
+  await engineDone('campaign.build'); await pipeline();
+  await engineDone('campaign.launch', 'Failed', 'launch refused, nothing was launched. Failed check: bounce history');
+  await pipeline();
+  const row = await handLaunchRow(db, CAMP);
+  assert.equal(row?.state, 'stuck'); assert.match(row!.error, /Failed check: bounce history/);
+  C()[K.action] = null;
+  await pipeline();
+  assert.equal(C()[K.action], null, 'stuck: never pressed again by itself');
+});
+
+test('skip path: Dulcy Free Campaigns and client workspaces never launch by themselves; built by hand first = left alone', { skip }, async () => {
+  for (const ws of [FREE, WS]) {
+    await db.query('DELETE FROM hq_auto_launch');
+    seedSkip(ws);
+    askSpintax();
+    C()[K.status] = 'Spintax Generated';
+    await pipeline();
+    assert.equal(await state(), undefined, `${ws === FREE ? 'Dulcy Free Campaigns (its prospect approves)' : 'a client'}: no launch steps`);
+    assert.equal(C()[K.action], undefined, 'nothing pressed');
+  }
+  // Dulcy's own, but Alex built it in the Campaign Center already: the engine leaves it.
+  await db.query('DELETE FROM hq_auto_launch');
+  seedSkip(DULCY); askSpintax(); C()[K.status] = 'Uploaded';
+  await pipeline();
+  assert.equal(await state(), undefined);
+  assert.equal(C()[K.action], undefined);
+  // An Atlas plan's campaign: its plan moves it (a Dulcy plan skips the client review itself).
+  seedSkip(DULCY); askSpintax();
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, campaign_rec) VALUES ('t-skip',$1,'Dulcy','spintax',$2)`, [DULCY, CAMP]);
+  await pipeline();
+  assert.equal(await state(), undefined);
+});

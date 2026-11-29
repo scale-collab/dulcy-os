@@ -36,7 +36,7 @@ import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
 import { AP, approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ } from '../campaign/approvedPrepare.js';
-import { reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
+import { DULCY_WS, reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
 import { LADDER_RUNGS, goalTypeOf, ladderGoal, nextRung, startLadder, TEST_APPROVED_COMPANIES, type LadderState } from '../leadlist/ladder.js';
 import { inboxTarget } from '../campaign/rules.js';
 import { onboardingIsOn } from '../instant/jobs.js';
@@ -411,6 +411,10 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   // 3. Hand-built campaigns (no plan) the client approved: the same step as a plan's (Alex 2026-11-29).
   try { out.push(...await handBuiltApprovals(ctx.db, at, { dryRun: ctx.dryRun, jobId: ctx.job.id })); }
   catch (e) { out.push(`hand-built approvals not read: ${String((e as Error).message ?? e).slice(0, 160)}`); }
+  // 3b. Dulcy's own hand-built campaigns approved with "Skip client approval": the same launch steps once the
+  // spintax is asked for (Alex 2026-11-29: "yes"). Dulcy Free Campaigns are not included (their prospect approves).
+  try { out.push(...await dulcySkipApprovals(ctx.db, at, { dryRun: ctx.dryRun, jobId: ctx.job.id })); }
+  catch (e) { out.push(`Dulcy skip-approval campaigns not read: ${String((e as Error).message ?? e).slice(0, 160)}`); }
   // 4. ...and after their spintax: inboxes, Build, Launch, the plan's own steps (Alex 2026-11-29).
   try { out.push(...await handBuiltLaunches(ctx, at)); }
   catch (e) { out.push(`hand-built launches not moved: ${String((e as Error).message ?? e).slice(0, 160)}`); }
@@ -973,6 +977,59 @@ export async function handBuiltApprovals(db: Db, at: Pick<AirtableClient, 'list'
   return out;
 }
 const AP_NAME = 'fldSsb4QjS9UyvKhj';
+
+// ---------- Dulcy's own campaigns with "Skip client approval" (Alex 2026-11-29: "yes") ----------
+// A hand-built campaign of Dulcy's own Workspace IDs record (DULCY_WS, EmailBison 2) that Alex approved with "Skip
+// client approval" (Approval Source "Internal approval exception") has no client approval for handBuiltApprovals to
+// prepare. Once its spintax is asked for (HQ's or the Campaign Center's "Generate spintax": Workflow Stage "Spintax in
+// Progress") or done ("Spintax Generated"), it goes through the same launch steps (hq_auto_launch, advanceToLive):
+// inboxes up to the cap, Build Campaign, Launch only when every launch check passes. The spintax itself stays Alex's
+// press (he may add split-test variants after the skip). Dulcy Free Campaigns (FREE_CAMPAIGNS_WS) is never included:
+// its prospect approves by email (rules/RULES.md 2026-11-29). Identified by the Workspace IDs record, never a name.
+/** The exception, as the Campaign Center and HQ's "Skip client approval" record it. Pure. */
+export const skippedByDulcy = (f: Record<string, unknown>) => f[CC.exception] === true || /^internal approval exception$/i.test(val(f[CC.approvalSource]));
+/** Is this campaign ready for the launch steps on the skip path? Pure. */
+export function dulcySkipWaiting(f: Record<string, unknown>): { ok: boolean; why: string } {
+  if (!linkIds(f[AP.client]).includes(DULCY_WS)) return { ok: false, why: "not Dulcy's own workspace" };
+  if (!skippedByDulcy(f)) return { ok: false, why: 'not approved with Skip client approval' };
+  const wf = val(f[CC.workflow]); const st = val(f[AP.status]);
+  if (wf !== 'Spintax in Progress' && st !== 'Spintax Generated') return { ok: false, why: `the spintax is not asked for yet (Workflow Stage "${wf || 'empty'}")` };
+  if (BUILT_BY_HAND.includes(st)) return { ok: false, why: `Campaign Status is ${st}: built or launched already` };
+  return { ok: true, why: '' };
+}
+/** The round of a skip approval: the spintax request (each Generate spintax press). Pure. */
+export function skipRound(f: Record<string, unknown>): string {
+  let at = '';
+  try { const r = JSON.parse(val(f[AP.automationRequest]) || '{}'); if (r?.kind === 'spintax') at = String(r.requestedAt ?? ''); } catch { /* not JSON */ }
+  return `skip:${at || val(f[CC.submittedAt]) || 'first'}`;
+}
+const SKIP_READ = [AP.status, AP.name, AP.client, AP.automationRequest, CC.workflow, CC.approvalSource, CC.exception, CC.submittedAt];
+
+/**
+ * Dulcy's own skip-approved campaigns whose spintax is asked for → the launch steps start (once per spintax request;
+ * a campaign already building, launching or live is never restarted). Dry run: says so, writes nothing.
+ */
+export async function dulcySkipApprovals(db: Db, at: Pick<AirtableClient, 'list'>, o: { dryRun: boolean; jobId: number | null }): Promise<string[]> {
+  const out: string[] = [];
+  const recs = await at.list(CAMPAIGNS, `OR(AND({Campaign Approval Source}='Internal approval exception',{Workflow Stage}='Spintax in Progress'),AND({Campaign Approval Source}='Internal approval exception',{Campaign Status}='Spintax Generated'))`, SKIP_READ, 50);
+  const mine = recs.filter((c) => dulcySkipWaiting(c.fields).ok);
+  if (!mine.length) return out;
+  const ids = mine.map((c) => c.id);
+  const planCamps = new Set((await db.query(`SELECT campaign_rec FROM campaign_plans WHERE campaign_rec = ANY($1) AND state = ANY($2)`, [ids, ACTIVE])).rows.map((r) => String(r.campaign_rec)));
+  const rows = new Map((await db.query(`SELECT campaign_rec, round, state FROM hq_auto_launch WHERE campaign_rec = ANY($1)`, [ids])).rows.map((r) => [String(r.campaign_rec), r]));
+  for (const c of mine) {
+    if (planCamps.has(c.id)) continue; // Atlas's plan moves it (a Dulcy plan skips the client review itself)
+    const round = skipRound(c.fields);
+    const prev = rows.get(c.id);
+    if (prev && (prev.round === round || ['building', 'launching', 'live'].includes(String(prev.state)))) continue;
+    const name = val(c.fields[AP_NAME]) || c.id;
+    if (o.dryRun) { out.push(`${name}: Dulcy's own, Skip client approval, spintax asked for → would start the launch steps (dry run)`); continue; }
+    await startHandLaunch(db, { campaignRec: c.id, round, wsRec: DULCY_WS, name, jobId: o.jobId });
+    out.push(`${name}: Dulcy's own, approved with Skip client approval → launch steps start (after the spintax: inboxes, Build, Launch when every check passes)`);
+  }
+  return out;
+}
+
 /** What HQ shows on a hand-built campaign the client approved: the automatic step's result (null = not tried yet). */
 export async function autoPrepareRow(db: Db, campaignRec: string): Promise<{ round: string; state: 'done' | 'failed'; message: string; tries: number; updated: string } | null> {
   const r = (await db.query(`SELECT round, state, message, tries, updated_at FROM hq_auto_prepare WHERE campaign_rec=$1`, [campaignRec])).rows[0];
@@ -988,7 +1045,8 @@ export async function planOwnsCampaign(db: Db, campaignRec: string): Promise<boo
 // "Hand-built campaigns (not made by an Atlas plan) should, after the client approves and the spintax is done, also
 // pick inboxes, build and launch by themselves, the same way Atlas's plan campaigns do." The steps are the plan's own
 // (advanceToLive); only where the state is kept differs (hq_auto_launch, one row per campaign). A row starts when the
-// engine has prepared the client-approved sequence (handBuiltApprovals). Before the build it stops, and leaves the
+// engine has prepared the client-approved sequence (handBuiltApprovals) or, for Dulcy's own campaigns approved with "Skip client
+// approval", when their spintax is asked for (dulcySkipApprovals, Alex 2026-11-29). Before the build it stops, and leaves the
 // campaign alone, when someone built or launched it by hand (manual) or sent it back for review (stopped: the next
 // approval starts it again). Gated like the plans: the campaign.pipeline run (ATLAS_CAMPAIGNS on; a dry run writes nothing).
 /** Hand-built launch states that end it (no more steps). */
@@ -1007,7 +1065,7 @@ export async function startHandLaunch(db: Db, x: { campaignRec: string; round: s
   await db.query(`INSERT INTO hq_auto_launch (campaign_rec, round, ws_rec, name, state, job_id) VALUES ($1,$2,$3,$4,'spintax',$5)
     ON CONFLICT (campaign_rec) DO UPDATE SET round=EXCLUDED.round, ws_rec=EXCLUDED.ws_rec, name=EXCLUDED.name, state='spintax', error='', decision_rec=NULL,
       launch_tries=0, launch_not_before=NULL, job_id=EXCLUDED.job_id, updated_at=now()
-    WHERE hq_auto_launch.round IS DISTINCT FROM EXCLUDED.round`, [x.campaignRec, x.round, x.wsRec, x.name.slice(0, 300), x.jobId]);
+    WHERE hq_auto_launch.round IS DISTINCT FROM EXCLUDED.round AND (EXCLUDED.round NOT LIKE 'skip:%' OR hq_auto_launch.state NOT IN ('building','launching','live'))`, [x.campaignRec, x.round, x.wsRec, x.name.slice(0, 300), x.jobId]);
 }
 
 function handLaunchStore(db: Db, rec: string): LaunchStore {
@@ -1059,10 +1117,13 @@ export async function handBuiltLaunches(ctx: Parameters<Stage>[0], at: AirtableC
       if (!ctx.dryRun) await ctx.db.query(`UPDATE hq_auto_launch SET ws_rec=$2, name=$3, client=$4 WHERE campaign_rec=$1 AND (ws_rec<>$2 OR name<>$3 OR client<>$4)`, [r.campaign_rec, r.ws_rec, r.name.slice(0, 300), r.client]);
       listRec = linkIds(c.fields[CP.leadList])[0] ?? null;
     }
+    const skipped = String(r.round ?? '').startsWith('skip:');
     const item: LaunchItem = {
       state: r.state, campaignRec: r.campaign_rec, wsRec: r.ws_rec, client: r.client, name: r.name, listRec, launchNotBefore: r.launch_not_before,
-      ref: 'Hand-built campaign (no Atlas plan)', resume: `hand-launch-resume ${r.campaign_rec}`, fallback: null,
-      liveDetails: 'Hand-built, approved by the client; the engine put the approved copy in the sequence, asked for the spintax, picked the inboxes, built and launched it.',
+      ref: skipped ? "Hand-built campaign (no Atlas plan), Dulcy's own, Skip client approval" : 'Hand-built campaign (no Atlas plan)', resume: `hand-launch-resume ${r.campaign_rec}`, fallback: null,
+      liveDetails: skipped
+        ? "Hand-built, Dulcy's own campaign approved by Dulcy (Skip client approval); after the spintax the engine picked the inboxes, built and launched it."
+        : 'Hand-built, approved by the client; the engine put the approved copy in the sequence, asked for the spintax, picked the inboxes, built and launched it.',
     };
     await advanceToLive(ctx, at, item, store, (s) => out.push(`${label()}: ${s}`));
   }
