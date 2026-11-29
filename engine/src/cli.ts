@@ -59,6 +59,7 @@
 //   ask list [--all]      Open asks (--all: done and snoozed too).
 //   ask done <id>         Mark an ask done.
 //   riley-n8n-rollback <System Issue record ID> [--yes] [--force]
+//   n8n-mcp-all [--yes]   switch "Available in MCP" on for every n8n workflow (without --yes: count only)
 //       Put an n8n workflow back as it was before Riley's engine-applied fix on that issue (the full
 //       previous version is saved in the engine). Without --yes it only says what it would do.
 //       Refuses if the workflow was edited again after the fix, unless --force.
@@ -148,6 +149,10 @@ async function main() {
       if (!/^rec[A-Za-z0-9]{14}$/.test(issueId)) throw new Error('usage: riley-n8n-rollback <System Issue record ID rec...> [--yes] [--force]');
       const { rollbackN8nFix } = await import('./agents/rileyN8n.js');
       console.log(await rollbackN8nFix(db, cfg, issueId, { yes: args.includes('--yes'), force: args.includes('--force') }));
+    } else if (cmd === 'n8n-mcp-all') {
+      // Every n8n workflow readable by the n8n connector ("Available in MCP" on). Without --yes it only counts.
+      const { n8nMcpAll } = await import('./agents/rileyN8n.js');
+      console.log(await n8nMcpAll(cfg, { yes: args.includes('--yes') }));
     } else if (cmd === 'agent-task') {
       // An agent's own task list in HQ (for Claude sessions such as Riley's runbook): open/update, list, close.
       const [sub, ...rest] = args;
@@ -478,7 +483,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();
