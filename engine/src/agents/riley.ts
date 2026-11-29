@@ -96,7 +96,20 @@ export function looksLikeSecret(t: string): boolean {
 export function executionInput(x: any): string[] {
   const run = x?.data?.resultData?.runData ?? {};
   const first = Object.values(run)[0] as any;
-  const item = first?.[0]?.data?.main?.[0]?.[0]?.json;
+  return flatLines(first?.[0]?.data?.main?.[0]?.[0]?.json);
+}
+
+/** Mask emails and redact key/token/secret/password/bearer values in free text. */
+export function cleanText(t: string): string {
+  return String(t)
+    .replace(/\s+/g, ' ')
+    .replace(/\bbearer\s+[^\s"',}]+/gi, 'Bearer [redacted]')
+    .replace(/((?:api[_-]?key|key|token|secret|password|passwd|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[redacted]')
+    .replace(/[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}/gi, (m) => maskEmail(m));
+}
+
+/** One item as up to 25 short "path: value" lines; secret-named fields dropped, key-shaped values hidden, emails masked. */
+export function flatLines(item: any): string[] {
   if (!item || typeof item !== 'object') return [];
   const out: string[] = [];
   const walk = (v: any, path: string, depth: number) => {
@@ -104,13 +117,28 @@ export function executionInput(x: any): string[] {
     if (SECRET_PATH.test(path)) return;
     if (v && typeof v === 'object' && depth < 4) { for (const [k, c] of Object.entries(v).slice(0, 30)) walk(c, path ? `${path}.${k}` : k, depth + 1); return; }
     if (v === null || v === undefined || v === '' || typeof v === 'object') return;
-    let t = String(v).replace(/\s+/g, ' ');
+    const t = String(v).replace(/\s+/g, ' ');
     if (looksLikeSecret(t)) { out.push(`${path}: [hidden: looks like a key]`); return; }
-    t = t.replace(/[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}/gi, (m) => maskEmail(m));
-    out.push(`${path}: ${t.slice(0, 120)}`);
+    out.push(`${path}: ${cleanText(t).slice(0, 120)}`);
   };
   walk(item, '', 0);
   return out;
+}
+
+/**
+ * Why a failed n8n run stopped (HQ #141/#142, 2026-11-29): the full error text (message + description)
+ * and the first item that went INTO the failing node, so Riley never has to ask Alex to open the execution.
+ */
+export function executionFailure(x: any): { errorText: string; failedNodeInput: string[] } {
+  const rd = x?.data?.resultData ?? {};
+  const err = rd.error ?? {};
+  const errorText = cleanText([err.message, err.description].filter((p) => p !== undefined && p !== null && p !== '').map(String).join(' | ')).slice(0, 1500);
+  const run = rd.runData ?? {};
+  const last = String(rd.lastNodeExecuted ?? err?.node?.name ?? '');
+  const prev = run[last]?.[0]?.source?.[0]?.previousNode;
+  const prevIdx = Number(run[last]?.[0]?.source?.[0]?.previousNodeOutput ?? 0) || 0;
+  const item = prev ? run[prev]?.at?.(-1)?.data?.main?.[prevIdx]?.[0]?.json : undefined;
+  return { errorText, failedNodeInput: flatLines(item) };
 }
 
 /** n8n executions that errored since `since` (n8n public API; needs N8N_API_KEY). */
@@ -121,33 +149,38 @@ export async function n8nProblems(base: string, key: string, since: Date, fetchI
   if (!r.ok) throw new Error(`n8n executions: HTTP ${r.status}`);
   const list = ((await r.json()) as { data?: any[] }).data ?? [];
   for (const e of list.filter((x) => new Date(x.stoppedAt ?? x.startedAt ?? 0) > since).slice(0, 20)) {
-    let msg = 'error (no message)'; let node = ''; let input: string[] = [];
+    let msg = 'error (no message)'; let node = ''; let input: string[] = []; let fail = { errorText: '', failedNodeInput: [] as string[] };
     try {
       const d = await fetchImpl(`${base.replace(/\/+$/, '')}/api/v1/executions/${e.id}?includeData=true`, { headers: h, signal: AbortSignal.timeout(30_000) });
       const x = (await d.json()) as any; const err = x?.data?.resultData?.error;
-      msg = String(err?.message ?? msg).slice(0, 1500); node = String(x?.data?.resultData?.lastNodeExecuted ?? err?.node?.name ?? ''); input = executionInput(x);
+      msg = String(err?.message ?? msg).slice(0, 1500); node = String(x?.data?.resultData?.lastNodeExecuted ?? err?.node?.name ?? ''); input = executionInput(x); fail = executionFailure(x);
     } catch { /* keep the short form */ }
     const wf = String(e.workflowData?.name ?? e.workflowId);
     out.push({ source: 'n8n', where: `${wf}${node ? ` › ${node}` : ''}`, title: `n8n: ${wf} failed${node ? ` at ${node}` : ''}`, error: msg,
-      details: { workflowId: e.workflowId, executionIds: [String(e.id)], node, ...(input.length ? { input } : {}) }, key: `n8n:${e.id}`, at: new Date(e.stoppedAt ?? e.startedAt).toISOString() });
+      details: { workflowId: e.workflowId, executionIds: [String(e.id)], node, ...(input.length ? { input } : {}), ...(fail.errorText ? { errorText: fail.errorText } : {}), ...(fail.failedNodeInput.length ? { failedNodeInput: fail.failedNodeInput } : {}) }, key: `n8n:${e.id}`, at: new Date(e.stoppedAt ?? e.startedAt).toISOString() });
   }
   return out;
 }
 
 
-/** Open n8n issues with an execution but no input yet (e.g. ones Riley logged herself): read the run once and attach it. */
+/** Open (or just Applied) n8n issues with an execution but no input or failure detail yet: read the run once and attach it. */
 export async function enrichOpenN8nIssues(at: Pick<AirtableClient, 'list' | 'update'>, base: string, key: string, fetchImpl: typeof fetch = fetch): Promise<number> {
-  const rows = await at.list(ISSUES, `AND({Source}='n8n', OR({Status}='New', {Status}='Waiting for Alex', {Status}='Approved'))`, [IF.details, IF.error, IF.fixRef], 30);
+  const rows = await at.list(ISSUES, `AND({Source}='n8n', OR({Status}='New', {Status}='Waiting for Alex', {Status}='Approved', {Status}='Applied'))`, [IF.details, IF.error, IF.fixRef], 30);
   let n = 0;
   for (const r of rows) {
     let d: any = {}; try { d = JSON.parse(val(r.fields[IF.details]) || '{}'); } catch { d = { note: val(r.fields[IF.details]) }; }
-    if (d.input) continue;
+    if (d.input && d.errorText) continue;
     const id = (d.executionIds ?? [])[0] ?? (/execution[s]?\s*#?(\d{5,})/i.exec(`${val(r.fields[IF.error])} ${val(r.fields[IF.fixRef])} ${val(r.fields[IF.details])}`)?.[1]);
     if (!id) continue;
     try {
       const res = await fetchImpl(`${base.replace(/\/+$/, '')}/api/v1/executions/${id}?includeData=true`, { headers: { 'X-N8N-API-KEY': key, accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
-      if (!res.ok) { d.input = [`execution ${id} not readable (HTTP ${res.status}; n8n keeps runs 7 days)`]; }
-      else { const x = await res.json(); d.input = executionInput(x); d.node = d.node || String((x as any)?.data?.resultData?.lastNodeExecuted ?? ''); if (!d.input.length) d.input = [`execution ${id}: no trigger data`]; }
+      if (!res.ok) { const why = `execution ${id} not readable (HTTP ${res.status}; n8n keeps runs 7 days)`; if (!d.input) d.input = [why]; d.errorText = why; }
+      else {
+        const x = await res.json();
+        if (!d.input) { d.input = executionInput(x); if (!d.input.length) d.input = [`execution ${id}: no trigger data`]; }
+        d.node = d.node || String((x as any)?.data?.resultData?.lastNodeExecuted ?? '');
+        const f = executionFailure(x); d.errorText = f.errorText || 'no error text in the run'; if (f.failedNodeInput.length) d.failedNodeInput = f.failedNodeInput;
+      }
       d.executionIds = [...new Set([...(d.executionIds ?? []), String(id)])];
       await at.update(ISSUES, r.id, { [IF.details]: JSON.stringify(d).slice(0, 20_000) }); n++;
     } catch { /* try again next sweep */ }
