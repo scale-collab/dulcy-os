@@ -8,6 +8,11 @@
 // Pause acts at once; Launch (and every other press) asks one last time (RULES 2026-11-27).
 // Copy: each email shown like an email (subject, body, then the signature the build adds), every
 // version of it, and what EmailBison gets (the spintax sequence fields) behind a toggle.
+// Round 9 (Alex 2026-11-29, hq/feedback-2026-11-29.md "Campaign page"): ONE status (engine campaignStatus);
+// Good / Bad pills on the numbers plus emails per positive reply / per meeting; "EmailBison campaign #626"
+// (labelled IDs, each once); Started + "Bulk done by <date>" (UNKNOWN when not computable); "Next campaign:
+// live since <date>" in plain words; placement = score + "tested <date>" for every inbox. Copy opens with the
+// old Campaign Center layout (CenterParity.tsx) and the preview of what the lead reads below it.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Readable, ThesisView } from '../../readable';
 import { api, type AtlasTakeR5, type CampaignAccountB3, type CampaignCenterR2, type CampaignDetailB3, type CopyR2 } from '../../api';
@@ -16,6 +21,8 @@ import { Bar, NEED, Steps } from './bits';
 import { PlanCard } from './Plans';
 import { CampaignCenterSection } from './CenterParity';
 import { CompactActions, num, rate, slash, slashTime, Tabs } from './shared';
+import { KpiPill, PhaseChip } from './CampaignTable';
+import type { CampaignRowR2, KpiCell } from '../../api';
 import type { AutomationR2 } from '../../api';
 import { useLive, useLiveUp } from '../../live';
 
@@ -74,17 +81,13 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
           {c.client
             ? <button onClick={() => go(`clients/${c.clientRec}`)} className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-[15px] font-semibold text-fg hover:bg-hover"><Icon name="users" size={15} className="text-muted" />{c.client}</button>
             : <span className="inline-flex min-h-9 items-center rounded-full bg-warn-soft px-3.5 text-[15px] font-semibold text-warn">No client link</span>}
-          <BigStatus r={c} />
-          {c.stage && c.stage !== 'Live' && <span className="inline-flex min-h-9 items-center rounded-full border border-line bg-sunken px-3.5 text-[15px] font-medium text-fg-2">{c.stage}</span>}
+          {c.phase ? <><PhaseChip r={c} big />{c.group === 'live' && c.flag && <span className="inline-flex min-h-9 items-center rounded-full bg-bad-soft px-3.5 text-sm font-semibold text-bad">bounce {c.flag === 'pause' ? 'over 4%' : 'watch'}</span>}</> : <BigStatus r={c} />}
+          {/* The Workflow Stage only while it is being built (a live campaign's old stage is often stale, e.g. "Build Ready"). */}
+          {c.phase === 'building' && c.stage && <span className="inline-flex min-h-9 items-center rounded-full border border-line bg-sunken px-3.5 text-[15px] font-medium text-fg-2">Stage: {c.stage}</span>}
           {d.detail.skipBouncePause && <span className="inline-flex min-h-9 items-center rounded-full bg-warn-soft px-3.5 text-sm font-semibold text-warn">Skip Bounce Pause on</span>}
         </div>
-        {(c.started || c.ended || (center && center.bison.length > 0)) && (
-          <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-            {c.started && <span>Started {slash(c.started)}</span>}
-            {c.ended && <span>Ended {slash(c.ended)}</span>}
-            {center && center.bison.length > 0 && <span>EmailBison {center.bison.join(' + ')}</span>}
-          </div>
-        )}
+        <Dates c={c} />
+        {center && <BisonIds ids={center.bisonIds ?? center.bison.map((id, i) => ({ label: i ? 'Part' : 'Campaign', id }))} />}
         <Numbers c={c} />
         {center && center.actions.length > 0 && <div className="mt-5 border-t border-line pt-4"><CompactActions actions={center.actions} what={c.name} endpoint={`/campaigns/${id}/action`} onDone={load} /></div>}
         {center && <AutomationLine a={center.automation} />}
@@ -111,13 +114,14 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
           </Card>
           {(plan || d.next) && (
             <button onClick={() => go(`campaigns/${id}/plan`)} className="flex w-full items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-left text-sm hover:bg-hover">
-              <span className="min-w-0 text-fg-2">{plan ? <>Atlas's plan #{plan.id}: <span className="font-medium text-fg">{plan.label}</span></> : <>Next campaign: plan #{d.next!.id}, <span className="font-medium text-fg">{d.next!.label}</span> (started {slash(d.next!.created)})</>}</span>
+              <span className="min-w-0 text-fg-2">{d.nextText ? <NextLine t={d.nextText} /> : plan ? <>How this campaign was made: Atlas's plan, <span className="font-medium text-fg">{plan.label.toLowerCase()}</span></> : null}</span>
               <Icon name="chevronRight" size={16} className="shrink-0 text-muted" />
             </button>
           )}
         </div>
       )}
 
+      {t === 'copy' && <CampaignCenterSection id={id} section="copy" onDone={load} />}
       {t === 'copy' && <CopyTab id={id} onDone={load} />}
 
       {t === 'list' && (
@@ -151,12 +155,11 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
             </div>
             {d.detail.thesis ? <ThesisView text={d.detail.thesis} className="mt-4" /> : <p className="mt-3 text-sm text-muted">No campaign thesis written yet.</p>}
           </Card>
-          {d.next && <p className="text-sm text-fg-2">Next campaign: plan #{d.next.id}, <span className="font-medium">{d.next.label}</span> (started {slash(d.next.created)}).</p>}
+          {d.nextText && <p className="text-sm text-fg-2"><NextLine t={d.nextText} /> <span className="text-muted">· planning started {slash(d.next?.created ?? '')}</span></p>}
         </div>
       )}
 
       {t === 'history' && <History d={d} />}
-      {t === 'copy' && <CampaignCenterSection id={id} section="copy" onDone={load} />}
       {t === 'senders' && <CampaignCenterSection id={id} section="senders" onDone={load} />}
       {t === 'plan' && <CampaignCenterSection id={id} section="strategy" onDone={load} />}
       {(t === 'sequence' || t === 'settings' || t === 'variants' || t === 'more') && <CampaignCenterSection id={id} section={t} onDone={load} />}
@@ -179,24 +182,69 @@ function BigStatus({ r }: { r: { group: string; status: string; flag?: 'pause' |
   );
 }
 
-/** The key numbers: large tiles with room to breathe (2 across on the phone, 3 on a tablet, 6 on a computer). */
+/** "Next campaign: live since 11/28" (the NEXT campaign's plan, in plain words). */
+function NextLine({ t }: { t: NonNullable<CampaignDetailB3['nextText']> }) {
+  const tone = t.phase === 'live' ? 'text-good' : t.phase === 'stopped' ? 'text-bad' : 'text-fg';
+  const [head, ...rest] = t.text.split(': ');
+  return <>{head}: <span className={cx('font-medium', tone)}>{rest.join(': ')}</span></>;
+}
+
+/** Started, and when the BULK of sending is done (not the last stray follow-up); never invented. */
+function Dates({ c }: { c: CampaignRowR2 }) {
+  const b = c.bulk;
+  const showBulk = !!b && (c.group !== 'done' || c.phase === 'paused');
+  if (!c.started && !c.ended && !showBulk) return null;
+  return (
+    <div className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-muted">
+      {c.started && <span>Started {slash(c.started)}</span>}
+      {showBulk && b && (b.done
+        ? <span title={b.basis}><span className="font-medium text-fg-2">Bulk done</span> (90%+ of the planned emails sent) · a few follow-ups may continue</span>
+        : b.date
+          ? <span title={`Planned from: ${b.basis}. 90% of leads × emails; replies and bounces end some sequences early, so it can only be sooner.`}><span className="font-medium text-fg-2">Bulk done by {slash(b.date)}</span> · a few follow-ups may continue after</span>
+          : <span title={b.unknown}>Bulk done by: UNKNOWN ({b.unknown})</span>)}
+      {c.ended && <span>Ended {slash(c.ended)}</span>}
+    </div>
+  );
+}
+
+/** "EmailBison campaign #626" (one ID), or each part labelled ("Direct emails part #627 · Generic emails part #628"); the header's EmailBison button opens it (the record's Bison URL; the parts have no known link). */
+function BisonIds({ ids }: { ids: { label: string; id: number }[] }) {
+  if (!ids.length) return null;
+  return (
+    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted">
+      {ids.length === 1
+        ? <span>EmailBison campaign <span className="tabular font-medium text-fg-2">#{ids[0].id}</span></span>
+        : <><span>EmailBison:</span>{ids.map((x) => <span key={x.id}>{x.label} <span className="tabular font-medium text-fg-2">#{x.id}</span></span>)}</>}
+    </div>
+  );
+}
+
+/**
+ * The key numbers: large tiles (2 across on the phone, 4 on a computer). Each rate has the old Campaign
+ * Center's pill (Good / Ideal / Average / Not ideal / Bad, engine campaignKpi.ts), plus emails per positive
+ * reply and per meeting. Sent and leads used have no band, so no pill.
+ */
 function Numbers({ c }: { c: CampaignDetailB3['campaign'] }) {
   const used = Math.round(c.progress * 100);
-  const items: { label: string; v: string; sub?: string; tone?: string; bar?: number }[] = [
+  const k = c.kpi;
+  const sub = (cell: KpiCell | undefined, of: string) => (cell?.rate === null || cell?.rate === undefined ? undefined : `${cell.rate}% of ${of}`);
+  const items: { label: string; v: string; sub?: string; tone?: string; bar?: number; pill?: KpiCell['rating'] }[] = [
     { label: 'Sent', v: num(c.sent), sub: c.contacted ? `to ${num(c.contacted)} leads` : undefined },
-    { label: 'Replies', v: num(c.replies), sub: c.contacted ? `${rate(c.replies, c.contacted)} of leads` : undefined },
-    { label: 'Interested', v: num(c.interested), sub: c.replies ? `${rate(c.interested, c.replies)} of replies` : undefined },
-    { label: 'Meetings', v: num(c.booked), sub: c.interested ? `${rate(c.booked, c.interested)} of interested` : undefined },
+    { label: 'Replies', v: num(c.replies), sub: sub(k?.replies, 'leads') ?? (c.contacted ? `${rate(c.replies, c.contacted)} of leads` : undefined), pill: k?.replies.rating },
+    { label: 'Interested', v: num(c.interested), sub: sub(k?.interested, 'replies') ?? (c.replies ? `${rate(c.interested, c.replies)} of replies` : undefined), pill: k?.interested.rating },
+    { label: 'Meetings', v: num(c.booked), sub: sub(k?.meetings, 'interested') ?? (c.interested ? `${rate(c.booked, c.interested)} of interested` : undefined), pill: k?.meetings.rating },
     // The limits (RULES.md): over 2.5% = watch, over 4% = pause. A finished campaign keeps its colour, without the action.
-    { label: 'Bounce', v: `${c.bounce}%`, sub: !c.sent ? undefined : c.bounce > 4 ? (c.group === 'live' ? 'over 4%: pause' : 'over 4%') : c.bounce > 2.5 ? (c.group === 'live' ? 'over 2.5%: watch' : 'over 2.5%') : 'under 2.5%', tone: c.bounce > 4 ? 'text-bad' : c.bounce > 2.5 ? 'text-warn' : undefined },
+    { label: 'Bounce', v: `${c.bounce}%`, sub: !c.sent ? undefined : c.bounce > 4 ? (c.group === 'live' ? 'over 4%: pause' : 'over 4%') : c.bounce > 2.5 ? (c.group === 'live' ? 'over 2.5%: watch' : 'over 2.5%') : 'under 2.5%', tone: c.bounce > 4 ? 'text-bad' : c.bounce > 2.5 ? 'text-warn' : undefined, pill: k?.bounces.rating },
     { label: 'Leads used', v: `${used}%`, sub: c.totalLeads ? `${num(c.contacted)} of ${num(c.totalLeads)}` : undefined, bar: c.progress },
+    { label: 'Emails / positive reply', v: k?.perPositive ? `1 / ${num(k.perPositive)}` : '—', sub: k?.perPositive ? 'sent for each interested reply' : 'no interested reply yet' },
+    { label: 'Emails / meeting', v: k?.perMeeting ? `1 / ${num(k.perMeeting)}` : '—', sub: k?.perMeeting ? 'sent for each meeting' : 'no meeting yet' },
   ];
   return (
-    <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
       {items.map((x) => (
         <div key={x.label} className="min-w-0 rounded-2xl border border-line bg-sunken px-4 py-3.5">
-          <dt className="text-[13px] font-medium text-muted max-sm:leading-snug sm:truncate">{x.label}</dt>
-          <dd className={cx('tabular mt-1 truncate text-[28px] font-bold leading-none tracking-tight text-fg sm:text-[30px]', x.tone)}>{x.v}</dd>
+          <dt className="flex items-center justify-between gap-1.5 text-[13px] font-medium text-muted max-sm:leading-snug"><span className="min-w-0 sm:truncate">{x.label}</span>{x.pill && c.sent > 0 && <KpiPill rating={x.pill} />}</dt>
+          <dd className={cx('tabular mt-1 truncate text-[26px] font-bold leading-none tracking-tight text-fg sm:text-[30px]', x.tone)}>{x.v}</dd>
           {x.bar !== undefined && <div className="mt-2.5"><Bar v={x.bar} /></div>}
           {x.sub && <dd className="mt-1.5 text-[13px] text-muted max-sm:leading-snug sm:truncate">{x.sub}</dd>}
         </div>
@@ -245,10 +293,11 @@ function AutomationLine({ a }: { a: AutomationR2 }) {
 /* ---------- Senders ---------- */
 function Senders({ accounts, clientKey }: { accounts: CampaignAccountB3[]; clientKey: string }) {
   const tested = accounts.filter((a) => a.score !== null).length;
+  const stale = accounts.filter((a) => a.score !== null && a.placement?.stale).length;
   return (
     <section className="mt-3">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="text-fg-2"><span className="font-semibold text-fg">{accounts.length} sending inbox{accounts.length === 1 ? '' : 'es'}</span>{accounts.length > 0 && <span className="text-muted"> · {tested} with a placement score</span>}</span>
+        <span className="text-fg-2"><span className="font-semibold text-fg">{accounts.length} sending inbox{accounts.length === 1 ? '' : 'es'}</span>{accounts.length > 0 && <span className="text-muted"> · {tested} with a placement score{stale ? ` (${stale} from an older weekly run: EmailGuard has not re-tested them yet)` : ''}</span>}</span>
         <button onClick={() => go(`deliverability/inboxes/${clientKey || 'all'}`)} className="min-h-8 text-sm font-semibold text-accent-ink hover:underline">Deliverability</button>
       </div>
       <Card className="p-0">
@@ -262,7 +311,8 @@ function Senders({ accounts, clientKey }: { accounts: CampaignAccountB3[]; clien
                     <StatusDot tone={a.warmupOff ? 'bad' : st?.tone ?? 'idle'} className="mt-1.5" label={st?.label ?? 'Unknown'} />
                     <div className="min-w-0 flex-1">
                       <div className="break-all text-sm font-medium text-fg">{a.email || 'Inbox not found in Email Accounts'}</div>
-                      <div className="text-xs text-muted">{[st?.label, a.warmupOff ? 'warm-up OFF' : '', a.dailyLimit !== null ? `${a.dailyLimit} cold/day` : '', a.warmup !== null ? `warm-up ${a.warmup}` : '', `placement ${placementText(a)}`].filter(Boolean).join(' · ')}</div>
+                      <div className="text-xs text-muted">{[st?.label, a.warmupOff ? 'warm-up OFF' : '', a.dailyLimit !== null ? `${a.dailyLimit} cold/day` : '', a.warmup !== null ? `warm-up ${a.warmup}` : ''].filter(Boolean).join(' · ')}</div>
+                      <div className="text-xs"><span className="text-muted">placement </span><Placement a={a} /></div>
                     </div>
                   </li>
                 );
@@ -283,7 +333,7 @@ function Senders({ accounts, clientKey }: { accounts: CampaignAccountB3[]; clien
                         <td className="px-3 py-1.5"><span className="inline-flex items-center gap-1.5"><StatusDot tone={a.warmupOff ? 'bad' : st?.tone ?? 'idle'} label={st?.label ?? 'Unknown'} /><span className="text-fg-2">{st?.label ?? 'Unknown'}{a.warmupOff && <span className="text-bad"> · warm-up OFF</span>}</span></span></td>
                         <td className="tabular px-3 py-1.5 text-right">{a.dailyLimit ?? '–'}</td><td className="tabular px-3 py-1.5 text-right">{a.warmupLimit ?? '–'}</td>
                         <td className="tabular px-3 py-1.5 text-right">{a.warmup ?? '–'}</td>
-                        <td className="px-4 py-1.5"><span className={cx('tabular', a.score === null && 'text-muted')}>{placementText(a)}</span>{a.placement?.why && a.score === null && <div className="text-xs text-muted">{a.placement.why}</div>}{a.placement?.why && a.score !== null && /^Not in/.test(a.placement.why) && <div className="text-xs text-muted">{a.placement.why}</div>}</td>
+                        <td className="px-4 py-1.5"><Placement a={a} />{a.placement?.why && a.score === null && <div className="text-xs text-muted">{a.placement.why}</div>}</td>
                       </tr>
                     );
                   })}
@@ -296,7 +346,20 @@ function Senders({ accounts, clientKey }: { accounts: CampaignAccountB3[]; clien
     </section>
   );
 }
-const placementText = (a: CampaignAccountB3) => a.placement?.text ?? (a.score !== null ? `${a.score}%` : 'Not tested');
+/**
+ * Round 9 (Alex: "one placement shows a date"): the same shape for every inbox: the score, then "tested 11/27".
+ * An older test (not from the client's newest weekly run) says so in amber, with the reason on hover.
+ */
+function Placement({ a }: { a: CampaignAccountB3 }) {
+  const text = a.placement?.text ?? (a.score !== null ? `${Math.round(a.score)}%` : 'Not tested');
+  if (a.score === null) return <span className="text-muted">{text}</span>;
+  return (
+    <span title={a.placement?.why}>
+      <span className="tabular font-medium text-fg">{text}</span>
+      <span className={cx('ml-1.5 text-xs', a.placement?.stale ? 'text-warn' : 'text-muted')}>{a.placement?.tested ? `tested ${a.placement.tested}` : 'test date unknown'}{a.placement?.stale ? ' · older run' : ''}</span>
+    </span>
+  );
+}
 
 /* ---------- Copy ---------- */
 /** "{FIRST_NAME}" style variables (EmailBison merge tags). */
@@ -354,20 +417,8 @@ function CopyTab({ id, onDone }: { id: string; onDone: () => void }) {
   return (
     <div className="mt-3 space-y-3">
       {d.plan && <PlanCard p={d.plan} onDone={() => { load(); onDone(); }} compact />}
-      <div className="flex flex-wrap items-center gap-1.5 text-sm">
-        <span className="font-semibold text-fg">Approval</span>
-        {d.stage && <Pill>{d.stage}</Pill>}
-        {ap.source ? <Pill tone="good">{ap.source}</Pill> : ap.exception ? <Pill tone="warn">Client approval exception</Pill> : <Pill>Not approved yet</Pill>}
-        {ap.submittedAt && <span className="text-muted">sent to the client {slash(ap.submittedAt)}</span>}
-        {ap.autoApproveAt && <span className="text-muted">· auto-approves {slashTime(ap.autoApproveAt)}</span>}
-      </div>
-      {(ap.clientFeedback || ap.feedback || ap.context) && (
-        <div className="rounded-xl bg-sunken p-3 text-sm leading-6 text-fg-2">
-          {ap.clientFeedback && <div><span className="font-medium">Client: </span>{ap.clientFeedback}{ap.changeArea ? ` (${ap.changeArea})` : ''}</div>}
-          {ap.feedback && <div className="whitespace-pre-wrap">{ap.feedback}</div>}
-          {ap.context && <div className="whitespace-pre-wrap text-muted">{ap.context}</div>}
-        </div>
-      )}
+      {ap.context && <div className="whitespace-pre-wrap rounded-xl bg-sunken p-3 text-sm leading-6 text-muted"><span className="font-medium text-fg-2">Client's added context: </span>{ap.context}</div>}
+      {d.review.length > 0 && <h3 className="px-1 pt-2 text-[15px] font-semibold text-fg">Preview: what the lead reads <span className="text-sm font-normal text-muted">(each version, the signature the build adds, and what EmailBison gets)</span></h3>}
       {d.comesNext.length > 0 && <p className="text-xs text-muted">Hand-made campaign: {d.comesNext.map((x) => x.label).join(' and ')} come next in HQ (Campaign Center for now).</p>}
       {!d.review.length ? <Card className="p-4"><div className="text-sm text-muted">No copy yet.{d.plan ? ' Scribe writes it after approval 1.' : ''}</div></Card>
         : d.review.map((x) => <EmailCard key={x.step} x={x} firstSubject={firstSubject} />)}

@@ -1,4 +1,6 @@
 // 2026-11-29 (Alex: "our old Campaign Center looked so nice"): the list is the old Campaign Center table (campaign/CampaignTable.tsx).
+// Round 9 (2026-11-29): each row has ONE status from the real data (Building · Ready to launch · Live · Paused ·
+// Finishing · Completed; legend under the list) and its inboxes as "100 inboxes" + one health chip.
 // Campaign Center in HQ (Round 2 rebuild, Alex 2026-11-27): "Make it basically exactly what we have in
 // Airtable (Campaign Center + Lead List Center)". The same structure as the Airtable Campaign Center
 // (Engine) page, cleaner:
@@ -27,7 +29,7 @@ import { SendingBox } from './campaign/SendingBox';
 import { NewCampaignSheet, PlansSection } from './campaign/Plans';
 import { CampaignPage } from './campaign/CampaignPage';
 import { LeadListPage } from './campaign/LeadListPage';
-import { CampaignCards, CampaignTable } from './campaign/CampaignTable';
+import { CampaignCards, CampaignTable, PhaseLegend } from './campaign/CampaignTable';
 import { useLive } from '../live';
 
 const VIEWS = [
@@ -150,6 +152,8 @@ function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR
   }, [d, q, tests]);
   const notes = allNotes ? d.notes : d.notes.slice(0, 2);
   const sections = (d.sections ?? []).map((s) => ({ ...s, rows: rows.filter((r) => r.section === s.key) })).filter((s) => s.rows.length);
+  // Round 9: each status chip's tooltip says what it means (the legend under the list says it for all).
+  const help = Object.fromEntries((d.phases ?? []).map((p) => [p.key, p.help]));
   return (
     <>
       <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
@@ -168,15 +172,16 @@ function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR
           {d.notes.length > 2 && <button onClick={() => setAllNotes(!allNotes)} className="mt-1.5 min-h-9 text-sm font-semibold text-accent-ink hover:underline">{allNotes ? 'Show fewer notes' : `Show ${d.notes.length - 2} more data note${d.notes.length - 2 === 1 ? '' : 's'}`}</button>}
         </div>
       )}
-      {view === 'past' ? <PastList rows={past} showClient={!client} q={q} /> : !sections.length ? (
+      {view === 'past' ? <PastList rows={past} showClient={!client} q={q} help={help} /> : !sections.length ? (
         <Card className="mt-4"><Empty icon={view === 'action' ? 'check' : 'megaphone'} tone={view === 'action' ? 'good' : 'plain'} title={q ? 'No match' : view === 'action' ? 'Nothing needs action' : 'No campaigns here'} sub={q ? `Nothing matches "${q}".` : 'Pick another view or client, or start a New campaign.'} /></Card>
       ) : sections.map((s) => (
         <section key={s.key} className="mt-6">
           <h2 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">{s.label}<span className="tabular text-sm font-normal text-muted">{s.rows.length}</span></h2>
-          <CampaignCards rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} />
-          <CampaignTable rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} />
+          <CampaignCards rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} help={help} />
+          <CampaignTable rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} help={help} />
         </section>
       ))}
+      <PhaseLegend phases={d.phases ?? []} />
       <p className="mt-4 text-xs leading-5 text-muted">
         From Airtable (Campaigns) and the engine, read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Replies and bounces are % of leads contacted, interested % of replies,
         meetings % of interested (the Campaigns formulas). Pills use the old Campaign Center's bands; — = not known yet. Bounce watch over {d.limits.watch}% · pause over {d.limits.pause}% ·
@@ -187,14 +192,14 @@ function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR
 }
 
 /** Past campaigns: final numbers in the same columns, read only (no buttons). */
-function PastList({ rows, showClient, q }: { rows: CampaignRowR2[]; showClient: boolean; q: string }) {
+function PastList({ rows, showClient, q, help }: { rows: CampaignRowR2[]; showClient: boolean; q: string; help: Record<string, string> }) {
   if (!rows.length) return <Card className="mt-4"><Empty icon="history" title={q ? 'No match' : 'No past campaigns'} sub={q ? `Nothing matches "${q}".` : 'Finished campaigns (Completed or Inactive) that sent emails show here with their final numbers.'} /></Card>;
   return (
     <section className="mt-6">
       <h2 className="mb-1 flex items-baseline gap-2 text-[15px] font-semibold text-fg">Past campaigns<span className="tabular text-sm font-normal text-muted">{rows.length}</span></h2>
       <p className="mb-2 text-sm text-muted">Finished (Completed or Inactive), newest ended first. Final numbers, read only.</p>
-      <CampaignCards rows={rows} showClient={showClient} canAct={false} past onChanged={() => undefined} />
-      <CampaignTable rows={rows} showClient={showClient} canAct={false} past onChanged={() => undefined} />
+      <CampaignCards rows={rows} showClient={showClient} canAct={false} past onChanged={() => undefined} help={help} />
+      <CampaignTable rows={rows} showClient={showClient} canAct={false} past onChanged={() => undefined} help={help} />
     </section>
   );
 }

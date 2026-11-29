@@ -92,17 +92,19 @@ test('sending accounts: counts as Airtable (warming overlaps), daily capacity vs
 });
 
 test('placement cell: a score with its date, "not in the last test", or "Not tested" (never a blank)', () => {
-  assert.deepEqual(placementOf({ score: 92, scoreAt: '2026-11-27' }, '2026-11-27'), { text: '92%', why: 'Tested 11/27.' });
-  assert.deepEqual(placementOf({ score: 80.4, scoreAt: '2026-11-20' }, '2026-11-27'), { text: '80% · 11/20', why: 'No score from the 11/27 run yet (EmailGuard may still be testing it): this is its 11/20 score.' });
+  assert.deepEqual(placementOf({ score: 92, scoreAt: '2026-11-27' }, '2026-11-27'), { text: '92%', why: 'Tested 11/27.', tested: '11/27', stale: false });
+  // Round 9: the score alone in the text for every inbox; the date and "older run" are separate.
+  assert.deepEqual(placementOf({ score: 80.4, scoreAt: '2026-11-20' }, '2026-11-27'), { text: '80%', why: 'No score from the 11/27 run yet (EmailGuard may still be testing it): this is its 11/20 score.', tested: '11/20', stale: true });
   // Round 6: a Friday score is the same run as a Saturday one (EmailGuard finished it a day later).
-  assert.deepEqual(placementOf({ score: 92, scoreAt: '2026-11-27' }, '2026-11-28'), { text: '92%', why: 'Tested 11/27.' });
+  assert.deepEqual(placementOf({ score: 92, scoreAt: '2026-11-27' }, '2026-11-28'), { text: '92%', why: 'Tested 11/27.', tested: '11/27', stale: false });
   assert.equal(placementOf({ score: null, scoreAt: '' }, '2026-11-27').text, 'Not tested');
   assert.match(placementOf({ score: null, scoreAt: '' }, '2026-11-27').why, /last 21 days/);
   assert.match(placementOf({ score: 70, scoreAt: '' }, '2026-11-27').why, /older test/);
   assert.deepEqual([...lastTestByClient([{ clientKey: 'dulcy', scoreAt: '2026-11-20' }, { clientKey: 'dulcy', scoreAt: '2026-11-27' }, { clientKey: 'twm', scoreAt: '' }])], [['dulcy', '2026-11-27']]);
   const rows = [inbox({ id: 'recACC00000000001', score: 90, scoreAt: '2026-11-27' }), inbox({ id: 'recACC00000000002', score: 85, scoreAt: '2026-11-20' }), inbox({ id: 'recACC00000000003', score: null, scoreAt: '' })];
   const b = sendingBox(rows, [], { clientKey: 'twentywestmedia', client: 'Twenty West', activeKeys: new Set() });
-  assert.deepEqual(b.accounts.map((a) => a.placement.text), ['90%', '85% · 11/20', 'Not tested']);
+  assert.deepEqual(b.accounts.map((a) => a.placement.text), ['90%', '85%', 'Not tested']);
+  assert.deepEqual(b.accounts.map((a) => [a.placement.tested, a.placement.stale]), [['11/27', false], ['11/20', true], ['', false]]);
 });
 
 test('copy view helpers: Markdown escapes removed, "Variant N" split into versions, the build\'s signature and P.S.', () => {

@@ -44,7 +44,11 @@ export const WARMUP_START = EX.warmupStart;
 const DAY = 86_400_000;
 
 export interface AccountCampaign { id: string; name: string; status: string; stage?: string; progress?: number; clientKey: string; accountIds: string[] }
-export interface Placement { text: string; why: string }
+/**
+ * Round 9 (Alex: "one placement shows a date"): text is always the score alone ("72%") or "Not tested";
+ * tested = the test date ("11/27", '' when not known); stale = not from the client's newest weekly run.
+ */
+export interface Placement { text: string; why: string; tested?: string; stale?: boolean }
 export interface AccountLine {
   id: string; email: string; bucket: Bucket; warming: boolean; status: InboxRow['status']; dailyLimit: number | null; warmupLimit: number | null; warmup: number | null;
   score: number | null; scoreAt: string; placement: Placement; bounce: number | null; contacted: number; warmupOff: boolean; campaigns: string[]; note: string;
@@ -93,13 +97,13 @@ const md = (iso: string) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(iso); retu
  * when there is no test in 21 days. Pure.
  */
 export function placementOf(i: Pick<InboxRow, 'score' | 'scoreAt'>, lastTest: string): Placement {
-  if (i.score === null) return { text: 'Not tested', why: `No inbox placement test for this inbox in the last ${TEST_WINDOW_DAYS} days: ask Riley why it is missing from the weekly test.` };
+  if (i.score === null) return { text: 'Not tested', why: `No inbox placement test for this inbox in the last ${TEST_WINDOW_DAYS} days: ask Riley why it is missing from the weekly test.`, tested: '', stale: false };
   const pct = `${Math.round(i.score)}%`;
-  if (!i.scoreAt) return { text: pct, why: `From an older test (over ${TEST_WINDOW_DAYS} days ago, Email Accounts → Last Inbox Placement Score): not in the recent weekly tests.` };
+  if (!i.scoreAt) return { text: pct, why: `From an older test (over ${TEST_WINDOW_DAYS} days ago, Email Accounts → Last Inbox Placement Score): not in the recent weekly tests.`, tested: '', stale: true };
   // Round 6: compared by Friday run, so a Friday score is not "old" because others arrived on Saturday.
   const run = placementRun(lastTest), mine = placementRun(i.scoreAt);
-  if (lastTest && run && mine && mine < run) return { text: `${pct} · ${md(i.scoreAt)}`, why: `No score from the ${md(run)} run yet (EmailGuard may still be testing it): this is its ${md(i.scoreAt)} score.` };
-  return { text: pct, why: `Tested ${md(i.scoreAt)}.` };
+  if (lastTest && run && mine && mine < run) return { text: pct, why: `No score from the ${md(run)} run yet (EmailGuard may still be testing it): this is its ${md(i.scoreAt)} score.`, tested: md(i.scoreAt), stale: true };
+  return { text: pct, why: `Tested ${md(i.scoreAt)}.`, tested: md(i.scoreAt), stale: false };
 }
 /** The newest test date per client (from the inboxes' own scores). Pure. */
 export function lastTestByClient(inboxes: Pick<InboxRow, 'clientKey' | 'scoreAt'>[]): Map<string, string> {

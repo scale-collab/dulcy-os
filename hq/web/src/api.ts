@@ -617,7 +617,7 @@ export interface ContentResourceDoc {
 export type ContentCenterView = Omit<ContentView, 'pipeline'> & { pipeline: { stages: ContentView['pipeline']['stages']; ccStages: ContentCcStage[]; rows: ContentItem[]; leftOut: number; history?: boolean } };
 
 /* ---------- Batch 3 (2026-11-27): Campaign Center layout, lead lists, inbox limits, bounces, verification ---------- */
-export interface SendingSummaryB3 { total: number; healthy: number; risk: number; spam: number; resting: number; warmupOff: number; unknown: number }
+export interface SendingSummaryB3 { total: number; healthy: number; risk: number; spam: number; resting: number; warmupOff: number; unknown: number; /** Round 9: inboxes needing attention (each once). */ attention?: number }
 export type CampaignRowB3 = CampaignRow & { approach: string; strategy: string; launchDate: string; accounts: number; sending: SendingSummaryB3 | null };
 export interface ChannelB3 { key: 'email' | 'linkedin' | 'caller' | 'mail'; label: string; live: boolean; reason: string }
 export type CampaignListB3 = Omit<CampaignList, 'rows' | 'channels'> & { rows: CampaignRowB3[]; channels: ChannelB3[] };
@@ -627,7 +627,8 @@ export interface CampaignAccountB3 {
   /** Round 4: the score's test date and the placement cell with its reason (never a blank). */ scoreAt?: string; placement?: PlacementR4;
 }
 export type CampaignDetailB3 = Omit<CampaignDetail, 'campaign' | 'lists' | 'links' | 'detail'> & {
-  campaign: CampaignRowB3 & { started?: string; ended?: string }; lists: Omit<CampaignLeadList, 'airtableUrl'>[]; links: { bison: string }; accounts: CampaignAccountB3[]; take?: AtlasTakeR5;
+  campaign: CampaignRowR2; lists: Omit<CampaignLeadList, 'airtableUrl'>[]; links: { bison: string }; accounts: CampaignAccountB3[]; take?: AtlasTakeR5;
+  nextText?: { phase: 'planned' | 'building' | 'live' | 'stopped'; text: string } | null;
   detail: CampaignDetail['detail'] & { thesis: string; approach: string; launchDate: string };
 };
 export interface LeadListRowB3 {
@@ -662,8 +663,12 @@ export interface LimitResultB3 { ok: true; jobId: number; dryRun: boolean; dupli
 export type SectionKeyR2 = 'live' | 'launch' | 'build' | 'review' | 'internal' | 'draft' | 'none';
 /** how: Today's group for a live campaign (well / pace / time / look); #/campaigns/live?how= filters to it. */
 /** Round 5: started / ended (a finished campaign's last day); past = finished campaigns, newest ended first (read only). */
-export type CampaignRowR2 = CampaignRowB3 & { section: SectionKeyR2; test: boolean; how?: 'well' | 'pace' | 'time' | 'look' | null; started?: string; ended?: string };
-export type CampaignListR2 = Omit<CampaignListB3, 'rows' | 'counts'> & { rows: CampaignRowR2[]; sections: { key: SectionKeyR2; label: string }[]; past?: CampaignRowR2[]; counts: CampaignListB3['counts'] & { past?: number } };
+export type CampaignRowR2 = CampaignRowB3 & { section: SectionKeyR2; test: boolean; how?: 'well' | 'pace' | 'time' | 'look' | null; started?: string; ended?: string; phase?: PhaseR9; phaseLabel?: string; bulk?: BulkDoneR9 };
+export type CampaignListR2 = Omit<CampaignListB3, 'rows' | 'counts'> & { rows: CampaignRowR2[]; sections: { key: SectionKeyR2; label: string }[]; past?: CampaignRowR2[]; counts: CampaignListB3['counts'] & { past?: number }; phases?: { key: PhaseR9; label: string; help: string }[] };
+/** Round 9 (2026-11-29): one status per campaign (engine hq/campaignStatus.ts) and the bulk-done date (null = UNKNOWN). */
+export type PhaseR9 = 'building' | 'ready' | 'live' | 'paused' | 'finishing' | 'completed';
+export interface BulkDoneR9 { date: string | null; done: boolean; unknown: string; basis: string }
+export interface InboxCapR9 { total: number; generic: number; direct: number; leads: number; daysBetween: number; dailyLimit: number; text: string }
 /** Round 5: Atlas's take on one campaign (2-3 sentences, rule-based from its numbers, his plan and his newest note). */
 export interface AtlasTakeR5 { lines: string[]; text: string; basis: 'plan' | 'note' | 'numbers'; source: string }
 /** One button: what it does, what it spends, why it is off; comesNext = no engine path yet. */
@@ -671,7 +676,7 @@ export interface ActionR2 { key: string; label: string; section: string; does: s
 export interface PressR2 { ok: true; message: string; dryRun?: boolean; planId?: number }
 /** Round 4: the Airtable Campaign Center's sender states (Available · Sending · Releasing Soon · Reserved Next · Disconnected · Warming). */
 export type BucketR2 = 'available' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';
-export interface PlacementR4 { text: string; why: string }
+export interface PlacementR4 { text: string; why: string; /** Round 9: the test date ("11/27") and whether it is not from the newest weekly run. */ tested?: string; stale?: boolean }
 export interface AccountLineR2 {
   id: string; email: string; bucket: BucketR2; warming: boolean; status: InboxHealthB3; dailyLimit: number | null; warmupLimit: number | null; warmup: number | null; score: number | null; scoreAt: string; placement: PlacementR4;
   bounce: number | null; contacted: number; warmupOff: boolean; campaigns: string[]; note: string;
@@ -702,7 +707,7 @@ export interface LadderR2 {
 }
 export interface PlansR2 { plans: PlanR2[]; atlasOn: boolean; planDryRun: boolean; canAct: boolean; readAt: string }
 export interface AutomationR2 { engineAction: string; engineStatus: string; engineMessage: string; processing: string; locked: boolean; topupStatus?: string; topupMessage?: string; workflowMessage?: string; error?: string }
-export interface CampaignCenterR2 { actions: ActionR2[]; automation: AutomationR2; bison: number[]; inboxes: number; plan: PlanR2 | null; canAct: boolean }
+export interface CampaignCenterR2 { actions: ActionR2[]; automation: AutomationR2; bison: number[]; bisonIds?: { label: string; id: number }[]; inboxes: number; plan: PlanR2 | null; canAct: boolean }
 export interface CopyR2 {
   id: string; name: string; stage: string; sequence: { step: number; variant: number; subject: string; body: string }[];
   /** Round 4: each email's versions (Scribe's "Variant N"), with the signature + P.S. the build adds, and the spintax sequence fields the build sends. */

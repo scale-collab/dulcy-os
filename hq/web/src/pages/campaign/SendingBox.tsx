@@ -101,7 +101,7 @@ function AccountTable({ rows, label }: { rows: SendingBoxR2['accounts']; label: 
         {rows.slice(0, limit).map((a) => (
           <li key={a.id} className="px-4 py-2">
             <div className="break-all text-sm font-medium text-fg">{a.email}</div>
-            <div className="text-xs text-muted">{[now(a), a.campaigns[0], a.dailyLimit !== null ? `${a.dailyLimit} cold/day` : '', a.warmup !== null ? `warm-up ${a.warmup}` : '', `placement ${a.placement.text}`, a.note].filter(Boolean).join(' · ')}</div>
+            <div className="text-xs text-muted">{[now(a), a.campaigns[0], a.dailyLimit !== null ? `${a.dailyLimit} cold/day` : '', a.warmup !== null ? `warm-up ${a.warmup}` : '', `placement ${a.placement.text}${a.placement.tested ? ` (tested ${a.placement.tested}${a.placement.stale ? ', older run' : ''})` : ''}`, a.note].filter(Boolean).join(' · ')}</div>
           </li>
         ))}
       </ul>
@@ -119,7 +119,7 @@ function AccountTable({ rows, label }: { rows: SendingBoxR2['accounts']; label: 
                 <td className="px-3 py-1.5 text-fg-2">{a.campaigns.join(', ') || '–'}</td>
                 <td className="tabular px-3 py-1.5 text-right">{a.dailyLimit ?? '–'}</td><td className="tabular px-3 py-1.5 text-right">{a.warmupLimit ?? '–'}</td>
                 <td className="tabular px-3 py-1.5 text-right">{a.warmup ?? '–'}</td>
-                <td className={cx('tabular px-3 py-1.5 text-right', a.score === null ? 'text-muted' : '')} title={a.placement.why}>{a.placement.text}</td>
+                <td className={cx('tabular px-3 py-1.5 text-right', a.score === null ? 'text-muted' : '')} title={a.placement.why}>{a.placement.text}{a.placement.tested && <span className={cx('ml-1 text-xs', a.placement.stale ? 'text-warn' : 'text-muted')}>{a.placement.tested}</span>}</td>
                 <td className="tabular px-3 py-1.5 text-right">{a.contacted ? num(a.contacted) : '–'}</td><td className="tabular px-5 py-1.5 text-right">{a.bounce !== null ? `${a.bounce}%` : '–'}</td>
               </tr>
             ))}

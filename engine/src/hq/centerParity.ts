@@ -31,6 +31,7 @@ import { CX, LX, campaignLocked, campaignState, isRec, listLocked, listState } f
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { CC } from '../agents/scribe.js';
 import { sendingAccountsView } from './sendingAccounts.js';
+import { inboxCap, plainToRich, richToPlain, variantRead } from './campaignStatus.js';
 
 export interface ParityResult { status: number; body: Record<string, unknown> }
 const refuse = (status: number, error: string): ParityResult => ({ status, body: { error } });
@@ -45,7 +46,7 @@ async function audit(db: Db, actor: string, action: string, rec: string, changes
 
 // ---------- field definitions (the screens' editable fields) ----------
 type Kind = 'text' | 'long' | 'number' | 'date' | 'bool' | 'select' | 'multi' | 'time' | 'json' | 'url';
-export interface FieldDef { id: string; kind: Kind; label: string; choices?: string[] }
+export interface FieldDef { id: string; kind: Kind; label: string; choices?: string[]; /** Airtable rich text (the sequence bodies): shown without markdown escapes, escaped again on save (round 9). */ rich?: boolean }
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
 const DAY_IDS = ['fldEX5XHj8lIkkp4g', 'fldLoKQBjHmvA0sVd', 'fldWdOeNb5mc95BZp', 'fldnJtB1br2i2zkLx', 'fldsOIQHZfuILVYyx', 'fld9ybdYVtipVAQ7g', 'fldhasNVsPOKuTQSC'];
 /** Campaigns field IDs the Campaign Center reads or writes (source.slim.tsx CAMPAIGN_FIELDS). */
@@ -87,7 +88,7 @@ export const CAMPAIGN_EDIT: Record<string, FieldDef> = (() => {
   for (let st = 1; st <= 4; st++) for (let v = 1; v <= 10; v++) {
     const f = seqField(st, v);
     if (f.subject) out[`seq${st}v${v}s`] = { id: f.subject, kind: 'text', label: `Sequence ${st}${'ABCDEFGHIJ'[v - 1]} subject` };
-    if (f.body) out[`seq${st}v${v}b`] = { id: f.body, kind: 'long', label: `Sequence ${st}${'ABCDEFGHIJ'[v - 1]} body` };
+    if (f.body) out[`seq${st}v${v}b`] = { id: f.body, kind: 'long', label: `Sequence ${st}${'ABCDEFGHIJ'[v - 1]} body`, rich: true };
   }
   return out;
 })();
@@ -154,7 +155,7 @@ export function checkEdits(map: Record<string, FieldDef>, changes: unknown): { o
     if (!def) return { ok: false, error: `${k} cannot be edited here` };
     const r = checkValue(def, v);
     if (!r.ok) return r;
-    fields[def.id] = r.value; labels.push(def.label);
+    fields[def.id] = def.rich && typeof r.value === 'string' ? plainToRich(r.value) : r.value; labels.push(def.label);
   }
   return { ok: true, fields, labels };
 }
@@ -262,16 +263,17 @@ export function variantRows(rows: AirtableRecord[], campaignId: string) {
       replyRate: sent ? Math.round((replies / sent) * 1000) / 10 : 0, interestedRate: replies ? Math.round((interested / replies) * 1000) / 10 : 0, bounceRate: sent ? Math.round((bounces / sent) * 1000) / 10 : 0,
       sample: sent >= 2000 ? 'Ideal' : sent >= 1000 ? 'Okay' : 'Not ideal' };
   }).sort((a, b) => a.step - b.step || a.variant.localeCompare(b.variant));
-  const leader = [...out].sort((a, b) => b.interestedRate - a.interestedRate || b.replyRate - a.replyRate || b.sent - a.sent)[0] ?? null;
-  return { rows: out, leader: leader ? `${leader.step}${leader.variant}` : '' };
+  // Round 9: Atlas's one-line read (campaignStatus.variantRead): the leader within one email, with the sample size.
+  const read = variantRead(out);
+  return { rows: out, leader: read.leader, read: read.text };
 }
 
 /** GET /hq/api/campaigns/:rec/fields: every editable field and the Campaign Center's extra panels. */
-export async function campaignFieldsView(at: HqAirtable, db: Db, id: string, canAct: boolean) {
+export async function campaignFieldsView(at: HqAirtable, db: Db, id: string, canAct: boolean, cfg?: Parameters<typeof sendingAccountsView>[2]) {
   const rec = await at.get(CAMPAIGNS_T, id, CAMPAIGN_READ);
   if (!rec) return null;
   const f = rec.fields;
-  const values = Object.fromEntries(Object.entries(CAMPAIGN_EDIT).map(([k, d]) => [k, d.kind === 'bool' ? f[d.id] === true : d.kind === 'number' ? (has(f[d.id]) ? n(f[d.id]) : null) : s(f[d.id])]));
+  const values = Object.fromEntries(Object.entries(CAMPAIGN_EDIT).map(([k, d]) => [k, d.kind === 'bool' ? f[d.id] === true : d.kind === 'number' ? (has(f[d.id]) ? n(f[d.id]) : null) : d.rich ? richToPlain(s(f[d.id])) : s(f[d.id])]));
   const src = await cachedCampaigns(at, db);
   const ws = clientIndex(src.ws);
   const clientRecs = ids(f[CX.client]);
@@ -285,6 +287,13 @@ export async function campaignFieldsView(at: HqAirtable, db: Db, id: string, can
   const ap = approvalOf(f);
   const replies = n(f[CF.replies]); const interested = n(f[CF.interested]);
   const c = campaignState(rec, null);
+  // Round 9 (Pick sending inboxes, like the old screens): the inbox cap from the linked list's leads
+  // (campaign/rules.ts inboxTarget), daily limit = the median of the client's inboxes.
+  const listId = ids(f[CX.lists])[0] ?? '';
+  const list = listId ? await at.get(LEAD_LISTS_T, listId, [LX.finalDirect, LX.finalGeneric]).catch(() => null) : null;
+  const box = cfg && ref?.key ? await sendingAccountsView(at, db, cfg, { client: ref.key }).catch(() => null) : null;
+  const limits = ((box as any)?.accounts ?? []).map((a: any) => Number(a.dailyLimit)).filter((x: number) => x > 0);
+  const cap = list ? inboxCap(n(list.fields[LX.finalGeneric]), n(list.fields[LX.finalDirect]), n(f[CF.daysBetween]) || 2, limits) : null;
   return {
     id, values, defs: Object.fromEntries(Object.entries(CAMPAIGN_EDIT).map(([k, d]) => [k, { kind: d.kind, label: d.label, choices: d.choices ?? null }])),
     status: s(f[CX.status]), stage: s(f[CX.stage]), clientKey: ref?.key ?? '', client: ref?.name ?? '',
@@ -297,7 +306,7 @@ export async function campaignFieldsView(at: HqAirtable, db: Db, id: string, can
       ruleMet: replies > 0 && interested / replies >= 0.15, interestedRate: replies ? Math.round((interested / replies) * 1000) / 10 : null,
       status: s(f[CX.topupStatus]), added: n(f[CF.topUpAdded]), skipped: n(f[CF.topUpSkipped]), failed: n(f[CF.topUpFailed]), lastRun: s(f[CF.topUpLastRun]), message: s(f[CX.topupMessage]).slice(0, 600) },
     pivots: clientRec ? { vertical: s(clientRec.fields[PIVOT.vertical]) !== 'Disabled', offer: s(clientRec.fields[PIVOT.offer]) !== 'Disabled' } : null,
-    analytics: variantRows(seq, id),
+    analytics: variantRows(seq, id), cap,
     locked: campaignLocked(c), built: c.bison.length > 0, canAct, readAt: new Date().toISOString(),
   };
 }

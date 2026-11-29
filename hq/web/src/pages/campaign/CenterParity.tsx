@@ -3,9 +3,13 @@
 // and tabs (the round 5 campaign header is left as it is). Every Save / button is the same write the
 // Airtable screen makes (engine/src/hq/centerParity.ts); the server checks everything again and only
 // the owner can write (members see the same fields, read only).
+// Round 9 (Alex 2026-11-29): Copy and Sequence are laid out like the old Campaign Center (source.tsx Copy and
+// Sequence tabs); the client's approval is a status, the only approval buttons are Send for client approval
+// and Skip client approval; Pick sending inboxes works like the old screens with the inbox cap; Variants opens
+// with Atlas's read (leader + sample size).
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, type SendingBoxR2 } from '../../api';
-import { Button, Card, cx, ErrorBox, go, Pill, SkeletonCard, showToast } from '../../ui';
+import { api, type InboxCapR9, type SendingBoxR2 } from '../../api';
+import { Avatar, Button, Card, cx, ErrorBox, go, Pill, SkeletonCard, showToast } from '../../ui';
 import { num, Sheet, slash, slashTime } from './shared';
 import { JsonToggle } from './FilterView';
 
@@ -22,7 +26,9 @@ export interface CampaignFieldsP {
   lists: { id: string; name: string; stage: string; qa: string }[]; listId: string; accounts: string[];
   topup: { list: { id: string; name: string; stage: string; qa: string; leads: number } | null; ruleMet: boolean; interestedRate: number | null; status: string; added: number; skipped: number; failed: number; lastRun: string; message: string };
   pivots: { vertical: boolean; offer: boolean } | null;
-  analytics: { rows: { step: number; variant: string; subject: string; sent: number; replies: number; interested: number; bounces: number; replyRate: number; interestedRate: number; bounceRate: number; sample: string }[]; leader: string };
+  analytics: { rows: { step: number; variant: string; subject: string; sent: number; replies: number; interested: number; bounces: number; replyRate: number; interestedRate: number; bounceRate: number; sample: string }[]; leader: string; /** Round 9: Atlas's one-line read with the sample size. */ read?: string };
+  /** Round 9: the inbox cap (campaign/rules.ts inboxTarget); null = the list's leads are not known. */
+  cap?: InboxCapR9 | null;
   locked: boolean; built: boolean; canAct: boolean; readAt: string;
 }
 export interface ListFieldsP {
@@ -141,6 +147,8 @@ function DoButton({ label, does, path, body, tone = 'quiet', disabled, why, onDo
 }
 
 const loadingBox = <div className="mt-3"><SkeletonCard lines={4} /></div>;
+/** Workflow stages after the copy is approved (the sequence is prepared). */
+const APPROVED_STAGES = new Set(['Approved', 'Spintax in Progress', 'Build Ready', 'Launch Ready', 'Live']);
 
 // ===================== Campaign Center =====================
 /** The campaign tabs the Airtable screen has and HQ did not: Strategy edits, Copy + Approval, Sequence, Settings, Senders picking, Variants, More. */
@@ -177,9 +185,8 @@ export function CampaignCenterSection({ id, section, onDone }: { id: string; sec
       </>}
 
       {section === 'copy' && <>
-        <ApprovalPanel d={d} doPath={doPath} onDone={reload} />
-        <FieldGroup title="Review copy (what the client approves)" keys={['subject1', 'body1', 'subject2', 'thread2', 'body2', 'subject3', 'thread3', 'body3', 'subject4', 'thread4', 'body4']} d={d} path={path} onSaved={reload}
-          note={<>Split tests: start each subject and copy block on its own line with <span className="font-mono">Variant 1</span>, <span className="font-mono">Variant 2</span> (or A, B). A thread reply uses the Email 1 subject.</>} />
+        <ApprovalStatus d={d} />
+        <ReviewCopy d={d} path={path} doPath={doPath} onDone={reload} />
       </>}
 
       {section === 'sequence' && <SequenceEditor d={d} path={path} doPath={doPath} onDone={reload} />}
@@ -235,66 +242,252 @@ function LinkPicker({ current, options, disabled, onPick, empty }: { current: st
   );
 }
 
-function ApprovalPanel({ d, doPath, onDone }: { d: CampaignFieldsP; doPath: string; onDone: () => void }) {
-  const a = d.approval; const ro = !d.canAct;
-  const head = a.byDulcy ? ['Approved by Dulcy', 'Client approval was not required (exception).', 'info'] : a.changes ? ['Changes requested', 'Make the revisions below, then send it for approval again.', 'warn'] : a.approved ? ['Client approved', 'Prepare the final sequence.', 'good'] : [a.decision || 'Waiting for the client', d.stage === 'Client Review' ? `In client review since ${slash(a.submittedAt)}${a.autoApproveAt ? `; auto-approves ${slashTime(a.autoApproveAt)}` : ''}.` : 'Not sent for approval yet.', 'plain'];
+/** Round 9: a draft of some field values with one Save that sends only what changed (the old screen saved on blur). */
+function useDraft(d: CampaignFieldsP) {
+  const [draft, setDraft] = useState<Record<string, Val>>({});
+  useEffect(() => setDraft({}), [d.values]);
+  const val = (k: string) => (k in draft ? draft[k] : d.values[k]);
+  const set = (k: string, v: Val) => setDraft((x) => ({ ...x, [k]: v }));
+  const changed = (keys: string[]) => keys.filter((k) => k in draft && JSON.stringify(draft[k]) !== JSON.stringify(d.values[k]));
+  return { val, set, changed, draft };
+}
+const edLabel = 'mb-1 block text-xs font-semibold uppercase tracking-wide text-muted';
+const edControl = 'w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[15px] text-fg outline-none placeholder:text-faint focus:border-accent focus:ring-4 focus:ring-accent-soft disabled:bg-sunken disabled:text-muted';
+const str = (v: Val) => (v === null || v === undefined ? '' : String(v));
+
+function SaveButton({ keys, d, draft, path, onSaved, what }: { keys: string[]; d: CampaignFieldsP; draft: ReturnType<typeof useDraft>; path: string; onSaved: () => void; what: string }) {
+  const [busy, setBusy] = useState(false);
+  const changed = draft.changed(keys);
+  if (!d.canAct) return null;
+  const save = async () => { setBusy(true); const ok = await send(path, { changes: Object.fromEntries(changed.map((k) => [k, draft.draft[k]])) }); setBusy(false); if (ok) onSaved(); };
+  return <Button tone={changed.length ? 'primary' : 'quiet'} disabled={busy || d.locked || !changed.length} onClick={save} title={`Save ${what}`}>{busy ? 'Saving…' : changed.length ? `Save ${changed.length}` : 'Saved'}</Button>;
+}
+
+/**
+ * Round 9 (Alex: "Copy approval buttons: only Send for client approval and Skip approval; Mark changes
+ * requested / Approve + prepare are client-side states, not buttons"): what the CLIENT did, as a status card
+ * (the old Campaign Center's Approval tab). No buttons here.
+ */
+function ApprovalStatus({ d }: { d: CampaignFieldsP }) {
+  const a = d.approval;
+  const prepared = APPROVED_STAGES.has(d.stage);
+  const card = a.byDulcy
+    ? { tone: 'info', kicker: 'Approval decision', title: 'Approved by Dulcy', text: 'Client approval was not needed (exception), so Dulcy approved it internally.' }
+    : a.changes
+      ? { tone: 'warn', kicker: 'Client decision', title: 'Client asked for changes', text: 'Make the revisions in the copy below, then send it for client approval again.' }
+      : a.approved
+        ? { tone: 'good', kicker: 'Client decision', title: 'Client approved', text: prepared ? 'The approved copy is in the sequence.' : 'Next: put the approved copy into the sequence (Sequence tab → Prepare sequence).' }
+        : d.stage === 'Client Review'
+          ? { tone: 'plain', kicker: 'Client decision', title: a.decision || 'Waiting for the client', text: `Sent ${slash(a.submittedAt) || 'UNKNOWN'}${a.autoApproveAt ? `; approves by itself ${slashTime(a.autoApproveAt)} unless the client answers` : ''}.` }
+          : { tone: 'plain', kicker: 'Client decision', title: 'Not sent to the client yet', text: 'Send it for client approval below, or skip client approval when the agreement does not need it.' };
+  const cls = { info: 'border-info/30 bg-info-soft', warn: 'border-warn/30 bg-warn-soft', good: 'border-good/30 bg-good-soft', plain: 'border-line bg-surface' }[card.tone]!;
   return (
-    <Card className="p-4 sm:p-5">
-      <div className="flex flex-wrap items-center gap-2"><h3 className="text-[15px] font-semibold text-fg">Approval</h3><Pill tone={head[2] as 'good' | 'warn' | 'info' | 'plain'}>{head[0]}</Pill>{d.stage && <Pill>{d.stage}</Pill>}</div>
-      <p className="mt-1 text-sm text-fg-2">{head[1]}</p>
-      {(a.changeArea || a.feedback) && <div className="mt-2 rounded-xl bg-sunken px-3.5 py-2.5 text-sm text-fg-2">{a.changeArea && <div><span className="font-semibold text-fg">Change area: </span>{a.changeArea}</div>}{a.feedback && <div className="mt-1 whitespace-pre-wrap">{a.feedback}</div>}</div>}
-      {a.more.map((m) => <div key={m.label} className="mt-2 text-sm text-fg-2"><span className="font-semibold text-fg">{m.label}: </span>{m.text}</div>)}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <DoButton label="Send for client approval" tone="primary" path={doPath} body={{ action: 'send-review' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
-          does="Moves the campaign to Client Review (the client approves it in the portal). It auto-approves after 48 weekday hours unless the client answers." />
-        <DoButton label="Mark changes requested" path={doPath} body={{ action: 'changes-requested' }} disabled={ro || a.byDulcy} why="Only Alex can press this." onDone={onDone} does="Moves the campaign to Changes Requested (revision)." />
-        <DoButton label="Approve + prepare sequence" tone="primary" path={doPath} body={{ action: 'approve-prepare' }} disabled={ro || !a.approved} why={a.approved ? '' : 'The client has not approved it yet.'} onDone={onDone}
-          does="Copies the approved review copy into the sequence (Version 1 of each email), sets Workflow Stage to Approved and records Client approved. Next: Refresh from approved copy (variants) and Generate spintax in Sequence." />
-        <DoButton label="Skip approval + prepare" path={doPath} body={{ action: 'approve-prepare', exception: true }} disabled={ro} why="Only Alex can press this." onDone={onDone}
-          ack="Client approval is not required by this client's agreement." does="Only when the agreement does not need client approval: records Approved by Dulcy (exception) and prepares the sequence." />
+    <Card className={cx('border p-4 sm:p-5', cls)}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-muted">{card.kicker}</div>
+          <h3 className="mt-0.5 text-lg font-bold text-fg">{card.title}</h3>
+          <p className="mt-0.5 text-sm text-fg-2">{card.text}</p>
+        </div>
+        {d.stage && d.status !== 'Active' && <Pill>{d.stage}</Pill>}
       </div>
+      {(a.changeArea || a.feedback) && (
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {a.changeArea && <div className="rounded-xl bg-surface px-3.5 py-2.5 text-sm"><div className={edLabel}>Change area</div><div className="font-semibold text-fg">{a.changeArea}</div></div>}
+          {a.feedback && <div className="rounded-xl bg-surface px-3.5 py-2.5 text-sm"><div className={edLabel}>What the client said</div><div className="whitespace-pre-wrap text-fg">{a.feedback}</div></div>}
+        </div>
+      )}
+      {a.more.map((m) => <div key={m.label} className="mt-2 text-sm text-fg-2"><span className="font-semibold text-fg">{m.label}: </span>{m.text}</div>)}
     </Card>
   );
 }
 
-function SequenceEditor({ d, path, doPath, onDone }: { d: CampaignFieldsP; path: string; doPath: string; onDone: () => void }) {
-  const ro = !d.canAct;
-  const filled = (st: number, v: number) => !!(d.values[`seq${st}v${v}s`] || d.values[`seq${st}v${v}b`]);
-  const [extra, setExtra] = useState<Record<number, number>>({});
+/** Review copy, laid out like the old Campaign Center's Copy tab: one card per email, then the two approval boxes. */
+function ReviewCopy({ d, path, doPath, onDone }: { d: CampaignFieldsP; path: string; doPath: string; onDone: () => void }) {
+  const dr = useDraft(d);
+  const ro = !d.canAct || d.locked;
+  const [skipOk, setSkipOk] = useState(false);
+  const subject1 = str(dr.val('subject1')).replace(/^re:\s*/i, '');
   return (
     <>
-      <Card className="p-4 sm:p-5">
-        <h3 className="text-[15px] font-semibold text-fg">Final sequence (what EmailBison gets)</h3>
-        <p className="mt-1 text-sm text-muted">Refresh it from the approved review copy, then generate and validate the spintax (an Airtable automation). Campaign Status becomes Spintax Generated when done; Build campaign needs that.</p>
-        {d.saved.spintax && <div className="mt-2 rounded-xl bg-info-soft px-3 py-2 text-sm text-info">Spintax is being generated (status {d.status || 'unknown'}).</div>}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <DoButton label="Refresh from approved copy" path={doPath} body={{ action: 'refresh-sequence' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
-            does="Reads the review copy's Variant 1 / Variant 2 labels and writes each variant into the sequence fields (and the variant counts). Variants above the detected ones stay unchanged." />
-          <DoButton label="Generate spintax" tone="primary" path={doPath} body={{ action: 'spintax' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
-            does="Sends this final sequence to the spintax generation and validation automation (create_spintax + the automation request; Workflow Stage = Spintax in Progress). Uses AI credits in that automation." />
-        </div>
-      </Card>
+      <div className="rounded-2xl border border-accent/20 bg-accent-soft p-4 text-sm">
+        <h3 className="text-[15px] font-semibold text-fg">Campaign copy</h3>
+        <p className="mt-1 text-fg-2">The client-review version. The approved copy stays separate from the spintax and the EmailBison build.</p>
+        <p className="mt-2 text-fg-2"><span className="font-semibold">Using split tests?</span> Start each subject and copy block on its own line with <span className="font-mono">Variant 1</span>, <span className="font-mono">Variant 2</span> (A, B also works). "Refresh from approved copy" on the Sequence tab makes the matching variants.</p>
+      </div>
       {[1, 2, 3, 4].map((st) => {
-        const last = Math.max(1, ...Array.from({ length: 10 }, (_, i) => (filled(st, i + 1) ? i + 1 : 0)));
-        const count = Math.min(10, Math.max(last, extra[st] ?? 0));
-        const keys = Array.from({ length: count }, (_, i) => [`seq${st}v${i + 1}s`, `seq${st}v${i + 1}b`]).flat();
+        const keys = [`subject${st}`, `body${st}`, ...(st > 1 ? [`thread${st}`] : [])];
+        const thread = st > 1 && dr.val(`thread${st}`) === true;
         return (
-          <div key={st}>
-            <FieldGroup title={`Email ${st}`} keys={[...(st > 1 ? [`thread${st}`] : []), ...keys]} d={d} path={path} onSaved={onDone} wide={keys.filter((k) => k.endsWith('s'))} />
-            <div className="mt-1.5 flex flex-wrap gap-2 px-1">
-              {count < 10 && d.canAct && <button onClick={() => setExtra((x) => ({ ...x, [st]: count + 1 }))} className="text-sm font-semibold text-accent-ink hover:underline max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">+ Add variant {st}{'ABCDEFGHIJ'[count]}</button>}
-              {count > 1 && filled(st, count) && <DoButton label={`Delete variant ${st}${'ABCDEFGHIJ'[count - 1]}`} tone="danger" path={doPath} body={{ action: 'delete-variant', step: st, variant: count }} disabled={ro} why="Only Alex can press this." onDone={onDone} does="Clears this variant's saved subject and email copy." />}
+          <Card key={st} className="p-4 sm:p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-[15px] font-semibold text-fg">Email {st}</h4>
+              <div className="flex flex-wrap items-center gap-2">
+                {st > 1 && d.defs[`thread${st}`] && (
+                  <label className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-info/30 bg-info-soft px-3 text-sm font-semibold text-info">
+                    <input type="checkbox" className="h-4 w-4" checked={thread} disabled={ro} onChange={(e) => dr.set(`thread${st}`, e.target.checked)} />Thread reply
+                  </label>
+                )}
+                <SaveButton keys={keys} d={d} draft={dr} path={path} onSaved={onDone} what={`Email ${st}`} />
+              </div>
             </div>
-          </div>
+            <label className="block"><span className={edLabel}>Subject line</span>
+              <input className={edControl} disabled={ro || thread} value={thread ? `Re: ${subject1}` : str(dr.val(`subject${st}`))} onChange={(e) => dr.set(`subject${st}`, e.target.value)} />
+            </label>
+            {thread && <p className="mt-1.5 text-xs text-info">Uses the Email 1 subject by itself.</p>}
+            <label className="mt-3 block"><span className={edLabel}>Email copy</span>
+              <textarea rows={8} className={edControl} disabled={ro} value={str(dr.val(`body${st}`))} onChange={(e) => dr.set(`body${st}`, e.target.value)} />
+            </label>
+          </Card>
         );
       })}
+      <div className="flex flex-col gap-3 rounded-2xl border border-accent/25 bg-accent-soft p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div><div className="font-semibold text-fg">Ready for client review?</div><div className="text-sm text-fg-2">Moves the campaign to Client Review: the client approves it in the portal (it approves by itself after 48 weekday hours unless they answer).</div></div>
+        <DoButton label="Send for client approval" tone="primary" path={doPath} body={{ action: 'send-review' }} disabled={!d.canAct} why="Only Alex can press this." onDone={onDone}
+          does="Moves the campaign to Client Review (the client approves it in the portal). It approves by itself after 48 weekday hours unless the client answers." />
+      </div>
+      <div className="rounded-2xl border border-warn/30 bg-warn-soft p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div><div className="font-semibold text-fg">Client approval exception</div><div className="mt-1 text-sm text-fg-2">Only when the agreement does not need client approval: records "Approved by Dulcy" and prepares the sequence without Client Review.</div></div>
+          <DoButton label="Skip client approval" path={doPath} body={{ action: 'approve-prepare', exception: true }} disabled={!d.canAct || !skipOk} why={!d.canAct ? 'Only Alex can press this.' : 'Tick the box first.'} onDone={onDone}
+            ack="Client approval is not required by this client's agreement." does="Records Approved by Dulcy (exception) and copies the review copy into the sequence (Version 1 of each email); Workflow Stage becomes Approved." />
+        </div>
+        <label className="mt-3 flex items-start gap-2 rounded-xl border border-warn/20 bg-surface p-3 text-sm font-medium text-fg">
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={skipOk} disabled={!d.canAct} onChange={(e) => setSkipOk(e.target.checked)} />I confirm client approval is not required for this campaign.
+        </label>
+      </div>
     </>
   );
 }
 
+/**
+ * The final sequence, laid out like the old Campaign Center's Sequence tab: one section per step, its variants
+ * as cards (A = the approved version), "Wait N days, then" between steps, the spintax note at the end.
+ * Variables show as {FIRST_NAME}: the engine removes Airtable's rich-text escapes ({FIRST\_NAME}) and adds them back on save.
+ */
+function SequenceEditor({ d, path, doPath, onDone }: { d: CampaignFieldsP; path: string; doPath: string; onDone: () => void }) {
+  const ro = !d.canAct;
+  const dr = useDraft(d);
+  const filled = (st: number, v: number) => !!(d.values[`seq${st}v${v}s`] || d.values[`seq${st}v${v}b`]);
+  const [extra, setExtra] = useState<Record<number, number>>({});
+  const lastStep = Math.max(1, ...[1, 2, 3, 4].filter((st) => filled(st, 1) || d.values[`thread${st}`] === true));
+  const [steps, setSteps] = useState(lastStep);
+  useEffect(() => setSteps((x) => Math.max(x, lastStep)), [lastStep]);
+  const [busyGap, setBusyGap] = useState(false);
+  const gap = str(d.values.daysBetween) || '2';
+  const needsPrepare = d.approval.approved && !APPROVED_STAGES.has(d.stage);
+  const subject1 = str(d.values.seq1v1s || d.values.subject1).replace(/^re:\s*/i, '');
+  return (
+    <>
+      <div className="rounded-2xl border border-good/30 bg-good-soft p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div><h3 className="text-[15px] font-semibold text-fg">Final campaign sequence (what EmailBison gets)</h3>
+            <p className="mt-1 text-sm text-fg-2">Variant A of each step comes from the approved Email 1–4 review copy. Add B/C split-test variants, set the wait, then generate and validate the spintax. Campaign Status becomes Spintax Generated when it is done; Build campaign needs that.</p></div>
+          <span className="shrink-0 rounded-full bg-surface px-3 py-1 text-xs font-semibold text-good">Approved copy</span>
+        </div>
+      </div>
+      {d.saved.spintax && <div className="rounded-xl bg-info-soft px-3 py-2 text-sm text-info">Spintax is being generated (status {d.status || 'unknown'}).</div>}
+      <div className="flex flex-wrap gap-2">
+        {needsPrepare && <DoButton label="Prepare sequence" tone="primary" path={doPath} body={{ action: 'approve-prepare' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
+          does="The client approved: copies the approved review copy into the sequence (Version 1 of each email), sets Workflow Stage to Approved and records Client approved. Then Refresh from approved copy (variants) and Generate spintax." />}
+        <DoButton label="Refresh from approved copy" path={doPath} body={{ action: 'refresh-sequence' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
+          does="Reads the review copy's Variant 1 / Variant 2 labels and writes each variant into the sequence fields (and the variant counts). Variants above the detected ones stay unchanged." />
+        <DoButton label="Generate + validate spintax" tone={needsPrepare ? 'quiet' : 'primary'} path={doPath} body={{ action: 'spintax' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
+          does="Sends this final sequence to the spintax generation and validation automation (create_spintax + the automation request; Workflow Stage = Spintax in Progress). Uses AI credits in that automation." />
+      </div>
+      {Array.from({ length: steps }, (_, i) => i + 1).map((st) => {
+        const last = Math.max(1, ...Array.from({ length: 10 }, (_, i) => (filled(st, i + 1) ? i + 1 : 0)));
+        const count = Math.min(10, Math.max(last, extra[st] ?? 0));
+        const keys = [...Array.from({ length: count }, (_, i) => [`seq${st}v${i + 1}s`, `seq${st}v${i + 1}b`]).flat(), ...(st > 1 ? [`thread${st}`] : [])].filter((k) => d.defs[k]);
+        const thread = st > 1 && dr.val(`thread${st}`) === true;
+        return (
+          <div key={st} className="space-y-3">
+            {st > 1 && (
+              <div className="flex items-center gap-3 px-2" aria-label={`Wait before email ${st}`}>
+                <div className="h-px flex-1 bg-line" />
+                <div className="flex items-center gap-2 rounded-full border border-info/30 bg-info-soft px-3 py-1.5 text-xs font-semibold text-info">
+                  <span>Wait</span>
+                  <select aria-label="Days between emails" value={gap} disabled={ro || d.locked || busyGap}
+                    onChange={async (e) => { setBusyGap(true); const ok = await send(path, { changes: { daysBetween: e.target.value } }); setBusyGap(false); if (ok) onDone(); }}
+                    className="min-h-8 rounded-md border border-info/30 bg-surface px-1.5 text-xs text-fg">{['1', '2', '3', '4', '5'].map((x) => <option key={x}>{x}</option>)}</select>
+                  <span>days, then</span>
+                </div>
+                <div className="h-px flex-1 bg-line" />
+              </div>
+            )}
+            {st > 1 && d.defs[`thread${st}`] && (
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-info/30 bg-info-soft p-3 text-sm text-fg">
+                <span><span className="block font-semibold">Thread reply</span><span className="block text-xs text-fg-2">When ticked, EmailBison sends it as a reply in the same thread (subject "Re: {subject1 || 'Email 1 subject'}").</span></span>
+                <input type="checkbox" className="h-5 w-5 shrink-0" checked={thread} disabled={ro || d.locked} onChange={(e) => dr.set(`thread${st}`, e.target.checked)} />
+              </label>
+            )}
+            <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-sunken px-4 py-3">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-accent-ink">Step {st}</div>
+                  <div className="text-sm text-muted">{count} {count === 1 ? 'variant' : 'split-test variants'}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full border border-line bg-surface px-3 py-1 text-xs font-semibold text-fg-2">Email {st}</span>
+                  <SaveButton keys={keys} d={d} draft={dr} path={path} onSaved={onDone} what={`step ${st}`} />
+                </div>
+              </div>
+              <div className="space-y-4 p-4">
+                {Array.from({ length: count }, (_, i) => i + 1).map((v) => {
+                  const name = `${st}${'ABCDEFGHIJ'[v - 1]}`;
+                  const sk = `seq${st}v${v}s`, bk = `seq${st}v${v}b`;
+                  return (
+                    <div key={v} className="rounded-xl border border-line bg-surface p-4">
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-fg">Variant {name}</span>
+                        {v === 1 ? <span className="text-xs font-medium text-good">Primary approved version</span>
+                          : v === count && filled(st, v) && <DoButton label={`Delete ${name}`} tone="danger" path={doPath} body={{ action: 'delete-variant', step: st, variant: v }} disabled={ro} why="Only Alex can press this." onDone={onDone} does="Clears this variant's saved subject and email copy." />}
+                      </div>
+                      {d.defs[sk] && (
+                        <label className="block"><span className={edLabel}>Subject line</span>
+                          <input className={edControl} disabled={ro || d.locked || thread} value={thread ? `Re: ${subject1}` : str(dr.val(sk))} onChange={(e) => dr.set(sk, e.target.value)} />
+                        </label>
+                      )}
+                      {d.defs[bk] && (
+                        <label className="mt-3 block"><span className={edLabel}>Email copy</span>
+                          <textarea rows={8} className={edControl} disabled={ro || d.locked} value={str(dr.val(bk))} onChange={(e) => dr.set(bk, e.target.value)} />
+                        </label>
+                      )}
+                    </div>
+                  );
+                })}
+                {count < 10 && d.canAct && (
+                  <button type="button" onClick={() => setExtra((x) => ({ ...x, [st]: count + 1 }))}
+                    className="flex min-h-11 w-full items-center justify-center gap-1 rounded-xl border-2 border-dashed border-accent/30 bg-accent-soft/40 px-4 text-sm font-semibold text-accent-ink hover:border-accent/60">+ Add split-test variant {st}{'ABCDEFGHIJ'[count]}</button>
+                )}
+              </div>
+            </section>
+          </div>
+        );
+      })}
+      {steps < 4 && d.canAct && (
+        <button type="button" onClick={() => setSteps(steps + 1)} className="flex min-h-12 w-full items-center justify-center rounded-2xl border-2 border-dashed border-info/40 bg-info-soft/40 px-4 text-sm font-semibold text-info hover:border-info">+ Add sequence step {steps + 1}</button>
+      )}
+      <div className="rounded-2xl border border-accent/20 bg-accent-soft p-4 text-sm text-fg-2">
+        <div className="font-semibold text-fg">What the spintax automation does</div>
+        <p className="mt-1">Pass 1 adds conversational <code className="font-mono">{'{option|option}'}</code> choices without changing variables such as <code className="font-mono">{'{FIRST_NAME}'}</code>. Pass 2 checks every combination for natural wording, valid braces and pipes, repeated words and grammar.</p>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Pick sending inboxes, as the old screens did (round 9, Alex: "work like the Lead List Center"): the sender
+ * counts by state, a number to select with "Select available" (healthy, warm-up on, free first), "Select all
+ * available", "Unselect all", search and a state filter, the counts and combined daily limit, and the cap
+ * (campaign/rules.ts inboxTarget: a limit, not a target, RULES 2026-11-29) with "Keep only N" when over it.
+ * An inbox busy in another campaign may still be picked (a warning only: you may build Monday for Tuesday).
+ */
 function SenderPicker({ d, doPath, onDone }: { d: CampaignFieldsP; doPath: string; onDone: () => void }) {
   const [box, setBox] = useState<SendingBoxR2 | null>(null); const [error, setError] = useState('');
   const [sel, setSel] = useState<Set<string>>(new Set(d.accounts));
+  const [q, setQ] = useState(''); const [bucket, setBucket] = useState('');
+  const [want, setWant] = useState<number | null>(null);
   useEffect(() => setSel(new Set(d.accounts)), [d.accounts]);
   useEffect(() => { if (!d.clientKey) return; api<SendingBoxR2>(`/campaigns/accounts?client=${encodeURIComponent(d.clientKey)}`).then(setBox).catch((e) => setError(e.message)); }, [d.clientKey]);
   const ro = !d.canAct || d.locked;
@@ -302,30 +495,68 @@ function SenderPicker({ d, doPath, onDone }: { d: CampaignFieldsP; doPath: strin
   if (!d.clientKey) return <Card className="p-4 text-sm text-muted">Link this campaign to a client first.</Card>;
   if (error) return <ErrorBox error={error} />;
   if (!box) return loadingBox;
-  const free = box.accounts.filter((a) => a.bucket === 'available' && !sel.has(a.id));
+  const cap = d.cap;
+  // Best first: available, healthy, warm-up on, the higher daily limit.
+  const rank = (a: SendingBoxR2['accounts'][number]) => (a.bucket === 'available' ? 0 : 2) + (a.status === 'healthy' && !a.warmupOff ? 0 : 1);
+  const ordered = [...box.accounts].sort((a, b) => rank(a) - rank(b) || (b.dailyLimit ?? 0) - (a.dailyLimit ?? 0) || a.email.localeCompare(b.email));
+  const available = ordered.filter((a) => a.bucket === 'available');
+  const good = available.filter((a) => a.status === 'healthy' && !a.warmupOff);
+  const n = Math.max(1, want ?? Math.min(cap?.total ?? good.length, good.length || available.length || 1));
   const toggle = (id: string) => setSel((x) => { const y = new Set(x); if (y.has(id)) y.delete(id); else y.add(id); return y; });
-  const cap = box.accounts.filter((a) => sel.has(a.id)).reduce((t, a) => t + (a.dailyLimit ?? 0), 0);
+  const term = q.trim().toLowerCase();
+  const shown = ordered.filter((a) => (!bucket || a.bucket === bucket) && (!term || a.email.toLowerCase().includes(term)));
+  const daily = box.accounts.filter((a) => sel.has(a.id)).reduce((t, a) => t + (a.dailyLimit ?? 0), 0);
+  const over = !!cap && sel.size > cap.total;
+  const label = (k: string) => box.buckets.find((b) => b.key === k)?.label ?? k;
+  const keepFirst = (k: number) => setSel(new Set(ordered.filter((a) => sel.has(a.id)).slice(0, k).map((a) => a.id)));
   return (
     <Card className="p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-[15px] font-semibold text-fg">Pick sending inboxes</h3>
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={ro || !free.length} onClick={() => setSel((x) => new Set([...x, ...free.map((a) => a.id)]))}>Select all free ({free.length})</Button>
-          <Button disabled={ro || !sel.size} onClick={() => setSel(new Set())}>Unselect all</Button>
-          <Button tone="primary" disabled={ro || !changed} onClick={() => send(doPath, { action: 'set-accounts', ids: [...sel] }).then((ok) => ok && onDone())}>Save {sel.size} inboxes</Button>
-        </div>
+        <Button tone="primary" disabled={ro || !changed} onClick={() => send(doPath, { action: 'set-accounts', ids: [...sel] }).then((ok) => ok && onDone())}>Save {sel.size} inbox{sel.size === 1 ? '' : 'es'}</Button>
       </div>
-      <p className="mt-1 text-sm text-muted">{sel.size} selected · {num(cap)} a day combined. An inbox busy in another campaign shows a warning only (you may build Monday for Tuesday). {d.built ? 'After saving, press Update senders so EmailBison matches.' : ''}</p>
+      <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
+        {box.buckets.map((b) => (
+          <button key={b.key} type="button" title={b.help} onClick={() => setBucket(bucket === b.key ? '' : b.key)} aria-pressed={bucket === b.key}
+            className={cx('min-w-0 rounded-xl border px-2.5 py-2 text-left transition', bucket === b.key ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:bg-hover')}>
+            <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted">{b.label}</div>
+            <div className="tabular text-lg font-bold text-fg">{num(box.counts[b.key] ?? 0)}</div>
+          </button>
+        ))}
+      </div>
+      <p className="mt-1.5 text-xs text-muted">{num(box.total)} sender accounts for {box.client || 'this client'}. Tap a box to filter.</p>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="block"><span className={lab}>Number to select</span>
+          <input type="number" min={1} max={Math.max(1, available.length)} value={n} disabled={ro} onChange={(e) => setWant(Math.max(1, Number(e.target.value) || 1))} className={cx(input, 'w-28')} />
+        </label>
+        <Button tone="primary" disabled={ro || !available.length} onClick={() => setSel(new Set(available.slice(0, n).map((a) => a.id)))} title="Replaces the selection with the best available inboxes: healthy, warm-up on, free now">Select {Math.min(n, available.length)} available</Button>
+        <Button disabled={ro || !available.length} onClick={() => setSel((x) => new Set([...x, ...available.map((a) => a.id)]))}>Select all available ({available.length})</Button>
+        <Button disabled={ro || !sel.size} onClick={() => setSel(new Set())}>Unselect all</Button>
+      </div>
+      <p className="mt-2 text-sm text-fg-2"><span className="tabular font-semibold text-fg">{num(available.length)}</span> available ({num(good.length)} healthy with warm-up on) · <span className="tabular font-semibold text-fg">{num(sel.size)}</span> selected · <span className="tabular">{num(daily)}</span> a day combined.{d.built ? ' After saving, press Update senders so EmailBison matches.' : ''}</p>
+      {cap ? (
+        <div className={cx('mt-3 flex flex-col gap-2 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between', over ? 'border-bad/30 bg-bad-soft' : 'border-good/30 bg-good-soft')}>
+          <div className="text-sm"><div className={cx('font-semibold', over ? 'text-bad' : 'text-good')}>Maximum: {cap.total} inbox{cap.total === 1 ? '' : 'es'}{over ? ` · ${sel.size - cap.total} too many` : ''}</div><div className="mt-0.5 text-xs text-fg-2">{cap.text} The build refuses more.</div></div>
+          {over && <Button tone="danger" disabled={ro} onClick={() => keepFirst(cap.total)}>Keep only {cap.total}</Button>}
+        </div>
+      ) : <p className="mt-3 rounded-xl bg-sunken px-3 py-2 text-sm text-muted">Maximum: UNKNOWN until the lead list has its final Direct / Generic leads (the cap is worked out from them).</p>}
       {d.locked && <div className="mt-2 rounded-xl bg-info-soft px-3 py-2 text-sm text-info">A step is running: picking waits for its result.</div>}
-      <ul className="mt-3 divide-y divide-line overflow-hidden rounded-xl border border-line">
-        {box.accounts.map((a) => (
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+        <label className="min-w-0 flex-1"><span className="sr-only">Search inboxes</span><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search email or domain" className={cx(input, 'mt-0')} /></label>
+        <select aria-label="Sender state" value={bucket} onChange={(e) => setBucket(e.target.value)} className={cx(input, 'mt-0 sm:w-48')}><option value="">All states</option>{box.buckets.map((b) => <option key={b.key} value={b.key}>{b.label}</option>)}</select>
+      </div>
+      <ul className="mt-3 max-h-[560px] divide-y divide-line overflow-y-auto rounded-xl border border-line">
+        {!shown.length && <li className="px-3.5 py-3 text-sm text-muted">No inbox matches.</li>}
+        {shown.map((a) => (
           <li key={a.id}>
-            <label className="flex min-h-12 cursor-pointer items-center gap-3 px-3.5 py-2 hover:bg-hover">
+            <label className={cx('flex min-h-12 cursor-pointer items-center gap-3 px-3.5 py-2 hover:bg-hover', sel.has(a.id) && 'bg-accent-soft/40')}>
               <input type="checkbox" className="h-5 w-5 shrink-0" checked={sel.has(a.id)} disabled={ro} onChange={() => toggle(a.id)} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-medium text-fg">{a.email}</span>
-                <span className="block truncate text-xs text-muted">{[box.buckets.find((b) => b.key === a.bucket)?.label, a.dailyLimit !== null ? `${a.dailyLimit}/day` : '', a.campaigns.length ? `in ${a.campaigns.join(', ')}` : '', a.note].filter(Boolean).join(' · ')}</span>
+                <span className="block truncate text-xs text-muted">{[a.status !== 'healthy' ? a.status : '', a.warmupOff ? 'warm-up off' : '', a.campaigns.length ? `in ${a.campaigns.join(', ')}` : '', a.note].filter(Boolean).join(' · ')}</span>
               </span>
+              <span className="tabular hidden shrink-0 rounded-full border border-line bg-sunken px-2 py-0.5 text-xs font-semibold text-fg-2 sm:inline">Daily: {a.dailyLimit ?? 'Not set'}</span>
+              <span className={cx('shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold', a.bucket === 'available' ? 'bg-good-soft text-good' : a.bucket === 'disconnected' ? 'bg-bad-soft text-bad' : 'border border-line bg-sunken text-fg-2')}>{label(a.bucket)}</span>
               {a.bucket !== 'available' && sel.has(a.id) && a.campaigns.length > 0 && <Pill tone="warn">busy</Pill>}
             </label>
           </li>
@@ -340,24 +571,35 @@ function Variants({ d }: { d: CampaignFieldsP }) {
   const a = d.analytics;
   if (!a.rows.length) return <Card className="p-4 text-sm text-muted">No sequence analytics for this campaign yet (they come from the EmailBison sync once it sends).</Card>;
   return (
-    <Card className="p-4 sm:p-5">
-      <h3 className="text-[15px] font-semibold text-fg">Sequence performance</h3>
-      <p className="mt-1 text-sm text-muted">Variant quality = interested replies over replies. {a.leader && <>Leading: <span className="font-semibold text-fg">{a.leader}</span>.</>} Sample: 2,000+ sent ideal, 1,000+ okay.</p>
-      <div className="mt-3 overflow-x-auto">
-        <table className="w-full min-w-[620px] text-left text-sm">
-          <thead><tr className="text-xs uppercase tracking-wide text-muted">{['Step', 'Subject', 'Sent', 'Replies', 'Interested', 'Bounces', 'Sample'].map((h) => <th key={h} className="px-2 py-2 font-semibold">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-line">
-            {a.rows.map((r) => (
-              <tr key={`${r.step}${r.variant}`} className={cx(`${r.step}${r.variant}` === a.leader && 'bg-good-soft')}>
-                <td className="px-2 py-2 font-semibold">{r.step}{r.variant}</td><td className="max-w-[220px] truncate px-2 py-2">{r.subject}</td>
-                <td className="tabular px-2 py-2">{num(r.sent)}</td><td className="tabular px-2 py-2">{num(r.replies)} · {r.replyRate}%</td>
-                <td className="tabular px-2 py-2">{num(r.interested)} · {r.interestedRate}%</td><td className="tabular px-2 py-2">{num(r.bounces)} · {r.bounceRate}%</td><td className="px-2 py-2">{r.sample}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
+    <>
+      {a.read && (
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <Avatar name="Atlas" size="md" />
+            <div className="min-w-0"><div className="text-sm font-semibold text-fg">Atlas's read</div><p className="mt-1 text-[15px] leading-6 text-fg-2">{a.read}</p>
+              <p className="mt-1 text-xs text-muted">Worked out from the Sequence Analytics rows below (interested ÷ replies, then reply rate), within one email. Not a decision: Atlas picks the next move.</p></div>
+          </div>
+        </Card>
+      )}
+      <Card className="p-4 sm:p-5">
+        <h3 className="text-[15px] font-semibold text-fg">Sequence performance</h3>
+        <p className="mt-1 text-sm text-muted">Variant quality = interested replies over replies. {a.leader && <>Leading: <span className="font-semibold text-fg">{a.leader}</span>.</>} Sample: 2,000+ sent ideal, 1,000+ okay.</p>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[620px] text-left text-sm">
+            <thead><tr className="text-xs uppercase tracking-wide text-muted">{['Step', 'Subject', 'Sent', 'Replies', 'Interested', 'Bounces', 'Sample'].map((h) => <th key={h} className="px-2 py-2 font-semibold">{h}</th>)}</tr></thead>
+            <tbody className="divide-y divide-line">
+              {a.rows.map((r) => (
+                <tr key={`${r.step}${r.variant}`} className={cx(`${r.step}${r.variant}` === a.leader && 'bg-good-soft')}>
+                  <td className="px-2 py-2 font-semibold">{r.step}{r.variant}</td><td className="max-w-[220px] truncate px-2 py-2">{r.subject}</td>
+                  <td className="tabular px-2 py-2">{num(r.sent)}</td><td className="tabular px-2 py-2">{num(r.replies)} · {r.replyRate}%</td>
+                  <td className="tabular px-2 py-2">{num(r.interested)} · {r.interestedRate}%</td><td className="tabular px-2 py-2">{num(r.bounces)} · {r.bounceRate}%</td><td className="px-2 py-2">{r.sample}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </>
   );
 }
 
