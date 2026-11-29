@@ -964,6 +964,23 @@ CREATE TABLE IF NOT EXISTS hq_draft_events (
 );
 CREATE INDEX IF NOT EXISTS hq_draft_events_rec ON hq_draft_events (email_record, id);
 CREATE INDEX IF NOT EXISTS hq_draft_events_asks ON hq_draft_events (kind, created_at DESC);
+-- Echo learns from people's changes (HQ round 9, Alex 2026-11-29: "confirm Echo learns from edits/rewrites over time").
+-- One row each time a person in HQ Inbox sends an edited version of Echo's draft (kind 'edit': echo_draft = the draft as
+-- it stood, final_text = what went out) or asks Echo to rewrite it with a note (kind 'rewrite': note = the ask).
+-- ws_rec = the client's Workspaces record. Echo's drafting prompt for that client includes its newest few (agents/echoLessons.ts).
+-- Written by the HQ Inbox routes only; sends nothing.
+CREATE TABLE IF NOT EXISTS echo_lessons (
+  id            BIGSERIAL PRIMARY KEY,
+  ws_rec        TEXT NOT NULL,
+  email_record  TEXT NOT NULL,
+  kind          TEXT NOT NULL CHECK (kind IN ('edit', 'rewrite')),
+  echo_draft    TEXT NOT NULL DEFAULT '',
+  final_text    TEXT NOT NULL DEFAULT '',
+  note          TEXT NOT NULL DEFAULT '',
+  by_name       TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS echo_lessons_ws ON echo_lessons (ws_rec, id DESC);
 
 -- Echo catch-up (Alex 2026-11-28: "a reply that failed today gets drafted next run"). One row per prospect reply
 -- (Emails record + reply time) Echo tried and failed to draft. Each Echo run counts one try (the same job never twice);

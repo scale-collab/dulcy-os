@@ -18,6 +18,7 @@ import { upsertAgentTask } from '../src/hq/agentTasks.js';
 import { catchUpEveryMin, echoProblems, hasDraftFor, isTransient } from '../src/agents/echoCatchUp.js';
 import { toRow, withEchoNotes } from '../src/hq/inbox.js';
 import { ACTIVITY, AF } from '../src/activity.js';
+import { recordLesson } from '../src/agents/echoLessons.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -159,6 +160,25 @@ test('reply → Send Reply decision; ask_alex → no action; skip → nothing; e
   claudeAnswers = [{ action: 'reply', intent: 'Interested', reason: 'r', they_said: 's', draft: 'Hi Jane again', question_for_alex: '' }];
   await run(cfg());
   assert.equal(claudeCalls.length, 4);
+});
+
+test('Echo learns from HQ changes: this client\'s rewrite notes and edits reach the drafting prompt (round 9)', { skip }, async () => {
+  await db.query('TRUNCATE echo_lessons RESTART IDENTITY');
+  await recordLesson(db, { wsRec: 'recynyHPighsOPpjd', rec: 'recPASTTHREAD0001', kind: 'rewrite', note: 'always lead with the free list', by: 'Josh' });
+  await recordLesson(db, { wsRec: 'recynyHPighsOPpjd', rec: 'recPASTTHREAD0002', kind: 'edit', echoDraft: 'Hey Jane, would love to chat sometime!', finalText: 'Hi Jane, Tue 2pm or Wed 11am ET?', by: 'Alex' });
+  await recordLesson(db, { wsRec: 'recOTHERCLIENT001', rec: 'recPASTTHREAD0003', kind: 'rewrite', note: 'another client note', by: 'Alex' });
+  emails.recA = thread();
+  claudeAnswers = [{ action: 'reply', intent: 'Interested', reason: 'asked about fit', they_said: 'Wants to know more', draft: 'Hi Jane, does Tue 2pm ET work?', question_for_alex: '' }];
+  const j = await run(cfg());
+  assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+  const client = claudeCalls[0].body.system[2].text;
+  assert.match(client, /What people changed in your drafts for this client lately/);
+  assert.ok(client.indexOf('Alex edited your draft') < client.indexOf('Josh asked you to rewrite'), 'newest first');
+  assert.match(client, /What went out: Hi Jane, Tue 2pm or Wed 11am ET\?/);
+  assert.match(client, /always lead with the free list/);
+  assert.doesNotMatch(client, /another client note/);
+  assert.ok(formulas.some((f) => /Review Status/.test(f) && /CREATED_TIME\(\)/.test(f)), 'approved replies are read from the recent ones');
+  await db.query('TRUNCATE echo_lessons RESTART IDENTITY');
 });
 
 test('reply with no EmailBison reply ID becomes "need your input" (cannot be sent)', { skip }, async () => {

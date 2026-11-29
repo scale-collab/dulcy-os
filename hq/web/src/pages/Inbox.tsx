@@ -15,7 +15,7 @@ import { ClientPicker } from '../clientPicker';
 import { Avatar, BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, PageSkeleton, PageTitle, Pill, setCount, showToast, timeAgo } from '../ui';
 import { useLive } from '../live';
 import { Queue } from './inbox/Queue';
-import { CATEGORY_LABEL, Conversation, DetailsCard, HistoryCard, HomePill, INBOX_FACE, PriorityPill, STATUS_LABEL, SettingsCard, SummaryBox, TrailCard, plural } from './inbox/parts';
+import { CATEGORY_LABEL, Conversation, DetailsCard, FlagTags, HistoryCard, INBOX_FACE, PriorityPill, SettingsCard, StatusTag, SummaryBox, Tag, TagLegend, TrailCard, WaitTag, plural } from './inbox/parts';
 import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
 
 /**
@@ -95,7 +95,7 @@ export default function Inbox({ tab, client, user }: { tab?: string; client?: st
     return (
       <div>
         <PageTitle title="Inbox" kicker="One at a time · biggest first" sub="Read what happened, check Echo's reply, then Send, Edit or Skip." right={<ModeSwitch mode="queue" />} />
-        <Queue owner={owner} />
+        <Queue />
       </div>
     );
   }
@@ -207,6 +207,7 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
       </div>
 
       {d && !links && <CountsLine d={d} onUnsorted={() => route('unsorted', client)} onNoDraft={() => setNoDraftOnly(true)} />}
+      {d && !links && <TagLegend className="mt-2" />}
 
       {links ? <LinkDraftsPanel client={key} /> : (
         <>
@@ -289,24 +290,18 @@ function ReplierLinks({ clients, current }: { clients: { key: string; name: stri
   );
 }
 
+/** Round 9: few tags, coloured by meaning (needs you / waiting / good news / info); the legend explains each. */
 function RowPills({ r }: { r: InboxRow }) {
   return (
     <>
-      {r.followup > 0 && <Pill tone="info">Follow-up {r.followup}{r.followupType === 'Out of Office' ? ' · back from OOO' : ''}</Pill>}
-      {r.pressed && <Pill tone="good" icon={r.pressed === 'Skip' ? 'x' : 'send'}>{r.pressed === 'Skip' ? 'Skipping…' : 'Sending…'}</Pill>}
-      {!r.pressed && r.error && <Pill tone="bad" icon="alert">Not sent</Pill>}
-      {r.bookingLink && !r.pressed && <Pill tone="warn" icon="link">Link, not times</Pill>}
-      {r.booksAt && <Pill tone="accent" icon="calendar">Books {r.booksAt}</Pill>}
-      {r.bookedLine && <Pill tone="good" icon="calendar">{r.bookedLine}</Pill>}
-      {r.gap && !r.pressed && <Pill tone="warn">Needs a fact</Pill>}
-      {r.untracked && <Pill tone="info">Untracked reply</Pill>}
-      {r.echoFailed && <Pill tone="bad" icon="alert">Echo couldn't draft</Pill>}
-      <HomePill r={r} />
+      {r.followup > 0 && r.tab !== 'approve' && r.tab !== 'nodraft' && <Tag kind="info">Follow-up {r.followup}{r.followupType === 'Out of Office' ? ' · back from OOO' : ''}</Tag>}
+      <FlagTags r={r} />
     </>
   );
 }
 
 function Row({ r, showClient, showCategory }: { r: InboxRow; showClient: boolean; showCategory: boolean }) {
+  const needsReply = r.tab === 'approve' || r.tab === 'nodraft';
   const when = r.tab === 'waiting' ? (r.nextFollowUp ? `follow-up ${slashDate(r.nextFollowUp)}` : 'no date') : r.tab === 'booked' && r.bookedAt ? `booked ${slashDate(r.bookedAt)}` : timeAgo(r.at);
   return (
     <li>
@@ -314,13 +309,14 @@ function Row({ r, showClient, showCategory }: { r: InboxRow; showClient: boolean
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-3">
             <div className="min-w-0 break-words text-[15px] font-semibold text-fg sm:truncate">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</div>
-            <span className={cx('tabular shrink-0 text-xs', r.tab === 'waiting' ? 'font-medium text-fg-2' : 'text-muted')} title={r.at ? nyDateTime(r.at) : undefined}>{when}</span>
+            {needsReply ? <span className="shrink-0" title={r.at ? nyDateTime(r.at) : undefined}><WaitTag r={r} /></span>
+              : <span className={cx('tabular shrink-0 text-xs', r.tab === 'waiting' ? 'font-medium text-fg-2' : 'text-muted')} title={r.at ? nyDateTime(r.at) : undefined}>{when}</span>}
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {showCategory && r.category && <Pill tone={r.category === 'unsorted' ? 'warn' : 'plain'}>{CATEGORY_LABEL[r.category]}</Pill>}
-            {r.tab && <Pill tone={r.tab === 'approve' || r.tab === 'nodraft' ? 'accent' : 'plain'}>{STATUS_LABEL[r.tab]}</Pill>}
-            {(r.tab === 'approve' || r.tab === 'nodraft') && <PriorityPill r={r} />}
-            {showClient && <Pill>{r.client}</Pill>}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <StatusTag tab={r.tab} />
+            {showCategory && r.category && r.category !== 'unsorted' && <Tag kind="info">{CATEGORY_LABEL[r.category]}</Tag>}
+            {needsReply && r.priority === 4 && <PriorityPill r={r} />}
+            {showClient && <Tag kind="info">{r.client}</Tag>}
             <RowPills r={r} />
           </div>
           <div className="mt-2 text-sm leading-snug text-fg"><span className="line-clamp-2 sm:line-clamp-1">{r.summary.said}</span></div>
@@ -537,12 +533,12 @@ function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; 
           <div className="flex items-start gap-3 px-5 pt-4 sm:px-6 sm:pt-5">
             <div className="min-w-0 flex-1">
               <h1 className="break-words text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</h1>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <Pill>{r.client}</Pill>
-                {r.category && <Pill tone={r.category === 'unsorted' ? 'warn' : 'plain'}>{CATEGORY_LABEL[r.category]}</Pill>}
-                {r.tab && <Pill tone={r.tab === 'approve' || r.tab === 'nodraft' ? 'accent' : 'plain'}>{STATUS_LABEL[r.tab]}</Pill>}
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <StatusTag tab={r.tab} />
+                {(r.tab === 'approve' || r.tab === 'nodraft') && !done && <WaitTag r={r} />}
+                <Tag kind="info">{r.client}</Tag>
+                {r.category && r.category !== 'unsorted' && <Tag kind="info">{CATEGORY_LABEL[r.category]}</Tag>}
                 {(r.tab === 'approve' || r.tab === 'nodraft') && <PriorityPill r={r} />}
-                {r.intent && <Pill tone="plain">{r.intent}</Pill>}
                 <RowPills r={{ ...r, pressed: done ? (done === 'skipped' ? 'Skip' : 'Approve Draft') : r.pressed, bookingLink: false, gap: false }} />
               </div>
               {(t.subject || r.email) && <div className="mt-1.5 break-words text-xs text-muted [overflow-wrap:anywhere] sm:truncate">{[r.email, t.subject && `“${t.subject}”`].filter(Boolean).join(' · ')}</div>}

@@ -8,7 +8,19 @@
 // No model call: the words come from Echo's own one-line "they said" and the draft's facts.
 
 export type Priority = 1 | 2 | 3 | 4;
-export const PRIORITY_LABEL: Record<Priority, string> = { 1: 'Wants to talk', 2: 'Has a question', 3: 'Has a concern', 4: 'Other' };
+export const PRIORITY_LABEL: Record<Priority, string> = { 1: 'Wants to talk', 2: 'Has a question', 3: 'Has a concern', 4: 'Follow-up or other reply' };
+
+/** Round 9 (Alex 2026-11-29: "explain or rename 'other'"): the 4th group says what it is. */
+const LOW_LABEL: Record<string, string> = {
+  'Out of Office': 'Out of office', 'Out Of Office': 'Out of office', 'Check Back Later': 'Check back later', Referred: 'Pointed to someone else',
+  'Wrong Person': 'Wrong person', 'Not Interested': 'Not interested', 'Do Not Contact': 'Asked us to stop', 'Automatic Reply': 'Automatic reply',
+};
+/** The tag a VA reads: the group (1-3), or for the 4th what it really is ("Follow-up 2 due", "Out of office", "New reply"). Pure. */
+export function priorityLabelOf(o: { priority: Priority; intent: string; kind: 'reply' | 'followup'; followup?: number }): string {
+  if (o.priority !== 4) return PRIORITY_LABEL[o.priority];
+  if (o.kind === 'followup') return `Follow-up ${o.followup || 1} due`;
+  return LOW_LABEL[o.intent] ?? 'New reply';
+}
 
 const WANTS = ['Meeting Request', 'Interested'];
 const QUESTION = ['Info Request', 'Information Request'];

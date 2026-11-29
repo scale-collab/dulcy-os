@@ -1,7 +1,8 @@
 // Echo, the inbox agent (draft mode, Alex 2026-11-24). Every SEAN_EVERY_MIN minutes:
 // find interested replies waiting on Dulcy (not client-handled), draft each answer with Claude
 // in Alex's voice from the repo's rules, Echo's skill, the client's own file, that client's real
-// threads that booked a meeting and the replies Alex approved before. The draft lands on the
+// threads that booked a meeting, the replies Alex approved before, and what people changed in its drafts in
+// HQ (edits and rewrite notes, echoLessons.ts). The draft lands on the
 // reply's own Airtable row (Reply Queue: Approve / Send Edited) and in Slack (✅ = the same Approve).
 // Nothing is sent from here; the reply sender sends after approval.
 // Catch-up (Alex 2026-11-28): each run (every event and the at-least-hourly sweep) drafts every reply of the last
@@ -25,6 +26,8 @@ import { redoOf, redoKey, redoProblem, redoInstruction, redoTitle, pendingDecisi
 import { recordDraftEvent } from '../hq/draftHistory.js';
 import { trackTask } from '../hq/agentTasks.js';
 import { queueUrgent, readyToSign } from '../hq/urgentQueue.js';
+import { lessonsBlock, recentLessons } from './echoLessons.js';
+import type { Db } from '../db/pool.js';
 
 export const DraftSchema = z.object({
   action: z.enum(['reply', 'skip', 'ask_alex']),
@@ -77,9 +80,13 @@ export function trimHistory(h: string, max = 6000): string {
   return h.length <= max ? h : `[earlier messages cut]\n${h.slice(-max)}`;
 }
 
-/** This client's real threads that reached a booked meeting, plus replies Alex approved (newest first). */
-export async function realExamples(at: Pick<AirtableClient, 'list'>, ws: number, wsRec: string): Promise<string> {
+/**
+ * This client's real threads that reached a booked meeting, plus replies a person approved (newest first), plus what
+ * people changed in Echo's drafts in HQ lately (edits and rewrite notes, round 9). `db` omitted = no HQ lessons.
+ */
+export async function realExamples(at: Pick<AirtableClient, 'list'>, ws: number, wsRec: string, db?: Db): Promise<string> {
   const parts: string[] = [];
+  const shownRecs = new Set<string>();
   try {
     const booked = await at.list(EMAILS, `AND({Workspace ID (Bison)}='${ws}',OR({Pipeline Stage}='Booked Meeting',{Pipeline Stage}='Completed Meeting',{Pipeline Stage}='Closed Deal'))`,
       [EF.history], 6, { sortField: 'Latest Reply Time', sortDesc: true });
@@ -87,11 +94,22 @@ export async function realExamples(at: Pick<AirtableClient, 'list'>, ws: number,
   } catch { /* examples are a bonus, never a blocker */ }
   try {
     if (wsRec) {
-      const approved = await at.list(REPLY_LEARNING, `AND({Review Status}='Approved',{Workspace Record ID}='${wsRec}')`, ['Prospect Message', 'AI Draft', 'Approved Reply'], 8, { byName: true });
+      // Newest first (round 9): Airtable returns rows oldest first without a sort, so Echo only ever saw the first 8.
+      // The last 120 days (at most 100 rows), sorted by when each row was made, then the newest 8.
+      const rows = await at.list(REPLY_LEARNING, `AND({Review Status}='Approved',{Workspace Record ID}='${wsRec}',IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-120,'days')))`, ['Prospect Message', 'AI Draft', 'Approved Reply', 'Email Record ID'], 100, { byName: true });
+      const approved = newestFirst(rows).slice(0, 8);
+      for (const r of approved) if (val(r.fields['Email Record ID'])) shownRecs.add(val(r.fields['Email Record ID']));
       approved.forEach((r, i) => parts.push(`## Reply Alex approved ${i + 1}\nProspect: ${val(r.fields['Prospect Message']).slice(0, 800)}\nSent: ${val(r.fields['Approved Reply']).slice(0, 800)}${val(r.fields['AI Draft']) && val(r.fields['AI Draft']) !== val(r.fields['Approved Reply']) ? `\n(Draft before Alex's edit: ${val(r.fields['AI Draft']).slice(0, 500)})` : ''}`));
     }
   } catch { /* same */ }
-  return parts.length ? `# Real examples for this client\n${parts.join('\n\n')}` : '';
+  let lessons = '';
+  try { if (db && wsRec) lessons = lessonsBlock(await recentLessons(db, wsRec), shownRecs); } catch { /* same */ }
+  return [parts.length ? `# Real examples for this client\n${parts.join('\n\n')}` : '', lessons].filter(Boolean).join('\n\n');
+}
+
+/** Airtable rows newest first by their created time (rows without one keep their order, last). Pure. */
+export function newestFirst<T extends { createdTime?: string }>(rows: T[]): T[] {
+  return rows.map((r, i) => ({ r, i, t: Date.parse(r.createdTime ?? '') })).sort((a, b) => (Number.isFinite(b.t) ? b.t : -Infinity) - (Number.isFinite(a.t) ? a.t : -Infinity) || a.i - b.i).map((x) => x.r);
 }
 
 /** Booking options for a workspace: two live times from the client's connected calendar, else the saved booking link. */
@@ -201,7 +219,7 @@ export const seanDraftStage: Stage = async (ctx) => {
     if (!perClient.has(String(ws))) {
       const settings = ctx.dryRun ? parseSettings(null) : await loadSettings(at, wsRec);
       perClient.set(String(ws), {
-        block: [`# Client file: ${client.name}\n${client.text}`, settingsBlock(settings, 'reply'), ctx.dryRun ? '' : await realExamples(at, ws, wsRec)].filter(Boolean).join('\n\n'),
+        block: [`# Client file: ${client.name}\n${client.text}`, settingsBlock(settings, 'reply'), ctx.dryRun ? '' : await realExamples(at, ws, wsRec, ctx.db)].filter(Boolean).join('\n\n'),
         booking: ctx.dryRun ? { slots: [], tz: 'America/New_York', link: '' } : await bookingFor(cfg, settings, wsRec),
         settings,
       });
