@@ -115,6 +115,8 @@ export function settingsBlock(s: ClientSettings, kind: 'reply' | 'followup'): st
   if (!s.found) return '';
   const lines = ['# This client\'s Reply Agent settings (from the Inbox Manager; follow them, they override the general style where they differ)'];
   if (s.agentName) lines.push(`- You write as ${s.agentName}${s.companyName ? ` of ${s.companyName}` : ''}${s.companyUrl ? ` (${s.companyUrl})` : ''}.`);
+  // HQ shows the company name and website on their own: they reach Echo even when nobody is named to sign (2026-11-29).
+  else if (s.companyName || s.companyUrl) lines.push(`- You write for ${s.companyName || 'this client'}${s.companyUrl ? ` (${s.companyUrl})` : ''}.`);
   if (s.tone) lines.push(`- Tone: ${s.tone}.`);
   if (s.length) lines.push(`- Length: ${LENGTH[s.length] ?? s.length}.`);
   if (s.goal) lines.push(`- Goal of every reply: ${s.goal}.`);

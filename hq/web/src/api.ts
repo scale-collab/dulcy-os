@@ -243,6 +243,8 @@ export interface ReplierChange { field: string; from: unknown; to: unknown }
 export interface ReplierDetail {
   client: { id: string; name: string }; found: boolean; rowId: string; workspaceRecordId: string; workspaceName: string; lastUpdated: string;
   values: ReplierValues | null; summaries: ReplierSummaries | null; canEdit: boolean; notes: Note[];
+  /** 2026-11-29: what happens right now (the Inbox panel's line) and the settings check, one item per setting. */
+  mode?: Omit<ReplierMode, 'clientId' | 'clientName'>; check?: { setting: string; level: 'missing' | 'invalid' | 'warning'; text: string }[];
   options: { handoff: string[]; defaultMode: string[]; oooMode: string[]; tone: string[]; length: string[]; replyTypes: string[] };
   history: { by: string; action: string; at: string; changes: ReplierChange[] | { provider: string; email: string; expiresAt: string } }[];
   invite: { ready: boolean; why: string; provider: CalendarProvider; email: string };

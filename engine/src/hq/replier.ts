@@ -63,14 +63,17 @@ const KEYS = Object.keys({ enabled: 0, handoff: 0, replyTypes: 0, defaultMode: 0
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => val(x)).filter(Boolean) : val(v) ? [val(v)] : []);
 
-/** Settings row (field IDs) → form values. Pure. */
+/** The old Inbox Manager also keeps the not-interested switch in Response Settings JSON (notInterestedEnabled); Echo reads either. */
+const nudgeInJson = (f: Record<string, unknown>) => { try { return JSON.parse(val(f[SF.response]) || '{}')?.notInterestedEnabled === true; } catch { return false; } };
+
+/** Settings row (field IDs) → form values (what Echo really does: the nudge is on when either switch is). Pure. */
 export function valuesOf(f: Record<string, unknown>): ReplierValues {
   const n = (k: string) => { const x = Number(f[k]); return f[k] === undefined || f[k] === null || f[k] === '' || !Number.isFinite(x) ? null : x; };
   const conf = n(SF.minConfidence);
   return {
     enabled: f[SF.enabled] === true, handoff: val(f[SF.handoff]) || 'Disabled', replyTypes: list(f[SF.replyTypes]), defaultMode: val(f[SF.defaultMode]) || 'Approval Required',
     oooMode: val(f[SF.oooMode]) || 'Approval Required', minConfidence: conf === null ? 90 : Math.round(conf * 1000) / 10, maxAuto: n(SF.maxAuto) ?? 3,
-    alwaysReview: list(f[SF.alwaysReview]), nudge: f[SF.nudge] === true, tone: val(f[SF.tone]), length: val(f[SF.length]),
+    alwaysReview: list(f[SF.alwaysReview]), nudge: f[SF.nudge] === true || nudgeInJson(f), tone: val(f[SF.tone]), length: val(f[SF.length]),
     firstName: val(f[SF.firstName]), lastName: val(f[SF.lastName]), companyName: val(f[SF.companyName]), companyUrl: val(f[SF.companyUrl]),
     context: val(f[SF.context]), followupInstructions: val(f[SF.followupInstructions]), calendarLink: val(f[SF.calendarLink]),
     timezone: val(f[SF.timezone]) || 'America/New_York', officeStart: val(f[SF.officeStart]) || '09:00', officeEnd: val(f[SF.officeEnd]) || '17:00',
@@ -149,6 +152,8 @@ export function mergeValues(input: unknown, current: ReplierValues): { values: R
 
 const json = (s: string): any => { try { const j = JSON.parse(s || 'null'); return j && typeof j === 'object' ? j : {}; } catch { return null; } };
 const byName = (f: Record<string, unknown>) => Object.fromEntries((Object.keys(SF) as (keyof typeof SF)[]).map((k) => [NAMES[k], f[SF[k]]]));
+/** What Echo reads from a settings row HQ wrote (field IDs → Airtable names → agents/settings.ts parseSettings). Pure. */
+export const echoSettingsOf = (f: Record<string, unknown>) => parseSettings(byName(f));
 
 /** The read-only summaries of the JSON settings. Pure. */
 export function summaries(f: Record<string, unknown>) {
@@ -269,15 +274,31 @@ export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
     .map((r) => ({ by: r.actor, action: r.action, at: new Date(r.created_at).toISOString(), changes: Array.isArray(r.changes) ? r.changes.map((x: Change) => ({ ...x, from: cut(x.from), to: cut(x.to) })) : r.changes }));
   const providerKey = providerKeyOf(sum?.calendar.provider ?? '') || 'google';
   const lastProvider = sum?.calendar.lastRequest?.provider;
+  // "Right now" (the same plain line as the Inbox thread panel) and the settings check, per setting (replierCheck.ts).
+  const engine = { senderLive: c.cfg.replySenderOn && (!c.cfg.dryRun || c.cfg.liveStages.includes('reply.send')), autoOn: c.cfg.seanAutoSendOn };
+  const { checkSettings } = await import('./replierCheck.js');
+  const calConnected = !!sum && (sum.calendar.status === 'Connected' || sum.calendar.jsonStatus === 'connected');
   return {
     client: { id: l.group[0].id, name: l.name }, found: !!f, rowId: l.row?.id ?? '', workspaceRecordId: wsRec, workspaceName: f ? val(f[SF.wsName]) : '',
     lastUpdated: f ? val(f[SF.lastUpdated]) : '', values, summaries: sum, options: OPTIONS, canEdit: owner && !!f,
+    mode: replierModeOf(!!f, values, sum, engine),
+    check: checkSettings(f, { rows: l.sameWs, calendarConnected: calConnected }),
     notes: replierNotes(!!f, l.sameWs, values, sum), history,
     invite: {
       ready: owner && !!c.cfg.calendarAdminToken && !!f, why: !c.cfg.calendarAdminToken ? 'Needs CALENDAR_ADMIN_TOKEN on the server' : !owner ? 'Only the owner can ask for a calendar link' : !f ? 'No settings row for this client' : '',
       provider: isProvider(lastProvider) ? lastProvider : providerKey, email: sum?.calendar.lastRequest?.email ?? '',
     },
   };
+}
+
+/**
+ * Switching the not-interested reply OFF in HQ also clears the old Inbox Manager's copy of that switch (Response
+ * Settings JSON notInterestedEnabled), or Echo would still send it. Every other key of that JSON is kept. Pure.
+ */
+export function withNudgeSync(fields: Record<string, unknown>, row: Record<string, unknown>): Record<string, unknown> {
+  if (fields[SF.nudge] !== false || !nudgeInJson(row)) return fields;
+  const j = JSON.parse(val(row[SF.response]));
+  return { ...fields, [SF.response]: JSON.stringify({ ...j, notInterestedEnabled: false }) };
 }
 
 /** POST /clients/:id/replier (owner only, checked by the route). */
@@ -291,7 +312,7 @@ export async function saveReplier(c: ReplierCtx, id: string, by: string, input: 
   const r = validateSave(input, valuesOf(fresh.fields));
   if ('error' in r) return { status: 400, error: r.error };
   if (!r.changes.length) return { status: 200, changes: [] };
-  await c.at.update(SETTINGS, l.row.id, { ...r.fields, [SF.lastUpdated]: new Date().toISOString() });
+  await c.at.update(SETTINGS, l.row.id, { ...withNudgeSync(r.fields, fresh.fields), [SF.lastUpdated]: new Date().toISOString() });
   await log(c.db, by, 'save', val(fresh.fields[SF.wsRec]), l.row.id, r.changes);
   return { status: 200, changes: r.changes };
 }
