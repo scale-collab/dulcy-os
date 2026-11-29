@@ -164,6 +164,8 @@ test('words: the call, the text and the TwiML', () => {
   const play = callTwiml({ audioUrl: 'https://engine.dulcy.io/twilio/audio/abc.mp3?e=1&s=x', text: 'hi' });
   assert.match(play, /<Play>https:\/\/engine\.dulcy\.io\/twilio\/audio\/abc\.mp3\?e=1&amp;s=x<\/Play>/, 'the & is escaped');
   assert.doesNotMatch(play, /<Say/);
+  assert.match(play, /^<\?xml[^>]*><Response><Pause length="3"\/><Play>/, 'a 3-second pause before speaking (Alex 2026-11-29)');
+  assert.equal(play.match(/<Play>/g)?.length, 2, 'said twice');
   const say = callTwiml({ audioUrl: null, text: 'Tom & Jerry <script>' });
   assert.match(say, /<Say voice="Polly\.Joanna-Neural" language="en-US">Tom &amp; Jerry &lt;script&gt;<\/Say>/);
   assert.equal(scrub(`The 'To' number ${ALEX} is bad for ${SID}`), "The 'To' number [number] is bad for [id]");

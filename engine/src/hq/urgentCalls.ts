@@ -113,10 +113,11 @@ export function smsText(agent: string, what: string, link: string): string {
   return `${name}: ${sentence(what, room).replace(/[.!?]$/, '')} — ${link}`;
 }
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-/** The call: a second's pause, then the agent's own voice (<Play>), or Twilio's voice reading the text (<Say>). Pure. */
+/** The call: a 3-second pause (Alex 2026-11-29: by the time he had the phone at his ear the message was nearly over),
+ *  then the agent's own voice (<Play>), or Twilio's voice reading the text (<Say>), said twice with a pause between. Pure. */
 export function callTwiml(o: { audioUrl?: string | null; text: string }): string {
-  const say = `<Say voice="Polly.Joanna-Neural" language="en-US">${xml(o.text.slice(0, 600))}</Say>`;
-  return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/>${o.audioUrl ? `<Play>${xml(o.audioUrl)}</Play>` : say}</Response>`;
+  const msg = o.audioUrl ? `<Play>${xml(o.audioUrl)}</Play>` : `<Say voice="Polly.Joanna-Neural" language="en-US">${xml(o.text.slice(0, 600))}</Say>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="3"/>${msg}<Pause length="2"/>${msg}</Response>`;
 }
 /** How the agent speaks on the phone (the text-to-speech speaking instructions). Pure. */
 export function callStyle(agent: AgentName): string {

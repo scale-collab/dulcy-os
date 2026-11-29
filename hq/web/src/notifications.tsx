@@ -353,14 +353,16 @@ function UrgentCalls({ readOnly }: { readOnly: boolean }) {
           </li>
         ))}
         <li className="px-5 py-3.5">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <div className="min-w-0 sm:flex-1">
               <div className="flex items-center gap-2 text-[15px] font-medium text-fg">Quiet hours {d.quietNow && <Pill tone="info" icon="moon">Now</Pill>}</div>
               <div className="text-sm text-muted">New York time. No calls or texts, only the phone notification; the call comes when quiet hours end if it is still not handled. System down calls anyway.</div>
             </div>
+            <div className="flex flex-wrap items-center gap-3">
             <label className="text-sm text-muted">From <input type="time" value={quiet.start} disabled={lock} onChange={(e) => setQuiet({ ...quiet, start: e.target.value })} className="ml-1 rounded-lg border border-line bg-surface px-2 py-1 text-fg" /></label>
             <label className="text-sm text-muted">to <input type="time" value={quiet.end} disabled={lock} onChange={(e) => setQuiet({ ...quiet, end: e.target.value })} className="ml-1 rounded-lg border border-line bg-surface px-2 py-1 text-fg" /></label>
             <Button tone="quiet" onClick={saveQuiet} disabled={lock || busy !== '' || (quiet.start === d.settings.quietStart && quiet.end === d.settings.quietEnd)}>{busy === 'quiet' ? 'Saving…' : 'Save'}</Button>
+            </div>
           </div>
         </li>
         <li className="flex flex-wrap items-center gap-3 px-5 py-3.5">
