@@ -1124,3 +1124,46 @@ CREATE TABLE IF NOT EXISTS client_onboarding (
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS launch_not_before DATE;
 -- One run at a time per client (a sweep and an HQ press can overlap): a short claim, released at the end of the run.
 ALTER TABLE client_onboarding ADD COLUMN IF NOT EXISTS busy_until TIMESTAMPTZ;
+-- Echo's AI cost per reply (Alex 2026-11-29, HQ pricing calculator): the tokens of every Echo Claude call (first-reply
+-- drafts, follow-ups, rewrites). Only counts, never prompt or reply text. The 'start' row marks when recording began
+-- ("UNKNOWN (measuring since <date>)" until 20 drafts). hq/replyCost.ts.
+CREATE TABLE IF NOT EXISTS echo_ai_usage (
+  id                 BIGSERIAL PRIMARY KEY,
+  kind               TEXT NOT NULL,              -- start | reply | followup | redo
+  job_id             BIGINT,
+  input_tokens       BIGINT NOT NULL DEFAULT 0,
+  output_tokens      BIGINT NOT NULL DEFAULT 0,
+  cache_read_tokens  BIGINT NOT NULL DEFAULT 0,
+  cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS echo_ai_usage_at ON echo_ai_usage (created_at);
+INSERT INTO echo_ai_usage (kind) SELECT 'start' WHERE NOT EXISTS (SELECT 1 FROM echo_ai_usage WHERE kind = 'start');
+-- Signed contract = Won in Close and Airtable (Alex 2026-11-29): one row per signed agreement (Contracts / New Client
+-- Intake record), what the engine did on each side. close = done | already | planned | skipped | failed; same for sales.
+-- hq/signedWon.ts.
+CREATE TABLE IF NOT EXISTS hq_signed_won (
+  agreement_id  TEXT PRIMARY KEY,
+  label         TEXT NOT NULL DEFAULT '',
+  signed_day    TEXT NOT NULL DEFAULT '',
+  close_lead    TEXT NOT NULL DEFAULT '',
+  close_opp     TEXT NOT NULL DEFAULT '',
+  close_state   TEXT NOT NULL DEFAULT '',
+  sales_rec     TEXT NOT NULL DEFAULT '',
+  sales_state   TEXT NOT NULL DEFAULT '',
+  note          TEXT NOT NULL DEFAULT '',
+  job_id        BIGINT,
+  done_at       TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Hand-built campaigns (no Atlas plan) the client approved: the engine prepares the sequence itself (Alex 2026-11-29).
+-- One row per campaign and approval; state = done | failed; a failure shows "Retry prepare sequence" in HQ.
+CREATE TABLE IF NOT EXISTS hq_auto_prepare (
+  campaign_rec  TEXT PRIMARY KEY,
+  state         TEXT NOT NULL,
+  message       TEXT NOT NULL DEFAULT '',
+  tries         INT NOT NULL DEFAULT 0,
+  job_id        BIGINT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

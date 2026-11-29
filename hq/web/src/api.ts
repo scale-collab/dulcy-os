@@ -663,11 +663,12 @@ export interface LimitResultB3 { ok: true; jobId: number; dryRun: boolean; dupli
 export type SectionKeyR2 = 'live' | 'launch' | 'build' | 'review' | 'internal' | 'draft' | 'none';
 /** how: Today's group for a live campaign (well / pace / time / look); #/campaigns/live?how= filters to it. */
 /** Round 5: started / ended (a finished campaign's last day); past = finished campaigns, newest ended first (read only). */
-export type CampaignRowR2 = CampaignRowB3 & { section: SectionKeyR2; test: boolean; how?: 'well' | 'pace' | 'time' | 'look' | null; started?: string; ended?: string; phase?: PhaseR9; phaseLabel?: string; bulk?: BulkDoneR9 };
+export type CampaignRowR2 = CampaignRowB3 & { section: SectionKeyR2; test: boolean; how?: 'well' | 'pace' | 'time' | 'look' | null; started?: string; ended?: string; phase?: PhaseR9; phaseLabel?: string; launchBy?: LaunchByR9 };
 export type CampaignListR2 = Omit<CampaignListB3, 'rows' | 'counts'> & { rows: CampaignRowR2[]; sections: { key: SectionKeyR2; label: string }[]; past?: CampaignRowR2[]; counts: CampaignListB3['counts'] & { past?: number }; phases?: { key: PhaseR9; label: string; help: string }[] };
-/** Round 9 (2026-11-29): one status per campaign (engine hq/campaignStatus.ts) and the bulk-done date (null = UNKNOWN). */
+/** Round 9 (2026-11-29): one status per campaign (engine hq/campaignStatus.ts) and the launch-next-campaign-by date (null = UNKNOWN). */
 export type PhaseR9 = 'building' | 'ready' | 'live' | 'paused' | 'finishing' | 'completed';
-export interface BulkDoneR9 { date: string | null; done: boolean; unknown: string; basis: string }
+/** 2026-11-29: "Launch next campaign by <date>": the first day the scheduled emails fall below the full daily volume (null = UNKNOWN). */
+export interface LaunchByR9 { date: string | null; now: boolean; unknown: string; basis: string }
 export interface InboxCapR9 { total: number; generic: number; direct: number; leads: number; daysBetween: number; dailyLimit: number; text: string }
 /** Round 5: Atlas's take on one campaign (2-3 sentences, rule-based from its numbers, his plan and his newest note). */
 export interface AtlasTakeR5 { lines: string[]; text: string; basis: 'plan' | 'note' | 'numbers'; source: string }

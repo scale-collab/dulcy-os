@@ -5,7 +5,18 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import type { z } from 'zod';
 import { PermanentError, RetryableError } from '../errors.js';
 
-export interface ClaudeOptions { apiKey?: string; model: string; baseURL?: string }
+/** Tokens one call used (the API's own usage block). Recorded for Echo's drafts (hq/replyCost.ts, Alex 2026-11-29). */
+export interface ClaudeUsage { input: number; output: number; cacheRead: number; cacheWrite: number }
+export interface ClaudeOptions {
+  apiKey?: string; model: string; baseURL?: string;
+  /** Called after each structured() answer with the tokens it used. A failure here never breaks the answer. */
+  onUsage?: (u: ClaudeUsage) => unknown;
+}
+/** The usage block of a Claude answer, as whole token counts (0 when missing). Pure. */
+export function usageOf(u: any): ClaudeUsage {
+  const k = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.round(x) : 0; };
+  return { input: k(u?.input_tokens), output: k(u?.output_tokens), cacheRead: k(u?.cache_read_input_tokens), cacheWrite: k(u?.cache_creation_input_tokens) };
+}
 
 export function createClaude(o: ClaudeOptions) {
   if (!o.apiKey) throw new PermanentError('no ANTHROPIC_API_KEY on the server');
@@ -33,6 +44,8 @@ export function createClaude(o: ClaudeOptions) {
         if (e instanceof Anthropic.APIError) throw new PermanentError(`Claude refused the request: ${e.status} ${e.message}`.slice(0, 300));
         throw e;
       }
+      // The tokens are paid whatever the answer was, so they are recorded before any check below.
+      if (o.onUsage) { try { await o.onUsage(usageOf((res as any).usage)); } catch { /* recording never breaks a draft */ } }
       if (res.stop_reason === 'refusal') throw new PermanentError(`Claude declined (${res.stop_details?.category ?? 'no category'})`);
       if (res.stop_reason === 'max_tokens') throw new RetryableError('Claude ran out of output room');
       if (!res.parsed_output) throw new RetryableError('Claude answer did not match the expected shape');

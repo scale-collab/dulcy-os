@@ -38,20 +38,20 @@ const TODAY = '2026-11-29';
 
 // ---------- the calculator ----------
 const sheetAverages = (o: Partial<Record<keyof typeof CALC_DEFAULTS, number>> = {}): CalcAverage[] =>
-  calcAverages(null, null).map((a) => (a.key in o ? { ...a, value: o[a.key as keyof typeof CALC_DEFAULTS]! } : a));
+  calcAverages(null, null).map((a) => (a.key in o ? { ...a, value: o[a.key as keyof typeof CALC_DEFAULTS]!, unknown: undefined } : a));
 
 test("calculator: the P&L sheet's own numbers come out (7.0875 meetings → 15,750 emails, $394.59 cost, $1,360 a month, $191.89 a meeting)", () => {
-  // The sheet's "only cold email" column skips the show rate: a 100% show rate gives its exact client numbers.
-  const r = priceCalc({ mode: 'meetings', amount: 7.0875, costPerService: 1338, ltvMonths: 12, businessNetRate: 0.6, ownerTakeRate: 0.3 }, sheetAverages({ showRate: 1 }));
+  // The sheet's 80% is the show rate (Alex 2026-11-29); its $35.44 reply handling = 236 replies × $0.15.
+  const r = priceCalc({ mode: 'meetings', amount: 7.0875, costPerService: 1338, ltvMonths: 12, businessNetRate: 0.6, ownerTakeRate: 0.3 }, sheetAverages({ replyHandling: 0.15 }));
   const v = (xs: { key: string; value: number | null }[], k: string) => xs.find((x) => x.key === k)!.value;
   assert.equal(v(r.funnel, 'emails'), 15750);
   assert.deepEqual([v(r.funnel, 'opened'), v(r.funnel, 'replies'), v(r.funnel, 'interested')], [7875, 236, 35]);
   assert.deepEqual([v(r.volume, 'inboxes'), v(r.volume, 'domains'), v(r.volume, 'perEmail')], [75, 38, 0.0222]);
   assert.deepEqual([v(r.dulcy, 'cost'), v(r.dulcy, 'margin'), v(r.dulcy, 'price'), v(r.dulcy, 'take')], [394.59, 0.7, 1315.31, 920.72]);
   assert.deepEqual([v(r.client, 'pays'), v(r.client, 'perMeeting')], [1360, 191.89]);
-  assert.equal(v(r.funnel, 'clients'), 2, 'ROUND(0.3 × 0.8 × 7.0875) = 2, like the sheet');
-  assert.deepEqual([v(r.client, 'revenue'), v(r.client, 'ltv'), v(r.client, 'net'), v(r.client, 'businessNet'), v(r.client, 'ownerTake')], [2676, 32112, 1316, 789.6, 394.8]);
-  assert.equal(v(r.client, 'roi'), 1.9676, 'ROI from Dulcy 196.76%');
+  assert.equal(v(r.funnel, 'clients'), 1.7, '7.0875 × 80% × 30% = 1.70: one decimal, never rounded to whole clients (Alex 2026-11-29)');
+  assert.deepEqual([v(r.client, 'revenue'), v(r.client, 'ltv'), v(r.client, 'net'), v(r.client, 'businessNet'), v(r.client, 'ownerTake')], [2274.6, 27295.2, 914.6, 548.76, 274.38]);
+  assert.equal(v(r.client, 'roi'), 1.6725);
   assert.equal(r.problem, '');
 });
 
@@ -61,12 +61,20 @@ test('calculator: worked backwards from meetings or from new clients; the show r
   const emails = m.funnel.find((x) => x.key === 'emails')!.value!;
   assert.equal(emails, Math.round(10 / (0.5 * 0.03 * 0.15 * 0.2)), 'emails = meetings ÷ (open × reply × interested × booked)');
   assert.equal(m.funnel.find((x) => x.key === 'shows')!.value, 8, '80% show');
-  assert.equal(m.funnel.find((x) => x.key === 'clients')!.value, 2, 'ROUND(10 × 0.8 × 0.8 × 0.3 = 1.92)');
+  assert.equal(m.funnel.find((x) => x.key === 'clients')!.value, 2.4, '10 × 0.8 × 0.3 = 2.4 (one decimal)');
+  assert.equal(m.funnel.some((x) => x.key === 'qualified'), false, 'no separate qualified step');
+  // Alex's example: 7 meetings × 80% show × 30% close = 1.7 new clients (was rounded down to 1).
+  const seven = priceCalc({ mode: 'meetings', amount: 7 }, avgs);
+  assert.equal(seven.funnel.find((x) => x.key === 'clients')!.value, 1.7);
+  assert.equal(seven.funnel.find((x) => x.key === 'shows')!.value, 5.6, 'the 80% show rate stays applied');
+  assert.equal(priceCalc({ mode: 'meetings', amount: 5 }, avgs).funnel.find((x) => x.key === 'clients')!.value, 1.2, '5 × 0.24 = 1.2, not 1');
   const c = priceCalc({ mode: 'clients', amount: 3 }, avgs);
   const meetings = c.funnel.find((x) => x.key === 'meetings')!.value!;
-  assert.equal(meetings, Math.round((3 / (0.8 * 0.8 * 0.3)) * 100) / 100, 'meetings = clients ÷ (show × qualified × close)');
+  assert.equal(meetings, 12.5, 'meetings = clients ÷ (show × close)');
   assert.equal(c.funnel.find((x) => x.key === 'clients')!.value, 3, 'clients is the input: not rounded');
-  assert.equal(c.funnel.find((x) => x.key === 'emails')!.value, Math.round(3 / (0.8 * 0.8 * 0.3) / (0.5 * 0.03 * 0.15 * 0.2)));
+  assert.equal(c.funnel.find((x) => x.key === 'emails')!.value, Math.round(3 / (0.8 * 0.3) / (0.5 * 0.03 * 0.15 * 0.2)));
+  // Reply handling is UNKNOWN until measured: left out of the cost, and the cost line says so (never a made-up price).
+  assert.match(m.dulcy.find((x) => x.key === 'cost')!.note!, /reply handling UNKNOWN \(Echo's AI cost per reply is not measured yet\), not in this cost/);
   assert.deepEqual([50_000, 50_001, 100_001, 200_001, 300_001, 500_001].map(marginFor), [0.7, 0.6, 0.55, 0.5, 0.4, 0.35]);
   const zero = priceCalc({ mode: 'clients', amount: 2 }, sheetAverages({ closeRate: 0 }));
   assert.match(zero.problem, /0%/);
@@ -90,14 +98,15 @@ test("calculator averages: the engine's own numbers when it has enough (live), e
   const get = (k: string) => live.find((a) => a.key === k)!;
   assert.deepEqual([get('replyRate').source, get('replyRate').value], ['live', 0.02], '1% of sent, shown per opened email (÷ the 50% open default)');
   assert.deepEqual([get('interestedRate').value, get('bookedRate').value], [0.2, 0.25]);
-  assert.deepEqual([get('showRate').value, get('qualifiedRate').value, get('closeRate').value], [0.75, 5 / 6, 0.4]);
+  assert.deepEqual([get('showRate').value, get('closeRate').value], [0.75, 2 / 6], 'close rate = signed of shows');
+  assert.equal(live.some((a) => (a.key as string) === 'qualifiedRate'), false);
   assert.deepEqual([get('inboxPrice').source, get('inboxPrice').value], ['live', 2.5], "Dulcy's Cheap Inboxes price (RULES)");
   assert.equal(get('openRate').source, 'default');
   const thin = calcAverages({ sent: 900, replies: 3, interested: 1, booked: 0, campaigns: 1 }, { pastCalls: 2, showed: 2, qualified: 1, signed: 1, days: 365 });
   assert.ok(thin.every((a) => a.source === 'default'), 'too little data: the defaults');
   const changed = withOverrides(live, { showRate: 0.5, closeRate: 7, nope: 1 });
   assert.deepEqual([changed.find((a) => a.key === 'showRate')!.source, changed.find((a) => a.key === 'showRate')!.value], ['changed', 0.5]);
-  assert.equal(changed.find((a) => a.key === 'closeRate')!.value, 0.4, 'a rate over 100% is refused');
+  assert.equal(changed.find((a) => a.key === 'closeRate')!.value, 2 / 6, 'a rate over 100% is refused');
   const text = JSON.stringify(priceCalc({}, live));
   assert.doesNotMatch(text, /P&L sheet|P\/L sheet|LTD Growth|Growth Plan/i, 'no sheet wording, no old plan labels');
 });

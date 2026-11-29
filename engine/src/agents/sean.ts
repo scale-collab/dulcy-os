@@ -14,6 +14,7 @@ import { PermanentError, RetryableError } from '../errors.js';
 import { ECHO_MAX_TRIES, ReplyProblem, clearFailure, gaveUpKeys, hasDraftFor, isTransient, reasonOf, recordFailure, takeUnreported } from './echoCatchUp.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { createClaude } from '../providers/claude.js';
+import { recordEchoUsage } from '../hq/replyCost.js';
 import { EMAILS, EF, RA, INTENTS, SETTINGS, REPLY_LEARNING, waitingFormula, extraTypeOf, val, wsRecordOf } from './emailsFields.js';
 import { clientFileFor, readKnowledge } from './knowledge.js';
 import { openTimes, pickTwo, fmtSlot, freeSlots, rememberOffered, offeredTo } from './calendar.js';
@@ -198,7 +199,8 @@ export const seanDraftStage: Stage = async (ctx) => {
   const dir = cfg.knowledgeDir;
   const shared = sharedKnowledge(dir);
 
-  const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  // Echo's AI cost per reply (Alex 2026-11-29): the tokens of every draft call are kept (hq/replyCost.ts).
+  const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(ctx.db, redo ? 'redo' : 'reply', ctx.job.id, u) });
   const perClient = new Map<string, { block: string; booking: Booking; settings: ClientSettings }>();
   const counts = { reply: 0, skip: 0, ask_alex: 0, auto: 0, noClientFile: 0, clientOff: 0, typeOff: 0, failed: 0, gaveUp: 0 };
 

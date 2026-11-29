@@ -27,7 +27,7 @@ import { clientKey, groupWorkspaces } from './clients.js';
 import { OWNER_ONLY, type AgentName } from './agents.js';
 import { atlasTake } from './atlasTake.js';
 import { campaignKpis, type CampaignKpis } from './campaignKpi.js';
-import { bulkDoneBy, nextPlanText, phaseOf, PHASE_HELP, PHASE_LABEL, PHASE_ORDER, type BulkDone, type Phase } from './campaignStatus.js';
+import { launchNextBy, nextPlanText, phaseOf, PHASE_HELP, PHASE_LABEL, PHASE_ORDER, type LaunchBy, type Phase } from './campaignStatus.js';
 import { CC } from '../agents/scribe.js';
 
 export const CAMPAIGNS_T = 'tblAVAA6uBPaMj28P';
@@ -61,7 +61,7 @@ export const LF = {
   finalDirect: 'fldQZJCpTofahmTkl', finalGeneric: 'fld0FHomkh3uyx0FD', startedAt: 'fldUZOY2Ubs58DQ3V', completedAt: 'fldMSv3547BOvfdmH',
   lastError: 'fldBiCrm8Xm1V6FxF', engineStatus: 'fldpuekpeAVeP0Kqn', engineMessage: 'fld37FC33xjt25nSQ',
 } as const;
-/** Round 9: the schedule the bulk-done date needs (Settings tab fields; airtable/SCHEMA.md) and what says how many emails the sequence has. */
+/** Round 9: the schedule the launch-next-by date needs (Settings tab fields; airtable/SCHEMA.md) and what says how many emails the sequence has. */
 export const SCHED = {
   maxEmails: 'fld0PxY90RaShLgvw', maxNewLeads: 'fldPRrn97ehpYGomi', daysBetween: 'fldbX8yCSVIhfJ6v7', startDate: 'fldZGNVkmKEzcq4yj',
   days: ['fldEX5XHj8lIkkp4g', 'fldLoKQBjHmvA0sVd', 'fldWdOeNb5mc95BZp', 'fldnJtB1br2i2zkLx', 'fldsOIQHZfuILVYyx', 'fld9ybdYVtipVAQ7g', 'fldhasNVsPOKuTQSC'],
@@ -139,7 +139,7 @@ export interface CampaignFacts {
   thesis: string; approach: string; launchDate: string; accountIds: string[];
   /** The Bounced count and Airtable's own rate fields (percent points); null = empty. */
   bounced: number | null; replyRate: number | null; bounceRate: number | null; interestedRate: number | null; meetingRate: number | null;
-  /** Round 9 (the bulk-done date): emails in the sequence (0 = unknown), days between emails, daily caps (0 = empty), sending days (Monday first), start date. */
+  /** Round 9 (the launch-next-by date): emails in the sequence (0 = unknown), days between emails, daily caps (0 = empty), sending days (Monday first), start date. */
   steps: number; daysBetween: number; maxEmails: number; maxNewLeads: number; days: boolean[]; startDate: string;
 }
 const plain = (x: string) => x.replace(/<[^>]*>/g, ' ').replace(/[*_#>`]/g, '').replace(/\s+/g, ' ').trim();
@@ -162,17 +162,19 @@ export function factsOf(r: AirtableRecord): CampaignFacts {
   };
 }
 /**
- * The bulk-done date of one campaign (campaignStatus.bulkDoneBy). Daily cap = max emails per day, lowered to
- * the inboxes' combined daily limit when the inboxes are known (RULES 2026-11-23). Pure.
+ * "Launch next campaign by <date>" for one campaign (campaignStatus.launchNextBy). Full daily volume =
+ * min(sum of its inboxes' daily limits, max emails per day) (RULES 2026-11-23). Pure.
  */
-export function bulkOf(c: CampaignFacts, now: number, inboxes?: Map<string, InboxLite>): BulkDone {
+export function launchByOf(c: CampaignFacts, now: number, inboxes?: Map<string, InboxLite>): LaunchBy {
   const limits = inboxes ? c.accountIds.map((id) => inboxes.get(id)?.dailyLimit ?? null).filter((x): x is number => x !== null && x > 0) : [];
   const inboxDay = limits.length ? limits.reduce((a, b) => a + b, 0) : 0;
   const perDay = [c.maxEmails, inboxDay].filter((x) => x > 0).reduce((a, b) => Math.min(a, b), Infinity);
-  return bulkDoneBy({
+  const from = !Number.isFinite(perDay) ? '' : inboxDay > 0 && inboxDay <= (c.maxEmails || Infinity)
+    ? `${limits.length} inbox${limits.length === 1 ? '' : 'es'}' daily limits` : 'max emails per day';
+  return launchNextBy({
     totalLeads: c.totalLeads, contacted: c.contacted, sent: c.sent, steps: c.steps, daysBetween: c.daysBetween,
     perDay: Number.isFinite(perDay) ? perDay : 0, newPerDay: c.maxNewLeads, days: c.days,
-    start: c.startedAt || c.startDate || c.launchDate, today: nyDay(now),
+    start: c.startedAt || c.startDate || c.launchDate, today: nyDay(now), perDayFrom: from,
   });
 }
 export function listOf(r: AirtableRecord): ListInfo {
@@ -280,8 +282,8 @@ export interface CampaignRow {
   started: string; ended: string;
   /** 2026-11-29 (the old Campaign Center's columns): the Bounced count (null = empty) and each rate with its Good / Bad pill (campaignKpi.ts). */
   bounced: number | null; kpi: CampaignKpis;
-  /** Round 9: one clear status per row (campaignStatus.phaseOf) and the bulk-done date (null date = UNKNOWN, see bulk.unknown). */
-  phase: Phase; phaseLabel: string; bulk: BulkDone;
+  /** One clear status per row (campaignStatus.phaseOf) and "launch next campaign by" (null date = UNKNOWN, see launchBy.unknown). */
+  phase: Phase; phaseLabel: string; launchBy: LaunchBy;
 }
 /** Round 2 (Alex 2026-11-27): campaigns by stage, as in the Airtable Campaign Center (Workflow Stage), live first. */
 export const SECTIONS = [
@@ -360,8 +362,8 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
     const needs = needsFor(c, steps, { now, agencyRate, lastChange, next });
     const ref = clients.get(c.clientRec);
     const cur = stepNow(steps);
-    const bulk = bulkOf(c, now, inboxes);
-    const phase = phaseOf({ status: c.status, stage: c.stage, progress: c.progress, bulk, today: nyDay(now) });
+    const launchBy = launchByOf(c, now, inboxes);
+    const phase = phaseOf({ status: c.status, stage: c.stage, progress: c.progress, launchBy, today: nyDay(now) });
     return {
       id: c.id, name: c.name, client: ref?.name ?? '', clientKey: ref?.key ?? '', clientRec: c.clientRec, clientActive: ref ? ref.active : null,
       status: c.status, stage: c.stage, group, old: group === 'building' && !!lastChange && now - Date.parse(lastChange) >= CAMPAIGN_LIMITS.oldDays * DAY,
@@ -375,7 +377,7 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
       section: phase === 'ready' && group === 'building' ? 'launch' : sectionOf(group, c.stage), test: isTest(c.name),
       started: c.startedAt || c.launchDate, ended: group === 'done' ? endedAt(c) : '',
       bounced: c.bounced, kpi: campaignKpis(c),
-      phase, phaseLabel: PHASE_LABEL[phase], bulk,
+      phase, phaseLabel: PHASE_LABEL[phase], launchBy,
     };
   });
 }

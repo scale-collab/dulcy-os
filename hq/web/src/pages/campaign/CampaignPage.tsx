@@ -10,7 +10,8 @@
 // version of it, and what EmailBison gets (the spintax sequence fields) behind a toggle.
 // Round 9 (Alex 2026-11-29, hq/feedback-2026-11-29.md "Campaign page"): ONE status (engine campaignStatus);
 // Good / Bad pills on the numbers plus emails per positive reply / per meeting; "EmailBison campaign #626"
-// (labelled IDs, each once); Started + "Bulk done by <date>" (UNKNOWN when not computable); "Next campaign:
+// (labelled IDs, each once); Started + "Launch next campaign by <date>" (2026-11-29, replaced "Bulk done by";
+// UNKNOWN when not computable); "Next campaign:
 // live since <date>" in plain words; placement = score + "tested <date>" for every inbox. Copy opens with the
 // old Campaign Center layout (CenterParity.tsx) and the preview of what the lead reads below it.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
@@ -189,19 +190,21 @@ function NextLine({ t }: { t: NonNullable<CampaignDetailB3['nextText']> }) {
   return <>{head}: <span className={cx('font-medium', tone)}>{rest.join(': ')}</span></>;
 }
 
-/** Started, and when the BULK of sending is done (not the last stray follow-up); never invented. */
+/**
+ * Started, and "Launch next campaign by <date>" (Alex 2026-11-29): the first day this campaign's scheduled
+ * emails fall below its full daily volume, so the next campaign takes the spare capacity. Never invented.
+ */
 function Dates({ c }: { c: CampaignRowR2 }) {
-  const b = c.bulk;
-  const showBulk = !!b && (c.group !== 'done' || c.phase === 'paused');
-  if (!c.started && !c.ended && !showBulk) return null;
+  const b = c.launchBy;
+  const show = !!b && (c.group !== 'done' || c.phase === 'paused');
+  if (!c.started && !c.ended && !show) return null;
+  const tip = b ? `Planned day by day from: ${b.basis}. Replies and bounces end some sequences early, so it can only be sooner.` : '';
   return (
     <div className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-muted">
       {c.started && <span>Started {slash(c.started)}</span>}
-      {showBulk && b && (b.done
-        ? <span title={b.basis}><span className="font-medium text-fg-2">Bulk done</span> (90%+ of the planned emails sent) · a few follow-ups may continue</span>
-        : b.date
-          ? <span title={`Planned from: ${b.basis}. 90% of leads × emails; replies and bounces end some sequences early, so it can only be sooner.`}><span className="font-medium text-fg-2">Bulk done by {slash(b.date)}</span> · a few follow-ups may continue after</span>
-          : <span title={b.unknown}>Bulk done by: UNKNOWN ({b.unknown})</span>)}
+      {show && b && (b.date
+        ? <span title={tip}><span className="font-medium text-fg-2">{b.now ? 'Launch next campaign now' : `Launch next campaign by ${slash(b.date)}`}</span> · {b.now ? 'the inboxes have spare capacity' : 'after this day the inboxes have spare capacity'}</span>
+        : <span title={b.unknown}>Launch next campaign by: UNKNOWN ({b.unknown})</span>)}
       {c.ended && <span>Ended {slash(c.ended)}</span>}
     </div>
   );

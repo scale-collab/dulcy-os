@@ -32,7 +32,8 @@ export interface DealCall {
 export interface NoteAction { agent: string; title: string; detail: string; queued?: boolean }
 
 // ---------- Round 9 (engine/src/hq/pricingCalc.ts, salesHistory.ts, salesInsights.ts) ----------
-export interface CalcAverage { key: string; label: string; value: number; kind: 'pct' | 'money' | 'number'; source: 'live' | 'default' | 'changed'; note: string }
+/** unknown (2026-11-29): why this average is UNKNOWN (Echo's reply cost before 20 drafts or without the Claude prices); not counted. */
+export interface CalcAverage { key: string; label: string; value: number; kind: 'pct' | 'money' | 'number'; source: 'live' | 'default' | 'changed'; note: string; unknown?: string }
 export interface CalcLine { key: string; label: string; value: number | null; kind: 'money' | 'number' | 'pct'; note?: string }
 export interface CalcResult {
   inputs: { mode: 'meetings' | 'clients'; amount: number; costPerService: number; ltvMonths: number; businessNetRate: number; ownerTakeRate: number };

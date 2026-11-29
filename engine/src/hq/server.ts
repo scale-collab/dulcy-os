@@ -939,7 +939,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           // Round 9: the calculator is HQ's own (no sheet); the averages come from the engine's data, else fixed defaults.
           const b = req.method === 'POST' ? await readJson(req, 20_000) : {};
           const { deals } = await allDeals(needAt(), db, false, now, { xero: sales.xero });
-          json(res, 200, await calculatorView({ at: needAt(), db, deals, today, body: { inputs: b.inputs ?? {}, averages: b.averages ?? {} } }));
+          json(res, 200, await calculatorView({ at: needAt(), db, deals, today, prices: cfg.claudePrices, body:{ inputs: b.inputs ?? {}, averages: b.averages ?? {} } }));
           return true;
         }
         if (p === '/hq/api/sales/calendar-invite' && req.method === 'POST') {

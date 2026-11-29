@@ -10,6 +10,7 @@ import type { AirtableClient } from '../providers/airtable.js';
 import { PermanentError } from '../errors.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { createClaude } from '../providers/claude.js';
+import { recordEchoUsage } from '../hq/replyCost.js';
 import { EMAILS, EF, RA, SETTINGS, val, wsRecordOf } from './emailsFields.js';
 import { clientFileFor } from './knowledge.js';
 import { DraftSchema, type Draft, type Booking, sharedKnowledge, realExamples, bookingFor, bookingForDraft, trimHistory } from './sean.js';
@@ -107,7 +108,7 @@ export const seanFollowupStage: Stage = async (ctx) => {
 
   const dir = cfg.knowledgeDir;
   const shared = sharedKnowledge(dir);
-  const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(ctx.db, redo ? 'redo' : 'followup', ctx.job.id, u) });
   const perClient = new Map<string, { block: string; booking: Booking; plan: FollowupPlan; settings: ClientSettings }>();
   const counts = { reply: 0, skip: 0, ask_alex: 0, answered: 0, complete: 0, noClientFile: 0, clientOff: 0 };
 
