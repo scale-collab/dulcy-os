@@ -74,7 +74,7 @@ const r = await page.evaluate(async () => {
   const wait = (ms) => new Promise((res) => setTimeout(res, ms));
   const log = { status: [], streaming: [], answers: [], problems: [] };
   const ctx = m.unlockAudio('speaker');
-  const s = new m.VoiceSession(ctx, { agent: 'Ada', threadId: null, maxSeconds: 60, route: 'speaker' }, {
+  const s = new m.VoiceSession(ctx, { agent: 'Ada', threadId: null, maxSeconds: 60, route: 'speaker', greet: false }, {
     status: (x) => log.status.push([x, ctx.currentTime]), level: () => {}, heard: () => {}, streaming: (t) => log.streaming.push(t),
     answer: (t) => log.answers.push(t), problem: (t) => { if (t) log.problems.push(t); },
   });

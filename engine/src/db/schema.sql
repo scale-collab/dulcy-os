@@ -709,6 +709,21 @@ CREATE TABLE IF NOT EXISTS hq_voice_uses (
 );
 CREATE INDEX IF NOT EXISTS hq_voice_uses_recent ON hq_voice_uses (user_id, kind, created_at DESC);
 
+-- HQ voice call greetings (Alex 2026-11-29: "good morning, Alexander, what can I do to help", never the
+-- same every time). One row per greeted call: the agent never says one of its last 3 to that person
+-- again, and a call (call_id, made by the browser per call) is greeted once, also after a reconnect.
+CREATE TABLE IF NOT EXISTS hq_voice_greetings (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  agent       TEXT NOT NULL,
+  call_id     TEXT NOT NULL,
+  thread_id   BIGINT REFERENCES hq_chat_threads(id) ON DELETE SET NULL,
+  text        TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, call_id)
+);
+CREATE INDEX IF NOT EXISTS hq_voice_greetings_recent ON hq_voice_greetings (user_id, agent, id DESC);
+
 -- HQ Decisions "Request changes" (Alex, 2026-11-28, round 6). The Airtable Decisions table has no
 -- notes/feedback field, so Alex's text lives here, keyed by the Decision record, and shows on the card.
 -- routed = where it went ('plan' Atlas re-plans, 'copy' Scribe rewrites, 'task' the agent's HQ list).
