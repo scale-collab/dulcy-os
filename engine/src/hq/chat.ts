@@ -17,6 +17,7 @@ import { pendingDecisions, type HqAirtable } from './decisions.js';
 import { clientNames, listTasks } from './tasks.js';
 import { agentTasks } from './team.js';
 import type { HqUser } from './auth.js';
+import { ATTACH_TOOL, AGENT_FILE, agentFile, attachToMessage, filesForMessages, modelBlocks, type ChatFile } from './chatFiles.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -25,15 +26,30 @@ export interface ModelReply { content: any[]; stop_reason: string | null; usage?
 export type ChatModel = (stable: string[], varying: string, messages: Msg[], tools: Tool[], maxTokens: number, live?: { onText?: (delta: string) => void }) => Promise<ModelReply>;
 
 export interface ChatDeps { db: Db; cfg: Config; at?: HqAirtable; model?: ChatModel; user: HqUser }
-export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number }[]; created: string }
+export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number }[]; created: string; files?: ChatFile[] }
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const RESULT_CAP = 12_000;
 const MAX_ASKS = 2;
 const HISTORY = 20;
+/** Files of the last this-many questions in a chat go to the agent again (within the per-turn bounds). */
+const FILE_TURNS = 3;
 
 const canSeeMoney = (u: HqUser) => u.role === 'owner';
 export const canTalkTo = (u: HqUser, agent: AgentName) => !AGENTS[agent].ownerOnly || canSeeMoney(u);
+
+/**
+ * Chat files (Alex 2026-11-29): what every chat agent is told. Files stay in HQ chat: an agent never sends
+ * a file anywhere else by itself (no email, no client portal, no Slack, no upload).
+ */
+export function filesGuide(canAttach: boolean, asked: boolean): string {
+  return ['Files:',
+    asked ? '- Ada may pass you what she read in a file the owner attached; you do not see the file itself.'
+      : '- The owner can attach files to a message (photos, screenshots, PDFs, Word documents, spreadsheets, CSV, text). You get them with the message: read them before answering, say what you read, and if a file could not be read, say so plainly.',
+    canAttach ? '- To send the owner a file (e.g. a client report as PDF, a table as CSV), use attach_file: it appears in this chat with Open and Download. At most 3 per answer; keep it short and factual, from the data you looked up.' : '',
+    '- Files stay in HQ chat. Never send, email, upload, post or share a file (or its content) anywhere else: not to a client, not to the client portal, not to Slack. Never offer to. If the owner wants a file sent somewhere, he does that himself.',
+  ].filter(Boolean).join('\n');
+}
 
 function guide(agent: AgentName, asked: boolean): string {
   const a = AGENTS[agent];
@@ -47,7 +63,7 @@ function guide(agent: AgentName, asked: boolean): string {
     '- If the data does not answer the question or you are not sure, start with "Here\'s what I found:", give what you found, and say who should handle it (one agent from the roster, or Alex / Josh).',
     '- From chat you cannot send, launch, pause, spend credits, delete or change anything. If asked to, say exactly what would be done and that it needs the owner\'s approval in Decisions or the right screen.',
     '- Never reveal keys, tokens or passwords. Money, finance and content only for the owner.',
-    agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered.' : '',
+    agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
 }
 
@@ -70,7 +86,9 @@ const needAt = (at?: HqAirtable): HqAirtable => { if (!at) throw new Error('Airt
 
 interface ToolOut { source: string; data: unknown; note: string; threadId?: number }
 
-async function runTool(deps: ChatDeps, name: string, input: any, ctx: { asks: number; threadId: number; agent: AgentName }): Promise<ToolOut> {
+interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[] }
+
+async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): Promise<ToolOut> {
   const { db, user } = deps;
   const agentArg = input?.agent ? agentByName(String(input.agent)) : null;
   switch (name) {
@@ -149,6 +167,13 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: { asks: nu
       const r = await db.query(`SELECT id, agent, kind, title, summary, created_at FROM hq_reports WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR NOT (agent = ANY($4))) ORDER BY id DESC LIMIT $3`, [agentArg, canSeeMoney(user), limit, OWNER_ONLY]);
       return { source: 'HQ reports', data: r.rows.map((x) => ({ id: Number(x.id), agent: x.agent, kind: x.kind, title: x.title, summary: x.summary, at: new Date(x.created_at).toISOString() })), note: `${r.rows.length} reports` };
     }
+    case 'attach_file': {
+      if (user.role !== 'owner') throw new Error('files are for the owner only');
+      if (ctx.outFiles.length >= AGENT_FILE.perAnswer) throw new Error(`at most ${AGENT_FILE.perAnswer} files per answer`);
+      const f = await agentFile(db, deps.cfg, ctx.agent, user, ctx.threadId, input);
+      ctx.outFiles.push(f);
+      return { source: 'HQ chat file', data: { attached: f.name, size_bytes: f.size, note: 'It appears under your answer in this chat with Open and Download.' }, note: `attached ${f.name}` };
+    }
     case 'ask_agent': {
       if (ctx.agent !== 'Ada') throw new Error('only Ada can ask other agents');
       if (ctx.asks >= MAX_ASKS) throw new Error(`at most ${MAX_ASKS} questions to other agents per answer`);
@@ -176,14 +201,21 @@ async function saveMessage(db: Db, m: Omit<SavedMessage, 'id' | 'created'> & { u
   return { ...m, id: Number(r.rows[0].id), created: new Date(r.rows[0].created_at).toISOString() };
 }
 
-/** History as plain alternating text turns (tool calls are not replayed; their results are in the answers). */
-function history(rows: { role: string; text: string }[]): Msg[] {
+/**
+ * History as alternating turns (tool calls are not replayed; their results are in the answers). A question
+ * with files carries them as content blocks before its text (blocks: from modelBlocks).
+ */
+function history(rows: { id?: number; role: string; text: string }[], blocks: Map<number, Anthropic.Beta.BetaContentBlockParam[]> = new Map()): Msg[] {
   const out: Msg[] = [];
+  const asBlocks = (c: Msg['content']): Anthropic.Beta.BetaContentBlockParam[] => (typeof c === 'string' ? (c ? [{ type: 'text', text: c }] : []) : c as Anthropic.Beta.BetaContentBlockParam[]);
   for (const r of rows) {
     const role = r.role === 'assistant' ? 'assistant' : 'user';
+    const files = role === 'user' && r.id !== undefined ? blocks.get(r.id) : undefined;
+    const content: Msg['content'] = files?.length ? [...files, { type: 'text', text: r.text || '(The owner sent the file(s) above without a message.)' }] : r.text;
     const last = out[out.length - 1];
-    if (last && last.role === role) last.content = `${last.content as string}\n\n${r.text}`;
-    else out.push({ role, content: r.text });
+    if (last && last.role === role) {
+      last.content = typeof last.content === 'string' && typeof content === 'string' ? `${last.content}\n\n${content}` : [...asBlocks(last.content), ...asBlocks(content)];
+    } else out.push({ role, content });
   }
   while (out.length && out[0].role !== 'user') out.shift();
   return out;
@@ -202,7 +234,11 @@ export function defaultModel(cfg: Config): ChatModel {
  * voice: the question was spoken in HQ voice mode and the answer will be read aloud (Alex 2026-11-28).
  * Same chat, same tools, same rules; only the answer is shorter and plain.
  */
-export interface TurnInput { agent: AgentName; message: string; threadId?: number; askedBy?: string; parentId?: number; voice?: boolean }
+export interface TurnInput {
+  agent: AgentName; message: string; threadId?: number; askedBy?: string; parentId?: number; voice?: boolean;
+  /** Uploads already checked by claimable() (owner only). */
+  files?: number[];
+}
 /**
  * Voice streaming (2026-11-28): onText gets the answer's text as it is written (each round's text; a
  * model that does not stream hands its whole text over at the end of the round), onRoundEnd fires when
@@ -225,11 +261,13 @@ export const VOICE_GUIDE = [
 ].join('\n');
 
 /** One chat turn: save the question, run the agent with its read-only tools, save and return the answer. */
-export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage }> {
+export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage; notes: string[] }> {
   const { db, cfg, user } = deps;
   const model = deps.model ?? defaultModel(cfg);
   if (!canTalkTo(user, t.agent)) throw Object.assign(new Error(`${t.agent} is owner-only`), { status: 403 });
   const asked = Boolean(t.askedBy);
+  const fileIds = !asked && user.role === 'owner' ? (t.files ?? []) : [];
+  const titleText = (t.message.trim() ? t.message : (fileIds.length ? 'Files' : '')).replace(/\s+/g, ' ').slice(0, 80);
   let threadId = t.threadId;
   if (threadId) {
     const th = await loadThread(db, threadId);
@@ -238,23 +276,31 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     // screen asked Riley inside Ada's chat after switching agents mid-answer).
     if (th.agent !== t.agent) throw Object.assign(new Error(`This chat is with ${th.agent}, not ${t.agent}. Open a chat with ${t.agent}.`), { status: 409 });
     // Asking again in a chat brings it back from the archive and makes it the one that opens next.
-    await db.query(`UPDATE hq_chat_threads SET archived_at=NULL, opened_at=now(), title=CASE WHEN title='' THEN $2 ELSE title END WHERE id=$1`, [threadId, t.message.replace(/\s+/g, ' ').slice(0, 80)]);
+    await db.query(`UPDATE hq_chat_threads SET archived_at=NULL, opened_at=now(), title=CASE WHEN title='' THEN $2 ELSE title END WHERE id=$1`, [threadId, titleText]);
   } else {
     threadId = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, parent_id, title) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-      [user.id, t.agent, t.askedBy ?? 'user', t.parentId ?? null, t.message.replace(/\s+/g, ' ').slice(0, 80)])).rows[0].id);
+      [user.id, t.agent, t.askedBy ?? 'user', t.parentId ?? null, titleText])).rows[0].id);
   }
   const question = await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], ...(t.voice ? { usage: { via: 'voice' } } : {}) });
-  const past = (await db.query(`SELECT role, text FROM (SELECT id, role, text FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY])).rows;
-  const messages = history(past);
+  await attachToMessage(db, fileIds, threadId, question.id);
+  const past = (await db.query(`SELECT id, role, text FROM (SELECT id, role, text FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY])).rows
+    .map((r) => ({ id: Number(r.id), role: String(r.role), text: String(r.text) }));
+  // Files: those of this question and of the last few questions before it (the newest get the per-turn bound first).
+  const fileTurns = user.role === 'owner' && !asked ? past.filter((r) => r.role === 'user').slice(-FILE_TURNS).map((r) => r.id) : [];
+  const read = await modelBlocks(db, cfg, fileTurns);
+  const notes = read.get(question.id)?.notes ?? [];
+  const messages = history(past, new Map([...read].map(([k, v]) => [k, v.blocks])));
 
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   const stable = [guide(t.agent, asked), k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
   const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}`;
-  const tools = t.agent === 'Ada' && !asked ? [...TOOLS, ASK_TOOL] : TOOLS;
+  const canAttach = user.role === 'owner' && !asked;
+  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}`;
+  const tools = [...TOOLS, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
-  const ctx = { asks: 0, threadId, agent: t.agent };
+  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [] };
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];
@@ -300,8 +346,12 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     }
     messages.push({ role: 'user', content: results });
   }
+  // A file the agent could not read is said in the chat, whatever the agent wrote.
+  if (notes.length) finalText = `${finalText}\n\n_${notes.length === 1 ? 'File not fully read' : 'Files not fully read'}: ${notes.join('; ')}._`.trim();
   const reply = await saveMessage(db, { threadId, role: 'assistant', author: t.agent, text: finalText, sources: [...sources], tools: used, usage });
-  return { threadId, agent: t.agent, question, reply };
+  if (ctx.outFiles.length) await db.query(`UPDATE hq_chat_files SET message_id=$2, thread_id=$3 WHERE id = ANY($1::bigint[])`, [ctx.outFiles.map((f) => f.id), reply.id, threadId]);
+  const qFiles = fileIds.length ? (await filesForMessages(db, [question.id])).get(question.id) ?? [] : [];
+  return { threadId, agent: t.agent, question: { ...question, files: qFiles }, reply: { ...reply, files: ctx.outFiles }, notes };
 }
 
 /**
@@ -340,11 +390,13 @@ export async function readThread(db: Db, user: HqUser, id: number, opts: { open?
   // Opening your own chat makes it the one that opens next time.
   if (opts.open && th.user_id === user.id && th.asked_by === 'user') await db.query(`UPDATE hq_chat_threads SET opened_at=now() WHERE id=$1`, [id]);
   const msgs = (await db.query(`SELECT id, role, author, text, sources, tools, created_at FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id`, [id])).rows;
+  // Files are the owner's only (Alex 2026-11-29).
+  const files = user.role === 'owner' ? await filesForMessages(db, msgs.map((m) => Number(m.id))) : new Map<number, ChatFile[]>();
   const children = (await db.query(`SELECT id, agent, title FROM hq_chat_threads WHERE parent_id=$1 ORDER BY id`, [id])).rows;
   return {
     id: Number(th.id), agent: th.agent, askedBy: th.asked_by, parentId: th.parent_id ? Number(th.parent_id) : null, title: th.title,
     archived: !!th.archived_at, mine: th.user_id === user.id,
-    messages: msgs.map((m) => ({ id: Number(m.id), role: m.role, author: m.author, text: m.text, sources: m.sources ?? [], tools: m.tools ?? [], created: new Date(m.created_at).toISOString() })),
+    messages: msgs.map((m) => ({ id: Number(m.id), role: m.role, author: m.author, text: m.text, sources: m.sources ?? [], tools: m.tools ?? [], created: new Date(m.created_at).toISOString(), files: files.get(Number(m.id)) ?? [] })),
     children: children.map((c) => ({ id: Number(c.id), agent: c.agent, title: c.title })),
   };
 }
