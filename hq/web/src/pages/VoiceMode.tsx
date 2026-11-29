@@ -8,9 +8,20 @@
 // Remembered on this device; how it works and why these values: voiceSession.ts, "Where the sound plays".
 // After Alex's first iPhone test (2026-11-28): one mic and one audio setting per call (voiceSession.ts);
 // the page under the call screen is put back exactly as it was on close (holdPage below).
-import { useEffect, useRef, useState } from 'react';
+// The first Call Ada tap on a phone closed at once (Alex, iPhone 2026-11-29: "the first time it just
+// closes out instantly, and then I have to click Call again"). Cause: the call screen lived inside the
+// button, and on a first visit Today's data was still loading: when it arrived, Today swapped its
+// loading layout for the full one, React re-made the page header (and the button in it), and the call
+// went with it. Second tap: Today was loaded, nothing was re-made. Fix: a call no longer belongs to the
+// button that started it. openCall() hands it to the one <VoiceHost/> in App (outside the pages), so
+// nothing the page does (loading, re-render, moving to another page) ends a call; only End / Close /
+// Escape do. Today also keeps its header in the same place while loading. Check: hq/web/scripts/
+// voice-call-check.mjs (iPhone 13, slow Today, the microphone prompt up for 1.5 s, then allowed or denied).
+// The greeting (2026-11-29): the agent greets first ("Good afternoon, Alexander. What can I do for you?"),
+// see voiceSession.ts and engine/src/hq/voiceGreeting.ts; prepareGreeting() makes its sound ahead.
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from '../api';
+import { api, viewingAsMember } from '../api';
 import { useChatPresence } from '../presence';
 import { AGENT_COLOR, Avatar, cx, Icon } from '../ui';
 import { applyAudioRoute, audioRouteSupported, saveAudioRoute, savedAudioRoute, unlockAudio, voiceSupported, VoiceSession, type AudioRoute, type VoiceStatus } from './voiceSession';
@@ -59,12 +70,54 @@ function holdPage(): () => void {
   };
 }
 
+// ---------- the one call (see the top of this file) ----------
+interface Call { key: number; agent: string; threadId: number | null; latest?: boolean; ctx: AudioContext | null; onClosed?: (threadId: number | null) => void }
+let call: Call | null = null;
+let callKey = 0;
+const callSubs = new Set<() => void>();
+const setCall = (c: Call | null) => { call = c; for (const f of callSubs) f(); };
+const subscribeCall = (f: () => void) => { callSubs.add(f); return () => { callSubs.delete(f); }; };
+
+/** Start a call (from a tap: `ctx` is startCall()'s). One call at a time: a second tap while one is open does nothing. */
+export function openCall(c: Omit<Call, 'key'>) {
+  if (call) { void c.ctx?.close().catch(() => undefined); return; }
+  setCall({ ...c, key: ++callKey });
+}
+
+/** The call screen, mounted once in App outside the pages: a call lives until End / Close / Escape. */
+export function VoiceHost() {
+  const c = useSyncExternalStore(subscribeCall, () => call, () => null);
+  if (!c) return null;
+  const close = (id: number | null) => {
+    void c.ctx?.close().catch(() => undefined);
+    if (call === c) setCall(null);
+    c.onClosed?.(id);
+    prepared.delete(c.agent); prepareGreeting(c.agent); // that greeting was said: make the next call's ahead
+  };
+  return createPortal(<VoiceMode key={c.key} agent={c.agent} threadId={c.threadId} latest={c.latest} ctx={c.ctx} onClose={close} />, document.body);
+}
+
+const prepared = new Map<string, number>();
+/**
+ * Make the next greeting's sound ahead (a Talk / Call button showed), so a call starts speaking from
+ * memory. At most once per agent per 10 minutes per tab; never while viewing as a member (read only).
+ */
+export function prepareGreeting(agent: string) {
+  if (viewingAsMember()) return;
+  const now = Date.now();
+  if ((prepared.get(agent) ?? 0) > now - 10 * 60_000) return;
+  prepared.set(agent, now);
+  void api('/voice/greet', { body: { agent, prepare: true } }).catch(() => undefined);
+}
+
 /** The Talk button. `onClosed` gets the chat the voice turns went into (to reload it). */
 export function TalkButton({ agent, threadId, onClosed, size = 'md', className, disabled }: {
   agent: string; threadId: number | null; onClosed?: (threadId: number | null) => void; size?: 'md' | 'sm'; className?: string; disabled?: boolean;
 }) {
-  const [ctx, setCtx] = useState<AudioContext | null | undefined>(undefined); // undefined = closed
-  const open = () => setCtx(startCall()); // inside the tap: keyboard down, audio set, sound unlocked
+  const closed = useRef(onClosed); closed.current = onClosed;
+  useEffect(() => { if (!disabled) prepareGreeting(agent); }, [agent, disabled]); // voice off: the server says so, nothing is made
+  // Inside the tap: keyboard down, audio set, sound unlocked. The call itself lives in VoiceHost.
+  const open = () => openCall({ agent, threadId, ctx: startCall(), onClosed: (id) => closed.current?.(id) });
   return (
     <>
       <button type="button" onClick={open} disabled={disabled} aria-label={`Talk to ${agent}`} title={`Talk to ${agent} by voice`}
@@ -74,8 +127,6 @@ export function TalkButton({ agent, threadId, onClosed, size = 'md', className, 
         <Icon name="waves" size={size === 'md' ? 17 : 16} strokeWidth={2.2} />
         <span className={size === 'sm' ? 'hidden sm:inline' : ''}>Talk</span>
       </button>
-      {/* On <body>: full screen above the menus whatever the button sits in. */}
-      {ctx !== undefined && createPortal(<VoiceMode agent={agent} threadId={threadId} ctx={ctx} onClose={(id) => { void ctx?.close().catch(() => undefined); setCtx(undefined); onClosed?.(id); }} />, document.body)}
     </>
   );
 }
@@ -86,20 +137,21 @@ export function TalkButton({ agent, threadId, onClosed, size = 'md', className, 
  * off on the server it says so (and how to switch it on) instead of opening a dead call screen.
  */
 export function CallButton({ agent = 'Ada', className }: { agent?: string; className?: string }) {
-  const [ctx, setCtx] = useState<AudioContext | null | undefined>(undefined); // undefined = closed
   const [off, setOff] = useState('');
   const [note, setNote] = useState(false);
-  const [threadId, setThreadId] = useState<number | null>(null);
+  // Ada's latest chat, so the call carries on there (the same chat Chat → Ada opens). Not known yet
+  // (a first visit): the server finds it (latest).
+  const thread = useRef<number | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    api<Status>('/voice/status').then((st) => { if (live) setOff(st.on ? '' : st.reason); }).catch(() => undefined);
-    // Ada's latest chat, so the call carries on there (the same chat Chat → Ada opens).
-    api<{ threadId: number | null }>(`/chat/latest?agent=${encodeURIComponent(agent)}`).then((r) => { if (live) setThreadId(r.threadId ?? null); }).catch(() => undefined);
+    api<Status>('/voice/status').then((st) => { if (!live) return; setOff(st.on ? '' : st.reason); if (st.on) prepareGreeting(agent); }).catch(() => undefined);
+    api<{ threadId: number | null }>(`/chat/latest?agent=${encodeURIComponent(agent)}`).then((r) => { if (live) thread.current = r.threadId ?? null; }).catch(() => undefined);
     return () => { live = false; };
   }, [agent]);
   const call = () => {
     if (off) { setNote((v) => !v); return; }
-    setCtx(startCall()); // inside the tap: keyboard down, audio set, sound unlocked
+    // Inside the tap: keyboard down, audio set, sound unlocked. The call itself lives in VoiceHost.
+    openCall({ agent, threadId: thread.current ?? null, latest: thread.current === undefined, ctx: startCall(), onClosed: (id) => { if (id) thread.current = id; } });
   };
   return (
     <span className="relative inline-flex">
@@ -113,12 +165,11 @@ export function CallButton({ agent = 'Ada', className }: { agent?: string; class
           <button type="button" onClick={() => setNote(false)} className="mt-2 block min-h-9 text-sm font-semibold text-accent-ink">OK</button>
         </div>
       )}
-      {ctx !== undefined && createPortal(<VoiceMode agent={agent} threadId={threadId} ctx={ctx} onClose={(id) => { void ctx?.close().catch(() => undefined); setCtx(undefined); if (id) setThreadId(id); }} />, document.body)}
     </span>
   );
 }
 
-export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: string; threadId: number | null; ctx: AudioContext | null; onClose: (threadId: number | null) => void }) {
+export default function VoiceMode({ agent, threadId, latest, ctx, onClose }: { agent: string; threadId: number | null; latest?: boolean; ctx: AudioContext | null; onClose: (threadId: number | null) => void }) {
   const [status, setStatus] = useState<VoiceStatus>('starting');
   const [off, setOff] = useState<string>('');
   const [problem, setProblem] = useState<{ text: string; fatal: boolean } | null>(null);
@@ -144,7 +195,8 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
   const toggleMute = () => { const on = !mutedRef.current; mutedRef.current = on; setMuted(on); session.current?.setMuted(on); };
   const color = AGENT_COLOR[agent] ?? '#4f46e5';
   // On a call with this agent: its answers are not pushed to the phone (presence.ts). Ends with the call.
-  useChatPresence(off || problem?.fatal ? null : { agent, conversationId: threadId, voice: true });
+  const [convId, setConvId] = useState<number | null>(threadId); // the call's chat (the greeting may start it)
+  useChatPresence(off || problem?.fatal ? null : { agent, conversationId: convId, voice: true });
 
   useEffect(() => {
     let live = true;
@@ -156,7 +208,7 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
       try { st = await api<Status>('/voice/status'); } catch (e) { if (live) setOff((e as Error).message); return; }
       if (!live) return;
       if (!st.on) { setOff(st.reason); return; }
-      const s = new VoiceSession(ctx, { agent, threadId, maxSeconds: st.maxSeconds, route: routeRef.current }, {
+      const s = new VoiceSession(ctx, { agent, threadId, latest, maxSeconds: st.maxSeconds, route: routeRef.current }, {
         status: (x) => { if (live) { setStatus(x); if (x === 'hearing') setProblem((p) => (p?.fatal ? p : null)); } },
         level: (v) => {
           // Straight to the DOM (20 times a second): no re-render.
@@ -171,8 +223,11 @@ export default function VoiceMode({ agent, threadId, ctx, onClose }: { agent: st
           if (writing.current === null) { const k = ++key.current; writing.current = k; setLines((ls) => [...ls, { who: 'agent' as const, text, key: k }].slice(-12)); }
           else { const k = writing.current; setLines((ls) => ls.map((l) => (l.key === k ? { ...l, text } : l))); }
         },
-        answer: (text) => {
+        // The agent greets first: its line opens the transcript (it is saved in the chat as its message).
+        greeting: (text, id) => { if (live) { if (id) setConvId(id); setLines((ls) => [...ls, { who: 'agent' as const, text, key: ++key.current }].slice(-12)); } },
+        answer: (text, id) => {
           if (!live) return;
+          if (id) setConvId(id);
           const k = writing.current; writing.current = null;
           setLines((ls) => (k !== null && ls.some((l) => l.key === k) ? ls.map((l) => (l.key === k ? { ...l, text } : l)) : [...ls, { who: 'agent' as const, text, key: ++key.current }].slice(-12)));
         },

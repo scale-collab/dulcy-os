@@ -60,8 +60,11 @@ export default function Today({ user }: { user: User }) {
   );
   const head = <PageTitle kicker={dayAndDate()} title={`${hello}, ${first}.`} right={actions} />;
 
-  if (error && !d) return <>{head}<ErrorBox error={error} retry={load} /></>;
-  if (!d) return <>{head}<PageSkeleton kind="today" /></>;
+  // The header stays the same element while the page loads (a <div> with the header first, as below):
+  // a Fragment here made React re-make the header, and the Call Ada button in it, when the data arrived
+  // (the first-tap bug, 2026-11-29; the call itself now lives in VoiceHost anyway).
+  if (error && !d) return <div>{head}<ErrorBox error={error} retry={load} /></div>;
+  if (!d) return <div>{head}<PageSkeleton kind="today" /></div>;
 
   const reports = d.reports.filter((r) => r.kind !== 'brief');
   const suggestions = suggestionsOf(d);

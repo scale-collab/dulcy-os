@@ -23,6 +23,14 @@
 // Mute (round 6, "noisy places"): the sound from the mic is ignored (not recorded, not measured, never
 // sent); the mic itself stays open so iOS does not re-set the audio. The agent can still finish speaking.
 // Speaker / Phone (round 7, 2026-11-28): see "Where the sound plays" below.
+// The greeting (2026-11-29, Alex: "have them greet me: good morning / good afternoon / good evening,
+// Alexander, what can I do to help"): the moment a call starts, POST /hq/api/voice/greet is asked (at the
+// same time as the microphone), and its sound plays as soon as the mic is open, before Alex says
+// anything. Once per call (the call's id goes with it; the server greets a call id once). Talking over
+// it stops it like any answer; if Alex talks before it plays, it is not played.
+// The first tap (fix 2026-11-29, Alex: "the first time it just closes out instantly"): while iPhone asks
+// for the microphone, getUserMedia waits; nothing here ends the call on the prompt's blur / hidden page,
+// a first failure that is not "denied" is tried once more, and "denied" is a message on the call screen.
 import { viewingAsMember } from '../api';
 
 export type VoiceStatus = 'starting' | 'listening' | 'hearing' | 'thinking' | 'speaking' | 'stopped';
@@ -38,8 +46,24 @@ export interface VoiceEvents {
   problem(message: string, fatal: boolean): void;
   /** Headphones / AirPods seem to be connected (then the phone itself decides where sound plays). */
   headphones?(on: boolean): void;
+  /** The call's greeting (said by the agent, saved as its message in `threadId`). */
+  greeting?(text: string, threadId: number): void;
 }
-export interface VoiceOptions { agent: string; threadId: number | null; maxSeconds: number; route?: AudioRoute }
+/**
+ * greet: say the call greeting (default true). latest: no chat given, use this person's latest chat with
+ * the agent (Call Ada). callId: this call's id (made here when not given).
+ */
+export interface VoiceOptions { agent: string; threadId: number | null; maxSeconds: number; route?: AudioRoute; greet?: boolean; latest?: boolean; callId?: string }
+
+/** A new id for one call (the server greets a call id once). */
+export function newCallId(): string {
+  try { if (crypto.randomUUID) return crypto.randomUUID(); } catch { /* older browser */ }
+  return `call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+/** getUserMedia errors that mean "no" (the person or the settings refused): never tried again. */
+const DENIED = new Set(['NotAllowedError', 'SecurityError', 'PermissionDeniedError']);
+/** No microphone at all. */
+const NO_MIC = new Set(['NotFoundError', 'DevicesNotFoundError', 'OverconstrainedError']);
 
 /*
  * Where the sound plays (round 7, Alex 2026-11-28: "Speaker or Phone, like a normal call").
@@ -273,6 +297,12 @@ export class VoiceSession {
   private tapToHear = false;
   private route: AudioRoute;
   private onDevices = () => { void this.checkHeadphones(); };
+  /** The greeting being fetched (asked with the call), and its playing. */
+  private greetRes: Promise<Response | null> | null = null;
+  private greetCtrl: AbortController | null = null;
+  /** Resolved once the greeting said which chat this call is in (or there is no greeting). */
+  private greetChat: Promise<void> | null = null;
+  private greetChatDone: () => void = () => undefined;
   private onState = () => {
     if (this.ended) return;
     if (this.ctx.state === 'running') { if (this.tapToHear) { this.tapToHear = false; this.ev.problem('', false); } return; }
@@ -280,7 +310,8 @@ export class VoiceSession {
   };
   threadId: number | null;
 
-  constructor(private ctx: AudioContext, private o: VoiceOptions, private ev: VoiceEvents) { this.threadId = o.threadId; this.route = o.route ?? 'speaker'; }
+  readonly callId: string;
+  constructor(private ctx: AudioContext, private o: VoiceOptions, private ev: VoiceEvents) { this.threadId = o.threadId; this.route = o.route ?? 'speaker'; this.callId = o.callId ?? newCallId(); }
 
   get status() { return this.st; }
   get muted() { return this.isMuted; }
@@ -321,20 +352,41 @@ export class VoiceSession {
     try { await Promise.race([this.ctx.resume(), new Promise((r) => setTimeout(r, 400))]); } catch { /* the next tap */ }
   }
 
+  /**
+   * Open the microphone. The first time, iPhone shows its permission prompt and this waits for the answer
+   * (the page is blurred / hidden meanwhile: that never ends the call). A failure that is not a refusal
+   * (iOS can throw AbortError / NotReadableError once while its audio is being set up) is tried once more.
+   */
+  private async openMic(): Promise<MediaStream> {
+    const ask = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    try { return await ask(); } catch (e) {
+      const name = (e as Error)?.name ?? '';
+      if (DENIED.has(name) || NO_MIC.has(name) || this.ended) throw e;
+      await new Promise((r) => setTimeout(r, 400));
+      if (this.ended) throw e;
+      return ask();
+    }
+  }
+
   async start() {
     applyAudioRoute(this.route); // already set in the Talk tap (unlockAudio): normally nothing changes here
+    // An interruption while iPhone asks for the mic: back to running when allowed.
+    this.ctx.addEventListener?.('statechange', this.onState);
+    // The greeting is asked for now, while the mic opens; it plays once the mic is open.
+    if (this.o.greet !== false) { this.greetChat = new Promise<void>((r) => { this.greetChatDone = r; }); this.greetRes = this.askGreeting(); }
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      this.stream = await this.openMic();
     } catch (e) {
-      const denied = (e as Error)?.name === 'NotAllowedError' || (e as Error)?.name === 'SecurityError';
-      this.ev.problem(denied
+      if (this.ended) return;
+      const name = (e as Error)?.name ?? '';
+      this.greetCtrl?.abort();
+      this.ev.problem(DENIED.has(name)
         ? 'HQ may not use the microphone. Allow it when asked. iPhone: Settings → Apps → Safari → Microphone → Ask, then open HQ again. Computer: the lock icon by the address → Microphone → Allow.'
-        : 'No microphone found on this device.', true);
+        : NO_MIC.has(name) ? 'No microphone found on this device.' : 'The microphone did not start. Close and call again.', true);
       this.end(); return;
     }
     if (this.ended) { this.stopTracks(); return; }
     navigator.mediaDevices.addEventListener?.('devicechange', this.onDevices);
-    this.ctx.addEventListener?.('statechange', this.onState);
     void this.checkHeadphones();
     await this.resumeSoon();
     if (this.ended) return;
@@ -354,6 +406,68 @@ export class VoiceSession {
     this.timer = window.setInterval(() => this.tick(), FRAME_MS);
     // iPhone did not let the call's audio start (it then hears and plays nothing): one tap fixes it.
     if (this.ctx.state !== 'running') { this.tapToHear = true; this.ev.problem('Tap the screen to start the call.', false); }
+    if (this.greetRes) void this.playGreeting(this.greetRes).finally(() => this.greetChatDone());
+  }
+
+  /** POST /voice/greet for this call (null: no greeting, e.g. an older server or the voice limits). */
+  private askGreeting(): Promise<Response | null> {
+    const ctrl = new AbortController(); this.greetCtrl = ctrl;
+    return fetch('/hq/api/voice/greet', {
+      method: 'POST', credentials: 'same-origin', headers: headers(), signal: ctrl.signal,
+      body: JSON.stringify({ agent: this.o.agent, threadId: this.threadId ?? undefined, latest: !this.threadId && this.o.latest ? true : undefined, callId: this.callId }),
+    }).then((r) => (r.ok && r.body ? r : null), () => null);
+  }
+
+  /**
+   * The greeting: its text (shown; the chat it is saved in becomes this call's chat), then its sound
+   * through the same player, level meter and Phone/Speaker volume as an answer. Not played when Alex is
+   * already talking; talking over it stops it (barge-in, like an answer). Never fails the call.
+   */
+  private async playGreeting(resP: Promise<Response | null>) {
+    const res = await resP;
+    if (!res?.body || this.ended) return;
+    const ctrl = this.greetCtrl;
+    const reader = res.body.getReader(); const dec = new TextDecoder();
+    let rest = ''; let player: PcmPlayer | null = null; let skip = false;
+    const busy = () => this.st !== 'listening' || this.inSpeech; // Alex is talking, or a turn is on its way
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (value) rest += dec.decode(value, { stream: true });
+        let i: number;
+        while ((i = rest.indexOf('\n')) >= 0) {
+          const line = rest.slice(0, i).trim(); rest = rest.slice(i + 1);
+          if (!line) continue;
+          const l = JSON.parse(line);
+          if ('greet' in l) {
+            if (Number(l.threadId) > 0) this.threadId = Number(l.threadId);
+            this.greetChatDone();
+            if (typeof l.greet !== 'string') { skip = true; continue; } // this call was greeted already
+            skip = busy();
+            this.ev.greeting?.(l.greet, this.threadId ?? 0);
+          } else if (typeof l.audio === 'string' && !skip && !this.ended) {
+            if (!player) {
+              if (busy()) { skip = true; continue; }
+              const p: PcmPlayer = new PcmPlayer(this.ctx, this.out ?? this.ctx.destination, {
+                start: () => {
+                  if (this.player !== p || this.ended) return;
+                  this.inSpeech = false; this.loud = 0;
+                  this.set('speaking');
+                  if (this.ctx.state !== 'running') { this.tapToHear = true; this.ev.problem(`Tap the screen to hear ${this.o.agent}.`, false); }
+                },
+                idle: () => { if (this.player === p) { this.player = null; if (!this.inSpeech) this.listen(); } },
+              });
+              player = p;
+              this.stopPlayback(); this.player = p; this.abort = ctrl; // barge-in stops it and cancels the rest
+              void this.resumeSoon();
+            }
+            if (this.player === player) player.push(unb64(l.audio));
+          } else if (l.end && player && this.player === player) player.endPart();
+        }
+        if (done) break;
+      }
+    } catch { /* no greeting: the call goes on */ }
+    if (player && this.player === player && !this.ended) player.finish();
   }
 
   /** End: mic off, playback off, request cancelled. Safe to call twice. */
@@ -361,7 +475,7 @@ export class VoiceSession {
     if (this.ended) return;
     this.ended = true;
     if (this.timer !== null) window.clearInterval(this.timer);
-    this.abort?.abort();
+    this.abort?.abort(); this.greetCtrl?.abort();
     this.stopPlayback();
     this.clip = null; this.pre = [];
     if (this.tap) this.tap.onaudioprocess = null;
@@ -452,6 +566,9 @@ export class VoiceSession {
   private listen() { if (this.ended) return; this.inSpeech = false; this.loud = 0; this.set('listening'); }
 
   private async send(blob: Blob, seconds: number) {
+    // The greeting says which chat this call is in: the first turn waits for it (at most 3 s).
+    if (this.greetChat && this.threadId === null) await Promise.race([this.greetChat, new Promise((r) => setTimeout(r, 3000))]);
+    if (this.ended) return;
     const audio = b64(new Uint8Array(await blob.arrayBuffer()));
     const ctrl = new AbortController();
     this.abort = ctrl;
