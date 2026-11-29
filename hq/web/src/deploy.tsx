@@ -2,9 +2,10 @@
 // the server sends it only to the owner. To-do shows the full item (who made what, up to 8 PR titles
 // with links, the command to copy); Today shows a small banner at the top. Both disappear by themselves
 // after a deploy (the live channel reloads the page when the server catches up).
-import { useState } from 'react';
-import type { DeployView } from './api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, type DeployView } from './api';
 import { Button, cx, go, Icon } from './ui';
+import { useLive } from './live';
 
 async function copy(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
@@ -83,4 +84,27 @@ export function DeployBanner({ d }: { d: DeployView }) {
       </div>
     </section>
   );
+}
+
+/**
+ * Today's banner, loading itself (2026-11-29: Alex got the push "Deploy needed: 1 change waiting" but Today
+ * showed no banner). The banner came only inside Today's own answer, which took 30-45 s and was read before
+ * the GitHub look had stored the batch, so the banner waited for the next whole Today load. Now it asks
+ * GET /deploy itself (one Postgres read) when the page opens, and again within a second of the live
+ * "today" / "needs" event the server sends when the batch appears or goes away: no reload, never blocked
+ * by the rest of the page (Today's own, slower answer is not used for it: an older one could hide a newer
+ * banner). Owner only (members never ask). After a deploy the live stream reconnects and it hides itself.
+ */
+export function LiveDeployBanner({ owner }: { owner: boolean }) {
+  const [d, setD] = useState<DeployView | null>(null);
+  const seq = useRef(0);
+  const load = useCallback(() => {
+    if (!owner) return;
+    const n = ++seq.current;
+    api<{ deploy: DeployView | null }>('/deploy').then((x) => { if (n === seq.current) setD(x.deploy ?? null); }).catch(() => { /* never a false alarm: keep what was shown */ });
+  }, [owner]);
+  useEffect(load, [load]);
+  useLive(['today', 'needs'], load, { delayMs: 400, enabled: owner });
+  if (!owner || !d || d.changes <= 0) return null;
+  return <DeployBanner d={d} />;
 }

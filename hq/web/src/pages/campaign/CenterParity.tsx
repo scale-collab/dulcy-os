@@ -362,7 +362,7 @@ function ReviewCopy({ d, path, doPath, onDone }: { d: CampaignFieldsP; path: str
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div><div className="font-semibold text-fg">Client approval exception</div><div className="mt-1 text-sm text-fg-2">Only when the agreement does not need client approval: records "Approved by Dulcy" and prepares the sequence without Client Review.</div></div>
           <DoButton label="Skip client approval" path={doPath} body={{ action: 'approve-prepare', exception: true }} disabled={!d.canAct || !skipOk} why={!d.canAct ? 'Only Alex can press this.' : 'Tick the box first.'} onDone={onDone}
-            ack="Client approval is not required by this client's agreement." does="Records Approved by Dulcy (exception) and copies the review copy into the sequence (Version 1 of each email); Workflow Stage becomes Approved." />
+            ack="Client approval is not required by this client's agreement." does="Records Approved by Dulcy (exception) and copies the review copy into the sequence (Version 1 of each email); Workflow Stage becomes Approved. Dulcy's own campaigns (not Dulcy Free Campaigns): once you generate the spintax, the engine picks the inboxes, builds and launches by itself (only when every launch check passes)." />
         </div>
         <label className="mt-3 flex items-start gap-2 rounded-xl border border-warn/20 bg-surface p-3 text-sm font-medium text-fg">
           <input type="checkbox" className="mt-0.5 h-4 w-4" checked={skipOk} disabled={!d.canAct} onChange={(e) => setSkipOk(e.target.checked)} />I confirm client approval is not required for this campaign.

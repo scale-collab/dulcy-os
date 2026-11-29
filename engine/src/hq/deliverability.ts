@@ -19,7 +19,7 @@ import { ACCOUNTS, DOMAINS, DM, EA, PASS_SCORE, PLACEMENT, PT, QUEUE, SQ } from 
 import { val } from '../agents/emailsFields.js';
 import { shortClient } from '../agents/ada.js';
 import { clientKey, groupWorkspaces } from './clients.js';
-import { pendingDecisions, type DecisionCard, type HqAirtable } from './decisions.js';
+import { cachedPendingDecisions, _resetDecisionsCache, type DecisionCard, type HqAirtable } from './decisions.js';
 import { pileFor } from './agents.js';
 import { WORKSPACES } from './inbox.js';
 import { spamBriefs, warmupBrief } from './deliverabilityFix.js';
@@ -347,7 +347,7 @@ export async function readDelivSource(at: HqAirtable, db: Db, tests?: Promise<Te
     tests ?? readTests(at),
     at.list(QUEUE, `AND({Status}!='Completed',{Status}!='Rejected')`, QUEUE_FIELDS, 500),
     at.list(PURCHASES, `AND({Status}!='Completed',{Status}!='Failed')`, PURCHASE_FIELDS, 300),
-    pendingDecisions(at).catch(() => [] as DecisionCard[]),
+    cachedPendingDecisions(at).catch(() => [] as DecisionCard[]),
     db.query(`SELECT DISTINCT ON (kind) kind, status, updated_at, result, dry_run, error FROM jobs WHERE kind = ANY($1) ORDER BY kind, id DESC`, [['account.health', 'bounce.check', 'bounce.investigate']])
       .then((r) => r.rows.map((x): EngineRun => ({ kind: x.kind, status: x.status, at: new Date(x.updated_at).toISOString(), message: String(x.result?.message ?? x.error ?? '').slice(0, 300), dryRun: x.dry_run })))
       .catch(() => [] as EngineRun[]),
@@ -359,7 +359,7 @@ export async function readDelivSource(at: HqAirtable, db: Db, tests?: Promise<Te
 
 let cache: { at: number; data: Promise<DelivSource> } | null = null;
 let testsCache: { at: number; data: Promise<TestsPart> } | null = null;
-export function _resetDelivCache() { cache = null; testsCache = null; }
+export function _resetDelivCache() { cache = null; testsCache = null; _resetDecisionsCache(); }
 /**
  * The cached source, one copy for everyone: 60 seconds (placement tests 10 minutes). refresh=true
  * re-reads everything if the copy is older than 10 seconds.

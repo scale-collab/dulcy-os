@@ -3,11 +3,11 @@
 // list). Then campaigns grouped by how they are doing (not by bounce alone), the weekly scorecard
 // (this week vs the same days last week), Ada's brief, the team check (what each agent did in 24 h),
 // Content (once a week, so under the team check) and the reports.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, viewingAsMember, viewingAsWho, type CampaignHow, type DeployView, type Need, type NeedCounts, type Report, type TeamLine, type TodayAgentDay, type TodayCampaigns, type TodayWeek, type User } from '../api';
 import {
   Avatar, Button, Card, cleanLine, cx, ErrorBox, go, Icon, IconButton, Inline, Markdown, PageSkeleton, PageTitle,
-  Pill, setCount, StatusDot, teamTone, timeAgo, type Tone,
+  Pill, setCount, SkeletonCard, StatusDot, teamTone, timeAgo, type Tone,
 } from '../ui';
 import { ReportList } from './Reports';
 import { NeedFace, whoLabel } from './Needs';
@@ -16,7 +16,7 @@ import { FixItButton } from '../fixIt';
 import { dayAndDate } from '../dates';
 import { CallButton } from './VoiceMode';
 import { useLive } from '../live';
-import { DeployBanner } from '../deploy';
+import { LiveDeployBanner } from '../deploy';
 
 interface TodayData {
   signups?: number;
@@ -24,31 +24,57 @@ interface TodayData {
   team: TeamLine[];
   activity?: TodayAgentDay[] | null;
   decisions: Record<string, number>;
-  needs: { top: Need[]; counts: NeedCounts; errors: string[] };
+  /** null = not read yet (see pending). */
+  needs: { top: Need[]; counts: NeedCounts; errors: string[] } | null;
   campaigns?: TodayCampaigns | null;
   week?: TodayWeek | null;
   blockErrors?: string[];
   reports: Report[];
-  /** Deploy needed (owner only; null or absent = nothing waiting). */
+  /** Deploy needed (owner only; null or absent = nothing waiting). The banner reads it itself (LiveDeployBanner). */
   deploy?: DeployView | null;
+  /**
+   * 2026-11-29 (Today took 30-45 s): the server answers within ~1 s. Parts still being read are listed here
+   * (their section shows a skeleton, the page reloads when the server says they are ready); `stale` = an
+   * older copy while a fresh read goes on.
+   */
+  pending?: TodayPart[];
+  stale?: boolean;
+  asOf?: string;
 }
+type TodayPart = 'decisions' | 'needs' | 'campaigns' | 'week' | 'activity';
+/** While parts are pending, look again this often in case the live stream is down (at most 20 times). */
+const PENDING_POLL_MS = 2_500;
 export const PILE_ICON: Record<string, string> = { Replies: 'reply', Campaigns: 'megaphone', Fixes: 'wrench', Money: 'dollar', Sales: 'trendUp', Content: 'film', Orchestrator: 'sparkles' };
 
 export default function Today({ user }: { user: User }) {
   const [d, setD] = useState<TodayData | null>(null);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  // Only the newest answer counts: an older, slower one that arrives later never replaces it (2026-11-29).
+  const seq = useRef(0);
+  const polls = useRef(0);
   const load = useCallback(() => {
+    const n = ++seq.current;
     setError(''); setRefreshing(true);
     api<TodayData>('/today').then((x) => {
+      if (n !== seq.current) return;
       setD(x);
-      setCount('decisions', Object.values(x.decisions).reduce((a, b) => a + b, 0));
-      setCount('needs', x.needs.counts.total);
+      if (!x.pending?.includes('decisions')) setCount('decisions', Object.values(x.decisions).reduce((a, b) => a + b, 0));
+      if (x.needs) setCount('needs', x.needs.counts.total);
       if (x.signups !== undefined) setCount('signups', x.signups);
-    }).catch((e) => setError(e.message)).finally(() => setRefreshing(false));
+    }).catch((e) => { if (n === seq.current) setError(e.message); }).finally(() => { if (n === seq.current) setRefreshing(false); });
   }, []);
   useEffect(load, [load]);
   useLive(['today', 'decisions', 'needs'], load, { delayMs: 3_000 });
+  // Parts still being read: the server tells the page (live "today"); this is the fallback if the stream is down.
+  const pendingKey = (d?.pending ?? []).join(',');
+  useEffect(() => {
+    if (!pendingKey) { polls.current = 0; return; }
+    if (polls.current >= 20) return;
+    const t = window.setTimeout(() => { polls.current++; load(); }, PENDING_POLL_MS);
+    return () => window.clearTimeout(t);
+  }, [pendingKey, d, load]);
+  const owner = user.role === 'owner' && !viewingAsMember();
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   // QA 11/28: in "View as member" the page greets that person (it said "Good evening, Alex." while viewing as Josh).
@@ -66,28 +92,34 @@ export default function Today({ user }: { user: User }) {
   // The header stays the same element while the page loads (a <div> with the header first, as below):
   // a Fragment here made React re-make the header, and the Call Ada button in it, when the data arrived
   // (the first-tap bug, 2026-11-29; the call itself now lives in VoiceHost anyway).
-  if (error && !d) return <div>{head}<ErrorBox error={error} retry={load} /></div>;
-  if (!d) return <div>{head}<PageSkeleton kind="today" /></div>;
+  // The deploy banner loads itself (owner only), so it shows even while the rest is still loading.
+  const banner = <LiveDeployBanner owner={owner} />;
+  if (error && !d) return <div>{head}{banner}<ErrorBox error={error} retry={load} /></div>;
+  if (!d) return <div>{head}{banner}<PageSkeleton kind="today" /></div>;
 
   const reports = d.reports.filter((r) => r.kind !== 'brief');
   const suggestions = suggestionsOf(d);
+  const pending = new Set(d.pending ?? []);
+  const needs = d.needs;
 
   return (
     <div>
       {head}
+      {banner}
       {error && <div className="mb-4"><ErrorBox error={error} retry={load} /></div>}
-      {d.deploy && d.deploy.changes > 0 && <DeployBanner d={d.deploy} />}
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 space-y-8">
-          <Block icon="bell" tone="ink" title="Do now" sub={d.needs.counts.total ? `Top ${d.needs.top.length} of ${d.needs.counts.total} on your To-do` : 'Your to-do for today'}>
-            <DoNow items={d.needs.top} counts={d.needs.counts} piles={d.decisions} errors={d.needs.errors} />
+          <Block icon="bell" tone="ink" title="Do now" sub={needs?.counts.total ? `Top ${needs.top.length} of ${needs.counts.total} on your To-do` : 'Your to-do for today'}>
+            {needs
+              ? <DoNow items={needs.top} counts={needs.counts} piles={d.decisions} errors={needs.errors} more={pending.has('needs') && owner} />
+              : <SectionLoading what="your to-do" lines={4} />}
           </Block>
           <Block icon="megaphone" tone="accent" title="Campaigns" sub={d.campaigns ? `${d.campaigns.live} live, grouped by how they are doing` : 'How the live campaigns are doing'}>
-            <CampaignsBlock c={d.campaigns ?? null} />
+            {pending.has('campaigns') ? <SectionLoading what="the campaigns" lines={3} /> : <CampaignsBlock c={d.campaigns ?? null} />}
           </Block>
           <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label})` : 'This week vs last week'}>
-            <WeekBlock w={d.week ?? null} />
+            {pending.has('week') ? <SectionLoading what="this week's numbers" lines={2} /> : <WeekBlock w={d.week ?? null} />}
           </Block>
           <Block icon="sparkles" tone="accent" title="Ada's morning brief" sub="Each area, what the agents did, and what needs you">
             <Brief brief={d.brief} />
@@ -101,10 +133,11 @@ export default function Today({ user }: { user: User }) {
             <ReportList reports={reports} empty="No reports yet. They appear here as the agents write them." />
           </Block>
           {!!d.blockErrors?.length && <p className="text-xs text-muted">Could not read: {d.blockErrors.join(', ')}. The rest is up to date.</p>}
+          {d.stale && <p className="text-xs text-muted">Showing the copy from {timeAgo(d.asOf ?? '')}; the newest numbers are being read and appear by themselves.</p>}
         </div>
         <div className="min-w-0 space-y-8">
           <Block icon="users" tone="good" title="Team check" sub="What each agent did in the last 24 hours">
-            <TeamCheck team={d.team} activity={d.activity ?? null} />
+            <TeamCheck team={d.team} activity={d.activity ?? null} reading={pending.has('activity')} />
           </Block>
           {user.role === 'owner' && <ContentCard />}
         </div>
@@ -133,8 +166,18 @@ function Block({ icon, tone, title, sub, right, children }: { icon: string; tone
   );
 }
 
+/** One section still being read (2026-11-29): its own skeleton; the rest of Today is already there. */
+function SectionLoading({ what, lines }: { what: string; lines: number }) {
+  return (
+    <div role="status" aria-label={`Loading ${what}`}>
+      <SkeletonCard lines={lines} />
+      <span className="sr-only">Loading {what}…</span>
+    </div>
+  );
+}
+
 // ---------- Do now: the founder's to-do (the top of Needs you) ----------
-function DoNow({ items, counts, piles, errors }: { items: Need[]; counts: NeedCounts; piles: Record<string, number>; errors: string[] }) {
+function DoNow({ items, counts, piles, errors, more }: { items: Need[]; counts: NeedCounts; piles: Record<string, number>; errors: string[]; more?: boolean }) {
   const open = (n: Need) => (n.action && !/^https:\/\//i.test(n.action.href) ? go(n.action.href) : go('needs'));
   const pileChips = Object.entries(piles).filter(([, n]) => n);
   return (
@@ -167,7 +210,7 @@ function DoNow({ items, counts, piles, errors }: { items: Need[]; counts: NeedCo
         </ol>
       ) : <div className="flex items-center gap-2 px-5 py-4 text-sm text-muted"><Icon name="check" size={15} />Nothing on your list right now.</div>}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 sm:px-5">
-        <span className="text-xs text-muted">{errors.length ? `Not read: ${errors.join(', ')}` : 'Most important first. Done items drop off.'}</span>
+        <span className="text-xs text-muted">{errors.length ? `Not read: ${errors.join(', ')}` : more ? 'Still reading sales calls and client health; they join the list by themselves.' : 'Most important first. Done items drop off.'}</span>
         <Button onClick={() => go('needs')} icon="bell">{counts.total > items.length ? `See all ${counts.total}` : 'Open To-do'}</Button>
       </div>
     </Card>
@@ -381,7 +424,7 @@ function BriefBlock({ s, big }: { s: BriefSection; big?: boolean }) {
 }
 
 // ---------- Team check: what each agent did in the last 24 h ----------
-function TeamCheck({ team, activity }: { team: TeamLine[]; activity: TodayAgentDay[] | null }) {
+function TeamCheck({ team, activity, reading }: { team: TeamLine[]; activity: TodayAgentDay[] | null; reading?: boolean }) {
   const issues = team.filter((t) => t.ok === false);
   // QA 11/28: "all ran fine" showed when no agent had run at all (every line "No runs in the last 14 days").
   const ran = team.filter((t) => t.ok === true).length;
@@ -390,7 +433,7 @@ function TeamCheck({ team, activity }: { team: TeamLine[]; activity: TodayAgentD
   return (
     <Card className="p-0">
       <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-2.5">
-        <span className="text-xs text-muted">{activity ? 'From the Activity Log and the agents’ runs' : 'Runs only (the Activity Log could not be read)'}</span>
+        <span className="text-xs text-muted">{activity ? 'From the Activity Log and the agents’ runs' : reading ? 'Runs only for now (reading the Activity Log…)' : 'Runs only (the Activity Log could not be read)'}</span>
         <span className={cx('text-xs font-medium', issues.length ? 'text-bad' : ran ? 'text-good' : 'text-muted')}>{verdict}</span>
       </div>
       <ul className="divide-y divide-line">

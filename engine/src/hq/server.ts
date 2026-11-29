@@ -2,7 +2,6 @@
 // Host is HQ_HOST; its API is /hq/api/* on both. Every API route except the login ones needs a
 // session. Writes need a same-origin Origin header (CSRF) and a JSON body; cookies are SameSite=Strict.
 // No key or token ever goes to the browser.
-import { slackToMarkdown } from './reports.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +14,7 @@ import {
 } from './auth.js';
 import { fixIt } from './fixIt.js';
 import { recentFires } from '../agents/fire.js';
-import { decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
+import { cachedPendingDecisions, decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
@@ -34,7 +33,7 @@ import { portalWrite, recentPortalWrites } from './portalWrites.js';
 import { forgotPassword, inviteSoftrUser, linkPortalUser, listSoftrUsers, makeSetupLink, portalGoogleNewUser, setPasswordWithToken, suggestedClient, updateOwnAccount } from './portalAccounts.js';
 import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk } from './asks.js';
 import { isNeedDay, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
-import { todayBlocks } from './today.js';
+import { createTodayView } from './todayView.js';
 import { workSummary } from './agentTasks.js';
 import { actOnThread, echoLive, listInbox, threadDetail, withEchoNotes } from './inbox.js';
 import { linkDraftsReport, redoLinkDrafts } from './inboxRedo.js';
@@ -48,7 +47,7 @@ import { askRewrite } from './inboxRewrite.js';
 import { threadExtras } from './inboxThread.js';
 import { recordDraftEvent } from './draftHistory.js';
 import { recordLesson } from '../agents/echoLessons.js';
-import { campaignDetail, listCampaigns, listLeadLists } from './campaigns.js';
+import { cachedCampaigns, campaignDetail, listCampaigns, listLeadLists } from './campaigns.js';
 import { howOfRows, parityRoutes, round2Campaigns } from './campaignRoutes.js';
 import { senderIndex } from './sendingAccounts.js';
 import { deliverabilityView, inboxIndex } from './deliverability.js';
@@ -265,6 +264,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const takeModel: TakeModel | null = deps.coleTakeModel !== undefined ? deps.coleTakeModel : defaultTakeModel(cfg);
   const voice: VoiceProvider = deps.voice ?? voiceProvider(cfg, deps.fetchImpl);
   registerHqCaches();
+  const todayView = createTodayView({ db, at, stats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), reports: (owner) => reports(db, owner, null, 8), extras: needExtras(db, at, cfg) });
 
   return async function handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
     const host = hostOf(req);
@@ -423,7 +423,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Badges (live updates): the menu counts, read when a change arrives on a page that does not show them.
       if (p === '/hq/api/badges' && req.method === 'GET') {
         const a = needAt();
-        const decisions = await pendingDecisions(a);
+        // The shared 15-second copy (dropped on a decisions change): every job end asked Airtable again here (2026-11-29).
+        const decisions = await cachedPendingDecisions(a);
         const piles = groupByPile(decisions, owner);
         const [needs, inbox] = await Promise.all([loadNeeds(db, a, user, { decisions, extras: needExtras(db, a, cfg) }), listInbox(a, {}).catch(() => null)]);
         json(res, 200, { decisions: pilesFor(owner).reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}) });
@@ -487,8 +488,12 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
 
       if (p === '/hq/api/today' && req.method === 'GET') {
+        needAt();
         void deployPageLook(db, cfg, user, { fetchImpl: deps.fetchImpl });
-        json(res, 200, await today(db, cfg, needAt(), user, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl)));
+        // Within ~1.2 s: fresh parts, the last copy for slow ones, `pending` for none yet (todayView.ts).
+        // Deploy needed is read on every request (never from a copy), owner only.
+        const [t, deploy] = await Promise.all([todayView.get(user), owner ? deployView(db, cfg, user) : Promise.resolve(null)]);
+        json(res, 200, { user: publicUser(user), ...t, ...(owner ? { deploy } : {}) });
         return true;
       }
       // Deploy needed (owner only): what is merged on main and not running yet, or null. Never the token.
@@ -768,7 +773,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
 
       // Campaigns (Step 3): read only. Needs action first; campaign page, Activity log. No money in it.
       if (p === '/hq/api/campaigns' && req.method === 'GET') {
-        json(res, 200, await listCampaigns(needAt(), db, { client: url.searchParams.get('client') ?? undefined, refresh: url.searchParams.get('refresh') === '1', inboxes: await inboxIndex(needAt(), db, cfg), how: howOfRows }));
+        // The inbox index and the campaigns source are read side by side (2026-11-29: one after the other before).
+        const refresh = url.searchParams.get('refresh') === '1';
+        const [inboxes] = await Promise.all([inboxIndex(needAt(), db, cfg), cachedCampaigns(needAt(), db, refresh).catch(() => null)]);
+        json(res, 200, await listCampaigns(needAt(), db, { client: url.searchParams.get('client') ?? undefined, refresh, inboxes, how: howOfRows }));
         return true;
       }
       m = p.match(/^\/hq\/api\/campaigns\/(rec[A-Za-z0-9]{14})$/);
@@ -1249,47 +1257,6 @@ function needExtras(db: Db, at: HqAirtable | undefined, cfg: Config): NeedExtras
       return r.clients.filter((c) => c.active && !c.internal && (c.health === 'attention' || c.health === 'at_risk'))
         .map((c) => ({ id: c.id, name: c.name, health: c.health as 'attention' | 'at_risk', problem: c.insight?.problem ?? c.note[0] ?? '' }));
     },
-  };
-}
-
-/**
- * Today (Round 2, Alex 2026-11-27): the founder's to-do (the top 5 of "Needs you", the same ranked
- * list; decisions are ONE line in it), campaigns grouped by how they are doing, the weekly
- * scorecard, Ada's brief, the team check (what each agent did in 24 h; decisions are not repeated
- * there) and the latest reports.
- */
-async function today(db: Db, cfg: Config, at: HqAirtable, user: HqUser, stats: BisonStatsFn) {
-  const owner = user.role === 'owner';
-  const visible = AGENT_NAMES.filter((a) => canTalkTo(user, a));
-  const [decisions, health, brief, recent] = await Promise.all([
-    pendingDecisions(at), jobHealth(db),
-    db.query(`SELECT * FROM hq_reports WHERE kind='brief' ORDER BY id DESC LIMIT 1`).then((r) => r.rows[0] ?? null),
-    reports(db, owner, null, 8),
-  ]);
-  let briefOut: { title: string; body: string; created: string; dryRun: boolean } | null = brief ? { title: brief.title, body: brief.body, created: new Date(brief.created_at).toISOString(), dryRun: brief.dry_run } : null;
-  if (!briefOut) {
-    // Before the first saved brief: the text of the latest ada.brief job.
-    const j = (await db.query(`SELECT result, updated_at, dry_run FROM jobs WHERE kind='ada.brief' AND status='succeeded' ORDER BY id DESC LIMIT 1`)).rows[0];
-    const t = String(j?.result?.text ?? '');
-    if (t) { const [first, ...rest] = t.split('\n'); briefOut = { title: first.replace(/\*/g, ''), body: slackToMarkdown(rest.join('\n')), created: new Date(j.updated_at).toISOString(), dryRun: j.dry_run }; }
-  }
-  const piles = groupByPile(decisions, owner);
-  const [needs, blocks] = await Promise.all([loadNeeds(db, at, user, { decisions, extras: needExtras(db, at, cfg) }), todayBlocks(at, db, visible, Date.now(), stats)]);
-  return {
-    user: publicUser(user),
-    ...(owner ? { signups: await pendingCount(db) } : {}),
-    brief: briefOut,
-    // The team check says whether each agent ran; decisions waiting are in the to-do line, not here.
-    team: teamCheck(health, [], Date.now(), visible),
-    activity: blocks.activity,
-    decisions: Object.fromEntries(pilesFor(owner).map((k) => [k, piles[k]?.length ?? 0])),
-    // Deploy needed shows as the banner at the top of Today (owner only), so not again in Do now.
-    needs: { top: needs.items.filter((i) => i.kind !== 'deploy').slice(0, 5), counts: needCounts(needs.items), errors: needs.errors },
-    ...(owner ? { deploy: needs.items.find((i) => i.kind === 'deploy')?.deploy ?? null } : {}),
-    campaigns: blocks.campaigns,
-    week: blocks.week,
-    blockErrors: blocks.errors,
-    reports: recent,
   };
 }
 
