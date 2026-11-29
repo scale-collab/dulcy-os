@@ -26,3 +26,7 @@ Built 2026-11-17 from the 10 most recent builder alerts (`automations/n8n-workfl
 
 ## Limits
 Snapshots are historical and unverified against live n8n. Lead List Center stages 01, 02 and the lock sub-workflow `JXPiiC2XLCvxCRqzEKk_0` are still missing. Nothing here was changed in live systems.
+
+## Other patterns (added by Riley)
+- [2026-11-29] **n8n Error Workflow + trigger failures:** when a trigger fails (a poll 429, a schedule), n8n sends the Error Workflow `trigger.error…` and **no `execution` object**. A node that needs `execution.id` gets an empty value. In 'N8N Email Error' (`NtpwlzuP2tuJM6OC5U_m9`), 'Private Contact Error — Resolve' then stops with `HOLD_PRIVATE_ERROR_ID`, and because the order is v1, the later 'Tell engine: error' branch never runs. Fix: guard such branches with an IF on `execution?.id` (System Issue `recfuzDZyBpZl1R3L`).
+- [2026-11-29] **HQ "Agreements with no Sales Data row":** first check whether the deal ever had a Calendly booking. Deals from before Sales Data (first row 2026-08-05), referrals and calls logged by hand never get a row from Make 1.0. That is missing history, not a broken flow (System Issue `recnmDNd83DXf5Ey1`).
