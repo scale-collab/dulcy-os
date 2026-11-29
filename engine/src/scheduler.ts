@@ -36,6 +36,12 @@ export async function bounceSkipList(cfg: Config, at?: Pick<AirtableClient, 'lis
   return client ? skipBouncePauseIds(client) : [];
 }
 
+/** The Dulcy Sign contracts that are Completed (record ids, one per line): one Airtable read, at most 500. */
+export async function signedPrint(at: Pick<AirtableClient, 'list'>): Promise<string> {
+  const recs = await at.list('tblFhsgZ970B44r1s', `{Status}='completed'`, ['fldjdDX4PbGCnnJfB'], 500);
+  return recs.map((c) => c.id).sort().join('\n');
+}
+
 /** A request id for this sweep slot: the old format while the job is on its old timer, a backup one once instant. */
 const slotId = (cfg: Config, key: string, legacy: (slot: number) => string, every: number, now: number) => {
   const slot = Math.floor(now / (every * 60_000));
@@ -54,9 +60,9 @@ function loopEveryMs(cfg: Config, key: 'airtable.bridge' | 'decisions.loop', leg
  * that waits on the client / the spintax workflow / Alex's inbox pick moves on the moment its campaign changes.
  * `state.waits` keeps the last look at those campaigns (null = not looked yet).
  */
-export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, state: { waits: string | null; onboard?: string | null }): Promise<{ queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string }> {
+export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, state: { waits: string | null; onboard?: string | null; signed?: string | null }): Promise<{ queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string; signed?: string }> {
   const touched: string[] = [];
-  const r: { queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string } = await bridgeTick(db, cfg, at, touched);
+  const r: { queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string; signed?: string } = await bridgeTick(db, cfg, at, touched);
   if (r.queued || r.wrote || r.tam) publish(['leadlist', 'campaign'], { ids: r.queued ? [] : touched });
   // New-client onboarding (2026-11-29): n8n writes the quote on Atlas's purchase request; the card updates within 30 s.
   if (onboardingIsOn(cfg)) {
@@ -65,6 +71,17 @@ export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, st
       if (state.onboard !== undefined && state.onboard !== null && now !== state.onboard) r.onboard = await trigger(db, cfg, { kind: 'atlas.onboard_prepare', recordId: 'atlas-onboard', reason: 'a purchase request Atlas made changed (quote / approval)' });
       state.onboard = now;
     } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'onboarding quotes not read', err: String(e).slice(0, 200) })); }
+  }
+  // Signed contract = Won in Close and Sales Data (Alex 2026-11-29): Dulcy Sign sends the engine no webhook, so a
+  // contract that turns Completed starts sales.won_sync from here (within 30 s), not only on its sweep.
+  if (wonSyncIsOn(cfg)) {
+    try {
+      const now = await signedPrint(at);
+      if (state.signed !== undefined && state.signed !== null && now.split('\n').some((x) => x && !state.signed!.split('\n').includes(x))) {
+        r.signed = await trigger(db, cfg, { kind: 'sales.won_sync', recordId: 'sales-won_sync', reason: 'a contract was signed (Dulcy Sign)' });
+      }
+      state.signed = now;
+    } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'signed contracts not read', err: String(e).slice(0, 200) })); }
   }
   if (!campaignsAreOn(cfg)) return r;
   let pipeline: string | undefined;
@@ -85,7 +102,7 @@ export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, st
 export function startAirtableBridge(db: Db, cfg: Config, signal: AbortSignal): void {
   if (!cfg.airtableApiKey || !cfg.airtablePollMs) return;
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
-  const state = { waits: null as string | null, onboard: null as string | null };
+  const state = { waits: null as string | null, onboard: null as string | null, signed: null as string | null };
   registerLoop('airtable.bridge', async () => {
     const r = await bridgeLoopTick(db, cfg, at, state);
     if (r.queued || r.wrote || r.pipeline) console.log(JSON.stringify({ level: 'info', message: 'airtable bridge', ...r }));

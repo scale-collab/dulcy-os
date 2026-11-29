@@ -32,7 +32,8 @@ export interface DealCall {
 export interface NoteAction { agent: string; title: string; detail: string; queued?: boolean }
 
 // ---------- Round 9 (engine/src/hq/pricingCalc.ts, salesHistory.ts, salesInsights.ts) ----------
-export interface CalcAverage { key: string; label: string; value: number; kind: 'pct' | 'money' | 'number'; source: 'live' | 'default' | 'changed'; note: string }
+/** unknown (2026-11-29): why this average is UNKNOWN (Echo's reply cost before 20 drafts or without the Claude prices); not counted. */
+export interface CalcAverage { key: string; label: string; value: number; kind: 'pct' | 'money' | 'number'; source: 'live' | 'default' | 'changed'; note: string; unknown?: string }
 export interface CalcLine { key: string; label: string; value: number | null; kind: 'money' | 'number' | 'pct'; note?: string }
 export interface CalcResult {
   inputs: { mode: 'meetings' | 'clients'; amount: number; costPerService: number; ltvMonths: number; businessNetRate: number; ownerTakeRate: number };
@@ -49,5 +50,6 @@ export interface SalesHistoryView {
   period: import('../../api').SalesPeriodPick | null; now: HistSide | null; prev: HistSide | null; years: HistSide[];
   airtableBooked: { now: number; prev: number } | null; text: string;
 }
-export interface WonCandidate { recordId: string; label: string; company: string; source: 'close' | 'signed'; wonDay: string; why: string; changes: { field: string; from: string; to: string }[]; oppId: string; blocked: string }
+/** 2026-11-29: the catch-up lists mismatches either way; side = where Won is set on confirm (Close included). */
+export interface WonCandidate { key: string; recordId: string; label: string; company: string; source: 'close' | 'signed' | 'airtable'; side: 'airtable' | 'close' | 'both'; wonDay: string; why: string; changes: { field: string; from: string; to: string }[]; oppId: string; closeOpp: string; blocked: string }
 export interface SlotLength { minutes: number; source: 'setting' | 'calendar' | 'default'; calendarMinutes: number | null; text: string }

@@ -2,43 +2,49 @@
 // workbook (the cold-email block next to the costs), so a prospect can be walked through it on a call.
 // Alex is moving everything off sheets: HQ never reads the sheet for this. The sheet's rates are kept
 // here as fixed defaults (labelled "default"); wherever the engine has its own numbers (campaign
-// replies, Sales Data show / qualified / close rates, Dulcy's inbox price) those are used instead and
+// replies, Sales Data show / close rates, Dulcy's inbox price, Echo's measured AI cost per reply) those are used instead and
 // labelled "live".
 //
 // ONE main input: meetings a month, or new clients a month. Everything else is worked backwards from it:
-//   new clients = meetings × show rate × qualified rate × close rate          (rounded, like the sheet)
-//   meetings    = new clients ÷ (show × qualified × close)                     (when clients is the input)
+//   new clients = meetings × show rate × close rate                           (one decimal, never rounded to whole clients)
+//   meetings    = new clients ÷ (show × close)                                 (when clients is the input)
 //   emails sent = meetings ÷ (open rate × reply rate × interested rate × booked rate)
 //   inboxes     = emails ÷ 210 (emails per inbox a month) · domains = inboxes ÷ 2
 // The sheet's formulas, cell by cell (the "only cold email" column):
 //   cost per email   = inbox price ÷ 210 + $0.0085 (list + verification per email)
-//   cost a month     = cost per email × emails + $1 per interested lead (reply handling) + domains × $3.09 ÷ 12
+//   cost a month     = cost per email × emails + reply handling + domains × $3.09 ÷ 12
+//                      reply handling = replies × Echo's AI cost per reply handled (replyCost.ts: measured from
+//                      real Echo drafts + follow-ups, last 30 days; UNKNOWN until 20+ drafts and the per-token
+//                      prices are in the engine config; never invented. The sheet's $1 RevReply line is gone.)
 //   Dulcy's margin   = 70% up to 50,000 emails, 60% to 100k, 55% to 200k, 50% to 300k, 40% to 500k, 35% above (IFS)
 //   Dulcy's price    = cost ÷ (1 − margin) · Dulcy's take (net) = price − cost
 //   client pays      = ROUND(price × 1.035, −1) (to the nearest $10) · cost per meeting = client pays ÷ meetings
 //   client revenue   = cost per service × new clients (a month) · LTV added = cost per service × LTV months × new clients
 //   ROI              = client revenue ÷ client pays · net profit = client revenue − client pays
 //   business net     = net profit × business net profit rate · owner take-home = net profit × owner take-home rate
-// One deliberate difference: the sheet's "only cold email" column skips the show rate (its "with AI
-// connect" column uses it). HQ always applies the show rate (asked in the round 9 report).
+// Alex 2026-11-29: "7 meetings × 80% show × 30% close = 1.7 new clients": the 80% show rate stays applied,
+// there is no separate qualified step (the sheet's 80% is the show rate), and new clients show one decimal.
 // Only cold email works today (CLAUDE.md), so the LinkedIn / AI caller / direct mail lines are left out.
 import type { Db } from '../db/pool.js';
 import type { HqAirtable } from './decisions.js';
 import type { Deal } from './sales.js';
+import type { Config } from '../config.js';
 import { buildRows, cachedCampaigns } from './campaigns.js';
+import { echoReplyCost } from './replyCost.js';
 
 export type CalcMode = 'meetings' | 'clients';
 /** Where an average comes from: the engine's own data, or the sheet's number kept here as a default. */
 export type AvgSource = 'live' | 'default' | 'changed';
-export interface CalcAverage { key: AvgKey; label: string; value: number; kind: 'pct' | 'money' | 'number'; source: AvgSource; note: string }
-export type AvgKey = 'openRate' | 'replyRate' | 'interestedRate' | 'bookedRate' | 'showRate' | 'qualifiedRate' | 'closeRate'
+export interface CalcAverage { key: AvgKey; label: string; value: number; kind: 'pct' | 'money' | 'number'; source: AvgSource; note: string; unknown?: string }
+export type AvgKey = 'openRate' | 'replyRate' | 'interestedRate' | 'bookedRate' | 'showRate' | 'closeRate'
   | 'inboxPrice' | 'emailsPerInbox' | 'dataPerEmail' | 'replyHandling' | 'domainYear';
 
 /** The sheet's numbers, kept as fixed defaults (the calculator never reads the sheet). */
 export const CALC_DEFAULTS: Record<AvgKey, number> = {
   openRate: 0.5, replyRate: 0.03, interestedRate: 0.15, bookedRate: 0.2,
-  showRate: 0.8, qualifiedRate: 0.8, closeRate: 0.3,
-  inboxPrice: 2.875, emailsPerInbox: 210, dataPerEmail: 0.0085, replyHandling: 1, domainYear: 3.09,
+  showRate: 0.8, closeRate: 0.3,
+  // replyHandling has no default: it is measured (replyCost.ts) or UNKNOWN (0 here only so the type is complete; never used as a price).
+  inboxPrice: 2.875, emailsPerInbox: 210, dataPerEmail: 0.0085, replyHandling: 0, domainYear: 3.09,
 };
 /** The four inputs next to the main one (the sheet's yellow cells), with the sheet's example values as defaults. */
 export interface CalcInputs { mode: CalcMode; amount: number; costPerService: number; ltvMonths: number; businessNetRate: number; ownerTakeRate: number }
@@ -47,12 +53,12 @@ export const INPUT_DEFAULTS: CalcInputs = { mode: 'meetings', amount: 7, costPer
 const LABEL: Record<AvgKey, { label: string; kind: CalcAverage['kind'] }> = {
   openRate: { label: 'Open rate', kind: 'pct' }, replyRate: { label: 'Reply rate (of opened)', kind: 'pct' },
   interestedRate: { label: 'Interested (of replies)', kind: 'pct' }, bookedRate: { label: 'Booked a meeting (of interested)', kind: 'pct' },
-  showRate: { label: 'Show rate', kind: 'pct' }, qualifiedRate: { label: 'Qualified (of shows)', kind: 'pct' }, closeRate: { label: 'Close rate (of qualified)', kind: 'pct' },
+  showRate: { label: 'Show rate', kind: 'pct' }, closeRate: { label: 'Close rate (of shows)', kind: 'pct' },
   inboxPrice: { label: 'Price per inbox a month', kind: 'money' }, emailsPerInbox: { label: 'Emails per inbox a month', kind: 'number' },
-  dataPerEmail: { label: 'List + verification per email', kind: 'money' }, replyHandling: { label: 'Reply handling per interested lead', kind: 'money' },
+  dataPerEmail: { label: 'List + verification per email', kind: 'money' }, replyHandling: { label: "Reply handling per reply (Echo's AI cost)", kind: 'money' },
   domainYear: { label: 'Domain cost a year', kind: 'money' },
 };
-export const AVG_ORDER: AvgKey[] = ['openRate', 'replyRate', 'interestedRate', 'bookedRate', 'showRate', 'qualifiedRate', 'closeRate', 'inboxPrice', 'emailsPerInbox', 'dataPerEmail', 'replyHandling', 'domainYear'];
+export const AVG_ORDER: AvgKey[] = ['openRate', 'replyRate', 'interestedRate', 'bookedRate', 'showRate', 'closeRate', 'inboxPrice', 'emailsPerInbox', 'dataPerEmail', 'replyHandling', 'domainYear'];
 
 /** Dulcy's margin by monthly email volume (the sheet's IFS). Pure. */
 export function marginFor(emails: number): number {
@@ -66,11 +72,13 @@ export function marginFor(emails: number): number {
 /** Google Sheets ROUND(x, -1): to the nearest 10, halves away from zero. Pure. */
 const round10 = (x: number) => Math.sign(x) * Math.round(Math.abs(x) / 10) * 10;
 const r2 = (x: number) => Math.round(x * 100) / 100;
+/** One decimal, to the nearest (1.68 → 1.7): new clients are never rounded down to whole clients (Alex 2026-11-29). */
+export const r1 = (x: number) => Math.round(x * 10 + 1e-9) / 10;
 
 export interface CalcLine { key: string; label: string; value: number | null; kind: 'money' | 'number' | 'pct'; note?: string }
 export interface CalcResult {
   inputs: CalcInputs; averages: CalcAverage[];
-  /** The funnel, top to bottom: emails → opened → replies → interested → meetings → shows → qualified → new clients. */
+  /** The funnel, top to bottom: emails → opened → replies → interested → meetings → shows → new clients. */
   funnel: CalcLine[];
   /** What it takes: emails, inboxes, domains. */
   volume: CalcLine[];
@@ -95,25 +103,27 @@ export function priceCalc(raw: Partial<CalcInputs>, averages: CalcAverage[]): Ca
   };
   const a = (k: AvgKey) => averages.find((x) => x.key === k)?.value ?? CALC_DEFAULTS[k];
   const emailFunnel = a('openRate') * a('replyRate') * a('interestedRate') * a('bookedRate');
-  const salesFunnel = a('showRate') * a('qualifiedRate') * a('closeRate');
+  const salesFunnel = a('showRate') * a('closeRate');
   let problem = '';
   let meetings: number, clients: number;
   if (inputs.mode === 'clients') {
     clients = inputs.amount;
     meetings = salesFunnel > 0 ? clients / salesFunnel : 0;
-    if (salesFunnel <= 0 && clients > 0) problem = 'A show, qualified or close rate of 0% means no number of meetings makes a client.';
+    if (salesFunnel <= 0 && clients > 0) problem = 'A show or close rate of 0% means no number of meetings makes a client.';
   } else {
     meetings = inputs.amount;
-    clients = Math.round(meetings * salesFunnel);
+    clients = r1(meetings * salesFunnel);
   }
   const emails = emailFunnel > 0 ? meetings / emailFunnel : 0;
   if (emailFunnel <= 0 && meetings > 0) problem ||= 'An open, reply, interested or booked rate of 0% means no number of emails books a meeting.';
   const opened = emails * a('openRate'), replies = opened * a('replyRate'), interested = replies * a('interestedRate');
-  const shows = meetings * a('showRate'), qualified = shows * a('qualifiedRate');
+  const shows = meetings * a('showRate');
   const inboxes = a('emailsPerInbox') > 0 ? emails / a('emailsPerInbox') : 0;
   const domains = inboxes / 2;
   const perEmail = (a('emailsPerInbox') > 0 ? a('inboxPrice') / a('emailsPerInbox') : 0) + a('dataPerEmail');
-  const sendCost = perEmail * emails, replyCost = interested * a('replyHandling'), domainCost = (domains * a('domainYear')) / 12;
+  const rh = averages.find((x) => x.key === 'replyHandling');
+  const replyUnknown = !rh || (rh.source !== 'changed' && !!rh.unknown) ? (rh?.unknown || 'not measured yet') : '';
+  const sendCost = perEmail * emails, replyCost = replyUnknown ? 0 : replies * a('replyHandling'), domainCost = (domains * a('domainYear')) / 12;
   const cost = sendCost + replyCost + domainCost;
   const margin = marginFor(emails);
   const price = cost / (1 - margin);
@@ -131,8 +141,7 @@ export function priceCalc(raw: Partial<CalcInputs>, averages: CalcAverage[]): Ca
       { key: 'interested', label: 'Interested', value: Math.round(interested), kind: 'number' },
       { key: 'meetings', label: 'Meetings booked', value: r2(meetings), kind: 'number' },
       { key: 'shows', label: 'Showed up', value: r2(shows), kind: 'number' },
-      { key: 'qualified', label: 'Qualified', value: r2(qualified), kind: 'number' },
-      { key: 'clients', label: 'New clients a month', value: r2(clients), kind: 'number', ...(inputs.mode === 'meetings' ? { note: 'rounded to whole clients' } : {}) },
+      { key: 'clients', label: 'New clients a month', value: inputs.mode === 'meetings' ? clients : r2(clients), kind: 'number', ...(inputs.mode === 'meetings' ? { note: 'meetings × show rate × close rate, one decimal' } : {}) },
     ],
     volume: [
       { key: 'inboxes', label: 'Inboxes needed', value: ceil(inboxes), kind: 'number', note: `emails ÷ ${a('emailsPerInbox')} a month` },
@@ -140,7 +149,7 @@ export function priceCalc(raw: Partial<CalcInputs>, averages: CalcAverage[]): Ca
       { key: 'perEmail', label: 'Cost per email sent', value: Math.round(perEmail * 10_000) / 10_000, kind: 'money', note: 'inbox price ÷ emails per inbox + list and verification' },
     ],
     dulcy: [
-      { key: 'cost', label: 'Dulcy cost a month', value: r2(cost), kind: 'money', note: `sending ${r2(sendCost)} + reply handling ${r2(replyCost)} + domains ${r2(domainCost)}` },
+      { key: 'cost', label: 'Dulcy cost a month', value: r2(cost), kind: 'money', note: replyUnknown ? `sending ${r2(sendCost)} + domains ${r2(domainCost)}; reply handling UNKNOWN (${replyUnknown}), not in this cost` : `sending ${r2(sendCost)} + reply handling ${r2(replyCost)} (${Math.round(replies)} replies × Echo's cost per reply) + domains ${r2(domainCost)}` },
       { key: 'margin', label: 'Dulcy margin', value: margin, kind: 'pct', note: 'by emails a month: 70% up to 50k, then 60 / 55 / 50 / 40 / 35%' },
       { key: 'price', label: "Dulcy's price", value: r2(price), kind: 'money', note: 'cost ÷ (1 − margin)' },
       { key: 'take', label: 'What Dulcy makes a month', value: r2(take), kind: 'money', note: 'price − cost' },
@@ -166,10 +175,12 @@ export const MIN_SAMPLE = 5;
 /**
  * The averages: live where the engine has enough of its own data, else the sheet's default. Pure.
  * email: all clients' campaigns (Airtable Campaigns: sent, replies, interested, meetings booked);
- * sales: Dulcy's own Sales Data (show = showed of past calls, qualified of shows, signed of qualified);
+ * sales: Dulcy's own Sales Data (show = showed of past calls, close = signed of shows);
  * inboxPrice: Dulcy's Cheap Inboxes price (RULES 2026-11-28), when given.
+ * replyCost: Echo's measured AI cost per reply handled (replyCost.ts); without it (or while it is UNKNOWN) the
+ * reply-handling line is UNKNOWN and left out of Dulcy's cost, never a made-up price.
  */
-export function calcAverages(email: EmailTotals | null, sales: SalesTotals | null, inboxPrice?: number): CalcAverage[] {
+export function calcAverages(email: EmailTotals | null, sales: SalesTotals | null, inboxPrice?: number, replyCost?: { value: number | null; unknown: string; note: string }): CalcAverage[] {
   const pctTxt = (x: number) => `${Math.round(x * 1000) / 10}%`;
   const out = new Map<AvgKey, CalcAverage>();
   const put = (key: AvgKey, value: number, source: AvgSource, note: string) => out.set(key, { key, ...LABEL[key], value, source, note });
@@ -182,9 +193,13 @@ export function calcAverages(email: EmailTotals | null, sales: SalesTotals | nul
   if (email && email.replies >= MIN_SAMPLE && email.interested > 0) put('interestedRate', Math.min(1, email.interested / email.replies), 'live', `${email.interested} interested of ${email.replies} replies`);
   if (email && email.interested >= MIN_SAMPLE && email.booked > 0) put('bookedRate', Math.min(1, email.booked / email.interested), 'live', `${email.booked} meetings of ${email.interested} interested`);
   if (sales && sales.pastCalls >= MIN_SAMPLE) put('showRate', sales.showed / sales.pastCalls, 'live', `${sales.showed} of ${sales.pastCalls} past calls showed (Dulcy's own, last ${sales.days} days)`);
-  if (sales && sales.showed >= MIN_SAMPLE) put('qualifiedRate', sales.qualified / sales.showed, 'live', `${sales.qualified} of ${sales.showed} shows qualified`);
-  if (sales && sales.qualified >= MIN_SAMPLE) put('closeRate', Math.min(1, sales.signed / sales.qualified), 'live', `${sales.signed} of ${sales.qualified} qualified signed`);
+  if (sales && sales.showed >= MIN_SAMPLE) put('closeRate', Math.min(1, sales.signed / sales.showed), 'live', `${sales.signed} of ${sales.showed} shows signed`);
   if (inboxPrice !== undefined && inboxPrice > 0) put('inboxPrice', inboxPrice, 'live', "Dulcy's Cheap Inboxes price (RULES 2026-11-28)");
+  if (replyCost && replyCost.value !== null && !replyCost.unknown) put('replyHandling', replyCost.value, 'live', replyCost.note);
+  else {
+    const why = replyCost?.unknown || 'Echo\'s AI cost per reply is not measured yet';
+    out.set('replyHandling', { key: 'replyHandling', ...LABEL.replyHandling, value: 0, source: 'default', note: `UNKNOWN: ${why}`, unknown: why });
+  }
   return AVG_ORDER.map((k) => out.get(k)!);
 }
 /** The owner's own change to an average (typed on the screen) replaces it for that view only. Pure. */
@@ -192,7 +207,8 @@ export function withOverrides(avgs: CalcAverage[], over: Record<string, unknown>
   return avgs.map((x) => {
     const v = Number(over[x.key]);
     const ok = Number.isFinite(v) && v >= 0 && (x.kind === 'pct' ? v <= 1 : v <= 1_000_000) && !(x.key === 'emailsPerInbox' && v === 0);
-    return ok && over[x.key] !== '' && over[x.key] !== null && over[x.key] !== undefined ? { ...x, value: v, source: 'changed' as const, note: `changed here (was ${x.source === 'live' ? 'live' : 'the default'} ${x.kind === 'pct' ? `${Math.round(x.value * 1000) / 10}%` : x.value})` } : x;
+    const was = x.unknown ? 'UNKNOWN' : `${x.source === 'live' ? 'live' : 'the default'} ${x.kind === 'pct' ? `${Math.round(x.value * 1000) / 10}%` : x.value}`;
+    return ok && over[x.key] !== '' && over[x.key] !== null && over[x.key] !== undefined ? { ...x, value: v, source: 'changed' as const, unknown: undefined, note: `changed here (was ${was})` } : x;
   });
 }
 
@@ -201,7 +217,7 @@ export function salesTotalsOf(deals: Pick<Deal, 'salesRec' | 'callDate' | 'airta
   const from = new Date(Date.parse(`${today}T12:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
   const past = deals.filter((d) => d.salesRec && d.callDate && d.callDate >= from && d.callDate < today && d.airtableStage !== 'Canceled');
   const showed = past.filter((d) => d.stages.showed), qualified = showed.filter((d) => d.stages.qualified);
-  return { pastCalls: past.length, showed: showed.length, qualified: qualified.length, signed: qualified.filter((d) => d.stages.signed).length, days };
+  return { pastCalls: past.length, showed: showed.length, qualified: qualified.length, signed: showed.filter((d) => d.stages.signed).length, days };
 }
 /** Dulcy's price per inbox a month (RULES 2026-11-28: Cheap Inboxes discount). The sheet's line used $2.875. */
 export const DULCY_INBOX_PRICE = 2.5;
@@ -209,11 +225,14 @@ export const DULCY_INBOX_PRICE = 2.5;
 /** GET/POST /sales/pricing: the calculator with the engine's averages (campaigns + Sales Data), the owner's inputs and changes. */
 export async function calculatorView(x: {
   at: Pick<HqAirtable, 'list'>; db: Db; deals: Deal[]; today: string; body?: { inputs?: Partial<CalcInputs>; averages?: Record<string, unknown> };
+  /** Claude prices (engine config) for Echo's cost per reply; missing = that cost is UNKNOWN. */
+  prices?: Config['claudePrices'];
 }): Promise<CalcResult & { readAt: string; emailError: string }> {
   let email: EmailTotals | null = null; let emailError = '';
   try { email = emailTotalsOf(buildRows(await cachedCampaigns(x.at, x.db))); }
   catch (e) { emailError = String((e as Error).message ?? e).slice(0, 200); }
-  const avgs = withOverrides(calcAverages(email, salesTotalsOf(x.deals, x.today), DULCY_INBOX_PRICE), x.body?.averages ?? {});
+  const reply = await echoReplyCost(x.db, x.prices ?? {}).catch((e) => ({ value: null, unknown: `Echo's usage could not be read (${String((e as Error).message ?? e).slice(0, 120)})`, note: '' }));
+  const avgs = withOverrides(calcAverages(email, salesTotalsOf(x.deals, x.today), DULCY_INBOX_PRICE, reply), x.body?.averages ?? {});
   return { ...priceCalc(x.body?.inputs ?? {}, avgs), readAt: new Date().toISOString(), emailError };
 }
 

@@ -111,7 +111,10 @@ export interface Agreement {
   id: string; table: 'intake' | 'contract'; tool: 'Dulcy Sign' | 'SignWell' | 'PandaDoc' | 'Airtable';
   title: string; company: string; email: string; signer: string; state: AgreementState; review: string;
   created: string; sentAt: string; viewedAt: string; signedAt: string; clientSignedAt: string; forwardedAt: string;
-  url: string; reviewDoc: string; closeLead: string; wsIds: string[]; intakeIds: string[]; contractIds: string[]; error: string; test: boolean;
+  url: string; reviewDoc: string; closeLead: string;
+  /** Close opportunity id (oppo_…) on a Dulcy Sign contract, '' when none (2026-11-29: signed = Won in Close). */
+  closeOpp?: string;
+  wsIds: string[]; intakeIds: string[]; contractIds: string[]; error: string; test: boolean;
   /** Monthly value: the retainer, or the monthly tech fee on a pay-per-call deal. Owner only (cut for anyone else). */
   monthly: number | null; perCall: number | null; type: string; currency: string;
 }
@@ -149,7 +152,7 @@ export function contractAgreement(r: AirtableRecord): Agreement {
     id: r.id, table: 'contract', tool: 'Dulcy Sign', title: title || 'Contract', company: s(f[CF.company]), email, signer: s(f[CF.signer]),
     state: s(f[CF.done]) ? 'signed' : CONTRACT_STATE[status] ?? 'none', review: s(f[CF.review]),
     created: r.createdTime ?? '', sentAt: s(f[CF.sent]), viewedAt: s(f[CF.viewed]), signedAt: s(f[CF.done]), clientSignedAt: s(f[CF.clientSigned]), forwardedAt: '',
-    url: httpsOnly(s(f[CF.manage])), reviewDoc: httpsOnly(s(f[CF.reviewDoc])), closeLead: /^lead_[A-Za-z0-9]+$/.test(s(f[CF.closeLead])) ? s(f[CF.closeLead]) : '',
+    url: httpsOnly(s(f[CF.manage])), reviewDoc: httpsOnly(s(f[CF.reviewDoc])), closeLead: /^lead_[A-Za-z0-9]+$/.test(s(f[CF.closeLead])) ? s(f[CF.closeLead]) : '', closeOpp: /^oppo_[A-Za-z0-9]+$/.test(s(f[CF.closeOpp])) ? s(f[CF.closeOpp]) : '',
     wsIds: ids(f[CF.ws]), intakeIds: ids(f[CF.intake]), contractIds: [r.id], error: s(f[CF.error]).slice(0, 300),
     test: yes(f[CF.test]) || /^(qa only|test\b)|no legal effect/i.test(title) || /@example\.(invalid|com)$/.test(email),
     monthly: ppc ? n(f[CF.techFee]) : monthlyBilling ? n(f[CF.fee]) : null, perCall: ppc ? n(f[CF.callFee]) : null, type: s(f[CF.type]), currency: s(f[CF.currency]) || 'USD',

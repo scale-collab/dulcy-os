@@ -122,7 +122,7 @@ export const PHASE_CLS: Record<PhaseR9, string> = {
   building: 'border border-line bg-sunken text-fg-2', paused: 'bg-warn-soft text-warn', completed: 'border border-line bg-surface text-muted',
 };
 const PHASE_HELP_FALLBACK: Record<PhaseR9, string> = {
-  building: 'Not built yet.', ready: 'Built, not sending yet.', live: 'Sending.', finishing: 'Bulk done: only follow-ups left.', paused: 'Stopped before the end.', completed: 'Finished.',
+  building: 'Not built yet.', ready: 'Built, not sending yet.', live: 'Sending.', finishing: 'Past its launch-next-campaign day: only follow-ups left, spare inbox capacity.', paused: 'Stopped before the end.', completed: 'Finished.',
 };
 export function PhaseChip({ r, help, big }: { r: Pick<CampaignRowR2, 'phase' | 'phaseLabel'>; help?: string; big?: boolean }) {
   if (!r.phase) return null;

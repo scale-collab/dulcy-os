@@ -4,6 +4,8 @@
 // the emails, inboxes and domains it takes, what the client pays and makes, and what Dulcy makes.
 // Same look as the sheet: grey = averages (live from the engine's own data, or a fixed default),
 // regular = the live numbers worked out from them. Nothing here reads or names a sheet.
+// 2026-11-29 (Alex): new clients = meetings × show × close with one decimal (7 × 80% × 30% = 1.7); reply
+// handling = Echo's own measured AI cost per reply (Live), UNKNOWN until it is measured (never a made-up price).
 // engine/src/hq/pricingCalc.ts has the formulas.
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
@@ -18,7 +20,7 @@ const rateIn = (t: string) => { const x = Number(t.replace(/[%\s]/g, '')); retur
 const pctOut = (x: number) => String(Math.round(x * 1000) / 10);
 const SOURCE: Record<CalcAverage['source'], { word: string; tone: 'good' | 'plain' | 'info' }> = { live: { word: 'Live', tone: 'good' }, default: { word: 'Default', tone: 'plain' }, changed: { word: 'Changed', tone: 'info' } };
 /** Which average sits under which funnel step. */
-const STEP_RATE: Record<string, string> = { opened: 'openRate', replies: 'replyRate', interested: 'interestedRate', meetings: 'bookedRate', shows: 'showRate', qualified: 'qualifiedRate', clients: 'closeRate' };
+const STEP_RATE: Record<string, string> = { opened: 'openRate', replies: 'replyRate', interested: 'interestedRate', meetings: 'bookedRate', shows: 'showRate', clients: 'closeRate' };
 
 type Fields = { mode: 'meetings' | 'clients'; amount: string; costPerService: string; ltvMonths: string; businessNetRate: string; ownerTakeRate: string };
 const START: Fields = { mode: 'meetings', amount: '7', costPerService: '1338', ltvMonths: '12', businessNetRate: '60', ownerTakeRate: '30' };
@@ -128,12 +130,12 @@ export default function SalesPricing() {
             {r.averages.map((a) => (
               <li key={a.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 sm:flex-nowrap sm:px-5">
                 <label htmlFor={`avg-${a.key}`} className="min-w-0 flex-1 basis-full sm:basis-0">
-                  <span className="flex flex-wrap items-center gap-1.5 text-[15px] text-fg-2">{a.label}<Pill tone={SOURCE[a.source].tone}>{SOURCE[a.source].word}</Pill></span>
+                  <span className="flex flex-wrap items-center gap-1.5 text-[15px] text-fg-2">{a.label}{a.unknown ? <Pill tone="warn">UNKNOWN</Pill> : <Pill tone={SOURCE[a.source].tone}>{SOURCE[a.source].word}</Pill>}</span>
                   <span className="block text-xs leading-snug text-muted">{a.note}</span>
                 </label>
                 <span className="relative ml-auto shrink-0">
                   {a.kind === 'money' && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">$</span>}
-                  <input id={`avg-${a.key}`} inputMode="decimal" value={avg[a.key] ?? (a.kind === 'pct' ? pctOut(a.value) : String(a.value))} onChange={(e) => setA(a.key, e.target.value)}
+                  <input id={`avg-${a.key}`} inputMode="decimal" placeholder={a.unknown ? '?' : undefined} value={avg[a.key] ?? (a.unknown ? '' : a.kind === 'pct' ? pctOut(a.value) : String(a.value))} onChange={(e) => setA(a.key, e.target.value)}
                     className={cx('tabular min-h-10 w-28 rounded-xl border border-line bg-surface/70 px-3 text-right text-[15px] text-muted outline-none focus:border-accent focus:text-fg focus:ring-4 focus:ring-accent-soft', a.kind === 'money' && 'pl-6', a.kind === 'pct' && 'pr-7')} />
                   {a.kind === 'pct' && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted">%</span>}
                 </span>

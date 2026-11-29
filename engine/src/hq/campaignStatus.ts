@@ -2,10 +2,11 @@
 // facts worked out from the real data, never guessed. All pure (no reads).
 //   - phaseOf: ONE status per campaign row (Building · Ready to launch · Live · Paused · Finishing · Completed).
 //     "100% done campaigns still say Build Ready": the old Workflow Stage is often left on Build Ready after a
-//     campaign goes live, so the status comes from Campaign Status + progress + the bulk-done date instead.
-//   - bulkDoneBy: the date by which the BULK of the scheduled emails is sent (90% of leads x steps), from the
-//     campaign's own schedule (daily cap, new leads a day, days between emails, sending days). UNKNOWN (null)
-//     when a number it needs is missing.
+//     campaign goes live, so the status comes from Campaign Status + the "launch next campaign by" date instead.
+//   - launchNextBy (Alex 2026-11-29, replaces round 9's 90% "bulk done by"): the first day the campaign's
+//     scheduled emails fall below its full daily volume (inboxes' daily limits / max emails a day), simulated
+//     day by day from its own settings: the day the next campaign must be launched. UNKNOWN (null) when a
+//     number it needs is missing.
 //   - nextPlanText: "Next campaign: being planned / building / live since 11/28" (the next-campaign plan in words).
 //   - variantRead: Atlas's one line on which variant leads, with the sample size caveat.
 //   - inboxCap: the inbox cap the old Campaign Center showed (campaign/rules.ts inboxTarget).
@@ -24,35 +25,37 @@ export const PHASE_HELP: Record<Phase, string> = {
   building: 'Not built yet: the list, copy, client approval or the EmailBison build is still in progress.',
   ready: 'Built in EmailBison as a draft, not sending yet. Launch starts it.',
   live: 'Sending: new leads are still getting their first email.',
-  finishing: 'The bulk of sending is done (every lead had email 1, or the bulk-done date has passed): only follow-ups are left.',
+  finishing: 'Past its "launch next campaign by" day: no new leads left, only follow-ups, and the inboxes have spare capacity for the next campaign.',
   paused: 'Stopped before the end (Inactive): nothing is sending.',
   completed: 'Finished: nothing left to send (Completed in EmailBison, or Inactive after every lead was contacted).',
 };
 /** Progress (leads contacted ÷ leads) from which every lead counts as having had email 1 (shown as 100%). */
 export const FIRST_EMAIL_DONE = 0.995;
-export interface PhaseInput { status: string; stage: string; progress: number; bulk?: Pick<BulkDone, 'date' | 'done'> | null; today: string }
+export interface PhaseInput { status: string; stage: string; progress: number; launchBy?: Pick<LaunchBy, 'date'> | null; today: string }
 /** The status of one campaign. Pure. */
 export function phaseOf(c: PhaseInput): Phase {
   const p = c.progress > 1 ? c.progress / 100 : c.progress;
   if (c.status === 'Completed') return 'completed';
   if (c.status === 'Inactive') return p >= FIRST_EMAIL_DONE ? 'completed' : 'paused';
-  // 99.5%+ of the leads contacted reads "100%" on screen: every lead has had email 1.
-  if (c.status === 'Active') return p >= FIRST_EMAIL_DONE || !!c.bulk?.done || (!!c.bulk?.date && c.bulk.date <= c.today) ? 'finishing' : 'live';
+  // Finishing = on or past the "launch next campaign by" day (Alex 2026-11-29: the same date). Only when that
+  // date is UNKNOWN: 99.5%+ of the leads contacted (reads "100%" on screen: every lead has had email 1).
+  if (c.status === 'Active') {
+    const d = c.launchBy?.date;
+    return (d ? d <= c.today : p >= FIRST_EMAIL_DONE) ? 'finishing' : 'live';
+  }
   if (c.status === 'Uploaded' || c.stage === 'Launch Ready') return 'ready';
   return 'building';
 }
 
-// ---------- bulk done by ----------
-/** Share of the planned emails (leads x steps) that counts as "the bulk" (Alex: "when the bulk of sending stops, not the last stray follow-up"). */
-export const BULK_SHARE = 0.9;
+// ---------- launch the next campaign by ----------
 export const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
-export interface BulkInput {
+export interface LaunchInput {
   totalLeads: number; contacted: number; sent: number;
   /** Email steps in the sequence (1-4); 0 = unknown. */
   steps: number;
   /** Days between emails (the campaign's setting; default 2, RULES 2026-11-18). */
   daysBetween: number;
-  /** Emails a day the campaign can send (max emails per day, lowered to inboxes x daily limit); 0 = unknown. */
+  /** The campaign's full daily volume: min(sum of its inboxes' daily limits, max emails per day); 0 = unknown. */
   perDay: number;
   /** New leads a day (max new leads per day); 0 = 80% of perDay (RULES 2026-11-23). */
   newPerDay: number;
@@ -62,17 +65,21 @@ export interface BulkInput {
   start: string;
   /** Today (YYYY-MM-DD, New York). */
   today: string;
+  /** How the daily volume was found, for the basis line (e.g. "50 inboxes' daily limits"). */
+  perDayFrom?: string;
 }
-export interface BulkDone {
-  /** YYYY-MM-DD the bulk is (or was planned to be) sent by; null = UNKNOWN or already done. */
+export interface LaunchBy {
+  /** YYYY-MM-DD: the FIRST sending day whose scheduled emails fall below the full daily volume; null = UNKNOWN. */
   date: string | null;
-  /** true = 90%+ of the planned emails are already sent. */
-  done: boolean;
+  /** true = that day is today (or already passed): the inboxes have spare capacity now. */
+  now: boolean;
   /** Why there is no date (UNKNOWN), or '' when there is one. */
   unknown: string;
   /** The numbers it used, in words. */
   basis: string;
 }
+/** The one-line hint under "Launch next campaign by <date>" (Alex 2026-11-29). */
+export const LAUNCH_HINT = 'after this day the inboxes have spare capacity';
 const DAY_MS = 86_400_000;
 const isDay = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x);
 const dayNum = (d: string) => Math.floor(Date.parse(`${d}T12:00:00Z`) / DAY_MS);
@@ -88,35 +95,37 @@ export function daysLine(days: boolean[]): string {
 }
 
 /**
- * When the bulk (90%) of a campaign's emails is sent. Pure. A day-by-day plan of what EmailBison sends:
+ * When to launch the NEXT campaign (Alex 2026-11-29: "10,000 leads, 50 inboxes, 3-step sequence = 30,000
+ * emails; 50 inboxes ≈ 750 emails a day; the day that full daily volume no longer sends is when the next
+ * campaign needs to be launched, while the old one finishes and the accounts switch over"). Pure.
+ * A day-by-day plan of what EmailBison sends from the campaign's own settings: each sending day the
  * follow-ups that are due go first, then new leads (up to the new-leads cap) with what is left of the daily
- * cap; each lead's next email is due "days between emails" later and goes out on the next sending day.
- * Replies, bounces and unsubscribes (which end a lead's sequence early) are not counted, so the real date
- * can only be the same or earlier. For a campaign already sending it plans from today: leads not contacted
- * yet, plus the follow-ups still owed to contacted leads (leads x steps − sent), spread over the next
- * (steps − 1) x days-between days.
+ * volume; each lead's next email is due "days between emails" later and goes out on the next sending day.
+ * The answer is the FIRST sending day on which no new leads are left and the scheduled emails are below the
+ * full daily volume (the start-up days, when only the new-leads cap holds the volume down, do not count).
+ * Replies, bounces and unsubscribes end some sequences early, so the real day can only be the same or
+ * earlier. A campaign already sending is planned from today: leads not contacted yet, plus the follow-ups
+ * still owed to contacted leads (leads x steps − sent), spread over the next (steps − 1) x days-between days.
  */
-export function bulkDoneBy(x: BulkInput): BulkDone {
-  const unknown = (why: string): BulkDone => ({ date: null, done: false, unknown: why, basis: '' });
+export function launchNextBy(x: LaunchInput): LaunchBy {
+  const unknown = (why: string): LaunchBy => ({ date: null, now: false, unknown: why, basis: '' });
   if (!(x.totalLeads > 0)) return unknown('the total leads are not known');
   if (!(x.steps > 0)) return unknown('the number of emails in the sequence is not known');
-  if (!(x.perDay > 0)) return unknown('the daily sending limit is not known (no max emails per day and no inboxes)');
+  if (!(x.perDay > 0)) return unknown('the daily sending volume is not known (no inboxes with a daily limit and no max emails per day)');
   if (!x.days.some(Boolean)) return unknown('no sending days are ticked');
+  if (!isDay(x.today)) return unknown('today is not known');
   const gap = Math.max(1, Math.round(x.daysBetween) || 2);
   const cap = Math.floor(x.perDay);
   const newCap = Math.max(1, Math.min(cap, Math.floor(x.newPerDay > 0 ? x.newPerDay : cap * 0.8)));
   const total = x.totalLeads * x.steps;
-  const target = Math.ceil(total * BULK_SHARE);
-  const basis = `${fmt(x.totalLeads)} leads × ${x.steps} email${x.steps === 1 ? '' : 's'}, up to ${fmt(cap)} emails a day (${fmt(newCap)} new leads a day), ${gap} day${gap === 1 ? '' : 's'} between emails, ${daysLine(x.days)}`;
-  if (x.sent >= target) return { date: null, done: true, unknown: '', basis };
-  if (!isDay(x.today)) return unknown('today is not known');
+  const basis = `${fmt(x.totalLeads)} leads × ${x.steps} email${x.steps === 1 ? '' : 's'} = ${fmt(total)} emails; full volume ${fmt(cap)} emails a day${x.perDayFrom ? ` (${x.perDayFrom})` : ''}, ${fmt(newCap)} new leads a day, ${gap} day${gap === 1 ? '' : 's'} between emails, ${daysLine(x.days)}`;
   const started = x.sent > 0 || x.contacted > 0;
   if (!started && !isDay(x.start.slice(0, 10))) return unknown('it has not started and has no start or launch date');
-  const from = started ? dayNum(x.today) : Math.max(dayNum(x.start.slice(0, 10)), dayNum(x.today));
+  const today = dayNum(x.today);
+  const from = started ? today : Math.max(dayNum(x.start.slice(0, 10)), today);
   // The queue of emails due: { due day, step it is, count }.
   const queue: { due: number; step: number; count: number }[] = [];
   let fresh = Math.max(0, x.totalLeads - x.contacted);
-  let done = x.sent;
   if (started) {
     const owed = Math.max(0, x.contacted * x.steps - x.sent);
     const span = Math.max(1, (x.steps - 1) * gap);
@@ -129,13 +138,14 @@ export function bulkDoneBy(x: BulkInput): BulkDone {
     for (const q of queue) {
       if (q.due > t || room <= 0 || q.count <= 0) continue;
       const take = Math.min(q.count, room);
-      q.count -= take; room -= take; done += take;
+      q.count -= take; room -= take;
       if (q.step < x.steps) queue.push({ due: t + gap, step: q.step + 1, count: take });
     }
     for (let i = queue.length - 1; i >= 0; i--) if (queue[i].count <= 1e-9) queue.splice(i, 1);
     const add = Math.min(fresh, newCap, Math.max(0, Math.floor(room)));
-    if (add > 0) { fresh -= add; done += add; if (x.steps > 1) queue.push({ due: t + gap, step: 2, count: add }); }
-    if (done >= target - 1e-6) return { date: dayStr(t), done: false, unknown: '', basis };
+    if (add > 0) { fresh -= add; room -= add; if (x.steps > 1) queue.push({ due: t + gap, step: 2, count: add }); }
+    // Below the full volume with no new leads left: from this day on the inboxes have spare capacity.
+    if (fresh <= 0 && room > 1e-6) return { date: dayStr(t), now: t <= today, unknown: '', basis };
   }
   return unknown('the plan runs past two years');
 }

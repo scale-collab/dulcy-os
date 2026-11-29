@@ -3,8 +3,10 @@
 // show rate, close rate, days to close, this period vs the previous one, and every year in a table.
 // Reading Close is a background engine job started by a button, never on page load. Nothing read = no
 // number (UNKNOWN), never a guess. Calendly's own history is not read by the engine: UNKNOWN.
-// Under it: "Mark past deals Won" (Cole, you confirm): deals Won in Close or signed in HQ that Sales Data
-// does not have as Won. Ticking and pressing writes only the four Won fields of those Sales Data rows.
+// Under it: "Mark past deals Won" (Cole, you confirm). Since 2026-11-29 (Alex: signed contract = Won in Close
+// and Airtable, always the same) it is the catch-up that makes both sides match: deals Won on one side only.
+// Ticking and pressing sets Won on the missing side: the four Won fields of the Sales Data row, and / or the
+// Close opportunity's status (checked again in Close first). New signings are done by the engine itself.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import { Avatar, Button, Card, cx, ErrorBox, PageSkeleton, Pill, SectionHeader, timeAgo } from '../../ui';
@@ -103,7 +105,8 @@ function Years({ years }: { years: HistSide[] }) {
   );
 }
 
-/** Cole's list of past deals to mark Won; you tick them and confirm. Writes only Sales Data's Won fields. */
+const SIDE: Record<WonCandidate['side'], string> = { airtable: 'Sales Data', close: 'Close', both: 'Close + Sales Data' };
+/** Cole's list of deals Won on one side only; you tick them and confirm. Sets Won on the missing side. */
 function BulkWon({ onDone }: { onDone: () => void }) {
   const [list, setList] = useState<WonCandidate[] | null>(null);
   const [error, setError] = useState('');
@@ -116,11 +119,11 @@ function BulkWon({ onDone }: { onDone: () => void }) {
   useEffect(load, [load]);
   const ok = (list ?? []).filter((c) => !c.blocked);
   const blocked = (list ?? []).filter((c) => c.blocked);
-  const ids = ok.filter((c) => pick[c.recordId]).map((c) => c.recordId);
+  const ids = ok.filter((c) => pick[c.key]).map((c) => c.key);
   const mark = () => {
     setBusy(true); setMsg('');
     api<{ marked: { recordId: string }[]; refused: { why: string }[]; failed: { why: string }[] }>('/sales/won-bulk', { body: { ids, confirm: true } })
-      .then((r) => { setMsg(`${r.marked.length} marked Won in Sales Data${r.refused.length ? `, ${r.refused.length} not marked (${r.refused[0].why})` : ''}${r.failed.length ? `, ${r.failed.length} failed (${r.failed[0].why})` : ''}.`); setPick({}); setConfirm(false); load(); onDone(); })
+      .then((r) => { setMsg(`${r.marked.length} marked Won${r.refused.length ? `, ${r.refused.length} not marked (${r.refused[0].why})` : ''}${r.failed.length ? `, ${r.failed.length} failed (${r.failed[0].why})` : ''}.`); setPick({}); setConfirm(false); load(); onDone(); })
       .catch((e) => setMsg(e.message)).finally(() => setBusy(false));
   };
   if (error && !list) return <ErrorBox error={error} retry={load} />;
@@ -130,8 +133,8 @@ function BulkWon({ onDone }: { onDone: () => void }) {
       <div className="flex items-start gap-3 px-4 py-3.5 sm:px-5">
         <Avatar name="Cole" size="sm" className="mt-0.5" />
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold text-fg">{ok.length ? `${ok.length} past deal${ok.length === 1 ? ' is' : 's are'} won but not marked Won in Sales Data` : 'Every won deal is marked Won in Sales Data'}</div>
-          <div className="text-sm text-fg-2">{ok.length ? 'Tick the ones that really are won, then confirm. Only Stage, Deal Closed?, Deal Closed Date and an empty Offer Amount change; Close is not touched.' : blocked.length ? `${blocked.length} won in Close have no single Sales Data row (below).` : 'Nothing to do.'}</div>
+          <div className="text-[15px] font-semibold text-fg">{ok.length ? `${ok.length} deal${ok.length === 1 ? ' is' : 's are'} Won on one side only (Close or Sales Data)` : 'Close and Sales Data match: every won deal is Won on both'}</div>
+          <div className="text-sm text-fg-2">{ok.length ? 'Tick the ones that really are won, then confirm. Won is set on the side that is missing it: in Sales Data only Stage, Deal Closed?, Deal Closed Date and an empty Offer Amount; in Close only the opportunity\'s status (checked in Close again first).' : blocked.length ? `${blocked.length} not clear which record (below).` : 'Nothing to do. New signed contracts are marked Won on both sides by the engine.'}</div>
         </div>
         {(ok.length > 0 || blocked.length > 0) && <Button onClick={() => setOpen(!open)} className="min-h-10 shrink-0 px-3 text-sm">{open ? 'Hide' : 'Show'}</Button>}
       </div>
@@ -140,16 +143,17 @@ function BulkWon({ onDone }: { onDone: () => void }) {
           {ok.length > 0 && (
             <ul className="divide-y divide-line border-t border-line">
               <li className="flex items-center gap-3 px-4 py-2 sm:px-5">
-                <label className="flex min-h-10 items-center gap-2 text-sm font-semibold text-fg-2"><input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={ids.length === ok.length} onChange={(e) => setPick(Object.fromEntries(ok.map((c) => [c.recordId, e.target.checked])))} />Tick all {ok.length}</label>
+                <label className="flex min-h-10 items-center gap-2 text-sm font-semibold text-fg-2"><input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={ids.length === ok.length} onChange={(e) => setPick(Object.fromEntries(ok.map((c) => [c.key, e.target.checked])))} />Tick all {ok.length}</label>
               </li>
               {ok.map((c) => (
-                <li key={c.recordId} className="px-4 py-2.5 sm:px-5">
+                <li key={c.key} className="px-4 py-2.5 sm:px-5">
                   <label className="flex cursor-pointer items-start gap-3">
-                    <input type="checkbox" className="mt-1 h-5 w-5 shrink-0 accent-[var(--accent)]" checked={!!pick[c.recordId]} onChange={(e) => setPick({ ...pick, [c.recordId]: e.target.checked })} />
+                    <input type="checkbox" className="mt-1 h-5 w-5 shrink-0 accent-[var(--accent)]" checked={!!pick[c.key]} onChange={(e) => setPick({ ...pick, [c.key]: e.target.checked })} />
                     <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-1.5"><span className="break-words text-[15px] font-medium text-fg">{c.label}</span><Pill tone={c.source === 'close' ? 'good' : 'info'}>{c.source === 'close' ? 'Won in Close' : 'Signed in HQ'}</Pill>{c.wonDay && <span className="text-xs text-muted">{slashDate(c.wonDay)}</span>}</span>
+                      <span className="flex flex-wrap items-center gap-1.5"><span className="break-words text-[15px] font-medium text-fg">{c.label}</span><Pill tone={c.source === 'close' ? 'good' : 'info'}>{c.source === 'close' ? 'Won in Close' : c.source === 'signed' ? 'Signed in HQ' : 'Won in Sales Data'}</Pill><Pill tone="accent">Sets Won in {SIDE[c.side]}</Pill>{c.wonDay && <span className="text-xs text-muted">{slashDate(c.wonDay)}</span>}</span>
                       <span className="block break-words text-xs text-muted">{c.why}</span>
-                      <span className="block break-words text-xs text-fg-2">{c.changes.map((x) => `${x.field}: ${x.from || 'empty'} → ${x.to}`).join(' · ')}</span>
+                      {c.changes.length > 0 && <span className="block break-words text-xs text-fg-2">{c.changes.map((x) => `${x.field}: ${x.from || 'empty'} → ${x.to}`).join(' · ')}</span>}
+                      {c.side !== 'airtable' && <span className="block break-words text-xs text-fg-2">Close: the opportunity's status → Won</span>}
                     </span>
                   </label>
                 </li>
@@ -158,16 +162,16 @@ function BulkWon({ onDone }: { onDone: () => void }) {
           )}
           {blocked.length > 0 && (
             <div className="border-t border-line px-4 py-3 text-sm sm:px-5">
-              <div className="font-semibold text-fg">{blocked.length} won in Close with no single Sales Data row</div>
-              <ul className="mt-1 space-y-1 text-xs text-muted">{blocked.slice(0, 8).map((c) => <li key={c.oppId} className="break-words"><span className="font-medium text-fg-2">{c.label}</span> · {c.blocked}</li>)}</ul>
-              <div className="mt-1 text-xs text-muted">Cole fixes the row first (the card under the goals has "Have Cole fix it").</div>
+              <div className="font-semibold text-fg">{blocked.length} won on one side, not clear which record on the other</div>
+              <ul className="mt-1 space-y-1 text-xs text-muted">{blocked.slice(0, 8).map((c) => <li key={c.key} className="break-words"><span className="font-medium text-fg-2">{c.label}</span> · {c.blocked}</li>)}</ul>
+              <div className="mt-1 text-xs text-muted">Cole fixes the record first (the card under the goals has "Have Cole fix it").</div>
             </div>
           )}
           {ok.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3 sm:px-5">
               {!confirm
                 ? <Button tone="accent" icon="check" disabled={!ids.length || busy} onClick={() => setConfirm(true)}>{ids.length ? `Mark ${ids.length} Won` : 'Tick deals to mark Won'}</Button>
-                : <><Button tone="accent" icon="check" disabled={busy} onClick={mark}>{busy ? 'Marking…' : `Yes, mark ${ids.length} Won in Sales Data`}</Button><Button onClick={() => setConfirm(false)} disabled={busy}>Cancel</Button></>}
+                : <><Button tone="accent" icon="check" disabled={busy} onClick={mark}>{busy ? 'Marking…' : `Yes, mark ${ids.length} Won (Close and Sales Data)`}</Button><Button onClick={() => setConfirm(false)} disabled={busy}>Cancel</Button></>}
               {ids.length > 25 && <span className="text-xs text-muted">25 at a time; press again for the rest.</span>}
             </div>
           )}

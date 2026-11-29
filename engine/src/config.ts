@@ -1,6 +1,12 @@
 // All settings come from environment variables (an .env file on the server).
 // Keys never live in Airtable or in job data.
 
+/** A price from the environment (dollars per million tokens); undefined when empty or not a number >= 0. */
+function price(v: string | undefined): number | undefined {
+  if (v === undefined || v.trim() === '') return undefined;
+  const x = Number(v);
+  return Number.isFinite(x) && x >= 0 ? x : undefined;
+}
 function num(name: string, fallback: number, env: NodeJS.ProcessEnv = process.env): number {
   const v = env[name];
   if (v === undefined || v === '') return fallback;
@@ -64,6 +70,12 @@ export interface Config {
   anthropicApiKey?: string;
   claudeModel: string;
   anthropicBaseUrl?: string;
+  /**
+   * Claude prices in US dollars per million tokens (Alex 2026-11-29: Echo's cost per reply in the pricing calculator).
+   * Never guessed: a missing one leaves the cost UNKNOWN and HQ names the env value to set:
+   * CLAUDE_PRICE_INPUT_PER_MTOK, CLAUDE_PRICE_OUTPUT_PER_MTOK, CLAUDE_PRICE_CACHE_READ_PER_MTOK, CLAUDE_PRICE_CACHE_WRITE_PER_MTOK.
+   */
+  claudePrices: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
   /** Repo knowledge (skills, rules, clients) mounted into the container. */
   knowledgeDir: string;
   /** Echo (inbox agent): run every N minutes (0 = off), look back N days, at most N drafts per run. */
@@ -404,6 +416,10 @@ export function loadConfig(env = process.env): Config {
     anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
     claudeModel: env.CLAUDE_MODEL || 'claude-opus-5-5',
     anthropicBaseUrl: env.ANTHROPIC_BASE_URL || undefined,
+    claudePrices: {
+      input: price(env.CLAUDE_PRICE_INPUT_PER_MTOK), output: price(env.CLAUDE_PRICE_OUTPUT_PER_MTOK),
+      cacheRead: price(env.CLAUDE_PRICE_CACHE_READ_PER_MTOK), cacheWrite: price(env.CLAUDE_PRICE_CACHE_WRITE_PER_MTOK),
+    },
     knowledgeDir: env.KNOWLEDGE_DIR || '/app/knowledge',
     seanEveryMin: num('SEAN_EVERY_MIN', 0, env),
     seanDays: num('SEAN_DAYS', 14, env),

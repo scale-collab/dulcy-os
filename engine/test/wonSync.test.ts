@@ -195,6 +195,8 @@ test('the stage end to end (JobContext): dry run reads only; in LIVE_STAGES it P
     if (q.pathname.endsWith(`/${SALES_T}`) && method === 'GET') return Response.json({ records: await f.at.list(SALES_T, '', q.searchParams.getAll('fields[]')) });
     if (q.pathname.endsWith(`/${SALES_T}`) && method === 'PATCH') { for (const r of body.records) await f.at.update(SALES_T, r.id, r.fields); return Response.json({ records: body.records }); }
     if (method === 'POST') return Response.json({ records: [{ id: 'recActivity0000001' }] });
+    // 2026-11-29: the signed-contract step reads HQ's sales source first (no signed contract here: nothing to do).
+    if (method === 'GET') return Response.json({ records: [] });
     return new Response('{}', { status: 404 });
   }) as typeof fetch;
   try {
@@ -202,6 +204,7 @@ test('the stage end to end (JobContext): dry run reads only; in LIVE_STAGES it P
     const q1 = await enqueue(db, { kind: 'sales.won_sync', recordId: 'sales-won_sync', input: {}, dryRun: true, maxAttempts: 2, deadlineMs: 60_000 });
     const dry = await STAGES['sales.won_sync'].run(new JobContext(db, base, q1.job));
     assert.deepEqual([dry.dryRun, dry.planned, dry.marked], [true, 1, 0]);
+    assert.deepEqual([(dry.signed as any).read, (dry.signed as any).error], [0, undefined], 'the signed-contract step ran first (nothing signed)');
     assert.ok(atCalls.every((c) => c.method === 'GET'), 'dry run: Airtable only read');
     await db.query(`UPDATE jobs SET status='succeeded' WHERE id=$1`, [q1.job.id]);
     const q2 = await enqueue(db, { kind: 'sales.won_sync', recordId: 'sales-won_sync', input: {}, dryRun: false, maxAttempts: 2, deadlineMs: 60_000 });

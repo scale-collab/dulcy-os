@@ -1,33 +1,34 @@
 // HQ round 9 (Alex 2026-11-29, hq/feedback-2026-11-29.md "Campaigns list" + "Campaign page"): one status per
-// campaign, the bulk-done date, the next-campaign line, Atlas's variant read, the inbox cap, the labelled
+// campaign, the launch-next-campaign-by date (2026-11-29: replaced the bulk-done date), the next-campaign line, Atlas's variant read, the inbox cap, the labelled
 // EmailBison IDs and the rich-text variables. Pure; no database.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bulkDoneBy, inboxCap, nextPlanText, phaseOf, PHASE_HELP, PHASE_LABEL, PHASE_ORDER, plainToRich, richToPlain, variantRead, type BulkInput } from '../src/hq/campaignStatus.js';
-import { bulkOf, factsOf, sendingOf, stepCountOf, type InboxLite } from '../src/hq/campaigns.js';
+import { inboxCap, LAUNCH_HINT, launchNextBy, nextPlanText, phaseOf, PHASE_HELP, PHASE_LABEL, PHASE_ORDER, plainToRich, richToPlain, variantRead, type LaunchInput } from '../src/hq/campaignStatus.js';
+import { factsOf, launchByOf, sendingOf, stepCountOf, type InboxLite } from '../src/hq/campaigns.js';
 import { bisonIdsOf } from '../src/hq/centerActions.js';
 import { CAMPAIGN_EDIT, checkEdits, variantRows } from '../src/hq/centerParity.js';
 import { CC } from '../src/agents/scribe.js';
 import { CAMPAIGN_FIELDS } from '../src/campaign/campaignFields.js';
 
 const WEEKDAYS = [true, true, true, true, true, false, false];
-const base = (o: Partial<BulkInput> = {}): BulkInput => ({
+const base = (o: Partial<LaunchInput> = {}): LaunchInput => ({
   totalLeads: 100, contacted: 0, sent: 0, steps: 1, daysBetween: 2, perDay: 50, newPerDay: 50, days: WEEKDAYS, start: '2026-11-30', today: '2026-11-29', ...o,
 });
 
 // ---------- one status per campaign ----------
-test('status: a 100% live campaign left on "Build Ready" reads Finishing, never Build Ready', () => {
+test('status: a live campaign left on "Build Ready" reads Live / Finishing from the launch-next-by day, never Build Ready', () => {
   const today = '2026-11-30';
-  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.9996, bulk: { date: '2026-11-30', done: false }, today }), 'finishing');
-  // "100%" on screen (99.96% contacted) is Finishing even before the bulk-done date.
-  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.9996, bulk: { date: '2026-12-02', done: false }, today }), 'finishing');
-  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.99, bulk: { date: '2026-12-02', done: false }, today }), 'live');
-  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 1, bulk: null, today }), 'finishing');
-  assert.equal(phaseOf({ status: 'Active', stage: 'Live', progress: 0.42, bulk: { date: null, done: true }, today }), 'finishing');
-  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.42, bulk: { date: '2026-12-09', done: false }, today }), 'live');
-  assert.equal(phaseOf({ status: 'Active', stage: 'Live', progress: 0.1, bulk: { date: null, done: false }, today }), 'live');
+  // Finishing = on or past the "launch next campaign by" day (Alex 2026-11-29: the same date).
+  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.9996, launchBy: { date: '2026-11-30' }, today }), 'finishing');
+  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.42, launchBy: { date: '2026-11-27' }, today }), 'finishing');
+  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.9996, launchBy: { date: '2026-12-02' }, today }), 'live', 'before the day: still Live');
+  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.42, launchBy: { date: '2026-12-09' }, today }), 'live');
+  // The date is UNKNOWN: 99.5%+ contacted ("100%" on screen) still reads Finishing.
+  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 1, launchBy: null, today }), 'finishing');
+  assert.equal(phaseOf({ status: 'Active', stage: 'Build Ready', progress: 0.99, launchBy: { date: null }, today }), 'live');
+  assert.equal(phaseOf({ status: 'Active', stage: 'Live', progress: 0.1, launchBy: { date: null }, today }), 'live');
   assert.equal(phaseOf({ status: 'Completed', stage: 'Live', progress: 0.7, today }), 'completed');
-  assert.equal(phaseOf({ status: 'Inactive', stage: 'Live', progress: 0.5, today }), 'paused');
+  assert.equal(phaseOf({ status: 'Inactive', stage: 'Live', progress: 0.5, launchBy: { date: '2026-11-01' }, today }), 'paused', 'Paused stays Paused');
   assert.equal(phaseOf({ status: 'Inactive', stage: 'Live', progress: 100, today }), 'completed');
   assert.equal(phaseOf({ status: 'Uploaded', stage: 'Build Ready', progress: 0, today }), 'ready');
   assert.equal(phaseOf({ status: 'Spintax Generated', stage: 'Launch Ready', progress: 0, today }), 'ready');
@@ -36,50 +37,58 @@ test('status: a 100% live campaign left on "Build Ready" reads Finishing, never 
   // Every status has a label and a plain-words explanation (the legend).
   for (const k of PHASE_ORDER) { assert.ok(PHASE_LABEL[k]); assert.ok(PHASE_HELP[k].length > 20); }
   assert.equal(PHASE_ORDER.length, 6);
+  assert.doesNotMatch(PHASE_HELP.finishing, /bulk/i);
 });
 
-// ---------- bulk done by ----------
-test('bulk done: one email, 50 a day, Mon-Fri: 90 of 100 sent on the 2nd day', () => {
-  const r = bulkDoneBy(base());
-  assert.equal(r.date, '2026-12-01');
-  assert.equal(r.done, false);
+// ---------- launch the next campaign by ----------
+test("launch next by: Alex's example (10,000 leads, 50 inboxes × 15 a day = 750, 3 emails = 30,000): the first day below 750", () => {
+  const r = launchNextBy({ ...base(), totalLeads: 10_000, steps: 3, perDay: 50 * 15, newPerDay: 0, start: '2026-12-07', perDayFrom: "50 inboxes' daily limits" });
+  // 30,000 ÷ 750 = 40 sending days; the 39th (Thu 1/28) is the first that cannot fill 750: the new leads ran out.
+  assert.equal(r.date, '2027-01-28');
+  assert.equal(r.now, false);
   assert.equal(r.unknown, '');
-  assert.match(r.basis, /100 leads × 1 email, up to 50 emails a day \(50 new leads a day\), 2 days between emails, Mon–Fri/);
+  assert.equal(r.basis, "10,000 leads × 3 emails = 30,000 emails; full volume 750 emails a day (50 inboxes' daily limits), 600 new leads a day, 2 days between emails, Mon–Fri");
+  assert.equal(LAUNCH_HINT, 'after this day the inboxes have spare capacity');
+  // Every sending day before it sends the full 750 (the start-up days, held down by the new-leads cap, do not count).
+  const before = launchNextBy({ ...base(), totalLeads: 10_000, steps: 3, perDay: 750, newPerDay: 750, start: '2026-12-07' });
+  assert.equal(before.date, '2027-01-27', 'no new-leads cap: the leads run out a day sooner');
+  const slow = launchNextBy({ ...base(), totalLeads: 10_000, steps: 3, perDay: 750, newPerDay: 250, start: '2026-12-07' });
+  assert.ok(slow.date! > r.date!, `250 new leads a day lasts longer (got ${slow.date})`);
 });
 
-test('bulk done: follow-ups go first and wait the days between emails', () => {
-  // 100 leads x 2 emails = 200, 90% = 180. Mon 50 new, Tue 50 new, Wed 50 follow-ups, Thu 50 follow-ups → 200 on Thu.
-  const r = bulkDoneBy(base({ steps: 2, perDay: 100, newPerDay: 50 }));
-  assert.equal(r.date, '2026-12-03');
+test('launch next by: small lists, weekends skipped, a launch date in the past plans from today', () => {
+  // 100 leads × 1 email, 50 a day: Mon 50, Tue 50, Wed nothing left → Wed.
+  assert.equal(launchNextBy(base({ start: '2026-11-30' })).date, '2026-12-02');
+  assert.equal(launchNextBy(base({ start: '2026-12-04' })).date, '2026-12-08', 'Fri 50, Mon 50, Tue below');
+  assert.equal(launchNextBy(base({ start: '2026-11-01', today: '2026-12-04' })).date, '2026-12-08');
+  // A list smaller than one day's volume: spare capacity from the first day.
+  const tiny = launchNextBy(base({ totalLeads: 30, start: '2026-11-30' }));
+  assert.equal(tiny.date, '2026-11-30');
+  // No new-leads cap set = 80% of the daily volume (RULES 2026-11-23).
+  assert.match(launchNextBy(base({ newPerDay: 0 })).basis, /, 40 new leads a day,/);
 });
 
-test('bulk done: weekends are skipped; a launch date in the past plans from today', () => {
-  assert.equal(bulkDoneBy(base({ start: '2026-12-04' })).date, '2026-12-07'); // Fri 50, Mon 50
-  assert.equal(bulkDoneBy(base({ start: '2026-11-01', today: '2026-12-04' })).date, '2026-12-07');
-  // No new-leads cap set = 80% of the daily cap (RULES 2026-11-23).
-  assert.match(bulkDoneBy(base({ newPerDay: 0 })).basis, /\(40 new leads a day\)/);
-});
-
-test('bulk done: a live campaign plans from today with what is still owed (rec82G3: 3,761 leads x 3, 9,884 sent)', () => {
-  const r = bulkDoneBy({ totalLeads: 3761, contacted: 3761, sent: 9884, steps: 3, daysBetween: 2, perDay: 1500, newPerDay: 500, days: WEEKDAYS, start: '2026-11-05T17:46:24.480Z', today: '2026-11-30' });
-  // 11,283 planned, 90% = 10,155; 1,399 follow-ups owed over the next 4 days: the first day passes 90%.
-  assert.equal(r.date, '2026-11-30');
-  // Half-way: still days to go, and a later date than the first sending day.
-  const mid = bulkDoneBy({ totalLeads: 3000, contacted: 1000, sent: 1500, steps: 3, daysBetween: 2, perDay: 300, newPerDay: 150, days: WEEKDAYS, start: '2026-11-20', today: '2026-11-30' });
+test('launch next by: a live campaign plans from today with what is still owed', () => {
+  // Every lead contacted, 5,000 follow-ups owed at 750 a day: 6 full days (Wed 12/30 … Wed 1/6), Thu 1/7 below.
+  const r = launchNextBy({ totalLeads: 10_000, contacted: 10_000, sent: 25_000, steps: 3, daysBetween: 2, perDay: 750, newPerDay: 600, days: WEEKDAYS, start: '2026-12-07', today: '2026-12-30' });
+  assert.equal(r.date, '2027-01-07');
+  // Nothing left to send: spare capacity today.
+  const over = launchNextBy({ totalLeads: 3761, contacted: 3761, sent: 11_283, steps: 3, daysBetween: 2, perDay: 1500, newPerDay: 500, days: WEEKDAYS, start: '2026-11-05T17:46:24.480Z', today: '2026-11-30' });
+  assert.deepEqual([over.date, over.now], ['2026-11-30', true]);
+  const mid = launchNextBy({ totalLeads: 3000, contacted: 1000, sent: 1500, steps: 3, daysBetween: 2, perDay: 300, newPerDay: 150, days: WEEKDAYS, start: '2026-11-20', today: '2026-11-30' });
   assert.ok(mid.date && mid.date > '2026-12-10', `got ${mid.date}`);
 });
 
-test('bulk done: already done, and UNKNOWN when a number is missing (never invented)', () => {
-  assert.deepEqual({ ...bulkDoneBy(base({ sent: 95, contacted: 100 })), basis: '' }, { date: null, done: true, unknown: '', basis: '' });
-  assert.match(bulkDoneBy(base({ steps: 0 })).unknown, /number of emails/);
-  assert.match(bulkDoneBy(base({ perDay: 0 })).unknown, /daily sending limit/);
-  assert.match(bulkDoneBy(base({ days: [false, false, false, false, false, false, false] })).unknown, /sending days/);
-  assert.match(bulkDoneBy(base({ totalLeads: 0 })).unknown, /total leads/);
-  assert.match(bulkDoneBy(base({ start: '' })).unknown, /no start or launch date/);
-  for (const r of [bulkDoneBy(base({ steps: 0 })), bulkDoneBy(base({ start: '' }))]) assert.equal(r.date, null);
+test('launch next by: UNKNOWN when a number is missing (never invented)', () => {
+  assert.match(launchNextBy(base({ steps: 0 })).unknown, /number of emails/);
+  assert.match(launchNextBy(base({ perDay: 0 })).unknown, /daily sending volume/);
+  assert.match(launchNextBy(base({ days: [false, false, false, false, false, false, false] })).unknown, /sending days/);
+  assert.match(launchNextBy(base({ totalLeads: 0 })).unknown, /total leads/);
+  assert.match(launchNextBy(base({ start: '' })).unknown, /no start or launch date/);
+  for (const r of [launchNextBy(base({ steps: 0 })), launchNextBy(base({ start: '' }))]) assert.equal(r.date, null);
 });
 
-test('bulk done from a Campaigns record: steps from the variant counts, cap lowered to the inboxes', () => {
+test('launch next by from a Campaigns record: steps from the variant counts, volume = the inboxes\' daily limits', () => {
   const f: Record<string, unknown> = {
     fldSsb4QjS9UyvKhj: 'X', fldZABZwE9SmnwMv3: 'Active', fldbYOfqWk4KrNgfz: 100, fld8nKHhBCV8UFm0G: 0, fldDmaS8NZF3j0ZBY: 0,
     fld0PxY90RaShLgvw: 500, fldPRrn97ehpYGomi: 500, fldbX8yCSVIhfJ6v7: { name: '2' }, fldZGNVkmKEzcq4yj: '2026-11-30',
@@ -92,11 +101,12 @@ test('bulk done from a Campaigns record: steps from the variant counts, cap lowe
   const c = factsOf({ id: 'recC0000000000001', createdTime: '', fields: f } as any);
   const inbox = (dailyLimit: number): InboxLite => ({ status: 'healthy', warmupOff: false, email: 'a@x.com', dailyLimit, warmupLimit: null, warmup: null, score: null });
   const inboxes = new Map([['recA0000000000001', inbox(25)], ['recA0000000000002', inbox(25)]]);
-  const r = bulkOf(c, Date.parse('2026-11-29T15:00:00Z'), inboxes);
-  assert.match(r.basis, /100 leads × 2 emails, up to 50 emails a day/);
-  assert.equal(r.date, '2026-12-03');
+  const r = launchByOf(c, Date.parse('2026-11-29T15:00:00Z'), inboxes);
+  assert.match(r.basis, /100 leads × 2 emails = 200 emails; full volume 50 emails a day \(2 inboxes' daily limits\)/);
+  // 2 inboxes × 25 = 50 a day: Mon 50 new, Tue 50 new, Wed 50 follow-ups, Thu 50 follow-ups, Fri nothing left → Fri.
+  assert.equal(r.date, '2026-12-04');
   // No inboxes known: the record's max emails per day.
-  assert.match(bulkOf(c, Date.parse('2026-11-29T15:00:00Z')).basis, /up to 500 emails a day/);
+  assert.match(launchByOf(c, Date.parse('2026-11-29T15:00:00Z')).basis, /full volume 500 emails a day \(max emails per day\)/);
 });
 
 // ---------- the next-campaign plan ----------
