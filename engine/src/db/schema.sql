@@ -415,6 +415,41 @@ ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS requeues INT NOT NULL DEFAUL
 ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS requeued_at TIMESTAMPTZ;
 ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS decision_rec TEXT;          -- the Airtable Decision a waiting_alex task waits on
 CREATE INDEX IF NOT EXISTS hq_agent_tasks_done ON hq_agent_tasks (done_at DESC) WHERE status = 'done';
+-- Task progress and estimates (Alex 2026-11-29: "estimated completion time and a progress bar that fills
+-- as it progresses for all agents"). The bar fills only from real data (CLAUDE.md: no invented
+-- percentages): progress_step of progress_total (+ a short label) when the agent knows its steps,
+-- otherwise the status stage. started_at = when this round of work began (created, or reopened after
+-- done): the estimate is the agent's own median of done_at - started_at for the same kind of task.
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS progress_step INT;
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS progress_total INT;
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS progress_label TEXT;
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
+UPDATE hq_agent_tasks SET started_at = created_at WHERE started_at IS NULL;
+ALTER TABLE hq_agent_tasks ALTER COLUMN started_at SET DEFAULT now();
+ALTER TABLE hq_agent_tasks ALTER COLUMN started_at SET NOT NULL;
+ALTER TABLE hq_agent_tasks DROP CONSTRAINT IF EXISTS hq_agent_tasks_progress_check;
+ALTER TABLE hq_agent_tasks ADD CONSTRAINT hq_agent_tasks_progress_check CHECK (
+  (progress_step IS NULL AND progress_total IS NULL) OR (progress_total BETWEEN 1 AND 50 AND progress_step BETWEEN 0 AND progress_total));
+CREATE INDEX IF NOT EXISTS hq_agent_tasks_eta ON hq_agent_tasks (agent, done_at) WHERE status = 'done';
+-- Every visible change to a task tells the open HQ pages (the server LISTENs on hq_agent_tasks; the
+-- payload is only the agent's name). Covers the engine, HQ buttons and the agent-task CLI alike.
+CREATE OR REPLACE FUNCTION hq_agent_tasks_notify() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN PERFORM pg_notify('hq_agent_tasks', NEW.agent); RETURN NULL; END $$;
+DROP TRIGGER IF EXISTS hq_agent_tasks_notify_ins ON hq_agent_tasks;
+CREATE TRIGGER hq_agent_tasks_notify_ins AFTER INSERT ON hq_agent_tasks FOR EACH ROW EXECUTE FUNCTION hq_agent_tasks_notify();
+DROP TRIGGER IF EXISTS hq_agent_tasks_notify_upd ON hq_agent_tasks;
+CREATE TRIGGER hq_agent_tasks_notify_upd AFTER UPDATE ON hq_agent_tasks FOR EACH ROW
+  WHEN (OLD.status IS DISTINCT FROM NEW.status OR OLD.updated_at IS DISTINCT FROM NEW.updated_at
+     OR OLD.progress_step IS DISTINCT FROM NEW.progress_step OR OLD.progress_total IS DISTINCT FROM NEW.progress_total
+     OR OLD.progress_label IS DISTINCT FROM NEW.progress_label)
+  EXECUTE FUNCTION hq_agent_tasks_notify();
+-- Signed task-update links (POST /agent-task/<id>) used by agent routines: one row per accepted update,
+-- for the 30-per-task-per-hour limit. Rows older than a day are dropped.
+CREATE TABLE IF NOT EXISTS hq_agent_task_link_updates (
+  task_id BIGINT NOT NULL,
+  at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_agent_task_link_updates_task ON hq_agent_task_link_updates (task_id, at);
 
 -- HQ sign-up and user management (2026-11-25). A sign-up is a row with pending=true AND
 -- disabled=true: every login path refuses disabled and pending users, so a request can never get
@@ -755,6 +790,10 @@ CREATE TABLE IF NOT EXISTS agent_fire_pending (
 );
 CREATE INDEX IF NOT EXISTS agent_fire_pending_open ON agent_fire_pending (agent, id) WHERE fire_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS agent_fire_pending_key ON agent_fire_pending (agent, dedupe_key) WHERE dedupe_key IS NOT NULL;
+-- The HQ task a reason is about ("… (HQ task #12)"): the start carries that task's signed update link, and a
+-- task still "Not started" 30 minutes after its start went out is re-sent once (resent_at marks the original).
+ALTER TABLE agent_fire_pending ADD COLUMN IF NOT EXISTS task_id BIGINT;
+ALTER TABLE agent_fire_pending ADD COLUMN IF NOT EXISTS resent_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS agent_fires (
   id           BIGSERIAL PRIMARY KEY,

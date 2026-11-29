@@ -954,7 +954,7 @@ const askRow = (over: Partial<Ask> = {}): Ask => ({ id: 1, agent: 'Atlas', title
 
 const atask = (over: Partial<AgentTask> = {}): AgentTask => ({
   id: 1, key: 'k', agent: 'Atlas', title: 'A task', due: null, status: 'in_progress', client: '', note: '', notes: '', link: null, priority: 'normal',
-  created: '2026-11-21T10:00:00.000Z', updated: '2026-11-25T10:00:00.000Z', done: null, jobKind: null, waitingUntil: null, decision: null, requeues: 0,
+  created: '2026-11-21T10:00:00.000Z', updated: '2026-11-25T10:00:00.000Z', done: null, jobKind: null, waitingUntil: null, decision: null, requeues: 0, started: '2026-11-21T10:00:00.000Z', kind: 'k', step: null, total: null, label: null, progress: { mode: 'stage', stage: 'in_progress', filled: 1, of: 3, text: 'In progress' }, eta: { text: 'No estimate yet', tone: 'muted', late: false, medianMs: null, samples: 0, basis: null, expectedAt: null }, 
   overdue: false, stalled: false, daysLate: 0, daysQuiet: 0, ...over,
 });
 

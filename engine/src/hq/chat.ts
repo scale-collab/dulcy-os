@@ -139,7 +139,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: { asks: nu
         source: 'HQ agent task lists',
         data: t.slice(0, 40).map((x) => ({
           task: `HQ task #${x.id}`, agent: x.agent, title: x.title, status: x.status, due: x.due, client: x.client, progress: x.note || x.notes,
-          last_update: x.updated, done_at: x.done, overdue: x.overdue, stalled: x.stalled, link: x.link,
+          steps: x.progress.text, estimate: x.eta.text, last_update: x.updated, done_at: x.done, overdue: x.overdue, stalled: x.stalled, link: x.link,
         })),
         note: `${open} open${t.length > open ? `, ${t.length - open} done in 7 days` : ''}`,
       };

@@ -7,6 +7,7 @@ import ReplierPanel from './Replier';
 import { FixItButton } from '../fixIt';
 import { slashDate } from '../dates';
 import { useLive } from '../live';
+import { TaskProgress } from './AgentWork';
 
 interface Detail {
   client: Client;
@@ -35,7 +36,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
   const [error, setError] = useState('');
   const load = useCallback(() => { setError(''); api<Detail>(`/clients/${encodeURIComponent(id)}`).then(setD).catch((e) => setError(e.message)); }, [id]);
   useEffect(load, [load]);
-  useLive(['clients', 'campaign'], load, { delayMs: 3_000 });
+  useLive(['clients', 'campaign', 'team'], load, { delayMs: 3_000 });
   if (tab === 'replier') {
     return <><BackLink label={d?.client.name ?? 'Client'} onClick={() => go(`clients/${id}`)} /><h1 className="mb-4 text-[22px] font-bold tracking-tight">AI replier settings{d ? ` · ${d.client.name}` : ''}</h1><ReplierPanel clientId={id} /></>;
   }
@@ -139,7 +140,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
                 {d.tasks.map((t) => (
                   <li key={t.id} className="flex items-start gap-3 px-5 py-3">
                     <Avatar name={t.agent} size="sm" />
-                    <div className="min-w-0 flex-1"><div className="text-[15px] font-medium text-fg">{t.title}</div><div className="text-xs text-muted">{[t.agent, t.due ? dueLabel(t.due) : '', t.note || t.notes].filter(Boolean).join(' · ')}</div></div>
+                    <div className="min-w-0 flex-1"><div className="break-words text-[15px] font-medium text-fg">{t.title}</div><TaskProgress t={t} className="mt-1.5" /><div className="mt-1 text-xs text-muted">{[t.agent, t.due ? dueLabel(t.due) : '', t.note || t.notes].filter(Boolean).join(' · ')}</div></div>
                   </li>
                 ))}
               </ul>

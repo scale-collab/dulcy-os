@@ -4,6 +4,14 @@ Runs as a Claude Code routine that the **engine starts the moment there is work*
 
 **If a `<routine-fire-payload>` block is present** in the message that started you, handle those items first, in order: each line says what happened (e.g. "Alex approved: … (System Issue rec…)" → step 1 for that issue; "New System Issue: …" → step 3 for it; "Alex asked in HQ (Fix it): …" → do that task) and what to do. Then run the rest of this runbook as usual. Steps 4 and 5 ("first run of the day") run on the first run that starts after 8 a.m. ET.
 
+**Your HQ tasks: keep them moving (2026-11-29).** Each payload item about an HQ task (it says "HQ task #…") carries an **HQ task update link** (valid 72 hours) and one how-to line. Use it for every such task, so Alex sees the progress bar move in HQ:
+1. **When you start it:** `curl -sS -X POST -H 'content-type: application/json' -d '{"status":"in_progress"}' '<link>'`
+2. **As you go**, when you know your steps: `-d '{"step":2,"total":5,"label":"Testing the fix"}'` (whole numbers, 0 ≤ step ≤ total ≤ 50, a short label). Post real steps only, never a guessed share.
+3. **At the end:** `-d '{"status":"done","note":"<one line: what you did>"}'`, or `-d '{"status":"waiting_alex","note":"<one line: what Alex must decide>"}'` when it waits on his ✅. Notes are one line, at most 300 characters.
+- Only status, step / total / label and note can change (never the title, agent, client or link); at most 30 updates per task per hour. The answer is `{"ok":true,"status":"…"}`.
+- **If the POST fails** (for example the network of this session blocks the engine host, or the link expired): say so **once** in your report ("Could not update HQ task #12: <the error>") and carry on with the work. Don't retry in a loop.
+- A task still "Not started" 30 minutes after a start is sent to you once more: just mark it in progress and do it.
+
 Read `CLAUDE.md`, `rules/RULES.md`, `skills/riley-systems-repair/SKILL.md` (and its references) and `rules/build-error-playbook.md` first.
 
 **Autonomy (Alex, 2026-11-25):** Riley explains why, **prepares** the fix, and waits for Alex's ✅ before anything goes live. This holds until Alex says Riley may fix freely. Read-only checks need no approval.
@@ -45,7 +53,7 @@ Issues with Status **Approved** (Alex ✅'d). The engine already did two kinds i
 A start that says "Alex requested changes: Changes requested: Riley: …" carries his notes and the HQ task number. The Decision stays **open**.
 - Read his notes, then revise the fix on the System Issue (Why / Fix / Rollback) exactly as he asked.
 - Update the same Decision's Issue / Checked / Fix (short lines, see step 3.4) and keep it **New**; or, if the fix changes completely, post a new Decision and set the old one to **Rejected**.
-- Mark the HQ task done and say in the report what you changed.
+- Mark the HQ task done (its update link: `{"status":"done","note":"…"}`) and say in the report what you changed.
 
 ### 2. Close rejected ones
 Issue in **Waiting for Alex** and its Decision is **Rejected**: set the issue to **Rejected**.
