@@ -1,3 +1,6 @@
+// Round 9 (Alex 2026-11-29: "Pipeline and Funnel look the same"): ONE Pipeline view, the funnel's steps
+// (call booked → follow-up → call done → contract sent → won) with every number of both old tabs, and
+// plain labels ("This period" / "Previous period" instead of "now / before").
 // Round 3 Pipeline and Funnel tabs, straight from Close. One period picker (default last
 // 30 days; vs last month / quarter / year; custom). Pipeline: each Close stage with its share of the
 // period's opportunities (percent, not "3 of 5") next to the period before. Funnel: like Close's
@@ -27,7 +30,7 @@ export function Conversions({ close, closeSub, steps, prevClose }: { close: numb
       <div className="min-w-0 rounded-2xl border border-accent/30 bg-accent-soft p-4">
         <div className="text-xs font-semibold text-accent-ink">Close rate</div>
         <div className="tabular mt-1 text-[34px] font-bold leading-none tracking-tight text-fg">{pct(close)}</div>
-        <div className="mt-1.5 text-xs text-fg-2">{closeSub}{prevClose !== undefined ? ` · before ${pct(prevClose)}` : ''}</div>
+        <div className="mt-1.5 text-xs text-fg-2">{closeSub}{prevClose !== undefined ? ` · previous period ${pct(prevClose)}` : ''}</div>
       </div>
       <ol className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]">
         {steps.map((s) => (
@@ -54,7 +57,7 @@ function Frame({ c, fallback, children }: { c: ReturnType<typeof useClose>; fall
         : !d.connected ? off(<><span className="font-semibold text-fg">Close is not connected</span> (CLOSE_API_KEY on the server), so this is from HQ's Sales data (Airtable).</>)
           : !d.ok ? off(<><span className="font-semibold text-fg">Close did not answer</span> ({d.error}), so this is from HQ's Sales data (Airtable).</>)
             : <><PeriodPicker value={c.period} onChange={c.setPeriod} pick={d.period} />{children(d)}</>}
-      {d?.ok && <p className="text-xs text-muted">From Close: opportunities created {d.period.now.label.toLowerCase()} vs {d.period.prev.label.toLowerCase()}, read {timeAgo(d.readAt) || 'just now'} (kept 5 minutes).{d.truncated ? ' Only the first 1,000 were read.' : ''}</p>}
+      {d?.ok && <p className="text-xs text-muted">From Close: opportunities booked {d.period.now.label.toLowerCase()} (this period) vs {d.period.prev.label.toLowerCase()} (previous period), read {timeAgo(d.readAt) || 'just now'} (kept 5 minutes).{d.truncated ? ' Only the first 1,000 were read.' : ''}</p>}
     </div>
   );
 }
@@ -64,33 +67,46 @@ export function ClosePipeline({ fallback }: { fallback: ReactNode }) {
   return (
     <div className="space-y-6">
       <Frame c={c} fallback={fallback}>{(d) => {
-        const p = d.pipeline!; const f = d.funnel;
+        const p = d.pipeline!; const f = d.funnel!;
         if (!p.total && !p.prevTotal) return <Card><Empty icon="layers" title="No opportunities in this period" sub="Nothing was created in Close in these dates." /></Card>;
         const max = Math.max(1, ...p.stages.map((s) => s.pct ?? 0));
+        const share = (n: number) => pct(p.total ? Math.round((n / p.total) * 1000) / 10 : null);
         return (
           <>
-            {f && <Conversions close={f.closeRate} prevClose={f.prev.closeRate} closeSub={`${f.won} won of ${f.total}`} steps={closeSteps(f)} />}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Tile label="Opportunities" v={String(p.total)} sub={`${p.prevTotal} before`} />
-              <Tile label="Open" v={pct(p.total ? Math.round((p.open / p.total) * 1000) / 10 : null)} sub={`${p.open} still open`} />
-              <Tile label="Won" v={pct(p.total ? Math.round((p.won / p.total) * 1000) / 10 : null)} sub={`${p.won} won`} />
-              <Tile label="Lost" v={pct(p.total ? Math.round((p.lost / p.total) * 1000) / 10 : null)} sub={`${p.lost} lost`} />
+            <Conversions close={f.closeRate} prevClose={f.prev.closeRate} closeSub={`${f.won} won of ${f.total}`} steps={closeSteps(f)} />
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Tile label="Opportunities" v={String(f.total)} sub={`previous period ${f.prev.total}`} />
+              <Tile label="Average time to close" v={days(f.avgDaysToClose)} sub={`booked → won · previous period ${days(f.prev.avgDaysToClose)}`} />
+              <Tile label="Average value per win" v={f.avgWinValue === null ? '–' : `${usd(f.avgWinValue)}${f.valuePeriod === 'monthly' ? '/mo' : ''}`} sub={`previous period ${f.prev.avgWinValue === null ? '–' : usd(f.prev.avgWinValue)}${f.valuePeriod === 'mixed' ? ' · mixed periods' : ''}`} />
+              <Tile label="Still open" v={share(p.open)} sub={`${p.open} open · ${p.won} won · ${p.lost} lost`} />
             </div>
+            {/* The funnel: how far this period's opportunities got, step by step. */}
             <Card className="overflow-hidden p-0">
-              <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 border-b border-line px-4 py-2.5 text-xs font-medium text-muted sm:px-5"><span>{p.pipeline} pipeline · where they are now</span><span className="w-14 text-right">Now</span><span className="w-14 text-right">Before</span></div>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 border-b border-line px-4 py-2.5 text-xs font-medium text-muted sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] sm:px-5">
+                <span>Step (how far they got)</span><span className="w-20 text-right">Reached</span><span className="hidden w-16 text-right sm:block">Of step before</span><span className="w-16 text-right">Days to get here</span>
+              </div>
+              <ol className="divide-y divide-line">
+                {f.steps.map((s, i) => <FunnelRow key={s.key} s={s} i={i} total={f.total} prev={f.prev} />)}
+              </ol>
+            </Card>
+            {f.missing.length > 0 && <p className="text-xs text-warn">No Close stage looks like: {f.missing.join(', ')} (left out of the steps).</p>}
+            {/* Where the same opportunities are today, per Close stage. */}
+            <Card className="overflow-hidden p-0">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3 border-b border-line px-4 py-2.5 text-xs font-medium text-muted sm:px-5"><span>Where they are today ({p.pipeline} pipeline)</span><span className="w-16 text-right">This period</span><span className="w-16 text-right">Previous period</span></div>
               <ol className="divide-y divide-line">
                 {p.stages.map((s) => (
-                  <li key={s.label} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-2.5 sm:px-5" title={`${s.label}: ${s.count} of ${p.total} now, ${s.prev} of ${p.prevTotal} before`}>
+                  <li key={s.label} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-2.5 sm:px-5" title={`${s.label}: ${s.count} of ${p.total} this period, ${s.prev} of ${p.prevTotal} the previous period`}>
                     <span className="min-w-0">
                       <span className="flex items-baseline justify-between gap-2"><span className={cx('min-w-0 break-words text-[15px] sm:truncate', s.type === 'won' ? 'font-semibold text-good' : s.type === 'lost' ? 'text-muted' : 'text-fg')}>{s.label}</span><span className="tabular shrink-0 text-xs text-muted">{s.count}</span></span>
                       <span className="mt-1 block h-2 rounded-full bg-sunken" aria-hidden="true"><span className="block h-2 rounded-full bg-accent" style={{ width: `${Math.max(s.count ? 2 : 0, Math.round(((s.pct ?? 0) / max) * 100))}%` }} /></span>
                     </span>
-                    <span className="tabular w-14 text-right text-[15px] font-bold text-fg">{pct(s.pct)}</span>
-                    <span className="tabular w-14 text-right text-sm text-muted">{pct(s.prevPct)}</span>
+                    <span className="tabular w-16 text-right text-[15px] font-bold text-fg">{pct(s.pct)}</span>
+                    <span className="tabular w-16 text-right text-sm text-muted">{pct(s.prevPct)}</span>
                   </li>
                 ))}
               </ol>
             </Card>
+            <p className="text-xs text-muted">Steps in {f.order === 'close' ? "Close's own pipeline order" : 'the order Alex listed (Close pipelines could not be read)'}. A deal that skipped a step still counts as reaching it. Close rate = won of all opportunities booked in the period ({pct(f.decidedRate)} of those decided). Days = average from the step before. "This period" and "Previous period" are the dates in the picker above.</p>
           </>
         );
       }}</Frame>
@@ -104,43 +120,16 @@ export function ClosePipeline({ fallback }: { fallback: ReactNode }) {
   );
 }
 
-export function CloseFunnel({ fallback }: { fallback: ReactNode }) {
-  const c = useClose();
-  return (
-    <Frame c={c} fallback={fallback}>{(d) => {
-      const f = d.funnel!;
-      if (!f.total && !f.prev.total) return <Card><Empty icon="layers" title="No opportunities in this period" sub="Nothing was created in Close in these dates." /></Card>;
-      return (
-        <>
-          <Conversions close={f.closeRate} prevClose={f.prev.closeRate} closeSub={`${f.won} won of ${f.total}`} steps={closeSteps(f)} />
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Tile label="Total opportunities" v={String(f.total)} sub={`${f.prev.total} before`} />
-            <Tile label="Average time to close" v={days(f.avgDaysToClose)} sub={`created → won · before ${days(f.prev.avgDaysToClose)}`} />
-            <Tile label="Average value per win" v={f.avgWinValue === null ? '–' : `${usd(f.avgWinValue)}${f.valuePeriod === 'monthly' ? '/mo' : ''}`} sub={`before ${f.prev.avgWinValue === null ? '–' : usd(f.prev.avgWinValue)}${f.valuePeriod === 'mixed' ? ' · mixed periods' : ''}`} />
-          </div>
-          <Card className="overflow-hidden p-0">
-            <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-x-3 border-b border-line px-4 py-2.5 text-xs font-medium text-muted sm:px-5"><span>Step</span><span className="w-20 text-right">Reached</span><span className="w-14 text-right">From step before</span><span className="w-16 text-right">Days to get here</span></div>
-            <ol className="divide-y divide-line">
-              {f.steps.map((s, i) => <FunnelRow key={s.key} s={s} i={i} total={f.total} prev={f.prev} />)}
-            </ol>
-          </Card>
-          {f.missing.length > 0 && <p className="text-xs text-warn">No Close stage looks like: {f.missing.join(', ')} (left out of the funnel).</p>}
-          <p className="text-xs text-muted">Steps in {f.order === 'close' ? "Close's own pipeline order" : 'the order Alex listed (Close pipelines could not be read)'}. A deal that skipped a step still counts as reaching it. Close rate = won of all opportunities created in the period ({pct(f.decidedRate)} of those decided). Days = average from entering the step before.</p>
-        </>
-      );
-    }}</Frame>
-  );
-}
 function FunnelRow({ s, i, total, prev }: { s: SalesFunnelSide['steps'][number]; i: number; total: number; prev: SalesFunnelSide }) {
   const p = prev.steps.find((x) => x.key === s.key);
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 px-4 py-2.5 sm:px-5" title={`${s.label} (Close: ${s.stages.join(', ') || 'won'}): ${s.reached} of ${total}`}>
+    <li className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] sm:px-5" title={`${s.label} (Close: ${s.stages.join(', ') || 'won'}): ${s.reached} of ${total}`}>
       <span className="min-w-0">
         <span className="flex items-center gap-1.5"><span className="min-w-0 break-words text-[15px] font-medium text-fg sm:truncate">{s.label}</span>{i > 0 && <Icon name="chevronRight" size={13} className="hidden text-faint sm:block" />}<span className="hidden truncate text-xs text-muted sm:inline">{s.stages.join(', ')}</span></span>
         <span className="mt-1 block h-2 rounded-full bg-sunken" aria-hidden="true"><span className="block h-2 rounded-full bg-accent" style={{ width: `${Math.max(s.reached ? 2 : 0, s.pctOfTotal ?? 0)}%` }} /></span>
       </span>
-      <span className="w-20 text-right"><span className="tabular block text-[15px] font-bold text-fg">{pct(s.pctOfTotal)}</span><span className="tabular block text-[11px] text-muted">{s.reached} · was {p ? pct(p.pctOfTotal) : '–'}</span></span>
-      <span className="tabular w-14 text-right text-sm text-fg-2">{i === 0 ? '' : pct(s.pctOfPrev)}</span>
+      <span className="w-20 text-right"><span className="tabular block text-[15px] font-bold text-fg">{pct(s.pctOfTotal)}</span><span className="tabular block text-[11px] text-muted">{s.reached} · previous {p ? pct(p.pctOfTotal) : '–'}</span></span>
+      <span className="tabular hidden w-16 text-right text-sm text-fg-2 sm:block">{i === 0 ? '' : pct(s.pctOfPrev)}</span>
       <span className="w-16 text-right"><span className="tabular block text-sm font-semibold text-fg">{i === 0 ? '' : days(s.daysFromPrev)}</span>{i > 0 && <span className="tabular block text-[11px] text-muted">{s.daysN ? `${s.daysN} deal${s.daysN === 1 ? '' : 's'}` : ''}</span>}</span>
     </li>
   );

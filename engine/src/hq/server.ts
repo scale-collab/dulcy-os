@@ -63,7 +63,7 @@ import { contentSummary, contentView, decideIdea } from './content.js';
 import { decideDraft, isRunKey, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
-import { allDeals, dealDetail, nyDay, salesView } from './sales.js';
+import { allDeals, dealDetail, nyDay, salesView, _resetSalesCache as _resetSalesCacheR9 } from './sales.js';
 // Batch 4a: Sales insights (periods, capacity, Close hottest deals) and the contract draft.
 import { DULCY_WS, insightsView, saveCapacitySettings, salesDeps, type SalesDeps } from './salesInsights.js';
 // Round 3: period picker numbers, Close pipeline + funnel, pricing calculator, agent conversations.
@@ -72,7 +72,9 @@ import { closeFunnel, closePipeline, readCloseRange } from './salesClose.js';
 // Round 5: Sales goals (read from Airtable Sales Goals) and Cole's take.
 import { defaultTakeModel, readGoalRows, salesGoalsView, type TakeModel } from './salesGoals.js';
 import { wonSyncView } from './wonSync.js';
-import { pricingView } from './pricing.js';
+import { calculatorView } from './pricingCalc.js';
+import { historyRows, historyView, markWonBulk, markedRecords, queueBackfill, readBackfill, wonCandidates } from './salesHistory.js';
+import { resolvePeriod as resolveSalesPeriod } from './salesPeriods.js';
 import { agentConversation, agentConversations } from './agentTalk.js';
 import { createInDulcySign, draftForm, pullFromClose, saveDraft } from './contracts.js';
 // Phone notifications (Web Push), Alex 2026-11-27.
@@ -934,8 +936,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           return true;
         }
         if (p === '/hq/api/sales/pricing' && (req.method === 'GET' || req.method === 'POST')) {
+          // Round 9: the calculator is HQ's own (no sheet); the averages come from the engine's data, else fixed defaults.
           const b = req.method === 'POST' ? await readJson(req, 20_000) : {};
-          json(res, 200, await pricingView(sales.pricingSheet, b.inputs ?? {}, typeof b.plan === 'string' ? b.plan : undefined));
+          const { deals } = await allDeals(needAt(), db, false, now, { xero: sales.xero });
+          json(res, 200, await calculatorView({ at: needAt(), db, deals, today, body: { inputs: b.inputs ?? {}, averages: b.averages ?? {} } }));
           return true;
         }
         if (p === '/hq/api/sales/calendar-invite' && req.method === 'POST') {
@@ -985,6 +989,39 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           json(res, 200, { settings: await saveCapacitySettings(db, await readJson(req, 2_000), user.name) });
           return true;
         }
+        // ---- Round 9: sales history from Close (a bounded engine job; never on page load) and bulk Mark Won ----
+        if (p === '/hq/api/sales/history' && req.method === 'GET') {
+          const now = Date.now(); const today = nyDay(now); const q = (k: string) => url.searchParams.get(k) ?? '';
+          const pick = resolveSalesPeriod(q('period') || 'year', today, q('from'), q('to'));
+          if ('error' in pick) { json(res, 400, { error: pick.error }); return true; }
+          const { deals } = await allDeals(needAt(), db, false, now, extras);
+          json(res, 200, await historyView(db, pick, deals, !!sales.close, today));
+          return true;
+        }
+        if (p === '/hq/api/sales/history' && req.method === 'POST') {
+          if (!sales.close) { json(res, 400, { error: 'Close is not connected on this server (CLOSE_API_KEY).' }); return true; }
+          const b = await readJson(req, 2_000);
+          const st = await readBackfill(db);
+          if (st.status === 'running' && !b.restart) { json(res, 200, { ok: true, queued: false, state: st, message: 'Already reading Close.' }); return true; }
+          const q = await queueBackfill(db, { restart: b.restart === true });
+          json(res, 200, { ok: true, queued: q.status === 'queued', jobId: q.job.id, state: st, message: q.status === 'queued' ? 'Reading the history from Close (in the background).' : 'Already reading Close.' });
+          return true;
+        }
+        if (p === '/hq/api/sales/won-bulk' && (req.method === 'GET' || req.method === 'POST')) {
+          const now = Date.now();
+          const [{ src, deals }, history, marked] = await Promise.all([allDeals(needAt(), db, req.method === 'POST', now, extras), historyRows(db), markedRecords(db)]);
+          const candidates = wonCandidates(history, src.sales, deals, marked);
+          if (req.method === 'GET') { json(res, 200, { candidates: candidates.map(({ fields: _f, ...c }) => c), historyRead: history.length > 0 }); return true; }
+          const b = await readJson(req, 20_000);
+          if (b.confirm !== true) { json(res, 400, { error: 'Confirm first: tick the deals and press "Mark Won".' }); return true; }
+          const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 200) : [];
+          if (!ids.length) { json(res, 400, { error: 'Tick at least one deal.' }); return true; }
+          const r = await markWonBulk({ db, cfg, at: needAt(), candidates, ids, by: user.name });
+          _resetSalesCacheR9();
+          json(res, 200, { ok: true, ...r });
+          return true;
+        }
+        // ---- end Round 9 ----
         m = p.match(/^\/hq\/api\/sales\/(rec[A-Za-z0-9]{14})\/contract$/) ?? p.match(/^\/hq\/api\/sales\/(rec[A-Za-z0-9]{14})\/contract\/(create|close)$/);
         if (m) {
           const create = p.endsWith('/create');

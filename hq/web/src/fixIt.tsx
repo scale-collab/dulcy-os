@@ -4,7 +4,7 @@
 // Nothing is sent, launched or changed by pressing it: the agent picks the task up.
 //
 // Use: <FixItButton agent="Riley" title="Friday's placement scores may not arrive" detail="…" client="Twenty West" />
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from './api';
 import { Button, cx, go, Icon } from './ui';
 
@@ -17,6 +17,8 @@ export interface FixItProps {
   detail?: string;
   /** The client it is about, if any. */
   client?: string;
+  /** Round 9: the server says this suggestion is already an open task on the agent's list (so a refresh never shows the button again). */
+  queued?: boolean;
   className?: string;
 }
 
@@ -30,10 +32,12 @@ export function fixItLooked(p: Pick<FixItProps, 'agent' | 'title' | 'client'>): 
 
 type State = { kind: 'idle' } | { kind: 'busy' } | { kind: 'queued'; created: boolean } | { kind: 'looked' } | { kind: 'error'; text: string };
 
-export function FixItButton({ agent, title, detail, client, className }: FixItProps) {
+export function FixItButton({ agent, title, detail, client, queued, className }: FixItProps) {
   const id = idOf({ agent, title, client });
-  const [state, setState] = useState<State>(() => (readLooked().includes(id) ? { kind: 'looked' } : { kind: 'idle' }));
+  const [state, setState] = useState<State>(() => (queued ? { kind: 'queued', created: false } : readLooked().includes(id) ? { kind: 'looked' } : { kind: 'idle' }));
   const name = agent.trim() ? agent.trim()[0].toUpperCase() + agent.trim().slice(1) : 'the agent';
+  // A screen that re-reads its data (refresh, live update) can learn later that the task is open.
+  useEffect(() => { if (queued) setState((s) => (s.kind === 'idle' ? { kind: 'queued', created: false } : s)); }, [queued]);
 
   const fix = async () => {
     setState({ kind: 'busy' });

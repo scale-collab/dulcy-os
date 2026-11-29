@@ -18,7 +18,7 @@ async function calendarCall(cfg: CalCfg, token: string | undefined, path: string
   return { status: r.status, body: b };
 }
 
-export interface CalendarState { status: string; canBook: boolean; label: string; provider: string | null; timezone: string | null }
+export interface CalendarState { status: string; canBook: boolean; label: string; provider: string | null; timezone: string | null; /** HQ round 9: the linked meeting type's length in minutes (null = not known). */ eventMinutes?: number | null }
 
 /** The client's calendar connection: connected? allowed to book? (null = the service could not be asked). */
 export async function calendarStatus(cfg: CalCfg, wsRec: string, fetchImpl: typeof fetch = fetch): Promise<CalendarState | null> {
@@ -27,7 +27,7 @@ export async function calendarStatus(cfg: CalCfg, wsRec: string, fetchImpl: type
     const r = await calendarCall(cfg, cfg.calendarReaderToken, '/calendar/admin/status', { workspace: wsRec }, fetchImpl);
     if (r.status !== 200 || !r.body) return null;
     const b = r.body;
-    return { status: String(b.status ?? 'Not Connected'), canBook: b.canBook === true, label: String(b.label ?? b.status ?? ''), provider: b.provider ?? null, timezone: b.timezone ?? null };
+    return { status: String(b.status ?? 'Not Connected'), canBook: b.canBook === true, label: String(b.label ?? b.status ?? ''), provider: b.provider ?? null, timezone: b.timezone ?? null, eventMinutes: Number(b.eventMinutes) > 0 ? Math.round(Number(b.eventMinutes)) : null };
   } catch { return null; }
 }
 

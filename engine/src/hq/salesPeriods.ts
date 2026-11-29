@@ -45,7 +45,7 @@ export function resolvePeriod(key: string, today: string, from?: string, to?: st
       if (!isDay(from) || !isDay(to)) return { error: 'Pick a start and an end date.' };
       if (from > to) return { error: 'The start is after the end.' };
       const n = daysIn({ from, to });
-      if (n > 731) return { error: 'At most 2 years at a time.' };
+      if (n > 1462) return { error: 'At most 4 years at a time.' };
       return { key, title: `${slash(from, today)}–${slash(to, today)} vs the ${n} days before`, now: { from, to, label: `${slash(from, today)}–${slash(to, today)}` }, prev: { from: addDays(from, -n), to: addDays(from, -1), label: `The ${n} days before` } };
     }
   }

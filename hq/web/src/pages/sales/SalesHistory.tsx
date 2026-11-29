@@ -1,0 +1,179 @@
+// Round 9 (Alex 2026-11-29): sales history, 3-4 years back, from Close (engine/src/hq/salesHistory.ts).
+// The period picker works on it (quarter vs last, year vs last, custom up to 4 years): meetings booked,
+// show rate, close rate, days to close, this period vs the previous one, and every year in a table.
+// Reading Close is a background engine job started by a button, never on page load. Nothing read = no
+// number (UNKNOWN), never a guess. Calendly's own history is not read by the engine: UNKNOWN.
+// Under it: "Mark past deals Won" (Cole, you confirm): deals Won in Close or signed in HQ that Sales Data
+// does not have as Won. Ticking and pressing writes only the four Won fields of those Sales Data rows.
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../../api';
+import { Avatar, Button, Card, cx, ErrorBox, PageSkeleton, Pill, SectionHeader, timeAgo } from '../../ui';
+import { slashDate } from '../../dates';
+import { periodQuery, periodReady, type PeriodState } from './period';
+import type { HistSide, SalesHistoryView, WonCandidate } from './types';
+
+const pct = (x: number | null) => (x === null ? 'UNKNOWN' : `${x % 1 ? x.toFixed(1) : x}%`);
+const dd = (x: number | null) => (x === null ? 'UNKNOWN' : `${Math.round(x)} days`);
+
+/** The period comes from the Numbers tab's one picker (month / quarter / year vs the one before, or custom up to 4 years). */
+export default function SalesHistory({ period }: { period: PeriodState }) {
+  const [d, setD] = useState<SalesHistoryView | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const load = useCallback(() => {
+    if (!periodReady(period)) return;
+    setError('');
+    api<SalesHistoryView>(`/sales/history?${periodQuery(period)}`).then(setD).catch((e) => setError(e.message));
+  }, [period]);
+  useEffect(load, [load]);
+  // While the job reads Close, look again every 5 seconds.
+  useEffect(() => { if (d?.state.status !== 'running' && d?.state.status !== 'partial') return; const t = window.setTimeout(load, 5_000); return () => window.clearTimeout(t); }, [d, load]);
+  const read = (restart = false) => {
+    setBusy(true); setMsg('');
+    api<{ message: string }>('/sales/history', { body: { restart } }).then((r) => { setMsg(r.message); load(); }).catch((e) => setMsg(e.message)).finally(() => setBusy(false));
+  };
+  const st = d?.state;
+  const reading = st?.status === 'running' || st?.status === 'partial';
+  return (
+    <section className="space-y-3">
+      <SectionHeader title="Sales history (Close)" icon="history" right={d && d.source.close !== 'not_connected' ? (
+        <Button onClick={() => read(st?.status === 'done')} disabled={busy || reading} icon="refresh" className="min-h-10 px-3 text-sm">{reading ? 'Reading Close…' : st?.status === 'done' ? 'Read again' : 'Read history from Close'}</Button>
+      ) : undefined} />
+      {d?.period && <div className="text-xs text-muted">{d.period.now.label} vs {d.period.prev.label} (the period picked above)</div>}
+      {error && !d ? <ErrorBox error={error} retry={load} /> : !d ? <PageSkeleton kind="grid" /> : (
+        <>
+          <p className={cx('rounded-xl px-4 py-2.5 text-sm', st?.status === 'failed' ? 'border border-bad-line bg-bad-soft text-bad' : d.now ? 'text-muted' : 'border border-warn/30 bg-warn-soft text-fg-2')}>
+            {d.text}{st?.finishedAt && st.status === 'done' ? ` Read ${timeAgo(st.finishedAt) || 'just now'}.` : ''}{msg ? ` ${msg}` : ''}
+          </p>
+          {d.now && d.prev ? <Compare now={d.now} prev={d.prev} airtable={d.airtableBooked} /> : null}
+          {d.years.length > 0 && <Years years={d.years} />}
+          <p className="text-xs text-muted">
+            Meetings booked = Close opportunities booked in the dates (each booking makes one). Show rate = showed of the calls with an outcome (no-shows count, canceled and no outcome are left out).
+            Close rate = won of the ones that showed. Days to close = booked → won, for deals won in the dates. Calendly: UNKNOWN (the engine does not read Calendly's past meetings).
+          </p>
+        </>
+      )}
+      <BulkWon onDone={load} />
+    </section>
+  );
+}
+
+function Compare({ now, prev, airtable }: { now: HistSide; prev: HistSide; airtable: { now: number; prev: number } | null }) {
+  const tiles: { label: string; v: string; sub: string; up: number | null }[] = [
+    { label: 'Meetings booked', v: String(now.booked), up: now.booked - prev.booked, sub: `previous period ${prev.booked}${airtable ? ` · Sales Data ${airtable.now}` : ''}` },
+    { label: 'Show rate', v: pct(now.showRate.pct), up: now.showRate.pct !== null && prev.showRate.pct !== null ? now.showRate.pct - prev.showRate.pct : null, sub: `${now.showRate.n} of ${now.showRate.of} · previous ${pct(prev.showRate.pct)}` },
+    { label: 'Close rate', v: pct(now.closeRate.pct), up: now.closeRate.pct !== null && prev.closeRate.pct !== null ? now.closeRate.pct - prev.closeRate.pct : null, sub: `${now.closeRate.n} won of ${now.closeRate.of} shows · previous ${pct(prev.closeRate.pct)}` },
+    { label: 'Days to close', v: dd(now.daysToClose.median), up: null, sub: now.daysToClose.n ? `middle of ${now.daysToClose.n} won · previous ${dd(prev.daysToClose.median)}` : `no deal won in these dates · previous ${dd(prev.daysToClose.median)}` },
+  ];
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {tiles.map((t) => (
+        <div key={t.label} className="min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card">
+          <div className="text-xs font-medium text-muted max-sm:leading-snug">{t.label}</div>
+          <div className={cx('tabular mt-1 text-[22px] font-bold leading-none tracking-tight sm:text-[26px]', t.v === 'UNKNOWN' ? 'text-muted' : 'text-fg')}>{t.v}</div>
+          <div className="mt-1.5 text-xs leading-snug text-muted">{t.sub}</div>
+        </div>
+      ))}
+      <div className="col-span-2 text-xs text-muted lg:col-span-4">{now.label}: {now.showed} showed, {now.noShow} no-show, {now.canceled} canceled, {now.noOutcome} with no outcome in Close, {now.won} won.</div>
+    </div>
+  );
+}
+
+function Years({ years }: { years: HistSide[] }) {
+  return (
+    <Card className="overflow-x-auto p-0">
+      <table className="w-full min-w-[34rem] text-sm">
+        <caption className="sr-only">Every year from Close</caption>
+        <thead><tr className="border-b border-line text-xs text-muted"><th className="px-4 py-2.5 text-left font-medium sm:px-5">Year</th><th className="px-3 py-2.5 text-right font-medium">Booked</th><th className="px-3 py-2.5 text-right font-medium">Show rate</th><th className="px-3 py-2.5 text-right font-medium">Close rate</th><th className="px-3 py-2.5 text-right font-medium">Won</th><th className="px-4 py-2.5 text-right font-medium sm:px-5">Days to close</th></tr></thead>
+        <tbody className="divide-y divide-line">
+          {years.map((y) => (
+            <tr key={y.label}>
+              <td className="px-4 py-2.5 font-semibold text-fg sm:px-5">{y.label}</td>
+              <td className="tabular px-3 py-2.5 text-right">{y.booked}</td>
+              <td className="tabular px-3 py-2.5 text-right">{pct(y.showRate.pct)}</td>
+              <td className="tabular px-3 py-2.5 text-right">{pct(y.closeRate.pct)}</td>
+              <td className="tabular px-3 py-2.5 text-right">{y.wonInPeriod}</td>
+              <td className="tabular px-4 py-2.5 text-right sm:px-5">{dd(y.daysToClose.median)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
+  );
+}
+
+/** Cole's list of past deals to mark Won; you tick them and confirm. Writes only Sales Data's Won fields. */
+function BulkWon({ onDone }: { onDone: () => void }) {
+  const [list, setList] = useState<WonCandidate[] | null>(null);
+  const [error, setError] = useState('');
+  const [pick, setPick] = useState<Record<string, boolean>>({});
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [open, setOpen] = useState(false);
+  const load = useCallback(() => { setError(''); api<{ candidates: WonCandidate[] }>('/sales/won-bulk').then((r) => setList(r.candidates)).catch((e) => setError(e.message)); }, []);
+  useEffect(load, [load]);
+  const ok = (list ?? []).filter((c) => !c.blocked);
+  const blocked = (list ?? []).filter((c) => c.blocked);
+  const ids = ok.filter((c) => pick[c.recordId]).map((c) => c.recordId);
+  const mark = () => {
+    setBusy(true); setMsg('');
+    api<{ marked: { recordId: string }[]; refused: { why: string }[]; failed: { why: string }[] }>('/sales/won-bulk', { body: { ids, confirm: true } })
+      .then((r) => { setMsg(`${r.marked.length} marked Won in Sales Data${r.refused.length ? `, ${r.refused.length} not marked (${r.refused[0].why})` : ''}${r.failed.length ? `, ${r.failed.length} failed (${r.failed[0].why})` : ''}.`); setPick({}); setConfirm(false); load(); onDone(); })
+      .catch((e) => setMsg(e.message)).finally(() => setBusy(false));
+  };
+  if (error && !list) return <ErrorBox error={error} retry={load} />;
+  if (!list) return null;
+  return (
+    <Card className="p-0">
+      <div className="flex items-start gap-3 px-4 py-3.5 sm:px-5">
+        <Avatar name="Cole" size="sm" className="mt-0.5" />
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] font-semibold text-fg">{ok.length ? `${ok.length} past deal${ok.length === 1 ? ' is' : 's are'} won but not marked Won in Sales Data` : 'Every won deal is marked Won in Sales Data'}</div>
+          <div className="text-sm text-fg-2">{ok.length ? 'Tick the ones that really are won, then confirm. Only Stage, Deal Closed?, Deal Closed Date and an empty Offer Amount change; Close is not touched.' : blocked.length ? `${blocked.length} won in Close have no single Sales Data row (below).` : 'Nothing to do.'}</div>
+        </div>
+        {(ok.length > 0 || blocked.length > 0) && <Button onClick={() => setOpen(!open)} className="min-h-10 shrink-0 px-3 text-sm">{open ? 'Hide' : 'Show'}</Button>}
+      </div>
+      {open && (
+        <>
+          {ok.length > 0 && (
+            <ul className="divide-y divide-line border-t border-line">
+              <li className="flex items-center gap-3 px-4 py-2 sm:px-5">
+                <label className="flex min-h-10 items-center gap-2 text-sm font-semibold text-fg-2"><input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={ids.length === ok.length} onChange={(e) => setPick(Object.fromEntries(ok.map((c) => [c.recordId, e.target.checked])))} />Tick all {ok.length}</label>
+              </li>
+              {ok.map((c) => (
+                <li key={c.recordId} className="px-4 py-2.5 sm:px-5">
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input type="checkbox" className="mt-1 h-5 w-5 shrink-0 accent-[var(--accent)]" checked={!!pick[c.recordId]} onChange={(e) => setPick({ ...pick, [c.recordId]: e.target.checked })} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-1.5"><span className="break-words text-[15px] font-medium text-fg">{c.label}</span><Pill tone={c.source === 'close' ? 'good' : 'info'}>{c.source === 'close' ? 'Won in Close' : 'Signed in HQ'}</Pill>{c.wonDay && <span className="text-xs text-muted">{slashDate(c.wonDay)}</span>}</span>
+                      <span className="block break-words text-xs text-muted">{c.why}</span>
+                      <span className="block break-words text-xs text-fg-2">{c.changes.map((x) => `${x.field}: ${x.from || 'empty'} → ${x.to}`).join(' · ')}</span>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          {blocked.length > 0 && (
+            <div className="border-t border-line px-4 py-3 text-sm sm:px-5">
+              <div className="font-semibold text-fg">{blocked.length} won in Close with no single Sales Data row</div>
+              <ul className="mt-1 space-y-1 text-xs text-muted">{blocked.slice(0, 8).map((c) => <li key={c.oppId} className="break-words"><span className="font-medium text-fg-2">{c.label}</span> · {c.blocked}</li>)}</ul>
+              <div className="mt-1 text-xs text-muted">Cole fixes the row first (the card under the goals has "Have Cole fix it").</div>
+            </div>
+          )}
+          {ok.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3 sm:px-5">
+              {!confirm
+                ? <Button tone="accent" icon="check" disabled={!ids.length || busy} onClick={() => setConfirm(true)}>{ids.length ? `Mark ${ids.length} Won` : 'Tick deals to mark Won'}</Button>
+                : <><Button tone="accent" icon="check" disabled={busy} onClick={mark}>{busy ? 'Marking…' : `Yes, mark ${ids.length} Won in Sales Data`}</Button><Button onClick={() => setConfirm(false)} disabled={busy}>Cancel</Button></>}
+              {ids.length > 25 && <span className="text-xs text-muted">25 at a time; press again for the rest.</span>}
+            </div>
+          )}
+        </>
+      )}
+      {msg && <div role="status" className="border-t border-line px-4 py-2.5 text-sm text-fg-2 sm:px-5">{msg}</div>}
+    </Card>
+  );
+}
