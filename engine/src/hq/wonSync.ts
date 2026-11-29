@@ -266,7 +266,12 @@ export const wonSyncStage: Stage = async (ctx) => {
   const close = createCloseClient(cfg.closeApiKey)!;
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
   // 1. Signed contract = Won in Close and in Sales Data, in one step (Alex 2026-11-29; hq/signedWon.ts).
-  const signed = await signedStep(ctx, close, at);
+  // A problem there never stops the Close → Sales Data part below (it is logged and shown in the result).
+  const signed = await signedStep(ctx, close, at).catch(async (e) => {
+    const error = String((e as Error).message ?? e).slice(0, 300);
+    await ctx.log('signed contracts → Won: not run', { error }, 'warn').catch(() => undefined);
+    return { read: 0, done: 0, planned: 0, already: 0, skipped: 0, failed: 0, lines: [] as string[], error };
+  });
   // 2. Won in Close → Sales Data (2026-11-28).
   const r = await wonSync({
     db: ctx.db, cfg, close, at, live: !ctx.dryRun, jobId: ctx.job.id,
