@@ -257,7 +257,7 @@ function QueueItem({ r, owner, remaining, next, onSent, onSkip, onLater, onGone,
 
         {t && act && (
           <>
-            <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
+            <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
               <div className="grid grid-cols-3 gap-2 md:grid-cols-[1.6fr_1fr_1fr_auto]">
                 <Button tone="accent" size="lg" disabled={busy || s.holes.length > 0 || !s.draft.trim()} onClick={() => void send()} icon="send" kbd="S" className="col-span-3 md:col-span-1">{busy ? 'Sending…' : s.edited ? 'Send my edit' : 'Send'}</Button>
                 <Button size="lg" disabled={busy} onClick={edit} icon="pen" kbd="E" className={cx(editing && 'border-accent text-accent-ink')}><span>Edit<span className="hidden sm:inline"> &amp; send</span></span></Button>

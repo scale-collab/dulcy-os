@@ -325,7 +325,7 @@ function ProfileSheet({ user, viewing, active, onSignOut, onClose }: { user: Use
 function TabBar({ active }: { active: string }) {
   const c = useCounts();
   return (
-    <nav aria-label="Main" className="safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur-md md:hidden">
+    <nav aria-label="Main" className="vv-shift safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur-md md:hidden">
       <div className="mx-auto grid max-w-lg grid-cols-6">
         {/* Phone: Inbox, Team and Deliverability are icons in the top bar (six tabs fit). Round 7 (Alex, 2026-11-28): Campaigns took Inbox's slot. */}
         {BAR.map((k) => TABS.find((t) => t.key === k)!).map((t) => {

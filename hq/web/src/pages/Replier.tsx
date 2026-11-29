@@ -116,7 +116,7 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
 
       {error && <div className="mt-4"><ErrorBox error={error} /></div>}
       {!ro && dirty.length > 0 && (
-        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
+        <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
           {bad && <div className="mb-2 text-sm font-medium text-bad">{bad}</div>}
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-sm text-fg-2"><span className="font-semibold">{dirty.length} change{dirty.length === 1 ? '' : 's'}</span> · not saved</span>

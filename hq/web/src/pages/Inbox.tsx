@@ -594,7 +594,7 @@ function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; 
 
         {act && (
           <>
-            <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
+            <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
               <div className="grid grid-cols-[1fr_1.4fr] gap-2">
                 <Button tone="danger" disabled={busy} onClick={() => void send('reject')} icon="x" kbd="X">Skip (no reply)</Button>
                 <Button tone="accent" disabled={busy || s.holes.length > 0 || !s.draft.trim()} onClick={sendNow} icon="send" kbd="S">{busy ? 'Sending…' : s.edited ? 'Send my edit' : 'Send'}</Button>

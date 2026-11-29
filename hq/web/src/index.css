@@ -213,3 +213,7 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }
+
+/* iPhone stale-viewport guard (viewportGuard.ts): bars at the bottom move down by the gap between the
+   real screen and iOS's stale layout height, so they never sit mid-screen. 0 everywhere else. */
+.vv-shift { transform: translateY(var(--vv-gap, 0px)); }
