@@ -313,6 +313,14 @@ Format: `- [date] rule. (why / source)`
 - **Bounded:** `VOICE=on` switch (off by default), clips at most 60 s and never stored, 60 voice turns per person per hour.
 - **Why:** Alex: "What about being able to call and talk to the agents, like how GPT does it?" How to switch it on and the cost: `engine/GUIDE.md` → HQ → "Talk to the agents (voice mode)". A real phone number (Twilio / ElevenLabs) is a later step, not built.
 
+## Urgent phone calls: only Alex's number, quiet hours (Alex, 2026-11-29)
+- **Rule:** for something urgent the engine phones **Alex's mobile only** (`URGENT_CALL_TO` in the server .env) from Dulcy's Twilio number, speaks one short message in the relevant agent's voice ("Hey Alexander, it's Echo. <what happened>. <what's needed>. I've put the details in HQ."), then sends one text with the HQ link. **It never calls or texts any other number: never a prospect, never a client** (the code refuses every other number). It is not the AI caller (that rule above stays: no automatic calls to prospects).
+- **What calls:** a reply that says they're ready to sign / start / onboard or asks for the contract (Echo, conservative), a meeting booked for today, a campaign auto-paused for bounces or a launch refused, a Riley "system down" (stuck engine or a core job failing again and again). Each can be switched off in HQ → Notifications → Urgent phone calls.
+- **Quiet hours 22:00–07:00 New York:** no calls and no texts, only the phone notification; the call comes at 07:00 if it is still not handled. Only "system down" calls during quiet hours.
+- **Bounded:** each item calls once; at most 3 calls an hour and 10 a day (past that: the text only); no retries (unanswered = the text still goes and the item stays in HQ). Off unless `URGENT_CALLS=on` and every Twilio value is set. Keys and phone numbers live in the server .env only: never in a commit, a log, an API answer or the database.
+- **The HQ in-app voice call stays exactly as it is.** This is an addition.
+- **Why:** Alex: "Is it possible for the agent to call me when there is something urgent, like 'hey, this client said they're ready to sign and want to be onboarded'?" Setup: `engine/GUIDE.md` → "Urgent phone calls".
+
 ## HQ round 2 rules (Alex, 2026-11-27 evening)
 - **Bounce is one signal, not the headline.** Don't make HQ or the agents bounce-centric; group campaigns by how they're doing (performing well, on pace, needs more time, needs a look).
 - **Soft bounce = any 4xx code.** Show bounce codes as SMTP codes (550, 551, 552…), with the 5.x.x enhanced code only as detail.
