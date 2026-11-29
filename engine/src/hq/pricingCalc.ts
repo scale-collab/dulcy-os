@@ -132,7 +132,7 @@ export function priceCalc(raw: Partial<CalcInputs>, averages: CalcAverage[]): Ca
       { key: 'meetings', label: 'Meetings booked', value: r2(meetings), kind: 'number' },
       { key: 'shows', label: 'Showed up', value: r2(shows), kind: 'number' },
       { key: 'qualified', label: 'Qualified', value: r2(qualified), kind: 'number' },
-      { key: 'clients', label: 'New clients a month', value: r2(clients), kind: 'number', ...(inputs.mode === 'meetings' ? { note: 'rounded to whole clients, like the sheet' } : {}) },
+      { key: 'clients', label: 'New clients a month', value: r2(clients), kind: 'number', ...(inputs.mode === 'meetings' ? { note: 'rounded to whole clients' } : {}) },
     ],
     volume: [
       { key: 'inboxes', label: 'Inboxes needed', value: ceil(inboxes), kind: 'number', note: `emails ÷ ${a('emailsPerInbox')} a month` },
@@ -173,7 +173,7 @@ export function calcAverages(email: EmailTotals | null, sales: SalesTotals | nul
   const pctTxt = (x: number) => `${Math.round(x * 1000) / 10}%`;
   const out = new Map<AvgKey, CalcAverage>();
   const put = (key: AvgKey, value: number, source: AvgSource, note: string) => out.set(key, { key, ...LABEL[key], value, source, note });
-  for (const k of AVG_ORDER) put(k, CALC_DEFAULTS[k], 'default', 'default (the old P&L calculator)');
+  for (const k of AVG_ORDER) put(k, CALC_DEFAULTS[k], 'default', 'default: a fixed number until the engine has its own');
   put('openRate', CALC_DEFAULTS.openRate, 'default', 'default: opens are not tracked on Dulcy campaigns');
   if (email && email.sent >= 1000 && email.replies >= MIN_SAMPLE) {
     const perSent = email.replies / email.sent;

@@ -16,7 +16,9 @@ import { goUp } from './sales/nav';
 import { slashDate } from '../dates';
 // Round 3 (Alex 2026-11-27): Numbers with a period picker and charts, Pipeline + Funnel from Close, Pricing, Cole's Close updates.
 import SalesNumbers from './sales/SalesNumbers';
-import { CloseFunnel, ClosePipeline, Conversions } from './sales/SalesClose';
+import { ClosePipeline, Conversions } from './sales/SalesClose';
+// Round 9 (Alex 2026-11-29): Pipeline and Funnel merged into one Pipeline view; a Contracts tab.
+import SalesContracts from './sales/SalesContracts';
 import SalesPricing from './sales/SalesPricing';
 import DealCloseUpdates from './sales/DealCloseUpdates';
 import type { CloseUpdateRow } from '../api';
@@ -38,9 +40,9 @@ const STATE_TONE: Record<string, 'good' | 'warn' | 'bad' | 'info' | 'plain'> = {
 // Dates with slashes (11/27), RULES 2026-11-27.
 const day = (d: string) => (d ? slashDate(d.slice(0, 10)) : '');
 const when = (iso: string) => (iso ? slashDate(iso) : '');
-type View = 'action' | 'hot' | 'numbers' | 'pipeline' | 'funnel' | 'pricing';
-const VIEWS: { key: View; label: string; short?: string }[] = [{ key: 'action', label: 'Needs action', short: 'Action' }, { key: 'hot', label: 'Hottest' }, { key: 'numbers', label: 'Numbers' }, { key: 'pipeline', label: 'Pipeline' }, { key: 'funnel', label: 'Funnel' }, { key: 'pricing', label: 'Pricing' }];
-const viewPath = (v: View, days: number) => (v === 'action' ? 'sales' : v === 'pipeline' || v === 'funnel' ? `sales/${v}${days === 90 ? '/90' : ''}` : `sales/${v}`);
+type View = 'action' | 'hot' | 'numbers' | 'pipeline' | 'pricing' | 'contracts';
+const VIEWS: { key: View; label: string; short?: string }[] = [{ key: 'action', label: 'Needs action', short: 'Action' }, { key: 'hot', label: 'Hottest' }, { key: 'numbers', label: 'Numbers' }, { key: 'pipeline', label: 'Pipeline' }, { key: 'contracts', label: 'Contracts' }, { key: 'pricing', label: 'Pricing' }];
+const viewPath = (v: View, days: number) => (v === 'action' ? 'sales' : v === 'pipeline' ? `sales/${v}${days === 90 ? '/90' : ''}` : `sales/${v}`);
 const pctText = (r: SalesRate) => (r.pct == null ? '–' : `${r.pct}%`);
 /** Old SignWell / PandaDoc agreements still count; the tool name is history, not a link. */
 const toolLabel = (tool: string) => (tool === 'Dulcy Sign' ? 'Dulcy Sign' : 'Old agreement');
@@ -49,7 +51,8 @@ const toolLabel = (tool: string) => (tool === 'Dulcy Sign' ? 'Dulcy Sign' : 'Old
 export default function Sales({ user, a, b }: { user: User; a?: string; b?: string }) {
   if (user.role !== 'owner') return <><PageTitle title="Sales" /><Card><Empty icon="lock" title="Not in your view" sub="Sales is not part of your HQ." /></Card></>;
   if (a && /^rec[A-Za-z0-9]{14}$/.test(a)) return b === 'contract' ? <SalesContract id={a} /> : <DealPage id={a} />;
-  const view: View = a === 'pipeline' || a === 'hot' || a === 'numbers' || a === 'funnel' || a === 'pricing' ? a : 'action';
+  // An old #/sales/funnel link opens the merged Pipeline.
+  const view: View = a === 'funnel' ? 'pipeline' : a === 'pipeline' || a === 'hot' || a === 'numbers' || a === 'pricing' || a === 'contracts' ? a : 'action';
   return <SalesHome view={view} days={b === '90' ? 90 : 30} />;
 }
 
@@ -73,7 +76,7 @@ function SalesHome({ view, days }: { view: View; days: 30 | 90 }) {
   useEffect(() => load(), [load]);
   const title = (
     <PageTitle title="Sales" kicker={d ? `Dulcy's own deals · ${d.counts.action} need action` : "Dulcy's own deals"} sub="Booked call to signed and paid. What needs action first."
-      right={<IconButton icon="refresh" label="Refresh" onClick={() => { load(true); setTick((t) => t + 1); }} className={cx('border border-line bg-surface', busy && '[&_svg]:animate-spin')} />} />
+      right={<div className="flex items-center gap-2"><Button icon="file" onClick={() => go('sales/contracts')} className="min-h-10 px-3 text-sm">Contracts</Button><IconButton icon="refresh" label="Refresh" onClick={() => { load(true); setTick((t) => t + 1); }} className={cx('border border-line bg-surface', busy && '[&_svg]:animate-spin')} /></div>} />
   );
   if (error && !d) return <>{title}<ErrorBox error={error} retry={() => load()} /></>;
   if (!d) return <>{title}<PageSkeleton kind="list" /></>;
@@ -98,7 +101,7 @@ function SalesHome({ view, days }: { view: View; days: 30 | 90 }) {
       <div className="mt-4">
         {view === 'action' && <ActionList rows={d.action} />}
         {view === 'pipeline' && <ClosePipeline fallback={<Pipeline p={d.pipeline} days={days} />} />}
-        {view === 'funnel' && <CloseFunnel fallback={<Pipeline p={d.pipeline} days={days} tab="funnel" />} />}
+        {view === 'contracts' && <SalesContracts />}
         {view === 'pricing' && <SalesPricing />}
         {view === 'numbers' && (insError && !ins ? <ErrorBox error={insError} retry={() => load()} /> : <SalesNumbers ins={ins} onSaved={() => load(true)} />)}
         {view === 'hot' && (insError && !ins ? <ErrorBox error={insError} retry={() => load()} /> : !ins ? <PageSkeleton kind="list" /> : <Hottest ins={ins} />)}
@@ -284,7 +287,7 @@ function HotRow({ h, rank }: { h: SalesHotDeal; rank: number }) {
 // Numbers (period picker, charts, capacity): sales/SalesNumbers.tsx (Round 3).
 
 // ---------- Pipeline ----------
-function Pipeline({ p, days, tab = 'pipeline' }: { p: SalesView4a['pipeline']; days: 30 | 90; tab?: 'pipeline' | 'funnel' }) {
+function Pipeline({ p, days, tab = 'pipeline' }: { p: SalesView4a['pipeline']; days: 30 | 90; tab?: 'pipeline' }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const max = Math.max(1, p.stages[0]?.count ?? 1);
   return (
