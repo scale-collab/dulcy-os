@@ -128,6 +128,8 @@ export function reapplyAudioRoute(route: AudioRoute): boolean {
   if (route !== 'phone') return applyAudioRoute(route);
   try { s.type = SESSION_TYPE.speaker; s.type = SESSION_TYPE.phone; return true; } catch { return applyAudioRoute(route); }
 }
+/** The pause between the mic opening and the greeting (Alex 2026-11-29: "wait a second before speaking"). */
+const GREET_DELAY_MS = 1500;
 const ROUTE_KEY = 'hq.voice.route';
 /** The last choice on this device (default Speaker, the old behaviour). */
 export function savedAudioRoute(): AudioRoute { try { return localStorage.getItem(ROUTE_KEY) === 'phone' ? 'phone' : 'speaker'; } catch { return 'speaker'; } }
@@ -307,6 +309,7 @@ export class VoiceSession {
   private isMuted = false;
   private tapToHear = false;
   private route: AudioRoute;
+  private micOpenAt = 0;
   private onDevices = () => { void this.checkHeadphones(); };
   /** The greeting being fetched (asked with the call), and its playing. */
   private greetRes: Promise<Response | null> | null = null;
@@ -399,6 +402,7 @@ export class VoiceSession {
     if (this.ended) { this.stopTracks(); return; }
     // The mic just opened: iOS may have put the call back on the loudspeaker. Set Phone again, before any sound.
     reapplyAudioRoute(this.route);
+    this.micOpenAt = Date.now();
     navigator.mediaDevices.addEventListener?.('devicechange', this.onDevices);
     void this.checkHeadphones();
     await this.resumeSoon();
@@ -437,8 +441,13 @@ export class VoiceSession {
    * already talking; talking over it stops it (barge-in, like an answer). Never fails the call.
    */
   private async playGreeting(resP: Promise<Response | null>) {
-    const res = await resP;
+    // Alex 2026-11-29: wait a moment before speaking (the phone is still on its way to the ear), and set
+    // Phone again right before the first sound: building the mic's audio path can put iOS back on the
+    // loudspeaker after the re-set in start(). Nothing is playing yet, so no sound is moved.
+    const waitMs = GREET_DELAY_MS - (Date.now() - this.micOpenAt);
+    const [res] = await Promise.all([resP, waitMs > 0 ? new Promise((r) => setTimeout(r, waitMs)) : null]);
     if (!res?.body || this.ended) return;
+    reapplyAudioRoute(this.route);
     const ctrl = this.greetCtrl;
     const reader = res.body.getReader(); const dec = new TextDecoder();
     let rest = ''; let player: PcmPlayer | null = null; let skip = false;
