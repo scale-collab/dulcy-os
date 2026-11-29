@@ -329,7 +329,8 @@ test('portal answers carry no money, draft or internal fields (JSON keys and val
   const keys = [...new Set(bodies.flatMap((b) => keysOf(b.body)))];
   for (const k of keys) assert.ok(!FORBIDDEN_KEY.test(k), `portal key "${k}" looks internal`);
   assert.deepEqual(keys.sort(), ['booked', 'booked30', 'booked7', 'bookedOn', 'campaigns', 'client', 'company', 'date', 'days', 'deliverability', 'email', 'health', 'interested', 'interested30', 'interested7', 'key', 'leads', 'meetings', 'message', 'name', 'readAt', 'replies', 'results', 'role', 'sent', 'status', 'text', 'user'].sort(), 'exactly the allowed keys');
-  const all = bodies.map((b) => b.text).join('\n');
+  // Timestamps can hold digit runs like "4.6" (e.g. seconds 24.612): leave them out of the value check (was flaky).
+  const all = bodies.map((b) => b.text).join('\n').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>');
   for (const v of [SECRET.draft, SECRET.reason, SECRET.note, 'Full thread', 'airtable.com', '4517', '9133', '54011', '4.6', 'Needs Approval', 'Echo', 'Atlas', 'Ivy Interested', A1, A2])
     assert.ok(!all.includes(v), `portal answer contains "${v}"`);
 
