@@ -10,7 +10,7 @@ import { cleanActionUrl } from './asks.js';
 import { upsertAgentTask } from './agentTasks.js';
 import { canTalkTo } from './chat.js';
 import type { Config } from '../config.js';
-import { fireAgentSoon, type FireCfg } from '../agents/fire.js';
+import { fireAgentSoon, fireRuntime, type FireCfg } from '../agents/fire.js';
 
 /**
  * How the task came about, for the routine's start text (Alex 2026-11-28: agents start instantly):
@@ -19,6 +19,9 @@ import { fireAgentSoon, type FireCfg } from '../agents/fire.js';
  */
 export type FixItHow = 'fixit' | 'approved' | 'changes';
 const HOW: Record<FixItHow, (who: string) => string> = { fixit: (w) => `${w} asked in HQ (Fix it)`, approved: (w) => `${w} approved`, changes: (w) => `${w} requested changes` };
+
+/** Fix it on a still-open task starts its agent again only after this long (no spam from repeated taps). */
+export const AGAIN_AFTER_MS = 10 * 60_000;
 
 const oneLine = (x: unknown, max: number) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -45,7 +48,11 @@ export async function fixIt(db: Db, user: HqUser, body: any, opts: { cfg?: FireC
   if ('error' in r) return { status: 400, error: r.error };
   // A new (or reopened) task starts that agent's routine now, when it has one (Riley, Sienna). A new
   // approval or a new Request changes note always does (the 2-minute window merges repeats).
-  if (opts.cfg && (!old || old.status === 'done' || opts.how === 'approved' || opts.how === 'changes')) {
+  // Pressing Fix it again on a task still "Not started" starts the agent again (Alex 2026-11-29: Riley's 5
+  // open tasks sat for 14 h and pressing did nothing), at most once per 10 minutes per task.
+  const again = !!old && old.status === 'open' && !(await db.query(
+    `SELECT 1 FROM agent_fire_pending WHERE task_id=$1 AND created_at > $2 LIMIT 1`, [r.id, new Date(fireRuntime.now().getTime() - AGAIN_AFTER_MS)])).rows.length;
+  if (opts.cfg && (!old || old.status === 'done' || again || opts.how === 'approved' || opts.how === 'changes')) {
     const how = HOW[opts.how ?? 'fixit'](oneLine(user.name, 60) || 'Alex');
     fireAgentSoon(db, opts.cfg, agent, `${how}: ${title} (HQ task #${r.id}${client ? `, ${client}` : ''})`,
       `${detail ? `${detail}\n` : ''}${link ? `HQ link: ${link}\n` : ''}Do this now and say in your report what you did and what is left (HQ task #${r.id}).`, opts.fireKey);
