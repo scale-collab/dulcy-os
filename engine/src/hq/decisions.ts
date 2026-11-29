@@ -61,6 +61,22 @@ export async function pendingDecisions(at: Pick<HqAirtable, 'list'>): Promise<De
     .sort((a, b) => PILES.indexOf(a.pile) - PILES.indexOf(b.pile) || a.created.localeCompare(b.created));
 }
 
+/**
+ * The pending cards, one shared read for the pages that only show them (Today, Clients, Deliverability, the
+ * agents): 15 seconds, dropped at once on a decisions change (hq/live.ts). Today's load read them twice
+ * (Today + the Clients source), each a paced Airtable call (2026-11-29). Deciding reads fresh (decide()).
+ */
+export const DECISIONS_CACHE_MS = 15_000;
+let pendingCache: { at: number; data: Promise<DecisionCard[]> } | null = null;
+export function cachedPendingDecisions(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<DecisionCard[]> {
+  if (pendingCache && now - pendingCache.at < DECISIONS_CACHE_MS) return pendingCache.data;
+  const data = pendingDecisions(at);
+  pendingCache = { at: now, data };
+  data.catch(() => { if (pendingCache?.data === data) pendingCache = null; });
+  return data;
+}
+export function _resetDecisionsCache(): void { pendingCache = null; }
+
 export function groupByPile(cards: DecisionCard[], canSeeMoney: boolean): Record<Pile, DecisionCard[]> {
   const out = Object.fromEntries(PILES.map((p) => [p, [] as DecisionCard[]])) as Record<Pile, DecisionCard[]>;
   for (const c of cards) if (canSeeMoney || (!OWNER_PILES.includes(c.pile) && !OWNER_ONLY.includes(c.agent) && c.action !== ONBOARD_PURCHASE_ACTION)) out[c.pile].push(c);

@@ -8,12 +8,11 @@
 //     call as Clients → Custom range). The Airtable "Email Analytics" table it read before stopped
 //     getting rows on 2026-08-14 (its n8n flow no longer writes), so every week added up to 0.
 //   - What each agent did in the last 24 hours, in plain words (the Activity Log), for the team check.
-// Read only. Airtable reads are cached for 60 seconds, one copy for everyone.
+// Read only. Airtable reads are cached (one copy for everyone); the page itself is served by todayView.ts.
 import type { Db } from '../db/pool.js';
 import type { HqAirtable } from './decisions.js';
 import { buildRows, cachedCampaigns, CAMPAIGN_LIMITS, type CampaignRow } from './campaigns.js';
 import { ACTIVITY, canonAgent } from '../activity.js';
-import { EMAILS } from '../agents/emailsFields.js';
 import type { AgentName } from './agents.js';
 import type { BisonStatsFn } from './clientProfit.js';
 import { buildAll, cachedSource } from './clients.js';
@@ -201,33 +200,35 @@ export function agentDay(rows: ActivityFact[], visible: readonly AgentName[]): A
   });
 }
 
-// ---------- reads (cached 60 seconds) ----------
+// ---------- reads ----------
+// 2026-11-29 (Alex: "Today takes 30-45 s to load"): every Airtable call is paced (220 ms per base, the whole
+// process), so each 100-row page costs time. The scorecard used its own Emails read (the last ~15 days,
+// ~13 pages) on top of the Clients source's 31-day Emails read that Today loads anyway (clients at risk, the
+// workspaces for emails sent): it now counts from that one read. The Activity Log keeps its own small read.
 const v = (x: unknown): string => (Array.isArray(x) ? v(x[0]) : x === undefined || x === null ? '' : typeof x === 'object' ? String((x as any).name ?? (x as any).id ?? '') : String(x)).trim();
-export interface TodaySource { replies: ReplyFact[]; activity: ActivityFact[] | null; readAt: string }
-export async function readTodaySource(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<TodaySource> {
-  const { lastWeek } = weekSpans(now);
-  const since = Math.max(15, Math.ceil((now - Date.parse(`${lastWeek.from}T00:00:00Z`)) / 86_400_000) + 1);
-  const [replies, activity] = await Promise.all([
-    at.list(EMAILS, `OR(IS_AFTER({Latest Reply Time},DATEADD(NOW(),-${since},'days')),IS_AFTER({Meeting Booked At},DATEADD(NOW(),-${since},'days')),IS_AFTER({Date of Call Booked},DATEADD(NOW(),-${since},'days')))`,
-      ['Lead Status', 'Latest Reply Time', 'Meeting Booked At', 'Date of Call Booked'], 5000, { byName: true }),
-    at.list(ACTIVITY, `IS_AFTER({When},DATEADD(NOW(),-1,'days'))`, ['Agent', 'Type', 'Event', 'When'], 1000, { byName: true }).catch(() => null),
-  ]);
-  const day = now - 86_400_000;
-  return {
-    replies: replies.map((r) => ({ status: v(r.fields['Lead Status']), repliedAt: v(r.fields['Latest Reply Time']), bookedAt: v(r.fields['Meeting Booked At']) || v(r.fields['Date of Call Booked']) })),
-    // The fake and some views ignore the formula: keep only the last 24 h here too.
-    activity: activity ? activity.filter((r) => { const t = Date.parse(v(r.fields.When)); return !Number.isFinite(t) || t >= day; }).map((r) => ({ agent: v(r.fields.Agent), type: v(r.fields.Type), event: v(r.fields.Event) })) : null,
-    readAt: new Date(now).toISOString(),
-  };
+/** Emails rows (fields by name) → the scorecard's reply facts. Pure. */
+export function repliesOf(rows: { fields: Record<string, unknown> }[]): ReplyFact[] {
+  return rows.map((r) => ({ status: v(r.fields['Lead Status']), repliedAt: v(r.fields['Latest Reply Time']), bookedAt: v(r.fields['Meeting Booked At']) || v(r.fields['Date of Call Booked']) }));
 }
-let cache: { at: number; data: Promise<TodaySource> } | null = null;
+export async function readActivity(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<ActivityFact[]> {
+  const rows = await at.list(ACTIVITY, `IS_AFTER({When},DATEADD(NOW(),-1,'days'))`, ['Agent', 'Type', 'Event', 'When'], 1000, { byName: true });
+  const day = now - 86_400_000;
+  // The fake and some views ignore the formula: keep only the last 24 h here too.
+  return rows.filter((r) => { const t = Date.parse(v(r.fields.When)); return !Number.isFinite(t) || t >= day; }).map((r) => ({ agent: v(r.fields.Agent), type: v(r.fields.Type), event: v(r.fields.Event) }));
+}
+/**
+ * The Activity Log is cached 60 seconds. Every job end says "today changed", so a change only marks it
+ * old: it is read again when it is at least 15 seconds old (a burst of jobs is one read, not one per job).
+ */
+export const ACTIVITY_CACHE = { ttlMs: 60_000, minAgeMs: 15_000 } as const;
+let cache: { at: number; old: boolean; data: Promise<ActivityFact[]> } | null = null;
 export function _resetTodayCache() { cache = null; sentCache = null; }
-/** Replies and activity read again on the next look (the EmailBison week totals keep their 5 minutes). */
-export function invalidateToday() { cache = null; }
-export function cachedToday(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<TodaySource> {
-  if (cache && now - cache.at < 60_000) return cache.data;
-  const data = readTodaySource(at, now);
-  cache = { at: now, data };
+/** The activity is read again on the next look once it is 15 seconds old (the EmailBison week totals keep their 5 minutes). */
+export function invalidateToday() { if (cache) cache.old = true; }
+export function cachedActivity(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<ActivityFact[]> {
+  if (cache && now - cache.at < (cache.old ? ACTIVITY_CACHE.minAgeMs : ACTIVITY_CACHE.ttlMs)) return cache.data;
+  const data = readActivity(at, now);
+  cache = { at: now, old: false, data };
   data.catch(() => { if (cache?.data === data) cache = null; });
   return data;
 }
@@ -238,20 +239,17 @@ const STILL_READING: WeekSent = { thisWeek: null, lastWeek: null, note: 'Emails 
 const waitFor = (p: Promise<WeekSent>, ms: number): Promise<WeekSent | null> =>
   Promise.race([p.catch(() => null), new Promise<WeekSent>((r) => { const t = setTimeout(() => r(STILL_READING), ms); t.unref?.(); })]);
 
-/** The three Today blocks. A read that fails is named in `errors`; the rest still shows. */
-export async function todayBlocks(at: HqAirtable | undefined, db: Db, visible: readonly AgentName[], now = Date.now(), stats?: BisonStatsFn) {
-  const errors: string[] = [];
-  if (!at) return { campaigns: null, week: null, activity: null, errors: ['Airtable is not connected on this server'] };
-  const [camps, src, sent] = await Promise.all([
-    cachedCampaigns(at, db, false, now).then((x) => campaignGroups(buildRows(x, now), x.readAt)).catch(() => { errors.push('Campaigns (Airtable)'); return null; }),
-    cachedToday(at, now).catch(() => { errors.push('Replies and activity (Airtable)'); return null; }),
-    stats ? waitFor(cachedWeekSent(at, db, stats, now), SENT_WAIT_MS) : Promise.resolve(null),
-  ]);
-  if (src && !src.activity) errors.push('Activity Log (Airtable)');
-  return {
-    campaigns: camps,
-    week: src ? scorecard(src.replies, sent, now) : null,
-    activity: src?.activity ? agentDay(src.activity, visible) : null,
-    errors,
-  };
+/** Today's campaigns block (the Campaigns source, cached 60 s). */
+export async function todayCampaigns(at: HqAirtable, db: Db, now = Date.now()): Promise<CampaignGroups> {
+  const x = await cachedCampaigns(at, db, false, now);
+  return campaignGroups(buildRows(x, now), x.readAt);
+}
+/** Today's scorecard: replies from the Clients source's Emails rows, emails sent from EmailBison (waits at most waitMs). */
+export async function todayWeek(at: HqAirtable, db: Db, now = Date.now(), stats?: BisonStatsFn, waitMs = SENT_WAIT_MS): Promise<Scorecard> {
+  const [src, sent] = await Promise.all([cachedSource(at, db, false, now), stats ? waitFor(cachedWeekSent(at, db, stats, now), waitMs) : Promise.resolve(null)]);
+  return scorecard(repliesOf(src.emails), sent, now);
+}
+/** Today's team check lines (the Activity Log of the last 24 h). */
+export async function todayActivity(at: HqAirtable, visible: readonly AgentName[], now = Date.now()): Promise<AgentDay[]> {
+  return agentDay(await cachedActivity(at, now), visible);
 }

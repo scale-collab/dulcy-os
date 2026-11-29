@@ -510,15 +510,22 @@ export async function manualIssues(at: Pick<HqAirtable, 'list'>): Promise<RileyI
 /** Read every source and build the list. A source that fails is named in `errors`; the rest still shows. */
 /** Optional readers for the founder items (the server passes them; tests leave them out). */
 export interface NeedExtras { calls?: () => Promise<CallToday[]>; clients?: () => Promise<ClientRisk[]>; deploy?: () => Promise<DeployView | null> }
-export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; extras?: NeedExtras } = {}): Promise<{ items: NeedItem[]; errors: string[] }> {
+export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; issues?: RileyIssue[]; extras?: NeedExtras } = {}): Promise<{ items: NeedItem[]; errors: string[] }> {
   const owner = user.role === 'owner';
   const errors: string[] = [];
   const soft = <T>(what: string, p: Promise<T>, fallback: T) => p.catch(() => { errors.push(what); return fallback; });
   const noAt = !at;
   if (noAt) errors.push('Airtable is not connected on this server, so decisions and Riley\'s fixes are not shown');
+  // The founder items start with the rest (2026-11-29: they waited for the first reads to finish, one after the other).
+  const extras = Promise.all([
+    owner && pre.extras?.calls ? soft('Sales calls (Airtable)', pre.extras.calls(), [] as CallToday[]) : Promise.resolve([] as CallToday[]),
+    owner && pre.extras?.clients ? soft('Client health (Airtable)', pre.extras.clients(), [] as ClientRisk[]) : Promise.resolve([] as ClientRisk[]),
+    // A deploy-state read problem never shows an error line: nothing is shown instead (never a false alarm).
+    owner && pre.extras?.deploy ? pre.extras.deploy().catch(() => null) : Promise.resolve(null),
+  ]);
   const [decisions, issues, signups, asks, quiet, tasks, health, moneyReports] = await Promise.all([
     pre.decisions ? Promise.resolve(pre.decisions) : at ? soft('Decisions (Airtable)', pendingDecisions(at), []) : Promise.resolve([]),
-    owner && at ? soft("Riley's issues (Airtable)", manualIssues(at), []) : Promise.resolve([]),
+    pre.issues ? Promise.resolve(owner ? pre.issues : []) : owner && at ? soft("Riley's issues (Airtable)", manualIssues(at), []) : Promise.resolve([]),
     owner ? pendingCount(db) : Promise.resolve(0),
     listAsks(db, { limit: 200 }),
     quietKeys(db),
@@ -527,12 +534,7 @@ export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser
     soft('Agent runs', jobHealth(db), new Map()),
     owner ? soft('Ledger reports', urgentMoneyReports(db), []) : Promise.resolve([] as MoneyReport[]),
   ]);
-  const [calls, clients, deploy] = await Promise.all([
-    owner && pre.extras?.calls ? soft('Sales calls (Airtable)', pre.extras.calls(), [] as CallToday[]) : Promise.resolve([] as CallToday[]),
-    owner && pre.extras?.clients ? soft('Client health (Airtable)', pre.extras.clients(), [] as ClientRisk[]) : Promise.resolve([] as ClientRisk[]),
-    // A deploy-state read problem never shows an error line: nothing is shown instead (never a false alarm).
-    owner && pre.extras?.deploy ? pre.extras.deploy().catch(() => null) : Promise.resolve(null),
-  ]);
+  const [calls, clients, deploy] = await extras;
   const failed: FailedRuns[] = [...health].map(([agent, h]) => ({ agent, fails: h.openFails }));
   return { items: aggregateNeeds({ owner, decisions, issues, signups, asks, quiet, tasks, failed, moneyReports, calls, clients, deploy }), errors };
 }

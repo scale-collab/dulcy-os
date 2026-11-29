@@ -34,12 +34,14 @@ const recId = (x: unknown) => (typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.t
 /**
  * Something changed: drop the caches of these topics now, then tell the open pages. Never throws
  * (a write-back or a job must not fail because a page could not be told).
+ * notifyOnly (HQ Today, 2026-11-29): only tell the pages, drop no cache. A cache that has just read itself
+ * fresh in the background says so this way, so the open pages reload from it (no loop: it is not reset again).
  */
-export function publish(topics: readonly LiveTopic[], opts: { ids?: readonly unknown[]; ownerOnly?: boolean } = {}): void {
+export function publish(topics: readonly LiveTopic[], opts: { ids?: readonly unknown[]; ownerOnly?: boolean; notifyOnly?: boolean } = {}): void {
   const uniq = [...new Set(topics)];
   const ids = [...new Set((opts.ids ?? []).map(recId).filter((x): x is string => !!x))].slice(0, 20);
   const reset = new Set<() => void>();
-  for (const t of uniq) for (const f of caches.get(t) ?? []) reset.add(f);
+  if (!opts.notifyOnly) for (const t of uniq) for (const f of caches.get(t) ?? []) reset.add(f);
   for (const f of reset) { try { f(); } catch { /* a cache reset never fails the caller */ } }
   if (!listeners.size) return;
   for (const topic of uniq) {

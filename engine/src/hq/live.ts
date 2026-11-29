@@ -23,6 +23,7 @@ import { _resetDelivCache } from './deliverability.js';
 import { _resetSalesCache } from './sales.js';
 import { _resetFinanceCache } from './finance.js';
 import { invalidatePortalCache } from './portal.js';
+import { _resetDecisionsCache } from './decisions.js';
 
 // ---------- caches dropped on a change ----------
 let registered = false;
@@ -34,6 +35,8 @@ export function registerHqCaches(): void {
   for (const t of ['campaign', 'leadlist'] as const) { registerLiveCache(t, _resetCampaignsCache); registerLiveCache(t, invalidatePortalCache); }
   registerLiveCache('inbox', _resetInboxCache);
   registerLiveCache('today', invalidateToday);
+  // The pending decisions (15 s; Today, Clients, Deliverability).
+  registerLiveCache('decisions', _resetDecisionsCache);
   registerLiveCache('content', _resetContentCache);
   registerLiveCache('clients', _resetClientsCache);
   registerLiveCache('deliverability', _resetDelivCache);

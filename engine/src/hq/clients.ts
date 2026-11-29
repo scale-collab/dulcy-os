@@ -19,7 +19,7 @@ import { EF, EMAILS, RA, val } from '../agents/emailsFields.js';
 import { sameName } from '../agents/ledgerPrep.js';
 import { ACTIVITY, AF } from '../activity.js';
 import { hasPlan, type PlanRef } from './generators.js';
-import { pendingDecisions, type DecisionCard, type HqAirtable } from './decisions.js';
+import { cachedPendingDecisions, _resetDecisionsCache, type DecisionCard, type HqAirtable } from './decisions.js';
 import { agentTasks } from './team.js';
 import {
   DEAL_LABEL, HEALTH_LABEL, NO_FIXED_KPI, SHEET_ALIASES, WINDOWS, agencyNumbers, customRanges, dealFor, healthOf, kpiNumber, ltvOf, monthsBetween, resultsFor,
@@ -141,7 +141,7 @@ export async function readClientsSource(at: HqAirtable, db: Db): Promise<Clients
   const [rows, waiting, decisions, plans, overview, feedback] = await Promise.all([
     readHealthRows(at, { inactive: true, wsFields: WS_EXTRA }),
     at.list(EMAILS, `{Dulcy Reply Agent State}='Needs Approval'`, [RA.state, EF.workspace, RA.clients, RA.wsRecord], 3000),
-    pendingDecisions(at).catch(() => [] as DecisionCard[]),
+    cachedPendingDecisions(at).catch(() => [] as DecisionCard[]),
     db.query(`SELECT trigger_key, ws_rec, state, created_at FROM campaign_plans`).then((r) => r.rows.map((x) => ({ ...x, created_at: new Date(x.created_at).toISOString() })) as PlanRef[]),
     at.list(OVERVIEW, `{Client ID}!=''`, OVERVIEW_FIELDS, 1000, { byName: true }).catch(() => [] as AirtableRecord[]),
     at.list(CALL_FEEDBACK, `{Call Status}!=''`, Object.values(CF), 3000).catch(() => [] as AirtableRecord[]),
@@ -156,7 +156,7 @@ export async function readClientsSource(at: HqAirtable, db: Db): Promise<Clients
 }
 
 let cache: { at: number; data: Promise<ClientsSource> } | null = null;
-export function _resetClientsCache() { cache = null; activityCache.clear(); }
+export function _resetClientsCache() { cache = null; activityCache.clear(); _resetDecisionsCache(); }
 /** The cached source (5 minutes). refresh=true re-reads if the copy is older than 30 seconds. */
 export function cachedSource(at: HqAirtable, db: Db, refresh = false, now = Date.now()): Promise<ClientsSource> {
   if (cache && now - cache.at < (refresh ? 30_000 : CACHE_MS)) return cache.data;
