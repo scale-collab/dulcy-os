@@ -620,6 +620,25 @@ CREATE TABLE IF NOT EXISTS riley_n8n_rollbacks (
   rolled_back_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS riley_n8n_rollbacks_issue ON riley_n8n_rollbacks (issue_id, id DESC);
+-- Riley: switch off old n8n workflows the engine replaces (Alex 2026-11-29: the Apify scrapers off for now; the
+-- duplicates in automations/n8n-map-2026-11-29.md). One card per list, ever (riley_n8n_off_cards). On Alex's ✅ each
+-- workflow is DEACTIVATED (never deleted), one by one, and the outcome is kept here (was it on before, why it failed).
+CREATE TABLE IF NOT EXISTS riley_n8n_off_cards (
+  list         TEXT PRIMARY KEY,
+  decision_id  TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS riley_n8n_off (
+  id           BIGSERIAL PRIMARY KEY,
+  list         TEXT NOT NULL,
+  workflow_id  TEXT NOT NULL,
+  name         TEXT NOT NULL DEFAULT '',
+  result       TEXT NOT NULL,              -- off | already_off | failed | would_switch_off
+  was_active   BOOLEAN,
+  why          TEXT NOT NULL DEFAULT '',
+  job_id       BIGINT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- HQ phone notifications (Web Push), Alex 2026-11-27. Additive and idempotent.
 -- The VAPID key pair (made on first start when VAPID_* env is not set). The private key never leaves the server.
 CREATE TABLE IF NOT EXISTS hq_push_keys (
