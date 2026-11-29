@@ -3,6 +3,8 @@
 // switches, a test, and this person's devices. Plus usePush(): registers the service worker
 // (/hq/sw.js), keeps this device's push address fresh and opens the item when a notification is tapped.
 // (Which chat is open, so an answer you are looking at is not pushed: presence.ts.)
+// Urgent phone calls (owner only, Alex 2026-11-29): the agent phones Alex's mobile for something urgent
+// (UrgentCalls below; the server is engine/src/hq/urgentCalls.ts). Never shows a phone number or key.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, viewingAsMember, type User } from './api';
 import { Button, Card, cx, ErrorBox, Icon, PageSkeleton, PageTitle, Pill, SectionHeader, showToast, timeAgo } from './ui';
@@ -217,6 +219,8 @@ export default function Notifications({ user }: { user: User }) {
         <p className="border-t border-line px-5 py-3 text-xs text-muted">Always on, no quiet hours. At most one ping a minute (more are grouped into one) and {data.limits.perDay} a day. Tapping a ping opens that item in HQ.</p>
       </Card>
 
+      {role === 'owner' && <UrgentCalls readOnly={readOnly} />}
+
       <Card className="p-0">
         <div className="px-5 pt-5"><SectionHeader title="Your devices" icon="monitor" right={<span className="text-sm text-muted">{data.devices.length}</span>} /></div>
         {!data.devices.length ? <p className="px-5 pb-5 text-sm text-muted">No device yet. Turn notifications on above, on each phone or computer you want pinged.</p> : (
@@ -276,5 +280,109 @@ function Switch({ on, onChange, label, disabled }: { on: boolean; onChange: () =
       className={cx("relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition before:absolute before:-inset-2 before:content-[''] disabled:opacity-45", on ? 'border-accent bg-accent' : 'border-line-strong bg-sunken')}>
       <span aria-hidden="true" className={cx('inline-block h-5 w-5 rounded-full bg-surface shadow-card transition', on ? 'translate-x-6' : 'translate-x-1')} />
     </button>
+  );
+}
+
+// ---------- Urgent phone calls (owner only, 2026-11-29) ----------
+type UrgentType = 'ready_to_sign' | 'meeting_today' | 'campaign_alert' | 'system_down';
+interface UrgentCall {
+  id: number; type: string; typeLabel: string; agent: string; what: string; at: string; outcome: string; outcomeLabel: string;
+  seconds: number | null; waitingUntil: string | null; voice: string | null; sms: string | null; note: string; canHandle: boolean;
+}
+interface UrgentData {
+  state: { on: boolean; reason: string; missing: string[] };
+  settings: { on: boolean; quietStart: string; quietEnd: string; types: Record<UrgentType, boolean> };
+  quietNow: boolean;
+  types: { key: UrgentType; label: string; sub: string; agent: string }[];
+  limits: { perHour: number; perDay: number; audioMinutes: number };
+  calls: UrgentCall[];
+}
+const OUTCOME_TONE: Record<string, 'good' | 'warn' | 'bad' | 'plain' | 'info'> = { answered: 'good', no_answer: 'warn', failed: 'bad', calling: 'info', waiting: 'info', limited: 'warn' };
+const nyClock = (iso: string) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function UrgentCalls({ readOnly }: { readOnly: boolean }) {
+  const [d, setD] = useState<UrgentData | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [quiet, setQuiet] = useState({ start: '22:00', end: '07:00' });
+  const load = useCallback(() => {
+    api<UrgentData>('/urgent').then((x) => { setD(x); setQuiet({ start: x.settings.quietStart, end: x.settings.quietEnd }); setError(''); }).catch((e) => setError(e.message));
+  }, []);
+  useEffect(load, [load]);
+  const save = async (body: Record<string, unknown>) => {
+    setError('');
+    try { const r = await api<{ settings: UrgentData['settings'] }>('/urgent/settings', { method: 'PUT', body }); setD((x) => (x ? { ...x, settings: r.settings } : x)); return true; }
+    catch (e) { setError((e as Error).message); load(); return false; }
+  };
+  const test = async () => {
+    setError(''); setBusy('test');
+    try { await api('/urgent/test', { body: {} }); showToast({ text: 'Calling your phone now. Ada says: "This is a test call from Ada."' }); load(); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  };
+  const handled = async (c: UrgentCall) => {
+    setError('');
+    try { await api(`/urgent/calls/${c.id}/handled`, { body: {} }); showToast({ text: 'Marked handled: it will not call.' }); load(); }
+    catch (e) { setError((e as Error).message); }
+  };
+  const saveQuiet = async () => {
+    setBusy('quiet');
+    if (await save({ quietStart: quiet.start, quietEnd: quiet.end })) showToast({ text: `Quiet hours ${quiet.start}–${quiet.end} (New York time).` });
+    setBusy('');
+  };
+
+  if (!d) return <Card className="mb-5"><SectionHeader title="Urgent phone calls" icon="phone" />{error ? <ErrorBox error={error} retry={load} /> : <p className="text-sm text-muted">Loading…</p>}</Card>;
+  const off = !d.state.on;
+  const lock = readOnly || off;
+  return (
+    <Card className="mb-5 p-0">
+      <div className="px-5 pt-5">
+        <SectionHeader title="Urgent phone calls" icon="phone" right={off ? <Pill tone="warn">Not set up</Pill> : d.settings.on ? <Pill tone="good" icon="check">On</Pill> : <Pill>Off</Pill>} />
+        <p className="text-sm text-muted">For something urgent the agent phones your mobile from the Dulcy Twilio number and says it in its own voice ("Hey Alexander, it's Echo. … I've put the details in HQ."), then texts you the HQ link. Only your number is ever called.</p>
+        {off && <p className="mt-3 rounded-xl border border-warn/40 bg-warn-soft p-3 text-sm text-fg">{d.state.reason}</p>}
+        {error && <div className="mt-3"><ErrorBox error={error} /></div>}
+      </div>
+      <ul className="mt-3 divide-y divide-line border-t border-line">
+        <li className="flex items-center gap-3 px-5 py-3.5">
+          <div className="min-w-0 flex-1"><div className="text-[15px] font-medium text-fg">Call me for urgent things</div><div className="text-sm text-muted">Off: no calls or texts. Phone notifications stay as they are.</div></div>
+          <Switch on={d.settings.on} label="Call me for urgent things" disabled={lock} onChange={() => void save({ on: !d.settings.on })} />
+        </li>
+        {d.types.map((t) => (
+          <li key={t.key} className="flex items-center gap-3 px-5 py-3.5">
+            <div className="min-w-0 flex-1"><div className="text-[15px] font-medium text-fg">{t.label} <span className="text-sm font-normal text-muted">· {t.agent}</span></div><div className="text-sm text-muted">{t.sub}</div></div>
+            <Switch on={d.settings.types[t.key]} label={t.label} disabled={lock || !d.settings.on} onChange={() => void save({ types: { [t.key]: !d.settings.types[t.key] } })} />
+          </li>
+        ))}
+        <li className="px-5 py-3.5">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-[15px] font-medium text-fg">Quiet hours {d.quietNow && <Pill tone="info" icon="moon">Now</Pill>}</div>
+              <div className="text-sm text-muted">New York time. No calls or texts, only the phone notification; the call comes when quiet hours end if it is still not handled. System down calls anyway.</div>
+            </div>
+            <label className="text-sm text-muted">From <input type="time" value={quiet.start} disabled={lock} onChange={(e) => setQuiet({ ...quiet, start: e.target.value })} className="ml-1 rounded-lg border border-line bg-surface px-2 py-1 text-fg" /></label>
+            <label className="text-sm text-muted">to <input type="time" value={quiet.end} disabled={lock} onChange={(e) => setQuiet({ ...quiet, end: e.target.value })} className="ml-1 rounded-lg border border-line bg-surface px-2 py-1 text-fg" /></label>
+            <Button tone="quiet" onClick={saveQuiet} disabled={lock || busy !== '' || (quiet.start === d.settings.quietStart && quiet.end === d.settings.quietEnd)}>{busy === 'quiet' ? 'Saving…' : 'Save'}</Button>
+          </div>
+        </li>
+        <li className="flex flex-wrap items-center gap-3 px-5 py-3.5">
+          <div className="min-w-0 flex-1 text-sm text-muted">Each urgent thing calls once. At most {d.limits.perHour} calls an hour and {d.limits.perDay} a day (past that: the text only). No retries: if you miss it, the text still comes and it stays in HQ.</div>
+          <Button tone="accent" icon="phone" onClick={test} disabled={lock || busy !== ''}>{busy === 'test' ? 'Calling…' : 'Test call'}</Button>
+        </li>
+      </ul>
+      <div className="border-t border-line px-5 pt-4"><SectionHeader title="Last urgent calls" icon="clock" right={<span className="text-sm text-muted">{d.calls.length}</span>} /></div>
+      {!d.calls.length ? <p className="px-5 pb-5 text-sm text-muted">No urgent calls yet.</p> : (
+        <ul className="divide-y divide-line">
+          {d.calls.map((c) => (
+            <li key={c.id} className="flex items-center gap-3 px-5 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-[15px] font-medium text-fg">{c.typeLabel}<Pill tone={OUTCOME_TONE[c.outcome] ?? 'plain'}>{c.outcomeLabel}</Pill>{c.sms === 'sent' && <Pill>Text sent</Pill>}{c.voice === 'say' && <Pill tone="warn">Twilio voice</Pill>}</div>
+                <div className="truncate text-sm text-muted">{c.agent}: {c.what}</div>
+                <div className="text-xs text-muted">{nyClock(c.at)} ET{c.seconds ? ` · ${c.seconds}s` : ''}{c.waitingUntil ? ` · calls at ${nyClock(c.waitingUntil)} ET if not handled` : ''}{c.note && !c.waitingUntil ? ` · ${c.note}` : ''}</div>
+              </div>
+              {c.canHandle && <Button tone="ghost" icon="check" onClick={() => handled(c)} disabled={readOnly}>Handled</Button>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }

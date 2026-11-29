@@ -943,3 +943,52 @@ CREATE TABLE IF NOT EXISTS echo_draft_failures (
   PRIMARY KEY (email_record, reply_at)
 );
 CREATE INDEX IF NOT EXISTS echo_draft_failures_gave_up ON echo_draft_failures (gave_up_at);
+
+-- Urgent phone calls (Alex 2026-11-29: "the agent calls me when there is something urgent"). Additive and idempotent.
+-- One row per urgent item (dedupe_key: each item calls once, ever). No phone number is stored anywhere: the engine
+-- only ever calls / texts URGENT_CALL_TO from the server .env. status: new → called | held (quiet hours, called at
+-- the end of quiet hours if still not handled) | limited (3 an hour / 10 a day reached: text only) | off (that type does
+-- not call) | resolved (handled before the call) | expired | failed. call_status is Twilio's (status callback or a read).
+CREATE TABLE IF NOT EXISTS hq_urgent_calls (
+  id            BIGSERIAL PRIMARY KEY,
+  type          TEXT NOT NULL,                 -- ready_to_sign | meeting_today | campaign_alert | system_down | test
+  agent         TEXT NOT NULL,
+  dedupe_key    TEXT NOT NULL UNIQUE,
+  what          TEXT NOT NULL DEFAULT '',      -- one sentence: what happened
+  need          TEXT NOT NULL DEFAULT '',      -- one sentence: what is needed
+  link          TEXT NOT NULL DEFAULT '',      -- HQ route (thread/rec…, report/12, agents/Riley)
+  ref           TEXT,                          -- what it is about (Emails record, report id) for the "handled?" check
+  meeting_at    TIMESTAMPTZ,
+  status        TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','held','calling','called','limited','off','resolved','expired','failed')),
+  call_after    TIMESTAMPTZ,
+  call_sid      TEXT,
+  call_status   TEXT,
+  call_seconds  INT,
+  called_at     TIMESTAMPTZ,
+  audio         TEXT,                          -- agent (its own voice) | say (Twilio's voice: the audio could not be made)
+  sms_status    TEXT,                          -- sent | failed | skipped
+  error         TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_urgent_calls_open ON hq_urgent_calls (status, call_after) WHERE status IN ('new','held');
+CREATE INDEX IF NOT EXISTS hq_urgent_calls_called ON hq_urgent_calls (called_at) WHERE called_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hq_urgent_calls_sid ON hq_urgent_calls (call_sid) WHERE call_sid IS NOT NULL;
+-- The owner's switches (one row): on/off, quiet hours (New York time), which types call.
+CREATE TABLE IF NOT EXISTS hq_urgent_settings (
+  id            INT PRIMARY KEY CHECK (id = 1),
+  calls_on      BOOLEAN NOT NULL DEFAULT true,
+  quiet_start   TEXT NOT NULL DEFAULT '22:00',
+  quiet_end     TEXT NOT NULL DEFAULT '07:00',
+  types         JSONB NOT NULL DEFAULT '{}',
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The spoken message of one call (mp3), served once from a signed link that expires in 15 minutes, then deleted.
+CREATE TABLE IF NOT EXISTS hq_urgent_audio (
+  id            TEXT PRIMARY KEY,              -- 32 random hex characters
+  call_id       BIGINT,
+  mp3           BYTEA NOT NULL,
+  expires_at    TIMESTAMPTZ NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_urgent_audio_expires ON hq_urgent_audio (expires_at);

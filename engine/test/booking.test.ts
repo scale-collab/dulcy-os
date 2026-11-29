@@ -378,3 +378,35 @@ test('prospect phone: Airtable first, else the signature in their own message (n
   assert.equal(prospectPhone('', 'Works for me.\n\nOn Mon, Dec 1 Ryan wrote:\n> call me at 555-111-2222'), '', 'numbers in quoted history are not theirs');
   assert.equal(prospectPhone('', 'We have 120 locations and 2024 was great'), '');
 });
+
+// Urgent phone calls (Alex 2026-11-29): Echo hands a "ready to sign" reply over for a call (hq/urgentCalls.ts).
+const URGENT = { urgentCallsOn: true, twilioAccountSid: `AC${'a'.repeat(32)}`, twilioAuthToken: 'test-auth-token-0123456789', twilioFrom: '+15550001111', urgentCallTo: '+15550002222' };
+const ready = (over: Record<string, unknown> = {}) => ({
+  action: 'reply', intent: 'Interested', reason: 'wants to start', they_said: 'ready to sign', confidence: 80, follow_up_on: '', time_choice: 'none', chosen_time: '',
+  draft: 'Hi Jane,\n\nGreat, I will send the agreement over today.', question_for_alex: '', ready_to_sign: true, ...over,
+});
+test('Echo: "ready to sign, send the contract" → one urgent call item for Alex; "not ready yet" or Echo unsure → none', { skip }, async () => {
+  await db.query('TRUNCATE hq_urgent_calls');
+  tables[EMAILS][ROW] = thread({ [EF.latestReply]: "We're ready to sign. Send over the contract and let's get started next week.", [EF.history]: 'Jane: ready to sign' });
+  claudeAnswers = [ready()];
+  const j = await draft(cfg(URGENT));
+  assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+  const rows = (await db.query(`SELECT type, agent, dedupe_key, what, need, link, ref, status FROM hq_urgent_calls`)).rows;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].type, 'ready_to_sign'); assert.equal(rows[0].agent, 'Echo'); assert.equal(rows[0].link, `thread/${ROW}`); assert.equal(rows[0].ref, ROW);
+  assert.match(rows[0].what, /^Jane Doe at Acme, from the .+ campaign, says they're ready to sign and want to get started/);
+  assert.match(rows[0].need, /reply is waiting for your approval/);
+  // Not ready yet (even with Echo's flag), Echo not sure, or calls off on the server: nothing.
+  const cases: [string, Record<string, unknown>, Config][] = [
+    ["We're not ready to sign yet, maybe next quarter.", ready(), cfg(URGENT)],
+    ["We're ready to sign, send the contract.", ready({ ready_to_sign: false }), cfg(URGENT)],
+    ["We're ready to sign, send the contract.", ready(), cfg()],
+  ];
+  for (const [latest, a, conf] of cases) {
+    await db.query('TRUNCATE sean_drafts, hq_urgent_calls');
+    tables[EMAILS][ROW] = thread({ [EF.latestReply]: latest, [EF.latestReplyAt]: new Date().toISOString() });
+    claudeAnswers = [a];
+    await draft(conf);
+    assert.equal(Number((await db.query(`SELECT count(*)::int AS n FROM hq_urgent_calls`)).rows[0].n), 0, latest);
+  }
+});

@@ -319,6 +319,20 @@ export interface Config {
   /** Longest clip (seconds, at most 60) and voice turns per person per hour. */
   voiceMaxSeconds: number;
   voiceTurnsPerHour: number;
+  /**
+   * Urgent phone calls (Alex 2026-11-29): the engine calls (and then texts) ONE number, Alex's mobile, from the
+   * Twilio number. Off unless URGENT_CALLS=on and every Twilio value is set and valid (hq/urgentQueue.ts
+   * urgentState). Never logged, never returned by an API, never in a commit: they live in the server .env only.
+   */
+  urgentCallsOn: boolean;
+  twilioAccountSid?: string;
+  /** TWILIO_AUTH_TOKEN, or an API key (TWILIO_API_KEY_SID + TWILIO_API_KEY_SECRET). The status webhook check needs the auth token. */
+  twilioAuthToken?: string;
+  twilioApiKeySid?: string;
+  twilioApiKeySecret?: string;
+  /** TWILIO_FROM: the Twilio number (+E.164). URGENT_CALL_TO: Alex's mobile (+E.164), the only number ever called or texted. */
+  twilioFrom?: string;
+  urgentCallTo?: string;
 }
 
 /** <AGENT>_FIRE_URL (https only) + <AGENT>_FIRE_TOKEN pairs → { Agent: { url, token } }. */
@@ -522,5 +536,12 @@ export function loadConfig(env = process.env): Config {
       .filter((x) => x.length === 2 && /^[A-Za-z]+$/.test(x[0]) && /^[a-z_]+$/i.test(x[1])).map(([a, v]) => [a[0].toUpperCase() + a.slice(1).toLowerCase(), v.toLowerCase()])),
     voiceMaxSeconds: Math.max(5, Math.min(60, num('VOICE_MAX_SECONDS', 60, env))),
     voiceTurnsPerHour: Math.max(1, Math.min(600, num('VOICE_TURNS_PER_HOUR', 60, env))),
+    urgentCallsOn: (env.URGENT_CALLS || 'off').trim().toLowerCase() === 'on',
+    twilioAccountSid: (env.TWILIO_ACCOUNT_SID ?? '').trim() || undefined,
+    twilioAuthToken: (env.TWILIO_AUTH_TOKEN ?? '').trim() || undefined,
+    twilioApiKeySid: (env.TWILIO_API_KEY_SID ?? '').trim() || undefined,
+    twilioApiKeySecret: (env.TWILIO_API_KEY_SECRET ?? '').trim() || undefined,
+    twilioFrom: (env.TWILIO_FROM ?? '').replace(/[\s()-]/g, '') || undefined,
+    urgentCallTo: (env.URGENT_CALL_TO ?? '').replace(/[\s()-]/g, '') || undefined,
   };
 }

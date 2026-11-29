@@ -24,6 +24,7 @@ import { findPlaceholders } from './placeholders.js';
 import { redoOf, redoKey, redoProblem, redoInstruction, redoTitle, pendingDecisionFor, askOf, askTag, redoDone } from './redo.js';
 import { recordDraftEvent } from '../hq/draftHistory.js';
 import { trackTask } from '../hq/agentTasks.js';
+import { queueUrgent, readyToSign } from '../hq/urgentQueue.js';
 
 export const DraftSchema = z.object({
   action: z.enum(['reply', 'skip', 'ask_alex']),
@@ -38,6 +39,8 @@ export const DraftSchema = z.object({
   time_choice: z.enum(['none', 'accepts_offered', 'proposes_time', 'vague']).default('none'),
   /** The picked time as YYYY-MM-DDTHH:MM in the client's time zone, or empty. */
   chosen_time: z.string().default(''),
+  /** Urgent call (Alex 2026-11-29): the prospect says they're ready to sign / start / onboard, or asks for the contract. Conservative. */
+  ready_to_sign: z.boolean().default(false),
 });
 export type Draft = z.infer<typeof DraftSchema>;
 
@@ -65,6 +68,8 @@ When the prospect agrees a time (Dulcy books it for them):
 - For accepts_offered and proposes_time, put that exact time in "chosen_time" as YYYY-MM-DDTHH:MM in the client's time zone (given below with "Now"), working the date out from "Now" and the times we offered before. If they name another time zone, convert it to the client's. If you cannot tell the exact day and hour, use "vague".
 - For accepts_offered and proposes_time, write "draft" as if that time has just been taken: one short "that time just got taken" line and the two "Times to offer" below. The engine checks the client's calendar live; if the time is open it books it and sends its own short confirmation instead of your draft.
 - For "vague", offer the two "Times to offer" (never book a time they did not name).
+
+Ready to sign (Alex gets a phone call, so be strict): "ready_to_sign" is true ONLY when the latest prospect message plainly says they want to buy now: they are ready to sign, want to start or be onboarded, ask for the contract, agreement, invoice or payment link, or ask where to sign or how to pay. Interest, a call request, a time pick, a question (price included), "sounds good", "let's talk" or "send more info" are false. When unsure, false.
 
 Fill every field: "reason" (one line: why this action), "they_said" (one line: what the prospect said), "draft" (email body or empty), "question_for_alex" (or empty), "follow_up_on" (YYYY-MM-DD or empty), "confidence" (0-100: how sure you are this exact draft is right to send with no person checking it; under 90 if anything is uncertain).`;
 
@@ -235,7 +240,7 @@ export const seanDraftStage: Stage = async (ctx) => {
     const d: Draft = await ctx.paid({
       callKey: redo ? `redo:${r.id}:${replyAt}:${val(f[RA.updatedAt])}${askTag(ask)}` : `draft:${r.id}:${replyAt}`, provider: 'anthropic', units: 1,
       run: () => claude!.structured(DraftSchema, [shared, SEAN_BRIEF, block], varying, user),
-      dryRunResult: () => ({ action: 'skip', intent: 'Other', reason: 'dry run (sean.draft not in LIVE_STAGES): Claude not called', they_said: '', draft: '', question_for_alex: '', confidence: 0, follow_up_on: '', time_choice: 'none', chosen_time: '' }),
+      dryRunResult: () => ({ action: 'skip', intent: 'Other', reason: 'dry run (sean.draft not in LIVE_STAGES): Claude not called', they_said: '', draft: '', question_for_alex: '', confidence: 0, follow_up_on: '', time_choice: 'none', chosen_time: '', ready_to_sign: false }),
     });
 
     // Placeholder guard (Alex 2026-11-27): a draft with "[link]" / "{{first_name}}" is never a plain
@@ -323,6 +328,17 @@ export const seanDraftStage: Stage = async (ctx) => {
           // A redo updates the thread's pending card (one card per thread); otherwise a new card.
           const pending = redo ? await pendingDecisionFor(at, r.id) : '';
           if (pending) { await at.update(DECISIONS, pending, card); decisionId = pending; } else decisionId = await at.create(DECISIONS, card);
+        }
+        // "Ready to sign / start / send the contract" (Alex 2026-11-29): Alex gets a phone call (hq/urgentCalls.ts; only his number,
+        // quiet hours, 3 an hour). Conservative: Echo's flag, buying words in the prospect's own message, no stop / "not yet".
+        if (!redo && readyToSign({ ...d, action }, val(f[EF.latestReply]))) {
+          const name = val(f[EF.leadName]), co = val(f[EF.company]);
+          const who = name && co ? `${name} at ${co}` : name || co || 'A prospect';
+          await queueUrgent(ctx.db, cfg, {
+            type: 'ready_to_sign', agent: 'Echo', key: `ready:${r.id}:${replyAt}`, ref: r.id, link: `thread/${r.id}`,
+            what: `${who}, from the ${client.name} campaign, says they're ready to sign and want to get started`,
+            need: action === 'reply' ? 'My reply is waiting for your approval, and they need the contract and onboarding next' : 'They need the contract and onboarding next; I need your input on the reply',
+          });
         }
       }
       await ctx.db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason, decision_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (email_record, reply_at) DO UPDATE SET action = EXCLUDED.action, reason = EXCLUDED.reason, decision_id = EXCLUDED.decision_id WHERE sean_drafts.action = 'dry_run'`,

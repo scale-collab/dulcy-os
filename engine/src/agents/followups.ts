@@ -165,7 +165,7 @@ export const seanFollowupStage: Stage = async (ctx) => {
     const d: Draft = await ctx.paid({
       callKey: redo ? `redo-followup:${r.id}:${val(f[RA.dueAt])}:${val(f[RA.updatedAt])}${askTag(ask)}` : `followup:${r.id}:${val(f[RA.dueAt])}`, provider: 'anthropic', units: 1,
       run: () => claude!.structured(DraftSchema, [shared, FOLLOWUP_BRIEF, block], varying, user),
-      dryRunResult: () => ({ action: 'skip', intent: 'Other', reason: 'dry run: Claude not called', they_said: '', draft: '', question_for_alex: '', confidence: 0, follow_up_on: '', time_choice: 'none', chosen_time: '' }),
+      dryRunResult: () => ({ action: 'skip', intent: 'Other', reason: 'dry run: Claude not called', they_said: '', draft: '', question_for_alex: '', confidence: 0, follow_up_on: '', time_choice: 'none', chosen_time: '', ready_to_sign: false }),
     });
 
     // A redo that Echo now thinks is not worth sending leaves the old draft as it was (a person decides).
