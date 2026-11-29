@@ -29,6 +29,15 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [showList, setShowList] = useState(false);
+  // Alex 2026-11-29: the agent and the chats stay reachable at the top however long the conversation is
+  // (a pinned bar under the top menu); tap the agent to switch.
+  const [showAgents, setShowAgents] = useState(false);
+  useEffect(() => {
+    if (!showAgents && !showList) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setShowAgents(false); setShowList(false); } };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [showAgents, showList]);
   const [showArchived, setShowArchived] = useState(false);
   // Round 6 (Alex 2026-11-28): archived chats older than 30 days stay hidden until "Show older".
   const [showOlder, setShowOlder] = useState(false);
@@ -207,40 +216,58 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
       </aside>
 
       <div className="flex min-h-[calc(100dvh-13rem)] min-w-0 flex-col md:min-h-[calc(100dvh-6rem)]">
-        <div className="no-scrollbar -mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:hidden">
-          {agents.map((a) => (
-            <button key={a} onClick={() => go(`chat/${a}`)} aria-current={a === name ? 'page' : undefined}
-              className={cx('flex min-h-11 shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3.5 text-sm font-medium transition', a === name ? 'border-ink bg-ink text-ink-fg' : 'border-line bg-surface text-fg-2 hover:bg-hover')}>
-              <Avatar name={a} size="sm" round />{a}
+        {/* Phone and tablet (Alex 2026-11-29; the computer keeps its side rail and this row as before): pinned under the top menu: who you are talking to, the
+            agent picker, Chats, Archive and New stay one tap away however far down the conversation is. */}
+        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 -mx-4 mb-4 border-b border-line bg-bg/90 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 md:top-0 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pb-4 lg:pt-0 lg:backdrop-blur-none">
+          <div className="flex items-center justify-between gap-2">
+            <button onClick={() => { setShowAgents((v) => !v); setShowList(false); }} aria-haspopup="listbox" aria-expanded={showAgents}
+              aria-label={`Talking to ${shownAgent}. Switch agent`}
+              className="-ml-1 flex min-h-12 min-w-0 items-center gap-3 rounded-xl px-1 py-1 text-left transition hover:bg-hover lg:pointer-events-none">
+              <Avatar name={shownAgent} />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1">
+                  <span className="truncate text-lg font-semibold tracking-tight text-fg">{readOnly ? title : name}</span>
+                  <Icon name="chevronDown" size={16} className={cx('shrink-0 text-muted transition lg:hidden', showAgents && 'rotate-180')} />
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+                  {readOnly ? <><Icon name="lock" size={12} /><span className="truncate">Saved conversation · read only</span></>
+                    : <span className="truncate">{title}{thread?.archived ? ' · archived' : ''} · {ROLE[name]}</span>}
+                </span>
+              </span>
             </button>
-          ))}
-        </div>
-
-        <div className="mb-4 flex items-center justify-between gap-2 border-b border-line pb-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <Avatar name={shownAgent} />
-            <div className="min-w-0">
-              <h1 className="truncate text-lg font-semibold tracking-tight">{readOnly ? title : name}</h1>
-              <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
-                {readOnly ? <><Icon name="lock" size={12} /><span className="truncate">Saved conversation · read only</span></>
-                  : <span className="truncate">{title}{thread?.archived ? ' · archived' : ''} · {ROLE[name]} · read only, nothing is sent or changed</span>}
-              </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button onClick={() => { setShowList((v) => !v); setShowAgents(false); }} aria-expanded={showList} className={cx('inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-medium transition hover:bg-hover lg:hidden', showList ? 'bg-hover text-fg' : 'text-fg-2')}>
+                <Icon name="history" size={16} />Chats
+              </button>
+              {!readOnly && view?.threadId && !thread?.archived && (
+                <button onClick={() => void archive({ id: view.threadId! }, true)} title="Archive this chat" aria-label="Archive this chat" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-fg-2 transition hover:bg-hover">
+                  <Icon name="folder" size={16} /><span className="hidden sm:inline">Archive</span>
+                </button>
+              )}
+              {(view?.threadId || readOnly) && <button onClick={() => { setShowAgents(false); setShowList(false); go(`chat/${name}/new`); }} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-accent-ink transition hover:bg-hover"><Icon name="plus" size={16} /><span className="hidden sm:inline">New chat</span><span className="sm:hidden">New</span></button>}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <button onClick={() => setShowList((v) => !v)} aria-expanded={showList} className={cx('inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-medium transition hover:bg-hover lg:hidden', showList ? 'bg-hover text-fg' : 'text-fg-2')}>
-              <Icon name="history" size={16} />Chats
-            </button>
-            {!readOnly && view?.threadId && !thread?.archived && (
-              <button onClick={() => void archive({ id: view.threadId! }, true)} title="Archive this chat" className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-fg-2 transition hover:bg-hover">
-                <Icon name="folder" size={16} /><span className="hidden sm:inline">Archive</span>
-              </button>
-            )}
-            {(view?.threadId || readOnly) && <button onClick={() => go(`chat/${name}/new`)} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-accent-ink transition hover:bg-hover"><Icon name="plus" size={16} /><span className="hidden sm:inline">New chat</span><span className="sm:hidden">New</span></button>}
-          </div>
+          {(showAgents || showList) && (
+            <>
+              <button aria-label="Close" tabIndex={-1} onClick={() => { setShowAgents(false); setShowList(false); }} className="fixed inset-0 -z-10 cursor-default lg:hidden" />
+              <div className="absolute inset-x-4 top-full mt-2 max-h-[min(70dvh,560px)] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-2 shadow-pop anim-fade sm:inset-x-6 lg:hidden">
+                {showAgents ? (
+                  <nav aria-label="Agents" role="listbox">
+                    {agents.map((a) => (
+                      <button key={a} role="option" aria-selected={a === name} onClick={() => { setShowAgents(false); go(`chat/${a}`); }}
+                        className={cx('flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left transition', a === name ? 'bg-hover' : 'hover:bg-hover')}>
+                        <Avatar name={a} size="sm" />
+                        <span className="min-w-0 flex-1"><span className={cx('block text-[15px] leading-tight', a === name ? 'font-semibold text-fg' : 'font-medium text-fg-2')}>{a}</span><span className="block truncate text-xs text-muted">{ROLE[a]}</span></span>
+                        {pending?.agent === a && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: AGENT_COLOR[a] }} aria-label={`${a} is answering`} />}
+                        {a === name && <Icon name="check" size={16} className="shrink-0 text-accent-ink" />}
+                      </button>
+                    ))}
+                  </nav>
+                ) : <div className="p-2">{chatList}</div>}
+              </div>
+            </>
+          )}
         </div>
-
-        {showList && <div className="mb-5 rounded-2xl border border-line bg-surface p-4 shadow-pop anim-fade lg:hidden">{chatList}</div>}
 
         <div className="flex-1 space-y-5" aria-live="polite">
           {!view && <div className="space-y-3 py-6" aria-label="Opening your last chat"><div className="skeleton h-4 w-1/3" /><div className="skeleton h-16 w-2/3" /><div className="skeleton ml-auto h-10 w-1/2" /></div>}
