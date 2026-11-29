@@ -139,6 +139,22 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     return { status: 200, routed: 'settings', note: c.note, closed: true, feedback: s.feedback };
   }
 
+  // Atlas's Onboard <client> card (2026-11-29): "Domains: 40" sets the package; Atlas re-quotes (free) and the SAME card
+  // updates (it stays open). Any other note goes to Atlas's list like every other card (below).
+  if (card.action === 'Approve Onboarding Purchase' && d.owner) {
+    const { packageLine, onboardingAction } = await import('../agents/onboarding.js');
+    const n = packageLine(text);
+    let oid = 0; try { oid = Number(JSON.parse(String((r.fields as any)[DF.actionInput] ?? '{}')).onboardingId) || 0; } catch { oid = 0; }
+    const row = n && oid ? (await d.db.query(`SELECT ws_rec FROM client_onboarding WHERE id=$1`, [oid])).rows[0] : null;
+    if (n && row) {
+      const a = await onboardingAction(d.db, d.cfg, String(row.ws_rec), { action: 'package', domains: n }, by);
+      if (a.status !== 200) return { status: a.status, error: a.error };
+      const note = a.message ?? 'Package changed; Atlas re-quotes and this card updates.';
+      const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'task', note);
+      return { status: 200, routed: 'task', note, closed: false, feedback: s.feedback };
+    }
+  }
+
   // Every other card: the owning agent's HQ task list (and its routine starts now, when it has one).
   const agent = card.agent || 'Ada';
   const prev = Number((await d.db.query(`SELECT count(*)::int AS n FROM hq_decision_feedback WHERE decision_rec=$1`, [id])).rows[0].n);

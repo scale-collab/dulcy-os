@@ -4,7 +4,7 @@ How the Dulcy lead engine works from start to finish, in plain words.
 **Keep this file current:** every engine change updates this guide in the same pull request (rule 2026-11-23).
 Technical details for developers are in `README.md`.
 
-Last updated: 2026-11-28 (HQ Content parity: the whole Content Center in HQ, settings and add idea included; before: Content round 5)
+Last updated: 2026-11-29 (Onboarding (Atlas), Phase 1: one checklist and one "Onboard <client>" card per new client; before: HQ Content parity)
 
 ---
 
@@ -237,6 +237,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-11-29 (Onboarding (Atlas), Phase 1):** new `atlas.onboard_prepare`: one checklist per new client (11 steps read from Airtable, Close, EmailBison), Atlas's "Onboard <client>" task with real steps, a duplicate client → Riley issue, and when payment + form are in: one random mailbox password on the Onboarding record, a Draft purchase request through HQ Buy + the free quote, ONE "Onboard <client>" card. ✅ (`atlas.onboard_approve`) approves exactly that quote. Form reminders wait as ready-to-send text (no send path). The first campaign waits for form + call and launches the day warm-up ends (plan state `warmup_wait`). HQ client page: Onboarding section. Off until `ATLAS_ONBOARDING=on`; dry run until in `LIVE_STAGES`. See "Onboarding (Atlas)".
 - **2026-11-29: inboxes per campaign = the old Campaign Center's cap.** When a plan reaches the build, Atlas gives the campaign at most what its list can keep busy: each part (Generic / Direct) up to leads ÷ 2 days ÷ 15 a day, rounded up (Dulcy test: 401 + 196 leads → 14 + 7 = 21), instead of every free inbox (it had 156 and the build refused). Too many already linked are cut to that number. A plan stuck after a failed build resumes at the inbox step with `docker compose exec engine node dist/src/cli.js campaign-plan-resume <plan id>` (no re-planning). n8n: `n8n-mcp-all --yes` switches "Available in MCP" on for every workflow, and every workflow the engine saves keeps it on.
 
 - **2026-11-29 (Deploy needed):** HQ now tells you when code is merged on GitHub but not running on the server yet (before, Riley only said so in a Slack DM). To-do gets one item "Deploy needed: 5 changes waiting" with who made what (Riley / Sienna / Claude, from the merged branch names), up to 8 PR titles with links and a **Copy command** button; Today gets a small banner at the top; your phone gets one push per waiting batch. It goes away by itself after a deploy. Owner only. Needs a read-only `GITHUB_TOKEN` (one-time setup in "Deploy needed"); `deploy.sh` now bakes the running commit into the engine (`ENGINE_COMMIT`, also on `/health` as `commit`). See "Deploy needed".
@@ -562,6 +563,48 @@ Your words: "we don't lose any conversations."
 **Switch it on (Alex, once).** It runs now as a **dry run**: it reads EmailBison and lists what is missing, writes nothing. To let it write the missing rows, add `inbox.reconcile` to `LIVE_STAGES` in the server `.env` and redeploy. `INBOX_RECONCILE=off` stops it. Settings: `RECONCILE_DAYS` (7), `RECONCILE_MAX_PAGES` (20), `RECONCILE_GRACE_MIN` (10), `RECONCILE_MAX_WRITES` (50), `RECONCILE_PACE_MS` (300), `RECONCILE_DELAY_MIN` (15), `INBOX_RECONCILE_BACKUP_EVERY_MIN` (60).
 
 **Never:** it writes only our own Airtable Emails table. Nothing goes to EmailBison, Slack, a client or a prospect.
+
+## Onboarding (Atlas), Phase 1 (Alex, 2026-11-29)
+Your flow: agreement → client signs → payment → onboarding form + onboarding call → then domains/inboxes are bought → first campaign, launched the day warm-up ends. Atlas now keeps that in one place. **Nothing is bought without your ✅ on that exact quote.**
+
+**What starts it.** A new client: an active, paying Workspace IDs record made in the last 45 days (n8n Pt1 makes it at signing). Also on these events, at once: `/hooks/airtable` or `/hooks/n8n` with `{"event":"client_signed" | "payment_received" | "onboarding_form" | "onboarding", "wsRec":"rec…"}`; HQ → the client's page → **Start onboarding**; and the moment n8n writes the quote on Atlas's purchase request (the Airtable bridge looks every 30 s). Backup: once an hour.
+
+**One per client, never twice.** One checklist per client (keyed by its main Workspace IDs record and its name). A second signal finds the same checklist, the same card and the same purchase request. If Atlas sees **two client records** (two Workspace IDs records that are not the "(internal)" copy, the same onboarding website on another record, or two EmailBison workspaces with the client's name), it opens a **Riley System Issue**, writes it to the Activity Log and on the card, and buys nothing until one record is left.
+
+**The checklist (11 steps, read from the real sources; UNKNOWN when a source can't be read):**
+1. Signed: the Dulcy Sign contract (completed), else the Pt1 client record.
+2. Payment received: Initial Payment Received, or a paid Client Invoice.
+3. Onboarding form submitted: the linked Onboarding record has answers (n8n 2.3 never ticks the box).
+4. Onboarding call booked / done: Client Meetings ("onboarding" / "kick-off"), then Close meetings. Calendly is not read; if neither shows it, press **Mark onboarding call done** in HQ.
+5. Package size: your number (HQ **Set package**, or "Domains: 40" in Request changes on the card) → the signed contract's scope ("40 domains / 80 inboxes") → else **default 50 domains / 100 inboxes — confirm** (marked Missing so you see it).
+6. Quoted · 7. Purchase approved: the Domain Purchase Request Atlas made.
+8. Inboxes live: the client's Email Accounts in its own EmailBison workspace (another workspace = a problem; a live EmailBison check when the key is on the server).
+9. Warm-up end date: the latest warm-up start of the inboxes + 14 days.
+10. AI reply settings card (`atlas.replier_draft`, now only once the form is in, so it is never thin).
+11. First campaign plan, with its launch day.
+It shows on the client's page in HQ (**Onboarding**, phone and desktop; the price only for you) and as Atlas's task **"Onboard <client>"** with a real "Step 6 of 11" bar. The standard emails (thank-you, portal sign-up) and the Slack channel stay with n8n Pt1; the checklist only shows whether they went out (Close email templates; Slack Channel field).
+
+**The purchase (free quote only).** When payment **and** form are in and nothing is missing, Atlas:
+- sets **one random strong mailbox password** for the client (20 characters) on the Onboarding record, the field the existing n8n purchase flow copies to the request and to every inbox. It is never stored in the engine, returned, logged, shown in HQ or put on a card; HQ only says "set by Atlas". It waits 10 minutes after the form (the Airtable "Onboarding Form" automation writes its own password on submit). A client that already has inboxes keeps its one password.
+- makes the Domain Purchase Request (**Draft**, Google, .com) through the same path as HQ → Deliverability → Buy, and presses **Quote** (free: n8n picks the names and asks Cheap Inboxes).
+- If the form misses **full name (first + last), suggested domains, profile photo or the email name pattern**, nothing is quoted and the card says exactly which ones.
+- An existing client that already has domains/inboxes gets the checklist but **no purchase and no card** (MJJ rule). A purchase request already open for the client is never doubled.
+
+**The card: ONE "Onboard <client>" in Decisions (Campaigns pile; only you see and decide it).** It has the checklist, the quote (N domains × 2 inboxes, the domain names under More details, total today, monthly cost, good for 24 hours), the warm-up end and what ✅ does.
+- **✅** = `atlas.onboard_approve`: ticks **Approve Purchase** on exactly that request, the same as Approve in Deliverability. It refuses (buys nothing, says why) if the request or total changed or the quote is over 24 hours old. Only your ✅ counts (Josh's does not).
+- **❌** = nothing is bought.
+- **Request changes** "Domains: 40" = new package; Atlas re-quotes the same request and the card updates.
+- A refreshed quote (expired after 24 h, or a new size) **updates the same card**; if the price changed and the card was already in Slack, it is posted again so the ✅ you give is for the price you saw. A ✅ pressed before there was a quote buys nothing; when the quote arrives the same card comes back.
+
+**Form reminders.** Every 3 days from the payment day, at most 4, stopped as soon as the form is in (SOP 146 step 2). **The engine has no approved way to email a client**, so they wait on the client's page as ready-to-send text with **Copy reminder**. You decide the send path.
+
+**The first campaign.** The campaign pipeline's new-client trigger now **waits for the form and the onboarding call** (a client Atlas onboards starts here once both are in, even before its Client Type says Paying). The plan builds the list and copy right away and gets **launch = the warm-up end day**; after spintax it waits (state "Waiting for warm-up to end") and on that day picks the inboxes, builds and launches (the normal launch checks still run). Clients that were not onboarded by Atlas behave as before.
+
+**Mailbox password in the Airtable form automation:** Riley gets a System Issue with the exact change for the "Onboarding Form" automation (script step 2, field ci_password: random password, only when empty). Airtable automations can't be changed from the engine; until you make it, Atlas overwrites the password per new client.
+
+**Switch it on (Alex, once):** `ATLAS_ONBOARDING=on`. Until `atlas.onboard_prepare` is in `LIVE_STAGES`, Atlas only keeps the checklist and its task (nothing written to Airtable: no password, request, quote or card). Add `atlas.onboard_approve` to `LIVE_STAGES` so ✅ ticks Approve Purchase. To start the events from Airtable/n8n, add a step that POSTs the event above to `/hooks/airtable` or `/hooks/n8n` (a Riley card; the hourly sweep works without it).
+
+**Code:** `engine/src/agents/onboarding.ts` (checklist, card, purchase, gates), `engine/src/hq/deliverabilityBuy.ts` (shared Buy steps), `hq/web/src/pages/OnboardingPanel.tsx`. Table `client_onboarding`; `campaign_plans.launch_not_before`. Tests: `engine/test/onboardPrepare.test.ts`.
 
 ## AI reply settings per client: the check and Atlas's new-client setup (2026-11-28)
 Your words: "make sure the AI reply settings work for every specific client the way that we want" and "it's important that Atlas can do this when we start a new client."

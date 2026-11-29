@@ -18,7 +18,8 @@ import { skipBouncePauseIds } from './airtable/campaignActions.js';
 import { createSlackClient } from './providers/slack.js';
 import { decisionsTick } from './decisions/loop.js';
 import { repliesTick } from './agents/replies.js';
-import { accountHealthIsOn, bounceIsOn, campaignsAreOn, coleIsOn, isInstant, ledgerCheckIsOn, reconcileIsOn, seanIsOn, sweepEveryMin, wonSyncIsOn } from './instant/jobs.js';
+import { accountHealthIsOn, bounceIsOn, campaignsAreOn, coleIsOn, isInstant, ledgerCheckIsOn, onboardingIsOn, reconcileIsOn, seanIsOn, sweepEveryMin, wonSyncIsOn } from './instant/jobs.js';
+import { onboardingWaitPrint } from './agents/onboarding.js';
 import { planWork } from './instant/afterJob.js';
 import { catchUpEveryMin } from './agents/echoCatchUp.js';
 import { kick, registerLoop } from './instant/kick.js';
@@ -53,10 +54,18 @@ function loopEveryMs(cfg: Config, key: 'airtable.bridge' | 'decisions.loop', leg
  * that waits on the client / the spintax workflow / Alex's inbox pick moves on the moment its campaign changes.
  * `state.waits` keeps the last look at those campaigns (null = not looked yet).
  */
-export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, state: { waits: string | null }): Promise<{ queued: number; wrote: number; tam: number; pipeline?: string }> {
+export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, state: { waits: string | null; onboard?: string | null }): Promise<{ queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string }> {
   const touched: string[] = [];
-  const r = await bridgeTick(db, cfg, at, touched);
+  const r: { queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string } = await bridgeTick(db, cfg, at, touched);
   if (r.queued || r.wrote || r.tam) publish(['leadlist', 'campaign'], { ids: r.queued ? [] : touched });
+  // New-client onboarding (2026-11-29): n8n writes the quote on Atlas's purchase request; the card updates within 30 s.
+  if (onboardingIsOn(cfg)) {
+    try {
+      const now = await onboardingWaitPrint(db, at);
+      if (state.onboard !== undefined && state.onboard !== null && now !== state.onboard) r.onboard = await trigger(db, cfg, { kind: 'atlas.onboard_prepare', recordId: 'atlas-onboard', reason: 'a purchase request Atlas made changed (quote / approval)' });
+      state.onboard = now;
+    } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'onboarding quotes not read', err: String(e).slice(0, 200) })); }
+  }
   if (!campaignsAreOn(cfg)) return r;
   let pipeline: string | undefined;
   try {
@@ -76,7 +85,7 @@ export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, st
 export function startAirtableBridge(db: Db, cfg: Config, signal: AbortSignal): void {
   if (!cfg.airtableApiKey || !cfg.airtablePollMs) return;
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
-  const state = { waits: null as string | null };
+  const state = { waits: null as string | null, onboard: null as string | null };
   registerLoop('airtable.bridge', async () => {
     const r = await bridgeLoopTick(db, cfg, at, state);
     if (r.queued || r.wrote || r.pipeline) console.log(JSON.stringify({ level: 'info', message: 'airtable bridge', ...r }));
@@ -205,6 +214,16 @@ export async function agentsTick(db: Db, cfg: Config, now = new Date()): Promise
     // Plans and copy ready to write: right after the events that make them ready (instant/afterJob.ts, HQ, CLI);
     // on the old timer they are also looked for every minute, once instant only with the backup sweep.
     if (sweepEveryMin(cfg, 'campaign.pipeline') > 0 && (!isInstant(cfg, 'campaign.pipeline') || swept)) n += await planWork(db, cfg);
+  }
+  // New-client onboarding (Alex 2026-11-29): on its events (signed, paid, form, quote), with an hourly backup sweep.
+  // (Its own record id: the same one its events use, so a sweep and an event never run side by side.)
+  if (onboardingIsOn(cfg)) {
+    const every = sweepEveryMin(cfg, 'atlas.onboard_prepare');
+    const d = STAGES['atlas.onboard_prepare'];
+    if (every) {
+      const r = await enqueue(db, { kind: 'atlas.onboard_prepare', recordId: 'atlas-onboard', input: {}, requestId: slotId(cfg, 'atlas.onboard_prepare', (s) => `atlas-onboard:${s}`, every, now.getTime()), dryRun: !live('atlas.onboard_prepare'), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
+      if (r.status === 'queued') n++;
+    }
   }
   // HQ: Atlas's own to-do list (campaigns past 60%): after each bounce check / campaign change, else every 30 minutes.
   if (cfg.hqSessionSecret && cfg.airtableApiKey) n += await sweep('atlas.tasks', (s) => `atlas-tasks:${Math.floor(s)}`);

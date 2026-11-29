@@ -1052,3 +1052,46 @@ CREATE TABLE IF NOT EXISTS hq_deploy_state (
   pushed_at       TIMESTAMPTZ,
   updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- New-client onboarding (Atlas, Alex 2026-11-29; agents/onboarding.ts). ONE row per client: ws_rec = the client's
+-- main Workspace IDs record, client_key = its name key (a second record or signal for the same client never makes a
+-- second row). checklist = the 11 steps as last read from the real sources (Airtable, Close, EmailBison); quote = the
+-- free Cheap Inboxes quote on the Domain Purchase Request Atlas made (dpr_rec); decision_rec = the ONE "Onboard
+-- <client>" card (card_round goes up only when a closed card is reopened for a new quote). package_* = the
+-- domains / inboxes to buy and where that number came from. The mailbox password is NEVER stored here: only the
+-- time Atlas set it (password_set_at). reminders = the ready-to-send form reminders (the engine has no send path).
+CREATE TABLE IF NOT EXISTS client_onboarding (
+  id               SERIAL PRIMARY KEY,
+  ws_rec           TEXT NOT NULL UNIQUE,
+  client_key       TEXT NOT NULL UNIQUE,
+  client           TEXT NOT NULL DEFAULT '',
+  bison_id         INT,
+  state            TEXT NOT NULL DEFAULT 'open',   -- open | done | duplicate
+  checklist        JSONB NOT NULL DEFAULT '[]',
+  facts            JSONB NOT NULL DEFAULT '{}',
+  package_domains  INT,
+  package_inboxes  INT,
+  package_source   TEXT,
+  package_by       TEXT,
+  dpr_rec          TEXT,
+  quote            JSONB,
+  quote_asked_at   TIMESTAMPTZ,
+  decision_rec     TEXT,
+  card_round       INT NOT NULL DEFAULT 1,
+  card_hash        TEXT,
+  card_preview     JSONB,
+  password_set_at  TIMESTAMPTZ,
+  call_done_by     TEXT,
+  call_done_at     TIMESTAMPTZ,
+  reminders        JSONB NOT NULL DEFAULT '[]',
+  duplicate        JSONB,
+  warmup_end       DATE,
+  started_by       TEXT NOT NULL DEFAULT '',
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- A new client's first campaign launches the day its inboxes finish warming up (Alex 2026-11-29): the plan waits
+-- before the inbox step until this New York day (null = no wait).
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS launch_not_before DATE;
+-- One run at a time per client (a sweep and an HQ press can overlap): a short claim, released at the end of the run.
+ALTER TABLE client_onboarding ADD COLUMN IF NOT EXISTS busy_until TIMESTAMPTZ;

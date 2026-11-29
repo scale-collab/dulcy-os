@@ -82,6 +82,16 @@ export interface AgentCard {
   work?: AgentWork;
 }
 export type AgentTaskStatus = 'open' | 'in_progress' | 'waiting_alex' | 'done';
+/** New-client onboarding (Atlas, 2026-11-29): the checklist on a client's page. Prices only for the owner. */
+export interface OnboardingChecklist {
+  id: number; client: string; state: 'open' | 'done' | 'duplicate' | string; step: number; total: number; next: string;
+  items: { key: string; label: string; status: 'done' | 'waiting' | 'missing' | 'unknown' | 'failed'; text: string }[];
+  package: { domains: number; inboxes: number; source: string; isDefault: boolean } | null;
+  quote: { dpr: string; status: string; domains: number | null; inboxes: number | null; total?: number | null; monthly?: number | null; at: string; expires: string; names: string[]; error: string; approved: boolean; fresh: boolean } | null;
+  warmupEnd: string; decision: string; emails: { thanks: string; portal: string } | null; slackChannel: boolean;
+  reminders: { n: number; due: string; status: 'ready' | 'later' | 'stopped'; text: string }[];
+  duplicate: unknown; notes: string[]; updated: string; passwordSet: boolean;
+}
 export interface AgentTask {
   id: number; agent: string; title: string; due: string | null; status: AgentTaskStatus; client: string; notes: string;
   /** One line: where it is now. */

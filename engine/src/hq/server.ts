@@ -638,6 +638,18 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         else json(res, 200, await clientFinance(needAt(), db, financeDeps(), url.searchParams.get('refresh') === '1'));
         return true;
       }
+      // New-client onboarding (Atlas, 2026-11-29): everyone reads the checklist (price: owner only); only the owner
+      // starts it, sets the package or marks the call done. Nothing is bought here: buying is the Onboard card's ✅.
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/onboarding$/);
+      if (m) {
+        const { onboardingAction, onboardingView } = await import('../agents/onboarding.js');
+        if (req.method === 'GET') { json(res, 200, { onboarding: await onboardingView(db, [m[1]], seesMoney) }); return true; }
+        if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return true; }
+        if (!owner) { json(res, 403, { error: 'only the owner changes onboarding' }); return true; }
+        const r = await onboardingAction(db, cfg, m[1], await readJson(req, 5_000), user.name);
+        json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message });
+        return true;
+      }
       m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})$/);
       if (m && req.method === 'GET') {
         const d = await clientDetail(needAt(), db, m[1], seesMoney, { finance: seesMoney ? financeDeps() : undefined, window: parseWindow(url.searchParams.get('window')) });

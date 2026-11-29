@@ -19,6 +19,8 @@ export interface CloseOpportunity {
 export interface CloseActivity {
   id: string; type: string; at: string; direction: 'incoming' | 'outgoing' | ''; subject: string; text: string;
   status: string; disposition: string; durationSec: number | null; userName: string;
+  /** Meetings: when it starts (Close starts_at); emails: the Close template it was sent from (onboarding checklist, 2026-11-29). */
+  startsAt?: string; templateId?: string;
 }
 export interface ClosePipeline { id: string; name: string; statuses: { id: string; label: string; type: string }[] }
 export interface CloseStatusChange { id: string; oppId: string; leadId: string; at: string; oldStatus: string; newStatus: string; oldType: string; newType: string; oldStatusId: string; newStatusId: string }
@@ -123,6 +125,7 @@ export function toActivity(a: any): CloseActivity {
     id: str(a?.id), type, at: str(a?.date_created || a?.activity_at || a?.date_updated), direction: (['incoming', 'outgoing'].includes(str(a?.direction)) ? str(a?.direction) : '') as CloseActivity['direction'],
     subject: str(a?.subject).slice(0, 200), text: text.replace(/\s+/g, ' ').slice(0, 2000), status: str(a?.status), disposition: str(a?.disposition),
     durationSec: num(a?.duration), userName: str(a?.user_name),
+    ...(str(a?.starts_at) ? { startsAt: str(a?.starts_at) } : {}), ...(str(a?.template_id) ? { templateId: str(a?.template_id) } : {}),
   };
 }
 

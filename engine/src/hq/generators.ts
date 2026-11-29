@@ -77,7 +77,7 @@ export async function generateAtlasTasks(db: Db, at: Pick<AirtableClient, 'list'
 }
 
 // ---------- Atlas: one task per new campaign in progress (campaign_plans) ----------
-export interface PlanState { id: number; client: string; state: string; copy_state: string | null; plan_error: string | null; campaign_name: string; created_at: string; updated_at: string }
+export interface PlanState { id: number; client: string; state: string; copy_state: string | null; plan_error: string | null; campaign_name: string; created_at: string; updated_at: string; launch_not_before?: string | null }
 export interface PlanTaskView {
   status: TaskStatus; note: string; link: string | null; job: TaskJob | null; waitingUntil: string | null;
   /** The pipeline step the plan is on (PLAN_STEPS); undefined = keep the last one (stuck, copy ❌). */
@@ -103,7 +103,7 @@ export const PLAN_STEPS: { label: string; states: string[] }[] = [
   { label: 'Approval 2', states: ['approval2', 'approval2_wait'] },
   { label: 'Client review', states: ['client_review', 'prospect_draft', 'prospect_email', 'prospect_review'] },
   { label: 'Spintax', states: ['client_approved', 'spintax'] },
-  { label: 'Inboxes', states: ['need_inboxes'] },
+  { label: 'Inboxes', states: ['warmup_wait', 'need_inboxes'] },
   { label: 'Building in EmailBison', states: ['building'] },
   { label: 'Launching', states: ['launching'] },
 ];
@@ -146,6 +146,7 @@ function planTaskStatus(p: PlanState): PlanTaskView {
     case 'prospect_email': return ask('Free campaign: the email to the prospect is waiting for your OK');
     case 'prospect_review': return ask("Free campaign: waiting for the prospect's answer to your email (mark it in HQ: Prospect said OK, or Rewrite copy with their notes)", 'campaigns');
     case 'client_approved': case 'spintax': case 'building': case 'launching': return go('Client approved: spintax, inboxes, build, launch');
+    case 'warmup_wait': return { ...go('Ready to build: waiting for the new inboxes to finish warm-up (launch that day)'), waitingUntil: p.launch_not_before ? `${String(p.launch_not_before).slice(0, 10)}T13:00:00Z` : null };
     case 'need_inboxes': return ask('No free healthy inboxes: pick them in Campaign Center');
     case 'copy_rejected': return ask('Copy ❌: waiting for your notes (campaign-copy)', null);
     case 'stuck': return ask(`Stuck: ${String(p.plan_error ?? '').replace(/\s+/g, ' ').slice(0, 140) || 'see campaign-plans'}. Retry: campaign-plan-retry ${p.id}`, null);
@@ -157,7 +158,7 @@ function planTaskStatus(p: PlanState): PlanTaskView {
 
 /** Open, move and close one Atlas task per campaign plan ("New campaign for <client>"). Only changes bump the task's last update. */
 export async function syncPlanTasks(db: Db): Promise<{ synced: number; changed: number }> {
-  const rows = (await db.query(`SELECT id, client, state, copy_state, plan_error, COALESCE(plan->>'campaign_name','') AS campaign_name, created_at, updated_at FROM campaign_plans ORDER BY id`)).rows;
+  const rows = (await db.query(`SELECT id, client, state, copy_state, plan_error, COALESCE(plan->>'campaign_name','') AS campaign_name, created_at, updated_at, to_char(launch_not_before,'YYYY-MM-DD') AS launch_not_before FROM campaign_plans ORDER BY id`)).rows;
   let changed = 0;
   for (const r of rows) {
     const p: PlanState = { ...r, id: Number(r.id), created_at: new Date(r.created_at).toISOString(), updated_at: new Date(r.updated_at).toISOString() };

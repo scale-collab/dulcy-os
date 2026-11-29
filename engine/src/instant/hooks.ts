@@ -10,7 +10,7 @@ import type { Config, HookSource } from '../config.js';
 import { HOOK_SOURCES } from '../config.js';
 import { trigger, type TriggerSpec, type TriggerResult } from './trigger.js';
 import { kick } from './kick.js';
-import { accountHealthIsOn, bounceIsOn, campaignsAreOn, atlasTasksOn, coleIsOn, ledgerCheckIsOn, reconcileIsOn, seanIsOn, wonSyncIsOn } from './jobs.js';
+import { accountHealthIsOn, bounceIsOn, campaignsAreOn, atlasTasksOn, coleIsOn, ledgerCheckIsOn, onboardingIsOn, reconcileIsOn, seanIsOn, wonSyncIsOn } from './jobs.js';
 import { wantReactions } from '../decisions/loop.js';
 import { hookSecretNow, promoteOnEvent } from './secrets.js';
 
@@ -89,6 +89,13 @@ function campaignJobs(cfg: Config, reason: string): TriggerSpec[] {
 }
 const healthJobs = (cfg: Config, reason: string): TriggerSpec[] => (accountHealthIsOn(cfg) ? [{ kind: 'account.health', recordId: 'account-health', reason }] : []);
 const rileyJobs = (cfg: Config, reason: string): TriggerSpec[] => (cfg.rileyOn ? [{ kind: 'riley.collect', recordId: 'riley-collect', reason }] : []);
+/** New-client onboarding (Alex 2026-11-29): a client signed or paid, or the onboarding form came in. wsRec (optional) = that client only. */
+export const ONBOARD_EVENTS = ['client_signed', 'payment_received', 'onboarding_form', 'onboarding'];
+export function onboardJobs(cfg: Config, reason: string, wsRec: unknown): TriggerSpec[] {
+  if (!onboardingIsOn(cfg)) return [];
+  const ws = typeof wsRec === 'string' && /^rec[A-Za-z0-9]{14}$/.test(wsRec) ? wsRec : '';
+  return [{ kind: 'atlas.onboard_prepare', recordId: 'atlas-onboard', ...(ws ? { input: { wsRec: ws } } : {}), reason }];
+}
 
 /** The reply check for the workspace a reply came from (it starts RECONCILE_DELAY_MIN later: the n8n intake goes first). */
 export function reconcileJobs(cfg: Config, teamId: number, reason: string): TriggerSpec[] {
@@ -126,6 +133,7 @@ export function routeEvent(source: HookSource, body: any, headers: http.Incoming
     // n8n already receives EmailBison's bounce and sent webhooks for every workspace (Bounce Data Tracker, Manual Emails Sent).
     if (ev === 'bounce' && source === 'n8n') return { event: ev, jobs: bounceJobs(cfg, Number(b.workspace_id) || 0, str(b.workspace_name), `${why} (${str(b.workspace_name) || 'workspace ?'})`), kicks: [] };
     if (ev === 'sent' && source === 'n8n') return { event: ev, jobs: seanIsOn(cfg) && cfg.seanFollowupsOn ? [{ kind: 'sean.followup', recordId: 'sean-followup', reason: why }] : [], kicks: [] };
+    if (ONBOARD_EVENTS.includes(ev)) return { event: ev, jobs: onboardJobs(cfg, why, b.wsRec), kicks: [] };
     if (ev === 'error') {
       // Kept short: where it broke and the message (Riley's System Issues row is written by riley.collect).
       const info = { where: str(b.workflow ?? b.scenario ?? b.where).slice(0, 200), error: str(b.error ?? b.message).slice(0, 1000), url: str(b.executionUrl ?? b.url).slice(0, 300), execution: str(b.execution ?? b.executionId).slice(0, 60) };
@@ -142,6 +150,7 @@ export function routeEvent(source: HookSource, body: any, headers: http.Incoming
     if (ev === 'campaign_changed' || ev === 'client_review') return { event: ev, jobs: campaignJobs(cfg, why), kicks: [] };
     if (ev === 'placement_results') return { event: ev, jobs: healthJobs(cfg, why), kicks: [] };
     if (ev === 'reply') return { event: ev, jobs: echoJobs(cfg, why), kicks: [] };
+    if (ONBOARD_EVENTS.includes(ev)) return { event: ev, jobs: onboardJobs(cfg, why, b.wsRec), kicks: [] };
     return { event: ev || 'unknown', jobs: [], kicks: [], ignored: 'event not used' };
   }
   if (source === 'fathom') {

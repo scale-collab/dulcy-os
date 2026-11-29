@@ -38,6 +38,7 @@ import { CC, copyText, enrichmentRequest, sequenceFields, reviewSequenceFields, 
 import { reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
 import { LADDER_RUNGS, goalTypeOf, ladderGoal, nextRung, startLadder, TEST_APPROVED_COMPANIES, type LadderState } from '../leadlist/ladder.js';
 import { inboxTarget } from '../campaign/rules.js';
+import { onboardingIsOn } from '../instant/jobs.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
 
@@ -122,7 +123,7 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
 }
 const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
-const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'need_inboxes', 'building', 'launching'];
+const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval_ladder: true, approval2: true, prospect_email: true };
 /** The Lead List job each state waits for. */
 const STEPS: Record<string, { after: string }> = {
@@ -238,17 +239,37 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   if (open.length < cfg.campaignPlansMaxOpen) {
     const all = await campaignStats(at);
     const seen = new Set((await ctx.db.query('SELECT trigger_key FROM campaign_plans')).rows.map((r) => String(r.trigger_key)));
-    const clients = await at.list(WORKSPACES, `AND({Status}='Active',FIND('Paying',{Client Type}))`, ['Name'], 200, { byName: true });
+    const clients = await at.list(WORKSPACES, `AND({Status}='Active',FIND('Paying',{Client Type}))`, ['Name', 'Created'], 200, { byName: true });
     newClients = clients.filter((w) => !all.some((c) => c.client === w.id)).map((w) => ({ ws: w.id, client: val(w.fields.Name) }));
     const candidates: { key: string; ws: string; client: string }[] = [];
     for (const c of all.filter((x) => /active/i.test(x.status) && x.progress >= 0.6 && x.progress < 1)) {
       const cl = clients.find((w) => w.id === c.client); if (cl) candidates.push({ key: `next:${c.id}`, ws: c.client, client: val(cl.fields.Name) });
     }
-    for (const w of clients) if (!all.some((c) => c.client === w.id)) candidates.push({ key: `new:${w.id}`, ws: w.id, client: val(w.fields.Name) });
+    // New-client onboarding (Alex 2026-11-29): the first campaign waits for the onboarding call info (form + call),
+    // and a client Atlas onboards starts here once both are in, even before its Client Type says Paying.
+    const onboarding = onboardingIsOn(cfg) ? await import('./onboarding.js') : null;
+    const held = new Map<string, string>();
+    for (const w of clients) {
+      if (all.some((c) => c.client === w.id)) continue;
+      if (onboarding) {
+        const h = onboarding.holdFirstCampaign(await onboarding.onboardingRow(ctx.db, [w.id]), val(w.fields.Created) || w.createdTime || '', new Date());
+        if (h.hold) { held.set(w.id, h.reason); continue; }
+      }
+      candidates.push({ key: `new:${w.id}`, ws: w.id, client: val(w.fields.Name) });
+    }
+    if (onboarding) {
+      for (const o of (await ctx.db.query(`SELECT ws_rec, client, state, facts, call_done_at FROM client_onboarding WHERE state <> 'done' ORDER BY id`)).rows) {
+        if (clients.some((w) => w.id === o.ws_rec) || all.some((c) => c.client === o.ws_rec)) continue;
+        if (!onboarding.holdFirstCampaign(o, '', new Date()).hold) candidates.push({ key: `new:${o.ws_rec}`, ws: String(o.ws_rec), client: String(o.client) });
+      }
+      for (const [ws, why] of held) if (!seen.has(`new:${ws}`)) out.push(`first campaign for ${val(clients.find((w) => w.id === ws)?.fields.Name) || ws} held: ${why}`);
+    }
     const next = candidates.find((c) => !seen.has(c.key) && !open.includes(c.ws));
     if (next && !ctx.dryRun) {
-      const id = (await ctx.db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state) VALUES ($1,$2,$3,'planning') ON CONFLICT (trigger_key) DO NOTHING RETURNING id`, [next.key, next.ws, next.client])).rows[0]?.id;
-      if (id) out.push(`plan ${id} started for ${next.client} (${next.key})`);
+      // A new client's plan launches the day its inboxes finish warming up (when that day is already known).
+      const lnb = next.key.startsWith('new:') && onboarding ? (await onboarding.launchGateFor(ctx.db, next.ws)).until : null;
+      const id = (await ctx.db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, launch_not_before) VALUES ($1,$2,$3,'planning',$4::date) ON CONFLICT (trigger_key) DO NOTHING RETURNING id`, [next.key, next.ws, next.client, lnb])).rows[0]?.id;
+      if (id) out.push(`plan ${id} started for ${next.client} (${next.key})${lnb ? `, launch not before ${lnb}` : ''}`);
     } else if (next) out.push(`would start a plan for ${next.client} (${next.key})`);
   }
   // 1a. A new client's AI reply settings: Atlas drafts them once and posts one card (agents/replierSetup.ts).
@@ -261,7 +282,9 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   }
   if (newClients?.length) {
     const { replierSetupForNew } = await import('./replierSetup.js');
-    out.push(...await replierSetupForNew(ctx.db, cfg, at, newClients, ctx.dryRun));
+    // New-client onboarding (2026-11-29): the AI reply settings wait for the onboarding form (the draft is built from it).
+    const ready = onboardingIsOn(cfg) ? await (await import('./onboarding.js')).replierReady(ctx.db, newClients) : newClients;
+    out.push(...await replierSetupForNew(ctx.db, cfg, at, ready, ctx.dryRun));
   }
   // 1b. A plan whose planning job failed is set aside (stuck) so it stops blocking new plans; retry with campaign-plan-retry.
   for (const p of (await ctx.db.query(`SELECT p.id, p.plan_round, j.error FROM campaign_plans p
@@ -640,7 +663,7 @@ export async function plansDue(db: Db): Promise<number[]> {
 }
 
 // ---------- Part 3: from client approval to live (Alex 2026-11-25: free healthy inboxes; auto-launch when every launch check passes) ----------
-const LAUNCH_STATES = new Set(['client_approved', 'spintax', 'need_inboxes', 'building', 'launching']);
+const LAUNCH_STATES = new Set(['client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching']);
 /** Campaigns fields for the Campaign Center buttons and the build (kept here: importing campaignActions would loop). */
 const CX = {
   status: 'fldZABZwE9SmnwMv3', accounts: 'fldi906rwZ9YOpU64', createSpintax: 'fldsvgKf6U5zDOygf', automationRequest: 'fldKZKnaFMiAHrDEE',
@@ -672,6 +695,25 @@ async function inboxTargetFor(at: Pick<AirtableClient, 'get'>, listRec: string |
   if (!listRec) return 0;
   const ll = await at.get(LEAD_LISTS, listRec, [F.finalGeneric, F.finalDirect]);
   return inboxTarget(Number(val(ll?.fields[F.finalGeneric])) || 0, Number(val(ll?.fields[F.finalDirect])) || 0).total;
+}
+
+/**
+ * New-client onboarding (Alex 2026-11-29: "set to launch the day warm-up finishes"): a client Atlas is onboarding has its
+ * campaign built ahead (list, copy, approvals, spintax), then the plan waits here, before its inboxes are picked, until
+ * the warm-up end day (launch_not_before). true = it waits (state warmup_wait). Clients without onboarding never wait.
+ */
+async function warmupWait(ctx: Parameters<Stage>[0], r: PlanRowX, setState: (s: string) => Promise<void>, say: (s: string) => void): Promise<boolean> {
+  if (!onboardingIsOn(ctx.cfg)) return false;
+  const { launchGateFor } = await import('./onboarding.js');
+  const g = await launchGateFor(ctx.db, r.ws_rec);
+  const cur = (r as { launch_not_before?: Date | string | null }).launch_not_before ?? null;
+  const curDay = cur instanceof Date ? `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}` : cur;
+  if (!ctx.dryRun && (g.until ?? null) !== curDay) {
+    await ctx.db.query(`UPDATE campaign_plans SET launch_not_before=$2::date WHERE id=$1`, [r.id, g.until]);
+  }
+  if (!g.wait) return false;
+  if (r.state !== 'warmup_wait') { await setState('warmup_wait'); say(`ready to build: waits for the warm-up end (${g.reason})`); }
+  return true;
 }
 
 async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, setState: (s: string) => Promise<void>, say: (s: string) => void) {
@@ -711,6 +753,13 @@ async function advanceLaunch(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
         if (since && Date.now() - new Date(since).getTime() > SPINTAX_WAIT_MS) await stuck('spintax not done after 3 hours: stopped (see the Campaign)');
         return;
       }
+      if (await warmupWait(ctx, r, setState, say)) return;
+      // falls through to the inbox pick
+    }
+    // falls through
+    case 'warmup_wait': {
+      // A new client's first campaign (Alex 2026-11-29): everything is ready; it waits here until the warm-up end day.
+      if (r.state === 'warmup_wait' && await warmupWait(ctx, r, setState, say)) return;
       // Atlas picks the inboxes, never more than the campaign can keep busy (inboxTarget: the old Campaign Center's cap per part).
       const linked = linkIds(c.fields[CX.accounts]);
       const target = await inboxTargetFor(at, r.lead_list_rec);
