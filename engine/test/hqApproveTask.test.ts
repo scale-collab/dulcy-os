@@ -81,3 +81,22 @@ test('Cheap Inboxes: reads every page by offset; never takes the public tier as 
   assert.equal(ci.tierPrice({ tiers: [{ minQty: 0, maxQty: null, priceCents: 275 }] }, 5), 2.75);
   assert.equal(ci.tierPrice(null, 5), null);
 });
+
+test('Riley sees why a failed n8n run stopped: full error text and the input of the failing node', async () => {
+  const { executionFailure } = await import('../src/agents/riley.js');
+  const x = { data: { resultData: {
+    lastNodeExecuted: 'Update record',
+    error: { message: 'Invalid value for Status', description: 'Insufficient permissions to create new select option ""Reviewed"" token=abc123 by jane@acme.com' },
+    runData: {
+      Webhook: [{ data: { main: [[{ json: { id: 1 } }]] } }],
+      'Prepare fields': [{ source: [{ previousNode: 'Webhook' }], data: { main: [[{ json: { fields: { Status: 'Reviewed', Email: 'bob@acme.com' }, api_key: 'sk-secret' } }]] } }],
+      'Update record': [{ source: [{ previousNode: 'Prepare fields' }] }],
+    } } } };
+  const f = executionFailure(x);
+  assert.match(f.errorText, /^Invalid value for Status \| Insufficient permissions/);
+  assert.ok(!/abc123|jane@acme\.com/.test(f.errorText));
+  assert.ok(f.failedNodeInput.includes('fields.Status: Reviewed'));
+  assert.ok(f.failedNodeInput.some((l) => l.startsWith('fields.Email: ') && !l.includes('bob@acme.com')));
+  assert.ok(!f.failedNodeInput.some((l) => /sk-secret/.test(l)));
+  assert.deepEqual(executionFailure({}), { errorText: '', failedNodeInput: [] });
+});
