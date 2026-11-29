@@ -354,7 +354,7 @@ test('Hook: a Manual (Alex) Riley card approved in Slack (Action None) starts Ri
 
 test('Sweep: an open Riley task never sent to Riley is queued once with its task number; done or other agents are not', { skip }, async () => {
   const ins = async (agent: string, title: string, status = 'open') => Number((await db.query(
-    `INSERT INTO hq_agent_tasks (agent, title, status, client, notes, created_at) VALUES ($1, $2, $3, 'Dulcy (systems)', 'Seen in the logs', now() - interval '27 hours') RETURNING id`, [agent, title, status])).rows[0].id);
+    `INSERT INTO hq_agent_tasks (agent, title, status, client, notes, created_at) VALUES ($1, $2, $3, 'Dulcy (systems)', 'Seen in the logs', $4::timestamptz - interval '27 hours') RETURNING id`, [agent, title, status, new Date(clock)])).rows[0].id); // 27 h before the test's clock (the database's now() passed it on 11-29)
   const old = await ins('Riley', 'One EmailBison reply not saved to Airtable');
   const done = await ins('Riley', 'Already fixed', 'done');
   const atlas = await ins('Atlas', 'Not a routine agent');

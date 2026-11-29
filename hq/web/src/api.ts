@@ -53,14 +53,23 @@ export interface Task { id: string; name: string; client: string; stage: string;
 export type Box = 'doNow' | 'schedule' | 'delegate' | 'later';
 /** One thing an agent needs from you (GET /needs). The server builds it; text is shown escaped. */
 export interface NeedLink { label: string; href: string }
+/** Deploy needed (owner only): merged on GitHub main, not running on the server yet (engine deployNeeded.ts). */
+export interface DeployChange { who: 'Riley' | 'Sienna' | 'Claude' | 'Other'; title: string; pr: number | null; url: string; sha: string; at: string }
+export interface DeployView {
+  running: string; main: string; aheadBy: number; changes: number; summary: string;
+  groups: { who: DeployChange['who']; count: number; label: string }[];
+  items: DeployChange[]; more: number; command: string; compareUrl: string; since: string; checkedAt: string;
+}
 export interface Need {
-  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients'; group: 'now' | 'later';
+  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy'; group: 'now' | 'later';
   agent: string; icon?: string; title: string; why: string; steps: string;
   action: NeedLink | null; link: NeedLink | null; canDone: boolean; canSnooze: boolean; count?: number; at: string;
   /** Today's order: money and client-facing first. */
   money?: boolean; clientFacing?: boolean;
   /** Yesterday: what happened. Tomorrow: "Back tomorrow" / "Due tomorrow". */
   outcome?: string; when?: string;
+  /** Deploy needed (owner only). */
+  deploy?: DeployView;
 }
 export interface NeedCounts { total: number; now: number; later: number }
 export type NeedDay = 'yesterday' | 'today' | 'tomorrow';
@@ -248,7 +257,14 @@ export interface CampaignRow {
   progress: number; sent: number; replies: number; interested: number; booked: number; bounce: number; contacted: number; totalLeads: number; perThousand: number | null;
   flag: 'pause' | 'watch' | null; planned: boolean; steps: CampaignStep[]; now: { key: StepKey; label: string; note: string; state: StepState } | null;
   lastChange: string | null; needs: CampaignNeed[]; owner: string | null; listIds: string[];
+  /** 2026-11-29 (the old Campaign Center's columns): the Bounced count (null = empty) and each rate with its pill (engine hq/campaignKpi.ts). Optional: an older engine has none. */
+  bounced?: number | null; kpi?: CampaignKpis;
 }
+/** The old Airtable Campaign Center's pills (its own thresholds, engine hq/campaignKpi.ts). */
+export type KpiRating = 'Bad' | 'Not ideal' | 'Average' | 'Ideal' | 'Good';
+/** One rate cell: the count, its rate in percent points (null = unknown, "—") and its pill (null = none). */
+export interface KpiCell { count: number | null; rate: number | null; rating: KpiRating | null }
+export interface CampaignKpis { replies: KpiCell; bounces: KpiCell; interested: KpiCell; meetings: KpiCell; perPositive: number | null; perMeeting: number | null }
 export interface Channel { key: 'email' | 'linkedin' | 'caller'; label: string; live: boolean; reason: string }
 export interface CampaignList {
   rows: CampaignRow[]; counts: { action: number; live: number; building: number }; client: string;
@@ -440,7 +456,7 @@ export interface PersonalData {
 // ---------- Batch 4b: Needs you (to-do), Team board, Chat threads and suggestions ----------
 /** One to-do on "Needs you": the problem (title), what to do (todo), why (why), one action. */
 export interface TodoItem extends Omit<Need, 'kind'> {
-  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients';
+  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy';
   todo?: string; rank?: number;
 }
 /** A chat in the list (GET /chat/threads): `mine` = your own; archived chats only with ?archived=1. */

@@ -333,6 +333,27 @@ export interface Config {
   /** TWILIO_FROM: the Twilio number (+E.164). URGENT_CALL_TO: Alex's mobile (+E.164), the only number ever called or texted. */
   twilioFrom?: string;
   urgentCallTo?: string;
+  /**
+   * Deploy needed (Alex 2026-11-29): the commit this engine was deployed from (ENGINE_COMMIT, set by
+   * deploy/deploy.sh; empty = unknown → HQ shows nothing), a read-only GitHub token (GITHUB_TOKEN,
+   * fine-grained, Contents: read on this repo; empty = the feature is off) and the repo (GITHUB_REPO,
+   * default scale-collab/dulcy-os). The token is never logged and never returned by an API.
+   */
+  engineCommit: string;
+  githubToken?: string;
+  githubRepo: string;
+  githubApiUrl: string;
+}
+
+/** ENGINE_COMMIT → a lowercase 40-character sha, or '' (unknown: anything else). */
+export function cleanCommit(x: unknown): string {
+  const s = String(x ?? '').trim().toLowerCase();
+  return /^[0-9a-f]{40}$/.test(s) ? s : '';
+}
+/** GITHUB_REPO → "owner/name" (letters, digits, . _ -), else the default. */
+export function cleanRepo(x: unknown): string {
+  const s = String(x ?? '').trim();
+  return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(s) ? s : 'scale-collab/dulcy-os';
 }
 
 /** <AGENT>_FIRE_URL (https only) + <AGENT>_FIRE_TOKEN pairs → { Agent: { url, token } }. */
@@ -543,5 +564,9 @@ export function loadConfig(env = process.env): Config {
     twilioApiKeySecret: (env.TWILIO_API_KEY_SECRET ?? '').trim() || undefined,
     twilioFrom: (env.TWILIO_FROM ?? '').replace(/[\s()-]/g, '') || undefined,
     urgentCallTo: (env.URGENT_CALL_TO ?? '').replace(/[\s()-]/g, '') || undefined,
+    engineCommit: cleanCommit(env.ENGINE_COMMIT),
+    githubToken: (env.GITHUB_TOKEN ?? '').trim() || undefined,
+    githubRepo: cleanRepo(env.GITHUB_REPO),
+    githubApiUrl: /^https:\/\/[^\s"'<>]+$/.test(env.GITHUB_API_URL ?? '') ? String(env.GITHUB_API_URL).replace(/\/+$/, '') : 'https://api.github.com',
   };
 }

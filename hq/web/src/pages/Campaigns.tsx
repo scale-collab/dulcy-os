@@ -1,3 +1,4 @@
+// 2026-11-29 (Alex: "our old Campaign Center looked so nice"): the list is the old Campaign Center table (campaign/CampaignTable.tsx).
 // Campaign Center in HQ (Round 2 rebuild, Alex 2026-11-27): "Make it basically exactly what we have in
 // Airtable (Campaign Center + Lead List Center)". The same structure as the Airtable Campaign Center
 // (Engine) page, cleaner:
@@ -15,8 +16,8 @@
 // Lead List Center panel. Every button is on those pages and presses the engine path the Airtable
 // button presses. Everything is rendered as escaped text.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api, type CampaignListR2, type CampaignRowR2, type ChannelB3, type NeedKind, type PlansR2 } from '../api';
-import { Button, Card, cx, Empty, ErrorBox, go, IconButton, PageSkeleton, PageTitle, Pill, setCount, timeAgo } from '../ui';
+import { api, type CampaignListR2, type CampaignRowR2, type ChannelB3, type PlansR2 } from '../api';
+import { Button, Card, cx, Empty, ErrorBox, go, IconButton, PageSkeleton, PageTitle, setCount, timeAgo } from '../ui';
 import { ClientPicker, rememberedClient } from '../clientPicker';
 import { NewCampaignByHand, NewLeadList, SyncButton } from './campaign/CenterParity';
 import { Select } from '../charts';
@@ -26,8 +27,7 @@ import { SendingBox } from './campaign/SendingBox';
 import { NewCampaignSheet, PlansSection } from './campaign/Plans';
 import { CampaignPage } from './campaign/CampaignPage';
 import { LeadListPage } from './campaign/LeadListPage';
-import { num, rate, slash } from './campaign/shared';
-import { Bar, NEED, Sending, StatusPill, Steps } from './campaign/bits';
+import { CampaignCards, CampaignTable } from './campaign/CampaignTable';
 import { useLive } from '../live';
 
 const VIEWS = [
@@ -41,8 +41,6 @@ const DEFAULT_CHANNELS: ChannelB3[] = [
   { key: 'caller', label: 'AI caller', live: false, reason: '' }, { key: 'mail', label: 'Direct mail', live: false, reason: 'Direct mail is not running yet.' },
 ];
 const REC = /^rec[A-Za-z0-9]{14}$/;
-
-const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 /**
  * #/campaigns[/<view | lists | linkedin | caller | mail>[/<client key>]]
@@ -117,7 +115,7 @@ function Shell({ channel, section, view = 'all', client }: { channel: string; se
           {section === 'campaigns' && <SendingBox client={client} refresh={refresh} onPick={pickClient} />}
           {section === 'campaigns' && <PlansSection d={plans} onDone={() => load(true)} />}
           {section === 'campaigns' && !d && !error && <div className="mt-4"><PageSkeleton kind="list" /></div>}
-          {section === 'campaigns' && d && <CampaignList d={d} view={view} client={client} />}
+          {section === 'campaigns' && d && <CampaignList d={d} view={view} client={client} canAct={!!plans?.canAct} onChanged={() => load(true)} />}
           {section === 'lists' && <LeadLists client={client} refresh={refresh} />}
         </>
       )}
@@ -132,7 +130,7 @@ const HOW: Record<string, string> = { well: 'Performing well', pace: 'On pace', 
 /** Today links here with ?how=<group> (Performing well / On pace / Needs more time / Needs a look). */
 const howFromHash = () => { const h = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('how') ?? ''; return HOW[h] ? h : ''; };
 
-function CampaignList({ d, view, client }: { d: CampaignListR2; view: View; client: string }) {
+function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR2; view: View; client: string; canAct: boolean; onChanged: () => void }) {
   const how = howFromHash();
   const [q, setQ] = useState('');
   const [tests, setTests] = useState(false);
@@ -175,158 +173,28 @@ function CampaignList({ d, view, client }: { d: CampaignListR2; view: View; clie
       ) : sections.map((s) => (
         <section key={s.key} className="mt-6">
           <h2 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">{s.label}<span className="tabular text-sm font-normal text-muted">{s.rows.length}</span></h2>
-          <CampaignCards rows={s.rows} showClient={!client} />
-          <CampaignTable rows={s.rows} showClient={!client} live={s.key === 'live'} />
+          <CampaignCards rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} />
+          <CampaignTable rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} />
         </section>
       ))}
-      <p className="mt-4 text-xs text-muted">
-        From Airtable (Campaigns) and the engine, read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Bounce watch over {d.limits.watch}% · pause over {d.limits.pause}% ·
+      <p className="mt-4 text-xs leading-5 text-muted">
+        From Airtable (Campaigns) and the engine, read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Replies and bounces are % of leads contacted, interested % of replies,
+        meetings % of interested (the Campaigns formulas). Pills use the old Campaign Center's bands; — = not known yet. Bounce watch over {d.limits.watch}% · pause over {d.limits.pause}% ·
         agency average {d.agencyPerThousand ?? 'UNKNOWN'} interested per 1,000 sent.
       </p>
     </>
   );
 }
 
-/** Past campaigns: final numbers, read only (no buttons). Phone: cards; computer: one table. */
+/** Past campaigns: final numbers in the same columns, read only (no buttons). */
 function PastList({ rows, showClient, q }: { rows: CampaignRowR2[]; showClient: boolean; q: string }) {
   if (!rows.length) return <Card className="mt-4"><Empty icon="history" title={q ? 'No match' : 'No past campaigns'} sub={q ? `Nothing matches "${q}".` : 'Finished campaigns (Completed or Inactive) that sent emails show here with their final numbers.'} /></Card>;
-  const perK = (r: CampaignRowR2) => (r.perThousand !== null ? String(r.perThousand) : '–');
   return (
     <section className="mt-6">
       <h2 className="mb-1 flex items-baseline gap-2 text-[15px] font-semibold text-fg">Past campaigns<span className="tabular text-sm font-normal text-muted">{rows.length}</span></h2>
       <p className="mb-2 text-sm text-muted">Finished (Completed or Inactive), newest ended first. Final numbers, read only.</p>
-      <ul className="space-y-2 md:hidden">
-        {rows.map((r) => (
-          <li key={r.id}>
-            <Card onClick={() => go(`campaigns/${r.id}`)} className="p-4">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="break-words text-[15px] font-semibold leading-snug text-fg">{r.name}</div>
-                  <div className="mt-0.5 flex flex-wrap gap-x-1.5 text-xs text-muted">{showClient && r.client && <span>{r.client}</span>}{r.ended && <span>· ended {slash(r.ended)}</span>}{r.test && <span>· test</span>}</div>
-                </div>
-                <StatusPill r={r} />
-              </div>
-              <div className="mt-2.5 grid grid-cols-5 gap-1 text-xs text-muted">
-                <span><span className="tabular block font-semibold text-fg-2">{num(r.sent)}</span>sent</span>
-                <span><span className="tabular block font-semibold text-fg-2">{num(r.replies)}</span>replies</span>
-                <span><span className="tabular block font-semibold text-fg-2">{num(r.interested)}</span>interested</span>
-                <span><span className="tabular block font-semibold text-fg-2">{num(r.booked)}</span>meetings</span>
-                <span><span className="tabular block font-semibold text-fg-2">{r.bounce}%</span>bounce</span>
-              </div>
-            </Card>
-          </li>
-        ))}
-      </ul>
-      <Card className="hidden overflow-hidden p-0 md:block">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1000px] table-fixed text-left text-sm">
-            <thead className="border-b border-line bg-sunken text-xs text-muted">
-              <tr>
-                <th className="w-[30%] px-5 py-2.5 font-medium">Campaign</th><th className="w-24 px-3 py-2.5 font-medium">Status</th><th className="w-20 px-3 py-2.5 font-medium">Ended</th>
-                <th className="w-24 px-3 py-2.5 text-right font-medium">Sent</th><th className="w-24 px-3 py-2.5 text-right font-medium">Leads</th><th className="w-24 px-3 py-2.5 text-right font-medium">Replies</th>
-                <th className="w-24 px-3 py-2.5 text-right font-medium">Interested</th><th className="w-20 px-3 py-2.5 text-right font-medium">Meetings</th><th className="w-20 px-3 py-2.5 text-right font-medium">Bounce</th>
-                <th className="w-28 px-5 py-2.5 text-right font-medium">Interested / 1,000</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {rows.map((r) => (
-                <tr key={r.id} onClick={() => go(`campaigns/${r.id}`)} className="cursor-pointer align-top transition hover:bg-hover">
-                  <td className="px-5 py-3">
-                    <a href={`#/campaigns/${r.id}`} className="block break-words font-semibold text-fg">{r.name}</a>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">{showClient && r.client && <span>{r.client}</span>}{r.test && <Pill>test</Pill>}</div>
-                  </td>
-                  <td className="px-3 py-3"><StatusPill r={r} /></td>
-                  <td className="tabular px-3 py-3 text-fg-2">{r.ended ? slash(r.ended) : '–'}</td>
-                  <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.sent)}</td>
-                  <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.contacted)}{r.totalLeads > 0 && <div className="text-xs text-muted">of {num(r.totalLeads)}</div>}</td>
-                  <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.replies)}<div className="text-xs text-muted">{rate(r.replies, r.contacted)}</div></td>
-                  <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.interested)}<div className="text-xs text-muted">{r.replies ? rate(r.interested, r.replies) : '–'}</div></td>
-                  <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.booked)}</td>
-                  <td className={cx('tabular px-3 py-3 text-right', r.bounce > 4 ? 'text-bad' : r.bounce > 2.5 ? 'text-warn' : 'text-fg-2')}>{r.bounce}%</td>
-                  <td className="tabular px-5 py-3 text-right text-fg-2">{perK(r)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+      <CampaignCards rows={rows} showClient={showClient} canAct={false} past onChanged={() => undefined} />
+      <CampaignTable rows={rows} showClient={showClient} canAct={false} past onChanged={() => undefined} />
     </section>
   );
 }
-
-function NeedPill({ kind }: { kind: NeedKind }) { return <Pill tone={NEED[kind].tone}>{NEED[kind].label}</Pill>; }
-const bounceTone = (r: CampaignRowR2) => (r.flag === 'pause' ? 'text-bad' : r.flag === 'watch' ? 'text-warn' : 'text-fg-2');
-
-function CampaignCards({ rows, showClient }: { rows: CampaignRowR2[]; showClient: boolean }) {
-  return (
-    <ul className="space-y-2 md:hidden">
-      {rows.map((r) => (
-        <li key={r.id}>
-          <Card onClick={() => go(`campaigns/${r.id}`)} className="p-4">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="break-words text-[15px] font-semibold leading-snug text-fg">{r.name}</div>
-                <div className="mt-0.5 flex flex-wrap gap-x-1.5 text-xs text-muted">{showClient && r.client && <span>{r.client}</span>}{r.stage && <span>· {r.stage}</span>}{r.test && <span>· test</span>}</div>
-              </div>
-              <StatusPill r={r} />
-            </div>
-            {r.needs[0] && <div className="mt-2 flex items-start gap-2 text-sm text-fg-2"><NeedPill kind={r.needs[0].kind} /><span className="min-w-0">{r.needs[0].text}</span></div>}
-            {r.group === 'live' ? (
-              <>
-                <div className="mt-2.5 flex items-center gap-3"><Bar v={r.progress} /><span className="tabular w-10 shrink-0 text-right text-xs font-semibold text-fg-2">{pct(r.progress)}</span></div>
-                <div className="mt-2 grid grid-cols-5 gap-1 text-xs text-muted">
-                  <span><span className="tabular block font-semibold text-fg-2">{num(r.sent)}</span>sent</span>
-                  <span><span className="tabular block font-semibold text-fg-2">{num(r.replies)}</span>replies</span>
-                  <span><span className="tabular block font-semibold text-fg-2">{num(r.interested)}</span>interested</span>
-                  <span><span className="tabular block font-semibold text-fg-2">{num(r.booked)}</span>meetings</span>
-                  <span><span className={cx('tabular block font-semibold', bounceTone(r))}>{r.bounce}%</span>bounce</span>
-                </div>
-              </>
-            ) : <Steps steps={r.steps} small className="mt-2.5" />}
-            <div className="mt-2 text-xs"><Sending n={r.accounts} s={r.sending} compact /></div>
-          </Card>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function CampaignTable({ rows, showClient, live }: { rows: CampaignRowR2[]; showClient: boolean; live: boolean }) {
-  return (
-    <Card className="hidden overflow-hidden p-0 md:block">
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[1040px] table-fixed text-left text-sm">
-          <thead className="border-b border-line bg-sunken text-xs text-muted">
-            <tr>
-              <th className="w-[30%] px-5 py-2.5 font-medium">Campaign</th><th className="w-28 px-3 py-2.5 font-medium">Status</th><th className="w-36 px-3 py-2.5 font-medium">{live ? 'Progress' : 'Step now'}</th>
-              <th className="w-20 px-3 py-2.5 text-right font-medium">Sent</th><th className="w-24 px-3 py-2.5 text-right font-medium">Replies</th><th className="w-24 px-3 py-2.5 text-right font-medium">Interested</th>
-              <th className="w-20 px-3 py-2.5 text-right font-medium">Meetings</th><th className="w-20 px-3 py-2.5 text-right font-medium">Bounce</th><th className="w-44 px-5 py-2.5 font-medium">Sending inboxes</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {rows.map((r) => (
-              <tr key={r.id} onClick={() => go(`campaigns/${r.id}`)} className="cursor-pointer align-top transition hover:bg-hover">
-                <td className="px-5 py-3">
-                  <a href={`#/campaigns/${r.id}`} className="block break-words font-semibold text-fg">{r.name}</a>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">{showClient && r.client && <span>{r.client}</span>}{r.stage && <Pill>{r.stage}</Pill>}{r.test && <Pill>test</Pill>}</div>
-                  {r.needs[0] && <div className="mt-1.5 flex items-start gap-2 text-xs text-fg-2"><NeedPill kind={r.needs[0].kind} /><span className="min-w-0">{r.needs[0].text}</span></div>}
-                </td>
-                <td className="px-3 py-3"><StatusPill r={r} /></td>
-                <td className="px-3 py-3">{r.group === 'live'
-                  ? <><div className="flex items-center gap-2 pt-1"><Bar v={r.progress} /><span className="tabular w-9 shrink-0 text-right text-xs font-semibold text-fg-2">{pct(r.progress)}</span></div>{r.totalLeads > 0 && <div className="mt-1 text-xs text-muted">{num(r.contacted)} of {num(r.totalLeads)} leads</div>}</>
-                  : <><Steps steps={r.steps} small bare className="pt-1" /><div className="mt-1.5 text-xs text-muted">{r.now ? `${r.now.label}${r.now.note ? `: ${r.now.note}` : ''}` : '–'}</div></>}</td>
-                <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.sent)}</td>
-                <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.replies)}<div className="text-xs text-muted">{rate(r.replies, r.contacted)}</div></td>
-                <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.interested)}<div className="text-xs text-muted">{r.replies ? rate(r.interested, r.replies) : '–'}</div></td>
-                <td className="tabular px-3 py-3 text-right text-fg-2">{num(r.booked)}</td>
-                <td className={cx('tabular px-3 py-3 text-right', bounceTone(r))}>{r.bounce}%</td>
-                <td className="px-5 py-3 text-xs"><Sending n={r.accounts} s={r.sending} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
-}
-
