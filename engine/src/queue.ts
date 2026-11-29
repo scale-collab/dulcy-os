@@ -11,6 +11,7 @@ export interface Job {
   max_attempts: number;
   dry_run: boolean;
   deadline_at: Date | null;
+  created_at?: Date;
 }
 
 export interface EnqueueInput {

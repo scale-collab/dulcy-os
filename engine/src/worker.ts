@@ -3,7 +3,9 @@ import type { Config } from './config.js';
 import { claim, fail, finish, onEnqueued, renewLease, snooze, type Job } from './queue.js';
 import { JobContext } from './context.js';
 import { STAGES } from './stages/index.js';
-import { NeedsReviewError, PermanentError, WaitError } from './errors.js';
+import { NeedsReviewError, PermanentError, RetryableError, WaitError } from './errors.js';
+/** How long after a job is created a rate limit still makes it wait instead of using an attempt. */
+export const RATE_LIMIT_WAIT_WINDOW_MS = 2 * 3_600_000;
 import { alert, logEvent } from './log.js';
 import { logJobOutcome } from './activity.js';
 import { afterJob, BRIDGE_KINDS } from './instant/afterJob.js';
@@ -51,6 +53,14 @@ async function runJob(db: Db, cfg: Config, job: Job): Promise<void> {
       await snooze(db, job.id, e.waitMs, e.message);
       await ctx.log('job waiting', { progress: e.message, nextCheckMs: e.waitMs });
       await afterJob(db, cfg, job, 'waiting');
+      return;
+    }
+    // A rate limit (Airtable 429, 2026-11-29: Echo's drafts failed in a 25-minute burst after 3 quick retries):
+    // wait it out without using an attempt, for up to 2 hours from the job's creation; then the normal retries.
+    if (e instanceof RetryableError && e.retryAfterMs && (!job.created_at || Date.now() - new Date(job.created_at).getTime() < RATE_LIMIT_WAIT_WINDOW_MS)) {
+      const wait = e.retryAfterMs + Math.floor(Math.random() * 15_000); // spread so the queue does not all come back at once
+      await snooze(db, job.id, wait, `${e.message}: waiting ${Math.round(wait / 1000)} s`);
+      await ctx.log('job waiting', { progress: e.message, nextCheckMs: wait });
       return;
     }
     const msg = String((e as Error).message ?? e);

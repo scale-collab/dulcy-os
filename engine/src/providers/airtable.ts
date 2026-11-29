@@ -5,17 +5,39 @@
 // other tables (EmailBison API, passwords) are never read.
 import { PermanentError, RetryableError } from '../errors.js';
 
-export interface AirtableOptions { apiKey?: string; baseId: string; baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch }
+export interface AirtableOptions { apiKey?: string; baseId: string; baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch; minGapMs?: number }
+
+/**
+ * Airtable allows 5 requests a second per base and answers 429 above that, then refuses the base for
+ * 30 seconds. On 2026-11-28 the engine's instant kicks hit it in a burst (Echo's drafts, Riley's check and
+ * the campaign pipeline failed for 25 minutes). So every client in this process shares one pacer per base:
+ * request starts are at least AIRTABLE_GAP_MS apart (about 4.5 a second, leaving room for n8n). Only for the
+ * real Airtable; a test server (another base URL) is not paced unless minGapMs says so.
+ */
+export const AIRTABLE_GAP_MS = 220;
+/** Airtable's own wait after a 429. */
+export const AIRTABLE_429_WAIT_MS = 30_000;
+const nextSlot = new Map<string, number>();
+async function paced(key: string, gapMs: number): Promise<void> {
+  if (gapMs <= 0) return;
+  const now = Date.now();
+  const at = Math.max(now, nextSlot.get(key) ?? 0);
+  nextSlot.set(key, at + gapMs);
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
 export interface AirtableRecord { id: string; fields: Record<string, unknown>; createdTime?: string }
 
 export function createAirtableClient(o: AirtableOptions) {
   const f = o.fetchImpl ?? fetch;
   const base = `${(o.baseUrl ?? 'https://api.airtable.com').replace(/\/+$/, '')}/v0/${o.baseId}`;
   const timeoutMs = o.timeoutMs ?? 30_000;
+  const realAirtable = /^https:\/\/api\.airtable\.com/.test(o.baseUrl ?? 'https://api.airtable.com');
+  const gapMs = o.minGapMs ?? (realAirtable ? AIRTABLE_GAP_MS : 0);
 
   async function call(method: string, path: string, body?: unknown): Promise<any> {
     if (!o.apiKey) throw new PermanentError('no Airtable token on the server (AIRTABLE_API_KEY)');
     let res: Response;
+    await paced(base, gapMs);
     try {
       res = await f(`${base}${path}`, {
         method,
@@ -25,7 +47,8 @@ export function createAirtableClient(o: AirtableOptions) {
       });
     } catch { throw new RetryableError('Airtable: network error or timeout'); }
     const text = await res.text();
-    if (res.status === 429 || res.status >= 500) throw new RetryableError(`Airtable: HTTP ${res.status}`);
+    if (res.status === 429) throw new RetryableError('Airtable: HTTP 429 (too many requests)', AIRTABLE_429_WAIT_MS);
+    if (res.status >= 500) throw new RetryableError(`Airtable: HTTP ${res.status}`);
     if (res.status === 401 || res.status === 403) throw new PermanentError(`Airtable refused the token (HTTP ${res.status})`);
     if (!res.ok) throw new PermanentError(`Airtable refused the request: HTTP ${res.status} ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
     try { return text ? JSON.parse(text) : {}; } catch { throw new RetryableError('Airtable: answer was not JSON'); }
