@@ -299,6 +299,21 @@ test('Hook: "Have Riley fix it" and "Ask Sienna now" tasks start that agent; pre
   assert.equal(calls.length, 2);
 });
 
+test('Hook: Fix it again on a task still "Not started" starts the agent again after 10 minutes, not before', { skip }, async () => {
+  const c = cfg();
+  const r = await fixIt(db, alex, { agent: 'Riley', title: 'Old task nobody started' }, { cfg: c });
+  await settleFires();
+  const n0 = (await db.query(`SELECT count(*)::int AS n FROM agent_fire_pending WHERE task_id=$1`, [r.task!.id])).rows[0].n;
+  assert.equal(n0, 1);
+  await fixIt(db, alex, { agent: 'Riley', title: 'Old task nobody started' }, { cfg: c });
+  await settleFires();
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM agent_fire_pending WHERE task_id=$1`, [r.task!.id])).rows[0].n, 1, 'within 10 minutes: nothing new');
+  await db.query(`UPDATE agent_fire_pending SET created_at = created_at - interval '11 minutes' WHERE task_id=$1`, [r.task!.id]);
+  await fixIt(db, alex, { agent: 'Riley', title: 'Old task nobody started' }, { cfg: c });
+  await settleFires();
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM agent_fire_pending WHERE task_id=$1`, [r.task!.id])).rows[0].n, 2, 'after 10 minutes: started again');
+});
+
 test('Hook: Request changes on a final clip starts Sienna with the note', { skip }, async () => {
   await fixIt(db, alex, { agent: 'Sienna', title: 'Clip changes: "Why lists fail"', detail: 'Alex asked for changes to the final clip "Why lists fail":\nCut the first 2 seconds.', link: 'content/items/recC0000000000001' }, { cfg: cfg(), how: 'changes' });
   await settleFires();
