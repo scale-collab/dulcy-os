@@ -39,6 +39,8 @@ const SENDS = ['Approve Reply', 'Send Reply'];
 const OWNER_EMAIL_ACTION = 'Email Free Campaign';
 /** The Onboard <client> card (agents/onboarding.ts ONBOARD_ACTION): a purchase with its price. Owner only, like money (2026-11-29). */
 const ONBOARD_PURCHASE_ACTION = 'Approve Onboarding Purchase';
+/** Riley's "switch these n8n workflows off" cards (agents/rileyN8nOff.ts N8N_OFF_ACTION): Alex's ✅ only (2026-11-29). */
+const N8N_OFF_ACTION = 'Switch Off n8n Workflows';
 
 export function toCard(r: AirtableRecord): DecisionCard {
   const f = r.fields;
@@ -110,6 +112,7 @@ export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, can
   if (!canSeeMoney && (card.pile === 'Money' || OWNER_ONLY.includes(card.agent))) return { status: 403, error: 'only the owner decides money and content' };
   if (!canSeeMoney && card.action === OWNER_EMAIL_ACTION) return { status: 403, error: 'only Alex approves an email to a prospect' };
   if (!canSeeMoney && card.action === ONBOARD_PURCHASE_ACTION) return { status: 403, error: 'only Alex approves a purchase' };
+  if (!canSeeMoney && card.action === N8N_OFF_ACTION) return { status: 403, error: 'only Alex switches n8n workflows off' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   return null;
 }
@@ -122,6 +125,7 @@ export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string,
   if (!opts.canSeeMoney && (card.pile === 'Money' || OWNER_ONLY.includes(card.agent))) return { status: 403, error: 'only the owner decides money and content' };
   if (!opts.canSeeMoney && card.action === OWNER_EMAIL_ACTION) return { status: 403, error: 'only Alex approves an email to a prospect' };
   if (!opts.canSeeMoney && card.action === ONBOARD_PURCHASE_ACTION) return { status: 403, error: 'only Alex approves a purchase' };
+  if (!opts.canSeeMoney && card.action === N8N_OFF_ACTION) return { status: 403, error: 'only Alex switches n8n workflows off' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   const emailRec = text(r.fields[DF.emailsRecord]);
   let edited = verdict === 'edited' ? String(opts.editedText ?? '').replace(/\r\n/g, '\n').trim() : '';

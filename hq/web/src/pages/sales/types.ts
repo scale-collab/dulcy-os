@@ -44,7 +44,7 @@ export interface HistSide {
   label: string; from: string; to: string; booked: number; showed: number; noShow: number; canceled: number; noOutcome: number; won: number;
   showRate: HistRate; closeRate: HistRate; wonInPeriod: number; daysToClose: { median: number | null; avg: number | null; n: number };
 }
-export interface BackfillState { status: 'never' | 'running' | 'partial' | 'done' | 'failed'; from: string; phase: string; opps: number; changes: number; runs: number; startedAt: string; finishedAt: string; error: string }
+export interface BackfillState { status: 'never' | 'running' | 'partial' | 'done' | 'failed'; from: string; phase: string; opps: number; changes: number; runs: number; startedAt: string; finishedAt: string; error: string; autoTries?: number }
 export interface SalesHistoryView {
   state: BackfillState; source: { close: 'read' | 'not_read' | 'not_connected'; calendly: 'UNKNOWN'; airtable: 'live' };
   period: import('../../api').SalesPeriodPick | null; now: HistSide | null; prev: HistSide | null; years: HistSide[];

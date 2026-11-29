@@ -66,7 +66,7 @@ export function checkSettings(f: Record<string, unknown> | null, o: { rows?: num
   const types = list(f[SF.replyTypes]);
   const badTypes = types.filter((t) => !REPLY_TYPES.includes(t));
   if (badTypes.length) add('Reply types', 'invalid', `Unknown reply types: ${badTypes.join(', ')}.`);
-  if (f[SF.nudge] === true && types.length && !types.includes('Not Interested')) add('Not-interested nudge', 'invalid', 'The nudge is on, but Not Interested is not a ticked reply type, so no nudge is ever drafted. Tick it or turn the nudge off.');
+  if ((f[SF.nudge] === true || (() => { try { return JSON.parse(val(f[SF.response]) || '{}')?.notInterestedEnabled === true; } catch { return false; } })()) && types.length && !types.includes('Not Interested')) add('Not-interested nudge', 'invalid', 'The nudge is on, but Not Interested is not a ticked reply type, so no nudge is ever drafted. Tick it or turn the nudge off.');
   if (ooo === 'Auto Send' && types.length && !types.includes('Out of Office')) add('Out-of-office handling', 'warning', 'Out-of-office replies send by themselves, but Out of Office is not a ticked reply type.');
 
   // Office hours.

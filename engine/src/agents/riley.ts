@@ -227,6 +227,12 @@ export const rileyCollectStage: Stage = async (ctx) => {
   if (ctx.dryRun) return { message: `Would log ${found.length} problem(s) to System Issues (dry run)${n8nNote}` };
   if (cfg.n8nApiKey) { try { const e = await enrichOpenN8nIssues(at, cfg.n8nBaseUrl, cfg.n8nApiKey); if (e) n8nNote += ` (${e} open n8n issue(s): run input attached)`; } catch { /* next sweep */ } }
   const r = found.length ? await upsertIssues(at, found) : { opened: [], repeated: 0, openedIds: [] as string[] };
+  // Old n8n workflows to switch off (Alex 2026-11-29): each list's card is posted once, when its ✅ will really act.
+  try {
+    const { ensureOffCards } = await import('./rileyN8nOff.js');
+    const c = await ensureOffCards(ctx.db, cfg, at);
+    if (c.posted.length) n8nNote += ` (posted for Alex's ✅: ${c.posted.join('; ')})`;
+  } catch (e) { n8nNote += ` (n8n switch-off cards not posted: ${(e as Error).message})`; }
   if (r.opened.length) await saveReport(ctx.db, { agent: 'Riley', kind: 'system_issues', title: `Riley: ${r.opened.length} new system issue${r.opened.length === 1 ? '' : 's'}`,
     summary: r.opened.slice(0, 2).join(' · '), body: `${r.opened.map((x) => `• ${x}`).join('\n')}\n\nRiley prepares a fix for each one and asks you in Decisions (Fixes).${r.repeated ? `\n${r.repeated} repeat(s) of known issues.` : ''}`,
     jobId: ctx.job.id, dedupeKey: `riley:${ctx.job.id}` });

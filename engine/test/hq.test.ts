@@ -1384,6 +1384,9 @@ test('AI replier API: owner reads and saves (logged), member reads only (403 on 
   assert.equal(g.body.canEdit, true);
   assert.equal(g.body.values.officeEnd, '18:00');
   assert.equal(g.body.summaries.calendar.timesOff, true);
+  // 2026-11-29: the page says what happens right now (the Inbox panel's line) and the settings check, per setting.
+  assert.equal(g.body.mode.mode, 'draft-only', 'the test server has no live reply sender');
+  assert.ok(Array.isArray(g.body.check) && g.body.check.every((c: any) => c.setting && c.level && c.text));
   assert.match(g.body.notes[0].problem, /can't offer two times/);
   assert.deepEqual(g.body.invite, { ready: false, why: 'Needs CALENDAR_ADMIN_TOKEN on the server', provider: 'google', email: '' });
   assert.equal((await call('GET', '/hq/api/clients/recWSTWM000000001/replier', { cookie })).body.rowId, 'recSET00000000001', 'either workspace of the client');

@@ -20,8 +20,8 @@ const NO = new Set(['x', 'negative_squared_cross_mark', 'no_entry', 'no_entry_si
 const NAMES: Record<string, string> = { U070Z26377C: 'Alex', U0ADSEJ9SDR: 'Josh' };
 const ALEX = 'U070Z26377C';
 /** Cards only Alex's own ✅ approves (Josh's ❌ still stops them). */
-const ALEX_ONLY = new Set(['Email Free Campaign', 'Approve Onboarding Purchase']);
-const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Apply Reply Settings': 'atlas.replier_apply', 'Approve Onboarding Purchase': 'atlas.onboard_approve' };
+const ALEX_ONLY = new Set(['Email Free Campaign', 'Approve Onboarding Purchase', 'Switch Off n8n Workflows']);
+const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Switch Off n8n Workflows': 'riley.n8n_switch_off', 'Apply Reply Settings': 'atlas.replier_apply', 'Approve Onboarding Purchase': 'atlas.onboard_approve' };
 const ALL = Object.values(DF);
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();

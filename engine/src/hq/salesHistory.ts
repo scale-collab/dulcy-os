@@ -15,6 +15,10 @@
 //   SALES_HISTORY.paceMs), at most SALES_HISTORY.pagesPerRun pages per run, resumable from its saved
 //   cursor; it continues in a new run (at most maxRuns) until everything is read. Never on page load.
 //   It only READS Close and writes HQ's own tables (hq_sales_history*). Nothing is sent or changed in Close.
+//   Since 2026-11-29 (Alex: "I don't need a button, just fix it") the engine starts it by itself: the scheduler's
+//   minute tick (autoBackfill) queues one run while the backfill has never finished, one at a time, never on page
+//   load, and the next run after each partial one, until done. A failed read is tried again by itself after an
+//   hour, at most SALES_HISTORY_AUTO.failedRetries times (it resumes from its cursor); then HQ shows "Try again".
 // Bulk "Mark Won" (Cole, owner-confirmed): since 2026-11-29 the catch-up that makes Close and Sales Data
 // match (signed = Won on both sides): the mismatches either way; on confirm, Won on the missing side: the same
 // four Won fields of Sales Data the Close → Airtable sync writes (wonPatch), or the Close opportunity's status
@@ -64,12 +68,20 @@ export function ensureSalesHistory(db: Db): Promise<void> {
 export interface BackfillState {
   status: 'never' | 'running' | 'partial' | 'done' | 'failed'; from: string; phase: 'opps' | 'changes' | 'leads' | 'done';
   oppSkip: number; chgSkip: number; runs: number; opps: number; changes: number; pages: number; startedAt: string; finishedAt: string; error: string; jobId: number | null;
+  /** How many times the engine itself started again after a failed read (autoBackfill; a fresh start resets it). */
+  autoTries: number;
 }
-const EMPTY: BackfillState = { status: 'never', from: '', phase: 'opps', oppSkip: 0, chgSkip: 0, runs: 0, opps: 0, changes: 0, pages: 0, startedAt: '', finishedAt: '', error: '', jobId: null };
+const EMPTY: BackfillState = { status: 'never', from: '', phase: 'opps', oppSkip: 0, chgSkip: 0, runs: 0, opps: 0, changes: 0, pages: 0, startedAt: '', finishedAt: '', error: '', jobId: null, autoTries: 0 };
 export async function readBackfill(db: Db): Promise<BackfillState> {
   await ensureSalesHistory(db);
   const r = (await db.query(`SELECT value FROM hq_sales_history_state WHERE key='backfill'`)).rows[0];
   return { ...EMPTY, ...(r?.value ?? {}) };
+}
+/** The saved state and when it was last written (ms; 0 = never written). */
+async function readBackfillAt(db: Db): Promise<{ state: BackfillState; at: number }> {
+  await ensureSalesHistory(db);
+  const r = (await db.query(`SELECT value, updated_at FROM hq_sales_history_state WHERE key='backfill'`)).rows[0];
+  return { state: { ...EMPTY, ...(r?.value ?? {}) }, at: r ? new Date(r.updated_at).getTime() : 0 };
 }
 async function saveBackfill(db: Db, s: BackfillState) {
   await db.query(`INSERT INTO hq_sales_history_state (key, value) VALUES ('backfill', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, [JSON.stringify(s)]);
@@ -149,6 +161,19 @@ export async function wonMarks(db: Db): Promise<Map<string, string>> {
   return new Map((await db.query(`SELECT opp_id, won_day FROM hq_sales_won_marks WHERE opp_id <> ''`)).rows.map((r) => [r.opp_id, r.won_day]));
 }
 
+/** The one line HQ shows about the read (Alex 2026-11-29: no button to press; progress instead). Pure. */
+export function historyText(state: BackfillState, connected: boolean): string {
+  const n = (x: number) => x.toLocaleString('en-US');
+  const deals = (x: number) => `${n(x)} deal${x === 1 ? '' : 's'}`;
+  if (!connected) return 'Close is not connected on this server, so the history cannot be read.';
+  if (state.status === 'never') return 'Reading Close history starts by itself within a minute (it only reads).';
+  if (state.status === 'running' || state.status === 'partial') return `Reading Close history: ${deals(state.opps)} so far${state.changes ? `, ${n(state.changes)} status changes` : ''}. It goes on by itself.`;
+  if (state.status === 'failed') return state.autoTries >= SALES_HISTORY_AUTO.failedRetries
+    ? `Reading Close history stopped after ${deals(state.opps)}: ${state.error}. It tried again ${state.autoTries} times by itself.`
+    : `Reading Close history paused after ${deals(state.opps)}: ${state.error}. It tries again by itself within an hour.`;
+  return `Read ${deals(state.opps)} and ${n(state.changes)} status changes from Close, since ${state.from}.`;
+}
+
 export interface HistoryView {
   state: BackfillState; source: { close: 'read' | 'not_read' | 'not_connected'; calendly: 'UNKNOWN'; airtable: 'live' };
   period: PeriodPick | null; now: HistSide | null; prev: HistSide | null; years: HistSide[];
@@ -162,12 +187,7 @@ export async function historyView(db: Db, pick: PeriodPick | null, deals: Pick<D
   const [rows, marks] = await Promise.all([historyRows(db), wonMarks(db)]);
   const booked = (w: Window) => deals.filter((d) => d.salesRec && inWin(d.callDate, w)).length;
   const has = rows.length > 0;
-  const text = !connected ? 'Close is not connected on this server, so the history cannot be read.'
-    : state.status === 'never' ? 'The history has not been read from Close yet. Press "Read history from Close" (a background job; it only reads).'
-    : state.status === 'running' ? `Reading Close: ${state.opps} opportunities and ${state.changes} status changes so far.`
-    : state.status === 'partial' ? `Read part of Close (${state.opps} opportunities, ${state.changes} status changes); the next run continues on its own.`
-    : state.status === 'failed' ? `The last read stopped: ${state.error}`
-    : `Read ${state.opps} opportunities and ${state.changes} status changes from Close, since ${state.from}.`;
+  const text = historyText(state, connected);
   return {
     state, source: { close: !connected ? 'not_connected' : has ? 'read' : 'not_read', calendly: 'UNKNOWN', airtable: 'live' },
     period: pick, now: pick && has ? historySide(rows, pick.now, marks) : null, prev: pick && has ? historySide(rows, pick.prev, marks) : null,
@@ -205,8 +225,11 @@ export async function backfillRun(x: BackfillDeps, opts: { restart?: boolean } =
   const now = x.now ?? Date.now();
   const pace = x.pacing ?? sleep;
   let s = await readBackfill(x.db);
-  if (opts.restart || s.status === 'never' || s.status === 'done' || s.status === 'failed') {
+  if (opts.restart || s.status === 'never' || s.status === 'done' || !s.from) {
     s = { ...EMPTY, status: 'running', from: nyDay(now - L.years * 365.25 * DAY), startedAt: new Date(now).toISOString(), jobId: x.jobId ?? null };
+  } else if (s.status === 'failed') {
+    // A failed read goes on from where it stopped (its cursor) with a fresh run budget; it never re-reads what it has.
+    s = { ...s, runs: 0 };
   }
   s = { ...s, status: 'running', runs: s.runs + 1, jobId: x.jobId ?? s.jobId, error: '' };
   await saveBackfill(x.db, s);
@@ -241,25 +264,55 @@ export async function backfillRun(x: BackfillDeps, opts: { restart?: boolean } =
       if (!left) s = { ...s, phase: 'done' };
     }
     s = { ...s, status: s.phase === 'done' ? 'done' : s.runs >= L.maxRuns ? 'failed' : 'partial', finishedAt: s.phase === 'done' ? new Date().toISOString() : s.finishedAt,
-      error: s.phase !== 'done' && s.runs >= L.maxRuns ? `stopped after ${L.maxRuns} runs (Close has more than expected); press Read history again to go on` : '' };
+      error: s.phase !== 'done' && s.runs >= L.maxRuns ? `stopped after ${L.maxRuns} runs (Close has more than expected)` : '' };
   } catch (e) {
     s = { ...s, status: 'failed', error: String((e as Error).message ?? e).slice(0, 300) };
   }
   await saveBackfill(x.db, s);
   return s;
 }
-/** Queue the backfill (owner pressed "Read history from Close", or a run continues). One at a time. */
-export async function queueBackfill(db: Db, opts: { restart?: boolean; runAfterMs?: number; run?: number } = {}) {
+/** Queue the backfill (the engine by itself, or the owner's quiet "Read again" / "Try again"). One at a time. */
+export async function queueBackfill(db: Db, opts: { restart?: boolean; runAfterMs?: number; run?: number; auto?: boolean } = {}) {
   const def = { deadlineMs: 15 * 60_000, maxAttempts: 2 };
-  return enqueue(db, { kind: SALES_HISTORY_STAGE, recordId: 'sales-history', input: { restart: opts.restart === true }, requestId: `sales-history:${Date.now()}:${opts.run ?? 0}`, dryRun: false, maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs, runAfterMs: opts.runAfterMs });
+  return enqueue(db, { kind: SALES_HISTORY_STAGE, recordId: 'sales-history', input: { restart: opts.restart === true, ...(opts.auto ? { auto: true } : {}) }, requestId: `sales-history:${opts.auto ? 'auto:' : ''}${Date.now()}:${opts.run ?? 0}`, dryRun: false, maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs, runAfterMs: opts.runAfterMs });
 }
-/** sales.history: one bounded run; queues the next run (in 30 s) while Close has more. Reads Close only. */
+
+/**
+ * The engine starts the history by itself (Alex 2026-11-29). staleMs: a state that says "running" with no job behind
+ * it (the engine restarted mid-run) is picked up again after this long. failedRetryMs / failedRetries: a failed read
+ * is tried again after an hour, at most 3 times; then it waits for the owner's "Try again".
+ */
+export const SALES_HISTORY_AUTO = { staleMs: 5 * 60_000, failedRetryMs: 60 * 60_000, failedRetries: 3 } as const;
+export type AutoBackfill = { queued: true; jobId: number } | { queued: false; why: 'no_close' | 'done' | 'active' | 'running' | 'retry_later' | 'stopped' | 'race' };
+/**
+ * One look (the scheduler's minute tick, the first one at boot): queue ONE sales.history run while the backfill has
+ * never finished. Reads one row of HQ's own table and the jobs table, never Close. Never a second job (one active per record).
+ */
+export async function autoBackfill(db: Db, opts: { closeConnected: boolean; now?: number }): Promise<AutoBackfill> {
+  if (!opts.closeConnected) return { queued: false, why: 'no_close' };
+  const now = opts.now ?? Date.now();
+  const { state: s, at } = await readBackfillAt(db);
+  if (s.status === 'done') return { queued: false, why: 'done' };
+  const active = (await db.query(`SELECT 1 FROM jobs WHERE kind=$1 AND status IN ('queued','running') LIMIT 1`, [SALES_HISTORY_STAGE])).rows[0];
+  if (active) return { queued: false, why: 'active' };
+  if (s.status === 'running' && now - at < SALES_HISTORY_AUTO.staleMs) return { queued: false, why: 'running' };
+  if (s.status === 'failed') {
+    if (s.autoTries >= SALES_HISTORY_AUTO.failedRetries) return { queued: false, why: 'stopped' };
+    if (now - at < SALES_HISTORY_AUTO.failedRetryMs) return { queued: false, why: 'retry_later' };
+  }
+  const q = await queueBackfill(db, { auto: true, run: s.runs });
+  if (q.status !== 'queued') return { queued: false, why: 'race' };
+  if (s.status === 'failed') await saveBackfill(db, { ...s, autoTries: s.autoTries + 1 });
+  return { queued: true, jobId: Number(q.job.id) };
+}
+
+/** sales.history: one bounded run. While Close has more, the scheduler's next tick (within a minute) queues the next run. Reads Close only. */
 export const salesHistoryStage: Stage = async (ctx) => {
   if (!ctx.cfg.closeApiKey) throw new PermanentError('no CLOSE_API_KEY on the server');
   const close = createCloseClient(ctx.cfg.closeApiKey)!;
   const s = await backfillRun({ db: ctx.db, close, jobId: ctx.job.id }, { restart: ctx.job.input?.restart === true });
   await ctx.log('sales history', { status: s.status, phase: s.phase, opps: s.opps, changes: s.changes, runs: s.runs });
-  if (s.status === 'partial') await queueBackfill(ctx.db, { runAfterMs: 30_000, run: s.runs });
+  // (Queuing the next run from inside this job never worked: the job is still running, so the one-active-job rule refused it.)
   return { status: s.status, opps: s.opps, changes: s.changes, runs: s.runs, ...(s.error ? { error: s.error } : {}) };
 };
 

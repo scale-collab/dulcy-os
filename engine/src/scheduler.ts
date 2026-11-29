@@ -25,6 +25,7 @@ import { catchUpEveryMin } from './agents/echoCatchUp.js';
 import { kick, registerLoop } from './instant/kick.js';
 import { trigger } from './instant/trigger.js';
 import { publish } from './instant/live.js';
+import { nudgeToday } from './hq/todayView.js';
 import { externalWaitPrint, waitsChanged } from './agents/campaignPlan.js';
 
 /**
@@ -64,6 +65,8 @@ export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, st
   const touched: string[] = [];
   const r: { queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string; signed?: string } = await bridgeTick(db, cfg, at, touched);
   if (r.queued || r.wrote || r.tam) publish(['leadlist', 'campaign'], { ids: r.queued ? [] : touched });
+  // HQ Today's warm copy: read again soon (debounced, at most once a minute; hq/todayView.ts).
+  if (r.queued || r.wrote || r.tam) nudgeToday();
   // New-client onboarding (2026-11-29): n8n writes the quote on Atlas's purchase request; the card updates within 30 s.
   if (onboardingIsOn(cfg)) {
     try {
@@ -260,6 +263,18 @@ export async function agentsTick(db: Db, cfg: Config, now = new Date()): Promise
   return n;
 }
 
+/**
+ * Sales history from Close (Alex 2026-11-29: "I don't need a button, just fix it"): while the backfill has never
+ * finished, one sales.history run is queued (one at a time; the next after each partial run). Read only on Close.
+ * HQ on (HQ_SESSION_SECRET) and Close connected only. Looks at one row of HQ's own table; never calls Close itself.
+ */
+export async function salesHistoryTick(db: Db, cfg: Config, now = Date.now()): Promise<number> {
+  if (!cfg.hqSessionSecret || !cfg.closeApiKey) return 0;
+  const { autoBackfill } = await import('./hq/salesHistory.js');
+  const r = await autoBackfill(db, { closeConnected: true, now });
+  return r.queued ? 1 : 0;
+}
+
 /** hook_events keeps 30 days (enough to check a webhook works and for Riley's Make errors). */
 export async function pruneHookEvents(db: Db): Promise<number> {
   return (await db.query(`DELETE FROM hook_events WHERE received_at < now() - interval '30 days'`)).rowCount ?? 0;
@@ -271,6 +286,7 @@ export function startScheduler(db: Db, cfg: Config, signal: AbortSignal): void {
   const tick = () => {
     void scheduleTick(db, cfg).catch(err); void seanTick(db, cfg).catch(err); void accountHealthTick(db, cfg).catch(err);
     void adaTick(db, cfg).catch(err); void ledgerTick(db, cfg).catch(err); void agentsTick(db, cfg).catch(err);
+    void salesHistoryTick(db, cfg).catch(err);
     if (minutes++ % 60 === 0) void pruneHookEvents(db).catch(err);
   };
   tick();

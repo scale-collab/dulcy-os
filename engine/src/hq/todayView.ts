@@ -15,7 +15,7 @@
 //     no cache is dropped, so no loop) and reload from the copy at once.
 // Deploy needed is never cached: it is read from Postgres on every request (hq/deployNeeded.ts).
 import type { Db } from '../db/pool.js';
-import { publish } from '../instant/live.js';
+import { publish, registerLiveCache } from '../instant/live.js';
 import { AGENT_NAMES, pilesFor } from './agents.js';
 import { canTalkTo } from './chat.js';
 import { cachedPendingDecisions, groupByPile, type DecisionCard, type HqAirtable } from './decisions.js';
@@ -34,7 +34,20 @@ export const TODAY_VIEW = {
   staleWaitMs: 800,
   /** How long the scorecard waits for EmailBison inside a read (the totals keep reading, cached). */
   sentWaitMs: 15_000,
+  /** A copy younger than this is served as is (no read, no "Showing the copy from…" line). */
+  warmMs: 5 * 60_000,
+  /** The background refresher skips while no owner has used HQ for this long (saves Airtable calls overnight). */
+  idleMs: 30 * 60_000,
+  /** A change the Airtable bridge saw starts a refresh at most this often. */
+  debounceMs: 60_000,
+  /** A nudge waits at least this long, so a burst of bridge changes is one refresh. */
+  nudgeDelayMs: 2_000,
 } as const;
+
+/** Every Today view of this process (normally one), so the Airtable bridge can say "something changed". */
+const views = new Set<{ nudge: (now?: number) => void }>();
+/** The Airtable bridge saw a change (scheduler.ts): each view refreshes soon (debounced, at most once a minute). */
+export function nudgeToday(): void { for (const v of views) v.nudge(); }
 
 export type TodayPart = 'decisions' | 'needs' | 'campaigns' | 'week' | 'activity';
 type Role = 'owner' | 'member';
@@ -181,27 +194,91 @@ export function assemble(b: Build, last: TodayPayload | null): TodayPayload {
 
 const body = (x: TodayPayload) => JSON.stringify({ ...x, asOf: '', stale: undefined });
 
-/** One Today view per HQ server: the last good copy per role, and the reads in flight. */
-export function createTodayView(deps: TodayDeps, opts: Partial<typeof TODAY_VIEW> = {}) {
+/**
+ * One Today view per HQ server: the last good copy per role, and the reads in flight.
+ * The warm refresher (2026-11-29, "Today never waits on Airtable"; startRefresher): every TODAY_REFRESH_MIN minutes
+ * (and soon after the Airtable bridge sees a change: nudge, at most once a minute) it reads every part again in the
+ * background, one refresh at a time, only while an owner has used HQ in the last 30 minutes. While it runs, a copy
+ * younger than warmMs is served as is: no Airtable call, no "Showing the copy from…" line. Something that changed
+ * (a live "today" / "needs" / "decisions" event that drops caches: a press, a job end) marks the copy old, so the
+ * next look reads fresh as before. The Airtable pacer is not touched.
+ */
+export function createTodayView(deps: TodayDeps, opts: Partial<Record<keyof typeof TODAY_VIEW, number>> = {}) {
   const L = { ...TODAY_VIEW, ...opts };
   const last = new Map<Role, TodayPayload>();
   /** The newest finished copy per role wins (an older read that ends later never replaces it). */
   const newest = new Map<Role, number>();
-  return {
+  /** When each role last opened HQ (ms); the refresher reads only for roles seen within idleMs. */
+  const seenAt = new Map<Role, number>();
+  /** Copies something changed since (the next look reads fresh). */
+  const dirtyAt = new Map<Role, number>();
+  let warm = false, running: Promise<number> | null = null, lastNudgeRun = 0, nudgeTimer: ReturnType<typeof setTimeout> | null = null;
+  const keepFor = (role: Role, started: number, x: TodayPayload) => {
+    if (started >= (newest.get(role) ?? 0)) { last.set(role, x); newest.set(role, started); }
+    if (started >= (dirtyAt.get(role) ?? 0)) dirtyAt.delete(role); // read after the change: it shows it
+  };
+  /** One background read of every part for each role seen lately; never two at once. Returns how many roles it read. */
+  const refresh = (now = Date.now()): Promise<number> => {
+    if (running) return running;
+    const roles = ([...seenAt].filter(([, t]) => now - t <= L.idleMs).map(([r]) => r));
+    if (!(seenAt.get('owner') && now - seenAt.get('owner')! <= L.idleMs)) return Promise.resolve(0);
+    running = (async () => {
+      let n = 0;
+      for (const role of roles) {
+        const b = startBuild(deps, role);
+        try {
+          const before = last.get(role), full = await b.done;
+          keepFor(role, b.started, full); n++;
+          // Something new: the open Today pages reload from the warm copy (notify only: no cache is dropped, no loop).
+          if (before && body(before) !== body(full)) publish(['today'], { notifyOnly: true, ownerOnly: role === 'owner' });
+        } catch { /* the next refresh tries again */ }
+      }
+      return n;
+    })().finally(() => { running = null; });
+    return running;
+  };
+  const view = {
+    /** An HQ request from this person (server.ts): the refresher keeps Today warm while an owner uses HQ. */
+    seen(user: Pick<HqUser, 'role'>, now = Date.now()) { seenAt.set(roleOf(user), now); },
+    refresh,
+    /** The bridge saw a change: refresh soon, at most once per debounceMs, one timer at a time. */
+    nudge(now = Date.now()) {
+      if (!warm || nudgeTimer) return;
+      const wait = Math.max(L.nudgeDelayMs, lastNudgeRun + L.debounceMs - now);
+      nudgeTimer = setTimeout(() => { nudgeTimer = null; lastNudgeRun = Date.now(); void refresh().catch(() => undefined); }, wait);
+      nudgeTimer.unref?.();
+    },
+    /** Start the warm refresher (everyMs > 0). Returns the stop. */
+    startRefresher(everyMs: number): () => void {
+      if (!(everyMs > 0)) return () => undefined;
+      warm = true;
+      const t = setInterval(() => { void refresh().catch(() => undefined); }, everyMs); t.unref?.();
+      const off = (['today', 'needs', 'decisions'] as const).map((topic) => registerLiveCache(topic, () => { const t = Date.now(); for (const r of last.keys()) dirtyAt.set(r, t); }));
+      views.add(view);
+      return () => { clearInterval(t); if (nudgeTimer) clearTimeout(nudgeTimer); nudgeTimer = null; warm = false; for (const f of off) f(); views.delete(view); };
+    },
     /**
      * Today for this person, within the budget. Never throws for an Airtable problem (a part that fails is
      * named in the errors; the rest shows).
      */
     async get(user: Pick<HqUser, 'role'>): Promise<TodayPayload> {
       const role = roleOf(user);
+      const now = Date.now();
+      view.seen(user, now);
+      const copy = last.get(role);
+      const copyAge = copy ? now - Date.parse(copy.asOf) : Infinity;
+      // Warm: the refresher keeps this copy fresh, so it is the answer (0 Airtable calls).
+      if (warm && copy && !dirtyAt.has(role) && !copy.pending.length && copyAge <= L.warmMs) { const { stale: _s, ...rest } = copy; return rest; }
       const b = startBuild(deps, role);
-      const keep = (x: TodayPayload) => { if (b.started >= (newest.get(role) ?? 0)) { last.set(role, x); newest.set(role, b.started); } };
+      const keep = (x: TodayPayload) => keepFor(role, b.started, x);
       const wait = last.has(role) ? L.staleWaitMs : L.budgetMs;
       const timer = new Promise<'late'>((r) => { const t = setTimeout(() => r('late'), wait); t.unref?.(); });
       const first = await Promise.race([b.done, timer]);
       if (first !== 'late') { keep(first); return first; }
       await b.core.catch(() => undefined); // Postgres only: always there
       const served = assemble(b, last.get(role) ?? null);
+      // Warm: the "Showing the copy from..." line only for a copy older than warmMs, with that copy's own time.
+      if (warm && served.stale && copy) { if (copyAge <= L.warmMs) delete served.stale; else served.asOf = copy.asOf; }
       // The rest goes on; when it is done and says something new, the open Today pages reload (no cache dropped).
       void b.done.then((full) => {
         keep(full);
@@ -212,5 +289,6 @@ export function createTodayView(deps: TodayDeps, opts: Partial<typeof TODAY_VIEW
     /** Tests: the copies. */
     _last: () => last,
   };
+  return view;
 }
 export type TodayView = ReturnType<typeof createTodayView>;

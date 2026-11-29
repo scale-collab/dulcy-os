@@ -621,6 +621,8 @@ export function n8nClient(base: string, key: string, fetchImpl: typeof fetch = f
     put: (id: string, w: any) => api('PUT', `/workflows/${encodeURIComponent(id)}`, putBody(w)),
     /** n8n re-registers triggers and webhooks only on (re)activation. */
     reactivate: async (id: string) => { await api('POST', `/workflows/${encodeURIComponent(id)}/deactivate`).catch(() => {}); await api('POST', `/workflows/${encodeURIComponent(id)}/activate`); },
+    /** Switch a workflow off (its triggers and webhooks stop). Nothing in it changes; it is never deleted. */
+    deactivate: (id: string) => api('POST', `/workflows/${encodeURIComponent(id)}/deactivate`),
   };
 }
 
