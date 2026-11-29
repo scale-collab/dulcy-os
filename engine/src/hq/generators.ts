@@ -78,12 +78,50 @@ export async function generateAtlasTasks(db: Db, at: Pick<AirtableClient, 'list'
 
 // ---------- Atlas: one task per new campaign in progress (campaign_plans) ----------
 export interface PlanState { id: number; client: string; state: string; copy_state: string | null; plan_error: string | null; campaign_name: string; created_at: string; updated_at: string }
-export interface PlanTaskView { status: TaskStatus; note: string; link: string | null; job: TaskJob | null; waitingUntil: string | null }
+export interface PlanTaskView {
+  status: TaskStatus; note: string; link: string | null; job: TaskJob | null; waitingUntil: string | null;
+  /** The pipeline step the plan is on (PLAN_STEPS); undefined = keep the last one (stuck, copy ❌). */
+  progress?: { step: number; total: number; label: string } | null;
+}
+/**
+ * The campaign pipeline's real steps, in order (Alex 2026-11-29: the bar fills from real steps). Each
+ * plan state belongs to one step. A skipped step (no enrichment needed, Dulcy's own campaign skips
+ * client review) is simply passed; a new ladder rung goes back to "Expand companies", as it really does.
+ */
+export const PLAN_STEPS: { label: string; states: string[] }[] = [
+  { label: 'Writing the plan', states: ['planning'] },
+  { label: 'List filters', states: ['filters'] },
+  { label: 'TAM check', states: ['tam'] },
+  { label: 'First-100 sample', states: ['sample'] },
+  { label: 'Approval 1', states: ['approval1'] },
+  { label: 'Expanding companies', states: ['expand', 'approval_ladder'] },
+  { label: 'Contact sample', states: ['contacts_sample', 'approval_contacts'] },
+  { label: 'All contacts', states: ['contacts'] },
+  { label: 'Verifying emails', states: ['verify'] },
+  { label: 'Enrichment', states: ['enrich', 'enrich_prompt', 'enrich_run'] },
+  { label: 'Automated QA', states: ['qa'] },
+  { label: 'Approval 2', states: ['approval2', 'approval2_wait'] },
+  { label: 'Client review', states: ['client_review', 'prospect_draft', 'prospect_email', 'prospect_review'] },
+  { label: 'Spintax', states: ['client_approved', 'spintax'] },
+  { label: 'Inboxes', states: ['need_inboxes'] },
+  { label: 'Building in EmailBison', states: ['building'] },
+  { label: 'Launching', states: ['launching'] },
+];
+/** The step for a plan state: {step (1-based), total, label}; undefined for a state with no step (stuck…). Pure. */
+export function planStep(state: string): { step: number; total: number; label: string } | undefined {
+  const i = PLAN_STEPS.findIndex((s) => s.states.includes(state));
+  return i < 0 ? undefined : { step: i + 1, total: PLAN_STEPS.length, label: PLAN_STEPS[i].label };
+}
 /** A new campaign should be live (or stopped) within a week of the plan starting. */
 export const PLAN_DUE_DAYS = 7;
 
 /** Where a campaign plan is, as an Atlas task: status, one-line note, link, and the job that moves it. Pure. */
 export function planTaskView(p: PlanState): PlanTaskView {
+  const v = planTaskStatus(p);
+  const step = planStep(p.state);
+  return step ? { ...v, progress: step } : v;
+}
+function planTaskStatus(p: PlanState): PlanTaskView {
   const pipeline: TaskJob = { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', input: {} };
   const go = (note: string, job: TaskJob | null = pipeline): PlanTaskView => ({ status: 'in_progress', note, link: null, job, waitingUntil: null });
   const ask = (note: string, link: string | null = 'decisions/Campaigns'): PlanTaskView => ({ status: 'waiting_alex', note, link, job: null, waitingUntil: null });
@@ -130,7 +168,7 @@ export async function syncPlanTasks(db: Db): Promise<{ synced: number; changed: 
     const res = await upsertAgentTask(db, {
       agent: 'Atlas', key, title: `New campaign for ${shortClient(p.client) || 'a client'}`, client: p.client, status: v.status, note: v.note, link: v.link,
       due: addDays(nyDate(new Date(p.created_at)), PLAN_DUE_DAYS), job: v.job, waitingUntil: v.waitingUntil, details: p.campaign_name ? `Plan ${p.id}: ${p.campaign_name}` : `Plan ${p.id}`,
-      priority: 'high',
+      priority: 'high', ...(v.progress !== undefined ? { progress: v.progress } : {}),
     });
     if (!('error' in res) && res.changed) changed++;
   }

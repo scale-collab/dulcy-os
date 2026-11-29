@@ -94,7 +94,7 @@ const NOW = new Date('2026-11-26T15:00:00.000Z'); // Thu Nov 26, 10:00 New York
 const ago = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
 const task = (over: Partial<AgentTask> = {}): AgentTask => ({
   id: 1, key: 'k', agent: 'Riley', title: 'Bounce check: TW Food (5%)', due: null, status: 'in_progress', client: '', note: 'Reading the codes', notes: '', link: null, priority: 'normal',
-  created: ago(100), updated: ago(1), done: null, jobKind: null, waitingUntil: null, decision: null, requeues: 0, overdue: false, stalled: false, daysLate: 0, daysQuiet: 0, ...over,
+  created: ago(100), updated: ago(1), done: null, jobKind: null, waitingUntil: null, decision: null, requeues: 0, started: '2026-11-21T10:00:00.000Z', kind: 'k', step: null, total: null, label: null, progress: { mode: 'stage', stage: 'in_progress', filled: 1, of: 3, text: 'In progress' }, eta: { text: 'No estimate yet', tone: 'muted', late: false, medianMs: null, samples: 0, basis: null, expectedAt: null },  overdue: false, stalled: false, daysLate: 0, daysQuiet: 0, ...over,
 });
 
 // ---------- the helper ----------

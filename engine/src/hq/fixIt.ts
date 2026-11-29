@@ -10,7 +10,7 @@ import { cleanActionUrl } from './asks.js';
 import { upsertAgentTask } from './agentTasks.js';
 import { canTalkTo } from './chat.js';
 import type { Config } from '../config.js';
-import { fireAgentSoon } from '../agents/fire.js';
+import { fireAgentSoon, type FireCfg } from '../agents/fire.js';
 
 /**
  * How the task came about, for the routine's start text (Alex 2026-11-28: agents start instantly):
@@ -27,7 +27,7 @@ export const fixItKey = (agent: string, title: string, client: string) =>
   `fixit:${agent}:${createHash('sha256').update(`${client.toLowerCase()}|${title.toLowerCase()}`).digest('hex').slice(0, 16)}`;
 
 /** Turn a suggestion into a task on that agent's list. Returns the HTTP status and the task. */
-export async function fixIt(db: Db, user: HqUser, body: any, opts: { cfg?: Pick<Config, 'agentFire'>; how?: FixItHow; fireKey?: string } = {}): Promise<{ status: number; error?: string; task?: { id: number; agent: string; created: boolean; title: string } }> {
+export async function fixIt(db: Db, user: HqUser, body: any, opts: { cfg?: FireCfg; how?: FixItHow; fireKey?: string } = {}): Promise<{ status: number; error?: string; task?: { id: number; agent: string; created: boolean; title: string } }> {
   const agent = agentByName(String(body?.agent ?? ''));
   if (!agent || !canTalkTo(user, agent)) return { status: 400, error: 'Which agent should fix it?' };
   const title = oneLine(body?.title, 200);

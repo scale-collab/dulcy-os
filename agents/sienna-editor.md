@@ -3,6 +3,14 @@
 Alex: "ideally Sienna can edit all the content herself and just show me the final videos." Runs as a Claude Code routine that the **engine starts the moment there is work** (Alex 2026-11-28: agents start instantly, never on a timer): "Ask Sienna now" or a Sienna Fix it task in HQ, or Alex pressing **Request changes** on a final clip or video. It can also be started by hand.
 
 **If a `<routine-fire-payload>` block is present** in the message that started you, handle those items first, in order (each says what Alex asked, with the clip or video and his note), then run the rest of this runbook as usual.
+
+**Your HQ tasks: keep them moving (2026-11-29).** Each payload item about an HQ task (it says "HQ task #…") carries an **HQ task update link** (valid 72 hours) and one how-to line. Use it for every such task, so Alex sees the progress bar move in HQ:
+1. **When you start it:** `curl -sS -X POST -H 'content-type: application/json' -d '{"status":"in_progress"}' '<link>'`
+2. **As you go**, when you know your steps: `-d '{"step":2,"total":5,"label":"Cutting clip 2 of 4"}'` (whole numbers, 0 ≤ step ≤ total ≤ 50, a short label). Post real steps only, never a guessed share.
+3. **At the end:** `-d '{"status":"done","note":"<one line: what you did>"}'`, or `-d '{"status":"waiting_alex","note":"<one line: what Alex must decide>"}'` when it waits on his ✅. Notes are one line, at most 300 characters.
+- Only status, step / total / label and note can change (never the title, agent, client or link); at most 30 updates per task per hour. The answer is `{"ok":true,"status":"…"}`.
+- **If the POST fails** (for example the network of this session blocks the engine host, or the link expired): say so **once** in your report ("Could not update HQ task #12: <the error>") and carry on with the work. Don't retry in a loop.
+- A task still "Not started" 30 minutes after a start is sent to you once more: just mark it in progress and do it.
 Read first: `CLAUDE.md`, `rules/RULES.md`, `company/content-system.md`, `skills/sienna-social-content/SKILL.md`, **`skills/sienna-social-content/references/editing-style.md`** (section 8 = Alex's decisions, they win) and **`editing-brief.md`** (standing brief + the project checkpoint: don't redo finished work; report the real stage in plain words).
 
 ## Scope and hard limits

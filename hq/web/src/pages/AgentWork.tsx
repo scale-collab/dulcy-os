@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type AgentTask, type AgentTaskStatus, type AgentWork, type BoardDue, type BoardStatus, type TeamBoard } from '../api';
 import { Avatar, Card, cx, dueLabel, ErrorBox, go, Icon, IconButton, PageSkeleton, PageTitle, Pill, timeAgo } from '../ui';
 import { chatHref } from './chatState';
+import { useLive } from '../live';
 
 export const STATUS_LABEL: Record<AgentTaskStatus, string> = { open: 'Not started', in_progress: 'In progress', waiting_alex: 'Waiting on you', done: 'Done' };
 const STATUS_TONE: Record<AgentTaskStatus, 'plain' | 'info' | 'warn' | 'good'> = { open: 'plain', in_progress: 'info', waiting_alex: 'warn', done: 'good' };
@@ -72,6 +73,42 @@ export function WorkSummary({ work }: { work: ({ agent: string } & AgentWork)[] 
   );
 }
 
+/**
+ * Task progress and estimate (Alex 2026-11-29: "a progress bar that fills as it progresses"). A slim bar
+ * and one muted line ("Step 3 of 5 · Verifying emails · Usually ~2 h · expected by 4:30 PM ET"). The bar
+ * fills only from real data (CLAUDE.md: no invented percentages): the task's own steps, or its status
+ * stage (Not started → In progress → Waiting on you → Done). Up to 12 parts it is drawn as segments, so
+ * each step reads as a step; no number is shown and screen readers hear the same words, not a percent.
+ * Accent while it runs, warn when past the agent's usual time, good when done.
+ */
+export function TaskProgress({ t, className }: { t: AgentTask; className?: string }) {
+  const p = t.progress, e = t.eta;
+  if (!p) return null;
+  const done = t.status === 'done';
+  const fill = done ? 'bg-dot-good' : e?.late ? 'bg-dot-warn' : 'bg-accent';
+  const parts = Math.max(1, p.of);
+  const filled = Math.min(parts, Math.max(0, p.filled));
+  const said = e ? `${p.text}. ${e.text}` : p.text;
+  return (
+    <div className={cx('mt-2 min-w-0', className)}>
+      <div role="img" aria-label={said} className={cx('flex h-1.5 w-full overflow-hidden rounded-full', parts <= 12 ? 'gap-[3px]' : 'bg-line-strong/70')}>
+        {parts <= 12
+          ? Array.from({ length: parts }, (_, i) => <span key={i} className={cx('h-full min-w-0 flex-1 rounded-full transition-colors duration-500', i < filled ? fill : 'bg-line-strong/70')} />)
+          : <span className={cx('h-full rounded-full transition-[width] duration-500', fill)} style={{ width: `${(filled / parts) * 100}%` }} />}
+      </div>
+      {/* Two pieces that wrap whole on a phone (no dangling separator): the step or stage, then the clock + estimate. */}
+      <div aria-hidden="true" className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-snug text-muted">
+        <span className={cx('min-w-0 break-words', !done && p.mode === 'steps' && 'font-medium text-fg-2')}>{p.text}</span>
+        {e && (
+          <span className={cx('inline-flex min-w-0 items-start gap-1', e.tone === 'warn' && 'font-medium text-warn', e.tone === 'good' && 'text-good')}>
+            <Icon name="clock" size={12} strokeWidth={2.2} className="mt-[1px] shrink-0" /><span className="min-w-0 break-words">{e.text}</span>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** One task: status, title, progress note, due / last update, and Done. */
 export function TaskRow({ t, onDone, showAgent }: { t: AgentTask; onDone?: (id: number) => void; showAgent?: boolean }) {
   const done = t.status === 'done';
@@ -95,7 +132,8 @@ export function TaskRow({ t, onDone, showAgent }: { t: AgentTask; onDone?: (id: 
           {stuck && <Pill tone="warn" icon="clock">{stuck}</Pill>}
         </div>
         <div className={cx('mt-1.5 break-words text-[15px] font-medium leading-snug', done ? 'text-muted' : 'text-fg')}>{t.title}</div>
-        {(t.note || t.notes) && <p className="mt-0.5 break-words text-sm leading-relaxed text-fg-2">{t.note || t.notes}</p>}
+        <TaskProgress t={t} />
+        {(t.note || t.notes) && <p className="mt-1.5 break-words text-sm leading-relaxed text-fg-2">{t.note || t.notes}</p>}
         <div className="mt-1 flex flex-wrap gap-x-2 text-xs text-muted">
           {showAgent && <span className="font-medium text-fg-2">{t.agent}</span>}
           {!done && t.due && !late && <span>{dueLabel(t.due)}</span>}
@@ -186,6 +224,8 @@ export function TeamBoardView() {
     api<TeamBoard>(`/team/work${q ? `?${q}` : ''}`).then(setB).catch((e) => setError(e.message));
   }, [f]);
   useEffect(load, [load]);
+  // Task changes (a step, a status, a new task) move the board at once, no refresh (2026-11-29: progress bars).
+  useLive(['team'], load, { delayMs: 1_500 });
   // A link from elsewhere (#/agents/work?agent=Atlas) while the board is open: follow it.
   useEffect(() => { const on = () => setF(readFilters()); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []);
   const set = (patch: Partial<Filters>) => {
@@ -244,7 +284,8 @@ export function TeamBoardView() {
                       <div className="mt-3 min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5"><StatusPill status={a.current.status} />{a.current.overdue && <Pill tone="bad">{a.current.daysLate} d late</Pill>}{a.current.stalled && <Pill tone="warn">stuck</Pill>}</div>
                         <div className="mt-1 break-words text-sm font-medium leading-snug text-fg">{a.current.title}</div>
-                        {(a.current.note || a.current.notes) && <div className="mt-0.5 line-clamp-2 text-xs text-fg-2">{a.current.note || a.current.notes}</div>}
+                        <TaskProgress t={a.current} />
+                        {(a.current.note || a.current.notes) && <div className="mt-1 line-clamp-2 text-xs text-fg-2">{a.current.note || a.current.notes}</div>}
                       </div>
                     ) : <div className="mt-3 text-sm text-muted">Nothing open right now.</div>}
                     <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-3 text-xs text-muted">

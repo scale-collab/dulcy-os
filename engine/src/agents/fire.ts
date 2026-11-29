@@ -15,6 +15,17 @@
 // stored, returned or shown. Without <AGENT>_FIRE_URL/_TOKEN nothing happens (logged once).
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
+import { taskLinkHowTo, taskLinkUrl } from '../hq/taskLink.js';
+
+/**
+ * What starting a routine needs: the triggers, and (for the signed task-update links) the engine's secret
+ * and public address. Without the last two a start simply goes out without links.
+ */
+export type FireCfg = Pick<Config, 'agentFire'> & Partial<Pick<Config, 'engineSecret' | 'enginePublicUrl'>>;
+/** A task still "Not started" this long after its start went out is re-sent once (with a fresh link). */
+export const RESEND_AFTER_MS = 30 * 60_000;
+/** "… (HQ task #12 …)" → 12. */
+export const taskIdIn = (s: string): number | null => { const m = /HQ task #(\d{1,15})\b/.exec(String(s ?? '')); return m ? Number(m[1]) : null; };
 
 export const FIRE_WINDOW_MS = 2 * 60_000;
 export const FIRE_MAX_PER_HOUR = 20;
@@ -57,7 +68,7 @@ export async function settleFires(): Promise<void> { while (runs.size) await Pro
 function track<T>(p: Promise<T>): Promise<T> { runs.add(p); void p.finally(() => runs.delete(p)).catch(() => undefined); return p; }
 
 /** Is this agent's routine trigger set up? Logs "<AGENT>_FIRE_URL not set" once per agent when not. */
-export function fireConfigured(cfg: Pick<Config, 'agentFire'>, agent: string): boolean {
+export function fireConfigured(cfg: FireCfg, agent: string): boolean {
   const a = agentKey(agent);
   if (cfg.agentFire?.[a]) return true;
   if (a && !warned.has(a)) {
@@ -71,13 +82,13 @@ export function fireConfigured(cfg: Pick<Config, 'agentFire'>, agent: string): b
  * Queue one reason for `agent` and start its routine now (or, inside the 2-minute window, with the
  * next start). Never throws: a problem is logged and returned. `details` says what to do.
  */
-export async function fireAgent(db: Db, cfg: Pick<Config, 'agentFire'>, agent: string, reason: string, details = '', dedupeKey?: string): Promise<FireResult> {
+export async function fireAgent(db: Db, cfg: FireCfg, agent: string, reason: string, details = '', dedupeKey?: string): Promise<FireResult> {
   const a = agentKey(agent);
   if (!fireConfigured(cfg, a)) return { status: 'off' };
   try {
     // The same event reported twice (e.g. a card approved in HQ, then seen by the Slack loop) is one reason.
-    const ins = await db.query(`INSERT INTO agent_fire_pending (agent, reason, details, dedupe_key, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-      [a, oneLine(reason, 400) || 'New work', String(details ?? '').trim().slice(0, 4000), dedupeKey ? oneLine(dedupeKey, 200) : null, fireRuntime.now()]);
+    const ins = await db.query(`INSERT INTO agent_fire_pending (agent, reason, details, dedupe_key, created_at, task_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+      [a, oneLine(reason, 400) || 'New work', String(details ?? '').trim().slice(0, 4000), dedupeKey ? oneLine(dedupeKey, 200) : null, fireRuntime.now(), taskIdIn(reason) ?? taskIdIn(details)]);
     if (!ins.rowCount) return { status: 'idle' };
     return await flushAgent(db, cfg, a);
   } catch (e) {
@@ -87,14 +98,14 @@ export async function fireAgent(db: Db, cfg: Pick<Config, 'agentFire'>, agent: s
 }
 
 /** The same, without waiting for the HTTP call (HQ requests): the reason is saved first. */
-export function fireAgentSoon(db: Db, cfg: Pick<Config, 'agentFire'>, agent: string, reason: string, details = '', dedupeKey?: string): void {
+export function fireAgentSoon(db: Db, cfg: FireCfg, agent: string, reason: string, details = '', dedupeKey?: string): void {
   if (!fireConfigured(cfg, agent)) return;
   void track(fireAgent(db, cfg, agent, reason, details, dedupeKey));
 }
 
 const oneLine = (x: unknown, max: number) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 /** Belt and braces: no error text we keep or log can carry the token. */
-function scrub(s: string, cfg: Pick<Config, 'agentFire'>, agent: string): string {
+function scrub(s: string, cfg: FireCfg, agent: string): string {
   const t = cfg.agentFire?.[agent]?.token;
   let out = String(s ?? '');
   if (t) out = out.split(t).join('[token]');
@@ -102,14 +113,15 @@ function scrub(s: string, cfg: Pick<Config, 'agentFire'>, agent: string): string
 }
 
 /** The text the routine gets: what happened, item by item, inside one <routine-fire-payload> block. */
-export function fireText(agent: string, items: { reason: string; details: string }[], at: Date): string {
+export function fireText(agent: string, items: { reason: string; details: string; link?: string }[], at: Date): string {
   const runbook = AGENT_RUNBOOK[agent] ?? `your runbook`;
   const head = `Instant run for ${agent}, started by the Dulcy engine at ${at.toISOString()} (${items.length} item${items.length === 1 ? '' : 's'}).\n<${TAG}>\n`;
   const foot = `</${TAG}>\nHandle the items above first (${runbook}: "If a <${TAG}> block is present"), then the rest of the runbook. Approval rules are unchanged.`;
   const safe = (s: string) => s.replace(new RegExp(`</?${TAG}>`, 'gi'), '[payload tag]');
   let body = '';
   for (const [i, x] of items.entries()) {
-    const d = safe(String(x.details ?? '').trim().slice(0, 3000));
+    // The task's update link and its one how-to line go after the (cut) details and are never cut themselves.
+    const d = safe([String(x.details ?? '').trim().slice(0, 3000), x.link ? `HQ task update link: ${x.link}\n${taskLinkHowTo(x.link)}` : ''].filter(Boolean).join('\n'));
     const part = `${i + 1}. ${safe(x.reason)}${d ? `\n${d.split('\n').map((l) => `   ${l}`).join('\n')}` : ''}\n`;
     if (head.length + body.length + part.length + foot.length > FIRE_MAX_TEXT - 200) { body += `… and ${items.length - i} more (see HQ).\n`; break; }
     body += part;
@@ -137,13 +149,13 @@ const ERRORS: Record<number, string> = {
  * Send this agent's waiting reasons as ONE start if the agent may be started now; otherwise leave
  * them waiting and say when. Safe to call from several places at once (row lock + lease).
  */
-export async function flushAgent(db: Db, cfg: Pick<Config, 'agentFire'>, agent: string): Promise<FireResult> {
+export async function flushAgent(db: Db, cfg: FireCfg, agent: string): Promise<FireResult> {
   const a = agentKey(agent);
   const target = cfg.agentFire?.[a];
   if (!target) return { status: 'off' };
   const now = fireRuntime.now();
   const c = await db.connect();
-  let fireId = 0; let items: { id: number; reason: string; details: string }[] = [];
+  let fireId = 0; let items: { id: number; reason: string; details: string; taskId: number | null }[] = [];
   try {
     await c.query('BEGIN');
     await c.query(`INSERT INTO agent_fire_state (agent) VALUES ($1) ON CONFLICT (agent) DO NOTHING`, [a]);
@@ -154,7 +166,7 @@ export async function flushAgent(db: Db, cfg: Pick<Config, 'agentFire'>, agent: 
     // so it is never re-sent; its reasons stay with it.
     await c.query(`UPDATE agent_fires SET status='uncertain', error='the engine stopped while sending; not sent again so it cannot start twice', finished_at=$2 WHERE agent=$1 AND status='sending'`, [a, now]);
     await c.query(`DELETE FROM agent_fire_pending WHERE agent=$1 AND fire_id IS NULL AND created_at < $2`, [a, new Date(now.getTime() - PENDING_MAX_AGE_MS)]);
-    items = (await c.query(`SELECT id, reason, details FROM agent_fire_pending WHERE agent=$1 AND fire_id IS NULL ORDER BY id LIMIT 50`, [a])).rows.map((r) => ({ id: Number(r.id), reason: String(r.reason), details: String(r.details ?? '') }));
+    items = (await c.query(`SELECT id, reason, details, task_id FROM agent_fire_pending WHERE agent=$1 AND fire_id IS NULL ORDER BY id LIMIT 50`, [a])).rows.map((r) => ({ id: Number(r.id), reason: String(r.reason), details: String(r.details ?? ''), taskId: r.task_id ? Number(r.task_id) : null }));
     if (!items.length) { await c.query('COMMIT'); return { status: 'idle' }; }
     const waits: [number, string][] = [];
     if (st.last_fire_at) waits.push([new Date(st.last_fire_at).getTime() + FIRE_WINDOW_MS, 'started less than 2 minutes ago']);
@@ -176,8 +188,11 @@ export async function flushAgent(db: Db, cfg: Pick<Config, 'agentFire'>, agent: 
   return send(db, cfg, a, target, fireId, items, now);
 }
 
-async function send(db: Db, cfg: Pick<Config, 'agentFire'>, a: string, target: { url: string; token: string }, fireId: number, items: { id: number; reason: string; details: string }[], at: Date): Promise<FireResult> {
-  const body = JSON.stringify({ text: fireText(a, items, at) });
+async function send(db: Db, cfg: FireCfg, a: string, target: { url: string; token: string }, fireId: number, items: { id: number; reason: string; details: string; taskId: number | null }[], at: Date): Promise<FireResult> {
+  // Each HQ task gets a fresh signed update link (made now; never stored or logged).
+  const linkCfg = cfg.engineSecret && cfg.enginePublicUrl ? { engineSecret: cfg.engineSecret, enginePublicUrl: cfg.enginePublicUrl } : null;
+  const withLinks = items.map((x) => ({ ...x, link: linkCfg && x.taskId ? taskLinkUrl(linkCfg, x.taskId, a, at.getTime()) : undefined }));
+  const body = JSON.stringify({ text: fireText(a, withLinks, at) });
   const finish = async (status: string, f: { http?: number; attempts: number; error?: string; sessionId?: string; sessionUrl?: string; release?: boolean; blockedUntil?: Date }) => {
     await db.query(`UPDATE agent_fires SET status=$2, http_status=$3, attempts=$4, error=$5, session_id=$6, session_url=$7, finished_at=$8 WHERE id=$1`,
       [fireId, status, f.http ?? null, f.attempts, scrub(f.error ?? '', cfg, a), f.sessionId ?? '', f.sessionUrl ?? '', fireRuntime.now()]);
@@ -231,7 +246,7 @@ async function send(db: Db, cfg: Pick<Config, 'agentFire'>, a: string, target: {
 }
 
 /** Every 15 s: send the reasons whose 2-minute window (or 429 wait) has ended. Off when no agent is set up. */
-export function startAgentFires(db: Db, cfg: Pick<Config, 'agentFire'>, signal: AbortSignal): void {
+export function startAgentFires(db: Db, cfg: FireCfg, signal: AbortSignal): void {
   const agents = Object.keys(cfg.agentFire ?? {});
   for (const a of Object.keys(AGENT_RUNBOOK)) fireConfigured(cfg, a);
   if (!agents.length) return;
@@ -239,6 +254,7 @@ export function startAgentFires(db: Db, cfg: Pick<Config, 'agentFire'>, signal: 
   const tick = async () => {
     if (busy) return; busy = true;
     try {
+      await resendStaleTasks(db);
       const due = (await db.query(`SELECT DISTINCT agent FROM agent_fire_pending WHERE fire_id IS NULL`)).rows.map((r) => String(r.agent)).filter((x) => agents.includes(x));
       for (const a of due) await track(flushAgent(db, cfg, a));
     } catch (e) {
@@ -250,10 +266,34 @@ export function startAgentFires(db: Db, cfg: Pick<Config, 'agentFire'>, signal: 
   signal.addEventListener('abort', () => clearInterval(t));
 }
 
+/**
+ * A routine was started (status started) with an HQ task, and 30 minutes later that task is still "Not
+ * started": its reason is queued once more (it goes out with the next start, inside the 2-minute window,
+ * with a fresh link). Once per task, never a loop: the copy's key is resend-task:<id>, and a copy is never
+ * re-sent itself. Returns how many were queued.
+ */
+export async function resendStaleTasks(db: Db): Promise<number> {
+  const now = fireRuntime.now();
+  const rows = (await db.query(
+    `SELECT p.id, p.agent, p.reason, p.details, p.task_id FROM agent_fire_pending p
+       JOIN agent_fires f ON f.id = p.fire_id AND f.status = 'started' AND COALESCE(f.finished_at, f.created_at) < $1
+       JOIN hq_agent_tasks t ON t.id = p.task_id AND t.status = 'open' AND t.agent = p.agent
+      WHERE p.task_id IS NOT NULL AND p.resent_at IS NULL AND COALESCE(p.dedupe_key, '') NOT LIKE 'resend-task:%'
+      ORDER BY p.id LIMIT 20`, [new Date(now.getTime() - RESEND_AFTER_MS)])).rows;
+  let n = 0;
+  for (const r of rows) {
+    const ins = await db.query(`INSERT INTO agent_fire_pending (agent, reason, details, dedupe_key, created_at, task_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+      [r.agent, oneLine(`Again (still "Not started" 30 min after the last start): ${r.reason}`, 400), String(r.details ?? ''), `resend-task:${r.task_id}`, now, r.task_id]);
+    await db.query(`UPDATE agent_fire_pending SET resent_at=$2 WHERE id=$1`, [r.id, now]);
+    if (ins.rowCount) { n++; fireRuntime.log({ level: 'info', message: 'agent task re-sent', agent: r.agent, taskId: Number(r.task_id) }); }
+  }
+  return n;
+}
+
 export interface FireRow { id: number; at: string; status: string; reasons: string[]; sessionUrl: string; error: string; waiting?: boolean }
 
 /** The last starts of one agent (newest first) plus reasons still waiting, for HQ Team → the agent's page. */
-export async function recentFires(db: Db, cfg: Pick<Config, 'agentFire'>, agent: string, limit = 5): Promise<{ configured: boolean; fires: FireRow[]; waiting: string[] }> {
+export async function recentFires(db: Db, cfg: FireCfg, agent: string, limit = 5): Promise<{ configured: boolean; fires: FireRow[]; waiting: string[] }> {
   const a = agentKey(agent);
   const fires = (await db.query(`SELECT id, status, reasons, session_url, error, created_at FROM agent_fires WHERE agent=$1 ORDER BY id DESC LIMIT $2`, [a, limit])).rows
     .map((r) => ({ id: Number(r.id), at: new Date(r.created_at).toISOString(), status: String(r.status), reasons: (Array.isArray(r.reasons) ? r.reasons : []).map(String).slice(0, 10), sessionUrl: String(r.session_url ?? ''), error: String(r.error ?? '') }));
