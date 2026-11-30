@@ -255,8 +255,9 @@ test('two clients cannot see each other\'s data (the client comes from the sessi
   assert.equal(writes.length, 0, 'the portal writes nothing to Airtable');
 });
 
-test('owners and members are refused on the portal routes; a disabled client loses its session', { skip }, async () => {
-  assert.equal((await call('GET', '/hq/api/portal/overview', { cookie: owner })).status, 403);
+test('members are refused on the portal routes (the owner sees the Dulcy account: none in this data); a disabled client loses its session', { skip }, async () => {
+  const o = await call('GET', '/hq/api/portal/overview', { cookie: owner });
+  assert.deepEqual([o.status, o.body.error], [404, 'No Dulcy client account was found for your email.'], 'round 2: the owner is never shown a client by accident');
   await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
   assert.equal((await call('GET', '/hq/api/portal/leads', { cookie: (await login('josh@dulcy.io', PW)).cookie })).status, 403);
   const tw = await clientCookie('pat@twentywest.com', A1);

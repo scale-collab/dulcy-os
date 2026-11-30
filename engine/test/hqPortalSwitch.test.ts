@@ -121,11 +121,11 @@ const fakeClose = async (u: string | URL, init?: RequestInit) => {
 const lastCode = (email: string) => { const m = [...outbox].reverse().find((o) => o.to === email); return m ? /(\d{6})/.exec(m.subject)![1] : ''; };
 
 interface Res { status: number; body: any; text: string; headers: http.IncomingHttpHeaders }
-function call(method: string, p: string, opts: { body?: unknown; cookie?: string; host?: string; referer?: string; port?: number } = {}): Promise<Res> {
+function call(method: string, p: string, opts: { body?: unknown; cookie?: string; host?: string; referer?: string; port?: number; headers?: Record<string, string> } = {}): Promise<Res> {
   return new Promise((resolve, reject) => {
     const host = opts.host ?? HQ_HOST;
     const data = opts.body === undefined ? (method === 'GET' ? undefined : '{}') : JSON.stringify(opts.body);
-    const headers: Record<string, string> = { host };
+    const headers: Record<string, string> = { ...(opts.headers ?? {}), host };
     if (data !== undefined) { headers['content-type'] = 'application/json'; headers.origin = `https://${host}`; }
     if (opts.cookie) headers.cookie = opts.cookie;
     if (opts.referer) headers.referer = opts.referer;
@@ -192,6 +192,79 @@ test('client sign-up happens on portal.dulcy.io only: hq.dulcy.io/portal refuses
   const staff = await row('staff@dulcy.io');
   assert.deepEqual([staff.role, staff.pending, staff.portal_signup], ['member', true, false], 'HQ sign-up is a staff request');
   assert.equal((await call('GET', '/hq/api/auth/config', { host: HQ_HOST })).body.portalUrl, `https://${PORTAL_HOST}/`);
+});
+
+// ---------- Round 2 (Alex 2026-11-30): sign-up with an existing login; the owner's own login on the portal ----------
+test('portal sign-up with an email that already has ANY login stops before a code; a waiting sign-up gets a fresh code; a new email as before', { skip }, async () => {
+  const exists = 'You already have an account. Sign in (or reset your password).';
+  // The owner (Alex's HQ login): no code, the email comes back for the Sign in button.
+  const own = await signup('alex@dulcy.io', { host: PORTAL_HOST });
+  assert.deepEqual([own.status, own.body.clash, own.body.error, own.body.email], [409, 'exists', exists, 'alex@dulcy.io'], own.text);
+  assert.equal(outbox.length, 0, 'no code');
+  assert.equal((await row('alex@dulcy.io')).role, 'owner', 'the login is untouched');
+  // A team member and an active client account: the same.
+  await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
+  assert.deepEqual([(await signup('josh@dulcy.io', { host: PORTAL_HOST })).body.clash, outbox.length], ['exists', 0]);
+  assert.equal((await portalSignup('pat@twentywest.com')).status, 200);
+  outbox = [];
+  const again = await signup('pat@twentywest.com', { host: PORTAL_HOST });
+  assert.deepEqual([again.status, again.body.error, outbox.length, sessionOf(again)], [409, exists, 0, '']);
+  // A sign-up still waiting for its code: a fresh code, as before.
+  assert.equal((await signup('gina@twentywest.com', { host: PORTAL_HOST })).body.verify, true);
+  const second = await signup('gina@twentywest.com', { host: PORTAL_HOST });
+  assert.deepEqual([second.status, second.body.verify, second.body.clash], [200, true, undefined]);
+  assert.equal(outbox.filter((o) => o.to === 'gina@twentywest.com').length, 2, 'a fresh code');
+  // A new email: unchanged. HQ's own sign-up never says whether an email exists.
+  assert.equal((await signup('new@unknown-co.com', { host: PORTAL_HOST })).body.verify, true);
+  const hq = await signup('alex@dulcy.io', { referer: `https://${HQ_HOST}/#/login` });
+  assert.deepEqual([hq.status, hq.body.clash], [200, undefined]);
+});
+
+test('the owner signs in on the portal and sees Dulcy\'s own account; "View as client" opens another client read only', { skip }, async () => {
+  const r = await call('POST', '/hq/api/auth/login', { host: PORTAL_HOST, body: { email: 'alex@dulcy.io', password: PW } });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.body.redirect, undefined, 'no redirect to HQ');
+  const ck = sessionOf(r);
+  assert.ok(ck, 'a session on the portal');
+  const s = await call('GET', '/hq/api/portal/session', { host: PORTAL_HOST, cookie: ck });
+  assert.equal(s.status, 200, s.text);
+  assert.equal(s.body.client.name, 'Dulcy');
+  assert.equal(s.body.viewer.own, opaque(DU));
+  assert.equal(s.body.viewer.readOnly, false);
+  assert.deepEqual(s.body.viewer.clients.map((c: any) => c.name), ['Bolt Legal', 'Copy Cat Co', 'Dulcy', 'Twenty West Media'], 'active clients only');
+  assert.ok(!/\brec[A-Za-z0-9]{14}\b/.test(s.text), 'no record IDs');
+  // View as Twenty West: its data, read only.
+  const tw = { 'x-portal-client': opaque(A1) };
+  const h = await call('GET', '/hq/api/portal/session', { host: PORTAL_HOST, cookie: ck, headers: tw });
+  assert.deepEqual([h.body.client.name, h.body.viewer.readOnly, h.body.viewer.current], ['Twenty West Media', true, opaque(A1)]);
+  const pipe = await call('GET', '/hq/api/portal/pipeline', { host: PORTAL_HOST, cookie: ck, headers: tw });
+  assert.ok(pipe.text.includes('Ann Prospect') && !pipe.text.includes('Bolt Legal private lead'));
+  const w = await call('POST', '/hq/api/portal/notifications/dismiss', { host: PORTAL_HOST, cookie: ck, headers: tw, body: {} });
+  assert.deepEqual([w.status, w.body.viewing], [403, true], 'writes refused while viewing another client');
+  assert.equal((await call('POST', `/hq/api/portal/campaign/${opaque(rec('CampTW'))}/review`, { host: PORTAL_HOST, cookie: ck, headers: tw, body: { feedback: 'Approve Campaign' } })).status, 403);
+  assert.equal(writes.length, 0, 'nothing written');
+  // An inactive client or a made-up key: refused.
+  assert.equal((await call('GET', '/hq/api/portal/session', { host: PORTAL_HOST, cookie: ck, headers: { 'x-portal-client': opaque(D1) } })).status, 404);
+  // Its own account: writes go on as for a client; HQ's routes stay closed on the portal host.
+  assert.equal((await call('POST', '/hq/api/portal/notifications/dismiss', { host: PORTAL_HOST, cookie: ck, body: {} })).status, 200);
+  assert.equal((await call('POST', '/hq/api/portal/account', { host: PORTAL_HOST, cookie: ck, body: { name: 'X' } })).status, 403, 'name and password change in HQ');
+  assert.equal((await call('GET', '/hq/api/clients', { host: PORTAL_HOST, cookie: ck })).status, 404);
+});
+
+test('a team member signing in on the portal goes to HQ; a client cannot view another client', { skip }, async () => {
+  await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
+  const m = await call('POST', '/hq/api/auth/login', { host: PORTAL_HOST, body: { email: 'josh@dulcy.io', password: PW } });
+  assert.deepEqual([m.status, m.body.redirect, sessionOf(m)], [200, `https://${HQ_HOST}/`, '']);
+  // A member's HQ session on the portal routes: refused (the portal shows money).
+  const josh = (await login('josh@dulcy.io', PW)).cookie;
+  assert.equal((await call('GET', '/hq/api/portal/session', { cookie: josh })).status, 403);
+  // A client: the header is ignored (its own client only), the picker is never in its answer.
+  assert.equal((await portalSignup('pat@twentywest.com')).status, 200);
+  const pat = (await login('pat@twentywest.com', CPW, PORTAL_HOST)).cookie;
+  const s = await call('GET', '/hq/api/portal/session', { host: PORTAL_HOST, cookie: pat, headers: { 'x-portal-client': opaque(B1) } });
+  assert.deepEqual([s.status, s.body.client.name, s.body.viewer], [200, 'Twenty West Media', undefined]);
+  const b = await call('GET', '/hq/api/portal/pipeline', { host: PORTAL_HOST, cookie: pat, headers: { 'x-portal-client': opaque(B1) } });
+  assert.ok(!b.text.includes('Bolt Legal private lead'));
 });
 
 // ---------- A. The account links itself ----------
@@ -517,11 +590,17 @@ test('the old Softr path is served the portal page on the portal host (the brows
 });
 
 
-test('"Book a call" is Dulcy\'s own booking link when PORTAL_MEETING_URL is unset; the env still wins', () => {
+test('client booking links: "Talk with Alexander" and "Sales Training with Alexander"; never the prospect call (round 2)', () => {
+  const env = (x: Record<string, string> = {}) => loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', ...x } as NodeJS.ProcessEnv);
   assert.equal(cfg().portalMeetingUrl, DEFAULT_PORTAL_MEETING_URL);
-  assert.equal(DEFAULT_PORTAL_MEETING_URL, 'https://calendly.com/dulcymedia/outreach-consultation');
-  assert.equal(loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', PORTAL_MEETING_URL: 'https://calendly.com/dulcy/client-call' } as NodeJS.ProcessEnv).portalMeetingUrl, 'https://calendly.com/dulcy/client-call');
-  assert.equal(loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', PORTAL_MEETING_URL: 'javascript:alert(1)' } as NodeJS.ProcessEnv).portalMeetingUrl, DEFAULT_PORTAL_MEETING_URL);
+  assert.equal(DEFAULT_PORTAL_MEETING_URL, 'https://calendly.com/dulcymedia/talk-with-dulcy');
+  assert.equal(env().portalTrainingUrl, 'https://calendly.com/dulcymedia/sales-training-with-alexander');
+  assert.equal(env({ PORTAL_MEETING_URL: 'https://calendly.com/dulcy/client-call' }).portalMeetingUrl, 'https://calendly.com/dulcy/client-call');
+  assert.equal(env({ PORTAL_TRAINING_URL: 'https://calendly.com/dulcy/training' }).portalTrainingUrl, 'https://calendly.com/dulcy/training');
+  assert.equal(env({ PORTAL_MEETING_URL: 'javascript:alert(1)' }).portalMeetingUrl, DEFAULT_PORTAL_MEETING_URL);
+  // The prospect sales call (round 1's default by mistake) is refused for clients, even from the env.
+  assert.equal(env({ PORTAL_MEETING_URL: 'https://calendly.com/dulcymedia/outreach-consultation' }).portalMeetingUrl, DEFAULT_PORTAL_MEETING_URL);
+  assert.equal(env({ PORTAL_TRAINING_URL: 'https://calendly.com/dulcymedia/outreach-consultation?x=1' }).portalTrainingUrl, 'https://calendly.com/dulcymedia/sales-training-with-alexander');
 });
 
 test('the To-do line for each kind of ask; website domains', () => {

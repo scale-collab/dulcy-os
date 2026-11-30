@@ -1,5 +1,5 @@
 // Small pieces every portal screen uses. Everything is plain React text (escaped); no raw HTML.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { BackLink, Card, cx, Empty, ErrorBox, go, Icon, PageSkeleton, PageTitle, Pill, StatusDot, timeAgo } from '../ui';
 import type { Health } from './types';
@@ -25,17 +25,59 @@ export function useLoad<T>(path: string) {
   return { d, error, load, setD };
 }
 
-/** The standard page frame: title, then an error, a skeleton, or the content. */
-export function Page<T>({ title, sub, kicker, right, state, kind = 'list', children }: {
+/** True once `ms` have passed while `waiting` (resets when it stops waiting). */
+export function useSlow(waiting: boolean, ms = 500) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { if (!waiting) { setSlow(false); return; } const t = window.setTimeout(() => setSlow(true), ms); return () => window.clearTimeout(t); }, [waiting, ms]);
+  return slow;
+}
+/** Seconds since `waiting` started (the loader's honest "still working" line; never a made-up percentage). */
+function useElapsed(waiting: boolean) {
+  const [s, setS] = useState(0);
+  useEffect(() => { setS(0); if (!waiting) return; const t0 = Date.now(); const t = window.setInterval(() => setS(Math.floor((Date.now() - t0) / 1000)), 500); return () => window.clearInterval(t); }, [waiting]);
+  return s;
+}
+/**
+ * Round 2 (Alex 2026-11-30): a page that takes more than half a second shows this loader in the middle of the screen,
+ * not only the thin bar on top: what is loading, a moving bar, and what is happening while it takes longer.
+ */
+export function CenterLoader({ what, steps }: { what: string; steps?: string[] }) {
+  const s = useElapsed(true);
+  const line = steps?.length ? steps[Math.min(steps.length - 1, Math.floor(s / 3))] : s >= 4 ? 'Still working, almost there…' : '';
+  return (
+    <div role="status" aria-label="Loading" aria-live="polite" className="grid min-h-[45dvh] place-items-center anim-fade">
+      <div className="flex w-full max-w-xs flex-col items-center gap-3 text-center">
+        <Icon name="refresh" size={22} className="animate-spin text-accent-ink [animation-duration:1.4s]" />
+        <div className="text-[17px] font-semibold text-fg">{what}</div>
+        <div className="center-bar w-full"><span /></div>
+        <div className="min-h-5 text-sm text-muted">{line}</div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The standard page frame: title, then an error, the placeholders (the first half second), the centered loader (after
+ * that), or the content.
+ */
+export function Page<T>({ title, sub, kicker, right, state, kind = 'list', loading, steps, children }: {
   title: ReactNode; sub?: ReactNode; kicker?: ReactNode; right?: ReactNode;
   state: { d: T | null; error: string; load: () => void }; kind?: 'list' | 'grid' | 'today' | 'board';
+  /** "Loading your leads…": what the centered loader says. */
+  loading?: string; steps?: string[];
   children: (d: T) => ReactNode;
 }) {
+  const waiting = !state.d && !state.error;
+  const slow = useSlow(waiting);
   const head = <PageTitle kicker={kicker} title={title} sub={sub} right={right} />;
   if (state.error && !state.d) return <>{head}<ErrorBox error={state.error} retry={state.load} /></>;
-  if (!state.d) return <>{head}<PageSkeleton kind={kind} /></>;
+  if (!state.d) return <>{head}{slow ? <CenterLoader what={loading ?? 'Loading…'} steps={steps} /> : <PageSkeleton kind={kind} />}</>;
   return <>{head}{children(state.d)}</>;
 }
+
+/** Round 2: the owner viewing another client's portal (read only): writes are off in the screens too. */
+export const ReadOnlyCtx = createContext(false);
+export const useReadOnly = () => useContext(ReadOnlyCtx);
 
 export function Stat({ label, value, sub, strong, className }: { label: string; value: ReactNode; sub?: ReactNode; strong?: boolean; className?: string }) {
   return (

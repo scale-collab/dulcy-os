@@ -29,7 +29,7 @@ import type { HqUser } from './auth.js';
 import { filterByPrefs, type NotifyPrefs } from './clientNotifyPrefs.js';
 import { cachedRead, prime, resetSlot, warmSlot, type WarmSlot } from './warm.js';
 import {
-  CF, CFB, CX2, DEAL, DOC, EAO, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONB_CLIENT, PERIODS, T, TASK, WS_LOGINS,
+  CF, CFB, CX2, DEAL, DOC, EAO, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONBOARDING_GROUPS, ONB_CLIENT, PERIODS, T, TASK, WS_LOGINS,
   CALL_STATUS, DEAL_TYPES, LEAD_STAGES, REVIEW_CHANGES, REVIEW_FEEDBACK, TARGETING_CHOICES,
 } from './portalFields.js';
 
@@ -144,7 +144,8 @@ export const PARTS_FOR: Record<string, readonly Part[]> = {
   session: HOME_PARTS.filter((p) => p !== 'meetings'), home: HOME_PARTS,
   email: ['campaigns', 'emailOverview'], linkedin: ['linkedinOverview', 'linkedinCampaigns'], 'ai-caller': [],
   campaigns: ['campaigns'], campaign: ['campaigns'], calendar: ['campaigns'], pathway: ['campaigns', 'emails'],
-  pipeline: ['emails', 'callFeedback', 'deals'], lead: ['emails', 'callFeedback', 'deals'], feedback: ['emails', 'callFeedback'],
+  // Round 2: the Leads totals strip also reads the invoices (investment per meeting) and the email totals (interested % of replies).
+  pipeline: ['emails', 'callFeedback', 'deals', 'invoices', 'emailOverview', 'campaigns'], invoice: ['invoices'], lead: ['emails', 'callFeedback', 'deals'], feedback: ['emails', 'callFeedback'],
   tasks: ['tasks'], documents: ['documents'], 'our-meetings': ['meetings'], billing: ['invoices'], notifications: ['notifications'],
   access: [], onboarding: [], period: ['emails', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'campaigns'],
 };
@@ -515,21 +516,103 @@ const stageOf = (f: Record<string, unknown>): string => {
  * (2026-11-26): each row also carries the start of what they wrote, whether call feedback is due and
  * the last feedback's status and stars, so the Leads tab is one read (the same rows, nothing new shown).
  */
-export function buildPipeline(mine: Mine, now = Date.now()) {
+export function pipelineRows(mine: Mine, now = Date.now()) {
   // In the 12 months: booked or replied in them, or a call still to come ("Date of Call Booked" can be
   // the call's future day; v3 fix: such a lead used to drop out of the list until the day came).
   const inWindow = (f: Record<string, unknown>) => within(bookedAt(f), now, PIPELINE_DAYS) || within(val(f[EF.latestReplyAt]), now, PIPELINE_DAYS) || Date.parse(bookedAt(f)) > now;
-  const rows = mine.emails.filter((e) => visibleLead(e.fields) && inWindow(e.fields)).map((e) => {
-    const f = e.fields; const fb = lastFeedbackOf(mine.callFeedback, e.id); const booked = bookedAt(f);
+  // Round 2 (speed): feedback and deals indexed once by their Emails row (was a scan of every row per lead).
+  const fbBy = new Map<string, AirtableRecord[]>(); const dealBy = new Set<string>();
+  for (const r of mine.callFeedback) for (const id of new Set([val(r.fields[CF.lead]), ...recIds(r.fields[CF.emails])])) if (id) fbBy.set(id, [...(fbBy.get(id) ?? []), r]);
+  for (const r of mine.deals) for (const id of [val(r.fields[DEAL.lead]), ...recIds(r.fields[DEAL.emails])]) if (id) dealBy.add(id);
+  return mine.emails.filter((e) => visibleLead(e.fields) && inWindow(e.fields)).map((e) => {
+    const f = e.fields; const fb = (fbBy.get(e.id) ?? []).sort((a, b) => val(b.fields[CF.created]).localeCompare(val(a.fields[CF.created]))); const booked = bookedAt(f);
     return {
       key: opaque(e.id), name: val(f[EF.leadName]) || 'Unknown name', company: val(f[EF.company]), stage: stageOf(f), date: val(f[EF.latestReplyAt]), bookedOn: booked,
-      message: oneLine(val(f[EF.latestReply]), 280), feedback: fb.length > 0, deal: dealOf(mine.deals, e.id) !== null,
-      feedbackDue: !!booked && callHappened(f, now) && recent(booked, now) && fb.length === 0, lastFeedback: fb[0] ? { status: fb[0].status, rating: fb[0].rating } : null,
+      // Round 2: the card is compact; the whole message is on the lead's page.
+      message: oneLine(val(f[EF.latestReply]), 140), feedback: fb.length > 0, deal: dealBy.has(e.id),
+      feedbackDue: !!booked && callHappened(f, now) && recent(booked, now) && fb.length === 0, lastFeedback: fb[0] ? { status: val(fb[0].fields[CF.status]), rating: n(fb[0].fields[CF.rating]) } : null,
     };
   }).sort((a, b) => (b.bookedOn || b.date).localeCompare(a.bookedOn || a.date));
-  const stages = PIPELINE_STAGES.map((s) => ({ stage: s, leads: rows.filter((r) => r.stage === s) }));
+}
+export type PipelineRow = ReturnType<typeof pipelineRows>[number];
+
+/**
+ * The Leads pipeline columns (round 2, Alex: "I like the pipeline we had before": the Softr kanban by Pipeline Stage).
+ * Only stages the data has (the Emails "Pipeline Stage" choices): there is no Proposal stage. Not moving forward and
+ * Lost are one "Closed lost" column.
+ */
+export const PIPE_COLUMNS = [
+  { key: 'new', label: 'New interested', stages: ['New Interested'] },
+  { key: 'talking', label: 'In conversation', stages: ['In Conversation'] },
+  { key: 'booked', label: 'Meeting booked', stages: ['Booked Meeting'] },
+  { key: 'held', label: 'Call done', stages: ['Completed Meeting'] },
+  { key: 'won', label: 'Closed won', stages: ['Closed Deal'] },
+  { key: 'lost', label: 'Closed lost', stages: ['Closed -- Not Moving Forward', 'Lost'] },
+] as const;
+export type PipeColumn = (typeof PIPE_COLUMNS)[number]['key'];
+/** Cards per column in one answer; "Show more" asks for the next ones (?col=&offset=). */
+export const PIPE_PAGE = 30;
+export interface PipeFilter { q?: string; due?: boolean }
+/** The rows a filter keeps: a name / company search and "call feedback needed". Pure. */
+export function filterRows(rows: PipelineRow[], f: PipeFilter = {}): PipelineRow[] {
+  const q = (f.q ?? '').trim().toLowerCase().slice(0, 80);
+  return rows.filter((r) => (!q || `${r.name} ${r.company}`.toLowerCase().includes(q)) && (!f.due || r.feedbackDue));
+}
+
+/**
+ * The totals strip on top of Leads (round 2), real data only; a number that cannot be read is null (UNKNOWN).
+ *   interested    the leads in the pipeline (positive replies shown to the client, last 12 months)
+ *   meetings      of them, the ones with a meeting booked (or a stage after it)
+ *   deals, dealValue the deals the client recorded (Close a deal) and their total value, as the client entered it
+ *   perMeeting    what the client paid Dulcy (Client Invoices marked paid, last 12 months) ÷ meetings booked (same
+ *                 12 months); null with no paid invoice, no meeting, or invoices in more than one currency
+ *   interestedPct interested ÷ replies (rule 2026-11-17), from the email totals (Email Analytics "All time", else the
+ *                 campaigns' totals); null when there are no replies
+ * Pure.
+ */
+export function pipelineTotals(mine: Mine, rows: PipelineRow[], now = Date.now()) {
+  const meetings = rows.filter((r) => r.bookedOn || BOOKED_STAGES.includes(r.stage)).length;
+  const values = mine.deals.map((d) => n(d.fields[DEAL.value]));
+  const paid = shownInvoices(mine).filter((i) => billState(i.fields) === 'Paid' && within(val(i.fields[INV.date]), now, PIPELINE_DAYS));
+  const currencies = [...new Set(paid.map((i) => val(i.fields[INV.currency]).toUpperCase() || 'USD'))];
+  const paidSum = paid.reduce((a, i) => a + n(i.fields[INV.amount]), 0);
+  const perMeeting = paid.length && meetings && currencies.length === 1 && paidSum > 0 ? { value: Math.round(paidSum / meetings), currency: currencies[0], paid: Math.round(paidSum), meetings } : null;
+  const all = mine.emailOverview.find((r) => val(r.fields[EAO.period]) === 'All time');
+  const em = all ? { replies: n(all.fields[EAO.replies]), interested: n(all.fields[EAO.interested]) } : buildCampaigns(mine).reduce((a, c) => ({ replies: a.replies + c.replies, interested: a.interested + c.interested }), { replies: 0, interested: 0 });
+  return {
+    interested: rows.length, meetings, deals: values.length, dealValue: values.reduce((a, b) => a + b, 0),
+    perMeeting, interestedPct: em.replies > 0 ? Math.round((em.interested / em.replies) * 1000) / 10 : null,
+    days: PIPELINE_DAYS,
+  };
+}
+
+/** One column's cards from `offset` (Show more). Pure. */
+export function pipelineColumn(rows: PipelineRow[], key: PipeColumn, offset = 0) {
+  const col = PIPE_COLUMNS.find((c) => c.key === key)!;
+  const all = rows.filter((r) => (col.stages as readonly string[]).includes(r.stage));
+  const start = Math.max(0, Math.min(offset, all.length));
+  return { key: col.key, label: col.label, count: all.length, leads: all.slice(start, start + PIPE_PAGE), more: start + PIPE_PAGE < all.length };
+}
+
+/**
+ * Pipeline: every lead shown to the client, by column (the Softr kanban), last 12 months. Round 2: columns of compact
+ * cards (PIPE_PAGE each, the rest on Show more), the totals strip, and the filters on the server (the rows are cached
+ * there, so a filter or a page is one quick answer, never a second Airtable read). Pure.
+ */
+export function buildPipeline(mine: Mine, now = Date.now(), filter: PipeFilter = {}) {
+  const all = pipelineRows(mine, now);
+  const rows = filterRows(all, filter);
   const won = mine.deals.map((d) => n(d.fields[DEAL.value]));
-  return { stages, total: rows.length, deals: { count: won.length, value: won.reduce((a, b) => a + b, 0) } };
+  return {
+    columns: PIPE_COLUMNS.map((c) => pipelineColumn(rows, c.key)),
+    total: all.length, shown: rows.length, totals: pipelineTotals(mine, all, now), needFeedback: all.filter((r) => r.feedbackDue).length,
+    deals: { count: won.length, value: won.reduce((a, b) => a + b, 0) },
+  };
+}
+/** The Meetings view of Leads: booked meetings, newest first (at most 300). Pure. */
+export function buildPipelineMeetings(mine: Mine, now = Date.now(), filter: PipeFilter = {}) {
+  const rows = filterRows(pipelineRows(mine, now), filter).filter((r) => r.bookedOn).sort((a, b) => b.bookedOn.localeCompare(a.bookedOn));
+  return { meetings: rows.slice(0, 300), count: rows.length };
 }
 
 /** One lead (Lead Details Full): what they wrote, the stage, feedback given, the deal. */
@@ -572,18 +655,58 @@ export function buildDocuments(mine: Mine) {
     .sort((a, b) => b.updated.localeCompare(a.updated));
 }
 
+/**
+ * Which kind of call with Dulcy a Client Meetings row is (round 2, Alex 2026-11-30: clients book "Talk with Alexander"
+ * and "Sales Training with Alexander"). The table has no type or event-name field, so only the Meeting Title can tell:
+ * the Calendly event names ("<Name>: Talk with Alexander", "… Sales Training …"). null = UNKNOWN (e.g. "Dulcy Meeting",
+ * "Pat and Alexander Woung": Fathom / Google titles). Pure.
+ */
+export type MeetingKind = 'call' | 'training';
+export function meetingKind(title: string): MeetingKind | null {
+  const t = title.toLowerCase();
+  if (/\btraining\b/.test(t)) return 'training';
+  if (/\btalk with (alexander|alex|dulcy)\b/.test(t)) return 'call';
+  return null;
+}
 export function buildOurMeetings(mine: Mine, now = new Date()) {
   const today = etDay(now.getTime());
-  const rows = mine.meetings.map((m) => ({ key: opaque(m.id), title: val(m.fields[MEET.title]) || 'Meeting with Dulcy', summary: txt(m.fields[MEET.summary]), day: isoDay(val(m.fields[MEET.date])), at: /T\d\d:\d\d/.test(val(m.fields[MEET.date])) ? val(m.fields[MEET.date]) : '', recording: /^https:\/\//.test(val(m.fields[MEET.recording])) ? val(m.fields[MEET.recording]) : '' }));
+  const rows = mine.meetings.map((m) => ({ key: opaque(m.id), kind: meetingKind(val(m.fields[MEET.title])), title: val(m.fields[MEET.title]) || 'Meeting with Dulcy', summary: txt(m.fields[MEET.summary]), day: isoDay(val(m.fields[MEET.date])), at: /T\d\d:\d\d/.test(val(m.fields[MEET.date])) ? val(m.fields[MEET.date]) : '', recording: /^https:\/\//.test(val(m.fields[MEET.recording])) ? val(m.fields[MEET.recording]) : '' }));
   return { upcoming: rows.filter((r) => r.day && r.day >= today).sort((a, b) => a.day.localeCompare(b.day)), past: rows.filter((r) => !r.day || r.day < today).sort((a, b) => b.day.localeCompare(a.day)) };
 }
 
 const BILL_HIDDEN = ['Draft', 'Reserved', 'Needs Review', 'Uncertain'];
-export function buildBilling(mine: Mine) {
-  const plain = (f: Record<string, unknown>) => { const s = val(f[INV.status]); if (s === 'Paid') return 'Paid'; if (s === 'Awaiting Payment') return 'Due'; if (s === 'Voided') return 'Cancelled'; return val(f[INV.type]) === 'Unpaid' ? 'Unpaid' : 'Paid'; };
-  return mine.invoices.filter((i) => !BILL_HIDDEN.includes(val(i.fields[INV.status])))
-    .map((i) => ({ key: opaque(i.id), number: val(i.fields[INV.id]), amount: n(i.fields[INV.amount]), currency: val(i.fields[INV.currency]) || 'USD', day: isoDay(val(i.fields[INV.date])), state: plain(i.fields), from: isoDay(val(i.fields[INV.periodStart])), to: isoDay(val(i.fields[INV.periodEnd])) }))
+/** A Xero invoice ID (a UUID). */
+export const XERO_INVOICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const billState = (f: Record<string, unknown>) => { const s = val(f[INV.status]); if (s === 'Paid') return 'Paid'; if (s === 'Awaiting Payment') return 'Due'; if (s === 'Voided') return 'Cancelled'; return val(f[INV.type]) === 'Unpaid' ? 'Unpaid' : 'Paid'; };
+const shownInvoices = (mine: Mine) => mine.invoices.filter((i) => !BILL_HIDDEN.includes(val(i.fields[INV.status])));
+/**
+ * Billing. Round 2 (Alex: "each invoice should link its PDF"): view = 'invoice' when the row has a Xero Invoice ID and
+ * Xero is connected (the portal then asks Xero for the invoice's public page, GET /portal/invoice/<key>); '' = no
+ * receipt to show. The table has no PDF attachment field and no public online-invoice URL (see INV). Pure.
+ */
+export function buildBilling(mine: Mine, xero = false) {
+  return shownInvoices(mine)
+    .map((i) => ({ key: opaque(i.id), number: val(i.fields[INV.id]), amount: n(i.fields[INV.amount]), currency: val(i.fields[INV.currency]) || 'USD', day: isoDay(val(i.fields[INV.date])), state: billState(i.fields), from: isoDay(val(i.fields[INV.periodStart])), to: isoDay(val(i.fields[INV.periodEnd])),
+      view: xero && XERO_INVOICE_ID.test(val(i.fields[INV.xeroId])) && billState(i.fields) !== 'Cancelled' ? 'invoice' as const : '' as const }))
     .sort((a, b) => b.day.localeCompare(a.day));
+}
+
+/**
+ * "View invoice": the public Xero page of one of this client's own invoices (Xero's OnlineInvoice, read only). The
+ * invoice is found by the browser's key among the client's rows only; the Xero ID never leaves the server. Returns the
+ * https://in.xero.com/… address, or why there is none.
+ */
+export async function invoiceLink(mine: Mine, key: string, xero: { get(path: string): Promise<any> } | undefined): Promise<{ status: number; url?: string; error?: string }> {
+  const i = findMine(shownInvoices(mine), key);
+  if (!i) return { status: 404, error: 'That invoice is not in your portal.' };
+  const id = val(i.fields[INV.xeroId]);
+  if (!xero || !XERO_INVOICE_ID.test(id)) return { status: 404, error: 'This invoice has no online copy yet. Ask your Dulcy team for the PDF.' };
+  try {
+    const j = await xero.get(`Invoices/${id}/OnlineInvoice`);
+    const url = String(j?.OnlineInvoices?.[0]?.OnlineInvoiceUrl ?? '');
+    if (/^https:\/\/in\.xero\.com\/[^\s"'<>]+$/.test(url)) return { status: 200, url };
+    return { status: 404, error: 'This invoice has no online copy yet. Ask your Dulcy team for the PDF.' };
+  } catch { return { status: 502, error: 'We could not open the invoice right now. Please try again in a minute.' }; }
 }
 
 /** The client's notifications without the types it switched off (clientNotifyPrefs.ts). Pure. */
@@ -628,7 +751,11 @@ export function buildPathway(mine: Mine) {
     { step: 'First campaign live', done: states.some((s) => s === 'live' || s === 'finished' || s === 'paused') },
     { step: 'First meeting booked', done: mine.emails.some((e) => !!bookedAt(e.fields)) },
   ];
-  return { steps, done: steps.filter((s) => s.done).length };
+  const done = steps.filter((s) => s.done).length;
+  // Round 2 (Alex: "at the front when they first get started"): on Home until the first campaign is live (or every
+  // step is done, whichever comes first); after that it lives in Account only.
+  const firstLive = steps[3].done;
+  return { steps, done, next: steps.find((s) => !s.done)?.step ?? '', onHome: !firstLive && done < steps.length };
 }
 
 /**
@@ -670,6 +797,13 @@ export function homeResults(mine: Mine) {
   };
 }
 
+type NextMeeting = { title: string; day: string; at?: string } | null;
+/** The next booked call of each kind (upcoming = soonest first). Pure. */
+export function nextMeetings(upcoming: ReturnType<typeof buildOurMeetings>['upcoming']): { call: NextMeeting; training: NextMeeting; other: NextMeeting } {
+  const pick = (k: MeetingKind | null) => { const m = upcoming.find((x) => x.kind === k); return m ? { title: m.title, day: m.day, ...(m.at ? { at: m.at } : {}) } : null; };
+  return { call: pick('call'), training: pick('training'), other: pick(null) };
+}
+
 /** Home: "is this working?" in five seconds. */
 export function buildHome(mine: Mine, user: HqUser, now = new Date()) {
   const month = mine.emails.filter((e) => e.fields[EF.dnc] !== true);
@@ -691,6 +825,11 @@ export function buildHome(mine: Mine, user: HqUser, now = new Date()) {
     hello: user.name, client: groupName(mine.group), verdict,
     month: { interested, booked, live, sent30 },
     next: our.upcoming[0] ? { title: our.upcoming[0].title, day: our.upcoming[0].day, at: our.upcoming[0].at } : null,
+    // Round 2: the next booked call of each kind (Talk with Alexander, Sales training); a booked call whose kind the
+    // title does not tell is "other" (kind UNKNOWN), shown as "Next meeting".
+    meetings: nextMeetings(our.upcoming),
+    // Round 2: Getting started on Home while the client is new (buildPathway onHome).
+    pathway: buildPathway(mine),
     lastBooked: latestProspect ? { key: opaque(latestProspect.id), name: val(latestProspect.fields[EF.leadName]) || 'Unknown name', company: val(latestProspect.fields[EF.company]), bookedOn: bookedAt(latestProspect.fields) } : null,
     tasks: { open: tasks.length, top: tasks.slice(0, 3).map((t) => ({ key: t.key, name: t.name, stage: t.stage })) },
     todo: { review, feedback, unread: mine.notifications.length },
@@ -703,13 +842,14 @@ export function buildHome(mine: Mine, user: HqUser, now = new Date()) {
   };
 }
 
-export interface PortalLinks { meeting: string; esp: string; partnership: string; contact?: string }
+/** meeting = "Talk with Alexander", training = "Sales Training with Alexander" (round 2), esp = send.dulcy.io. */
+export interface PortalLinks { meeting: string; esp: string; partnership: string; contact?: string; training?: string }
 /** The shell: client name, which channels to show as active, outside links, badge counts. */
 export function buildSession(mine: Mine, user: HqUser, go: PortalLinks, now = new Date()) {
   return {
     user: { email: user.email, name: user.name, role: 'client' as const }, client: { name: groupName(mine.group) },
     channels: { email: buildEmailResults(mine).active, linkedin: buildLinkedin(mine).active, aiCaller: buildAiCaller(mine).active, directMail: mine.group.some((w) => w.fields['Direct Mail'] === true) },
-    go: { ...go, contact: go.contact || 'scale@dulcy.io' }, badges: { unread: mine.notifications.length, tasks: buildTasks(mine).filter((t) => t.stage === 'open').length, review: mine.allCampaigns.filter((c) => campaignState(c.fields) === 'review').length, feedback: buildFeedback(mine, now.getTime()).missing.length, needs: needsOf(mine, now).count },
+    go: { ...go, contact: go.contact || 'scale@dulcy.io', training: go.training || '' }, badges: { unread: mine.notifications.length, tasks: buildTasks(mine).filter((t) => t.stage === 'open').length, review: mine.allCampaigns.filter((c) => campaignState(c.fields) === 'review').length, feedback: buildFeedback(mine, now.getTime()).missing.length, needs: needsOf(mine, now).count },
   };
 }
 
@@ -754,19 +894,27 @@ export async function onboardingDetail(at: Pick<HqAirtable, 'get'>, mine: Mine) 
   const r = await cachedRead(c.onboarding, () => readOnboarding(at, mine.group), ttl(), PORTAL_CACHE_MS);
   return {
     ready: !!r,
-    fields: ONBOARDING_EDITABLE.map((f) => ({ key: f.key, label: f.label, kind: f.kind, group: f.group, choices: f.choices ?? [], value: r ? txt(r.fields[f.id]) : '' })),
+    // Round 2: every form question, grouped in the form's order; the prospect list (attachments) as file links, read only.
+    fields: [...ONBOARDING_EDITABLE].sort((a, b) => ONBOARDING_GROUPS.indexOf(a.group as never) - ONBOARDING_GROUPS.indexOf(b.group as never))
+      .map((f) => ({ key: f.key, label: f.label, kind: f.kind, group: f.group, choices: f.choices ?? [], value: r && f.kind !== 'files' ? txt(r.fields[f.id]) : '', ...(f.kind === 'files' ? { files: r ? files(r.fields[f.id]) : [] } : {}) })),
   };
 }
 
 const NOT_SET_UP = { status: 404, body: { error: 'Your account is not linked to a client yet. Please contact your Dulcy team.' } };
-const WORDS = ['me', 'overview', 'leads', 'meetings', 'session', 'home', 'email', 'linkedin', 'ai-caller', 'campaigns', 'campaign', 'calendar', 'pipeline', 'lead', 'feedback', 'tasks', 'documents', 'our-meetings', 'billing', 'notifications', 'access', 'onboarding', 'pathway'];
-const KEYED = new Set(['campaign', 'lead']);
+const WORDS = ['me', 'overview', 'leads', 'meetings', 'session', 'home', 'email', 'linkedin', 'ai-caller', 'campaigns', 'campaign', 'calendar', 'pipeline', 'lead', 'feedback', 'tasks', 'documents', 'our-meetings', 'billing', 'notifications', 'access', 'onboarding', 'pathway', 'invoice'];
+const KEYED = new Set(['campaign', 'lead', 'invoice']);
+
+/** Round 2: the query a portal read may carry (the Leads page's filters and pages; Xero for "View receipt"). */
+export interface PortalReadOpts { query?: URLSearchParams; xero?: { get(path: string): Promise<any> } }
+const COLS = new Set<string>(PIPE_COLUMNS.map((c) => c.key));
+/** The Leads filters from the query (bounded). Pure. */
+const pipeFilter = (q?: URLSearchParams): PipeFilter => ({ q: (q?.get('q') ?? '').slice(0, 80), due: q?.get('due') === '1' });
 
 /**
  * GET /hq/api/portal/<word>[/<key>] for a client session. The client is user.clientRec (from the
  * session); nothing in the path or query can change it. Returns the status and the body to send.
  */
-export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: HqUser, sub: string, links: PortalLinks = { meeting: '', esp: '', partnership: '', contact: 'scale@dulcy.io' }, prefs?: NotifyPrefs): Promise<{ status: number; body: unknown }> {
+export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: HqUser, sub: string, links: PortalLinks = { meeting: '', esp: '', partnership: '', contact: 'scale@dulcy.io' }, prefs?: NotifyPrefs, opts: PortalReadOpts = {}): Promise<{ status: number; body: unknown }> {
   if (user.role !== 'client' || !user.clientRec) return { status: 403, body: { error: 'The portal is for client logins.' } };
   const rec = user.clientRec;
   const [, word = '', key = ''] = sub.split('/');
@@ -797,13 +945,28 @@ export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: Hq
     case 'campaigns': { const rows = buildCampaigns(mine); return ok({ campaigns: rows, groups: campaignGroups(rows), readAt: src.readAt }); }
     case 'campaign': { const d = await campaignDetail(at, mine, key); return d ? ok(d) : gone; }
     case 'calendar': return ok({ events: buildCalendar(mine), readAt: src.readAt });
-    case 'pipeline': return ok({ ...buildPipeline(mine), readAt: src.readAt });
+    case 'pipeline': {
+      // Round 2: ?view=meetings (booked meetings), ?col=<column>&offset=N (Show more), ?q= / ?due=1 (filters).
+      const q = opts.query; const filter = pipeFilter(q); const now = Date.now();
+      if (q?.get('view') === 'meetings') return ok({ ...buildPipelineMeetings(mine, now, filter), readAt: src.readAt });
+      const col = q?.get('col') ?? '';
+      if (col) {
+        if (!COLS.has(col)) return { status: 404, body: { error: 'not found' } };
+        const off = Math.max(0, Math.min(100_000, Number(q?.get('offset')) || 0));
+        return ok({ ...pipelineColumn(filterRows(pipelineRows(mine, now), filter), col as PipeColumn, off), readAt: src.readAt });
+      }
+      return ok({ ...buildPipeline(mine, now, filter), readAt: src.readAt });
+    }
+    case 'invoice': {
+      const r = await invoiceLink(mine, key, opts.xero);
+      return r.url ? ok({ url: r.url }) : { status: r.status, body: { error: r.error } };
+    }
     case 'lead': { const l = buildLead(mine, key); return l ? ok({ ...l, choices: { status: CALL_STATUS, deal: DEAL_TYPES, stage: LEAD_STAGES } }) : gone; }
     case 'feedback': return ok({ ...buildFeedback(mine), readAt: src.readAt });
     case 'tasks': return ok({ tasks: buildTasks(mine), readAt: src.readAt });
     case 'documents': return ok({ documents: buildDocuments(mine), readAt: src.readAt });
     case 'our-meetings': return ok({ ...buildOurMeetings(mine), readAt: src.readAt });
-    case 'billing': return ok({ items: buildBilling(mine), readAt: src.readAt });
+    case 'billing': return ok({ items: buildBilling(mine, !!opts.xero), readAt: src.readAt });
     case 'notifications': return ok({ items: buildNotifications(mine), readAt: src.readAt });
     case 'access': return ok(await accessDetail(at, mine));
     case 'onboarding': return ok(await onboardingDetail(at, mine));

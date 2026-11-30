@@ -7,8 +7,10 @@
 //   Leads   "Your leads": one list with stage chips and a Meetings chip, and each lead's page
 //   Account "Your account": rows that open sheets (onboarding, documents, logins, billing, ...)
 // Every older route still lands on the right screen, so an old link or bookmark keeps working.
+// Round 2 (2026-11-30): "Your inboxes" (send.dulcy.io) in the header; the owner's own login sees Dulcy's account and
+// can "View as client" (any active client, read only: a banner, and the screens' write buttons are off).
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, ApiError, onApiBusy } from '../api';
+import { api, ApiError, onApiBusy, portalViewClient, setPortalViewClient } from '../api';
 import { cx, ErrorBox, go, Icon, IconButton, Logo, PageSkeleton, Skeleton, useRoute, useTheme, type ThemeMode } from '../ui';
 import Auth, { type AuthMode } from './Auth';
 import { AiCallerPage, DirectMail, Email, Linkedin } from './Results';
@@ -17,6 +19,7 @@ import { Home } from './Home';
 import { LEAD_CHIPS, LeadPage, Leads, type LeadChip } from './Leads';
 import { OurMeetings, Schedule, Tasks } from './More';
 import { AccountTab, SHEETS, type SheetKey } from './Account';
+import { ReadOnlyCtx } from './kit';
 import type { Session } from './types';
 
 type Tab = 'home' | 'leads' | 'account';
@@ -39,6 +42,8 @@ export default function PortalApp() {
           api<{ staffUrl: string }>('/auth/config').then((c) => window.location.assign(c.staffUrl)).catch(() => setSession(null));
           return;
         }
+        // The owner viewing a client that is no longer active: back to Dulcy's own account.
+        if (e instanceof ApiError && e.status === 404 && portalViewClient()) { setPortalViewClient(''); window.location.reload(); return; }
         if (e instanceof ApiError && e.status === 404) { setError(e.message); setSession(null); return; }
         setSession(null);
       });
@@ -57,7 +62,7 @@ export default function PortalApp() {
     return <Auth mode={AUTH.includes(page as AuthMode) ? (page as AuthMode) : 'login'} onIn={() => { if (AUTH.includes(page as AuthMode)) go('home'); load(); }} />;
   }
   if (AUTH.includes(page as AuthMode)) { go('home'); }
-  const signOut = async () => { try { await api('/auth/logout', { body: {} }); } catch { /* signed out anyway */ } setSession(null); go('login'); };
+  const signOut = async () => { try { await api('/auth/logout', { body: {} }); } catch { /* signed out anyway */ } setPortalViewClient(''); setSession(null); go('login'); };
   const refresh = () => api<Session>('/portal/session').then(setSession).catch(() => undefined);
   const [, a, b] = route;
   const tab = tabOf(page);
@@ -88,17 +93,21 @@ export default function PortalApp() {
   // The Account list stays put while a sheet opens over it; a Leads chip change keeps the list loaded.
   const viewKey = tab === 'account' ? 'account' : page === 'leads' || page === 'pipeline' || page === 'meetings' || page === 'feedback' ? 'leads' : `${page}/${a ?? ''}`;
   const needs = session.badges.needs ?? 0;
+  const ro = !!session.viewer?.readOnly;
   return (
+    <ReadOnlyCtx.Provider value={ro}>
     <div className="min-h-dvh">
       <TopProgress />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:shadow-pop">Skip to content</a>
       <Header session={session} tab={tab} needs={needs} />
+      {session.viewer && <ViewerBar session={session} />}
       <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 md:pb-14 md:pt-8 lg:px-10">
         <div key={viewKey} className="anim-in">{body}</div>
         <Contact email={session.go.contact || 'scale@dulcy.io'} />
       </main>
       <BottomBar tab={tab} needs={needs} />
     </div>
+    </ReadOnlyCtx.Provider>
   );
 }
 
@@ -129,6 +138,13 @@ function Header({ session, tab, needs }: { session: Session; tab: Tab; needs: nu
           ))}
         </nav>
         <div className="ml-auto flex shrink-0 items-center">
+          {/* Round 2 (Alex: "a lot of our clients use the ESP"): the sending inboxes, one tap from every screen. */}
+          {session.go.esp && (
+            <a href={session.go.esp} target="_blank" rel="noopener noreferrer" aria-label="Your inboxes (send.dulcy.io, opens in a new tab)" title="Your inboxes (send.dulcy.io)"
+              className="mr-1 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2.5 text-sm font-semibold text-fg-2 hover:bg-hover hover:text-fg">
+              <Icon name="inbox" size={19} /><span className="hidden sm:inline">Your inboxes</span><Icon name="external" size={13} className="hidden text-faint sm:block" />
+            </a>
+          )}
           <span className="relative">
             <IconButton icon="bell" label={session.badges.unread ? `Notifications: ${session.badges.unread} new` : 'Notifications'} onClick={() => go('account/notifications')} />
             {!!session.badges.unread && <span aria-hidden="true" className="pointer-events-none absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-accent ring-2 ring-bg" />}
@@ -137,6 +153,29 @@ function Header({ session, tab, needs }: { session: Session; tab: Tab; needs: nu
         </div>
       </div>
     </header>
+  );
+}
+
+/**
+ * Owner only (round 2): which client's portal this is, and "View as client" (any active client). Another client's portal
+ * is read only: the server refuses writes and the screens turn their write buttons off.
+ */
+function ViewerBar({ session }: { session: Session }) {
+  const v = session.viewer!;
+  const pick = (key: string) => { setPortalViewClient(key === v.own ? '' : key); go('home'); window.location.reload(); };
+  return (
+    <div className={cx('border-b border-line', v.readOnly ? 'bg-warn-soft' : 'bg-sunken')}>
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm sm:px-6 lg:px-10">
+        <span className="font-medium text-fg-2">{v.readOnly ? <>Viewing <b className="text-fg">{session.client.name}</b> as they see it. Read only.</> : 'Your own Dulcy account.'}</span>
+        <label className="ml-auto flex items-center gap-2 text-fg-2">
+          <span>View as client</span>
+          <select aria-label="View as client" value={v.current} onChange={(e) => pick(e.target.value)} className="min-h-9 max-w-[12rem] rounded-lg border border-line-strong bg-surface px-2 text-sm text-fg">
+            {v.clients.map((c) => <option key={c.key} value={c.key}>{c.key === v.own ? `${c.name} (yours)` : c.name}</option>)}
+          </select>
+        </label>
+        {v.readOnly && <button onClick={() => pick(v.own)} className="min-h-9 rounded-lg px-2 font-semibold text-accent-ink hover:bg-hover">Back to Dulcy</button>}
+      </div>
+    </div>
   );
 }
 

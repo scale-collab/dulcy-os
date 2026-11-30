@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { Button, Card, cx, Empty, ErrorBox, go, Icon, Markdown, Pill, Progress, SectionHeader, Skeleton } from '../ui';
-import { BackTo, Done, Field, Files, inputCls, money, niceDate, Page, TextArea, Updated, useLoad } from './kit';
+import { BackTo, Done, Field, Files, inputCls, money, niceDate, Page, TextArea, Updated, useLoad, useReadOnly } from './kit';
 import type { Bill, Doc, Note, OnbField, OurMeeting, Session, Task } from './types';
 import { NotifyPrefsList } from '../notifyPrefs';
 
@@ -14,7 +14,7 @@ export function OurMeetings() {
   return (
     <>
     <BackTo tab="home" />
-    <Page title="Calls with Dulcy" sub="Our calls with you: summaries and recordings." right={<Button icon="calendar" onClick={() => go('schedule')}>Book a call</Button>} state={s}>
+    <Page title="Calls with Dulcy" sub="Our calls with you: summaries and recordings." right={<Button icon="calendar" onClick={() => go('schedule')}>Book a call</Button>} state={s} loading="Loading your calls…">
       {(d) => (
         <div className="space-y-6">
           {d.upcoming.length > 0 && <section><SectionHeader title="Coming up" icon="calendar" /><div className="space-y-3">{d.upcoming.map((m) => <MeetingCard key={m.key} m={m} />)}</div></section>}
@@ -47,20 +47,28 @@ function MeetingCard({ m }: { m: OurMeeting }) {
   );
 }
 
+/** Round 2: the two kinds of call clients book with Alex (Talk with Alexander, Sales training), each its own page. */
 export function Schedule({ session }: { session: Session }) {
-  const url = session.go.meeting;
+  const links = [
+    { title: 'Call with Alexander', sub: 'Strategy, results and anything about your campaigns.', href: session.go.meeting },
+    { title: 'Sales training', sub: 'Sales training with Alexander for you and your team.', href: session.go.training ?? '' },
+  ].filter((x) => x.href);
   return (
     <div>
       <BackTo tab="home" />
       <h1 className="mb-1 text-[26px] font-bold leading-tight tracking-tight text-fg sm:text-[28px]">Book a call with us</h1>
       <p className="mb-6 text-[15px] text-muted">Pick a time that suits you. The booking page opens in a new tab.</p>
-      <Card className="max-w-xl">
-        {url ? (
-          <Empty icon="calendar" tone="good" title="Book time with your Dulcy team">
-            <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-accent px-5 font-semibold text-accent-fg shadow-card hover:bg-accent-hover"><Icon name="calendar" size={18} />Open the booking page<Icon name="external" size={15} /></a>
-          </Empty>
-        ) : <Empty icon="calendar" title="Booking page coming soon" sub="For now, reply to any email from your Dulcy team and we will find a time." />}
-      </Card>
+      {!links.length ? <Card className="max-w-xl"><Empty icon="calendar" title="Booking page coming soon" sub="For now, reply to any email from your Dulcy team and we will find a time." /></Card> : (
+        <div className="grid max-w-3xl gap-3 sm:grid-cols-2">
+          {links.map((x) => (
+            <Card key={x.title} className="flex flex-col">
+              <div className="font-semibold text-fg">{x.title}</div>
+              <p className="mt-1 flex-1 text-sm text-muted">{x.sub}</p>
+              <a href={x.href} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent px-4 font-semibold text-accent-fg shadow-card hover:bg-accent-hover"><Icon name="calendar" size={17} />Book<Icon name="external" size={14} /></a>
+            </Card>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -68,6 +76,7 @@ export function Schedule({ session }: { session: Session }) {
 /* ---------- Tasks & onboarding ---------- */
 export function Tasks({ onChange }: { onChange?: () => void }) {
   const s = useLoad<{ tasks: Task[]; readAt: string }>('/portal/tasks');
+  const ro = useReadOnly();
   const [busy, setBusy] = useState(''); const [error, setError] = useState('');
   const done = async (t: Task) => {
     setBusy(t.key); setError('');
@@ -77,7 +86,7 @@ export function Tasks({ onChange }: { onChange?: () => void }) {
   return (
     <>
     <BackTo tab="home" />
-    <Page title="Tasks for you" sub="What we need from you. When you finish one, mark it done here." state={s}>
+    <Page title="Tasks for you" sub="What we need from you. When you finish one, mark it done here." state={s} loading="Loading your tasks…">
       {(d) => {
         const open = d.tasks.filter((t) => t.stage !== 'done'); const closed = d.tasks.filter((t) => t.stage === 'done');
         return (
@@ -93,7 +102,7 @@ export function Tasks({ onChange }: { onChange?: () => void }) {
                         {t.details && <div className="mt-1 text-[15px]"><Markdown text={t.details} /></div>}
                         <Files files={t.files} />
                       </div>
-                      <Button tone="accent" icon="check" disabled={busy === t.key} onClick={() => done(t)} className="w-full sm:w-auto">{busy === t.key ? 'Saving…' : 'Mark done'}</Button>
+                      <Button tone="accent" icon="check" disabled={busy === t.key || ro} onClick={() => done(t)} className="w-full sm:w-auto">{busy === t.key ? 'Saving…' : 'Mark done'}</Button>
                     </div>
                   </Card>
                 ))}
@@ -116,19 +125,20 @@ export function Tasks({ onChange }: { onChange?: () => void }) {
 
 export function Onboarding() {
   const s = useLoad<{ ready: boolean; fields: OnbField[] }>('/portal/onboarding');
+  const ro = useReadOnly();
   const [edit, setEdit] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [saved, setSaved] = useState(false);
   const groups = useMemo(() => { const m = new Map<string, OnbField[]>(); for (const f of s.d?.fields ?? []) m.set(f.group, [...(m.get(f.group) ?? []), f]); return [...m.entries()]; }, [s.d]);
   const save = async (e: FormEvent) => {
     e.preventDefault(); if (!edit || !s.d) return;
-    const values = Object.fromEntries(Object.entries(edit).filter(([k, v]) => s.d!.fields.find((f) => f.key === k)?.value !== v));
+    const values = Object.fromEntries(Object.entries(edit).filter(([k, v]) => { const f = s.d!.fields.find((x) => x.key === k); return !!f && f.kind !== 'files' && f.value !== v; }));
     setBusy(true); setError('');
     try { await api('/portal/onboarding', { body: { values } }); s.setD({ ...s.d, fields: s.d.fields.map((f) => ({ ...f, value: edit[f.key] ?? f.value })) }); setEdit(null); setSaved(true); }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Page title="Onboarding answers" sub="Your company, offer and ideal clients: what we build your campaigns from. Keep it up to date." state={s}
-      right={s.d?.ready && !edit ? <Button icon="pen" onClick={() => { setSaved(false); setEdit(Object.fromEntries(s.d!.fields.map((f) => [f.key, f.value]))); }}>Edit answers</Button> : undefined}>
+    <Page title="Onboarding answers" sub="Your company, offer and ideal clients: what we build your campaigns from. Keep it up to date." state={s} loading="Loading your answers…"
+      right={s.d?.ready && !edit && !ro ? <Button icon="pen" onClick={() => { setSaved(false); setEdit(Object.fromEntries(s.d!.fields.map((f) => [f.key, f.value]))); }}>Edit answers</Button> : undefined}>
       {(d) => !d.ready ? <Card><Empty icon="file" title="Your onboarding form is not set up yet" sub="Your Dulcy team will add it. Then your answers show up here and you can update them." /></Card> : (
         <form onSubmit={save} className="space-y-6">
           {saved && <div role="status" className="rounded-xl border border-good/40 bg-good-soft px-4 py-3 text-sm font-medium text-good">Saved. Thank you!</div>}
@@ -136,7 +146,11 @@ export function Onboarding() {
             <Card key={g}>
               <SectionHeader title={g} />
               <div className="space-y-4">
-                {fields.map((f) => edit ? (
+                {fields.map((f) => f.kind === 'files' ? (
+                  <div key={f.key}><div className="text-sm font-medium text-muted">{f.label}</div>{f.files?.length ? <Files files={f.files} /> : <div className="mt-0.5 text-[15px] text-faint">No file yet. Share one in Documents.</div>}</div>
+                ) : edit && f.kind === 'multi' ? (
+                  <Multi key={f.key} f={f} value={edit[f.key] ?? ''} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
+                ) : edit ? (
                   <Field key={f.key} label={f.label}>
                     {f.kind === 'long' ? <TextArea value={edit[f.key] ?? ''} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
                       : f.kind === 'select' ? (
@@ -164,12 +178,30 @@ export function Onboarding() {
   );
 }
 
+/** Several choices (an Airtable multiple select), sent as "a, b". */
+function Multi({ f, value, onChange }: { f: OnbField; value: string; onChange: (v: string) => void }) {
+  const picked = value.split(/\s*,\s*/).filter(Boolean);
+  const flip = (c: string) => onChange((picked.includes(c) ? picked.filter((x) => x !== c) : [...picked, c]).join(', '));
+  return (
+    <fieldset>
+      <legend className="text-sm font-medium text-fg-2">{f.label}</legend>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {f.choices.map((c) => (
+          <button type="button" key={c} role="checkbox" aria-checked={picked.includes(c)} onClick={() => flip(c)}
+            className={cx('min-h-9 rounded-full border px-3 text-sm transition', picked.includes(c) ? 'border-accent bg-accent-soft font-semibold text-accent-ink' : 'border-line-strong bg-surface text-fg-2 hover:bg-hover')}>{c}</button>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 export function Pathway() {
-  const s = useLoad<{ steps: { step: string; done: boolean }[]; done: number }>('/portal/pathway');
+  const s = useLoad<{ steps: { step: string; done: boolean }[]; done: number; next?: string }>('/portal/pathway');
   return (
     <Page title="Getting started" sub="The road from signing up to your first meetings." state={s}>
       {(d) => (
         <Card className="max-w-2xl">
+          {d.next && <p className="mb-3 text-[15px] text-fg-2">Next: <span className="font-semibold text-fg">{d.next}</span></p>}
           <Progress done={d.done} total={d.steps.length} />
           <ol className="mt-5 space-y-1">
             {d.steps.map((x, i) => (
@@ -231,6 +263,7 @@ function Uploads() {
 
 export function Documents() {
   const s = useLoad<{ documents: Doc[]; readAt: string }>('/portal/documents');
+  const ro = useReadOnly();
   const [who, setWho] = useState<'all' | 'dulcy' | 'you'>('all');
   return (
     <Page title="Documents" sub="Scripts, decks, case studies and everything else we share with each other." state={s}>
@@ -255,7 +288,7 @@ export function Documents() {
                 ))}
               </div>
             )}
-            <Uploads />
+            {!ro && <Uploads />}
             <Updated at={d.readAt} />
           </div>
         );
@@ -292,10 +325,31 @@ export function Access() {
 }
 
 /* ---------- Billing ---------- */
+/**
+ * Round 2 (Alex: "a little staple of proof of payment"): every invoice has "View receipt": it opens Xero's online copy
+ * when the invoice has one (Client Invoices → Xero Invoice ID), else it is greyed out with "not available".
+ */
+function Receipt({ b }: { b: Bill }) {
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  if (b.view !== 'invoice') return <span className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-line px-2.5 text-xs font-medium text-faint" title="Not available for this invoice yet"><Icon name="file" size={13} />Receipt not available</span>;
+  const open = async () => {
+    // A tab opened now (before the answer), so the browser does not block it.
+    const w = window.open('', '_blank');
+    setBusy(true); setError('');
+    try { const r = await api<{ url: string }>(`/portal/invoice/${b.key}`); if (w) { w.opener = null; w.location.href = r.url; } else window.location.href = r.url; }
+    catch (e) { w?.close(); setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <button onClick={open} disabled={busy} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-line-strong bg-surface px-2.5 text-xs font-semibold text-accent-ink hover:bg-hover disabled:opacity-50"><Icon name="file" size={13} />{busy ? 'Opening…' : 'View receipt'}</button>
+      {error && <span role="alert" className="max-w-[14rem] text-right text-xs text-bad">{error}</span>}
+    </span>
+  );
+}
 export function Billing() {
   const s = useLoad<{ items: Bill[]; readAt: string }>('/portal/billing');
   return (
-    <Page title="Billing" sub="Your invoices and payments." state={s}>
+    <Page title="Billing" sub="Your invoices and payments." state={s} loading="Loading your invoices…">
       {(d) => !d.items.length ? <Card><Empty icon="dollar" title="No invoices yet" /></Card> : (
         <>
           <Card className="divide-y divide-line p-0">
@@ -306,7 +360,7 @@ export function Billing() {
                   <div className="font-semibold text-fg">{b.number || 'Invoice'}</div>
                   <div className="text-sm text-muted">{niceDate(b.day)}{b.from && b.to ? ` · for ${niceDate(b.from)} to ${niceDate(b.to)}` : ''}</div>
                 </div>
-                <div className="shrink-0 text-right"><div className="tabular font-semibold text-fg">{money(b.amount, b.currency)}</div><Pill tone={b.state === 'Paid' ? 'good' : b.state === 'Cancelled' ? 'plain' : 'warn'}>{b.state}</Pill></div>
+                <div className="flex shrink-0 flex-col items-end gap-1 text-right"><div className="tabular font-semibold text-fg">{money(b.amount, b.currency)}</div><Pill tone={b.state === 'Paid' ? 'good' : b.state === 'Cancelled' ? 'plain' : 'warn'}>{b.state}</Pill><Receipt b={b} /></div>
               </div>
             ))}
           </Card>
@@ -328,7 +382,7 @@ export function Notifications({ onChange }: { onChange: () => void }) {
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Page title="Notifications" sub="What's new: tasks, leads, campaigns and meetings." state={s}
+    <Page title="Notifications" sub="What's new: tasks, leads, campaigns and meetings." state={s} loading="Loading your notifications…"
       right={s.d?.items.length ? <Button icon="check" disabled={busy} onClick={dismiss}>{busy ? 'Clearing…' : 'Dismiss all'}</Button> : undefined}>
       {(d) => (
         <div className="space-y-3">
