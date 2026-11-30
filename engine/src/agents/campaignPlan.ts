@@ -152,6 +152,11 @@ const STEPS: Record<string, { after: string }> = {
   filters: { after: 'leadlist.filters' }, sample: { after: 'leadlist.sample' }, expand: { after: 'leadlist.expand' }, contacts_sample: { after: 'leadlist.contacts' },
   contacts: { after: 'leadlist.contacts' }, verify: { after: 'leadlist.verify' }, enrich: { after: 'leadlist.skipenrich' }, enrich_prompt: { after: 'leadlist.enrichprompt' }, enrich_run: { after: 'leadlist.enrich' }, qa: { after: 'leadlist.qa' },
 };
+/** The plan state that waits for a lead list job of this kind (verify for leadlist.verify …); undefined for others. Pure. */
+export function planStateAfter(kind: string): string | undefined {
+  const order = ['qa', 'enrich_run', 'enrich_prompt', 'enrich', 'verify', 'contacts', 'expand', 'sample', 'filters'];
+  return order.find((st) => STEPS[st]?.after === kind);
+}
 interface PlanRowX extends PlanRow { decision2_rec: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
 
 /**

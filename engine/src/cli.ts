@@ -462,6 +462,29 @@ async function main() {
       const r = (await db.query(`UPDATE campaign_plans SET state='planning', plan_round=plan_round+1, plan_error=NULL, updated_at=now() WHERE id=$1 AND state IN ('stuck','planning') RETURNING plan_round`, [id])).rows[0];
       if (r) await (await import('./instant/afterJob.js')).planWork(db, cfg); // Atlas starts now
       console.log(r ? `Plan ${id}: planning again (round ${r.plan_round}) now.` : `Plan ${id} is not stuck.`);
+    } else if (cmd === 'campaign-plan-continue') {
+      // A plan stuck at a lead list step (a step needed review, then was fixed and pressed again) carries on from the list's
+      // last finished step; a copy job that ended without copy (needs review / failed) is written again in a new round
+      // (two Claude calls). 2026-11-30: plan 5 (Dulcy manufacturers test).
+      const id = Number(args[0]); if (!id) throw new Error('usage: campaign-plan-continue <plan id>');
+      const p = (await db.query(`SELECT id, state, lead_list_rec, copy_state, copy_round FROM campaign_plans WHERE id=$1`, [id])).rows[0];
+      if (!p) throw new Error(`plan ${id} not found`);
+      const said: string[] = [];
+      if (p.state === 'stuck' && p.lead_list_rec) {
+        const last = (await db.query(`SELECT j.kind, j.status FROM airtable_jobs a JOIN jobs j ON j.id=a.job_id WHERE a.record_id=$1 ORDER BY j.id DESC LIMIT 1`, [p.lead_list_rec])).rows[0];
+        const { planStateAfter } = await import('./agents/campaignPlan.js');
+        const st = last && last.status === 'succeeded' ? planStateAfter(String(last.kind)) : undefined;
+        if (st) { await db.query(`UPDATE campaign_plans SET state=$2, plan_error=NULL, updated_at=now() WHERE id=$1 AND state='stuck'`, [id, st]); said.push(`back at "${st}" (the list's last step ${last.kind} finished)`); }
+        else said.push(`left stuck: the list's last step is ${last ? `${last.kind} ${last.status}` : 'unknown'}; press it again on the Lead List first`);
+      }
+      const cj = (await db.query(`SELECT status FROM jobs WHERE request_id=$1`, [`scribe-copy:${id}:${p.copy_round}`])).rows[0];
+      if (p.copy_state === 'queued' && cj && ['needs_review', 'failed', 'cancelled'].includes(cj.status)) {
+        await db.query(`UPDATE campaign_plans SET copy_round=copy_round+1, updated_at=now() WHERE id=$1`, [id]);
+        said.push(`copy written again (round ${Number(p.copy_round) + 1}; the last copy job was ${cj.status})`);
+      }
+      await (await import('./instant/afterJob.js')).planWork(db, cfg);
+      await (await import('./instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `plan ${id} continued` });
+      console.log(`Plan ${id}: ${said.join('; ') || 'nothing to change'}.`);
     } else if (cmd === 'campaign-plan-resume') {
       // A plan stuck AFTER client approval (e.g. "build failed: 105 senders…") goes back to the inbox step: the engine picks
       // the inboxes again (inboxTarget, the old Campaign Center's cap) and presses Build Campaign. No re-planning, no new copy.
