@@ -147,6 +147,11 @@ export class JobContext {
     }
   }
 
+  /** Check the caps for several paid calls at once, before the first (so calls made in parallel cannot race past them). */
+  async checkCredits(provider: string, units: number): Promise<void> {
+    await this.checkCaps(provider, units);
+  }
+
   private async checkCaps(provider: string, units: number): Promise<void> {
     if (units <= 0) return;
     if ((this.cfg.capFreeProviders ?? []).includes(provider.toLowerCase())) return; // no cap (the list size is the limit)

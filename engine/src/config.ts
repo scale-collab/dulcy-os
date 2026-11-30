@@ -312,6 +312,19 @@ export interface Config {
   /** Single mode: calls at once (LEADMAGIC_CONCURRENCY, default 40) and per minute (LEADMAGIC_PER_MIN, default 250). */
   leadMagicConcurrency: number;
   leadMagicPerMin: number;
+  /** A direct contact that already has an email MillionVerifier could not confirm goes to LeadMagic's Email Validation
+   *  (verifier-only), not the finder (LEADMAGIC_VALIDATE_EXISTING, default on; 0 = finder for everyone, as before). */
+  leadMagicValidateExisting: boolean;
+  /** Bulk mode: people per job (LEADMAGIC_BULK_BATCH, default 250) and jobs submitted / read at once (LEADMAGIC_BULK_PARALLEL, default 4). */
+  leadMagicBulkBatch: number;
+  leadMagicBulkParallel: number;
+  /** Bulk mode: how often running jobs are read (LEADMAGIC_POLL_MS, default 30 s; free). */
+  leadMagicPollMs: number;
+  /** Bulk mode: a job at LEADMAGIC_STALL_PCT (95) % with no new row for LEADMAGIC_STALL_MIN (15) min, or anything still
+   *  running LEADMAGIC_MAX_WAIT_MIN (120) min after the first submit, is not waited on: its pending people are left out unverified. */
+  leadMagicStallPct: number;
+  leadMagicStallMin: number;
+  leadMagicMaxWaitMin: number;
   /** How often a waiting verification job checks MillionVerifier again. */
   verifyPollMs: number;
   /** A MillionVerifier file at or above this percent (MV_STALL_PCT, default 95) ... */
@@ -698,6 +711,13 @@ export function loadConfig(env = process.env): Config {
     leadMagicMode: (env.LEADMAGIC_MODE || 'single').toLowerCase() === 'bulk' ? 'bulk' : 'single',
     leadMagicConcurrency: Math.max(1, Math.min(100, num('LEADMAGIC_CONCURRENCY', 40, env))),
     leadMagicPerMin: Math.max(1, Math.min(300, num('LEADMAGIC_PER_MIN', 250, env))),
+    leadMagicValidateExisting: !['0', 'false', 'no', 'off'].includes(String(env.LEADMAGIC_VALIDATE_EXISTING ?? '').trim().toLowerCase()),
+    leadMagicBulkBatch: Math.max(10, Math.min(5000, num('LEADMAGIC_BULK_BATCH', 250, env))),
+    leadMagicBulkParallel: Math.max(1, Math.min(10, num('LEADMAGIC_BULK_PARALLEL', 4, env))),
+    leadMagicPollMs: Math.max(1, num('LEADMAGIC_POLL_MS', 30_000, env)),
+    leadMagicStallPct: Math.max(50, Math.min(100, num('LEADMAGIC_STALL_PCT', 95, env))),
+    leadMagicStallMin: Math.max(1, num('LEADMAGIC_STALL_MIN', 15, env)),
+    leadMagicMaxWaitMin: Math.max(1, num('LEADMAGIC_MAX_WAIT_MIN', 120, env)),
     verifyPollMs: num('VERIFY_POLL_MS', 2 * 60_000, env),
     mvStallPct: Math.max(50, Math.min(100, num('MV_STALL_PCT', 95, env))),
     mvStallMin: Math.max(1, num('MV_STALL_MIN', 30, env)),

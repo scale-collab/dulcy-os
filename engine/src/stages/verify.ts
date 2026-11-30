@@ -21,11 +21,12 @@
 // written, plus an optional side-by-side comparison with the old workflow's counts.
 import { createHash } from 'node:crypto';
 import type { Stage } from './index.js';
-import { NeedsReviewError, PermanentError, WaitError } from '../errors.js';
-import { statusBlock, timing } from '../leadlist/timing.js';
+import { NeedsReviewError, PermanentError, RetryableError, WaitError } from '../errors.js';
+import { n, statusBlock, timing } from '../leadlist/timing.js';
 import { createMvClient, type MvClient } from '../providers/millionverifier.js';
 import { createLeadMagicClient } from '../providers/leadmagic.js';
-import { leadMagicCandidates, mapLeadMagicRow, findAllSingle, type LmCandidate, type LmResult } from '../verify/leadmagic.js';
+import { leadMagicCandidates, findAllSingle, productOf, LM_COST, type LmCandidate, type LmResult } from '../verify/leadmagic.js';
+import { LATE_REASONS, batchUnits, bulkRow, closeJob as closeLmJob, collectJob, findJobByName, idemKey, listLmJobs, lmLeftOutLine, planBatches, runPool, saveJob as saveLmJob, saveResults as saveLmResults, waitDecision } from '../verify/lmBulk.js';
 import { createSheetsClient } from '../providers/google.js';
 import { sheetIdFrom, loadSheetRows, type SheetSource } from '../sources/sheet.js';
 import {
@@ -348,37 +349,54 @@ export const verifyStage: Stage = async (ctx) => {
     }
   }
 
-  // LeadMagic fallback (after MillionVerifier; direct contacts only; each person once).
+  // LeadMagic fallback (after MillionVerifier; direct contacts only; each person once). People with an email go to
+  // Email Validation (verifier-only), the rest to the Email Finder (verify/leadmagic.ts). Bulk mode: verify/lmBulk.ts.
   let lmCands: LmCandidate[] = [];
-  let lmKnown: LmResult[] = [];
-  let lmInfo: { candidates: number; alreadyLookedUp: number; sent: number; recovered: number; jobId?: string; wouldSpend?: number; mode?: string } | undefined;
+  let lmKnown: (LmResult & { product?: string | null })[] = [];
+  let lmInfo: {
+    candidates: number; alreadyLookedUp: number; sent: number; recovered: number; jobId?: string; wouldSpend?: number; mode?: string;
+    validate?: number; find?: number; jobs?: number; leftOut?: number; waitedMin?: number;
+  } | undefined;
   if (input.leadMagic && opts.includeDirect && !input.diagnose) {
-    lmCands = await ctx.step('lm-candidates', async () => leadMagicCandidates(set, results));
+    lmCands = await ctx.step('lm-candidates', async () => leadMagicCandidates(set, results, { validateExisting: ctx.cfg.leadMagicValidateExisting }));
     const keys = lmCands.map((c) => c.key);
-    const before = await ctx.step('lm-known', async () => (await ctx.db.query(`SELECT key FROM lead_lm_results WHERE list_id=$1 AND key = ANY($2::text[])`, [ctx.job.record_id, keys])).rows.map((x) => x.key as string));
-    const done = new Set(before);
-    const todo = lmCands.filter((c) => !done.has(c.key));
-    lmInfo = { candidates: lmCands.length, alreadyLookedUp: before.length, sent: 0, recovered: 0 };
+    const keySet = new Set(keys);
+    // Who already has an answer, and who was already submitted to a LeadMagic job that has not answered yet (never
+    // submitted again). A bulk job an older engine started inside this same Verify job is adopted first.
+    const pre = await ctx.step('lm-known2', async () => {
+      const legacy = (await ctx.db.query(`SELECT step_key, output FROM steps WHERE job_id=$1 AND step_key IN ('lm-submit','lm-known') AND status='done'`, [ctx.job.id])).rows;
+      const oldJob = String(legacy.find((x) => x.step_key === 'lm-submit')?.output ?? '').trim();
+      if (oldJob) {
+        const oldKnown = new Set(((legacy.find((x) => x.step_key === 'lm-known')?.output ?? []) as string[]));
+        await saveLmJob(ctx.db, ctx.job.record_id, oldJob, 'email_finder', lmCands.filter((c) => !oldKnown.has(c.key)).map((c) => c.key));
+      }
+      const known = (await ctx.db.query(`SELECT key FROM lead_lm_results WHERE list_id=$1 AND key = ANY($2::text[])`, [ctx.job.record_id, keys])).rows.map((x) => x.key as string);
+      const knownSet = new Set(known);
+      const submitted = [...new Set((await listLmJobs(ctx.db, ctx.job.record_id)).flatMap((j) => j.keys))].filter((k) => keySet.has(k) && !knownSet.has(k));
+      return { known, submitted };
+    });
+    const skip = new Set([...pre.known, ...pre.submitted]);
+    const todo = lmCands.filter((c) => !skip.has(c.key));
+    const nVal = todo.filter((c) => productOf(c) === 'email_validation').length;
+    lmInfo = { candidates: lmCands.length, alreadyLookedUp: pre.known.length, sent: 0, recovered: 0, validate: nVal, find: todo.length - nVal };
+    const byKey = new Map(lmCands.map((c) => [c.key, c]));
+    const lm = createLeadMagicClient({ apiKey: ctx.cfg.leadMagicApiKey, baseUrl: ctx.cfg.leadMagicBaseUrl, timeoutMs: ctx.cfg.leadMagicMode === 'single' ? 60_000 : undefined });
     if (todo.length && ctx.dryRun) lmInfo.wouldSpend = todo.length;
     else if (todo.length && ctx.cfg.leadMagicMode === 'single') {
       // One call per person, many at once, near the per-minute limit (bulk ran at ~19 rows/min, ticket T-1619).
-      const lm = createLeadMagicClient({ apiKey: ctx.cfg.leadMagicApiKey, baseUrl: ctx.cfg.leadMagicBaseUrl, timeoutMs: 60_000 });
-      const save = (list: LmResult[]) => list.length ? ctx.db.query(
-        `INSERT INTO lead_lm_results (list_id, key, verdict, email, detail, job_id)
-         SELECT $1, k, v, e, d, $2 FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]) AS u(k, v, e, d) ON CONFLICT DO NOTHING`,
-        [ctx.job.record_id, 'single', list.map((x) => x.key), list.map((x) => x.verdict), list.map((x) => x.email), list.map((x) => x.detail)]) : Promise.resolve();
+      const save = (list: LmResult[]) => saveLmResults(ctx.db, ctx.job.record_id, 'single', list);
       const CHUNK = 500;
       for (let i = 0; i < todo.length; i += CHUNK) {
         const part = todo.slice(i, i + CHUNK);
         const ck = createHash('sha256').update(part.map((c) => c.key).sort().join('\n')).digest('hex').slice(0, 16);
         await ctx.step(`lm-single:${ck}`, () => ctx.paid({
-          scope: 'record', provider: 'leadmagic', callKey: `finder1:${ck}`, units: part.length,
+          scope: 'record', provider: 'leadmagic', callKey: `finder1:${ck}`, units: part.reduce((s, c) => s + LM_COST[productOf(c)], 0),
           run: async () => {
             // After a restart, people already answered are not paid for again.
             const saved = new Set((await ctx.db.query(`SELECT key FROM lead_lm_results WHERE list_id=$1 AND key = ANY($2::text[])`, [ctx.job.record_id, part.map((c) => c.key)])).rows.map((x) => x.key as string));
             const rest = part.filter((c) => !saved.has(c.key));
             try {
-              const got = await findAllSingle(rest, (b) => lm.findOne(b), { concurrency: ctx.cfg.leadMagicConcurrency, perMin: ctx.cfg.leadMagicPerMin, isFatal: (e) => e instanceof PermanentError || e instanceof NeedsReviewError });
+              const got = await findAllSingle(rest, (c) => (productOf(c) === 'email_validation' ? lm.validateOne(String(c.email)) : lm.findOne(c.body)), { concurrency: ctx.cfg.leadMagicConcurrency, perMin: ctx.cfg.leadMagicPerMin, isFatal: (e) => e instanceof PermanentError || e instanceof NeedsReviewError });
               await save(got);
               return { looked: got.length, good: got.filter((x) => x.verdict === 'Good').length };
             } catch (e) { await save(((e as any)?.partial ?? []) as LmResult[]); throw e; }
@@ -388,57 +406,91 @@ export const verifyStage: Stage = async (ctx) => {
         lmInfo.sent += part.length;
       }
       lmInfo.mode = 'single';
-    } else if (todo.length) {
-      const lm = createLeadMagicClient({ apiKey: ctx.cfg.leadMagicApiKey, baseUrl: ctx.cfg.leadMagicBaseUrl });
-      const key = createHash('sha256').update(todo.map((c) => c.key).sort().join('\n')).digest('hex').slice(0, 16);
-      const jobId = await ctx.step('lm-submit', () => ctx.paid({
-        scope: 'record', provider: 'leadmagic', callKey: `finder:${key}`, units: todo.length,
-        run: () => lm.submitFinder(todo.map((c) => c.body), jobName(input.name, ctx.job.record_id, key)),
-        dryRunResult: () => '',
-      }));
-      lmInfo.jobId = jobId; lmInfo.sent = todo.length;
-      const startedAt = await ctx.step(`lm-started:${jobId}`, async () => Date.now());
-      await ctx.step('lm-poll', async () => {
-        const j = await lm.job(jobId);
-        if (['failed', 'canceled', 'cancelled', 'paused'].includes(j.status)) throw new NeedsReviewError(`LeadMagic job ${jobId} is "${j.status}"; check it in LeadMagic. Not resubmitted.`);
-        if (j.status !== 'completed' || (j.total > 0 && j.processed < j.total)) {
-          if (Date.now() - startedAt > LM_MAX_WAIT_MS) throw new NeedsReviewError(`LeadMagic job ${jobId} still "${j.status}" after 3 hours`);
-          throw new WaitError(statusBlock('Finding missing emails (LeadMagic)', [
-            ['Status', String(j.status)],
-            ['Progress', `${Number(j.processed) || 0} of ${Number(j.total || todo.length)} people`],
-            ['Time', timing(startedAt, Number(j.processed) || 0, Number(j.total || todo.length))],
-            ['Job', String(jobId)],
-          ]), ctx.cfg.verifyPollMs);
-        }
-        return j;
-      });
-      await ctx.step('lm-results', async () => {
-        const rows: any[] = [];
-        for (let offset = 0; offset < todo.length; offset += 200) {
-          const page = await lm.results(jobId, offset);
-          rows.push(...page);
-          if (page.length < 200) break;
-        }
-        // Match by what was asked (name + domain), else by row position.
-        const byKey = new Map(todo.map((c) => [c.key, c]));
-        const got = new Map<string, LmResult>();
-        for (const r of rows) {
-          const i = r?.lm_input;
-          const k = i && typeof i === 'object' ? [i.first_name, i.last_name, i.domain].map((v) => String(v ?? '').trim()).join('|').toLowerCase() : '';
-          const c = (k && byKey.get(k)) || todo[Number(r?.row_index)];
-          if (c && !got.has(c.key)) got.set(c.key, mapLeadMagicRow(c, r));
-        }
-        // No answer for a person: Risky, never retried automatically.
-        for (const c of todo) if (!got.has(c.key)) got.set(c.key, { key: c.key, verdict: 'Risky', email: '', detail: 'provider_outcome_unknown' });
-        const list = [...got.values()];
-        await ctx.db.query(
-          `INSERT INTO lead_lm_results (list_id, key, verdict, email, detail, job_id)
-           SELECT $1, k, v, e, d, $2 FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]) AS u(k, v, e, d) ON CONFLICT DO NOTHING`,
-          [ctx.job.record_id, jobId, list.map((x) => x.key), list.map((x) => x.verdict), list.map((x) => x.email), list.map((x) => x.detail)]);
-        return list.length;
-      });
     }
-    lmKnown = await ctx.step('lm-load', async () => (await ctx.db.query(`SELECT key, verdict, email, detail FROM lead_lm_results WHERE list_id=$1 AND key = ANY($2::text[])`, [ctx.job.record_id, keys])).rows as LmResult[]);
+    // Bulk: this run's people (bulk mode), plus anyone an earlier run submitted that has not answered yet (any mode).
+    const bulkTodo = ctx.dryRun || ctx.cfg.leadMagicMode !== 'bulk' ? [] : todo;
+    if (!ctx.dryRun && (bulkTodo.length || pre.submitted.length)) {
+      lmInfo.mode = ctx.cfg.leadMagicMode === 'bulk' ? 'bulk' : lmInfo.mode;
+      const rec = ctx.job.record_id;
+      const startedAt = await ctx.step('lm-bulk-started', async () => Date.now());
+      // Jobs an earlier Verify stopped waiting on (stalled / time cap): read once more, free, for rows that finished late.
+      await ctx.step('lm-late', async () => {
+        let late = 0;
+        for (const j of (await listLmJobs(ctx.db, rec)).filter((x) => x.closedAt && LATE_REASONS.includes(String(x.closeReason)) && x.keys.some((k) => keySet.has(k)))) {
+          try {
+            const c = await collectJob(lm, ctx.db, rec, j, byKey);
+            late += c.newRows;
+            if (c.final) await closeLmJob(ctx.db, rec, j.jobId, c.status === 'completed' ? 'completed' : `job_${c.status}`);
+          } catch (e) { if (!(e instanceof RetryableError)) throw e; }
+        }
+        return late;
+      });
+      const batches = planBatches(bulkTodo, ctx.cfg.leadMagicBulkBatch);
+      if (batches.length) {
+        // All the batches' credits are checked against the caps before the first submit (they go out in parallel).
+        await ctx.step('lm-caps', async () => { await ctx.checkCredits('leadmagic', batches.reduce((s, b) => s + batchUnits(b), 0)); return true; });
+        await runPool(batches, ctx.cfg.leadMagicBulkParallel, (b) => ctx.step(`lm-submit:${b.hash}`, async () => {
+          const fileName = jobName(input.name, rec, b.hash);
+          const id = await ctx.paid({
+            scope: 'record', provider: 'leadmagic', callKey: `bulk:${b.product}:${b.hash}`, units: batchUnits(b),
+            run: () => lm.submitBulk(b.product, b.keys.map((k) => bulkRow(b.product, byKey.get(k)!)), { idempotencyKey: idemKey(rec, b), fileName }),
+            // The answer of an earlier submit was lost: use the job LeadMagic made, if it made one; never send it blindly again.
+            reconcile: async () => {
+              const found = await findJobByName(lm, b.product, fileName);
+              if (!found) throw new NeedsReviewError(`LeadMagic: the submit of "${fileName}" (${b.keys.length} people) had an unclear outcome and LeadMagic lists no job with that name; check LeadMagic before running Verify again (it is never submitted twice)`);
+              return found;
+            },
+            dryRunResult: () => '',
+          });
+          if (!id) throw new NeedsReviewError(`LeadMagic: no job ID for "${fileName}"`);
+          await saveLmJob(ctx.db, rec, id, b.product, b.keys);
+          return id;
+        }));
+        lmInfo.sent += bulkTodo.length;
+      }
+      // Read every running job (free): finished rows are saved as they come; a job that stalls or passes the time cap
+      // is no longer waited on (its pending people are left out unverified).
+      await ctx.step('lm-collect', async () => {
+        const open = (await listLmJobs(ctx.db, rec)).filter((j) => !j.closedAt);
+        const seen = await runPool(open, ctx.cfg.leadMagicBulkParallel, async (j) => {
+          let c;
+          try { c = await collectJob(lm, ctx.db, rec, j, byKey); } catch (e) {
+            if (e instanceof RetryableError) return { j, open: true, total: j.keys.length, done: j.done };
+            throw e;
+          }
+          if (c.final) { await closeLmJob(ctx.db, rec, j.jobId, c.status === 'completed' ? 'completed' : `job_${c.status}`); return { j, open: false, total: c.total, done: c.total }; }
+          const why = waitDecision({ processed: c.processed, total: c.total, changedAt: c.changedAt }, { stallPct: ctx.cfg.leadMagicStallPct, stallMin: ctx.cfg.leadMagicStallMin, maxWaitMin: ctx.cfg.leadMagicMaxWaitMin, startedAt });
+          if (why) { await closeLmJob(ctx.db, rec, j.jobId, why); return { j, open: false, total: c.total, done: c.done }; }
+          return { j, open: true, total: c.total, done: c.done };
+        });
+        const running = seen.filter((x) => x.open);
+        if (running.length) {
+          const all = (await listLmJobs(ctx.db, rec)).filter((j) => j.keys.some((k) => keySet.has(k)));
+          const total = all.reduce((s, j) => s + j.keys.length, 0), done = all.reduce((s, j) => s + j.done, 0);
+          const by = (p: string) => { const js = all.filter((j) => j.product === p); return js.length ? `${n(js.reduce((s, j) => s + j.done, 0))} of ${n(js.reduce((s, j) => s + j.keys.length, 0))}` : ''; };
+          throw new WaitError(statusBlock('Checking emails with LeadMagic', [
+            ['Progress', `${n(done)} of ${n(total)} people answered (answers saved as they come)`],
+            by('email_validation') ? ['Validate existing emails', by('email_validation')] : null,
+            by('email_finder') ? ['Find missing emails', by('email_finder')] : null,
+            ['Jobs', `${running.length} of ${all.length} still running`],
+            ['Time', timing(startedAt, done, total)],
+            ['Limit', `rows still pending after ${ctx.cfg.leadMagicMaxWaitMin} min (or ${ctx.cfg.leadMagicStallMin} min without progress at ${ctx.cfg.leadMagicStallPct}%+) are left out unverified`],
+          ]), ctx.cfg.leadMagicPollMs);
+        }
+        return seen.length;
+      }, { timeoutMs: 15 * 60_000 });
+      lmInfo.waitedMin = Math.round((Date.now() - startedAt) / 60_000);
+    }
+    lmKnown = await ctx.step('lm-load', async () => (await ctx.db.query(
+      `SELECT r.key, r.verdict, r.email, r.detail, j.product FROM lead_lm_results r
+         LEFT JOIN lead_lm_jobs j ON j.list_id = r.list_id AND j.job_id = r.job_id
+        WHERE r.list_id=$1 AND r.key = ANY($2::text[])`, [ctx.job.record_id, keys])).rows as (LmResult & { product: string | null })[]);
+    if (!ctx.dryRun) {
+      const jobs = (await listLmJobs(ctx.db, ctx.job.record_id)).filter((j) => j.keys.some((k) => keySet.has(k)));
+      const answered = new Set(lmKnown.map((r) => r.key));
+      lmInfo.leftOut = [...new Set(jobs.flatMap((j) => j.keys))].filter((k) => keySet.has(k) && !answered.has(k)).length;
+      if (jobs.length) { lmInfo.jobs = jobs.length; lmInfo.jobId = jobs.map((j) => j.jobId).join(', ').slice(0, 500); }
+    }
   }
 
   const out = await ctx.step('outputs', async () => {
@@ -453,7 +505,9 @@ export const verifyStage: Stage = async (ctx) => {
       const r = byKey.get(c.key);
       if (!r || r.verdict !== 'Good' || taken.has(r.email)) continue;
       taken.add(r.email);
-      o.finalDirect.push({ ...c.row, email: r.email, originalEmail: c.originalEmail, verificationStatus: 'Good', verificationDetail: r.detail, verificationProvider: 'LeadMagic Email Finder', verificationPath: 'LeadMagic recovery' });
+      // Which LeadMagic product answered: the job's product, else (single mode) the candidate's.
+      const viaValidation = (r.product ?? productOf(c)) === 'email_validation';
+      o.finalDirect.push({ ...c.row, email: r.email, originalEmail: c.originalEmail, verificationStatus: 'Good', verificationDetail: r.detail, verificationProvider: viaValidation ? 'LeadMagic Email Validation' : 'LeadMagic Email Finder', verificationPath: viaValidation ? 'LeadMagic verify' : 'LeadMagic recovery' });
       o.counts.good++;
       const was = !c.originalEmail ? 'Risky' : invalid.has(c.originalEmail) ? 'Bad' : verdict.get(c.originalEmail) ?? 'Pending';
       if (was === 'Risky') o.counts.risky--;
@@ -462,7 +516,7 @@ export const verifyStage: Stage = async (ctx) => {
     }
     return o;
   });
-  if (lmInfo) lmInfo.recovered = out.finalDirect.filter((r) => r.verificationProvider === 'LeadMagic Email Finder').length;
+  if (lmInfo) lmInfo.recovered = out.finalDirect.filter((r) => String(r.verificationProvider ?? '').startsWith('LeadMagic')).length;
   // Emails MillionVerifier never checked (stalled file): out of Final, and their contacts go to Contacts (Cut). One a
   // LeadMagic recovery replaced is not cut (its person is in Final with a LeadMagic-verified email). A later run that
   // checks them takes the cut away again. Real runs only.
@@ -537,10 +591,10 @@ export const verifyStage: Stage = async (ctx) => {
     verifyCut,
     seg,
     message: segNote + (reupload ? `${retryLine(reupload)}\n` : '') + (stall
-      ? `${stallLine({ percent: stall.percent, minutes: stall.minutes, checked: stall.checked, unverified: notVerified.length })}${stall.unreadable ? ` (the re-upload's results could not be read either: ${stall.unreadable}; nothing uploaded again, check the file with mv-file-peek ${stall.fileId})` : ''}; verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered` : ''}`
+      ? `${stallLine({ percent: stall.percent, minutes: stall.minutes, checked: stall.checked, unverified: notVerified.length })}${stall.unreadable ? ` (the re-upload's results could not be read either: ${stall.unreadable}; nothing uploaded again, check the file with mv-file-peek ${stall.fileId})` : ''}; verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${lmInfo ? `; ${lmNote(lmInfo)}` : ''}`
       : out.pendingEmails.length
       ? `${out.pendingEmails.length} emails were not processed (usually no MillionVerifier credits); run the remainder only after credits are available`
-      : `verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${reused ? (known.length === results.length ? ` (results reused from MillionVerifier job ${reusedFrom.join(', ')}; nothing uploaded)` : ` (${known.length} reused from earlier checks; only ${results.length - known.length} new emails verified)`) : ''}${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered of ${lmInfo.candidates} direct contacts not Good${lmInfo.wouldSpend ? ` (dry run: would look up ${lmInfo.wouldSpend})` : ''}` : ''}`),
+      : `verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${reused ? (known.length === results.length ? ` (results reused from MillionVerifier job ${reusedFrom.join(', ')}; nothing uploaded)` : ` (${known.length} reused from earlier checks; only ${results.length - known.length} new emails verified)`) : ''}${lmInfo ? `; ${lmNote(lmInfo)}` : ''}`),
     // What step 2b will write to the Lead Lists record (not written in shadow mode).
     airtablePreview: {
       'Verification Good Count': out.counts.good,
@@ -615,6 +669,13 @@ function explainDiff(diff: ResultDiff, set: CandidateSet) {
 
 /** Provider job name: the lead list's name (as in Airtable) plus a short code that keeps each
  *  upload unique; the old record-ID name when the list has no name. */
+/** The LeadMagic part of the Engine Message. */
+export function lmNote(i: { recovered: number; candidates: number; wouldSpend?: number; validate?: number; find?: number; leftOut?: number; waitedMin?: number }): string {
+  const how = (i.validate ?? 0) || (i.find ?? 0) ? ` (sent now: ${i.validate ?? 0} existing emails validated, ${i.find ?? 0} looked up by name)` : '';
+  return `LeadMagic: ${i.recovered} recovered of ${i.candidates} direct contacts not Good${i.wouldSpend ? ` (dry run: would look up ${i.wouldSpend})` : how}`
+    + (i.leftOut ? `; ${lmLeftOutLine(i.leftOut, i.waitedMin ?? 0)}` : '');
+}
+
 export function jobName(listName: string | undefined, recordId: string, key: string): string {
   const name = String(listName ?? '').replace(/[^\w\s()\[\].,&+'-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   return name ? `${name} - ${key.slice(0, 8)}` : `dulcy-${recordId}-${key}`;
