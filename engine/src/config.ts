@@ -356,6 +356,9 @@ export interface Config {
   portalPublicUrl: string;
   /** Schedule Meeting: the booking page the portal links to (Softr's page was a custom-code block; the URL is Alex's to set). */
   portalMeetingUrl: string;
+  /** Client notification settings (2026-11-30): the long-text field on Workspace IDs the prefs are copied to as JSON
+   *  (CLIENT_NOTIFY_PREFS_FIELD, default "Client Notification Prefs"; "off" = never write Airtable). Postgres is the source. */
+  clientNotifyPrefsField: string;
   hqSessionSecret?: string;
   hqGoogleClientId?: string;
   hqGoogleClientSecret?: string;
@@ -663,6 +666,7 @@ export function loadConfig(env = process.env): Config {
     portalPublicUrl: (env.PORTAL_PUBLIC_URL || `https://${(env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase()}`).replace(/\/+$/, ''),
     // Unset: Dulcy's own booking link (DEFAULT_PORTAL_MEETING_URL), so "Book a call" never says "coming soon".
     portalMeetingUrl: /^https:\/\/[^\s"'<>]+$/.test(env.PORTAL_MEETING_URL ?? '') ? String(env.PORTAL_MEETING_URL) : DEFAULT_PORTAL_MEETING_URL,
+    clientNotifyPrefsField: (env.CLIENT_NOTIFY_PREFS_FIELD ?? 'Client Notification Prefs').trim().toLowerCase() === 'off' ? '' : (env.CLIENT_NOTIFY_PREFS_FIELD || 'Client Notification Prefs').trim(),
     hqChatMaxRounds: num('HQ_CHAT_MAX_ROUNDS', 4, env),
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),
     hqChatFilesDir: env.HQ_CHAT_FILES_DIR || '/app/data/chat-files',

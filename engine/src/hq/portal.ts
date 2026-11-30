@@ -26,6 +26,7 @@ import { CAMPAIGNS_T, KF } from './campaigns.js';
 import { WORKSPACES, XF, oneLine } from './inbox.js';
 import type { HqAirtable } from './decisions.js';
 import type { HqUser } from './auth.js';
+import { filterByPrefs, type NotifyPrefs } from './clientNotifyPrefs.js';
 import {
   CF, CFB, CX2, DEAL, DOC, EAO, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONB_CLIENT, PERIODS, T, TASK, WS_LOGINS,
   CALL_STATUS, DEAL_TYPES, LEAD_STAGES, REVIEW_CHANGES, REVIEW_FEEDBACK, TARGETING_CHOICES,
@@ -427,6 +428,9 @@ export function buildBilling(mine: Mine) {
     .sort((a, b) => b.day.localeCompare(a.day));
 }
 
+/** The client's notifications without the types it switched off (clientNotifyPrefs.ts). Pure. */
+export const notesFor = (rows: AirtableRecord[], prefs: NotifyPrefs) => filterByPrefs(rows, prefs, (x) => ({ type: val(x.fields[NOTE.type]), title: val(x.fields[NOTE.title]) }));
+
 export function buildNotifications(mine: Mine) {
   return mine.notifications.map((x) => ({ key: opaque(x.id), title: val(x.fields[NOTE.title]) || 'Update', message: val(x.fields[NOTE.message]), kind: val(x.fields[NOTE.type]) || 'System', date: val(x.fields[NOTE.created]) }))
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -607,7 +611,7 @@ const KEYED = new Set(['campaign', 'lead']);
  * GET /hq/api/portal/<word>[/<key>] for a client session. The client is user.clientRec (from the
  * session); nothing in the path or query can change it. Returns the status and the body to send.
  */
-export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: HqUser, sub: string, links: PortalLinks = { meeting: '', esp: '', partnership: '' }): Promise<{ status: number; body: unknown }> {
+export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: HqUser, sub: string, links: PortalLinks = { meeting: '', esp: '', partnership: '' }, prefs?: NotifyPrefs): Promise<{ status: number; body: unknown }> {
   if (user.role !== 'client' || !user.clientRec) return { status: 403, body: { error: 'The portal is for client logins.' } };
   const rec = user.clientRec;
   const [, word = '', key = ''] = sub.split('/');
@@ -620,8 +624,10 @@ export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: Hq
   if (word === 'overview') { const o = buildOverview(src, rec); return o ? { status: 200, body: o } : NOT_SET_UP; }
   if (word === 'leads') { const l = buildLeads(src, rec); return l ? { status: 200, body: { leads: l, days: PORTAL_DAYS, readAt: src.readAt } } : NOT_SET_UP; }
   if (word === 'meetings') { const m = buildMeetings(src, rec); return m ? { status: 200, body: { meetings: m, days: PORTAL_DAYS, readAt: src.readAt } } : NOT_SET_UP; }
-  const mine = slice(src, rec);
-  if (!mine) return NOT_SET_UP;
+  const sliced = slice(src, rec);
+  if (!sliced) return NOT_SET_UP;
+  // The client's notification settings (2026-11-30): a type it switched off is not in its list or its "N new" counts.
+  const mine = prefs ? { ...sliced, notifications: notesFor(sliced.notifications, prefs) } : sliced;
   const ok = (body: unknown) => ({ status: 200, body });
   const gone = { status: 404, body: { error: 'That is not in your portal (any more).' } };
   switch (word) {

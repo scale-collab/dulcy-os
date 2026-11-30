@@ -1411,3 +1411,17 @@ CREATE TABLE IF NOT EXISTS mv_progress (
 -- A contact MillionVerifier never checked (stalled file) is cut from the list: Contacts (Cut) shows
 -- "not verified: MillionVerifier stalled". The next Verify run takes it back and checks it (only those emails).
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS verify_cut TEXT;
+
+-- Client notification settings (Alex 2026-11-30: "inside the portal … they go to settings and select what notifications
+-- they want … Leave them all on by default"). One row per CLIENT (the Slack channel is per client), keyed by the client
+-- group's main Workspace IDs record; recs = every Workspace IDs record of that client, so any of them finds the row.
+-- No row = every type on. Copied to Airtable (Workspace IDs, CLIENT_NOTIFY_PREFS_FIELD) for n8n; this table is the source.
+CREATE TABLE IF NOT EXISTS client_notify_prefs (
+  client_rec     TEXT PRIMARY KEY,
+  recs           TEXT[] NOT NULL DEFAULT '{}',
+  prefs          JSONB NOT NULL DEFAULT '{}',
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by     TEXT NOT NULL DEFAULT '',
+  airtable_state TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS client_notify_prefs_recs ON client_notify_prefs USING GIN (recs);
