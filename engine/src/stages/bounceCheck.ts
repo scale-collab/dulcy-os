@@ -11,7 +11,7 @@ import { bisonFor, createBisonClient } from '../providers/emailbison.js';
 import { bounceAction, bounceRate, statsFrom } from '../campaign/bounce.js';
 import { syncCampaignStats } from '../campaign/statsSync.js';
 import { createAirtableClient } from '../providers/airtable.js';
-import { alert } from '../log.js';
+import { alert, alertUrl } from '../log.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { enqueue } from '../queue.js';
 import { logActivity } from '../activity.js';
@@ -144,10 +144,11 @@ export const bounceCheckStage: Stage = async (ctx) => {
       failed.length ? `:grey_question: Could not check:\n${failed.map((f) => `• ${f}`).join('\n')}` : '',
     ].filter(Boolean);
     const head = `Bounce check, ${workspace === 'all' ? `${targets.length} workspaces` : `workspace ${workspace}`}`;
-    // Urgent (always Slack): a campaign paused for bounces. Watch lists only while SLACK_REPORTS=on.
+    // Urgent: a campaign paused for bounces (Slack only while the engine alerts are on: SLACK_ALERTS / SLACK_OFF, off by
+    // default since 2026-11-30: HQ pushes it). Watch lists only while SLACK_REPORTS=on too.
     const urgent = paused.length > 0 && !ctx.dryRun;
     if (paused.length) await saveReport(ctx.db, { agent: 'Atlas', kind: 'bounce_check', title: `${head}: ${paused.length} ${ctx.dryRun ? 'would be paused' : 'paused'}`, body: lines.join('\n'), urgent, dryRun: ctx.dryRun, jobId: ctx.job.id, dedupeKey: `bounce:${ctx.job.id}` });
-    if (urgent || failed.length || slackReports(ctx.cfg)) await alert(ctx.cfg.slackWebhookUrl, `${head}:\n${lines.join('\n')}`);
+    if (urgent || failed.length || slackReports(ctx.cfg)) await alert(alertUrl(ctx.cfg), `${head}:\n${lines.join('\n')}`);
   }
   return {
     dryRun: ctx.dryRun, workspace, workspaces: targets.length, checked,

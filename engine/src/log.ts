@@ -21,7 +21,13 @@ export async function logEvent(
   }
 }
 
-/** Post an alert to Slack. With no webhook configured, it only logs. Never throws. */
+/**
+ * The webhook for the engine's own Slack alerts, or none while they are switched off (SLACK_ALERTS / SLACK_OFF, Alex
+ * 2026-11-30: HQ covers them: Riley in chat, phone pushes, reports). With none, alert() only logs.
+ */
+export const alertUrl = (cfg: { slackWebhookUrl?: string; slackAlertsOn?: boolean }) => (cfg.slackAlertsOn === false ? undefined : cfg.slackWebhookUrl);
+
+/** Post an alert to Slack. With no webhook configured (or alerts switched off: alertUrl), it only logs. Never throws. */
 export async function alert(webhookUrl: string | undefined, text: string): Promise<void> {
   if (!webhookUrl) { console.log(JSON.stringify({ level: 'warn', message: 'alert (no Slack webhook set)', text })); return; }
   try {

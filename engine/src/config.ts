@@ -19,6 +19,22 @@ function num(name: string, fallback: number, env: NodeJS.ProcessEnv = process.en
 export const HOOK_SOURCES = ['emailbison', 'n8n', 'make', 'airtable', 'slack', 'fathom', 'close'] as const;
 export type HookSource = (typeof HOOK_SOURCES)[number];
 /** The jobs and loops that now start on events; each keeps a slow backup sweep (<KEY>_BACKUP_EVERY_MIN, default 60 (Alex 2026-11-28: hourly), 0 = off). */
+/** The engine Slack post groups HQ covers (Alex 2026-11-30): off by default. Client-channel posts are not in any group. */
+export const SLACK_GROUPS = ['alerts', 'reports', 'decisions'] as const;
+/** SLACK_OFF → the groups that are off: unset = all of SLACK_GROUPS, "none" = none, else the listed known groups. Pure. */
+export function slackOffGroups(raw: string | undefined): string[] {
+  if (raw === undefined || raw.trim() === '') return [...SLACK_GROUPS];
+  const t = raw.toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
+  if (t.includes('none')) return [];
+  return SLACK_GROUPS.filter((g) => t.includes(g) || t.includes('all'));
+}
+/** One group's switch: its own on|off env wins; else off when SLACK_OFF lists it (by default every group is off). Pure. */
+export function slackSwitch(own: string | undefined, off: string | undefined, group: string): boolean {
+  const o = (own ?? '').trim().toLowerCase();
+  if (o === 'on' || o === 'off') return o === 'on';
+  return !slackOffGroups(off).includes(group);
+}
+
 export const INSTANT_KEYS = ['atlas.onboard_prepare', 'inbox.reconcile', 'sean.draft', 'bounce.check', 'riley.collect', 'cole.review', 'sales.won_sync', 'sienna.prep', 'campaign.pipeline', 'atlas.tasks', 'ledger.check', 'account.health', 'airtable.bridge', 'decisions.loop'] as const;
 export const backupEnvName = (key: string) => `${key.replace(/[._]/g, '_').toUpperCase()}_BACKUP_EVERY_MIN`;
 
@@ -335,9 +351,17 @@ export interface Config {
   hqChatPdfMaxPages: number;
   /** Text read out of one docx / xlsx / csv / txt / md file (HQ_CHAT_FILE_TEXT_MAX, characters, default 60,000). */
   hqChatFileTextMax: number;
-  /** on (default): agent reports also post to Slack. off: they only go to HQ. Urgent alerts always post. */
+  /**
+   * The engine's own Slack posts that HQ now covers are OFF by default (Alex 2026-11-30: "I'm getting at least 100+
+   * notifications a day ... Slack only for client channels"). SLACK_OFF lists the groups that stay off (default
+   * "alerts,reports,decisions"; "none" = all back on). SLACK_REPORTS / SLACK_DECISIONS / SLACK_ALERTS (on|off) win when set.
+   */
+  slackOff: string[];
+  /** Agent reports (Ada brief, Atlas health, Cole review, Ledger, Sienna) also post to Slack. Default off (group "reports"). */
   slackReportsOn: boolean;
-  /** on (default): new Decisions are posted to Slack for ✅/❌. off: they are decided in HQ (or Airtable) only. */
+  /** The engine's webhook alerts (SLACK_WEBHOOK_URL): failed jobs, bounce pauses, launch refused, account health. Default off (group "alerts"). */
+  slackAlertsOn: boolean;
+  /** New Decisions are posted to Slack for ✅/❌. Default off (group "decisions", 2026-11-30): decided in HQ (or Airtable) only. */
   slackDecisionsOn: boolean;
   /** HQ phone notifications (Web Push), Alex 2026-11-27. HQ_PUSH=off stops the watch loop (the settings page still works). */
   hqPushOn: boolean;
@@ -602,8 +626,10 @@ export function loadConfig(env = process.env): Config {
     hqChatFilesModelMaxBytes: Math.round(Math.max(0.1, Math.min(30, num('HQ_CHAT_FILES_MODEL_MAX_MB', 10, env))) * 1024 * 1024),
     hqChatPdfMaxPages: Math.max(1, Math.min(100, Math.trunc(num('HQ_CHAT_PDF_MAX_PAGES', 40, env)))),
     hqChatFileTextMax: Math.max(1_000, Math.min(500_000, Math.trunc(num('HQ_CHAT_FILE_TEXT_MAX', 60_000, env)))),
-    slackReportsOn: (env.SLACK_REPORTS || 'on').toLowerCase() !== 'off',
-    slackDecisionsOn: (env.SLACK_DECISIONS || 'on').toLowerCase() !== 'off',
+    slackOff: slackOffGroups(env.SLACK_OFF),
+    slackReportsOn: slackSwitch(env.SLACK_REPORTS, env.SLACK_OFF, 'reports'),
+    slackDecisionsOn: slackSwitch(env.SLACK_DECISIONS, env.SLACK_OFF, 'decisions'),
+    slackAlertsOn: slackSwitch(env.SLACK_ALERTS, env.SLACK_OFF, 'alerts'),
     hqPushOn: (env.HQ_PUSH || 'on').toLowerCase() !== 'off',
     vapidPublicKey: (env.VAPID_PUBLIC_KEY ?? '').trim() || undefined,
     vapidPrivateKey: (env.VAPID_PRIVATE_KEY ?? '').trim() || undefined,
