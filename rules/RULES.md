@@ -356,6 +356,11 @@ Format: `- [date] rule. (why / source)`
 - **n8n error emails stay on until Alex confirms Riley's chat alerts worked for a day.** Then one Riley card switches off only the email node of "N8N Email Error" (exact change: `engine/GUIDE.md` → "Where Alex hears about things").
 - **Why:** 100+ notifications a day from many tools; Alex wants one place (HQ) that tells him what needs him, with the draft ready, and to never learn about an error from email first. Details: `engine/GUIDE.md` → "Where Alex hears about things".
 
+## Decision cards: hard facts, properly spaced (Alex, 2026-11-30)
+- **Alex's words:** "I don't care about any of this. I want to see what the scripts are and how many leads we have. That's basically it." Then: "hard cold facts for each thing, properly spaced", "very simple, digested, like what it is", "no garbage lines".
+- **Rule:** every Decisions card is short bullets, one fact each; email copy is one readable block (Subject on its own line, then the body paragraphs); long lists collapse. Approval 1 = client · market · who · offer · proof (the line and its source) · list goal · the 2 angles. Approval 2 = leads ready (direct/generic) · sheet link · one plain shortfall line if short · the emails. No yield math, provider tips or costs on a card. A card never shows a model's placeholder (the "x" Issue). Questions name exactly what is missing and where it was looked for (the client file, the client's website); never "it's not in the client file".
+- **Why:** Alex could not read the GMG approval 2 card to approve campaigns. Details: `engine/GUIDE.md` change log 2026-11-30.
+
 ## HQ round 2 rules (Alex, 2026-11-27 evening)
 - **Bounce is one signal, not the headline.** Don't make HQ or the agents bounce-centric; group campaigns by how they're doing (performing well, on pace, needs more time, needs a look).
 - **Soft bounce = any 4xx code.** Show bounce codes as SMTP codes (550, 551, 552…), with the 5.x.x enhanced code only as detail.
