@@ -1,6 +1,6 @@
 // Emails from chat, behind Alex's tap (Alex 2026-11-30: "Cole should be able to send emails for me"; the rule stays:
 // anything that SENDS goes through Alex's tap, never automatic).
-// draft_email (Ada, Cole, Echo; the owner's own chat only) saves a DRAFT row (hq_chat_sends) and shows it in the chat as
+// draft_email (Ada, Cole, Echo, Atlas; the owner's own chat only) saves a DRAFT row (hq_chat_sends) and shows it in the chat as
 // a card with the exact From / To / Subject / Body and Send / Cancel. The agent has no tool that sends. Only the
 // owner's tap (POST /hq/api/chat/sends/<id>/send) sends it, once: draft → sending is one atomic UPDATE, so a double tap
 // or a retry never sends twice. Close: from CLOSE_SEND_FROM through Close's connected mailbox, filed on the lead.
@@ -10,7 +10,7 @@ import type { Config } from '../config.js';
 import { chatClose } from './chatClose.js';
 import { sendGmail } from './gmail.js';
 
-export const SEND_AGENTS = ['Ada', 'Cole', 'Echo'];
+export const SEND_AGENTS = ['Ada', 'Cole', 'Echo', 'Atlas'];
 const EMAIL = /^[^\s@"<>,;]+@[^\s@"<>,;]+\.[^\s@"<>,;]+$/;
 const one = (x: unknown, max: number) => String(x ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
 
@@ -19,7 +19,7 @@ export interface SendPayload { to: string; cc?: string; subject: string; body: s
 /** The agent's draft: checked and saved; nothing is sent. */
 export async function draftEmail(db: Db, cfg: Pick<Config, 'closeApiKey' | 'closeSendFrom' | 'portalCodeSender'>, ctx: { agent: string; threadId: number; userId: number; owner: boolean; asked: boolean }, input: any) {
   if (!ctx.owner || ctx.asked) throw new Error('email drafts are made in Alex\'s own chat only');
-  if (!SEND_AGENTS.includes(ctx.agent)) throw new Error('email drafts are Ada\'s, Cole\'s and Echo\'s');
+  if (!SEND_AGENTS.includes(ctx.agent)) throw new Error('email drafts are Ada\'s, Cole\'s, Echo\'s and Atlas\'s');
   const via = input?.via === 'gmail' ? 'gmail' : 'close';
   const to = one(input?.to, 200).toLowerCase();
   if (!EMAIL.test(to)) throw new Error('to: one email address');
@@ -30,6 +30,8 @@ export async function draftEmail(db: Db, cfg: Pick<Config, 'closeApiKey' | 'clos
   if (!subject || body.length < 2) throw new Error('subject and body are needed');
   const p: SendPayload = { to, ...(cc ? { cc } : {}), subject, body };
   if (via === 'close') {
+    // Close's send takes one To and no Cc: a Cc would be shown on the card but dropped, so it is refused here.
+    if (cc) throw new Error('cc works for Gmail drafts only (Close sends to one address)');
     const close = chatClose(cfg);
     let leadId = one(input?.lead_id, 60);
     if (leadId && !/^lead_[A-Za-z0-9]+$/.test(leadId)) throw new Error('lead_id looks like lead_…');
@@ -95,7 +97,7 @@ export async function cancelDraft(db: Db, id: number, by: string): Promise<boole
 
 export const DRAFT_EMAIL_TOOL = {
   name: 'draft_email',
-  description: 'Draft an email for Alex to send (it is NOT sent): via "close" (Dulcy\'s Close mailbox, filed on the lead; lead found by the To address or lead_id) or via "gmail" (Alex\'s own Gmail; thread_id / in_reply_to to answer in a thread). The draft appears in this chat as a card with the exact From, To, Subject and Body and a Send button; only Alex\'s tap sends it. Use only when Alex asks you to write or send an email.',
+  description: 'Draft an email for Alex to send (it is NOT sent): via "close" (Dulcy\'s Close mailbox, filed on the lead; lead found by the To address or lead_id) or via "gmail" (Alex\'s own Gmail; thread_id / in_reply_to to answer in a thread; cc only here). The draft appears in this chat as a card with the exact From, To, Subject and Body and a Send button; only Alex\'s tap sends it. Use only when Alex asks you to write or send an email.',
   input_schema: {
     type: 'object',
     properties: {

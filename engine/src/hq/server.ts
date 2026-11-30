@@ -1350,13 +1350,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         return true;
       }
       // Email drafts from chat (2026-11-30): the card and its Send / Cancel. Owner only; only this tap sends.
-      m = p.match(/^\/hq\/api\/chat\/sends\/(\d{1,15})(\/send|\/cancel)?$/);
+      m = p.match(/^\/hq\/api\/chat\/sends\/(\d{1,15})(?:\/(send|cancel))?$/);
       if (m) {
         if (!owner) { json(res, 403, { error: 'Email drafts are for the owner only.' }); return true; }
         const id = Number(m[1]);
         if (!m[2] && req.method === 'GET') { const v = await sendView(db, id); json(res, v ? 200 : 404, v ?? { error: 'not found' }); return true; }
-        if (m[2] === '/send' && req.method === 'POST') { const b = await readJson(req, 40_000); const r = await sendDraft(db, cfg, id, user.name, { subject: b.subject, body: b.body }); json(res, r.status, r.error ? { error: r.error } : r.view); return true; }
-        if (m[2] === '/cancel' && req.method === 'POST') { const ok = await cancelDraft(db, id, user.name); json(res, ok ? 200 : 409, ok ? await sendView(db, id) : { error: 'not a draft any more' }); return true; }
+        if (m[2] === 'send' && req.method === 'POST') { const b = await readJson(req, 40_000); const r = await sendDraft(db, cfg, id, user.name, { subject: b.subject, body: b.body }); json(res, r.status, r.error ? { error: r.error } : r.view); return true; }
+        if (m[2] === 'cancel' && req.method === 'POST') { const ok = await cancelDraft(db, id, user.name); json(res, ok ? 200 : 409, ok ? await sendView(db, id) : { error: 'not a draft any more' }); return true; }
         json(res, 405, { error: 'method not allowed' }); return true;
       }
       // Alex's Gmail (owner): status, connect (to Google's consent screen), disconnect.

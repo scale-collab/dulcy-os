@@ -368,6 +368,12 @@ export interface Config {
   hqSessionSecret?: string;
   hqGoogleClientId?: string;
   hqGoogleClientSecret?: string;
+  /**
+   * Optional separate Google OAuth client for Connect Gmail (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET, 2026-11-30), e.g. a
+   * project with an Internal consent screen while sign-in's is External for the portal. Unset: HQ_GOOGLE_CLIENT_* is used.
+   */
+  gmailClientId?: string;
+  gmailClientSecret?: string;
   hqGoogleAuthUrl: string;
   hqGoogleTokenUrl: string;
   /**
@@ -679,6 +685,8 @@ export function loadConfig(env = process.env): Config {
     hqSessionSecret: (env.HQ_SESSION_SECRET ?? '').length >= 32 ? env.HQ_SESSION_SECRET : undefined,
     hqGoogleClientId: env.HQ_GOOGLE_CLIENT_ID || undefined,
     hqGoogleClientSecret: env.HQ_GOOGLE_CLIENT_SECRET || undefined,
+    gmailClientId: (env.GMAIL_CLIENT_ID ?? '').trim() || undefined,
+    gmailClientSecret: (env.GMAIL_CLIENT_SECRET ?? '').trim() || undefined,
     hqGoogleAuthUrl: env.HQ_GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth',
     hqGoogleTokenUrl: env.HQ_GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token',
     moneyRequiresGoogle: (env.MONEY_REQUIRES_GOOGLE || 'off').trim().toLowerCase() === 'on',

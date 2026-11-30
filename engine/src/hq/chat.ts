@@ -32,7 +32,7 @@ import { BISON_TOOLS, bisonCampaign, bisonFind } from './chatBison.js';
 import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSearch, engineDeploy, engineErrors, engineJob, engineLogs, engineQueue, engineSql, n8nExecutions, n8nWorkflows } from './chatEngine.js';
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
-import { GMAIL_AGENTS, GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
+import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
 import { DRAFT_EMAIL_TOOL, SEND_AGENTS, SEND_GUIDE, draftEmail } from './chatSend.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
@@ -209,7 +209,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       return engineSql(db, who, input ?? {});
     }
     case 'gmail_search': case 'gmail_thread': {
-      if (user.role !== 'owner' || ctx.asked || !GMAIL_AGENTS.includes(ctx.agent)) throw new Error('Alex\'s Gmail is read in his own chat with Ada, Cole or Echo only');
+      if (user.role !== 'owner' || ctx.asked) throw new Error('Alex\'s Gmail is read in his own chats only');
       return name === 'gmail_search' ? gmailSearch(db, deps.cfg, input ?? {}) : gmailThread(db, deps.cfg, input ?? {});
     }
     case 'draft_email': return draftEmail(db, deps.cfg, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
@@ -370,7 +370,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     ...(ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []),
     ...(CLOSE_AGENTS.includes(t.agent) ? [CLOSE_LOOKUP_TOOL] : []),
     ...(owner && !asked ? [CHAT_SEARCH_TOOL] : []),
-    ...(owner && !asked && GMAIL_AGENTS.includes(t.agent) ? GMAIL_TOOLS : []),
+    ...(owner && !asked ? GMAIL_TOOLS : []),
     ...(owner && !asked && SEND_AGENTS.includes(t.agent) ? [DRAFT_EMAIL_TOOL] : []),
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}`;

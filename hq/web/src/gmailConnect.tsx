@@ -1,4 +1,4 @@
-// Connect Gmail (owner, 2026-11-30): Ada, Cole and Echo read Alex's mailbox in his own chats and draft emails he sends
+// Connect Gmail (owner, 2026-11-30): every agent reads Alex's mailbox in his own chats; Ada, Cole, Echo and Atlas draft emails he sends
 // with a tap. One button: Google's consent screen (gmail.readonly + gmail.send). The token stays sealed on the server.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
@@ -26,9 +26,9 @@ export function GmailConnect({ readOnly }: { readOnly: boolean }) {
   return (
     <Card className="p-5" label="Gmail">
       <SectionHeader title="Your Gmail" icon="mail" right={s ? <Pill tone={s.connected ? 'good' : 'plain'}>{s.connected ? 'Connected' : 'Not connected'}</Pill> : null} />
-      <p className="mt-2 text-sm text-muted">Ada, Cole and Echo can read your Gmail in your own chats and draft emails. Nothing is sent until you tap Send on the draft.</p>
+      <p className="mt-2 text-sm text-muted">Every agent can read and search your Gmail in your own chats. Ada, Cole, Echo and Atlas can draft replies. Nothing is sent until you tap Send on the draft.</p>
       {s?.connected && <p className="mt-2 text-sm text-fg">{s.email} · {s.scopes.join(', ')} · connected {timeAgo(s.connectedAt)}</p>}
-      {s && !s.available && <p className="mt-2 text-sm text-muted">Google is not set up on the server yet (HQ_GOOGLE_CLIENT_ID / HQ_GOOGLE_CLIENT_SECRET).</p>}
+      {s && !s.available && <p className="mt-2 text-sm text-muted">Google is not set up on the server yet (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET, or the sign-in HQ_GOOGLE_CLIENT_ID / HQ_GOOGLE_CLIENT_SECRET).</p>}
       {error && <p role="alert" className="mt-2 text-sm font-medium text-bad">{error}</p>}
       {s?.available && !readOnly && (
         <div className="mt-3 flex gap-2">

@@ -3,12 +3,13 @@
 //   Connect: HQ → Notifications & settings → "Connect Gmail" (owner) → Google consent with gmail.readonly + gmail.send
 //   (same OAuth client as HQ's Google sign-in, offline access) → the refresh token is sealed with ENGINE_SECRET
 //   (AES-256-GCM, bound to "gmail") into hq_gmail. Never logged or returned; Disconnect deletes it and revokes it at Google.
-//   Read: gmail_search / gmail_thread chat tools (Ada, Cole, Echo; the owner's own chats only).
+//   Read: gmail_search / gmail_thread chat tools (every agent, in the owner's own chats only: Alex 2026-11-30 "it should be
+//   able to read anything").
 //   Send: never by an agent. An agent drafts (chatSend.ts) and only Alex's tap on Send calls sendGmail().
 import { randomBytes } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
-import { OAUTH_COOKIE, cookie, googleOn, parseCookies, signValue, unsignValue } from './auth.js';
+import { OAUTH_COOKIE, cookie, parseCookies, signValue, unsignValue } from './auth.js';
 import { openSecret, sealSecret } from '../instant/secrets.js';
 import { redactText } from './chatEngine.js';
 
@@ -21,15 +22,24 @@ let gFetch: typeof fetch | undefined;
 export function _setGmailFetch(f: typeof fetch | undefined): void { gFetch = f; tokenCache = null; }
 const f = () => gFetch ?? fetch;
 
-type GCfg = Pick<Config, 'hqGoogleClientId' | 'hqGoogleClientSecret' | 'hqGoogleAuthUrl' | 'hqGoogleTokenUrl' | 'hqPublicUrl' | 'hqSessionSecret' | 'engineSecret'>;
+type ClientCfg = Pick<Config, 'hqGoogleClientId' | 'hqGoogleClientSecret' | 'gmailClientId' | 'gmailClientSecret'>;
+type GCfg = ClientCfg & Pick<Config, 'hqGoogleAuthUrl' | 'hqGoogleTokenUrl' | 'hqPublicUrl' | 'hqSessionSecret' | 'engineSecret'>;
+/** The OAuth client for Gmail: GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET when both are set, else HQ's Google sign-in client. */
+export function gmailClient(cfg: ClientCfg): { id: string; secret: string } | null {
+  if (cfg.gmailClientId && cfg.gmailClientSecret) return { id: cfg.gmailClientId, secret: cfg.gmailClientSecret };
+  if (cfg.hqGoogleClientId && cfg.hqGoogleClientSecret) return { id: cfg.hqGoogleClientId, secret: cfg.hqGoogleClientSecret };
+  return null;
+}
+const NOT_SET = 'Google is not set up on this server (GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET, or HQ_GOOGLE_CLIENT_ID / HQ_GOOGLE_CLIENT_SECRET)';
 export const gmailRedirectUri = (cfg: Pick<Config, 'hqPublicUrl'>) => `${cfg.hqPublicUrl}/hq/api/auth/gmail/callback`;
 
 /** The Google consent address for Gmail (offline: Google returns a refresh token) and its state cookie. */
 export function gmailConnectStart(cfg: GCfg, userId: number): { location: string; setCookie: string } {
-  if (!googleOn(cfg)) throw Object.assign(new Error('Google is not set up on this server (HQ_GOOGLE_CLIENT_ID / HQ_GOOGLE_CLIENT_SECRET)'), { status: 404 });
+  const client = gmailClient(cfg);
+  if (!client) throw Object.assign(new Error(NOT_SET), { status: 404 });
   const state = randomBytes(18).toString('base64url');
   const q = new URLSearchParams({
-    client_id: cfg.hqGoogleClientId!, redirect_uri: gmailRedirectUri(cfg), response_type: 'code', scope: ['openid', 'email', ...GMAIL_SCOPES].join(' '),
+    client_id: client.id, redirect_uri: gmailRedirectUri(cfg), response_type: 'code', scope: ['openid', 'email', ...GMAIL_SCOPES].join(' '),
     state, access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true',
   });
   return { location: `${cfg.hqGoogleAuthUrl}?${q}`, setCookie: cookie(OAUTH_COOKIE, signValue(cfg.hqSessionSecret!, `${state}:${Date.now()}:gmail:${userId}`), 600, 'Lax') };
@@ -41,7 +51,8 @@ export function gmailConnectStart(cfg: GCfg, userId: number): { location: string
  * (set only by the owner's own Connect request) carries who started it, and that person must still be the owner.
  */
 export async function gmailConnectFinish(db: Db, cfg: GCfg, query: URLSearchParams, cookieHeader: string | undefined): Promise<{ ok: boolean; message: string }> {
-  if (!googleOn(cfg)) return { ok: false, message: 'Google is not set up on this server.' };
+  const client = gmailClient(cfg);
+  if (!client) return { ok: false, message: 'Google is not set up on this server.' };
   const saved = unsignValue(cfg.hqSessionSecret!, parseCookies(cookieHeader)[OAUTH_COOKIE]);
   const [state, at, mode, uid] = String(saved ?? '').split(':');
   if (!state || mode !== 'gmail' || state !== query.get('state') || Date.now() - Number(at) > 600_000) return { ok: false, message: 'Connecting Gmail expired. Try again.' };
@@ -54,7 +65,7 @@ export async function gmailConnectFinish(db: Db, cfg: GCfg, query: URLSearchPara
   try {
     const res = await f()(cfg.hqGoogleTokenUrl, {
       method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ code, client_id: cfg.hqGoogleClientId!, client_secret: cfg.hqGoogleClientSecret!, redirect_uri: gmailRedirectUri(cfg), grant_type: 'authorization_code' }),
+      body: new URLSearchParams({ code, client_id: client.id, client_secret: client.secret, redirect_uri: gmailRedirectUri(cfg), grant_type: 'authorization_code' }),
       signal: AbortSignal.timeout(15_000),
     });
     tok = await res.json();
@@ -74,9 +85,9 @@ export async function gmailConnectFinish(db: Db, cfg: GCfg, query: URLSearchPara
   return { ok: true, message: `Gmail connected: ${email}` };
 }
 
-export async function gmailStatus(db: Db, cfg: Pick<Config, 'hqGoogleClientId' | 'hqGoogleClientSecret'>) {
+export async function gmailStatus(db: Db, cfg: ClientCfg) {
   const r = (await db.query(`SELECT email, scopes, connected_by, connected_at FROM hq_gmail WHERE id=1`)).rows[0];
-  return { available: googleOn(cfg), connected: Boolean(r), email: r?.email ?? null, scopes: r ? String(r.scopes).split(' ').filter(Boolean).map((s: string) => s.split('/').pop()) : [], connectedBy: r?.connected_by ?? null, connectedAt: r?.connected_at ? new Date(r.connected_at).toISOString() : null };
+  return { available: Boolean(gmailClient(cfg)), connected: Boolean(r), email: r?.email ?? null, scopes: r ? String(r.scopes).split(' ').filter(Boolean).map((s: string) => s.split('/').pop()) : [], connectedBy: r?.connected_by ?? null, connectedAt: r?.connected_at ? new Date(r.connected_at).toISOString() : null };
 }
 
 export async function gmailDisconnect(db: Db, cfg: Pick<Config, 'engineSecret'>): Promise<void> {
@@ -90,9 +101,11 @@ async function accessToken(db: Db, cfg: GCfg): Promise<string> {
   if (tokenCache && tokenCache.until > Date.now() + 60_000) return tokenCache.token;
   const r = (await db.query(`SELECT sealed_token FROM hq_gmail WHERE id=1`)).rows[0];
   if (!r) throw new Error('Gmail is not connected. Alex connects it once in HQ → Notifications & settings → Connect Gmail.');
+  const client = gmailClient(cfg);
+  if (!client) throw new Error(NOT_SET);
   const res = await f()(cfg.hqGoogleTokenUrl, {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: cfg.hqGoogleClientId ?? '', client_secret: cfg.hqGoogleClientSecret ?? '', refresh_token: openSecret(cfg.engineSecret, AAD, r.sealed_token), grant_type: 'refresh_token' }),
+    body: new URLSearchParams({ client_id: client.id, client_secret: client.secret, refresh_token: openSecret(cfg.engineSecret, AAD, r.sealed_token), grant_type: 'refresh_token' }),
     signal: AbortSignal.timeout(15_000),
   });
   const j: any = await res.json().catch(() => ({}));
@@ -160,7 +173,6 @@ export async function sendGmail(db: Db, cfg: GCfg, e: { to: string; cc?: string;
   return { id: String(r.id ?? '') };
 }
 
-export const GMAIL_AGENTS = ['Ada', 'Cole', 'Echo'];
 export const GMAIL_TOOLS = [
   { name: 'gmail_search', description: "Search Alex's own Gmail live (read-only), with Gmail's search words (from:, to:, subject:, newer_than:7d, is:unread ...): sender, recipient, subject, date, snippet, thread id.", input_schema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, additionalProperties: false } },
   { name: 'gmail_thread', description: "One Gmail conversation of Alex's (read-only): every message's sender, date and text.", input_schema: { type: 'object', properties: { thread_id: { type: 'string' } }, required: ['thread_id'], additionalProperties: false } },

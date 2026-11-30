@@ -16,7 +16,7 @@ import { upsertUser, signValue, OAUTH_COOKIE } from '../src/hq/auth.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
 import { draftEmail, sendDraft } from '../src/hq/chatSend.js';
 import { _setChatCloseFetch } from '../src/hq/chatClose.js';
-import { _setGmailFetch, gmailConnectFinish, gmailSearch, gmailThread, messageText, rawEmail } from '../src/hq/gmail.js';
+import { _setGmailFetch, gmailClient, gmailConnectFinish, gmailConnectStart, gmailSearch, gmailThread, messageText, rawEmail } from '../src/hq/gmail.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const url = process.env.TEST_DATABASE_URL;
@@ -115,6 +115,19 @@ test('gmail (pure): the sent message is plain RFC 2822, headers cannot be inject
   assert.equal(messageText({ mimeType: 'text/html', body: { data: Buffer.from('<p>Hi&nbsp;there</p>').toString('base64url') } }), 'Hi there');
 });
 
+test('gmail client: GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET win, else HQ sign-in\'s client; none = not set up; redirect is /hq/api/auth/gmail/callback', () => {
+  const base = { ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST: 'hq.test.local' };
+  const both = loadConfig({ ...base, HQ_GOOGLE_CLIENT_ID: 'gid', HQ_GOOGLE_CLIENT_SECRET: 'gsec', GMAIL_CLIENT_ID: 'mid', GMAIL_CLIENT_SECRET: 'msec' } as NodeJS.ProcessEnv);
+  assert.deepEqual(gmailClient(both), { id: 'mid', secret: 'msec' });
+  assert.equal(new URL(gmailConnectStart(both, 1).location).searchParams.get('client_id'), 'mid');
+  assert.equal(new URL(gmailConnectStart(both, 1).location).searchParams.get('redirect_uri'), 'https://hq.test.local/hq/api/auth/gmail/callback');
+  const signIn = loadConfig({ ...base, HQ_GOOGLE_CLIENT_ID: 'gid', HQ_GOOGLE_CLIENT_SECRET: 'gsec', GMAIL_CLIENT_ID: 'mid' } as NodeJS.ProcessEnv);
+  assert.deepEqual(gmailClient(signIn), { id: 'gid', secret: 'gsec' }, 'half a Gmail client falls back to sign-in\'s');
+  const none = loadConfig(base as NodeJS.ProcessEnv);
+  assert.equal(gmailClient(none), null);
+  assert.throws(() => gmailConnectStart(none, 1), /not set up/);
+});
+
 test('draft_email: Cole drafts in the owner\'s chat; the card shows it; nothing is sent until the tap; members / asked / other agents cannot', { skip }, async () => {
   const owner = { id: ownerId, email: OWNER, name: 'Alex', role: 'owner' as const };
   const member = { id: memberId, email: MEMBER, name: 'Josh', role: 'member' as const };
@@ -135,12 +148,18 @@ test('draft_email: Cole drafts in the owner\'s chat; the card shows it; nothing 
   await chatTurn({ db, cfg: c, at, model, user: member }, { agent: 'Cole', message: 'hi' });
   assert.ok(!seen.at(-1)!.some((t) => t === 'draft_email' || t.startsWith('gmail_')), 'members never get drafts or Gmail');
   await chatTurn({ db, cfg: c, at, model, user: owner }, { agent: 'Riley', message: 'hi' });
-  assert.ok(!seen.at(-1)!.includes('draft_email'));
+  assert.ok(!seen.at(-1)!.includes('draft_email'), 'Riley does not draft emails');
+  assert.ok(seen.at(-1)!.includes('gmail_search') && seen.at(-1)!.includes('gmail_thread'), 'every agent reads Alex\'s Gmail in his own chat');
+  await chatTurn({ db, cfg: c, at, model, user: owner }, { agent: 'Atlas', message: 'hi' });
+  assert.ok(seen.at(-1)!.includes('draft_email'), 'Atlas drafts client emails');
   const input = { via: 'close', to: PROSPECT, subject: 's', body: 'bb' };
   await assert.rejects(draftEmail(db, c, ctxOf({ owner: false }), input), /Alex's own chat/);
   await assert.rejects(draftEmail(db, c, ctxOf({ asked: true }), input), /Alex's own chat/);
-  await assert.rejects(draftEmail(db, c, ctxOf({ agent: 'Scribe' }), input), /Ada's, Cole's and Echo's/);
+  await assert.rejects(draftEmail(db, c, ctxOf({ agent: 'Scribe' }), input), /Ada's, Cole's, Echo's and Atlas's/);
   await assert.rejects(draftEmail(db, c, ctxOf(), { ...input, via: 'gmail' }), /Gmail is not connected/);
+  await assert.rejects(draftEmail(db, c, ctxOf(), { ...input, cc: 'x@example.test' }), /cc works for Gmail drafts only/);
+  await assert.rejects(draftEmail(db, c, ctxOf(), { ...input, to: 'a@x.test\r\nBcc: b@x.test' }), /one email address/);
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_chat_sends`)).rows[0].n, 1, 'refused drafts save nothing');
 });
 
 test('the tap: owner only, sends once with the edits, a double tap is refused; Cancel; a failed send says why and is not retried', { skip }, async () => {
@@ -184,6 +203,9 @@ test('Gmail: connect (owner only, token sealed, never returned), read, send only
   // A state made for a member is refused.
   const forged = `${OAUTH_COOKIE}=${signValue(c.hqSessionSecret!, `${state}:${Date.now()}:gmail:${memberId}`)}`;
   assert.equal((await gmailConnectFinish(db, c, new URLSearchParams({ state, code: 'c' }), forged)).ok, false);
+  assert.equal((await call('GET', `/hq/api/auth/gmail/callback?state=${state}&code=good`)).headers.location?.includes('error='), true, 'no state cookie: refused');
+  assert.equal((await call('GET', `/hq/api/auth/gmail/callback?state=wrong&code=good`, { cookie: oauth })).headers.location?.includes('error='), true, 'wrong state: refused');
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_gmail`)).rows[0].n, 0, 'nothing stored before a good callback');
   const cb = await call('GET', `/hq/api/auth/gmail/callback?state=${state}&code=good`, { cookie: oauth });
   assert.equal(cb.status, 302); assert.match(String(cb.headers.location), /notifications\?notice=Gmail%20connected/);
   const row = (await db.query(`SELECT email, sealed_token FROM hq_gmail`)).rows[0];
