@@ -183,7 +183,7 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
   const ourDomains = [...new Set([...senderDomain.values()].filter(Boolean))];
   // Alex 2026-11-30: one row per recipient, soft bounces (4xx / Gmail "Delay") out of the hard math, then
   // not found / blacklist (which list, which of our domains) / policy, and the blacklist bounces by receiving mail system.
-  const { notices, breakdown } = await ctx.step('notices', async () => {
+  const { notices, breakdown } = await ctx.step('notices-v2', async () => { // v2 (2026-11-30): notices + breakdown; a step saved before has the old shape
     const raw = await b.bouncedReplies(id, 5);
     const read = raw.map((r) => readBounce(r, ours));
     const mx = await mxFor(read.map((x) => x.recipient.split('@')[1] ?? ''));
