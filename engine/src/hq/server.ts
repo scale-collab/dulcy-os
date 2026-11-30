@@ -363,7 +363,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         // Portal: prove the email first (a code from Dulcy's mailbox); the account links itself only after that.
         // The answer is the same for every email when codes are on; no code service = held for Alex.
         if (onPortalHost && codeMailer) {
-          if (r.requestId) await sendCode(db, codeMailer, r.requestId, normEmail(b?.email), 'verify', clientIp(req));
+          // A repeat sign-up of an email still waiting for its code (e.g. the first code never arrived) gets a fresh code
+          // (Alex 2026-11-30: "I got the test but I didn't get the code"). Same answer for every email, limits apply.
+          const again = r.requestId ? null : (await db.query(`SELECT id FROM hq_users WHERE email=$1 AND pending AND portal_signup AND email_verified_at IS NULL`, [normEmail(b?.email)])).rows[0];
+          const target = r.requestId ?? (again ? Number(again.id) : null);
+          if (target) await sendCode(db, codeMailer, target, normEmail(b?.email), 'verify', clientIp(req));
           json(res, 200, { ok: true, verify: true, message: 'We emailed you a 6-digit code. Enter it to finish creating your account.' });
           return true;
         }

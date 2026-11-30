@@ -86,7 +86,12 @@ export function portalCodeMailer(cfg: MailCfg, deps: { fetchImpl?: typeof fetch;
   const t = codeTransport(cfg, deps);
   if (!t) return null;
   return async (to, subject, text) => {
-    try { await t.send(to, subject, text); return true; } catch (e) {
+    try {
+      await t.send(to, subject, text);
+      // Success is logged too (Alex 2026-11-30: we could not tell whether a code went out). Domain only, never the code.
+      console.log(JSON.stringify({ level: 'info', message: 'portal code email sent', via: t.via, toDomain: String(to).split('@')[1] ?? '' }));
+      return true;
+    } catch (e) {
       console.error(JSON.stringify({ level: 'warn', message: 'portal code email not sent', via: t.via, err: safeReason(e, cfg) }));
       return false;
     }

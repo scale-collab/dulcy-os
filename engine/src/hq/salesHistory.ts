@@ -266,7 +266,8 @@ export async function backfillRun(x: BackfillDeps, opts: { restart?: boolean } =
       const left = (await x.db.query(`SELECT count(*)::int AS n FROM hq_sales_history WHERE status_type='won' AND emails='[]'::jsonb`)).rows[0].n;
       if (!left) s = { ...s, phase: 'done' };
     }
-    s = { ...s, status: s.phase === 'done' ? 'done' : s.runs >= L.maxRuns ? 'failed' : 'partial', finishedAt: s.phase === 'done' ? new Date().toISOString() : s.finishedAt,
+    // finishedAt on the run's own clock (x.now), never the wall clock: the top-up reads "changed since" from it.
+    s = { ...s, status: s.phase === 'done' ? 'done' : s.runs >= L.maxRuns ? 'failed' : 'partial', finishedAt: s.phase === 'done' ? new Date(now).toISOString() : s.finishedAt,
       error: s.phase !== 'done' && s.runs >= L.maxRuns ? `stopped after ${L.maxRuns} runs (Close has more than expected)` : '' };
   } catch (e) {
     s = { ...s, status: 'failed', error: String((e as Error).message ?? e).slice(0, 300) };
@@ -379,7 +380,7 @@ export async function topupRun(x: TopupDeps): Promise<TopupState> {
       }
       s = { ...s, phase: 'done' };
     }
-    s = s.phase === 'done' ? { ...s, status: 'done', finishedAt: new Date().toISOString(), lastDoneAt: s.startedAt } : { ...s, status: 'partial' };
+    s = s.phase === 'done' ? { ...s, status: 'done', finishedAt: new Date(now).toISOString(), lastDoneAt: s.startedAt } : { ...s, status: 'partial' };
   } catch (e) {
     s = { ...s, status: 'failed', error: String((e as Error).message ?? e).slice(0, 300) };
   }
