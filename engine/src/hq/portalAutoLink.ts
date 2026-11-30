@@ -5,7 +5,7 @@
 //        Workspace IDs "Billing Email".
 //   2. Else the company: the email's domain is the website domain of exactly one active client
 //        (Onboarding "Website Link" / its "Domain" formula). Never free mail (gmail.com, outlook.com, …),
-//        never dulcy.io (staff sign in at HQ), never sending domains (they are not read at all).
+//        dulcy.io / dulcymedia.com link to Dulcy's own client account (2026-11-30), never sending domains (they are not read at all).
 //   Anything else (no match, two clients, an inactive client, a contact match pointing at two clients)
 //   is held: the person sees "waiting", and Alex gets one To-do item (portalAlerts.ts). No push.
 // Client = the Workspace IDs group's main record (portal.ts groupOf), as every other client login.
@@ -61,7 +61,8 @@ export async function identifyClient(at: Pick<HqAirtable, 'list'>, email: string
   const e = normEmail(email);
   const domain = emailDomainOf(e);
   if (!e || !domain) return { client: null, why: 'none' };
-  if (STAFF_DOMAINS.has(domain)) return { client: null, why: 'staff' };
+  // Dulcy's own people (dulcy.io / dulcymedia.com) link to Dulcy's own client account like any other client
+  // (Alex 2026-11-30: "why wouldn't dulcy.io go to Dulcy then?"). Staff still sign in to HQ with their HQ login.
   const [ws, pu, onb] = await Promise.all([cachedPortalSource(at).then((s) => s.ws), portalUsers(at), onboardingRows(at)]);
   // Billing Email is not in the portal's cached Workspace IDs read (it never goes to a client): one small read here.
   const billing = await at.list(WORKSPACES, `{Billing Email}!=''`, [WS_BILLING_EMAIL], 300).catch(() => []);
@@ -88,7 +89,8 @@ export async function identifyClient(at: Pick<HqAirtable, 'list'>, email: string
   if (byContact) return byContact;
   // 2. The company (never free mail).
   if (isFree(domain)) return { client: null, why: 'none' };
-  const domainRecs = onb.filter((r) => r.domain && r.domain === domain).flatMap((r) => r.clients);
+  const dom = STAFF_DOMAINS.has(domain) ? 'dulcy.io' : domain;
+  const domainRecs = onb.filter((r) => r.domain && r.domain === dom).flatMap((r) => r.clients);
   return decide(domainRecs, 'domain') ?? { client: null, why: 'none' };
 }
 
