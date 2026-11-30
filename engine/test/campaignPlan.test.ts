@@ -509,7 +509,7 @@ test('New campaign brief reaches Atlas: HQ stores it, the planner gets it in its
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.match(String(r.body.message), /from your brief/);
   assert.equal((await db.query('SELECT brief FROM campaign_plans WHERE id=1')).rows[0].brief, brief);
-  assert.equal((await createPlan(hqAt(), db, c, { client: key, brief: 'y'.repeat(2001), confirm: true }, 'Alex')).status, 409, 'one open plan per client');
+  assert.equal((await createPlan(hqAt(), db, c, { client: key, brief: 'y'.repeat(2001), confirm: true }, 'Alex')).status, 400, 'a brief over the limit is refused');
 
   claudeAnswers = [PLAN];
   const a = await run('atlas.plan', { planId: 1 });

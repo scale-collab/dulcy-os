@@ -127,6 +127,8 @@ export interface Config {
   atlasOnboardingOn: boolean;
   campaignPipelineEveryMin: number;
   campaignPlansMaxOpen: number;
+  /** Several plans per client at once (Alex 2026-11-30): at most PLANS_PER_CLIENT_MAX plans in progress per client (default 5). */
+  plansPerClientMax: number;
   atlasHour: number;
   atlasChannel: string;
   /** Cole: reviews Alex's sales calls from Fathom (COLE=on + FATHOM_API_KEY) every COLE_EVERY_MIN; at most COLE_MAX_PER_RUN calls a run. */
@@ -472,6 +474,7 @@ export function loadConfig(env = process.env): Config {
     atlasOnboardingOn: (env.ATLAS_ONBOARDING || 'off').toLowerCase() === 'on',
     campaignPipelineEveryMin: num('CAMPAIGN_PIPELINE_EVERY_MIN', 5, env),
     campaignPlansMaxOpen: num('CAMPAIGN_PLANS_MAX_OPEN', 2, env),
+    plansPerClientMax: num('PLANS_PER_CLIENT_MAX', 5, env),
     atlasHour: num('ATLAS_HOUR', 9, env),
     atlasChannel: (env.ATLAS_CHANNEL || env.ADA_CHANNEL || 'U070Z26377C').trim(),
     coleOn: (env.COLE || 'off').toLowerCase() === 'on',

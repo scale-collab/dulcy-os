@@ -20,6 +20,8 @@ import type { HqUser } from './auth.js';
 import { ATTACH_TOOL, AGENT_FILE, agentFile, attachToMessage, filesForMessages, modelBlocks, type ChatFile } from './chatFiles.js';
 // Talk about a card in chat (Alex 2026-11-30): owner chats see their own open cards, link one, keep the Agreed line, show it.
 import { CARD_TOOLS, cardGuide, runCardTool } from './cardChat.js';
+// Start a campaign plan from chat (Alex 2026-11-30): Ada and Atlas, owner chats only, only when Alex asks.
+import { PLAN_AGENTS, START_PLAN_TOOL, planGuide, runStartPlan } from './chatPlan.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -182,6 +184,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (ctx.asked) throw new Error('cards are handled in the owner\'s own chat only');
       return runCardTool({ db, at: deps.at, owner: user.role === 'owner', agent: ctx.agent, threadId: ctx.threadId, by: user.name }, name, input);
     }
+    case 'start_plan': return runStartPlan({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent }, input);
     case 'ask_agent': {
       if (ctx.agent !== 'Ada') throw new Error('only Ada can ask other agents');
       if (ctx.asks >= MAX_ASKS) throw new Error(`at most ${MAX_ASKS} questions to other agents per answer`);
@@ -304,8 +307,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}`;
   const canAttach = user.role === 'owner' && !asked;
   const cardsOn = user.role === 'owner' && !asked;
-  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}`;
-  const tools = [...TOOLS, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : [])];
+  const plansOn = cardsOn && PLAN_AGENTS.includes(t.agent);
+  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}`;
+  const tools = [...TOOLS, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };

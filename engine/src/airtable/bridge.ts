@@ -19,6 +19,7 @@ import { createDiscoLikeClient, type DiscoLikeClient } from '../providers/discol
 import { countFilters } from '../leadlist/filters.js';
 import { PermanentError, RetryableError, WaitError } from '../errors.js';
 import { CE, pollCampaignActions, syncCampaignActionJob } from './campaignActions.js';
+import { siblingDomains } from '../campaign/siblings.js';
 /** Campaigns: "Campaign Thesis" (rich text), read by n8n's company review for its campaign context. */
 const CAMPAIGN_THESIS = 'fldlixHfhzrd7nuSc';
 
@@ -232,12 +233,17 @@ export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord
       const leadGoal = campaignIds.length ? await campaignLeadGoal(at, campaignIds) : null;
       return { record, client, action: 'Generate Filters', ...(leadGoal ? { leadGoal } : {}) };
     }
-    case 'leadlist.sample':
-      return { filters: filters(), sampleSize: num(r[F.sampleSize]), ...who };
-    case 'leadlist.expand':
+    case 'leadlist.sample': {
+      // Several plans per client at once (Alex 2026-11-30): companies already in this client's other plan lists are kept out.
+      const sib = await siblingDomains(db, rec.id);
+      return { filters: filters(), sampleSize: num(r[F.sampleSize]), ...who, ...(sib.length ? { excludedDomains: sib } : {}) };
+    }
+    case 'leadlist.expand': {
       if (r[F.sampleApproved] !== true) throw new InputError('approve the company sample first (Company Sample Approved)');
       if (!num(r[F.expansionTarget])) throw new InputError('set an Expansion Target first (for example 1000)');
-      return { filters: filters(), target: num(r[F.expansionTarget]), sampleApproved: true, name: text(r[F.name]) || undefined, ...who };
+      const sib = await siblingDomains(db, rec.id);
+      return { filters: filters(), target: num(r[F.expansionTarget]), sampleApproved: true, name: text(r[F.name]) || undefined, ...who, ...(sib.length ? { excludedDomains: sib } : {}) };
+    }
     case 'leadlist.refit':
       return { filters: filters(), ...who };
     case 'leadlist.restart':

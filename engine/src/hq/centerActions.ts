@@ -33,6 +33,8 @@ import { reviewPath, prospectLabel, UNKNOWN_PROSPECT, type ReviewPath } from '..
 import { outputCopy, type SignatureInfo } from '../campaign/airtableCopy.js';
 import { ladderView, type LadderState, type LadderView } from '../leadlist/ladder.js';
 import { planStep } from './generators.js';
+import { createHash } from 'node:crypto';
+import { capRefusal, plansInProgress } from '../campaign/siblings.js';
 
 // ---------- fields ----------
 /** Lead Lists fields the HQ Lead List Center reads (engine fields from airtable/bridge.ts F). Never a key or password field. */
@@ -298,8 +300,6 @@ export async function pressCampaignAction(at: HqAirtable, db: Db, cfg: Config, i
 }
 
 // ---------- campaign plans (new campaigns) ----------
-/** Plan states where the plan is still being made before approval 1 (one open plan per client). */
-const OPEN_STATES = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 const ENDED = new Set(['rejected', 'copy_rejected', 'stuck', 'live']);
 /** States where Scribe may rewrite the copy (the client has not seen it yet). */
 const REWRITE_STATES = new Set(['expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected', 'prospect_email', 'prospect_review']);
@@ -460,15 +460,17 @@ export async function createPlan(at: HqAirtable, db: Db, cfg: Config, body: any,
   if (!key || !main) return refuse(400, 'pick an active client');
   if (!cfg.atlasCampaignsOn) return refuse(409, 'Atlas campaign planning is off on the server (ATLAS_CAMPAIGNS=on is needed). Nothing was started.');
   const name = ws.get(main.id)!.name;
-  const open = (await db.query(`SELECT id, state FROM campaign_plans WHERE ws_rec = ANY($1) AND state = ANY($2)`, [recs.map((r) => r.id), OPEN_STATES])).rows[0];
-  if (open) return refuse(409, `${name} already has a plan being made (plan #${open.id}, ${PLAN_LABEL[open.state] ?? open.state}). Approve or stop it first.`);
+  // Several plans per client at once (Alex 2026-11-30): only a cap (PLANS_PER_CLIENT_MAX), no "one plan at a time".
+  const capped = capRefusal(name, await plansInProgress(db, recs.map((r) => r.id)), cfg.plansPerClientMax);
+  if (capped) return refuse(409, capped);
   const note = String(body?.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
   // Round 6 (Alex, 2026-11-28): "What should this campaign be about?" (optional). Atlas plans from it.
   const brief = planBrief(body?.brief);
   if (brief === null) return refuse(400, `Keep the brief under ${BRIEF_MAX.toLocaleString('en-US')} characters.`);
-  const trigger = `hq:${main.id}:${new Date().toISOString().slice(0, 16)}`;
+  // One plan per client, brief and minute: a double press (or a chat agent calling twice) starts one plan; another brief is another plan.
+  const trigger = `hq:${main.id}:${new Date().toISOString().slice(0, 16)}:${createHash('sha256').update(brief || '').digest('hex').slice(0, 10)}`;
   const id = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, brief) VALUES ($1,$2,$3,'planning',$4) ON CONFLICT (trigger_key) DO NOTHING RETURNING id`, [trigger, main.id, name, brief || null])).rows[0]?.id;
-  if (!id) return refuse(409, 'A plan was just started for this client: wait a minute.');
+  if (!id) return refuse(409, 'A plan with this brief was just started for this client: wait a minute.');
   await audit(db, actor, 'plan-create', main.id, { planId: Number(id), client: name, note, brief });
   const dr = dry(cfg, 'atlas.plan');
   return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `Atlas is planning ${name}'s next campaign (plan #${id})${brief ? ' from your brief' : ''}. Within a few minutes: the plan, the lead list and campaign records, Generate Filters, then the first-100 sample. Approval 1 comes to you.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
