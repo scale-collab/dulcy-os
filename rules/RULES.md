@@ -463,3 +463,17 @@ Format: `- [date] rule. (why / source)`
 - **Nothing goes out without Alex's tap:** a watch only drafts. A Gmail reply is a Send card in the same Gmail thread; a Slack reply to a client is a Send card posted by the Dulcy bot in the client's thread (or copied by Alex). This is the only way the engine posts in a client channel.
 - **Speed:** a sales email reaches Alex's chat within about 2–3 minutes; a client Slack message within seconds when Slack events are connected, else within a few minutes. Pushes follow his notification switches and the existing limits.
 - **Why:** Alex should not have to ask or repeat himself, and should not get noise.
+
+## Org chart: who reports to whom (Alex, 2026-11-30)
+- Ada reports to Alex. Atlas, Riley, Cole, Ledger and Sienna report to Ada. Scout, Scribe and Echo report to Atlas.
+- Campaign cards (plan, copy + list) come to Alex FROM ATLAS, never from Scribe or Scout. Alex talks one-on-one mostly with Ada, Atlas, Riley and Cole; Scout, Scribe and Echo only when he goes to them.
+- Why: "I want this to work like a real functioning company."
+
+## Talk like Alex: direct, simple, no fluff (Alex, 2026-11-30)
+- Every message and draft from every agent: the answer first, then the support, then an optional details section. Cut-to-the-point, short bullets, colors where they help reading.
+- Never filler like "that's planning math, not a promise". Mimic Alex's own speech pattern (his voice memos are the reference) in drafts, scripts and content.
+
+## Campaign list goals (Alex, 2026-11-30)
+- Default goal: 2,000+ final leads per campaign. GMG example: 5 campaigns × 20 inboxes × 15/day × 21 days ÷ 3 steps ≈ 2,000 per campaign per month.
+- Judge the size by the industry: B2B manufacturers ~2,000 is good; vocational schools are a 2,000–4,000 market; very targeted lists (e.g. past interested leads, a narrow niche) can be far smaller and still good. Lead-maxing clients (Twenty West) go as big as possible. No hard "new industry test" minimum.
+- Verified-good target: 60%+ (50s acceptable, not a stopper).
