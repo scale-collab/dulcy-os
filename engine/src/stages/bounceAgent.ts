@@ -164,7 +164,7 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
       if (v.act === 'update') {
         await at.update(DECISIONS, prevCard.id, {
           [DF.title]: prevCard.title.replace(/Bounce \d+(?:\.\d+)?%/, `Bounce ${st.bounce}%`).replace(/, (PAUSED|STILL SENDING):/, `, ${paused ? 'PAUSED' : 'STILL SENDING'}:`),
-          [DF.issue]: `${pauseLine(paused, pauseWhy)}\nBounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate). ${st.bounced} bounced of ${st.contacted} contacted. Updated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
+          [DF.issue]: `${pauseLine(paused, pauseWhy)}\nBounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate)\n${st.bounced} bounced of ${st.contacted} contacted\nUpdated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
         });
       }
       if (track) {
@@ -234,7 +234,7 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
     decisionId = await ctx.step('decision', () => at.create(DECISIONS, {
       [DF.title]: `${autoDone ? 'Fixed: ' : ''}Bounce ${st.bounce}% on ${i.name}, ${paused ? 'PAUSED' : 'STILL SENDING'}: ${d.headline}`,
       [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: String(i.workspaceName ?? ''),
-      [DF.issue]: `${state}\nBounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate). ${st.bounced} bounced of ${st.contacted} contacted.`,
+      [DF.issue]: `${state}\nBounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate)\n${st.bounced} bounced of ${st.contacted} contacted`,
       [DF.checked]: d.facts.join('\n'),
       [DF.fix]: autoDone ? `Done automatically: ${autoDone}` : d.fix,
       [DF.details]: `EmailBison campaign ${id}, workspace ${i.workspaceName ?? ''} (${teamId}).\nCause: ${d.cause}.`,

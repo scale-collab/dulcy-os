@@ -23,6 +23,7 @@ import { FILTER_CLIENT_FIELDS } from '../airtable/bridge.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { logActivity } from '../activity.js';
 import type { PlanRow, PlanT } from './campaignPlan.js';
+import { loadSettings } from './settings.js';
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const PERF = 'skills/scribe-cold-email-copywriter/references/ingest/performance';
@@ -79,7 +80,7 @@ export const Copy = z.object({
     fallback: z.string().describe('Words used when it cannot be found; must read right in every sentence that uses it'),
   })).describe('At most 2 per-company facts the list must be enriched with. Empty if {FIRST_NAME}/{COMPANY} are enough. Only facts a web lookup can find reliably'),
   claims: z.array(z.object({ claim: z.string(), source: z.string().describe('Where it comes from in the client facts given, or UNKNOWN') })).describe('Every factual claim in the copy and its source'),
-  questions_for_alex: z.array(z.string()).describe('Only what blocks the copy (missing proof, unclear offer)'),
+  questions_for_alex: z.array(z.string()).describe('Only what blocks the copy. Name exactly what is missing and where you looked, e.g. "The My Singing Monsters result (2.39M views): not in the client file and not found on their site (scrollstop.com)". Never a vague "it is not in the client file"'),
   notes: z.string().describe('One or two lines: why this copy, what the 2 angles test'),
 });
 export type CopyT = z.infer<typeof Copy>;
@@ -197,6 +198,64 @@ export function copyText(c: CopyT): string {
   const vars = (c.custom_variables ?? []).map((v) => `{${v.name}} = ${v.find} (if not found: "${v.fallback}")`).join('\n');
   return `${e1}\n\n${fu}${vars ? `\n\n*Variables the list is enriched with:*\n${vars}` : ''}`;
 }
+/**
+ * The copy as the approval 2 card shows it (Alex 2026-11-30: "I want to see what the scripts are"):
+ * one block per email, "*Email 1 · Variant A · tests offer*", then "Subject: …", a blank line, and the
+ * body with its paragraphs kept. Follow-ups: "*Email 2 · same thread*" (no subject). No purposes, no
+ * variable specs (those go to the card's team details). `tests` = the plan's angle "tests" by variant. Pure.
+ */
+export function copyBlocks(c: CopyT, tests: (string | undefined)[] = []): string {
+  const what = (v: CopyT['email1'][number], i: number) => {
+    const t = tests[i]?.trim() || /\(tests ([^()]+)\)\s*$/i.exec(v.angle)?.[1]?.trim();
+    return t ? `tests ${t.replace(/^tests\s+/i, '')}` : v.angle.replace(/^[A-J]\s*[-–:]\s*/, '').trim();
+  };
+  const block = (head: string, subject: string | null, body: string) => `*${head}*\n${subject !== null ? `Subject: ${subject}\n\n` : ''}${body.replace(/\r\n?/g, '\n').trim()}`;
+  const e1 = c.email1.map((v, i) => block(`Email 1 · Variant ${String.fromCharCode(65 + i)}${what(v, i) ? ` · ${what(v, i)}` : ''}`, v.subject, v.body));
+  const fu = [...c.followups].sort((a, b) => a.step - b.step).map((f) => block(`Email ${f.step}${f.thread_reply ? ' · same thread' : ''}`, f.thread_reply ? null : f.subject, f.body));
+  return [...e1, ...fu].join('\n\n');
+}
+/** Scribe's own note, only when it says something (a model once returned "x" and the card showed it). Pure. */
+export const copyNote = (s: string | null | undefined) => (words(String(s ?? '')) >= 4 ? String(s).trim() : '');
+
+/** HTML → readable text (scripts, styles and tags dropped, entities for spaces and quotes). Pure. */
+export function htmlText(html: string): string {
+  return html.replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|section)>/gi, '\n').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&rsquo;/g, "'").replace(/&quot;|&ldquo;|&rdquo;/g, '"')
+    .replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n\s*\n+/g, '\n').trim();
+}
+/** Links on a page that look like proof pages (case studies, results, work, testimonials), same site only. Pure. */
+export function proofLinks(html: string, base: string): string[] {
+  const out: string[] = [];
+  let host = '';
+  try { host = new URL(base).hostname.replace(/^www\./, ''); } catch { return out; }
+  for (const m of html.matchAll(/href=["']([^"'#]+)["']/gi)) {
+    let u: URL; try { u = new URL(m[1], base); } catch { continue; }
+    if (u.hostname.replace(/^www\./, '') !== host || !/case|stud|result|work|portfolio|testimonial|client|success/i.test(u.pathname)) continue;
+    const href = `${u.origin}${u.pathname}`;
+    if (!out.includes(href) && href !== base) out.push(href);
+  }
+  return out.slice(0, 3);
+}
+/**
+ * The client's own website, read now (Alex 2026-11-30: a case study that lives on the client's site should be used
+ * or reported as "not found on their site", never "it's not in the client file"): the homepage and up to 3 proof
+ * pages, as text, at most `max` characters. No JavaScript; short timeouts; never throws ('' when unreadable).
+ */
+export async function clientSiteText(url: string, fetchImpl: typeof fetch = fetch, max = 12_000): Promise<string> {
+  if (!/^https?:\/\/\S+$/.test(url)) return '';
+  const get = async (u: string) => {
+    try {
+      const r = await fetchImpl(u, { redirect: 'follow', signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'Mozilla/5.0 (compatible; dulcy-scribe/1.0)', accept: 'text/html' } });
+      return r.ok && /html/i.test(r.headers.get('content-type') ?? 'text/html') ? (await r.text()).slice(0, 400_000) : '';
+    } catch { return ''; }
+  };
+  const home = await get(url);
+  if (!home) return '';
+  const pages = [`## ${url}\n${htmlText(home).slice(0, 4000)}`];
+  for (const u of proofLinks(home, url)) { const h = await get(u); if (h) pages.push(`## ${u}\n${htmlText(h).slice(0, 3000)}`); }
+  return pages.join('\n\n').slice(0, max);
+}
+
 /** The plain-English enrichment request for the Lead List (Prepare Enrichment Prompt turns it into the DiscoGen prompt). */
 export function enrichmentRequest(c: CopyT): string {
   return (c.custom_variables ?? []).map((v) => `Column name: ${v.name}. Scope: company. Find: ${v.find}. If not found, use exactly: "${v.fallback}".`).join('\n');
@@ -209,7 +268,8 @@ Non-negotiables (Alex):
 - At least 1 strong proof, from THIS client's facts only. More proof only if just as strong. If no proof is given, do not invent one: say so in questions_for_alex.
 - No call ask in the cold sequence unless the plan says it is the only logical next step. Default: a low-friction ask answerable in one word.
 - Never invent results, numbers, customers, prices, guarantees or promises. Never use another client's facts. List every claim with its source.
-- No signature, no P.S., no spintax: the system adds them later.`;
+- No signature, no P.S., no spintax: the system adds them later.
+- Proof can also come from the client's own website text given below (source: "client website: <page>"). A question for Alex names exactly what is missing and where you looked ("<result>: not in the client file and not found on their site (<url>)"); never a vague "it is not in the client file".`;
 const REVIEWER = `You are Alex's copy reviewer at Dulcy. Review the draft below against Scribe's playbook and RULES.md like Alex would, line by line:
 the hard rules (length, subject, one CTA, low-friction ask, no links, banned phrases, style), the truth (every claim backed by the client facts; nothing invented or borrowed),
 the 2 angles (same direction, testing something that matters), and the send checks ("Why would I care? Why would I believe it? Why reply? Is the ask small? Could a scammer have sent this?").
@@ -255,8 +315,12 @@ export const scribeCopyStage: Stage = async (ctx) => {
   const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const ran = scriptsFor(cfg.knowledgeDir, file?.name ?? row.client) || scriptsFor(cfg.knowledgeDir, row.client);
   const docs = await clientDocsFor(ctx.db, cfg, at, row.ws_rec);
+  // The client's website (its URL from the AI replier settings), read now so proof on the site can be used.
+  const siteUrl = (await loadSettings(at, row.ws_rec)).companyUrl;
+  const site = siteUrl ? await clientSiteText(siteUrl) : '';
   const clientBlock = [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer and the plan.',
     ...(docs ? [`# Documents the client shared with us on the portal (client facts; newest first)\n${docs}`] : []),
+    site ? `# The client's own website, read just now (client facts; cite the page as the source)\n${site}` : `# The client's website: ${siteUrl ? `could not be read (${siteUrl})` : 'no website on file (AI replier settings → Company website)'}`,
     ran ? `# Every script we already ran for THIS client, with results (build on what worked, don't repeat what failed; re-sent copy fatigues)\n${ran}` : '# No past scripts for this client.'].join('\n\n');
   const draft = await ctx.paid({ callKey: `scribe-draft:${row.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Copy, [WRITER, playbook], clientBlock, user, 'high'), dryRunResult: () => ({}) as CopyT });

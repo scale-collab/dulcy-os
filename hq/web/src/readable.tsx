@@ -4,6 +4,7 @@
 // "Label: text" start is bold; numbers, money, percents and dates stand out. Several lines = bullets.
 import { useState } from 'react';
 import { cx, Marked } from './ui';
+import { BULLETS_COLLAPSE, BULLETS_SHOWN, cardSegments, type CopyEmail } from './cardText';
 
 /** Sentence ends that are not the end of a sentence. */
 const ABBREV = /(?:\b(?:e\.g|i\.e|vs|etc|inc|no|approx|est|mr|mrs|ms|dr|st|jr|sr|co|corp|ltd|u\.s|a\.m|p\.m)\.|\b[A-Z]\.)$/i;
@@ -59,13 +60,20 @@ export function labelOf(line: string): { label: string; rest: string } | null {
 
 const NUM = /(\$\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKmM]\b)?|\d[\d,]*(?:[./]\d+)*\s?%|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d[\d,]*(?:\.\d+)?\b)/g;
 
-/** One line with its numbers in bold (links left alone). */
+/** A short name for a link (2026-11-30: a long sheet URL on a card is noise): "Google Sheet", else the host. Pure. */
+export function linkName(url: string): string {
+  if (/docs\.google\.com\/spreadsheets/i.test(url)) return 'Google Sheet';
+  if (/docs\.google\.com\/document/i.test(url)) return 'Google Doc';
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
+}
+
+/** One line with its numbers in bold; a link is a short tappable name. */
 export function Numbers({ text }: { text: string }) {
-  const bits = text.split(/(https?:\/\/\S+)/);
+  const bits = text.split(/(https?:\/\/[^\s)]+)/);
   return (
     <>
       {bits.map((b, i) => (i % 2 === 1
-        ? <span key={i} className="break-all">{b}</span>
+        ? <a key={i} href={b} target="_blank" rel="noopener noreferrer" className="break-all font-medium text-accent-ink underline decoration-accent-ink/30 underline-offset-2">{linkName(b)}</a>
         : b.split(NUM).map((x, j) => (j % 2 === 1 ? <strong key={`${i}-${j}`} className="tabular font-semibold text-fg">{x}</strong> : <span key={`${i}-${j}`}>{x}</span>))))}
     </>
   );
@@ -91,6 +99,52 @@ export function Readable({ text, marks = [], className }: { text: string; marks?
         <li key={i} className="flex gap-2"><span aria-hidden="true" className="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-faint" /><span className="min-w-0"><Line line={p} /></span></li>
       ))}
     </ul>
+  );
+}
+
+/** One email inside a card: its head, the subject, and the body with its paragraphs (never one bullet per line). */
+export function EmailBlock({ email }: { email: CopyEmail }) {
+  return (
+    <article className="rounded-xl border border-line bg-surface px-4 py-3.5 shadow-card" data-testid="copy-email">
+      {email.head && <div className="text-sm font-semibold text-fg">{email.head}</div>}
+      {email.subject !== null && <div className={cx('text-sm text-fg-2', email.head && 'mt-1')}><span className="font-medium text-muted">Subject: </span>{email.subject || '(empty)'}</div>}
+      <div className={cx('whitespace-pre-wrap break-words text-[15px] leading-relaxed text-fg', (email.head || email.subject !== null) && 'mt-2.5')}>{email.body}</div>
+    </article>
+  );
+}
+
+/** Short bullets; a long list shows the first few and "Show N more" (Alex 2026-11-30). */
+function Bullets({ text, className }: { text: string; className?: string }) {
+  const [all, setAll] = useState(false);
+  const parts = readableParts(text);
+  if (!parts.length) return null;
+  if (parts.length === 1) return <p className={`break-words ${className ?? ''}`}><Line line={parts[0]} /></p>;
+  const long = parts.length > BULLETS_COLLAPSE;
+  const shown = all || !long ? parts : parts.slice(0, BULLETS_SHOWN);
+  return (
+    <div className={className}>
+      <ul className="space-y-1 break-words">
+        {shown.map((p, i) => (
+          <li key={i} className="flex gap-2"><span aria-hidden="true" className="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-faint" /><span className="min-w-0"><Line line={p} /></span></li>
+        ))}
+      </ul>
+      {long && (
+        <button onClick={() => setAll(!all)} className="mt-1 inline-flex min-h-10 items-center text-sm font-semibold text-accent-ink hover:underline">
+          {all ? 'Show less' : `Show ${parts.length - BULLETS_SHOWN} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A Decision card's Issue / Checked: short bullets, email copy as readable blocks, long lists collapsed. */
+export function CardText({ text, className }: { text: string; className?: string }) {
+  const segs = cardSegments(text);
+  if (!segs.length) return null;
+  return (
+    <div className={cx('space-y-3', className)}>
+      {segs.map((s, i) => (s.kind === 'email' ? <EmailBlock key={i} email={s.email} /> : <Bullets key={i} text={s.text} />))}
+    </div>
   );
 }
 
