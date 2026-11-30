@@ -99,7 +99,8 @@ export async function identifyClient(at: Pick<HqAirtable, 'list'>, email: string
  */
 export async function autoLinkPortalRequest(db: Db, at: Pick<HqAirtable, 'list' | 'create' | 'update'> | undefined, requestId: number): Promise<{ user: HqUser; portalUsers: PortalUsersSync } | null> {
   if (!at) return null;
-  const u = (await db.query(`SELECT id, email, name FROM hq_users WHERE id=$1 AND pending AND portal_signup`, [requestId])).rows[0];
+  // Only a proven email (an emailed code or Google, portalVerify.ts): typing someone's address is never enough.
+  const u = (await db.query(`SELECT id, email, name FROM hq_users WHERE id=$1 AND pending AND portal_signup AND email_verified_at IS NOT NULL`, [requestId])).rows[0];
   if (!u) return null;
   const m = await identifyClient(at, String(u.email)).catch(() => ({ client: null, why: 'none' } as LinkMatch));
   if (!m.client) return null;

@@ -190,7 +190,8 @@ export async function addUser(db: Db, actor: HqUser, b: any, resolveClient?: Cli
     client = resolveClient ? await resolveClient(rec) : null;
     if (!client || !REC_RE.test(client.id)) return { status: 400, error: 'That client was not found in Airtable.' };
   }
-  const r = await db.query(`INSERT INTO hq_users (email, name, role, password_hash, client_rec, client_name) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (email) DO NOTHING RETURNING id`,
+  // A client login the owner adds is vouched for by the owner (email_verified_at): it may see Access & logins.
+  const r = await db.query(`INSERT INTO hq_users (email, name, role, password_hash, client_rec, client_name, email_verified_at) VALUES ($1,$2,$3,$4,$5,$6, CASE WHEN $3='client' THEN now() END) ON CONFLICT (email) DO NOTHING RETURNING id`,
     [email, name, role, googleOnly ? null : await hashPassword(pw), client?.id ?? null, client?.name ?? '']);
   if (!r.rows.length) return { status: 409, error: 'That email already has a login (or a pending request).' };
   await logUserEvent(db, actor.email, 'add', email, `${role}${client ? ` for ${client.name}` : ''}${googleOnly ? ', Google only' : ', temporary password'}`);

@@ -408,12 +408,13 @@ test('account settings: a client changes its own name and password', { skip }, a
 });
 
 // ---------- Sign-up, linking, setup links ----------
-test('portal sign-up: a known contact links itself; anyone else sees nothing until the owner links it', { skip }, async () => {
-  // Pat is in Airtable Portal Users for Twenty West: the account links itself (portalAutoLink.ts, 2026-11-30); role/clientRec in the body are ignored.
+test('portal sign-up: nothing links without a proven email; anyone sees nothing until linked', { skip }, async () => {
+  // No email codes on this server (no CLOSE_PORTAL_LEAD_ID): even a known contact is held, never auto-linked
+  // (hqPortalSwitch.test.ts covers the code flow and the auto-link). role/clientRec in the body are ignored.
   const known = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, body: { name: 'Pat', email: 'pat@twentywest.com', password: CPW, password2: CPW, role: 'owner', clientRec: B1 } });
   assert.equal(known.status, 200);
-  assert.equal(known.body.user.role, 'client');
-  assert.equal((await db.query(`SELECT client_rec FROM hq_users WHERE email='pat@twentywest.com'`)).rows[0].client_rec, A1);
+  assert.equal(known.body.user, undefined);
+  assert.deepEqual((await db.query(`SELECT role, client_rec, pending FROM hq_users WHERE email='pat@twentywest.com'`)).rows[0], { role: 'member', client_rec: null, pending: true });
   // Unknown: held, the same answer for every unknown email, no session.
   const s = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, body: { name: 'Pat', email: 'pat@unknown-co.com', password: CPW, password2: CPW, role: 'client', clientRec: A1 } });
   assert.equal(s.status, 200);

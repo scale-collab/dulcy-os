@@ -122,7 +122,8 @@ export async function setPasswordWithToken(db: Db, token: string, password: stri
   if (!t) return { status: 400, error: 'This link has expired or was already used. Ask your Dulcy team for a new one.' };
   const used = await db.query(`UPDATE hq_portal_tokens SET used_at=now() WHERE id_hash=$1 AND used_at IS NULL RETURNING user_id`, [t.id_hash]);
   if (!used.rows.length) return { status: 400, error: 'This link was already used.' };
-  await db.query(`UPDATE hq_users SET password_hash=$2, updated_at=now() WHERE id=$1`, [t.user_id, await hashPassword(password)]);
+  // The owner sent this link to the person's own address: using it proves the email (Access & logins needs that).
+  await db.query(`UPDATE hq_users SET password_hash=$2, email_verified_at=COALESCE(email_verified_at, now()), updated_at=now() WHERE id=$1`, [t.user_id, await hashPassword(password)]);
   await db.query(`DELETE FROM hq_sessions WHERE user_id=$1`, [t.user_id]);
   const u = (await db.query(`SELECT id, email, name, role, client_rec FROM hq_users WHERE id=$1`, [t.user_id])).rows[0];
   await logUserEvent(db, u.email, 'password set', u.email, 'with a setup link');

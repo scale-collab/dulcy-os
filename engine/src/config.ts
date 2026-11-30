@@ -141,6 +141,14 @@ export interface Config {
   fathomBaseUrl: string;
   /** Close CRM API key (read only, HQ Sales: hottest deals, touches per close). Optional: without it HQ says "Connect Close". */
   closeApiKey?: string;
+  /**
+   * Portal email codes (2026-11-30) go out through Close from Dulcy's connected mailbox: every code email is
+   * logged on ONE Close lead (CLOSE_PORTAL_LEAD_ID, e.g. a lead named "Dulcy portal codes"), so no lead or
+   * contact is made per sign-up. Unset = no codes: portal sign-ups are held for Alex (never auto-linked).
+   */
+  portalCodeLeadId: string;
+  /** The From of code emails: the Close user's connected mailbox (PORTAL_CODE_SENDER, default "Dulcy <scale@dulcy.io>"). */
+  portalCodeSender: string;
   /** Close → Airtable Won sync (sales.won_sync) every WON_SYNC_EVERY_MIN (default 30; 0 = off). Needs CLOSE_API_KEY + AIRTABLE_API_KEY. Dry run unless in LIVE_STAGES. */
   wonSyncEveryMin: number;
   /** Sienna: Monday content ideas (SIENNA_IDEAS_HOUR) and Thursday scripts for Friday (SIENNA_PREP_HOUR), ET. */
@@ -487,6 +495,8 @@ export function loadConfig(env = process.env): Config {
     fathomApiKey: env.FATHOM_API_KEY || undefined,
     fathomBaseUrl: env.FATHOM_BASE_URL || 'https://api.fathom.ai/external/v1',
     closeApiKey: env.CLOSE_API_KEY || undefined,
+    portalCodeLeadId: /^lead_[A-Za-z0-9]+$/.test((env.CLOSE_PORTAL_LEAD_ID ?? '').trim()) ? (env.CLOSE_PORTAL_LEAD_ID ?? '').trim() : '',
+    portalCodeSender: /^[^<>\n]{0,60}<[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>$|^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test((env.PORTAL_CODE_SENDER ?? '').trim()) ? (env.PORTAL_CODE_SENDER ?? '').trim() : 'Dulcy <scale@dulcy.io>',
     wonSyncEveryMin: num('WON_SYNC_EVERY_MIN', 30, env),
     siennaOn: (env.SIENNA || 'off').toLowerCase() === 'on',
     rileyOn: (env.RILEY || 'off').toLowerCase() === 'on',

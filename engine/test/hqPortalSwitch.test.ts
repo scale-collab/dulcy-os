@@ -101,11 +101,25 @@ function seed() {
   };
 }
 function cfg(over: Partial<Config> = {}): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST, PORTAL_HOST } as NodeJS.ProcessEnv), airtableApiKey: undefined, anthropicApiKey: undefined, ...over };
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST, PORTAL_HOST, CLOSE_API_KEY: 'close-test-key', CLOSE_PORTAL_LEAD_ID: 'lead_PortalCodes' } as NodeJS.ProcessEnv), airtableApiKey: undefined, anthropicApiKey: undefined, ...over };
 }
+// ---------- fake Close: the code emails (POST activity/email/), nothing else ----------
+let outbox: { to: string; subject: string; text: string; lead: string; sender: string; status: string }[] = [];
+let closeDown = false;
+const fakeClose = async (u: string | URL, init?: RequestInit) => {
+  const href = String(u);
+  if (href === 'https://api.close.com/api/v1/activity/email/' && init?.method === 'POST') {
+    if (closeDown) return new Response('{}', { status: 400 });
+    const b = JSON.parse(String(init.body));
+    outbox.push({ to: b.to[0], subject: b.subject, text: b.body_text, lead: b.lead_id, sender: b.sender, status: b.status });
+    return new Response(JSON.stringify({ id: `acti_${outbox.length}` }), { status: 200 });
+  }
+  return new Response('{}', { status: 404 });
+};
+const lastCode = (email: string) => { const m = [...outbox].reverse().find((o) => o.to === email); return m ? /(\d{6})/.exec(m.subject)![1] : ''; };
 
 interface Res { status: number; body: any; text: string; headers: http.IncomingHttpHeaders }
-function call(method: string, p: string, opts: { body?: unknown; cookie?: string; host?: string; referer?: string } = {}): Promise<Res> {
+function call(method: string, p: string, opts: { body?: unknown; cookie?: string; host?: string; referer?: string; port?: number } = {}): Promise<Res> {
   return new Promise((resolve, reject) => {
     const host = opts.host ?? HQ_HOST;
     const data = opts.body === undefined ? (method === 'GET' ? undefined : '{}') : JSON.stringify(opts.body);
@@ -113,7 +127,7 @@ function call(method: string, p: string, opts: { body?: unknown; cookie?: string
     if (data !== undefined) { headers['content-type'] = 'application/json'; headers.origin = `https://${host}`; }
     if (opts.cookie) headers.cookie = opts.cookie;
     if (opts.referer) headers.referer = opts.referer;
-    const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: opts.port ?? port, method, path: p, headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => { const text = Buffer.concat(chunks).toString('utf8'); let body: any = null; try { body = JSON.parse(text); } catch { /* html */ } resolve({ status: res.statusCode ?? 0, body, text, headers: res.headers }); });
@@ -138,13 +152,13 @@ before(async () => {
   fs.writeFileSync(path.join(webDir, 'portal.html'), '<!doctype html><title>Dulcy client portal</title>');
   if (skip) return;
   db = createPool(url!); await migrate(db);
-  server = createServer(db, cfg(), { at: at as any, webDir, pushSender: async () => ({ statusCode: 201 }) });
+  server = createServer(db, cfg(), { at: at as any, webDir, pushSender: async () => ({ statusCode: 201 }), fetchImpl: fakeClose as any });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   port = (server.address() as AddressInfo).port;
 });
 after(async () => { if (!skip) { server.close(); await db.end(); } fs.rmSync(webDir, { recursive: true, force: true }); });
 beforeEach(async () => {
-  seed(); writes = []; _resetPortalCache(); _resetClientsCache(); _resetPortalUsersCache(); _resetAutoLinkCache();
+  seed(); writes = []; outbox = []; closeDown = false; _resetPortalCache(); _resetClientsCache(); _resetPortalUsersCache(); _resetAutoLinkCache();
   if (skip) return;
   await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_portal_tokens, hq_portal_resets, hq_push_log, hq_push_subscriptions, hq_push_settings RESTART IDENTITY CASCADE');
   await upsertUser(db, 'alex@dulcy.io', 'owner', PW, 'Alex');
@@ -154,7 +168,14 @@ beforeEach(async () => {
 });
 
 const linkedTo = async (email: string) => (await row(email))?.client_rec ?? null;
-const portalSignup = (email: string) => signup(email, { host: PORTAL_HOST });
+/** A portal sign-up the person finishes: the account, then the code from the email (portalVerify.ts). */
+async function portalSignup(email: string) {
+  const s = await signup(email, { host: PORTAL_HOST });
+  assert.equal(s.status, 200, s.text);
+  assert.equal(s.body.verify, true, `${email}: a code is asked for`);
+  assert.equal(sessionOf(s), '', 'never a session before the code');
+  return call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email, code: lastCode(email) } });
+}
 const ownerUser = () => ({ id: ownerId, email: 'alex@dulcy.io', name: 'Alex', role: 'owner' as const });
 
 // ---------- B. portal.dulcy.io only ----------
@@ -246,13 +267,110 @@ test('a held request with the right password is told it is waiting; a wrong one 
   assert.equal(await linkedTo('lee@newclient.com'), C1);
 });
 
-// ---------- 3/4. Forgot password To-do; a manual link still syncs Portal Users ----------
-test('a new-password ask is one To-do item (no push); a manual link of a held request adds them to Airtable Portal Users', { skip }, async () => {
+// ---------- 1 (coordinator). Email proven by a code before any auto-link ----------
+test('the sign-up code: one plain email through Close on the fixed lead; nothing links before the right code; wrong, expired and used codes fail', { skip }, async () => {
+  const s = await signup('pat@twentywest.com', { host: PORTAL_HOST });
+  assert.deepEqual([s.status, s.body.verify, sessionOf(s)], [200, true, '']);
+  assert.equal(outbox.length, 1);
+  assert.deepEqual({ ...outbox[0], text: '' }, { to: 'pat@twentywest.com', subject: `Your Dulcy portal code: ${lastCode('pat@twentywest.com')}`, text: '', lead: 'lead_PortalCodes', sender: 'Dulcy <scale@dulcy.io>', status: 'outbox' });
+  assert.match(outbox[0].text, /^Your Dulcy portal code is \d{6}\./);
+  // A known contact, but not linked until the code: the password alone asks for the code.
+  assert.equal(await linkedTo('pat@twentywest.com'), null);
+  const early = await login('pat@twentywest.com', CPW, PORTAL_HOST);
+  assert.deepEqual([early.r.status, early.r.body.verify, early.cookie], [403, true, '']);
+  // An unknown email gets the same sign-up answer (and a code only goes to a new request).
+  assert.deepEqual((await signup('stranger@unknown-co.com', { host: PORTAL_HOST })).body, s.body);
+  // Wrong code: refused, counted; the right one still works after it.
+  const code = lastCode('pat@twentywest.com');
+  const wrong = code === '000000' ? '111111' : '000000';
+  const w = await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com', code: wrong } });
+  assert.deepEqual([w.status, w.body.error], [400, 'That code is not right. Check the email, or send a new code.']);
+  assert.equal((await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com', code: 'abc' } })).status, 400);
+  const ok = await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com', code } });
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(ok.body.user.role, 'client');
+  assert.ok(sessionOf(ok));
+  assert.equal(await linkedTo('pat@twentywest.com'), A1);
+  assert.equal((await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com', code } })).status, 400, 'a code works once');
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_portal_codes WHERE code_hash LIKE $1`, [`%${code}%`])).rows[0].n, 0, 'only a hash is kept');
+  // Expired: 10 minutes.
+  await signup('kim@boltlegal.com', { host: PORTAL_HOST });
+  await db.query(`UPDATE hq_portal_codes SET expires_at = now() - interval '1 second'`);
+  const ex = await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'kim@boltlegal.com', code: lastCode('kim@boltlegal.com') } });
+  assert.deepEqual([ex.status, ex.body.error], [400, 'That code has expired or was used. Send a new code.']);
+  assert.equal(await linkedTo('kim@boltlegal.com'), null);
+  // Resend: a new code (the old one stops), at most 4 codes an hour (the first + 3 resends).
+  for (let i = 0; i < 5; i++) await call('POST', '/hq/api/auth/verify-resend', { host: PORTAL_HOST, body: { email: 'kim@boltlegal.com' } });
+  assert.equal(outbox.filter((o) => o.to === 'kim@boltlegal.com').length, 4, 'first + 3 resends');
+  assert.equal((await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'kim@boltlegal.com', code: lastCode('kim@boltlegal.com') } })).body.user?.role, 'client');
+  assert.equal(await linkedTo('kim@boltlegal.com'), B1);
+});
+
+test('5 wrong tries end a code; too many wrong codes from one address are refused for 15 minutes', { skip }, async () => {
+  await signup('lee@twentywest.com', { host: PORTAL_HOST });
+  const code = lastCode('lee@twentywest.com');
+  const bad = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+  for (let i = 0; i < 5; i++) assert.equal((await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'lee@twentywest.com', code: bad } })).status, 400);
+  const late = await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'lee@twentywest.com', code } });
+  assert.equal(late.status, 400, 'the right code no longer works after 5 wrong ones');
+  assert.equal(await linkedTo('lee@twentywest.com'), null);
+  for (let i = 0; i < 6; i++) await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'lee@twentywest.com', code: bad } });
+  assert.equal((await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, body: { email: 'lee@twentywest.com', code: bad } })).status, 429);
+});
+
+test('no Close (or a send that fails): never auto-linked; held with one To-do item for Alex; forgot password goes to Alex', { skip }, async () => {
+  // A server without CLOSE_PORTAL_LEAD_ID: no codes at all.
+  const off = createServer(db, cfg({ portalCodeLeadId: '' }), { at: at as any, webDir, fetchImpl: fakeClose as any });
+  await new Promise<void>((r) => off.listen(0, '127.0.0.1', () => r()));
+  const offPort = (off.address() as AddressInfo).port;
+  try {
+    const s = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, port: offPort, body: { name: 'Pat Smith', email: 'pat@twentywest.com', password: CPW, password2: CPW } });
+    assert.equal(s.status, 200);
+    assert.equal(s.body.verify, undefined);
+    assert.match(s.body.message, /waiting for your Dulcy team/);
+    assert.equal(outbox.length, 0);
+    assert.equal(await linkedTo('pat@twentywest.com'), null, 'a known contact, but unproven: never auto-linked');
+    assert.equal((await call('POST', '/hq/api/auth/login', { host: PORTAL_HOST, port: offPort, body: { email: 'pat@twentywest.com', password: CPW } })).body.error, PORTAL_WAITING);
+  } finally { off.close(); }
+  // Close refuses the send: held too, and Alex sees it.
+  closeDown = true;
+  const s2 = await signup('kim@boltlegal.com', { host: PORTAL_HOST });
+  assert.equal(s2.status, 200);
+  assert.equal(await linkedTo('kim@boltlegal.com'), null);
+  const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:'));
+  assert.deepEqual(items.map((i) => i.title).sort(), ['Pat Smith from boltlegal.com asked for a portal account — link to Bolt Legal', 'Pat Smith from twentywest.com asked for a portal account — link to Twenty West Media']);
+  // A sign-up still waiting for its code is not on Alex's list.
+  closeDown = false;
+  await signup('new@twentywest.com', { host: PORTAL_HOST });
+  assert.equal((await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:')).length, 2);
+});
+
+// ---------- Forgot password by code; a manual link still syncs Portal Users ----------
+test('forgot password: a code by email, then a new password and signed in (no To-do); without Close it goes to Alex; a manual link adds them to Portal Users', { skip }, async () => {
   await portalSignup('pat@twentywest.com');
-  await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com' } });
-  const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:reset:'));
-  assert.deepEqual(items.map((i) => i.title), ['Pat Smith (Twenty West Media) asked for a new portal password — send a link']);
+  outbox = [];
+  const f = await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com' } });
+  assert.deepEqual([f.status, f.body.code], [200, true]);
+  assert.deepEqual((await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'ghost@nowhere.com' } })).body, f.body, 'the same answer for every email');
+  assert.deepEqual(outbox.map((o) => o.to), ['pat@twentywest.com'], 'a code only to a real login');
+  assert.match(outbox[0].text, /set a new password/);
+  const NEW = 'a brand new password 9';
+  const bad = await call('POST', '/hq/api/auth/reset', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com', code: '999999' === lastCode('pat@twentywest.com') ? '888888' : '999999', password: NEW, password2: NEW } });
+  assert.equal(bad.status, 400);
+  const r = await call('POST', '/hq/api/auth/reset', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com', code: lastCode('pat@twentywest.com'), password: NEW, password2: NEW } });
+  assert.equal(r.status, 200, r.text);
+  assert.ok(sessionOf(r));
+  assert.equal((await login('pat@twentywest.com', NEW, PORTAL_HOST)).r.status, 200);
+  assert.equal((await login('pat@twentywest.com', CPW, PORTAL_HOST)).r.status, 401, 'the old password is gone');
+  assert.equal((await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:reset:')).length, 0, 'no To-do: the client did it');
+  // Close refuses the send: the ask goes to Alex.
+  closeDown = true;
+  const f2 = await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com' } });
+  assert.equal(f2.body.code, undefined);
+  assert.deepEqual((await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:reset:')).map((i) => i.title), ['Pat Smith (Twenty West Media) asked for a new portal password — send a link']);
   assert.equal((await pushes()).length, 0);
+  closeDown = false;
+  // A held request (verified, no match) linked by hand → a Portal Users row (name, email, client only).
   await portalSignup('q@unknown-co.com');
   writes = [];
   const l = await call('POST', `/hq/api/users/${(await row('q@unknown-co.com')).id}/link`, { cookie: owner, body: { clientRec: A2 } });
@@ -273,6 +391,34 @@ test('a new-password ask is one To-do item (no push); a manual link of a held re
     const l3 = await call('POST', `/hq/api/users/${(await row('r@unknown-co.com')).id}/link`, { cookie: owner, body: { clientRec: A1 } });
     assert.deepEqual([l3.status, l3.body.portalUsers, (await row('r@unknown-co.com')).role], [200, 'failed', 'client']);
   } finally { at.create = create; }
+});
+
+// ---------- 2 (coordinator). Access & logins: a proven email only; every view logged ----------
+test('Access & logins: only a login whose email is proven sees it; every view (and refusal) is logged', { skip }, async () => {
+  const ok = sessionOf(await portalSignup('pat@twentywest.com'));
+  const a = await call('GET', '/hq/api/portal/access', { cookie: ok, host: PORTAL_HOST });
+  assert.equal(a.status, 200, a.text);
+  assert.match(a.text, /Your EmailBison login/);
+  // Linked by hand without a proven email (no code service at sign-up): no logins.
+  await db.query(`INSERT INTO hq_users (email, name, role, password_hash, disabled, pending, portal_signup) VALUES ('ann@unknown-co.com','Ann','member',$1,true,true,true)`, [(await db.query(`SELECT password_hash FROM hq_users WHERE email='pat@twentywest.com'`)).rows[0].password_hash]);
+  await call('POST', `/hq/api/users/${(await row('ann@unknown-co.com')).id}/link`, { cookie: owner, body: { clientRec: A1 } });
+  const ann = (await login('ann@unknown-co.com', CPW, PORTAL_HOST)).cookie;
+  assert.ok(ann);
+  const no = await call('GET', '/hq/api/portal/access', { cookie: ann, host: PORTAL_HOST });
+  assert.equal(no.status, 403);
+  assert.ok(!no.text.includes('EmailBison login'));
+  assert.equal((await call('GET', '/hq/api/portal/home', { cookie: ann, host: PORTAL_HOST })).status, 200, 'the rest of the portal works');
+  // A code (forgot password) proves the email; then the logins show.
+  await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'ann@unknown-co.com' } });
+  const NEW = 'another new password 7';
+  const r = await call('POST', '/hq/api/auth/reset', { host: PORTAL_HOST, body: { email: 'ann@unknown-co.com', code: lastCode('ann@unknown-co.com'), password: NEW, password2: NEW } });
+  assert.equal((await call('GET', '/hq/api/portal/access', { cookie: sessionOf(r), host: PORTAL_HOST })).status, 200);
+  const views = (await db.query(`SELECT user_email, client_rec, what FROM hq_portal_views ORDER BY id`)).rows;
+  assert.deepEqual(views, [
+    { user_email: 'pat@twentywest.com', client_rec: A1, what: 'access' },
+    { user_email: 'ann@unknown-co.com', client_rec: A1, what: 'access refused: email not verified' },
+    { user_email: 'ann@unknown-co.com', client_rec: A1, what: 'access' },
+  ]);
 });
 
 // ---------- C. No internal data in any portal answer ----------

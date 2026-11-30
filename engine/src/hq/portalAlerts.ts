@@ -9,7 +9,7 @@ import type { Db } from '../db/pool.js';
 import type { HqAirtable } from './decisions.js';
 import { firstName } from './auth.js';
 import { pushText } from './push.js';
-import { suggestedClient } from './portalAccounts.js';
+import { identifyClient } from './portalAutoLink.js';
 
 export interface PortalAsk {
   kind: 'request' | 'reset';
@@ -36,13 +36,18 @@ const at0 = (x: unknown) => (x ? new Date(x as string).toISOString() : '');
 /** What waits on the owner (To-do): open portal requests and open new-password asks, oldest first. */
 export async function openPortalAsks(db: Db, at: Pick<HqAirtable, 'list'> | undefined): Promise<PortalAsk[]> {
   const [req, resets] = await Promise.all([
-    db.query(`SELECT id, email, name, requested_at, created_at FROM hq_users WHERE pending AND portal_signup ORDER BY COALESCE(requested_at, created_at), id LIMIT 50`),
+    // A request still waiting for its emailed code is not Alex's (it may never be finished); a proven one, or one
+    // no code could be sent to (codes off or the send failed), is.
+    db.query(`SELECT u.id, u.email, u.name, u.requested_at, u.created_at FROM hq_users u WHERE u.pending AND u.portal_signup
+       AND (u.email_verified_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM hq_portal_codes c WHERE c.user_id=u.id AND c.purpose='verify' AND c.sent))
+       ORDER BY COALESCE(u.requested_at, u.created_at), u.id LIMIT 50`),
     db.query(`SELECT DISTINCT ON (r.user_id) r.id, r.created_at, u.email, u.name, u.client_name FROM hq_portal_resets r JOIN hq_users u ON u.id=r.user_id
        WHERE r.handled_at IS NULL AND u.role='client' AND NOT u.disabled AND NOT u.pending ORDER BY r.user_id, r.created_at LIMIT 50`),
   ]);
   const out: PortalAsk[] = [];
   for (const u of req.rows) {
-    const s = at ? await suggestedClient(at, String(u.email)).catch(() => null) : null;
+    // The same match the auto-link uses (contact, else company domain), shown as a suggestion for Alex.
+    const s = at ? (await identifyClient(at, String(u.email)).catch(() => null))?.client ?? null : null;
     out.push({ kind: 'request', id: Number(u.id), name: String(u.name ?? ''), email: String(u.email), client: s?.name ?? null, at: at0(u.requested_at ?? u.created_at) });
   }
   for (const r of resets.rows) out.push({ kind: 'reset', id: Number(r.id), name: String(r.name ?? ''), email: String(r.email), client: String(r.client_name ?? '') || null, at: at0(r.created_at) });

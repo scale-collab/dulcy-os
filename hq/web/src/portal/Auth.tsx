@@ -1,6 +1,6 @@
 // Portal sign-in, sign-up, forgot password and the one-time set-password link (portal.dulcy.io).
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { api, type User } from '../api';
+import { api, ApiError, type User } from '../api';
 import { Button, ErrorBox, Icon, Logo } from '../ui';
 import { Done, inputCls } from './kit';
 
@@ -12,12 +12,14 @@ export default function Auth({ mode: start, onIn }: { mode: AuthMode; onIn: (u: 
   const [mode, setMode] = useState<AuthMode>(start);
   const [cfg, setCfg] = useState<{ google: boolean; portal: boolean; portalUrl?: string }>({ google: false, portal: false });
   const [notice, setNotice] = useState(() => query().get('notice') ?? '');
+  // An emailed code is expected: to finish a sign-up ('verify') or to set a new password ('reset').
+  const [code, setCode] = useState<{ kind: 'verify' | 'reset'; email: string } | null>(null);
   useEffect(() => { api<{ google: boolean; portal: boolean; portalUrl?: string }>('/auth/config').then(setCfg).catch(() => undefined); }, []);
-  const to = (m: AuthMode) => { setMode(m); setNotice(''); setHash(m); };
+  const to = (m: AuthMode) => { setMode(m); setNotice(''); setCode(null); setHash(m); };
   const head: Record<AuthMode, [string, string]> = {
     login: ['Sign in to your portal', 'Your campaigns, leads and meetings with Dulcy.'],
     signup: ['Create your portal account', 'Use your work email: we match it to your company.'],
-    forgot: ['Forgot your password?', 'Your Dulcy team sends you a link to set a new one.'],
+    forgot: ['Forgot your password?', 'We email you a code to set a new one.'],
     'set-password': ['Set your password', 'Choose a password for your Dulcy portal.'],
   };
   return (
@@ -25,14 +27,15 @@ export default function Auth({ mode: start, onIn }: { mode: AuthMode; onIn: (u: 
       <div className="w-full max-w-sm anim-in">
         <div className="mb-8 text-center">
           <Logo className="mx-auto h-12 w-12" />
-          <h1 className="mt-5 text-2xl font-bold tracking-tight">{head[mode][0]}</h1>
-          <p className="mt-1.5 text-sm text-muted">{head[mode][1]}</p>
+          <h1 className="mt-5 text-2xl font-bold tracking-tight">{code ? (code.kind === 'verify' ? 'Check your email' : 'Set a new password') : head[mode][0]}</h1>
+          <p className="mt-1.5 text-sm text-muted">{code ? `We sent a 6-digit code to ${code.email}.` : head[mode][1]}</p>
         </div>
         <div className="rounded-2xl border border-line bg-surface p-6 shadow-pop">
           {notice ? <Done title={notice} sub="There is nothing else to do for now." />
-            : mode === 'login' ? <SignIn onIn={onIn} google={cfg.google && cfg.portal} onForgot={() => to('forgot')} />
-              : mode === 'signup' ? (cfg.portal ? <SignUp google={cfg.google} onSent={setNotice} onIn={onIn} /> : <OnlyOnPortal url={cfg.portalUrl ?? 'https://portal.dulcy.io/'} />)
-                : mode === 'forgot' ? <Forgot onSent={setNotice} />
+            : code ? <CodeForm kind={code.kind} email={code.email} onIn={onIn} onSent={(m) => { setCode(null); setNotice(m); }} />
+            : mode === 'login' ? <SignIn onIn={onIn} google={cfg.google && cfg.portal} onForgot={() => to('forgot')} onVerify={(email) => setCode({ kind: 'verify', email })} />
+              : mode === 'signup' ? (cfg.portal ? <SignUp google={cfg.google} onSent={setNotice} onIn={onIn} onVerify={(email) => setCode({ kind: 'verify', email })} /> : <OnlyOnPortal url={cfg.portalUrl ?? 'https://portal.dulcy.io/'} />)
+                : mode === 'forgot' ? <Forgot onSent={setNotice} onCode={(email) => setCode({ kind: 'reset', email })} />
                   : <SetPassword onIn={onIn} />}
         </div>
         <p className="mt-5 text-center text-sm text-muted">
@@ -59,7 +62,7 @@ function GoogleButton({ href, label }: { href: string; label: string }) {
   );
 }
 
-function SignIn({ onIn, google, onForgot }: { onIn: (u: User) => void; google: boolean; onForgot: () => void }) {
+function SignIn({ onIn, google, onForgot, onVerify }: { onIn: (u: User) => void; google: boolean; onForgot: () => void; onVerify: (email: string) => void }) {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState(() => query().get('error') ?? '');
   const submit = async (e: FormEvent) => {
@@ -68,7 +71,10 @@ function SignIn({ onIn, google, onForgot }: { onIn: (u: User) => void; google: b
       const r = await api<{ user?: User; redirect?: string }>('/auth/login', { body: { email, password } });
       if (r.redirect) { window.location.assign(r.redirect); return; } // a Dulcy team login: HQ
       if (r.user) onIn(r.user);
-    } catch (err) { setError((err as Error).message); } finally { setBusy(false); setPassword(''); }
+    } catch (err) {
+      if (err instanceof ApiError && err.data?.verify) { onVerify(email); return; } // the account still needs its emailed code
+      setError((err as Error).message);
+    } finally { setBusy(false); setPassword(''); }
   };
   return (
     <>
@@ -89,7 +95,7 @@ function OnlyOnPortal({ url }: { url: string }) {
   return <p className="text-sm text-fg-2">Client accounts are created on <a className="font-semibold text-accent-ink underline" href={`${url}#/signup`}>{url.replace(/^https:\/\//, '').replace(/\/$/, '')}</a>.</p>;
 }
 
-function SignUp({ google, onSent, onIn }: { google: boolean; onSent: (m: string) => void; onIn: (u: User) => void }) {
+function SignUp({ google, onSent, onIn, onVerify }: { google: boolean; onSent: (m: string) => void; onIn: (u: User) => void; onVerify: (email: string) => void }) {
   const [f, setF] = useState({ name: '', email: '', password: '', password2: '' });
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const submit = async (e: FormEvent) => {
@@ -98,7 +104,7 @@ function SignUp({ google, onSent, onIn }: { google: boolean; onSent: (m: string)
     if (f.password !== f.password2) { setError('The two passwords are not the same.'); return; }
     setBusy(true); setError('');
     // A known contact or company domain is linked at once and signed in; anyone else waits for the Dulcy team.
-    try { const r = await api<{ message?: string; user?: User }>('/auth/signup', { body: { ...f, portal: true } }); if (r.user) onIn(r.user); else onSent(r.message ?? ''); }
+    try { const r = await api<{ message?: string; user?: User; verify?: boolean }>('/auth/signup', { body: { ...f, portal: true } }); if (r.user) onIn(r.user); else if (r.verify) onVerify(f.email.trim().toLowerCase()); else onSent(r.message ?? ''); }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
@@ -116,11 +122,11 @@ function SignUp({ google, onSent, onIn }: { google: boolean; onSent: (m: string)
   );
 }
 
-function Forgot({ onSent }: { onSent: (m: string) => void }) {
+function Forgot({ onSent, onCode }: { onSent: (m: string) => void; onCode: (email: string) => void }) {
   const [email, setEmail] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError('');
-    try { const r = await api<{ message: string }>('/auth/forgot', { body: { email } }); onSent(r.message); }
+    try { const r = await api<{ message: string; code?: boolean }>('/auth/forgot', { body: { email } }); if (r.code) onCode(email.trim().toLowerCase()); else onSent(r.message); }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
@@ -128,6 +134,39 @@ function Forgot({ onSent }: { onSent: (m: string) => void }) {
       <label className="block text-sm font-medium text-fg-2">Email<input className={inputCls} type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
       {error && <ErrorBox error={error} />}
       <Button type="submit" tone="accent" size="lg" disabled={busy || !email} className="w-full">{busy ? 'Sending…' : 'Ask for a new password'}</Button>
+    </form>
+  );
+}
+
+/** The emailed 6-digit code: finish a sign-up, or set a new password. "Send a new code" is limited on the server. */
+function CodeForm({ kind, email, onIn, onSent }: { kind: 'verify' | 'reset'; email: string; onIn: (u: User) => void; onSent: (m: string) => void }) {
+  const [f, setF] = useState({ code: '', password: '', password2: '' });
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [info, setInfo] = useState('');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(''); setInfo('');
+    try {
+      const r = kind === 'verify'
+        ? await api<{ user?: User; message?: string }>('/auth/verify', { body: { email, code: f.code } })
+        : await api<{ user?: User; message?: string }>('/auth/reset', { body: { email, ...f } });
+      if (r.user) onIn(r.user); else onSent(r.message ?? '');
+    } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  };
+  const resend = async () => {
+    setError(''); setInfo('');
+    try { const r = await api<{ message: string }>('/auth/verify-resend', { body: { email, purpose: kind } }); setInfo(r.message); } catch (err) { setError((err as Error).message); }
+  };
+  const ready = /^\d{6}$/.test(f.code) && (kind === 'verify' || (f.password.length >= 12 && f.password === f.password2));
+  return (
+    <form onSubmit={submit} className="space-y-4" noValidate>
+      <label className="block text-sm font-medium text-fg-2">6-digit code<input className={inputCls} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.replace(/\D/g, '').slice(0, 6) })} /></label>
+      {kind === 'reset' && <>
+        <label className="block text-sm font-medium text-fg-2">New password<input className={inputCls} type="password" autoComplete="new-password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /><span className="mt-1 block text-xs text-muted">At least 12 characters.</span></label>
+        <label className="block text-sm font-medium text-fg-2">New password again<input className={inputCls} type="password" autoComplete="new-password" required value={f.password2} onChange={(e) => setF({ ...f, password2: e.target.value })} /></label>
+      </>}
+      {error && <ErrorBox error={error} />}
+      {info && <p className="text-sm text-muted">{info}</p>}
+      <Button type="submit" tone="accent" size="lg" disabled={busy || !ready} className="w-full">{busy ? 'Checking…' : kind === 'verify' ? 'Confirm my email' : 'Set password and sign in'}</Button>
+      <button type="button" onClick={() => void resend()} className="block min-h-10 w-full text-center text-sm font-medium text-muted hover:text-fg">Send a new code</button>
     </form>
   );
 }
