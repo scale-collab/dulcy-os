@@ -1358,5 +1358,7 @@ async function agentDetail(db: Db, cfg: Config, at: HqAirtable | undefined, user
     // Agents start instantly (2026-11-28): the last routine starts ("Started now · session link").
     recentFires(db, cfg, a, 5).catch(() => ({ configured: false, fires: [], waiting: [] })),
   ]);
-  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts };
+  // Riley watches n8n errors (2026-11-30): "last check <time>, N new today", late after 30 minutes.
+  const rileyWatch = a === 'Riley' ? await (await import('../agents/rileyAlerts.js')).rileyWatchStatus(db, cfg).catch(() => undefined) : undefined;
+  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}) };
 }

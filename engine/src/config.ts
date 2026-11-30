@@ -148,6 +148,12 @@ export interface Config {
   /** Riley (RILEY=on): logs failed/stuck engine jobs and n8n errors to System Issues every RILEY_EVERY_MIN. */
   rileyOn: boolean;
   rileyEveryMin: number;
+  /** Riley watches n8n errors (Alex 2026-11-30): with N8N_API_KEY, riley.collect reads n8n at least every this many minutes (0 = only on events). */
+  rileyN8nWatchMin: number;
+  /** Cole tells Alex in HQ chat about new incoming Close emails / SMS / calls on open deals (COLE_INBOUND, default on with CLOSE_API_KEY). */
+  coleInboundOn: boolean;
+  /** ... with a suggested reply draft from the chat model (COLE_INBOUND_DRAFTS, default on; at most 5 a run, 30 a day). */
+  coleInboundDraftsOn: boolean;
   /** HQ Today: keep its copies warm, re-read every this many minutes while an owner used HQ in the last 30 (0 = off; 2026-11-29). */
   todayRefreshMin: number;
   /** n8n public API (Settings → n8n API) for Riley's error sweep; optional. */
@@ -492,6 +498,9 @@ export function loadConfig(env = process.env): Config {
     siennaOn: (env.SIENNA || 'off').toLowerCase() === 'on',
     rileyOn: (env.RILEY || 'off').toLowerCase() === 'on',
     rileyEveryMin: num('RILEY_EVERY_MIN', 15, env),
+    rileyN8nWatchMin: num('RILEY_N8N_WATCH_MIN', 15, env),
+    coleInboundOn: (env.COLE_INBOUND || 'on').toLowerCase() !== 'off',
+    coleInboundDraftsOn: (env.COLE_INBOUND_DRAFTS || 'on').toLowerCase() !== 'off',
     todayRefreshMin: num('TODAY_REFRESH_MIN', 3, env),
     n8nApiKey: env.N8N_API_KEY || '',
     n8nBaseUrl: env.N8N_BASE_URL || 'http://localhost:5678',
