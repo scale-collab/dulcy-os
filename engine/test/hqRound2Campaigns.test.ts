@@ -390,7 +390,7 @@ test('API: New campaign = a campaign plan; approvals through its Decisions card;
   assert.match(plan.trigger_key, /^hq:recWSTWM00000010A:/);
   const twice = await call('POST', '/hq/api/campaigns/plans', cookie, { client: 'twentywestmedia', confirm: true });
   assert.equal(twice.status, 409);
-  assert.match(twice.body.error, /already has a plan being made/);
+  assert.match(twice.body.error, /A plan with this brief was just started for this client/, 'a double press starts one plan (several plans per client are fine: 2026-11-30)');
   // Approval 1: the plan's Decisions card.
   tables[DECISIONS] = { recDEC0000000001A: { [DF.title]: 'Approve campaign plan', [DF.agent]: 'Atlas', [DF.status]: 'Waiting', [DF.action]: 'Approve Campaign Plan', [DF.actionInput]: '{"planId":1}' } };
   await db.query(`UPDATE campaign_plans SET state='approval1', decision_rec='recDEC0000000001A', plan='{"campaign_name":"[TWM] Plumbers","move":"top_off","icp":"US plumbers","angles":[{"name":"Missed calls","tests":"pain point","hypothesis":"x"}],"questions_for_alex":["Proof?"]}' WHERE id=$1`, [plan.id]);

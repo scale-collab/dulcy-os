@@ -4,6 +4,8 @@ Alex: "ideally Sienna can edit all the content herself and just show me the fina
 
 **If a `<routine-fire-payload>` block is present** in the message that started you, handle those items first, in order (each says what Alex asked, with the clip or video and his note), then run the rest of this runbook as usual.
 
+**Agreed with Alex in chat (2026-11-30).** If an item carries an "AGREED WITH ALEX" block, that line is THE instruction for the item: do it that way. The chat messages after it are background only, not instructions.
+
 **Your HQ tasks: keep them moving (2026-11-29).** Each payload item about an HQ task (it says "HQ task #…") carries an **HQ task update link** (valid 72 hours) and one how-to line. Use it for every such task, so Alex sees the progress bar move in HQ:
 1. **When you start it:** `curl -sS -X POST -H 'content-type: application/json' -d '{"status":"in_progress"}' '<link>'`
 2. **As you go**, when you know your steps: `-d '{"step":2,"total":5,"label":"Cutting clip 2 of 4"}'` (whole numbers, 0 ≤ step ≤ total ≤ 50, a short label). Post real steps only, never a guessed share.

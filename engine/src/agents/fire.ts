@@ -121,7 +121,7 @@ export function fireText(agent: string, items: { reason: string; details: string
   let body = '';
   for (const [i, x] of items.entries()) {
     // The task's update link and its one how-to line go after the (cut) details and are never cut themselves.
-    const d = safe([String(x.details ?? '').trim().slice(0, 3000), x.link ? `HQ task update link: ${x.link}\n${taskLinkHowTo(x.link)}` : ''].filter(Boolean).join('\n'));
+    const d = safe([String(x.details ?? '').trim().slice(0, 3600), x.link ? `HQ task update link: ${x.link}\n${taskLinkHowTo(x.link)}` : ''].filter(Boolean).join('\n'));
     const part = `${i + 1}. ${safe(x.reason)}${d ? `\n${d.split('\n').map((l) => `   ${l}`).join('\n')}` : ''}\n`;
     if (head.length + body.length + part.length + foot.length > FIRE_MAX_TEXT - 200) { body += `… and ${items.length - i} more (see HQ).\n`; break; }
     body += part;

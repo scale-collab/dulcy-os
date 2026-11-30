@@ -20,6 +20,9 @@ import { fireAgentSoon, fireRuntime, type FireCfg } from '../agents/fire.js';
 export type FixItHow = 'fixit' | 'approved' | 'changes';
 const HOW: Record<FixItHow, (who: string) => string> = { fixit: (w) => `${w} asked in HQ (Fix it)`, approved: (w) => `${w} approved`, changes: (w) => `${w} requested changes` };
 
+/** A task's details with a chat hand-off (the Agreed line + background first, then the card). */
+export const HANDOFF_DETAIL_MAX = 3_400;
+
 /** Fix it on a still-open task starts its agent again only after this long (no spam from repeated taps). */
 export const AGAIN_AFTER_MS = 10 * 60_000;
 
@@ -47,12 +50,14 @@ export async function openFixIts(db: Db, items: { agent: string; title: string; 
 }
 
 /** Turn a suggestion into a task on that agent's list. Returns the HTTP status and the task. */
-export async function fixIt(db: Db, user: HqUser, body: any, opts: { cfg?: FireCfg; how?: FixItHow; fireKey?: string } = {}): Promise<{ status: number; error?: string; task?: { id: number; agent: string; created: boolean; title: string } }> {
+export async function fixIt(db: Db, user: HqUser, body: any, opts: { cfg?: FireCfg; how?: FixItHow; fireKey?: string; handoff?: string } = {}): Promise<{ status: number; error?: string; task?: { id: number; agent: string; created: boolean; title: string } }> {
   const agent = agentByName(String(body?.agent ?? ''));
   if (!agent || !canTalkTo(user, agent)) return { status: 400, error: 'Which agent should fix it?' };
   const title = oneLine(body?.title, 200);
   if (!title) return { status: 400, error: 'What should be fixed? (a title, please)' };
-  const detail = String(body?.detail ?? '').trim().slice(0, 2000);
+  // Talk about a card in chat (Alex 2026-11-30): an approved card's Agreed line (and its chat as background) goes first.
+  const base = String(body?.detail ?? '').trim();
+  const detail = opts.handoff ? `${opts.handoff.trim()}\n\nThe card:\n${base}`.slice(0, HANDOFF_DETAIL_MAX) : base.slice(0, 2000);
   const client = oneLine(body?.client, 120);
   const link = cleanActionUrl(body?.link);
   const key = fixItKey(agent, title, client);

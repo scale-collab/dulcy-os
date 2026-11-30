@@ -33,6 +33,8 @@ const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const LL = { whichCampaign: 'fldepbn71awSjmZPV' } as const;
 import { logActivity } from '../activity.js';
 import { recordHandoff } from '../hq/handoffs.js';
+import { chatHandoff, handoffText } from '../hq/cardChat.js';
+import { campaignsOnTheWay, plansInProgress } from '../campaign/siblings.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
@@ -125,7 +127,7 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
 }
 const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
-const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
+export const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval_ladder: true, approval2: true, prospect_email: true };
 /** The Lead List job each state waits for. */
 const STEPS: Record<string, { after: string }> = {
@@ -167,9 +169,12 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const file = bisonId ? clientFileFor(cfg.knowledgeDir, bisonId) : null;
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   const fromAlex = alexInput(row);
+  // Several plans per client at once (Alex 2026-11-30): Atlas sees the client's other plans in progress, so this one differs.
+  const siblings = (await plansInProgress(ctx.db, [row.ws_rec])).filter((p) => p.id !== row.id);
   const user = [
     `Client: ${wsName}. Trigger: ${row.trigger_key.startsWith('new:') ? 'new client, first campaign' : row.trigger_key.startsWith('hq:') ? 'Alex pressed New campaign in HQ' : `campaign past 60% sent (${row.trigger_key})`}.`,
     ...(fromAlex ? [fromAlex] : []),
+    ...(siblings.length ? [`Other campaign plans for this client in progress right now (their companies are kept out of this list automatically): ${siblings.map((p) => p.name || `plan #${p.id} (not planned yet)`).join('; ')}. Give this campaign its own name and a different audience or angle, unless Alex's brief says otherwise.`] : []),
     `Recommended move (Alex's SOP, computed): ${rec.move}. ${rec.why}`,
     `Offer (Airtable):\n${offer || 'UNKNOWN'}`,
     `Past campaigns (sent / interested / progress):\n${own.map((c) => `- ${c.name}: ${c.sent} sent, ${c.interested} interested (${c.sent ? ((c.interested / c.sent) * 100).toFixed(2) : '0'}%), ${Math.round(c.progress * 100)}%, ${c.status}`).join('\n') || 'none'}`,
@@ -188,7 +193,10 @@ export const atlasPlanStage: Stage = async (ctx) => {
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).
   const campaignRec = await ctx.step('campaign', async () => {
     if (row.campaign_rec) return row.campaign_rec;
-    const same = (await at.list(CAMPAIGNS, `{Name}='${plan.campaign_name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`, [CP.client], 5)).find((c) => JSON.stringify(c.fields[CP.client] ?? '').includes(row.ws_rec));
+    const sameName = (await at.list(CAMPAIGNS, `{Name}='${plan.campaign_name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`, [CP.client], 5)).filter((c) => JSON.stringify(c.fields[CP.client] ?? '').includes(row.ws_rec));
+    // Never another plan's Campaign record (two plans of one client may come up with the same name).
+    const taken = new Set((await ctx.db.query(`SELECT campaign_rec FROM campaign_plans WHERE id <> $1 AND campaign_rec = ANY($2)`, [row.id, sameName.map((c) => c.id)])).rows.map((r) => String(r.campaign_rec)));
+    const same = sameName.find((c) => !taken.has(c.id));
     const id = same?.id ?? await at.create(CAMPAIGNS, { [CP.name]: plan.campaign_name, [CP.client]: [row.ws_rec], [CP.thesis]: thesisText(plan) });
     await ctx.db.query(`UPDATE campaign_plans SET campaign_rec=$2, updated_at=now() WHERE id=$1`, [row.id, id]);
     return id;
@@ -266,7 +274,10 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       }
       for (const [ws, why] of held) if (!seen.has(`new:${ws}`)) out.push(`first campaign for ${val(clients.find((w) => w.id === ws)?.fields.Name) || ws} held: ${why}`);
     }
-    const next = candidates.find((c) => !seen.has(c.key) && !open.includes(c.ws));
+    // Several plans per client at once (Alex 2026-11-30): a client is skipped only at PLANS_PER_CLIENT_MAX plans in progress.
+    const perClient = new Map<string, number>();
+    for (const r of (await ctx.db.query(`SELECT ws_rec, count(*)::int AS n FROM campaign_plans WHERE state = ANY($1) GROUP BY ws_rec`, [ACTIVE])).rows) perClient.set(String(r.ws_rec), Number(r.n));
+    const next = candidates.find((c) => !seen.has(c.key) && (perClient.get(c.ws) ?? 0) < Math.max(1, cfg.plansPerClientMax));
     if (next && !ctx.dryRun) {
       // A new client's plan launches the day its inboxes finish warming up (when that day is already known).
       const lnb = next.key.startsWith('new:') && onboarding ? (await onboarding.launchGateFor(ctx.db, next.ws)).until : null;
@@ -627,8 +638,10 @@ export const planApprovedStage: Stage = async (ctx) => {
   await ctx.step('expand', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.sampleApproved]: true, [F.expansionTarget]: lad.target, [F.engineAction]: 'Expand Companies' }));
   await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Expand companies to ${lad.target.toLocaleString('en-US')}: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
     detail: `Alex approved the plan and the first 100 companies. Atlas pressed Expand Companies (first pull, by yield math: ${lad.target.toLocaleString('en-US')}; ${lad.note}); Scout's list stage builds it. ${lad.label}.`, key: `plan:${r.id}:approval1:Expand Companies` });
-  await ctx.db.query(`UPDATE campaign_plans SET state='expand', copy_state='queued', ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(lad)]);
-  await logActivity(cfg, { event: `Campaign plan approved: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `Sample approved; Expand companies to ${lad.target.toLocaleString('en-US')} pressed; Scribe is writing the copy. ${lad.label}.`, jobId: ctx.job.id }, at);
+  // Talk about a card in chat (Alex 2026-11-30): what Alex and Atlas agreed on this card goes into Scribe's brief (none = as before).
+  const h = await chatHandoff(ctx.db, r.decision_rec ?? '').catch(() => null);
+  await ctx.db.query(`UPDATE campaign_plans SET state='expand', copy_state='queued', ladder=$2${h ? ', chat_agreed=$3' : ''}, updated_at=now() WHERE id=$1`, h ? [r.id, JSON.stringify(lad), handoffText(h)] : [r.id, JSON.stringify(lad)]);
+  await logActivity(cfg, { event: `Campaign plan approved: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `Sample approved; Expand companies to ${lad.target.toLocaleString('en-US')} pressed; Scribe is writing the copy. ${lad.label}.${h ? `\nAgreed in chat (in Scribe's brief): ${h.agreed}` : ''}`, jobId: ctx.job.id }, at);
   return { message: `Approved: ${r.plan?.campaign_name ?? ''}. Expand companies to ${lad.target.toLocaleString('en-US')} pressed (${lad.note}; ${lad.label}); Scribe writes the copy.` };
 };
 
@@ -659,13 +672,17 @@ export const copyApprovedStage: Stage = async (ctx) => {
   if (!r?.campaign_rec) throw new PermanentError(`campaign plan ${i.planId} not found`);
   if (r.state !== 'approval2') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
   const path = reviewPath(r.ws_rec);
+  // Talk about a card in chat (Alex 2026-11-30): a Dulcy Free Campaign's email draft takes the Agreed line as its notes;
+  // the client portal and Dulcy's own path have no notes step (the line is on the card and in the Activity Log).
+  const h = await chatHandoff(ctx.db, r.decision2_rec ?? '').catch(() => null);
   if (path === 'dulcy') {
     if (ctx.dryRun) return { message: `Would skip the client review for ${r.plan?.campaign_name} (Dulcy's own campaign) and go on to spintax (dry run)` };
     await skipClientReview(ctx, at, r);
+    if (h) await logActivity(cfg, { event: `Agreed in chat (approval 2): ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `${h.agreed}\n(No notes step after approval 2 for Dulcy's own campaign: spintax, inboxes, build, launch run as before.)`, jobId: ctx.job.id }, at);
     return { message: `${SKIP_NOTE}: ${r.plan?.campaign_name ?? ''}. Next: spintax, inboxes, build, launch.` };
   }
   if (path === 'free') {
-    const { draft } = await draftFreeEmail(ctx, at, r);
+    const { draft } = await draftFreeEmail(ctx, at, h && !String(r.prospect_feedback ?? '').trim() ? { ...r, prospect_feedback: h.agreed } : r);
     if (ctx.dryRun) return { message: `Would draft the email to ${draft.to.email || 'UNKNOWN prospect'} for your OK (dry run)` };
     return { message: `Free campaign: Atlas drafted the email to ${draft.to.email || 'UNKNOWN prospect (who is it for? press Request changes on the card)'}; it waits for your ✅ (nothing sent).` };
   }
@@ -673,7 +690,7 @@ export const copyApprovedStage: Stage = async (ctx) => {
   const now = new Date();
   await ctx.step('client-review', () => at.update(CAMPAIGNS, r.campaign_rec!, { [CC.workflow]: 'Client Review', [CC.submittedAt]: now.toISOString(), [CC.autoApproveAt]: addWeekdayHours(now, 48).toISOString(), [CC.approvalSource]: '' }));
   await ctx.db.query(`UPDATE campaign_plans SET state='client_review', updated_at=now() WHERE id=$1`, [r.id]);
-  await logActivity(cfg, { event: `Sent for client approval: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: 'Client Review in the portal; auto-approves after 48 business hours.', campaignRecordIds: [r.campaign_rec], jobId: ctx.job.id }, at);
+  await logActivity(cfg, { event: `Sent for client approval: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `Client Review in the portal; auto-approves after 48 business hours.${h ? `\nAgreed in chat (no notes step before the client review): ${h.agreed}` : ''}`, campaignRecordIds: [r.campaign_rec], jobId: ctx.job.id }, at);
   return { message: `Sent to the client portal: ${r.plan?.campaign_name ?? ''} (auto-approves after 48 business hours)` };
 };
 
@@ -709,13 +726,14 @@ const SPINTAX_WAIT_MS = 3 * 3_600_000;
 const linkIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeof v === 'string' ? v : String((v as { id?: string })?.id ?? ''))).filter(Boolean) : []);
 
 /** The client's inboxes that are Healthy (or not yet graded), connected, not resting/being replaced, warmed (70+ when scored), and not sending in another active campaign. */
-export async function freeInboxes(at: Pick<AirtableClient, 'list'>, wsRec: string, thisCampaign: string): Promise<string[]> {
+export async function freeInboxes(at: Pick<AirtableClient, 'list'>, wsRec: string, thisCampaign: string, onTheWay: Set<string> = new Set()): Promise<string[]> {
   const rows = await at.list(ACCOUNTS, `AND(OR({Status}='Healthy',{Status}=''),LOWER({email_status})='connected',OR({Spam Protocol Stage}='',{Spam Protocol Stage}='Monitoring',{Spam Protocol Stage}='Recovered'))`,
     [AX.client, AX.status, AX.emailStatus, AX.spamStage, AX.campaigns, AX.emailId, AX.warmup], 3000);
   const mine = rows.filter((r) => linkIds(r.fields[AX.client]).includes(wsRec) && Number(val(r.fields[AX.emailId])) > 0)
     .filter((r) => { const w = Number(val(r.fields[AX.warmup])); return !(w > 0 && w < 70); });
   const linked = [...new Set(mine.flatMap((r) => linkIds(r.fields[AX.campaigns])).filter((id) => id !== thisCampaign))];
-  const busy = new Set<string>();
+  // Inboxes already picked for another campaign the engine is taking to live (a sibling plan of the same client) are taken too.
+  const busy = new Set<string>(linked.filter((id) => onTheWay.has(id)));
   for (let i = 0; i < linked.length; i += 50) {
     const part = linked.slice(i, i + 50);
     const live = await at.list(CAMPAIGNS, `AND(OR(${part.map((id) => `RECORD_ID()='${id}'`).join(',')}),OR({Campaign Status}='Active',{Campaign Status}='Uploaded'))`, [CX.status], 50);
@@ -856,7 +874,7 @@ export async function advanceToLive(ctx: Parameters<Stage>[0], at: AirtableClien
       // Atlas picks the inboxes, never more than the campaign can keep busy (inboxTarget: the old Campaign Center's cap per part).
       const linked = linkIds(c.fields[CX.accounts]);
       const cap = await target();
-      const pool = linked.length ? linked : await freeInboxes(at, item.wsRec, camp);
+      const pool = linked.length ? linked : await freeInboxes(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp));
       const chosen = cap > 0 ? pool.slice(0, cap) : pool;
       const trimmed = chosen.length < pool.length;
       if (!chosen.length) {

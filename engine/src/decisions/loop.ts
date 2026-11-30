@@ -14,6 +14,7 @@ import { DECISIONS, DF } from './fields.js';
 import { EMAILS } from '../agents/emailsFields.js';
 import { RA } from '../agents/emailsFields.js';
 import { fireAgent } from '../agents/fire.js';
+import { chatHandoff, handoffText } from '../hq/cardChat.js';
 
 const YES = new Set(['white_check_mark', 'heavy_check_mark', 'ballot_box_with_check', '+1']);
 const NO = new Set(['x', 'negative_squared_cross_mark', 'no_entry', 'no_entry_sign', '-1']);
@@ -131,9 +132,12 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
       // "Manual (Alex)" fixes) starts that agent's routine now, when it has one.
       if (!action || action === 'None') {
         const agent = text(r.fields[DF.agent]); const title = text(r.fields[DF.title]);
+        const card = [text(r.fields[DF.issue]) && `Issue: ${text(r.fields[DF.issue])}`, text(r.fields[DF.fix]) && `Approved fix: ${text(r.fields[DF.fix])}`, text(r.fields[DF.details]) && `Details: ${text(r.fields[DF.details])}`];
+        const step = agent === 'Riley' ? 'Do step 1 of agents/riley-session.md for this now (a manual fix: check whether Alex has done his part, then verify), then the rest of the runbook.' : 'Do this now, then the rest of your runbook.';
+        // Talk about a card in chat (2026-11-30): the Agreed line (THE instruction) and its chat go first; none = as before.
+        const h = await chatHandoff(db, r.id).catch(() => null);
         await fireAgent(db, cfg, agent, `${text(r.fields[DF.decidedBy]) || 'Alex'} approved: ${title} (Decision ${r.id})`,
-          [text(r.fields[DF.issue]) && `Issue: ${text(r.fields[DF.issue])}`, text(r.fields[DF.fix]) && `Approved fix: ${text(r.fields[DF.fix])}`, text(r.fields[DF.details]) && `Details: ${text(r.fields[DF.details])}`,
-            agent === 'Riley' ? 'Do step 1 of agents/riley-session.md for this now (a manual fix: check whether Alex has done his part, then verify), then the rest of the runbook.' : 'Do this now, then the rest of your runbook.'].filter(Boolean).join('\n'), `decision:${r.id}`);
+          (h ? [handoffText(h), step, ...card] : [...card, step]).filter(Boolean).join('\n'), `decision:${r.id}`);
       }
       finished++;
       continue;

@@ -827,6 +827,32 @@ CREATE TABLE IF NOT EXISTS hq_decision_feedback (
 );
 CREATE INDEX IF NOT EXISTS hq_decision_feedback_rec ON hq_decision_feedback (decision_rec, created_at);
 
+-- Talk about a card in chat (Alex, 2026-11-30): which owner chats are linked to which Decision card, and the one
+-- short "Agreed:" line per card (newest wins, every line kept). On approve the newest line is the instruction the
+-- working agent gets (hq/cardChat.ts). Chat agents write only these two tables; no card status changes from chat.
+CREATE TABLE IF NOT EXISTS hq_card_links (
+  id            BIGSERIAL PRIMARY KEY,
+  decision_rec  TEXT NOT NULL,
+  thread_id     BIGINT NOT NULL REFERENCES hq_chat_threads(id) ON DELETE CASCADE,
+  agent         TEXT NOT NULL,
+  linked_by     TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (decision_rec, thread_id)
+);
+CREATE INDEX IF NOT EXISTS hq_card_links_thread ON hq_card_links (thread_id);
+CREATE TABLE IF NOT EXISTS hq_card_agreed (
+  id            BIGSERIAL PRIMARY KEY,
+  decision_rec  TEXT NOT NULL,
+  thread_id     BIGINT REFERENCES hq_chat_threads(id) ON DELETE SET NULL,
+  agent         TEXT NOT NULL,
+  text          TEXT NOT NULL,
+  by_name       TEXT NOT NULL DEFAULT '',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_card_agreed_rec ON hq_card_agreed (decision_rec, id DESC);
+-- Approval 1 with an Agreed line: Scribe's brief carries it (agents/scribe.ts).
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS chat_agreed TEXT;
+
 -- Agents start instantly (Alex 2026-11-28: "like an instant webhook, not a schedule"). The engine
 -- starts an agent's Claude Code routine through its API trigger when the agent has work. One row per
 -- reason waiting to be sent (reasons within 2 minutes go out as ONE start), one row per start (what
