@@ -65,6 +65,8 @@ export interface CloseClient {
   opportunitiesPage(createdGteIso: string, skip: number, limit?: number): Promise<{ opps: CloseOpportunity[]; hasMore: boolean }>;
   /** HQ round 9: ONE page of opportunity status changes since an ISO time. Read only. */
   statusChangesPage(sinceIso: string, skip: number, limit?: number): Promise<{ changes: CloseStatusChange[]; hasMore: boolean }>;
+  /** 2026-11-30 (the daily sales history top-up): ONE page of opportunities updated since an ISO time, oldest change first. Read only. */
+  opportunitiesUpdatedPage(updatedGteIso: string, skip: number, limit?: number): Promise<{ opps: CloseOpportunity[]; hasMore: boolean }>;
 }
 
 const str = (v: unknown) => (v === undefined || v === null ? '' : String(v)).trim();
@@ -249,6 +251,14 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
       const rows: any[] = Array.isArray(j?.data) ? j.data : [];
       const lo = Date.parse(createdGteIso);
       return { opps: rows.map(toOpportunity).filter((o) => o.id && leadOk(o.leadId) && !(Date.parse(o.created) < lo)), hasMore: !!j?.has_more && rows.length >= n };
+    },
+    async opportunitiesUpdatedPage(updatedGteIso, skip, limit = 100) {
+      const n = Math.min(100, Math.max(1, Math.floor(limit)));
+      const j = await get('opportunity/', { date_updated__gte: updatedGteIso, _limit: n, _skip: Math.max(0, Math.floor(skip)), _order_by: 'date_updated' });
+      const rows: any[] = Array.isArray(j?.data) ? j.data : [];
+      const lo = Date.parse(updatedGteIso);
+      // Checked here too: a row Close returns outside the window is never taken.
+      return { opps: rows.map(toOpportunity).filter((o) => o.id && leadOk(o.leadId) && !(Date.parse(o.updated) < lo)), hasMore: !!j?.has_more && rows.length >= n };
     },
     async statusChangesPage(sinceIso, skip, limit = 100) {
       const n = Math.min(100, Math.max(1, Math.floor(limit)));

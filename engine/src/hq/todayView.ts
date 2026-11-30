@@ -26,6 +26,7 @@ import { todayActivity, todayCampaigns, todayWeek } from './today.js';
 import type { BisonStatsFn } from './clientProfit.js';
 import { pendingCount } from './users.js';
 import type { HqUser } from './auth.js';
+import { setPagesWarm } from './warm.js';
 
 export const TODAY_VIEW = {
   /** GET /today waits at most this long for the reads; the rest comes from the last copy or shows as pending. */
@@ -57,6 +58,11 @@ export interface TodayDeps {
   reports: (owner: boolean) => Promise<unknown[]>;
   /** The founder items (sales calls today, clients at risk, deploy needed). */
   extras: NeedExtras;
+  /**
+   * The other pages' sources, read again in the same refresh cycle before Today's own read (which then finds them
+   * cached): Campaigns and Clients never wait on Airtable either (warm.ts, 2026-11-30). Never throws.
+   */
+  alsoWarm?: () => Promise<unknown>;
 }
 interface Settled<T> { ok: boolean; v?: T }
 interface Build {
@@ -224,6 +230,8 @@ export function createTodayView(deps: TodayDeps, opts: Partial<Record<keyof type
     if (!(seenAt.get('owner') && now - seenAt.get('owner')! <= L.idleMs)) return Promise.resolve(0);
     running = (async () => {
       let n = 0;
+      // Campaigns, Clients (and the call feedback, inboxes, money they read) first: Today's read then finds them warm.
+      if (deps.alsoWarm) await deps.alsoWarm().catch(() => undefined);
       for (const role of roles) {
         const b = startBuild(deps, role);
         try {
@@ -252,10 +260,12 @@ export function createTodayView(deps: TodayDeps, opts: Partial<Record<keyof type
     startRefresher(everyMs: number): () => void {
       if (!(everyMs > 0)) return () => undefined;
       warm = true;
+      // The pages' copies are served while younger than one refresh + 2 minutes (warm.ts).
+      if (deps.alsoWarm) setPagesWarm(everyMs + 2 * 60_000);
       const t = setInterval(() => { void refresh().catch(() => undefined); }, everyMs); t.unref?.();
       const off = (['today', 'needs', 'decisions'] as const).map((topic) => registerLiveCache(topic, () => { const t = Date.now(); for (const r of last.keys()) dirtyAt.set(r, t); }));
       views.add(view);
-      return () => { clearInterval(t); if (nudgeTimer) clearTimeout(nudgeTimer); nudgeTimer = null; warm = false; for (const f of off) f(); views.delete(view); };
+      return () => { clearInterval(t); if (nudgeTimer) clearTimeout(nudgeTimer); nudgeTimer = null; warm = false; if (deps.alsoWarm) setPagesWarm(0); for (const f of off) f(); views.delete(view); };
     },
     /**
      * Today for this person, within the budget. Never throws for an Airtable problem (a part that fails is

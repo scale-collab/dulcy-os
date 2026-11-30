@@ -16,7 +16,21 @@ import { val } from '../agents/emailsFields.js';
 /** Campaigns fields this step reads / writes (field IDs). */
 export const AP = {
   status: 'fldZABZwE9SmnwMv3', createSpintax: 'fldsvgKf6U5zDOygf', automationRequest: 'fldKZKnaFMiAHrDEE', name: 'fldSsb4QjS9UyvKhj', client: 'fldl5bZ644djPsBmN',
+  bisonId: 'fldxSETE3D66RyWRH',
 } as const;
+
+/**
+ * The "Generate spintax" press, as the Campaign Center screen and HQ write it (hq/centerParity.ts 'spintax'): the
+ * automation request, create_spintax, Workflow Stage "Spintax in Progress". The Airtable spintax automation answers
+ * it; Campaign Status becomes Spintax Generated when it is done. One builder for every press (a person's in HQ, the
+ * engine's after a client approval, the engine's after Dulcy's Skip client approval). Pure.
+ */
+export function spintaxPress(f: Record<string, unknown>, now = new Date()): Record<string, unknown> {
+  return {
+    [AP.automationRequest]: JSON.stringify({ kind: 'spintax', label: 'Generate and validate spintax', requestedAt: now.toISOString(), baselineStatus: val(f[AP.status]), baselineBisonId: val(f[AP.bisonId]) }),
+    [AP.createSpintax]: true, [CC.workflow]: 'Spintax in Progress',
+  };
+}
 export const PREPARE_READ = [AP.status, AP.name, AP.client, CC.workflow, CC.clientFeedback, CC.approvalSource, CC.exception, CC.submittedAt, ...CC.review.flatMap((x) => [x.subject, x.body])];
 
 /**
@@ -44,8 +58,7 @@ export function approvedSequenceUpdate(f: Record<string, unknown>, fallback: Rec
   return {
     ...seq,
     ...(val(f[CC.approvalSource]) ? {} : { [CC.approvalSource]: 'Client approved' }),
-    [CC.workflow]: 'Spintax in Progress', [AP.createSpintax]: true,
-    [AP.automationRequest]: JSON.stringify({ kind: 'spintax', label: 'Generate and validate spintax', requestedAt: now.toISOString(), baselineStatus: val(f[AP.status]), baselineBisonId: '' }),
+    ...spintaxPress({ [AP.status]: f[AP.status] }, now),
   };
 }
 
