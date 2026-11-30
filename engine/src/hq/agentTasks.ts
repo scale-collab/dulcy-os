@@ -106,7 +106,7 @@ export async function upsertAgentTask(db: Db, t: UpsertAgentTask): Promise<{ id:
       `INSERT INTO hq_agent_tasks (agent, title, due_date, status, client, link, notes, source_key, progress_note, priority, job_kind, job_record, job_input, waiting_until, decision_rec, done_at, done_note, progress_step, progress_total, progress_label)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $4='done' THEN now() END, CASE WHEN $4='done' THEN $9 END, $16, $17, $18)
        ON CONFLICT (source_key) DO NOTHING RETURNING id`,
-      [agent, title, due ?? null, status, oneLine(t.client, 120), link ?? null, String(t.details ?? '').slice(0, 2000), key, note ?? '', t.priority ?? 'normal',
+      [agent, title, due ?? null, status, oneLine(t.client, 120), link ?? null, String(t.details ?? '').slice(0, 4000), key, note ?? '', t.priority ?? 'normal',
         job?.kind ?? null, job?.recordId ?? null, job ? JSON.stringify(job.input) : null, iso(t.waitingUntil) ?? null, decision ?? null,
         steps?.step ?? null, steps?.total ?? null, steps ? steps.label || null : null]);
     if (r.rows[0]) { told(agent); return { id: Number(r.rows[0].id), created: true, changed: true, status }; }
@@ -137,7 +137,7 @@ export async function upsertAgentTask(db: Db, t: UpsertAgentTask): Promise<{ id:
        started_at=CASE WHEN $22 THEN now() ELSE started_at END
      WHERE id=$1`,
     [old.id, next.title, next.status, next.note, next.due, next.link,
-      t.client === undefined ? null : oneLine(t.client, 120), t.priority ?? null, t.details === undefined ? null : String(t.details).slice(0, 2000),
+      t.client === undefined ? null : oneLine(t.client, 120), t.priority ?? null, t.details === undefined ? null : String(t.details).slice(0, 4000),
       job !== undefined, job?.kind ?? null, job?.recordId ?? null, job ? JSON.stringify(job.input) : null,
       t.waitingUntil !== undefined, iso(t.waitingUntil) ?? null,
       decision !== undefined, decision ?? null, changed,

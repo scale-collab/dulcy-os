@@ -20,6 +20,7 @@ import { logActivity } from '../activity.js';
 import { saveReport } from '../hq/reports.js';
 import { maskEmail } from '../verify/rules.js';
 import { fireAgent } from './fire.js';
+import { chatHandoff, handoffText } from '../hq/cardChat.js';
 import { echoProblems } from './echoCatchUp.js';
 
 export const ISSUES = 'tblZvXQongRlV0vsl';
@@ -261,8 +262,10 @@ export const rileyApplyStage: Stage = async (ctx) => {
   const r = await applyApproved(ctx, at, issue);
   if (!ctx.dryRun) {
     const title = val(issue.fields[IF.title]); const type = val(issue.fields[IF.fixType]) || 'fix';
+    // Talk about a card in chat (2026-11-30): the approved Decision's Agreed line leads (its chat as background); none = as before.
+    const h = await chatHandoff(ctx.db, ctx.job.record_id).catch(() => null);
     await fireAgent(ctx.db, cfg, 'Riley', `Alex approved: ${title} (System Issue ${issue.id}, ${type})`,
-      `Engine result: ${String(r.message ?? '').slice(0, 600)}\nDo step 1 of agents/riley-session.md for this issue now (make it live, or verify what the engine applied), then the rest of the runbook.`);
+      `${h ? `${handoffText(h)}\n\n` : ''}Engine result: ${String(r.message ?? '').slice(0, 600)}\nDo step 1 of agents/riley-session.md for this issue now (make it live, or verify what the engine applied${h ? ', as agreed above' : ''}), then the rest of the runbook.`);
   }
   return r;
 };
@@ -287,8 +290,9 @@ async function applyGroup(ctx: Parameters<Stage>[0], at: AirtableClient, ids: st
   }
   const message = `${done.length} applied${failed.length ? `, ${failed.length} not applied` : ''}${skipped.length ? `, ${skipped.length} already handled` : ''}. ${[...done, ...failed.map((f) => `NOT applied: ${f}`)].join(' | ')}`.slice(0, 4000);
   if (!ctx.dryRun && (done.length || failed.length)) {
+    const h = await chatHandoff(ctx.db, ctx.job.record_id).catch(() => null);
     await fireAgent(ctx.db, ctx.cfg, 'Riley', `Alex approved a group of ${list.length} fixes`,
-      `Engine result: ${message.slice(0, 600)}\nIssues: ${list.join(', ')}. Do step 1 of agents/riley-session.md for each (verify what the engine applied), then the rest of the runbook.`);
+      `${h ? `${handoffText(h)}\n\n` : ''}Engine result: ${message.slice(0, 600)}\nIssues: ${list.join(', ')}. Do step 1 of agents/riley-session.md for each (verify what the engine applied), then the rest of the runbook.`);
   }
   if (failed.length) throw new PermanentError(message);
   return { message };

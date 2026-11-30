@@ -32,6 +32,7 @@ const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const LL = { whichCampaign: 'fldepbn71awSjmZPV' } as const;
 import { logActivity } from '../activity.js';
 import { recordHandoff } from '../hq/handoffs.js';
+import { chatHandoff, handoffText } from '../hq/cardChat.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
@@ -605,8 +606,10 @@ export const planApprovedStage: Stage = async (ctx) => {
   await ctx.step('expand', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.sampleApproved]: true, [F.expansionTarget]: lad.target, [F.engineAction]: 'Expand Companies' }));
   await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Expand companies to ${lad.target.toLocaleString('en-US')}: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
     detail: `Alex approved the plan and the first 100 companies. Atlas pressed Expand Companies (first rung of the SOP ladder: ${lad.target.toLocaleString('en-US')}); Scout's list stage builds it. ${lad.label}.`, key: `plan:${r.id}:approval1:Expand Companies` });
-  await ctx.db.query(`UPDATE campaign_plans SET state='expand', copy_state='queued', ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(lad)]);
-  await logActivity(cfg, { event: `Campaign plan approved: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `Sample approved; Expand companies to ${lad.target.toLocaleString('en-US')} pressed; Scribe is writing the copy. ${lad.label}.`, jobId: ctx.job.id }, at);
+  // Talk about a card in chat (Alex 2026-11-30): what Alex and Atlas agreed on this card goes into Scribe's brief (none = as before).
+  const h = await chatHandoff(ctx.db, r.decision_rec ?? '').catch(() => null);
+  await ctx.db.query(`UPDATE campaign_plans SET state='expand', copy_state='queued', ladder=$2${h ? ', chat_agreed=$3' : ''}, updated_at=now() WHERE id=$1`, h ? [r.id, JSON.stringify(lad), handoffText(h)] : [r.id, JSON.stringify(lad)]);
+  await logActivity(cfg, { event: `Campaign plan approved: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `Sample approved; Expand companies to ${lad.target.toLocaleString('en-US')} pressed; Scribe is writing the copy. ${lad.label}.${h ? `\nAgreed in chat (in Scribe's brief): ${h.agreed}` : ''}`, jobId: ctx.job.id }, at);
   return { message: `Approved: ${r.plan?.campaign_name ?? ''}. Expand companies to ${lad.target.toLocaleString('en-US')} pressed (SOP ladder; ${lad.label}); Scribe writes the copy.` };
 };
 
@@ -637,13 +640,17 @@ export const copyApprovedStage: Stage = async (ctx) => {
   if (!r?.campaign_rec) throw new PermanentError(`campaign plan ${i.planId} not found`);
   if (r.state !== 'approval2') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
   const path = reviewPath(r.ws_rec);
+  // Talk about a card in chat (Alex 2026-11-30): a Dulcy Free Campaign's email draft takes the Agreed line as its notes;
+  // the client portal and Dulcy's own path have no notes step (the line is on the card and in the Activity Log).
+  const h = await chatHandoff(ctx.db, r.decision2_rec ?? '').catch(() => null);
   if (path === 'dulcy') {
     if (ctx.dryRun) return { message: `Would skip the client review for ${r.plan?.campaign_name} (Dulcy's own campaign) and go on to spintax (dry run)` };
     await skipClientReview(ctx, at, r);
+    if (h) await logActivity(cfg, { event: `Agreed in chat (approval 2): ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `${h.agreed}\n(No notes step after approval 2 for Dulcy's own campaign: spintax, inboxes, build, launch run as before.)`, jobId: ctx.job.id }, at);
     return { message: `${SKIP_NOTE}: ${r.plan?.campaign_name ?? ''}. Next: spintax, inboxes, build, launch.` };
   }
   if (path === 'free') {
-    const { draft } = await draftFreeEmail(ctx, at, r);
+    const { draft } = await draftFreeEmail(ctx, at, h && !String(r.prospect_feedback ?? '').trim() ? { ...r, prospect_feedback: h.agreed } : r);
     if (ctx.dryRun) return { message: `Would draft the email to ${draft.to.email || 'UNKNOWN prospect'} for your OK (dry run)` };
     return { message: `Free campaign: Atlas drafted the email to ${draft.to.email || 'UNKNOWN prospect (who is it for? press Request changes on the card)'}; it waits for your ✅ (nothing sent).` };
   }
@@ -651,7 +658,7 @@ export const copyApprovedStage: Stage = async (ctx) => {
   const now = new Date();
   await ctx.step('client-review', () => at.update(CAMPAIGNS, r.campaign_rec!, { [CC.workflow]: 'Client Review', [CC.submittedAt]: now.toISOString(), [CC.autoApproveAt]: addWeekdayHours(now, 48).toISOString(), [CC.approvalSource]: '' }));
   await ctx.db.query(`UPDATE campaign_plans SET state='client_review', updated_at=now() WHERE id=$1`, [r.id]);
-  await logActivity(cfg, { event: `Sent for client approval: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: 'Client Review in the portal; auto-approves after 48 business hours.', campaignRecordIds: [r.campaign_rec], jobId: ctx.job.id }, at);
+  await logActivity(cfg, { event: `Sent for client approval: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `Client Review in the portal; auto-approves after 48 business hours.${h ? `\nAgreed in chat (no notes step before the client review): ${h.agreed}` : ''}`, campaignRecordIds: [r.campaign_rec], jobId: ctx.job.id }, at);
   return { message: `Sent to the client portal: ${r.plan?.campaign_name ?? ''} (auto-approves after 48 business hours)` };
 };
 

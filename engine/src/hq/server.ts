@@ -16,6 +16,7 @@ import { fixIt } from './fixIt.js';
 import { recentFires } from '../agents/fire.js';
 import { cachedPendingDecisions, decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
+import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
@@ -514,7 +515,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
 
       if (p === '/hq/api/decisions' && req.method === 'GET') {
-        const piles = groupByPile(await withFeedback(db, await pendingDecisions(needAt())), owner);
+        const cards = await withFeedback(db, await pendingDecisions(needAt()));
+        // Talk about a card in chat (2026-11-30): "Agreed in chat: …" on the card, owner only.
+        const piles = groupByPile(owner ? await withAgreed(db, cards) : cards, owner);
         json(res, 200, { piles, order: pilesFor(owner) });
         return true;
       }
@@ -532,7 +535,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
         const r = await decide(needAt(), m[1], b.verdict, user.name, { canSeeMoney: owner, editedText: typeof b.text === 'string' ? b.text : undefined });
         let task: unknown;
-        if (!r.error && r.todo) task = (await fixIt(db, user, r.todo, { cfg, how: 'approved', fireKey: `decision:${m[1]}` })).task; // approve = the agent does it
+        if (!r.error && r.todo) {
+          // The Agreed line from chat (and that chat as background) goes first; none = exactly as before (cardChat.ts).
+          const h = await chatHandoff(db, m[1]);
+          task = (await fixIt(db, user, r.todo, { cfg, how: 'approved', fireKey: `decision:${m[1]}`, ...(h ? { handoff: handoffText(h) } : {}) })).task; // approve = the agent does it
+        }
         json(res, r.status, r.error ? { error: r.error, ...(r.placeholders ? { placeholders: r.placeholders } : {}) } : { ok: true, status: r.result, ...(task ? { task } : {}) });
         if (!r.error) await hqInstant(db, cfg, 'decision'); // the approved action starts now, not on the next poll
         return true;
@@ -1175,6 +1182,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (m && req.method === 'GET') {
         if (!owner) { json(res, 403, { error: 'Chat files are for the owner only.' }); return true; }
         if (!(await serveFile(db, cfg, Number(m[1]), url.searchParams.get('inline') === '1', res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' });
+        return true;
+      }
+      // Talk about a card in chat (Alex 2026-11-30): the card widget in a chat (owner only). Its buttons use the
+      // existing decide / request-changes routes above, so the same role rules apply.
+      m = p.match(/^\/hq\/api\/chat\/cards\/(rec[A-Za-z0-9]{14})$/);
+      if (m && req.method === 'GET') {
+        if (!owner) { json(res, 403, { error: 'Decision cards in chat are for the owner only.' }); return true; }
+        const r = await chatCardView(db, needAt(), m[1]);
+        json(res, r.status, r.error ? { error: r.error } : r.body);
         return true;
       }
       if (p === '/hq/api/chat' && req.method === 'POST') {

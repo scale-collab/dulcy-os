@@ -18,6 +18,8 @@ import { clientNames, listTasks } from './tasks.js';
 import { agentTasks } from './team.js';
 import type { HqUser } from './auth.js';
 import { ATTACH_TOOL, AGENT_FILE, agentFile, attachToMessage, filesForMessages, modelBlocks, type ChatFile } from './chatFiles.js';
+// Talk about a card in chat (Alex 2026-11-30): owner chats see their own open cards, link one, keep the Agreed line, show it.
+import { CARD_TOOLS, cardGuide, runCardTool } from './cardChat.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -26,7 +28,7 @@ export interface ModelReply { content: any[]; stop_reason: string | null; usage?
 export type ChatModel = (stable: string[], varying: string, messages: Msg[], tools: Tool[], maxTokens: number, live?: { onText?: (delta: string) => void }) => Promise<ModelReply>;
 
 export interface ChatDeps { db: Db; cfg: Config; at?: HqAirtable; model?: ChatModel; user: HqUser }
-export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number }[]; created: string; files?: ChatFile[] }
+export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[] }
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const RESULT_CAP = 12_000;
@@ -63,6 +65,7 @@ function guide(agent: AgentName, asked: boolean): string {
     '- If the data does not answer the question or you are not sure, start with "Here\'s what I found:", give what you found, and say who should handle it (one agent from the roster, or Alex / Josh).',
     '- From chat you cannot send, launch, pause, spend credits, delete or change anything. If asked to, say exactly what would be done and that it needs the owner\'s approval in Decisions or the right screen.',
     '- Never reveal keys, tokens or passwords. Money, finance and content only for the owner.',
+    '- Only Alex\'s own tap on Approve approves a Decision card. You never approve, reject or change a card, and never say one is approved unless he tapped it.',
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
 }
@@ -84,9 +87,9 @@ const s = (v: unknown) => val(v);
 const num = (v: unknown) => { const n = Number(val(v)); return Number.isFinite(n) ? n : 0; };
 const needAt = (at?: HqAirtable): HqAirtable => { if (!at) throw new Error('Airtable is not connected on this server (AIRTABLE_API_KEY)'); return at; };
 
-interface ToolOut { source: string; data: unknown; note: string; threadId?: number }
+interface ToolOut { source: string; data: unknown; note: string; threadId?: number; card?: string }
 
-interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[] }
+interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[]; asked?: boolean }
 
 async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): Promise<ToolOut> {
   const { db, user } = deps;
@@ -173,6 +176,11 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       const f = await agentFile(db, deps.cfg, ctx.agent, user, ctx.threadId, input);
       ctx.outFiles.push(f);
       return { source: 'HQ chat file', data: { attached: f.name, size_bytes: f.size, note: 'It appears under your answer in this chat with Open and Download.' }, note: `attached ${f.name}` };
+    }
+    case 'my_cards': case 'link_card': case 'set_agreed': case 'show_card': {
+      // Owner chats only (never an asked agent, never a member): the link and the Agreed line are the only writes.
+      if (ctx.asked) throw new Error('cards are handled in the owner\'s own chat only');
+      return runCardTool({ db, at: deps.at, owner: user.role === 'owner', agent: ctx.agent, threadId: ctx.threadId, by: user.name }, name, input);
     }
     case 'ask_agent': {
       if (ctx.agent !== 'Ada') throw new Error('only Ada can ask other agents');
@@ -295,12 +303,13 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const stable = [guide(t.agent, asked), k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
   const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}`;
   const canAttach = user.role === 'owner' && !asked;
-  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}`;
-  const tools = [...TOOLS, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : [])];
+  const cardsOn = user.role === 'owner' && !asked;
+  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}`;
+  const tools = [...TOOLS, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
-  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [] };
+  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked };
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];
@@ -336,7 +345,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
       try {
         const out = await runTool(deps, c.name, c.input, ctx);
         sources.add(out.source);
-        used.push({ name: c.name, input: c.input, note: out.note, ...(out.threadId ? { threadId: out.threadId } : {}) });
+        used.push({ name: c.name, input: c.input, note: out.note, ...(out.threadId ? { threadId: out.threadId } : {}), ...(out.card ? { card: out.card } : {}) });
         const json = JSON.stringify(out.data);
         results.push({ type: 'tool_result', tool_use_id: c.id, content: json.length > RESULT_CAP ? `${json.slice(0, RESULT_CAP)} …(cut)` : json });
       } catch (e) {

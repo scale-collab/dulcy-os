@@ -218,7 +218,7 @@ export const scribeCopyStage: Stage = async (ctx) => {
   const cfg = ctx.cfg; const i = ctx.job.input as { planId: number; feedback?: string; round?: number };
   if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
-  const row = (await ctx.db.query('SELECT * FROM campaign_plans WHERE id=$1', [i.planId])).rows[0] as (PlanRow & { copy_state: string | null; copy_round: number; copy_feedback: string | null }) | undefined;
+  const row = (await ctx.db.query('SELECT * FROM campaign_plans WHERE id=$1', [i.planId])).rows[0] as (PlanRow & { copy_state: string | null; copy_round: number; copy_feedback: string | null; chat_agreed?: string | null }) | undefined;
   if (!row?.plan || !row.campaign_rec) throw new PermanentError(`campaign plan ${i.planId} not found or not planned yet`);
   const plan = row.plan as PlanT;
   const feedback = i.feedback ?? row.copy_feedback ?? '';
@@ -243,6 +243,8 @@ export const scribeCopyStage: Stage = async (ctx) => {
     `# The approved plan (approval 1, Alex)\nMove: ${plan.move}: ${plan.why_move}\nICP: ${plan.icp}\nWho: ${plan.persona}\nPain: ${plan.pain}\nDream outcome: ${plan.dream_outcome}\nProof: ${plan.proof}\nStructure: ${plan.structure}\nAngles:\n${plan.angles.map((a, n) => `${n + 1}. ${a.name} (tests ${a.tests}): ${a.hypothesis}`).join('\n')}\nObjections to answer early: ${plan.objections_to_preempt.join('; ') || 'none'}`,
     `# Offer (Airtable)\n${offer || 'UNKNOWN'}`,
     `# What this client's prospects actually said (last 180 days)\nInterested:\n${said(/interested|meeting|info/i, 20) || 'none'}\nObjections / not interested:\n${said(/objection|not interested/i, 15) || 'none'}`,
+    // Talk about a card in chat (Alex 2026-11-30): what Alex agreed with Atlas in HQ chat when he approved the plan.
+    row.chat_agreed ? `# Agreed with Alex in HQ chat when he approved the plan (follow the Agreed line; it wins over the plan where they differ, but never invent facts or proof)\n${row.chat_agreed}` : '',
     feedback ? `# Feedback on the last version (client or Alex): fix all of it, keep what they did not mention\n${feedback}` : '',
     prevVars.length
       ? `Variables you may use: {FIRST_NAME}, {COMPANY}${prevVars.map((v) => `, {${v.name}}`).join('')} (the list is already enriched with these; add no new ones). Write the full sequence now.`
