@@ -28,6 +28,8 @@ import { DECISIONS, DF } from '../decisions/fields.js';
 import { EMAILS, EF, val } from './emailsFields.js';
 import { readKnowledge, clientFileFor } from './knowledge.js';
 import { LEAD_LISTS, F, FILTER_CLIENT_FIELDS } from '../airtable/bridge.js';
+import { SEG_PROVIDERS } from '../campaign/mailSystem.js';
+import { segExcludeFields, segFromBrief } from '../leadlist/segFilter.js';
 // Kept here, not imported from airtable/campaignBuild (that module imports the stage list: import loop).
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const LL = { whichCampaign: 'fldepbn71awSjmZPV' } as const;
@@ -91,6 +93,7 @@ export const Plan = z.object({
   objections_to_preempt: z.array(z.string()).describe('Recurring objections from the replies to answer earlier in the sequence'),
   lead_goal: z.number().int().describe('Verified leads to build (Alex 2026-11-28). top_off (proven audience): 10000, the engine builds as many as the TAM and the client\'s inboxes allow. A test (new vertical, new offer or copy test, first campaign): 2000, more only if Alex\'s brief asks. Never below 2000.'),
   questions_for_alex: z.array(z.string()).describe('Only what blocks the plan (missing proof, unclear offer)'),
+  exclude_mail_systems: z.array(z.enum(SEG_PROVIDERS)).optional().describe('Only when Alex\'s brief or changes ask to leave out leads on some mail systems (e.g. "exclude custom mail servers" → ["Custom Mail Server"]; "no Mimecast" → ["Mimecast"]); the Lead List gets SEG Rule = Exclude Selected with these SEG Providers. Otherwise leave it empty.'),
 });
 export type PlanT = z.infer<typeof Plan>;
 
@@ -105,7 +108,8 @@ Follow Alex's rules exactly (next-campaign rules and campaign SOP below; RULES.m
 - One direction per campaign (one thesis) with 2 Email-1 angles that test something that makes a real difference (USP, pain point, solution angle); never word swaps.
 - One problem, one strong proof (more only if equally strong), one low-friction ask; no call ask in the cold sequence unless it is the only logical next step.
 - Build on what replied: lookalikes of interested companies, the language prospects used, objections answered earlier.
-- Never invent client results, proof, prices or promises; never reuse another client's facts. Unknown = UNKNOWN.`;
+- Never invent client results, proof, prices or promises; never reuse another client's facts. Unknown = UNKNOWN.
+- If Alex's brief or changes say to exclude a mail system (e.g. "exclude custom mail servers", "no Mimecast"), list it in exclude_mail_systems; never on your own guess.`;
 
 // ---------- Plans table ----------
 export interface PlanRow { id: number; trigger_key: string; ws_rec: string; client: string; state: string; lead_list_rec: string | null; campaign_rec: string | null; decision_rec: string | null; plan: PlanT | null; brief?: string | null; plan_feedback?: string | null; plan_round?: number }
@@ -136,12 +140,18 @@ const STEPS: Record<string, { after: string }> = {
 };
 interface PlanRowX extends PlanRow { decision2_rec: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
 
-/** Lead list record fields for a plan (the same fields Alex fills on the Lead List Center screen). */
-export function leadListFields(p: PlanT, wsRec: string, campaignRec: string): Record<string, unknown> {
+/**
+ * Lead list record fields for a plan (the same fields Alex fills on the Lead List Center screen). `alexText` = Alex's
+ * brief and Request-changes notes: "exclude custom mail servers" there (or the plan's exclude_mail_systems) sets
+ * SEG Rule = Exclude Selected + SEG Providers on the list, which Verify and Finalize applies (leadlist/segFilter.ts).
+ */
+export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, alexText = ''): Record<string, unknown> {
+  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText)])];
   return {
     [F.name]: p.campaign_name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
     [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: true,
     [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec], [F.engineAction]: 'Generate Filters',
+    ...segExcludeFields(exclude),
   };
 }
 
@@ -212,7 +222,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
       return old;
     });
   }
-  const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, leadListFields(plan, row.ws_rec, campaignRec)));
+  const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, leadListFields(plan, row.ws_rec, campaignRec, [row.brief, row.plan_feedback].filter(Boolean).join('\n'))));
   await ctx.db.query(`UPDATE campaign_plans SET state='filters', plan=$2, campaign_rec=$3, lead_list_rec=$4, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), campaignRec, listRec]);
   const revised = Boolean(row.plan_feedback && row.lead_list_rec);
   await logActivity(cfg, { event: `${revised ? 'Campaign plan revised with your changes' : 'Next campaign planned'}: ${plan.campaign_name}`, type: 'Step done', agent: 'Atlas', details: thesisText(plan), jobId: ctx.job.id }, at);

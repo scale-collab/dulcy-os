@@ -748,7 +748,7 @@ export interface CopyR2 {
   scribe: { notes: string; questions: string[]; variables: { name: string; find: string; fallback: string }[]; claims: { claim: string; source: string }[]; flagged: string[] } | null;
   plan: PlanR2 | null; comesNext: { key: string; label: string; why: string }[]; readAt: string;
 }
-export type LeadListRowR2 = LeadListRowB3 & { test: boolean; old: boolean; engineStatus: string; running: boolean };
+export type LeadListRowR2 = LeadListRowB3 & { test: boolean; old: boolean; engineStatus: string; running: boolean; /** SEG filter line (what Verify cut) or the setting not applied yet; '' = off. */ seg?: string };
 export interface LeadListsR2 { rows: LeadListRowR2[]; counts: { building: number; done: number; failed: number; listOnly: number; running: number; tests: number; old: number }; client: string; clients: { key: string; name: string; count: number }[]; stages: string[]; doneDays: number; readAt: string; tests: boolean; old: boolean }
 export interface LeadListDetailR2 {
   list: {
