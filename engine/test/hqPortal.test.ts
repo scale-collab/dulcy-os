@@ -286,7 +286,7 @@ function samples(source: string): string[] {
   while (outs.some((o) => opt.test(o))) outs = outs.flatMap((o) => { const m = opt.exec(o); return m ? [o.replace(m[0], ''), o.replace(m[0], m[1])] : [o]; });
   const alt = /\(([A-Za-z-]+(?:\|[A-Za-z-]+)+)\)/;
   while (outs.some((o) => alt.test(o))) outs = outs.flatMap((o) => { const m = alt.exec(o); return m ? m[1].split('|').map((w) => o.replace(m[0], w)) : [o]; });
-  const filled = outs.map((o) => o.replace(/\(rec\[A-Za-z0-9\]\{14\}\)/g, 'recAAAAAAAAAAAAAA').replace(/\(\\d(?:\{\d+,\d+\}|\+)\)/g, '1').replace(/\(\[A-Za-z\]\+\)/g, 'Ada').replace(/\\\//g, '/'));
+  const filled = outs.map((o) => o.replace(/\(rec\[A-Za-z0-9\]\{14\}\)/g, 'recAAAAAAAAAAAAAA').replace(/\(\\d(?:\{\d+,\d+\}|\+)\)/g, '1').replace(/\(\[A-Za-z\]\+\)/g, 'Ada').replace(/\(\[A-Za-z0-9_-\]\{12\}\)/g, 'AbCdEf123_-x').replace(/\\\//g, '/'));
   const re = new RegExp(source);
   for (const f of filled) assert.ok(re.test(f) && !/[\\()[\]{}|?*+^$]/.test(f), `no sample path for route /${source}/ (got ${f}): teach samples() this pattern`);
   return filled;
