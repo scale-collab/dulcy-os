@@ -17,6 +17,8 @@ import { useLive } from '../live';
 import { Queue } from './inbox/Queue';
 import { CATEGORY_LABEL, Conversation, DetailsCard, FlagTags, HistoryCard, INBOX_FACE, PriorityPill, SettingsCard, StatusTag, SummaryBox, Tag, TagLegend, TrailCard, WaitTag, plural } from './inbox/parts';
 import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
+// Desktop alerts for new replies (Alex 2026-11-30): the permission comes from this clear button.
+import { DesktopAlertsBanner } from './DesktopAlerts';
 
 /**
  * The full view's filter (a dropdown): Alex's categories (2026-11-28, like the Airtable Inbox tabs), each thread in
@@ -95,6 +97,7 @@ export default function Inbox({ tab, client, user }: { tab?: string; client?: st
     return (
       <div>
         <PageTitle title="Inbox" kicker="One at a time · biggest first" sub="Read what happened, check Echo's reply, then Send, Edit or Skip." right={<ModeSwitch mode="queue" />} />
+        <DesktopAlertsBanner />
         <Queue />
       </div>
     );
@@ -157,6 +160,7 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
   return (
     <div>
       {header}
+      {!fixedClient && <DesktopAlertsBanner />}
       {!fixedClient && <EchoLiveStrip />}
       {fixedClient && here && <div className="mb-3 flex justify-end"><ReplierLinks clients={[]} current={here} /></div>}
 

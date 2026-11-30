@@ -4,7 +4,10 @@
 // This tab reports them to the server (POST /hq/api/presence): at once when that changes, when the tab is
 // shown or hidden, when the page is left, and every 20 s while it matters (a visible chat, or a call that
 // keeps going in a background tab). The server forgets a tab after 45 s without a report, and does not
-// push an agent's answer the person is looking at (or hearing on a call). Nothing else is reported.
+// push an agent's answer the person is looking at (or hearing on a call).
+// In HQ (Alex 2026-11-30): every signed-in tab also reports while it is visible, with or without a chat (useHqPresence),
+// so an agent's own chat message is not pushed to the phone while the person is in HQ (the Chat badge shows it).
+// Nothing else is reported: which tab, visible or not, and the chats above.
 import { useEffect } from 'react';
 
 export interface ChatPresence { agent: string; conversationId: number | null; voice?: boolean }
@@ -16,6 +19,8 @@ let tab = '';
 let queued = false;
 let beat: number | undefined;
 let listening = false;
+/** This tab is a signed-in HQ tab (useHqPresence): it reports while visible even with no chat open. */
+let inApp = false;
 
 function tabId(): string {
   if (tab) return tab;
@@ -26,8 +31,8 @@ function tabId(): string {
 
 const visibleNow = () => document.visibilityState === 'visible';
 const list = () => [...views.values()].slice(-4).map((v) => ({ agent: v.agent, conversationId: v.conversationId, voice: v.voice === true }));
-/** Worth a heartbeat: a chat on a visible tab, or a call (it keeps going in a background tab). */
-const matters = () => [...views.values()].some((v) => v.voice) || (views.size > 0 && visibleNow());
+/** Worth a heartbeat: a visible HQ tab, a chat on a visible tab, or a call (it keeps going in a background tab). */
+const matters = () => [...views.values()].some((v) => v.voice) || ((views.size > 0 || inApp) && visibleNow());
 
 function post(visible: boolean, report: ReturnType<typeof list>) {
   try {
@@ -50,9 +55,9 @@ function soon() { if (!queued) { queued = true; queueMicrotask(sendNow); } }
 function listen() {
   if (listening) return;
   listening = true;
-  document.addEventListener('visibilitychange', () => { if (views.size) sendNow(); });
+  document.addEventListener('visibilitychange', () => { if (views.size || inApp) sendNow(); });
   // Leaving the page (tab closed, reload, another site) ends this tab's chats and calls.
-  window.addEventListener('pagehide', () => { if (views.size) post(false, []); });
+  window.addEventListener('pagehide', () => { if (views.size || inApp) post(false, []); });
 }
 
 /** While mounted (and not null): this tab shows this chat, or is on a call with this agent. */
@@ -67,4 +72,15 @@ export function useChatPresence(v: ChatPresence | null): void {
     soon();
     return () => { views.delete(id); soon(); };
   }, [on, agent, conversationId, voice]);
+}
+
+/** App-wide, while signed in (staff): this tab says "I'm in HQ" while visible (2026-11-30). Off = it stops reporting. */
+export function useHqPresence(on: boolean): void {
+  useEffect(() => {
+    if (!on) return;
+    listen();
+    inApp = true;
+    soon();
+    return () => { inApp = false; if (!views.size) post(false, []); window.clearInterval(beat); beat = undefined; };
+  }, [on]);
 }

@@ -9,12 +9,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { api, type ChatFile, type ChatMessage, type ChatSuggestions, type ChatThread, type ChatThreadFull, type User } from '../api';
 // Chat files (Alex 2026-11-29): 📎 / paste / drop to attach (owner only); files on messages with Open + Download.
 import { AttachmentChips, CHAT_FILE_ACCEPT, MessageFiles, useAttachments } from './chatFiles';
-import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, timeAgo, useRoute } from '../ui';
+import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, timeAgo, useCounts, useRoute } from '../ui';
 import { afterReply, parseChatHash, typingIn, type ChatView, type PendingAsk } from './chatState';
 import { TalkButton } from './VoiceMode';
 import { useChatPresence } from '../presence';
 // Talk about a card in chat (Alex 2026-11-30): the card the agent showed or agreed, with Approve / Request changes / Reject (owner only).
 import { cardsOf, ChatCard } from './chatCard';
+// Agents message you in chat (Alex 2026-11-30): unread badges per agent and chat; their own messages are marked.
+import { refreshChatUnread } from '../chatUnread';
+import { useLive } from '../live';
 
 const AGENTS = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
 const ROLE: Record<string, string> = { Ada: 'COO', Atlas: 'Clients + campaigns', Scribe: 'Copy and offers', Scout: 'Lead lists', Echo: 'Inbox', Riley: 'Automation', Cole: 'Sales', Ledger: 'Money', Sienna: 'Content' };
@@ -89,6 +92,8 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   }, [name, showArchived]);
   useEffect(() => { setArchived(null); }, [name]);
   useEffect(loadThreads, [loadThreads]);
+  const counts = useCounts();
+  const unreadOf = (a: string) => counts[`chat:${a}`] ?? 0;
   useEffect(() => {
     setQuestions([]);
     let live = true;
@@ -100,9 +105,20 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
     if (!view?.threadId) { setThread(null); return; }
     if (threadRef.current?.id === view.threadId && threadRef.current.agent === view.agent) return; // just loaded by send()
     let live = true;
-    api<{ thread: ChatThreadFull }>(`/chat/threads/${view.threadId}`).then((r) => { if (live) setThread(r.thread); }).catch((e) => { if (live) setError(e.message); });
+    api<{ thread: ChatThreadFull }>(`/chat/threads/${view.threadId}`).then((r) => { if (live) { setThread(r.thread); if (r.thread.messages.some((m) => m.unread)) { void refreshChatUnread(); loadThreads(); } } }).catch((e) => { if (live) setError(e.message); });
     return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view?.agent, view?.threadId]);
+  // An agent's new message (agentMessages.ts): the chat on screen and the chat list reload (opening it reads it).
+  useLive(['chat'], () => {
+    loadThreads();
+    const v = viewRef.current;
+    if (!v?.threadId || pending) return;
+    api<{ thread: ChatThreadFull }>(`/chat/threads/${v.threadId}`).then((r) => {
+      const now = viewRef.current;
+      if (now?.threadId === r.thread.id && r.thread.messages.length !== threadRef.current?.messages.length) { setThread(r.thread); if (r.thread.messages.some((m) => m.unread)) void refreshChatUnread(); }
+    }).catch(() => undefined);
+  }, { delayMs: 700, fallbackMs: 0 });
 
   // This chat is on screen: its answers are not pushed to the phone while you look at it (presence.ts).
   useChatPresence(view ? { agent: view.agent, conversationId: view.threadId } : null);
@@ -220,6 +236,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
                 <Avatar name={a} size="sm" />
                 <span className="min-w-0 flex-1"><span className={cx('block text-sm leading-tight', a === name ? 'font-semibold text-fg' : 'font-medium text-fg-2')}>{a}</span><span className="block truncate text-xs text-muted">{ROLE[a]}</span></span>
                 {pending?.agent === a && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: AGENT_COLOR[a] }} aria-label={`${a} is answering`} />}
+                <UnreadBadge n={unreadOf(a)} agent={a} />
               </button>
             ))}
           </nav>
@@ -248,6 +265,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
                 <span className="flex items-center gap-1">
                   <span className="truncate text-lg font-semibold tracking-tight text-fg">{readOnly ? title : name}</span>
                   <Icon name="chevronDown" size={16} className={cx('shrink-0 text-muted transition lg:hidden', showAgents && 'rotate-180')} />
+                  {agents.some((a) => a !== name && unreadOf(a) > 0) && <span className="h-2 w-2 shrink-0 rounded-full bg-accent lg:hidden" aria-label="Unread messages from other agents" />}
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
                   {readOnly ? <><Icon name="lock" size={12} /><span className="truncate">Saved conversation · read only</span></>
@@ -279,6 +297,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
                         <Avatar name={a} size="sm" />
                         <span className="min-w-0 flex-1"><span className={cx('block text-[15px] leading-tight', a === name ? 'font-semibold text-fg' : 'font-medium text-fg-2')}>{a}</span><span className="block truncate text-xs text-muted">{ROLE[a]}</span></span>
                         {pending?.agent === a && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: AGENT_COLOR[a] }} aria-label={`${a} is answering`} />}
+                        <UnreadBadge n={unreadOf(a)} agent={a} />
                         {a === name && <Icon name="check" size={16} className="shrink-0 text-accent-ink" />}
                       </button>
                     ))}
@@ -386,6 +405,7 @@ function ThreadLinks({ threads, active, onPick, prefix, onArchive, onRestore }: 
               <span className={cx('block truncate', t.id === active ? 'font-semibold text-fg' : 'text-fg-2')}>{prefix ? <span className="font-medium text-fg">{t.agent}: </span> : null}{t.title || 'Chat'}</span>
               <span className="block text-xs text-muted">{timeAgo(t.updated)}{typeof t.messages === 'number' ? ` · ${t.messages} message${t.messages === 1 ? '' : 's'}` : ''}</span>
             </span>
+            {!!t.unread && <span className="tabular shrink-0 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg" aria-label={`${t.unread} unread`}>{t.unread}</span>}
           </button>
           {onArchive && <button onClick={() => onArchive(t)} aria-label={`Archive "${t.title || 'Chat'}"`} title="Archive" className="grid h-11 w-10 shrink-0 place-items-center rounded-lg text-faint transition hover:text-fg sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"><Icon name="folder" size={15} /></button>}
           {onRestore && <button onClick={() => onRestore(t)} aria-label={`Restore "${t.title || 'Chat'}"`} className="mr-1 inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-accent-ink transition hover:bg-surface"><Icon name="undo" size={13} />Restore</button>}
@@ -414,9 +434,14 @@ function Bubble({ m, mine, owner = false }: { m: ChatMessage; mine: boolean; own
     <div className="flex items-start gap-2.5 anim-fade">
       <Avatar name={m.author} size="sm" className="mt-0.5" />
       <div className="min-w-0 max-w-[92%] sm:max-w-[85%]">
-        <div className="mb-1 flex items-baseline gap-2 text-xs"><span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span></div>
-        <div className="rounded-2xl rounded-tl-md border border-line bg-surface px-4 py-3 shadow-card">
+        <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span>
+          {m.proactive && <Pill tone={m.kind === 'needs_you' ? 'warn' : m.kind === 'question' ? 'info' : 'plain'}>{m.kind === 'needs_you' ? 'Needs you' : m.kind === 'question' ? 'Question' : 'Update'}</Pill>}
+          {m.unread && <span data-testid="unread-mark" className="font-semibold text-accent-ink">New</span>}
+        </div>
+        <div className={cx('rounded-2xl rounded-tl-md border bg-surface px-4 py-3 shadow-card', m.unread ? 'border-accent' : 'border-line')} data-proactive={m.proactive ? 'true' : undefined}>
           <Markdown text={m.text} />
+          {m.proactive && m.link && <button onClick={() => go(m.link!)} className="mt-2 inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-accent-ink">Open in HQ<Icon name="arrowRight" size={14} /></button>}
         </div>
         <MessageFiles files={m.files} />
         {cards.map((rec) => <ChatCard key={rec} rec={rec} />)}
@@ -463,4 +488,10 @@ function AskThread({ agent, threadId }: { agent: string; threadId: number }) {
       )}
     </div>
   );
+}
+
+/** Unread agent messages for one agent (agentMessages.ts). */
+function UnreadBadge({ n, agent }: { n: number; agent: string }) {
+  if (!n) return null;
+  return <span className="tabular shrink-0 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg" aria-label={`${n} unread from ${agent}`}>{n > 99 ? '99+' : n}</span>;
 }

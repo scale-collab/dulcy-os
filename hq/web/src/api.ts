@@ -116,7 +116,13 @@ export type TaskProgressView =
   | { mode: 'stage'; stage: AgentTaskStatus; filled: number; of: number; text: string };
 /** "Usually ~2 h · expected by 4:30 PM ET", "No estimate yet", "Taking longer than usual (usually ~2 h)", "Done in 1 h 20 m". */
 export interface TaskEta { text: string; tone: 'muted' | 'warn' | 'good'; late: boolean; medianMs: number | null; samples: number; basis: 'kind' | 'agent' | null; expectedAt: string | null }
-export interface ChatMessage { id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[] }
+export interface ChatMessage {
+  id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[];
+  /** An agent's own message (not an answer), 2026-11-30: its kind, the HQ route it is about, new when the chat was opened. */
+  proactive?: boolean; kind?: 'question' | 'update' | 'needs_you'; link?: string; unread?: boolean;
+}
+/** Unread agent messages (the Chat tab and each agent), 2026-11-30. */
+export interface ChatUnread { total: number; byAgent: Record<string, number> }
 /** A file on a chat message (Alex 2026-11-29): 'in' = Alex attached it, 'out' = the agent sent it. Owner only. */
 export interface ChatFile { id: number; name: string; mime: string; kind: 'image' | 'pdf' | 'docx' | 'xlsx' | 'csv' | 'txt' | 'md'; size: number; direction: 'in' | 'out'; uploader: string; created: string }
 export interface ChatFileLimits { maxBytes: number; perMessage: number; extensions: string[] }
@@ -504,7 +510,7 @@ export interface TodoItem extends Omit<Need, 'kind'> {
   todo?: string; rank?: number;
 }
 /** A chat in the list (GET /chat/threads): `mine` = your own; archived chats only with ?archived=1. */
-export interface ChatThread extends Thread { opened?: string | null; archived?: boolean; mine?: boolean }
+export interface ChatThread extends Thread { opened?: string | null; archived?: boolean; mine?: boolean; unread?: number; inbox?: boolean }
 export interface ChatThreadFull {
   id: number; agent: string; askedBy: string; parentId: number | null; title: string; archived?: boolean; mine?: boolean;
   messages: ChatMessage[]; children: { id: number; agent: string; title: string }[];

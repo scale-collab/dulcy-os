@@ -8,16 +8,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, viewingAsMember, type User } from './api';
 import { Button, Card, cx, ErrorBox, Icon, PageSkeleton, PageTitle, Pill, SectionHeader, showToast, timeAgo } from './ui';
+// Desktop alerts for new replies (Alex 2026-11-30): the browser's own notification on a computer.
+import { desktopSupported, permission as desktopPermission, turnOffDesktopAlerts, turnOnDesktopAlerts } from './desktopAlerts';
 
 const SW_URL = '/hq/sw.js';
 const DEVICE_KEY = 'hq.pushDevice';
 const SYNC_KEY = 'hq.pushSynced';
 const ROUTE = /^#\/[A-Za-z0-9_\-./%?=&]*$/;
 
-export type PushKind = 'decision' | 'agent' | 'urgent' | 'good' | 'step';
+// Per person (Alex 2026-11-30): which kinds ping. Defaults: the owner everything except replies; a member replies only.
+export type PushKind = 'decision' | 'agent' | 'client' | 'error' | 'urgent' | 'deploy' | 'good' | 'step' | 'reply';
 export type PushSettings = Record<PushKind, boolean>;
 interface Device { id: number; label: string; created: string; lastOk: string | null; failing: boolean }
-interface SettingsData { settings: PushSettings; devices: Device[]; limits: { perMinute: number; perDay: number; groupMinutes: number }; role: string }
+interface SettingsData { settings: PushSettings; desktopReplies?: boolean; devices: Device[]; limits: { perMinute: number; perDay: number; groupMinutes: number; agentMinutes?: number }; role: string }
 
 // ---------- browser helpers ----------
 export const pushSupported = () => typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -84,19 +87,29 @@ export function usePush(route: string | null) {
 }
 
 // ---------- the screen ----------
-const KINDS: PushKind[] = ['decision', 'agent', 'urgent', 'good', 'step'];
+const KINDS: PushKind[] = ['decision', 'agent', 'client', 'error', 'urgent', 'deploy', 'reply', 'good', 'step'];
+/** What a member can get at all (the rest is the owner's: the server decides too). */
+const MEMBER_KINDS: PushKind[] = ['reply', 'decision', 'agent', 'good'];
 const TEXT: Record<'owner' | 'member', Record<PushKind, { label: string; sub: string; icon: string }>> = {
   owner: {
-    decision: { label: 'New decisions', sub: 'Each new card in Decisions. Several within 3 minutes come as one ("4 new decisions").', icon: 'inbox' },
-    agent: { label: 'Agent messages to you', sub: 'A chat answer unless you have that chat open or are on a call with that agent, and asks or tasks waiting on you.', icon: 'message' },
-    urgent: { label: 'Urgent problems', sub: 'Bounce over 4% or a campaign paused, an inbox in spam, warm-up off, a failed run.', icon: 'alert' },
+    decision: { label: 'Approvals', sub: 'Each new card in Decisions (reply drafts are New replies). Several within 3 minutes come as one ("4 new decisions").', icon: 'inbox' },
+    agent: { label: 'Agent questions and updates', sub: 'An agent messages you in chat, a chat answer when you are not on that chat, and asks or tasks waiting on you.', icon: 'message' },
+    client: { label: 'Client and prospect messages', sub: "A reply or a Close message that needs you, with the agent's draft (Echo, Cole). Nothing is sent without you.", icon: 'reply' },
+    error: { label: 'System errors', sub: 'Riley tells you about a new n8n error in chat, and a failed engine run.', icon: 'alert' },
+    urgent: { label: 'Urgent problems', sub: 'Bounce over 4% or a campaign paused, an inbox in spam, warm-up off.', icon: 'alert' },
+    deploy: { label: 'Deploy needed', sub: 'New code is merged and waiting for the server command.', icon: 'layers' },
+    reply: { label: 'New replies', sub: 'Each reply draft waiting in the Inbox. Off by default for you: Josh handles the Inbox.', icon: 'reply' },
     good: { label: 'Good news', sub: 'A meeting booked, a client signed or paid.', icon: 'star' },
     step: { label: 'Step-by-step updates', sub: 'Each lead list and Campaign Center step that finishes ("Step 5/11 done: Expand companies · next: Find contacts"). Steps of one list within a minute come as one.', icon: 'layers' },
   },
   member: {
-    decision: { label: 'New reply decisions', sub: 'Each new reply card waiting for an OK. Several within 3 minutes come as one.', icon: 'inbox' },
-    agent: { label: 'Agent messages to you', sub: 'A chat answer unless you have that chat open or are on a call with that agent, and asks for the team.', icon: 'message' },
+    decision: { label: 'Other decisions', sub: 'Team cards waiting for an OK (reply drafts are New replies).', icon: 'inbox' },
+    agent: { label: 'Agent messages to you', sub: 'A chat answer when you are not on that chat, and asks for the team.', icon: 'message' },
+    client: { label: 'Client messages', sub: 'These go to the owner.', icon: 'reply' },
+    error: { label: 'System errors', sub: 'These go to the owner.', icon: 'alert' },
     urgent: { label: 'Urgent problems', sub: 'These go to the owner.', icon: 'alert' },
+    deploy: { label: 'Deploy needed', sub: 'These go to the owner.', icon: 'layers' },
+    reply: { label: 'New replies', sub: 'Each new reply draft waiting in the Inbox. Several within 3 minutes come as one.', icon: 'reply' },
     good: { label: 'Good news', sub: 'A meeting booked.', icon: 'star' },
     step: { label: 'Step-by-step updates', sub: 'These go to the owner.', icon: 'layers' },
   },
@@ -176,11 +189,11 @@ export default function Notifications({ user }: { user: User }) {
     catch (e) { setError((e as Error).message); }
   };
 
-  const title = <PageTitle title="Notifications" kicker="Pings on your phone and computer" sub="HQ pings this device when something needs you. Slack pings stay as they are." />;
+  const title = <PageTitle title="Notifications" kicker="Pings on your phone and computer" sub="HQ is the one place for what needs you: it pings this device. Slack is for client channels only." />;
   if (error && !data) return <>{title}<ErrorBox error={error} retry={load} /></>;
   if (!data) return <>{title}<PageSkeleton kind="list" /></>;
   const text = TEXT[role];
-  const kinds = KINDS.filter((k) => role === 'owner' || (k !== 'urgent' && k !== 'step'));
+  const kinds = role === 'owner' ? KINDS : MEMBER_KINDS;
 
   return (
     <div className="mx-auto max-w-2xl">
@@ -214,10 +227,12 @@ export default function Notifications({ user }: { user: User }) {
               <Switch on={data.settings[k]} label={text[k].label} onChange={() => flip(k)} disabled={readOnly} />
             </li>
           ))}
-          {role === 'member' && <li className="px-5 py-3.5 text-sm text-muted">Urgent problems, step-by-step updates, money and Alex's own work go to Alex.</li>}
+          {role === 'member' && <li className="px-5 py-3.5 text-sm text-muted">Client messages, system errors, urgent problems, deploys, step-by-step updates, money and Alex's own work go to Alex.</li>}
         </ul>
-        <p className="border-t border-line px-5 py-3 text-xs text-muted">Always on, no quiet hours. At most one ping a minute (more are grouped into one) and {data.limits.perDay} a day. Tapping a ping opens that item in HQ.</p>
+        <p className="border-t border-line px-5 py-3 text-xs text-muted">At most one ping a minute (more are grouped into one) and {data.limits.perDay} a day. Tapping a ping opens that item in HQ. An agent's own messages in chat: at most one ping per agent every {data.limits.agentMinutes ?? 10} minutes ("Cole: 3 new"), none while you are in HQ (the Chat badge shows them), and none in quiet hours{role === 'owner' ? ' (set under Urgent phone calls below)' : ''}: they wait until quiet hours end.</p>
       </Card>
+
+      <DesktopReplies on={data.desktopReplies === true} readOnly={readOnly} onSaved={(v) => setData((d) => (d ? { ...d, desktopReplies: v } : d))} />
 
       {role === 'owner' && <UrgentCalls readOnly={readOnly} />}
 
@@ -385,6 +400,43 @@ function UrgentCalls({ readOnly }: { readOnly: boolean }) {
           ))}
         </ul>
       )}
+    </Card>
+  );
+}
+
+// ---------- Desktop alerts for new replies (2026-11-30) ----------
+/** On a computer: the browser's own notification for each new Inbox reply while HQ is open (per person; members on by default). */
+function DesktopReplies({ on, readOnly, onSaved }: { on: boolean; readOnly: boolean; onSaved: (v: boolean) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const supported = desktopSupported();
+  const perm = desktopPermission();
+  const flip = async () => {
+    setBusy(true); setNote('');
+    try {
+      if (on) { await turnOffDesktopAlerts(); onSaved(false); showToast({ text: 'Desktop alerts for new replies are off.' }); }
+      else {
+        const r = await turnOnDesktopAlerts();
+        if (r === 'on') { onSaved(true); showToast({ text: 'Desktop alerts are on: each new reply shows on this computer.' }); }
+        else if (r === 'denied') setNote('The browser blocked notifications for HQ. Click the lock icon left of the address, set Notifications to Allow, reload, then switch it on.');
+        else if (r === 'dismissed') setNote('Notifications were not allowed. Switch it on again and choose Allow.');
+        else setNote('This browser cannot show desktop alerts. On a computer, use Chrome, Edge or Safari.');
+      }
+    } catch (e) { setNote((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <Card className="mb-5 p-0">
+      <div className="px-5 pt-5"><SectionHeader title="Desktop alerts for new replies" icon="monitor" right={on && perm === 'granted' ? <Pill tone="good" icon="check">On here</Pill> : on ? <Pill tone="warn">Allow on this computer</Pill> : <Pill>Off</Pill>} /></div>
+      <ul className="divide-y divide-line border-t border-line">
+        <li className="flex items-center gap-3 px-5 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-medium text-fg">Show each new reply on my computer</div>
+            <div className="text-sm text-muted">While HQ is open on a computer (Chrome, Edge or Safari; no app needed), each new Inbox reply pops up; a click opens the thread.{supported ? (perm === 'denied' ? ' Blocked in this browser: allow notifications for HQ in the address bar, then reload.' : '') : ' Not available on this device: phones get the notifications above instead.'}</div>
+            {note && <div className="mt-1 text-sm text-warn">{note}</div>}
+          </div>
+          <Switch on={on} label="Desktop alerts for new replies" onChange={() => void flip()} disabled={readOnly || busy || (!on && !supported)} />
+        </li>
+      </ul>
     </Card>
   );
 }
