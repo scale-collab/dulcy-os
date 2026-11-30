@@ -33,7 +33,9 @@ import { SEG_PROVIDERS } from '../campaign/mailSystem.js';
 import { segExcludeFields, segFromBrief } from '../leadlist/segFilter.js';
 // Kept here, not imported from airtable/campaignBuild (that module imports the stage list: import loop).
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
-const LL = { whichCampaign: 'fldepbn71awSjmZPV' } as const;
+const LL = { whichCampaign: 'fldepbn71awSjmZPV', qa: 'fldUB4WsLi5kq6rUy' } as const;
+/** A plan stopped because its list failed Automated QA (the QA job itself finished, so Engine Status is Done). */
+export const QA_FAILED_PREFIX = 'QA failed';
 import { logActivity } from '../activity.js';
 import { recordHandoff } from '../hq/handoffs.js';
 import { chatHandoff, handoffText } from '../hq/cardChat.js';
@@ -156,6 +158,24 @@ const STEPS: Record<string, { after: string }> = {
 export function planStateAfter(kind: string): string | undefined {
   const order = ['qa', 'enrich_run', 'enrich_prompt', 'enrich', 'verify', 'contacts', 'expand', 'sample', 'filters'];
   return order.find((st) => STEPS[st]?.after === kind);
+}
+
+/**
+ * campaign-plan-continue for a plan stuck on its list's Automated QA (QA Failed, or the QA job failed): once the list
+ * is fixed, Run Automated QA is pressed again the normal way (the Lead List's Engine Action; the bridge runs it) and
+ * the plan goes back to waiting for QA. Never writes QA Status or the stage itself. Returns what it did, or undefined
+ * when QA already passed (the caller's usual "back at the last finished step" applies) (2026-11-30).
+ */
+export async function continueFailedQa(db: Db, at: Pick<AirtableClient, 'get' | 'update'>, planId: number, listRec: string, lastJob: { kind: string; status: string }): Promise<string | undefined> {
+  if (lastJob.kind !== 'leadlist.qa') return undefined;
+  const ll = await at.get(LEAD_LISTS, listRec, [LL.qa, F.engineAction]);
+  if (!ll) return `left stuck: Lead List ${listRec} not found`;
+  if (lastJob.status === 'succeeded' && val(ll.fields[LL.qa]) === 'Passed') return undefined;
+  const pressed = !!val(ll.fields[F.engineAction]);
+  if (!pressed) await at.update(LEAD_LISTS, listRec, { [F.engineAction]: 'Run Automated QA' });
+  await db.query(`UPDATE campaign_plans SET state='qa', plan_error=NULL, updated_at=now() WHERE id=$1 AND state='stuck'`, [planId]);
+  await recordHandoff(db, { from: 'Atlas', to: 'Scout', title: `Run Automated QA again: campaign plan ${planId}`, detail: `Plan ${planId} was stuck on a failed QA (${lastJob.status === 'succeeded' ? `QA Status ${val(ll.fields[LL.qa]) || 'empty'}` : `QA job ${lastJob.status}`}). Pressed Run Automated QA on Lead List ${listRec}; the plan waits for it.`, jobKind: null, key: `plan:${planId}:qa-again:${Date.now()}` });
+  return `back at "qa": ${pressed ? 'Run Automated QA was already pressed' : 'pressed Run Automated QA again'} on the Lead List (last QA: ${lastJob.status === 'succeeded' ? `QA Status ${val(ll.fields[LL.qa]) || 'empty'}` : `job ${lastJob.status}`})`;
 }
 interface PlanRowX extends PlanRow { decision2_rec: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
 
@@ -385,7 +405,7 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       if (r.copy_state === 'ready') { if (!ctx.dryRun) await postApproval2(ctx, at, r); say('rewritten copy → approval 2 posted'); }
       continue;
     }
-    const ll = await at.get(LEAD_LISTS, r.lead_list_rec, [F.engineStatus, F.engineAction, F.engineJobId, F.expansionTarget, F.tamCheck, F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.contactGood, F.contactBad, F.contactFitRate, F.contactSummary, F.leads, F.finalDirect, F.finalGeneric, F.verifyGood, F.verifyRisky, F.verifyBad, F.engineMessage, F.useLeadMagic, F.contactFiltersJson]);
+    const ll = await at.get(LEAD_LISTS, r.lead_list_rec, [F.engineStatus, F.engineAction, F.engineJobId, F.expansionTarget, F.tamCheck, F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.contactGood, F.contactBad, F.contactFitRate, F.contactSummary, F.leads, F.finalDirect, F.finalGeneric, F.verifyGood, F.verifyRisky, F.verifyBad, F.engineMessage, F.useLeadMagic, F.contactFiltersJson, LL.qa]);
     if (!ll) continue;
     const st = val(ll.fields[F.engineStatus]); const pending = !!val(ll.fields[F.engineAction]);
     if (pending || !['Done', 'Failed', 'Needs Review'].includes(st)) continue;
@@ -450,7 +470,14 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       case 'enrich_prompt': await press('Run Enrichment'); await setState('enrich_run'); say('enrichment prompt ready → enriching'); break;
       case 'enrich_run': case 'enrich':
         await press('Run Automated QA'); await setState('qa'); say('list + copy ready → automated QA'); break;
-      case 'qa': if (!ctx.dryRun) await postApproval2(ctx, at, r, { leads: num(ll.fields[F.leads]), direct: num(ll.fields[F.finalDirect]), generic: num(ll.fields[F.finalGeneric]), good: num(ll.fields[F.verifyGood]), risky: num(ll.fields[F.verifyRisky]), sheet: val(ll.fields[F.sheetLink]), ladder: ladderLine(r.ladder) }); say('QA passed → approval 2 posted'); break;
+      case 'qa':
+        // A failed QA is a finished job too (Engine Status Done): stop here, never post "QA passed" for it (2026-11-30).
+        if (val(ll.fields[LL.qa]) !== 'Passed') {
+          const why = `${QA_FAILED_PREFIX} (QA Status ${val(ll.fields[LL.qa]) || 'empty'}): ${val(ll.fields[F.engineMessage]).slice(0, 300)}. Fix the list, then campaign-plan-continue ${r.id} (presses Run Automated QA again)`;
+          if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='stuck', plan_error=$2, updated_at=now() WHERE id=$1`, [r.id, why.slice(0, 1000)]);
+          say(why); break;
+        }
+        if (!ctx.dryRun) await postApproval2(ctx, at, r, { leads: num(ll.fields[F.leads]), direct: num(ll.fields[F.finalDirect]), generic: num(ll.fields[F.finalGeneric]), good: num(ll.fields[F.verifyGood]), risky: num(ll.fields[F.verifyRisky]), sheet: val(ll.fields[F.sheetLink]), ladder: ladderLine(r.ladder) }); say('QA passed → approval 2 posted'); break;
     }
   }
   // 3. Hand-built campaigns (no plan) the client approved: the same step as a plan's (Alex 2026-11-29).
