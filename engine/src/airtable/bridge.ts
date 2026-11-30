@@ -119,6 +119,8 @@ export const ACTIONS: Record<string, string> = {
   'Build Campaign': 'campaign.build',
   'Restart Companies': 'leadlist.restart',
   'Skip Enrichment': 'leadlist.skipenrich',
+  // 2026-11-30: LeadMagic Mobile Finder for the Final tabs' people (leadlist/phones.ts). HQ's "Get phone numbers".
+  'Get Phone Numbers': 'leadlist.phones',
 };
 
 const READ_FIELDS = [F.engineAction, F.engineActionSetAt, F.name, F.client, F.filtersJson, F.icp, F.thesis, F.sampleSize, F.sampleApproved,
@@ -267,6 +269,11 @@ export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord
         contactsRun: ['', 'discolike contacts run'].includes(text(r[F.contactSource]).toLowerCase()),
         ...who,
       };
+    }
+    case 'leadlist.phones': {
+      const s = await db.query(`SELECT sheet_id FROM lead_list_sheets WHERE list_id=$1 AND kind='companies'`, [rec.id]);
+      if (!s.rows[0]) throw new InputError('this list has no engine sheet yet: run Expand Companies, Find Contacts and Verify first');
+      return { sheetId: s.rows[0].sheet_id, name: text(r[F.name]) || undefined };
     }
     case 'leadlist.verify': {
       const s = await db.query(`SELECT sheet_id, tab FROM lead_list_sheets WHERE list_id=$1 AND kind='companies'`, [rec.id]);

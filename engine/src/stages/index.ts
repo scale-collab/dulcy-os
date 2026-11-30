@@ -107,6 +107,8 @@ export const STAGES: Record<string, StageDef> = {
   'sean.followup': { run: seanFollowupStage, deadlineMs: 30 * 60_000, maxAttempts: 3, description: 'Echo: draft due follow-ups (no answer, back from out of office, check back later) and post each as a Slack decision. Sends nothing.' },
   'sean.draft': { run: seanDraftStage, deadlineMs: 30 * 60_000, maxAttempts: 3, description: 'Echo: draft answers to interested replies waiting on Dulcy and post each as a Slack decision. Sends nothing.' },
   'decision.send_reply': { run: sendReplyStage, deadlineMs: 10 * 60_000, maxAttempts: 3, description: 'Send an approved reply in an EmailBison thread (from the Decisions table). Never sends twice; stops if the prospect wrote again.' },
+  // "Get phone numbers" (Alex 2026-11-30, leadlist/phones.ts). Loaded on use.
+  'leadlist.phones': { run: async (ctx) => (await import('./phones.js')).phonesStage(ctx), deadlineMs: 3 * 60 * 60_000, maxAttempts: 3, description: 'Get phone numbers: LeadMagic Mobile Finder for the people in the Final tabs (only people never looked up before; receipts first, never paid twice), Phone + Phone Verified columns in the Final tabs and the contact store. Engine Message "Phones found: N of M (X%)". Dry run unless leadlist.phones is in LIVE_STAGES.' },
   'engine.selftest': { run: selfTest, deadlineMs: 5 * 60_000, maxAttempts: 3, description: 'End-to-end check of the engine itself. Spends nothing.' },
   'leadlist.verify': {
     run: verifyStage,

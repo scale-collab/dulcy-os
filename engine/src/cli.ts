@@ -85,6 +85,12 @@
 //   airtable-plan-requests-setup --print
 //       Print the Airtable table "Campaign Plan Requests" and its exact fields (Claude Code starts campaign plans
 //       through it; the bridge picks up New rows). Prints only: the table is never created by the engine.
+//   portal-files-check [--client <Workspace IDs record id>]
+//       One-time, read only (2026-11-30): per client, the files the old Softr portal showed (Documents, Client Tasks
+//       and Onboarding attachments in Airtable) vs the files the new portal shows that client, and every file whose
+//       client cannot be matched (listed for Alex). Exit code 2 when a client is missing a file.
+//   phones-preview <Lead List record id>
+//       Free: how many final contacts "Get phone numbers" would look up and the most it can cost (LeadMagic).
 //   mv-compare <recordId> <millionVerifierJobId>
 //       Free: download a MillionVerifier job and compare its verdicts with DiscoLike's own email
 //       check on the list's DiscoLike Contacts-run contacts (counts; emails masked).
@@ -506,6 +512,25 @@ async function main() {
       await (await import('./instant/afterJob.js')).planWork(db, cfg);
       await (await import('./instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `plan ${id} continued` });
       console.log(`Plan ${id}: ${said.join('; ') || 'nothing to change'}.`);
+    } else if (cmd === 'portal-files-check') {
+      // One-time (2026-11-30): every file the old Softr portal showed (Documents, Client Tasks, Onboarding attachments)
+      // vs what the new portal shows that client. Read only.
+      const one = flag(args, '--client');
+      if (one !== undefined && !/^rec[A-Za-z0-9]{14}$/.test(one)) throw new Error('usage: portal-files-check [--client <Workspace IDs record id>]');
+      if (!cfg.airtableApiKey) throw new Error('no AIRTABLE_API_KEY on the server');
+      const at = (await import('./providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+      const F = await import('./hq/portalFiles.js');
+      const r = await F.portalFilesCheck(at, one);
+      for (const l of F.filesCheckText(r)) console.log(l);
+      if (r.clients.some((c) => c.missing.length)) process.exitCode = 2;
+    } else if (cmd === 'phones-preview') {
+      // Free (2026-11-30): what "Get phone numbers" would look up for a list and the most it can cost.
+      const rec = String(args[0] ?? '');
+      if (!/^rec[A-Za-z0-9]{14}$/.test(rec)) throw new Error('usage: phones-preview <Lead List record id>');
+      const { phonePreview } = await import('./leadlist/phones.js');
+      const { createSheetsClient } = await import('./providers/google.js');
+      const r = await phonePreview(db, createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }), rec, cfg.leadMagicMobileCredits);
+      console.log('error' in r ? r.error : r.text);
     } else if (cmd === 'leadlist-expand-more') {
       // Grow a list an earlier expand ended short (2026-11-30, GMG Apps recrDyCWeW4DvP2tu): tune the filters, press
       // Expand Companies (Engine Action), re-open the campaign plan's ladder. Without --yes: plan and cost only.
@@ -636,7 +661,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-files-check, phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

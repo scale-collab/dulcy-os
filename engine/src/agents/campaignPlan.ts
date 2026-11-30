@@ -243,7 +243,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const plan: PlanT = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Plan, [PLANNER, [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md')].join('\n\n---\n\n')],
-      [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer.', docs ? `# Documents the client shared with us on the portal (client facts; newest first)\n${docs}` : ''].filter(Boolean).join('\n\n'), user, 'high'),
+      [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer.', docs ? `# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}` : ''].filter(Boolean).join('\n\n'), user, 'high'),
     dryRunResult: () => ({}) as PlanT,
   });
   plan.angles = plan.angles.slice(0, 2);

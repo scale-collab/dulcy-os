@@ -34,6 +34,42 @@ function ClientDocs({ id }: { id: string }) {
   );
 }
 
+interface PortalDocRow { key: string; title: string; details: string; by: 'client' | 'dulcy'; internal: boolean; updated: string; files: { name: string; href: string }[] }
+/**
+ * The client's Documents (Airtable, 2026-11-30): case studies, proof and scripts the old Softr portal showed, read in
+ * place. The new portal shows the same rows (not the internal ones); the agents read them as client facts.
+ */
+function PortalDocs({ id }: { id: string }) {
+  const [docs, setDocs] = useState<PortalDocRow[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api<{ docs: PortalDocRow[] }>(`/clients/${encodeURIComponent(id)}/portal-docs`).then((x) => setDocs(x.docs)).catch((e) => { setError((e as Error).message); setDocs([]); }); }, [id]);
+  if (!docs) return null;
+  const files = docs.reduce((n, d) => n + d.files.length, 0);
+  return (
+    <Card className="mt-4">
+      <SectionHeader title={`Documents (portal) · ${docs.length} · ${files} file${files === 1 ? '' : 's'}`} icon="folder" />
+      {error ? <p className="text-sm text-bad">{error}</p> : docs.length ? (
+        <ul className="divide-y divide-line">
+          {docs.map((d) => (
+            <li key={d.key} className="py-2.5 text-sm">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="min-w-0 font-medium text-fg [overflow-wrap:anywhere]">{d.title}</span>
+                <span className="text-xs text-muted">{d.by === 'client' ? 'from the client' : 'from Dulcy'}{d.updated ? ` · ${timeAgo(d.updated)}` : ''}</span>
+                {d.internal && <Pill tone="warn">internal: not shown to the client</Pill>}
+              </div>
+              {d.files.length > 0 && (
+                <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                  {d.files.map((f, i) => <li key={i}><a className="text-accent-ink [overflow-wrap:anywhere] hover:underline" href={f.href} target="_blank" rel="noopener noreferrer">{f.name}</a></li>)}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-muted">No documents for this client in Airtable (Documents).</p>}
+    </Card>
+  );
+}
+
 interface Detail {
   client: Client;
   activity: { id: string; event: string; when: string; agent: string; type: string; details: string }[];
@@ -117,6 +153,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
         <section className="mt-6">
           <SectionHeader title="Onboarding" icon="list" right={<span className="text-xs text-muted">Atlas · read from Airtable, Close and EmailBison</span>} />
           <OnboardingPanel wsRec={id} data={d.onboardingChecklist ?? null} owner={owner} reload={load} />
+          <PortalDocs id={id} />
           <ClientDocs id={id} />
         </section>
       )}

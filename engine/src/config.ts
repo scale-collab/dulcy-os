@@ -323,6 +323,10 @@ export interface Config {
   /** Bulk mode: a job at LEADMAGIC_STALL_PCT (95) % with no new row for LEADMAGIC_STALL_MIN (15) min, or anything still
    *  running LEADMAGIC_MAX_WAIT_MIN (120) min after the first submit, is not waited on: its pending people are left out unverified. */
   leadMagicStallPct: number;
+  /** "Get phone numbers" (2026-11-30, leadlist/phones.ts): LeadMagic credits per mobile number found (LEADMAGIC_MOBILE_CREDITS,
+   *  default 5; nothing is charged when no number is found) and calls at once (LEADMAGIC_MOBILE_CONCURRENCY, default 20). */
+  leadMagicMobileCredits: number;
+  leadMagicMobileConcurrency: number;
   leadMagicStallMin: number;
   leadMagicMaxWaitMin: number;
   /** How often a waiting verification job checks MillionVerifier again. */
@@ -717,6 +721,8 @@ export function loadConfig(env = process.env): Config {
     leadMagicPollMs: Math.max(1, num('LEADMAGIC_POLL_MS', 30_000, env)),
     leadMagicStallPct: Math.max(50, Math.min(100, num('LEADMAGIC_STALL_PCT', 95, env))),
     leadMagicStallMin: Math.max(1, num('LEADMAGIC_STALL_MIN', 15, env)),
+    leadMagicMobileCredits: Math.max(0, Math.min(100, num('LEADMAGIC_MOBILE_CREDITS', 5, env))),
+    leadMagicMobileConcurrency: Math.max(1, Math.min(100, num('LEADMAGIC_MOBILE_CONCURRENCY', 20, env))),
     leadMagicMaxWaitMin: Math.max(1, num('LEADMAGIC_MAX_WAIT_MIN', 120, env)),
     verifyPollMs: num('VERIFY_POLL_MS', 2 * 60_000, env),
     mvStallPct: Math.max(50, Math.min(100, num('MV_STALL_PCT', 95, env))),

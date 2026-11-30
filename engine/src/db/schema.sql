@@ -1549,3 +1549,20 @@ CREATE TABLE IF NOT EXISTS hq_chat_reactions (
 );
 ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS reply_to BIGINT REFERENCES hq_chat_messages(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS hq_chat_messages_reply_to ON hq_chat_messages (reply_to, id) WHERE reply_to IS NOT NULL;
+-- "Get phone numbers" (Alex 2026-11-30, leadlist/phones.ts): one LeadMagic mobile-finder answer per person, for every
+-- list (the contact store). A person is looked up once, ever: a second list (or a second press) reuses this row and
+-- pays nothing. key = 'email:<work email>' or 'li:<linkedin path>'. status found / none. verified = LeadMagic returned
+-- a well-formed mobile number. The list's own contacts carry it too (lead_contacts.phone / phone_verified).
+CREATE TABLE IF NOT EXISTS lead_phones (
+  contact_key  TEXT PRIMARY KEY,
+  email        TEXT NOT NULL DEFAULT '',
+  linkedin     TEXT NOT NULL DEFAULT '',
+  phone        TEXT NOT NULL DEFAULT '',
+  verified     BOOLEAN NOT NULL DEFAULT false,
+  status       TEXT NOT NULL CHECK (status IN ('found','none')),
+  credits      NUMERIC NOT NULL DEFAULT 0,
+  first_list   TEXT NOT NULL DEFAULT '',
+  checked_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN;
