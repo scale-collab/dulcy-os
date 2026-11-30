@@ -14,7 +14,7 @@ import { ACCOUNTS, EA } from '../src/stages/accountHealth.js';
 import { EX, _resetDelivCache } from '../src/hq/deliverability.js';
 import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF, LLF, WORKSPACES_T, _resetCampaignsCache } from '../src/hq/campaigns.js';
 import { CX, LX } from '../src/hq/centerActions.js';
-import { CAMPAIGN_EDIT, CF, CLONE_FIELDS, LIST_EDIT, LL, TOP_UP_COPY_FIELDS, addWeekdayHours, approvalOf, checkEdits, checkValue, clientPrefixed, espOf, listDo, manualQaUpdate, parseReviewVariants, seqField, sequenceFromReview } from '../src/hq/centerParity.js';
+import { CAMPAIGN_EDIT, CF, CLONE_FIELDS, LIST_EDIT, LL, TOP_UP_COPY_FIELDS, addWeekdayHours, approvalOf, campaignDo, checkEdits, checkValue, clientPrefixed, espOf, listDo, manualQaUpdate, parseReviewVariants, seqField, sequenceFromReview } from '../src/hq/centerParity.js';
 import { CC } from '../src/agents/scribe.js';
 import { CAMPAIGN_FIELDS } from '../src/campaign/campaignFields.js';
 
@@ -250,6 +250,15 @@ test('API: copy and approval (send for approval, changes requested, approve + pr
   const sp = (await db.query(`SELECT round, state FROM hq_auto_spintax WHERE campaign_rec='recCAMPNEW000010A'`)).rows[0];
   assert.equal(sp.state, 'waiting'); assert.match(sp.round, /^skip:\d{4}-/);
   assert.doesNotMatch(exc.body.message, /presses Generate spintax/, "a client's campaign: Alex presses Generate spintax himself");
+  // Dulcy's own campaign: the pipeline looks at once, so the engine's press follows (its sweep is hourly). Off here = says so.
+  const camp = tables[CAMPAIGNS_T].recCAMPNEW000010A; const wasClient = camp[KF.client];
+  camp[KF.client] = ['recJx0WwHsdsvcVIN'];
+  const off = await call('POST', '/hq/api/campaigns/recCAMPNEW000010A/do', alex, { action: 'approve-prepare', exception: true, acknowledged: true, confirm: true });
+  assert.match(off.body.message, /automatic spintax press is not running on this server \(ATLAS_CAMPAIGNS is off\): press Generate spintax/);
+  const on = await campaignDo(memAt as any, db, cfg({ atlasCampaignsOn: true, dryRun: false }), 'recCAMPNEW000010A', { action: 'approve-prepare', exception: true, acknowledged: true, confirm: true }, 'Alex');
+  assert.match(String((on.body as any).message), /The engine presses Generate spintax now/);
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs WHERE kind='campaign.pipeline' AND status='queued'`)).rows[0].n, 1, 'campaign.pipeline queued now');
+  camp[KF.client] = wasClient;
   writes = [];
   tables[CAMPAIGNS_T].recCAMPNEW000010A[CC.clientFeedback] = ['Approve Campaign']; tables[CAMPAIGNS_T].recCAMPNEW000010A[CC.approvalSource] = '';
   assert.equal((await call('POST', '/hq/api/campaigns/recCAMPNEW000010A/do', alex, { action: 'approve-prepare', confirm: true })).status, 200);

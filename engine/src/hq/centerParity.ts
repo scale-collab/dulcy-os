@@ -456,8 +456,12 @@ export async function campaignDo(at: HqAirtable, db: Db, cfg: Config, id: string
         const plan = await import('../agents/campaignPlan.js');
         await plan.recordSkipApproval(db, id, now);
         const dulcy = ids(f[CX.client]).includes((await import('../agents/freeCampaign.js')).DULCY_WS);
-        return ok(dulcy ? `"${name}" approved by Dulcy (exception) and the sequence is prepared. The engine presses Generate spintax in a few minutes, then picks the inboxes, builds and launches it (only if every launch check passes).`
-          : `"${name}" approved by Dulcy (exception) and the sequence is prepared.`);
+        if (!dulcy) return ok(`"${name}" approved by Dulcy (exception) and the sequence is prepared.`);
+        // The campaign pipeline looks now (its backup sweep is hourly), so the press follows within a minute or so.
+        const on = !!cfg?.atlasCampaignsOn && (cfg.dryRun === false || (cfg.liveStages ?? []).includes('campaign.pipeline'));
+        if (!on) return ok(`"${name}" approved by Dulcy (exception) and the sequence is prepared. The automatic spintax press is not running on this server (${cfg?.atlasCampaignsOn ? 'campaign.pipeline is a dry run' : 'ATLAS_CAMPAIGNS is off'}): press Generate spintax on the Sequence tab.`);
+        await (await import('../instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: "Dulcy's own campaign approved with Skip client approval" }).catch(() => undefined);
+        return ok(`"${name}" approved by Dulcy (exception) and the sequence is prepared. The engine presses Generate spintax now, then (after the spintax) picks the inboxes, builds and launches it (only if every launch check passes).`);
       }
       return ok(`"${name}" approved and the sequence is prepared. Next: Refresh from approved copy if it has variants, then Generate spintax.`);
     }
