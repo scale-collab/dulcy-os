@@ -1426,6 +1426,9 @@ ALTER TABLE mv_progress ADD COLUMN IF NOT EXISTS retry_of TEXT;
 -- A contact MillionVerifier never checked (stalled file) is cut from the list: Contacts (Cut) shows
 -- "not verified: MillionVerifier stalled". The next Verify run takes it back and checks it (only those emails).
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS verify_cut TEXT;
+-- A contact Automated QA set aside (2026-11-30: a required value it could not fix, e.g. no Company found anywhere):
+-- the reason ("QA: missing Company, not found on the website"); Contacts (Cut) shows it, the Contacts tab leaves it out.
+ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS qa_cut TEXT;
 
 -- Client notification settings (Alex 2026-11-30: "inside the portal … they go to settings and select what notifications
 -- they want … Leave them all on by default"). One row per CLIENT (the Slack channel is per client), keyed by the client

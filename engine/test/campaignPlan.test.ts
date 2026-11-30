@@ -291,7 +291,20 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.equal(lad.est.key, 'other_b2b');
   await bridgeDone(listRec, 'leadlist.skipenrich'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Run Automated QA');
-  await bridgeDone(listRec, 'leadlist.qa'); await run('campaign.pipeline');
+  // 7b. QA Failed (a finished job, Engine Status Done) stops the plan instead of posting "QA passed" (2026-11-30)…
+  await bridgeDone(listRec, 'leadlist.qa', { [LL.qa]: 'Failed', [F.engineMessage]: 'Structural QA failed. 2104 rows checked.' }); await run('campaign.pipeline');
+  assert.equal((await st()).state, 'stuck');
+  assert.match(String((await db.query('SELECT plan_error FROM campaign_plans WHERE id=1')).rows[0].plan_error), /^QA failed \(QA Status Failed\): Structural QA failed.*campaign-plan-continue 1/);
+  assert.ok(!Object.values(tables[DECISIONS]).some((d) => d[DF.action] === 'Approve Campaign Copy'), 'no approval 2 for a failed QA');
+  // …and campaign-plan-continue presses Run Automated QA again through the Engine Action (never a raw stage write).
+  const { continueFailedQa } = await import('../src/agents/campaignPlan.js');
+  const qaAt = createAirtableClient({ apiKey: 'at', baseId: 'app', baseUrl: `${base}/a` });
+  assert.match(String(await continueFailedQa(db, qaAt, 1, listRec, { kind: 'leadlist.qa', status: 'succeeded' })), /back at "qa": pressed Run Automated QA again/);
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Run Automated QA');
+  assert.equal(tables[LEAD_LISTS][listRec][LL.stage], undefined, 'the stage is never written by the CLI');
+  assert.equal((await st()).state, 'qa');
+  await bridgeDone(listRec, 'leadlist.qa', { [LL.qa]: 'Passed' }); await run('campaign.pipeline');
+  assert.equal(await continueFailedQa(db, qaAt, 1, listRec, { kind: 'leadlist.qa', status: 'succeeded' }), undefined, 'QA passed: nothing to press');
 
   // 8. Approval 2: copy + list in Slack.
   const dec2 = Object.values(tables[DECISIONS]).find((d) => d[DF.action] === 'Approve Campaign Copy')!;
@@ -698,7 +711,7 @@ test('Ladder, TAM used up: the list ends at what exists and says the TAM cannot 
   assert.equal(s.ladder.ended, 'tam'); assert.match(s.ladder.flag, /short of the 2,000 goal/);
   // Approval 2 shows the goal and the shortfall with the list.
   await bridgeDone('recL0000000000001', 'leadlist.skipenrich'); await run('campaign.pipeline');
-  await bridgeDone('recL0000000000001', 'leadlist.qa', { [F.leads]: 1530 }); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.qa', { [F.leads]: 1530, [LL.qa]: 'Passed' }); await run('campaign.pipeline');
   const dec2 = Object.values(tables[DECISIONS]).find((d) => d[DF.action] === 'Approve Campaign Copy')!;
   assert.match(String(dec2[DF.checked]), /QA passed\.\nGoal: 2,000\+ \(new industry test\)\n.*\n⚠️ The TAM can't supply more: 1,530 leads, short of the 2,000 goal/);
 });

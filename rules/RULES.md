@@ -415,3 +415,13 @@ Format: `- [date] rule. (why / source)`
 - **Rule:** never show "% interested per email" (or "interested per 1,000 sent"). Every place Atlas or the engine shows campaign performance (plan cards, the recommended move, Atlas's take, client and campaign pages, reports) shows three numbers, in this order: (1) **emails per interested reply** ("1 interested per 526 emails (agency: 1 per 588)"; lower is better), (2) **emails per meeting booked** ("1 meeting per 2,900 emails (agency: 1 per 3,400)"; meetings that cannot be read = "meetings: UNKNOWN", never 0), (3) **interested % of replies** = interested ÷ replies ("12% of replies interested (target 15%)"). Whole emails. The move thresholds stay the same (they compare the same interested ÷ sent rate; emails per interested is its inverse): only the wording changed.
 - **Note:** "interested rate" always means interested ÷ replies (rule 2026-11-17), never interested ÷ emails sent.
 - **Why:** Alex: "Can we please stop with this 0.19% interested per email? I don't ever look at this. Make a note that interested is divided by the replies. But more importantly: number of emails sent per interested reply. And beyond that: number of emails sent per meeting booked. 0.19 vs 0.17 doesn't mean anything to me."
+
+## Real campaigns: Claude approves the list-building steps itself (Alex, 2026-11-30)
+- Alex: "no need to ask me, do what you need, these are real campaigns." For a real client campaign plan Alex already started or approved, Claude approves its list-building cards on Alex's behalf (expand / list size, contact sample, size cards) and tells Alex after, with the numbers. Decided By = "Claude for Alex".
+- Still Alex's: approving a new campaign plan (Approval 1), anything for Twenty West before the 12/1 meeting, buying, and anything a client sees or that sends.
+- Why: Alex doesn't want to be asked for routine steps on campaigns that must go live.
+
+## A missing company name is looked up, not a reason to cut the lead (Alex, 2026-11-30)
+- Alex: "that's not a hard fix… you either could just look it up or go find the domain… I wouldn't cut that contact out just because there's no company name."
+- When a final lead has no Company, the engine finds the real name from its domain (same sheet, the company's website title/site name, then a data provider) and fills it in. Only when no real source has it is the row set aside, with the reason. Never guess a name from the domain letters.
+- Why: one missing name must not block a campaign or lose a good lead.

@@ -8,12 +8,12 @@ import type { Contact, ContactFit } from './contacts.js';
 export const CONTACT_COLUMNS = ['Email', 'First Name', 'Last Name', 'Name', 'Title', 'Company', 'Domain', 'LinkedIn URL', 'Country', 'State', 'Tier', 'Cut Reasons', 'Signals', 'Seniority', 'Department', 'Batch'];
 const TABS = { usable: 'Contacts', cut: 'Contacts (Cut)' } as const;
 /** Which tab a contact goes to: a fit cut (tier), a SEG cut (seg_cut, leadlist/segFilter.ts) or an email
- *  MillionVerifier never checked (verify_cut, verify/stall.ts) = Contacts (Cut). */
-const TAB_WHERE = { usable: `tier <> 'Cut' AND seg_cut IS NULL AND verify_cut IS NULL`, cut: `(tier = 'Cut' OR seg_cut IS NOT NULL OR verify_cut IS NOT NULL)` } as const;
+ *  MillionVerifier never checked (verify_cut, verify/stall.ts) or a row Automated QA set aside (qa_cut, stages/automatedQa.ts) = Contacts (Cut). */
+const TAB_WHERE = { usable: `tier <> 'Cut' AND seg_cut IS NULL AND verify_cut IS NULL AND qa_cut IS NULL`, cut: `(tier = 'Cut' OR seg_cut IS NOT NULL OR verify_cut IS NOT NULL OR qa_cut IS NOT NULL)` } as const;
 /** The sheet row of one saved contact; a SEG cut adds "SEG excluded: <provider>" to Cut Reasons, a verify cut its reason. */
-function sheetRow(r: { tier: string; reasons: string[] | null; signals: string[] | null; data: unknown; batch: number; seg_cut: string | null; verify_cut?: string | null }) {
+function sheetRow(r: { tier: string; reasons: string[] | null; signals: string[] | null; data: unknown; batch: number; seg_cut: string | null; verify_cut?: string | null; qa_cut?: string | null }) {
   const c = r.data as Contact;
-  const reasons = [...(r.reasons ?? []), ...(r.seg_cut ? [`SEG excluded: ${r.seg_cut}`] : []), ...(r.verify_cut ? [r.verify_cut] : [])];
+  const reasons = [...(r.reasons ?? []), ...(r.seg_cut ? [`SEG excluded: ${r.seg_cut}`] : []), ...(r.verify_cut ? [r.verify_cut] : []), ...(r.qa_cut ? [r.qa_cut] : [])];
   return [c.email, c.first_name, c.last_name, c.name, c.title, c.company_name, c.domain, c.linkedin_url, c.person_country, c.person_state, r.tier, reasons.join(', '), (r.signals ?? []).join(', '), c.seniority, c.department, r.batch];
 }
 
@@ -64,7 +64,7 @@ export async function mirrorContacts(db: Db, sheets: SheetsClient, listId: strin
     for (const [kind, tab] of Object.entries(TABS)) {
       const cond = TAB_WHERE[kind as keyof typeof TAB_WHERE];
       const before = Number((await db.query(`SELECT COUNT(*)::int AS n FROM lead_contacts WHERE list_id=$1 AND batch < $2 AND ${cond}`, [listId, b])).rows[0].n);
-      const rows = (await db.query(`SELECT tier, reasons, signals, data, batch, seg_cut, verify_cut FROM lead_contacts WHERE list_id=$1 AND batch=$2 AND ${cond} ORDER BY seq`, [listId, b])).rows;
+      const rows = (await db.query(`SELECT tier, reasons, signals, data, batch, seg_cut, verify_cut, qa_cut FROM lead_contacts WHERE list_id=$1 AND batch=$2 AND ${cond} ORDER BY seq`, [listId, b])).rows;
       await sheets.writeRows(s.sheet_id, tab, 2 + before, rows.map(sheetRow));
       written += rows.length;
     }
@@ -83,7 +83,7 @@ export async function rewriteContactTabs(db: Db, sheets: SheetsClient, listId: s
   const out: Record<string, number> = {};
   for (const [kind, tab] of Object.entries(TABS)) {
     const cond = TAB_WHERE[kind as keyof typeof TAB_WHERE];
-    const rows = (await db.query(`SELECT tier, reasons, signals, data, batch, seg_cut, verify_cut FROM lead_contacts WHERE list_id=$1 AND ${cond} ORDER BY batch, seq`, [listId])).rows;
+    const rows = (await db.query(`SELECT tier, reasons, signals, data, batch, seg_cut, verify_cut, qa_cut FROM lead_contacts WHERE list_id=$1 AND ${cond} ORDER BY batch, seq`, [listId])).rows;
     await sheets.clearTab(s.sheet_id, tab);
     await sheets.writeRows(s.sheet_id, tab, 1, [CONTACT_COLUMNS]);
     for (let i = 0; i < rows.length; i += 5000) {
