@@ -172,7 +172,7 @@ export function firstPull(goal: Pick<LadderGoal, 'type' | 'leads'>, est: YieldEs
   const leads = goal.leads ?? MIN_LEADS;
   const want = companiesFor(leads, est.yield);
   const to = clamp(want);
-  return { companies: to, note: `Plan: ${fmt(leads)} leads ÷ ${est.why.replace(/ \(.*$/, '')} × ${SAFETY_MARGIN} = ${fmt(want)} companies${to < want ? ` (the TAM caps it at ${fmt(to)})` : ''}` };
+  return { companies: to, note: `Plan: ${goal.leads === null ? 'as many as possible, TAM unknown, so first ' : ''}${fmt(leads)} leads ÷ ${est.why.replace(/ \(.*$/, '')} × ${SAFETY_MARGIN} = ${fmt(want)} companies${to < want ? ` (the TAM caps it at ${fmt(to)})` : ''}` };
 }
 
 /** The ladder a plan starts with at approval 1. Pure. */
@@ -235,7 +235,7 @@ export function nextRung(s: Pick<LadderState, 'type' | 'goalLeads' | 'tam' | 'ap
     return { action: 'done', reason: 'tam', note: `${head}; ${why}, so the list ends here`, flag: short(`The TAM can't supply more`), lowYield, y: yn.y, how: yn.how };
   }
   const base = Math.max(now.usable, now.target);
-  const yTxt = `${y1(yn.y)}${yn.how === 'blended' ? ` (blended with the ${y1(est.yield)} estimate: under ${TRUST_LEADS} verified leads)` : ''}`;
+  const yTxt = `${String(Math.round(yn.y * 100) / 100)}${yn.how === 'blended' ? ` (blended with the ${y1(est.yield)} estimate: under ${TRUST_LEADS} verified leads)` : ''}`;
   let want: number; let math: string;
   if (goal === null || !(yn.y > 0)) { want = cap; math = 'as many as possible → the rest of the TAM'; }
   else {

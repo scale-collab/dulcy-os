@@ -97,7 +97,7 @@ test('REGRESSION (the 750-company Dulcy list): goal 3,000 in agency space → 4,
   // The old list itself (750 target, 783 usable, 700 leads): the shortfall in ONE pull.
   const old = nextRung({ ...s, target: 750 }, { target: 750, usable: 783, leads: 700, exhausted: false });
   assert.equal(old.action, 'expand'); assert.equal((old as any).to, 3900);
-  assert.equal(old.note, 'Measured 0.9 leads/company on 783 companies → 700 leads; short 2,300: 2,300 ÷ 0.9 × 1.2 = 3,117 more companies → going to 3,900');
+  assert.equal(old.note, 'Measured 0.9 leads/company on 783 companies → 700 leads; short 2,300: 2,300 ÷ 0.89 × 1.2 = 3,117 more companies → going to 3,900');
 });
 
 test('short after a pull: only the shortfall, in one go, from the yield measured on everything so far', () => {

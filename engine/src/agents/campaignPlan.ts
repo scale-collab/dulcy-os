@@ -218,7 +218,7 @@ export function approvalText(p: PlanT, sample: { good: number; bad: number; fitR
   const goal = ladderGoal(p);
   // Yield math (Alex 2026-11-30): the first pull is goal ÷ expected yield × 1.2, never fixed rungs or goal ÷ 4.
   const first = startLadder(goal, sample.tam ?? null, est);
-  const climb = `Companies: ${first.note}. Expected yield: ${est.why}. After the first pull the real yield is measured and only the shortfall is pulled, in one go${goal.type === 'max' ? ' (stops at the TAM or what the client\'s inboxes can send)' : `; past ${TEST_APPROVED_COMPANIES.toLocaleString('en-US')} companies only with your OK`}.`;
+  const climb = `Companies: ${(first.note ?? "").replace(/^Plan: /, '')}. Yield: ${est.why}. Then the real yield is measured and only the shortfall is pulled, in one go${goal.type === 'max' ? ' (stops at the TAM or what the client\'s inboxes can send)' : `; past ${TEST_APPROVED_COMPANIES.toLocaleString('en-US')} companies only with your OK`}.`;
   return {
     title: `Approve campaign plan: ${p.campaign_name}`,
     issue: [...mine, `Move: ${p.move.replace(/_/g, ' ')}`, p.why_move, goal.label, climb].filter(Boolean).join('\n'),
@@ -571,7 +571,7 @@ async function climbLadder(ctx: Parameters<Stage>[0], at: AirtableClient, r: Pla
     next.target = step.to;
     await press('Expand Companies', { [F.expansionTarget]: step.to });
     if (!ctx.dryRun) { await ctx.db.query(`UPDATE campaign_plans SET state='expand', ladder=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(next)]); await log(`Expand companies to ${step.to.toLocaleString('en-US')}: ${name}`); }
-    say(`${step.note} → Expand companies to ${step.to.toLocaleString('en-US')}`);
+    say(`${step.note} → Expand companies to ${step.to.toLocaleString('en-US')}${step.lowYield ? ` 💡 ${step.lowYield}` : ''}`);
     return true;
   }
   next.asked = step.to;
@@ -584,7 +584,7 @@ async function climbLadder(ctx: Parameters<Stage>[0], at: AirtableClient, r: Pla
       [DF.details]: `Plan ${r.id}, Lead List ${r.lead_list_rec}.`, [DF.action]: 'Approve List Size', [DF.actionInput]: JSON.stringify({ planId: r.id }) });
     await ctx.db.query(`UPDATE campaign_plans SET state='approval_ladder', decision_rec=$2, ladder=$3, updated_at=now() WHERE id=$1`, [r.id, dec, JSON.stringify(next)]);
   }
-  say(`${step.note} → past your approval (${lad.approvedTo.toLocaleString('en-US')} companies): asked you`);
+  say(`${step.note} → past your approval (${lad.approvedTo.toLocaleString('en-US')} companies): asked you${step.lowYield ? ` 💡 ${step.lowYield}` : ''}`);
   return true;
 }
 
