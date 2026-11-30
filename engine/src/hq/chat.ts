@@ -260,6 +260,11 @@ export interface TurnInput {
   agent: AgentName; message: string; threadId?: number; askedBy?: string; parentId?: number; voice?: boolean;
   /** Uploads already checked by claimable() (owner only). */
   files?: number[];
+  /**
+   * Phone call (urgentTalk.ts, Alex 2026-11-30): Alex talks back on an urgent call. This text is added to the
+   * instructions; only the read-only look-ups are offered (no cards, plans, files or asks) and at most 2 rounds.
+   */
+  phone?: string;
 }
 /**
  * Voice streaming (2026-11-28): onText gets the answer's text as it is written (each round's text; a
@@ -305,7 +310,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     threadId = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, parent_id, title) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
       [user.id, t.agent, t.askedBy ?? 'user', t.parentId ?? null, titleText])).rows[0].id);
   }
-  const question = await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], ...(t.voice ? { usage: { via: 'voice' } } : {}) });
+  const question = await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], ...(t.voice ? { usage: { via: 'voice' } } : t.phone ? { usage: { via: 'phone' } } : {}) });
   await attachToMessage(db, fileIds, threadId, question.id);
   const past = (await db.query(`SELECT id, role, text, proactive FROM (SELECT id, role, text, proactive FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY])).rows
     .map((r) => ({ id: Number(r.id), role: String(r.role), text: String(r.text), proactive: r.proactive === true }));
@@ -317,12 +322,13 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
 
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   const stable = [guide(t.agent, asked), k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
-  const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}`;
-  const canAttach = user.role === 'owner' && !asked;
-  const cardsOn = user.role === 'owner' && !asked;
+  const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}`;
+  const phone = Boolean(t.phone) && !asked;
+  const canAttach = user.role === 'owner' && !asked && !phone;
+  const cardsOn = user.role === 'owner' && !asked && !phone;
   const plansOn = cardsOn && PLAN_AGENTS.includes(t.agent);
   stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}`;
-  const tools = [...TOOLS, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
+  const tools = phone ? [...TOOLS] : [...TOOLS, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
@@ -330,7 +336,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];
-  const maxRounds = Math.max(0, cfg.hqChatMaxRounds);
+  const maxRounds = phone ? Math.min(2, Math.max(0, cfg.hqChatMaxRounds)) : Math.max(0, cfg.hqChatMaxRounds);
   for (let round = 0; ; round++) {
     const lastRound = round >= maxRounds;
     let streamed = false;

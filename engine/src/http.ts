@@ -62,7 +62,8 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
       if (url.pathname.startsWith('/hooks/client-prefs/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleClientPrefsHook(db, cfg, req, res, url)) return;
       if (url.pathname.startsWith('/hooks/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleHook(db, cfg, req, res, url)) return;
       // Urgent phone calls (2026-11-29): the signed 15-minute audio link Twilio plays and Twilio's status callback (signature checked).
-      if (url.pathname.startsWith('/twilio/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTwilio(db, cfg, req, res, url)) return;
+      // Talk back on those calls (2026-11-30): POST /twilio/talk/<id> answers with the HQ chat model (read-only) and Airtable.
+      if (url.pathname.startsWith('/twilio/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTwilio(db, cfg, req, res, url, Date.now(), { ...hqDeps.urgent, chatModel: hqDeps.urgent?.chatModel ?? hqDeps.chatModel, chatAt: hqDeps.urgent?.chatAt ?? hqDeps.at })) return;
       // Agent routines move their own HQ tasks (2026-11-29): the signed 72-hour link in each start (src/hq/taskLink.ts).
       if (url.pathname.startsWith('/agent-task/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTaskLink(db, cfg, req, res, url)) return;
       // Dulcy HQ: /hq/* on any host, everything on HQ_HOST (the engine's signed API is not reachable there).

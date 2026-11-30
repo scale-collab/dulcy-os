@@ -449,6 +449,12 @@ export interface Config {
   twilioFrom?: string;
   urgentCallTo?: string;
   /**
+   * Talk back on urgent calls (Alex 2026-11-30): after the message the agent asks "Anything you want to know?" and
+   * answers by phone (hq/urgentTalk.ts). URGENT_TALK=off makes the calls one-way again. Also needs TWILIO_AUTH_TOKEN
+   * (every webhook is checked with Twilio's signature) and chat (ANTHROPIC_API_KEY).
+   */
+  urgentTalkOn: boolean;
+  /**
    * Deploy needed (Alex 2026-11-29): the commit this engine was deployed from (ENGINE_COMMIT, set by
    * deploy/deploy.sh; empty = unknown → HQ shows nothing), a read-only GitHub token (GITHUB_TOKEN,
    * fine-grained, Contents: read on this repo; empty = the feature is off) and the repo (GITHUB_REPO,
@@ -715,6 +721,7 @@ export function loadConfig(env = process.env): Config {
     twilioApiKeySecret: (env.TWILIO_API_KEY_SECRET ?? '').trim() || undefined,
     twilioFrom: (env.TWILIO_FROM ?? '').replace(/[\s()-]/g, '') || undefined,
     urgentCallTo: (env.URGENT_CALL_TO ?? '').replace(/[\s()-]/g, '') || undefined,
+    urgentTalkOn: (env.URGENT_TALK || 'on').trim().toLowerCase() !== 'off',
     engineCommit: cleanCommit(env.ENGINE_COMMIT),
     githubToken: (env.GITHUB_TOKEN ?? '').trim() || undefined,
     githubRepo: cleanRepo(env.GITHUB_REPO),
