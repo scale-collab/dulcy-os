@@ -270,9 +270,12 @@ export async function agentsTick(db: Db, cfg: Config, now = new Date()): Promise
  */
 export async function salesHistoryTick(db: Db, cfg: Config, now = Date.now()): Promise<number> {
   if (!cfg.hqSessionSecret || !cfg.closeApiKey) return 0;
-  const { autoBackfill } = await import('./hq/salesHistory.js');
+  const { autoBackfill, autoTopup } = await import('./hq/salesHistory.js');
   const r = await autoBackfill(db, { closeConnected: true, now });
-  return r.queued ? 1 : 0;
+  if (r.queued) return 1;
+  // After the backfill is done: one small top-up a day keeps it current (2026-11-30). Read only on Close.
+  if (r.why === 'done') return (await autoTopup(db, { closeConnected: true, now })).queued ? 1 : 0;
+  return 0;
 }
 
 /** hook_events keeps 30 days (enough to check a webhook works and for Riley's Make errors). */

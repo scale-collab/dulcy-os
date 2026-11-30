@@ -21,14 +21,14 @@ import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamC
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
 // Chat files (Alex 2026-11-29): attach files both ways in HQ chat; owner only, files stay in HQ.
 import { ALLOWED_EXTENSIONS, claimable, removePending, serveFile, uploadFile } from './chatFiles.js';
-import { clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow } from './clients.js';
+import { clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow, primeClients } from './clients.js';
 // Round 4 (2026-11-28): custom range results, profit per client, Finances (company + personal).
 import { bisonStatsFrom, customResults, profitView, type BisonStatsFn } from './clientProfit.js';
 // Batch 2: owner money on Clients (Xero via Ledger's client, the P/L sheet via the Google provider).
 import { createSheetsClient, type SheetsClient } from '../providers/google.js';
 import { createXeroClient, type XeroClient } from '../providers/xero.js';
 import { PERIODS, type Period } from './clientDeals.js';
-import { readInvoice, XERO_ID, PNL_SHEET_URL, writeExpense, _resetFinanceCache, type FinanceDeps, type SheetsWriter } from './finance.js';
+import { primeFinance, readInvoice, XERO_ID, PNL_SHEET_URL, writeExpense, _resetFinanceCache, type FinanceDeps, type SheetsWriter } from './finance.js';
 import { logActivity } from '../activity.js';
 import { PORTAL_SIGNUP_SENT, SIGNUP_SENT, addUser, googleSignUp, listUsers, manageUser, pendingCount, signUp } from './users.js';
 import { portalWrite, recentPortalWrites } from './portalWrites.js';
@@ -49,10 +49,10 @@ import { askRewrite } from './inboxRewrite.js';
 import { threadExtras } from './inboxThread.js';
 import { recordDraftEvent } from './draftHistory.js';
 import { recordLesson } from '../agents/echoLessons.js';
-import { cachedCampaigns, campaignDetail, listCampaigns, listLeadLists } from './campaigns.js';
+import { cachedCampaigns, campaignDetail, campaignsForPage, listCampaigns, listLeadLists, primeCampaigns } from './campaigns.js';
 import { howOfRows, parityRoutes, round2Campaigns } from './campaignRoutes.js';
 import { senderIndex } from './sendingAccounts.js';
-import { deliverabilityView, inboxIndex } from './deliverability.js';
+import { deliverabilityView, inboxIndex, primeDeliv } from './deliverability.js';
 // Batch 3: inbox limits + ramp, bounce analytics, verification (Fix it is Batch 1's fixIt.ts).
 import { limitsView, previewLimitChange, requestLimitChange } from './inboxLimits.js';
 // Round 2/3 deliverability: bulk limit preview, the Buy flow, the monthly inbox cost (owner only).
@@ -270,7 +270,20 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const takeModel: TakeModel | null = deps.coleTakeModel !== undefined ? deps.coleTakeModel : defaultTakeModel(cfg);
   const voice: VoiceProvider = deps.voice ?? voiceProvider(cfg, deps.fetchImpl);
   registerHqCaches();
-  const todayView = createTodayView({ db, at, stats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), reports: (owner) => reports(db, owner, null, 8), extras: needExtras(db, at, cfg) });
+  // The money sources (Google Sheets P/L, Xero): the same for every request.
+  const moneyDeps = (): FinanceDeps => ({
+    sheets: deps.sheets ?? createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl, fetchImpl: deps.fetchImpl }),
+    xero: deps.xero ?? (cfg.xeroClientId && cfg.xeroClientSecret ? createXeroClient(db, cfg, deps.fetchImpl) : undefined),
+  });
+  // Campaigns and Clients never wait on Airtable (2026-11-30, warm.ts): their sources are read again in the same
+  // refresh cycle as Today's (one after another, so the Airtable calls stay bounded; Today then finds them cached).
+  const alsoWarm = at ? async () => {
+    await primeClients(at, db); // the call feedback (shared with Sales) + the clients source
+    await primeCampaigns(at, db);
+    await primeDeliv(at, db); // the Campaigns page's inbox index
+    if (deps.sheets || deps.xero || cfg.googleKeyFile || cfg.xeroClientId) await primeFinance(moneyDeps()).catch(() => undefined);
+  } : undefined;
+  const todayView = createTodayView({ db, at, stats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), reports: (owner) => reports(db, owner, null, 8), extras: needExtras(db, at, cfg), alsoWarm });
   // Today never waits on Airtable (2026-11-29): its copies are re-read in the background while an owner uses HQ.
   if (at && (deps.todayRefresh ?? !deps.at)) todayView.startRefresher(cfg.todayRefreshMin * 60_000);
 
@@ -589,10 +602,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
 
       // Clients (Step 2): money is cut server-side for members.
       // Batch 2: ?window=10|30|60|120|all (EmailBison results); owner money from Xero + the P/L sheet.
-      const financeDeps = (): FinanceDeps => ({
-        sheets: deps.sheets ?? createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl, fetchImpl: deps.fetchImpl }),
-        xero: deps.xero ?? (cfg.xeroClientId && cfg.xeroClientSecret ? createXeroClient(db, cfg, deps.fetchImpl) : undefined),
-      });
+      const financeDeps = moneyDeps;
       if (p === '/hq/api/clients' && req.method === 'GET') {
         json(res, 200, await listClients(needAt(), db, seesMoney, { all: url.searchParams.get('all') === '1', refresh: url.searchParams.get('refresh') === '1', window: parseWindow(url.searchParams.get('window')), finance: seesMoney ? financeDeps() : undefined }));
         return true;
@@ -784,7 +794,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (p === '/hq/api/campaigns' && req.method === 'GET') {
         // The inbox index and the campaigns source are read side by side (2026-11-29: one after the other before).
         const refresh = url.searchParams.get('refresh') === '1';
-        const [inboxes] = await Promise.all([inboxIndex(needAt(), db, cfg), cachedCampaigns(needAt(), db, refresh).catch(() => null)]);
+        // Never waits on Airtable while HQ keeps the copies warm (warm.ts, 2026-11-30): campaignsForPage, inboxIndex.
+        const [inboxes] = await Promise.all([inboxIndex(needAt(), db, cfg), campaignsForPage(needAt(), db, refresh).catch(() => null)]);
         json(res, 200, await listCampaigns(needAt(), db, { client: url.searchParams.get('client') ?? undefined, refresh, inboxes, how: howOfRows }));
         return true;
       }

@@ -119,3 +119,78 @@ test('the scheduler tick: only with HQ on and Close connected; the HQ line shows
   assert.match(historyText(base, false), /not connected/);
   for (const st of ['never', 'running', 'partial', 'failed', 'done'] as const) assert.doesNotMatch(historyText({ ...base, status: st }, true), /[Pp]ress/);
 });
+
+// ---------- The daily top-up keeps the history current (2026-11-30) ----------
+// After the backfill is done: once a day (after 05:00 New York) ONE small, paced run reads what changed in Close
+// since the last top-up (a day of overlap): updated deals and new status changes. Read only on Close.
+import { SALES_TOPUP, autoTopup, readTopup, topupRun, historyRows } from '../src/hq/salesHistory.js';
+
+test('top-up: only after the backfill is done; once a day after 05:00 NY; reads only what changed since; never twice at once', { skip }, async () => {
+  const close = createCloseClient('k', fakeClose)!;
+  // Not before the backfill is done.
+  assert.deepEqual(await autoTopup(db, { closeConnected: true, now: NOW }), { queued: false, why: 'backfill' });
+  const done = await backfillRun({ db, close, now: NOW, pacing: async () => undefined, limits: { pageSize: 10, pagesPerRun: 10 } });
+  assert.equal(done.status, 'done');
+  assert.equal(await salesHistoryTick(db, cfg(), Date.parse('2026-11-30T09:00:00Z')), 0, '04:00 New York: not yet');
+  assert.deepEqual(await autoTopup(db, { closeConnected: true, now: Date.parse('2026-11-30T09:00:00Z') }), { queued: false, why: 'too_early' });
+  const day = Date.parse('2026-11-30T11:00:00Z'); // 06:00 New York
+  assert.equal(await salesHistoryTick(db, cfg(), day), 1, 'the scheduler tick queues the day\'s top-up');
+  assert.deepEqual(await autoTopup(db, { closeConnected: true, now: day }), { queued: false, why: 'active' }, 'never twice at once');
+  const q = (await db.query(`SELECT input FROM jobs WHERE kind='sales.history' AND status='queued'`)).rows[0];
+  assert.deepEqual(q.input, { topup: true });
+  await finishAll();
+  // The run: one deal changed in Close (won), one new deal, one new status change; only those are read.
+  calls.length = 0;
+  const changed = { ...OPPS[1], status_label: 'Won', status_type: 'won', date_won: '2026-11-29', date_updated: '2026-11-29T20:00:00Z' };
+  const fresh = { ...OPPS[0], id: 'oppo_new', lead_id: 'lead_new', date_created: '2026-11-29T16:00:00Z', date_updated: '2026-11-29T16:00:00Z', status_label: 'Booked', status_type: 'active' };
+  const seen: Record<string, string> = {};
+  const topClose = createCloseClient('k', (async (u: string | URL) => {
+    const x = new URL(String(u)); calls.push(x.pathname);
+    for (const k of ['date_updated__gte', 'date_created__gte']) { const v = x.searchParams.get(k); if (v) seen[`${x.pathname}:${k}`] = v; }
+    if (x.pathname.endsWith('/activity/status_change/opportunity/')) return Response.json({ data: [{ id: 'acti_1', opportunity_id: 'oppo_1', date_created: '2026-11-29T20:00:00Z', old_status_label: 'Contract Sent', new_status_label: 'Won', old_status_type: 'active', new_status_type: 'won' }], has_more: false });
+    if (x.pathname.endsWith('/opportunity/')) return Response.json({ data: [changed, fresh], has_more: false });
+    if (/\/lead\//.test(x.pathname)) return Response.json({ id: 'lead_1', contacts: [{ emails: [{ email: 'p1@acme.com' }] }] });
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch)!;
+  const t = await topupRun({ db, close: topClose, now: day, pacing: async () => undefined });
+  assert.equal(t.status, 'done', t.error);
+  assert.deepEqual([t.opps, t.changes], [2, 1]);
+  // Since the end of the backfill minus a day of overlap, by date updated (not the 4-year created read again).
+  const since = Object.entries(seen).find(([k]) => k.endsWith('/opportunity/:date_updated__gte'))?.[1];
+  assert.ok(since && Date.parse(since) <= Date.parse(done.finishedAt) - SALES_TOPUP.overlapDays * 86_400_000 + 1_000, `since ${since}`);
+  assert.equal(Object.keys(seen).some((k) => !k.includes('status_change') && k.endsWith('/opportunity/:date_created__gte')), false, 'no backfill read');
+  const rows = await historyRows(db);
+  assert.equal(rows.find((r) => r.oppId === 'oppo_1')?.statusType, 'won', 'the changed deal is current');
+  assert.ok(rows.some((r) => r.oppId === 'oppo_new'), 'the new deal is in');
+  assert.ok(calls.length <= 4, `${calls.length} Close reads`);
+  // The same day: not again. The next day after 05:00: again, from this run.
+  assert.deepEqual(await autoTopup(db, { closeConnected: true, now: day + 3_600_000 }), { queued: false, why: 'today' });
+  assert.equal((await autoTopup(db, { closeConnected: true, now: day + 86_400_000 })).queued, true);
+  await finishAll();
+  assert.match(historyText(done, true, (await readTopup(db)).state), /Topped up with new and changed deals once a day \(last 2026-11-30\)/);
+});
+
+test('top-up: a big day goes on from its cursor; a failed one is tried again after an hour, at most 3 times a day', { skip }, async () => {
+  const close = createCloseClient('k', fakeClose)!;
+  await backfillRun({ db, close, now: NOW, pacing: async () => undefined, limits: { pageSize: 10, pagesPerRun: 10 } });
+  const day = Date.parse('2026-11-30T11:00:00Z');
+  // 5 changed deals, 2 a page, 2 pages a run: partial, then the next run reads on (nothing twice).
+  const p = await topupRun({ db, close: { ...close, opportunitiesUpdatedPage: (since, skip, limit) => close.opportunitiesPage('2020-01-01T00:00:00Z', skip, limit) }, now: day, pacing: async () => undefined, limits: { pageSize: 2, pagesPerRun: 2 } });
+  assert.equal(p.status, 'partial');
+  assert.equal((await autoTopup(db, { closeConnected: true, now: day })).queued, true, 'partial: the next run at once');
+  await finishAll();
+  const d = await topupRun({ db, close: { ...close, opportunitiesUpdatedPage: (since, skip, limit) => close.opportunitiesPage('2020-01-01T00:00:00Z', skip, limit) }, now: day, pacing: async () => undefined, limits: { pageSize: 2, pagesPerRun: 10 } });
+  assert.equal(d.status, 'done');
+  assert.equal(d.opps, 5, 'went on from its cursor');
+  // A failed top-up: after an hour, 3 times a day at most (the clock here is the database's: real time).
+  const bad = await topupRun({ db, close: { ...close, opportunitiesUpdatedPage: async () => { throw new Error('Close HTTP 503'); } }, now: Date.now(), pacing: async () => undefined });
+  assert.equal(bad.status, 'failed');
+  assert.deepEqual(await autoTopup(db, { closeConnected: true }), { queued: false, why: 'retry_later' });
+  for (let i = 1; i <= SALES_TOPUP.failedRetries; i++) {
+    await db.query(`UPDATE hq_sales_history_state SET updated_at = now() - interval '2 hours' WHERE key='topup'`);
+    assert.equal((await autoTopup(db, { closeConnected: true })).queued, true, `retry ${i}`);
+    await finishAll();
+  }
+  await db.query(`UPDATE hq_sales_history_state SET updated_at = now() - interval '2 hours' WHERE key='topup'`);
+  assert.deepEqual(await autoTopup(db, { closeConnected: true }), { queued: false, why: 'stopped' });
+});

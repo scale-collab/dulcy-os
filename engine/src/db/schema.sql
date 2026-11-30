@@ -1230,3 +1230,15 @@ CREATE TABLE IF NOT EXISTS hq_auto_launch (
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Dulcy's own campaigns approved with "Skip client approval": the engine presses Generate spintax itself (Alex 2026-11-30:
+-- "Yes have it press it for me"; agents/campaignPlan.ts dulcySkipSpintax). One row per campaign. round = the skip
+-- approval it answers (HQ's Skip client approval writes a new one; 'first' when approved in the Campaign Center screen);
+-- state = waiting (approved, not pressed yet) | pressed | failed (message says why; press it in HQ).
+CREATE TABLE IF NOT EXISTS hq_auto_spintax (
+  campaign_rec  TEXT PRIMARY KEY,
+  round         TEXT NOT NULL DEFAULT '',
+  state         TEXT NOT NULL,
+  message       TEXT NOT NULL DEFAULT '',
+  job_id        BIGINT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

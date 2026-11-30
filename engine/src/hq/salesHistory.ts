@@ -162,7 +162,7 @@ export async function wonMarks(db: Db): Promise<Map<string, string>> {
 }
 
 /** The one line HQ shows about the read (Alex 2026-11-29: no button to press; progress instead). Pure. */
-export function historyText(state: BackfillState, connected: boolean): string {
+export function historyText(state: BackfillState, connected: boolean, topup?: TopupState): string {
   const n = (x: number) => x.toLocaleString('en-US');
   const deals = (x: number) => `${n(x)} deal${x === 1 ? '' : 's'}`;
   if (!connected) return 'Close is not connected on this server, so the history cannot be read.';
@@ -171,7 +171,10 @@ export function historyText(state: BackfillState, connected: boolean): string {
   if (state.status === 'failed') return state.autoTries >= SALES_HISTORY_AUTO.failedRetries
     ? `Reading Close history stopped after ${deals(state.opps)}: ${state.error}. It tried again ${state.autoTries} times by itself.`
     : `Reading Close history paused after ${deals(state.opps)}: ${state.error}. It tries again by itself within an hour.`;
-  return `Read ${deals(state.opps)} and ${n(state.changes)} status changes from Close, since ${state.from}.`;
+  const kept = !topup || topup.status === 'never' ? ' It is topped up with new and changed deals once a day.'
+    : topup.status === 'failed' ? ` The daily top-up stopped: ${topup.error}.`
+      : topup.lastDoneAt ? ` Topped up with new and changed deals once a day (last ${nyDay(topup.lastDoneAt)}).` : ' Topping up with new and changed deals now.';
+  return `Read ${deals(state.opps)} and ${n(state.changes)} status changes from Close, since ${state.from}.${kept}`;
 }
 
 export interface HistoryView {
@@ -184,10 +187,10 @@ export interface HistoryView {
 /** GET /sales/history: the backfilled numbers for a period and the one before, and every year. */
 export async function historyView(db: Db, pick: PeriodPick | null, deals: Pick<Deal, 'salesRec' | 'callDate'>[], connected: boolean, today: string): Promise<HistoryView> {
   const state = await readBackfill(db);
-  const [rows, marks] = await Promise.all([historyRows(db), wonMarks(db)]);
+  const [rows, marks, topup] = await Promise.all([historyRows(db), wonMarks(db), readTopup(db)]);
   const booked = (w: Window) => deals.filter((d) => d.salesRec && inWin(d.callDate, w)).length;
   const has = rows.length > 0;
-  const text = historyText(state, connected);
+  const text = historyText(state, connected, topup.state);
   return {
     state, source: { close: !connected ? 'not_connected' : has ? 'read' : 'not_read', calendly: 'UNKNOWN', airtable: 'live' },
     period: pick, now: pick && has ? historySide(rows, pick.now, marks) : null, prev: pick && has ? historySide(rows, pick.prev, marks) : null,
@@ -306,10 +309,120 @@ export async function autoBackfill(db: Db, opts: { closeConnected: boolean; now?
   return { queued: true, jobId: Number(q.job.id) };
 }
 
+// ---------- The daily top-up: the history stays current (2026-11-30) ----------
+// After the backfill is done, once a day (the first minute tick after SALES_TOPUP.hourNy, New York time) ONE small
+// run reads what changed in Close since the last top-up (minus a day of overlap): opportunities updated since then
+// (new deals, new statuses, values, won dates) and the new status changes, at most SALES_TOPUP.pagesPerRun pages,
+// one every SALES_HISTORY.paceMs. A day with more than that goes on from its cursor in the next run (the next minute).
+// Read only on Close; writes only HQ's own hq_sales_history* tables. Same job (sales.history, input.topup) and record
+// as the backfill, so the two never run at once. A failed top-up is tried again after an hour, at most 3 times a day.
+export const SALES_TOPUP = { hourNy: 5, overlapDays: 1, pagesPerRun: 20, leadReads: 10, failedRetryMs: 60 * 60_000, failedRetries: 3 } as const;
+export interface TopupState {
+  status: 'never' | 'running' | 'partial' | 'done' | 'failed'; day: string; since: string; phase: 'opps' | 'changes' | 'leads' | 'done';
+  oppSkip: number; chgSkip: number; opps: number; changes: number; startedAt: string; finishedAt: string; lastDoneAt: string; error: string; tries: number;
+}
+const EMPTY_TOPUP: TopupState = { status: 'never', day: '', since: '', phase: 'opps', oppSkip: 0, chgSkip: 0, opps: 0, changes: 0, startedAt: '', finishedAt: '', lastDoneAt: '', error: '', tries: 0 };
+export async function readTopup(db: Db): Promise<{ state: TopupState; at: number }> {
+  await ensureSalesHistory(db);
+  const r = (await db.query(`SELECT value, updated_at FROM hq_sales_history_state WHERE key='topup'`)).rows[0];
+  return { state: { ...EMPTY_TOPUP, ...(r?.value ?? {}) }, at: r ? new Date(r.updated_at).getTime() : 0 };
+}
+async function saveTopup(db: Db, s: TopupState) {
+  await db.query(`INSERT INTO hq_sales_history_state (key, value) VALUES ('topup', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, [JSON.stringify(s)]);
+}
+const nyHour = (t: number) => Number(new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', hour: '2-digit', hour12: false })) % 24;
+
+export interface TopupDeps { db: Db; close: Pick<CloseClient, 'opportunitiesUpdatedPage' | 'statusChangesPage' | 'leadDetail'>; now?: number; pacing?: (ms: number) => Promise<void>; limits?: Partial<{ pageSize: number; pagesPerRun: number; paceMs: number; leadReads: number }> }
+/** One top-up run: what changed in Close since the last one, bounded and paced; goes on from its cursor. */
+export async function topupRun(x: TopupDeps): Promise<TopupState> {
+  await ensureSalesHistory(x.db);
+  const L = { pageSize: SALES_HISTORY.pageSize, pagesPerRun: SALES_TOPUP.pagesPerRun, paceMs: SALES_HISTORY.paceMs, leadReads: SALES_TOPUP.leadReads, ...(x.limits ?? {}) };
+  const now = x.now ?? Date.now();
+  const pace = x.pacing ?? sleep;
+  const back = await readBackfill(x.db);
+  if (back.status !== 'done') throw new PermanentError('the sales history backfill is not done yet: the top-up starts after it');
+  let { state: s } = await readTopup(x.db);
+  if (s.status !== 'partial' && s.status !== 'running') {
+    // A new top-up: everything changed since the last good one (or the backfill's end), with a day of overlap.
+    const base = Date.parse(s.lastDoneAt || back.finishedAt || back.startedAt) || now - DAY;
+    s = { ...EMPTY_TOPUP, lastDoneAt: s.lastDoneAt, tries: s.day === nyDay(now) ? s.tries : 0, status: 'running', day: nyDay(now), since: new Date(base - SALES_TOPUP.overlapDays * DAY).toISOString(), startedAt: new Date(now).toISOString() };
+  }
+  s = { ...s, status: 'running', error: '' };
+  await saveTopup(x.db, s);
+  const fromCreated = Date.parse(`${back.from}T00:00:00.000Z`);
+  let pages = 0;
+  try {
+    while (s.phase === 'opps' && pages < L.pagesPerRun) {
+      if (pages) await pace(L.paceMs);
+      const r = await x.close.opportunitiesUpdatedPage(s.since, s.oppSkip, L.pageSize); pages++;
+      // Only deals inside the history's own window (created since the backfill's start day).
+      await upsertOpps(x.db, r.opps.filter((o) => !(Date.parse(o.created) < fromCreated)));
+      s = { ...s, oppSkip: s.oppSkip + L.pageSize, opps: s.opps + r.opps.length, phase: r.hasMore ? 'opps' : 'changes' };
+      await saveTopup(x.db, s);
+    }
+    while (s.phase === 'changes' && pages < L.pagesPerRun) {
+      if (pages) await pace(L.paceMs);
+      const r = await x.close.statusChangesPage(s.since, s.chgSkip, L.pageSize); pages++;
+      await upsertChanges(x.db, r.changes);
+      s = { ...s, chgSkip: s.chgSkip + L.pageSize, changes: s.changes + r.changes.length, phase: r.hasMore ? 'changes' : 'leads' };
+      await saveTopup(x.db, s);
+    }
+    if (s.phase === 'leads') {
+      // Newly won deals: their contact emails (a few small reads), as the backfill does.
+      const won = (await x.db.query(`SELECT opp_id, lead_id FROM hq_sales_history WHERE status_type='won' AND emails='[]'::jsonb ORDER BY won DESC LIMIT $1`, [L.leadReads])).rows;
+      for (const r of won) {
+        if (pages >= L.pagesPerRun) break;
+        if (pages) await pace(L.paceMs);
+        const lead = await x.close.leadDetail(r.lead_id).catch(() => null); pages++;
+        const emails = [...new Set((lead?.contacts ?? []).flatMap((c) => c.emails))].slice(0, 20);
+        await x.db.query(`UPDATE hq_sales_history SET emails=$2 WHERE lead_id=$1`, [r.lead_id, JSON.stringify(emails.length ? emails : ['-'])]);
+      }
+      s = { ...s, phase: 'done' };
+    }
+    s = s.phase === 'done' ? { ...s, status: 'done', finishedAt: new Date().toISOString(), lastDoneAt: s.startedAt } : { ...s, status: 'partial' };
+  } catch (e) {
+    s = { ...s, status: 'failed', error: String((e as Error).message ?? e).slice(0, 300) };
+  }
+  await saveTopup(x.db, s);
+  return s;
+}
+export type AutoTopup = { queued: true; jobId: number } | { queued: false; why: 'no_close' | 'backfill' | 'active' | 'today' | 'too_early' | 'retry_later' | 'stopped' | 'running' | 'race' };
+/**
+ * One look (the scheduler's minute tick): queue ONE top-up once a day after the backfill is done; the next run of a
+ * partial one at once; a failed one after an hour (3 a day at most). Reads HQ's own tables and jobs, never Close.
+ */
+export async function autoTopup(db: Db, opts: { closeConnected: boolean; now?: number }): Promise<AutoTopup> {
+  if (!opts.closeConnected) return { queued: false, why: 'no_close' };
+  const now = opts.now ?? Date.now();
+  if ((await readBackfill(db)).status !== 'done') return { queued: false, why: 'backfill' };
+  const active = (await db.query(`SELECT 1 FROM jobs WHERE kind=$1 AND status IN ('queued','running') LIMIT 1`, [SALES_HISTORY_STAGE])).rows[0];
+  if (active) return { queued: false, why: 'active' };
+  const { state: s, at } = await readTopup(db);
+  const today = nyDay(now);
+  if (s.status === 'running' && now - at < SALES_HISTORY_AUTO.staleMs) return { queued: false, why: 'running' };
+  if (s.status === 'failed' && s.day === today) {
+    if (s.tries >= SALES_TOPUP.failedRetries) return { queued: false, why: 'stopped' };
+    if (now - at < SALES_TOPUP.failedRetryMs) return { queued: false, why: 'retry_later' };
+  } else if (s.status !== 'partial' && s.status !== 'running') {
+    if (s.day === today && s.status === 'done') return { queued: false, why: 'today' };
+    if (nyHour(now) < SALES_TOPUP.hourNy) return { queued: false, why: 'too_early' };
+  }
+  const def = { deadlineMs: 15 * 60_000, maxAttempts: 2 };
+  const q = await enqueue(db, { kind: SALES_HISTORY_STAGE, recordId: 'sales-history', input: { topup: true }, requestId: `sales-history:topup:${today}:${s.tries}:${s.status === 'partial' ? s.oppSkip + s.chgSkip : 0}:${now}`, dryRun: false, maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
+  if (q.status !== 'queued') return { queued: false, why: 'race' };
+  if (s.status === 'failed') await saveTopup(db, { ...s, tries: s.tries + 1 });
+  return { queued: true, jobId: Number(q.job.id) };
+}
+
 /** sales.history: one bounded run. While Close has more, the scheduler's next tick (within a minute) queues the next run. Reads Close only. */
 export const salesHistoryStage: Stage = async (ctx) => {
   if (!ctx.cfg.closeApiKey) throw new PermanentError('no CLOSE_API_KEY on the server');
   const close = createCloseClient(ctx.cfg.closeApiKey)!;
+  if (ctx.job.input?.topup === true) {
+    const t = await topupRun({ db: ctx.db, close });
+    await ctx.log('sales history top-up', { status: t.status, phase: t.phase, opps: t.opps, changes: t.changes });
+    return { topup: true, status: t.status, opps: t.opps, changes: t.changes, since: t.since, ...(t.error ? { error: t.error } : {}) };
+  }
   const s = await backfillRun({ db: ctx.db, close, jobId: ctx.job.id }, { restart: ctx.job.input?.restart === true });
   await ctx.log('sales history', { status: s.status, phase: s.phase, opps: s.opps, changes: s.changes, runs: s.runs });
   // (Queuing the next run from inside this job never worked: the job is still running, so the one-active-job rule refused it.)

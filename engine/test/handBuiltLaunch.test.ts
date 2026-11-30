@@ -9,8 +9,9 @@ import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { memAirtable, serveAirtable, type MemAirtable, type Tables } from './fakes/airtableMem.js';
 import { AP } from '../src/campaign/approvedPrepare.js';
+import { CAMPAIGN_FIELDS } from '../src/campaign/campaignFields.js';
 import { CC } from '../src/agents/scribe.js';
-import { CP, externalWaitPrint, handBuiltApprovals, handLaunchRow, waitsChanged } from '../src/agents/campaignPlan.js';
+import { CP, externalWaitPrint, handBuiltApprovals, handLaunchRow, recordSkipApproval, waitsChanged } from '../src/agents/campaignPlan.js';
 import { LEAD_LISTS, F } from '../src/airtable/bridge.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { handLaunchView } from '../src/hq/centerActions.js';
@@ -58,7 +59,7 @@ const seed = (camp: Record<string, unknown> = {}) => {
 };
 beforeEach(async () => {
   if (skip) return;
-  await db.query(`TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE; DELETE FROM hq_auto_prepare; DELETE FROM hq_auto_launch; DELETE FROM campaign_plans; DELETE FROM client_onboarding`);
+  await db.query(`TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE; DELETE FROM hq_auto_prepare; DELETE FROM hq_auto_launch; DELETE FROM hq_auto_spintax; DELETE FROM campaign_plans; DELETE FROM client_onboarding`);
   seed();
 });
 const cfg = (o: Partial<Config> = {}): Config => ({
@@ -243,17 +244,22 @@ const askSpintax = (at = '2026-11-29T20:00:00.000Z') => Object.assign(C(), {
   [CC.workflow]: 'Spintax in Progress', [AP.createSpintax]: true, [AP.automationRequest]: JSON.stringify({ kind: 'spintax', label: 'Generate and validate spintax', requestedAt: at, baselineStatus: 'Draft', baselineBisonId: '' }),
 });
 
-test('Dulcy skip: no launch steps before the spintax is asked for; then spintax → inboxes → Build → checks pass → Launch → live, once', { skip }, async () => {
+test('Dulcy skip: the engine presses Generate spintax itself; then spintax → inboxes → Build → checks pass → Launch → live, once', { skip }, async () => {
   seedSkip(DULCY);
+  // Alex 2026-11-30: "Yes have it press it for me". The same pipeline run presses Generate spintax (the managed
+  // press: request + create_spintax + Spintax in Progress) and starts the launch steps.
   let j = await pipeline();
   assert.equal(j.status, 'succeeded', JSON.stringify(j.error));
-  assert.equal(await state(), undefined, 'skipped, spintax not asked yet: nothing starts (Alex may still add variants)');
-  assert.equal(C()[K.action], undefined);
-  askSpintax();
-  j = await pipeline();
+  assert.match(String(j.result.message), /\[Dulcy\] Agencies hand built: Dulcy's own, Skip client approval → Generate spintax pressed/);
+  assert.equal(C()[CC.workflow], 'Spintax in Progress');
+  assert.equal(C()[AP.createSpintax], true);
+  const req = JSON.parse(String(C()[AP.automationRequest]));
+  assert.deepEqual([req.kind, req.label, req.baselineStatus], ['spintax', 'Generate and validate spintax', 'Draft']);
+  assert.equal(C()[K.status], 'Draft', 'Campaign Status is never written by the press (the automation sets Spintax Generated)');
   assert.match(String(j.result.message), /\[Dulcy\] Agencies hand built: Dulcy's own, approved with Skip client approval → launch steps start/);
   assert.equal(await state(), 'spintax');
-  assert.equal((await db.query(`SELECT round FROM hq_auto_launch WHERE campaign_rec=$1`, [CAMP])).rows[0].round, 'skip:2026-11-29T20:00:00.000Z');
+  assert.equal((await db.query(`SELECT round FROM hq_auto_launch WHERE campaign_rec=$1`, [CAMP])).rows[0].round, `skip:${req.requestedAt}`);
+  assert.equal((await db.query(`SELECT state FROM hq_auto_spintax WHERE campaign_rec=$1`, [CAMP])).rows[0].state, 'pressed');
   assert.equal(C()[K.action], undefined, 'waits for the spintax workflow');
   // Spintax done → at most the 2 inboxes the list keeps busy → Build Campaign.
   C()[K.status] = 'Spintax Generated';
@@ -319,4 +325,63 @@ test('skip path: Dulcy Free Campaigns and client workspaces never launch by them
   await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, campaign_rec) VALUES ('t-skip',$1,'Dulcy','spintax',$2)`, [DULCY, CAMP]);
   await pipeline();
   assert.equal(await state(), undefined);
+});
+
+// ---------- The engine presses Generate spintax after Skip client approval (Alex 2026-11-30: "Yes have it press it for me") ----------
+test('Dulcy skip → spintax press: once per approval, a new HQ approval presses again; never while a step runs; dry run writes nothing', { skip }, async () => {
+  await db.query('DELETE FROM hq_auto_spintax');
+  seedSkip(DULCY);
+  // Dry run: says so, writes nothing.
+  const dry = await pipeline({ dryRun: true, liveStages: [] });
+  assert.match(String(dry.result.message), /Dulcy's own, Skip client approval → would press Generate spintax \(dry run\)/);
+  assert.equal(C()[CC.workflow], 'Approved');
+  assert.equal(C()[AP.automationRequest], undefined);
+  // A step running on the campaign, or the automation still processing: not pressed.
+  C()[K.action] = 'Build Campaign';
+  await pipeline();
+  assert.equal(C()[AP.automationRequest], undefined, 'engine action set: not pressed');
+  C()[K.action] = null; C()['fldCebt3IMI8ZxdQq'] = 'Running';
+  await pipeline();
+  assert.equal(C()[AP.automationRequest], undefined, 'automation processing: not pressed');
+  C()['fldCebt3IMI8ZxdQq'] = 'Completed';
+  // Pressed once.
+  await pipeline();
+  const first = String(C()[AP.automationRequest]);
+  assert.match(first, /"kind":"spintax"/);
+  assert.equal((await db.query(`SELECT round FROM hq_auto_spintax WHERE campaign_rec=$1`, [CAMP])).rows[0].round, 'first', 'approved in the Campaign Center screen: round "first"');
+  // The stage goes back to Approved (e.g. the automation reset it): the same approval is never pressed twice.
+  await db.query('DELETE FROM hq_auto_launch');
+  Object.assign(C(), { [CC.workflow]: 'Approved', [AP.createSpintax]: false });
+  await pipeline();
+  assert.equal(String(C()[AP.automationRequest]), first, 'same approval: not pressed again');
+  assert.equal(C()[CC.workflow], 'Approved');
+  // Alex presses Skip client approval again in HQ: a new approval round → pressed again.
+  await recordSkipApproval(db, CAMP, new Date('2026-11-30T15:00:00.000Z'));
+  await pipeline();
+  assert.notEqual(String(C()[AP.automationRequest]), first);
+  assert.equal(C()[CC.workflow], 'Spintax in Progress');
+  const row = (await db.query(`SELECT round, state FROM hq_auto_spintax WHERE campaign_rec=$1`, [CAMP])).rows[0];
+  assert.deepEqual([row.round, row.state], ['skip:2026-11-30T15:00:00.000Z', 'pressed']);
+});
+
+test('Dulcy skip → spintax press: split tests in the review copy go into the sequence first; never for Dulcy Free Campaigns, a client or a plan', { skip }, async () => {
+  await db.query('DELETE FROM hq_auto_spintax');
+  seedSkip(DULCY);
+  Object.assign(C(), { [CC.review[0].subject]: 'Variant 1: quick idea\nVariant 2: one question', [CC.review[0].body]: 'Variant 1\nHi {FIRST_NAME}, idea A.\nVariant 2\nHi {FIRST_NAME}, idea B.' });
+  await pipeline();
+  assert.equal(C()[CAMPAIGN_FIELDS['Campaign Body 1 Version 2']], 'Hi {FIRST_NAME}, idea B.', 'variant B refreshed into the sequence before the spintax');
+  assert.equal(C()[CC.workflow], 'Spintax in Progress');
+  for (const ws of [FREE, WS]) {
+    await db.query('DELETE FROM hq_auto_spintax');
+    await db.query('DELETE FROM hq_auto_launch');
+    seedSkip(ws);
+    await pipeline();
+    assert.equal(C()[CC.workflow], 'Approved', `${ws === FREE ? 'Dulcy Free Campaigns' : 'a client'}: not pressed`);
+    assert.equal(C()[AP.automationRequest], undefined);
+  }
+  await db.query('DELETE FROM hq_auto_spintax');
+  seedSkip(DULCY);
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, campaign_rec) VALUES ('t-skip-press',$1,'Dulcy','client_approved',$2)`, [DULCY, CAMP]);
+  await pipeline();
+  assert.equal(C()[AP.automationRequest], undefined, "an Atlas plan's campaign: its plan asks for its own spintax");
 });

@@ -24,6 +24,7 @@ import type { Db } from '../db/pool.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
 import { clientKey } from './clients.js';
+import { cachedCallFeedback, salesFeedback, _resetCallFeedbackCache } from './callFeedback.js';
 import { WORKSPACES_T } from './campaigns.js';
 import { closeUpdatesFor } from './closeUpdates.js';
 import { dealCalls } from './salesCalls.js';
@@ -616,14 +617,15 @@ export async function readSalesSource(at: Pick<HqAirtable, 'list'>): Promise<Sal
     at.list(INTAKE_T, '', I_READ, 2000),
     at.list(CONTRACTS_T, '', C_READ, 2000),
     // Feedback and payments: the last 400 days (older rows cannot change today's pipeline).
-    at.list(FEEDBACK_T, `IS_AFTER(CREATED_TIME(), DATEADD(TODAY(), -400, 'days'))`, F_READ, 3000),
+    // One Call Feedback read for Sales and Clients (callFeedback.ts, 2026-11-30): Sales takes the last 400 days.
+    cachedCallFeedback(at).then((rows) => salesFeedback(rows)),
     at.list(WORKSPACES_T, `{Name}!=''`, W_READ, 1000),
     at.list(INVOICES_T, `IS_AFTER({Date}, DATEADD(TODAY(), -400, 'days'))`, V_READ, 3000),
   ]);
   return { sales, intake, contracts, feedback, ws, invoices, readAt: new Date().toISOString() };
 }
 let cache: { at: number; data: Promise<SalesSource> } | null = null;
-export function _resetSalesCache() { cache = null; }
+export function _resetSalesCache() { cache = null; _resetCallFeedbackCache(); }
 /** The cached source (60 seconds); refresh=true re-reads if the copy is older than 10 seconds. */
 export function cachedSales(at: Pick<HqAirtable, 'list'>, refresh = false, now = Date.now()): Promise<SalesSource> {
   if (cache && now - cache.at < (refresh ? 10_000 : SALES_CACHE_MS)) return cache.data;

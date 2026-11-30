@@ -12,6 +12,7 @@
 //     Due / Previous Daily Limit on Email Accounts and queues replacements in the Spam Remediation
 //     Queue with an Atlas decision; the bounce agent rests the account that causes the bounces.
 //   - Never read: Email Accounts "Login Password", Domain Purchase Requests "Mailbox Password", money.
+import { cachedRead, freshOrLast, prime, resetSlot, warmSlot } from './warm.js';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AirtableRecord } from '../providers/airtable.js';
@@ -357,25 +358,27 @@ export async function readDelivSource(at: HqAirtable, db: Db, tests?: Promise<Te
   return { ws, accounts, domains, tests: t.tests, newestTest: t.newestTest, pending: t.pending ?? null, queue: queue.filter((q) => !['Completed', 'Rejected'].includes(s(q.fields[SQ.status]))), purchases: purchases.filter((p) => !['Completed', 'Failed'].includes(s(p.fields[DPR.status]))), decisions, runs, readAt: new Date().toISOString(), cheap: cheap ?? null };
 }
 
-let cache: { at: number; data: Promise<DelivSource> } | null = null;
+const source = warmSlot<DelivSource>();
 let testsCache: { at: number; data: Promise<TestsPart> } | null = null;
-export function _resetDelivCache() { cache = null; testsCache = null; _resetDecisionsCache(); }
-/**
- * The cached source, one copy for everyone: 60 seconds (placement tests 10 minutes). refresh=true
- * re-reads everything if the copy is older than 10 seconds.
- */
-export function cachedDeliv(at: HqAirtable, db: Db, refresh = false, now = Date.now()): Promise<DelivSource> {
-  if (cache && now - cache.at < (refresh ? 10_000 : DELIV_CACHE_MS)) return cache.data;
+export function _resetDelivCache() { resetSlot(source); testsCache = null; _resetDecisionsCache(); }
+/** The placement tests part (10 minutes). */
+function testsPart(at: HqAirtable, refresh: boolean, now: number): Promise<TestsPart> {
   if (!testsCache || now - testsCache.at >= (refresh ? 10_000 : TESTS_CACHE_MS)) {
     const t = readTests(at);
     testsCache = { at: now, data: t };
     t.catch(() => { if (testsCache?.data === t) testsCache = null; });
   }
-  const data = readDelivSource(at, db, testsCache.data, refresh);
-  cache = { at: now, data };
-  data.catch(() => { if (cache?.data === data) cache = null; });
-  return data;
+  return testsCache.data;
 }
+/**
+ * The cached source, one copy for everyone: 60 seconds (placement tests 10 minutes; longer while HQ's refresher keeps
+ * it warm, warm.ts). refresh=true re-reads everything if the copy is older than 10 seconds.
+ */
+export function cachedDeliv(at: HqAirtable, db: Db, refresh = false, now = Date.now()): Promise<DelivSource> {
+  return cachedRead(source, () => readDelivSource(at, db, testsPart(at, refresh, now), refresh), DELIV_CACHE_MS, 10_000, refresh, now);
+}
+/** HQ's refresher (warm.ts): read the source again in the background (the Campaigns page's inbox index uses it). */
+export const primeDeliv = (at: HqAirtable, db: Db) => prime(source, () => readDelivSource(at, db, testsPart(at, false, Date.now())));
 
 /* ---------- Build (pure) ---------- */
 export interface DelivModel {
@@ -871,7 +874,8 @@ export async function deliverabilityView(at: HqAirtable, db: Db, cfg: Cfg, view:
 /** Batch 3: each inbox's status by its Email Accounts record (for Campaigns' "sending accounts"). Never throws: null when Deliverability cannot be read. */
 export async function inboxIndex(at: HqAirtable, db: Db, cfg: Cfg): Promise<Map<string, { status: Health; warmupOff: boolean; email: string; dailyLimit: number | null; warmupLimit: number | null; warmup: number | null; score: number | null }> | undefined> {
   try {
-    const m = buildDeliverability(await cachedDeliv(at, db), cfg);
+    // For the Campaigns page: never waits on Airtable while HQ keeps it warm (warm.ts); a late fresh read reloads that page.
+    const m = buildDeliverability(await freshOrLast(cachedDeliv(at, db), source.last, 'campaign'), cfg);
     return new Map(m.inboxes.map((i) => [i.id, { status: i.status, warmupOff: i.warmupOff, email: i.email, dailyLimit: i.dailyLimit, warmupLimit: i.warmupLimit, warmup: i.warmup, score: i.score }]));
   } catch { return undefined; }
 }
