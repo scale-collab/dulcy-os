@@ -220,8 +220,8 @@ test('a portal sign-up links itself: known contact, or the company domain of exa
   assert.ok(ev.includes('client for Twenty West Media (known contact)'), ev.join(' | '));
 });
 
-test('never auto-linked: free mail, two clients, an inactive client, dulcy.io, an unknown company; they wait and Alex gets one To-do item each (no push)', { skip }, async () => {
-  const held = ['someone@gmail.com', 'founder2@outlook.com', 'two@hats.com', 'x@shared-group.com', 'y@deadclient.com', 'z@dulcy.io', 'q@unknown-co.com'];
+test('never auto-linked: free mail, two clients, an inactive client, an unknown company; they wait and Alex gets one To-do item each (no push)', { skip }, async () => {
+  const held = ['someone@gmail.com', 'founder2@outlook.com', 'two@hats.com', 'x@shared-group.com', 'y@deadclient.com', 'q@unknown-co.com'];
   for (const e of held) {
     const r = await portalSignup(e);
     assert.equal(r.status, 200, e);
@@ -234,7 +234,9 @@ test('never auto-linked: free mail, two clients, an inactive client, dulcy.io, a
   assert.deepEqual(await identifyClient(at as any, 'two@hats.com'), { client: null, why: 'ambiguous' });
   assert.deepEqual(await identifyClient(at as any, 'x@shared-group.com'), { client: null, why: 'ambiguous' });
   assert.deepEqual(await identifyClient(at as any, 'y@deadclient.com'), { client: null, why: 'inactive' });
-  assert.deepEqual(await identifyClient(at as any, 'z@dulcy.io'), { client: null, why: 'staff' });
+  // dulcy.io and dulcymedia.com link to Dulcy's own client account (Alex 2026-11-30).
+  assert.deepEqual(await identifyClient(at as any, 'z@dulcy.io'), { client: { id: DU, name: 'Dulcy' }, how: 'domain' });
+  assert.deepEqual(await identifyClient(at as any, 'z@dulcymedia.com'), { client: { id: DU, name: 'Dulcy' }, how: 'domain' });
   assert.deepEqual(await identifyClient(at as any, 'someone@gmail.com'), { client: null, why: 'none' });
   // To-do: one item per held request, owner only; no push at all.
   const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:'));
