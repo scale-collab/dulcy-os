@@ -16,7 +16,7 @@ const ROWS: { key: SheetKey; label: string; sub: string; icon: string }[] = [
   { key: 'documents', label: 'Documents', sub: 'Scripts, decks and files we share', icon: 'folder' },
   { key: 'access', label: 'Access & logins', sub: 'Sending accounts and tool logins we keep for you', icon: 'key' },
   { key: 'billing', label: 'Billing', sub: 'Your invoices and payments', icon: 'dollar' },
-  { key: 'notifications', label: 'Notifications', sub: "What's new", icon: 'bell' },
+  { key: 'notifications', label: 'Notifications', sub: "What's new, and what we tell you about", icon: 'bell' },
   { key: 'pathway', label: 'Getting started', sub: 'The steps from sign-up to your first meetings', icon: 'flag' },
   { key: 'profile', label: 'Profile & password', sub: 'Your name and password', icon: 'shield' },
 ];
