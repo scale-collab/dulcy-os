@@ -110,7 +110,7 @@ async function main() {
       const { sendTestEmail } = await import('./hq/portalVerify.js');
       const r = await sendTestEmail(cfg, String(args[0] ?? ''));
       const how = r.via === 'smtp' ? `SMTP ${cfg.smtpHost}:${cfg.smtpPort} as ${cfg.smtpUser}` : r.via === 'close' ? `Close (lead ${cfg.portalCodeLeadId})` : 'nothing';
-      if (r.ok) console.log(`OK: test email sent to ${args[0]} via ${how}, from ${r.from}. Check the inbox (and spam).`);
+      if (r.ok) console.log(`OK: test email sent to ${args[0]} via ${how}, from ${r.from}. Check the inbox (and spam).${r.via === 'close' ? ' Close only accepted it: check in Close that it shows sent, not error.' : ''}`);
       else { console.log(`FAILED via ${how}, from ${r.from}: ${r.error}`); process.exitCode = 1; }
     } else if (cmd === 'hq-user') {
       const email = args[0] ?? '';
