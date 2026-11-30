@@ -252,3 +252,29 @@ test('bounce cards in Decisions: one per campaign part across re-checks; rejecte
     assert.match(open[0].issue, /^PAUSED: the engine paused this campaign/);
   } finally { srv.close(); }
 });
+
+// ---------- Alex's bounce breakdown on the card (2026-11-30) ----------
+test('the card carries the breakdown block and, with 50%+ of the blacklist bounces on custom servers, says to exclude them on the Lead List', { skip }, async () => {
+  const tables: Tables = { [DECISIONS]: {} };
+  const mem = memAirtable(tables); const srv = await serveAirtable(mem);
+  setMxLookup(async (d) => (d.startsWith('g') ? 'aspmx.l.google.com' : `mail.${d}`));
+  try {
+    (bison as any).senderStats = { 11: { emails_sent_count: 300, bounced_count: 15 }, 12: { emails_sent_count: 300, bounced_count: 15 }, 13: { emails_sent_count: 300, bounced_count: 15 }, 14: { emails_sent_count: 300, bounced_count: 15 } };
+    const surbl = (lead: string, sender: string) => notice(`554 5.7.1 Message rejected: A URL in this email (d${sender}.com) is listed on surbl.org`, sender, lead);
+    (bison as any).bounces = { 604: [
+      ...Array.from({ length: 7 }, (_, i) => surbl(`p${i}@small${i}.com`, String(11 + (i % 4)))),
+      ...Array.from({ length: 3 }, (_, i) => surbl(`q${i}@gco${i}.com`, '11')),
+      { subject: 'Delivery Status Notification (Delay)', text_body: 'There was a temporary problem delivering your message. Gmail will retry. 421 4.7.0 Try again later.', sender_email_id: 12, lead: { email: 'late@gdelay.com' } },
+    ] };
+    const live = cfg({ airtableApiKey: 'at', airtableBaseUrl: srv.url });
+    const j = await run(live, 'bounce.investigate', { teamId: 66, campaignId: 604, name: 'TW Contractors', bounce: 6, contacted: 1000, bounced: 60, progress: 50, paused: true });
+    assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+    assert.equal(j.job.result.breakdown.fix, 'exclude');
+    assert.equal(j.job.result.breakdown.soft, 1);
+    const card = Object.values(tables[DECISIONS])[0];
+    assert.match(String(card[DF.title]), /PAUSED: Spam problem: blacklist, 70% of those bounces on Custom \/ self-hosted or small host$/);
+    assert.match(String(card[DF.checked]), /^Bounce breakdown \(Alex's method\): 11 notices → 11 recipients; 1 soft \(4xx \/ delay, will retry\) left out → 10 hard\./);
+    assert.match(String(card[DF.checked]), /lists: SURBL 10/);
+    assert.match(String(card[DF.fix]), /^Keep it paused\. Exclude Custom \/ self-hosted or small host mail servers from the list: 70% of the blacklist bounces \(7 of 10\) land there\. On the Lead List set SEG Rule = Exclude Selected and tick SEG Providers: Custom Mail Server/);
+  } finally { srv.close(); setMxLookup(async (d) => (d.startsWith('pp') ? 'mx0a.pphosted.com' : 'aspmx.l.google.com')); }
+});
