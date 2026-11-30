@@ -1,24 +1,34 @@
-// Client hub → AI replier: the client's Reply Agent settings (what Echo follows), in plain words.
-// The owner edits; members read. Save sends only what changed; the server checks and logs it.
-// 2026-11-29 (round 9, "Next: the replier settings"): every setting has a plain label and ONE short line saying what it
-// does, the same style as the Inbox; "Right now" says what happens with this client's replies today; the settings
-// check (engine/src/hq/replierCheck.ts) shows under the setting it is about. No setting does anything new.
+// AI replier settings for one client: what Echo follows. One clear page (Alex 2026-11-30: "the screen looks a
+// little confusing. It's like menus everywhere", and it "should replicate RevReply as close as possible and/or what
+// I had before [the Airtable Reply Agent settings]"):
+//   1. On / off and who answers.
+//   2. Each reply type: Auto-send / Draft for approval / Skip (RevReply style), with the confidence bar.
+//   3. Voice: tone, length, who Echo writes as, the company.
+//   4. Booking: the booking link and the client's calendar.
+//   5. Knowledge: instructions / FAQ and the approved links Echo may share.
+//   6. Example replies per type.
+//   Advanced (collapsed): default send mode, office hours, follow-ups, copies, the settings check, the change log.
+// Every control writes the old Airtable fields Echo already reads (engine/src/hq/replier.ts); each type's choice
+// is shown by asking Echo's own functions what they would do. The owner and members (Josh) edit; the calendar
+// link stays the owner's. Save sends only what changed; the server checks and logs it.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, CALENDAR_PROVIDERS, type CalendarProvider, type ReplierChange, type ReplierDetail, type ReplierValues } from '../api';
-import { Button, Card, cx, ErrorBox, Icon, Label, PageSkeleton, Pill, SectionHeader, timeAgo } from '../ui';
+import { api, CALENDAR_PROVIDERS, type CalendarProvider, type ReplierChange, type ReplierDetail, type ReplierExtras, type ReplierValues, type ReplyCategory } from '../api';
+import { BackLink, Button, Card, cx, ErrorBox, go, Icon, Label, PageSkeleton, Pill, timeAgo } from '../ui';
 import { NoteList } from './Inbox';
+import { replierBack } from '../replierNav';
 
 const HANDOFF: Record<string, string> = { Disabled: 'Dulcy answers (Echo drafts)', 'After First Agent Reply': 'Dulcy answers first, then the client', 'All Replies': 'The client answers all of them' };
-const MODE: Record<string, string> = { 'Approval Required': 'Every draft waits for an OK', 'Auto High Confidence': 'Sends by itself when Echo is sure', Autopilot: 'Sends by itself' };
-const OOO: Record<string, string> = { 'Approval Required': 'Wait for an OK', 'Auto Send': 'Answer and send by itself' };
-type CheckItem = NonNullable<ReplierDetail['check']>[number];
-/** Which setting a check item is about (engine/src/hq/replierCheck.ts names). The rest show at the top. */
-const CHECK_KEY: Record<string, keyof ReplierValues> = {
-  'Send mode': 'defaultMode', 'Minimum confidence': 'minConfidence', 'Max automatic replies': 'maxAuto', 'Always review': 'alwaysReview',
-  'Out-of-office handling': 'oooMode', 'Reply types': 'replyTypes', 'Not-interested nudge': 'nudge', Timezone: 'timezone', 'Office start': 'officeStart',
-  'Office end': 'officeEnd', 'Office hours': 'officeEnd', Tone: 'tone', Length: 'length', 'Rules for this client': 'context', Signature: 'firstName',
-  'Company name': 'companyName', 'Company website': 'companyUrl', 'Booking link': 'calendarLink',
+const MODE: Record<string, string> = { 'Approval Required': 'Wait for an OK', 'Auto High Confidence': 'Send by itself when Echo is sure', Autopilot: 'Send by itself' };
+/** One line per reply type (what the prospect wrote). */
+const TYPE_HELP: Record<string, string> = {
+  Interested: 'They want to hear more.', 'Info Request': 'They ask a question or for details.', 'Meeting Request': 'They ask for a call or a time.',
+  'Cost Objection': 'They push back on price.', 'Process Objection': 'They push back on how it works or the timing.', 'Not Interested': 'They say no. Echo sends one polite courtesy reply.',
+  'Out of Office': 'An away message. Echo sends a short "no rush" note.', 'Check Back Later': 'Not now, maybe later.', Referred: 'They point you to someone else.', 'Wrong Person': 'They are not the right contact.',
 };
+const CATS: { key: ReplyCategory; label: string; short: string }[] = [
+  { key: 'auto', label: 'Auto-send', short: 'Auto' }, { key: 'draft', label: 'Draft for approval', short: 'Draft' }, { key: 'skip', label: 'Skip', short: 'Skip' },
+];
+type CheckItem = NonNullable<ReplierDetail['check']>[number];
 const MODE_TONE: Record<string, 'good' | 'warn' | 'plain' | 'info'> = { auto: 'good', approval: 'info', 'draft-only': 'warn', off: 'plain' };
 const TZS = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Phoenix', 'America/Toronto', 'Europe/London', 'Europe/Dublin', 'Europe/Berlin', 'Australia/Sydney', 'UTC'];
 const isTime = (t: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
@@ -27,14 +37,26 @@ const isUrl = (u: string) => !u || /^https?:\/\/\S+$/.test(u);
 const show = (v: unknown) => (Array.isArray(v) ? (v.length ? v.join(', ') : 'none') : typeof v === 'boolean' ? (v ? 'on' : 'off') : v === '' || v === null || v === undefined ? 'empty' : String(v));
 
 /** First problem with the values, in plain words ('' = fine). Mirrors the server's checks. */
-function problem(v: ReplierValues): string {
+function problem(v: ReplierValues, x: ReplierExtras | null): string {
   if (!isTime(v.officeStart) || !isTime(v.officeEnd)) return 'Office hours need a time like 09:00.';
   if (v.officeStart >= v.officeEnd) return 'Office end must be after office start.';
   if (!isTz(v.timezone)) return 'Timezone must be an IANA name like America/New_York.';
-  if (!(v.minConfidence >= 0 && v.minConfidence <= 100)) return 'Minimum confidence is a percent from 0 to 100.';
-  if (!Number.isInteger(v.maxAuto) || v.maxAuto < 0 || v.maxAuto > 20) return 'Max automatic replies is a whole number from 0 to 20.';
+  if (!(v.minConfidence >= 0 && v.minConfidence <= 100)) return 'How sure Echo must be is a percent from 0 to 100.';
+  if (!Number.isInteger(v.maxAuto) || v.maxAuto < 0 || v.maxAuto > 20) return 'Most automatic replies is a whole number from 0 to 20.';
   if (!isUrl(v.companyUrl) || !isUrl(v.calendarLink)) return 'Links must start with https://';
+  if (x?.assets.some((a) => (a.url || a.description) && !/^https?:\/\/\S+$/.test(a.url))) return 'Each approved link must start with https://';
   return '';
+}
+
+/** #/clients/<id>/replier: the page with its own Back (to where you came from) and the client's name on top. */
+export function ReplierPage({ clientId }: { clientId: string }) {
+  const back = replierBack();
+  return (
+    <>
+      <BackLink label={back.label} onClick={() => go(back.path)} />
+      <ReplierPanel clientId={clientId} />
+    </>
+  );
 }
 
 export default function ReplierPanel({ clientId }: { clientId: string }) {
@@ -49,133 +71,216 @@ export default function ReplierPanel({ clientId }: { clientId: string }) {
 
 function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
   const base = d.values;
+  const baseX = d.extras ?? null;
   const [v, setV] = useState<ReplierValues | null>(base);
+  const [x, setX] = useState<ReplierExtras | null>(baseX);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<ReplierChange[] | null>(null);
   const ro = !d.canEdit;
   const dirty = useMemo(() => (v && base ? (Object.keys(v) as (keyof ReplierValues)[]).filter((k) => JSON.stringify(v[k]) !== JSON.stringify(base[k])) : []), [v, base]);
-  const bad = v ? problem(v) : '';
-  const set = <K extends keyof ReplierValues>(k: K, x: ReplierValues[K]) => { setV((o) => (o ? { ...o, [k]: x } : o)); setSaved(null); };
+  const dirtyX = useMemo(() => (x && baseX ? (Object.keys(x) as (keyof ReplierExtras)[]).filter((k) => JSON.stringify(x[k]) !== JSON.stringify(baseX[k])) : []), [x, baseX]);
+  const count = dirty.length + (x && baseX ? Object.keys(x.categories).filter((t) => x.categories[t] !== baseX.categories[t]).length : 0) + dirtyX.filter((k) => k !== 'categories').length;
+  const bad = v ? problem(v, x) : '';
+  const set = <K extends keyof ReplierValues>(k: K, val: ReplierValues[K]) => { setV((o) => (o ? { ...o, [k]: val } : o)); setSaved(null); };
+  const setExtra = <K extends keyof ReplierExtras>(k: K, val: ReplierExtras[K]) => { setX((o) => (o ? { ...o, [k]: val } : o)); setSaved(null); };
 
   const save = async () => {
-    if (!v || !dirty.length || bad) return;
+    if (!v || !count || bad) return;
     setBusy(true); setError('');
     try {
-      const r = await api<{ changes: ReplierChange[] }>(`/clients/${encodeURIComponent(d.client.id)}/replier`, { body: { values: Object.fromEntries(dirty.map((k) => [k, v[k]])) } });
+      const r = await api<{ changes: ReplierChange[] }>(`/clients/${encodeURIComponent(d.client.id)}/replier`, {
+        body: { values: Object.fromEntries(dirty.map((k) => [k, v[k]])), ...(x && dirtyX.length ? { extras: Object.fromEntries(dirtyX.map((k) => [k, x[k]])) } : {}) },
+      });
       setSaved(r.changes); reload();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
 
-  // The settings check, under the setting it is about (saved values; it refreshes after Save).
   const checks = d.check ?? [];
-  const at = (k: keyof ReplierValues) => checks.filter((c) => CHECK_KEY[c.setting] === k);
-  const general = checks.filter((c) => !CHECK_KEY[c.setting] && c.setting !== 'Enabled');
-  const auto = v ? v.defaultMode !== 'Approval Required' : false;
+  const autoTypes = x ? Object.values(x.categories).filter((c) => c === 'auto').length : 0;
 
   return (
-    <div>
-      {d.mode && (
-        <Card className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
-          <div className="flex shrink-0 items-center gap-2"><span className="text-sm font-semibold text-fg">Right now</span><Pill tone={MODE_TONE[d.mode.mode] ?? 'plain'}>{d.mode.label}</Pill></div>
-          <div className="min-w-0 text-sm leading-snug text-fg-2">
-            <p>{d.mode.why}</p>
-            {d.mode.lines.length > 0 && <ul className="mt-1 space-y-0.5 text-muted">{d.mode.lines.map((l) => <li key={l}>{l}</li>)}</ul>}
+    <div className="mx-auto max-w-3xl">
+      <header className="mb-4">
+        <div className="text-xs font-semibold uppercase tracking-wide text-muted">AI replier settings</div>
+        <h1 className="mt-0.5 text-[24px] font-bold leading-tight tracking-tight text-fg" data-testid="replier-client">{d.client.name}</h1>
+        {d.mode && (
+          <div className="mt-2 flex flex-wrap items-start gap-2 text-sm text-fg-2">
+            <Pill tone={MODE_TONE[d.mode.mode] ?? 'plain'}>{d.mode.label}</Pill>
+            <span className="min-w-0 flex-1 leading-snug">{d.mode.why}</span>
           </div>
-        </Card>
-      )}
+        )}
+      </header>
       <NoteList notes={d.notes} />
-      {general.length > 0 && <CheckLines items={general} className="mt-3 rounded-xl border border-line bg-sunken px-4 py-3" />}
-      {ro && d.found && <div className="mt-3 flex items-center gap-2 rounded-xl bg-sunken px-4 py-3 text-sm text-fg-2"><Icon name="lock" size={15} className="text-muted" />Read only: only the owner changes these settings.</div>}
       {saved && <div role="status" className="mt-3 flex items-center gap-2 rounded-xl bg-good-soft px-4 py-3 text-sm font-medium text-good"><Icon name="check" size={15} />{saved.length ? `Saved ${saved.length} change${saved.length === 1 ? '' : 's'}. Echo uses them from the next draft.` : 'Nothing changed.'}</div>}
-      {!d.found || !v ? null : (
-        <div className="mt-4 grid gap-4 lg:grid-cols-2">
-          <Group title="Who answers" icon="inbox">
-            <Toggle label="AI replier on" help="Off: Echo writes nothing for this client." on={v.enabled} set={(x) => set('enabled', x)} ro={ro} />
-            <Select label="Who answers replies" help="Who writes back to this client's prospects." value={v.handoff} options={d.options.handoff} names={HANDOFF} set={(x) => set('handoff', x)} ro={ro} />
-          </Group>
 
-          <Group title="Sending" icon="send">
-            <Select label="Send mode" help="Whether a draft needs an OK before it goes out." value={v.defaultMode} options={d.options.defaultMode} names={MODE} set={(x) => set('defaultMode', x)} ro={ro} note={at('defaultMode')} />
+      {!d.found || !v || !x ? null : (
+        <div className="mt-4 space-y-4">
+          <Section title="AI replier" help="Whether Echo writes replies for this client, and who answers.">
+            <Toggle label={v.enabled ? 'On: Echo writes replies' : 'Off: Echo writes nothing'} on={v.enabled} set={(b) => set('enabled', b)} ro={ro} />
+            <Select label="Who answers" help="Who writes back to this client's prospects." value={v.handoff} options={d.options.handoff} names={HANDOFF} set={(s) => set('handoff', s)} ro={ro} />
+          </Section>
+
+          <Section title="What Echo does with each reply" help="Auto-send goes out by itself. Draft waits for Josh or Alex. Skip gets no reply.">
+            <ul className="divide-y divide-line" data-testid="reply-types">
+              {d.options.replyTypes.map((t) => (
+                <li key={t} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                  <div className="min-w-0"><div className="text-[15px] font-semibold text-fg">{t}</div><div className="text-xs text-muted">{TYPE_HELP[t] ?? ''}</div></div>
+                  <Segmented label={t} value={x.categories[t] ?? 'draft'} set={(c) => setExtra('categories', { ...x.categories, [t]: c })} ro={ro} />
+                </li>
+              ))}
+            </ul>
+            <div className="grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
+              <Num label="Auto-send only when Echo is this sure (%)" help="Under this, an auto-send reply waits for an OK." value={v.minConfidence} min={0} max={100} step={1} set={(n) => set('minConfidence', n)} ro={ro} note={checks.filter((c) => c.setting === 'Minimum confidence')} />
+              <Num label="Most automatic replies per conversation" help="After this, a person answers. 0 = never by itself." value={v.maxAuto} min={0} max={20} step={1} set={(n) => set('maxAuto', n)} ro={ro} note={checks.filter((c) => c.setting === 'Max automatic replies')} />
+            </div>
+            {autoTypes > 0 && d.mode && d.mode.mode !== 'auto' && <p className="text-xs text-muted">Note: {d.mode.lines.find((l) => /SEAN_AUTO_SEND/.test(l)) ? 'automatic sending is off on the engine, so these wait for an OK for now.' : 'replies send by themselves only once the reply sender is live.'}</p>}
+          </Section>
+
+          <Section title="Voice" help="How the replies sound and who they come from.">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Num label="How sure Echo must be (%)" help={v.defaultMode === 'Auto High Confidence' ? 'Under this, the draft waits for an OK.' : 'Only used when it sends when sure.'} value={v.minConfidence} min={0} max={100} step={0.5} set={(x) => set('minConfidence', x)} ro={ro} note={at('minConfidence')} />
-              <Num label="Most automatic replies" help={auto ? 'Per conversation; then a person answers.' : 'Only used when it sends by itself.'} value={v.maxAuto} min={0} max={20} step={1} set={(x) => set('maxAuto', x)} ro={ro} note={at('maxAuto')} />
+              <Select label="Tone" value={v.tone} options={['', ...d.options.tone]} names={{ '': 'Echo\'s usual' }} set={(s) => set('tone', s)} ro={ro} />
+              <Select label="Length" value={v.length} options={['', ...d.options.length]} names={{ '': 'Echo\'s usual', 'Very Brief': 'Very brief (1-2 lines)', Brief: 'Brief (under 60 words)', Standard: 'Standard (under 120 words)' }} set={(s) => set('length', s)} ro={ro} />
+              <Text label="Writes as: first name" value={v.firstName} max={60} set={(s) => set('firstName', s)} ro={ro} />
+              <Text label="Last name (optional)" value={v.lastName} max={60} set={(s) => set('lastName', s)} ro={ro} />
+              <Text label="Company name" value={v.companyName} max={120} set={(s) => set('companyName', s)} ro={ro} />
+              <Text label="Company website" value={v.companyUrl} max={300} type="url" set={(s) => set('companyUrl', s)} ro={ro} />
             </div>
-            <Checks label="Always wait for a person" help="These reply types wait for an OK, whatever the send mode." all={d.options.replyTypes} value={v.alwaysReview} set={(x) => set('alwaysReview', x)} ro={ro} note={at('alwaysReview')} />
-            <Select label="Out-of-office replies" help="A short “no rush” note when someone is away." value={v.oooMode} options={d.options.oooMode} names={OOO} set={(x) => set('oooMode', x)} ro={ro} note={at('oooMode')} />
-            {d.summaries && <ReadOnly label="Copies on each reply (set in Airtable)" lines={[d.summaries.copies]} />}
-          </Group>
+          </Section>
 
-          <Group title="Which replies Echo answers" icon="layers">
-            <Checks label="Reply types Echo answers" help="Only ticked types get a draft. None ticked = all, except out-of-office and not interested." all={d.options.replyTypes} value={v.replyTypes} set={(x) => set('replyTypes', x)} ro={ro} note={at('replyTypes')} />
-            <Toggle label="Courtesy reply to “not interested”" help="One short, polite answer. Off: no reply." on={v.nudge} set={(x) => set('nudge', x)} ro={ro} note={at('nudge')} />
-            <ReadOnly label="Per-type rules (set in Airtable)" lines={d.summaries?.routing ?? []} />
-          </Group>
+          <CalendarGroup d={d} v={v} set={(s) => set('calendarLink', s)} ro={ro} note={checks.filter((c) => c.setting === 'Booking link')} />
 
-          <Group title="How replies read" icon="pen">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Select label="Tone" help="How Echo sounds." value={v.tone} options={['', ...d.options.tone]} names={{ '': 'Not set (Echo\'s usual)' }} set={(x) => set('tone', x)} ro={ro} note={at('tone')} />
-              <Select label="Length" help="How long a reply is." value={v.length} options={['', ...d.options.length]} names={{ '': 'Not set (Echo\'s usual)', 'Very Brief': 'Very brief (1-2 lines)', Brief: 'Brief (under 60 words)', Standard: 'Standard (under 120 words)' }} set={(x) => set('length', x)} ro={ro} note={at('length')} />
-              <Text label="Signs as: first name" help="The name each reply is signed with." value={v.firstName} max={60} set={(x) => set('firstName', x)} ro={ro} note={at('firstName')} />
-              <Text label="Last name" help="Optional." value={v.lastName} max={60} set={(x) => set('lastName', x)} ro={ro} />
-              <Text label="Company name" help="Whose company Echo writes for." value={v.companyName} max={120} set={(x) => set('companyName', x)} ro={ro} note={at('companyName')} />
-              <Text label="Company website" help="Given to Echo with the company name." value={v.companyUrl} max={300} type="url" set={(x) => set('companyUrl', x)} ro={ro} note={at('companyUrl')} />
+          <Section title="Knowledge" help="What Echo knows about this client. It follows these over its usual style and never invents facts.">
+            <Area label="Instructions and FAQ" help="What they sell, prices Echo may quote, answers to common questions, what never to say." value={v.context} max={10000} set={(s) => set('context', s)} ro={ro} />
+            <Assets value={x.assets} set={(a) => setExtra('assets', a)} ro={ro} />
+          </Section>
+
+          <Section title="Example replies" help="Optional. Echo starts from these for that reply type and fills them in from the thread.">
+            <Examples types={d.options.replyTypes} value={x.templates} set={(t) => setExtra('templates', t)} ro={ro} />
+          </Section>
+
+          <details className="group rounded-2xl border border-line bg-surface" data-testid="advanced">
+            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-5 text-[15px] font-semibold text-fg">Advanced<Icon name="chevronDown" size={16} className="text-muted transition group-open:rotate-180" /></summary>
+            <div className="space-y-4 border-t border-line px-5 py-4">
+              <Select label="Default for types not set above" help="Only used by reply types an older setting left without a choice." value={v.defaultMode} options={d.options.defaultMode} names={MODE} set={(s) => set('defaultMode', s)} ro={ro} />
+              <div>
+                <Label>Office hours for automatic replies</Label>
+                <p className="mt-0.5 text-xs text-muted">Auto-send waits for these. A reply you approve goes out at once.</p>
+                <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                  <Text label="Time zone" value={v.timezone} max={60} list="hq-tz" set={(s) => set('timezone', s)} ro={ro} />
+                  <Text label="Starts" value={v.officeStart} max={5} type="time" set={(s) => set('officeStart', s)} ro={ro} />
+                  <Text label="Ends" value={v.officeEnd} max={5} type="time" set={(s) => set('officeEnd', s)} ro={ro} />
+                </div>
+                <datalist id="hq-tz">{TZS.map((z) => <option key={z} value={z} />)}</datalist>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <Toggle label="Skip weekends" on={v.noWeekends} set={(b) => set('noWeekends', b)} ro={ro} />
+                  <Toggle label="Skip US holidays" on={v.noHolidays} set={(b) => set('noHolidays', b)} ro={ro} />
+                </div>
+              </div>
+              <Area label="Follow-up instructions" help="Extra rules for follow-up emails only." value={v.followupInstructions} max={4000} set={(s) => set('followupInstructions', s)} ro={ro} />
+              {d.summaries && <ReadOnly label="Set in Airtable (read only)" lines={[`Follow-ups: ${d.summaries.plan}`, `Copies: ${d.summaries.copies}`, d.summaries.goal ? `Goal: ${d.summaries.goal}` : '', d.summaries.language && d.summaries.language !== 'English' ? `Language: ${d.summaries.language}` : ''].filter(Boolean)} />}
+              {checks.length > 0 && <div><Label>Settings check</Label><CheckLines items={checks} className="mt-1.5" /></div>}
+              <History d={d} />
             </div>
-            <Area label="Instructions for this client" help="What they sell, what not to say. Echo follows these over its usual style." value={v.context} max={10000} set={(x) => set('context', x)} ro={ro} note={at('context')} />
-            {d.summaries && <ReadOnly label="Also used (set in Airtable)" lines={[d.summaries.goal ? `Goal: ${d.summaries.goal}` : 'Goal: not set', `Templates: ${d.summaries.templates.length ? d.summaries.templates.join(', ') : 'none'}`, `Approved links Echo may share: ${d.summaries.assets}`]} />}
-          </Group>
-
-          <Group title="Office hours" icon="clock">
-            <p className="-mt-1 text-xs text-muted">Only replies that send by themselves wait for these. A reply you approve goes out at once.</p>
-            <Text label="Time zone" help="The client's own, e.g. America/New_York." value={v.timezone} max={60} list="hq-tz" set={(x) => set('timezone', x)} ro={ro} note={at('timezone')} />
-            <datalist id="hq-tz">{TZS.map((z) => <option key={z} value={z} />)}</datalist>
-            <div className="grid grid-cols-2 gap-3">
-              <Text label="Starts" help="First time it may send." value={v.officeStart} max={5} type="time" set={(x) => set('officeStart', x)} ro={ro} note={at('officeStart')} />
-              <Text label="Ends" help="Last time it may send." value={v.officeEnd} max={5} type="time" set={(x) => set('officeEnd', x)} ro={ro} note={at('officeEnd')} />
-            </div>
-            <Toggle label="Skip weekends" help="Nothing sends by itself on Saturday or Sunday." on={v.noWeekends} set={(x) => set('noWeekends', x)} ro={ro} />
-            <Toggle label="Skip US holidays" help="Nothing sends by itself on a US federal holiday." on={v.noHolidays} set={(x) => set('noHolidays', x)} ro={ro} />
-          </Group>
-
-          <Group title="Follow-ups" icon="history">
-            {d.summaries && <ReadOnly label="Plan (set in Airtable)" lines={[d.summaries.plan]} />}
-            <Area label="Follow-up instructions" help="Extra rules for follow-up emails only." value={v.followupInstructions} max={4000} set={(x) => set('followupInstructions', x)} ro={ro} />
-          </Group>
-
-          <CalendarGroup d={d} v={v} set={(x) => set('calendarLink', x)} ro={ro} note={at('calendarLink')} />
+          </details>
         </div>
       )}
 
       {error && <div className="mt-4"><ErrorBox error={error} /></div>}
-      {!ro && dirty.length > 0 && (
+      {!ro && count > 0 && (
         <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
           {bad && <div className="mb-2 text-sm font-medium text-bad">{bad}</div>}
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-sm text-fg-2"><span className="font-semibold">{dirty.length} change{dirty.length === 1 ? '' : 's'}</span> · not saved</span>
-            <Button onClick={() => { setV(base); setError(''); }} icon="undo">Undo</Button>
+            <span className="min-w-0 flex-1 truncate text-sm text-fg-2"><span className="font-semibold">{count} change{count === 1 ? '' : 's'}</span> · not saved</span>
+            <Button onClick={() => { setV(base); setX(baseX); setError(''); }} icon="undo">Undo</Button>
             <Button tone="accent" disabled={busy || !!bad} onClick={() => void save()} icon="check">{busy ? 'Saving…' : 'Save'}</Button>
           </div>
         </div>
       )}
+      {ro && d.found && <p className="mt-4 flex items-center gap-2 text-xs text-muted"><Icon name="lock" size={13} />Read only.</p>}
+    </div>
+  );
+}
 
-      <section className="mt-6">
-        <SectionHeader title="Changes" icon="activity" right={<span className="text-xs text-muted">who · when · what</span>} />
-        <Card className="p-0">
-          {d.history.length ? (
-            <ul className="divide-y divide-line">
-              {d.history.map((h, i) => (
-                <li key={i} className="px-5 py-3 text-sm">
-                  <div className="text-xs text-muted"><span className="font-semibold text-fg-2">{h.by}</span> · {timeAgo(h.at)} · {h.action === 'save' ? 'saved' : 'asked for a calendar link'}</div>
-                  {Array.isArray(h.changes)
-                    ? <ul className="mt-1 space-y-0.5">{h.changes.map((c) => <li key={c.field} className="break-words text-fg-2"><span className="font-medium text-fg">{c.field}</span>: {show(c.from)} → {show(c.to)}</li>)}</ul>
-                    : <div className="mt-1 text-fg-2">{h.changes.provider} · {h.changes.email}</div>}
-                </li>
-              ))}
-            </ul>
-          ) : <div className="px-5 py-4 text-sm text-muted">No changes from HQ yet.{d.lastUpdated ? ` Last updated in Airtable ${timeAgo(d.lastUpdated)}.` : ''}</div>}
-        </Card>
-      </section>
-      {d.found && <p className="mt-4 text-xs text-muted">Airtable: Dulcy Reply Agent Settings · {d.workspaceName || d.workspaceRecordId}</p>}
+/** Auto-send / Draft / Skip for one reply type: big tap targets, one tap. */
+function Segmented({ label, value, set, ro }: { label: string; value: ReplyCategory; set: (c: ReplyCategory) => void; ro: boolean }) {
+  return (
+    <div role="radiogroup" aria-label={`${label}: what Echo does`} className="grid w-full shrink-0 grid-cols-3 rounded-xl border border-line bg-sunken p-0.5 sm:w-auto">
+      {CATS.map((c) => {
+        const on = value === c.key;
+        return (
+          <button key={c.key} type="button" role="radio" aria-checked={on} disabled={ro} onClick={() => set(c.key)} title={c.label}
+            className={cx('min-h-10 rounded-[10px] px-3 text-sm font-semibold transition disabled:cursor-default',
+              on ? (c.key === 'auto' ? 'bg-good-soft text-good shadow-card' : c.key === 'skip' ? 'bg-surface text-muted shadow-card' : 'bg-surface text-accent-ink shadow-card') : 'text-fg-2 hover:text-fg')}>
+            <span className="sm:hidden">{c.short}</span><span className="hidden sm:inline">{c.key === 'draft' ? 'Draft' : c.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Assets({ value, set, ro }: { value: ReplierExtras['assets']; set: (a: ReplierExtras['assets']) => void; ro: boolean }) {
+  const rows = value.length ? value : [];
+  return (
+    <div>
+      <Label>Approved links Echo may share</Label>
+      <p className="mt-0.5 text-xs text-muted">Only these links count as approved (case studies, videos, pricing page). Echo never makes one up.</p>
+      <ul className="mt-2 space-y-2">
+        {rows.map((a, i) => (
+          <li key={i} className="grid gap-2 sm:grid-cols-[1fr_1.4fr_auto]">
+            <input aria-label="What it is" value={a.description} disabled={ro} maxLength={200} placeholder="What it is, e.g. Case study" onChange={(e) => set(rows.map((r, j) => (j === i ? { ...r, description: e.target.value } : r)))} className={inputCls} />
+            <input aria-label="Link" type="url" value={a.url} disabled={ro} maxLength={500} placeholder="https://" onChange={(e) => set(rows.map((r, j) => (j === i ? { ...r, url: e.target.value } : r)))} className={inputCls} />
+            {!ro && <Button icon="x" onClick={() => set(rows.filter((_, j) => j !== i))} className="min-h-11">Remove</Button>}
+          </li>
+        ))}
+      </ul>
+      {!rows.length && <p className="mt-2 text-sm text-muted">No approved links yet.</p>}
+      {!ro && <Button icon="plus" className="mt-2" onClick={() => set([...rows, { description: '', url: '' }])}>Add a link</Button>}
+    </div>
+  );
+}
+
+function Examples({ types, value, set, ro }: { types: string[]; value: Record<string, string>; set: (t: Record<string, string>) => void; ro: boolean }) {
+  const [adding, setAdding] = useState('');
+  const shown = types.filter((t) => t in value);
+  const free = types.filter((t) => !(t in value));
+  return (
+    <div className="space-y-3">
+      {shown.map((t) => (
+        <Area key={t} label={t} value={value[t]} max={3000} set={(s) => set({ ...value, [t]: s })} ro={ro}
+          extra={!ro ? <button type="button" onClick={() => { const n = { ...value }; delete n[t]; set(n); }} className="text-xs font-semibold text-muted hover:text-bad">Remove</button> : undefined} />
+      ))}
+      {!shown.length && <p className="text-sm text-muted">No example replies yet.</p>}
+      {!ro && free.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Reply type for a new example" value={adding} onChange={(e) => setAdding(e.target.value)} className={cx(inputCls, 'w-auto')}>
+            <option value="">Choose a reply type…</option>
+            {free.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+          <Button icon="plus" disabled={!adding} onClick={() => { set({ ...value, [adding]: '' }); setAdding(''); }}>Add example</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function History({ d }: { d: ReplierDetail }) {
+  return (
+    <div>
+      <Label>Changes</Label>
+      {d.history.length ? (
+        <ul className="mt-1.5 divide-y divide-line rounded-xl border border-line">
+          {d.history.map((h, i) => (
+            <li key={i} className="px-4 py-2.5 text-sm">
+              <div className="text-xs text-muted"><span className="font-semibold text-fg-2">{h.by}</span> · {timeAgo(h.at)} · {h.action === 'save' ? 'saved' : 'asked for a calendar link'}</div>
+              {Array.isArray(h.changes)
+                ? <ul className="mt-1 space-y-0.5">{h.changes.map((c) => <li key={c.field} className="break-words text-fg-2"><span className="font-medium text-fg">{c.field}</span>: {show(c.from)} → {show(c.to)}</li>)}</ul>
+                : <div className="mt-1 text-fg-2">{h.changes.provider} · {h.changes.email}</div>}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="mt-1 text-sm text-muted">No changes from HQ yet.{d.lastUpdated ? ` Last updated in Airtable ${timeAgo(d.lastUpdated)}.` : ''}</p>}
     </div>
   );
 }
@@ -196,7 +301,7 @@ function CalendarGroup({ d, v, set, ro, note }: { d: ReplierDetail; v: ReplierVa
   };
   const mail = link ? `mailto:${encodeURIComponent(link.email)}?subject=${encodeURIComponent('Connect your calendar')}&body=${encodeURIComponent(`Hi,\n\nConnect your calendar so we can offer your prospects two real times: ${link.url}\n\nIt reads your free times and books only the meetings your prospects agree to; it never changes other events. The link works once and expires ${new Date(link.expiresAt).toLocaleDateString()}.\n\nAlex`)}` : '';
   return (
-    <Group title="Calendar" icon="clock">
+    <Section title="Booking" help="How prospects book a call: two real times from the client's calendar, else the booking link.">
       {c && (
         <div className="flex flex-wrap items-center gap-1.5 text-sm">
           <Pill tone={connected ? 'good' : 'warn'} icon={connected ? 'check' : 'alert'}>{connected ? 'Connected' : 'Not connected'}</Pill>
@@ -205,9 +310,10 @@ function CalendarGroup({ d, v, set, ro, note }: { d: ReplierDetail; v: ReplierVa
           {c.linksOff && <Pill>Links off</Pill>}
         </div>
       )}
-      <Text label="Booking link (last resort)" help="Used only when no open time can be read, or they ask for a link." value={v.calendarLink} max={500} type="url" set={set} ro={ro} note={note} />
+      <Text label="Booking link" help="Used when no open time can be read from the calendar, or they ask for a link." value={v.calendarLink} max={500} type="url" set={set} ro={ro} note={note} />
       <div className="rounded-xl border border-line bg-sunken p-3.5">
         <Label>Connect the client's calendar</Label>
+        {!d.invite.ready && d.invite.why === 'Only the owner can ask for a calendar link' && <p className="mt-1 text-xs text-muted">Alex sends the connect link.</p>}
         <div className="mt-2 grid gap-2 sm:grid-cols-[auto_1fr]">
           <select aria-label="Calendar provider" value={provider} onChange={(e) => setProvider(e.target.value as CalendarProvider)} disabled={!d.invite.ready}
             className="min-h-11 rounded-xl border border-line bg-surface px-3 text-[15px] text-fg disabled:opacity-60">
@@ -232,17 +338,17 @@ function CalendarGroup({ d, v, set, ro, note }: { d: ReplierDetail; v: ReplierVa
         )}
       </div>
       {c && !connected && <p className="text-xs text-muted">Status from Airtable: {c.status}{c.jsonStatus ? ` (${c.jsonStatus})` : ''}.</p>}
-    </Group>
+    </Section>
   );
 }
 
 // ---------- Small form parts ----------
-function Group({ title, icon, children }: { title: string; icon: string; children: ReactNode }) {
+function Section({ title, help, children }: { title: string; help?: string; children: ReactNode }) {
   return (
-    <section className="min-w-0">
-      <SectionHeader title={title} icon={icon} />
-      <Card className="space-y-4">{children}</Card>
-    </section>
+    <Card className="min-w-0 space-y-4">
+      <div><h2 className="text-[17px] font-semibold tracking-tight text-fg">{title}</h2>{help && <p className="mt-0.5 text-sm text-muted">{help}</p>}</div>
+      {children}
+    </Card>
   );
 }
 const LEVEL: Record<CheckItem['level'], { word: string; cls: string }> = {
@@ -257,10 +363,10 @@ function CheckLines({ items, className }: { items?: CheckItem[]; className?: str
     </ul>
   );
 }
-function Field({ label, help, children, htmlFor, note }: { label: string; help?: string; children: ReactNode; htmlFor?: string; note?: CheckItem[] }) {
+function Field({ label, help, children, htmlFor, note, extra }: { label: string; help?: string; children: ReactNode; htmlFor?: string; note?: CheckItem[]; extra?: ReactNode }) {
   return (
     <div className="min-w-0">
-      <label htmlFor={htmlFor} className="block text-sm font-semibold text-fg">{label}</label>
+      <div className="flex items-center justify-between gap-2"><label htmlFor={htmlFor} className="block text-sm font-semibold text-fg">{label}</label>{extra}</div>
       {help && <div className="mt-0.5 text-xs text-muted">{help}</div>}
       <div className="mt-1.5">{children}</div>
       <CheckLines items={note} className="mt-1.5" />
@@ -275,10 +381,10 @@ function Text({ label, help, value, set, ro, max, type = 'text', list, note }: B
   const id = useId();
   return <Field label={label} help={help} htmlFor={id} note={note}><input id={id} type={type} list={list} value={value} maxLength={max} disabled={ro} onChange={(e) => set(e.target.value)} className={inputCls} /></Field>;
 }
-function Area({ label, help, value, set, ro, max, note }: Base & { value: string; set: (x: string) => void; max: number }) {
+function Area({ label, help, value, set, ro, max, note, extra }: Base & { value: string; set: (x: string) => void; max: number; extra?: ReactNode }) {
   const id = useId();
   return (
-    <Field label={label} help={help} htmlFor={id} note={note}>
+    <Field label={label} help={help} htmlFor={id} note={note} extra={extra}>
       <textarea id={id} value={value} maxLength={max} disabled={ro} onChange={(e) => set(e.target.value)} rows={Math.min(12, Math.max(4, value.split('\n').length + 1))} className={cx(inputCls, 'resize-y py-2.5 leading-relaxed')} />
       <div className="mt-1 text-right text-[11px] text-faint tabular">{value.length.toLocaleString()} / {max.toLocaleString()}</div>
     </Field>
@@ -298,7 +404,7 @@ function Select({ label, help, value, options, names, set, ro, note }: Base & { 
     </Field>
   );
 }
-function Toggle({ label, help, on, set, ro, note }: Base & { on: boolean; set: (x: boolean) => void }) {
+function Toggle({ label, help, on, set, ro, note }: Omit<Base, 'ro'> & { ro: boolean; on: boolean; set: (x: boolean) => void }) {
   return (
     <div className="min-w-0">
       <button type="button" role="switch" aria-checked={on} disabled={ro} onClick={() => set(!on)} className="flex min-h-10 w-full items-start gap-3 rounded-xl text-left disabled:cursor-default sm:min-h-0">
@@ -307,19 +413,6 @@ function Toggle({ label, help, on, set, ro, note }: Base & { on: boolean; set: (
       </button>
       <CheckLines items={note} className="mt-1.5 pl-[52px]" />
     </div>
-  );
-}
-function Checks({ label, help, all, value, set, ro, note }: Base & { all: string[]; value: string[]; set: (x: string[]) => void }) {
-  return (
-    <Field label={label} help={help} note={note}>
-      <div className="flex flex-wrap gap-1.5">
-        {all.map((t) => {
-          const on = value.includes(t);
-          return <button key={t} type="button" aria-pressed={on} disabled={ro} onClick={() => set(on ? value.filter((x) => x !== t) : [...value, t])}
-            className={cx('inline-flex min-h-9 items-center gap-1 rounded-full border px-3 text-sm font-medium transition disabled:cursor-default', on ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface text-fg-2 hover:bg-hover', ro && 'opacity-80')}>{on && <Icon name="check" size={13} strokeWidth={2.4} />}{t}</button>;
-        })}
-      </div>
-    </Field>
   );
 }
 function ReadOnly({ label, lines }: { label: string; lines: string[] }) {

@@ -7,6 +7,7 @@ import type { AppliedSettings, DraftVersion, InboxCategory, InboxRow, InboxThrea
 import { nyDateTime } from '../../dates';
 import { Avatar, Button, Card, cx, go, Icon, Pill, timeAgo } from '../../ui';
 import { diffWords } from './draftTools';
+import { openReplier } from '../../replierNav';
 
 export const INBOX_FACE = 'Echo';
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -169,7 +170,7 @@ export function RulesLine({ s, owner }: { s?: AppliedSettings; owner: boolean })
       <Icon name="wrench" size={15} className="text-muted" />
       <span className="font-medium text-fg-2">{s.clientName ? `${s.clientName} rules:` : 'Rules:'}</span>
       <span className="min-w-0 text-fg-2">{s.rulesLine}</span>
-      {s.clientId && <button onClick={() => go(`clients/${s.clientId}/replier`)} className="inline-flex min-h-9 items-center rounded-lg px-1.5 text-sm font-medium text-accent-ink underline-offset-2 hover:underline">{owner ? 'Edit' : 'See all'}</button>}
+      {s.clientId && <button onClick={() => openReplier(s.clientId)} className="inline-flex min-h-9 items-center rounded-lg px-1.5 text-sm font-medium text-accent-ink underline-offset-2 hover:underline">Edit</button>}
     </div>
   );
 }
@@ -290,7 +291,7 @@ export function SettingsCard({ s, owner }: { s?: AppliedSettings; owner: boolean
         </dl>
       )}
       {m?.lines?.length ? <p className="mt-2 text-xs text-muted">{m.lines.join(' ')}</p> : null}
-      {s.clientId && <Button icon="wrench" onClick={() => go(`clients/${s.clientId}/replier`)} className="mt-3 min-h-10 px-3 text-sm">{owner ? `Edit ${s.clientName || 'client'} settings` : 'See all settings'}</Button>}
+      {s.clientId && <Button icon="wrench" onClick={() => openReplier(s.clientId)} className="mt-3 min-h-10 px-3 text-sm">{`Edit ${s.clientName || 'client'} settings`}</Button>}
     </Card>
   );
 }
