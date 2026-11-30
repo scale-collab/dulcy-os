@@ -8,7 +8,7 @@
 //     add up (every thread in exactly one status), the Unsorted bucket ("needs a home"), and each
 //     thread with the full conversation, who sent what, every draft version, the approval trail and
 //     the client's AI replier settings that applied.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, viewingAsMember, type EchoLive, type InboxFilter, type InboxList, type InboxRow, type InboxThread, type InboxWhen, type LinkDraftRow, type LinkDraftsReport, type Note, type RedoResult, type ThreadMsg, type User } from '../api';
 import { slashDate, nyDateTime } from '../dates';
 import { ClientPicker } from '../clientPicker';
@@ -96,7 +96,7 @@ export default function Inbox({ tab, client, user }: { tab?: string; client?: st
   if (mode === 'queue') {
     return (
       <div>
-        <PageTitle title="Inbox" kicker="One at a time · biggest first" sub="Read what happened, check Echo's reply, then Send, Edit or Skip." right={<ModeSwitch mode="queue" />} />
+        <InboxHeader mode="queue" kicker="One at a time · biggest first" sub="Read what happened, check Echo's reply, then Send, Edit or Skip." />
         <DesktopAlertsBanner />
         <Queue />
       </div>
@@ -153,9 +153,9 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
     ...d.clients.filter((c) => c.key === '_none').map((c) => ({ key: '_none', name: 'No client (needs a home)', count: c.count })),
   ] : [];
   const header = fixedClient ? null : (
-    <PageTitle title="Inbox" kicker={d ? `${needs} need${needs === 1 ? 's' : ''} a reply · ${d.counts.approve} with a draft ready` : 'Every reply, every client'}
+    <InboxHeader mode="full" kicker={d ? `${needs} need${needs === 1 ? 's' : ''} a reply · ${d.counts.approve} with a draft ready` : 'Every reply, every client'}
       sub="Every conversation, every client. Echo drafts every answer; you send, edit or skip."
-      right={<div className="flex flex-wrap items-center gap-2"><ModeSwitch mode="full" />{d && <ReplierLinks clients={d.replierClients} current={here} />}</div>} />
+      replier={d ? { clients: d.replierClients, current: here } : undefined} />
   );
   return (
     <div>
@@ -263,6 +263,31 @@ function CountsLine({ d, onUnsorted, onNoDraft }: { d: InboxList; onUnsorted: ()
           {d.tab !== 'unsorted' && <Button onClick={onUnsorted} icon="folder" className="min-h-10 shrink-0 px-3 text-sm">Show them</Button>}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * One header for both Inbox views (Alex 2026-11-30: "the layout of the menu changes on screen size"):
+ * title, then the view switch and Replier settings on their own row, in the same place on every screen.
+ * The one-at-a-time view reads the replier client list itself (a light page-1 read of the inbox).
+ */
+function InboxHeader({ mode, kicker, sub, replier }: { mode: Mode; kicker: ReactNode; sub: ReactNode; replier?: { clients: InboxList['replierClients']; current?: { name: string; wsRec: string } } }) {
+  const [own, setOwn] = useState<InboxList['replierClients'] | null>(null);
+  useEffect(() => {
+    if (replier || mode !== 'queue') return;
+    let live = true;
+    api<InboxList>('/inbox?tab=all&page=1').then((x) => { if (live) setOwn(x.replierClients); }).catch(() => { /* the button just stays hidden */ });
+    return () => { live = false; };
+  }, [mode, replier]);
+  const r = replier ?? (own ? { clients: own } : undefined);
+  return (
+    <div className="mb-6">
+      <PageTitle title="Inbox" kicker={kicker} sub={sub} />
+      <div className="-mt-3 flex flex-wrap items-center gap-2">
+        <ModeSwitch mode={mode} />
+        {r && <ReplierLinks clients={r.clients} current={r.current} />}
+      </div>
     </div>
   );
 }
