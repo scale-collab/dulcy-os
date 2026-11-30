@@ -13,6 +13,7 @@ import {
   MONEY_GOOGLE_ERROR, OAUTH_COOKIE, PORTAL_WAITING, SESSION_COOKIE, VIEW_HEADER, cookie, normEmail, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, type HqUser,
 } from './auth.js';
 import { fixIt } from './fixIt.js';
+import { taskWaitsSoon, tasksForDecision } from './taskWaits.js';
 import { recentFires } from '../agents/fire.js';
 import { hqNotifyPrefs, portalNotifyPrefs } from './clientNotifyRoutes.js';
 import { getPrefs } from './clientNotifyPrefs.js';
@@ -706,13 +707,16 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
         const r = await decide(needAt(), m[1], b.verdict, user.name, { canSeeMoney: owner, editedText: typeof b.text === 'string' ? b.text : undefined });
         let task: unknown;
-        if (!r.error && r.todo) {
+        // A card the task sync made for existing tasks (2026-11-30): those tasks move on (taskWaits.ts), no second task.
+        const linked = !r.error && r.todo ? await tasksForDecision(db, m[1]) : [];
+        if (!r.error && r.todo && !linked.length) {
           // The Agreed line from chat (and that chat as background) goes first; none = exactly as before (cardChat.ts).
           const h = await chatHandoff(db, m[1]);
           task = (await fixIt(db, user, r.todo, { cfg, how: 'approved', fireKey: `decision:${m[1]}`, ...(h ? { handoff: handoffText(h) } : {}) })).task; // approve = the agent does it
         }
         json(res, r.status, r.error ? { error: r.error, ...(r.placeholders ? { placeholders: r.placeholders } : {}) } : { ok: true, status: r.result, ...(task ? { task } : {}) });
         if (!r.error) await hqInstant(db, cfg, 'decision'); // the approved action starts now, not on the next poll
+        if (!r.error) taskWaitsSoon(db, cfg, at ?? null); // the tasks waiting on this card move on now
         return true;
       }
 

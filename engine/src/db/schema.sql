@@ -1491,4 +1491,27 @@ CREATE TABLE IF NOT EXISTS hq_watch_state (
   last_ok_at    TIMESTAMPTZ,
   last_error    TEXT NOT NULL DEFAULT '',
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+-- "Waiting on you" means a real card (Alex 2026-11-30: "why do these say waiting on me when there is nothing waiting
+-- on me"). hq/taskWaits.ts: a task shows Waiting on you only with a live open Decision (decision_rec) or HQ To-do
+-- (hq_asks dedupe_key task:<id>). Anything else it waits on is said honestly: waiting_on = deploy | agent | other |
+-- no_worker, waiting_label = the words HQ shows ("Waiting on deploy", "Waiting on Riley", "No worker for this agent
+-- yet"), wait_since = since when (a deploy wait ends when the engine runs a commit first seen after it).
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS waiting_on TEXT;
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS waiting_label TEXT;
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS wait_since TIMESTAMPTZ;
+ALTER TABLE hq_agent_tasks DROP CONSTRAINT IF EXISTS hq_agent_tasks_waiting_on_check;
+ALTER TABLE hq_agent_tasks ADD CONSTRAINT hq_agent_tasks_waiting_on_check CHECK (waiting_on IS NULL OR waiting_on IN ('deploy','agent','other','no_worker','failed'));
+-- The agent's own estimate (its update link: eta_minutes); the bar's percentage comes only from real steps (2026-11-30).
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS eta_at TIMESTAMPTZ;
+-- The commits this engine has run, and when each was first seen (a deploy = a new row).
+CREATE TABLE IF NOT EXISTS engine_commits (
+  commit_sha    TEXT PRIMARY KEY,
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The cards the task sync made for Alex (one per key, never twice): task:<id>:<note hash>, won:<task ids>.
+CREATE TABLE IF NOT EXISTS hq_task_cards (
+  card_key     TEXT PRIMARY KEY,
+  decision_rec TEXT NOT NULL,
+  task_ids     BIGINT[] NOT NULL DEFAULT '{}',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );

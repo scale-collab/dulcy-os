@@ -8,6 +8,12 @@
 //   • the estimate is the agent's own history: the median time (started → done) of its done tasks of
 //     the same kind (the task key's prefix before the first ':', e.g. "fixit", "plan") in the last 90
 //     days; else of all its done tasks; at least 3 of them, otherwise "No estimate yet".
+// 2026-11-30 (Alex: "I want to know the percentage, how close it is to being completed and the estimated times ...
+// every single task has no estimates"; RULES.md 2026-11-30): the percentage is shown, but only from real steps
+// (step of total: a share of counted steps, never a guess; a stage-only task shows none until it posts steps).
+// Every task gets an estimate, best source first: the agent's own stated time (its update link, eta_minutes), the
+// pace of its real steps (time so far / steps done x total), the agent's history (above), else a first estimate for
+// the task's kind (DEFAULT_ETA_MS, said as "First estimate"). "No estimate yet" only in a task's first minutes.
 // Everything here is pure except etaStats (one grouped query for the whole list).
 import type { Db } from '../db/pool.js';
 import type { TaskStatus } from './agentTasks.js';
@@ -16,14 +22,19 @@ export const ETA_MIN_SAMPLES = 3;
 export const ETA_WINDOW_DAYS = 90;
 export const MAX_STEPS = 50;
 export const LABEL_MAX = 80;
+/** A first estimate per kind of task, used only until the agent states one, posts steps or has history. */
+export const DEFAULT_ETA_MS: Record<string, number> = { fixit: 2 * 3_600_000, bounce: 2 * 3_600_000, ramp: 24 * 3_600_000, plan: 5 * 86_400_000, rest: 3 * 86_400_000 };
+export const DEFAULT_ETA_OTHER_MS = 4 * 3_600_000;
+/** "No estimate yet" only this long after the work started. */
+export const NO_ESTIMATE_GRACE_MS = 5 * 60_000;
 const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 const NY = 'America/New_York';
 
 export interface TaskSteps { step: number; total: number; label: string }
 /** What the bar shows: the real steps, or the status stage (3 stages after "Not started"). */
 export type ProgressView =
-  | { mode: 'steps'; step: number; total: number; label: string; filled: number; of: number; text: string }
-  | { mode: 'stage'; stage: TaskStatus; filled: number; of: number; text: string };
+  | { mode: 'steps'; step: number; total: number; label: string; filled: number; of: number; text: string; pct: number }
+  | { mode: 'stage'; stage: TaskStatus; filled: number; of: number; text: string; pct?: number | null };
 export interface EtaView {
   /** One short line: "Usually ~2 h · expected by 4:30 PM ET", "No estimate yet", "Done in 1 h 20 m"… */
   text: string;
@@ -32,7 +43,8 @@ export interface EtaView {
   late: boolean;
   medianMs: number | null;
   samples: number;
-  basis: 'kind' | 'agent' | null;
+  /** Where the estimate comes from: history (kind / agent), the agent's own word, its steps' pace, or the first estimate. */
+  basis: 'kind' | 'agent' | 'stated' | 'steps' | 'default' | null;
   expectedAt: string | null;
 }
 export interface EtaStat { n: number; medianMs: number }
@@ -66,10 +78,12 @@ const STAGE_FILL: Record<TaskStatus, number> = { open: 0, in_progress: 1, waitin
 export function progressView(t: { status: TaskStatus; step: number | null; total: number | null; label: string | null }): ProgressView {
   if (t.total && t.total > 0 && t.step !== null && t.step !== undefined) {
     const label = oneLine(t.label, LABEL_MAX);
-    if (t.status === 'done') return { mode: 'steps', step: t.total, total: t.total, label, filled: t.total, of: t.total, text: 'Done' };
-    return { mode: 'steps', step: t.step, total: t.total, label, filled: t.step, of: t.total, text: `Step ${t.step} of ${t.total}${label ? ` · ${label}` : ''}` };
+    if (t.status === 'done') return { mode: 'steps', step: t.total, total: t.total, label, filled: t.total, of: t.total, text: 'Done', pct: 100 };
+    const pct = Math.round((t.step / t.total) * 100);
+    return { mode: 'steps', step: t.step, total: t.total, label, filled: t.step, of: t.total, text: `Step ${t.step} of ${t.total} · ${pct}%${label ? ` · ${label}` : ''}`, pct };
   }
-  return { mode: 'stage', stage: t.status, filled: STAGE_FILL[t.status] ?? 0, of: 3, text: STAGE_LABEL[t.status] ?? String(t.status) };
+  // No steps: no share is known, so no percentage (except the two ends).
+  return { mode: 'stage', stage: t.status, filled: STAGE_FILL[t.status] ?? 0, of: 3, text: STAGE_LABEL[t.status] ?? String(t.status), pct: t.status === 'done' ? 100 : t.status === 'open' ? 0 : null };
 }
 
 // ---------- durations and times (New York, the HQ convention) ----------
@@ -112,7 +126,7 @@ export function pickStat(stats: EtaStats, agent: string, kind: string): { stat: 
 }
 
 /** The estimate line for one task. Pure. */
-export function etaView(t: { agent: string; key: string; status: TaskStatus; started: string; done: string | null; waitingUntil: string | null }, stats: EtaStats, now = new Date()): EtaView {
+export function etaView(t: { agent: string; key: string; status: TaskStatus; started: string; done: string | null; waitingUntil: string | null; etaAt?: string | null; step?: number | null; total?: number | null }, stats: EtaStats, now = new Date()): EtaView {
   const none = (text: string, tone: EtaView['tone'] = 'muted'): EtaView => ({ text, tone, late: false, medianMs: null, samples: 0, basis: null, expectedAt: null });
   const started = Date.parse(t.started);
   if (t.status === 'done') {
@@ -126,7 +140,29 @@ export function etaView(t: { agent: string; key: string; status: TaskStatus; sta
   // A planned wait (an account resting until its retest) is not late.
   const wait = t.waitingUntil ? Date.parse(t.waitingUntil) : NaN;
   if (Number.isFinite(wait) && wait > now.getTime()) return base(`Waiting until ${whenText(new Date(wait), now)}`, 'muted', false, null);
-  if (!picked || !Number.isFinite(started)) return none('No estimate yet');
+  if (!Number.isFinite(started)) return none('No estimate yet');
+  const other = (basis: EtaView['basis'], at: number, words: string): EtaView => {
+    const expected = new Date(roundUp5(at));
+    const past = now.getTime() > expected.getTime();
+    if (past && t.status === 'waiting_alex') return { text: `Waiting on you (${words})`, tone: 'muted', late: false, medianMs: null, samples: 0, basis, expectedAt: expected.toISOString() };
+    if (past) return { text: `Taking longer than expected (${words})`, tone: 'warn', late: true, medianMs: null, samples: 0, basis, expectedAt: expected.toISOString() };
+    return { text: `${words[0].toUpperCase()}${words.slice(1)} · expected by ${whenText(expected, now)}`, tone: 'muted', late: false, medianMs: null, samples: 0, basis, expectedAt: expected.toISOString() };
+  };
+  // 1. The agent's own word (its update link: eta_minutes).
+  const stated = t.etaAt ? Date.parse(t.etaAt) : NaN;
+  if (Number.isFinite(stated)) return other('stated', stated, `${t.agent}'s estimate`);
+  // 2. The pace of its real steps: time so far / steps done x total.
+  if (t.step && t.total && t.step > 0 && t.step < t.total && now.getTime() > started && t.status !== 'waiting_alex') {
+    const per = (now.getTime() - started) / t.step;
+    return other('steps', now.getTime() + per * (t.total - t.step), `about ${approxDuration(per * (t.total - t.step))} left at this pace`);
+  }
+  // 4. No history: a first estimate for the kind (not in a task's first minutes, before anyone has looked at it).
+  if (!picked) {
+    if (t.status === 'open' && now.getTime() - started < NO_ESTIMATE_GRACE_MS) return none('No estimate yet');
+    const ms = DEFAULT_ETA_MS[taskKind(t.key)] ?? DEFAULT_ETA_OTHER_MS;
+    return other('default', started + ms, `first estimate ${approxDuration(ms)}`);
+  }
+  // 3. The agent's history.
   const expected = new Date(roundUp5(started + picked.stat.medianMs));
   if (now.getTime() <= expected.getTime()) return base(`Usually ${approxDuration(picked.stat.medianMs)} · expected by ${whenText(expected, now)}`, 'muted', false, expected.toISOString());
   // Past the usual time. Waiting on Alex is not the agent running late: say so plainly, no warning.

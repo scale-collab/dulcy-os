@@ -128,12 +128,20 @@ export interface AgentTask {
   started?: string;
   progress?: TaskProgressView;
   eta?: TaskEta;
+  /**
+   * Not waiting on you but on something else (2026-11-30): a deploy, the agent (or Riley working it for an agent with
+   * no routine), someone else, or no worker. waitingLabel is what the status pill says instead ("Waiting on deploy").
+   */
+  waitingOn?: 'deploy' | 'agent' | 'other' | 'no_worker' | 'failed' | null;
+  /** The agent's own estimate (ISO), when it gave one. */
+  etaAt?: string | null;
+  waitingLabel?: string | null;
 }
 export type TaskProgressView =
-  | { mode: 'steps'; step: number; total: number; label: string; filled: number; of: number; text: string }
-  | { mode: 'stage'; stage: AgentTaskStatus; filled: number; of: number; text: string };
+  | { mode: 'steps'; step: number; total: number; label: string; filled: number; of: number; text: string; pct?: number }
+  | { mode: 'stage'; stage: AgentTaskStatus; filled: number; of: number; text: string; pct?: number | null };
 /** "Usually ~2 h · expected by 4:30 PM ET", "No estimate yet", "Taking longer than usual (usually ~2 h)", "Done in 1 h 20 m". */
-export interface TaskEta { text: string; tone: 'muted' | 'warn' | 'good'; late: boolean; medianMs: number | null; samples: number; basis: 'kind' | 'agent' | null; expectedAt: string | null }
+export interface TaskEta { text: string; tone: 'muted' | 'warn' | 'good'; late: boolean; medianMs: number | null; samples: number; basis: 'kind' | 'agent' | 'stated' | 'steps' | 'default' | null; expectedAt: string | null }
 export interface ChatMessage {
   id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[];
   /** An agent's own message (not an answer), 2026-11-30: its kind, the HQ route it is about, new when the chat was opened. */
