@@ -1,6 +1,8 @@
 // Browser check for readable Decision cards (Alex 2026-11-30): approval 2 shows the leads, one shortfall line and
 // the emails as blocks (an old card already in Airtable too: Issue "x", tips and ladder lines in Checked); approval 1
-// shows one fact per line; long lists collapse. Desktop and iPhone 13, deviceScaleFactor 1.
+// shows one fact per line; long lists collapse. 2026-11-30 evening: approval 2 shows the funnel (% + Good/OK/Low), the
+// goal and its source, an honest shortfall; approval 1 says where we are going (an old wall-of-text card too).
+// Desktop and iPhone 13, deviceScaleFactor 1.
 // The real HQ bundle (built: `npm run build`, served by `vite preview`), every /hq/api call answered here.
 //   (cd hq/web && npm run build && npx vite preview --port 5184 --strictPort) &
 //   HQ_PREVIEW_URL=http://127.0.0.1:5184 SHOTS=/tmp/shots node hq/web/scripts/decision-cards-check.mjs
@@ -33,10 +35,27 @@ const OLD_CHECKED = [
 ].join('\n');
 const card = (over) => ({ id: 'recD0000000000001', title: 'Approve copy + list: [GLOBALMEDIAGROUP LTD] US/UK Mobile Apps & Games, $10M+, 11-200 Empl, Lookalikes of Interested - DiscoLike (MSM Creator Shortlist)', agent: 'Scribe', client: 'GLOBALMEDIAGROUP LTD', pile: 'Campaigns', status: 'Waiting', isReply: false, canEdit: false,
   issue: 'x', checked: OLD_CHECKED, fix: '✅ = send to the client portal for approval (auto-approves after 48 business hours). ❌ = Scribe waits for your notes.', details: 'Campaign recPWE9Gs7IBFbP1v, Lead List recrDyCWeW4DvP2tu. Plan 6, copy round 1.', action: 'Approve Campaign Copy', created: '2026-11-30T20:34:01Z', threadUrl: '', latestMessage: '', placeholders: [], feedback: [], agreed: null, ...over });
-const plan1 = card({ id: 'recD0000000000002', title: 'Approve campaign plan: [Acme] US Roofers, 11-50 Empl - DiscoLike (Missed Calls)', agent: 'Atlas', action: 'Approve Campaign Plan',
-  issue: ['Client: Acme', 'Market: US roofing companies, 11-50 staff', 'Who: Owners, founders, GMs', 'Offer: Free missed-call audit', 'Proof: 781 interested leads in 5 months (client file: Twenty West case study)', 'List goal: 2,000+ leads (new industry test) · first pull 4,800 companies', 'Angle A (tests pain point): Missed calls', 'Angle B (tests solution angle): Speed to lead'].join('\n'),
-  checked: `Move: new vertical\nWhy: Roofers have not been tried.\n\nFirst 100 companies: 81 fit, 19 not (81%) · Sheet: ${SHEET}\n\nQuestions for you:\n- Which roofing result can we quote: none in the client file or the Airtable offer.`,
-  fix: '✅ = build the list (2,000+ leads, first pull 4,800 companies) and write the copy. ❌ = stop here; nothing more is spent.', details: 'The full plan:\nMove: new vertical\n\nHow the list is sized: …' });
+// The same copy as a new card (engine approval2Text, 2026-11-30 evening): the funnel with % and a score per line.
+const NEW_ISSUE = ['Companies: 2,533 found → 2,493 usable (98%) · Good', 'Contacts: 1,900 found → 1,500 usable (79%) · OK', 'Emails verified: 545 good (37%) · 804 risky · 120 bad · Low',
+  `Final leads: 545 (106 direct · 439 generic) · 0.22 per company · Low · Sheet: ${SHEET}`, "Goal 7,000 = what the client's inboxes can send in one run",
+  '⚠️ Short of goal by 6,455. 2,533 of ~31,854 matching companies pulled; more can be pulled.'].join('\n');
+const NEW_CHECKED = OLD_CHECKED.slice(OLD_CHECKED.indexOf('*Email 1')).split('\n*Variables')[0];
+const copyNew = card({ id: 'recD0000000000004', issue: NEW_ISSUE, checked: NEW_CHECKED, details: "Email 2 purpose: Clarify that Scroll Stop is an agency\nScores vs the agency's normal: companies usable Good 80%+, OK 70%+\nCampaign recPWE9Gs7IBFbP1v, Lead List recrDyCWeW4DvP2tu. Plan 6, copy round 1." });
+// Approval 1, new (engine approvalText, 2026-11-30 evening: "explain where it wants to go").
+const plan1 = card({ id: 'recD0000000000002', title: 'Approve campaign plan: [Cartel] Vocational & Career Schools Lookalikes - DiscoLike (Enrollment)', agent: 'Atlas', client: 'Cartel', action: 'Approve Campaign Plan',
+  issue: ["Where we're going: Next Cartel campaign: more Vocational & Career Schools (lookalikes of the companies that replied), the audience that works", 'Who: US vocational and career schools, 11-200 staff',
+    'Offer: Free enrollment funnel audit', 'Proof: 40 enrollments in 60 days (client file: Trade school case study)', 'Why this market:', '- 1 interested per 393 emails vs agency 1 per 601',
+    '- 1 meeting per 2,900 emails vs agency 1 per 3,400', '- The only campaign with a meeting', "List goal: 7,000 = what the client's inboxes can send in one run",
+    'Angle A: Free funnel audit (tests offer)', 'Angle B: Empty seats (tests pain point)'].join('\n'),
+  checked: `First 100 companies: 81 fit, 19 not (81%, Good) · Sheet: ${SHEET}`,
+  fix: '✅ = build the list (as many leads as possible, first pull 9,400 companies) and write the copy.\n❌ = stop here, nothing more is spent.',
+  details: `Your brief: Top off the best performer.\n\nMove: top off\nWhy: The best performer so far.\nClient results: 1 interested per 393 emails (agency: 1 per 601)\n\nThe full plan:\nMove: top off\n\nHow the list is sized: …\nLead List recB, Campaign recC. Plan 9.` });
+// Approval 1, the live wall-of-text card (before tonight): brief echo + results in the Issue, Move / Why + 15 bullets in Checked.
+const planOld = card({ id: 'recD0000000000005', title: plan1.title, agent: 'Atlas', client: 'Cartel', action: 'Approve Campaign Plan',
+  issue: ['Your brief: Top off the best performer.', 'Results so far: 6 campaigns', ...Array.from({ length: 12 }, (_, i) => `Campaign ${i + 1}: 1 interested per ${300 + i * 7} emails`),
+    'Market: US vocational and career schools', 'Offer: Free enrollment funnel audit', 'Proof: 40 enrollments in 60 days (client file)', 'List goal: as many as possible (proven audience) · first pull 9,400 companies', 'Angle A: Free funnel audit (tests offer)', 'Angle B: Empty seats (tests pain point)'].join('\n'),
+  checked: ['Move: top off', 'Why:', ...Array.from({ length: 15 }, (_, i) => `- reason ${i + 1}`), '', `First 100 companies: 81 fit, 19 not (81%) · Sheet: ${SHEET}`].join('\n'),
+  fix: plan1.fix, details: 'Lead List recB, Campaign recC. Plan 9.' });
 const bounce = card({ id: 'recD0000000000003', title: 'Bounce 5.1% on Acme Roofers, PAUSED: one burned inbox', agent: 'Atlas', action: 'Remove Inboxes and Resume',
   issue: 'Paused by the engine\nBounce 5.1% at 30% progress (over 4% = pause and investigate)\n12 bounced of 236 contacted', checked: Array.from({ length: 9 }, (_, i) => `Inbox ${i + 1}: ${i * 2} bounces`).join('\n'), fix: 'Remove inbox 7 and resume.', details: '' });
 
@@ -68,7 +87,9 @@ for (const device of [null, 'iPhone 13']) {
     check(await page.getByTestId('copy-and-list').count() === 1, `${label}: approval 2 shows leads + copy`);
     check(/545 leads ready \(106 direct, 439 generic\), all verified Good/.test(await page.getByTestId('leads-line').innerText()), `${label}: the leads line`);
     check(await page.getByTestId('leads-line').getByRole('link', { name: 'Sheet' }).count() === 1, `${label}: the sheet is a link`);
-    check((await page.getByTestId('shortfall').innerText()).includes('Short of the 7,000 goal: this market only has 545.'), `${label}: one shortfall line`);
+    check((await page.getByTestId('shortfall').innerText()).trim() === '⚠️ Short of goal by 6,455.', `${label}: one honest shortfall line (never "this market only has")`);
+    check((await page.getByTestId('goal-line').innerText()).includes("Goal 7,000 = what the client's inboxes can send in one run"), `${label}: the goal says where it comes from`);
+    check(!/only has/.test(body), `${label}: no "only has" on an old card`);
     check(await page.getByTestId('copy-email').count() === 4, `${label}: 4 email blocks`);
     check(!/LeadMagic|max_coverage|0\.002|leads\/company|TAM used up/.test(body), `${label}: no yield math or provider tips on the card`);
     check(!/\bIssue\b/.test(body) && !/^x$/m.test(body), `${label}: no "x" Issue`);
@@ -81,11 +102,39 @@ for (const device of [null, 'iPhone 13']) {
     await context.close();
   }
   {
+    const { context, page, errors } = await open(device, [copyNew]);
+    const lines = await page.getByTestId('funnel-line').allInnerTexts();
+    check(lines.length === 4, `${label}: approval 2 funnel has 4 lines (${lines.length})`);
+    check(/Companies:\s*2,533 found → 2,493 usable \(98%\)\s*Good/.test(lines[0] ?? '') && /Contacts:.*\(79%\)\s*OK/s.test(lines[1] ?? '') && /Emails verified:.*\(37%\).*Low/s.test(lines[2] ?? '') && /Final leads:.*0\.22 per company.*Sheet.*Low/s.test(lines[3] ?? ''), `${label}: each funnel line has its % and score`);
+    check(await page.getByTestId('leads-funnel').getByRole('link', { name: 'Sheet' }).count() === 1, `${label}: the sheet is a link on the final leads line`);
+    check((await page.getByTestId('goal-line').innerText()).startsWith('Goal 7,000 = what'), `${label}: the goal line`);
+    check((await page.getByTestId('shortfall').innerText()).includes('Short of goal by 6,455. 2,533 of ~31,854 matching companies pulled'), `${label}: the shortfall says how far, not "only has"`);
+    check(await page.getByTestId('copy-email').count() === 4, `${label}: 4 email blocks under the funnel`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/approval2-new-${label}.png`, fullPage: true });
+    check(await wide(page) <= 0 && !errors.length, `${label}: new approval 2 fits, no errors ${errors.join(' | ')}`);
+    await context.close();
+  }
+  {
     const { context, page, errors } = await open(device, [plan1]);
-    const t = await page.locator('body').innerText();
-    check(/Proof:\s*781 interested leads/.test(t) && /Angle A \(tests pain point\):\s*Missed calls/.test(t), `${label}: approval 1 facts, one per line`);
+    const t = await page.getByTestId('plan-card').innerText();
+    check(/Where we're going\s*Next Cartel campaign/.test(t) && /Why this market/.test(t) && /1 interested per 393 emails vs agency 1 per 601/.test(t) && /List goal\s*7,000 = what the client's inboxes can send/.test(t) && /Angle B\s*Empty seats \(tests pain point\)/.test(t), `${label}: approval 1 says where we're going, why, the goal and its source`);
+    check(await page.getByRole('button', { name: /^Show \d+ more$/ }).count() === 0, `${label}: approval 1 never collapses into "Show N more"`);
+    check(!/Your brief|Move: top off|How the list is sized/.test(t), `${label}: brief echo and SOP reasoning are not on the card face`);
+    await page.getByRole('button', { name: /Details for the team/ }).click();
+    check(/Your brief: Top off the best performer/.test(await page.getByTestId('team-details').innerText()), `${label}: the brief echo is in the team details`);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/approval1-${label}.png`, fullPage: true });
-    check(await wide(page) <= 0 && !errors.length, `${label}: approval 1 fits, no errors`);
+    check(await wide(page) <= 0 && !errors.length, `${label}: approval 1 fits, no errors ${errors.join(' | ')}`);
+    await context.close();
+  }
+  {
+    const { context, page, errors } = await open(device, [planOld]);
+    const t = await page.getByTestId('plan-card').innerText();
+    check(/Proof\s*40 enrollments/.test(t) && /Angle A\s*Free funnel audit \(tests offer\)/.test(t) && /First 100 companies/.test(t), `${label}: old approval 1 keeps the plan facts and the first 100`);
+    check(!/Your brief|Results so far|Campaign 7:|reason 15/.test(t), `${label}: old approval 1: brief echo, past results and the 15 reasons are off the card face`);
+    await page.getByRole('button', { name: /Details for the team/ }).click();
+    check(/reason 15/.test(await page.getByTestId('team-details').innerText()), `${label}: …and in the team details`);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/approval1-old-${label}.png`, fullPage: true });
+    check(await wide(page) <= 0 && !errors.length, `${label}: old approval 1 fits, no errors ${errors.join(' | ')}`);
     await context.close();
   }
   {

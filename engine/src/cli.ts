@@ -8,6 +8,9 @@
 //       --write-final writes the Final Direct / Final Generic tabs into that sheet (what the campaign build reads).
 //   topup < topup.json
 //       Queue a top-up from a JSON file on stdin: {"recordId": "rec<top-up lead list>", ...input}.
+//   cards-refresh [--yes]
+//       One-time: rebuild the text of every OPEN approval 1 / approval 2 Decision card (Issue, Checked, Details only;
+//       never Status or the decided fields) from its plan and Lead List. Without --yes: dry run, prints what would change.
 //   campaign < build.json
 //       Queue a campaign build from a JSON file on stdin: {"recordId": "rec...", ...input}.
 //       Use:  docker compose exec -T engine node dist/src/cli.js campaign < build.json
@@ -571,6 +574,20 @@ async function main() {
       if (!args.includes('--print')) throw new Error('usage: airtable-plan-requests-setup --print   (prints the table and fields to create; nothing is created)');
       const { planRequestsSetupText } = await import('./airtable/planRequests.js');
       console.log(planRequestsSetupText());
+    } else if (cmd === 'cards-refresh') {
+      // One-time (Alex 2026-11-30 evening): open approval 1 / approval 2 cards show the new format now. Rewrites only
+      // Issue, Checked and Details; never Status or the decided fields. Without --yes: what it would change only.
+      if (!cfg.airtableApiKey) throw new Error('no AIRTABLE_API_KEY');
+      const { refreshCards } = await import('./agents/campaignPlan.js');
+      const at = (await import('./providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+      const write = args.includes('--yes');
+      const rows = await refreshCards(db, at, cfg, { write });
+      for (const x of rows) {
+        console.log(`plan ${x.plan} · ${x.kind} · ${x.rec} · ${x.result}${x.why ? ` (${x.why})` : ''} · ${x.title.slice(0, 90)}`);
+        if (x.after && !write) console.log(`    new Issue:\n${x.after.issue.split('\n').map((l) => `      ${l}`).join('\n')}`);
+      }
+      const n = rows.filter((x) => x.result === 'updated' || x.result === 'would update').length;
+      console.log(write ? `${n} open card(s) updated (Issue, Checked, Details only).` : `${n} open card(s) would change. Dry run: nothing written. Run again with --yes to write.`);
     } else if (cmd === 'campaign-plans') {
       for (const p of (await db.query(`SELECT id, client, state, copy_state, copy_round, plan->>'campaign_name' AS name, plan_error, updated_at FROM campaign_plans ORDER BY id DESC LIMIT 20`)).rows) console.log(`${p.id} · ${p.client} · ${p.state}${p.copy_state ? ` · copy ${p.copy_state} (round ${p.copy_round})` : ''} · ${p.name ?? ''} · ${new Date(p.updated_at).toISOString().slice(0, 16)}${p.plan_error ? `\n    ${String(p.plan_error).slice(0, 200)}` : ''}`);
     } else if (cmd === 'agent') {
@@ -609,7 +626,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();
