@@ -854,6 +854,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (m[2]) { if (!(await serveClientDoc(db, cfg, recs, m[2], res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' }); return true; }
         json(res, 200, { docs: await listClientDocs(db, recs) }); return true;
       }
+      // The client's Documents rows (2026-11-30, portalFiles.ts): the old Softr portal's case studies and proof, read in
+      // place; owner and members read them on the client's page (internal rows marked).
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/portal-docs$/);
+      if (m && req.method === 'GET') {
+        const docs = await (await import('./portalFiles.js')).staffDocuments(needAt(), m[1]);
+        if (!docs) json(res, 404, { error: 'no such client' }); else json(res, 200, { docs });
+        return true;
+      }
       // New-client onboarding (Atlas, 2026-11-29): everyone reads the checklist (price: owner only); only the owner
       // starts it, sets the package or marks the call done. Nothing is bought here: buying is the Onboard card's ✅.
       // A client's notification settings (2026-11-30): owner and members read, only the owner changes.
@@ -973,6 +981,16 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // accounts box, new campaigns (plans) and the copy. Reads for everyone; every press is owner only,
       // needs confirm: true, and writes only what the Airtable button writes (centerActions.ts).
       if (p.startsWith('/hq/api/campaigns/')) {
+        // "Get phone numbers" preview (2026-11-30, leadlist/phones.ts): free; how many people and the most it can cost.
+        const pm = p.match(/^\/hq\/api\/campaigns\/lists\/(rec[A-Za-z0-9]{14})\/phones$/);
+        if (pm && req.method === 'GET') {
+          const { phonePreview } = await import('../leadlist/phones.js');
+          const { createSheetsClient } = await import('../providers/google.js');
+          const sheets = deps.sheets ?? createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl });
+          const r = await phonePreview(db, sheets, pm[1], cfg.leadMagicMobileCredits);
+          json(res, 'error' in r ? 409 : 200, r);
+          return true;
+        }
         // Center parity (2026-11-28): the rest of the two Airtable screens (centerParity.ts).
         const rp = await parityRoutes(p, req, needAt, db, cfg, user, owner, deps.fetchImpl);
         if (rp) { json(res, rp.status, rp.body); if (write && rp.status < 300) await hqInstant(db, cfg, 'campaign'); return true; }

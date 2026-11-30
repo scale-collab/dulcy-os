@@ -4,7 +4,7 @@
 // The server decides who may press (owner only) and checks everything again.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { api, type ActionR2, type AutomationR2, type PressR2 } from '../../api';
+import { api, type ActionR2, type AutomationR2, type PhonePreviewR, type PressR2 } from '../../api';
 import { Button, cx, Icon, IconButton, Pill, showToast } from '../../ui';
 
 /** Dates in HQ use slashes (Round 2 rule): 11/27. */
@@ -49,6 +49,14 @@ export function ConfirmSheet({ a, what, endpoint, extra, onClose, onDone }: { a:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notes, setNotes] = useState('');
+  // A press that spends per item shows the exact count and the most it can cost first (e.g. Get phone numbers).
+  const [pv, setPv] = useState<PhonePreviewR | null>(null);
+  const [pvError, setPvError] = useState('');
+  useEffect(() => {
+    if (!a.preview) return;
+    api<PhonePreviewR>(a.preview).then(setPv).catch((e) => setPvError((e as Error).message));
+  }, [a.preview]);
+  const waitingPreview = !!a.preview && !pv;
   const press = async () => {
     setBusy(true); setError('');
     try {
@@ -64,6 +72,11 @@ export function ConfirmSheet({ a, what, endpoint, extra, onClose, onDone }: { a:
       <dl className="mt-5 space-y-4 text-[15px] leading-6">
         <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">What it does</dt><dd className="mt-1 text-fg-2">{a.does}</dd></div>
         <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">Spends or changes</dt><dd className="mt-1 text-fg-2">{a.spends || 'Nothing: free, no outside change.'}</dd></div>
+        {a.preview && (
+          <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">Preview</dt>
+            <dd className="mt-1 text-fg-2">{pv ? <><span className="tabular font-semibold text-fg">{pv.toLookUp.toLocaleString('en-US')} to look up · at most {pv.maxCredits.toLocaleString('en-US')} credits</span><br />{pv.text}</> : pvError ? <span className="text-bad">{pvError}</span> : 'Counting…'}</dd>
+          </div>
+        )}
         {a.dryRun && <div className="rounded-xl bg-info-soft px-3.5 py-2.5 text-sm text-info">Dry run on the server: the engine runs every check but spends nothing and changes nothing outside until this stage is switched on (LIVE_STAGES).</div>}
       </dl>
       {a.needsNotes && (
@@ -76,7 +89,7 @@ export function ConfirmSheet({ a, what, endpoint, extra, onClose, onDone }: { a:
       {error && <div role="alert" className="mt-4 rounded-xl bg-bad-soft px-3.5 py-2.5 text-sm text-bad">{error}</div>}
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button onClick={onClose}>Cancel</Button>
-        <Button tone={a.tone === 'danger' ? 'danger' : 'primary'} disabled={busy || (a.needsNotes && notes.trim().length < 3)} onClick={press} icon="check">{busy ? 'Sending…' : `Confirm: ${a.label}`}</Button>
+        <Button tone={a.tone === 'danger' ? 'danger' : 'primary'} disabled={busy || waitingPreview || (a.needsNotes && notes.trim().length < 3)} onClick={press} icon="check">{busy ? 'Sending…' : `Confirm: ${a.label}`}</Button>
       </div>
     </Sheet>
   );

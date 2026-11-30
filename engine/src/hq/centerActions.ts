@@ -76,6 +76,8 @@ export interface ActionView {
   key: string; label: string; section: string; does: string; spends: string; enabled: boolean; why: string;
   /** No engine path yet: shown disabled with "comes next". */ comesNext: boolean;
   dryRun: boolean; tone: 'primary' | 'quiet' | 'danger'; needsNotes?: boolean;
+  /** A free preview to show in the confirm sheet before the press (HQ path under /hq/api, e.g. the phone count and cost). */
+  preview?: string;
 }
 const dry = (cfg: Pick<Config, 'dryRun' | 'liveStages'>, kind: string) => !!kind && cfg.dryRun && !cfg.liveStages.includes(kind);
 const OWNER_ONLY = 'Only Alex can press this.';
@@ -106,6 +108,7 @@ interface ListDef {
   key: string; action?: string; label: string; section: string; does: string; spends: (l: ListState) => string; kind: string; tone?: ActionView['tone'];
   /** null = can press; else why not. */ ready: (l: ListState) => string | null;
   /** The screen's own extra writes with this press (approval ticks, the LeadMagic tick). */ extra?: Record<string, unknown>;
+  /** Show this free preview (count + cost) before the press. */ preview?: (id: string) => string;
 }
 const prepared = (v: string) => /# ENRICHMENT PROMPT/.test(v) && /# OUTPUT/.test(v);
 export const LIST_ACTIONS: ListDef[] = [
@@ -143,6 +146,12 @@ export const LIST_ACTIONS: ListDef[] = [
   { key: 'verify-leadmagic', action: 'Verify and Finalize', label: 'Recover with LeadMagic', section: 'verification', kind: 'leadlist.verify', extra: { [LX.useLeadMagic]: true },
     does: 'Ticks "Use LeadMagic" and runs Verify again: saved MillionVerifier results are reused; only direct contacts that are not Good go to LeadMagic.', spends: () => 'LeadMagic credits for the risky direct contacts',
     ready: (l) => (!l.verified ? 'Run Verify first.' : null) },
+  // 2026-11-30 (Alex: a client buying a list wants verified phone numbers). leadlist/phones.ts.
+  { key: 'phones', action: 'Get Phone Numbers', label: 'Get phone numbers', section: 'verification', kind: 'leadlist.phones',
+    does: 'Looks up a personal (mobile) phone number for each person in the Final tabs with LeadMagic\'s Mobile Finder. Writes Phone + Phone Verified columns into the Final tabs and the contact store. A person already looked up (this list or another) is never paid for again. Engine Message: "Phones found: N of M (X%)".',
+    spends: () => 'LeadMagic credits: 5 per number found (nothing when none is found); the exact count and the most it can cost show before you confirm',
+    preview: (id) => `/campaigns/lists/${id}/phones`,
+    ready: (l) => (!l.finalLeads ? 'Run Verify first: phone numbers are looked up for the final contacts.' : null) },
   { key: 'enrich-prompt', action: 'Prepare Enrichment Prompt', label: 'Prepare enrichment prompt', section: 'enrichment', kind: 'leadlist.enrichprompt',
     does: 'One AI call turns the plain-English request in "Custom Variables Requested" into a DiscoGen research prompt, saved there for review. Nothing is researched yet.', spends: () => '1 AI call',
     ready: (l) => (!l.customVars ? 'Write the request in Custom Variables Requested (Lead List Center) first.' : prepared(l.customVars) ? 'Already prepared: review it, then Run enrichment.' : null) },
@@ -161,7 +170,7 @@ export function listActions(l: ListState, canAct: boolean, cfg: Pick<Config, 'dr
   const locked = listLocked(l);
   const out: ActionView[] = LIST_ACTIONS.map((d) => {
     const why = !canAct ? OWNER_ONLY : locked ? 'A step is running on this list: wait for its result.' : d.ready(l) ?? '';
-    return { key: d.key, label: d.label, section: d.section, does: d.does, spends: d.spends(l), enabled: !why, why, comesNext: false, dryRun: dry(cfg, d.kind), tone: d.tone ?? 'quiet' };
+    return { key: d.key, label: d.label, section: d.section, does: d.does, spends: d.spends(l), enabled: !why, why, comesNext: false, dryRun: dry(cfg, d.kind), tone: d.tone ?? 'quiet', ...(d.preview ? { preview: d.preview(l.id) } : {}) };
   });
   out.push({ key: 'build', label: 'Build campaign', section: 'qa', does: 'Build Campaign lives in the Campaign Center (Alex 2026-11-23): open the linked campaign and press Build there.', spends: '',
     enabled: false, why: l.campaigns.length ? 'Open the campaign to build it.' : 'Link this list to a campaign first.', comesNext: false, dryRun: false, tone: 'quiet' });
