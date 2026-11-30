@@ -24,6 +24,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
 import { ACTIVITY, AF, canonAgent, stepLabel } from '../activity.js';
 import { rate } from '../agents/campaignPlan.js';
+import { agencyPerf, perfText, pool, type AgencyPerf, type PerfIn } from '../campaign/perfText.js';
 import { clientKey, groupWorkspaces } from './clients.js';
 import { OWNER_ONLY, type AgentName } from './agents.js';
 import { atlasTake } from './atlasTake.js';
@@ -136,6 +137,8 @@ export interface PlanInfo { id: number; triggerKey: string; wsRec: string; clien
 export interface CampaignFacts {
   id: string; name: string; status: string; stage: string; clientRec: string; listIds: string[];
   progress: number; sent: number; replies: number; interested: number; booked: number; bounce: number; contacted: number; totalLeads: number;
+  /** false = the Meetings Booked field is empty (meetings UNKNOWN, never shown as 0). */
+  bookedKnown?: boolean;
   approvalSource: string; approvalException: boolean; approvalDecision: string; reviewSubmitted: string; autoApprove: string;
   processing: string; workflowError: string; engineStatus: string; engineMessage: string; skipBouncePause: boolean; bisonUrl: string;
   created: string; statusModified: string; updatedAt: string; startedAt: string; completedAt: string;
@@ -154,6 +157,7 @@ export function factsOf(r: AirtableRecord): CampaignFacts {
   return {
     id: r.id, name: s(f[KF.name]) || 'Campaign', status: s(f[KF.status]), stage: s(f[KF.stage]), clientRec: ids(f[KF.client])[0] ?? '', listIds: ids(f[KF.lists]),
     progress: prog(f[KF.progress]), sent: n(f[KF.sent]), replies: n(f[KF.replies]), interested: n(f[KF.interested]), booked: n(f[KF.booked]), bounce: n(f[KF.bouncedPct]),
+    bookedKnown: f[KF.booked] !== undefined && f[KF.booked] !== null && f[KF.booked] !== '',
     contacted: n(f[KF.contacted]), totalLeads: n(f[KF.totalLeads]),
     approvalSource: s(f[KF.approvalSource]), approvalException: f[KF.approvalException] === true, approvalDecision: s(f[KF.approvalDecision]),
     reviewSubmitted: s(f[KF.reviewSubmitted]), autoApprove: s(f[KF.autoApprove]), processing: s(f[KF.processing]), workflowError: s(f[KF.workflowError]),
@@ -237,7 +241,7 @@ export const NEED_ORDER: NeedKind[] = ['pause', 'failed', 'stuck', 'watch', 'nex
 export const NEED_LABEL: Record<NeedKind, string> = { pause: 'Pause', failed: 'Failed', stuck: 'Stuck', watch: 'Watch', next: 'Plan next', review: 'Client review', low: 'Low interest' };
 export interface NeedLine { kind: NeedKind; agent: AgentName; text: string }
 
-export interface NeedCtx { now: number; agencyRate: number | undefined; lastChange: string | null; next: PlanInfo | null }
+export interface NeedCtx { now: number; agencyRate: number | undefined; lastChange: string | null; next: PlanInfo | null; agencyPerMeeting?: number }
 /** Why a campaign needs action, most urgent first (empty = nothing to do). Pure. */
 export function needsFor(c: CampaignFacts, steps: Step[], ctx: NeedCtx): NeedLine[] {
   const L = CAMPAIGN_LIMITS;
@@ -264,18 +268,24 @@ export function needsFor(c: CampaignFacts, steps: Step[], ctx: NeedCtx): NeedLin
   const planned = !!ctx.next && !PLAN_ENDED.has(ctx.next.state);
   if (g === 'live' && c.progress >= L.next && c.progress < 1 && !planned) out.push({ kind: 'next', agent: 'Atlas', text: `At ${Math.round(c.progress * 100)}% sent: plan the next campaign.` });
   if (g === 'live' && c.sent >= L.minSentToJudge && ctx.agencyRate && c.interested / c.sent < L.lowShare * ctx.agencyRate) {
-    out.push({ kind: 'low', agent: 'Atlas', text: `${perK(c.interested, c.sent)} interested per 1,000 sent vs ${Math.round(ctx.agencyRate * 10_000) / 10} agency average: new vertical (Scout) or copy test (Scribe).` });
+    // Shown in Alex's three numbers (2026-11-30); the limit itself still compares interested ÷ sent.
+    const agency: AgencyPerf = { perInterested: Math.max(1, Math.round(1 / ctx.agencyRate)), perMeeting: ctx.agencyPerMeeting };
+    out.push({ kind: 'low', agent: 'Atlas', text: `Low interest: ${perfText(pool([perfOf(c)]), agency)}. New vertical (Scout) or copy test (Scribe).` });
   }
   return out.sort((a, b) => NEED_ORDER.indexOf(a.kind) - NEED_ORDER.indexOf(b.kind));
 }
-const perK = (interested: number, sent: number) => Math.round((interested / sent) * 10_000) / 10;
+/** A campaign's counts for perfText.ts (meetings UNKNOWN when the field is empty). Pure. */
+export const perfOf = (c: Pick<CampaignFacts, 'sent' | 'interested' | 'replies' | 'booked' | 'bookedKnown'>): PerfIn =>
+  ({ sent: c.sent, interested: c.interested, replies: c.replies, meetings: c.bookedKnown === false ? null : c.booked });
 
 // ---------- one row per campaign ----------
 export interface ClientRef { key: string; name: string; active: boolean }
 export interface CampaignRow {
   id: string; name: string; client: string; clientKey: string; clientRec: string; clientActive: boolean | null;
   status: string; stage: string; group: Group; old: boolean;
-  progress: number; sent: number; replies: number; interested: number; booked: number; bounce: number; contacted: number; totalLeads: number; perThousand: number | null;
+  progress: number; sent: number; replies: number; interested: number; booked: number; bounce: number; contacted: number; totalLeads: number;
+  /** false = Meetings Booked is empty in Airtable (UNKNOWN, not 0). */
+  bookedKnown?: boolean;
   flag: 'pause' | 'watch' | null; planned: boolean; steps: Step[]; now: { key: StepKey; label: string; note: string; state: StepState } | null;
   lastChange: string | null; needs: NeedLine[]; owner: AgentName | null; listIds: string[];
   /** Campaign Center columns: the strategy line and the sending accounts. */
@@ -355,6 +365,7 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
   const listsById = new Map(src.lists.map((l) => [l.id, listOf(l)]));
   const facts = src.campaigns.map(factsOf);
   const agencyRate = rate(facts.map((c) => ({ id: c.id, name: c.name, client: c.clientRec, sent: c.sent, interested: c.interested, progress: c.progress, status: c.status, canNewOffer: false })));
+  const agencyPerMeeting = agencyPerf(facts.map(perfOf)).perMeeting;
   return facts.map((c): CampaignRow => {
     const lists = c.listIds.map((id) => listsById.get(id)).filter((x): x is ListInfo => !!x);
     const next = nextPlanFor(c, src.plans, now);
@@ -363,7 +374,7 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
     const lastChange = latest([c.statusModified, c.reviewSubmitted, c.startedAt, c.completedAt, c.updatedAt, ...lists.flatMap((l) => [l.startedAt, l.completedAt]),
       src.changes.get(c.id), ...c.listIds.map((id) => src.changes.get(id)), ownPlan?.updated]) ?? (c.created || null);
     const group = groupOf(c.status);
-    const needs = needsFor(c, steps, { now, agencyRate, lastChange, next });
+    const needs = needsFor(c, steps, { now, agencyRate, lastChange, next, agencyPerMeeting });
     const ref = clients.get(c.clientRec);
     const cur = stepNow(steps);
     const launchBy = launchByOf(c, now, inboxes);
@@ -372,7 +383,7 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
       id: c.id, name: c.name, client: ref?.name ?? '', clientKey: ref?.key ?? '', clientRec: c.clientRec, clientActive: ref ? ref.active : null,
       status: c.status, stage: c.stage, group, old: group === 'building' && !!lastChange && now - Date.parse(lastChange) >= CAMPAIGN_LIMITS.oldDays * DAY,
       progress: c.progress, sent: c.sent, replies: c.replies, interested: c.interested, booked: c.booked, bounce: c.bounce, contacted: c.contacted, totalLeads: c.totalLeads,
-      perThousand: c.sent >= 100 ? perK(c.interested, c.sent) : null,
+      bookedKnown: c.bookedKnown !== false,
       flag: group === 'live' && c.bounce > CAMPAIGN_LIMITS.pause ? 'pause' : group === 'live' && c.bounce > CAMPAIGN_LIMITS.watch ? 'watch' : null,
       planned: !!next && !PLAN_ENDED.has(next.state), steps, now: cur ? { key: cur.key, label: cur.label, note: cur.note, state: cur.state } : null,
       lastChange, needs, owner: needs[0]?.agent ?? null, listIds: c.listIds,
@@ -475,9 +486,11 @@ export const CHANNELS: Channel[] = [
 ];
 
 // ---------- GET /campaigns ----------
-/** The agency's interested per email (campaigns with 500+ sent). Pure. */
+/** The agency's interested ÷ sent (campaigns with 500+ sent): compared, never shown. Pure. */
 export const agencyRateOf = (src: Pick<CampaignsSource, 'campaigns'>) =>
   rate(src.campaigns.map(factsOf).map((c) => ({ id: c.id, name: c.name, client: c.clientRec, sent: c.sent, interested: c.interested, progress: c.progress, status: c.status, canNewOffer: false })));
+/** The agency's emails per interested reply and per meeting (500+ sent; Alex 2026-11-30). Pure. */
+export const agencyPerfOf = (src: Pick<CampaignsSource, 'campaigns'>): AgencyPerf => agencyPerf(src.campaigns.map(factsOf).map(perfOf));
 /** Past campaigns: the one that ended last first. Pure. */
 export const pastFirst = (a: Pick<CampaignRow, 'ended' | 'name'>, b: Pick<CampaignRow, 'ended' | 'name'>) => (Date.parse(b.ended) || 0) - (Date.parse(a.ended) || 0) || a.name.localeCompare(b.name);
 const sortRows = (rows: CampaignRow[]) => [...rows].sort((a, b) => {
@@ -504,7 +517,7 @@ export async function listCampaigns(at: Pick<HqAirtable, 'list'>, db: Db, opts: 
     e.count++; if (r.needs.length) e.action++;
     byKey.set(r.clientKey, e);
   }
-  const agencyRate = agencyRateOf(src);
+  const agency = agencyPerfOf(src);
   // Round 5 (Alex 2026-11-28): "an option to see past campaigns (inactive) for past data". Read only, newest ended first.
   const past = all.filter((r) => r.group === 'done' && (!client || r.clientKey === client)).sort(pastFirst);
   return {
@@ -513,7 +526,7 @@ export async function listCampaigns(at: Pick<HqAirtable, 'list'>, db: Db, opts: 
     counts: { action: mine.filter((r) => r.needs.length).length, live: mine.filter((r) => r.group === 'live').length, building: mine.filter((r) => r.group === 'building').length, past: past.length },
     client, clients: [...byKey.values()].sort((a, b) => b.action - a.action || a.name.localeCompare(b.name)),
     notes: campaignNotes(client ? all.filter((r) => r.clientKey === client) : all),
-    channels: CHANNELS, limits: CAMPAIGN_LIMITS, agencyPerThousand: agencyRate ? Math.round(agencyRate * 10_000) / 10 : null, readAt: src.readAt,
+    channels: CHANNELS, limits: CAMPAIGN_LIMITS, agencyPerInterested: agency.perInterested ?? null, agencyPerMeeting: agency.perMeeting ?? null, readAt: src.readAt,
     sections: SECTIONS.map((x) => ({ key: x.key, label: x.label })),
     // Round 9: the status legend (one status per row).
     phases: PHASE_ORDER.map((k) => ({ key: k, label: PHASE_LABEL[k], help: PHASE_HELP[k] })),
@@ -596,7 +609,7 @@ export async function campaignDetail(at: Pick<HqAirtable, 'list' | 'get'>, db: D
   // Round 5: Atlas's take (2-3 sentences) from the numbers, his stored plan and his newest note. Never invents.
   const atlasNote = activity.find((a) => a.agent === 'Atlas');
   const take = atlasTake({ ...row }, {
-    agencyRate: agencyRateOf(src),
+    agencyRate: agencyRateOf(src), agencyPerMeeting: agencyPerfOf(src).perMeeting,
     plan: storedPlan?.plan?.why_move ? { id: Number(storedPlan.id), move: String(storedPlan.plan.move ?? ''), why: String(storedPlan.plan.why_move) } : null,
     note: atlasNote ? { when: atlasNote.when, event: atlasNote.event } : null,
   });

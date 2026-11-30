@@ -46,6 +46,7 @@ import { DULCY_WS, reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type 
 import { expectedYield, goalTypeOf, ladderGoal, nextRung, planAudienceText, startLadder, yieldTable, TEST_APPROVED_COMPANIES, type LadderState, type YieldEstimate } from '../leadlist/ladder.js';
 import { inboxTarget } from '../campaign/rules.js';
 import { onboardingIsOn } from '../instant/jobs.js';
+import { agencyPerf, dropOldRate, perfLines, perfText, pool } from '../campaign/perfText.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
 
@@ -54,28 +55,38 @@ const CAMPAIGN_THESIS = 'fldlixHfhzrd7nuSc';
 export const CP = {
   name: 'fldSsb4QjS9UyvKhj', client: 'fldl5bZ644djPsBmN', status: 'fldZABZwE9SmnwMv3', progress: 'fldGM1f8fNNu6ODo2', sent: 'fldDmaS8NZF3j0ZBY',
   replies: 'fldqSxElCOm0QN4kh', interested: 'fldSRXRCC0x2AhX9h', bounced: 'fld3MHVEqXgHimKom', thesis: CAMPAIGN_THESIS, canNewOffer: 'fldbp5hFeZSKg8ZJT', leadList: 'fld5weZ6ED31dBlaz',
+  /** Meetings Booked (number, synced from EmailBison by Make); empty = UNKNOWN, never 0. */
+  meetings: 'fldoUuw5JDk0L264W',
 } as const;
 const num = (x: unknown) => { const n = Number(val(x)); return Number.isFinite(n) ? n : 0; };
 const prog = (x: unknown) => { const p = num(x); return p > 1 ? p / 100 : p; };
+/** A number field that may be empty: empty = null (UNKNOWN). */
+const numOrNull = (x: unknown) => { if (x === undefined || x === null || val(x) === '') return null; const n = Number(val(x)); return Number.isFinite(n) ? n : null; };
 
 // ---------- The move (Alex's SOP, in code so the numbers are exact) ----------
-export interface CampaignStat { id: string; name: string; client: string; sent: number; interested: number; progress: number; status: string; canNewOffer: boolean }
+export interface CampaignStat {
+  id: string; name: string; client: string; sent: number; interested: number; progress: number; status: string; canNewOffer: boolean;
+  /** Unique Replies and Meetings Booked; null/undefined = could not be read (shown as UNKNOWN, never 0). */
+  replies?: number | null; meetings?: number | null;
+}
 export type Move = 'first_campaign' | 'top_off' | 'new_vertical' | 'new_offer_or_copy_test';
-/** Email → interested rate, only on campaigns with enough sends to judge (500+). */
+/** Email → interested rate, only on campaigns with enough sends to judge (500+). The moves compare this; it is SHOWN as emails per interested reply (perfText.ts, Alex 2026-11-30). */
 export const rate = (cs: CampaignStat[]) => { const ok = cs.filter((c) => c.sent >= 500); const s = ok.reduce((a, c) => a + c.sent, 0); return s ? ok.reduce((a, c) => a + c.interested, 0) / s : undefined; };
 /**
  * SOP "When to top off, rebuild, or pivot": near or above the agency average → top off; 40%+ below →
  * same offer, new vertical; underperforming and locked in (no new verticals left) → new offer or copy test.
  */
-export function recommendMove(client: CampaignStat[], all: CampaignStat[], lockedIn = false): { move: Move; clientRate?: number; agencyRate?: number; why: string } {
+export function recommendMove(client: CampaignStat[], all: CampaignStat[], lockedIn = false): { move: Move; clientRate?: number; agencyRate?: number; why: string; numbers?: string[] } {
   const agencyRate = rate(all); const clientRate = rate(client);
-  const pct = (x?: number) => (x === undefined ? 'n/a' : `${(x * 100).toFixed(2)}%`);
   if (clientRate === undefined || agencyRate === undefined) return { move: 'first_campaign', clientRate, agencyRate, why: 'No campaign with 500+ emails sent yet: build the first campaign from the offer and the client file.' };
-  const vs = `client ${pct(clientRate)} interested per email vs agency ${pct(agencyRate)}`;
-  if (clientRate >= 0.7 * agencyRate) return { move: 'top_off', clientRate, agencyRate, why: `At or near the agency average (${vs}): top off with lookalikes of the companies that replied.` };
-  if (clientRate >= 0.6 * agencyRate) return { move: 'top_off', clientRate, agencyRate, why: `30–40% below the agency average (${vs}): FLAGGED. Still a top-off, but watch it; at 40%+ below it becomes a new vertical.` };
-  if (!lockedIn) return { move: 'new_vertical', clientRate, agencyRate, why: `40%+ below the agency average (${vs}): same offer, new vertical, as a fresh campaign.` };
-  return { move: 'new_offer_or_copy_test', clientRate, agencyRate, why: `Underperforming (${vs}) and locked into one industry: new offer if the client can create one, otherwise copy and angle tests.` };
+  // Shown as emails per interested reply, emails per meeting, interested % of replies (Alex 2026-11-30); the
+  // thresholds below still compare the same interested ÷ sent rate, so the moves are unchanged.
+  const numbers = perfLines(pool(client, 500), agencyPerf(all));
+  const vs = `client: ${numbers.join('; ')}`;
+  if (clientRate >= 0.7 * agencyRate) return { move: 'top_off', clientRate, agencyRate, numbers, why: `At or near the agency average (${vs}): top off with lookalikes of the companies that replied.` };
+  if (clientRate >= 0.6 * agencyRate) return { move: 'top_off', clientRate, agencyRate, numbers, why: `30–40% below the agency average (${vs}): FLAGGED. Still a top-off, but watch it; at 40%+ below it becomes a new vertical.` };
+  if (!lockedIn) return { move: 'new_vertical', clientRate, agencyRate, numbers, why: `40%+ below the agency average (${vs}): same offer, new vertical, as a fresh campaign.` };
+  return { move: 'new_offer_or_copy_test', clientRate, agencyRate, numbers, why: `Underperforming (${vs}) and locked into one industry: new offer if the client can create one, otherwise copy and angle tests.` };
 }
 
 // ---------- What Claude writes ----------
@@ -96,10 +107,11 @@ export const Plan = z.object({
   questions_for_alex: z.array(z.string()).describe('Only what blocks the plan (missing proof, unclear offer)'),
   exclude_mail_systems: z.array(z.enum(SEG_PROVIDERS)).optional().describe('Only when Alex\'s brief or changes ask to leave out leads on some mail systems (e.g. "exclude custom mail servers" → ["Custom Mail Server"]; "no Mimecast" → ["Mimecast"]); the Lead List gets SEG Rule = Exclude Selected with these SEG Providers. Otherwise leave it empty.'),
 });
-export type PlanT = z.infer<typeof Plan>;
+/** numbers: the client's results in Alex's three numbers (perfText.ts), filled by the engine from recommendMove, not by Claude. */
+export type PlanT = z.infer<typeof Plan> & { numbers?: string[] };
 
 export function thesisText(p: PlanT): string {
-  return [`Move: ${p.move.replace(/_/g, ' ')}: ${p.why_move}`, `ICP: ${p.icp}`, `Pain: ${p.pain}`, `Dream outcome: ${p.dream_outcome}`, `Proof: ${p.proof}`, `Structure: ${p.structure}`,
+  return [`Move: ${p.move.replace(/_/g, ' ')}: ${dropOldRate(p.why_move)}`, `ICP: ${p.icp}`, `Pain: ${p.pain}`, `Dream outcome: ${p.dream_outcome}`, `Proof: ${p.proof}`, `Structure: ${p.structure}`,
     `Angles to test in Email 1:\n${p.angles.map((a, i) => `${i + 1}. ${a.name} (tests ${a.tests}): ${a.hypothesis}`).join('\n')}`,
     p.objections_to_preempt.length ? `Objections to answer early: ${p.objections_to_preempt.join('; ')}` : '', `Who to contact: ${p.persona}`].filter(Boolean).join('\n');
 }
@@ -110,7 +122,8 @@ Follow Alex's rules exactly (next-campaign rules and campaign SOP below; RULES.m
 - One problem, one strong proof (more only if equally strong), one low-friction ask; no call ask in the cold sequence unless it is the only logical next step.
 - Build on what replied: lookalikes of interested companies, the language prospects used, objections answered earlier.
 - Never invent client results, proof, prices or promises; never reuse another client's facts. Unknown = UNKNOWN.
-- If Alex's brief or changes say to exclude a mail system (e.g. "exclude custom mail servers", "no Mimecast"), list it in exclude_mail_systems; never on your own guess.`;
+- If Alex's brief or changes say to exclude a mail system (e.g. "exclude custom mail servers", "no Mimecast"), list it in exclude_mail_systems; never on your own guess.
+- Results in why_move (Alex 2026-11-30): use emails per interested reply ("1 interested per 526 emails, agency 1 per 588"), emails per meeting booked, and interested % of replies (target 15%), as given below. Never write a "% interested per email" rate.`;
 
 // ---------- Plans table ----------
 export interface PlanRow { id: number; trigger_key: string; ws_rec: string; client: string; state: string; lead_list_rec: string | null; campaign_rec: string | null; decision_rec: string | null; plan: PlanT | null; brief?: string | null; plan_feedback?: string | null; plan_round?: number }
@@ -157,8 +170,9 @@ export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, ale
 }
 
 async function campaignStats(at: Pick<AirtableClient, 'list'>): Promise<CampaignStat[]> {
-  const rows = await at.list(CAMPAIGNS, `{Emails Sent}>0`, [CP.name, CP.client, CP.sent, CP.interested, CP.progress, CP.status, CP.canNewOffer], 3000);
-  return rows.map((r) => ({ id: r.id, name: val(r.fields[CP.name]), client: val(r.fields[CP.client]), sent: num(r.fields[CP.sent]), interested: num(r.fields[CP.interested]), progress: prog(r.fields[CP.progress]), status: val(r.fields[CP.status]), canNewOffer: r.fields[CP.canNewOffer] === true }));
+  const rows = await at.list(CAMPAIGNS, `{Emails Sent}>0`, [CP.name, CP.client, CP.sent, CP.interested, CP.replies, CP.meetings, CP.progress, CP.status, CP.canNewOffer], 3000);
+  return rows.map((r) => ({ id: r.id, name: val(r.fields[CP.name]), client: val(r.fields[CP.client]), sent: num(r.fields[CP.sent]), interested: num(r.fields[CP.interested]),
+    replies: numOrNull(r.fields[CP.replies]), meetings: numOrNull(r.fields[CP.meetings]), progress: prog(r.fields[CP.progress]), status: val(r.fields[CP.status]), canNewOffer: r.fields[CP.canNewOffer] === true }));
 }
 
 export const atlasPlanStage: Stage = async (ctx) => {
@@ -174,6 +188,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const all = await campaignStats(at);
   const own = all.filter((c) => c.client === row.ws_rec);
   const rec = recommendMove(own, all, own.length > 0 && own.every((c) => c.canNewOffer === false) && /locked/i.test(row.trigger_key));
+  const agency = agencyPerf(all);
   const replies = bisonId ? await at.list(EMAILS, `AND({Workspace ID (Bison)}='${bisonId}',IS_AFTER({Latest Reply Time},DATEADD(NOW(),-120,'days')),{Latest Reply}!='')`, [EF.leadStatus, EF.latestReply, EF.company, EF.campaign], 300) : [];
   const pick = (re: RegExp, n: number) => replies.filter((r) => re.test(val(r.fields[EF.leadStatus]))).slice(0, n).map((r) => `- [${val(r.fields[EF.leadStatus])}] ${val(r.fields[EF.company])} (${val(r.fields[EF.campaign])}): ${val(r.fields[EF.latestReply]).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n');
   const offer = Object.entries(FILTER_CLIENT_FIELDS).map(([id, label]) => (val(ws?.fields[id]) ? `${label}: ${val(ws?.fields[id])}` : '')).filter(Boolean).join('\n');
@@ -189,19 +204,20 @@ export const atlasPlanStage: Stage = async (ctx) => {
     ...(siblings.length ? [`Other campaign plans for this client in progress right now (their companies are kept out of this list automatically): ${siblings.map((p) => p.name || `plan #${p.id} (not planned yet)`).join('; ')}. Give this campaign its own name and a different audience or angle, unless Alex's brief says otherwise.`] : []),
     `Recommended move (Alex's SOP, computed): ${rec.move}. ${rec.why}`,
     `Offer (Airtable):\n${offer || 'UNKNOWN'}`,
-    `Past campaigns (sent / interested / progress):\n${own.map((c) => `- ${c.name}: ${c.sent} sent, ${c.interested} interested (${c.sent ? ((c.interested / c.sent) * 100).toFixed(2) : '0'}%), ${Math.round(c.progress * 100)}%, ${c.status}`).join('\n') || 'none'}`,
+    `Past campaigns (sent / interested / meetings / progress):\n${own.map((c) => `- ${c.name}: ${c.sent} sent, ${c.interested} interested, ${c.meetings ?? 'UNKNOWN'} meetings (${perfText(pool([c]), agency)}), ${Math.round(c.progress * 100)}%, ${c.status}`).join('\n') || 'none'}`,
     `Interested replies:\n${pick(/interested|meeting|info/i, 25) || 'none'}`,
     `Objections and not-interested replies:\n${pick(/objection|not interested/i, 20) || 'none'}`,
   ].join('\n\n');
   if (ctx.dryRun) return { message: `Would plan ${wsName}'s next campaign (dry run: Claude not called). Recommended move: ${rec.move}${row.brief ? '. With your brief.' : ''}${row.plan_feedback ? ' Revising with your changes.' : ''}`, recommended: rec };
   const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
-  const plan = await ctx.paid({
+  const plan: PlanT = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Plan, [PLANNER, [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md')].join('\n\n---\n\n')],
       [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer.', docs ? `# Documents the client shared with us on the portal (client facts; newest first)\n${docs}` : ''].filter(Boolean).join('\n\n'), user, 'high'),
     dryRunResult: () => ({}) as PlanT,
   });
   plan.angles = plan.angles.slice(0, 2);
+  if (rec.numbers) plan.numbers = rec.numbers;
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).
   const campaignRec = await ctx.step('campaign', async () => {
     if (row.campaign_rec) return row.campaign_rec;
@@ -241,7 +257,7 @@ export function approvalText(p: PlanT, sample: { good: number; bad: number; fitR
   const climb = `Companies: ${(first.note ?? "").replace(/^Plan: /, '')}. Yield: ${est.why}. Then the real yield is measured and only the shortfall is pulled, in one go${goal.type === 'max' ? ' (stops at the TAM or what the client\'s inboxes can send)' : `; past ${TEST_APPROVED_COMPANIES.toLocaleString('en-US')} companies only with your OK`}.`;
   return {
     title: `Approve campaign plan: ${p.campaign_name}`,
-    issue: [...mine, `Move: ${p.move.replace(/_/g, ' ')}`, p.why_move, goal.label, climb].filter(Boolean).join('\n'),
+    issue: [...mine, `Move: ${p.move.replace(/_/g, ' ')}`, dropOldRate(p.why_move), ...(p.numbers?.length ? [`Client results: ${p.numbers.join(' · ')}`] : []), goal.label, climb].filter(Boolean).join('\n'),
     checked: `${thesisText(p)}\n\nFirst 100 companies: ${sample.good} fit, ${sample.bad} not (${sample.fitRate || 'fit rate UNKNOWN'}).${sample.summary ? `\n${sample.summary.slice(0, 600)}` : ''}${sample.sheet ? `\nSample sheet: ${sample.sheet}` : ''}${p.questions_for_alex.length ? `\n\nQuestions for you: ${p.questions_for_alex.join(' · ')}` : ''}`,
     fix: `✅ = build the list to the goal (${goal.type === 'max' ? 'as many as possible' : `${goal.leads!.toLocaleString('en-US')}+ leads`}: expand to ${first.target.toLocaleString('en-US')} companies, contacts, verify, then only the shortfall; plus enrichment for any variables the copy needs) and write the copy. ❌ = stop here; nothing more is spent.`,
   };

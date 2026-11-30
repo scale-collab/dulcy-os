@@ -38,7 +38,7 @@ Rules in `rules/RULES.md` win where they differ. The conflicts are listed at the
 6. **Lead filter (15 min).**
    - Write which companies qualify, which titles to keep and cut, and the minimum volume.
    - Run DiscoLike with the ICP prompt and validate the first 100.
-   - Scale 100 → 1,000 → 4,000 → 10,000.
+   - Scale from the 100 sample by yield math, not fixed rungs (Alex 2026-11-30, RULES.md "Lead lists are sized by yield math"): companies = lead goal ÷ verified leads per company × 1.2, capped by the TAM; then measure the yield and pull only the shortfall. (The old 1,000 → 4,000 → 10,000 rungs are retired.)
 
 7. **Split the list (15 min).**
    - Tier 1 / Tier 2 / Cut.

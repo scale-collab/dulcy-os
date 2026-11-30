@@ -12,6 +12,7 @@
 import type { Db } from '../db/pool.js';
 import type { HqAirtable } from './decisions.js';
 import { buildRows, cachedCampaigns, CAMPAIGN_LIMITS, type CampaignRow } from './campaigns.js';
+import { agencyPerf, perfText, pool, type AgencyPerf } from '../campaign/perfText.js';
 import { ACTIVITY, canonAgent } from '../activity.js';
 import type { AgentName } from './agents.js';
 import type { BisonStatsFn } from './clientProfit.js';
@@ -28,19 +29,19 @@ export const HOW_SUB: Record<How, string> = {
   look: 'Few interested replies for what was sent, a failed step, or bounce over 4%',
 };
 /**
- * The limits. Judge only from 500 sent (CAMPAIGN_LIMITS.minSentToJudge). Interested per email vs the
- * agency average: 1.25× or more = well, under 0.6× = a look (the "low interest" rule). Meetings keep
+ * The limits. Judge only from 500 sent (CAMPAIGN_LIMITS.minSentToJudge). Interested ÷ sent vs the
+ * agency average (compared, never shown: the line shows emails per interested, per meeting and interested
+ * % of replies, Alex 2026-11-30): 1.25× or more = well, under 0.6× = a look (the "low interest" rule). Meetings keep
  * up = booked is at least 20% of interested (the Campaigns "Pace?" formula in Airtable).
  */
 export const HOW_LIMITS = { minSent: CAMPAIGN_LIMITS.minSentToJudge, well: 1.25, low: CAMPAIGN_LIMITS.lowShare, booked: 0.2, emptySent: 1000 } as const;
 
-export type HowRow = Pick<CampaignRow, 'id' | 'name' | 'client' | 'sent' | 'interested' | 'booked' | 'progress' | 'bounce' | 'needs'>;
+export type HowRow = Pick<CampaignRow, 'id' | 'name' | 'client' | 'sent' | 'interested' | 'booked' | 'progress' | 'bounce' | 'needs'> & Partial<Pick<CampaignRow, 'replies' | 'bookedKnown'>>;
 export interface HowCampaign { id: string; name: string; client: string; how: How; why: string; signals: string[]; sent: number; interested: number; booked: number; progress: number }
-const perK = (i: number, s: number) => (s > 0 ? Math.round((i / s) * 10_000) / 10 : 0);
 const num = (x: number) => x.toLocaleString('en-US');
 const pct = (x: number) => `${Number.isInteger(x) ? x : x.toFixed(1)}%`;
 
-/** Interested per email across campaigns with enough sent (the agency average). Pure. */
+/** Interested ÷ sent across campaigns with enough sent (the agency average; compared, never shown). Pure. */
 export function agencyRate(rows: Pick<CampaignRow, 'sent' | 'interested'>[]): number | undefined {
   const judged = rows.filter((r) => r.sent >= HOW_LIMITS.minSent);
   const sent = judged.reduce((a, r) => a + r.sent, 0);
@@ -48,14 +49,15 @@ export function agencyRate(rows: Pick<CampaignRow, 'sent' | 'interested'>[]): nu
 }
 
 /** Which group one live campaign is in, with one plain line why. Pure. */
-export function campaignHow(r: HowRow, rate: number | undefined): HowCampaign {
+export function campaignHow(r: HowRow, rate: number | undefined, agencyPerMeeting?: number): HowCampaign {
   const L = HOW_LIMITS;
   const base = { id: r.id, name: r.name, client: r.client, sent: r.sent, interested: r.interested, booked: r.booked, progress: r.progress };
   const signals: string[] = [];
   if (r.bounce > CAMPAIGN_LIMITS.watch && r.bounce <= CAMPAIGN_LIMITS.pause) signals.push(`Bounce ${pct(r.bounce)} (watch)`);
   if (r.needs.some((n) => n.kind === 'next')) signals.push(`${Math.round(r.progress * 100)}% sent: plan the next one`);
   const meetings = r.interested ? `${r.booked} meeting${r.booked === 1 ? '' : 's'} from ${r.interested} interested` : '';
-  const vsAgency = rate ? `${perK(r.interested, r.sent)} interested per 1,000 sent (agency ${perK(rate, 1)})` : `${perK(r.interested, r.sent)} interested per 1,000 sent`;
+  const agency: AgencyPerf = { perInterested: rate ? Math.max(1, Math.round(1 / rate)) : undefined, perMeeting: agencyPerMeeting };
+  const vsAgency = perfText(pool([{ sent: r.sent, interested: r.interested, replies: r.replies ?? null, meetings: r.bookedKnown === false ? null : r.booked }]), agency, ' · ');
   const out = (how: How, why: string): HowCampaign => ({ ...base, how, why, signals });
   if (r.bounce > CAMPAIGN_LIMITS.pause) return out('look', `Bounce ${pct(r.bounce)}: over 4%, pause and check`);
   const failed = r.needs.find((n) => n.kind === 'failed' || n.kind === 'stuck');
@@ -71,19 +73,20 @@ export function campaignHow(r: HowRow, rate: number | undefined): HowCampaign {
 }
 
 export interface CampaignGroups {
-  live: number; agencyPerThousand: number | null; readAt: string;
+  live: number; agencyPerInterested: number | null; agencyPerMeeting: number | null; readAt: string;
   groups: { key: How; label: string; sub: string; count: number; campaigns: HowCampaign[] }[];
 }
 /** Live campaigns of active clients, grouped. Pure. */
 export function campaignGroups(rows: CampaignRow[], readAt = '', max = 6): CampaignGroups {
   const rate = agencyRate(rows);
-  const live = rows.filter((r) => r.group === 'live' && r.clientActive !== false).map((r) => campaignHow(r, rate));
+  const agency = agencyPerf(rows.map((r) => ({ sent: r.sent, interested: r.interested, replies: r.replies, meetings: r.bookedKnown === false ? null : r.booked })), HOW_LIMITS.minSent);
+  const live = rows.filter((r) => r.group === 'live' && r.clientActive !== false).map((r) => campaignHow(r, rate, agency.perMeeting));
   const sorters: Record<How, (a: HowCampaign, b: HowCampaign) => number> = {
     look: (a, b) => b.sent - a.sent, well: (a, b) => b.interested / Math.max(1, b.sent) - a.interested / Math.max(1, a.sent),
     pace: (a, b) => b.interested - a.interested, time: (a, b) => b.sent - a.sent,
   };
   return {
-    live: live.length, agencyPerThousand: rate ? perK(rate, 1) : null, readAt,
+    live: live.length, agencyPerInterested: agency.perInterested ?? null, agencyPerMeeting: agency.perMeeting ?? null, readAt,
     groups: HOW_ORDER.map((key) => {
       const list = live.filter((c) => c.how === key).sort(sorters[key]);
       return { key, label: HOW_LABEL[key], sub: HOW_SUB[key], count: list.length, campaigns: list.slice(0, max) };
