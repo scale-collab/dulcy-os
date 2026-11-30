@@ -24,7 +24,8 @@ import { nyDate, addDays } from './tasks.js';
 import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF, LIST_ORDER, SECTIONS } from './campaigns.js';
 import { STEP_NAMES, stepLabel } from '../activity.js';
 import { EMAILS, EF, BK } from '../agents/emailsFields.js';
-import { flushPush, notifySafe, pushKeys, pushText, webPushSender, PUSH_LIMITS, type PushEvent, type PushSender } from './push.js';
+import { flushPush, kickFlush, notifySafe, pushKeys, pushText, webPushSender, PUSH_LIMITS, type PushEvent, type PushSender } from './push.js';
+import { agentFlusher, flushAgentPushes, registerAgentFlusher } from './agentMessages.js';
 
 /** Decisions a member (Josh) is pushed: the reply cards (the inbox is his job). Owners get every pile. */
 export const MEMBER_PILES: readonly Pile[] = ['Replies'];
@@ -41,6 +42,8 @@ export interface WatchDeps {
   inboxes?: () => Promise<Map<string, InboxHealth> | undefined>;
   /** Dulcy's own deals (default: sales.allDeals). */
   deals?: () => Promise<DealFacts[]>;
+  /** Quiet hours for agent chat pushes (default: the Urgent calls quiet hours). Tests pass a fake. */
+  agentQuiet?: (now: Date) => Promise<boolean>;
 }
 
 // ---------- seen / due (Postgres) ----------
@@ -73,7 +76,8 @@ export async function firstSeen(db: Db, watch: string, ns: string, keys: string[
 export function decisionEvent(c: Pick<DecisionCard, 'id' | 'title' | 'agent' | 'client' | 'pile' | 'issue'>): PushEvent {
   const team = MEMBER_PILES.includes(c.pile) && !OWNER_ONLY.includes(c.agent);
   return {
-    type: 'decision', audience: team ? 'team' : 'owner', agent: c.agent || 'Ada', money: c.pile === 'Money' || c.pile === 'Content',
+    // A reply draft (the Replies pile) is a "reply" push (Alex 2026-11-30: Josh's default; the owner's is off).
+    type: c.pile === 'Replies' ? 'reply' : 'decision', audience: team ? 'team' : 'owner', agent: c.agent || 'Ada', money: c.pile === 'Money' || c.pile === 'Content',
     title: `${c.agent || 'Ada'}: ${c.title || 'New decision'}`, body: [c.client, firstSentence(c.issue, 140)].filter(Boolean).join(' · '),
     url: `decisions/${c.id}`, dedupeKey: `decision:${c.id}`,
   };
@@ -251,7 +255,7 @@ const jobsWatch: Detector = async (db, now) => {
     if (!fresh.has(r.key)) continue;
     const agent = agentForJob(r.kind) ?? 'Riley';
     n += await notifySafe(db, {
-      type: 'urgent', audience: 'owner', agent, money: agent === 'Ledger',
+      type: 'error', audience: 'owner', agent, money: agent === 'Ledger',
       title: `${agent}: ${r.kind} ${r.review ? 'needs review' : 'failed'}${r.n > 1 ? ` (${r.n} runs)` : ''}`, body: firstSentence(r.error, 200) || 'A run did not finish.',
       url: `agents/${agent}`, dedupeKey: `job:${r.key}`,
     }, now);
@@ -438,6 +442,10 @@ export async function pushTick(db: Db, cfg: Config, deps: WatchDeps = {}, now = 
     await db.query(`DELETE FROM hq_push_presence WHERE seen_at < $1`, [new Date(now.getTime() - 86_400_000)]);
     return 0;
   });
+  // Agents' own chat messages (agentMessages.ts): one push per agent per 10 minutes, none while in HQ or in quiet hours.
+  try { out.queued += (await flushAgentPushes(db, now, deps.agentQuiet ? { quiet: deps.agentQuiet } : {})).pushed; } catch (e) {
+    console.error(JSON.stringify({ level: 'warn', message: 'agent message pushes failed', err: String((e as Error).message ?? e).slice(0, 200) }));
+  }
   out.pushes = (await flushPush(db, cfg, deps.sender ?? webPushSender(), now)).pushes;
   return out;
 }
@@ -448,6 +456,9 @@ export function startPushLoop(db: Db, cfg: Config, signal: AbortSignal, deps: Wa
   const at = deps.at ?? (cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : undefined);
   const sender = deps.sender ?? webPushSender();
   void pushKeys(db, cfg).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'push keys not ready', err: String((e as Error).message ?? e).slice(0, 200) })));
+  // An agent's chat message is pushed at once (within its rules), not on the next minute.
+  registerAgentFlusher(agentFlusher(db, () => kickFlush(db, cfg, sender)));
+  signal.addEventListener('abort', () => registerAgentFlusher(null));
   let busy = false;
   const tick = async () => {
     if (busy) return; // a slow tick is never doubled

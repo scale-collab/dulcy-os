@@ -1,11 +1,16 @@
-// HQ phone notifications (Web Push with VAPID), Alex 2026-11-27. Five kinds, each can be switched
-// off per person (all on by default; no quiet hours):
+// HQ phone notifications (Web Push with VAPID), Alex 2026-11-27. Each kind can be switched off per person.
+// Defaults by role (Alex 2026-11-30, "I'm getting at least 100+ notifications a day"): the owner gets everything
+// except replies, a member (Josh) gets replies only. No quiet hours here (agent chat messages have them: agentMessages.ts).
 //   decision  each new Decisions card (several within 3 minutes come as one "4 new decisions")
 //   agent     an agent's chat answer unless the person has that chat open or is on a call with that agent
 //             (presence.ts), asks and tasks waiting on them
-//   urgent    bounce over 4% / paused, inbox in spam, warm-up off, a failed run (owner)
+//   urgent    bounce over 4% / paused, inbox in spam, warm-up off (owner)
 //   good      a meeting booked, a client signed or paid
 //   step      a Lead List / Campaign Center step finished (owner only; Alex 2026-11-28 "step by step")
+//   reply     a reply draft waiting in the Inbox (the Replies cards; a member's default)        (2026-11-30)
+//   client    a client or prospect message that needs Alex, with the agent's draft (Echo, Cole) (2026-11-30)
+//   error     a system error: Riley's n8n alerts in chat, a failed engine run                   (2026-11-30)
+//   deploy    a deploy is needed (deployNeeded.ts)                                               (2026-11-30)
 // Members (Josh) get only their own items (reply decisions, asks for everyone, their chats, meetings
 // booked): never money, Ledger, Sienna or owner-only content. mayReceive() decides, server-side.
 // Every event goes through notify(): it writes one row per person into hq_push_log (one per
@@ -24,11 +29,18 @@ import { cleanActionUrl } from './asks.js';
 import { nyDate } from './tasks.js';
 import { watchingChat } from './presence.js';
 
-export const PUSH_TYPES = ['decision', 'agent', 'urgent', 'good', 'step'] as const;
+export const PUSH_TYPES = ['decision', 'agent', 'client', 'error', 'urgent', 'deploy', 'good', 'step', 'reply'] as const;
 export type PushType = (typeof PUSH_TYPES)[number];
 export const isPushType = (x: unknown): x is PushType => (PUSH_TYPES as readonly unknown[]).includes(x);
 export type PushSettings = Record<PushType, boolean>;
-export const DEFAULT_SETTINGS: PushSettings = { decision: true, agent: true, urgent: true, good: true, step: true };
+/** The owner's defaults: everything except replies (Alex 2026-11-30). */
+export const DEFAULT_SETTINGS: PushSettings = { decision: true, agent: true, client: true, error: true, urgent: true, deploy: true, good: true, step: true, reply: false };
+/** A member's (Josh's) defaults: replies only (Alex 2026-11-30). */
+export const MEMBER_DEFAULTS: PushSettings = { decision: false, agent: false, client: false, error: false, urgent: false, deploy: false, good: false, step: false, reply: true };
+/** The defaults for a role. Pure. */
+export const defaultsFor = (role: string): PushSettings => ({ ...(role === 'owner' ? DEFAULT_SETTINGS : MEMBER_DEFAULTS) });
+/** Desktop notifications for new Inbox replies (the browser's own, on a computer): members on, the owner off by default. */
+export const desktopDefault = (role: string) => role !== 'owner';
 
 export const PUSH_LIMITS = {
   /** At most one push per person per minute (what waits is grouped into the next one). */
@@ -100,15 +112,19 @@ const shortHash = (s: string) => createHash('sha256').update(s).digest('base64ur
 export interface PushRow { id?: number; type: string; title: string; body: string; url: string; dedupeKey: string; created?: string }
 export interface PushPayload { title: string; body: string; url: string; tag: string; count: number; type: PushType | 'test' | 'mixed'; ts: number }
 
-const ORDER: Record<string, number> = { urgent: 0, agent: 1, decision: 2, good: 3, step: 4, test: 5 };
+const ORDER: Record<string, number> = { urgent: 0, error: 1, client: 2, agent: 3, decision: 4, deploy: 5, reply: 6, good: 7, step: 8, test: 9 };
 const GROUP_TITLE: Record<PushType, (n: number) => string> = {
   decision: (n) => `${n} new decisions`,
   agent: (n) => `${n} messages from your agents`,
+  client: (n) => `${n} client messages need you`,
+  error: (n) => `${n} system errors`,
   urgent: (n) => `${n} urgent problems`,
+  deploy: (n) => `${n} deploys needed`,
   good: (n) => `${n} pieces of good news`,
   step: (n) => `${n} step updates`,
+  reply: (n) => `${n} new replies`,
 };
-const GROUP_URL: Record<PushType, string> = { decision: '#/decisions', agent: '#/needs', urgent: '#/today', good: '#/today', step: '#/campaigns' };
+const GROUP_URL: Record<PushType, string> = { decision: '#/decisions', agent: '#/needs', client: '#/chat', error: '#/agents/Riley', urgent: '#/today', deploy: '#/needs', good: '#/today', step: '#/campaigns', reply: '#/inbox' };
 
 /** One notification for the rows going out together: one row as it is; several as "4 new decisions". Pure. */
 export function buildPayload(rows: PushRow[], now = Date.now()): PushPayload {
@@ -216,7 +232,14 @@ export async function deliver(db: Db, keys: PushKeys, sender: PushSender, userId
 }
 
 // ---------- notify: one event → a row per person allowed and opted in ----------
-const COL: Record<PushType, string> = { decision: 'on_decision', agent: 'on_agent', urgent: 'on_urgent', good: 'on_good', step: 'on_step' };
+const COL: Record<PushType, string> = { decision: 'on_decision', agent: 'on_agent', client: 'on_client', error: 'on_error', urgent: 'on_urgent', deploy: 'on_deploy', good: 'on_good', step: 'on_step', reply: 'on_reply' };
+const COLS = PUSH_TYPES.map((t) => COL[t]).join(', ');
+/** A settings row (a NULL column = the role's default) → the switches. Pure. */
+export function settingsFrom(role: string, row: Record<string, unknown> | undefined | null): PushSettings {
+  const out = defaultsFor(role);
+  for (const t of PUSH_TYPES) { const v = row?.[COL[t]]; if (typeof v === 'boolean') out[t] = v; }
+  return out;
+}
 
 /** Queue one event for everyone who may get it, wants this kind and has a device. Returns the rows queued. Never pushes twice. */
 export async function notify(db: Db, ev: PushEvent, now = new Date()): Promise<number> {
@@ -224,13 +247,12 @@ export async function notify(db: Db, ev: PushEvent, now = new Date()): Promise<n
   const key = pushText(ev.dedupeKey, 200);
   if (!key) return 0;
   const users = (await db.query(
-    `SELECT u.id, u.role, COALESCE(s.on_decision,true) AS on_decision, COALESCE(s.on_agent,true) AS on_agent, COALESCE(s.on_urgent,true) AS on_urgent, COALESCE(s.on_good,true) AS on_good,
-            COALESCE(s.on_step,true) AS on_step
+    `SELECT u.id, u.role, ${PUSH_TYPES.map((t) => `s.${COL[t]}`).join(', ')}
      FROM hq_users u LEFT JOIN hq_push_settings s ON s.user_id=u.id
      WHERE u.role IN ('owner','member') AND NOT u.disabled AND NOT u.pending AND EXISTS (SELECT 1 FROM hq_push_subscriptions p WHERE p.user_id=u.id)`)).rows;
   let n = 0;
   for (const u of users) {
-    if (!mayReceive({ id: Number(u.id), role: String(u.role) }, ev) || u[COL[ev.type]] === false) continue;
+    if (!mayReceive({ id: Number(u.id), role: String(u.role) }, ev) || !settingsFrom(String(u.role), u)[ev.type]) continue;
     const r = await db.query(
       `INSERT INTO hq_push_log (user_id, type, dedupe_key, title, body, url, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (user_id, dedupe_key) DO NOTHING`,
       [u.id, ev.type, key, pushText(ev.title, 120) || 'Dulcy HQ', pushText(ev.body, 300), pushUrl(ev.url), now]);
@@ -354,20 +376,27 @@ export async function listDevices(db: Db, user: Pick<HqUser, 'id'>): Promise<Dev
 }
 
 // ---------- settings ----------
-export async function getSettings(db: Db, user: Pick<HqUser, 'id'>): Promise<PushSettings> {
-  const r = (await db.query(`SELECT on_decision, on_agent, on_urgent, on_good, on_step FROM hq_push_settings WHERE user_id=$1`, [user.id])).rows[0];
-  return r ? { decision: r.on_decision, agent: r.on_agent, urgent: r.on_urgent, good: r.on_good, step: r.on_step } : { ...DEFAULT_SETTINGS };
+export async function getSettings(db: Db, user: Pick<HqUser, 'id' | 'role'>): Promise<PushSettings> {
+  const r = (await db.query(`SELECT ${COLS} FROM hq_push_settings WHERE user_id=$1`, [user.id])).rows[0];
+  return settingsFrom(user.role, r);
 }
-/** Change some of the five switches (true/false each). Returns the settings, or the error text. */
-export async function saveSettings(db: Db, user: Pick<HqUser, 'id'>, body: any): Promise<PushSettings | string> {
+/** Desktop notifications for new Inbox replies (this person, on every computer they use HQ on). */
+export async function getDesktop(db: Db, user: Pick<HqUser, 'id' | 'role'>): Promise<boolean> {
+  const v = (await db.query(`SELECT desktop_replies FROM hq_push_settings WHERE user_id=$1`, [user.id])).rows[0]?.desktop_replies;
+  return typeof v === 'boolean' ? v : desktopDefault(user.role);
+}
+/** Change some switches (true/false each; desktopReplies too). Returns the settings, or the error text. */
+export async function saveSettings(db: Db, user: Pick<HqUser, 'id' | 'role'>, body: any): Promise<PushSettings | string> {
   const change = Object.entries(body ?? {}).filter(([k]) => isPushType(k));
-  if (!change.length) return 'Send at least one of decision, agent, urgent, good, step (true or false).';
-  if (change.some(([, v]) => typeof v !== 'boolean')) return 'Each switch is true or false.';
+  const desktop = body?.desktopReplies;
+  if (!change.length && desktop === undefined) return `Send at least one of ${PUSH_TYPES.join(', ')}, desktopReplies (true or false).`;
+  if (change.some(([, v]) => typeof v !== 'boolean') || (desktop !== undefined && typeof desktop !== 'boolean')) return 'Each switch is true or false.';
   const next = { ...(await getSettings(db, user)), ...Object.fromEntries(change) } as PushSettings;
+  const d = PUSH_TYPES.length + 2;
   await db.query(
-    `INSERT INTO hq_push_settings (user_id, on_decision, on_agent, on_urgent, on_good, on_step, updated_at) VALUES ($1,$2,$3,$4,$5,$6,now())
-     ON CONFLICT (user_id) DO UPDATE SET on_decision=$2, on_agent=$3, on_urgent=$4, on_good=$5, on_step=$6, updated_at=now()`,
-    [user.id, next.decision, next.agent, next.urgent, next.good, next.step]);
+    `INSERT INTO hq_push_settings (user_id, ${COLS}, desktop_replies, updated_at) VALUES ($1, ${PUSH_TYPES.map((_, i) => `$${i + 2}`).join(', ')}, $${d}, now())
+     ON CONFLICT (user_id) DO UPDATE SET ${PUSH_TYPES.map((t, i) => `${COL[t]}=$${i + 2}`).join(', ')}, desktop_replies=COALESCE($${d}, hq_push_settings.desktop_replies), updated_at=now()`,
+    [user.id, ...PUSH_TYPES.map((t) => next[t]), typeof desktop === 'boolean' ? desktop : null]);
   return next;
 }
 
@@ -406,10 +435,10 @@ export async function sendTestPush(db: Db, cfg: Parameters<typeof flushPush>[1],
 export async function pushRoute(db: Db, cfg: Parameters<typeof flushPush>[1], sender: PushSender, user: HqUser, method: string, sub: string, body: any, userAgent: string): Promise<{ status: number; body: unknown }> {
   if (user.role !== 'owner' && user.role !== 'member') return { status: 403, body: { error: 'not for this login' } };
   if (sub === '/key' && method === 'GET') return { status: 200, body: { publicKey: (await pushKeys(db, cfg)).publicKey } };
-  if (sub === '/settings' && method === 'GET') return { status: 200, body: { settings: await getSettings(db, user), devices: await listDevices(db, user), limits: { perMinute: 1, perDay: PUSH_LIMITS.dailyCap, groupMinutes: PUSH_LIMITS.groupMs / 60_000 }, role: user.role } };
+  if (sub === '/settings' && method === 'GET') return { status: 200, body: { settings: await getSettings(db, user), desktopReplies: await getDesktop(db, user), devices: await listDevices(db, user), limits: { perMinute: 1, perDay: PUSH_LIMITS.dailyCap, groupMinutes: PUSH_LIMITS.groupMs / 60_000, agentMinutes: 10 }, role: user.role } };
   if (sub === '/settings' && method === 'PUT') {
     const r = await saveSettings(db, user, body);
-    return typeof r === 'string' ? { status: 400, body: { error: r } } : { status: 200, body: { ok: true, settings: r } };
+    return typeof r === 'string' ? { status: 400, body: { error: r } } : { status: 200, body: { ok: true, settings: r, desktopReplies: await getDesktop(db, user) } };
   }
   if (sub === '/subscribe' && method === 'POST') {
     const r = await saveSubscription(db, user, body?.subscription ?? body, userAgent);
