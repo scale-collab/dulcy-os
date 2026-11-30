@@ -20,6 +20,8 @@ import { sameName } from '../agents/ledgerPrep.js';
 import { ACTIVITY, AF } from '../activity.js';
 import { hasPlan, type PlanRef } from './generators.js';
 import { cachedPendingDecisions, _resetDecisionsCache, type DecisionCard, type HqAirtable } from './decisions.js';
+import { cachedCallFeedback, clientsFeedback, primeCallFeedback, _resetCallFeedbackCache } from './callFeedback.js';
+import { cachedRead, freshOrLast, prime, resetSlot, warmSlot } from './warm.js';
 import { agentTasks } from './team.js';
 import {
   DEAL_LABEL, HEALTH_LABEL, NO_FIXED_KPI, SHEET_ALIASES, WINDOWS, agencyNumbers, customRanges, dealFor, healthOf, kpiNumber, ltvOf, monthsBetween, resultsFor,
@@ -144,7 +146,8 @@ export async function readClientsSource(at: HqAirtable, db: Db): Promise<Clients
     cachedPendingDecisions(at).catch(() => [] as DecisionCard[]),
     db.query(`SELECT trigger_key, ws_rec, state, created_at FROM campaign_plans`).then((r) => r.rows.map((x) => ({ ...x, created_at: new Date(x.created_at).toISOString() })) as PlanRef[]),
     at.list(OVERVIEW, `{Client ID}!=''`, OVERVIEW_FIELDS, 1000, { byName: true }).catch(() => [] as AirtableRecord[]),
-    at.list(CALL_FEEDBACK, `{Call Status}!=''`, Object.values(CF), 3000).catch(() => [] as AirtableRecord[]),
+    // One Call Feedback read for Clients and Sales (callFeedback.ts, 2026-11-30): Clients takes the rows with a Call Status.
+    cachedCallFeedback(at).then(clientsFeedback).catch(() => [] as AirtableRecord[]),
   ]);
   // The formulas above already filter; filtered again here so a copy of the rows can never widen them.
   return {
@@ -155,15 +158,16 @@ export async function readClientsSource(at: HqAirtable, db: Db): Promise<Clients
   };
 }
 
-let cache: { at: number; data: Promise<ClientsSource> } | null = null;
-export function _resetClientsCache() { cache = null; activityCache.clear(); _resetDecisionsCache(); }
-/** The cached source (5 minutes). refresh=true re-reads if the copy is older than 30 seconds. */
+const source = warmSlot<ClientsSource>();
+export function _resetClientsCache() { resetSlot(source); activityCache.clear(); _resetDecisionsCache(); _resetCallFeedbackCache(); }
+/** The cached source (5 minutes; longer while HQ's refresher keeps it warm). refresh=true re-reads if the copy is older than 30 seconds. */
 export function cachedSource(at: HqAirtable, db: Db, refresh = false, now = Date.now()): Promise<ClientsSource> {
-  if (cache && now - cache.at < (refresh ? 30_000 : CACHE_MS)) return cache.data;
-  const data = readClientsSource(at, db);
-  cache = { at: now, data };
-  data.catch(() => { if (cache?.data === data) cache = null; });
-  return data;
+  return cachedRead(source, () => readClientsSource(at, db), CACHE_MS, 30_000, refresh, now);
+}
+/** HQ's refresher (warm.ts): the call feedback, then the clients source, read again in the background. */
+export async function primeClients(at: HqAirtable, db: Db): Promise<boolean> {
+  await primeCallFeedback(at);
+  return prime(source, () => readClientsSource(at, db));
 }
 
 /** The 1-2 line note (older screens). Pure. */
@@ -310,7 +314,8 @@ const financeFor = (canSeeMoney: boolean, deps?: FinanceDeps, refresh = false) =
 
 /** GET /clients: active clients (and Dulcy itself); inactive ones only with all=true. */
 export async function listClients(at: HqAirtable, db: Db, canSeeMoney: boolean, opts: { all?: boolean; refresh?: boolean; window?: Window; finance?: FinanceDeps } = {}) {
-  const [src, finance] = await Promise.all([cachedSource(at, db, opts.refresh), financeFor(canSeeMoney, opts.finance, opts.refresh)]);
+  // The page never waits on Airtable while HQ keeps it warm (warm.ts): a fresh read within ~1 s, else the last copy.
+  const [src, finance] = await Promise.all([freshOrLast(cachedSource(at, db, opts.refresh), source.last, 'clients'), financeFor(canSeeMoney, opts.finance, opts.refresh)]);
   const rows = buildClients(src, canSeeMoney, new Date(), { window: opts.window, finance });
   return { clients: rows.filter((r) => opts.all || r.active), summary: summarize(rows, canSeeMoney, src.readAt), window: opts.window ?? '30' };
 }

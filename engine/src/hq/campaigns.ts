@@ -18,6 +18,7 @@
 // HQ writes nothing here: no Airtable, n8n, Make or EmailBison call that changes anything. There is no
 // money in this area (no fee fields are read), so a member's answer is the same as the owner's minus
 // owner-only agents' log rows. Airtable reads: batched, one cache for everyone, 60 seconds.
+import { cachedRead, freshOrLast, prime, resetSlot, warmSlot } from './warm.js';
 import type { Db } from '../db/pool.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
@@ -450,17 +451,17 @@ export async function readCampaignsSource(at: Pick<HqAirtable, 'list'>, db: Db):
   return { campaigns, lists, ws, plans, changes, readAt: new Date().toISOString() };
 }
 
-let cache: { at: number; data: Promise<CampaignsSource> } | null = null;
+const source = warmSlot<CampaignsSource>();
 const activityCache = new Map<string, { at: number; rows: Promise<AirtableRecord[]> }>();
-export function _resetCampaignsCache() { cache = null; activityCache.clear(); _resetListsCache(); }
-/** The cached source (60 s). refresh=true re-reads if the copy is older than 10 seconds. */
+export function _resetCampaignsCache() { resetSlot(source); activityCache.clear(); _resetListsCache(); }
+/** The cached source (60 s; longer while HQ's refresher keeps it warm). refresh=true re-reads if the copy is older than 10 seconds. */
 export function cachedCampaigns(at: Pick<HqAirtable, 'list'>, db: Db, refresh = false, now = Date.now()): Promise<CampaignsSource> {
-  if (cache && now - cache.at < (refresh ? 10_000 : CAMPAIGNS_CACHE_MS)) return cache.data;
-  const data = readCampaignsSource(at, db);
-  cache = { at: now, data };
-  data.catch(() => { if (cache?.data === data) cache = null; });
-  return data;
+  return cachedRead(source, () => readCampaignsSource(at, db), CAMPAIGNS_CACHE_MS, 10_000, refresh, now);
 }
+/** The Campaigns page's read: never waits on Airtable while HQ keeps it warm (warm.ts). */
+export const campaignsForPage = (at: Pick<HqAirtable, 'list'>, db: Db, refresh = false) => freshOrLast(cachedCampaigns(at, db, refresh), source.last, 'campaign');
+/** HQ's refresher (warm.ts): read the campaigns source again in the background. */
+export const primeCampaigns = (at: Pick<HqAirtable, 'list'>, db: Db) => prime(source, () => readCampaignsSource(at, db));
 
 // ---------- channels ----------
 export interface Channel { key: 'email' | 'linkedin' | 'caller' | 'mail'; label: string; live: boolean; reason: string }
@@ -488,7 +489,7 @@ const sortRows = (rows: CampaignRow[]) => [...rows].sort((a, b) => {
  * server because today.ts imports this file). Today links to #/campaigns/live?how=<key>.
  */
 export async function listCampaigns(at: Pick<HqAirtable, 'list'>, db: Db, opts: { client?: string; refresh?: boolean; inboxes?: Map<string, InboxLite>; how?: (all: CampaignRow[]) => Map<string, string> } = {}) {
-  const src = await cachedCampaigns(at, db, opts.refresh);
+  const src = await campaignsForPage(at, db, opts.refresh);
   const all = buildRows(src, Date.now(), opts.inboxes);
   const visible = all.filter((r) => r.group !== 'done' && !r.old);
   // The client dropdown offers ACTIVE clients only (Alex 2026-11-27: no Lucky DMs, no Lead Flo).

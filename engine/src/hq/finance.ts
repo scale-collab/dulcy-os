@@ -383,7 +383,18 @@ export function _resetFinanceCache() { cache = null; }
 /** Both sources, each optional (an error becomes a short line, never a crash). Cached 5 minutes. */
 export function readFinance(deps: FinanceDeps, now = new Date(), refresh = false): Promise<Finance> {
   if (cache && Date.now() - cache.at < (refresh ? 30_000 : FINANCE_CACHE_MS)) return cache.data;
-  const data = (async (): Promise<Finance> => {
+  const data = readFinanceNow(deps, now);
+  cache = { at: Date.now(), data };
+  return data;
+}
+/** HQ's refresher (warm.ts, 2026-11-30): read the money again in the background and swap it in when done. */
+export async function primeFinance(deps: FinanceDeps): Promise<void> {
+  const started = Date.now(); const before = cache;
+  const v = await readFinanceNow(deps, new Date());
+  if (cache === before) cache = { at: started, data: Promise.resolve(v) }; // a reset or a fresh read meanwhile wins
+}
+function readFinanceNow(deps: FinanceDeps, now: Date): Promise<Finance> {
+  return (async (): Promise<Finance> => {
     const errors: string[] = [];
     const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 140);
     const [sheet, xero] = await Promise.all([
@@ -392,8 +403,6 @@ export function readFinance(deps: FinanceDeps, now = new Date(), refresh = false
     ]);
     return { sheet, xero, errors, readAt: new Date().toISOString() };
   })();
-  cache = { at: Date.now(), data };
-  return data;
 }
 
 // ---------- Round 4 (Alex 2026-11-28): Finances = company money; Personal under it ----------
