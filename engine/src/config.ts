@@ -176,6 +176,8 @@ export interface Config {
   portalCodeLeadId: string;
   /** The From of code emails (PORTAL_CODE_SENDER; default "Dulcy <SMTP_USER>", or "Dulcy <scale@dulcy.io>" without SMTP_USER). */
   portalCodeSender: string;
+  /** The From of emails Alex sends through Close from an HQ chat draft card (CLOSE_SEND_FROM; default PORTAL_CODE_SENDER's value). */
+  closeSendFrom: string;
   /**
    * Portal code emails by plain SMTP (2026-11-30, Alex: "it doesn't need to send through Close"; the first Close
    * send failed). Used when SMTP_USER and SMTP_PASS are both set; Close (above) is then only the fallback.
@@ -576,6 +578,7 @@ export function loadConfig(env = process.env): Config {
     portalCodeLeadId: /^lead_[A-Za-z0-9]+$/.test((env.CLOSE_PORTAL_LEAD_ID ?? '').trim()) ? (env.CLOSE_PORTAL_LEAD_ID ?? '').trim() : '',
     portalCodeSender: /^[^<>\n]{0,60}<[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>$|^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test((env.PORTAL_CODE_SENDER ?? '').trim()) ? (env.PORTAL_CODE_SENDER ?? '').trim()
       : /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test((env.SMTP_USER ?? '').trim()) ? `Dulcy <${(env.SMTP_USER ?? '').trim()}>` : 'Dulcy <scale@dulcy.io>',
+    closeSendFrom: /^[^<>\n]{0,60}<[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>$|^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test((env.CLOSE_SEND_FROM ?? '').trim()) ? (env.CLOSE_SEND_FROM ?? '').trim() : '',
     smtpHost: (env.SMTP_HOST ?? '').trim() || 'smtp.gmail.com',
     smtpPort: num('SMTP_PORT', 465, env),
     smtpUser: (env.SMTP_USER ?? '').trim(),

@@ -1,0 +1,208 @@
+// Email drafts from chat and the owner's Gmail (2026-11-30: "Cole should be able to send emails for me, Cole should be
+// able to read my email"). An agent only drafts; only the owner's tap on the card's Send route sends, once. Gmail's token
+// is sealed; reads are the owner's own chats only. Fake Close / Google / Gmail and made-up addresses; no live calls.
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AddressInfo } from 'node:net';
+import { createPool, migrate, type Db } from '../src/db/pool.js';
+import { loadConfig, type Config } from '../src/config.js';
+import { createServer } from '../src/http.js';
+import { upsertUser, signValue, OAUTH_COOKIE } from '../src/hq/auth.js';
+import { chatTurn, type ChatModel } from '../src/hq/chat.js';
+import { draftEmail, sendDraft } from '../src/hq/chatSend.js';
+import { _setChatCloseFetch } from '../src/hq/chatClose.js';
+import { _setGmailFetch, gmailConnectFinish, gmailSearch, gmailThread, messageText, rawEmail } from '../src/hq/gmail.js';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const url = process.env.TEST_DATABASE_URL;
+const skip = !url ? 'TEST_DATABASE_URL not set' : false;
+const PW = 'correct horse battery staple';
+const OWNER = 'owner@example.test', MEMBER = 'member@example.test', MEMBER_PW = 'member long password 1';
+const PROSPECT = 'prospect@prospect.test';
+let db: Db; let server: http.Server; let port = 0; let webDir = '';
+function cfg(): Config {
+  return {
+    ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST: 'hq.test.local', HQ_GOOGLE_CLIENT_ID: 'gid', HQ_GOOGLE_CLIENT_SECRET: 'gsecret', CLOSE_API_KEY: 'close-key', CLOSE_SEND_FROM: `Owner <${OWNER}>` } as NodeJS.ProcessEnv),
+    knowledgeDir: REPO, airtableApiKey: undefined, anthropicApiKey: undefined,
+  };
+}
+
+// ---------- fake Close + Google ----------
+let calls: string[] = [];
+let posted: any[] = [];
+let failSend = false;
+const fakeHttp = (async (u: string, init: any) => {
+  const x = new URL(u); const method = init?.method ?? 'GET';
+  calls.push(`${method} ${x.host}${x.pathname}`);
+  const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+  if (x.host === 'api.close.com') {
+    if (x.pathname.endsWith('/lead/') && method === 'GET') return ok({ data: [{ id: 'lead_p1', display_name: 'Example Co', contacts: [{ emails: [{ email: PROSPECT }] }] }] });
+    if (x.pathname.endsWith('/activity/email/') && method === 'POST') { if (failSend) return new Response('{}', { status: 400 }); posted.push(JSON.parse(init.body)); return ok({ id: 'acti_sent1' }); }
+  }
+  if (x.host === 'oauth2.googleapis.com' && x.pathname === '/token') {
+    const b = new URLSearchParams(String(init.body));
+    if (b.get('grant_type') === 'authorization_code') {
+      const idt = `x.${Buffer.from(JSON.stringify({ email: OWNER })).toString('base64url')}.y`;
+      return ok({ access_token: 'ya29.access', refresh_token: '1//refresh-secret-token-abcdefghijk', scope: 'openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send', id_token: idt, expires_in: 3600 });
+    }
+    return ok({ access_token: 'ya29.access2', expires_in: 3600 });
+  }
+  if (x.host === 'oauth2.googleapis.com' && x.pathname === '/revoke') return ok({});
+  if (x.host === 'gmail.googleapis.com') {
+    if (x.pathname.endsWith('/messages') && method === 'GET') return ok({ messages: [{ id: 'm1', threadId: 't1' }] });
+    if (x.pathname.endsWith('/messages/m1')) return ok({ id: 'm1', threadId: 't1', snippet: 'Can we start Monday?', labelIds: ['UNREAD'], payload: { headers: [{ name: 'From', value: `P <${PROSPECT}>` }, { name: 'Subject', value: 'Proposal' }, { name: 'Date', value: 'Sun, 29 Nov 2026' }] } });
+    if (x.pathname.endsWith('/threads/t1')) return ok({ messages: [{ id: 'm1', payload: { headers: [{ name: 'From', value: `P <${PROSPECT}>` }, { name: 'Message-ID', value: '<abc@mail>' }], mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/plain', body: { data: Buffer.from('Can we start Monday?').toString('base64url') } }] } }] });
+    if (x.pathname.endsWith('/messages/send') && method === 'POST') { posted.push(JSON.parse(init.body)); return ok({ id: 'gm-sent' }); }
+  }
+  return new Response('{}', { status: 404 });
+}) as unknown as typeof fetch;
+
+// ---------- HTTP helper (as hq.test.ts) ----------
+interface Res { status: number; headers: http.IncomingHttpHeaders; body: any }
+function call(method: string, p: string, opts: { body?: unknown; cookie?: string } = {}): Promise<Res> {
+  return new Promise((resolve, reject) => {
+    const host = `127.0.0.1:${port}`;
+    const data = opts.body === undefined ? undefined : JSON.stringify(opts.body);
+    const headers: Record<string, string> = { host };
+    if (data !== undefined) headers['content-type'] = 'application/json';
+    if (opts.cookie) headers.cookie = opts.cookie;
+    if (method !== 'GET') headers.origin = `https://${host}`;
+    const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => {
+      const chunks: Buffer[] = []; res.on('data', (c) => chunks.push(c));
+      res.on('end', () => { let body: any = null; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* html */ } resolve({ status: res.statusCode ?? 0, headers: res.headers, body }); });
+    });
+    req.on('error', reject); if (data !== undefined) req.write(data); req.end();
+  });
+}
+const login = async (email: string, password: string) => {
+  const r = await call('POST', '/hq/api/auth/login', { body: { email, password } });
+  return ([] as string[]).concat(r.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).find((c) => c.startsWith('__Host-hq_session=')) ?? '';
+};
+
+before(async () => {
+  _setChatCloseFetch(fakeHttp); _setGmailFetch(fakeHttp);
+  if (skip) return;
+  db = createPool(url!); await migrate(db);
+  webDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hqweb-'));
+  fs.writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>HQ</title>');
+  server = createServer(db, cfg(), { at: { list: async () => [] } as any, webDir });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  port = (server.address() as AddressInfo).port;
+});
+after(async () => { _setChatCloseFetch(undefined); _setGmailFetch(undefined); if (!skip) { server.close(); await db.end(); fs.rmSync(webDir, { recursive: true, force: true }); } });
+let ownerId = 0, memberId = 0;
+beforeEach(async () => {
+  calls = []; posted = []; failSend = false;
+  if (skip) return;
+  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_chat_threads, hq_chat_messages, hq_chat_sends, hq_gmail RESTART IDENTITY CASCADE');
+  await upsertUser(db, OWNER, 'owner', PW, 'Alex');
+  await upsertUser(db, MEMBER, 'member', MEMBER_PW, 'Josh');
+  ownerId = Number((await db.query(`SELECT id FROM hq_users WHERE email=$1`, [OWNER])).rows[0].id);
+  memberId = Number((await db.query(`SELECT id FROM hq_users WHERE email=$1`, [MEMBER])).rows[0].id);
+});
+const ctxOf = (o: Partial<{ agent: string; owner: boolean; asked: boolean }> = {}) => ({ agent: o.agent ?? 'Cole', threadId: 1, userId: o.owner === false ? memberId : ownerId, owner: o.owner ?? true, asked: o.asked ?? false });
+
+test('gmail (pure): the sent message is plain RFC 2822, headers cannot be injected; text from MIME parts', () => {
+  const raw = Buffer.from(rawEmail({ from: OWNER, to: `${PROSPECT}\r\nBcc: other@x.test`, subject: 'Héllo', body: 'Line 1\nLine 2', inReplyTo: '<abc@mail>' }), 'base64url').toString('utf8');
+  assert.ok(raw.startsWith(`From: ${OWNER}\r\nTo: ${PROSPECT} Bcc: other@x.test\r\n`), raw);
+  assert.ok(!/\r\nBcc:/.test(raw), 'no injected header');
+  assert.match(raw, /Subject: =\?UTF-8\?B\?/); assert.match(raw, /In-Reply-To: <abc@mail>/);
+  assert.equal(messageText({ mimeType: 'text/html', body: { data: Buffer.from('<p>Hi&nbsp;there</p>').toString('base64url') } }), 'Hi there');
+});
+
+test('draft_email: Cole drafts in the owner\'s chat; the card shows it; nothing is sent until the tap; members / asked / other agents cannot', { skip }, async () => {
+  const owner = { id: ownerId, email: OWNER, name: 'Alex', role: 'owner' as const };
+  const member = { id: memberId, email: MEMBER, name: 'Josh', role: 'member' as const };
+  const seen: string[][] = [];
+  let script: any[] = [{ content: [{ type: 'tool_use', id: 'd1', name: 'draft_email', input: { via: 'close', to: PROSPECT, subject: 'Monday start', body: 'Hi,\nMonday works.\nAlex' } }], stop_reason: 'tool_use' }];
+  const model: ChatModel = async (stable, _v, _m, tools) => { seen.push(tools.map((t) => t.name)); if (seen.length === 1) assert.match(stable[0], /you never send/); return script.shift() ?? { content: [{ type: 'text', text: 'Draft is in the chat: tap Send.' }], stop_reason: 'end_turn' }; };
+  const c = cfg();
+  const at = { list: async () => [] } as any;
+  const r = await chatTurn({ db, cfg: c, at, model, user: owner }, { agent: 'Cole', message: 'Email them that Monday works' });
+  assert.ok(seen[0].includes('draft_email') && seen[0].includes('gmail_search') && seen[0].includes('close_lookup'));
+  assert.deepEqual(r.reply.tools.map((t) => [t.name, t.card, t.note]), [['draft_email', 'send:1', 'draft #1 ready: Alex taps Send']]);
+  const row = (await db.query(`SELECT status, channel, payload FROM hq_chat_sends WHERE id=1`)).rows[0];
+  assert.equal(row.status, 'draft'); assert.equal(row.channel, 'close');
+  assert.deepEqual([row.payload.leadId, row.payload.from, row.payload.to], ['lead_p1', `Owner <${OWNER}>`, PROSPECT]);
+  assert.ok(!calls.some((x) => x.startsWith('POST')), 'drafting never sends');
+
+  script = [];
+  await chatTurn({ db, cfg: c, at, model, user: member }, { agent: 'Cole', message: 'hi' });
+  assert.ok(!seen.at(-1)!.some((t) => t === 'draft_email' || t.startsWith('gmail_')), 'members never get drafts or Gmail');
+  await chatTurn({ db, cfg: c, at, model, user: owner }, { agent: 'Riley', message: 'hi' });
+  assert.ok(!seen.at(-1)!.includes('draft_email'));
+  const input = { via: 'close', to: PROSPECT, subject: 's', body: 'bb' };
+  await assert.rejects(draftEmail(db, c, ctxOf({ owner: false }), input), /Alex's own chat/);
+  await assert.rejects(draftEmail(db, c, ctxOf({ asked: true }), input), /Alex's own chat/);
+  await assert.rejects(draftEmail(db, c, ctxOf({ agent: 'Scribe' }), input), /Ada's, Cole's and Echo's/);
+  await assert.rejects(draftEmail(db, c, ctxOf(), { ...input, via: 'gmail' }), /Gmail is not connected/);
+});
+
+test('the tap: owner only, sends once with the edits, a double tap is refused; Cancel; a failed send says why and is not retried', { skip }, async () => {
+  const c = cfg();
+  const mk = async () => (await draftEmail(db, c, ctxOf(), { via: 'close', to: PROSPECT, subject: 'Monday', body: 'Hi there' })).card;
+  assert.equal(await mk(), 'send:1');
+  const ownerC = await login(OWNER, PW);
+  const memberC = await login(MEMBER, MEMBER_PW);
+  assert.equal((await call('GET', '/hq/api/chat/sends/1', { cookie: memberC })).status, 403);
+  assert.equal((await call('POST', '/hq/api/chat/sends/1/send', { cookie: memberC, body: {} })).status, 403, 'a member cannot send');
+  assert.equal(posted.length, 0);
+  const v = await call('GET', '/hq/api/chat/sends/1', { cookie: ownerC });
+  assert.equal(v.body.status, 'draft'); assert.equal(v.body.email.to, PROSPECT);
+  const s = await call('POST', '/hq/api/chat/sends/1/send', { cookie: ownerC, body: { body: 'Hi there, Monday works.' } });
+  assert.equal(s.status, 200, JSON.stringify(s.body)); assert.equal(s.body.status, 'sent'); assert.equal(s.body.decidedBy, 'Alex');
+  assert.deepEqual(posted, [{ lead_id: 'lead_p1', direction: 'outgoing', status: 'outbox', sender: `Owner <${OWNER}>`, to: [PROSPECT], subject: 'Monday', body_text: 'Hi there, Monday works.' }]);
+  assert.equal((await call('POST', '/hq/api/chat/sends/1/send', { cookie: ownerC, body: {} })).status, 409, 'sent once');
+  assert.equal(posted.length, 1);
+
+  await mk();
+  assert.equal((await call('POST', '/hq/api/chat/sends/2/cancel', { cookie: ownerC, body: {} })).body.status, 'cancelled');
+  assert.equal((await call('POST', '/hq/api/chat/sends/2/send', { cookie: ownerC, body: {} })).status, 409);
+  await mk(); failSend = true;
+  const f = await sendDraft(db, c, 3, 'Alex');
+  assert.equal((f.view as any).status, 'failed'); assert.match((f.view as any).result, /HTTP 400/);
+  assert.equal((await sendDraft(db, c, 3, 'Alex')).status, 409, 'a failed send is not retried by itself');
+});
+
+test('Gmail: connect (owner only, token sealed, never returned), read, send only by the tap', { skip }, async () => {
+  const c = cfg();
+  const ownerC = await login(OWNER, PW);
+  const memberC = await login(MEMBER, MEMBER_PW);
+  assert.equal((await call('GET', '/hq/api/gmail/connect', { cookie: memberC })).status, 403);
+  const st = await call('GET', '/hq/api/gmail/connect', { cookie: ownerC });
+  assert.equal(st.status, 302);
+  const loc = new URL(String(st.headers.location));
+  assert.match(loc.searchParams.get('scope')!, /gmail\.readonly.*gmail\.send/);
+  assert.equal(loc.searchParams.get('access_type'), 'offline');
+  const state = loc.searchParams.get('state')!;
+  const oauth = ([] as string[]).concat(st.headers['set-cookie'] ?? []).map((x) => x.split(';')[0]).find((x) => x.startsWith(`${OAUTH_COOKIE}=`))!;
+  // A state made for a member is refused.
+  const forged = `${OAUTH_COOKIE}=${signValue(c.hqSessionSecret!, `${state}:${Date.now()}:gmail:${memberId}`)}`;
+  assert.equal((await gmailConnectFinish(db, c, new URLSearchParams({ state, code: 'c' }), forged)).ok, false);
+  const cb = await call('GET', `/hq/api/auth/gmail/callback?state=${state}&code=good`, { cookie: oauth });
+  assert.equal(cb.status, 302); assert.match(String(cb.headers.location), /notifications\?notice=Gmail%20connected/);
+  const row = (await db.query(`SELECT email, sealed_token FROM hq_gmail`)).rows[0];
+  assert.equal(row.email, OWNER); assert.ok(row.sealed_token.startsWith('v1:') && !row.sealed_token.includes('refresh-secret'));
+  const status = await call('GET', '/hq/api/gmail/status', { cookie: ownerC });
+  assert.equal(status.body.connected, true); assert.ok(!JSON.stringify(status.body).includes('refresh'), 'the token is never returned');
+  assert.equal((await call('GET', '/hq/api/gmail/status', { cookie: memberC })).status, 403);
+
+  const s = await gmailSearch(db, c, { query: 'from:prospect' });
+  assert.deepEqual((s.data as any).emails.map((e: any) => [e.subject, e.thread_id, e.unread]), [['Proposal', 't1', true]]);
+  const t = await gmailThread(db, c, { thread_id: 't1' });
+  assert.equal((t.data as any).messages[0].text, 'Can we start Monday?');
+  posted = [];
+  const d = await draftEmail(db, c, ctxOf(), { via: 'gmail', to: PROSPECT, subject: 'Re: Proposal', body: 'Yes, Monday.', thread_id: 't1', in_reply_to: '<abc@mail>' });
+  assert.equal(posted.length, 0, 'the draft sends nothing');
+  const sent = await call('POST', `/hq/api/chat/sends/${d.card.split(':')[1]}/send`, { cookie: ownerC, body: {} });
+  assert.equal(sent.body.status, 'sent');
+  assert.equal(posted[0].threadId, 't1');
+  assert.ok(Buffer.from(posted[0].raw, 'base64url').toString('utf8').startsWith(`From: ${OWNER}\r\nTo: ${PROSPECT}\r\nSubject: Re: Proposal\r\nIn-Reply-To: <abc@mail>`));
+  assert.equal((await call('POST', '/hq/api/gmail/disconnect', { cookie: ownerC, body: {} })).body.connected, false);
+  assert.ok(calls.includes('POST oauth2.googleapis.com/revoke'));
+});
