@@ -1469,3 +1469,18 @@ CREATE TABLE IF NOT EXISTS hq_gmail (
   connected_by  TEXT NOT NULL DEFAULT '',
   connected_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Reactions and reply threads in HQ chat (Alex 2026-11-30: "react to chats with emojis and reply in threads, so we
+-- could keep things more organized ... yes, no, maybe so"). hq/chatReact.ts. A reaction is one person's emoji on one
+-- message (tap again = removed). The agent sees reactions next turn as feedback (👍/✅ = yes, 👎 = no), never as
+-- approval of a send or spend (that stays the card tap). A reply in a thread is a message in the same chat with
+-- reply_to = the message it hangs under (always the top-level one); the main chat shows "N replies" under it.
+CREATE TABLE IF NOT EXISTS hq_chat_reactions (
+  message_id  BIGINT NOT NULL REFERENCES hq_chat_messages(id) ON DELETE CASCADE,
+  user_id     INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  emoji       TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (message_id, user_id, emoji)
+);
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS reply_to BIGINT REFERENCES hq_chat_messages(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS hq_chat_messages_reply_to ON hq_chat_messages (reply_to, id) WHERE reply_to IS NOT NULL;

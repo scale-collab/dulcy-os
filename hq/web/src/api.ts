@@ -138,7 +138,13 @@ export interface ChatMessage {
   id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[];
   /** An agent's own message (not an answer), 2026-11-30: its kind, the HQ route it is about, new when the chat was opened. */
   proactive?: boolean; kind?: 'question' | 'update' | 'needs_you'; link?: string; unread?: boolean;
+  /** Reactions and reply threads (Alex 2026-11-30): emojis with counts (mine = this person's), the message a thread
+   *  reply hangs under, and on a top message how many replies it has. */
+  reactions?: ChatReaction[]; replyTo?: number; replies?: number; lastReply?: string;
 }
+export interface ChatReaction { emoji: string; count: number; mine: boolean; by: string[] }
+/** GET /chat/messages/<id>/replies: one reply thread. */
+export interface ChatReplies { threadId: number; agent: string; mine: boolean; readOnly: boolean; parent: ChatMessage; replies: ChatMessage[] }
 /** Unread agent messages (the Chat tab and each agent), 2026-11-30. */
 export interface ChatUnread { total: number; byAgent: Record<string, number> }
 /** A file on a chat message (Alex 2026-11-29): 'in' = Alex attached it, 'out' = the agent sent it. Owner only. */

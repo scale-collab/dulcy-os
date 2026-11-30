@@ -406,11 +406,12 @@ export async function saveSettings(db: Db, user: Pick<HqUser, 'id' | 'role'>, bo
  * conversation open in a visible tab, or a voice call with that agent (presence.ts, reports from the last
  * 45 s). newChat = the question started a new chat (asked without a chat id).
  */
-export async function notifyChatReply(db: Db, user: Pick<HqUser, 'id'>, r: { agent: string; threadId: number; reply: { id: number; text: string } }, opts: { newChat?: boolean } = {}, now = new Date()): Promise<number> {
+export async function notifyChatReply(db: Db, user: Pick<HqUser, 'id'>, r: { agent: string; threadId: number; reply: { id: number; text: string }; replyTo?: number | null }, opts: { newChat?: boolean } = {}, now = new Date()): Promise<number> {
   if (watchingChat(user.id, r.agent, r.threadId, opts, now.getTime())) return 0;
   return notify(db, {
-    type: 'agent', audience: { userId: user.id }, agent: r.agent, title: `${r.agent} answered`,
-    body: pushText(String(r.reply.text ?? '').replace(/[*_`#>]/g, ''), 200), url: `chat/${r.agent}/${r.threadId}`, dedupeKey: `chat:${r.reply.id}`,
+    type: 'agent', audience: { userId: user.id }, agent: r.agent, title: `${r.agent} answered${r.replyTo ? ' in a thread' : ''}`,
+    // A reply in a thread opens that thread (Alex 2026-11-30).
+    body: pushText(String(r.reply.text ?? '').replace(/[*_`#>]/g, ''), 200), url: `chat/${r.agent}/${r.threadId}${r.replyTo ? `?thread=${r.replyTo}` : ''}`, dedupeKey: `chat:${r.reply.id}`,
   }, now);
 }
 
