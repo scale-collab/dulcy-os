@@ -14,7 +14,7 @@ Tick each one after Alex (or Claude) has seen it work live. "Live" = deployed an
 - [ ] Josh: Inbox → "Turn on desktop alerts" → a new reply shows a desktop notification
 - [ ] Notifications settings per person
 - [ ] Request changes example fits the agent
-- [ ] Talk (voice) greeting plays and the call starts on the earpiece
+- [x] Talk (voice) greeting plays and the call starts on the earpiece ✅ (Alex 11/30)
 - [ ] Urgent call/text names the campaign (client, name, number, bounce %)
 - [ ] Two-way urgent call: ask Atlas questions on the call (building)
 
