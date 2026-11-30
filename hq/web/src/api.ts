@@ -32,7 +32,22 @@ export function setPortalViewClient(key: string) { try { if (key) sessionStorage
 let inFlight = 0;
 const busyListeners = new Set<(n: number) => void>();
 export function onApiBusy(f: (n: number) => void): () => void { busyListeners.add(f); f(inFlight); return () => { busyListeners.delete(f); }; }
-const busy = (d: number) => { inFlight = Math.max(0, inFlight + d); for (const f of busyListeners) f(inFlight); };
+/**
+ * Real loading progress (Alex 2026-11-30: "a centered loading bar with real progress where known, not only a
+ * spinner"): the calls of the current wave (from the first call after an idle moment until all are back): how many
+ * came back of how many were asked. Pages with known steps pass their own (Today's parts, Stats' two reads).
+ */
+export interface ApiProgress { done: number; total: number }
+let wave: ApiProgress = { done: 0, total: 0 };
+const progressListeners = new Set<(p: ApiProgress) => void>();
+export function onApiProgress(f: (p: ApiProgress) => void): () => void { progressListeners.add(f); f(wave); return () => { progressListeners.delete(f); }; }
+const busy = (d: number) => {
+  if (d > 0) wave = inFlight === 0 ? { done: 0, total: 1 } : { ...wave, total: wave.total + 1 };
+  else wave = { ...wave, done: Math.min(wave.total, wave.done + 1) };
+  inFlight = Math.max(0, inFlight + d);
+  for (const f of busyListeners) f(inFlight);
+  for (const f of progressListeners) f(wave);
+};
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   busy(1);
@@ -869,18 +884,22 @@ export interface InboxStats {
   period: StatsPeriod; client: string; from: string; to: string;
   received: { messages: number; conversations: number };
   positive: { conversations: number; pctOfConversations: number | null };
-  sent: { total: number; person: number; auto: number; approved: number; byWho: { by: string; who: SendWho; count: number }[]; byHand: number };
+  sent: { total: number; person: number; auto: number; approved: number; byWho: { by: string; who: SendWho; count: number }[]; byHand: number; inBison?: number };
   awaiting: { first: number; next: number; oldestFirstAt: string; oldestFirstMin: number | null; oldestProspect: string; oldestClient: string };
-  speed: { measured: number; answered: number; waiting: number; medianMin: number | null; avgMin: number | null; within15: number; within60: number; pct15: number | null; pct60: number | null; byHand: number };
-  meetings: { booked: number; noDate: number; touches: number; touchesPerMeeting: number | null; withoutSends: number };
+  speed: { measured: number; answered: number; waiting: number; medianMin: number | null; avgMin: number | null; within15: number; within60: number; pct15: number | null; pct60: number | null; byHand: number; fromBison?: number };
+  meetings: { booked: number; noDate: number; touches: number; touchesPerMeeting: number | null; withoutSends: number; fromDay?: string; toDay?: string };
+  /** EmailBison threads read for this view's conversations (the speed numbers' base). */
+  threads?: { read: number; of: number };
   unknown: string[];
   clients: { key: string; name: string }[];
   readAt: string;
+  /** When the background run computed these numbers (every 5 minutes). */
+  computedAt?: string;
 }
 export interface EmailsPer {
   period: StatsPeriod; client: string; from: string; to: string;
   sent: number | null; interested: number | null; meetings: number | null; perInterested: number | null; perMeeting: number | null;
-  clients: number; unknown: string[]; readAt: string;
+  clients: number; unknown: string[]; readAt: string; computedAt?: string;
 }
 
 // ---------- Tasks due (Airtable Tasks, 2026-11-30) ----------

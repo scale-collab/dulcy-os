@@ -7,7 +7,7 @@ import { TasksDue } from './TasksDue';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, viewingAsMember, viewingAsWho, type CampaignHow, type DeployView, type Need, type NeedCounts, type Report, type TeamLine, type TodayAgentDay, type TodayCampaigns, type TodayWeek, type User } from '../api';
 import {
-  Avatar, Button, Card, cleanLine, cx, ErrorBox, go, Icon, IconButton, Inline, Markdown, PageSkeleton, PageTitle,
+  Avatar, Button, Card, cleanLine, cx, ErrorBox, go, Icon, IconButton, Inline, LoadingBar, Markdown, PageSkeleton, PageTitle,
   Pill, setCount, SkeletonCard, StatusDot, teamTone, timeAgo, type Tone,
 } from '../ui';
 import { ReportList } from './Reports';
@@ -43,6 +43,7 @@ interface TodayData {
   asOf?: string;
 }
 type TodayPart = 'decisions' | 'needs' | 'campaigns' | 'week' | 'activity';
+const TODAY_PARTS = 5;
 /** While parts are pending, look again this often in case the live stream is down (at most 20 times). */
 const PENDING_POLL_MS = 2_500;
 export const PILE_ICON: Record<string, string> = { Replies: 'reply', Campaigns: 'megaphone', Fixes: 'wrench', Money: 'dollar', Sales: 'trendUp', Content: 'film', Orchestrator: 'sparkles' };
@@ -106,6 +107,8 @@ export default function Today({ user }: { user: User }) {
     <div>
       {head}
       {banner}
+      {/* Parts still being read (2026-11-30): a centered bar with how many of Today's parts are in. */}
+      {pending.size > 0 && <LoadingBar label="Reading the newest numbers" steps={{ done: TODAY_PARTS - pending.size, total: TODAY_PARTS }} className="mb-2" />}
       {error && <div className="mb-4"><ErrorBox error={error} retry={load} /></div>}
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
