@@ -10,6 +10,8 @@ import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { readKnowledge } from '../agents/knowledge.js';
 import { CP } from '../agents/campaignPlan.js';
+/** Airtable Campaigns: the EmailBison campaign id field (engine/src/campaign/statsSync.ts). */
+const CAMPAIGN_EB_ID = 'fldxSETE3D66RyWRH';
 import { EMAILS, val } from '../agents/emailsFields.js';
 import { ACTIVITY, AF, agentFormula } from '../activity.js';
 import { AGENTS, AGENT_NAMES, OWNER_ONLY, agentByName, jobPatternsFor, type AgentName } from './agents.js';
@@ -76,7 +78,7 @@ function guide(agent: AgentName, asked: boolean): string {
 
 const TOOLS: Tool[] = [
   { name: 'list_clients', description: 'Active Dulcy clients (name, status, type) from Airtable Workspace IDs.', input_schema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'list_campaigns', description: 'Email campaigns from Airtable Campaigns: name, client, status, progress, sent, replies, interested, bounce %.', input_schema: { type: 'object', properties: { client: { type: 'string', description: 'Part of a client name' }, active_only: { type: 'boolean', description: 'Default true' } }, additionalProperties: false } },
+  { name: 'list_campaigns', description: 'Email campaigns from Airtable Campaigns: EmailBison campaign id, name, client, status, progress, sent, replies, interested, bounce %. Look one up by its EmailBison campaign id (e.g. 607) or by words in its name; those lookups search every campaign, active or not.', input_schema: { type: 'object', properties: { client: { type: 'string', description: 'Part of a client name' }, campaign_id: { type: 'integer', description: 'EmailBison campaign id (the number Alex and the cards use, e.g. 607)' }, search: { type: 'string', description: 'Words in the campaign name' }, active_only: { type: 'boolean', description: 'Default true (ignored when campaign_id or search is given)' } }, additionalProperties: false } },
   { name: 'pending_decisions', description: 'Decisions waiting on the owner (Airtable Decisions, Status New/Waiting).', input_schema: { type: 'object', properties: { agent: { type: 'string' } }, additionalProperties: false } },
   { name: 'open_tasks', description: 'Open tasks from Airtable Tasks sorted Do now / Schedule / Delegate / Later.', input_schema: { type: 'object', properties: { box: { type: 'string', enum: ['doNow', 'schedule', 'delegate', 'later'] } }, additionalProperties: false } },
   { name: 'recent_activity', description: 'Activity Log rows (what the engine and agents did), newest first.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 14 } }, additionalProperties: false } },
@@ -105,11 +107,16 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     }
     case 'list_campaigns': {
       const at = needAt(deps.at);
-      const active = input?.active_only !== false;
-      const [rows, names] = await Promise.all([at.list(CAMPAIGNS, active ? `{Campaign Status}='Active'` : `{Emails Sent}>0`, [CP.name, CP.client, CP.status, CP.progress, CP.sent, CP.replies, CP.interested, CP.bounced], 500), clientNames(at)]);
+      // Alex 2026-11-30: Riley could not find campaign 607 because this tool never returned the EmailBison id.
+      const idWant = Number.isFinite(Number(input?.campaign_id)) && Number(input?.campaign_id) > 0 ? Math.trunc(Number(input.campaign_id)) : null;
+      const words = String(input?.search ?? '').toLowerCase().trim();
+      const active = input?.active_only !== false && idWant === null && !words;
+      const formula = idWant !== null ? `{ID}=${idWant}` : active ? `{Campaign Status}='Active'` : '';
+      const [rows, names] = await Promise.all([at.list(CAMPAIGNS, formula, [CP.name, CP.client, CP.status, CP.progress, CP.sent, CP.replies, CP.interested, CP.bounced, CAMPAIGN_EB_ID], 1000), clientNames(at)]);
       const want = String(input?.client ?? '').toLowerCase();
-      const out = rows.map((r) => { const p = num(r.fields[CP.progress]); return { name: s(r.fields[CP.name]), client: names.get(s(r.fields[CP.client])) ?? '', status: s(r.fields[CP.status]), progress_pct: Math.round((p > 1 ? p / 100 : p) * 100), sent: num(r.fields[CP.sent]), replies: num(r.fields[CP.replies]), interested: num(r.fields[CP.interested]), bounce_pct: num(r.fields[CP.bounced]) }; })
-        .filter((c) => !want || c.client.toLowerCase().includes(want)).sort((a, b) => b.progress_pct - a.progress_pct).slice(0, 60);
+      const out = rows.map((r) => { const p = num(r.fields[CP.progress]); const eb = num(r.fields[CAMPAIGN_EB_ID]); return { campaign_id: eb || null, name: s(r.fields[CP.name]), client: names.get(s(r.fields[CP.client])) ?? '', status: s(r.fields[CP.status]), progress_pct: Math.round((p > 1 ? p / 100 : p) * 100), sent: num(r.fields[CP.sent]), replies: num(r.fields[CP.replies]), interested: num(r.fields[CP.interested]), bounce_pct: num(r.fields[CP.bounced]) }; })
+        .filter((c) => (idWant === null || c.campaign_id === idWant) && (!want || c.client.toLowerCase().includes(want)) && (!words || words.split(/\s+/).every((w) => c.name.toLowerCase().includes(w))))
+        .sort((a, b) => b.progress_pct - a.progress_pct).slice(0, 60);
       return { source: 'Airtable Campaigns', data: out, note: `${out.length} campaigns` };
     }
     case 'pending_decisions': {

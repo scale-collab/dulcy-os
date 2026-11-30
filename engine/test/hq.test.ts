@@ -587,6 +587,27 @@ test('chat: read-only tool, sources saved, history per agent', { skip }, async (
   assert.equal((await call('POST', '/hq/api/chat', { body: { agent: 'Atlas', message: 'hi', threadId: r.body.threadId }, cookie })).status, 409, 'a chat belongs to its agent: never answered by another');
 });
 
+test('chat: list_campaigns finds a campaign by its EmailBison id, active or not (Alex 2026-11-30: Riley could not find 607)', { skip }, async () => {
+  tables['tblAVAA6uBPaMj28P'] = {
+    recCAMPID00000607: { fldSsb4QjS9UyvKhj: '[Twenty West Media (Internal)] Smaller-Scale Beauty Product Brands - Generic Emails', fldZABZwE9SmnwMv3: 'Inactive', fldxSETE3D66RyWRH: 607, fldDmaS8NZF3j0ZBY: 5272 },
+    recCAMPID00000609: { fldSsb4QjS9UyvKhj: '[Twenty West Media (Internal)] Food & Beverage - Generic Emails', fldZABZwE9SmnwMv3: 'Active', fldxSETE3D66RyWRH: 609, fldDmaS8NZF3j0ZBY: 8467 },
+  };
+  script = [
+    () => ({ content: [{ type: 'tool_use', id: 'c1', name: 'list_campaigns', input: { campaign_id: 607 } }], stop_reason: 'tool_use' }),
+    (_n, messages) => {
+      const res = JSON.parse(messages.at(-1).content[0].content);
+      const rows = res.data ?? res;
+      assert.equal(rows.length, 1, JSON.stringify(res));
+      assert.equal(rows[0].campaign_id, 607);
+      assert.match(rows[0].name, /Smaller-Scale Beauty/);
+      return { content: [{ type: 'text', text: '607 is Twenty West. Sources: Airtable Campaigns' }], stop_reason: 'end_turn' };
+    },
+  ];
+  const { cookie } = await login();
+  const r = await call('POST', '/hq/api/chat', { body: { agent: 'Riley', message: 'Which client is campaign 607?' }, cookie });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+});
+
 test('chat: Ada asks Atlas (saved as its own thread); cost guard stops the tool loop', { skip }, async () => {
   script = [
     () => ({ content: [{ type: 'tool_use', id: 'a1', name: 'ask_agent', input: { agent: 'Atlas', question: 'Which client needs the next campaign?' } }], stop_reason: 'tool_use' }),
