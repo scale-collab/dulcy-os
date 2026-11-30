@@ -30,7 +30,7 @@ import { CAMPAIGNS_T, LEAD_LISTS_T, WORKSPACES_T, cachedCampaigns, clientIndex, 
 import { CX, LX, campaignLocked, campaignState, isRec, listLocked, listState } from './centerActions.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { CC } from '../agents/scribe.js';
-import { approvalRound, clientApprovedWaiting } from '../campaign/approvedPrepare.js';
+import { approvalRound, clientApprovedWaiting, spintaxPress } from '../campaign/approvedPrepare.js';
 import { sendingAccountsView } from './sendingAccounts.js';
 import { inboxCap, plainToRich, richToPlain, variantRead } from './campaignStatus.js';
 
@@ -450,7 +450,16 @@ export async function campaignDo(at: HqAirtable, db: Db, cfg: Config, id: string
       update[CX.stage] = 'Approved';
       update[CC.approvalSource] = exception ? 'Internal approval exception' : 'Client approved';
       await write(update, { exception });
-      return ok(exception ? `"${name}" approved by Dulcy (exception) and the sequence is prepared.` : `"${name}" approved and the sequence is prepared. Next: Refresh from approved copy if it has variants, then Generate spintax.`);
+      if (exception) {
+        // Dulcy's own campaign: the engine presses Generate spintax itself, once for this approval (Alex 2026-11-30:
+        // "Yes have it press it for me"; agents/campaignPlan.ts dulcySkipSpintax). A client's campaign: as before.
+        const plan = await import('../agents/campaignPlan.js');
+        await plan.recordSkipApproval(db, id, now);
+        const dulcy = ids(f[CX.client]).includes((await import('../agents/freeCampaign.js')).DULCY_WS);
+        return ok(dulcy ? `"${name}" approved by Dulcy (exception) and the sequence is prepared. The engine presses Generate spintax in a few minutes, then picks the inboxes, builds and launches it (only if every launch check passes).`
+          : `"${name}" approved by Dulcy (exception) and the sequence is prepared.`);
+      }
+      return ok(`"${name}" approved and the sequence is prepared. Next: Refresh from approved copy if it has variants, then Generate spintax.`);
     }
     case 'retry-prepare': {
       // "Retry prepare sequence" (Alex 2026-11-29): the same automatic step (campaign/approvedPrepare.ts via
@@ -473,8 +482,7 @@ export async function campaignDo(at: HqAirtable, db: Db, cfg: Config, id: string
       return ok(`Sequence refreshed from the approved copy: ${Object.entries(r.counts).map(([st, k]) => `Email ${st}: ${k} ${k === 1 ? 'variant' : 'variants'}`).join(', ')}.`, { counts: r.counts });
     }
     case 'spintax': {
-      const request = JSON.stringify({ kind: 'spintax', label: 'Generate and validate spintax', requestedAt: now.toISOString(), baselineStatus: s(f[CX.status]), baselineBisonId: s(f[CF.bisonId]) });
-      await write({ [CF.automationRequest]: request, [CF.createSpintax]: true, [CX.stage]: 'Spintax in Progress' });
+      await write(spintaxPress(f, now));
       return ok(`Spintax generation and validation sent to the Airtable automation for "${name}". Campaign Status becomes Spintax Generated when it is done.`);
     }
     case 'delete-variant': {

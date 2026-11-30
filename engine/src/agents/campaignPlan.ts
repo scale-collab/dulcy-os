@@ -35,7 +35,7 @@ import { recordHandoff } from '../hq/handoffs.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
 import { CC, copyText, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
-import { AP, approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ } from '../campaign/approvedPrepare.js';
+import { AP, approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ, spintaxPress } from '../campaign/approvedPrepare.js';
 import { DULCY_WS, reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
 import { LADDER_RUNGS, goalTypeOf, ladderGoal, nextRung, startLadder, TEST_APPROVED_COMPANIES, type LadderState } from '../leadlist/ladder.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -411,6 +411,10 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   // 3. Hand-built campaigns (no plan) the client approved: the same step as a plan's (Alex 2026-11-29).
   try { out.push(...await handBuiltApprovals(ctx.db, at, { dryRun: ctx.dryRun, jobId: ctx.job.id })); }
   catch (e) { out.push(`hand-built approvals not read: ${String((e as Error).message ?? e).slice(0, 160)}`); }
+  // 3a. Dulcy's own hand-built campaigns just approved with "Skip client approval": the engine presses Generate
+  // spintax itself (Alex 2026-11-30: "Yes have it press it for me"), once per approval.
+  try { out.push(...await dulcySkipSpintax(ctx.db, at, { dryRun: ctx.dryRun, jobId: ctx.job.id })); }
+  catch (e) { out.push(`Dulcy skip-approval spintax not pressed: ${String((e as Error).message ?? e).slice(0, 160)}`); }
   // 3b. Dulcy's own hand-built campaigns approved with "Skip client approval": the same launch steps once the
   // spintax is asked for (Alex 2026-11-29: "yes"). Dulcy Free Campaigns are not included (their prospect approves).
   try { out.push(...await dulcySkipApprovals(ctx.db, at, { dryRun: ctx.dryRun, jobId: ctx.job.id })); }
@@ -1028,6 +1032,79 @@ export async function dulcySkipApprovals(db: Db, at: Pick<AirtableClient, 'list'
     out.push(`${name}: Dulcy's own, approved with Skip client approval → launch steps start (after the spintax: inboxes, Build, Launch when every check passes)`);
   }
   return out;
+}
+
+// ---------- ...and the engine presses Generate spintax itself after the skip (Alex 2026-11-30: "Yes have it press it for me") ----------
+// Right after Dulcy's own hand-built campaign is approved with "Skip client approval" (Workflow Stage "Approved",
+// Approval Source "Internal approval exception"), the engine writes exactly what a person's "Generate spintax" press
+// writes (campaign/approvedPrepare.ts spintaxPress, the managed path the spintax automation answers; never a raw
+// Campaign Status write: RULES rule 2). dulcySkipApprovals then starts the launch steps as before.
+// Once per approval: HQ's Skip client approval records the approval (hq_auto_spintax state 'waiting', a new round);
+// a campaign approved in the Campaign Center screen with no row yet counts as round 'first'. A row already 'pressed'
+// for that round is never pressed again (e.g. the stage went back to Approved). Never while a step runs on the
+// campaign (engine action / status, or the automation still processing). A dry run says so and writes nothing.
+/** Dulcy's own skip-approved campaign, waiting for its spintax press? Pure. */
+export function dulcySkipSpintaxWaiting(f: Record<string, unknown>): { ok: boolean; why: string } {
+  if (!linkIds(f[AP.client]).includes(DULCY_WS)) return { ok: false, why: "not Dulcy's own workspace" };
+  if (!skippedByDulcy(f)) return { ok: false, why: 'not approved with Skip client approval' };
+  const wf = val(f[CC.workflow]); const st = val(f[AP.status]);
+  if (wf !== 'Approved') return { ok: false, why: `Workflow Stage is "${wf || 'empty'}", not Approved` };
+  if (st === 'Spintax Generated' || BUILT_BY_HAND.includes(st)) return { ok: false, why: `Campaign Status is ${st}: the spintax is done or the campaign is built` };
+  if (val(f[CX.engineAction]) || ['Queued', 'Running', 'Waiting'].includes(val(f[CX.engineStatus]))) return { ok: false, why: 'a step is running on this campaign' };
+  if (/^(running|queued|waiting|processing)$/i.test(val(f[CX.processing]))) return { ok: false, why: 'the automation is still processing a request' };
+  return { ok: true, why: '' };
+}
+const SKIP_SPINTAX_READ = [AP.status, AP.name, AP.client, AP.bisonId, CC.workflow, CC.approvalSource, CC.exception, CX.engineAction, CX.engineStatus, CX.processing, ...CC.review.flatMap((x) => [x.subject, x.body])];
+
+/** HQ's Skip client approval: a new approval round for the engine's spintax press (Alex 2026-11-30). */
+export async function recordSkipApproval(db: Db, campaignRec: string, now = new Date()): Promise<void> {
+  await db.query(`INSERT INTO hq_auto_spintax (campaign_rec, round, state) VALUES ($1,$2,'waiting')
+    ON CONFLICT (campaign_rec) DO UPDATE SET round=EXCLUDED.round, state='waiting', message='', updated_at=now()`, [campaignRec, `skip:${now.toISOString()}`]);
+}
+
+/** Dulcy's own campaigns just approved with Skip client approval → the engine presses Generate spintax (once per approval). */
+export async function dulcySkipSpintax(db: Db, at: Pick<AirtableClient, 'list' | 'update'>, o: { dryRun: boolean; jobId: number | null; now?: Date }): Promise<string[]> {
+  const out: string[] = [];
+  const recs = await at.list(CAMPAIGNS, `AND({Campaign Approval Source}='Internal approval exception',{Workflow Stage}='Approved')`, SKIP_SPINTAX_READ, 50);
+  const mine = recs.filter((c) => dulcySkipSpintaxWaiting(c.fields).ok);
+  if (!mine.length) return out;
+  const ids = mine.map((c) => c.id);
+  const planCamps = new Set((await db.query(`SELECT campaign_rec FROM campaign_plans WHERE campaign_rec = ANY($1) AND state = ANY($2)`, [ids, ACTIVE])).rows.map((r) => String(r.campaign_rec)));
+  const rows = new Map((await db.query(`SELECT campaign_rec, round, state FROM hq_auto_spintax WHERE campaign_rec = ANY($1)`, [ids])).rows.map((r) => [String(r.campaign_rec), r]));
+  for (const c of mine) {
+    if (planCamps.has(c.id)) continue; // Atlas's plan asks for its own spintax
+    const prev = rows.get(c.id);
+    if (prev && prev.state !== 'waiting') continue; // this approval was pressed (or failed) already: once per approval
+    const round = prev ? String(prev.round) : 'first';
+    const name = val(c.fields[AP_NAME]) || c.id;
+    if (o.dryRun) { out.push(`${name}: Dulcy's own, Skip client approval → would press Generate spintax (dry run)`); continue; }
+    try {
+      // Split tests in the review copy (Variant 1, Variant 2): first what "Refresh from approved copy" writes (Skip
+      // client approval copies Version 1 only), in the same write, so the spintax is made from every variant.
+      const { sequenceFromReview } = await import('../hq/centerParity.js');
+      let refresh: Record<string, unknown> = {};
+      try { const r = sequenceFromReview(c.fields); if (Object.values(r.counts).some((k) => k > 1)) refresh = r.update; } catch (e) {
+        if (/variant/i.test(String((e as Error).message))) throw e; // labelled variants that do not line up: a person fixes the copy
+      }
+      await at.update(CAMPAIGNS, c.id, { ...refresh, ...spintaxPress(c.fields, o.now ?? new Date()) });
+    } catch (e) {
+      const msg = String((e as Error).message ?? e).slice(0, 300);
+      await db.query(`INSERT INTO hq_auto_spintax (campaign_rec, round, state, message, job_id) VALUES ($1,$2,'failed',$3,$4)
+        ON CONFLICT (campaign_rec) DO UPDATE SET round=EXCLUDED.round, state='failed', message=EXCLUDED.message, job_id=EXCLUDED.job_id, updated_at=now()`, [c.id, round, msg, o.jobId]);
+      out.push(`${name}: Skip client approval, but Generate spintax was not pressed (${msg}); press it in HQ`);
+      continue;
+    }
+    await db.query(`INSERT INTO hq_auto_spintax (campaign_rec, round, state, message, job_id) VALUES ($1,$2,'pressed','Generate spintax pressed by the engine.',$3)
+      ON CONFLICT (campaign_rec) DO UPDATE SET round=EXCLUDED.round, state='pressed', message=EXCLUDED.message, job_id=EXCLUDED.job_id, updated_at=now()`, [c.id, round, o.jobId]);
+    out.push(`${name}: Dulcy's own, Skip client approval → Generate spintax pressed (then inboxes, Build, Launch when every check passes)`);
+  }
+  return out;
+}
+
+/** What HQ shows about the engine's spintax press on a skip-approved campaign (null = none). */
+export async function autoSpintaxRow(db: Db, campaignRec: string): Promise<{ round: string; state: string; message: string; updated: string } | null> {
+  const r = (await db.query(`SELECT round, state, message, updated_at FROM hq_auto_spintax WHERE campaign_rec=$1`, [campaignRec])).rows[0];
+  return r ? { round: String(r.round), state: String(r.state), message: String(r.message ?? ''), updated: new Date(r.updated_at).toISOString() } : null;
 }
 
 /** What HQ shows on a hand-built campaign the client approved: the automatic step's result (null = not tried yet). */

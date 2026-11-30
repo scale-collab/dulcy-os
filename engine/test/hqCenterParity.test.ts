@@ -246,6 +246,10 @@ test('API: copy and approval (send for approval, changes requested, approve + pr
     [CAMPAIGN_FIELDS['Campaign Body 2 Version 1']]: 'Following up',
     [CX.stage]: 'Approved', [CC.approvalSource]: 'Internal approval exception',
   }, 'seeds Version 1 from the review copy, Approved, the exception recorded');
+  // Alex 2026-11-30: a new approval round for the engine's Generate spintax press (it presses only Dulcy's own).
+  const sp = (await db.query(`SELECT round, state FROM hq_auto_spintax WHERE campaign_rec='recCAMPNEW000010A'`)).rows[0];
+  assert.equal(sp.state, 'waiting'); assert.match(sp.round, /^skip:\d{4}-/);
+  assert.doesNotMatch(exc.body.message, /presses Generate spintax/, "a client's campaign: Alex presses Generate spintax himself");
   writes = [];
   tables[CAMPAIGNS_T].recCAMPNEW000010A[CC.clientFeedback] = ['Approve Campaign']; tables[CAMPAIGNS_T].recCAMPNEW000010A[CC.approvalSource] = '';
   assert.equal((await call('POST', '/hq/api/campaigns/recCAMPNEW000010A/do', alex, { action: 'approve-prepare', confirm: true })).status, 200);
