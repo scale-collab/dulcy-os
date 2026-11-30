@@ -4,7 +4,11 @@ import { PermanentError, RetryableError } from '../errors.js';
 
 export interface SlackOptions { token?: string; baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch }
 export interface SlackReaction { name: string; users: string[] }
-export interface SlackMessage { ts: string; user: string; text: string; threadTs?: string; bot: boolean; files: string[] }
+export interface SlackMessage { ts: string; user: string; text: string; threadTs?: string; bot: boolean; files: string[]; subtype?: string; userTeam?: string }
+export interface SlackUser { id: string; name: string; teamId: string; guest: boolean; bot: boolean }
+const toMsg = (m: any): SlackMessage => ({ ts: String(m.ts), user: String(m.user ?? ''), text: String(m.text ?? ''), threadTs: m.thread_ts ? String(m.thread_ts) : undefined,
+  bot: Boolean(m.bot_id) || (m.subtype !== undefined && m.subtype !== 'file_share' && m.subtype !== 'thread_broadcast'), files: (m.files ?? []).map((x: any) => String(x.name ?? '')),
+  ...(m.subtype ? { subtype: String(m.subtype) } : {}), ...(m.user_team || m.team ? { userTeam: String(m.user_team ?? m.team) } : {}) });
 
 export function createSlackClient(o: SlackOptions) {
   const f = o.fetchImpl ?? fetch;
@@ -40,8 +44,22 @@ export function createSlackClient(o: SlackOptions) {
     /** Top-level messages in a channel since `oldest` (needs channels:history or groups:history). */
     async history(channel: string, oldest: string, limit = 200): Promise<SlackMessage[]> {
       const r = await call('conversations.history', { channel, oldest, limit }, true);
-      return (r.messages ?? []).map((m: any) => ({ ts: String(m.ts), user: String(m.user ?? ''), text: String(m.text ?? ''), threadTs: m.thread_ts ? String(m.thread_ts) : undefined,
-        bot: Boolean(m.bot_id) || (m.subtype !== undefined && m.subtype !== 'file_share' && m.subtype !== 'thread_broadcast'), files: (m.files ?? []).map((x: any) => String(x.name ?? '')) }));
+      return (r.messages ?? []).map(toMsg);
+    },
+    /** A thread: the parent and its replies (needs channels:history / groups:history). */
+    async replies(channel: string, threadTs: string, limit = 50): Promise<SlackMessage[]> {
+      const r = await call('conversations.replies', { channel, ts: threadTs, limit }, true);
+      return (r.messages ?? []).map(toMsg);
+    },
+    /** One person (needs users:read): name, their workspace, guest, bot. */
+    async user(id: string): Promise<SlackUser> {
+      const r = await call('users.info', { user: id }, true);
+      const u = r.user ?? {};
+      return { id: String(u.id ?? id), name: String(u.real_name || u.profile?.real_name || u.name || id), teamId: String(u.team_id ?? ''), guest: Boolean(u.is_restricted || u.is_ultra_restricted || u.is_stranger), bot: Boolean(u.is_bot) };
+    },
+    /** The bot's own workspace id (auth.test, no extra scope). */
+    async team(): Promise<string> {
+      return String((await call('auth.test', {})).team_id ?? '');
     },
     async reactions(channel: string, ts: string): Promise<SlackReaction[]> {
       const r = await call('reactions.get', { channel, timestamp: ts, full: true }, true);

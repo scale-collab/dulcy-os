@@ -13,7 +13,7 @@ const NAMES: Record<HookSource, { name: string; feeds: string }> = {
   emailbison: { name: 'EmailBison', feeds: 'Echo (replies), the bounce check, follow-ups' },
   n8n: { name: 'n8n', feeds: 'Echo, account health, the bounce check, Riley (errors)' },
   close: { name: 'Close', feeds: 'the Won sync' },
-  slack: { name: 'Slack', feeds: 'Decisions (✅/❌), Ledger’s check channel' },
+  slack: { name: 'Slack', feeds: 'Atlas’s client-channel watch, Decisions (✅/❌), Ledger’s check channel' },
   fathom: { name: 'Fathom', feeds: 'Cole (call reviews)' },
   airtable: { name: 'Airtable', feeds: 'Airtable buttons (HQ does most of them now)' },
   make: { name: 'Make', feeds: 'Riley (Make errors)' },

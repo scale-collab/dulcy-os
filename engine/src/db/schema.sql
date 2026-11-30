@@ -1469,3 +1469,23 @@ CREATE TABLE IF NOT EXISTS hq_gmail (
   connected_by  TEXT NOT NULL DEFAULT '',
   connected_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Agents watch everything (Alex 2026-11-30: "All these agents should be watching for everything because they're like
+-- employees"). Cole watches Alex's Gmail, Atlas the Slack client channels; a draft is still only sent by Alex's tap
+-- (hq_chat_sends; 'slack' = a reply posted in the client's channel by the Dulcy bot, only on that tap).
+ALTER TABLE hq_chat_sends DROP CONSTRAINT IF EXISTS hq_chat_sends_channel_check;
+ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack'));
+-- A watch keeps one HQ chat per outside conversation (a Gmail thread, a Slack thread): its key, e.g. gmail:<thread id>.
+ALTER TABLE hq_chat_threads ADD COLUMN IF NOT EXISTS watch_key TEXT;
+CREATE INDEX IF NOT EXISTS hq_chat_threads_watch_key ON hq_chat_threads (user_id, agent, watch_key) WHERE watch_key IS NOT NULL;
+-- One row per watch (or per Slack channel): where it got to (Gmail: the newest message time seen, ms; Slack: the
+-- newest message ts; Slack events: the last hook_events id read), when it last looked and the last error (no secrets).
+-- Kept in Postgres, so a watch never repeats itself or floods after a restart or deploy.
+CREATE TABLE IF NOT EXISTS hq_watch_state (
+  name          TEXT PRIMARY KEY,
+  cursor        TEXT NOT NULL DEFAULT '',
+  last_check_at TIMESTAMPTZ,
+  last_ok_at    TIMESTAMPTZ,
+  last_error    TEXT NOT NULL DEFAULT '',
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

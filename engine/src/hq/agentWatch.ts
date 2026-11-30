@@ -5,8 +5,10 @@
 //   • Every 10 minutes, Close (CLOSE_API_KEY): a NEW incoming email, SMS or call on a deal in Dulcy's pipeline (open
 //     opportunities updated in the last 3 days, the 15 newest) → Cole tells Alex in chat: who, what they said, the
 //     deal, and a suggested reply draft. Nothing is ever sent: Alex replies from Close himself.
-// Gmail is NOT connected to the engine (UNKNOWN: Alex's own inbox is not read here). Echo's replies (EmailBison) come
-// from sean.ts, not from this loop. Read only on Close; the drafts use the chat model (at most 5 per run, 30 a day,
+//   • Agents watch everything (2026-11-30, hq/watches.ts is the list): every 2 minutes Cole reads Alex's Gmail for sales
+//     mail (hq/gmailWatch.ts); Atlas reads the Slack client channels on every Slack event and on a poll
+//     (hq/slackWatch.ts); every 15 minutes Ledger reads Xero for money events (hq/ledgerWatch.ts).
+// Echo's replies (EmailBison) come from sean.ts, not from this loop (Decisions only). Read only on Close; the drafts use the chat model (at most 5 per run, 30 a day,
 // COLE_INBOUND_DRAFTS=off stops them; COLE_INBOUND=off stops the Close watch).
 import { z } from 'zod';
 import type { Db } from '../db/pool.js';
@@ -16,6 +18,13 @@ import { agentMessageSafe } from './agentMessages.js';
 import { firstSeen, watchDue } from './pushWatch.js';
 import { ownWords } from './urgentQueue.js';
 import { pushText } from './push.js';
+import { gmailMailbox } from './gmail.js';
+import { gmailWatch, type GmailWatchDeps } from './gmailWatch.js';
+import { slackClientWatch, type SlackWatchDeps } from './slackWatch.js';
+import { LEDGER_WATCH, ledgerMoneyWatch, type MoneyReader } from './ledgerWatch.js';
+import type { HqAirtable } from './decisions.js';
+import { createAirtableClient } from '../providers/airtable.js';
+import { registerLoop, unregisterLoop } from '../instant/kick.js';
 
 export const INBOUND_LIMITS = { everyMs: 10 * 60_000, deals: 15, activities: 10, maxAgeMs: 2 * 86_400_000, dealAgeMs: 3 * 86_400_000, draftsPerRun: 5, draftsPerDay: 30, messagesPerRun: 10 } as const;
 
@@ -105,7 +114,25 @@ export async function closeInboundWatch(db: Db, cfg: Config, deps: InboundDeps =
   return out;
 }
 
-export interface AgentWatchDeps extends InboundDeps { startedAt?: number }
+export interface AgentWatchDeps extends InboundDeps {
+  startedAt?: number;
+  gmail?: GmailWatchDeps;
+  slack?: SlackWatchDeps;
+  ledger?: { reader?: MoneyReader | null };
+  at?: HqAirtable;
+}
+
+const warn = (message: string, e: unknown) => console.error(JSON.stringify({ level: 'warn', message, err: String((e as Error)?.message ?? e).slice(0, 200) }));
+
+/** Atlas's Slack look: the events since the last look, plus each channel's history when the poll is due. */
+export async function atlasSlackTick(db: Db, cfg: Config, deps: AgentWatchDeps = {}, now = new Date()): Promise<string | null> {
+  if (!cfg.atlasSlackOn || (!deps.slack?.reader && (!cfg.slackBotToken || !(deps.at ?? deps.slack?.at)))) return null;
+  // With Slack events on, the poll is only the backup (15 minutes); without them it is the watch (ATLAS_SLACK_POLL_MIN).
+  const pollMin = cfg.hookSecrets?.slack ? Math.max(15, cfg.atlasSlackPollMin) : cfg.atlasSlackPollMin;
+  const poll = await watchDue(db, 'agent-atlas-slack-poll', pollMin * 60_000, now);
+  const r = await slackClientWatch(db, cfg, { at: deps.at, ...deps.slack }, now, { poll });
+  return `atlas-slack:${r.messages}/${r.candidates}`;
+}
 /** One minute of the agents' watch. Each part is bounded and a failing part never stops the other. */
 export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps = {}, now = new Date()): Promise<{ ran: string[] }> {
   const ran: string[] = [];
@@ -117,12 +144,28 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
     try { const r = await closeInboundWatch(db, cfg, deps, now); ran.push(`close-inbound:${r.messages}`); }
     catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'close inbound watch failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
   }
+  // Cole: Alex's Gmail (sales), every COLE_GMAIL_EVERY_MIN minutes once Gmail is connected.
+  if (cfg.coleGmailOn && (deps.gmail?.reader || (await gmailMailbox(db))) && (await watchDue(db, 'agent-cole-gmail', cfg.coleGmailEveryMin * 60_000, now))) {
+    try { const r = await gmailWatch(db, cfg, deps.gmail ?? {}, now); ran.push(`cole-gmail:${r.messages}/${r.fresh}`); }
+    catch (e) { warn('cole gmail watch failed', e); }
+  }
+  // Atlas: the Slack client channels.
+  try { const r = await atlasSlackTick(db, cfg, deps, now); if (r) ran.push(r); } catch (e) { warn('atlas slack watch failed', e); }
+  // Ledger: money events in Xero, every 15 minutes.
+  if ((deps.ledger?.reader || (cfg.ledgerOn && cfg.xeroClientId)) && (await watchDue(db, 'agent-ledger-money', LEDGER_WATCH.everyMs, now))) {
+    try { const r = await ledgerMoneyWatch(db, cfg, deps.ledger ?? {}, now); ran.push(`ledger-money:${r.events}`); }
+    catch (e) { warn('ledger money watch failed', e); }
+  }
   return { ran };
 }
 
 /** Start the loop (every minute). Off without HQ (HQ_SESSION_SECRET). */
 export function startAgentWatch(db: Db, cfg: Config, signal: AbortSignal, deps: AgentWatchDeps = {}): void {
   if (!cfg.hqSessionSecret) return;
+  if (!deps.at && cfg.airtableApiKey) deps = { ...deps, at: createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) };
+  // A Slack message event (POST /hooks/slack) kicks Atlas's look at once (seconds, not the next minute).
+  registerLoop('atlas.slack', async () => { const r = await atlasSlackTick(db, cfg, deps); if (r) console.log(JSON.stringify({ level: 'info', message: 'agent watch', ran: [r] })); });
+  signal.addEventListener('abort', () => unregisterLoop('atlas.slack'));
   let busy = false;
   const tick = async () => {
     if (busy) return;

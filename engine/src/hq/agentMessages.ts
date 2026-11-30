@@ -46,12 +46,20 @@ export interface AgentMessageOpts {
   to?: 'owner' | number;
   /** The agent's inbox chat with that person (default) or a new chat. */
   thread?: 'inbox' | 'new';
+  /** With thread 'new': one chat per outside conversation (e.g. "gmail:<thread id>"): a later message with the same key goes
+   *  into that chat (brought back if archived), not a new one. */
+  threadKey?: string;
   /** A new chat's title (default: the first line of the message). */
   title?: string;
   /** The Notifications switch: agent (default), client (a client / prospect needs you), error (Riley). */
   push?: AgentPushKind;
   /** The same key is posted once, ever (a second call with it does nothing). */
   dedupeKey?: string;
+  /**
+   * A draft shown under the message as a Send card (owners only; agents watch everything, 2026-11-30): an email (Gmail /
+   * Close) or a Slack reply. Saved as a DRAFT in hq_chat_sends; only the owner's tap on Send sends it (chatSend.ts).
+   */
+  send?: { channel: 'gmail' | 'close' | 'slack'; payload: Record<string, unknown> };
 }
 export interface PostedMessage { messageId: number; threadId: number; userId: number }
 
@@ -74,6 +82,16 @@ async function inboxThread(db: Db, userId: number, agent: AgentName, title: stri
   return Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title, inbox) VALUES ($1,$2,'user',$3,true) RETURNING id`, [userId, agent, title])).rows[0].id);
 }
 
+/** A new chat, or (threadKey) the chat this outside conversation already has with this person and agent. */
+async function newThread(db: Db, userId: number, agent: AgentName, title: string, threadKey?: string): Promise<number> {
+  const key = threadKey ? String(threadKey).slice(0, 200) : null;
+  if (key) {
+    const r = await db.query(`SELECT id FROM hq_chat_threads WHERE user_id=$1 AND agent=$2 AND watch_key=$3 ORDER BY id DESC LIMIT 1`, [userId, agent, key]);
+    if (r.rows[0]) return Number(r.rows[0].id);
+  }
+  return Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title, watch_key) VALUES ($1,$2,'user',$3,$4) RETURNING id`, [userId, agent, title, key])).rows[0].id);
+}
+
 /**
  * An agent tells a person something in chat. Returns one row per person it went to (none: the same dedupeKey was
  * posted before, the agent is unknown, the text is empty, or nobody may get it). Never sends anything outside HQ.
@@ -91,15 +109,20 @@ export async function agentMessage(db: Db, agentName: string, text: string, opts
     // One dedupe key per person (a key posted to the owner is not posted to them again).
     const key = opts.dedupeKey ? `${String(opts.dedupeKey).slice(0, 180)}:u${u.id}` : null;
     if (key && (await db.query(`SELECT 1 FROM hq_chat_messages WHERE dedupe_key=$1`, [key])).rowCount) continue;
-    const threadId = opts.thread === 'new'
-      ? Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title) VALUES ($1,$2,'user',$3) RETURNING id`, [u.id, agent, title])).rows[0].id)
-      : await inboxThread(db, u.id, agent, title);
-    const tools = card && u.role === 'owner' ? [{ name: 'show_card', input: {}, note: 'card shown', card }] : [];
+    const threadId = opts.thread === 'new' ? await newThread(db, u.id, agent, title, opts.threadKey) : await inboxThread(db, u.id, agent, title);
+    const tools: { name: string; input: unknown; note: string; card: string }[] = card && u.role === 'owner' ? [{ name: 'show_card', input: {}, note: 'card shown', card }] : [];
+    let draftId = 0;
+    if (opts.send && u.role === 'owner' && ['gmail', 'close', 'slack'].includes(opts.send.channel)) {
+      // A draft, never sent from here: the card's Send (the owner's tap) is the only way out.
+      const d = draftId = Number((await db.query(`INSERT INTO hq_chat_sends (thread_id, agent, channel, payload, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+        [threadId, agent, opts.send.channel, JSON.stringify(opts.send.payload), u.id])).rows[0].id);
+      tools.push({ name: opts.send.channel === 'slack' ? 'draft_slack' : 'draft_email', input: {}, note: `draft #${d} ready: Alex taps Send`, card: `send:${d}` });
+    }
     const r = await db.query(
       `INSERT INTO hq_chat_messages (thread_id, role, author, text, sources, tools, proactive, kind, link, dedupe_key, push_kind, push_state, created_at)
        VALUES ($1,'assistant',$2,$3,'[]',$4,true,$5,$6,$7,$8,'pending',$9) ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING RETURNING id`,
       [threadId, agent, body, JSON.stringify(tools), opts.kind, link || null, key, pushKind, now]);
-    if (!r.rows[0]) continue;
+    if (!r.rows[0]) { if (draftId) await db.query(`DELETE FROM hq_chat_sends WHERE id=$1 AND status='draft'`, [draftId]); continue; }
     // A message in an archived chat brings it back; it becomes the chat that opens next for this agent.
     await db.query(`UPDATE hq_chat_threads SET updated_at=$2, archived_at=NULL WHERE id=$1`, [threadId, now]);
     if (card && u.role === 'owner') await db.query(`INSERT INTO hq_card_links (decision_rec, thread_id, agent, linked_by) VALUES ($1,$2,$3,$4) ON CONFLICT (decision_rec, thread_id) DO NOTHING`, [card, threadId, agent, agent]).catch(() => undefined);
