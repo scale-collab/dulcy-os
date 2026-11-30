@@ -464,6 +464,9 @@ export interface Config {
    * (every webhook is checked with Twilio's signature) and chat (ANTHROPIC_API_KEY).
    */
   urgentTalkOn: boolean;
+  /** Prospect email replies that need Alex are also posted in HQ chat (Echo / Cole). Off by default: they stay in
+   *  Decisions only (Alex 2026-11-30: "the email replies should stick to the decisions"). REPLY_CHAT_MESSAGES=on. */
+  replyChatMessages: boolean;
   /**
    * Deploy needed (Alex 2026-11-29): the commit this engine was deployed from (ENGINE_COMMIT, set by
    * deploy/deploy.sh; empty = unknown → HQ shows nothing), a read-only GitHub token (GITHUB_TOKEN,
@@ -736,6 +739,7 @@ export function loadConfig(env = process.env): Config {
     twilioFrom: (env.TWILIO_FROM ?? '').replace(/[\s()-]/g, '') || undefined,
     urgentCallTo: (env.URGENT_CALL_TO ?? '').replace(/[\s()-]/g, '') || undefined,
     urgentTalkOn: (env.URGENT_TALK || 'on').trim().toLowerCase() !== 'off',
+    replyChatMessages: (env.REPLY_CHAT_MESSAGES || 'off').trim().toLowerCase() === 'on',
     engineCommit: cleanCommit(env.ENGINE_COMMIT),
     githubToken: (env.GITHUB_TOKEN ?? '').trim() || undefined,
     githubRepo: cleanRepo(env.GITHUB_REPO),

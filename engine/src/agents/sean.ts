@@ -363,7 +363,8 @@ export const seanDraftStage: Stage = async (ctx) => {
         }
         // A reply that needs Alex (Echo's question for him, or "ready to sign") → told in HQ chat with the draft and the
         // card (Alex 2026-11-30: "they said this, I drafted a reply for you"). Dulcy's own prospects: Cole. Nothing is sent.
-        if (!redo && !auto.auto && (action === 'ask_alex' || ready)) {
+        // Off by default (Alex 2026-11-30): email replies stay in Decisions; other agents' chat messages are unchanged.
+        if (ctx.cfg.replyChatMessages && !redo && !auto.auto && (action === 'ask_alex' || ready)) {
           const name = val(f[EF.leadName]), co = val(f[EF.company]);
           const { tellAlexAboutReply } = await import('./echoTellsAlex.js');
           await tellAlexAboutReply(ctx.db, {

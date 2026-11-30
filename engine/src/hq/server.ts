@@ -357,6 +357,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!user) { json(res, r.status, { error: r.error }); return true; }
         // Staff on the portal host: no session there; their place is HQ.
         if (onPortalHost && user.role !== 'client') { json(res, 200, { redirect: `${cfg.hqPublicUrl}/`, message: 'Dulcy team logins sign in at HQ.' }); return true; }
+        // Clients never sign in at HQ (Alex 2026-11-30: "can clients log into the hq… I don't want that to happen"):
+        // when the portal has its own host, a client login on the HQ host gets no session, only the portal address.
+        if (!onPortalHost && cfg.portalHost && user.role === 'client') { json(res, 403, { error: `Clients sign in at ${cfg.portalPublicUrl.replace(/^https:\/\//, '')}.`, redirect: `${cfg.portalPublicUrl.replace(/\/+$/, '')}/`, portalUrl: cfg.portalPublicUrl }); return true; }
         json(res, 200, { user: publicUser(user) }, { 'set-cookie': await createSession(db, cfg, user.id) });
         return true;
       }
@@ -477,6 +480,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           return true;
         }
         if (!user) { redirect(res, `${home(req)}#/login?error=${encodeURIComponent(g.error ?? 'That Google account has no HQ access.')}`, { 'set-cookie': clear }); return true; }
+        // A client's Google sign-in at HQ: no HQ session, off to the portal (Alex 2026-11-30).
+        if (cfg.portalHost && user.role === 'client') { redirect(res, `${cfg.portalPublicUrl.replace(/\/+$/, '')}/`, { 'set-cookie': clear }); return true; }
         redirect(res, home(req), { 'set-cookie': [clear, await createSession(db, cfg, user.id, 'google')] });
         return true;
       }
