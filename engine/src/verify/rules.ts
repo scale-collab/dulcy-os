@@ -2,6 +2,7 @@
 // workflow (see research/map-lead-list.md, sections 2.7 and 3). Pure functions, no I/O.
 import { createHash } from 'node:crypto';
 import { NeedsReviewError, PermanentError } from '../errors.js';
+import { BAD_WORDS, GOOD_WORDS, PENDING_WORDS, RISKY_WORDS, mvTable, normWord } from './mvFile.js';
 
 export type Verdict = 'Good' | 'Risky' | 'Bad' | 'Pending';
 export type EmailKind = 'direct' | 'generic';
@@ -141,27 +142,12 @@ export function toCsv(emails: string[]): string {
 
 /** MillionVerifier verdict → our status. Catch-all and unknown are never Good. */
 export function mapVerdict(detail: string): Verdict {
-  const d = detail.trim().toLowerCase();
-  if (!d) return 'Pending'; // not processed (usually out of credits)
-  if (['ok', 'good', 'valid', 'deliverable'].includes(d)) return 'Good';
-  if (['invalid', 'bad', 'disposable', 'disabled'].includes(d)) return 'Bad';
-  if (['catch_all', 'catch-all', 'catchall', 'unknown', 'risky', 'accept_all'].includes(d)) return 'Risky';
-  throw new NeedsReviewError(`unrecognized MillionVerifier verdict "${d}"`);
-}
-
-function parseLine(line: string): string[] {
-  const out: string[] = [];
-  let v = '';
-  let q = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (c === '"' && q && line[i + 1] === '"') { v += '"'; i++; }
-    else if (c === '"') q = !q;
-    else if (c === ',' && !q) { out.push(v); v = ''; }
-    else v += c;
-  }
-  out.push(v);
-  return out;
+  const d = normWord(detail);
+  if (PENDING_WORDS.includes(d)) return 'Pending'; // not processed (usually out of credits, or a stopped file)
+  if (GOOD_WORDS.includes(d)) return 'Good';
+  if (BAD_WORDS.includes(d)) return 'Bad';
+  if (RISKY_WORDS.includes(d)) return 'Risky';
+  throw new NeedsReviewError(`unrecognized MillionVerifier verdict "${detail.trim().toLowerCase()}"`);
 }
 
 export interface VerifiedEmail { email: string; verdict: Verdict; detail: string }
@@ -189,23 +175,18 @@ export interface ResultDiff {
  * difference, so we can see why a saved job no longer matches the sheet.
  */
 export function parseResultsLoose(csv: string, expectedEmails: string[]): { results: VerifiedEmail[]; diff: ResultDiff } {
-  const lines = csv.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim() !== '');
-  const header = parseLine(lines.shift() ?? '').map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
-  const ei = header.findIndex((h) => h === 'email' || h === 'email_address');
-  const si = ['result', 'status', 'quality'].map((n) => header.indexOf(n)).find((i) => i >= 0) ?? -1;
-  if (ei < 0 || si < 0) throw new NeedsReviewError('MillionVerifier file is missing the email or result column');
+  const t = mvTable(csv);
   const expected = new Set(expectedEmails);
   const seen = new Set<string>();
   const results: VerifiedEmail[] = [];
   const inFileNotInList: string[] = [];
   let duplicatesInFile = 0;
-  for (const line of lines) {
-    const cells = parseLine(line);
-    const email = normalizeEmail(cells[ei]);
+  for (const cells of t.rows) {
+    const email = normalizeEmail(cells[t.emailCol]);
     if (seen.has(email)) { duplicatesInFile++; continue; }
     seen.add(email);
     if (!expected.has(email)) { inFileNotInList.push(email); continue; }
-    const detail = text(cells[si]).toLowerCase();
+    const detail = text(cells[t.resultCol]).toLowerCase();
     results.push({ email, verdict: mapVerdict(detail), detail: detail || 'unprocessed_no_credits' });
   }
   const inListNotInFile = expectedEmails.filter((e) => !seen.has(e));
@@ -213,21 +194,16 @@ export function parseResultsLoose(csv: string, expectedEmails: string[]): { resu
 }
 
 export function parseResults(csv: string, expectedEmails: string[]): VerifiedEmail[] {
-  const lines = csv.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim() !== '');
-  const header = parseLine(lines.shift() ?? '').map((h) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'));
-  const ei = header.findIndex((h) => h === 'email' || h === 'email_address');
-  const si = ['result', 'status', 'quality'].map((n) => header.indexOf(n)).find((i) => i >= 0) ?? -1;
-  if (ei < 0 || si < 0) throw new NeedsReviewError('MillionVerifier file is missing the email or result column');
+  const t = mvTable(csv);
   const expected = new Set(expectedEmails);
   const seen = new Set<string>();
   const out: VerifiedEmail[] = [];
-  for (const line of lines) {
-    const cells = parseLine(line);
-    const email = normalizeEmail(cells[ei]);
+  for (const cells of t.rows) {
+    const email = normalizeEmail(cells[t.emailCol]);
     if (!expected.has(email)) throw new NeedsReviewError(`MillionVerifier file has an email that is not in this list (${maskEmail(email)}); the saved job may belong to an older version of the list`);
     if (seen.has(email)) throw new NeedsReviewError(`MillionVerifier file lists ${maskEmail(email)} twice`);
     seen.add(email);
-    const detail = text(cells[si]).toLowerCase();
+    const detail = text(cells[t.resultCol]).toLowerCase();
     out.push({ email, verdict: mapVerdict(detail), detail: detail || 'unprocessed_no_credits' });
   }
   // MillionVerifier can silently drop a single odd address (seen live 2026-11-20: 1,937 of

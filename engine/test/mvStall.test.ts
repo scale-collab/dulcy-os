@@ -26,8 +26,12 @@ const fake = {
   uploads: [] as string[][], files: new Map<string, File>(), stops: 0, stopPaths: ['/bulkapi/stop'], stopFail: 0, downloads: 0, downloadFail: 0,
   /** How a new upload starts: stuck at 97% with all but 2 emails checked (the live case), or done. */
   next: 'stuck' as 'stuck' | 'done',
+  /** A different download body for a file (e.g. MillionVerifier's answer after a stop); null = the normal CSV. */
+  body: null as null | ((id: string, filter: string | null) => string | null),
+  /** Each download: file id and filter (null = no filter). */
+  dlLog: [] as [string, string | null][],
 };
-function resetFake() { Object.assign(fake, { uploads: [], files: new Map(), stops: 0, stopPaths: ['/bulkapi/stop'], stopFail: 0, downloads: 0, downloadFail: 0, next: 'stuck' }); }
+function resetFake() { Object.assign(fake, { uploads: [], files: new Map(), stops: 0, stopPaths: ['/bulkapi/stop'], stopFail: 0, downloads: 0, downloadFail: 0, next: 'stuck', body: null, dlLog: [] }); }
 let mvServer: http.Server;
 let mvUrl = '';
 function startFake(): Promise<void> {
@@ -57,6 +61,9 @@ function startFake(): Promise<void> {
     if (u.pathname === '/bulkapi/v2/download') {
       fake.downloads++;
       if (fake.downloadFail > 0) { fake.downloadFail--; res.writeHead(503); return res.end('busy'); }
+      fake.dlLog.push([id, u.searchParams.get('filter')]);
+      const other = fake.body?.(id, u.searchParams.get('filter'));
+      if (typeof other === 'string') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(other); }
       const lines = ['email,quality,result', ...(f?.emails ?? []).map((e, i) => `${e},x,${i < (f?.processed ?? 0) ? 'ok' : ''}`)];
       res.writeHead(200, { 'content-type': 'text/csv' });
       return res.end(lines.join('\n'));
@@ -231,4 +238,123 @@ test('a stop that errored but worked (file now canceled) is taken as stopped, no
   assert.equal(j.status, 'succeeded', j.error);
   assert.equal(fake.stops, 1, 'not stopped twice');
   assert.equal(j.result.millionVerifierStall.notVerified, 2);
+});
+
+// ---------- 2026-11-30 live: after the stop, file 32694659's download was not the CSV the reader expected ----------
+const rows = (id: string, sep: string, header: string) => {
+  const f = fake.files.get(id)!;
+  return [header, ...f.emails.map((e, i) => `${e}${sep}${i < f.processed ? 'ok' : ''}`)].join('\r\n');
+};
+
+test('stopped file with a JSON answer for filter=all and a semicolon CSV with a BOM and other header names without a filter: read, nothing re-uploaded', { skip }, async () => {
+  fake.body = (id, filter) => filter === 'all' ? '{"error":"File is not finished"}' : '\uFEFF' + rows(id, ';', 'Email Address;MillionVerifier Result');
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  await backdate(31);
+  const j = await settle(cfg(), q.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.equal(fake.uploads.length, 1, 'read from the no-filter download: no re-upload');
+  assert.deepEqual(fake.dlLog, [['stall-1', 'all'], ['stall-1', null]]);
+  assert.equal(j.result.millionVerifierStall.checked, 8);
+  assert.equal(j.result.millionVerifierReupload, undefined);
+  assert.match(j.result.message, /^MillionVerifier stalled at 97% for 31 min: used 8 checked emails, 2 left out unverified/);
+});
+
+test('stopped file that cannot be read (empty body): its emails are uploaded again ONCE and that file is used; a later Verify uploads nothing', { skip }, async () => {
+  fake.body = (id) => id === 'stall-1' ? '' : null;
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  fake.next = 'done';
+  await backdate(31);
+  const j = await settle(cfg(), q.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.equal(fake.uploads.length, 2, 'one re-upload');
+  assert.deepEqual([...fake.uploads[1]].sort(), PEOPLE.map((p) => p.email).sort(), 'every email of the unreadable file (cost = those emails)');
+  assert.equal(j.result.millionVerifierJobId, 'stall-2');
+  assert.equal(j.result.finalDirectCount, 10);
+  assert.equal(j.result.millionVerifierStall, undefined);
+  assert.deepEqual(j.result.millionVerifierReupload, { from: 'stall-1', reason: 'MillionVerifier download was empty', percent: 97, minutes: 31, to: 'stall-2', emails: 10 });
+  assert.match(j.result.message, /^MillionVerifier file stall-1 stalled at 97% for 31 min and its results could not be read \(MillionVerifier download was empty\); its 10 emails were uploaded again once as file stall-2 \(10 credits\)\nverified: 10 good/);
+  assert.deepEqual(await cutOf(), {});
+  const receipts = (await db.query(`SELECT receipt_key, units FROM receipts WHERE provider='millionverifier' ORDER BY receipt_key`)).rows;
+  assert.equal(receipts.length, 2);
+  assert.ok(receipts.some((r) => /:upload:reupload-stall-1$/.test(r.receipt_key) && Number(r.units) === 10));
+
+  // Verify pressed again: the re-uploaded file's results are reused; nothing is uploaded.
+  const q2 = await enqueueVerify();
+  const j2 = await settle(cfg(), q2.job.id);
+  assert.equal(j2.status, 'succeeded', j2.error);
+  assert.equal(fake.uploads.length, 2);
+  assert.equal(j2.result.finalDirectCount, 10);
+});
+
+test('the re-upload also stalls and cannot be read: never uploaded a third time; all its emails left out unverified (not Needs review)', { skip }, async () => {
+  fake.body = (_id, filter) => filter === 'all' ? '{"error":"file canceled"}' : 'File not found';
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  await backdate(31);
+  let j = await pass(cfg(), q.job.id);
+  assert.equal(j.status, 'queued', 'waiting on the re-upload');
+  assert.equal(fake.uploads.length, 2);
+  assert.match(String(j.progress ?? ''), /Re-upload.*once: file stall-1 stalled and its results could not be read/s);
+  await backdate(31);
+  j = await settle(cfg(), q.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.equal(fake.uploads.length, 2, 'never a third upload');
+  assert.equal(fake.stops, 2);
+  assert.equal(j.result.finalDirectCount, 0, 'an unverified email is never sent');
+  assert.equal(j.result.millionVerifierStall.notVerified, 10);
+  assert.equal(j.result.millionVerifierStall.unreadable, 'MillionVerifier answered: "{"error":"file canceled"}"');
+  assert.match(j.result.message, /^MillionVerifier file stall-1 stalled .*could not be read \(MillionVerifier answered: "\{"error":"file canceled"\}"\); its 10 emails were uploaded again once as file stall-2 \(10 credits\)\nMillionVerifier stalled at 97% for 31 min: used 0 checked emails, 10 left out unverified \(the re-upload's results could not be read either: MillionVerifier answered: "\{"error":"file canceled"\}"; nothing uploaded again, check the file with mv-file-peek stall-2\)/);
+  assert.equal(Object.keys(await cutOf()).length, 10);
+
+  // Verify pressed again: still no new upload (each of the two files was paid once).
+  const q2 = await enqueueVerify();
+  const j2 = await settle(cfg(), q2.job.id);
+  assert.equal(j2.status, 'succeeded', j2.error);
+  assert.equal(fake.uploads.length, 2);
+});
+
+test('a finished file whose download is a JSON error goes to review with MillionVerifier\'s own words', { skip }, async () => {
+  fake.next = 'done';
+  fake.body = () => '{"error":"Invalid file_id"}';
+  const q = await enqueueVerify();
+  const j = await settle(cfg(), q.job.id);
+  assert.equal(j.status, 'needs_review');
+  assert.match(String(j.error), /MillionVerifier answered: "\{"error":"Invalid file_id"\}"/);
+  assert.doesNotMatch(String(j.error), /missing the email or result column/);
+  assert.equal(fake.uploads.length, 1);
+});
+
+test('live case: the list already went to Needs review after the stop; Verify pressed again re-uploads the unreadable file once', { skip }, async () => {
+  // The state the live list is in: file uploaded, stopped by the engine, the job ended in Needs review.
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  await db.query(`UPDATE jobs SET status='needs_review', error='MillionVerifier file is missing the email or result column' WHERE id=$1`, [q.job.id]);
+  await db.query(`UPDATE mv_progress SET stopped_at = now(), stalled_min = 60, stop_note = 'stopped (bulkapi/stop: ok)' WHERE file_id='stall-1'`);
+  fake.files.get('stall-1')!.status = 'canceled';
+  fake.body = (id) => id === 'stall-1' ? '{"error":"File was cancelled"}' : null;
+  fake.next = 'done';
+  const q2 = await enqueueVerify();
+  const j = await settle(cfg(), q2.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.equal(fake.uploads.length, 2, 'one re-upload, the same 10 emails');
+  assert.equal(fake.stops, 0, 'already stopped: not stopped again');
+  assert.equal(j.result.finalDirectCount, 10);
+  assert.match(j.result.message, /^MillionVerifier file stall-1 stalled at 97% for 60 min and its results could not be read \(MillionVerifier answered: "\{"error":"File was cancelled"\}"\); its 10 emails were uploaded again once as file stall-2 \(10 credits\)\nverified: 10 good/);
+});
+
+test('live case, readable now: Verify pressed again reads the stopped file (semicolon CSV) and uploads only the unchecked emails', { skip }, async () => {
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  await db.query(`UPDATE jobs SET status='needs_review' WHERE id=$1`, [q.job.id]);
+  await db.query(`UPDATE mv_progress SET stopped_at = now(), stalled_min = 60 WHERE file_id='stall-1'`);
+  fake.files.get('stall-1')!.status = 'canceled';
+  fake.body = (id) => id === 'stall-1' ? rows(id, ';', 'Email;Result') : null;
+  fake.next = 'done';
+  const q2 = await enqueueVerify();
+  const j = await settle(cfg(), q2.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.deepEqual([...fake.uploads[1]].sort(), ['ivy@co8.com', 'jon@co9.com'], 'the 8 checked are reused; only the 2 unchecked are paid');
+  assert.equal(j.result.finalDirectCount, 10);
 });
