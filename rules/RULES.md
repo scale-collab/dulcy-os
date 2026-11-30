@@ -420,3 +420,8 @@ Format: `- [date] rule. (why / source)`
 - Alex: "no need to ask me, do what you need, these are real campaigns." For a real client campaign plan Alex already started or approved, Claude approves its list-building cards on Alex's behalf (expand / list size, contact sample, size cards) and tells Alex after, with the numbers. Decided By = "Claude for Alex".
 - Still Alex's: approving a new campaign plan (Approval 1), anything for Twenty West before the 12/1 meeting, buying, and anything a client sees or that sends.
 - Why: Alex doesn't want to be asked for routine steps on campaigns that must go live.
+
+## A missing company name is looked up, not a reason to cut the lead (Alex, 2026-11-30)
+- Alex: "that's not a hard fix… you either could just look it up or go find the domain… I wouldn't cut that contact out just because there's no company name."
+- When a final lead has no Company, the engine finds the real name from its domain (same sheet, the company's website title/site name, then a data provider) and fills it in. Only when no real source has it is the row set aside, with the reason. Never guess a name from the domain letters.
+- Why: one missing name must not block a campaign or lose a good lead.
