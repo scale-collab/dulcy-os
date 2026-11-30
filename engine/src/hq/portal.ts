@@ -574,7 +574,7 @@ export function buildDocuments(mine: Mine) {
 
 export function buildOurMeetings(mine: Mine, now = new Date()) {
   const today = etDay(now.getTime());
-  const rows = mine.meetings.map((m) => ({ key: opaque(m.id), title: val(m.fields[MEET.title]) || 'Meeting with Dulcy', summary: txt(m.fields[MEET.summary]), day: isoDay(val(m.fields[MEET.date])), recording: /^https:\/\//.test(val(m.fields[MEET.recording])) ? val(m.fields[MEET.recording]) : '' }));
+  const rows = mine.meetings.map((m) => ({ key: opaque(m.id), title: val(m.fields[MEET.title]) || 'Meeting with Dulcy', summary: txt(m.fields[MEET.summary]), day: isoDay(val(m.fields[MEET.date])), at: /T\d\d:\d\d/.test(val(m.fields[MEET.date])) ? val(m.fields[MEET.date]) : '', recording: /^https:\/\//.test(val(m.fields[MEET.recording])) ? val(m.fields[MEET.recording]) : '' }));
   return { upcoming: rows.filter((r) => r.day && r.day >= today).sort((a, b) => a.day.localeCompare(b.day)), past: rows.filter((r) => !r.day || r.day < today).sort((a, b) => b.day.localeCompare(a.day)) };
 }
 
@@ -690,7 +690,7 @@ export function buildHome(mine: Mine, user: HqUser, now = new Date()) {
   return {
     hello: user.name, client: groupName(mine.group), verdict,
     month: { interested, booked, live, sent30 },
-    next: our.upcoming[0] ? { title: our.upcoming[0].title, day: our.upcoming[0].day } : null,
+    next: our.upcoming[0] ? { title: our.upcoming[0].title, day: our.upcoming[0].day, at: our.upcoming[0].at } : null,
     lastBooked: latestProspect ? { key: opaque(latestProspect.id), name: val(latestProspect.fields[EF.leadName]) || 'Unknown name', company: val(latestProspect.fields[EF.company]), bookedOn: bookedAt(latestProspect.fields) } : null,
     tasks: { open: tasks.length, top: tasks.slice(0, 3).map((t) => ({ key: t.key, name: t.name, stage: t.stage })) },
     todo: { review, feedback, unread: mine.notifications.length },

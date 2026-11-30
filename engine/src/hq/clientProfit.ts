@@ -56,8 +56,17 @@ export interface BisonTotals { sent: number; contacted: number; replies: number;
 /** EmailBison workspace totals for [from, to] (both days included). Tests pass a fake. */
 export type BisonStatsFn = (teamId: number, from: string, to: string) => Promise<BisonTotals>;
 export function bisonStatsFrom(cfg: Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'bounceCheckKey'>, fetchImpl?: typeof fetch): BisonStatsFn {
-  // The shared key, switched to each workspace right before its call (calls run one after another).
-  return (teamId, from, to) => createBisonClient({ apiKey: cfg.emailBisonKeys[cfg.bounceCheckKey], baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl, timeoutMs: 20_000 }).workspaceStats(from, to);
+  // The shared key, switched to each workspace right before its call. The switch is the key's state on EmailBison's
+  // side, so two calls at once (HQ Today, Clients custom range, the client portal's period picker) could read each
+  // other's workspace: every call in this process goes through one queue, one after another (2026-11-30).
+  return (teamId, from, to) => oneAtATime(() => createBisonClient({ apiKey: cfg.emailBisonKeys[cfg.bounceCheckKey], baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl, timeoutMs: 20_000 }).workspaceStats(from, to));
+}
+let statsQueue: Promise<unknown> = Promise.resolve();
+/** Run f after every earlier shared-key stats call has ended (failed or not). */
+export function oneAtATime<T>(f: () => Promise<T>): Promise<T> {
+  const run = statsQueue.then(f, f);
+  statsQueue = run.catch(() => undefined);
+  return run;
 }
 export interface CustomResultsRow { id: string; key: string; name: string; results: Results | null; note: string }
 export interface CustomResults { from: string; to: string; label: string; rows: CustomResultsRow[]; errors: string[]; readAt: string }
