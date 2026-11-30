@@ -415,33 +415,45 @@ test('diagnose mode: a saved job that no longer matches the sheet is explained, 
 });
 
 // ---------- LeadMagic fallback ----------
-import { mapLeadMagicRow, leadMagicCandidates } from '../src/verify/leadmagic.js';
+import { mapLeadMagicRow, mapValidationRow, leadMagicCandidates } from '../src/verify/leadmagic.js';
 
-const lmFake = { url: '', singles: [] as any[], submits: 0, lastSubmit: {} as any, key: '', statusCalls: 0, pendingPolls: 1, answers: {} as Record<string, any> };
+// Fake LeadMagic: bulk jobs (finder + validation, every row finished once the job is "completed"), single calls.
+const lmFake = {
+  url: '', singles: [] as any[], validations: [] as any[], submits: [] as any[], key: '', statusCalls: 0, pendingPolls: 1,
+  answers: {} as Record<string, any>, valAnswers: {} as Record<string, any>, jobs: new Map<string, any>(),
+};
 let lmServer: http.Server;
 before(async () => {
   lmServer = http.createServer(async (req, res) => {
     const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
     lmFake.key = String(req.headers['x-api-key'] ?? '');
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/email-finder' && req.method === 'POST') {
-      const b = JSON.parse(Buffer.concat(chunks).toString()); lmFake.singles.push(b);
-      return res.end(JSON.stringify(lmFake.answers[`${b.first_name} ${b.last_name}`] ?? { email: null, status: 'not_found', message: 'Email not found' }));
-    }
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
+    const answer = (product: string, r: any) => product === 'email_validation'
+      ? lmFake.valAnswers[r.email] ?? { email: r.email, email_status: 'unknown' }
+      : lmFake.answers[`${r.first_name} ${r.last_name}`] ?? { email: null, status: 'not_found', message: 'Email not found' };
+    if (req.url === '/email-finder' && req.method === 'POST') { lmFake.singles.push(body); return res.end(JSON.stringify(answer('email_finder', body))); }
+    if (req.url === '/v1/people/email-validation' && req.method === 'POST') { lmFake.validations.push(body); return res.end(JSON.stringify(answer('email_validation', body))); }
     if (req.url === '/bulk/submit' && req.method === 'POST') {
-      lmFake.submits++; lmFake.lastSubmit = JSON.parse(Buffer.concat(chunks).toString());
+      const id = `lm-${lmFake.submits.length + 1}`;
+      lmFake.submits.push({ ...body, header: req.headers['idempotency-key'] });
+      lmFake.jobs.set(id, { ...body, polls: 0 });
       res.statusCode = 202;
-      return res.end(JSON.stringify({ jobId: `lm-${lmFake.submits}`, product: 'email_finder', totalRows: lmFake.lastSubmit.rows.length, status: 'uploaded' }));
+      return res.end(JSON.stringify({ jobId: id, product: body.product, totalRows: body.rows.length, status: 'uploaded' }));
     }
     const m = req.url?.match(/^\/bulk\/jobs\/([^/?]+)(\/results)?/);
-    if (m && !m[2]) {
-      lmFake.statusCalls++;
-      const done = lmFake.statusCalls > lmFake.pendingPolls;
-      return res.end(JSON.stringify({ job_id: m[1], status: done ? 'completed' : 'processing', total_rows: lmFake.lastSubmit.rows.length, processed_items: done ? lmFake.lastSubmit.rows.length : 0 }));
+    const job = m ? lmFake.jobs.get(m[1]) : null;
+    if (job && !m![2]) {
+      lmFake.statusCalls++; job.polls++;
+      const done = job.polls > lmFake.pendingPolls;
+      return res.end(JSON.stringify({ job_id: m![1], status: done ? 'completed' : 'processing', total_rows: job.rows.length, processed_items: done ? job.rows.length : 0 }));
     }
-    if (m && m[2]) {
-      const rows = lmFake.lastSubmit.rows.map((r: any, i: number) => ({ id: `id-${i}`, row_index: i, status: 'success', http_status_code: 200, lm_input: r, lm_output: lmFake.answers[`${r.first_name} ${r.last_name}`] ?? { email: null, status: null }, credits_consumed: '1' }));
-      return res.end(JSON.stringify({ rows, offset: 0, limit: 200 }));
+    if (job && m![2]) {
+      const done = job.polls > lmFake.pendingPolls;
+      const rows = job.rows.map((r: any, i: number) => done
+        ? { id: `id-${i}`, row_index: i, status: 'success', http_status_code: 200, lm_input: r, lm_output: answer(job.product, r), credits_consumed: '1' }
+        : { id: `id-${i}`, row_index: i, status: 'pending', lm_input: r, lm_output: null });
+      return res.end(JSON.stringify({ rows, offset: 0, limit: 1000 }));
     }
     res.statusCode = 404; res.end('{}');
   });
@@ -450,10 +462,14 @@ before(async () => {
 });
 after(() => { lmServer.close(); });
 
-const lmCfg = (over: Partial<Config> = {}) => cfg({ leadMagicApiKey: 'lm-key', leadMagicBaseUrl: lmFake.url, leadMagicMode: 'bulk', ...over });
+const lmCfg = (over: Partial<Config> = {}) => cfg({ leadMagicApiKey: 'lm-key', leadMagicBaseUrl: lmFake.url, leadMagicMode: 'bulk', leadMagicPollMs: 5, ...over });
 const resetLm = async () => {
-  Object.assign(lmFake, { singles: [], submits: 0, lastSubmit: {}, key: '', statusCalls: 0, pendingPolls: 1, answers: { 'Cy Ra': { email: 'cy@gamma.com', email_status: 'valid', first_name: 'Cy', last_name: 'Ra', domain: 'gamma.com' } } });
-  await db.query('TRUNCATE lead_lm_results');
+  Object.assign(lmFake, {
+    singles: [], validations: [], submits: [], key: '', statusCalls: 0, pendingPolls: 1, jobs: new Map(),
+    answers: { 'Bo Ng': { email: 'bo@beta.com', email_status: 'catch_all', first_name: 'Bo', last_name: 'Ng', domain: 'beta.com' } },
+    valAnswers: { 'catch1@gamma.com': { email: 'catch1@gamma.com', email_status: 'valid' } },
+  });
+  await db.query('TRUNCATE lead_lm_results, lead_lm_jobs');
 };
 
 test('LeadMagic rules: only valid/deliverable/verified for the same person is Good; never Bad; mismatches and errors stay Risky', () => {
@@ -464,32 +480,48 @@ test('LeadMagic rules: only valid/deliverable/verified for the same person is Go
   assert.equal(mapLeadMagicRow(c, { status: 'success', lm_output: { email: 'x@other.com', email_status: 'valid', domain: 'other.com' } }).detail, 'provider_identity_mismatch');
   assert.match(mapLeadMagicRow(c, { status: 'success', http_status_code: 400, lm_output: { code: 'validation_error:last_name' } }).detail, /provider_error: validation_error:last_name/);
   assert.equal(mapLeadMagicRow(c, { status: 'failed', error_message: 'boom' }).verdict, 'Risky');
-  // Candidates: direct, not Good, with first + last + domain; generic never.
+  // Validation (verifier-only): Good only for "valid" of the same email; catch-all / unknown / another email stay Risky.
+  const v = { ...c, product: 'email_validation' as const, email: 'catch1@gamma.com' };
+  assert.deepEqual(mapValidationRow(v, { status: 'success', lm_output: { email: 'catch1@gamma.com', email_status: 'valid' } }), { key: c.key, verdict: 'Good', email: 'catch1@gamma.com', detail: 'valid' });
+  assert.equal(mapValidationRow(v, { status: 'success', lm_output: { email: 'catch1@gamma.com', email_status: 'catch_all' } }).verdict, 'Risky');
+  assert.equal(mapValidationRow(v, { status: 'success', lm_output: { email: 'catch1@gamma.com', email_status: 'unknown' } }).verdict, 'Risky');
+  assert.equal(mapValidationRow(v, { status: 'success', lm_output: { email: 'other@gamma.com', email_status: 'valid' } }).detail, 'provider_identity_mismatch');
+  assert.equal(mapValidationRow(v, { status: 'pending', lm_output: null }).verdict, 'Risky');
+  // Candidates: direct, not Good; with an email MillionVerifier could not confirm → validation; Bad / none → finder.
   const set = buildCandidates(ROWS, { includeDirect: true, includeGeneric: true, genericFootprintMax200: false });
   const res = parseResults(['email,result', ...set.send.map((x) => `${x.email},${fake.verdict(x.email)}`)].join('\n'), set.send.map((x) => x.email));
-  assert.deepEqual(leadMagicCandidates(set, res).map((x) => x.key).sort(), ['bo|ng|beta.com', 'cy|ra|gamma.com']);
+  assert.deepEqual(leadMagicCandidates(set, res).map((x) => `${x.key} ${x.product}`).sort(), ['bo|ng|beta.com email_finder', 'cy|ra|gamma.com email_validation']);
+  assert.deepEqual(leadMagicCandidates(set, res, { validateExisting: false }).map((x) => `${x.key} ${x.product}`).sort(), ['bo|ng|beta.com email_finder', 'cy|ra|gamma.com email_finder']);
 });
 
-test('verify + LeadMagic: risky/bad direct contacts are looked up once; a valid find becomes a final lead with the new email', { skip }, async () => {
+test('verify + LeadMagic bulk: a risky email is validated (verifier-only), a bad one looked up by name; each person once', { skip }, async () => {
   await resetLm();
-  const q = await enqueueVerify({ rows: ROWS, leadMagic: true });
+  const q = await enqueueVerify({ rows: ROWS, leadMagic: true, name: 'Test List' });
   const j = await runUntilSettled(lmCfg(), q.job.id);
   assert.equal(j.job.status, 'succeeded', j.job.error);
   assert.equal(lmFake.key, 'lm-key', 'key in the X-API-Key header');
-  assert.equal(lmFake.lastSubmit.product, 'email_finder');
-  assert.deepEqual(lmFake.lastSubmit.rows.sort((a: any, b: any) => a.first_name.localeCompare(b.first_name)), [{ first_name: 'Bo', last_name: 'Ng', domain: 'beta.com' }, { first_name: 'Cy', last_name: 'Ra', domain: 'gamma.com' }]);
+  const byProduct = Object.fromEntries(lmFake.submits.map((s) => [s.product, s]));
+  assert.deepEqual(byProduct.email_validation.rows, [{ email: 'catch1@gamma.com' }]);
+  assert.deepEqual(byProduct.email_finder.rows, [{ first_name: 'Bo', last_name: 'Ng', domain: 'beta.com' }]);
+  assert.match(byProduct.email_finder.fileName, /^Test List - [0-9a-f]{8}$/, 'named after the lead list');
+  assert.match(byProduct.email_finder.header, /^dulcy-recBBBBBBBBBBBBBB-find-[0-9a-f]{16}$/, 'idempotency key header, no spaces');
+  assert.equal(byProduct.email_finder.idempotencyKey, byProduct.email_finder.header);
   assert.ok(lmFake.statusCalls >= 2, 'waited while LeadMagic worked');
   const r = j.job.result;
-  // Before: good 3 (ann, info, hello), risky 2 (catch1, missing email), bad 1 (bad1). Cy found valid -> Good.
+  // Before: good 3 (ann, info, hello), risky 2 (catch1, missing email), bad 1 (bad1). catch1 validated → Good.
   assert.deepEqual(r.counts, { good: 4, risky: 1, bad: 1, pending: 0, held: 0, sent: 5 });
   assert.equal(r.finalDirectCount, 2);
-  assert.deepEqual(r.leadMagic, { candidates: 2, alreadyLookedUp: 0, sent: 2, recovered: 1, jobId: 'lm-1' });
-  assert.match(r.message, /LeadMagic: 1 recovered of 2 direct contacts not Good/);
+  const lmRow = r.finalDirect.find((x: any) => x.email === 'catch1@gamma.com');
+  assert.equal(lmRow.verificationProvider, 'LeadMagic Email Validation');
+  assert.equal(r.leadMagic.candidates, 2); assert.equal(r.leadMagic.sent, 2); assert.equal(r.leadMagic.recovered, 1);
+  assert.equal(r.leadMagic.validate, 1); assert.equal(r.leadMagic.find, 1); assert.equal(r.leadMagic.leftOut, 0);
+  assert.equal(r.leadMagic.jobs, 2); assert.equal(r.leadMagic.mode, 'bulk');
+  assert.match(r.message, /LeadMagic: 1 recovered of 2 direct contacts not Good \(sent now: 1 existing emails validated, 1 looked up by name\)/);
   // Again: nobody is looked up twice.
   const again = await enqueueVerify({ rows: ROWS, leadMagic: true });
   const ja = await runUntilSettled(lmCfg(), again.job.id);
   assert.equal(ja.job.status, 'succeeded', ja.job.error);
-  assert.equal(lmFake.submits, 1, 'no second LeadMagic job');
+  assert.equal(lmFake.submits.length, 2, 'no new LeadMagic job');
   assert.equal(ja.job.result.finalDirectCount, 2);
   assert.equal(ja.job.result.leadMagic.alreadyLookedUp, 2);
 });
@@ -499,25 +531,26 @@ test('verify without "Use LeadMagic Fallback" never calls LeadMagic', { skip }, 
   const q = await enqueueVerify({ rows: ROWS });
   const j = await runUntilSettled(lmCfg(), q.job.id);
   assert.equal(j.job.status, 'succeeded', j.job.error);
-  assert.equal(lmFake.submits, 0);
+  assert.equal(lmFake.submits.length, 0);
   assert.equal(j.job.result.leadMagic, undefined);
 });
 
-test('verify + LeadMagic single mode (default): one call per person, several at once, same rules; nobody looked up twice', { skip }, async () => {
+test('verify + LeadMagic single mode (default): one call per person (validation for an existing email), same rules; nobody twice', { skip }, async () => {
   await resetLm();
   const c = lmCfg({ leadMagicMode: 'single', leadMagicConcurrency: 5, leadMagicPerMin: 300 });
   const q = await enqueueVerify({ rows: ROWS, leadMagic: true });
   const j = await runUntilSettled(c, q.job.id);
   assert.equal(j.job.status, 'succeeded', j.job.error);
-  assert.equal(lmFake.submits, 0, 'no bulk job');
-  assert.deepEqual(lmFake.singles.map((b) => b.first_name).sort(), ['Bo', 'Cy']);
+  assert.equal(lmFake.submits.length, 0, 'no bulk job');
+  assert.deepEqual(lmFake.singles.map((b) => b.first_name), ['Bo']);
+  assert.deepEqual(lmFake.validations, [{ email: 'catch1@gamma.com' }]);
   assert.equal(j.job.result.leadMagic.recovered, 1);
   assert.equal(j.job.result.leadMagic.mode, 'single');
   assert.deepEqual(j.job.result.counts, { good: 4, risky: 1, bad: 1, pending: 0, held: 0, sent: 5 });
   const again = await enqueueVerify({ rows: ROWS, leadMagic: true });
   const ja = await runUntilSettled(c, again.job.id);
   assert.equal(ja.job.status, 'succeeded', ja.job.error);
-  assert.equal(lmFake.singles.length, 2, 'no second lookup');
+  assert.equal(lmFake.singles.length + lmFake.validations.length, 2, 'no second lookup');
 });
 
 test('LeadMagic single mode pacing: never over the per-minute rate; an error stays Risky, a refused key stops', async () => {
@@ -525,7 +558,7 @@ test('LeadMagic single mode pacing: never over the per-minute rate; an error sta
   const { PermanentError } = await import('../src/errors.js');
   const cands = Array.from({ length: 6 }, (_, i) => ({ key: `k${i}`, row: {}, originalEmail: '', body: { first_name: `F${i}`, last_name: 'L', domain: 'x.com' } }));
   const starts: number[] = [];
-  const out = await findAllSingle(cands as any, async (b) => { starts.push(Date.now()); if (b.first_name === 'F2') throw new Error('timeout'); return { email: `${b.first_name.toLowerCase()}@x.com`, email_status: 'valid' }; }, { concurrency: 6, perMin: 600, isFatal: (e) => e instanceof PermanentError });
+  const out = await findAllSingle(cands as any, async (c) => { starts.push(Date.now()); if (c.body.first_name === 'F2') throw new Error('timeout'); return { email: `${c.body.first_name.toLowerCase()}@x.com`, email_status: 'valid' }; }, { concurrency: 6, perMin: 600, isFatal: (e) => e instanceof PermanentError });
   assert.equal(out.length, 6);
   assert.equal(out.filter((r) => r.verdict === 'Good').length, 5);
   assert.match(out.find((r) => r.key === 'k2')!.detail, /provider_error/);

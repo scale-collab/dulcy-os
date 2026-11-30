@@ -190,6 +190,25 @@ CREATE TABLE IF NOT EXISTS lead_lm_results (
   PRIMARY KEY (list_id, key)
 );
 
+-- LeadMagic bulk jobs per list (2026-11-30): which people (keys, in row order) went into which job, so a person
+-- submitted once is never submitted again (even while its row is still pending), finished rows are read while the
+-- job runs, and the stall timer survives retries. closed_at = the engine stopped waiting on it (finished, stalled,
+-- or the time cap); a stalled / capped job is read once more (free) by a later Verify for rows that finished late.
+CREATE TABLE IF NOT EXISTS lead_lm_jobs (
+  list_id      TEXT NOT NULL,
+  job_id       TEXT NOT NULL,
+  product      TEXT NOT NULL,
+  keys         TEXT[] NOT NULL,
+  processed    INT NOT NULL DEFAULT 0,
+  done         INT NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  changed_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at    TIMESTAMPTZ,
+  close_reason TEXT,
+  PRIMARY KEY (list_id, job_id)
+);
+
 -- DiscoGen deep review (optional, paid): one verdict per company, so a company is never reviewed twice.
 CREATE TABLE IF NOT EXISTS lead_deep_reviews (
   list_id      TEXT NOT NULL,
