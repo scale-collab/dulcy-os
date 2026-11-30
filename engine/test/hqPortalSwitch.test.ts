@@ -308,6 +308,45 @@ test('the sign-up code: one plain email through Close on the fixed lead; nothing
   assert.equal(await linkedTo('kim@boltlegal.com'), B1);
 });
 
+test('SMTP set up (2026-11-30): the code goes by SMTP, not Close; the right code links; an SMTP failure holds the sign-up and logs no password', { skip }, async () => {
+  const PASS = 'smtp-secret-pass-77';
+  const smtpOut: { from: string; to: string; subject: string; text: string }[] = [];
+  let smtpDown = false;
+  const smtpSend = async (m: { from: string; to: string; subject: string; text: string }) => {
+    if (smtpDown) throw Object.assign(new Error(`Invalid login: 535 Username and Password not accepted (${PASS})`), { code: 'EAUTH' });
+    smtpOut.push(m);
+  };
+  const smtpServer = createServer(db, cfg({ smtpUser: 'scale@dulcy.io', smtpPass: PASS, portalCodeSender: 'Dulcy <scale@dulcy.io>' }), { at: at as any, webDir, fetchImpl: fakeClose as any, smtpSend });
+  await new Promise<void>((r) => smtpServer.listen(0, '127.0.0.1', () => r()));
+  const sp = (smtpServer.address() as AddressInfo).port;
+  const errs: string[] = [];
+  const realErr = console.error;
+  console.error = (...a: unknown[]) => { errs.push(a.map(String).join(' ')); };
+  try {
+    const s = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, port: sp, body: { name: 'Pat Smith', email: 'pat@twentywest.com', password: CPW, password2: CPW } });
+    assert.deepEqual([s.status, s.body.verify], [200, true], s.text);
+    assert.equal(outbox.length, 0, 'nothing through Close');
+    assert.equal(smtpOut.length, 1);
+    assert.deepEqual([smtpOut[0].from, smtpOut[0].to], ['Dulcy <scale@dulcy.io>', 'pat@twentywest.com']);
+    const code = /(\d{6})/.exec(smtpOut[0].subject)![1];
+    assert.match(smtpOut[0].text, new RegExp(`^Your Dulcy portal code is ${code}\\.`));
+    const ok = await call('POST', '/hq/api/auth/verify', { host: PORTAL_HOST, port: sp, body: { email: 'pat@twentywest.com', code } });
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal(await linkedTo('pat@twentywest.com'), A1);
+    // SMTP refuses: held for Alex (never auto-linked), logged with the reason and without the password.
+    smtpDown = true;
+    const s2 = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, port: sp, body: { name: 'Pat Smith', email: 'kim@boltlegal.com', password: CPW, password2: CPW } });
+    assert.deepEqual([s2.status, s2.body], [200, s.body], 'the same answer (no hint that the send failed)');
+    assert.equal(await linkedTo('kim@boltlegal.com'), null);
+    assert.equal(outbox.length, 0, 'no silent fall back to Close');
+    const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:'));
+    assert.deepEqual(items.map((i) => i.title), ['Pat Smith from boltlegal.com asked for a portal account — link to Bolt Legal']);
+    const log = errs.join('\n');
+    assert.match(log, /portal code email not sent.*"via":"smtp".*EAUTH: Invalid login: 535/);
+    assert.ok(!log.includes(PASS), 'the password is never logged');
+  } finally { console.error = realErr; smtpServer.close(); }
+});
+
 test('5 wrong tries end a code; too many wrong codes from one address are refused for 15 minutes', { skip }, async () => {
   await signup('lee@twentywest.com', { host: PORTAL_HOST });
   const code = lastCode('lee@twentywest.com');

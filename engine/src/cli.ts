@@ -47,6 +47,9 @@
 //       Atlas's client health report now (printed; --post also sends it to Slack).
 //   agent <atlas.health|cole.review|sienna.ideas|sienna.prep> [--since=YYYY-MM-DD]
 //       Run one of the agents now and wait for the result (live only when the stage is in LIVE_STAGES).
+//   portal-code-test <email>
+//       Send ONE test email ("Dulcy portal: test email") the way portal sign-up / forgot-password codes go out
+//       (SMTP when SMTP_USER + SMTP_PASS are set, else Close). Prints OK or the exact error (never the password).
 //   hq-user <email> [--role=owner|member] [--name=Alex] [--password-stdin] [--google-only]
 //       Create or update a Dulcy HQ login. Asks for the password twice (nothing is shown or printed);
 //       --password-stdin reads it from stdin instead; --google-only = no password (Google sign-in only).
@@ -103,7 +106,13 @@ async function main() {
   const db = createPool(cfg.databaseUrl);
   try {
     await migrate(db);
-    if (cmd === 'hq-user') {
+    if (cmd === 'portal-code-test') {
+      const { sendTestEmail } = await import('./hq/portalVerify.js');
+      const r = await sendTestEmail(cfg, String(args[0] ?? ''));
+      const how = r.via === 'smtp' ? `SMTP ${cfg.smtpHost}:${cfg.smtpPort} as ${cfg.smtpUser}` : r.via === 'close' ? `Close (lead ${cfg.portalCodeLeadId})` : 'nothing';
+      if (r.ok) console.log(`OK: test email sent to ${args[0]} via ${how}, from ${r.from}. Check the inbox (and spam).${r.via === 'close' ? ' Close only accepted it: check in Close that it shows sent, not error.' : ''}`);
+      else { console.log(`FAILED via ${how}, from ${r.from}: ${r.error}`); process.exitCode = 1; }
+    } else if (cmd === 'hq-user') {
       const email = args[0] ?? '';
       const opt = (n: string) => args.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
       const role = (opt('role') ?? 'member').toLowerCase();
@@ -505,7 +514,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();
