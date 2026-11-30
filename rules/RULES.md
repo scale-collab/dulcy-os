@@ -426,3 +426,8 @@ Format: `- [date] rule. (why / source)`
 - Alex: "that's not a hard fix… you either could just look it up or go find the domain… I wouldn't cut that contact out just because there's no company name."
 - When a final lead has no Company, the engine finds the real name from its domain (same sheet, the company's website title/site name, then a data provider) and fills it in. Only when no real source has it is the row set aside, with the reason. Never guess a name from the domain letters.
 - Why: one missing name must not block a campaign or lose a good lead.
+
+## Agents watch everything, like employees (Alex, 2026-11-30)
+- Alex: "All these agents should be watching for everything because they're like employees. Employees don't just work because I talk to them… this big email just came and he should instantly pick up on it and say, hey, they just said this, I drafted the response… I shouldn't have to keep saying all these things."
+- Every agent watches its own area without being asked and tells Alex fast, with the work already done (a drafted reply, a summary, a fix): Cole = Alex's Gmail and Close (sales); Atlas = client Slack channels and campaign health (client success); Echo = EmailBison replies (to Decisions); Riley = system errors; Ledger = money. Nothing is sent without Alex's tap.
+- Why: speed. The point of connecting everything was for agents to act on it.
