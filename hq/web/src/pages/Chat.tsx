@@ -10,7 +10,7 @@ import { api, type ChatFile, type ChatMessage, type ChatSuggestions, type ChatTh
 // Chat files (Alex 2026-11-29): 📎 / paste / drop to attach (owner only); files on messages with Open + Download.
 import { AttachmentChips, CHAT_FILE_ACCEPT, MessageFiles, useAttachments } from './chatFiles';
 import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, timeAgo, useCounts, useRoute } from '../ui';
-import { afterReply, parseChatHash, typingIn, type ChatView, type PendingAsk } from './chatState';
+import { afterReply, parseChatHash, threadOfHash, typingIn, type ChatView, type PendingAsk } from './chatState';
 import { TalkButton } from './VoiceMode';
 import { DictateButton } from './dictate';
 import { useChatPresence } from '../presence';
@@ -20,6 +20,9 @@ import { SendCard, sendsOf } from './chatSend';
 // Agents message you in chat (Alex 2026-11-30): unread badges per agent and chat; their own messages are marked.
 import { refreshChatUnread } from '../chatUnread';
 import { useLive } from '../live';
+// Reactions and reply threads (Alex 2026-11-30: "react to chats with emojis and reply in threads ... yes, no, maybe so").
+import { MessageActions, ReactionPills, toggleReaction, toggledLocally } from './chatReactions';
+import { RepliesLink, ThreadPanel, ThreadSheet, useWide } from './chatThread';
 
 const AGENTS = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
 const ROLE: Record<string, string> = { Ada: 'COO', Atlas: 'Clients + campaigns', Scribe: 'Copy and offers', Scout: 'Lead lists', Echo: 'Inbox', Riley: 'Automation', Cole: 'Sales', Ledger: 'Money', Sienna: 'Content' };
@@ -38,6 +41,9 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [showList, setShowList] = useState(false);
+  // The reply thread open beside the chat (a message id), from #/chat/<agent>/<id>?thread=<message id>.
+  const [replyOpen, setReplyOpen] = useState<number | null>(null);
+  const wide = useWide();
   // Alex 2026-11-29: the agent and the chats stay reachable at the top however long the conversation is
   // (a pinned bar under the top menu); tap the agent to switch.
   const [showAgents, setShowAgents] = useState(false);
@@ -67,7 +73,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   // never on our own replaceHash, so this runs once per navigation.
   useEffect(() => {
     const r = parseChatHash(window.location.hash, agents);
-    setError(''); setShowList(false);
+    setError(''); setShowList(false); setReplyOpen(r.threadId ? threadOfHash(window.location.hash) : null);
     // "Ask for an update" (Team) used to leave a draft here: still read once.
     let draft = '';
     try { draft = sessionStorage.getItem('hq:chat-draft') ?? ''; sessionStorage.removeItem('hq:chat-draft'); } catch { /* private mode */ }
@@ -171,6 +177,21 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
     } catch (e) { setError((e as Error).message); }
   };
 
+  // Reply threads: open / close keep the address (so a link or a push opens the same thread).
+  const openReplies = (id: number) => { if (!view?.threadId) return; setReplyOpen(id); replaceHash(`chat/${view.agent}/${view.threadId}?thread=${id}`); };
+  const closeReplies = () => { setReplyOpen(null); const v = viewRef.current; if (v?.threadId) replaceHash(`chat/${v.agent}/${v.threadId}`); };
+  const reloadThread = () => {
+    const v = viewRef.current; if (!v?.threadId) return;
+    api<{ thread: ChatThreadFull }>(`/chat/threads/${v.threadId}`).then((r) => { if (viewRef.current?.threadId === r.thread.id) setThread(r.thread); }).catch(() => undefined);
+    loadThreads();
+  };
+  // A reaction shows at once, then the server's count replaces it (a failure puts it back).
+  const reactOn = async (m: ChatMessage, emoji: string) => {
+    const patch = (rs: ChatMessage['reactions']) => setThread((t) => t && ({ ...t, messages: t.messages.map((x) => (x.id === m.id ? { ...x, reactions: rs } : x)) }));
+    patch(toggledLocally(m.reactions, emoji, user.name));
+    try { patch(await toggleReaction(m.id, emoji)); } catch (e) { patch(m.reactions); setError((e as Error).message); }
+  };
+
   const archive = async (t: { id: number }, on: boolean) => {
     try {
       await api(`/chat/threads/${t.id}/archive`, { body: { archived: on } });
@@ -226,9 +247,10 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   );
 
   return (
-    <div className="lg:grid lg:grid-cols-[248px_minmax(0,1fr)] lg:gap-8">
-      {/* Agents and their chats: a rail on desktop; on the phone a strip plus the Chats panel. */}
-      <aside className="hidden lg:block">
+    <div className={cx('lg:grid lg:gap-8', replyOpen && wide && view?.threadId ? 'lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] 2xl:grid-cols-[248px_minmax(0,1fr)_400px]' : 'lg:grid-cols-[248px_minmax(0,1fr)]')}>
+      {/* Agents and their chats: a rail on desktop; on the phone a strip plus the Chats panel. With a thread open the
+          rail makes room for it (it comes back on a very wide screen). */}
+      <aside className={cx('hidden', replyOpen && wide && view?.threadId ? '2xl:block' : 'lg:block')}>
         <div className="sticky top-10 max-h-[calc(100dvh-5rem)] overflow-y-auto pb-6">
           <Label className="mb-2 px-2">Talk to</Label>
           <nav aria-label="Agents" className="space-y-0.5">
@@ -328,7 +350,8 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
             </div>
           )}
           {thread?.parentId && <button onClick={() => go(`chat/Ada/${thread.parentId}`)} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent-ink"><Icon name="arrowLeft" size={15} />Back to Ada's chat</button>}
-          {thread?.messages.map((m) => <Bubble key={m.id} m={m} mine={m.role === 'user' && !readOnly} owner={owner} />)}
+          {thread?.messages.map((m) => <Bubble key={m.id} m={m} mine={m.role === 'user' && !readOnly} owner={owner}
+            onReact={readOnly ? undefined : (e) => void reactOn(m, e)} onReply={readOnly ? undefined : () => openReplies(m.id)} onOpenReplies={() => openReplies(m.id)} replyActive={replyOpen === m.id} />)}
           {typing && pending && !(thread?.messages.at(-1)?.role === 'user' && thread.messages.at(-1)?.text === pending.text) && <Bubble m={{ id: -1, role: 'user', author: user.name, text: pending.text, sources: [], tools: [], created: new Date().toISOString(), files: pendingFiles }} mine />}
           {typing && (
             <div className="flex items-end gap-2.5 anim-fade">
@@ -384,6 +407,9 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
           </form>
         )}
       </div>
+      {replyOpen && view?.threadId && (wide
+        ? <ThreadPanel key={replyOpen} chatId={view.threadId} agent={thread?.agent ?? name} messageId={replyOpen} user={user} onClose={closeReplies} onChanged={reloadThread} />
+        : <ThreadSheet key={replyOpen} chatId={view.threadId} agent={thread?.agent ?? name} messageId={replyOpen} user={user} onClose={closeReplies} onChanged={reloadThread} />)}
     </div>
   );
 }
@@ -419,26 +445,36 @@ function ThreadLinks({ threads, active, onPick, prefix, onArchive, onRestore }: 
   );
 }
 
-function Bubble({ m, mine, owner = false }: { m: ChatMessage; mine: boolean; owner?: boolean }) {
+function Bubble({ m, mine, owner = false, onReact, onReply, onOpenReplies, replyActive }: {
+  m: ChatMessage; mine: boolean; owner?: boolean;
+  /** Reactions and reply threads (2026-11-30): left out on a question still in flight and in read-only chats. */
+  onReact?: (emoji: string) => void; onReply?: () => void; onOpenReplies?: () => void; replyActive?: boolean;
+}) {
   const asks = m.tools.filter((t) => t.name === 'ask_agent' && t.threadId);
   const cards = owner ? cardsOf(m.tools) : [];
   const sends = owner ? sendsOf(m.tools) : [];
+  const live = m.id > 0;
   if (mine) {
     return (
-      <div className="flex flex-col items-end anim-fade">
-        {m.text && (
-          <div className="max-w-[85%] rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-ink-fg shadow-card sm:max-w-[75%]">
-            <div className="whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div>
-          </div>
-        )}
+      <div className={cx('relative flex flex-col items-end rounded-2xl anim-fade hover:z-30 focus-within:z-30', replyActive && 'bg-accent-soft/40 ring-1 ring-accent-soft')}>
+        <MessageActions align="right" onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} label="your message" className="flex w-full justify-end">
+          {m.text && (
+            <div className="max-w-[85%] rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-ink-fg shadow-card sm:max-w-[75%]">
+              <div className="whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div>
+            </div>
+          )}
+        </MessageActions>
         <div className="max-w-[85%] sm:max-w-[75%]"><MessageFiles files={m.files} mine /></div>
+        <ReactionPills items={m.reactions} onToggle={onReact} align="right" />
+        {onOpenReplies && <RepliesLink m={m} onOpen={onOpenReplies} align="right" />}
       </div>
     );
   }
   return (
-    <div className="flex items-start gap-2.5 anim-fade">
+    <div className={cx('relative flex items-start gap-2.5 rounded-2xl anim-fade hover:z-30 focus-within:z-30', replyActive && 'bg-accent-soft/40 ring-1 ring-accent-soft')}>
       <Avatar name={m.author} size="sm" className="mt-0.5" />
       <div className="min-w-0 max-w-[92%] sm:max-w-[85%]">
+        <MessageActions onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} label={`${m.author}'s message`}>
         <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span>
           {m.proactive && <Pill tone={m.kind === 'needs_you' ? 'warn' : m.kind === 'question' ? 'info' : 'plain'}>{m.kind === 'needs_you' ? 'Needs you' : m.kind === 'question' ? 'Question' : 'Update'}</Pill>}
@@ -448,6 +484,7 @@ function Bubble({ m, mine, owner = false }: { m: ChatMessage; mine: boolean; own
           <Markdown text={m.text} />
           {m.proactive && m.link && <button onClick={() => go(m.link!)} className="mt-2 inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-accent-ink">Open in HQ<Icon name="arrowRight" size={14} /></button>}
         </div>
+        </MessageActions>
         <MessageFiles files={m.files} />
         {cards.map((rec) => <ChatCard key={rec} rec={rec} />)}
         {sends.map((id) => <SendCard key={`send-${id}`} id={id} />)}
@@ -458,6 +495,8 @@ function Bubble({ m, mine, owner = false }: { m: ChatMessage; mine: boolean; own
             {m.sources.map((s, i) => <Pill key={i} icon="database" className="max-w-[16rem] truncate">{s}</Pill>)}
           </div>
         )}
+        <ReactionPills items={m.reactions} onToggle={onReact} />
+        {onOpenReplies && <RepliesLink m={m} onOpen={onOpenReplies} />}
       </div>
     </div>
   );

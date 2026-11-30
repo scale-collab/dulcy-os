@@ -34,6 +34,8 @@ import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
 import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
 import { DRAFT_EMAIL_TOOL, DRAFT_SLACK_TOOL, SEND_AGENTS, SEND_GUIDE, SLACK_SEND_GUIDE, draftEmail, draftSlack } from './chatSend.js';
+// Reactions and reply threads (Alex 2026-11-30): reactions are feedback for the agent, never approval.
+import { REACTION_RULE, reactionContext, reactionsFor, replyCounts, threadPreface, threadRoot, type Reaction } from './chatReact.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -42,7 +44,7 @@ export interface ModelReply { content: any[]; stop_reason: string | null; usage?
 export type ChatModel = (stable: string[], varying: string, messages: Msg[], tools: Tool[], maxTokens: number, live?: { onText?: (delta: string) => void }) => Promise<ModelReply>;
 
 export interface ChatDeps { db: Db; cfg: Config; at?: HqAirtable; model?: ChatModel; user: HqUser }
-export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[] }
+export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[]; replyTo?: number | null }
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const RESULT_CAP = 12_000;
@@ -253,8 +255,8 @@ async function loadThread(db: Db, id: number) {
 }
 
 async function saveMessage(db: Db, m: Omit<SavedMessage, 'id' | 'created'> & { usage?: unknown }): Promise<SavedMessage> {
-  const r = await db.query(`INSERT INTO hq_chat_messages (thread_id, role, author, text, sources, tools, usage) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, created_at`,
-    [m.threadId, m.role, m.author, m.text, JSON.stringify(m.sources), JSON.stringify(m.tools), m.usage === undefined ? null : JSON.stringify(m.usage)]);
+  const r = await db.query(`INSERT INTO hq_chat_messages (thread_id, role, author, text, sources, tools, usage, reply_to) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, created_at`,
+    [m.threadId, m.role, m.author, m.text, JSON.stringify(m.sources), JSON.stringify(m.tools), m.usage === undefined ? null : JSON.stringify(m.usage), m.replyTo ?? null]);
   await db.query(`UPDATE hq_chat_threads SET updated_at=now() WHERE id=$1`, [m.threadId]);
   return { ...m, id: Number(r.rows[0].id), created: new Date(r.rows[0].created_at).toISOString() };
 }
@@ -329,6 +331,11 @@ export interface TurnInput {
    * instructions; only the read-only look-ups are offered (no cards, plans, files or asks) and at most 2 rounds.
    */
   phone?: string;
+  /**
+   * Reply in a thread (Alex 2026-11-30): the message this question hangs under (needs threadId). The agent answers in
+   * the thread with that message as its context; a reply to a reply goes under the same top-level message.
+   */
+  replyTo?: number;
 }
 /**
  * Voice streaming (2026-11-28): onText gets the answer's text as it is written (each round's text; a
@@ -352,13 +359,15 @@ export const VOICE_GUIDE = [
 ].join('\n');
 
 /** One chat turn: save the question, run the agent with its read-only tools, save and return the answer. */
-export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage; notes: string[] }> {
+export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage; notes: string[]; replyTo: number | null }> {
   const { db, cfg, user } = deps;
   const model = deps.model ?? defaultModel(cfg);
   if (!canTalkTo(user, t.agent)) throw Object.assign(new Error(`${t.agent} is owner-only`), { status: 403 });
   const asked = Boolean(t.askedBy);
   const fileIds = !asked && user.role === 'owner' ? (t.files ?? []) : [];
   const titleText = (t.message.trim() ? t.message : (fileIds.length ? 'Files' : '')).replace(/\s+/g, ' ').slice(0, 80);
+  if (t.replyTo && !t.threadId) throw Object.assign(new Error('a reply in a thread needs its chat'), { status: 400 });
+  let root: Awaited<ReturnType<typeof threadRoot>> = null;
   let threadId = t.threadId;
   if (threadId) {
     const th = await loadThread(db, threadId);
@@ -366,6 +375,10 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     // The chat belongs to one agent: a message for another agent never lands in it (Batch 4b bug: the
     // screen asked Riley inside Ada's chat after switching agents mid-answer).
     if (th.agent !== t.agent) throw Object.assign(new Error(`This chat is with ${th.agent}, not ${t.agent}. Open a chat with ${t.agent}.`), { status: 409 });
+    if (t.replyTo) {
+      root = await threadRoot(db, threadId, t.replyTo);
+      if (!root) throw Object.assign(new Error('that message is not in this chat'), { status: 404 });
+    }
     // Asking again in a chat brings it back from the archive and makes it the one that opens next.
     await db.query(`UPDATE hq_chat_threads SET archived_at=NULL, opened_at=now(), title=CASE WHEN title='' THEN $2 ELSE title END WHERE id=$1`, [threadId, titleText]);
     // Answering an agent's own message (agentMessages.ts) reads it.
@@ -374,27 +387,32 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     threadId = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, parent_id, title) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
       [user.id, t.agent, t.askedBy ?? 'user', t.parentId ?? null, titleText])).rows[0].id);
   }
-  const question = await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], ...(t.voice ? { usage: { via: 'voice' } } : t.phone ? { usage: { via: 'phone' } } : {}) });
+  const question = await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], replyTo: root?.id ?? null, ...(t.voice ? { usage: { via: 'voice' } } : t.phone ? { usage: { via: 'phone' } } : {}) });
   await attachToMessage(db, fileIds, threadId, question.id);
-  const pastRows = (await db.query(`SELECT id, role, text, proactive, tools FROM (SELECT id, role, text, proactive, tools FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY])).rows;
+  // The main chat leaves thread replies out; a thread is its own replies, after the message it hangs under.
+  const pastRows = (await db.query(`SELECT id, role, text, proactive, tools, created_at FROM (SELECT id, role, text, proactive, tools, created_at FROM hq_chat_messages
+      WHERE thread_id=$1 AND (CASE WHEN $3::bigint IS NULL THEN reply_to IS NULL ELSE reply_to=$3 END) ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY, root?.id ?? null])).rows;
   // A draft an agent put under its own message (a watch: Cole's Gmail reply, Atlas's Slack reply) is in the card, not in
   // the text: the agent is shown it, so "make it shorter" works.
   const drafts = await draftNotes(db, pastRows);
-  const past = pastRows.map((r) => ({ id: Number(r.id), role: String(r.role), text: `${String(r.text)}${drafts.get(Number(r.id)) ?? ''}`, proactive: r.proactive === true }));
+  const past = pastRows.map((r) => ({ id: Number(r.id), role: String(r.role), text: `${String(r.text)}${drafts.get(Number(r.id)) ?? ''}`, proactive: r.proactive === true, created: new Date(r.created_at) }));
   // Files: those of this question and of the last few questions before it (the newest get the per-turn bound first).
   const fileTurns = user.role === 'owner' && !asked ? past.filter((r) => r.role === 'user').slice(-FILE_TURNS).map((r) => r.id) : [];
   const read = await modelBlocks(db, cfg, fileTurns);
   const notes = read.get(question.id)?.notes ?? [];
-  const messages = history(past, new Map([...read].map(([k, v]) => [k, v.blocks])));
+  const messages = history(root ? [{ role: 'user', text: await threadPreface(db, threadId, root) }, ...past] : past, new Map([...read].map(([k, v]) => [k, v.blocks])));
+  // Reactions on the messages the agent sees (Alex 2026-11-30): feedback for this turn, never approval.
+  const lastAnswer = past.filter((r) => r.role === 'assistant').at(-1);
+  const reactions = asked ? '' : await reactionContext(db, [...(root ? [root.id] : []), ...past.map((r) => r.id)], t.agent, lastAnswer?.created ?? null);
 
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   const stable = [guide(t.agent, asked), k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
-  const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}`;
+  const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}${root ? `\nThis question is a reply in a thread on one message from ${root.author} (shown first). Answer in the thread, about that message.` : ''}${reactions ? `\n${reactions}` : ''}`;
   const phone = Boolean(t.phone) && !asked;
   const canAttach = user.role === 'owner' && !asked && !phone;
   const cardsOn = user.role === 'owner' && !asked && !phone;
   const plansOn = cardsOn && PLAN_AGENTS.includes(t.agent);
-  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}`;
+  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}`;
   const owner = user.role === 'owner';
   const extraTools = [
     ...(ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []),
@@ -457,10 +475,10 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   }
   // A file the agent could not read is said in the chat, whatever the agent wrote.
   if (notes.length) finalText = `${finalText}\n\n_${notes.length === 1 ? 'File not fully read' : 'Files not fully read'}: ${notes.join('; ')}._`.trim();
-  const reply = await saveMessage(db, { threadId, role: 'assistant', author: t.agent, text: finalText, sources: [...sources], tools: used, usage });
+  const reply = await saveMessage(db, { threadId, role: 'assistant', author: t.agent, text: finalText, sources: [...sources], tools: used, usage, replyTo: root?.id ?? null });
   if (ctx.outFiles.length) await db.query(`UPDATE hq_chat_files SET message_id=$2, thread_id=$3 WHERE id = ANY($1::bigint[])`, [ctx.outFiles.map((f) => f.id), reply.id, threadId]);
   const qFiles = fileIds.length ? (await filesForMessages(db, [question.id])).get(question.id) ?? [] : [];
-  return { threadId, agent: t.agent, question: { ...question, files: qFiles }, reply: { ...reply, files: ctx.outFiles }, notes };
+  return { threadId, agent: t.agent, question: { ...question, files: qFiles }, reply: { ...reply, files: ctx.outFiles }, notes, replyTo: root?.id ?? null };
 }
 
 /**
@@ -509,19 +527,59 @@ export async function readThread(db: Db, user: HqUser, id: number, opts: { open?
   const unreadIds = opts.open && th.user_id === user.id
     ? new Set((await db.query(`SELECT id FROM hq_chat_messages WHERE thread_id=$1 AND proactive AND read_at IS NULL`, [id])).rows.map((x) => Number(x.id))) : new Set<number>();
   if (unreadIds.size) await markThreadRead(db, user.id, id);
-  const msgs = (await db.query(`SELECT id, role, author, text, sources, tools, created_at, proactive, kind, link FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id`, [id])).rows;
-  // Files are the owner's only (Alex 2026-11-29).
-  const files = user.role === 'owner' ? await filesForMessages(db, msgs.map((m) => Number(m.id))) : new Map<number, ChatFile[]>();
+  // The main chat: thread replies are left out (each top message says how many it has).
+  const msgs = (await db.query(`SELECT ${MSG_COLS} FROM hq_chat_messages WHERE thread_id=$1 AND reply_to IS NULL ORDER BY id`, [id])).rows;
   const children = (await db.query(`SELECT id, agent, title FROM hq_chat_threads WHERE parent_id=$1 ORDER BY id`, [id])).rows;
   return {
     id: Number(th.id), agent: th.agent, askedBy: th.asked_by, parentId: th.parent_id ? Number(th.parent_id) : null, title: th.title,
     archived: !!th.archived_at, mine: th.user_id === user.id,
-    messages: msgs.map((m) => ({
-      id: Number(m.id), role: m.role, author: m.author, text: m.text, sources: m.sources ?? [], tools: m.tools ?? [], created: new Date(m.created_at).toISOString(), files: files.get(Number(m.id)) ?? [],
-      // An agent's own message (not an answer): its kind, the HQ route it is about, and whether it was new when opened.
-      ...(m.proactive ? { proactive: true, kind: m.kind ?? 'update', ...(m.link ? { link: m.link } : {}), ...(unreadIds.has(Number(m.id)) ? { unread: true } : {}) } : {}),
-    })),
+    messages: await viewMessages(db, user, msgs, unreadIds, true),
     children: children.map((c) => ({ id: Number(c.id), agent: c.agent, title: c.title })),
+  };
+}
+
+const MSG_COLS = 'id, role, author, text, sources, tools, created_at, proactive, kind, link, reply_to';
+/** Saved messages as the screen shows them: files (owner only), reactions, and reply counts for top messages. */
+async function viewMessages(db: Db, user: HqUser, msgs: any[], unreadIds: Set<number> = new Set(), counts = false) {
+  const ids = msgs.map((m) => Number(m.id));
+  // Files are the owner's only (Alex 2026-11-29).
+  const [files, reacts, replies] = await Promise.all([
+    user.role === 'owner' ? filesForMessages(db, ids) : Promise.resolve(new Map<number, ChatFile[]>()),
+    reactionsFor(db, user.id, ids),
+    counts ? replyCounts(db, ids) : Promise.resolve(new Map<number, { n: number; last: string }>()),
+  ]);
+  return msgs.map((m) => {
+    const mid = Number(m.id);
+    const rs: Reaction[] = reacts.get(mid) ?? [];
+    const rc = replies.get(mid);
+    return {
+      id: mid, role: m.role, author: m.author, text: m.text, sources: m.sources ?? [], tools: m.tools ?? [], created: new Date(m.created_at).toISOString(), files: files.get(mid) ?? [],
+      // An agent's own message (not an answer): its kind, the HQ route it is about, and whether it was new when opened.
+      ...(m.proactive ? { proactive: true, kind: m.kind ?? 'update', ...(m.link ? { link: m.link } : {}), ...(unreadIds.has(mid) ? { unread: true } : {}) } : {}),
+      ...(rs.length ? { reactions: rs } : {}),
+      ...(m.reply_to ? { replyTo: Number(m.reply_to) } : {}),
+      ...(rc ? { replies: rc.n, lastReply: rc.last } : {}),
+    };
+  });
+}
+
+/**
+ * One reply thread (Alex 2026-11-30): the top message it hangs under and its replies. Same access as the chat.
+ * A reply's id opens the thread it is in.
+ */
+export async function readReplies(db: Db, user: HqUser, messageId: number) {
+  const m = (await db.query(`SELECT m.id, m.thread_id, m.reply_to FROM hq_chat_messages m WHERE m.id=$1`, [messageId])).rows[0];
+  if (!m) return null;
+  const th = await loadThread(db, Number(m.thread_id));
+  if (!th || (user.role !== 'owner' && th.user_id !== user.id) || !canTalkTo(user, th.agent)) return null;
+  const rootId = m.reply_to ? Number(m.reply_to) : Number(m.id);
+  const rows = (await db.query(`SELECT ${MSG_COLS} FROM hq_chat_messages WHERE thread_id=$1 AND (id=$2 OR reply_to=$2) ORDER BY id`, [th.id, rootId])).rows;
+  const view = await viewMessages(db, user, rows);
+  const parent = view.find((x) => x.id === rootId);
+  if (!parent) return null;
+  return {
+    threadId: Number(th.id), agent: th.agent as AgentName, mine: th.user_id === user.id, readOnly: th.asked_by !== 'user' || th.user_id !== user.id,
+    parent, replies: view.filter((x) => x.id !== rootId),
   };
 }
 

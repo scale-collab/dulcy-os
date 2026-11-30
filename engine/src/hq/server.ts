@@ -25,7 +25,8 @@ import { cancelDraft, sendDraft, sendView } from './chatSend.js';
 import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
-import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
+import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readReplies, readThread, suggestQuestions, type ChatModel } from './chat.js';
+import { toggleReaction } from './chatReact.js';
 // Chat files (Alex 2026-11-29): attach files both ways in HQ chat; owner only, files stay in HQ.
 import { ALLOWED_EXTENSIONS, claimable, removePending, serveFile, uploadFile } from './chatFiles.js';
 import { clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow, primeClients } from './clients.js';
@@ -1352,6 +1353,20 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, { threads: await listThreads(db, user, a ?? undefined, { archived: url.searchParams.get('archived') === '1' }) });
         return true;
       }
+      // Reactions and reply threads (Alex 2026-11-30). A reaction toggles (tap again = removed); only in your own chat.
+      m = p.match(/^\/hq\/api\/chat\/messages\/(\d{1,15})\/react$/);
+      if (m && req.method === 'POST') {
+        const b = await readJson(req, 1_000);
+        const r = await toggleReaction(db, user, Number(m[1]), b.emoji);
+        json(res, r.status, r.error ? { error: r.error } : { on: r.on, reactions: r.reactions });
+        return true;
+      }
+      m = p.match(/^\/hq\/api\/chat\/messages\/(\d{1,15})\/replies$/);
+      if (m && req.method === 'GET') {
+        const t = await readReplies(db, user, Number(m[1]));
+        if (!t) json(res, 404, { error: 'not found' }); else json(res, 200, t);
+        return true;
+      }
       m = p.match(/^\/hq\/api\/chat\/threads\/(\d{1,15})$/);
       if (m && req.method === 'GET') {
         const t = await readThread(db, user, Number(m[1]), { open: true });
@@ -1423,7 +1438,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if ('error' in files) { json(res, files.status, { error: files.error }); return true; }
         if ((!text && !files.ids.length) || text.length > 4000) { json(res, 400, { error: 'a message (up to 4,000 characters), please' }); return true; }
         if (!deps.chatModel && !cfg.anthropicApiKey) { json(res, 503, { error: 'Chat is off: no ANTHROPIC_API_KEY on the server.' }); return true; }
-        const r = await chatTurn({ db, cfg, at, model: deps.chatModel, user }, { agent: a, message: text, threadId: b.threadId ? Number(b.threadId) : undefined, files: files.ids });
+        const r = await chatTurn({ db, cfg, at, model: deps.chatModel, user }, { agent: a, message: text, threadId: b.threadId ? Number(b.threadId) : undefined, files: files.ids, ...(b.replyTo ? { replyTo: Number(b.replyTo) } : {}) });
         // Phone notification when the person is no longer on this chat (a push problem never fails the answer).
         try { if (await notifyChatReply(db, user, r, { newChat: !b.threadId })) void kickFlush(db, cfg, pushSender); } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'chat push not queued', err: String((e as Error).message ?? e).slice(0, 200) })); }
         json(res, 200, r);

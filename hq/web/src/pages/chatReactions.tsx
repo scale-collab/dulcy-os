@@ -1,0 +1,160 @@
+// Reactions on chat messages (Alex 2026-11-30: "react to chats with emojis ... yes, no, maybe so"). A small bar on
+// hover (computer) or long-press (phone): ❤️ 👍 👎 ‼️ 😂 ✅, a picker for more, and Reply (a side thread). Reactions
+// show under the message with counts; tap one again to remove yours. The agent reads them next turn as feedback
+// (👍 / ✅ = yes, 👎 = no). A reaction never approves a send or spend: that stays the tap on the card.
+import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { api, type ChatReaction } from '../api';
+import { cx, Icon } from '../ui';
+
+export const QUICK_REACTIONS = ['❤️', '👍', '👎', '‼️', '😂', '✅'];
+/** The picker: "maybe" first (Alex: "yes, no, maybe so"), then common ones. */
+export const MORE_REACTIONS = ['🤔', '🙏', '🔥', '👀', '❓', '🎉', '💯', '🙌', '👏', '🚀', '😮', '😢', '😅', '🤝', '💪', '⏳', '📌', '💡', '⚠️', '❌', '🟢', '🟡', '🔴', '⭐'];
+const LABEL: Record<string, string> = { '👍': 'Yes', '✅': 'Yes, go ahead', '👎': 'No', '🤔': 'Maybe', '❤️': 'Love it', '‼️': 'Important', '😂': 'Funny' };
+export const reactionLabel = (e: string) => LABEL[e] ?? e;
+
+/** Add or remove (tap again) this person's emoji. The server answers with the message's reactions. */
+export async function toggleReaction(messageId: number, emoji: string): Promise<ChatReaction[]> {
+  const r = await api<{ on: boolean; reactions: ChatReaction[] }>(`/chat/messages/${messageId}/react`, { body: { emoji } });
+  return r.reactions;
+}
+/** The same toggle on the screen at once (before the server answers). Pure. */
+export function toggledLocally(list: ChatReaction[] | undefined, emoji: string, me: string): ChatReaction[] {
+  const out = (list ?? []).map((r) => ({ ...r, by: [...r.by] }));
+  const i = out.findIndex((r) => r.emoji === emoji);
+  if (i < 0) return [...out, { emoji, count: 1, mine: true, by: [me] }];
+  const r = out[i];
+  if (r.mine) { r.count--; r.mine = false; r.by = r.by.filter((b) => b !== me); return r.count > 0 ? out : out.filter((_, j) => j !== i); }
+  r.count++; r.mine = true; r.by.push(me); return out;
+}
+
+/** The reactions under a message: emoji + count; yours are highlighted; tap to add yours or take it back. */
+export function ReactionPills({ items, onToggle, align = 'left' }: { items?: ChatReaction[]; onToggle?: (emoji: string) => void; align?: 'left' | 'right' }) {
+  if (!items?.length) return null;
+  return (
+    <div className={cx('mt-1.5 flex flex-wrap gap-1', align === 'right' && 'justify-end')} data-testid="reactions">
+      {items.map((r) => (
+        <button key={r.emoji} type="button" disabled={!onToggle} onClick={() => onToggle?.(r.emoji)} aria-pressed={r.mine}
+          title={`${reactionLabel(r.emoji)}${r.by.length ? ` · ${r.by.join(', ')}` : ''}`}
+          aria-label={`${reactionLabel(r.emoji)}: ${r.count}${r.mine ? ', yours. Tap to remove' : ''}`}
+          className={cx('inline-flex h-7 items-center gap-1 rounded-full border px-2 text-sm leading-none transition anim-fade disabled:cursor-default',
+            r.mine ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface text-fg-2 hover:border-line-strong')}>
+          <span aria-hidden="true">{r.emoji}</span><span className="tabular text-xs font-semibold">{r.count}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Long-press on a phone (no context menu, a small buzz). A move cancels it, so scrolling never opens the bar. */
+function useLongPress(onLong: () => void, ms = 420) {
+  const timer = useRef<number | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const clear = () => { if (timer.current !== null) window.clearTimeout(timer.current); timer.current = null; start.current = null; };
+  useEffect(() => clear, []);
+  return {
+    onTouchStart: (e: TouchEvent) => {
+      if ((e.target as HTMLElement).closest('button, a, input, textarea, [data-no-longpress]')) return;
+      start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      timer.current = window.setTimeout(() => { timer.current = null; try { navigator.vibrate?.(10); } catch { /* no vibration */ } onLong(); }, ms);
+    },
+    onTouchMove: (e: TouchEvent) => {
+      const s = start.current; if (!s) return;
+      if (Math.abs(e.touches[0].clientX - s.x) > 10 || Math.abs(e.touches[0].clientY - s.y) > 10) clear();
+    },
+    onTouchEnd: clear, onTouchCancel: clear,
+  };
+}
+
+/**
+ * A message with its action bar: on a computer it shows on hover (or keyboard focus), on a phone on a long-press.
+ * onReact: an emoji was picked; onReply: open the thread (left out inside a thread).
+ */
+export function MessageActions({ children, align = 'left', onReact, onReply, label, className }: {
+  children: ReactNode; align?: 'left' | 'right'; onReact?: (emoji: string) => void; onReply?: () => void; label: string; className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  // A long-press (phone) opens a sheet from the bottom: big reactions, more, and Reply in thread.
+  const lp = useLongPress(() => { setPicker(false); setOpen(true); });
+  useEffect(() => {
+    if (!open && !picker) return;
+    const away = (e: Event) => { const t = e.target as Node; if (!box.current?.contains(t) && !sheet.current?.contains(t)) { setOpen(false); setPicker(false); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); setPicker(false); } };
+    document.addEventListener('pointerdown', away); window.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', away); window.removeEventListener('keydown', key); };
+  }, [open, picker]);
+  if (!onReact && !onReply) return <div className={className}>{children}</div>;
+  const pick = (e: string) => { setOpen(false); setPicker(false); onReact?.(e); };
+  const shown = picker;
+  return (
+    <div ref={box} className={cx('group/msg relative rounded-2xl transition [-webkit-touch-callout:none]', open && 'ring-2 ring-accent-soft', className)} {...lp} onContextMenu={open ? (e) => e.preventDefault() : undefined}>
+      {children}
+      <div role="toolbar" aria-label={`React or reply to ${label}`} data-testid="msg-actions" data-open={shown ? 'true' : undefined}
+        className={cx('absolute -top-4 z-20 flex items-center gap-0.5 rounded-full border border-line bg-surface p-0.5 shadow-pop transition duration-150',
+          align === 'right' ? 'right-1' : 'left-1',
+          shown ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100')}>
+        {onReact && QUICK_REACTIONS.map((e) => (
+          <button key={e} type="button" onClick={() => pick(e)} aria-label={`React ${reactionLabel(e)}`} title={reactionLabel(e)}
+            className="grid h-8 w-8 place-items-center rounded-full text-[17px] leading-none transition sm:h-9 sm:w-9 sm:text-[18px] hover:scale-110 hover:bg-hover active:scale-95">{e}</button>
+        ))}
+        {onReact && (
+          <button type="button" onClick={() => setPicker((v) => !v)} aria-label="More reactions" aria-expanded={picker} title="More"
+            className={cx('grid h-8 w-8 place-items-center rounded-full text-fg-2 sm:h-9 sm:w-9 transition hover:bg-hover hover:text-fg', picker && 'bg-hover text-fg')}>
+            <Icon name="smilePlus" size={17} />
+          </button>
+        )}
+        {onReply && (
+          <button type="button" onClick={() => { setOpen(false); setPicker(false); onReply(); }} aria-label="Reply in thread" title="Reply in thread"
+            className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-sm sm:h-9 font-medium text-fg-2 transition hover:bg-hover hover:text-fg">
+            <Icon name="reply" size={15} /><span>Reply</span>
+          </button>
+        )}
+        {picker && (
+          <div role="dialog" aria-label="Pick a reaction" className={cx('absolute top-full z-30 mt-1.5 grid w-[17.5rem] grid-cols-8 gap-0.5 rounded-2xl border border-line bg-surface p-1.5 shadow-pop anim-fade', align === 'right' ? 'right-0' : 'left-0')}>
+            {[...MORE_REACTIONS, ...QUICK_REACTIONS].map((e) => (
+              <button key={e} type="button" onClick={() => pick(e)} aria-label={`React ${reactionLabel(e)}`} title={reactionLabel(e)}
+                className="grid h-8 w-8 place-items-center rounded-lg text-[18px] leading-none transition hover:bg-hover active:scale-95">{e}</button>
+            ))}
+          </div>
+        )}
+      </div>
+      {open && createPortal(
+        <div className="fixed inset-0 z-50" data-testid="msg-sheet">
+          <button type="button" aria-label="Close" tabIndex={-1} onClick={() => setOpen(false)} className="absolute inset-0 h-full w-full cursor-default bg-black/30 anim-fade" />
+          <div ref={sheet} role="dialog" aria-modal="true" aria-label={`React or reply to ${label}`}
+            className="sheet-panel safe-bottom absolute inset-x-0 bottom-0 rounded-t-3xl border border-line bg-bg px-3 pb-4 pt-2 shadow-pop">
+            <div aria-hidden="true" className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-line-strong" />
+            {onReact && (
+              <>
+                <div className="flex justify-between gap-1 px-1">
+                  {QUICK_REACTIONS.map((e) => (
+                    <button key={e} type="button" onClick={() => pick(e)} aria-label={`React ${reactionLabel(e)}`}
+                      className="grid h-12 w-12 place-items-center rounded-full border border-line bg-surface text-[24px] leading-none shadow-card transition active:scale-90">{e}</button>
+                  ))}
+                </div>
+                <div className="mt-3 grid grid-cols-8 gap-1 px-1" aria-label="More reactions">
+                  {MORE_REACTIONS.map((e) => (
+                    <button key={e} type="button" onClick={() => pick(e)} aria-label={`React ${reactionLabel(e)}`}
+                      className="grid h-10 place-items-center rounded-xl text-[21px] leading-none transition active:scale-90 active:bg-hover">{e}</button>
+                  ))}
+                </div>
+              </>
+            )}
+            {onReply && (
+              <div className={cx(onReact && 'mt-3 border-t border-line pt-2')}>
+                <button type="button" onClick={() => { setOpen(false); onReply(); }}
+                  className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left text-[16px] font-medium text-fg transition active:bg-hover">
+                  <Icon name="reply" size={19} className="text-muted" />Reply in thread
+                </button>
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
