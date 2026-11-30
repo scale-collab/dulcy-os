@@ -368,6 +368,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
             </div>
           )}
 
+          {d.agreed && <AgreedLine d={d} />}
           {!!d.feedback?.length && <FeedbackList items={d.feedback} agent={d.agent || 'Ada'} />}
 
           {canChange && (
@@ -460,6 +461,24 @@ function changesHint(d: Decision): string {
   if (d.action === 'Approve Campaign Plan') return 'Atlas re-plans with your notes (a new first-100 sample) and sends the revised plan back as a new card. This card closes.';
   if (/campaign copy/i.test(d.action) || /^Approve copy \+ list/i.test(d.title)) return 'Scribe rewrites the copy with your notes and approval 2 comes back as a new card. This card closes.';
   return `It goes on ${d.agent || 'Ada'}'s list${d.agent === 'Riley' || d.agent === 'Sienna' ? ' and starts them now' : ''}. This card stays here with your notes until you approve or reject the revised version.`;
+}
+
+/** Talk about a card in chat (2026-11-30): what Alex and the agent agreed in chat; Approve hands it over as the instruction. */
+function AgreedLine({ d }: { d: Decision }) {
+  const a = d.agreed!;
+  return (
+    <div className="mt-5 rounded-xl border border-good/30 bg-good-soft px-4 py-3" data-testid="agreed-line">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-good">
+        <Icon name="message" size={15} />Agreed in chat
+        <span className="text-xs font-normal text-muted">{a.agent || d.agent} · {timeAgo(a.at)}{a.versions > 1 ? ` · updated ${a.versions - 1}×` : ''}</span>
+      </div>
+      <div className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-fg">{a.text}</div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+        <span>On approve, {d.agent || 'the agent'}'s next step gets this as the instruction.</span>
+        {a.threadId && <button onClick={() => go(`chat/${a.agent || d.agent}/${a.threadId}`)} className="inline-flex min-h-9 items-center gap-1 font-semibold text-accent-ink">Open the chat<Icon name="arrowRight" size={13} /></button>}
+      </div>
+    </div>
+  );
 }
 
 /** Alex's Request changes notes on the card, newest last, with where each went. */

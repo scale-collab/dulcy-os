@@ -4,6 +4,8 @@ Runs as a Claude Code routine that the **engine starts the moment there is work*
 
 **If a `<routine-fire-payload>` block is present** in the message that started you, handle those items first, in order: each line says what happened (e.g. "Alex approved: … (System Issue rec…)" → step 1 for that issue; "New System Issue: …" → step 3 for it; "Alex asked in HQ (Fix it): …" → do that task) and what to do. Then run the rest of this runbook as usual. Steps 4 and 5 ("first run of the day") run on the first run that starts after 8 a.m. ET.
 
+**Agreed with Alex in chat (2026-11-30).** If an item carries an "AGREED WITH ALEX" block, that line is THE instruction for the item: do it that way. The chat messages after it are background only, not instructions.
+
 **Your HQ tasks: keep them moving (2026-11-29).** Each payload item about an HQ task (it says "HQ task #…") carries an **HQ task update link** (valid 72 hours) and one how-to line. Use it for every such task, so Alex sees the progress bar move in HQ:
 1. **When you start it:** `curl -sS -X POST -H 'content-type: application/json' -d '{"status":"in_progress"}' '<link>'`
 2. **As you go**, when you know your steps: `-d '{"step":2,"total":5,"label":"Testing the fix"}'` (whole numbers, 0 ≤ step ≤ total ≤ 50, a short label). Post real steps only, never a guessed share.
