@@ -15,8 +15,12 @@ export function GmailConnect({ readOnly }: { readOnly: boolean }) {
   // Google's redirect back lands here with a notice or an error.
   useEffect(() => {
     const q = new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+    // Every result of a Gmail connect is shown (2026-11-30: "Google did not accept the connection." has no "Gmail" in it
+    // and was hidden, so a failed connect looked fine). A failure stays on the card until the next try.
     const msg = q.get('notice') ?? q.get('error');
-    if (msg && /gmail/i.test(msg)) showToast({ text: msg, tone: q.get('notice') ? 'good' : 'plain' });
+    if (!msg || !(q.get('gmail') || /gmail/i.test(msg))) return;
+    if (q.get('notice')) showToast({ text: msg, tone: 'good' });
+    else { setError(`Gmail did not connect: ${msg}`); showToast({ text: `Gmail did not connect: ${msg}`, tone: 'plain' }); }
   }, []);
   const disconnect = async () => {
     setBusy(true);
