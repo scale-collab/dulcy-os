@@ -16,6 +16,10 @@ Ada does not do the specialist work herself. She:
 
 In Claude Code, the main session plays Ada and sends work to the specialist sub-agents.
 
+**Before saying UNKNOWN (Alex, 2026-11-30):** check the client file (`clients/*.md`), the Airtable client records, Close and the client's Slack channel including threads first. "You could just look."
+
+**Starting a campaign plan from Claude Code (Alex, 2026-11-30: "I'm giving you permission to go ahead and do it"):** do not ask Alex to press New campaign. Add a row to the Airtable table **Campaign Plan Requests**: Client (link to the client's Active Workspace IDs record, one), Brief (what the campaign is about, in Alex's words, max 2,000 characters), Requested By (e.g. "Ada (Claude Code) for Alex"), Status **New**. One row per campaign. The engine starts it with the same createPlan as HQ and writes back Status Started + Plan # + Engine Message, or Refused + why; read the row back and tell Alex the plan number. If the table does not exist yet, say so and give Alex the fields (`engine/GUIDE.md`, "Claude Code starts a campaign plan through Airtable"). The plan, list and copy approvals stay Alex's.
+
 ## Roster (set by Alex 2026-11-17)
 
 | Agent | Owns | Skill |

@@ -14,6 +14,7 @@ import { enqueue } from './queue.js';
 import { STAGES } from './stages/index.js';
 import { createAirtableClient, type AirtableClient } from './providers/airtable.js';
 import { bridgeTick } from './airtable/bridge.js';
+import { pollPlanRequests } from './airtable/planRequests.js';
 import { skipBouncePauseIds } from './airtable/campaignActions.js';
 import { createSlackClient } from './providers/slack.js';
 import { decisionsTick } from './decisions/loop.js';
@@ -61,9 +62,9 @@ function loopEveryMs(cfg: Config, key: 'airtable.bridge' | 'decisions.loop', leg
  * that waits on the client / the spintax workflow / Alex's inbox pick moves on the moment its campaign changes.
  * `state.waits` keeps the last look at those campaigns (null = not looked yet).
  */
-export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, state: { waits: string | null; onboard?: string | null; signed?: string | null }): Promise<{ queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string; signed?: string }> {
+export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, state: { waits: string | null; onboard?: string | null; signed?: string | null }): Promise<{ queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string; signed?: string; planRequests?: string }> {
   const touched: string[] = [];
-  const r: { queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string; signed?: string } = await bridgeTick(db, cfg, at, touched);
+  const r: { queued: number; wrote: number; tam: number; pipeline?: string; onboard?: string; signed?: string; planRequests?: string } = await bridgeTick(db, cfg, at, touched);
   if (r.queued || r.wrote || r.tam) publish(['leadlist', 'campaign'], { ids: r.queued ? [] : touched });
   // HQ Today's warm copy: read again soon (debounced, at most once a minute; hq/todayView.ts).
   if (r.queued || r.wrote || r.tam) nudgeToday();
@@ -87,6 +88,11 @@ export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, st
     } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'signed contracts not read', err: String(e).slice(0, 200) })); }
   }
   if (!campaignsAreOn(cfg)) return r;
+  // Campaign plan requests from Airtable (Alex 2026-11-30: Claude Code may start a plan; airtable/planRequests.ts).
+  try {
+    const pr = await pollPlanRequests(db, cfg, at);
+    if (pr.started || pr.refused) { r.planRequests = `${pr.started} started, ${pr.refused} refused`; nudgeToday(); }
+  } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'campaign plan requests not read', err: String(e).slice(0, 200) })); }
   let pipeline: string | undefined;
   try {
     const now = await externalWaitPrint(db, at);
@@ -108,7 +114,7 @@ export function startAirtableBridge(db: Db, cfg: Config, signal: AbortSignal): v
   const state = { waits: null as string | null, onboard: null as string | null, signed: null as string | null };
   registerLoop('airtable.bridge', async () => {
     const r = await bridgeLoopTick(db, cfg, at, state);
-    if (r.queued || r.wrote || r.pipeline) console.log(JSON.stringify({ level: 'info', message: 'airtable bridge', ...r }));
+    if (r.queued || r.wrote || r.pipeline || r.planRequests) console.log(JSON.stringify({ level: 'info', message: 'airtable bridge', ...r }));
   });
   void kick('airtable.bridge');
   const every = loopEveryMs(cfg, 'airtable.bridge', cfg.airtablePollMs, 5_000);

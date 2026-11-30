@@ -9,6 +9,8 @@ import { createBisonClient } from '../providers/emailbison.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { diagnose, readBounce, providerOfMx } from '../campaign/bounceDiagnosis.js';
+import { bounceBreakdown, isSoft, type Breakdown } from '../campaign/bounceBreakdown.js';
+const isSoftNotice = (r: any) => isSoft(`${r?.subject ?? ''}\n${r?.text_body ?? r?.html_body ?? ''}`);
 import { logActivity } from '../activity.js';
 import { restAccount, ACCOUNTS, EA } from './accountHealth.js';
 import { bounceRate, statsFrom } from '../campaign/bounce.js';
@@ -21,7 +23,29 @@ let mxLookup: (domain: string) => Promise<string> = async (domain) => {
   const r = await Promise.race([resolveMx(domain), new Promise<never>((_, no) => setTimeout(() => no(new Error('timeout')), 5_000))]);
   return [...r].sort((a, b) => a.priority - b.priority)[0]?.exchange ?? '';
 };
-export function setMxLookup(f: typeof mxLookup) { mxLookup = f; }
+export function setMxLookup(f: typeof mxLookup) { mxLookup = f; mxCache.clear(); }
+/** MX answers kept a day (one bounce run looks up the same receiving domains many times). '' = none found / failed. */
+const mxCache = new Map<string, { mx: string; at: number }>();
+const MX_TTL_MS = 86_400_000;
+async function mxCached(domain: string): Promise<string> {
+  const d = domain.toLowerCase();
+  const hit = mxCache.get(d);
+  if (hit && Date.now() - hit.at < MX_TTL_MS) return hit.mx;
+  let mx = '';
+  try { mx = await mxLookup(d); } catch { mx = ''; }
+  mxCache.set(d, { mx, at: Date.now() });
+  if (mxCache.size > 20_000) mxCache.delete(mxCache.keys().next().value!);
+  return mx;
+}
+/** The first MX host per domain (cached, 8 lookups at a time). '' when none found or the lookup failed / timed out. */
+export async function mxFor(domains: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const queue = [...new Set(domains.filter(Boolean).map((d) => d.toLowerCase()))];
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (let d = queue.shift(); d; d = queue.shift()) out.set(d, await mxCached(d));
+  }));
+  return out;
+}
 
 // HQ: each bounce investigation is one of Riley's tasks (Alex 2026-11-25: bounce protection is the
 // agents' work, not Alex's to-do). Opened when the check queues it, moved while it runs, closed when
@@ -99,13 +123,9 @@ export function pauseLine(paused: boolean, why: string): string {
 
 /** The recipient mail provider per domain (MX lookup, 8 at a time). Also used by HQ bounce analytics (Batch 3). */
 export async function providersFor(domains: string[]): Promise<Map<string, string>> {
+  const mx = await mxFor(domains);
   const out = new Map<string, string>();
-  const queue = [...new Set(domains.filter(Boolean))];
-  await Promise.all(Array.from({ length: 8 }, async () => {
-    for (let d = queue.shift(); d; d = queue.shift()) {
-      try { out.set(d, providerOfMx(await mxLookup(d))); } catch { out.set(d, 'Unknown'); }
-    }
-  }));
+  for (const d of new Set(domains.filter(Boolean))) { const h = mx.get(d.toLowerCase()) ?? ''; out.set(d, h ? providerOfMx(h) : 'Unknown'); }
   return out;
 }
 import { CAMPAIGNS_TABLE as CAMPAIGNS, SKIP_BOUNCE_PAUSE, campaignRecordsFor } from '../airtable/campaignLookup.js';
@@ -159,10 +179,25 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
   if (track) await trackTask(ctx.db, { agent: 'Atlas', key: taskKey, title: bounceTitle({ ...i, campaignId: id }), client: String(i.workspaceName ?? ''), status: 'in_progress', note: 'Reading the bounce codes, inboxes and mail servers', job: { kind: 'bounce.investigate', recordId: `bounce-investigate:${id}`, input: i }, priority: 'high' });
   const inboxes = await ctx.step('inboxes', () => b.campaignSenderStats(id));
   const ours = new Set(inboxes.map((x) => x.email));
-  const notices = await ctx.step('notices', async () => {
-    const read = (await b.bouncedReplies(id, 5)).map((r) => readBounce(r, ours));
-    const prov = await providersFor(read.map((x) => x.recipient.split('@')[1]?.toLowerCase() ?? ''));
-    return read.map((x) => ({ ...x, provider: prov.get(x.recipient.split('@')[1]?.toLowerCase() ?? '') ?? 'Unknown' }));
+  const senderDomain = new Map(inboxes.map((x) => [String(x.id), String(x.email).split('@')[1]?.toLowerCase() ?? '']));
+  const ourDomains = [...new Set([...senderDomain.values()].filter(Boolean))];
+  // Alex 2026-11-30: one row per recipient, soft bounces (4xx / Gmail "Delay") out of the hard math, then
+  // not found / blacklist (which list, which of our domains) / policy, and the blacklist bounces by receiving mail system.
+  const { notices, breakdown } = await ctx.step('notices-v2', async () => { // v2 (2026-11-30): notices + breakdown; a step saved before has the old shape
+    const raw = await b.bouncedReplies(id, 5);
+    const read = raw.map((r) => readBounce(r, ours));
+    const mx = await mxFor(read.map((x) => x.recipient.split('@')[1] ?? ''));
+    const prov = (rcpt: string) => { const h = mx.get(rcpt.split('@')[1]?.toLowerCase() ?? '') ?? ''; return h ? providerOfMx(h) : 'Unknown'; };
+    const bd = bounceBreakdown(raw.map((r, k) => ({ recipient: read[k].recipient, text: `${r?.subject ?? ''}\n${r?.text_body ?? r?.html_body ?? ''}`, senderDomain: senderDomain.get(read[k].senderId) ?? '' })), ourDomains, mx);
+    // The diagnosis counts hard bounces only, one per recipient (the newest hard notice).
+    const seen = new Set<string>(), hardOnes: typeof read = [];
+    read.forEach((x, k) => {
+      if (bd.soft && isSoftNotice(raw[k])) return;
+      const key = x.recipient || `#${k}`;
+      if (seen.has(key)) return;
+      seen.add(key); hardOnes.push(x);
+    });
+    return { notices: hardOnes.map((x) => ({ ...x, provider: prov(x.recipient) })), breakdown: bd };
   });
   // Step 3 baseline: which mail servers the campaign's leads use (a sample of up to 10 pages of leads).
   const leadProviders = await ctx.step('lead-providers', async () => {
@@ -174,7 +209,7 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
       return m;
     } catch { return {}; }
   });
-  const d = diagnose({ ...st, paused }, inboxes, notices, new Map(Object.entries(leadProviders)));
+  const d = withBreakdown(diagnose({ ...st, paused }, inboxes, notices, new Map(Object.entries(leadProviders))), breakdown, paused);
   const state = pauseLine(paused, pauseWhy);
 
   let decisionId = '', autoDone = '';
@@ -213,8 +248,23 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
     if (autoDone) await trackClose(ctx.db, taskKey, `Fixed: ${autoDone}`);
     else await trackTask(ctx.db, { agent: 'Atlas', key: taskKey, title: bounceTitle({ ...i, campaignId: id }), status: 'waiting_alex', note: `${d.headline}. Fix waiting for your OK`, link: 'decisions/Campaigns', decision: decisionId || null, job: null });
   }
-  return { message: `${i.name}: ${paused ? 'paused' : 'still sending'}. ${d.headline}. ${autoDone ? `Done automatically: ${autoDone}` : d.fix}${ctx.dryRun || i.post === false ? ' (check only: no decision posted)' : ''}`, cause: d.cause, action: d.action, stopSendingTo: d.stopSendingTo, facts: d.facts, decisionId, paused, ...(prevCard ? { replaces: prevCard.id } : {}) };
+  return { breakdown: { soft: breakdown.soft, hard: breakdown.hard, byClass: breakdown.byClass, lists: breakdown.lists, groups: breakdown.groups, fix: breakdown.fix.kind, group: breakdown.fix.group ?? '' }, message: `${i.name}: ${paused ? 'paused' : 'still sending'}. ${d.headline}. ${autoDone ? `Done automatically: ${autoDone}` : d.fix}${ctx.dryRun || i.post === false ? ' (check only: no decision posted)' : ''}`, cause: d.cause, action: d.action, stopSendingTo: d.stopSendingTo, facts: d.facts, decisionId, paused, ...(prevCard ? { replaces: prevCard.id } : {}) };
 };
+
+/**
+ * Put Alex's bounce breakdown (2026-11-30) on the diagnosis: the block goes first in what was checked (card and Activity
+ * Log), and for a blacklist / reputation problem its fix is the card's fix: exclude the receiving mail system that takes
+ * 50%+ of the blacklist bounces (Lead List SEG Rule / SEG Providers), else rest the named domains. An account fix
+ * (rested automatically) and "too early" keep their own fix. Pure.
+ */
+export function withBreakdown<D extends { cause: string; headline: string; facts: string[]; fix: string }>(d: D, bd: Breakdown, paused: boolean): D {
+  const facts = [...bd.lines, ...d.facts];
+  if (['account', 'early'].includes(d.cause) || (bd.fix.kind !== 'exclude' && bd.fix.kind !== 'rest')) return { ...d, facts };
+  const hold = paused ? 'Keep it paused' : 'Pause it first';
+  const share = bd.byClass.blacklist ? Math.round(((bd.groups[0]?.n ?? 0) / bd.byClass.blacklist) * 100) : 0;
+  const headline = bd.fix.kind === 'exclude' ? `Spam problem: blacklist, ${share}% of those bounces on ${bd.fix.group}` : 'Spam problem: blacklist / reputation on our domains';
+  return { ...d, facts, headline, fix: `${hold}. ${bd.fix.text}\nMore from the diagnosis: ${d.fix}` };
+}
 
 /** Resume a campaign, confirm it is sending, and tick Skip Bounce Pause (the cumulative bounce % would re-pause it). */
 async function resumeAndMark(ctx: Parameters<Stage>[0], b: ReturnType<typeof bison>, id: number): Promise<string> {

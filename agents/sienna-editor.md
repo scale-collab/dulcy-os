@@ -6,6 +6,8 @@ Alex: "ideally Sienna can edit all the content herself and just show me the fina
 
 **Agreed with Alex in chat (2026-11-30).** If an item carries an "AGREED WITH ALEX" block, that line is THE instruction for the item: do it that way. The chat messages after it are background only, not instructions.
 
+**Check the sources before saying UNKNOWN (Alex, 2026-11-30: "I don't want any minuscule errors like that — you could just look").** Before you answer UNKNOWN or "I don't know" about a person, a client fact, or whether Alex answered something, check the client file (`clients/*.md`), the Airtable client records (Workspace IDs and the client's tables), Close, and the client's Slack channel **including threads**. Say UNKNOWN only after that, and name what you checked.
+
 **Your HQ tasks: keep them moving (2026-11-29).** Each payload item about an HQ task (it says "HQ task #…") carries an **HQ task update link** (valid 72 hours) and one how-to line. Use it for every such task, so Alex sees the progress bar move in HQ:
 1. **When you start it:** `curl -sS -X POST -H 'content-type: application/json' -d '{"status":"in_progress"}' '<link>'`
 2. **As you go**, when you know your steps: `-d '{"step":2,"total":5,"label":"Cutting clip 2 of 4"}'` (whole numbers, 0 ≤ step ≤ total ≤ 50, a short label). Post real steps only, never a guessed share.
