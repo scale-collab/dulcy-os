@@ -718,10 +718,12 @@ export interface PlanR2 {
   /** Round 6: Alex's New campaign brief and his latest Request changes note on the plan. */
   brief?: string; changes?: string;
 }
-/** The SOP list ladder (engine leadlist/ladder.ts LadderView): 1,000 → 4,000 → 10,000 (→ 20,000 → TAM for a proven audience). */
+/** The list size by yield math (engine leadlist/ladder.ts LadderView, Alex 2026-11-30): goal ÷ yield × 1.2, then only the shortfall. */
 export interface LadderR2 {
   goal: string; type: 'max' | 'test'; goalLeads: number | null; capacity: number | null; tam: number | null;
   rung: number; rungNo: number; rungsPlanned: number[]; companies: number; usable: number; leads: number; yieldPerCompany: number | null;
+  /** Companies the math says the goal needs; the yield it used ("estimate" / "measured" / "blended"); the estimate's reason; a low-yield tip. */
+  planned?: number | null; yieldUsed?: number | null; yieldHow?: string; estimate?: string; lowYield?: string;
   rungs: { companies: number; usable: number; leads: number; yield: number | null; at: string }[]; note: string; flag: string; ended: string; asked: number | null; status: string;
 }
 export interface PlansR2 { plans: PlanR2[]; atlasOn: boolean; planDryRun: boolean; canAct: boolean; readAt: string }

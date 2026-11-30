@@ -28,11 +28,11 @@ function LadderCard({ v }: { v: LadderR2 }) {
   return (
     <Card className="p-4 sm:p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-[15px] font-semibold text-fg">List size · SOP ladder</h3>
+        <h3 className="text-[15px] font-semibold text-fg">List size · yield math</h3>
         <Pill tone={v.ended === 'goal' ? 'good' : v.flag ? 'warn' : v.asked ? 'accent' : 'info'}>{v.status}</Pill>
       </div>
       <div className="mt-1 text-sm font-semibold text-fg-2">{v.goal}</div>
-      <ol className="mt-3 flex flex-wrap gap-1.5 text-xs" aria-label="Ladder rungs">
+      <ol className="mt-3 flex flex-wrap gap-1.5 text-xs" aria-label="Pulls so far">
         {v.rungsPlanned.map((r, i) => (
           <li key={r} className={cx('rounded-full border px-2.5 py-1 tabular', r === v.rung ? 'border-accent bg-accent-soft font-semibold text-accent-ink' : r < v.rung ? 'border-line text-fg-2' : 'border-line text-muted')}>
             {i === 0 ? '' : '→ '}{num(r)}
@@ -40,15 +40,17 @@ function LadderCard({ v }: { v: LadderR2 }) {
         ))}
       </ol>
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[['Rung', `${v.rungNo}: ${num(v.rung)} companies`], ['Companies pulled', `${num(v.companies)} (${num(v.usable)} usable)`], ['Leads vs goal', `${num(v.leads)} of ${goal}`], ['Yield', v.yieldPerCompany !== null ? `${v.yieldPerCompany} leads/company` : '–']].map(([k, val]) => (
+        {[['Planned', `${num(v.planned ?? v.rung)} companies${v.rungNo > 1 ? ` (pull ${v.rungNo})` : ''}`], ['Companies pulled', `${num(v.companies)} (${num(v.usable)} usable)`], ['Leads vs goal', `${num(v.leads)} of ${goal}`], ['Yield', v.yieldPerCompany !== null ? `${v.yieldPerCompany} leads/company` : v.yieldUsed != null ? `est. ${v.yieldUsed} leads/company` : '–']].map(([k, val]) => (
           <div key={k}><div className="text-xs text-muted">{k}</div><div className="tabular mt-0.5 text-[15px] font-semibold text-fg">{val}</div></div>
         ))}
       </div>
       {pct !== null && <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Leads vs goal" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}><div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} /></div>}
       {v.note && <p className="mt-3 text-sm text-fg-2">{v.note}</p>}
       {v.flag && <p className="mt-1 text-sm text-warn">⚠️ {v.flag}</p>}
-      {v.rungs.length > 1 && <ul className="mt-2 space-y-0.5 text-xs text-muted">{v.rungs.map((g) => <li key={g.companies + g.at} className="tabular">Rung {num(g.companies)}: {num(g.usable)} usable → {num(g.leads)} leads{g.yield !== null ? ` (${g.yield}/company)` : ''}</li>)}</ul>}
-      <p className="mt-2 text-xs text-muted">Each rung searches and pays for new companies only. A test campaign goes past 4,000 companies only with your OK.</p>
+      {v.lowYield && <p className="mt-1 text-sm text-fg-2">💡 {v.lowYield}</p>}
+      {v.estimate && <p className="mt-1 text-xs text-muted">Before measuring: {v.estimate}</p>}
+      {v.rungs.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-muted">{v.rungs.map((g) => <li key={g.companies + g.at} className="tabular">Pull to {num(g.companies)}: {num(g.usable)} usable → {num(g.leads)} leads{g.yield !== null ? ` (${g.yield}/company)` : ''}</li>)}</ul>}
+      <p className="mt-2 text-xs text-muted">Companies = leads ÷ yield × 1.2. Each pull searches and pays for new companies only. A test campaign goes past 4,000 companies only with your OK.</p>
     </Card>
   );
 }

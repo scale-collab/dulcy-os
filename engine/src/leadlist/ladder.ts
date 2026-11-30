@@ -1,30 +1,111 @@
-// The SOP list ladder (Alex, 2026-11-28: "It's 3000+. Also at the end it's very rare to find 4 valid
-// contacts per company. Look at my original SOP."; refined the same day: "a minimum of 2,000–3,000 leads,
-// but the idea is as many as possible — it depends on the industry, the TAM size and the type of
-// campaign"; "if this was a full campaign I'd want to go all the way, like 10/20k").
+// The list ladder: how many companies a campaign's lead list pulls.
 //
-// The SOP: validate the first 100 companies, then scale 100 → 1,000 → 4,000 → 10,000. The old engine
-// guessed the company count as lead goal ÷ 4 (4 valid contacts per company); real lists give ~0.9.
-// So the list now grows in rungs and measures the real yield (verified leads per usable company)
-// after each rung's contacts + verify, instead of guessing:
-//   - proven audience (a top-off / lookalike of what already worked): as many as possible. Rungs
-//     1,000 → 4,000 → 10,000 → 20,000 → the TAM, capped by the TAM and by what the client's inboxes
-//     can send in a campaign's run. Never below 2,000 unless the TAM can't supply it.
-//   - a test (new vertical, new offer, copy test, first campaign): 2,000+ leads, stop at the first rung
-//     that reaches it (usually 1,000–4,000 companies). Past 4,000 companies only with Alex's OK.
-// Each rung only searches and pays for NEW companies (the expand stage's rolling exclusion list, the
-// contact stage's searched-domains table, Verify's reuse of earlier results). Pure functions here;
-// the campaign pipeline (agents/campaignPlan.ts) does the reads and presses.
+// 2026-11-28 (Alex): "It's 3000+. Also at the end it's very rare to find 4 valid contacts per company.
+// Look at my original SOP." + "a minimum of 2,000–3,000 leads, but the idea is as many as possible".
+// 2026-11-30 (Alex): "it shouldn't every single time do 1,000, 4,000, 10,000, 20,000. It kind of
+// depends, but you need to use this math... it's flat out unrealistic: you ended with 732 verified
+// contacts and you did 3,000 divided by 4. Especially, this was agency space, so you got a lot more.
+// Typically, for another type of company, you wouldn't."
+//
+// So the list is sized by YIELD MATH (verified leads per usable company), not fixed rungs:
+//   1. Before any measurement (the plan, the first pull): an expected yield by audience type
+//      (YIELD_TABLE; agency / marketing / tech ≈ 0.9, measured on the Dulcy list; other B2B 0.5, an
+//      estimate), or the pooled measured yield of earlier lists in the same audience when there is one.
+//      Companies = ceil(goal ÷ yield × 1.2), capped by the TAM. Never "goal ÷ 4".
+//   2. After a pull's contacts + verify: the yield is measured on everything so far (blended with the
+//      estimate while it rests on fewer than 20 verified leads). Short = pull only the shortfall the
+//      same way, in one go: + ceil((goal − leads) ÷ yield × 1.2) NEW companies, capped by the TAM.
+//   3. Stop when the goal is met or the TAM is used up (said plainly).
+// Guard rails kept: a test (new vertical / offer / copy, first campaign) stops at its goal (2,000+) and
+// goes past 4,000 companies only with Alex's ✅ (Decision "Approve List Size", with the computed
+// number); a proven audience (top off) = as many as possible within the client's sending capacity;
+// never below 2,000 unless the TAM can't supply it; each pull searches and pays for NEW companies only.
+// Low measured yield (< 0.5): the plan and the list say what could raise it (LeadMagic fallback,
+// the Contacts Run's max_coverage) and what each costs; nothing is switched on by itself.
+// Pure functions here; the campaign pipeline (agents/campaignPlan.ts) does the reads and presses.
 import type { Move } from '../agents/campaignPlan.js';
 
-/** Usable-company targets of the ladder after the first-100 sample (the SOP's 1k → 4k → 10k, then 20k for a full campaign). */
-export const LADDER_RUNGS = [1_000, 4_000, 10_000, 20_000] as const;
 /** The expand stage's own ceiling (companyExpand.ts clamps the target to 100-100,000). */
 export const LADDER_MAX_COMPANIES = 100_000;
+/** The expand stage's minimum target. */
+export const MIN_PULL = 100;
 /** Minimum leads for any campaign, unless the TAM can't supply them (Alex, 2026-11-28). */
 export const MIN_LEADS = 2_000;
 /** A test campaign goes past this many companies only with Alex's OK (a Decision card). */
 export const TEST_APPROVED_COMPANIES = 4_000;
+/** Companies needed = leads ÷ yield × this (not every company the math counts on delivers). */
+export const SAFETY_MARGIN = 1.2;
+/** A measured yield resting on fewer verified leads than this is blended with the estimate. */
+export const TRUST_LEADS = 20;
+/** The blend's weight of the estimate, in companies (as if 100 companies had given the estimate). */
+const PRIOR_COMPANIES = 100;
+/** A measured yield under this gets the "what could raise it" note. */
+export const LOW_YIELD = 0.5;
+
+// ---------- Expected yield by audience type (configurable: LIST_YIELD_ESTIMATES) ----------
+export interface YieldRow {
+  key: string; label: string; yield: number;
+  /** measured = a real list gave it; estimate = a conservative guess until a list measures it. */
+  source: 'measured' | 'estimate'; note: string;
+  /** Words in the plan's targeting / ICP that pick this row (none = the fallback row). */
+  match: string[];
+  /** Words that rule this row out even when a match word is there (e.g. "digital signage manufacturers"). */
+  exclude?: string[];
+}
+export const YIELD_TABLE: YieldRow[] = [
+  { key: 'agency_tech', label: 'agency / marketing / tech services', yield: 0.9, source: 'measured', note: 'measured on the Dulcy agency list, 2026-11 (783 usable companies → ~700 verified leads)',
+    match: ['agency', 'agencies', 'marketing', 'advertising', 'digital', 'media', 'creative', 'branding', 'seo', 'ppc', 'lead generation', 'software', 'saas', 'tech', 'technology', 'it services', 'managed service', 'msp', 'web design', 'web development', 'growth'],
+    exclude: ['manufactur', 'industrial', 'factory', 'factories', 'construction', 'contractor', 'roofing', 'plumbing', 'hvac', 'logistics', 'trucking', 'wholesale', 'distributor', 'restaurant', 'dental', 'clinic', 'local service'] },
+  { key: 'other_b2b', label: 'other B2B (manufacturers, industrial, local services, …)', yield: 0.5, source: 'estimate', note: 'a conservative estimate until a list in this audience measures it', match: [] },
+];
+/** LIST_YIELD_ESTIMATES (JSON {"agency_tech":0.9,"other_b2b":0.5}) overrides the yields by key. Pure. */
+export function yieldTable(overrides?: Record<string, number> | null): YieldRow[] {
+  if (!overrides) return YIELD_TABLE;
+  return YIELD_TABLE.map((r) => { const v = Number(overrides[r.key]); return v > 0 && v < 25 ? { ...r, yield: v, source: 'estimate', note: 'set on the server (LIST_YIELD_ESTIMATES)' } : r; });
+}
+
+export interface YieldEstimate {
+  key: string; label: string; yield: number;
+  /** table = the audience table; past = measured on earlier lists in the same audience. */
+  source: 'table' | 'past';
+  /** "est. 0.9 leads/company (agency / marketing / tech services; measured on the Dulcy agency list…)". */
+  why: string;
+}
+/** The plan's words the audience is read from. Pure. */
+export const planAudienceText = (p: { targeting?: string; icp?: string; campaign_name?: string } | null | undefined) => [p?.targeting, p?.icp, p?.campaign_name].filter(Boolean).join(' ');
+/** The audience row for a plan's targeting text (agency/tech words and no industrial words = agency_tech). Pure. */
+export function audienceOf(text: string, table: YieldRow[] = YIELD_TABLE): YieldRow {
+  const t = ` ${String(text || '').toLowerCase()} `;
+  const has = (w: string) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(t);
+  return table.find((r) => r.match.length && r.match.some(has) && !(r.exclude ?? []).some(has)) ?? table.find((r) => !r.match.length) ?? table[table.length - 1];
+}
+/** Expected yield before this list measures anything: earlier lists in the same audience first, else the table. Pure. */
+export function expectedYield(text: string, past?: { usable: number; leads: number; lists: number } | null, table: YieldRow[] = YIELD_TABLE): YieldEstimate {
+  const row = audienceOf(text, table);
+  if (past && past.usable >= MIN_PULL && past.leads >= TRUST_LEADS) {
+    const y = Math.round((past.leads / past.usable) * 100) / 100;
+    if (y > 0) return { key: row.key, label: row.label, yield: y, source: 'past', why: `${y1(y)} leads/company measured on ${past.lists} earlier ${past.lists === 1 ? 'list' : 'lists'} (${row.label})` };
+  }
+  return { key: row.key, label: row.label, yield: row.yield, source: 'table', why: `est. ${y1(row.yield)} leads/company (${row.label}; ${row.source === 'measured' ? row.note : `estimate: ${row.note}`})` };
+}
+/** The fallback estimate for a ladder that has none saved (older plans). */
+const FALLBACK = (): YieldEstimate => expectedYield('');
+
+// ---------- The math ----------
+const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
+/** "0.9" (one decimal; "0.04" under 0.1). */
+const y1 = (y: number) => (y >= 0.1 ? y.toFixed(1) : y.toFixed(2));
+/** Up to the next 100 (float noise ignored: 3,000 ÷ 0.9 × 1.2 = 4,000, not 4,100). */
+const up100 = (x: number) => Math.ceil(Math.round(x * 1000) / 1000 / 100) * 100;
+/** Companies to pull for this many leads at this yield, with the safety margin. Pure. */
+export const companiesFor = (leads: number, y: number) => (leads > 0 && y > 0 ? up100((leads / y) * SAFETY_MARGIN) : 0);
+/** The yield the math uses now: measured; blended with the estimate under 20 verified leads; the estimate before any. Pure. */
+export function yieldNow(m: { usable: number; leads: number }, est: number): { y: number; how: 'estimate' | 'measured' | 'blended'; measured: number | null } {
+  if (!(m.usable > 0)) return { y: est, how: 'estimate', measured: null };
+  const measured = m.leads / m.usable;
+  if (m.leads >= TRUST_LEADS) return { y: measured, how: 'measured', measured };
+  return { y: (m.leads + est * PRIOR_COMPANIES) / (m.usable + PRIOR_COMPANIES), how: 'blended', measured };
+}
 
 export type GoalType = 'max' | 'test';
 /** Only a top-off (lookalikes of an audience that already worked) is a proven audience. */
@@ -38,7 +119,6 @@ export interface LadderGoal {
   capacity: number | null;
   label: string;
 }
-const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
 
 /** "Goal: as many as possible (proven audience)" / "Goal: 2,000+ (new industry test)". Pure. */
 export function goalLabel(type: GoalType, leads: number | null, capacity: number | null = null): string {
@@ -55,10 +135,7 @@ export function ladderGoal(plan: { move?: Move | string; lead_goal?: number }, c
   return { type, leads, capacity: cap, label: goalLabel(type, leads) };
 }
 
-/** The first rung after the sample: 1,000 usable companies, or the TAM when it is smaller. Pure. */
-export const firstRung = (tam: number | null | undefined) => Math.max(100, Math.min(LADDER_RUNGS[0], tam && tam > 0 ? Math.round(tam) : LADDER_RUNGS[0]));
-
-/** One measured rung: the target, what it gave, and the yield. */
+/** One measured pull: its target, what it gave, and the yield. */
 export interface RungResult { companies: number; usable: number; leads: number; yield: number | null; at: string }
 /** The ladder as it is kept on the plan (campaign_plans.ladder). */
 export interface LadderState {
@@ -74,19 +151,44 @@ export interface LadderState {
   ended?: string;
   /** A shortfall to show on the plan and the list (e.g. "the TAM can't supply 2,000 leads"). */
   flag?: string;
-  /** The last plain note ("Rung 1,000: 0.9 leads/company → 900 leads; going to 4,000"). */
+  /** The last plain note ("Measured 0.9 leads/company on 1,000 companies → 900 leads; …"). */
   note?: string;
+  /** The expected yield before any measurement (audience table or earlier lists). */
+  est?: YieldEstimate;
+  /** Companies the math says the goal needs now (may be past what the approvals cover). */
+  planned?: number;
+  /** The yield the last decision used, and how it was got. */
+  yieldUsed?: number; yieldHow?: 'estimate' | 'measured' | 'blended';
+  /** Low measured yield: what could raise it and what it costs (never switched on by itself). */
+  lowYield?: string;
+}
+
+/** The first pull after the 100 sample, from the expected yield: companies = goal ÷ yield × 1.2, capped by the TAM. Pure. */
+export function firstPull(goal: Pick<LadderGoal, 'type' | 'leads'>, est: YieldEstimate, tam: number | null | undefined): { companies: number; note: string } {
+  const cap = Math.min(LADDER_MAX_COMPANIES, tam && tam > 0 ? Math.round(tam) : LADDER_MAX_COMPANIES);
+  const clamp = (x: number) => Math.max(MIN_PULL, Math.min(x, cap));
+  // As many as possible with no capacity number: the whole TAM when it is known; unknown TAM = size for the 2,000 minimum first, measure, then go on.
+  if (goal.leads === null && tam && tam > 0) return { companies: clamp(cap), note: `Plan: as many as possible → the TAM (~${fmt(cap)} companies) in one pull` };
+  const leads = goal.leads ?? MIN_LEADS;
+  const want = companiesFor(leads, est.yield);
+  const to = clamp(want);
+  return { companies: to, note: `Plan: ${goal.leads === null ? 'as many as possible, TAM unknown, so first ' : ''}${fmt(leads)} leads ÷ ${est.why.replace(/ \(.*$/, '')} × ${SAFETY_MARGIN} = ${fmt(want)} companies${to < want ? ` (the TAM caps it at ${fmt(to)})` : ''}` };
 }
 
 /** The ladder a plan starts with at approval 1. Pure. */
-export function startLadder(goal: LadderGoal, tam: number | null): LadderState {
+export function startLadder(goal: LadderGoal, tam: number | null, est: YieldEstimate = FALLBACK()): LadderState {
   const cap = Math.min(LADDER_MAX_COMPANIES, tam && tam > 0 ? Math.round(tam) : LADDER_MAX_COMPANIES);
-  return { type: goal.type, goalLeads: goal.leads, capacity: goal.capacity, tam: tam && tam > 0 ? Math.round(tam) : null, label: goal.label, target: firstRung(tam), rungs: [],
-    approvedTo: goal.type === 'test' ? TEST_APPROVED_COMPANIES : cap };
+  const approvedTo = goal.type === 'test' ? TEST_APPROVED_COMPANIES : cap;
+  const p = firstPull(goal, est, tam);
+  // A test's first pull stays within what approval 1 covers; the measured yield decides the rest (a card past 4,000).
+  const target = goal.type === 'test' ? Math.min(p.companies, Math.max(MIN_PULL, approvedTo)) : p.companies;
+  const note = target < p.companies ? `${p.note}; pulling ${fmt(target)} first (your plan approval covers ${fmt(approvedTo)}), then measuring` : p.note;
+  return { type: goal.type, goalLeads: goal.leads, capacity: goal.capacity, tam: tam && tam > 0 ? Math.round(tam) : null, label: goal.label, target, rungs: [], approvedTo,
+    est, planned: p.companies, yieldUsed: est.yield, yieldHow: 'estimate', note };
 }
 
 export interface LadderNow {
-  /** The expansion target the last rung ran with (usable companies). */
+  /** The expansion target the last pull ran with (usable companies). */
   target: number;
   /** Usable (Tier 1 + Tier 2) companies in the list now. */
   usable: number;
@@ -95,73 +197,85 @@ export interface LadderNow {
   /** The last expand stopped because DiscoLike had no more matches. */
   exhausted: boolean;
 }
+/** What is already switched on for the list (for the low-yield note). */
+export interface LadderOpts { leadMagicOn?: boolean; relevance?: string }
 export type LadderStep =
-  | { action: 'done'; reason: 'goal' | 'tam' | 'top'; note: string; flag?: string }
-  | { action: 'expand'; to: number; note: string; flag?: string }
-  | { action: 'ask'; to: number; note: string; flag?: string };
+  | { action: 'done'; reason: 'goal' | 'tam' | 'top'; note: string; flag?: string; lowYield?: string; y?: number; how?: string }
+  | { action: 'expand'; to: number; note: string; flag?: string; lowYield?: string; y: number; how: string; basis: string; planned: number }
+  | { action: 'ask'; to: number; note: string; flag?: string; lowYield?: string; y: number; how: string; basis: string; planned: number };
+
+/** The low-yield note: what could raise it and what each costs. Nothing is switched on here. Pure. */
+export function lowYieldNote(y: number, opts: LadderOpts = {}): string {
+  const ways = [
+    opts.leadMagicOn ? null : 'tick "Use LeadMagic Fallback" on the Lead List (Verify then looks up an email for each direct contact MillionVerifier could not pass; LeadMagic credits, 1 per email found, inside the engine\'s LeadMagic caps)',
+    String(opts.relevance ?? '').toLowerCase() === 'max_coverage' ? null : 'set "relevance": "max_coverage" in Contact Filters JSON (the Contacts Run returns more people per company, a looser fit; DiscoLike bills per contact record, ~$0.002 each on the 2026-11-23 test run)',
+  ].filter(Boolean);
+  if (!ways.length) return `Yield is low (${y1(y)} leads/company) and LeadMagic + max_coverage are already on: a wider people description (Contact Persona DNA) is what is left.`;
+  return `Yield is low (${y1(y)} leads/company). It could go up if you ${ways.join('; or ')}. Neither is switched on by itself.`;
+}
+
+/**
+ * After a pull's contacts + verify: stop (goal met / TAM used up), pull the shortfall in one go
+ * (one press of Expand Companies with the new target; only new companies are searched), or ask Alex
+ * first (the target is past what his approvals cover). Pure.
+ */
+export function nextRung(s: Pick<LadderState, 'type' | 'goalLeads' | 'tam' | 'approvedTo'> & Partial<LadderState>, now: LadderNow, opts: LadderOpts = {}): LadderStep {
+  const est = s.est ?? FALLBACK();
+  const goal = s.goalLeads;
+  const yn = yieldNow(now, est.yield);
+  const on = `${fmt(now.usable)} ${now.usable === 1 ? 'company' : 'companies'}`;
+  const head = yn.measured === null ? `${fmt(now.target)} pulled: no usable companies → ${fmt(now.leads)} leads`
+    : `Measured ${y1(yn.measured)} leads/company on ${on} → ${fmt(now.leads)} leads`;
+  const lowYield = yn.how === 'measured' && yn.measured !== null && yn.measured < LOW_YIELD ? lowYieldNote(yn.measured, opts) : undefined;
+  const short = (why: string) => (now.leads < (goal ?? MIN_LEADS) ? `${why}: ${fmt(now.leads)} leads, short of ${goal ? `the ${fmt(goal)} goal` : `the ${fmt(MIN_LEADS)} minimum`}` : undefined);
+  if (goal !== null && now.leads >= goal) return { action: 'done', reason: 'goal', note: `${head}; goal ${fmt(goal)} reached`, lowYield, y: yn.y, how: yn.how };
+  const cap = Math.min(LADDER_MAX_COMPANIES, s.tam && s.tam > 0 ? s.tam : LADDER_MAX_COMPANIES);
+  if (now.exhausted || now.target >= cap) {
+    const why = now.exhausted ? 'DiscoLike has no more matching companies (TAM used up)' : `the TAM is ~${fmt(cap)} companies`;
+    return { action: 'done', reason: 'tam', note: `${head}; ${why}, so the list ends here`, flag: short(`The TAM can't supply more`), lowYield, y: yn.y, how: yn.how };
+  }
+  const base = Math.max(now.usable, now.target);
+  const yTxt = `${String(Math.round(yn.y * 100) / 100)}${yn.how === 'blended' ? ` (blended with the ${y1(est.yield)} estimate: under ${TRUST_LEADS} verified leads)` : ''}`;
+  let want: number; let math: string;
+  if (goal === null || !(yn.y > 0)) { want = cap; math = 'as many as possible → the rest of the TAM'; }
+  else {
+    const need = goal - now.leads;
+    want = up100(base + (need / yn.y) * SAFETY_MARGIN);
+    const extra = want - base;
+    math = `short ${fmt(need)}: ${fmt(need)} ÷ ${yTxt} × ${SAFETY_MARGIN} = ${fmt(extra)} more companies`;
+  }
+  const to = Math.min(want, cap);
+  let flag: string | undefined;
+  if (goal !== null && want > cap) flag = `Projected ~${fmt(now.leads + yn.y * (cap - base))} leads at ${fmt(cap)} companies (the TAM) still misses the ${fmt(goal)} goal: going to what's available`;
+  const note = `${head}; ${math} → going to ${fmt(to)}${flag ? ` (the TAM caps it)` : ''}`;
+  const basis = `yield ${y1(yn.y)}/company ${yn.how === 'blended' ? `blended (only ${fmt(now.leads)} verified leads on ${on})` : `measured on ${on}`}`;
+  const step = { to, note, flag, lowYield, y: yn.y, how: yn.how, basis, planned: want };
+  return to > s.approvedTo ? { action: 'ask', ...step } : { action: 'expand', ...step };
+}
 
 /** What HQ shows of the ladder (lead list page, plan card). */
 export interface LadderView {
   goal: string; type: GoalType; goalLeads: number | null; capacity: number | null; tam: number | null;
-  /** The current rung (usable-company target) and its place: "Rung 2 of 4: 4,000 companies". */
+  /** The current target (usable companies), its pull number, and every pull's target so far. */
   rung: number; rungNo: number; rungsPlanned: number[];
   companies: number; usable: number; leads: number; yieldPerCompany: number | null;
+  /** Companies the math says the goal needs; the yield it used and how ("estimate" / "measured" / "blended"); the estimate's reason. */
+  planned: number | null; yieldUsed: number | null; yieldHow: string; estimate: string;
+  lowYield: string;
   rungs: RungResult[]; note: string; flag: string; ended: string; asked: number | null; status: string;
 }
-/** The ladder for HQ. Without a saved ladder (before approval 1) it shows the plan's goal and the rungs to come. Pure. */
-export function ladderView(state: LadderState | null, plan: { move?: string; lead_goal?: number } | null, now: { companies: number; usable: number; leads: number }): LadderView | null {
+/** The ladder for HQ. Without a saved ladder (before approval 1) it shows the plan's goal and the planned first pull. Pure. */
+export function ladderView(state: LadderState | null, plan: { move?: string; lead_goal?: number; targeting?: string; icp?: string; campaign_name?: string } | null, now: { companies: number; usable: number; leads: number }): LadderView | null {
   if (!state && !plan) return null;
-  const s = state ?? startLadder(ladderGoal(plan ?? {}), null);
-  const cap = Math.min(LADDER_MAX_COMPANIES, s.tam ?? LADDER_MAX_COMPANIES);
-  const planned = [...new Set([...LADDER_RUNGS, ...(s.type === 'max' && cap > LADDER_RUNGS[LADDER_RUNGS.length - 1] ? [cap] : [])].map((r) => Math.min(r, cap)))]
-    .filter((r) => s.type === 'max' || r <= Math.max(s.approvedTo, s.target));
-  const rungNo = Math.max(1, planned.filter((r) => r <= s.target).length);
+  const s = state ?? startLadder(ladderGoal(plan ?? {}), null, expectedYield(planAudienceText(plan)));
+  const pulls = [...new Set([...s.rungs.map((g) => g.companies), s.target])].sort((a, b) => a - b);
+  const rungNo = Math.max(1, pulls.indexOf(s.target) + 1);
   const status = s.ended === 'goal' ? 'Goal reached' : s.ended === 'tam' ? 'Ended: TAM used up' : s.ended === 'top' ? 'Ended: top of the ladder' : s.ended === 'declined' ? 'Ended: you kept this size'
-    : s.asked ? `Waiting for your OK to expand to ${fmt(s.asked)}` : state ? `Building rung ${fmt(s.target)}` : 'Starts after approval 1';
+    : s.asked ? `Waiting for your OK to expand to ${fmt(s.asked)}` : state ? `Pulling ${fmt(s.target)} companies` : 'Starts after approval 1';
   return {
-    goal: s.label, type: s.type, goalLeads: s.goalLeads, capacity: s.capacity, tam: s.tam, rung: s.target, rungNo, rungsPlanned: planned,
+    goal: s.label, type: s.type, goalLeads: s.goalLeads, capacity: s.capacity, tam: s.tam, rung: s.target, rungNo, rungsPlanned: pulls,
     companies: now.companies, usable: now.usable, leads: now.leads, yieldPerCompany: now.usable ? Math.round((now.leads / now.usable) * 100) / 100 : null,
+    planned: s.planned ?? null, yieldUsed: s.yieldUsed != null ? Math.round(s.yieldUsed * 100) / 100 : null, yieldHow: s.yieldHow ?? '', estimate: s.est?.why ?? '', lowYield: s.lowYield ?? '',
     rungs: s.rungs, note: s.note ?? '', flag: s.flag ?? '', ended: s.ended ?? '', asked: s.asked ?? null, status,
   };
-}
-
-/** "0.9" (one decimal; "0.04" under 0.1). */
-const y1 = (y: number) => (y >= 0.1 ? y.toFixed(1) : y.toFixed(2));
-
-/**
- * After a rung's contacts + verify: stop, climb (one press of Expand Companies with the new target),
- * or ask Alex first (the rung is past what his approvals cover). Picks the smallest rung whose
- * projected leads (measured yield x companies) reach the goal; none does = the top rung left, and
- * says the projection still misses. "As many as possible" with no capacity number climbs one rung at
- * a time. The TAM caps every rung (TAM < next rung = the TAM). Pure.
- */
-export function nextRung(s: Pick<LadderState, 'type' | 'goalLeads' | 'tam' | 'approvedTo'> & Partial<LadderState>, now: LadderNow): LadderStep {
-  const yieldNow = now.usable > 0 ? now.leads / now.usable : null;
-  const goal = s.goalLeads;
-  const head = `Rung ${fmt(now.target)}: ${yieldNow === null ? 'no usable companies' : `${y1(yieldNow)} leads/company`} → ${fmt(now.leads)} leads`;
-  const short = (why: string) => (now.leads < (goal ?? MIN_LEADS) ? `${why}: ${fmt(now.leads)} leads, short of ${goal ? `the ${fmt(goal)} goal` : `the ${fmt(MIN_LEADS)} minimum`}` : undefined);
-  if (goal !== null && now.leads >= goal) return { action: 'done', reason: 'goal', note: `${head}; goal ${fmt(goal)} reached` };
-  const cap = Math.min(LADDER_MAX_COMPANIES, s.tam && s.tam > 0 ? s.tam : LADDER_MAX_COMPANIES);
-  if (now.exhausted || now.target >= cap) {
-    const why = now.exhausted ? 'DiscoLike has no more matching companies (TAM used up)' : `the TAM is ~${fmt(cap)} companies`;
-    return { action: 'done', reason: 'tam', note: `${head}; ${why}, so the ladder ends here`, flag: short(`The TAM can't supply more`) };
-  }
-  // Proven audiences go on past 10,000 (20,000, then the TAM); a test's rungs stop at 20,000 (each past 4,000 asks Alex).
-  const steps: number[] = [...LADDER_RUNGS];
-  if (s.type === 'max' && cap > steps[steps.length - 1]) steps.push(cap);
-  const options = [...new Set(steps.map((r) => Math.min(r, cap)))].filter((r) => r > now.target);
-  if (!options.length) return { action: 'done', reason: 'top', note: `${head}; top of the ladder`, flag: short('Top of the ladder reached') };
-  let to = options[0];
-  let flag: string | undefined;
-  let proj = '';
-  if (goal !== null && yieldNow !== null && yieldNow > 0) {
-    const reach = options.find((r) => yieldNow * r >= goal);
-    to = reach ?? options[options.length - 1];
-    if (!reach) {
-      flag = `Projected ~${fmt(yieldNow * to)} leads at ${fmt(to)} companies still misses the ${fmt(goal)} goal: going to what's available`;
-      proj = `; ${flag.charAt(0).toLowerCase()}${flag.slice(1)}`;
-    } else if (to !== options[0]) proj = ` (${fmt(options[0])} would give only ~${fmt(yieldNow * options[0])})`;
-  }
-  const note = `${head}; going to ${fmt(to)}${proj}`;
-  return to > s.approvedTo ? { action: 'ask', to, note, flag } : { action: 'expand', to, note, flag };
 }
