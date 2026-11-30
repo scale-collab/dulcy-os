@@ -34,7 +34,7 @@ import {
 } from '../verify/rules.js';
 import { applySegFilter, cutContactRows, segCutRows, segPlan, storeSegResult, type SegReport, type SegResult } from '../leadlist/segFilter.js';
 import { STALL_MAX_FAILURES, getWatch, isStalled, markRetry, markStopped, minutesSince, noteFailure, retryLine, stallLine, stoppedFiles, storeVerifyCut, watchProgress } from '../verify/stall.js';
-import { MvFileUnreadable, readMvFile } from '../verify/mvFile.js';
+import { readMvFile } from '../verify/mvFile.js';
 import { lookupMx } from '../campaign/mailSystem.js';
 import { rewriteContactTabs } from '../leadlist/contactStore.js';
 
@@ -276,14 +276,15 @@ export const verifyStage: Stage = async (ctx) => {
           const info = await mv.fileInfo(id);
           if (!FINISHED.includes(info.status) && !stopped.has(id)) continue;
           // Newest job first; an unprocessed (Pending) email is not a result and is sent again.
-          let got: VerifiedEmail[];
-          try {
-            got = parseResultsLoose(await mv.download(id), missing).results.filter((r) => r.verdict !== 'Pending');
-          } catch (e) {
-            // A stopped file whose download cannot be read gives nothing to reuse (its emails are sent again).
-            if (e instanceof MvFileUnreadable && stopped.has(id)) continue;
-            throw e;
-          }
+          // A stopped file: filter=all, then no filter; still unreadable = nothing to reuse from it (its own
+          // check below uploads its emails again once, never twice).
+          let csv: string;
+          if (stopped.has(id)) {
+            const dl = await downloadReadable(mv, id);
+            if (dl.unreadable) continue;
+            csv = dl.csv;
+          } else csv = await mv.download(id);
+          const got = parseResultsLoose(csv, missing).results.filter((r) => r.verdict !== 'Pending');
           if (!got.length) continue;
           found.push(...got);
           from.push(id);

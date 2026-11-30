@@ -325,3 +325,36 @@ test('a finished file whose download is a JSON error goes to review with Million
   assert.doesNotMatch(String(j.error), /missing the email or result column/);
   assert.equal(fake.uploads.length, 1);
 });
+
+test('live case: the list already went to Needs review after the stop; Verify pressed again re-uploads the unreadable file once', { skip }, async () => {
+  // The state the live list is in: file uploaded, stopped by the engine, the job ended in Needs review.
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  await db.query(`UPDATE jobs SET status='needs_review', error='MillionVerifier file is missing the email or result column' WHERE id=$1`, [q.job.id]);
+  await db.query(`UPDATE mv_progress SET stopped_at = now(), stalled_min = 60, stop_note = 'stopped (bulkapi/stop: ok)' WHERE file_id='stall-1'`);
+  fake.files.get('stall-1')!.status = 'canceled';
+  fake.body = (id) => id === 'stall-1' ? '{"error":"File was cancelled"}' : null;
+  fake.next = 'done';
+  const q2 = await enqueueVerify();
+  const j = await settle(cfg(), q2.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.equal(fake.uploads.length, 2, 'one re-upload, the same 10 emails');
+  assert.equal(fake.stops, 0, 'already stopped: not stopped again');
+  assert.equal(j.result.finalDirectCount, 10);
+  assert.match(j.result.message, /^MillionVerifier file stall-1 stalled at 97% for 60 min and its results could not be read \(MillionVerifier answered: "\{"error":"File was cancelled"\}"\); its 10 emails were uploaded again once as file stall-2 \(10 credits\)\nverified: 10 good/);
+});
+
+test('live case, readable now: Verify pressed again reads the stopped file (semicolon CSV) and uploads only the unchecked emails', { skip }, async () => {
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  await db.query(`UPDATE jobs SET status='needs_review' WHERE id=$1`, [q.job.id]);
+  await db.query(`UPDATE mv_progress SET stopped_at = now(), stalled_min = 60 WHERE file_id='stall-1'`);
+  fake.files.get('stall-1')!.status = 'canceled';
+  fake.body = (id) => id === 'stall-1' ? rows(id, ';', 'Email;Result') : null;
+  fake.next = 'done';
+  const q2 = await enqueueVerify();
+  const j = await settle(cfg(), q2.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.deepEqual([...fake.uploads[1]].sort(), ['ivy@co8.com', 'jon@co9.com'], 'the 8 checked are reused; only the 2 unchecked are paid');
+  assert.equal(j.result.finalDirectCount, 10);
+});
