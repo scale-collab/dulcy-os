@@ -3,7 +3,7 @@
 // Booked meetings and call feedback moved to the Leads tab (Leads.tsx, the "Meetings" chip).
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from '../api';
-import { Button, Card, cx, Empty, ErrorBox, go, Icon, Markdown, Pill, Progress, SectionHeader } from '../ui';
+import { Button, Card, cx, Empty, ErrorBox, go, Icon, Markdown, Pill, Progress, SectionHeader, Skeleton } from '../ui';
 import { BackTo, Done, Field, Files, inputCls, money, niceDate, Page, TextArea, Updated, useLoad } from './kit';
 import type { Bill, Doc, Note, OnbField, OurMeeting, Session, Task } from './types';
 import { NotifyPrefsList } from '../notifyPrefs';
@@ -214,6 +214,7 @@ function Uploads() {
         <input type="file" multiple accept={UPLOAD_TYPES} className="sr-only" disabled={busy} onChange={(e) => { void send(e.target.files); e.target.value = ''; }} />
       </label>
       {error && <div className="mt-3"><ErrorBox error={error} /></div>}
+      {docs === null && <div aria-hidden="true" className="mt-3 space-y-2"><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/2" /></div>}
       {docs && docs.length > 0 && (
         <ul className="mt-3 divide-y divide-line">
           {docs.map((x) => (

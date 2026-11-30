@@ -13,6 +13,8 @@ export function slashDate(x: string, opts: { year?: boolean } = {}): string {
 }
 /** "Friday 11/27". */
 export const dayAndDate = (d = new Date()) => `${d.toLocaleDateString(undefined, { weekday: 'long' })} ${slashDate(d.toISOString())}`;
+/** HQ Today's greeting by the viewer's local time, shared with the client portal (2026-11-30): "Good morning". */
+export const greeting = (d = new Date()) => { const h = d.getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 /** "11/27, 3:05 PM". */
 export function slashDateTime(x: string): string {
   const d = parse(x);

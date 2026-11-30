@@ -3,11 +3,23 @@
 import { useState } from 'react';
 import { Card, cx, Empty, go, Pill, SectionHeader } from '../ui';
 import { BackTo, HealthLine, HealthPill, NotActive, num, Page, pct, Segmented, Stat, Updated, useLoad } from './kit';
-import type { AiCaller, CampaignRow, EmailResults, LinkedinResults, Session } from './types';
+import type { AiCaller, CampaignRow, EmailResults, LinkedinResults, Period, Session } from './types';
+import { ComparePanel, PlainNumbers } from './Periods';
+
+/** Last 30 days and the 30 days before (the "Last 60 days" row minus the "Last 30 days" row), as Home shows them. */
+function win30(periods: Period[], keys: string[]): { now: Record<string, number>; before: Record<string, number> | null } | null {
+  const p30 = periods.find((x) => x.period === 'Last 30 days'); if (!p30) return null;
+  const p60 = periods.find((x) => x.period === 'Last 60 days');
+  const now = Object.fromEntries(keys.map((k) => [k, Number(p30[k]) || 0]));
+  return { now, before: p60 ? Object.fromEntries(keys.map((k) => [k, Math.max(0, (Number(p60[k]) || 0) - now[k])])) : null };
+}
+const NO_30 = <p className="text-sm text-muted">No numbers for the last 30 days yet.</p>;
 
 /* ---------- Email ---------- */
 const PERIOD_OPTS = [['Last 10 days', '10 days'], ['Last 30 days', '30 days'], ['Last 60 days', '60 days'], ['Last 120 days', '120 days'], ['All time', 'All time']] as const;
 type PeriodKey = (typeof PERIOD_OPTS)[number][0];
+const EMAIL_ROWS: [string, string][] = [['sent', 'Emails sent'], ['replies', 'Replies'], ['interested', 'Interested'], ['booked', 'Meetings booked']];
+const LI_ROWS: [string, string][] = [['sent', 'Connection requests'], ['accepted', 'Accepted'], ['replies', 'Replies'], ['booked', 'Meetings booked']];
 export function Email() {
   const s = useLoad<EmailResults>('/portal/email');
   const [p, setP] = useState<PeriodKey>('Last 30 days');
@@ -21,6 +33,7 @@ export function Email() {
         const v = row ? { contacted: Number(row.contacted), sent: Number(row.sent), replies: Number(row.replies), interested: Number(row.interested), booked: Number(row.booked) } : p === 'All time' || !d.periods.length ? d.total : null;
         return (
           <div className="space-y-6">
+            <ComparePanel ch="email" rows={EMAIL_ROWS} dflt={(() => { const w = win30(d.periods, EMAIL_ROWS.map((r) => r[0])); return w ? <PlainNumbers label="Last 30 days" now={w.now} before={w.before} rows={EMAIL_ROWS} /> : NO_30; })()} />
             {d.periods.length > 0 && <Segmented label="Time frame" value={p} onChange={setP} options={PERIOD_OPTS} />}
             {v ? (
               <>
@@ -104,6 +117,7 @@ export function Linkedin() {
         const row = d.periods.find((x) => x.period === p);
         return (
           <div className="space-y-6">
+            <ComparePanel ch="linkedin" rows={LI_ROWS} dflt={(() => { const w = win30(d.periods, LI_ROWS.map((r) => r[0])); return w ? <PlainNumbers label="Last 30 days" now={w.now} before={w.before} rows={LI_ROWS} /> : NO_30; })()} />
             {d.periods.length > 0 && <Segmented label="Time frame" value={p} onChange={setP} options={PERIOD_OPTS} />}
             {row ? (
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -148,6 +162,7 @@ export function AiCallerPage() {
     <Page title="AI caller results" sub="Calls our AI caller made to your leads." state={s} kind="grid">
       {(d) => !d.active ? <NotActive channel="The AI caller" icon="phone" /> : (
         <div className="space-y-6">
+          <ComparePanel ch="ai" rows={[]} dflt={<p className="text-sm text-muted">AI caller numbers are all-time totals (below); they are not split by date yet.</p>} />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Stat label="Calls made" value={num(d.calls)} />
             <Stat label="Answered" value={num(d.answered)} sub={`${pct(d.answered, d.calls)} of calls`} />

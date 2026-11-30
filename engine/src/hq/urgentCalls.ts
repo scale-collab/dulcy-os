@@ -298,10 +298,31 @@ export async function saveUrgentSettings(db: Db, body: any): Promise<UrgentSetti
 // ---------- detectors (each bounded; first run only records what is there) ----------
 type At = Pick<HqAirtable, 'list'>;
 
+/** The paused campaigns listed in a bounce report body ("• <name> (<id>) [ws]: bounce 5.1% at 97% progress"). Pure. */
+export function pausedCampaigns(body: string): { client: string; name: string; id: string; bounce: string }[] {
+  const sec = body.split(/\n(?=:eyes:|:grey_question:)/)[0] ?? '';
+  if (!/Paused|would pause/i.test(sec)) return [];
+  const out: { client: string; name: string; id: string; bounce: string }[] = [];
+  for (const line of sec.split('\n')) {
+    const m = /^•\s*(.+?)\s*\((\d+)\)(?:\s*\[[^\]]*\])?:\s*bounce\s*([\d.]+)%/.exec(line.trim());
+    if (!m) continue;
+    const full = m[1];
+    const c = /^\[([^\]]+)\]\s*(.*)$/.exec(full);
+    out.push({ client: c ? c[1].replace(/\s*\(Internal\)\s*/i, ' ').trim() : '', name: (c ? c[2] : full).trim(), id: m[2], bounce: m[3] });
+  }
+  return out;
+}
+
+/** One paused campaign said out loud: client, a short name, the number and the bounce. Pure. */
+export function spokenCampaign(c: { client: string; name: string; id: string; bounce: string }): string {
+  const short = c.name.replace(/,?\s*(USA|US\/UK\/CA|US|DiscoLike|Discolike)\b/g, '').replace(/\s{2,}/g, ' ').slice(0, 70).trim();
+  return `${c.client ? `${c.client}, ` : ''}${short}, campaign ${c.id}, at ${c.bounce} percent`;
+}
+
 /** Campaign auto-paused for bounces, or a launch refused (live urgent reports of the last 2 hours). */
 async function reportItems(db: Db, now: Date): Promise<number> {
   const rows = (await db.query(
-    `SELECT id, kind, title FROM hq_reports WHERE urgent AND NOT dry_run AND kind IN ('bounce_check','launch_refused','system_down') AND created_at > $1 ORDER BY id DESC LIMIT 20`,
+    `SELECT id, kind, title, body FROM hq_reports WHERE urgent AND NOT dry_run AND kind IN ('bounce_check','launch_refused','system_down') AND created_at > $1 ORDER BY id DESC LIMIT 20`,
     [new Date(now.getTime() - 2 * 3_600_000)])).rows;
   const fresh = new Set(await firstSeen(db, 'urgent-reports', 'urgent-report', rows.map((r) => String(r.id)), now));
   let n = 0;
@@ -311,8 +332,14 @@ async function reportItems(db: Db, now: Date): Promise<number> {
     let it: UrgentItem;
     if (r.kind === 'bounce_check') {
       const count = Number(/(\d+)\s+paused/.exec(title)?.[1]) || 1;
+      // Say WHICH campaign (Alex 2026-11-30: "it called and texted me a campaign was paused for bounce, but which campaign?").
+      const named = pausedCampaigns(String(r.body ?? ''));
+      const list = named.slice(0, 2).map(spokenCampaign).join('; and ');
+      const more = named.length > 2 ? `, and ${named.length - 2} more` : '';
       it = { type: 'campaign_alert', agent: 'Atlas', key: `report:${r.id}`, ref: String(r.id), link: `report/${r.id}`,
-        what: count === 1 ? 'A campaign was auto-paused for bounces over 4 percent' : `${count} campaigns were auto-paused for bounces over 4 percent`,
+        what: named.length
+          ? `${named.length === 1 ? 'A campaign was' : `${named.length} campaigns were`} auto-paused for bounces over 4 percent: ${list}${more}`
+          : count === 1 ? 'A campaign was auto-paused for bounces over 4 percent' : `${count} campaigns were auto-paused for bounces over 4 percent`,
         need: 'It needs a look before it goes back on' };
     } else if (r.kind === 'launch_refused') {
       const name = /^Launch refused:\s*(.+?)\s*\(nothing launched\)/.exec(title)?.[1] ?? 'a campaign';

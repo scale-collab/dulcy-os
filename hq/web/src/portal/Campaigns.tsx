@@ -5,7 +5,7 @@ import { api } from '../api';
 import { Button, Card, cx, Empty, ErrorBox, go, Icon, Label, Markdown, SectionHeader } from '../ui';
 import { CampaignTable, StatePill } from './Results';
 import { BackTo, Choice, Done, Field, HealthPill, niceDate, num, Page, Segmented, TextArea, Updated, useLoad } from './kit';
-import type { Calendar, CampaignDetail, CampaignRow } from './types';
+import type { Calendar, CampaignDetail, CampaignGroupRow, CampaignRow } from './types';
 
 export function Campaigns({ view }: { view: 'list' | 'calendar' }) {
   return (
@@ -18,31 +18,15 @@ export function Campaigns({ view }: { view: 'list' | 'calendar' }) {
 }
 
 function CampaignList() {
-  const s = useLoad<{ campaigns: CampaignRow[]; readAt: string }>('/portal/campaigns');
+  const s = useLoad<{ campaigns: CampaignRow[]; groups: CampaignGroupRow[]; readAt: string }>('/portal/campaigns');
   return (
-    <Page title="All campaigns" sub="Every campaign we run for you: what is waiting for your review, what is live, and what is done." state={s} kind="list">
+    <Page title="All campaigns" sub="Every campaign we run for you: what waits for your approval, what is live, what we are preparing, and what is done." state={s} kind="list">
       {(d) => {
-        const review = d.campaigns.filter((c) => c.state === 'review');
+        const groups = d.groups.filter((g) => g.campaigns.length > 0);
+        if (!groups.length) return <Card><Empty icon="megaphone" title="Your first campaign is being prepared" sub="It shows up here as soon as it is ready for your review." /></Card>;
         return (
           <div className="space-y-6">
-            {review.length > 0 && (
-              <section>
-                <SectionHeader title="Waiting for your review" icon="flag" />
-                <div className="grid gap-3 md:grid-cols-2">
-                  {review.map((c) => (
-                    <Card key={c.key} onClick={() => go(`campaign/${c.key}`)} className="flex items-center gap-3 border-accent/50" label={`Review ${c.name}`}>
-                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name="megaphone" size={20} /></span>
-                      <div className="min-w-0 flex-1"><div className="font-semibold text-fg [overflow-wrap:anywhere]">{c.name}</div><div className="text-sm text-muted">Read the plan and the emails, then approve or ask for changes.</div></div>
-                      <Icon name="chevronRight" className="text-muted" />
-                    </Card>
-                  ))}
-                </div>
-              </section>
-            )}
-            <section>
-              <SectionHeader title={`All campaigns · ${d.campaigns.length}`} icon="megaphone" />
-              <CampaignTable rows={d.campaigns} />
-            </section>
+            {groups.map((g) => <CampaignGroup key={g.key} g={g} />)}
             <Updated at={d.readAt} />
           </div>
         );
@@ -51,8 +35,45 @@ function CampaignList() {
   );
 }
 
+/**
+ * One group of the Campaigns page (round 1, 2026-11-30): Waiting for your approval · Live · Being prepared ·
+ * Paused / Completed (collapsed until opened). The mapping from Campaign Status / Workflow Stage is the engine's
+ * campaignState() (portal.ts).
+ */
+function CampaignGroup({ g }: { g: CampaignGroupRow }) {
+  const [open, setOpen] = useState(!g.collapsed);
+  const head = <>{g.label} <span className="tabular font-normal text-muted">· {g.campaigns.length}</span></>;
+  if (g.key === 'approval') return (
+    <section aria-label={g.label}>
+      <SectionHeader title={head} icon="flag" />
+      <div className="grid gap-3 md:grid-cols-2">
+        {g.campaigns.map((c) => (
+          <Card key={c.key} onClick={() => go(`campaign/${c.key}/review`)} className="flex items-center gap-3 border-accent/50" label={`Review ${c.name}`}>
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name="megaphone" size={20} /></span>
+            <div className="min-w-0 flex-1"><div className="font-semibold text-fg [overflow-wrap:anywhere]">{c.name}</div><div className="text-sm text-muted">Read the plan and the emails, then approve or ask for changes.</div></div>
+            <span className="flex shrink-0 items-center gap-0.5 text-sm font-semibold text-accent-ink">Review<Icon name="chevronRight" size={15} /></span>
+          </Card>
+        ))}
+      </div>
+    </section>
+  );
+  return (
+    <section aria-label={g.label}>
+      {g.collapsed ? (
+        <button onClick={() => setOpen(!open)} aria-expanded={open} className="mb-3 flex min-h-11 w-full items-center gap-2 rounded-xl text-left text-[15px] font-semibold text-fg hover:bg-hover">
+          <Icon name={open ? 'chevronDown' : 'chevronRight'} size={17} className="text-muted" />{head}
+        </button>
+      ) : <SectionHeader title={head} icon={g.key === 'live' ? 'activity' : 'clock'} />}
+      {open && <CampaignTable rows={g.campaigns} />}
+    </section>
+  );
+}
+
 export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
   const s = useLoad<CampaignDetail>(`/portal/campaign/${encodeURIComponent(id)}`);
+  // Approve / Request changes at the top pick the answer in the review form and bring the form into view.
+  const [pick, setPick] = useState<{ v: string; n: number }>({ v: '', n: 0 });
+  const toReview = (v: string) => { setPick((p) => ({ v, n: p.n + 1 })); window.setTimeout(() => document.getElementById('review')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); };
   return (
     <div>
       <BackTo tab="home" />
@@ -61,9 +82,12 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
             <div className="min-w-0 space-y-6">
               {d.canReview && (
-                <Card className="flex flex-col gap-3 border-accent/50 sm:flex-row sm:items-center lg:hidden">
-                  <div className="min-w-0 flex-1 text-[15px] text-fg-2">Read the plan and the emails below, then approve or ask for changes.</div>
-                  <Button tone="accent" icon="flag" onClick={() => document.getElementById('review')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Go to the review</Button>
+                <Card className="flex flex-col gap-3 border-accent/50 sm:flex-row sm:items-center">
+                  <div className="min-w-0 flex-1 text-[15px] text-fg-2"><span className="font-semibold text-fg">This campaign is waiting for your approval.</span> Read the plan and the emails, then answer.</div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button tone="accent" icon="check" onClick={() => toReview('Approve Campaign')}>Approve</Button>
+                    <Button icon="pen" onClick={() => toReview('Request Changes')}>Request changes</Button>
+                  </div>
                 </Card>
               )}
               {d.state !== 'review' && d.state !== 'building' && (
@@ -108,7 +132,7 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
                   {d.deliverability && <div className="flex items-center justify-between gap-3"><dt className="text-muted">Deliverability</dt><dd><HealthPill h={d.deliverability} /></dd></div>}
                 </dl>
               </Card>
-              {d.canReview ? <ReviewForm d={d} focus={review} /> : d.answer.feedback ? (
+              {d.canReview ? <ReviewForm d={d} focus={review} pick={pick} /> : d.answer.feedback ? (
                 <Card><SectionHeader title="Your answer" icon="check" /><div className="text-[15px] font-semibold text-fg">{d.answer.feedback}</div>{d.answer.changes && <div className="text-sm text-muted">Change: {d.answer.changes}</div>}{d.answer.comments && <p className="mt-2 whitespace-pre-wrap text-sm text-fg-2">{d.answer.comments}</p>}</Card>
               ) : null}
             </aside>
@@ -120,7 +144,7 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
 }
 const Row = ({ k, v }: { k: string; v: string }) => <div className="flex items-center justify-between gap-3"><dt className="text-muted">{k}</dt><dd className="text-right font-medium text-fg">{v}</dd></div>;
 
-function ReviewForm({ d, focus }: { d: CampaignDetail; focus?: boolean }) {
+function ReviewForm({ d, focus, pick }: { d: CampaignDetail; focus?: boolean; pick?: { v: string; n: number } }) {
   const ref = useRef<HTMLDivElement>(null);
   // Opened from Home's "Needs you" on a computer: the form is beside the plan, so bring it into view.
   useEffect(() => { if (focus && window.matchMedia('(min-width: 1024px)').matches) ref.current?.scrollIntoView({ block: 'start' }); }, [focus]);
@@ -129,6 +153,7 @@ function ReviewForm({ d, focus }: { d: CampaignDetail; focus?: boolean }) {
   const [error, setError] = useState('');
   const [sent, setSent] = useState('');
   const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
+  useEffect(() => { if (pick?.v && d.choices.feedback.includes(pick.v)) setF((x) => ({ ...x, feedback: pick.v })); }, [pick?.n, pick?.v, d.choices.feedback]);
   const changes = f.feedback === 'Request Changes';
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError('');

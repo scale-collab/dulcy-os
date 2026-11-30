@@ -8,14 +8,14 @@ export interface FileRef { name: string; href: string }
 export interface Session {
   user: User; client: { name: string };
   channels: { email: boolean; linkedin: boolean; aiCaller: boolean; directMail: boolean };
-  go: { meeting: string; esp: string; partnership: string };
+  go: { meeting: string; esp: string; partnership: string; contact?: string };
   /** needs = what the Home "Needs you" card lists (the portal's one count badge). */
   badges: { unread: number; tasks: number; review: number; feedback: number; needs: number };
 }
 export interface Home {
   hello: string; client: string; verdict: string;
   month: { interested: number; booked: number; live: number; sent30: number };
-  next: { title: string; day: string } | null;
+  next: { title: string; day: string; at?: string } | null;
   lastBooked: { key: string; name: string; company: string; bookedOn: string } | null;
   tasks: { open: number; top: { key: string; name: string; stage: TaskStage }[] };
   todo: { review: number; feedback: number; unread: number };
@@ -27,14 +27,21 @@ export interface Home {
     aiCaller: { label: string; calls: number; answered: number; interested: number } | null;
     directMail: boolean;
   };
-  campaigns: Pick<CampaignRow, 'key' | 'name' | 'state' | 'label' | 'sent' | 'replies' | 'interested' | 'booked'>[];
+  campaigns: Pick<CampaignRow, 'key' | 'name' | 'state' | 'label' | 'group' | 'sent' | 'replies' | 'interested' | 'booked'>[];
   finishedCampaigns: number;
 }
 /** One time window of numbers (sent, replies, interested, booked; LinkedIn: sent, accepted, replies, booked). */
 export type Win = Record<string, number>;
 export type CampaignState = 'review' | 'changes' | 'building' | 'live' | 'paused' | 'finished';
+/** The Campaigns page groups (engine portal.ts CAMPAIGN_GROUP): approval · live · preparing · done (Paused / Completed). */
+export type CampaignGroup = 'approval' | 'live' | 'preparing' | 'done';
+export interface CampaignGroupRow { key: CampaignGroup; label: string; collapsed: boolean; campaigns: CampaignRow[] }
+/** The period picker (engine portalPeriods.ts). Values are null when UNKNOWN. */
+export type PeriodPreset = 'last7' | 'last30' | 'last90' | 'this-month' | 'this-quarter' | 'quarter' | 'half' | 'this-year' | 'custom';
+export interface PRange { from: string; to: string; label: string }
+export interface PeriodAnswer { channel: 'email' | 'linkedin' | 'ai'; preset: PeriodPreset; cur: PRange; prev: PRange; available: boolean; now: Record<string, number | null> | null; before: Record<string, number | null> | null; notes: string[] }
 export interface CampaignRow {
-  key: string; name: string; state: CampaignState; label: string; contacted: number; sent: number; replies: number; interested: number; booked: number;
+  key: string; name: string; state: CampaignState; label: string; group: CampaignGroup; contacted: number; sent: number; replies: number; interested: number; booked: number;
   deliverability: Health | null; launch: string; started: string; finished: string;
 }
 export interface CampaignDetail extends CampaignRow {

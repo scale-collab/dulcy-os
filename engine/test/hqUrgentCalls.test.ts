@@ -444,3 +444,15 @@ test('engine host: the audio link serves the mp3 until it expires; the status we
   assert.equal(v.outcomeLabel, 'Answered'); assert.equal(v.seconds, 14);
   assert.ok(URGENT_LIMITS.audioTtlMs === 15 * 60_000);
 });
+
+test('bounce call names the campaign (Alex 2026-11-30: "which campaign?")', async () => {
+  const { pausedCampaigns, spokenCampaign } = await import('../src/hq/urgentCalls.js');
+  const body = ':octagonal_sign: Paused for bounce over 4%:\n• [Twenty West Media (Internal)] Smaller-Scale Beauty Product Brands, USA, DiscoLike (Direct Offer) - Generic Emails (607) [66]: bounce 5.1% at 99% progress\n:eyes: Watch, bounce over 2.5%:\n• [GMG] Home Direct (643) [42]: bounce 2.7% at 40% progress';
+  const p = pausedCampaigns(body);
+  assert.equal(p.length, 1, 'only the paused section, not the watch list');
+  assert.deepEqual([p[0].client, p[0].id, p[0].bounce], ['Twenty West Media', '607', '5.1']);
+  const said = spokenCampaign(p[0]);
+  assert.match(said, /^Twenty West Media, Smaller-Scale Beauty Product Brands/);
+  assert.match(said, /campaign 607, at 5\.1 percent$/);
+  assert.deepEqual(pausedCampaigns('nothing here'), []);
+});

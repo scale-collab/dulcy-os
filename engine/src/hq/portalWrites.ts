@@ -14,7 +14,7 @@ import type { Db } from '../db/pool.js';
 import { EF, EMAILS, val } from '../agents/emailsFields.js';
 import type { HqAirtable } from './decisions.js';
 import type { HqUser } from './auth.js';
-import { buildLead, cachedPortalSource, campaignState, findMine, invalidatePortalCache, KEY_RE, onboardingRecord, slice, type Mine } from './portal.js';
+import { buildLead, clientSource, campaignState, findMine, invalidatePortalCache, KEY_RE, onboardingRecord, slice, type Mine } from './portal.js';
 import { CALL_STATUS, CF, LEAD_STAGES, CFB, DEAL, DEAL_TYPES, NOTE, ONBOARDING_EDITABLE, REVIEW_CHANGES, REVIEW_FEEDBACK, T, TARGETING_CHOICES, TASK } from './portalFields.js';
 
 export const MAX_WRITES_PER_HOUR = 120;
@@ -132,7 +132,8 @@ export async function portalWrite(at: HqAirtable, db: Db, user: HqUser, sub: str
   if (!keyed && !['onboarding', 'notifications/dismiss'].includes(`${word}${key ? `/${key}` : ''}`)) return bad('not found', 404);
   if (keyed && !KEY_RE.test(key)) return bad('not found', 404);
   if (await tooMany(db, user)) return bad('Too many changes in an hour. Try again later.', 429);
-  const mine = slice(await cachedPortalSource(at), user.clientRec);
+  const src = await clientSource(at, user.clientRec);
+  const mine = src ? slice(src, user.clientRec) : null;
   if (!mine) return bad('Your account is not linked to a client yet. Please contact your Dulcy team.', 404);
   const done = async (actionName: string, table: string, record: string, fields: string[], body: Record<string, unknown> = {}) => {
     await logWrite(db, user, actionName, table, record, fields);

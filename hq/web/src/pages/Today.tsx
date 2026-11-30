@@ -13,7 +13,7 @@ import { ReportList } from './Reports';
 import { NeedFace, whoLabel } from './Needs';
 import { ContentCard } from './Content';
 import { FixItButton } from '../fixIt';
-import { dayAndDate } from '../dates';
+import { dayAndDate, greeting } from '../dates';
 import { CallButton } from './VoiceMode';
 import { useLive } from '../live';
 import { LiveDeployBanner } from '../deploy';
@@ -75,8 +75,7 @@ export default function Today({ user }: { user: User }) {
     return () => window.clearTimeout(t);
   }, [pendingKey, d, load]);
   const owner = user.role === 'owner' && !viewingAsMember();
-  const hour = new Date().getHours();
-  const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const hello = greeting();
   // QA 11/28: in "View as member" the page greets that person (it said "Good evening, Alex." while viewing as Josh).
   const who = viewingAsMember() ? viewingAsWho().name : user.name;
   const first = (who || '').split(' ')[0] || who;

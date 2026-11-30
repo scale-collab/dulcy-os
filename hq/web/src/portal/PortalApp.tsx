@@ -8,8 +8,8 @@
 //   Account "Your account": rows that open sheets (onboarding, documents, logins, billing, ...)
 // Every older route still lands on the right screen, so an old link or bookmark keeps working.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, ApiError } from '../api';
-import { cx, ErrorBox, go, Icon, IconButton, Loading, Logo, useRoute, useTheme, type ThemeMode } from '../ui';
+import { api, ApiError, onApiBusy } from '../api';
+import { cx, ErrorBox, go, Icon, IconButton, Logo, PageSkeleton, Skeleton, useRoute, useTheme, type ThemeMode } from '../ui';
 import Auth, { type AuthMode } from './Auth';
 import { AiCallerPage, DirectMail, Email, Linkedin } from './Results';
 import { CampaignPage, Campaigns } from './Campaigns';
@@ -44,12 +44,13 @@ export default function PortalApp() {
       });
   }, []);
   useEffect(() => { load(); const out = () => setSession(null); window.addEventListener('hq:signed-out', out); return () => window.removeEventListener('hq:signed-out', out); }, [load]);
-  useEffect(() => { document.title = session ? `${session.client.name} · Dulcy` : 'Dulcy client portal'; }, [session]);
+  useEffect(() => { document.title = session ? headerName(session.client.name) : 'Dulcy client portal'; }, [session]);
 
   const page = route[0] === 'today' ? 'home' : route[0];
   // A one-time set-password link works whoever is signed in on this device.
   if (page === 'set-password') return <Auth mode="set-password" onIn={() => { go('home'); load(); }} />;
-  if (session === undefined) return <Loading what="Opening your portal" />;
+  // Never a blank screen (2026-11-30): the bars and a page-shaped placeholder while the portal opens.
+  if (session === undefined) return <Opening />;
   if (!session) {
     if (error) return <NotLinked error={error} onSignOut={async () => { try { await api('/auth/logout', { body: {} }); } catch { /* ok */ } setError(''); go('login'); }} />;
     // Signed out on a deep link (an old Softr "Review your campaign" link, a bookmark): sign in, then that page.
@@ -89,11 +90,12 @@ export default function PortalApp() {
   const needs = session.badges.needs ?? 0;
   return (
     <div className="min-h-dvh">
+      <TopProgress />
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:shadow-pop">Skip to content</a>
       <Header session={session} tab={tab} needs={needs} />
       <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 md:pb-14 md:pt-8 lg:px-10">
         <div key={viewKey} className="anim-in">{body}</div>
-        <p className="mt-12 border-t border-line pt-4 text-center text-xs text-muted">Questions? Reply to any email from your Dulcy team.</p>
+        <Contact email={session.go.contact || 'scale@dulcy.io'} />
       </main>
       <BottomBar tab={tab} needs={needs} />
     </div>
@@ -116,7 +118,7 @@ function Header({ session, tab, needs }: { session: Session; tab: Tab; needs: nu
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 pl-4 pr-1 sm:pl-6 sm:pr-4 md:h-16 lg:px-10">
         <button onClick={() => go('home')} className="flex min-h-11 min-w-0 items-center gap-2.5 text-left md:mr-4">
           <Logo className="h-7 w-7 md:h-8 md:w-8" />
-          <span className="min-w-0"><span className="block truncate text-[15px] font-semibold leading-tight tracking-tight">{session.client.name}</span><span className="hidden text-xs text-muted md:block">with Dulcy</span></span>
+          <span className="block min-w-0 truncate text-[15px] font-semibold leading-tight tracking-tight">{headerName(session.client.name)}</span>
         </button>
         <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
           {TABS.map((t) => (
@@ -170,6 +172,52 @@ function NotLinked({ error, onSignOut }: { error: string; onSignOut: () => void 
         <div className="mt-4"><ErrorBox error={error} /></div>
         <button onClick={onSignOut} className="mt-5 min-h-11 text-sm font-semibold text-accent-ink">Sign out</button>
       </div>
+    </div>
+  );
+}
+
+/** "Twenty West Media × Dulcy"; Dulcy's own portal just "Dulcy" (Alex 2026-11-30: "Dulcy with Dulcy" read odd). */
+export const isDulcy = (name: string) => /^dulcy$/i.test(name.trim());
+export const headerName = (name: string) => (isDulcy(name) ? 'Dulcy' : `${name} × Dulcy`);
+
+/** The footer (Alex 2026-11-30): Slack first, then the team's email (PORTAL_CONTACT_EMAIL, default scale@dulcy.io). */
+function Contact({ email }: { email: string }) {
+  return (
+    <p className="mt-12 border-t border-line pt-4 text-center text-xs text-muted">
+      Questions? Message us in your Slack channel with us, or email <a href={`mailto:${email}`} className="font-medium text-accent-ink underline-offset-2 hover:underline">{email}</a>.
+    </p>
+  );
+}
+
+/** A slim bar at the very top while any portal call is loading (after 120 ms, so a quick answer never flashes it). */
+export function TopProgress() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let t: number | undefined;
+    const off = onApiBusy((n) => {
+      window.clearTimeout(t);
+      if (n > 0) t = window.setTimeout(() => setOn(true), 120); else setOn(false);
+    });
+    return () => { window.clearTimeout(t); off(); };
+  }, []);
+  if (!on) return null;
+  return <div className="top-progress" role="progressbar" aria-label="Loading"><span /></div>;
+}
+
+/** While the portal opens: the top bar, the header's shape and Home's placeholders (no blank screen, no spinner). */
+function Opening() {
+  return (
+    <div className="min-h-dvh" aria-busy="true">
+      <TopProgress />
+      <header className="sticky top-0 z-20 border-b border-line bg-bg/85 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-2.5 px-4 sm:px-6 md:h-16 lg:px-10">
+          <Logo className="h-7 w-7 md:h-8 md:w-8" /><Skeleton className="h-4 w-40" />
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-6xl px-4 pb-24 pt-5 sm:px-6 md:pt-8 lg:px-10">
+        <div className="mb-6 space-y-2"><Skeleton className="h-4 w-32" /><Skeleton className="h-8 w-64" /></div>
+        <PageSkeleton kind="today" />
+      </main>
     </div>
   );
 }
