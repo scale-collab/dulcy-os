@@ -5,6 +5,8 @@
 //   • Every 10 minutes, Close (CLOSE_API_KEY): a NEW incoming email, SMS or call on a deal in Dulcy's pipeline (open
 //     opportunities updated in the last 3 days, the 15 newest) → Cole tells Alex in chat: who, what they said, the
 //     deal, and a suggested reply draft. Nothing is ever sent: Alex replies from Close himself.
+//   • Every hour, Ledger: an open money task in the Airtable Tasks table (payroll, invoices, taxes, bills) due in 2 days
+//     or today → one heads-up in Ledger's chat with Alex (myTasks.ts ledgerTaskWatch; once per task + date + step).
 // Gmail is NOT connected to the engine (UNKNOWN: Alex's own inbox is not read here). Echo's replies (EmailBison) come
 // from sean.ts, not from this loop. Read only on Close; the drafts use the chat model (at most 5 per run, 30 a day,
 // COLE_INBOUND_DRAFTS=off stops them; COLE_INBOUND=off stops the Close watch).
@@ -16,6 +18,8 @@ import { agentMessageSafe } from './agentMessages.js';
 import { firstSeen, watchDue } from './pushWatch.js';
 import { ownWords } from './urgentQueue.js';
 import { pushText } from './push.js';
+import type { HqAirtable } from './decisions.js';
+import { createAirtableClient } from '../providers/airtable.js';
 
 export const INBOUND_LIMITS = { everyMs: 10 * 60_000, deals: 15, activities: 10, maxAgeMs: 2 * 86_400_000, dealAgeMs: 3 * 86_400_000, draftsPerRun: 5, draftsPerDay: 30, messagesPerRun: 10 } as const;
 
@@ -105,7 +109,8 @@ export async function closeInboundWatch(db: Db, cfg: Config, deps: InboundDeps =
   return out;
 }
 
-export interface AgentWatchDeps extends InboundDeps { startedAt?: number }
+export interface AgentWatchDeps extends InboundDeps { startedAt?: number; at?: Pick<HqAirtable, 'list'> | null }
+export const LEDGER_TASKS_EVERY_MS = 60 * 60_000;
 /** One minute of the agents' watch. Each part is bounded and a failing part never stops the other. */
 export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps = {}, now = new Date()): Promise<{ ran: string[] }> {
   const ran: string[] = [];
@@ -116,6 +121,11 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   if ((deps.close !== undefined ? deps.close : cfg.closeApiKey) && cfg.coleInboundOn && (await watchDue(db, 'agent-close-inbound', INBOUND_LIMITS.everyMs, now))) {
     try { const r = await closeInboundWatch(db, cfg, deps, now); ran.push(`close-inbound:${r.messages}`); }
     catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'close inbound watch failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
+  }
+  const at = deps.at !== undefined ? deps.at : cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null;
+  if (at && (await watchDue(db, 'ledger-task-watch', LEDGER_TASKS_EVERY_MS, now))) {
+    try { const { ledgerTaskWatch } = await import('./myTasks.js'); ran.push(`ledger-tasks:${await ledgerTaskWatch(db, at, now)}`); }
+    catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'ledger task watch failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
   }
   return { ran };
 }

@@ -3,6 +3,7 @@
 // list). Then campaigns grouped by how they are doing (not by bounce alone), the weekly scorecard
 // (this week vs the same days last week), Ada's brief, the team check (what each agent did in 24 h),
 // Content (once a week, so under the team check) and the reports.
+import { TasksDue } from './TasksDue';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, viewingAsMember, viewingAsWho, type CampaignHow, type DeployView, type Need, type NeedCounts, type Report, type TeamLine, type TodayAgentDay, type TodayCampaigns, type TodayWeek, type User } from '../api';
 import {
@@ -114,6 +115,8 @@ export default function Today({ user }: { user: User }) {
               ? <DoNow items={needs.top} counts={needs.counts} piles={d.decisions} errors={needs.errors} more={pending.has('needs') && owner} />
               : <SectionLoading what="your to-do" lines={4} />}
           </Block>
+          {/* Your Airtable PM tasks that are due (Alex 2026-11-30): one compact block under Do now. */}
+          <TasksDue />
           <Block icon="megaphone" tone="accent" title="Campaigns" sub={d.campaigns ? `${d.campaigns.live} live, grouped by how they are doing` : 'How the live campaigns are doing'}>
             {pending.has('campaigns') ? <SectionLoading what="the campaigns" lines={3} /> : <CampaignsBlock c={d.campaigns ?? null} />}
           </Block>
