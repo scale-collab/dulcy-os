@@ -31,6 +31,9 @@ import { firstSeen, watchDue } from './pushWatch.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { EMAILS, EF, BK, val } from '../agents/emailsFields.js';
 import { URGENT_INFO, URGENT_TYPES, insertUrgent, isUrgentType, queueUrgent, sentence, urgentState, type UrgentItem, type UrgentType } from './urgentQueue.js';
+import type { ChatModel } from './chat.js';
+// Talk back on urgent calls (Alex 2026-11-30): the conversation after the message (only functions cross the import cycle).
+import { clipTag, gatherTag, handleTalk, talkSetup, type TalkSetup } from './urgentTalk.js';
 
 export { urgentState, queueUrgent, URGENT_TYPES, URGENT_INFO };
 
@@ -55,6 +58,8 @@ export const URGENT_LIMITS = {
 export const URGENT_EVERY = { fast: 60_000, emails: 10 * 60_000 } as const;
 const TZ = 'America/New_York';
 const FINAL = new Set(['completed', 'busy', 'no-answer', 'failed', 'canceled']);
+/** Twilio's final call statuses (the call is over). */
+export const FINAL_CALL: ReadonlySet<string> = FINAL;
 const CALL_STATUSES = new Set(['queued', 'initiated', 'ringing', 'in-progress', ...FINAL]);
 /** Jobs whose repeated failure means the system is down for Alex (replies, sending, the bounce guard, bookings). */
 export const CORE_KINDS = ['reply.send', 'sean.draft', 'inbox.reconcile', 'bounce.check', 'calendar.book'] as const;
@@ -112,11 +117,14 @@ export function smsText(agent: string, what: string, link: string): string {
   const room = Math.max(40, 320 - name.length - link.length - 5);
   return `${name}: ${sentence(what, room).replace(/[.!?]$/, '')} — ${link}`;
 }
-const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+export const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 /** The call: a 3-second pause (Alex 2026-11-29: by the time he had the phone at his ear the message was nearly over),
- *  then the agent's own voice (<Play>), or Twilio's voice reading the text (<Say>), said twice with a pause between. Pure. */
-export function callTwiml(o: { audioUrl?: string | null; text: string }): string {
+ *  then the agent's own voice (<Play>), or Twilio's voice reading the text (<Say>), said twice with a pause between.
+ *  With `talk` (Alex 2026-11-30, urgentTalk.ts): the second time and "Anything you want to know?" are inside a speech
+ *  <Gather> (he can cut in with a question); silence → "bye for now" and hang up. Pure. */
+export function callTwiml(o: { audioUrl?: string | null; text: string; talk?: TalkSetup | null }): string {
   const msg = o.audioUrl ? `<Play>${xml(o.audioUrl)}</Play>` : `<Say voice="Polly.Joanna-Neural" language="en-US">${xml(o.text.slice(0, 600))}</Say>`;
+  if (o.talk) return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="3"/>${msg}${gatherTag(o.talk.action, `<Pause length="2"/>${msg}${clipTag(o.talk.ask)}`)}${clipTag(o.talk.bye)}<Hangup/></Response>`;
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="3"/>${msg}<Pause length="2"/>${msg}</Response>`;
 }
 /** How the agent speaks on the phone (the text-to-speech speaking instructions). Pure. */
@@ -205,7 +213,8 @@ export function createTwilio(cfg: Config, fetchImpl: typeof fetch = fetch): Twil
   return {
     async call(to, twiml, statusCallback) {
       guard(to);
-      const f = new URLSearchParams({ To: to, From: cfg.twilioFrom ?? '', Twiml: twiml, Timeout: String(URGENT_LIMITS.ringSeconds), StatusCallback: statusCallback, StatusCallbackMethod: 'POST' });
+      // TimeLimit: a talk-back call (urgentTalk.ts) ends by itself after 10 minutes, whatever happens.
+      const f = new URLSearchParams({ To: to, From: cfg.twilioFrom ?? '', Twiml: twiml, Timeout: String(URGENT_LIMITS.ringSeconds), TimeLimit: '600', StatusCallback: statusCallback, StatusCallbackMethod: 'POST' });
       for (const e of ['initiated', 'ringing', 'answered', 'completed']) f.append('StatusCallbackEvent', e);
       const j = await req('POST', '/Calls.json', f);
       return { sid: String(j.sid ?? ''), status: String(j.status ?? 'queued') };
@@ -229,7 +238,7 @@ export function twilioSignature(authToken: string, url: string, params: URLSearc
   const entries = (params instanceof URLSearchParams ? [...params.entries()] : Object.entries(params)).sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0));
   return createHmac('sha1', authToken).update(url + entries.map(([k, v]) => k + v).join(''), 'utf8').digest('base64');
 }
-const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+export const same = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 
 // ---------- the spoken message (signed, 15-minute link) ----------
 /** Text to speech for one call (default: OpenAI, the agent's voice and phone-call instructions; tests pass a fake). */
@@ -253,7 +262,7 @@ export function audioLinkOk(cfg: Pick<Config, 'engineSecret'>, id: string, e: st
   if (exp < nowSec || exp > nowSec + URGENT_LIMITS.audioTtlMs / 1000 + 60) return false;
   return same(audioSig(cfg, id, exp), s);
 }
-async function saveAudio(db: Db, cfg: Config, callId: number, mp3: Uint8Array, now: Date): Promise<string> {
+export async function saveAudio(db: Db, cfg: Config, callId: number, mp3: Uint8Array, now: Date): Promise<string> {
   const id = randomBytes(16).toString('hex');
   const exp = Math.floor((now.getTime() + URGENT_LIMITS.audioTtlMs) / 1000);
   await db.query(`INSERT INTO hq_urgent_audio (id, call_id, mp3, expires_at) VALUES ($1,$2,$3,$4)`, [id, callId, Buffer.from(mp3), new Date(exp * 1000)]);
@@ -418,6 +427,12 @@ export interface UrgentDeps {
   twilioFetch?: typeof fetch;
   tts?: CallTts;
   at?: At;
+  /** Talk back (urgentTalk.ts): the chat model and Airtable for the agent's answers (default: Claude, AIRTABLE_API_KEY). */
+  chatModel?: ChatModel;
+  chatAt?: HqAirtable;
+  /** Tests: the per-turn budget and the wait for a slow answer (default 12 s / 10 s). */
+  talkBudgetMs?: number;
+  talkWaitMs?: number;
 }
 interface Row { id: number; type: string; agent: string; dedupe_key: string; what: string; need: string; link: string; ref: string | null; meeting_at: Date | null; status: string; created_at: Date }
 
@@ -468,8 +483,13 @@ export async function placeCall(db: Db, cfg: Config, deps: UrgentDeps, row: Pick
       console.error(JSON.stringify({ level: 'warn', message: 'urgent call audio not made; Twilio reads the text', err: scrub((e as Error).message ?? e) }));
     }
     out.audio = url ? 'agent' : 'say';
+    // Talk back (Alex 2026-11-30): after the message the agent asks "Anything you want to know?" and listens.
+    let talk: TalkSetup | null = null;
+    try { talk = await talkSetup(db, cfg, deps, row.id, agent, now); } catch (e) {
+      console.error(JSON.stringify({ level: 'warn', message: 'urgent call talk-back not set up; one-way call', err: scrub((e as Error).message ?? e) }));
+    }
     try {
-      const r = await twilio.call(to, callTwiml({ audioUrl: url, text }), `${cfg.enginePublicUrl}/twilio/status`);
+      const r = await twilio.call(to, callTwiml({ audioUrl: url, text, talk }), `${cfg.enginePublicUrl}/twilio/status`);
       out.callStatus = CALL_STATUSES.has(r.status) ? r.status : 'queued';
       await db.query(`UPDATE hq_urgent_calls SET status='called', call_sid=$2, call_status=$3, called_at=$4, audio=$5, error=NULL, updated_at=$4 WHERE id=$1`,
         [row.id, /^CA[0-9a-f]{32}$/i.test(r.sid) ? r.sid : null, out.callStatus, now, out.audio]);
@@ -611,7 +631,7 @@ export async function urgentView(db: Db, cfg: Config, now = new Date()) {
   const state = urgentState(cfg);
   const settings = await getUrgentSettings(db);
   const rows = (await db.query(
-    `SELECT id, type, agent, what, status, call_status, call_seconds, called_at, call_after, audio, sms_status, error, created_at FROM hq_urgent_calls ORDER BY id DESC LIMIT 10`)).rows;
+    `SELECT id, type, agent, what, status, call_status, call_seconds, called_at, call_after, audio, sms_status, error, created_at, talk_turns, talk_thread FROM hq_urgent_calls ORDER BY id DESC LIMIT 10`)).rows;
   return {
     state: { on: state.on, reason: state.reason, missing: state.missing },
     settings, quietNow: inQuiet(now, settings),
@@ -624,6 +644,8 @@ export async function urgentView(db: Db, cfg: Config, now = new Date()) {
         at: new Date(r.called_at ?? r.created_at).toISOString(), outcome: o, outcomeLabel: OUTCOME_LABEL[o], seconds: r.call_seconds === null ? null : Number(r.call_seconds),
         waitingUntil: r.status === 'held' && r.call_after ? new Date(r.call_after).toISOString() : null, voice: r.audio, sms: r.sms_status, note: r.error ? scrub(r.error) : '',
         canHandle: r.status === 'new' || r.status === 'held',
+        // Talk back (2026-11-30): questions Alex asked on the call, and its HQ chat ("Phone call <date>").
+        talkTurns: Number(r.talk_turns ?? 0), talkThread: r.talk_thread ? Number(r.talk_thread) : null,
       };
     }),
   };
@@ -645,7 +667,7 @@ export async function urgentRoute(db: Db, cfg: Config, deps: UrgentDeps, user: H
 }
 
 // ---------- the engine host: the audio link and Twilio's status callback ----------
-async function readForm(req: http.IncomingMessage, limit = 20_000): Promise<string> {
+export async function readForm(req: http.IncomingMessage, limit = 20_000): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) { size += (c as Buffer).length; if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 }); chunks.push(c as Buffer); }
@@ -658,9 +680,11 @@ const plain = (res: http.ServerResponse, status: number, text: string) => { res.
  * status callback, checked with the X-Twilio-Signature). Engine host only; 404 while urgent calls are off.
  * Returns false when the path is not one of these.
  */
-export async function handleTwilio(db: Db, cfg: Config, req: http.IncomingMessage, res: http.ServerResponse, url: URL, now = Date.now()): Promise<boolean> {
+export async function handleTwilio(db: Db, cfg: Config, req: http.IncomingMessage, res: http.ServerResponse, url: URL, now = Date.now(), deps: UrgentDeps = {}): Promise<boolean> {
   if (!url.pathname.startsWith('/twilio/')) return false;
   if (!urgentState(cfg).on) { plain(res, 404, 'not found'); return true; }
+  // Talk back (2026-11-30): POST /twilio/talk/<id>[/wait] (Twilio's signature, the signed link, only Alex's call).
+  if (url.pathname.startsWith('/twilio/talk/') && await handleTalk(db, cfg, deps, req, res, url, now)) return true;
   const am = /^\/twilio\/audio\/([0-9a-f]{32})\.mp3$/.exec(url.pathname);
   if (am && (req.method === 'GET' || req.method === 'HEAD')) {
     if (!audioLinkOk(cfg, am[1], url.searchParams.get('e'), url.searchParams.get('s'), now)) { plain(res, 404, 'not found'); return true; }
