@@ -9,7 +9,7 @@
 // Sienna) go to owners only (hq/live.ts filters per connection).
 import { agentForJob, OWNER_ONLY } from '../hq/agents.js';
 
-export const LIVE_TOPICS = ['leadlist', 'campaign', 'decisions', 'inbox', 'today', 'needs', 'team', 'deliverability', 'clients', 'content', 'sales', 'finance'] as const;
+export const LIVE_TOPICS = ['leadlist', 'campaign', 'decisions', 'inbox', 'today', 'needs', 'team', 'deliverability', 'clients', 'content', 'sales', 'finance', 'chat'] as const;
 export type LiveTopic = (typeof LIVE_TOPICS)[number];
 /** Topics only an owner gets (the pages are owner only: Content, Sales, Finances). */
 export const OWNER_TOPICS: ReadonlySet<LiveTopic> = new Set<LiveTopic>(['content', 'sales', 'finance']);

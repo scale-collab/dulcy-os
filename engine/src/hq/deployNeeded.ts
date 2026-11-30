@@ -154,7 +154,7 @@ export function buildView(running: string, cmp: CompareFacts, repo: string, now 
 /** The push for a new waiting batch (owner only). Pure. */
 export function deployPushEvent(v: DeployView, mainSha: string) {
   return {
-    type: 'agent' as const, audience: 'owner' as const, agent: 'Riley',
+    type: 'deploy' as const, audience: 'owner' as const, agent: 'Riley',
     title: `Deploy needed: ${plural(v.changes, 'change', 'changes')} waiting`,
     body: `${v.summary}. Open To-do to copy the command.`, url: 'needs', dedupeKey: `deploy:${mainSha}`,
   };

@@ -257,7 +257,15 @@ export async function agentsTick(db: Db, cfg: Config, now = new Date()): Promise
   if (cfg.hqSessionSecret && cfg.airtableApiKey) n += await q('atlas.ramp', `atlas-ramp:${date}`);
   // Close → Airtable Won sync (Alex 2026-11-28): on each Close opportunity change; dry run unless in LIVE_STAGES.
   if (wonSyncOn(cfg)) n += await sweep('sales.won_sync', (s) => `won-sync:${s}`);
-  if (cfg.rileyOn) n += await sweep('riley.collect', (s) => `riley:${s}`);
+  // Riley watches n8n errors (Alex 2026-11-30: "I never want to see an error in my email first"): with the n8n API key the
+  // check also runs at least every RILEY_N8N_WATCH_MIN (default 15), even once its webhooks are set up (a dropped n8n
+  // webhook must not hide an error); HQ says when it is 30 minutes late (agents/rileyAlerts.ts).
+  if (cfg.rileyOn) {
+    const backup = sweepEveryMin(cfg, 'riley.collect');
+    const watch = cfg.n8nApiKey ? Math.max(0, cfg.rileyN8nWatchMin) : 0;
+    const every = watch > 0 && (!backup || watch < backup) ? watch : backup;
+    if (every) n += await q('riley.collect', slotId(cfg, 'riley.collect', (s) => `riley:${s}`, every, now.getTime()));
+  }
   // The reply check (Alex 2026-11-28: "we don't lose any conversations"): every workspace, hourly, besides the
   // per-workspace check after each EmailBison reply webhook. Report only until inbox.reconcile is in LIVE_STAGES.
   if (reconcileIsOn(cfg)) n += await sweep('inbox.reconcile', (s) => `inbox-reconcile:${s}`);

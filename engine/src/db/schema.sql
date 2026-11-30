@@ -1333,3 +1333,61 @@ CREATE TABLE IF NOT EXISTS hq_auto_spintax (
   job_id        BIGINT,
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Agents message Alex in chat (Alex 2026-11-30: "Decisions are for bigger things. Chat for everything else: agents'
+-- questions, updates."). hq/agentMessages.ts agentMessage(): an agent appends a message to its chat with a person
+-- (its "inbox" thread, or a new one), unread until that person opens the chat. At most one phone push per agent per
+-- 10 minutes ("Cole: 3 new"), none while the person is in HQ, none in quiet hours (held until they end).
+ALTER TABLE hq_chat_threads ADD COLUMN IF NOT EXISTS inbox BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS proactive BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS kind TEXT;            -- question | update | needs_you
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS link TEXT;            -- the HQ route the message is about
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;  -- proactive messages: when the person opened the chat
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS dedupe_key TEXT;      -- the same key is posted once, ever
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS push_kind TEXT;       -- the Notifications switch it belongs to
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS push_state TEXT;      -- pending | pushed | present | read | off
+CREATE UNIQUE INDEX IF NOT EXISTS hq_chat_messages_dedupe ON hq_chat_messages (dedupe_key) WHERE dedupe_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hq_chat_messages_unread ON hq_chat_messages (thread_id) WHERE proactive AND read_at IS NULL;
+CREATE INDEX IF NOT EXISTS hq_chat_messages_push ON hq_chat_messages (push_state) WHERE push_state = 'pending';
+-- The last agent-message push per person and agent (the 10-minute window).
+CREATE TABLE IF NOT EXISTS hq_agent_msg_push (
+  user_id      INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  agent        TEXT NOT NULL,
+  last_push_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (user_id, agent)
+);
+
+-- Notification settings per person (Alex 2026-11-30): more kinds, and defaults by role (owner: everything except
+-- replies; member: replies only). NULL = the role's default. Member rows made before this get their defaults once.
+ALTER TABLE hq_push_settings ALTER COLUMN on_decision DROP NOT NULL, ALTER COLUMN on_decision DROP DEFAULT,
+  ALTER COLUMN on_agent DROP NOT NULL, ALTER COLUMN on_agent DROP DEFAULT,
+  ALTER COLUMN on_urgent DROP NOT NULL, ALTER COLUMN on_urgent DROP DEFAULT,
+  ALTER COLUMN on_good DROP NOT NULL, ALTER COLUMN on_good DROP DEFAULT,
+  ALTER COLUMN on_step DROP NOT NULL, ALTER COLUMN on_step DROP DEFAULT;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_reply BOOLEAN;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_client BOOLEAN;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_error BOOLEAN;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_deploy BOOLEAN;
+-- Desktop notifications for new replies in the Inbox (the browser's own, on a computer): NULL = the role's default.
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS desktop_replies BOOLEAN;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS defaults_v INT NOT NULL DEFAULT 0;
+ALTER TABLE hq_push_settings ALTER COLUMN defaults_v SET DEFAULT 2;
+UPDATE hq_push_settings s SET on_decision=NULL, on_agent=NULL, on_urgent=NULL, on_good=NULL, on_step=NULL, defaults_v=2
+  FROM hq_users u WHERE u.id=s.user_id AND u.role='member' AND s.defaults_v < 2;
+UPDATE hq_push_settings SET defaults_v=2 WHERE defaults_v < 2;
+
+-- Riley watches n8n errors (Alex 2026-11-30: "I never want to see an error in my email first"). One row per error
+-- group (workflow + error text). The first time a group is seen (or again after a quiet day) Riley tells Alex in chat.
+CREATE TABLE IF NOT EXISTS hq_riley_n8n_groups (
+  key          TEXT PRIMARY KEY,
+  workflow     TEXT NOT NULL,
+  cause        TEXT NOT NULL,
+  needs_alex   BOOLEAN NOT NULL DEFAULT false,
+  runs         INT NOT NULL DEFAULT 0,
+  first_at     TIMESTAMPTZ NOT NULL,
+  last_at      TIMESTAMPTZ NOT NULL,
+  alerted_at   TIMESTAMPTZ,
+  alerts       INT NOT NULL DEFAULT 0,
+  message_id   BIGINT
+);
+CREATE INDEX IF NOT EXISTS hq_riley_n8n_groups_alerted ON hq_riley_n8n_groups (alerted_at DESC);

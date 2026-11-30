@@ -5,6 +5,7 @@ import { workLoop } from './worker.js';
 import { startAirtableBridge, startDecisions, startScheduler } from './scheduler.js';
 import { startPushLoop } from './hq/pushWatch.js';
 import { startUrgentLoop } from './hq/urgentCalls.js';
+import { startAgentWatch } from './hq/agentWatch.js';
 import { startAgentFires } from './agents/fire.js';
 import { startTaskListener } from './instant/taskNotify.js';
 import { refreshHookSecrets, startHookSecretRefresh } from './instant/secrets.js';
@@ -35,6 +36,8 @@ startDecisions(db, cfg, stop.signal);
 startPushLoop(db, cfg, stop.signal);
 // Urgent phone calls to Alex's mobile (Twilio), every minute; off unless URGENT_CALLS=on and Twilio is set up.
 startUrgentLoop(db, cfg, stop.signal);
+// Agents tell Alex in chat (2026-11-30): Riley when the n8n error check is late, Cole on new incoming Close messages.
+startAgentWatch(db, cfg, stop.signal);
 // Agents start instantly: sends the routine starts that waited out their 2-minute window (or a 429).
 startAgentFires(db, cfg, stop.signal);
 // HQ task changes (also from the agent-task CLI) move the open Team pages at once (progress bars).

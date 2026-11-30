@@ -24,6 +24,9 @@ import Finances from './pages/Finances';
 import MoneyGooglePage from './pages/MoneyGoogle';
 import Notifications, { usePush } from './notifications';
 import { onLive, startLive } from './live';
+import { refreshChatUnread } from './chatUnread';
+import { useHqPresence } from './presence';
+import { useDesktopReplyAlerts } from './desktopAlerts';
 
 // Menu order (Alex, 2026-11-27): agency first, Content at the bottom, then Users (owner).
 const TABS: { key: string; label: string; icon: string; count: string; ownerOnly?: boolean }[] = [
@@ -39,7 +42,8 @@ const TABS: { key: string; label: string; icon: string; count: string; ownerOnly
   { key: 'campaigns', label: 'Campaigns', icon: 'megaphone', count: 'campaigns' },
   { key: 'deliverability', label: 'Deliverability', icon: 'mail', count: 'deliverability' },
   { key: 'agents', label: 'Team', icon: 'users', count: '' },
-  { key: 'chat', label: 'Chat', icon: 'message', count: '' },
+  // Unread agent messages (2026-11-30: agents message you in chat).
+  { key: 'chat', label: 'Chat', icon: 'message', count: 'chat' },
   // Content is Alex-only (members get 403). On the phone it is a card on Today, not a 7th header icon.
   { key: 'content', label: 'Content', icon: 'film', count: 'content', ownerOnly: true },
 ];
@@ -77,6 +81,10 @@ export default function App() {
   usePush(user && user.role !== 'client' ? route.join('/') : null);
   // Live updates (2026-11-28): one stream per tab; pages reload what changed, the menu counts follow.
   useLiveChannel(!!user && user.role !== 'client');
+  // In HQ (2026-11-30): a visible tab tells the server, so an agent's chat message is not pushed while you are here.
+  useHqPresence(!!user && user.role !== 'client' && !viewing);
+  // Desktop alerts for new Inbox replies (2026-11-30): on a computer, with the switch on and the browser's permission.
+  useDesktopReplyAlerts(!!user && user.role !== 'client' && !viewing);
 
   if (user === undefined) return <Loading what="Opening HQ" />;
   // After a password sign-in, read /me again: it says whether money needs Google sign-in (moneyLock).
@@ -142,6 +150,15 @@ function useLiveChannel(on: boolean) {
     });
     return () => { off(); stop(); window.clearTimeout(t); };
   }, [on]);
+  // Unread agent messages (Alex 2026-11-30: agents message you in chat): the Chat tab and each agent's badge.
+  useEffect(() => {
+    if (!on) return;
+    let t: number | undefined;
+    const load = () => { t = undefined; void refreshChatUnread(); };
+    load();
+    const off = onLive((c) => { if (c !== 'resync' && c.topic !== 'chat') return; if (t === undefined) t = window.setTimeout(load, 600); });
+    return () => { off(); window.clearTimeout(t); };
+  }, [on]);
 }
 
 function ViewingBanner() {
@@ -175,7 +192,7 @@ function Sidebar({ active, user, onSignOut, viewing }: { active: string; user: U
               className={cx('group flex min-h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-medium transition', on ? 'bg-hover text-fg' : 'text-muted hover:bg-hover hover:text-fg')}>
               <Icon name={t.icon} size={18} className={on ? 'text-fg' : 'text-muted group-hover:text-fg'} />
               <span className="flex-1 text-left">{t.label}</span>
-              {!!n && <span className={cx('tabular rounded-full px-2 py-0.5 text-xs font-semibold', t.key === 'decisions' ? 'bg-ink text-ink-fg' : t.key === 'deliverability' ? 'bg-bad-soft text-bad' : t.key === 'needs' || t.key === 'inbox' || t.key === 'campaigns' || t.key === 'content' || t.key === 'sales' ? 'bg-accent text-accent-fg' : 'bg-sunken text-fg-2 border border-line')}>{n}</span>}
+              {!!n && <span className={cx('tabular rounded-full px-2 py-0.5 text-xs font-semibold', t.key === 'decisions' ? 'bg-ink text-ink-fg' : t.key === 'deliverability' ? 'bg-bad-soft text-bad' : t.key === 'needs' || t.key === 'inbox' || t.key === 'campaigns' || t.key === 'content' || t.key === 'sales' || t.key === 'chat' ? 'bg-accent text-accent-fg' : 'bg-sunken text-fg-2 border border-line')}>{n}</span>}
             </button>
           );
         })}
@@ -330,14 +347,14 @@ function TabBar({ active }: { active: string }) {
         {/* Phone: Inbox, Team and Deliverability are icons in the top bar (six tabs fit). Round 7 (Alex, 2026-11-28): Campaigns took Inbox's slot. */}
         {BAR.map((k) => TABS.find((t) => t.key === k)!).map((t) => {
           const on = active === t.key;
-          const n = t.key === 'decisions' || t.key === 'needs' || t.key === 'campaigns' ? c[t.key] : 0;
+          const n = t.key === 'decisions' || t.key === 'needs' || t.key === 'campaigns' || t.key === 'chat' ? c[t.key] : 0;
           return (
             <button key={t.key} onClick={() => go(t.key)} aria-current={on ? 'page' : undefined}
               className={cx('relative flex min-h-16 flex-col items-center justify-center gap-1 text-[11px] font-medium transition', on ? 'text-fg' : 'text-muted')}>
               {on && <span aria-hidden="true" className="absolute top-0 h-0.5 w-8 rounded-full bg-accent" />}
               <span className="relative">
                 <Icon name={t.icon} size={22} strokeWidth={on ? 2.1 : 1.8} />
-                {!!n && <span className={cx('tabular absolute -right-2.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-bold leading-none', t.key === 'needs' || t.key === 'campaigns' ? 'bg-accent text-accent-fg' : 'bg-bad text-surface')}>{n > 99 ? '99+' : n}</span>}
+                {!!n && <span aria-label={t.key === 'chat' ? `${n} unread from your agents` : undefined} className={cx('tabular absolute -right-2.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-bold leading-none', t.key === 'needs' || t.key === 'campaigns' || t.key === 'chat' ? 'bg-accent text-accent-fg' : 'bg-bad text-surface')}>{n > 99 ? '99+' : n}</span>}
               </span>
               {t.label}
             </button>

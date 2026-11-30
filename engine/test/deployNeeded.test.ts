@@ -246,7 +246,7 @@ test('one push per new head: the same main commit is never pushed twice; more me
   assert.deepEqual([first.pushed, again.pushed, again.changed], [true, false, false]);
   let rows = await pushRows(owner.id);
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { type: 'agent', dedupe_key: `deploy:${line.head}`, title: 'Deploy needed: 7 changes waiting', body: 'Riley: 3 fixes merged · Sienna: 1 change · Claude: 2 changes · Other: 1 change. Open To-do to copy the command.', url: '#/needs' });
+  assert.deepEqual(rows[0], { type: 'deploy', dedupe_key: `deploy:${line.head}`, title: 'Deploy needed: 7 changes waiting', body: 'Riley: 3 fixes merged · Sienna: 1 change · Claude: 2 changes · Other: 1 change. Open To-do to copy the command.', url: '#/needs' });
   assert.equal((await pushRows(member.id)).length, 0, 'the member is never pushed');
   // One more merge while the server still runs R1: the item updates, no second push (same waiting batch).
   const more = mainOn(R1, [...SEVEN, { pr: 307, branch: 'claude/riley-late-fix', title: 'Engine: late fix' }]); answer(more);

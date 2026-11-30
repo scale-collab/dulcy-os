@@ -6,7 +6,7 @@ import { STAGES } from './stages/index.js';
 import { NeedsReviewError, PermanentError, RetryableError, WaitError } from './errors.js';
 /** How long after a job is created a rate limit still makes it wait instead of using an attempt. */
 export const RATE_LIMIT_WAIT_WINDOW_MS = 2 * 3_600_000;
-import { alert, logEvent } from './log.js';
+import { alert, alertUrl, logEvent } from './log.js';
 import { logJobOutcome } from './activity.js';
 import { afterJob, BRIDGE_KINDS } from './instant/afterJob.js';
 import { kick } from './instant/kick.js';
@@ -83,7 +83,7 @@ function brief(result: Record<string, unknown>): Record<string, unknown> {
 }
 
 function notify(cfg: Config, job: Job, outcome: string, msg: string) {
-  return alert(cfg.slackWebhookUrl, `:warning: Lead engine job ${job.id} (${job.kind}, record ${job.record_id}) ${outcome}: ${msg}`);
+  return alert(alertUrl(cfg), `:warning: Lead engine job ${job.id} (${job.kind}, record ${job.record_id}) ${outcome}: ${msg}`);
 }
 
 /**

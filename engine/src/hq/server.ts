@@ -85,6 +85,8 @@ import { createInDulcySign, draftForm, pullFromClose, saveDraft } from './contra
 // Phone notifications (Web Push), Alex 2026-11-27.
 import { kickFlush, notifyChatReply, pushRoute, webPushSender, type PushSender } from './push.js';
 import { reportPresence } from './presence.js';
+// Agents message Alex in chat (2026-11-30): unread counts for the Chat tab and each agent.
+import { unreadCounts } from './agentMessages.js';
 // Finances → Personal through Plaid (read only, owner only), Alex 2026-11-28.
 import { personalRoute, plaidFor } from './plaid.js';
 // Voice mode (talk to the agents), Alex 2026-11-28.
@@ -526,7 +528,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const decisions = await cachedPendingDecisions(a);
         const piles = groupByPile(decisions, owner);
         const [needs, inbox] = await Promise.all([loadNeeds(db, a, user, { decisions, extras: needExtras(db, a, cfg) }), listInbox(a, {}).catch(() => null)]);
-        json(res, 200, { decisions: pilesFor(owner).reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}) });
+        const chat = await unreadCounts(db, user).catch(() => null);
+        json(res, 200, { decisions: pilesFor(owner).reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}), ...(chat ? { chat: chat.total, chatByAgent: chat.byAgent } : {}) });
         return true;
       }
       if (p === '/hq/api/me' && req.method === 'GET') { json(res, 200, { user: publicUser(user), google: googleOn(cfg), ...(owner ? { signups: await pendingCount(db) } : {}), ...(viewing ? { viewing: 'member' } : {}), ...(lock ? { moneyLock: lock } : {}) }); return true; }
@@ -1243,6 +1246,12 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, { agent: a, threadId: await latestThread(db, user, a) });
         return true;
       }
+      // Agents message you in chat (2026-11-30): unread agent messages per agent (the Chat tab and agent badges).
+      if (p === '/hq/api/chat/unread' && req.method === 'GET') {
+        if (user.role !== 'owner' && user.role !== 'member') { json(res, 403, { error: 'not for this login' }); return true; }
+        json(res, 200, await unreadCounts(db, user));
+        return true;
+      }
       if (p === '/hq/api/chat/suggestions' && req.method === 'GET') {
         const a = agentByName(url.searchParams.get('agent') ?? 'Ada');
         if (!a || !canTalkTo(user, a)) { json(res, 404, { error: 'no such agent' }); return true; }
@@ -1451,5 +1460,7 @@ async function agentDetail(db: Db, cfg: Config, at: HqAirtable | undefined, user
     // Agents start instantly (2026-11-28): the last routine starts ("Started now · session link").
     recentFires(db, cfg, a, 5).catch(() => ({ configured: false, fires: [], waiting: [] })),
   ]);
-  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts };
+  // Riley watches n8n errors (2026-11-30): "last check <time>, N new today", late after 30 minutes.
+  const rileyWatch = a === 'Riley' ? await (await import('../agents/rileyAlerts.js')).rileyWatchStatus(db, cfg).catch(() => undefined) : undefined;
+  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}) };
 }

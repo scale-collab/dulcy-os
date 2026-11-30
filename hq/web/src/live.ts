@@ -6,7 +6,7 @@
 // it missed something. While the stream is down, pages fall back to a slow 60-second look.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
-export type LiveTopic = 'leadlist' | 'campaign' | 'decisions' | 'inbox' | 'today' | 'needs' | 'team' | 'deliverability' | 'clients' | 'content' | 'sales' | 'finance';
+export type LiveTopic = 'leadlist' | 'campaign' | 'decisions' | 'inbox' | 'today' | 'needs' | 'team' | 'deliverability' | 'clients' | 'content' | 'sales' | 'finance' | 'chat';
 export interface LiveChange { topic: LiveTopic; id?: string }
 type Listener = (c: LiveChange | 'resync') => void;
 
