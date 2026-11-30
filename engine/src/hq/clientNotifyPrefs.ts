@@ -24,6 +24,10 @@ export const NOTIFY_TYPES = [
   { key: 'campaignReview', label: 'Campaign needs your review / created', sub: 'A new campaign is ready for you to look at and approve.' },
   { key: 'campaignStatus', label: 'Campaign status updates', sub: 'A campaign launched, paused or finished.' },
   { key: 'summary', label: 'Daily summary', sub: '"You have N new updates" in your Slack channel (morning and afternoon).' },
+  // Round 2 (Alex 2026-11-30: "take all the automations we have"): every client-facing automation has its own switch.
+  { key: 'tasks', label: 'New task for you', sub: 'Something we need from you, like a video to record or a form to fill in.' },
+  { key: 'documents', label: 'New document', sub: 'A script, deck or file we shared with you.' },
+  { key: 'weeklyReport', label: 'Weekly report', sub: 'Your weekly results email.' },
 ] as const;
 export type NotifyKey = (typeof NOTIFY_TYPES)[number]['key'];
 export type NotifyPrefs = Record<NotifyKey, boolean>;
@@ -55,7 +59,7 @@ export function parsePrefsChange(b: unknown): { change?: Partial<NotifyPrefs>; e
 /**
  * Which setting a notification falls under, from the Client Notifications Type (and title), as the n8n flows write
  * them: "Lead" (new interested lead), "Booked Meeting", "Call Feedback" (feedback after a call = meetings), campaign
- * ones. null = always shown (System, Task, Document, billing: not in Alex's list, never switched off). Pure.
+ * ones; round 2: "Task", "Document" and the weekly report have their own switches. null = always shown (System and billing, never switched off; rule 2026-11-30). Pure.
  */
 export function noteKeyOf(type: string, title = ''): NotifyKey | null {
   const t = type.trim().toLowerCase(), ti = title.trim().toLowerCase();
@@ -63,6 +67,9 @@ export function noteKeyOf(type: string, title = ''): NotifyKey | null {
   if (t === 'lead' || t === 'interested' || t === 'interested lead' || /^new interested lead/.test(ti)) return 'interested';
   if (t === 'booked meeting' || t === 'meeting' || t === 'meeting booked' || t === 'call feedback') return 'meetings';
   if (t === 'summary' || t === 'daily summary') return 'summary';
+  if (t === 'task' || t === 'tasks' || t === 'client task' || t === 'new task') return 'tasks';
+  if (t === 'document' || t === 'documents') return 'documents';
+  if (t === 'weekly report' || t === 'report' || t === 'weeklyreport') return 'weeklyReport';
   if (/campaign/.test(t)) return /review|approv|created|new campaign|ready/.test(`${t} ${ti}`) ? 'campaignReview' : 'campaignStatus';
   return null;
 }

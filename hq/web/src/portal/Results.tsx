@@ -72,7 +72,7 @@ export function CampaignTable({ rows }: { rows: CampaignRow[] }) {
           </tr></thead>
           <tbody className="divide-y divide-line">
             {rows.map((c) => (
-              <tr key={c.key} className="cursor-pointer hover:bg-hover" onClick={() => go(`campaign/${c.key}`)}>
+              <tr key={c.key} className="cursor-pointer hover:bg-hover" onClick={() => go(c.state === 'review' ? `campaign/${c.key}/review` : `campaign/${c.key}`)}>
                 <td className="max-w-0 px-5 py-3 font-medium text-fg"><div className="truncate">{c.name}</div></td>
                 <td className="tabular px-3 py-3 text-right text-fg-2">{num(c.sent)}</td>
                 <td className="tabular px-3 py-3 text-right text-fg-2">{num(c.replies)}</td>
@@ -86,7 +86,7 @@ export function CampaignTable({ rows }: { rows: CampaignRow[] }) {
       </Card>
       <div className="grid gap-3 md:hidden">
         {rows.map((c) => (
-          <Card key={c.key} className="p-4" onClick={() => go(`campaign/${c.key}`)} label={c.name}>
+          <Card key={c.key} className="p-4" onClick={() => go(c.state === 'review' ? `campaign/${c.key}/review` : `campaign/${c.key}`)} label={c.name}>
             <div className="flex items-start justify-between gap-3"><div className="min-w-0 font-semibold text-fg [overflow-wrap:anywhere]">{c.name}</div><StatePill c={c} /></div>
             <div className="mt-3 grid grid-cols-4 gap-2 text-center">
               {([['Sent', c.sent], ['Replies', c.replies], ['Interested', c.interested], ['Booked', c.booked]] as const).map(([k, v]) => (

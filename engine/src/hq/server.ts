@@ -69,6 +69,7 @@ import { buyAction } from './deliverabilityBuy.js';
 import { buildDeliverability, cachedDeliv, inboxCosts } from './deliverability.js';
 import { bouncesView, verificationView } from './bounceStats.js';
 import { portalRoute, portalSeen, resolvePortalClient, startPortalWarm } from './portal.js';
+import { ownerPortalView, PORTAL_CLIENT_HEADER, VIEW_READ_ONLY, type OwnerView } from './portalOwner.js';
 import { portalPeriod } from './portalPeriods.js';
 import { contentSummary, contentView, decideIdea } from './content.js';
 import { decideDraft, isRunKey, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
@@ -293,6 +294,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
     sheets: deps.sheets ?? createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl, fetchImpl: deps.fetchImpl }),
     xero: deps.xero ?? (cfg.xeroClientId && cfg.xeroClientSecret ? createXeroClient(db, cfg, deps.fetchImpl) : undefined),
   });
+  // Round 2: the client portal's "View receipt" asks Xero (read only) for an invoice's public page.
+  const portalXero = deps.xero ?? (cfg.xeroClientId && cfg.xeroClientSecret ? createXeroClient(db, cfg, deps.fetchImpl) : undefined);
   // Campaigns and Clients never wait on Airtable (2026-11-30, warm.ts): their sources are read again in the same
   // refresh cycle as Today's (one after another, so the Airtable calls stay bounded; Today then finds them cached).
   const alsoWarm = at ? async () => {
@@ -355,8 +358,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           if (w?.v) user = (await autoLinkPortalRequest(db, at, Number(w.id)).catch(() => null))?.user;
         }
         if (!user) { json(res, r.status, { error: r.error }); return true; }
-        // Staff on the portal host: no session there; their place is HQ.
-        if (onPortalHost && user.role !== 'client') { json(res, 200, { redirect: `${cfg.hqPublicUrl}/`, message: 'Dulcy team logins sign in at HQ.' }); return true; }
+        // Team members on the portal host: no session there; their place is HQ (the portal shows money). The owner signs
+        // in and sees Dulcy's own client account (round 2, portalOwner.ts).
+        if (onPortalHost && user.role === 'member') { json(res, 200, { redirect: `${cfg.hqPublicUrl}/`, message: 'Dulcy team logins sign in at HQ.' }); return true; }
         json(res, 200, { user: publicUser(user) }, { 'set-cookie': await createSession(db, cfg, user.id) });
         return true;
       }
@@ -367,7 +371,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         // them (it filed them as staff requests before). HQ's own sign-up stays a staff request.
         if (!onPortalHost && (b?.portal === true || portalReferer(req))) { json(res, 403, { error: `Create your account at ${cfg.portalPublicUrl.replace(/^https:\/\//, '')}.`, portalUrl: cfg.portalPublicUrl }); return true; }
         const r = await signUp(db, b, clientIp(req), { portal: onPortalHost });
-        if (r.error) { json(res, r.status, { error: r.error }); return true; }
+        // Round 2: an email that already has any login is told so before any code (Sign in with the email filled in).
+        if (r.error) { json(res, r.status, { error: r.error, ...(r.clash ? { clash: r.clash, email: r.email } : {}) }); return true; }
         // Portal: prove the email first (a code from Dulcy's mailbox); the account links itself only after that.
         // The answer is the same for every email when codes are on; no code service = held for Alex.
         if (onPortalHost && codeMailer) {
@@ -452,7 +457,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (onPortalHost) {
           // Portal: a client signs in; staff go to HQ; a Google-verified email that Airtable Portal Users
           // links to exactly one active client gets its login; anyone else becomes a request.
-          if (user && user.role !== 'client') { redirect(res, `${cfg.hqPublicUrl}/`, { 'set-cookie': clear }); return true; }
+          if (user && user.role === 'member') { redirect(res, `${cfg.hqPublicUrl}/`, { 'set-cookie': clear }); return true; }
           let s: Awaited<ReturnType<typeof googleSignUp>> | null = null;
           if (!user && g.email) {
             // A new (or held) request: Google proved the email, so it links itself when Airtable knows the person or the company.
@@ -497,7 +502,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       const { user, viewing } = viewAs(signedIn, req.headers[VIEW_HEADER]);
       if (viewing && write) { json(res, 403, { error: 'Read only while you view as someone else. Press Exit in the top bar to make changes.', viewing: true }); return true; }
       if (!clientMayCall(user, p)) { json(res, 403, { error: CLIENT_REFUSED, portal: true }); return true; }
-      if (onPortalHost && user.role !== 'client') { json(res, 403, { error: 'Dulcy team logins sign in at HQ.', redirect: `${cfg.hqPublicUrl}/` }); return true; }
+      // Round 2: the owner may use the portal host (Dulcy's own account, "View as client"); members never.
+      if (onPortalHost && user.role !== 'client' && user.role !== 'owner') { json(res, 403, { error: 'Dulcy team logins sign in at HQ.', redirect: `${cfg.hqPublicUrl}/` }); return true; }
       if (PUBLIC.has(p)) { json(res, 405, { error: 'method not allowed' }); return true; }
       const owner = user.role === 'owner';
       if (owner && !viewing) todayView.seen(user);
@@ -520,37 +526,55 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // ---- Client portal (Step 4): read only; the client is the session's, never the URL's ----
       if (p.startsWith('/hq/api/portal/')) {
         const sub = p.slice('/hq/api/portal'.length);
+        // Round 2 (Alex 2026-11-30): the owner's own login works on the portal (portalOwner.ts). pu = the session as the
+        // portal reads it: a client's own session as it is; the owner as Dulcy's own client account, or the client
+        // picked in "View as client" (x-portal-client), read only. A client's session never reads the header.
+        let pu: HqUser = user;
+        let ov: OwnerView | null = null;
+        if (user.role === 'owner') {
+          const v = await ownerPortalView(needAt(), user, String(req.headers[PORTAL_CLIENT_HEADER] ?? ''));
+          if ('error' in v) { json(res, v.status, { error: v.error }); return true; }
+          pu = v.user; ov = v;
+          if (write && v.readOnly) { json(res, 403, { error: VIEW_READ_ONLY, viewing: true }); return true; }
+          if (write && sub === '/account') { json(res, 403, { error: 'Change your name and password in HQ.' }); return true; }
+          // Money needs Google sign-in (MONEY_REQUIRES_GOOGLE): the portal's invoices too.
+          if (lock && (sub === '/billing' || sub.startsWith('/invoice/'))) { json(res, 403, { error: MONEY_GOOGLE_ERROR, moneyLock: lock }); return true; }
+          if (sub === '/access' && req.method === 'GET') await db.query(`INSERT INTO hq_portal_views (user_id, user_email, client_rec, what, ip) VALUES ($1,$2,$3,'access (owner view)',$4)`, [user.id, user.email, pu.clientRec ?? '', clientIp(req).slice(0, 64)]);
+        } else if (user.role !== 'client') { json(res, 403, { error: 'The portal is for client logins.' }); return true; }
         // Documents from the client (clientDocs.ts): upload (raw body), list and download, the session's client only.
-        if (p === PORTAL_UPLOAD_PATH && req.method === 'POST') { const r = await uploadClientDoc(db, cfg, user, req, url.searchParams.get('name') ?? ''); json(res, r.status, r.body); return true; }
-        if (p === PORTAL_UPLOAD_PATH && req.method === 'GET') { json(res, 200, { docs: user.clientRec ? await listClientDocs(db, [user.clientRec]) : [], maxBytes: 20 * 1024 * 1024 }); return true; }
+        if (p === PORTAL_UPLOAD_PATH && req.method === 'POST') { const r = await uploadClientDoc(db, cfg, pu, req, url.searchParams.get('name') ?? ''); json(res, r.status, r.body); return true; }
+        if (p === PORTAL_UPLOAD_PATH && req.method === 'GET') { json(res, 200, { docs: pu.clientRec ? await listClientDocs(db, [pu.clientRec]) : [], maxBytes: 20 * 1024 * 1024 }); return true; }
         const fm = /^\/hq\/api\/portal\/file\/([A-Za-z0-9_-]{12})$/.exec(p);
-        if (fm && req.method === 'GET') { if (!(await serveClientDoc(db, cfg, user.clientRec ? [user.clientRec] : [], fm[1], res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' }); return true; }
+        if (fm && req.method === 'GET') { if (!(await serveClientDoc(db, cfg, pu.clientRec ? [pu.clientRec] : [], fm[1], res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' }); return true; }
         // Access & logins (credentials): only for a login whose email is proven; every view is logged (portalVerify.ts).
-        if (req.method === 'GET' && sub === '/access' && !(await accessAllowed(db, user, clientIp(req)))) { json(res, 403, { error: 'To see your logins, confirm your email first: sign out, tap "Forgot your password?" and use the code we email you.', verify: true }); return true; }
+        if (req.method === 'GET' && sub === '/access' && !ov && !(await accessAllowed(db, pu, clientIp(req)))) { json(res, 403, { error: 'To see your logins, confirm your email first: sign out, tap "Forgot your password?" and use the code we email you.', verify: true }); return true; }
         // Notification settings (2026-11-30, clientNotifyRoutes.ts): per client, all on by default.
-        if (sub === '/notify-prefs') { const r = await portalNotifyPrefs(db, cfg, needAt(), user, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}); json(res, r.status, r.body); return true; }
+        if (sub === '/notify-prefs') { const r = await portalNotifyPrefs(db, cfg, needAt(), pu, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}); json(res, r.status, ov?.readOnly && r.status === 200 ? { ...(r.body as object), canChange: false } : r.body); return true; }
         // The period picker (2026-11-30, portalPeriods.ts): Home and the channel pages, the session's client only.
         if (req.method === 'GET' && sub === '/period') {
-          if (user.clientRec) portalSeen(user.clientRec);
+          if (pu.clientRec) portalSeen(pu.clientRec);
           const q = Object.fromEntries(['ch', 'p', 'y', 'q', 'y2', 'q2', 'from', 'to', 'from2', 'to2'].map((k) => [k, (url.searchParams.get(k) ?? '').slice(0, 10) || undefined]));
-          const r = await portalPeriod(needAt(), deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), user, q);
+          const r = await portalPeriod(needAt(), deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), pu, q);
           json(res, r.status, r.body); return true;
         }
         if (req.method === 'GET') {
-          const prefs = (await getPrefs(db, user.clientRec ? [user.clientRec] : [])).prefs;
-          if (user.clientRec) portalSeen(user.clientRec);
-          const r = await portalRoute(needAt(), user, sub, { meeting: cfg.portalMeetingUrl, contact: cfg.portalContactEmail, ...PORTAL_LINKS }, prefs);
-          json(res, r.status, r.body); return true;
+          const prefs = (await getPrefs(db, pu.clientRec ? [pu.clientRec] : [])).prefs;
+          if (pu.clientRec) portalSeen(pu.clientRec);
+          // Round 2: the query (Leads filters and pages) and Xero (an invoice's public page, "View receipt") go with the read.
+          const r = await portalRoute(needAt(), pu, sub, { meeting: cfg.portalMeetingUrl, training: cfg.portalTrainingUrl, contact: cfg.portalContactEmail, ...PORTAL_LINKS }, prefs, { query: url.searchParams, xero: portalXero });
+          // The owner's session also carries the "View as client" picker (owner only; never in a client's answer).
+          const body = ov && sub === '/session' && r.status === 200 ? { ...(r.body as object), viewer: { current: ov.current, own: ov.own, readOnly: ov.readOnly, clients: ov.clients } } : r.body;
+          json(res, r.status, body); return true;
         }
         if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return true; }
         if (sub === '/account') {
-          const r = await updateOwnAccount(db, user, await readJson(req, 5_000));
+          const r = await updateOwnAccount(db, pu, await readJson(req, 5_000));
           if (r.error) { json(res, r.status, { error: r.error }); return true; }
           // A new password ends every session, this one too: a fresh one is handed back.
-          json(res, 200, { ok: true }, r.passwordChanged ? { 'set-cookie': await createSession(db, cfg, user.id) } : {});
+          json(res, 200, { ok: true }, r.passwordChanged ? { 'set-cookie': await createSession(db, cfg, pu.id) } : {});
           return true;
         }
-        const r = await portalWrite(needAt(), db, user, sub, await readJson(req, 60_000));
+        const r = await portalWrite(needAt(), db, pu, sub, await readJson(req, 60_000));
         json(res, r.status, r.body);
         // A client's answer on a campaign: the pipeline reads it now (not on its 5-minute sweep); HQ pages reload.
         if (r.status < 300 && /^\/campaign\//.test(sub)) { publish(['campaign', 'needs']); await hqInstant(db, cfg, 'review'); }

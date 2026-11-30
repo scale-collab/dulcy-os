@@ -8,7 +8,10 @@ export interface FileRef { name: string; href: string }
 export interface Session {
   user: User; client: { name: string };
   channels: { email: boolean; linkedin: boolean; aiCaller: boolean; directMail: boolean };
-  go: { meeting: string; esp: string; partnership: string; contact?: string };
+  /** meeting = Talk with Alexander, training = Sales Training with Alexander (round 2), esp = send.dulcy.io. */
+  go: { meeting: string; esp: string; partnership: string; contact?: string; training?: string };
+  /** Owner only (round 2): "View as client" (keys, names); readOnly while another client is open. */
+  viewer?: { current: string; own: string; readOnly: boolean; clients: { key: string; name: string }[] };
   /** needs = what the Home "Needs you" card lists (the portal's one count badge). */
   badges: { unread: number; tasks: number; review: number; feedback: number; needs: number };
 }
@@ -16,6 +19,10 @@ export interface Home {
   hello: string; client: string; verdict: string;
   month: { interested: number; booked: number; live: number; sent30: number };
   next: { title: string; day: string; at?: string } | null;
+  /** Round 2: the next booked call of each kind; other = booked, kind UNKNOWN (the title does not say). */
+  meetings?: { call: NextMeeting; training: NextMeeting; other: NextMeeting };
+  /** Round 2: Getting started (onHome while the client is new). */
+  pathway?: PathwayT;
   lastBooked: { key: string; name: string; company: string; bookedOn: string } | null;
   tasks: { open: number; top: { key: string; name: string; stage: TaskStage }[] };
   todo: { review: number; feedback: number; unread: number };
@@ -30,6 +37,8 @@ export interface Home {
   campaigns: Pick<CampaignRow, 'key' | 'name' | 'state' | 'label' | 'group' | 'sent' | 'replies' | 'interested' | 'booked'>[];
   finishedCampaigns: number;
 }
+export type NextMeeting = { title: string; day: string; at?: string } | null;
+export interface PathwayT { steps: { step: string; done: boolean }[]; done: number; next: string; onHome: boolean }
 /** One time window of numbers (sent, replies, interested, booked; LinkedIn: sent, accepted, replies, booked). */
 export type Win = Record<string, number>;
 export type CampaignState = 'review' | 'changes' | 'building' | 'live' | 'paused' | 'finished';
@@ -57,7 +66,14 @@ export interface PipelineLead {
   key: string; name: string; company: string; stage: string; date: string; bookedOn: string; message: string;
   feedback: boolean; feedbackDue: boolean; lastFeedback: { status: string; rating: number } | null; deal: boolean;
 }
-export interface Pipeline { stages: { stage: string; leads: PipelineLead[] }[]; total: number; deals: { count: number; value: number }; readAt: string }
+/** Round 2: the Leads pipeline (columns = the data's stages), the totals strip, server filters and pages. */
+export type PipeColumnKey = 'new' | 'talking' | 'booked' | 'held' | 'won' | 'lost';
+export interface PipeColumn { key: PipeColumnKey; label: string; count: number; leads: PipelineLead[]; more: boolean }
+export interface PipeTotals {
+  interested: number; meetings: number; deals: number; dealValue: number;
+  perMeeting: { value: number; currency: string; paid: number; meetings: number } | null; interestedPct: number | null; days: number;
+}
+export interface Pipeline { columns: PipeColumn[]; total: number; shown: number; totals: PipeTotals; needFeedback: number; deals: { count: number; value: number }; readAt: string }
 export interface FeedbackGiven { key: string; status: string; rating: number; comments: string; recording: string; newDate: string; date: string }
 export interface LeadDetail {
   key: string; name: string; company: string; email: string; campaign: string; message: string; date: string; stage: string; bookedOn: string;
@@ -73,7 +89,8 @@ export type TaskStage = 'open' | 'blocked' | 'done';
 export interface Task { key: string; name: string; details: string; stage: TaskStage; updated: string; files: FileRef[] }
 export interface Doc { key: string; title: string; details: string; by: 'you' | 'dulcy'; updated: string; files: FileRef[] }
 export interface OurMeeting { key: string; title: string; summary: string; day: string; recording: string }
-export interface Bill { key: string; number: string; amount: number; currency: string; day: string; state: string; from: string; to: string }
+/** view = 'invoice': the receipt opens (GET /portal/invoice/<key>); '' = not available. */
+export interface Bill { key: string; number: string; amount: number; currency: string; day: string; state: string; from: string; to: string; view?: 'invoice' | '' }
 export interface Note { key: string; title: string; message: string; kind: string; date: string }
-export interface OnbField { key: string; label: string; kind: 'text' | 'long' | 'url' | 'email' | 'select'; group: string; choices: string[]; value: string }
+export interface OnbField { key: string; label: string; kind: 'text' | 'long' | 'url' | 'email' | 'select' | 'multi' | 'files'; group: string; choices: string[]; value: string; files?: FileRef[] }
 export interface Calendar { events: { key: string; name: string; what: 'launch' | 'started' | 'finished'; day: string; label: string }[]; readAt: string }

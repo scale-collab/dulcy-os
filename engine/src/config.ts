@@ -25,8 +25,20 @@ function smtpPassword(v: string | undefined): string | undefined {
 }
 
 /** Where an instant webhook can come from (POST /hooks/<source>, Alex 2026-11-28: agents start on events, not timers). */
-/** The portal's "Book a call" when PORTAL_MEETING_URL is unset: Dulcy's own "talk with Dulcy" Calendly event (outreach-consultation, the one Echo books Dulcy's calls on; Alex: "use the same link"). */
-export const DEFAULT_PORTAL_MEETING_URL = 'https://calendly.com/dulcymedia/outreach-consultation';
+/**
+ * The portal's booking links (round 2, Alex 2026-11-30): clients book two kinds of call with Alex.
+ *   "Talk with Alexander" (PORTAL_MEETING_URL) and "Sales Training with Alexander" (PORTAL_TRAINING_URL).
+ * outreach-consultation is the PROSPECT sales call: never a client's booking link (round 1 used it by mistake).
+ */
+export const DEFAULT_PORTAL_MEETING_URL = 'https://calendly.com/dulcymedia/talk-with-dulcy';
+export const DEFAULT_PORTAL_TRAINING_URL = 'https://calendly.com/dulcymedia/sales-training-with-alexander';
+/** The prospect sales-call link: refused as a client booking link even when an env var names it. */
+export const PROSPECT_CALL_URL_RE = /calendly\.com\/dulcymedia\/outreach-consultation/i;
+/** A client booking link from an env var: https only, never the prospect call; else the default. Pure. */
+export const portalBookingUrl = (v: string | undefined, dflt: string) => {
+  const x = (v ?? '').trim();
+  return /^https:\/\/[^\s"'<>]+$/.test(x) && !PROSPECT_CALL_URL_RE.test(x) ? x : dflt;
+};
 export const HOOK_SOURCES = ['emailbison', 'n8n', 'make', 'airtable', 'slack', 'fathom', 'close'] as const;
 export type HookSource = (typeof HOOK_SOURCES)[number];
 /** The jobs and loops that now start on events; each keeps a slow backup sweep (<KEY>_BACKUP_EVERY_MIN, default 60 (Alex 2026-11-28: hourly), 0 = off). */
@@ -358,6 +370,8 @@ export interface Config {
   portalPublicUrl: string;
   /** Schedule Meeting: the booking page the portal links to (Softr's page was a custom-code block; the URL is Alex's to set). */
   portalMeetingUrl: string;
+  /** Round 2 (2026-11-30): the "Sales Training with Alexander" booking page (PORTAL_TRAINING_URL). */
+  portalTrainingUrl: string;
   /** Portal footer (2026-11-30): "Questions? Message us in your Slack channel with us, or email <this>" (PORTAL_CONTACT_EMAIL). */
   portalContactEmail: string;
   /** Portal warmer (2026-11-30): minutes between background reads of an active client's tables (PORTAL_WARM_MIN; 0 = off). */
@@ -693,8 +707,9 @@ export function loadConfig(env = process.env): Config {
     hqWebDir: env.HQ_WEB_DIR || '/app/hq-web',
     portalHost: (env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase(),
     portalPublicUrl: (env.PORTAL_PUBLIC_URL || `https://${(env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase()}`).replace(/\/+$/, ''),
-    // Unset: Dulcy's own booking link (DEFAULT_PORTAL_MEETING_URL), so "Book a call" never says "coming soon".
-    portalMeetingUrl: /^https:\/\/[^\s"'<>]+$/.test(env.PORTAL_MEETING_URL ?? '') ? String(env.PORTAL_MEETING_URL) : DEFAULT_PORTAL_MEETING_URL,
+    // Unset (or the prospect call link): Alex's client booking links, so "Book" never says "coming soon".
+    portalMeetingUrl: portalBookingUrl(env.PORTAL_MEETING_URL, DEFAULT_PORTAL_MEETING_URL),
+    portalTrainingUrl: portalBookingUrl(env.PORTAL_TRAINING_URL, DEFAULT_PORTAL_TRAINING_URL),
     portalContactEmail: /^[^\s@"'<>]+@[^\s@"'<>]+\.[a-z]{2,}$/i.test((env.PORTAL_CONTACT_EMAIL ?? '').trim()) ? String(env.PORTAL_CONTACT_EMAIL).trim() : 'scale@dulcy.io',
     portalWarmMin: num('PORTAL_WARM_MIN', 3, env),
     clientNotifyPrefsField: (env.CLIENT_NOTIFY_PREFS_FIELD ?? 'Client Notification Prefs').trim().toLowerCase() === 'off' ? '' : (env.CLIENT_NOTIFY_PREFS_FIELD || 'Client Notification Prefs').trim(),
