@@ -861,3 +861,37 @@ export interface AgentExchangeDetail { exchange: AgentExchange; messages: { auth
 /** Team → Connections (GET /team/connections): each webhook source and whether its events reach the agents. No secrets. */
 export type ConnectionStatus = 'connected' | 'waiting' | 'needs_alex' | 'not_set_up' | 'kept';
 export interface Connection { source: string; name: string; feeds: string; status: ConnectionStatus; note: string; lastEvent: string | null; events24h: number; cards: string[] }
+
+// ---------- Inbox → Stats (2026-11-30) ----------
+export type StatsPeriod = 7 | 30 | 90;
+export type SendWho = 'auto' | 'approved' | 'person';
+export interface InboxStats {
+  period: StatsPeriod; client: string; from: string; to: string;
+  received: { messages: number; conversations: number };
+  positive: { conversations: number; pctOfConversations: number | null };
+  sent: { total: number; person: number; auto: number; approved: number; byWho: { by: string; who: SendWho; count: number }[]; byHand: number };
+  awaiting: { first: number; next: number; oldestFirstAt: string; oldestFirstMin: number | null; oldestProspect: string; oldestClient: string };
+  speed: { measured: number; answered: number; waiting: number; medianMin: number | null; avgMin: number | null; within15: number; within60: number; pct15: number | null; pct60: number | null; byHand: number };
+  meetings: { booked: number; noDate: number; touches: number; touchesPerMeeting: number | null; withoutSends: number };
+  unknown: string[];
+  clients: { key: string; name: string }[];
+  readAt: string;
+}
+export interface EmailsPer {
+  period: StatsPeriod; client: string; from: string; to: string;
+  sent: number | null; interested: number | null; meetings: number | null; perInterested: number | null; perMeeting: number | null;
+  clients: number; unknown: string[]; readAt: string;
+}
+
+// ---------- Tasks due (Airtable Tasks, 2026-11-30) ----------
+export type MyTaskGroup = 'overdue' | 'today' | 'week' | 'later';
+export interface MyTask {
+  id: string; name: string; client: string; due: string; status: string; stage: string; priority: string; notes: string;
+  assignees: string[]; touched: string; agent: string; money: boolean; group: MyTaskGroup; old: boolean; daysLate: number;
+}
+export interface MyTasksData {
+  groups: Record<MyTaskGroup, MyTask[]>; old: MyTask[];
+  counts: { open: number; mine: number; agents: number; old: number; money: number; dueNow: number; byAgent: Record<string, number> };
+  matched: boolean; who: string; table?: { open: number; old: number; money: number; agents: number; unassigned: number };
+  today: string; readAt: string; airtableUrl: string;
+}

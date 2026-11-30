@@ -24,6 +24,8 @@ import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.j
 import { cancelDraft, sendDraft, sendView } from './chatSend.js';
 import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
+import { actOnMyTask, myTasks } from './myTasks.js';
+import { inboxEmailsPer, inboxStats } from './inboxStats.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readReplies, readThread, suggestQuestions, type ChatModel } from './chat.js';
 import { toggleReaction } from './chatReact.js';
@@ -755,6 +757,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         return true;
       }
 
+      // Tasks due (Alex 2026-11-30): the viewer's own open Airtable tasks (a block on Today and Needs you). Done / snooze write back.
+      if (p === '/hq/api/my-tasks' && req.method === 'GET') { json(res, 200, await myTasks(needAt(), user, { refresh: url.searchParams.get('refresh') === '1' })); return true; }
+      m = p.match(/^\/hq\/api\/my-tasks\/(rec[A-Za-z0-9]{14})\/(done|snooze)$/);
+      if (m && req.method === 'POST') {
+        const r = await actOnMyTask(needAt(), user, m[1], m[2]);
+        json(res, r.status, r.error ? { error: r.error } : { ok: true, ...(r.due ? { due: r.due } : {}) });
+        if (!r.error) publish(['today', 'needs']);
+        return true;
+      }
       if (p === '/hq/api/tasks' && req.method === 'GET') { json(res, 200, await listTasks(needAt(), db)); return true; }
       if (p === '/hq/api/tasks' && req.method === 'POST') {
         const t = validNewTask(await readJson(req));
@@ -869,6 +880,18 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (p === '/hq/api/inbox' && req.method === 'GET') {
         const sp = url.searchParams;
         json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined, nodraft: sp.get('nodraft') === '1' }, db));
+        return true;
+      }
+      // Inbox → Stats (Alex 2026-11-30): reply numbers for 7 / 30 / 90 days, all clients or one. Read only; owner and members.
+      if (p === '/hq/api/inbox/stats' && req.method === 'GET') {
+        const sp = url.searchParams;
+        json(res, 200, await inboxStats(needAt(), db, { period: sp.get('period'), client: sp.get('client'), refresh: sp.get('refresh') === '1' }));
+        return true;
+      }
+      // Emails sent per interested lead / per meeting (EmailBison stats for the same days, read only): its own call, it is slower.
+      if (p === '/hq/api/inbox/stats/emails' && req.method === 'GET') {
+        const sp = url.searchParams;
+        json(res, 200, await inboxEmailsPer(needAt(), db, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), { period: sp.get('period'), client: sp.get('client'), refresh: sp.get('refresh') === '1' }));
         return true;
       }
       // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.

@@ -82,6 +82,8 @@ const ICONS: Record<string, ReactNode> = {
   user: <>{P('M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2')}<circle cx="12" cy="7" r="4" /></>,
   userPlus: <>{P('M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M19 8v6M22 11h-6')}<circle cx="9" cy="7" r="4" /></>,
   trendUp: P('m22 7-8.5 8.5-5-5L2 17M16 7h6v6'),
+  // Bars with a rising line (Inbox → Stats button, 2026-11-30).
+  stats: <>{P('M3 21h18')}{P('M6 17v-3M11 17v-6M16 17v-4')}{P('m4 9 5-4 4 3 7-5M17 3h3v3')}</>,
   trendDown: P('m22 17-8.5-8.5-5 5L2 7M16 17h6v-6'),
   key: P('M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4'),
   bell: P('M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0'),

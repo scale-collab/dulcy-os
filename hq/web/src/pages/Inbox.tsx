@@ -15,6 +15,7 @@ import { ClientPicker } from '../clientPicker';
 import { Avatar, BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, PageSkeleton, PageTitle, Pill, setCount, showToast, timeAgo } from '../ui';
 import { useLive } from '../live';
 import { Queue } from './inbox/Queue';
+import { StatsView } from './inbox/Stats';
 import { CATEGORY_LABEL, Conversation, DetailsCard, FlagTags, HistoryCard, INBOX_FACE, PriorityPill, SettingsCard, StatusTag, SummaryBox, Tag, TagLegend, TrailCard, WaitTag, plural } from './inbox/parts';
 import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
 // Desktop alerts for new replies (Alex 2026-11-30): the permission comes from this clear button.
@@ -74,14 +75,16 @@ const saveMode = (m: Mode) => { try { localStorage.setItem(MODE_KEY, m); } catch
 /** Members (and "view as member") start in VA mode; the owner in all conversations; a saved choice wins. */
 export const defaultMode = (user?: User): Mode => savedMode() || (!user || user.role !== 'owner' || viewingAsMember() ? 'queue' : 'full');
 
-function ModeSwitch({ mode }: { mode: Mode }) {
+function ModeSwitch({ mode }: { mode: Mode | 'stats' }) {
   const pick = (m: Mode) => { saveMode(m); go(m === 'queue' ? 'inbox/queue' : 'inbox/all'); };
   return (
     <div role="radiogroup" aria-label="Inbox view" className="inline-grid grid-cols-2 gap-1 rounded-xl border border-line bg-sunken p-1">
       {([['queue', 'One at a time', 'target'], ['full', 'All conversations', 'list']] as const).map(([m, label, icon]) => (
         <button key={m} role="radio" aria-checked={mode === m} onClick={() => pick(m)}
           className={cx('inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition', mode === m ? 'bg-surface text-fg shadow-card' : 'text-muted hover:text-fg')}>
-          <Icon name={icon} size={15} />{label}
+          <Icon name={icon} size={15} />
+          {/* Phone: "All" so the view switch and the stats button fit on one row (390 px). */}
+          {m === 'full' ? <><span className="sm:hidden">All</span><span className="hidden sm:inline">{label}</span></> : label}
         </button>
       ))}
     </div>
@@ -91,6 +94,15 @@ function ModeSwitch({ mode }: { mode: Mode }) {
 /** Full page: #/inbox (your view) · #/inbox/queue (one at a time) · #/inbox/<status>[/<client>] · #/inbox/links[/<client>]. */
 export default function Inbox({ tab, client, user }: { tab?: string; client?: string; user?: User }) {
   const owner = user?.role === 'owner' && !viewingAsMember();
+  // Reply stats (Alex 2026-11-30): the small stats button next to the view switch opens #/inbox/stats[/<client>].
+  if (tab === 'stats') {
+    return (
+      <div>
+        <InboxHeader mode="stats" kicker="Reply stats · real data only" sub="How fast we answer, who answered, and what it brought. Missing data says UNKNOWN." />
+        <StatsView client={client} onClient={(k) => go(`inbox/stats${k ? `/${encodeURIComponent(k)}` : ''}`)} />
+      </div>
+    );
+  }
   const mode: Mode = tab === 'queue' ? 'queue' : !tab ? defaultMode(user) : 'full';
   const links = tab === 'links';
   const t: InboxFilter = tab === 'skipped' ? 'lost' : isFilter(tab) ? tab : 'all';
@@ -273,7 +285,7 @@ function CountsLine({ d, onUnsorted, onNoDraft }: { d: InboxList; onUnsorted: ()
  * title, then the view switch and Replier settings on their own row, in the same place on every screen.
  * The one-at-a-time view reads the replier client list itself (a light page-1 read of the inbox).
  */
-function InboxHeader({ mode, kicker, sub, replier }: { mode: Mode; kicker: ReactNode; sub: ReactNode; replier?: { clients: InboxList['replierClients']; current?: { name: string; wsRec: string } } }) {
+function InboxHeader({ mode, kicker, sub, replier }: { mode: Mode | 'stats'; kicker: ReactNode; sub: ReactNode; replier?: { clients: InboxList['replierClients']; current?: { name: string; wsRec: string } } }) {
   const [own, setOwn] = useState<InboxList['replierClients'] | null>(null);
   useEffect(() => {
     if (replier || mode !== 'queue') return;
@@ -287,7 +299,9 @@ function InboxHeader({ mode, kicker, sub, replier }: { mode: Mode; kicker: React
       <PageTitle title="Inbox" kicker={kicker} sub={sub} />
       <div className="-mt-3 flex flex-wrap items-center gap-2">
         <ModeSwitch mode={mode} />
-        {r && <ReplierLinks clients={r.clients} current={r.current} />}
+        <IconButton icon="stats" label="Reply stats" active={mode === 'stats'} onClick={() => go(mode === 'stats' ? 'inbox' : 'inbox/stats')}
+          className={cx('border', mode === 'stats' ? 'border-line-strong' : 'border-line bg-surface')} />
+        {r && mode !== 'stats' && <ReplierLinks clients={r.clients} current={r.current} />}
       </div>
     </div>
   );

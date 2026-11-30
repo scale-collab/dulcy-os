@@ -4,6 +4,7 @@
 // Members (Josh) get their own list from the server (no money, no owner-only agents).
 // Day switcher (Alex 2026-11-25): Yesterday = what got handled; Today = the to-do; Tomorrow = back
 // from "Not now" + due tomorrow. Phone: one column, the action full width at the bottom of each card.
+import { TasksDue } from './TasksDue';
 import { useCallback, useEffect, useState } from 'react';
 import { api, viewingAsMember, viewingAsWho, type Need, type NeedCounts, type NeedDay, type NeedLink, type TodoItem, type User } from '../api';
 import { slashDate } from '../dates';
@@ -153,6 +154,8 @@ export default function Needs({ user }: { user: User }) {
           {items.map((n, i) => <li key={n.key}><TodoCard n={n} pos={i + 1} onAct={act} owner={user.role === 'owner'} /></li>)}
         </ol>
       )}
+      {/* Your Airtable PM tasks that are due (Alex 2026-11-30): one compact block, done / snooze in one tap. */}
+      <TasksDue className="mx-auto mt-8 max-w-3xl" />
     </div>
   );
 }

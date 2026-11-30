@@ -8,6 +8,8 @@
 //   • Agents watch everything (2026-11-30, hq/watches.ts is the list): every 2 minutes Cole reads Alex's Gmail for sales
 //     mail (hq/gmailWatch.ts); Atlas reads the Slack client channels on every Slack event and on a poll
 //     (hq/slackWatch.ts); every 15 minutes Ledger reads Xero for money events (hq/ledgerWatch.ts).
+//   • Every hour, Ledger: an open money task in the Airtable Tasks table (payroll, invoices, taxes, bills) due in 2 days
+//     or today → one heads-up in Ledger's chat with Alex (myTasks.ts ledgerTaskWatch; once per task + date + step).
 // Echo's replies (EmailBison) come from sean.ts, not from this loop (Decisions only). Read only on Close; the drafts use the chat model (at most 5 per run, 30 a day,
 // COLE_INBOUND_DRAFTS=off stops them; COLE_INBOUND=off stops the Close watch).
 import { z } from 'zod';
@@ -119,8 +121,9 @@ export interface AgentWatchDeps extends InboundDeps {
   gmail?: GmailWatchDeps;
   slack?: SlackWatchDeps;
   ledger?: { reader?: MoneyReader | null };
-  at?: HqAirtable;
+  at?: HqAirtable | null;
 }
+export const LEDGER_TASKS_EVERY_MS = 60 * 60_000;
 
 const warn = (message: string, e: unknown) => console.error(JSON.stringify({ level: 'warn', message, err: String((e as Error)?.message ?? e).slice(0, 200) }));
 
@@ -130,7 +133,7 @@ export async function atlasSlackTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   // With Slack events on, the poll is only the backup (15 minutes); without them it is the watch (ATLAS_SLACK_POLL_MIN).
   const pollMin = cfg.hookSecrets?.slack ? Math.max(15, cfg.atlasSlackPollMin) : cfg.atlasSlackPollMin;
   const poll = await watchDue(db, 'agent-atlas-slack-poll', pollMin * 60_000, now);
-  const r = await slackClientWatch(db, cfg, { at: deps.at, ...deps.slack }, now, { poll });
+  const r = await slackClientWatch(db, cfg, { at: deps.at ?? undefined, ...deps.slack }, now, { poll });
   return `atlas-slack:${r.messages}/${r.candidates}`;
 }
 /** One minute of the agents' watch. Each part is bounded and a failing part never stops the other. */
@@ -155,6 +158,11 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   if ((deps.ledger?.reader || (cfg.ledgerOn && cfg.xeroClientId)) && (await watchDue(db, 'agent-ledger-money', LEDGER_WATCH.everyMs, now))) {
     try { const r = await ledgerMoneyWatch(db, cfg, deps.ledger ?? {}, now); ran.push(`ledger-money:${r.events}`); }
     catch (e) { warn('ledger money watch failed', e); }
+  }
+  const at = deps.at !== undefined ? deps.at : cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null;
+  if (at && (await watchDue(db, 'ledger-task-watch', LEDGER_TASKS_EVERY_MS, now))) {
+    try { const { ledgerTaskWatch } = await import('./myTasks.js'); ran.push(`ledger-tasks:${await ledgerTaskWatch(db, at, now)}`); }
+    catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'ledger task watch failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
   }
   return { ran };
 }
