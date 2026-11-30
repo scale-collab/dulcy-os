@@ -91,8 +91,8 @@ function seed() {
       [rec('CampBolt')]: { [KF.name]: 'Bolt Legal private lead', [KF.status]: 'Active', [KF.client]: [B1] },
     },
     [EMAILS]: {
-      [rec('EmTW')]: { [EF.leadName]: 'Ann Prospect', [EF.company]: 'Smile Co', [EF.workspace]: '11', [EF.leadStatus]: 'Interested', [EF.latestReplyAt]: new Date().toISOString(), [RA.draft]: 'ECHO DRAFT secret' },
-      [rec('EmBolt')]: { [EF.leadName]: 'Bolt Legal private lead', [EF.workspace]: '21', [EF.leadStatus]: 'Interested', [EF.latestReplyAt]: new Date().toISOString() },
+      [rec('EmTW')]: { [EF.leadName]: 'Ann Prospect', [EF.company]: 'Smile Co', [EF.workspace]: '11', [EF.leadStatus]: 'Interested', [EF.clientHandling]: true, [EF.latestReplyAt]: new Date().toISOString(), [RA.draft]: 'ECHO DRAFT secret' },
+      [rec('EmBolt')]: { [EF.leadName]: 'Bolt Legal private lead', [EF.workspace]: '21', [EF.leadStatus]: 'Interested', [EF.clientHandling]: true, [EF.latestReplyAt]: new Date().toISOString() },
     },
     [T.tasks]: { [rec('TaskBolt')]: { [TASK.name]: 'BOLT-DOC task', [TASK.client]: [B1] } },
     [T.documents]: { [rec('DocBolt')]: { [DOC.title]: 'BOLT-DOC', [DOC.client]: [B1] }, [rec('DocTWInt')]: { [DOC.title]: 'INTERNAL NOTE tw', [DOC.client]: [A1], [DOC.internal]: true } },
@@ -341,4 +341,19 @@ test('the To-do line for each kind of ask; website domains', () => {
   assert.equal(siteDomain('https://www.Acme.com/about?x=1'), 'acme.com');
   assert.equal(siteDomain('acme.co.uk'), 'acme.co.uk');
   assert.equal(siteDomain('not a site'), '');
+});
+
+// ---------- G. Lead stage by hand ----------
+test('a client moves its own lead to another stage (the Emails "Pipeline Stage" field); never another client\'s lead, never a made-up stage', { skip }, async () => {
+  const cookie = sessionOf(await portalSignup('pat@twentywest.com'));
+  const mine = opaque(rec('EmTW')), theirs = opaque(rec('EmBolt'));
+  const lead = await call('GET', `/hq/api/portal/lead/${mine}`, { cookie, host: PORTAL_HOST });
+  assert.equal(lead.status, 200, lead.text);
+  assert.ok(lead.body.choices.stage.includes('Lost'));
+  writes = [];
+  assert.equal((await call('POST', `/hq/api/portal/lead/${mine}/stage`, { cookie, host: PORTAL_HOST, body: { stage: 'Lost' } })).status, 200);
+  assert.deepEqual(writes, [{ op: 'update', table: EMAILS, id: rec('EmTW'), fields: { [EF.stage]: 'Lost' } }]);
+  assert.equal((await call('POST', `/hq/api/portal/lead/${mine}/stage`, { cookie, host: PORTAL_HOST, body: { stage: 'Won big' } })).status, 400);
+  assert.equal((await call('POST', `/hq/api/portal/lead/${theirs}/stage`, { cookie, host: PORTAL_HOST, body: { stage: 'Lost' } })).status, 404);
+  assert.equal(writes.length, 1);
 });

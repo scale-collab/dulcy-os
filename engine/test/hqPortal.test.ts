@@ -37,11 +37,13 @@ const ago = (d: number) => new Date(Date.now() - d * DAY).toISOString();
 let tables: Record<string, Record<string, Record<string, unknown>>>;
 let writes: unknown[];
 let asked: { table: string; fields: string[] }[];
+// Airtable Portal Users (tbl8VWzIsWJYJfLUA): every client login made is added there (2026-11-30, hqPortalSwitch.test.ts covers it); kept apart here.
+const PU_T = 'tbl8VWzIsWJYJfLUA';
 const at = {
-  async list(table: string, _formula: string, fields: string[] = []) { asked.push({ table, fields }); return Object.entries(tables[table] ?? {}).map(([id, f]) => ({ id, fields: { ...f }, createdTime: '2026-11-25T10:00:00.000Z' })); },
+  async list(table: string, _formula: string, fields: string[] = []) { if (table !== PU_T) asked.push({ table, fields }); return Object.entries(tables[table] ?? {}).map(([id, f]) => ({ id, fields: { ...f }, createdTime: '2026-11-25T10:00:00.000Z' })); },
   async get(table: string, id: string) { const f = tables[table]?.[id]; return f ? { id, fields: { ...f } } : null; },
-  async create(table: string, fields: Record<string, unknown>) { writes.push({ table, fields }); return rec('New'); },
-  async update(table: string, id: string, fields: Record<string, unknown>) { writes.push({ table, id, fields }); },
+  async create(table: string, fields: Record<string, unknown>) { if (table !== PU_T) writes.push({ table, fields }); return rec('New'); },
+  async update(table: string, id: string, fields: Record<string, unknown>) { if (table !== PU_T) writes.push({ table, id, fields }); },
 };
 
 const SECRET = { draft: 'SECRET DRAFT from Echo', reason: 'AI REASONING about the prospect', note: 'INTERNAL NOTE for Josh' };

@@ -50,11 +50,12 @@ let tables: Record<string, Record<string, Record<string, unknown>>>;
 let writes: { op: 'create' | 'update'; table: string; id: string; fields: Record<string, unknown> }[];
 let asked: { table: string; fields: string[] }[];
 let n = 0;
+// Airtable Portal Users (tbl8VWzIsWJYJfLUA): every client login made is added there (2026-11-30, hqPortalSwitch.test.ts covers it); kept apart here.
 const at = {
-  async list(table: string, _f: string, fields: string[] = []) { asked.push({ table, fields }); return Object.entries(tables[table] ?? {}).map(([id, f]) => ({ id, fields: { ...f }, createdTime: '2026-11-25T10:00:00.000Z' })); },
+  async list(table: string, _f: string, fields: string[] = []) { if (table !== T.portalUsers) asked.push({ table, fields }); return Object.entries(tables[table] ?? {}).map(([id, f]) => ({ id, fields: { ...f }, createdTime: '2026-11-25T10:00:00.000Z' })); },
   async get(table: string, id: string, fields: string[] = []) { asked.push({ table, fields }); const f = tables[table]?.[id]; return f ? { id, fields: { ...f } } : null; },
-  async create(table: string, fields: Record<string, unknown>) { const id = rec(`New${++n}`); writes.push({ op: 'create', table, id, fields }); (tables[table] ??= {})[id] = { ...fields }; return id; },
-  async update(table: string, id: string, fields: Record<string, unknown>) { writes.push({ op: 'update', table, id, fields }); tables[table][id] = { ...tables[table][id], ...fields }; },
+  async create(table: string, fields: Record<string, unknown>) { const id = rec(`New${++n}`); if (table !== T.portalUsers) writes.push({ op: 'create', table, id, fields }); (tables[table] ??= {})[id] = { ...fields }; return id; },
+  async update(table: string, id: string, fields: Record<string, unknown>) { if (table !== T.portalUsers) writes.push({ op: 'update', table, id, fields }); tables[table][id] = { ...tables[table][id], ...fields }; },
 };
 
 const C = { twReview: rec('CampTWReview'), twLive: rec('CampTWLive'), boltReview: rec('CampBoltRev'), boltLive: rec('CampBoltLive') };
@@ -407,20 +408,25 @@ test('account settings: a client changes its own name and password', { skip }, a
 });
 
 // ---------- Sign-up, linking, setup links ----------
-test('portal sign-up never sees data until the owner links it; the owner sees the suggested client and links it', { skip }, async () => {
-  const s = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, body: { name: 'Pat', email: 'pat@twentywest.com', password: CPW, password2: CPW, role: 'client', clientRec: A1 } });
+test('portal sign-up: a known contact links itself; anyone else sees nothing until the owner links it', { skip }, async () => {
+  // Pat is in Airtable Portal Users for Twenty West: the account links itself (portalAutoLink.ts, 2026-11-30); role/clientRec in the body are ignored.
+  const known = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, body: { name: 'Pat', email: 'pat@twentywest.com', password: CPW, password2: CPW, role: 'owner', clientRec: B1 } });
+  assert.equal(known.status, 200);
+  assert.equal(known.body.user.role, 'client');
+  assert.equal((await db.query(`SELECT client_rec FROM hq_users WHERE email='pat@twentywest.com'`)).rows[0].client_rec, A1);
+  // Unknown: held, the same answer for every unknown email, no session.
+  const s = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, body: { name: 'Pat', email: 'pat@unknown-co.com', password: CPW, password2: CPW, role: 'client', clientRec: A1 } });
   assert.equal(s.status, 200);
-  assert.match(s.body.message, /link it to your company/);
+  assert.match(s.body.message, /waiting for your Dulcy team/);
   const same = await call('POST', '/hq/api/auth/signup', { host: PORTAL_HOST, body: { name: 'X', email: 'nobody-here@x.com', password: CPW, password2: CPW } });
-  assert.equal(same.body.message, s.body.message, 'the same answer for every email');
-  assert.equal((await login('pat@twentywest.com', CPW, PORTAL_HOST)).r.status, 401, 'cannot sign in yet');
-  const row = (await db.query(`SELECT id, role, client_rec, pending, portal_signup FROM hq_users WHERE email='pat@twentywest.com'`)).rows[0];
+  assert.equal(same.body.message, s.body.message, 'the same answer for every unknown email');
+  assert.equal((await login('pat@unknown-co.com', CPW, PORTAL_HOST)).r.status, 403, 'cannot sign in yet (waiting)');
+  const row = (await db.query(`SELECT id, role, client_rec, pending, portal_signup FROM hq_users WHERE email='pat@unknown-co.com'`)).rows[0];
   assert.deepEqual([row.role, row.client_rec, row.pending, row.portal_signup], ['member', null, true, true]);
   const users = (await call('GET', '/hq/api/users', { cookie: owner })).body.users;
-  const req = users.find((u: any) => u.email === 'pat@twentywest.com');
+  const req = users.find((u: any) => u.email === 'pat@unknown-co.com');
   assert.equal(req.portalRequest, true);
-  assert.deepEqual(req.suggest, { id: A1, name: 'Twenty West Media' }, 'suggested from Airtable Portal Users');
-  assert.equal(users.find((u: any) => u.email === 'nobody-here@x.com').suggest, null);
+  assert.equal(req.suggest, null);
   assert.equal((await call('POST', `/hq/api/users/${row.id}/approve`, { cookie: owner, body: { role: 'member' } })).status, 409, 'a portal request is never approved as member/owner');
   await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
   assert.equal((await call('POST', `/hq/api/users/${row.id}/link`, { cookie: (await login('josh@dulcy.io', PW)).cookie, body: { clientRec: A1 } })).status, 403, 'only the owner links');
@@ -428,7 +434,7 @@ test('portal sign-up never sees data until the owner links it; the owner sees th
   assert.equal((await call('POST', `/hq/api/users/${row.id}/link`, { cookie: owner, body: { clientRec: A2 } })).status, 200);
   const linked = (await db.query(`SELECT role, client_rec, client_name, pending FROM hq_users WHERE id=$1`, [row.id])).rows[0];
   assert.deepEqual(linked, { role: 'client', client_rec: A1, client_name: 'Twenty West Media', pending: false });
-  const l = await login('pat@twentywest.com', CPW, PORTAL_HOST);
+  const l = await login('pat@unknown-co.com', CPW, PORTAL_HOST);
   assert.equal(l.r.status, 200);
   assert.equal((await call('GET', '/hq/api/portal/home', { cookie: l.cookie, host: PORTAL_HOST })).body.client, 'Twenty West Media');
   // An owner or member login cannot be "linked" (only portal requests).

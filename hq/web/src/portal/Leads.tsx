@@ -116,6 +116,24 @@ function MeetingList({ rows }: { rows: PipelineLead[] }) {
   );
 }
 
+/** Move a lead by hand (Won, Lost, Not a fit, ...): the same Pipeline Stage the Softr board used. */
+function StagePicker({ id, stage, choices, onDone }: { id: string; stage: string; choices: readonly string[]; onDone: () => void }) {
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const change = async (next: string) => {
+    if (next === stage) return;
+    setBusy(true); setError('');
+    try { await api(`/portal/lead/${encodeURIComponent(id)}/stage`, { body: { stage: next } }); onDone(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <label className="mt-4 block text-sm font-medium text-fg-2">Stage
+      <select className={cx(inputCls, 'mt-1')} value={stage} disabled={busy} onChange={(e) => void change(e.target.value)}>
+        {choices.map((c) => <option key={c} value={c}>{stageLabel(c)}</option>)}
+      </select>
+      {error && <div className="mt-2"><ErrorBox error={error} /></div>}
+    </label>
+  );
+}
+
 export function LeadPage({ id, open }: { id: string; open?: 'feedback' | 'deal' }) {
   const s = useLoad<LeadDetail>(`/portal/lead/${encodeURIComponent(id)}`);
   const [form, setForm] = useState<'feedback' | 'deal' | null>(open ?? null);
@@ -168,6 +186,7 @@ export function LeadPage({ id, open }: { id: string; open?: 'feedback' | 'deal' 
                         {!d.canFeedback && !d.canCloseDeal && <p className="text-sm text-muted">Nothing to add right now.</p>}
                       </div>
                       {d.feedbackDue && <p className="mt-3 text-sm text-muted">The call has happened: 30 seconds of feedback helps us book better calls.</p>}
+                      {d.choices.stage && <StagePicker id={id} stage={d.stage} choices={d.choices.stage} onDone={() => s.load()} />}
                     </Card>
                   )}
             </aside>

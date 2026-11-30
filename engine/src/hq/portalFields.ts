@@ -47,6 +47,8 @@ export const ONB_CLIENT = 'fldNZEHEBArPZSvMZ';
 /** The Softr form choices, word for word. "(Internal) Don't Track This Call" is not offered to clients. */
 export const CALL_STATUS = ['Qualified', 'Unqualified', 'No Show', 'New Date'] as const;
 export const DEAL_TYPES = ['Monthly Retainer', 'One-time Project', 'Pilot / trial', 'Annual contract', 'Pay-per-result', 'Other'] as const;
+/** The Emails "Pipeline Stage" choices a client may set by hand (the Softr pipeline board's columns). */
+export const LEAD_STAGES = ['New Interested', 'In Conversation', 'Booked Meeting', 'Completed Meeting', 'Closed Deal', 'Closed -- Not Moving Forward', 'Lost'] as const;
 export const REVIEW_FEEDBACK = ['Approve Campaign', 'Request Changes'] as const;
 export const REVIEW_CHANGES = ['Copy', 'Lead List', 'Entire Campaign'] as const;
 export const TARGETING_CHOICES = ['✅ Looks good — keep as is', '🔧 Minor tweaks needed', '⚠️ Too broad — narrow it down', '🎯 Too narrow — expand it', '❌ Not aligned — needs replacement', '💬 Needs discussion on next call'] as const;
