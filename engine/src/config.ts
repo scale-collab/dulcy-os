@@ -14,6 +14,15 @@ function num(name: string, fallback: number, env: NodeJS.ProcessEnv = process.en
   if (!Number.isFinite(n)) throw new Error(`${name} must be a number`);
   return n;
 }
+/**
+ * SMTP_PASS as given, except Google's App Password display form ("abcd efgh ijkl mnop") loses its spaces
+ * (Google shows it in groups of 4; the password itself has none). Unset/blank = undefined.
+ */
+function smtpPassword(v: string | undefined): string | undefined {
+  const s = (v ?? '').replace(/^\s+|\s+$/g, '');
+  if (!s) return undefined;
+  return /^[a-z]{4}( [a-z]{4}){3}$/.test(s) ? s.replace(/ /g, '') : s;
+}
 
 /** Where an instant webhook can come from (POST /hooks/<source>, Alex 2026-11-28: agents start on events, not timers). */
 /** The portal's "Book a call" when PORTAL_MEETING_URL is unset: Dulcy's own "talk with Dulcy" Calendly event (outreach-consultation, the one Echo books Dulcy's calls on; Alex: "use the same link"). */
@@ -165,8 +174,17 @@ export interface Config {
    * contact is made per sign-up. Unset = no codes: portal sign-ups are held for Alex (never auto-linked).
    */
   portalCodeLeadId: string;
-  /** The From of code emails: the Close user's connected mailbox (PORTAL_CODE_SENDER, default "Dulcy <scale@dulcy.io>"). */
+  /** The From of code emails (PORTAL_CODE_SENDER; default "Dulcy <SMTP_USER>", or "Dulcy <scale@dulcy.io>" without SMTP_USER). */
   portalCodeSender: string;
+  /**
+   * Portal code emails by plain SMTP (2026-11-30, Alex: "it doesn't need to send through Close"; the first Close
+   * send failed). Used when SMTP_USER and SMTP_PASS are both set; Close (above) is then only the fallback.
+   * Google Workspace: smtp.gmail.com:465 with the mailbox's App Password. SMTP_PASS is a secret: never logged or returned.
+   */
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass?: string;
   /** Close → Airtable Won sync (sales.won_sync) every WON_SYNC_EVERY_MIN (default 30; 0 = off). Needs CLOSE_API_KEY + AIRTABLE_API_KEY. Dry run unless in LIVE_STAGES. */
   wonSyncEveryMin: number;
   /** Sienna: Monday content ideas (SIENNA_IDEAS_HOUR) and Thursday scripts for Friday (SIENNA_PREP_HOUR), ET. */
@@ -529,7 +547,12 @@ export function loadConfig(env = process.env): Config {
     fathomBaseUrl: env.FATHOM_BASE_URL || 'https://api.fathom.ai/external/v1',
     closeApiKey: env.CLOSE_API_KEY || undefined,
     portalCodeLeadId: /^lead_[A-Za-z0-9]+$/.test((env.CLOSE_PORTAL_LEAD_ID ?? '').trim()) ? (env.CLOSE_PORTAL_LEAD_ID ?? '').trim() : '',
-    portalCodeSender: /^[^<>\n]{0,60}<[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>$|^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test((env.PORTAL_CODE_SENDER ?? '').trim()) ? (env.PORTAL_CODE_SENDER ?? '').trim() : 'Dulcy <scale@dulcy.io>',
+    portalCodeSender: /^[^<>\n]{0,60}<[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>$|^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test((env.PORTAL_CODE_SENDER ?? '').trim()) ? (env.PORTAL_CODE_SENDER ?? '').trim()
+      : /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test((env.SMTP_USER ?? '').trim()) ? `Dulcy <${(env.SMTP_USER ?? '').trim()}>` : 'Dulcy <scale@dulcy.io>',
+    smtpHost: (env.SMTP_HOST ?? '').trim() || 'smtp.gmail.com',
+    smtpPort: num('SMTP_PORT', 465, env),
+    smtpUser: (env.SMTP_USER ?? '').trim(),
+    smtpPass: smtpPassword(env.SMTP_PASS),
     wonSyncEveryMin: num('WON_SYNC_EVERY_MIN', 30, env),
     siennaOn: (env.SIENNA || 'off').toLowerCase() === 'on',
     rileyOn: (env.RILEY || 'off').toLowerCase() === 'on',

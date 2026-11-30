@@ -2,15 +2,18 @@
 //   - Portal sign-up (password): the account stays pending until the 6-digit code emailed to that address
 //     is entered. Only then does it try to link itself (portalAutoLink.ts). Google sign-in proves the email.
 //   - "Forgot password": a code to that address, then a new password (Alex no longer sends links by hand).
-//   - Codes go out through Close, from Dulcy's connected mailbox (CloseClient.sendEmail), filed on ONE fixed
-//     Close lead (CLOSE_PORTAL_LEAD_ID), so no lead or contact is made per sign-up.
+//   - Codes go out by plain SMTP (2026-11-30, Alex: "it doesn't need to send through Close"; the first Close send
+//     failed): SMTP_HOST/SMTP_PORT (default smtp.gmail.com:465, TLS), SMTP_USER + SMTP_PASS (a Google Workspace App
+//     Password), From = PORTAL_CODE_SENDER. Without SMTP, Close is the fallback (CloseClient.sendEmail, filed on ONE
+//     fixed Close lead, CLOSE_PORTAL_LEAD_ID). SMTP_PASS is never logged, returned or put in an error.
 //   - Limits: a code works 10 minutes and 5 tries; a new code ends the older one; at most 4 codes per
 //     address per hour (the first + 3 resends) and 20 per network address per 15 minutes; wrong codes count
 //     against the address and the network address like failed logins.
-//   - No Close (or a send that fails): nothing is auto-linked. The sign-up is held for Alex (To-do), and
+//   - No SMTP and no Close (or a send that fails): nothing is auto-linked. The sign-up is held for Alex (To-do), and
 //     "Forgot password" goes to Alex as before.
 // Only the code's sha256 is kept; the code itself is never logged or returned.
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import nodemailer from 'nodemailer';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { createCloseClient } from '../providers/close.js';
@@ -24,16 +27,90 @@ export type CodePurpose = 'verify' | 'reset';
 /** Sends one plain email; true when it went out. */
 export type CodeMailer = (to: string, subject: string, text: string) => Promise<boolean>;
 
-/** The Close mailer, or null when codes are off on this server (no Close key or no CLOSE_PORTAL_LEAD_ID). */
-export function closeCodeMailer(cfg: Pick<Config, 'closeApiKey' | 'portalCodeLeadId' | 'portalCodeSender'>, fetchImpl?: typeof fetch): CodeMailer | null {
-  const close = cfg.portalCodeLeadId ? createCloseClient(cfg.closeApiKey, fetchImpl ?? fetch) : null;
+type MailCfg = Pick<Config, 'closeApiKey' | 'portalCodeLeadId' | 'portalCodeSender' | 'smtpHost' | 'smtpPort' | 'smtpUser' | 'smtpPass'>;
+/** One SMTP message; throws with the server's reason when it is not accepted. Tests pass a fake. */
+export type SmtpSend = (m: { from: string; to: string; subject: string; text: string }) => Promise<void>;
+/** How code emails leave this server: SMTP when set up, else Close, else none. `send` throws with the reason. */
+export interface CodeTransport { via: 'smtp' | 'close'; from: string; send(to: string, subject: string, text: string): Promise<void> }
+
+export const smtpConfigured = (cfg: Pick<Config, 'smtpUser' | 'smtpPass'>) => Boolean(cfg.smtpUser && cfg.smtpPass);
+
+/** The real SMTP sender (nodemailer): port 465 = TLS from the start; any other port must upgrade with STARTTLS. */
+export function nodemailerSend(cfg: Pick<Config, 'smtpHost' | 'smtpPort' | 'smtpUser' | 'smtpPass'>): SmtpSend {
+  const t = nodemailer.createTransport({
+    host: cfg.smtpHost, port: cfg.smtpPort, secure: cfg.smtpPort === 465, requireTLS: cfg.smtpPort !== 465,
+    auth: { user: cfg.smtpUser, pass: cfg.smtpPass ?? '' },
+    connectionTimeout: 15_000, greetingTimeout: 10_000, socketTimeout: 20_000, logger: false, debug: false,
+  });
+  return async (m) => { await t.sendMail({ from: m.from, to: m.to, subject: m.subject, text: m.text }); };
+}
+
+/**
+ * An error as one short line, with the SMTP password (as typed, base64, and inside AUTH PLAIN) taken out.
+ * Every reason that is logged or printed goes through this.
+ */
+export function safeReason(e: unknown, cfg: Pick<Config, 'smtpUser' | 'smtpPass'>): string {
+  const err = e as { message?: unknown; code?: unknown; responseCode?: unknown };
+  let msg = String(err?.message ?? e ?? 'unknown error');
+  const code = err?.code ? String(err.code) : '';
+  if (code && !msg.includes(code)) msg = `${code}: ${msg}`;
+  const pass = cfg.smtpPass ?? '';
+  if (pass) {
+    const b64 = (x: string) => Buffer.from(x, 'utf8').toString('base64');
+    for (const secret of [pass, b64(pass), b64(`\u0000${cfg.smtpUser}\u0000${pass}`), b64(`${cfg.smtpUser}\u0000${pass}`), encodeURIComponent(pass)]) {
+      if (secret) msg = msg.split(secret).join('***');
+    }
+  }
+  return msg.replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+/** The transport for code emails: SMTP (SMTP_USER + SMTP_PASS) first, then Close (CLOSE_API_KEY + CLOSE_PORTAL_LEAD_ID), else null. */
+export function codeTransport(cfg: MailCfg, deps: { fetchImpl?: typeof fetch; smtpSend?: SmtpSend } = {}): CodeTransport | null {
+  if (smtpConfigured(cfg)) {
+    const send = deps.smtpSend ?? nodemailerSend(cfg);
+    return { via: 'smtp', from: cfg.portalCodeSender, send: (to, subject, text) => send({ from: cfg.portalCodeSender, to, subject, text }) };
+  }
+  const close = cfg.portalCodeLeadId ? createCloseClient(cfg.closeApiKey, deps.fetchImpl ?? fetch) : null;
   if (!close) return null;
+  return {
+    via: 'close', from: cfg.portalCodeSender,
+    send: async (to, subject, text) => {
+      const r = await close.sendEmail({ leadId: cfg.portalCodeLeadId, sender: cfg.portalCodeSender, to, subject, text });
+      if (!r.id) throw new Error('Close did not return an email id');
+    },
+  };
+}
+
+/** The code mailer for this server (SMTP, else Close), or null when codes are off. A failed send is logged (no password) and is false. */
+export function portalCodeMailer(cfg: MailCfg, deps: { fetchImpl?: typeof fetch; smtpSend?: SmtpSend } = {}): CodeMailer | null {
+  const t = codeTransport(cfg, deps);
+  if (!t) return null;
   return async (to, subject, text) => {
-    try { return Boolean((await close.sendEmail({ leadId: cfg.portalCodeLeadId, sender: cfg.portalCodeSender, to, subject, text })).id); } catch (e) {
-      console.error(JSON.stringify({ level: 'warn', message: 'portal code email not sent', err: String((e as Error).message ?? e).slice(0, 200) }));
+    try { await t.send(to, subject, text); return true; } catch (e) {
+      console.error(JSON.stringify({ level: 'warn', message: 'portal code email not sent', via: t.via, err: safeReason(e, cfg) }));
       return false;
     }
   };
+}
+
+/** The Close mailer alone (kept for callers that want only Close), or null without CLOSE_PORTAL_LEAD_ID. */
+export function closeCodeMailer(cfg: Pick<Config, 'closeApiKey' | 'portalCodeLeadId' | 'portalCodeSender'>, fetchImpl?: typeof fetch): CodeMailer | null {
+  return portalCodeMailer({ ...cfg, smtpHost: '', smtpPort: 0, smtpUser: '', smtpPass: undefined }, { fetchImpl });
+}
+
+export const TEST_SUBJECT = 'Dulcy portal: test email';
+/** `portal-code-test <email>`: one test email by the configured path. Never throws; the error has no password in it. */
+export async function sendTestEmail(cfg: MailCfg, to: string, deps: { fetchImpl?: typeof fetch; smtpSend?: SmtpSend } = {}): Promise<{ ok: boolean; via: 'smtp' | 'close' | 'none'; from: string; error?: string }> {
+  const email = normEmail(to);
+  if (!/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(email)) return { ok: false, via: 'none', from: cfg.portalCodeSender, error: 'usage: portal-code-test <email address>' };
+  const t = codeTransport(cfg, deps);
+  if (!t) return { ok: false, via: 'none', from: cfg.portalCodeSender, error: 'no way to send: set SMTP_USER and SMTP_PASS (or CLOSE_API_KEY + CLOSE_PORTAL_LEAD_ID) in engine/deploy/.env' };
+  try {
+    await t.send(email, TEST_SUBJECT, `This is a test email from the Dulcy portal (sent by ${t.via === 'smtp' ? 'SMTP' : 'Close'}).\n\nIf you got it, portal sign-up and "Forgot password" codes will arrive the same way.\n\nDulcy`);
+    return { ok: true, via: t.via, from: t.from };
+  } catch (e) {
+    return { ok: false, via: t.via, from: t.from, error: safeReason(e, cfg) };
+  }
 }
 
 const hashCode = (userId: number, code: string) => createHash('sha256').update(`portal-code:${userId}:${code}`).digest('hex');

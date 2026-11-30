@@ -35,7 +35,7 @@ import { PORTAL_SIGNUP_SENT, SIGNUP_SENT, addUser, googleSignUp, listUsers, mana
 import { portalWrite, recentPortalWrites } from './portalWrites.js';
 import { forgotPassword, inviteSoftrUser, linkPortalUser, listSoftrUsers, makeSetupLink, setPasswordWithToken, updateOwnAccount, upsertPortalUser } from './portalAccounts.js';
 import { autoLinkPortalRequest, identifyClient } from './portalAutoLink.js';
-import { accessAllowed, checkCode, closeCodeMailer, markVerified, resetWithCode, sendCode } from './portalVerify.js';
+import { accessAllowed, checkCode, markVerified, portalCodeMailer, resetWithCode, sendCode, type SmtpSend } from './portalVerify.js';
 import { listClientDocs, serveClientDoc, uploadClientDoc } from './clientDocs.js';
 import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk } from './asks.js';
 import { isNeedDay, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
@@ -121,6 +121,8 @@ export interface HqDeps {
   voice?: VoiceProvider;
   /** Urgent phone calls: Twilio's fetch and the call's text to speech (tests pass fakes; nothing goes out from tests). */
   urgent?: UrgentDeps;
+  /** Portal code emails by SMTP (tests pass a fake; nothing goes out from tests). Default: nodemailer when SMTP_USER + SMTP_PASS are set. */
+  smtpSend?: SmtpSend;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -275,8 +277,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   // Batch 4a: read-only Close / Xero / calendar readers for Sales (tests pass fakes).
   const sales: SalesDeps = deps.sales ?? salesDeps(db, cfg, deps.fetchImpl);
   const pushSender: PushSender = deps.pushSender ?? webPushSender();
-  // Portal email codes go out through Close (portalVerify.ts); null = off (sign-ups are held for Alex).
-  const codeMailer = closeCodeMailer(cfg, deps.fetchImpl);
+  // Portal email codes go out by SMTP, else Close (portalVerify.ts); null = off (sign-ups are held for Alex).
+  const codeMailer = portalCodeMailer(cfg, { fetchImpl: deps.fetchImpl, smtpSend: deps.smtpSend });
   const takeModel: TakeModel | null = deps.coleTakeModel !== undefined ? deps.coleTakeModel : defaultTakeModel(cfg);
   const voice: VoiceProvider = deps.voice ?? voiceProvider(cfg, deps.fetchImpl);
   registerHqCaches();
