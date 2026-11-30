@@ -335,6 +335,8 @@ export function startDecisions(db: Db, cfg: Config, signal: AbortSignal): void {
       console.log(JSON.stringify({ level: 'info', message: 'decisions', ...r }));
       publish(['decisions', 'needs', 'today']);
     }
+    // A card was decided or finished (Slack ✅/❌, an action done): the HQ tasks waiting on it move on now (2026-11-30).
+    if (r.decided || r.finished) { const { taskWaitsSoon } = await import('./hq/taskWaits.js'); taskWaitsSoon(db, cfg, at); }
     const p = await repliesTick(db, cfg, at, slack);
     if (p.queued || p.skipped || p.closed) {
       console.log(JSON.stringify({ level: 'info', message: 'replies', ...p }));

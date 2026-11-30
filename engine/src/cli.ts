@@ -168,6 +168,16 @@ async function main() {
       // Every n8n workflow readable by the n8n connector ("Available in MCP" on). Without --yes it only counts.
       const { n8nMcpAll } = await import('./agents/rileyN8n.js');
       console.log(await n8nMcpAll(cfg, { yes: args.includes('--yes') }));
+    } else if (cmd === 'task-waits') {
+      // "Waiting on you" means a real card (2026-11-30): check every agent's tasks against the facts. Without --apply it
+      // only reports what would change; with --apply it moves the tasks, makes the cards and starts the routines.
+      const { syncTaskWaits, taskWaitReport } = await import('./hq/taskWaits.js');
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      const at = cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null;
+      if (!at) console.log('No AIRTABLE_API_KEY: Decisions are not read and no card is made.');
+      const r = await syncTaskWaits({ db, cfg, at, apply: args.includes('--apply') });
+      if (r.apply) { const { settleFires } = await import('./agents/fire.js'); await settleFires(); }
+      console.log(taskWaitReport(r));
     } else if (cmd === 'agent-task') {
       // An agent's own task list in HQ (for Claude sessions such as Riley's runbook): open/update, list, close.
       const [sub, ...rest] = args;

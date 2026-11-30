@@ -11,6 +11,8 @@ import { startTaskListener } from './instant/taskNotify.js';
 import { refreshHookSecrets, startHookSecretRefresh } from './instant/secrets.js';
 import { moneyGoogleWarning } from './hq/auth.js';
 import { startDeployWatch } from './hq/deployNeeded.js';
+import { startTaskWaits } from './hq/taskWaits.js';
+import { createAirtableClient } from './providers/airtable.js';
 
 const cfg = loadConfig();
 const db = createPool(cfg.databaseUrl);
@@ -44,6 +46,9 @@ startAgentFires(db, cfg, stop.signal);
 startTaskListener(cfg.databaseUrl, stop.signal);
 // Deploy needed: every 3 minutes, what GitHub main has that this engine does not (owner's To-do, Today, one push).
 startDeployWatch(db, cfg, stop.signal);
+// "Waiting on you" means a real card (2026-11-30): every 5 minutes (and after each decision) every agent's tasks are
+// checked against the facts: live card, decided card, deploy, no worker (hq/taskWaits.ts).
+startTaskWaits(db, cfg, stop.signal, cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null);
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, async () => {

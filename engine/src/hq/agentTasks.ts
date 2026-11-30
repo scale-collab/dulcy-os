@@ -59,7 +59,18 @@ export interface UpsertAgentTask {
    * them (a done task reopened starts with none). Only real, known steps: never an invented share.
    */
   progress?: { step: number; total: number; label?: string } | null;
+  /**
+   * What a task that is NOT waiting on Alex waits on (2026-11-30, hq/taskWaits.ts): a deploy, the agent, someone
+   * else, or no worker at all, with the words HQ shows instead of the status ("Waiting on deploy"). null clears it;
+   * left out keeps it, except that a status change clears it (a new round of work).
+   */
+  waitingOn?: { kind: WaitKind; label: string; since?: string | Date } | null;
+  /** When the agent says it will be done (its update link's eta_minutes). null clears it; a new round clears it. */
+  etaAt?: string | Date | null;
 }
+/** hq/taskWaits.ts: deploy | agent (back to the agent) | other (a third party, the engine) | no_worker. */
+export const WAIT_KINDS = ['deploy', 'agent', 'other', 'no_worker', 'failed'] as const;
+export type WaitKind = (typeof WAIT_KINDS)[number];
 
 const oneLine = (x: unknown, max: number) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const ymd = (d: string | Date | null | undefined): string | null | undefined => {
@@ -98,17 +109,20 @@ export async function upsertAgentTask(db: Db, t: UpsertAgentTask): Promise<{ id:
   const decision = t.decision === undefined ? undefined : t.decision && /^rec[A-Za-z0-9]{14}$/.test(t.decision) ? t.decision : null;
   let steps: TaskSteps | null | undefined;
   if (t.progress !== undefined) { const c = checkSteps(t.progress); if (c && 'error' in c) return { error: c.error }; steps = c; }
+  if (t.waitingOn && !(WAIT_KINDS as readonly string[]).includes(t.waitingOn.kind)) return { error: `waitingOn must be one of ${WAIT_KINDS.join(', ')}` };
+  const wait = t.waitingOn === undefined ? undefined : t.waitingOn ? { kind: t.waitingOn.kind, label: oneLine(t.waitingOn.label, 80) || t.waitingOn.kind, since: iso(t.waitingOn.since ?? new Date()) ?? new Date().toISOString() } : null;
 
   const old = (await db.query(`SELECT *, to_char(due_date,'YYYY-MM-DD') AS due_ymd FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0];
   if (!old) {
     const status = t.status ?? 'open';
     const r = await db.query(
-      `INSERT INTO hq_agent_tasks (agent, title, due_date, status, client, link, notes, source_key, progress_note, priority, job_kind, job_record, job_input, waiting_until, decision_rec, done_at, done_note, progress_step, progress_total, progress_label)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $4='done' THEN now() END, CASE WHEN $4='done' THEN $9 END, $16, $17, $18)
+      `INSERT INTO hq_agent_tasks (agent, title, due_date, status, client, link, notes, source_key, progress_note, priority, job_kind, job_record, job_input, waiting_until, decision_rec, done_at, done_note, progress_step, progress_total, progress_label, waiting_on, waiting_label, wait_since)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $4='done' THEN now() END, CASE WHEN $4='done' THEN $9 END, $16, $17, $18, $19, $20, $21)
        ON CONFLICT (source_key) DO NOTHING RETURNING id`,
       [agent, title, due ?? null, status, oneLine(t.client, 120), link ?? null, String(t.details ?? '').slice(0, 4000), key, note ?? '', t.priority ?? 'normal',
         job?.kind ?? null, job?.recordId ?? null, job ? JSON.stringify(job.input) : null, iso(t.waitingUntil) ?? null, decision ?? null,
-        steps?.step ?? null, steps?.total ?? null, steps ? steps.label || null : null]);
+        steps?.step ?? null, steps?.total ?? null, steps ? steps.label || null : null,
+        status === 'done' ? null : wait?.kind ?? null, status === 'done' ? null : wait?.label ?? null, status === 'done' ? null : wait?.since ?? null]);
     if (r.rows[0]) { told(agent); return { id: Number(r.rows[0].id), created: true, changed: true, status }; }
     return upsertAgentTask(db, t); // someone else inserted it a moment ago: update that one
   }
@@ -123,7 +137,13 @@ export async function upsertAgentTask(db: Db, t: UpsertAgentTask): Promise<{ id:
   const oldSteps: TaskSteps | null = old.progress_total ? { step: Number(old.progress_step), total: Number(old.progress_total), label: String(old.progress_label ?? '') } : null;
   const nextSteps: TaskSteps | null = steps !== undefined ? steps : reopened ? null : oldSteps;
   const stepsChanged = (nextSteps?.step ?? null) !== (oldSteps?.step ?? null) || (nextSteps?.total ?? null) !== (oldSteps?.total ?? null) || (nextSteps?.label || '') !== (oldSteps?.label || '');
-  const changed = next.title !== old.title || next.status !== old.status || next.note !== String(old.progress_note ?? '') || next.due !== oldDue || (next.link ?? null) !== (old.link ?? null) || stepsChanged;
+  // What it waits on: given = set; not given = kept, unless the status changes (a new round) or it is done.
+  // A "Stalled" flag goes as soon as the agent moves it (a new note or step).
+  const movedAgain = String(old.waiting_label ?? '').startsWith('Stalled') && (next.note !== String(old.progress_note ?? '') || stepsChanged);
+  const nextWait = next.status === 'done' ? null : wait !== undefined ? wait : next.status !== old.status || movedAgain ? null
+    : old.waiting_on ? { kind: old.waiting_on as WaitKind, label: String(old.waiting_label ?? ''), since: old.wait_since ? new Date(old.wait_since).toISOString() : new Date().toISOString() } : null;
+  const waitChanged = (nextWait?.kind ?? null) !== (old.waiting_on ?? null) || (nextWait?.label ?? null) !== (old.waiting_label ?? null);
+  const changed = next.title !== old.title || next.status !== old.status || next.note !== String(old.progress_note ?? '') || next.due !== oldDue || (next.link ?? null) !== (old.link ?? null) || stepsChanged || waitChanged;
   await db.query(
     `UPDATE hq_agent_tasks SET title=$2, status=$3, progress_note=$4, due_date=$5, link=$6,
        client=COALESCE($7, client), priority=COALESCE($8, priority), notes=COALESCE($9, notes),
@@ -134,14 +154,18 @@ export async function upsertAgentTask(db: Db, t: UpsertAgentTask): Promise<{ id:
        done_note=CASE WHEN $3='done' THEN $4 ELSE NULL END,
        updated_at=CASE WHEN $18 THEN now() ELSE updated_at END,
        progress_step=$19, progress_total=$20, progress_label=$21,
-       started_at=CASE WHEN $22 THEN now() ELSE started_at END
+       started_at=CASE WHEN $22 THEN now() ELSE started_at END,
+       waiting_on=$23, waiting_label=$24, wait_since=$25::timestamptz,
+       eta_at=CASE WHEN $26 THEN $27::timestamptz WHEN $22 THEN NULL ELSE eta_at END
      WHERE id=$1`,
     [old.id, next.title, next.status, next.note, next.due, next.link,
       t.client === undefined ? null : oneLine(t.client, 120), t.priority ?? null, t.details === undefined ? null : String(t.details).slice(0, 4000),
       job !== undefined, job?.kind ?? null, job?.recordId ?? null, job ? JSON.stringify(job.input) : null,
       t.waitingUntil !== undefined, iso(t.waitingUntil) ?? null,
       decision !== undefined, decision ?? null, changed,
-      nextSteps?.step ?? null, nextSteps?.total ?? null, nextSteps ? nextSteps.label || null : null, reopened]);
+      nextSteps?.step ?? null, nextSteps?.total ?? null, nextSteps ? nextSteps.label || null : null, reopened,
+      nextWait?.kind ?? null, nextWait?.label ?? null, nextWait?.since ?? null,
+      t.etaAt !== undefined, iso(t.etaAt) ?? null]);
   if (changed) told(agent);
   return { id: Number(old.id), created: false, changed, status: next.status };
 }
@@ -189,6 +213,10 @@ export interface AgentTaskRow {
   /** The task key's prefix ("fixit", "plan", "bounce"): what the estimate compares with. */
   kind: string;
   step: number | null; total: number | null; label: string | null;
+  /** Not waiting on Alex but on something else (a deploy, the agent, no worker): the words HQ shows instead of the status. */
+  waitingOn?: WaitKind | null; waitingLabel?: string | null; waitSince?: string | null;
+  /** The agent's own estimate (ISO), when it gave one. */
+  etaAt?: string | null;
 }
 /** The bar and the estimate line (2026-11-29): from real steps or the stage, and the agent's own history. */
 export interface TaskProgress { progress: ProgressView; eta: EtaView }
@@ -202,6 +230,9 @@ const toRow = (x: any): AgentTaskRow => ({
   jobKind: x.job_kind ?? null, waitingUntil: x.waiting_until ? new Date(x.waiting_until).toISOString() : null, decision: x.decision_rec ?? null, requeues: Number(x.requeues ?? 0),
   started: new Date(x.started_at ?? x.created_at).toISOString(), kind: taskKind(x.source_key),
   step: x.progress_total ? Number(x.progress_step) : null, total: x.progress_total ? Number(x.progress_total) : null, label: x.progress_total ? (x.progress_label ?? '') : null,
+  waitingOn: x.status !== 'done' && x.waiting_on ? x.waiting_on : null, waitingLabel: x.status !== 'done' && x.waiting_on ? String(x.waiting_label || x.waiting_on) : null,
+  waitSince: x.wait_since ? new Date(x.wait_since).toISOString() : null,
+  etaAt: x.eta_at && x.status !== 'done' ? new Date(x.eta_at).toISOString() : null,
 });
 /** A task with its flags, bar and estimate. Pure. */
 export const withProgress = (t: AgentTaskRow, stats: EtaStats, now: Date): AgentTask =>
