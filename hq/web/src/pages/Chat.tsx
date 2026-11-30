@@ -226,8 +226,11 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
       </aside>
 
       {/* Phone (Alex 2026-11-29: the reply box rose as he scrolled to the end): the page's bottom padding is swapped
-          for exactly the bottom bar's height, so at the end of the chat the pinned reply box sits where it always does. */}
-      <div className="-mb-[calc(6.5rem+env(safe-area-inset-bottom))] flex min-h-[calc(100dvh-13rem)] min-w-0 flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:mb-0 md:min-h-[calc(100dvh-6rem)] md:pb-0"
+          for exactly the bottom bar's height, so at the end of the chat the pinned reply box sits where it always does.
+          Phone (Alex 2026-11-30: a new chat had a gap above the agent row and under the reply box): the column cancels the
+          page's top padding and is at least the screen minus the top menu, so the agent row sits under the menu and the
+          reply box sits on the bottom bar even before the first message. */}
+      <div className="-mb-[calc(6.5rem+env(safe-area-inset-bottom))] -mt-5 flex min-h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] min-w-0 flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:mb-0 md:mt-0 md:min-h-[calc(100dvh-6rem)] md:pb-0"
         onDragOver={owner && !readOnly ? (e) => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } } : undefined}
         onDragLeave={owner ? (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); } : undefined}
         onDrop={owner && !readOnly ? (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); setDragging(false); void att.add(e.dataTransfer.files); input.current?.focus(); } : undefined}>
