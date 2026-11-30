@@ -13,6 +13,22 @@ interface Detail {
   status: TeamLine; lastOk: string | null; lastFail: string | null;
   runs: Run[]; decisions: Decision[]; activity: Activity[]; tasks: AgentTask[]; reports: Report[]; work?: AgentWork;
   starts?: Starts;
+  /** Riley only (2026-11-30): "Riley watches n8n errors: last check <time>, N new today". */
+  rileyWatch?: RileyWatch;
+}
+interface RileyWatch { on: boolean; reason: string; lastCheck: string | null; newToday: number; runsToday: number; stale: boolean; staleMinutes: number | null }
+
+/** Riley's n8n error watch: on or not, the last check, new error groups today; red when the check is 30+ minutes late. */
+function RileyWatchLine({ w }: { w: RileyWatch }) {
+  const tone = !w.on ? 'warn' : w.stale ? 'bad' : 'good';
+  const text = !w.on ? `Riley does not watch n8n errors yet: ${w.reason}`
+    : `Riley watches n8n errors: last check ${w.lastCheck ? timeAgo(w.lastCheck) : 'not yet'}, ${w.newToday} new today${w.runsToday ? ` (${w.runsToday} failed run${w.runsToday === 1 ? '' : 's'})` : ''}`;
+  return (
+    <div data-testid="riley-watch" className={cx('mt-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-sm', tone === 'bad' ? 'border-bad-line bg-bad-soft text-fg' : tone === 'warn' ? 'border-warn/40 bg-warn-soft text-fg' : 'border-line bg-sunken text-fg-2')}>
+      <StatusDot tone={tone} />
+      <span className="min-w-0 flex-1 break-words">{text}{w.stale ? ` · late: no check for ${w.staleMinutes} minutes (Riley told you in chat)` : ''}</span>
+    </div>
+  );
 }
 /** A routine start (agents start instantly, 2026-11-28): when, why, and the session it opened. */
 interface Start { id: number; at: string; status: string; reasons: string[]; sessionUrl: string; error: string }
@@ -93,6 +109,7 @@ function AgentDetail({ name }: { name: string }) {
           <span className={cx('inline-flex items-center gap-2 font-medium', tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : 'text-fg-2')}><StatusDot tone={tone} />{cleanLine(d.status.line)}</span>
           <span className="text-xs text-muted">{d.lastOk ? `Last success ${timeAgo(d.lastOk)}` : 'No success yet'}{d.lastFail ? ` · last failure ${timeAgo(d.lastFail)}` : ''}</span>
         </div>
+        {d.rileyWatch && <RileyWatchLine w={d.rileyWatch} />}
       </Card>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">

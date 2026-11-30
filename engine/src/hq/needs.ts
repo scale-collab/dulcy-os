@@ -29,7 +29,8 @@ import type { HqUser } from './auth.js';
 import { OWNER_ONLY, PILES, isAgent, type Pile } from './agents.js';
 import { groupByPile, pendingDecisions, toCard, type DecisionCard, type HqAirtable } from './decisions.js';
 import { askVisible, asksAroundToday, listAsks, quietKeys, type Ask } from './asks.js';
-import { pendingCount } from './users.js';
+import { staffPendingCount } from './users.js';
+import { openPortalAsks, portalAskText, type PortalAsk } from './portalAlerts.js';
 import { listAgentTasks, staleWhy, type AgentTask } from './agentTasks.js';
 import { jobHealth } from './team.js';
 import { addDays, nyDate } from './tasks.js';
@@ -141,6 +142,8 @@ export interface NeedSources {
   decisions: DecisionCard[];
   issues: RileyIssue[];
   signups: number;
+  /** Owner only: client portal requests and new-password asks, one To-do item each (portalAlerts.ts). */
+  portalAsks?: PortalAsk[];
   asks: Ask[];
   /** Keys answered "Not now" (issue:rec…), still quiet. */
   quiet?: Set<string>;
@@ -306,6 +309,19 @@ export function aggregateNeeds(s: NeedSources): NeedItem[] {
       link: { label: 'Ask Atlas', href: chatAsk('Atlas', `What is the plan for ${listNames(names, 5)}? When will each be back on track?`) },
       at: '', rank: RANK.clients, clientFacing: true,
     });
+  }
+
+  // 7b. Client portal asks (owner only, Alex 2026-11-30): one item per request or new-password ask; gone once handled on Users.
+  if (s.owner) {
+    for (const a of s.portalAsks ?? []) {
+      out.push({
+        ...base, key: `portal:${a.kind}:${a.id}`, kind: 'signups', group: 'now', agent: 'HQ', icon: 'userPlus', clientFacing: true,
+        title: portalAskText(a),
+        todo: a.kind === 'request' ? 'Check who they are, then Link (or Deny) in Users. Then copy the "portal is ready" message and send it.' : 'Make a new-password link in Users and send it to them.',
+        why: a.kind === 'request' ? 'A client is waiting to see their results on the portal.' : 'A client cannot sign in to their portal.',
+        action: { label: 'Open Users', href: 'users' }, at: a.at, rank: RANK.clients,
+      });
+    }
   }
 
   // 8. Sign-ups (owner only).
@@ -526,7 +542,7 @@ export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser
   const [decisions, issues, signups, asks, quiet, tasks, health, moneyReports] = await Promise.all([
     pre.decisions ? Promise.resolve(pre.decisions) : at ? soft('Decisions (Airtable)', pendingDecisions(at), []) : Promise.resolve([]),
     pre.issues ? Promise.resolve(owner ? pre.issues : []) : owner && at ? soft("Riley's issues (Airtable)", manualIssues(at), []) : Promise.resolve([]),
-    owner ? pendingCount(db) : Promise.resolve(0),
+    owner ? staffPendingCount(db) : Promise.resolve(0),
     listAsks(db, { limit: 200 }),
     quietKeys(db),
     // A member's to-do reads only Echo's tasks (the inbox is Josh's job); owner-only agents never.
@@ -535,8 +551,9 @@ export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser
     owner ? soft('Ledger reports', urgentMoneyReports(db), []) : Promise.resolve([] as MoneyReport[]),
   ]);
   const [calls, clients, deploy] = await extras;
+  const portalAsks = owner ? await soft('Client portal requests', openPortalAsks(db, at), [] as PortalAsk[]) : [];
   const failed: FailedRuns[] = [...health].map(([agent, h]) => ({ agent, fails: h.openFails }));
-  return { items: aggregateNeeds({ owner, decisions, issues, signups, asks, quiet, tasks, failed, moneyReports, calls, clients, deploy }), errors };
+  return { items: aggregateNeeds({ owner, decisions, issues, signups, portalAsks, asks, quiet, tasks, failed, moneyReports, calls, clients, deploy }), errors };
 }
 
 /** Ledger's urgent reports from the last 3 days (owner only: the caller checks). */

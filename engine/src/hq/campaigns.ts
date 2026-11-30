@@ -30,6 +30,7 @@ import { atlasTake } from './atlasTake.js';
 import { campaignKpis, type CampaignKpis } from './campaignKpi.js';
 import { launchNextBy, nextPlanText, phaseOf, PHASE_HELP, PHASE_LABEL, PHASE_ORDER, type LaunchBy, type Phase } from './campaignStatus.js';
 import { CC } from '../agents/scribe.js';
+import { segLines } from '../leadlist/segFilter.js';
 
 export const CAMPAIGNS_T = 'tblAVAA6uBPaMj28P';
 export const LEAD_LISTS_T = 'tblVOg9BkPOMmnitt';
@@ -625,6 +626,7 @@ export const LLF = {
   ...LF, client: 'fldEujtSLqwdpOyGD', campaigns: 'fldepbn71awSjmZPV', hide: 'fldCc86NCikq5LCVe', added: 'fldDQMHHfYUJrA16S', progress: 'fldaUFUWOLtKIovQE',
   companies: 'fldRLtvugIxH9qun1', verifiedDirect: 'fldf3pl1RYHishCKV', verifiedGeneric: 'fldd5zmRzTjz5bvPy', directVerifier: 'fldlJtYONrHGdyXoh', genericVerifier: 'fldX8cOpx3TcGX2jf',
   contactSource: 'fldwoK7IcKH6NYgVJ', thesis: 'fldg6HZIKqe8c8RtW', leadsWanted: 'fld2G5D1yCPFGFiVF',
+  segRule: 'fldfmIbpySyuXFyhf', segProviders: 'fldkfozG1Mpfgq9mI',
 } as const;
 /** In progress → done. Ready / Uploaded = done (the list is built); Failed = needs a fix; Archived is left out. */
 export const LIST_DONE = new Set(['Ready', 'Uploaded']);
@@ -637,6 +639,9 @@ export interface LeadListRow {
   campaigns: { id: string; name: string }[]; listOnly: boolean; added: string; updated: string; message: string; owner: AgentName;
   /** Round 2: a test list by its name (hidden unless "Show tests"); finished more than 60 days ago; the engine's state. */
   test: boolean; old: boolean; engineStatus: string; running: boolean;
+  /** SEG filter (leadlist/segFilter.ts): the last Verify's line ("SEG filter (...): 312 cut (Custom Mail Server 290, StackCP 22)"),
+   *  else the list's setting not applied yet; '' when SEG Rule is empty / Allow All. */
+  seg: string;
 }
 /** One Lead Lists record → one row (null = left out: hidden or archived). Pure. */
 export function leadListRow(r: AirtableRecord, clients: Map<string, ClientRef>, campaignName: Map<string, string>, now = Date.now()): LeadListRow | null {
@@ -662,7 +667,15 @@ export function leadListRow(r: AirtableRecord, clients: Map<string, ClientRef>, 
     campaigns: camps.map((id) => ({ id, name: campaignName.get(id) ?? '' })), listOnly: camps.length === 0, added: s(f[LLF.added]) || r.createdTime || '', updated,
     message: (s(f[LF.lastError]) || s(f[LF.engineMessage])).replace(/\s+/g, ' ').slice(0, 240), owner: group === 'failed' ? 'Riley' : 'Scout',
     test: isTest(s(f[LF.name]) || s(f[LF.fileName])), old, engineStatus, running: ['Queued', 'Running', 'Waiting'].includes(engineStatus) || /^(running|queued|waiting)$/i.test(processing),
+    seg: segSetting(f[LLF.segRule], f[LLF.segProviders]),
   };
+}
+/** The list's SEG setting in words, before Verify applies it. '' = off. Pure. */
+function segSetting(rule: unknown, providers: unknown): string {
+  const r = s(rule);
+  if (!r || r === 'Allow All') return '';
+  const p = (Array.isArray(providers) ? providers : []).map((x) => s(x)).filter(Boolean);
+  return `SEG Rule: ${r}${p.length ? ` (${p.join(', ')})` : ' (no SEG Providers ticked)'}; applied at Verify and Finalize`;
 }
 const ms = (iso: string) => Date.parse(iso) || 0;
 /** Newest first, as the Airtable Lead List Center ("Newest first"): by the date the list was made. Pure. */
@@ -687,6 +700,9 @@ export async function listLeadLists(at: Pick<HqAirtable, 'list'>, db: Db, opts: 
   const clients = clientIndex(d.ws);
   const activeKeys = new Set([...clients.values()].filter((c) => c.active).map((c) => c.key));
   const rows = d.lists.map((r) => leadListRow(r, clients, d.names)).filter((x): x is LeadListRow => !!x && (!x.clientKey || activeKeys.has(x.clientKey)));
+  // The last SEG filter result wins over the bare setting (it says what was cut). A failed read keeps the setting.
+  const segs = await segLines(db, rows.filter((r) => r.seg).map((r) => r.id)).catch(() => new Map<string, string>());
+  for (const r of rows) r.seg = segs.get(r.id) ?? r.seg;
   const active = [...new Map([...clients.values()].filter((c) => c.active).map((c) => [c.key, c])).values()];
   const client = opts.client && activeKeys.has(opts.client) ? opts.client : '';
   // Round 2 (Alex 2026-11-27): newest first, like the Airtable Lead List Center; tests and lists finished

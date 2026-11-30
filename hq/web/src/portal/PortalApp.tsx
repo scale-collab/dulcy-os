@@ -52,7 +52,8 @@ export default function PortalApp() {
   if (session === undefined) return <Loading what="Opening your portal" />;
   if (!session) {
     if (error) return <NotLinked error={error} onSignOut={async () => { try { await api('/auth/logout', { body: {} }); } catch { /* ok */ } setError(''); go('login'); }} />;
-    return <Auth mode={AUTH.includes(page as AuthMode) ? (page as AuthMode) : 'login'} onIn={() => { go('home'); load(); }} />;
+    // Signed out on a deep link (an old Softr "Review your campaign" link, a bookmark): sign in, then that page.
+    return <Auth mode={AUTH.includes(page as AuthMode) ? (page as AuthMode) : 'login'} onIn={() => { if (AUTH.includes(page as AuthMode)) go('home'); load(); }} />;
   }
   if (AUTH.includes(page as AuthMode)) { go('home'); }
   const signOut = async () => { try { await api('/auth/logout', { body: {} }); } catch { /* signed out anyway */ } setSession(null); go('login'); };

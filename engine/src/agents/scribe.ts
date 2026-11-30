@@ -17,6 +17,7 @@ import { createClaude } from '../providers/claude.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readKnowledge, clientFileFor } from './knowledge.js';
+import { clientDocsFor } from '../hq/clientDocsAgent.js';
 import { EMAILS, EF, val } from './emailsFields.js';
 import { FILTER_CLIENT_FIELDS } from '../airtable/bridge.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
@@ -253,7 +254,9 @@ export const scribeCopyStage: Stage = async (ctx) => {
   if (ctx.dryRun) return { message: `Would write the copy for ${plan.campaign_name} (dry run: Claude not called)` };
   const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const ran = scriptsFor(cfg.knowledgeDir, file?.name ?? row.client) || scriptsFor(cfg.knowledgeDir, row.client);
+  const docs = await clientDocsFor(ctx.db, cfg, at, row.ws_rec);
   const clientBlock = [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer and the plan.',
+    ...(docs ? [`# Documents the client shared with us on the portal (client facts; newest first)\n${docs}`] : []),
     ran ? `# Every script we already ran for THIS client, with results (build on what worked, don't repeat what failed; re-sent copy fatigues)\n${ran}` : '# No past scripts for this client.'].join('\n\n');
   const draft = await ctx.paid({ callKey: `scribe-draft:${row.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Copy, [WRITER, playbook], clientBlock, user, 'high'), dryRunResult: () => ({}) as CopyT });

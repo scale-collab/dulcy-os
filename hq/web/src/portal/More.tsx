@@ -1,7 +1,7 @@
 // v3 (2026-11-26): pages under Home (our past calls, Book a call, all tasks) and the Account sheets
 // (onboarding answers, documents, access & logins, billing, notifications, getting started, profile).
 // Booked meetings and call feedback moved to the Leads tab (Leads.tsx, the "Meetings" chip).
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { Button, Card, cx, Empty, ErrorBox, go, Icon, Markdown, Pill, Progress, SectionHeader } from '../ui';
 import { BackTo, Done, Field, Files, inputCls, money, niceDate, Page, TextArea, Updated, useLoad } from './kit';
@@ -185,6 +185,48 @@ export function Pathway() {
 }
 
 /* ---------- Docs & access ---------- */
+interface Upload { key: string; name: string; kind: string; size: number; by: string; created: string }
+const UPLOAD_TYPES = '.pdf,.docx,.xlsx,.csv,.txt,.md,.png,.jpg,.jpeg,.webp,.gif';
+/** Files the client shares with Dulcy (kept by Dulcy; the team and its agents use them). */
+function Uploads() {
+  const [docs, setDocs] = useState<Upload[] | null>(null);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const load = () => api<{ docs: Upload[] }>('/portal/files').then((x) => setDocs(x.docs)).catch(() => setDocs([]));
+  useEffect(() => { void load(); }, []);
+  const send = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true); setError('');
+    try {
+      for (const f of Array.from(files).slice(0, 10)) {
+        const res = await fetch(`/hq/api/portal/files?name=${encodeURIComponent(f.name)}`, { method: 'POST', credentials: 'same-origin', body: f, headers: { 'content-type': 'application/octet-stream' } });
+        if (!res.ok) { let m = `Upload failed (${res.status})`; try { m = (await res.json()).error ?? m; } catch { /* not JSON */ } throw new Error(m); }
+      }
+      await load();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <SectionHeader title="Share a file with us" icon="paperclip" />
+      <p className="text-sm text-muted">PDF, Word, Excel, CSV, text or images, up to 20 MB each. We keep everything you share.</p>
+      <label className={cx('mt-3 flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong px-4 text-sm font-semibold text-fg hover:bg-hover', busy && 'pointer-events-none opacity-60')}>
+        <Icon name="paperclip" size={16} />{busy ? 'Uploading…' : 'Choose files'}
+        <input type="file" multiple accept={UPLOAD_TYPES} className="sr-only" disabled={busy} onChange={(e) => { void send(e.target.files); e.target.value = ''; }} />
+      </label>
+      {error && <div className="mt-3"><ErrorBox error={error} /></div>}
+      {docs && docs.length > 0 && (
+        <ul className="mt-3 divide-y divide-line">
+          {docs.map((x) => (
+            <li key={x.key} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-sm">
+              <a className="min-w-0 font-medium text-accent-ink [overflow-wrap:anywhere] hover:underline" href={`/hq/api/portal/file/${x.key}`}>{x.name}</a>
+              <span className="text-xs text-muted">{x.by} · {niceDate(x.created)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 export function Documents() {
   const s = useLoad<{ documents: Doc[]; readAt: string }>('/portal/documents');
   const [who, setWho] = useState<'all' | 'dulcy' | 'you'>('all');
@@ -211,7 +253,7 @@ export function Documents() {
                 ))}
               </div>
             )}
-            <p className="text-sm text-muted">To share a file with us, send it to your Dulcy team and we add it here.</p>
+            <Uploads />
             <Updated at={d.readAt} />
           </div>
         );

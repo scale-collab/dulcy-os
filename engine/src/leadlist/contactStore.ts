@@ -7,6 +7,14 @@ import type { Contact, ContactFit } from './contacts.js';
 
 export const CONTACT_COLUMNS = ['Email', 'First Name', 'Last Name', 'Name', 'Title', 'Company', 'Domain', 'LinkedIn URL', 'Country', 'State', 'Tier', 'Cut Reasons', 'Signals', 'Seniority', 'Department', 'Batch'];
 const TABS = { usable: 'Contacts', cut: 'Contacts (Cut)' } as const;
+/** Which tab a contact goes to: a fit cut (tier) or a SEG cut (seg_cut, leadlist/segFilter.ts) = Contacts (Cut). */
+const TAB_WHERE = { usable: `tier <> 'Cut' AND seg_cut IS NULL`, cut: `(tier = 'Cut' OR seg_cut IS NOT NULL)` } as const;
+/** The sheet row of one saved contact; a SEG cut adds "SEG excluded: <provider>" to Cut Reasons. */
+function sheetRow(r: { tier: string; reasons: string[] | null; signals: string[] | null; data: unknown; batch: number; seg_cut: string | null }) {
+  const c = r.data as Contact;
+  const reasons = [...(r.reasons ?? []), ...(r.seg_cut ? [`SEG excluded: ${r.seg_cut}`] : [])];
+  return [c.email, c.first_name, c.last_name, c.name, c.title, c.company_name, c.domain, c.linkedin_url, c.person_country, c.person_state, r.tier, reasons.join(', '), (r.signals ?? []).join(', '), c.seniority, c.department, r.batch];
+}
 
 export async function saveContacts(db: Db, listId: string, batch: number, rows: { c: Contact; fit: ContactFit }[]) {
   const seen = new Set<string>();
@@ -53,13 +61,10 @@ export async function mirrorContacts(db: Db, sheets: SheetsClient, listId: strin
   let written = 0;
   for (const b of batches) {
     for (const [kind, tab] of Object.entries(TABS)) {
-      const cond = kind === 'usable' ? `tier <> 'Cut'` : `tier = 'Cut'`;
+      const cond = TAB_WHERE[kind as keyof typeof TAB_WHERE];
       const before = Number((await db.query(`SELECT COUNT(*)::int AS n FROM lead_contacts WHERE list_id=$1 AND batch < $2 AND ${cond}`, [listId, b])).rows[0].n);
-      const rows = (await db.query(`SELECT tier, reasons, signals, data, batch FROM lead_contacts WHERE list_id=$1 AND batch=$2 AND ${cond} ORDER BY seq`, [listId, b])).rows;
-      await sheets.writeRows(s.sheet_id, tab, 2 + before, rows.map((r) => {
-        const c = r.data as Contact;
-        return [c.email, c.first_name, c.last_name, c.name, c.title, c.company_name, c.domain, c.linkedin_url, c.person_country, c.person_state, r.tier, (r.reasons ?? []).join(', '), (r.signals ?? []).join(', '), c.seniority, c.department, r.batch];
-      }));
+      const rows = (await db.query(`SELECT tier, reasons, signals, data, batch, seg_cut FROM lead_contacts WHERE list_id=$1 AND batch=$2 AND ${cond} ORDER BY seq`, [listId, b])).rows;
+      await sheets.writeRows(s.sheet_id, tab, 2 + before, rows.map(sheetRow));
       written += rows.length;
     }
     await db.query(`UPDATE lead_list_sheets SET mirrored_batches = array_append(mirrored_batches, $2) WHERE list_id=$1 AND kind='contacts'`, [listId, b]);
@@ -76,15 +81,12 @@ export async function rewriteContactTabs(db: Db, sheets: SheetsClient, listId: s
   if (!s) return { usable: 0, cut: 0 };
   const out: Record<string, number> = {};
   for (const [kind, tab] of Object.entries(TABS)) {
-    const cond = kind === 'usable' ? `tier <> 'Cut'` : `tier = 'Cut'`;
-    const rows = (await db.query(`SELECT tier, reasons, signals, data, batch FROM lead_contacts WHERE list_id=$1 AND ${cond} ORDER BY batch, seq`, [listId])).rows;
+    const cond = TAB_WHERE[kind as keyof typeof TAB_WHERE];
+    const rows = (await db.query(`SELECT tier, reasons, signals, data, batch, seg_cut FROM lead_contacts WHERE list_id=$1 AND ${cond} ORDER BY batch, seq`, [listId])).rows;
     await sheets.clearTab(s.sheet_id, tab);
     await sheets.writeRows(s.sheet_id, tab, 1, [CONTACT_COLUMNS]);
     for (let i = 0; i < rows.length; i += 5000) {
-      await sheets.writeRows(s.sheet_id, tab, 2 + i, rows.slice(i, i + 5000).map((r) => {
-        const c = r.data as Contact;
-        return [c.email, c.first_name, c.last_name, c.name, c.title, c.company_name, c.domain, c.linkedin_url, c.person_country, c.person_state, r.tier, (r.reasons ?? []).join(', '), (r.signals ?? []).join(', '), c.seniority, c.department, r.batch];
-      }));
+      await sheets.writeRows(s.sheet_id, tab, 2 + i, rows.slice(i, i + 5000).map(sheetRow));
     }
     out[kind] = rows.length;
   }

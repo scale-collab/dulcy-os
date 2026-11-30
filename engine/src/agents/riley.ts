@@ -225,6 +225,11 @@ export const rileyCollectStage: Stage = async (ctx) => {
   found.push(...await echoProblems(ctx.db, since));
   let n8nNote = '';
   if (cfg.n8nApiKey) { try { found.push(...await n8nProblems(cfg.n8nBaseUrl, cfg.n8nApiKey, since)); } catch (e) { n8nNote = ` (n8n not read: ${(e as Error).message})`; } }
+  // Alex 2026-11-30 ("I never want to see an error in my email first"): each NEW n8n error group is one Riley message in
+  // Alex's HQ chat (rileyAlerts.ts). HQ only, nothing changes anywhere, so a dry run tells him too.
+  const { alertN8nErrors } = await import('./rileyAlerts.js');
+  const told = await alertN8nErrors(ctx.db, found);
+  if (told.messages) n8nNote += ` (told Alex in chat: ${told.fresh} new n8n error group${told.fresh === 1 ? '' : 's'})`;
   if (ctx.dryRun) return { message: `Would log ${found.length} problem(s) to System Issues (dry run)${n8nNote}` };
   if (cfg.n8nApiKey) { try { const e = await enrichOpenN8nIssues(at, cfg.n8nBaseUrl, cfg.n8nApiKey); if (e) n8nNote += ` (${e} open n8n issue(s): run input attached)`; } catch { /* next sweep */ } }
   const r = found.length ? await upsertIssues(at, found) : { opened: [], repeated: 0, openedIds: [] as string[] };

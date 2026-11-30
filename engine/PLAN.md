@@ -11,7 +11,7 @@ Scrape leads → build lead lists → create and top up campaigns, **without the
 - **Retries are unsafe.** The campaign build creates the EmailBison campaign first but saves its ID last, so a retry makes a duplicate. Top-up waits a fixed time instead of checking whether the import finished.
 - **Things get stuck.** One failed contact run blocks the shared contact queue for every list. Four polls have no time limit. Only 2 code paths ever mark a run Failed.
 - **Hidden logic.** 27 hardcoded record IDs change behaviour for specific lists. The contact processor, the contact-decision workflow and the error workflow can't be read ("Workflow not found").
-- **Settings that do nothing.** Exclude SEGs, the catch-all/role/free email policies and the verifier choice are never read. The 80% gate is shown on screen but not enforced.
+- **Settings that do nothing.** The catch-all/role/free email policies and the verifier choice are never read. (Exclude SEGs: the engine's Verify and Finalize applies SEG Rule / SEG Providers since 2026-11-30; the n8n flows still do not.) The 80% gate is shown on screen but not enforced.
 - **No safety on paid calls.** About 100 webhooks have no auth, including ones that spend MillionVerifier, DiscoLike, LeadMagic and OpenAI credits.
 
 ## 3. What the engine is

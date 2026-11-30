@@ -11,11 +11,11 @@
 // checked field by field; the write is logged in hq_portal_writes (who, when, table, record,
 // field IDs, no values). At most 120 writes an hour per login.
 import type { Db } from '../db/pool.js';
-import { val } from '../agents/emailsFields.js';
+import { EF, EMAILS, val } from '../agents/emailsFields.js';
 import type { HqAirtable } from './decisions.js';
 import type { HqUser } from './auth.js';
 import { buildLead, cachedPortalSource, campaignState, findMine, invalidatePortalCache, KEY_RE, onboardingRecord, slice, type Mine } from './portal.js';
-import { CALL_STATUS, CF, CFB, DEAL, DEAL_TYPES, NOTE, ONBOARDING_EDITABLE, REVIEW_CHANGES, REVIEW_FEEDBACK, T, TARGETING_CHOICES, TASK } from './portalFields.js';
+import { CALL_STATUS, CF, LEAD_STAGES, CFB, DEAL, DEAL_TYPES, NOTE, ONBOARDING_EDITABLE, REVIEW_CHANGES, REVIEW_FEEDBACK, T, TARGETING_CHOICES, TASK } from './portalFields.js';
 
 export const MAX_WRITES_PER_HOUR = 120;
 type Out = { status: number; body: unknown };
@@ -128,7 +128,7 @@ export async function portalWrite(at: HqAirtable, db: Db, user: HqUser, sub: str
   if (user.role !== 'client' || !user.clientRec) return bad('The portal is for client logins.', 403);
   const [, word = '', key = '', action = ''] = sub.split('/');
   const route = `${word}${action ? `/${action}` : ''}`;
-  const keyed = ['campaign/review', 'lead/feedback', 'lead/deal', 'task/done'].includes(route);
+  const keyed = ['campaign/review', 'lead/feedback', 'lead/deal', 'lead/stage', 'task/done'].includes(route);
   if (!keyed && !['onboarding', 'notifications/dismiss'].includes(`${word}${key ? `/${key}` : ''}`)) return bad('not found', 404);
   if (keyed && !KEY_RE.test(key)) return bad('not found', 404);
   if (await tooMany(db, user)) return bad('Too many changes in an hour. Try again later.', 429);
@@ -157,6 +157,16 @@ export async function portalWrite(at: HqAirtable, db: Db, user: HqUser, sub: str
     if (r.error) return r.error;
     const id = await at.create(T.closedDeals, r.fields!);
     return done('close_deal', T.closedDeals, id, Object.keys(r.fields!));
+  }
+  if (route === 'lead/stage') {
+    // Move a lead by hand (Alex, 2026-11-30): the same Emails "Pipeline Stage" field the Softr pipeline board used.
+    if (!buildLead(mine, key)) return bad('That lead is not in your portal.', 404);
+    const e = findMine(mine.emails, key)!;
+    const stage = oneOf(b?.stage, LEAD_STAGES);
+    if (!stage) return bad('Pick a stage.');
+    if (val(e.fields[EF.stage]) === stage) return { status: 200, body: { ok: true, changed: 0 } };
+    await at.update(EMAILS, e.id, { [EF.stage]: stage });
+    return done('lead_stage', EMAILS, e.id, [EF.stage], { stage });
   }
   if (route === 'task/done') {
     const t = findMine(mine.tasks, key);

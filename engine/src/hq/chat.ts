@@ -22,6 +22,8 @@ import { ATTACH_TOOL, AGENT_FILE, agentFile, attachToMessage, filesForMessages, 
 import { CARD_TOOLS, cardGuide, runCardTool } from './cardChat.js';
 // Start a campaign plan from chat (Alex 2026-11-30): Ada and Atlas, owner chats only, only when Alex asks.
 import { PLAN_AGENTS, START_PLAN_TOOL, planGuide, runStartPlan } from './chatPlan.js';
+// Agents message Alex in chat (Alex 2026-11-30): unread until he opens the chat.
+import { markThreadRead, unreadByThread } from './agentMessages.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -216,7 +218,7 @@ async function saveMessage(db: Db, m: Omit<SavedMessage, 'id' | 'created'> & { u
  * History as alternating turns (tool calls are not replayed; their results are in the answers). A question
  * with files carries them as content blocks before its text (blocks: from modelBlocks).
  */
-function history(rows: { id?: number; role: string; text: string }[], blocks: Map<number, Anthropic.Beta.BetaContentBlockParam[]> = new Map()): Msg[] {
+function history(rows: { id?: number; role: string; text: string; proactive?: boolean }[], blocks: Map<number, Anthropic.Beta.BetaContentBlockParam[]> = new Map()): Msg[] {
   const out: Msg[] = [];
   const asBlocks = (c: Msg['content']): Anthropic.Beta.BetaContentBlockParam[] => (typeof c === 'string' ? (c ? [{ type: 'text', text: c }] : []) : c as Anthropic.Beta.BetaContentBlockParam[]);
   for (const r of rows) {
@@ -228,6 +230,8 @@ function history(rows: { id?: number; role: string; text: string }[], blocks: Ma
       last.content = typeof last.content === 'string' && typeof content === 'string' ? `${last.content}\n\n${content}` : [...asBlocks(last.content), ...asBlocks(content)];
     } else out.push({ role, content });
   }
+  // A chat the agent started (agentMessages.ts, 2026-11-30): its own first message(s) stay, after a short note.
+  if (out.length && out[0].role !== 'user' && rows.find((r) => r.role === 'assistant')?.proactive) out.unshift({ role: 'user', content: '(No question yet: you messaged the owner first, on your own, in this chat. Your message follows; he answers after it.)' });
   while (out.length && out[0].role !== 'user') out.shift();
   return out;
 }
@@ -288,14 +292,16 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     if (th.agent !== t.agent) throw Object.assign(new Error(`This chat is with ${th.agent}, not ${t.agent}. Open a chat with ${t.agent}.`), { status: 409 });
     // Asking again in a chat brings it back from the archive and makes it the one that opens next.
     await db.query(`UPDATE hq_chat_threads SET archived_at=NULL, opened_at=now(), title=CASE WHEN title='' THEN $2 ELSE title END WHERE id=$1`, [threadId, titleText]);
+    // Answering an agent's own message (agentMessages.ts) reads it.
+    if (th.user_id === user.id && !asked) await markThreadRead(db, user.id, threadId);
   } else {
     threadId = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, parent_id, title) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
       [user.id, t.agent, t.askedBy ?? 'user', t.parentId ?? null, titleText])).rows[0].id);
   }
   const question = await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], ...(t.voice ? { usage: { via: 'voice' } } : {}) });
   await attachToMessage(db, fileIds, threadId, question.id);
-  const past = (await db.query(`SELECT id, role, text FROM (SELECT id, role, text FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY])).rows
-    .map((r) => ({ id: Number(r.id), role: String(r.role), text: String(r.text) }));
+  const past = (await db.query(`SELECT id, role, text, proactive FROM (SELECT id, role, text, proactive FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY])).rows
+    .map((r) => ({ id: Number(r.id), role: String(r.role), text: String(r.text), proactive: r.proactive === true }));
   // Files: those of this question and of the last few questions before it (the newest get the per-turn bound first).
   const fileTurns = user.role === 'owner' && !asked ? past.filter((r) => r.role === 'user').slice(-FILE_TURNS).map((r) => r.id) : [];
   const read = await modelBlocks(db, cfg, fileTurns);
@@ -373,20 +379,27 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
  */
 export async function listThreads(db: Db, user: HqUser, agent?: AgentName, opts: { archived?: boolean; limit?: number } = {}) {
   const r = await db.query(
-    `SELECT t.id, t.user_id, t.agent, t.asked_by, t.parent_id, t.title, t.updated_at, t.opened_at, t.archived_at, (SELECT count(*)::int FROM hq_chat_messages m WHERE m.thread_id=t.id) AS messages
+    `SELECT t.id, t.user_id, t.agent, t.asked_by, t.parent_id, t.title, t.updated_at, t.opened_at, t.archived_at, t.inbox, (SELECT count(*)::int FROM hq_chat_messages m WHERE m.thread_id=t.id) AS messages
      FROM hq_chat_threads t WHERE ($1::text IS NULL OR t.agent=$1) AND ($2 OR t.user_id=$3) AND (CASE WHEN $4 THEN t.archived_at IS NOT NULL ELSE t.archived_at IS NULL END)
      ORDER BY t.updated_at DESC, t.id DESC LIMIT $5`, [agent ?? null, user.role === 'owner', user.id, opts.archived === true, Math.min(200, opts.limit ?? 80)]);
-  return r.rows.filter((x) => canTalkTo(user, x.agent)).map((x) => ({
+  const rows = r.rows.filter((x) => canTalkTo(user, x.agent));
+  // Unread agent messages (agentMessages.ts): only in the person's own chats.
+  const unread = await unreadByThread(db, rows.filter((x) => x.user_id === user.id).map((x) => Number(x.id)));
+  return rows.map((x) => ({
     id: Number(x.id), agent: x.agent, askedBy: x.asked_by, parentId: x.parent_id ? Number(x.parent_id) : null, title: x.title,
     updated: new Date(x.updated_at).toISOString(), opened: x.opened_at ? new Date(x.opened_at).toISOString() : null, archived: !!x.archived_at,
-    mine: x.user_id === user.id, messages: x.messages,
+    mine: x.user_id === user.id, messages: x.messages, unread: unread.get(Number(x.id)) ?? 0, ...(x.inbox ? { inbox: true } : {}),
   }));
 }
 
 /** The chat to open for this person and agent: the one they had open last (not archived). Null = start a new chat. */
 export async function latestThread(db: Db, user: HqUser, agent: AgentName): Promise<number | null> {
   if (!canTalkTo(user, agent)) return null;
-  const r = await db.query(`SELECT id FROM hq_chat_threads WHERE user_id=$1 AND agent=$2 AND asked_by='user' AND archived_at IS NULL ORDER BY opened_at DESC NULLS LAST, updated_at DESC, id DESC LIMIT 1`, [user.id, agent]);
+  // A chat with an unread message from the agent (agentMessages.ts) opens first: the newest of those.
+  const r = await db.query(`SELECT t.id FROM hq_chat_threads t WHERE t.user_id=$1 AND t.agent=$2 AND t.asked_by='user' AND t.archived_at IS NULL
+    ORDER BY (EXISTS (SELECT 1 FROM hq_chat_messages m WHERE m.thread_id=t.id AND m.proactive AND m.read_at IS NULL)) DESC,
+      CASE WHEN EXISTS (SELECT 1 FROM hq_chat_messages m WHERE m.thread_id=t.id AND m.proactive AND m.read_at IS NULL) THEN t.updated_at END DESC NULLS LAST,
+      t.opened_at DESC NULLS LAST, t.updated_at DESC, t.id DESC LIMIT 1`, [user.id, agent]);
   return r.rows[0] ? Number(r.rows[0].id) : null;
 }
 
@@ -402,14 +415,22 @@ export async function readThread(db: Db, user: HqUser, id: number, opts: { open?
   if (!th || (user.role !== 'owner' && th.user_id !== user.id) || !canTalkTo(user, th.agent)) return null;
   // Opening your own chat makes it the one that opens next time.
   if (opts.open && th.user_id === user.id && th.asked_by === 'user') await db.query(`UPDATE hq_chat_threads SET opened_at=now() WHERE id=$1`, [id]);
-  const msgs = (await db.query(`SELECT id, role, author, text, sources, tools, created_at FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id`, [id])).rows;
+  // Opening your own chat reads the agent's own messages in it (agentMessages.ts); they were unread until now.
+  const unreadIds = opts.open && th.user_id === user.id
+    ? new Set((await db.query(`SELECT id FROM hq_chat_messages WHERE thread_id=$1 AND proactive AND read_at IS NULL`, [id])).rows.map((x) => Number(x.id))) : new Set<number>();
+  if (unreadIds.size) await markThreadRead(db, user.id, id);
+  const msgs = (await db.query(`SELECT id, role, author, text, sources, tools, created_at, proactive, kind, link FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id`, [id])).rows;
   // Files are the owner's only (Alex 2026-11-29).
   const files = user.role === 'owner' ? await filesForMessages(db, msgs.map((m) => Number(m.id))) : new Map<number, ChatFile[]>();
   const children = (await db.query(`SELECT id, agent, title FROM hq_chat_threads WHERE parent_id=$1 ORDER BY id`, [id])).rows;
   return {
     id: Number(th.id), agent: th.agent, askedBy: th.asked_by, parentId: th.parent_id ? Number(th.parent_id) : null, title: th.title,
     archived: !!th.archived_at, mine: th.user_id === user.id,
-    messages: msgs.map((m) => ({ id: Number(m.id), role: m.role, author: m.author, text: m.text, sources: m.sources ?? [], tools: m.tools ?? [], created: new Date(m.created_at).toISOString(), files: files.get(Number(m.id)) ?? [] })),
+    messages: msgs.map((m) => ({
+      id: Number(m.id), role: m.role, author: m.author, text: m.text, sources: m.sources ?? [], tools: m.tools ?? [], created: new Date(m.created_at).toISOString(), files: files.get(Number(m.id)) ?? [],
+      // An agent's own message (not an answer): its kind, the HQ route it is about, and whether it was new when opened.
+      ...(m.proactive ? { proactive: true, kind: m.kind ?? 'update', ...(m.link ? { link: m.link } : {}), ...(unreadIds.has(Number(m.id)) ? { unread: true } : {}) } : {}),
+    })),
     children: children.map((c) => ({ id: Number(c.id), agent: c.agent, title: c.title })),
   };
 }

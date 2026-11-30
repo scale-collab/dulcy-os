@@ -37,11 +37,13 @@ const ago = (d: number) => new Date(Date.now() - d * DAY).toISOString();
 let tables: Record<string, Record<string, Record<string, unknown>>>;
 let writes: unknown[];
 let asked: { table: string; fields: string[] }[];
+// Airtable Portal Users (tbl8VWzIsWJYJfLUA): every client login made is added there (2026-11-30, hqPortalSwitch.test.ts covers it); kept apart here.
+const PU_T = 'tbl8VWzIsWJYJfLUA';
 const at = {
-  async list(table: string, _formula: string, fields: string[] = []) { asked.push({ table, fields }); return Object.entries(tables[table] ?? {}).map(([id, f]) => ({ id, fields: { ...f }, createdTime: '2026-11-25T10:00:00.000Z' })); },
+  async list(table: string, _formula: string, fields: string[] = []) { if (table !== PU_T) asked.push({ table, fields }); return Object.entries(tables[table] ?? {}).map(([id, f]) => ({ id, fields: { ...f }, createdTime: '2026-11-25T10:00:00.000Z' })); },
   async get(table: string, id: string) { const f = tables[table]?.[id]; return f ? { id, fields: { ...f } } : null; },
-  async create(table: string, fields: Record<string, unknown>) { writes.push({ table, fields }); return rec('New'); },
-  async update(table: string, id: string, fields: Record<string, unknown>) { writes.push({ table, id, fields }); },
+  async create(table: string, fields: Record<string, unknown>) { if (table !== PU_T) writes.push({ table, fields }); return rec('New'); },
+  async update(table: string, id: string, fields: Record<string, unknown>) { if (table !== PU_T) writes.push({ table, id, fields }); },
 };
 
 const SECRET = { draft: 'SECRET DRAFT from Echo', reason: 'AI REASONING about the prospect', note: 'INTERNAL NOTE for Josh' };
@@ -284,7 +286,7 @@ function samples(source: string): string[] {
   while (outs.some((o) => opt.test(o))) outs = outs.flatMap((o) => { const m = opt.exec(o); return m ? [o.replace(m[0], ''), o.replace(m[0], m[1])] : [o]; });
   const alt = /\(([A-Za-z-]+(?:\|[A-Za-z-]+)+)\)/;
   while (outs.some((o) => alt.test(o))) outs = outs.flatMap((o) => { const m = alt.exec(o); return m ? m[1].split('|').map((w) => o.replace(m[0], w)) : [o]; });
-  const filled = outs.map((o) => o.replace(/\(rec\[A-Za-z0-9\]\{14\}\)/g, 'recAAAAAAAAAAAAAA').replace(/\(\\d(?:\{\d+,\d+\}|\+)\)/g, '1').replace(/\(\[A-Za-z\]\+\)/g, 'Ada').replace(/\\\//g, '/'));
+  const filled = outs.map((o) => o.replace(/\(rec\[A-Za-z0-9\]\{14\}\)/g, 'recAAAAAAAAAAAAAA').replace(/\(\\d(?:\{\d+,\d+\}|\+)\)/g, '1').replace(/\(\[A-Za-z\]\+\)/g, 'Ada').replace(/\(\[A-Za-z0-9_-\]\{12\}\)/g, 'AbCdEf123_-x').replace(/\\\//g, '/'));
   const re = new RegExp(source);
   for (const f of filled) assert.ok(re.test(f) && !/[\\()[\]{}|?*+^$]/.test(f), `no sample path for route /${source}/ (got ${f}): teach samples() this pattern`);
   return filled;

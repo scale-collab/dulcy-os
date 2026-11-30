@@ -547,7 +547,8 @@ test('reports: Slack mrkdwn → markdown, summary, the SLACK_REPORTS switch', ()
   assert.equal(slackReports({ slackReportsOn: true }), true);
   assert.equal(slackReports({ slackReportsOn: false }), false);
   assert.equal(slackReports({ slackReportsOn: false }, true), true, 'urgent always goes to Slack');
-  assert.equal(loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x' } as NodeJS.ProcessEnv).slackReportsOn, true, 'on by default');
+  assert.equal(loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x' } as NodeJS.ProcessEnv).slackReportsOn, false, 'off by default since 2026-11-30 (HQ covers the reports)');
+  assert.equal(loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', SLACK_REPORTS: 'on' } as NodeJS.ProcessEnv).slackReportsOn, true);
   assert.equal(loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', SLACK_REPORTS: 'off', SLACK_DECISIONS: 'off' } as NodeJS.ProcessEnv).slackDecisionsOn, false);
 });
 

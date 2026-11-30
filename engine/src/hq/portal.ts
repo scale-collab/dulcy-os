@@ -28,7 +28,7 @@ import type { HqAirtable } from './decisions.js';
 import type { HqUser } from './auth.js';
 import {
   CF, CFB, CX2, DEAL, DOC, EAO, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONB_CLIENT, PERIODS, T, TASK, WS_LOGINS,
-  CALL_STATUS, DEAL_TYPES, REVIEW_CHANGES, REVIEW_FEEDBACK, TARGETING_CHOICES,
+  CALL_STATUS, DEAL_TYPES, LEAD_STAGES, REVIEW_CHANGES, REVIEW_FEEDBACK, TARGETING_CHOICES,
 } from './portalFields.js';
 
 export const PORTAL_CACHE_MS = 60_000;
@@ -634,7 +634,7 @@ export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: Hq
     case 'campaign': { const d = await campaignDetail(at, mine, key); return d ? ok(d) : gone; }
     case 'calendar': return ok({ events: buildCalendar(mine), readAt: src.readAt });
     case 'pipeline': return ok({ ...buildPipeline(mine), readAt: src.readAt });
-    case 'lead': { const l = buildLead(mine, key); return l ? ok({ ...l, choices: { status: CALL_STATUS, deal: DEAL_TYPES } }) : gone; }
+    case 'lead': { const l = buildLead(mine, key); return l ? ok({ ...l, choices: { status: CALL_STATUS, deal: DEAL_TYPES, stage: LEAD_STAGES } }) : gone; }
     case 'feedback': return ok({ ...buildFeedback(mine), readAt: src.readAt });
     case 'tasks': return ok({ tasks: buildTasks(mine), readAt: src.readAt });
     case 'documents': return ok({ documents: buildDocuments(mine), readAt: src.readAt });

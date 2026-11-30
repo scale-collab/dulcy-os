@@ -15,7 +15,7 @@ import { createBisonClient } from '../providers/emailbison.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { logActivity } from '../activity.js';
-import { alert } from '../log.js';
+import { alert, alertUrl } from '../log.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { trackClose, trackTask } from '../hq/agentTasks.js';
 
@@ -259,7 +259,7 @@ export const accountHealthStage: Stage = async (ctx) => {
       title: `Account health: ${out.rested.length} rested, ${out.recovered.length} recovered, ${out.replace.length} to replace${nFailed ? `, ${nFailed} could not be processed (Riley)` : ''}`,
       body: lines.slice(1).join('\n'), urgent: nFailed > 0, jobId: ctx.job.id, dedupeKey: `account-health:${ctx.job.id}`,
     });
-    if (slackReports(cfg)) await alert(cfg.slackWebhookUrl, lines.join('\n'));
+    if (slackReports(cfg)) await alert(alertUrl(cfg), lines.join('\n'));
   }
   return {
     ...out, dryRun: ctx.dryRun,

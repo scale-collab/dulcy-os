@@ -117,7 +117,11 @@ beforeEach(async () => {
   owner = { id: Number((await db.query(`SELECT id FROM hq_users WHERE email=$1`, [OWNER])).rows[0].id) };
   member = { id: Number((await db.query(`SELECT id FROM hq_users WHERE email=$1`, [MEMBER])).rows[0].id) };
 });
-const bothDevices = async () => { await saveSubscription(db, owner, browserSub(APPLE), IPHONE); await saveSubscription(db, member, browserSub(FCM), 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36'); };
+const bothDevices = async () => {
+  await saveSubscription(db, owner, browserSub(APPLE), IPHONE); await saveSubscription(db, member, browserSub(FCM), 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36');
+  // These tests are about who may get what and the limits: every switch on for both (the role defaults have their own test, hqAgentMessages).
+  await db.query(`UPDATE hq_push_settings SET on_decision=true, on_agent=true, on_urgent=true, on_good=true, on_step=true, on_reply=true, on_client=true, on_error=true, on_deploy=true`);
+};
 const logRows = async (userId: number) => (await db.query(`SELECT type, dedupe_key, status, url FROM hq_push_log WHERE user_id=$1 ORDER BY id`, [userId])).rows;
 
 // ---------- pure ----------
@@ -215,7 +219,7 @@ test('subscribe, settings, devices, unsubscribe and the test push (per person)',
   const s2 = await call('POST', '/hq/api/push/subscribe', { cookie, body: sub, ua: IPHONE });
   assert.equal(s2.body.id, s1.body.id, 'the same device again is the same row'); assert.equal(s2.body.created, false);
   const g = await call('GET', '/hq/api/push/settings', { cookie });
-  assert.deepEqual(g.body.settings, { decision: true, agent: true, urgent: true, good: true, step: true }, 'all five on by default');
+  assert.deepEqual(g.body.settings, { decision: true, agent: true, client: true, error: true, urgent: true, deploy: true, good: true, step: true, reply: false }, 'the owner: everything but replies by default (2026-11-30)');
   assert.equal(g.body.devices.length, 1); assert.equal(g.body.devices[0].label, 'iPhone');
   assert.equal(JSON.stringify(g.body).includes(sub.keys.auth), false, 'device secrets are never sent back');
   const put = await call('PUT', '/hq/api/push/settings', { cookie, body: { good: false } });
@@ -348,7 +352,7 @@ test('watch loop: nothing read without a device; the first run records, later ru
   assert.equal(r.queued, 3, 'reply → owner and member; money → owner');
   const mem = sent.filter((x) => x.endpoint === FCM), own = sent.filter((x) => x.endpoint === APPLE);
   assert.equal(mem.length, 1); assert.equal(mem[0].payload.title, 'Echo: Reply to Sam'); assert.equal(mem[0].payload.url, '#/decisions/recNEWREPLYAAAAAA');
-  assert.equal(own.length, 1); assert.equal(own[0].payload.title, '2 new decisions');
+  assert.equal(own.length, 1); assert.equal(own[0].payload.title, '2 new in HQ', 'a reply card and a money card are two kinds since 2026-11-30');
   // The same cards next time: nothing new.
   sent = [];
   r = await pushTick(db, c, { at: at as any, sender }, plus(242_000));

@@ -8,6 +8,8 @@
 //     looking at that same conversation in a visible tab, or in a voice call with that agent (any tab, shown
 //     or not)? Then no push. Every other push (decisions, asks, tasks, step updates, urgent, good news) is
 //     unaffected. Owner and members alike, each for themselves.
+//   • Every visible HQ tab reports too, with or without a chat (2026-11-30): inHq() says the person is in HQ, so an
+//     agent's own message in chat (agentMessages.ts) is not pushed to the phone; the Chat badge shows it.
 import { agentByName } from './agents.js';
 
 export const PRESENCE_LIMITS = {
@@ -50,7 +52,10 @@ const sweep = (tabs: Map<string, TabPresence>, now: number) => {
   for (const [k, t] of tabs) if (now - t.at > PRESENCE_LIMITS.ttlMs) tabs.delete(k);
 };
 
-/** Keep one tab's report. A tab with nothing to report (no chat, no call) is dropped. Returns the error text, or null. */
+/**
+ * Keep one tab's report. A hidden tab with nothing to report (no chat, no call) is dropped. A visible tab is kept
+ * with no views too (Alex 2026-11-30: no agent-message push while he is in HQ; inHq() asks). Returns the error text, or null.
+ */
 export function reportPresence(userId: number, body: unknown, now = Date.now()): string | null {
   const p = parsePresence(body);
   if (typeof p === 'string') return p;
@@ -58,13 +63,24 @@ export function reportPresence(userId: number, body: unknown, now = Date.now()):
   if (!tabs) { tabs = new Map(); byUser.set(userId, tabs); }
   sweep(tabs, now);
   tabs.delete(p.tab);
-  if (p.views.length) {
+  if (p.views.length || p.visible) {
     tabs.set(p.tab, { visible: p.visible, views: p.views, at: now });
     // Oldest report first in a Map (we delete before set): drop the oldest past the limit.
     while (tabs.size > PRESENCE_LIMITS.maxTabs) tabs.delete(tabs.keys().next().value as string);
   }
   if (!tabs.size) byUser.delete(userId);
   return null;
+}
+
+/**
+ * Is this person in HQ right now: an HQ tab they are looking at (visible) reported in the last 45 s? (Agent messages
+ * in chat are not pushed then: the Chat badge shows them. Alex 2026-11-30.)
+ */
+export function inHq(userId: number, now = Date.now()): boolean {
+  const tabs = byUser.get(userId);
+  if (!tabs) return false;
+  for (const t of tabs.values()) if (t.visible && now - t.at <= PRESENCE_LIMITS.ttlMs) return true;
+  return false;
 }
 
 /**

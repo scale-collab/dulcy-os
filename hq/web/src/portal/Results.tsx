@@ -166,9 +166,8 @@ export function DirectMail({ session }: { session: Session }) {
     <div>
       <BackTo tab="home" />
       <h1 className="mb-6 text-[26px] font-bold leading-tight tracking-tight text-fg sm:text-[28px]">Direct mail results</h1>
-      {session.channels.directMail
-        ? <Card><Empty icon="mail" title="Direct mail numbers are not in your portal yet" sub="Ask your Dulcy team for the latest direct mail report." /></Card>
-        : <NotActive channel="Direct mail" icon="mail" />}
+      {/* As in Softr (Alex, 2026-11-30): direct mail is "Coming soon" for every client. */}
+      <Card><Empty icon="mail" title="Coming soon" sub={session.channels.directMail ? 'Direct mail results will show here. For now, ask your Dulcy team for the latest report.' : 'Direct mail results will show here once the channel is live.'} /></Card>
     </div>
   );
 }

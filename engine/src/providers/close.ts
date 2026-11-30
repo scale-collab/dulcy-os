@@ -67,6 +67,11 @@ export interface CloseClient {
   statusChangesPage(sinceIso: string, skip: number, limit?: number): Promise<{ changes: CloseStatusChange[]; hasMore: boolean }>;
   /** 2026-11-30 (the daily sales history top-up): ONE page of opportunities updated since an ISO time, oldest change first. Read only. */
   opportunitiesUpdatedPage(updatedGteIso: string, skip: number, limit?: number): Promise<{ opps: CloseOpportunity[]; hasMore: boolean }>;
+  /**
+   * WRITE (2026-11-30, portal email codes only): send one plain email from the Close user's connected mailbox
+   * (POST activity/email/, status "outbox"). Close files every email on a lead: the caller passes one fixed lead.
+   */
+  sendEmail(e: { leadId: string; sender: string; to: string; subject: string; text: string }): Promise<{ id: string }>;
 }
 
 const str = (v: unknown) => (v === undefined || v === null ? '' : String(v)).trim();
@@ -144,7 +149,7 @@ export function toActivity(a: any): CloseActivity {
 export function createCloseClient(apiKey: string | undefined, f: typeof fetch = fetch, base = CLOSE_API): CloseClient | null {
   if (!apiKey) return null;
   const auth = `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
-  async function get(path: string, params: Record<string, string | number>, method: 'GET' | 'PUT' = 'GET', body?: unknown): Promise<any> {
+  async function get(path: string, params: Record<string, string | number>, method: 'GET' | 'PUT' | 'POST' = 'GET', body?: unknown): Promise<any> {
     const q = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
     let res: Response;
     const headers: Record<string, string> = { authorization: auth, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) };
@@ -156,6 +161,11 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
     return res.json();
   }
   return {
+    async sendEmail(e) {
+      if (!leadOk(e.leadId)) throw new PermanentError('Close sendEmail: not a lead id');
+      const j = await get('activity/email/', {}, 'POST', { lead_id: e.leadId, direction: 'outgoing', status: 'outbox', sender: e.sender, to: [e.to], subject: e.subject, body_text: e.text });
+      return { id: str(j?.id) };
+    },
     async opportunities(opts = {}) {
       const out: CloseOpportunity[] = [];
       const maxPages = Math.min(5, Math.max(1, opts.maxPages ?? 3));

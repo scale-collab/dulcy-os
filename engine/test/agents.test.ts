@@ -187,7 +187,7 @@ beforeEach(async () => {
 });
 function cfg(stage: string): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
-    dryRun: false, liveStages: [stage], knowledgeDir: REPO, anthropicApiKey: 'sk-test', anthropicBaseUrl: `${base}/c`, slackBotToken: 'xoxb', slackBaseUrl: `${base}/s`,
+    dryRun: false, liveStages: [stage], knowledgeDir: REPO, anthropicApiKey: 'sk-test', anthropicBaseUrl: `${base}/c`, slackBotToken: 'xoxb', slackBaseUrl: `${base}/s`, slackReportsOn: true,
     airtableApiKey: 'at', airtableBaseUrl: `${base}/a`, fathomApiKey: 'fk', fathomBaseUrl: `${base}/f` };
 }
 async function run(kind: string) {

@@ -33,7 +33,7 @@ const slack = {
 let botReacts: string[];
 
 function cfg(over: Partial<Config> = {}): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, dryRun: true, liveStages: [], airtableApiKey: undefined, ...over };
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, dryRun: true, liveStages: [], airtableApiKey: undefined, slackDecisionsOn: true, ...over };
 }
 async function settle(conf: Config) { for (let i = 0; i < 10; i++) await runOnce(db, conf); }
 const reply = (over: Record<string, unknown> = {}) => ({

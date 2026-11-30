@@ -55,7 +55,7 @@ export interface FeedbackGiven { key: string; status: string; rating: number; co
 export interface LeadDetail {
   key: string; name: string; company: string; email: string; campaign: string; message: string; date: string; stage: string; bookedOn: string;
   feedback: FeedbackGiven[]; deal: { value: number; day: string; type: string; why: string } | null;
-  canFeedback: boolean; feedbackDue: boolean; canCloseDeal: boolean; choices: { status: readonly string[]; deal: readonly string[] };
+  canFeedback: boolean; feedbackDue: boolean; canCloseDeal: boolean; choices: { status: readonly string[]; deal: readonly string[]; stage?: readonly string[] };
 }
 export interface Lead { key: string; name: string; company: string; email: string; message: string; date: string; status: 'booked' | 'sent'; bookedOn: string }
 export interface Meeting { key: string; name: string; company: string; bookedOn: string }

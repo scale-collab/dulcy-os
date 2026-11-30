@@ -120,6 +120,27 @@ CREATE TABLE IF NOT EXISTS lead_contacts (
   PRIMARY KEY (list_id, email)
 );
 CREATE INDEX IF NOT EXISTS lead_contacts_batch ON lead_contacts (list_id, batch, seq);
+-- SEG filter (Alex 2026-11-30; leadlist/segFilter.ts): the contact's mail system (SEG Providers words, '' = unknown)
+-- and, when the list's SEG Rule cut it, the provider it was cut for. A SEG cut is kept apart from the fit tier, so
+-- changing SEG Rule back puts the contact back as it was. Contacts (Cut) shows it as "SEG excluded: <provider>".
+ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS mail_provider TEXT;
+ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS seg_cut TEXT;
+-- MX answers per domain (ok / none only; a failed lookup is asked again). Shared by every list.
+CREATE TABLE IF NOT EXISTS mx_cache (
+  domain      TEXT PRIMARY KEY,
+  mx          TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL CHECK (status IN ('ok','none')),
+  checked_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The last SEG filter of each list (rule, providers, counts and the one-line summary HQ and Airtable show).
+CREATE TABLE IF NOT EXISTS lead_list_seg (
+  list_id     TEXT PRIMARY KEY,
+  rule        TEXT NOT NULL DEFAULT '',
+  providers   JSONB NOT NULL DEFAULT '[]',
+  report      JSONB NOT NULL,
+  line        TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- Which companies were already searched for contacts (a re-run only searches new ones).
 CREATE TABLE IF NOT EXISTS lead_contact_domains (
   list_id     TEXT NOT NULL,
@@ -614,6 +635,50 @@ CREATE TABLE IF NOT EXISTS hq_portal_writes (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_portal_writes_at ON hq_portal_writes (created_at DESC);
+-- Portal email codes (2026-11-30): a portal sign-up proves its email with a 6-digit code (sent through
+-- Close from Dulcy's mailbox) before it can link itself; "Forgot password" uses a code too. Only the
+-- code's sha256 is kept; 10 minutes, 5 tries, a new code ends the older one.
+ALTER TABLE hq_users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS hq_portal_codes (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  purpose     TEXT NOT NULL,                    -- 'verify' | 'reset'
+  code_hash   TEXT NOT NULL,
+  sent        BOOLEAN NOT NULL DEFAULT false,
+  tries       INT NOT NULL DEFAULT 0,
+  expires_at  TIMESTAMPTZ NOT NULL,
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_portal_codes_user ON hq_portal_codes (user_id, purpose, created_at DESC);
+-- Who opened Access & logins (credentials), and when: one row per view (no values).
+CREATE TABLE IF NOT EXISTS hq_portal_views (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     INT REFERENCES hq_users(id) ON DELETE SET NULL,
+  user_email  TEXT NOT NULL,
+  client_rec  TEXT NOT NULL,
+  what        TEXT NOT NULL,
+  ip          TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_portal_views_at ON hq_portal_views (created_at DESC);
+-- Documents a client uploads from the portal (2026-11-30): kept per client (main Workspace IDs record),
+-- bytes on the HQ server (HQ_CHAT_FILES_DIR/client-docs), never deleted by HQ. pub_key = the portal's handle.
+CREATE TABLE IF NOT EXISTS hq_client_docs (
+  id           BIGSERIAL PRIMARY KEY,
+  client_rec   TEXT NOT NULL,
+  user_id      INT REFERENCES hq_users(id) ON DELETE SET NULL,
+  uploader     TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  mime         TEXT NOT NULL,                 -- from the content sniff, never from the browser
+  kind         TEXT NOT NULL,
+  size         INTEGER NOT NULL,
+  sha256       TEXT NOT NULL,
+  storage_key  TEXT NOT NULL UNIQUE,
+  pub_key      TEXT NOT NULL UNIQUE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_client_docs_client ON hq_client_docs (client_rec, id DESC);
 
 -- Batch 4b (2026-11-27): chat like Slack. Several chats per agent; HQ opens the one you had open
 -- last (opened_at); old chats can be archived (hidden, restorable). Additive and idempotent: every
@@ -1268,3 +1333,61 @@ CREATE TABLE IF NOT EXISTS hq_auto_spintax (
   job_id        BIGINT,
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Agents message Alex in chat (Alex 2026-11-30: "Decisions are for bigger things. Chat for everything else: agents'
+-- questions, updates."). hq/agentMessages.ts agentMessage(): an agent appends a message to its chat with a person
+-- (its "inbox" thread, or a new one), unread until that person opens the chat. At most one phone push per agent per
+-- 10 minutes ("Cole: 3 new"), none while the person is in HQ, none in quiet hours (held until they end).
+ALTER TABLE hq_chat_threads ADD COLUMN IF NOT EXISTS inbox BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS proactive BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS kind TEXT;            -- question | update | needs_you
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS link TEXT;            -- the HQ route the message is about
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ;  -- proactive messages: when the person opened the chat
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS dedupe_key TEXT;      -- the same key is posted once, ever
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS push_kind TEXT;       -- the Notifications switch it belongs to
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS push_state TEXT;      -- pending | pushed | present | read | off
+CREATE UNIQUE INDEX IF NOT EXISTS hq_chat_messages_dedupe ON hq_chat_messages (dedupe_key) WHERE dedupe_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hq_chat_messages_unread ON hq_chat_messages (thread_id) WHERE proactive AND read_at IS NULL;
+CREATE INDEX IF NOT EXISTS hq_chat_messages_push ON hq_chat_messages (push_state) WHERE push_state = 'pending';
+-- The last agent-message push per person and agent (the 10-minute window).
+CREATE TABLE IF NOT EXISTS hq_agent_msg_push (
+  user_id      INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  agent        TEXT NOT NULL,
+  last_push_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (user_id, agent)
+);
+
+-- Notification settings per person (Alex 2026-11-30): more kinds, and defaults by role (owner: everything except
+-- replies; member: replies only). NULL = the role's default. Member rows made before this get their defaults once.
+ALTER TABLE hq_push_settings ALTER COLUMN on_decision DROP NOT NULL, ALTER COLUMN on_decision DROP DEFAULT,
+  ALTER COLUMN on_agent DROP NOT NULL, ALTER COLUMN on_agent DROP DEFAULT,
+  ALTER COLUMN on_urgent DROP NOT NULL, ALTER COLUMN on_urgent DROP DEFAULT,
+  ALTER COLUMN on_good DROP NOT NULL, ALTER COLUMN on_good DROP DEFAULT,
+  ALTER COLUMN on_step DROP NOT NULL, ALTER COLUMN on_step DROP DEFAULT;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_reply BOOLEAN;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_client BOOLEAN;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_error BOOLEAN;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS on_deploy BOOLEAN;
+-- Desktop notifications for new replies in the Inbox (the browser's own, on a computer): NULL = the role's default.
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS desktop_replies BOOLEAN;
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS defaults_v INT NOT NULL DEFAULT 0;
+ALTER TABLE hq_push_settings ALTER COLUMN defaults_v SET DEFAULT 2;
+UPDATE hq_push_settings s SET on_decision=NULL, on_agent=NULL, on_urgent=NULL, on_good=NULL, on_step=NULL, defaults_v=2
+  FROM hq_users u WHERE u.id=s.user_id AND u.role='member' AND s.defaults_v < 2;
+UPDATE hq_push_settings SET defaults_v=2 WHERE defaults_v < 2;
+
+-- Riley watches n8n errors (Alex 2026-11-30: "I never want to see an error in my email first"). One row per error
+-- group (workflow + error text). The first time a group is seen (or again after a quiet day) Riley tells Alex in chat.
+CREATE TABLE IF NOT EXISTS hq_riley_n8n_groups (
+  key          TEXT PRIMARY KEY,
+  workflow     TEXT NOT NULL,
+  cause        TEXT NOT NULL,
+  needs_alex   BOOLEAN NOT NULL DEFAULT false,
+  runs         INT NOT NULL DEFAULT 0,
+  first_at     TIMESTAMPTZ NOT NULL,
+  last_at      TIMESTAMPTZ NOT NULL,
+  alerted_at   TIMESTAMPTZ,
+  alerts       INT NOT NULL DEFAULT 0,
+  message_id   BIGINT
+);
+CREATE INDEX IF NOT EXISTS hq_riley_n8n_groups_alerted ON hq_riley_n8n_groups (alerted_at DESC);

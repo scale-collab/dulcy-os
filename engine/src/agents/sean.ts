@@ -351,13 +351,24 @@ export const seanDraftStage: Stage = async (ctx) => {
         }
         // "Ready to sign / start / send the contract" (Alex 2026-11-29): Alex gets a phone call (hq/urgentCalls.ts; only his number,
         // quiet hours, 3 an hour). Conservative: Echo's flag, buying words in the prospect's own message, no stop / "not yet".
-        if (!redo && readyToSign({ ...d, action }, val(f[EF.latestReply]))) {
+        const ready = !redo && readyToSign({ ...d, action }, val(f[EF.latestReply]));
+        if (ready) {
           const name = val(f[EF.leadName]), co = val(f[EF.company]);
           const who = name && co ? `${name} at ${co}` : name || co || 'A prospect';
           await queueUrgent(ctx.db, cfg, {
             type: 'ready_to_sign', agent: 'Echo', key: `ready:${r.id}:${replyAt}`, ref: r.id, link: `thread/${r.id}`,
             what: `${who}, from the ${client.name} campaign, says they're ready to sign and want to get started`,
             need: action === 'reply' ? 'My reply is waiting for your approval, and they need the contract and onboarding next' : 'They need the contract and onboarding next; I need your input on the reply',
+          });
+        }
+        // A reply that needs Alex (Echo's question for him, or "ready to sign") → told in HQ chat with the draft and the
+        // card (Alex 2026-11-30: "they said this, I drafted a reply for you"). Dulcy's own prospects: Cole. Nothing is sent.
+        if (!redo && !auto.auto && (action === 'ask_alex' || ready)) {
+          const name = val(f[EF.leadName]), co = val(f[EF.company]);
+          const { tellAlexAboutReply } = await import('./echoTellsAlex.js');
+          await tellAlexAboutReply(ctx.db, {
+            emailsRec: r.id, replyAt, who: name && co ? `${name} at ${co}` : name || co || val(f[EF.leadEmail]) || 'A prospect', client: client.name, campaign: val(f[EF.campaign]),
+            latest: val(f[EF.latestReply]), theySaid: d.they_said, action: action === 'ask_alex' ? 'ask_alex' : 'reply', question, draft: draftText, ready, decisionId, wsRec,
           });
         }
       }
