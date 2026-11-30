@@ -1259,6 +1259,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 404, { error: 'not found' }); return true;
       }
 
+      // Agents watch everything (2026-11-30): the whole registry (Team page; members never see owner-only lines).
+      if (p === '/hq/api/watches' && req.method === 'GET') {
+        const { watchLines } = await import('./watches.js');
+        const r = await watchLines(db, cfg, { owner });
+        json(res, 200, { ...r, lines: r.lines.filter((l) => canTalkTo(user, l.agent)) });
+        return true;
+      }
       if (p === '/hq/api/agents' && req.method === 'GET') {
         const agents = await agentCards(db, at, user);
         json(res, 200, { agents, work: agents.map((a) => ({ agent: a.name, ...a.work })) });
@@ -1562,5 +1569,7 @@ async function agentDetail(db: Db, cfg: Config, at: HqAirtable | undefined, user
   ]);
   // Riley watches n8n errors (2026-11-30): "last check <time>, N new today", late after 30 minutes.
   const rileyWatch = a === 'Riley' ? await (await import('../agents/rileyAlerts.js')).rileyWatchStatus(db, cfg).catch(() => undefined) : undefined;
-  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}) };
+  // Agents watch everything (2026-11-30): what this agent watches, how fast, on or off and why, and its importance rules.
+  const watches = await (await import('./watches.js')).watchLines(db, cfg, { agent: a, owner: user.role === 'owner' }).catch(() => undefined);
+  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}), ...(watches ? { watches } : {}) };
 }

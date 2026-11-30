@@ -33,7 +33,7 @@ import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSea
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
 import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
-import { DRAFT_EMAIL_TOOL, SEND_AGENTS, SEND_GUIDE, draftEmail } from './chatSend.js';
+import { DRAFT_EMAIL_TOOL, DRAFT_SLACK_TOOL, SEND_AGENTS, SEND_GUIDE, SLACK_SEND_GUIDE, draftEmail, draftSlack } from './chatSend.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -212,6 +212,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (user.role !== 'owner' || ctx.asked) throw new Error('Alex\'s Gmail is read in his own chats only');
       return name === 'gmail_search' ? gmailSearch(db, deps.cfg, input ?? {}) : gmailThread(db, deps.cfg, input ?? {});
     }
+    case 'draft_slack': return draftSlack(db, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'draft_email': return draftEmail(db, deps.cfg, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'chat_search': return chatSearch(db, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
     case 'close_lookup': {
@@ -277,6 +278,32 @@ function history(rows: { id?: number; role: string; text: string; proactive?: bo
   // A chat the agent started (agentMessages.ts, 2026-11-30): its own first message(s) stay, after a short note.
   if (out.length && out[0].role !== 'user' && rows.find((r) => r.role === 'assistant')?.proactive) out.unshift({ role: 'user', content: '(No question yet: you messaged the owner first, on your own, in this chat. Your message follows; he answers after it.)' });
   while (out.length && out[0].role !== 'user') out.shift();
+  return out;
+}
+
+/** For each agent message with a draft card made with it (agentMessage send): "(Your draft #N …)", for the model only. */
+async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tools?: unknown }[]): Promise<Map<number, string>> {
+  const want = new Map<number, number[]>();
+  for (const r of rows) {
+    if (r.proactive !== true || !Array.isArray(r.tools)) continue;
+    const ids = (r.tools as { name?: string; card?: string }[])
+      .filter((t) => t.name === 'draft_email' || t.name === 'draft_slack')
+      .map((t) => Number(/^send:(\d+)$/.exec(String(t.card ?? ''))?.[1]))
+      .filter((n) => n > 0);
+    if (ids.length) want.set(Number(r.id), ids);
+  }
+  const out = new Map<number, string>();
+  if (!want.size) return out;
+  const rows2 = (await db.query(`SELECT id, channel, status, payload FROM hq_chat_sends WHERE id = ANY($1::bigint[])`, [[...want.values()].flat()])).rows;
+  const sends = new Map(rows2.map((x) => [Number(x.id), x]));
+  for (const [mid, ids] of want) {
+    const notes = ids.map((i) => sends.get(i)).filter(Boolean).map((x: any) => {
+      const p = x.payload ?? {};
+      const head = x.channel === 'slack' ? `Slack reply in ${p.to ?? 'the client channel'}` : `email via ${x.channel} to ${p.to ?? '?'}${p.subject ? `, subject "${p.subject}"` : ''}`;
+      return `(Your draft #${x.id} in the card under this message, ${x.status}: ${head}:\n${String(p.body ?? '').slice(0, 3000)})`;
+    });
+    if (notes.length) out.set(mid, `\n\n${notes.join('\n\n')}`);
+  }
   return out;
 }
 
@@ -349,8 +376,11 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   }
   const question = await saveMessage(db, { threadId, role: 'user', author: t.askedBy ?? user.name, text: t.message, sources: [], tools: [], ...(t.voice ? { usage: { via: 'voice' } } : t.phone ? { usage: { via: 'phone' } } : {}) });
   await attachToMessage(db, fileIds, threadId, question.id);
-  const past = (await db.query(`SELECT id, role, text, proactive FROM (SELECT id, role, text, proactive FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY])).rows
-    .map((r) => ({ id: Number(r.id), role: String(r.role), text: String(r.text), proactive: r.proactive === true }));
+  const pastRows = (await db.query(`SELECT id, role, text, proactive, tools FROM (SELECT id, role, text, proactive, tools FROM hq_chat_messages WHERE thread_id=$1 ORDER BY id DESC LIMIT $2) x ORDER BY id`, [threadId, HISTORY])).rows;
+  // A draft an agent put under its own message (a watch: Cole's Gmail reply, Atlas's Slack reply) is in the card, not in
+  // the text: the agent is shown it, so "make it shorter" works.
+  const drafts = await draftNotes(db, pastRows);
+  const past = pastRows.map((r) => ({ id: Number(r.id), role: String(r.role), text: `${String(r.text)}${drafts.get(Number(r.id)) ?? ''}`, proactive: r.proactive === true }));
   // Files: those of this question and of the last few questions before it (the newest get the per-turn bound first).
   const fileTurns = user.role === 'owner' && !asked ? past.filter((r) => r.role === 'user').slice(-FILE_TURNS).map((r) => r.id) : [];
   const read = await modelBlocks(db, cfg, fileTurns);
@@ -372,8 +402,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     ...(owner && !asked ? [CHAT_SEARCH_TOOL] : []),
     ...(owner && !asked ? GMAIL_TOOLS : []),
     ...(owner && !asked && SEND_AGENTS.includes(t.agent) ? [DRAFT_EMAIL_TOOL] : []),
+    ...(owner && !asked && t.agent === 'Atlas' ? [DRAFT_SLACK_TOOL] : []),
   ] as unknown as Tool[];
-  if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}`;
+  if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];

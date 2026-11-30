@@ -175,7 +175,14 @@ export function routeEvent(source: HookSource, body: any, headers: http.Incoming
   }
   if (b.type === 'event_callback' && e.type === 'message') {
     const mine = str(e.channel) === cfg.ledgerCheckChannel && !e.bot_id && !e.subtype && cfg.slackApprovers.includes(str(e.user));
-    return { event: 'message', eventId, jobs: mine && ledgerCheckIsOn(cfg) ? [{ kind: 'ledger.check', recordId: 'ledger-check', reason: 'Slack question in the check channel' }] : [], kicks: [], ...(mine ? {} : { ignored: 'not a question in the check channel' }) };
+    if (mine) return { event: 'message', eventId, jobs: ledgerCheckIsOn(cfg) ? [{ kind: 'ledger.check', recordId: 'ledger-check', reason: 'Slack question in the check channel' }] : [], kicks: [] };
+    // Atlas watches the client channels (2026-11-30): a person's message anywhere is kept (where and when, never its
+    // text) and kicks Atlas's Slack look, which reads it only when the channel is a client's (hq/slackWatch.ts).
+    const person = !e.bot_id && (!e.subtype || e.subtype === 'thread_broadcast' || e.subtype === 'file_share') && /^[CG][A-Z0-9]{6,}$/.test(str(e.channel)) && /^\d+\.\d+$/.test(str(e.ts));
+    if (person && cfg.atlasSlackOn) {
+      return { event: 'message', eventId, jobs: [], kicks: ['atlas.slack'], info: { channel: str(e.channel), ts: str(e.ts), ...(e.thread_ts ? { thread_ts: str(e.thread_ts) } : {}), user: str(e.user).slice(0, 20) } };
+    }
+    return { event: 'message', eventId, jobs: [], kicks: [], ignored: 'not a question in the check channel' };
   }
   return { event: str(e.type || b.type) || 'unknown', eventId, jobs: [], kicks: [], ignored: 'event not used' };
 }

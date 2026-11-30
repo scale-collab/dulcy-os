@@ -15,6 +15,43 @@ interface Detail {
   starts?: Starts;
   /** Riley only (2026-11-30): "Riley watches n8n errors: last check <time>, N new today". */
   rileyWatch?: RileyWatch;
+  /** Agents watch everything (2026-11-30): what this agent watches, how fast, on or off and why, and its importance rules. */
+  watches?: { lines: WatchLine[]; rules: string[] };
+}
+interface WatchLine { id: string; source: string; does: string; speed: string; where: string; on: boolean; why: string; lastCheck: string | null; lastError: string }
+
+/** "<Agent> watches": each source, how fast, where you hear it, on or off (and what is missing); then "Tells you only when". */
+function WatchesCard({ name, w }: { name: string; w: { lines: WatchLine[]; rules: string[] } }) {
+  return (
+    <section className="mt-6" data-testid="agent-watches">
+      <SectionHeader title={`${name} watches`} icon="activity" right={<span className="text-xs text-muted">{w.lines.filter((l) => l.on).length} of {w.lines.length} on</span>} />
+      <Card className="divide-y divide-line p-0">
+        {w.lines.map((l) => (
+          <div key={l.id} className="flex items-start gap-3 px-5 py-3">
+            <StatusDot tone={!l.on ? 'warn' : l.lastError ? 'bad' : 'good'} className="mt-1.5" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="break-words text-[15px] font-semibold text-fg">{l.source}</span>
+                <Pill>{l.where}</Pill>
+                <span className="text-xs text-muted">{l.speed}</span>
+              </div>
+              <div className="mt-0.5 break-words text-sm text-fg-2">{l.does}</div>
+              <div className="mt-0.5 break-words text-xs text-muted">
+                {!l.on ? `Off: ${l.why}` : l.lastError ? `Last look failed: ${l.lastError}` : l.lastCheck ? `Last look ${timeAgo(l.lastCheck)}` : 'On'}
+              </div>
+            </div>
+          </div>
+        ))}
+        {!w.lines.length && <div className="px-5 py-4 text-sm text-muted">{name} has no watch of its own.</div>}
+        {w.rules.length > 0 && (
+          <div className="px-5 py-3">
+            <div className="text-xs font-semibold uppercase tracking-[0.08em] text-muted">Tells you only when</div>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-fg-2">{w.rules.map((r, i) => <li key={i} className="break-words">{r}</li>)}</ul>
+          </div>
+        )}
+      </Card>
+    </section>
+  );
 }
 interface RileyWatch { on: boolean; reason: string; lastCheck: string | null; newToday: number; runsToday: number; stale: boolean; staleMinutes: number | null }
 
@@ -111,6 +148,8 @@ function AgentDetail({ name }: { name: string }) {
         </div>
         {d.rileyWatch && <RileyWatchLine w={d.rileyWatch} />}
       </Card>
+
+      {d.watches && <WatchesCard name={a.name} w={d.watches} />}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <section className="min-w-0">
