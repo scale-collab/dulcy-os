@@ -24,11 +24,11 @@ const str = (x: unknown, max: number): string | null => { if (x === undefined ||
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const oneOf = <T extends string>(x: unknown, list: readonly T[]): T | null => (typeof x === 'string' && (list as readonly string[]).includes(x) ? (x as T) : null);
 
-async function logWrite(db: Db, user: HqUser, action: string, table: string, record: string, fields: string[]) {
+export async function logWrite(db: Db, user: HqUser, action: string, table: string, record: string, fields: string[]) {
   await db.query(`INSERT INTO hq_portal_writes (user_id, user_email, client_rec, action, table_id, record_id, fields) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
     [user.id, user.email, user.clientRec, action, table, record, fields]);
 }
-async function tooMany(db: Db, user: HqUser): Promise<boolean> {
+export async function tooMany(db: Db, user: HqUser): Promise<boolean> {
   const r = await db.query(`SELECT count(*)::int AS n FROM hq_portal_writes WHERE user_id=$1 AND created_at > now() - interval '1 hour'`, [user.id]);
   return r.rows[0].n >= MAX_WRITES_PER_HOUR;
 }

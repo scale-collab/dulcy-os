@@ -401,3 +401,11 @@ Format: `- [date] rule. (why / source)`
 - Every link adds the person to Airtable **Portal Users** (name, email, client; never a password), so the "Send Campaign for Client Approval" automation keeps emailing them. "Book a call" = Dulcy's own booking link (Calendly outreach-consultation) unless `PORTAL_MEETING_URL` is set.
 - **Email proven first (2026-11-30, the security review):** nothing auto-links until the email is proven: a 6-digit code sent through Close from Dulcy's mailbox (10 minutes, 5 tries, 3 resends an hour), or Google sign-in. No code service or a failed send = held for Alex, never auto-linked. Forgot password uses the same code (Alex no longer sends links). Access & logins only for a proven email; every view logged.
 - **Why:** Alex wants clients told today to create accounts, with no manual work for him.
+
+## Clients choose their notifications; all on by default (Alex, 2026-11-30)
+- **Rule:** each client picks in the portal (Account → Notifications) which notifications it gets: Interested lead, Meeting booked, Campaign needs your review / created, Campaign status updates, Daily summary. **All on by default.** The setting is per client (its Slack channel and portal list), not per login. Nothing may post a switched-off type to the client's Slack channel: n8n flows check `GET /hooks/client-prefs/<rec>?type=` first (list in `engine/GUIDE.md` → "Client notification settings"). System / billing notices are never switched off.
+- **Why:** Alex: "Some clients only want booked meetings, some only interested leads and booked meetings, some want everything. Leave them all on by default."
+
+## Never wait forever on MillionVerifier; never send an unverified email (Alex, 2026-11-30)
+- **Rule:** a MillionVerifier file at 95%+ with no progress for 30 minutes is stopped (never re-uploaded, never paid twice); the checked emails are used and the unchecked ones are left out of Final, counted, and put in Contacts (Cut) as "not verified: MillionVerifier stalled". The Engine Message says it plainly.
+- **Why:** job 32694659 sat at 97% of 822 emails for 60+ minutes and the list waited forever.

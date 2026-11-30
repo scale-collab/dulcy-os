@@ -8,6 +8,10 @@
 //  3. check (not a checkpoint; free): ask MillionVerifier for status. While it is still
 //     working the job waits and checks again later (no button press needed); the job's
 //     time limit stops it from waiting forever.
+//     Stall watch (2026-11-30, verify/stall.ts): a file at MV_STALL_PCT (95) % or more with no progress for
+//     MV_STALL_MIN (30) minutes is stopped in MillionVerifier (free), what it checked is downloaded, and every email
+//     it did not check is left out of Final (counted; its contact moves to Contacts (Cut), "not verified:
+//     MillionVerifier stalled"). Never re-uploaded, never paid twice; a failed stop or download is tried again.
 //  4. download-results (free) → strict parse against this list's emails.
 //  5. outputs: Good/Risky/Bad/Pending counts, Final Direct / Final Generic (Good only).
 //
@@ -26,7 +30,8 @@ import {
   buildCandidates, buildOutputs, compare, normalizeEmail, parseResults, parseResultsLoose, toCsv, type ResultDiff,
   type CandidateSet, type Expected, type InputRow, type VerifiedEmail,
 } from '../verify/rules.js';
-import { applySegFilter, segCutRows, segPlan, storeSegResult, type SegReport, type SegResult } from '../leadlist/segFilter.js';
+import { applySegFilter, cutContactRows, segCutRows, segPlan, storeSegResult, type SegReport, type SegResult } from '../leadlist/segFilter.js';
+import { STALL_MAX_FAILURES, getWatch, isStalled, markStopped, minutesSince, noteFailure, stallLine, stoppedFiles, storeVerifyCut, watchProgress } from '../verify/stall.js';
 import { lookupMx } from '../campaign/mailSystem.js';
 import { rewriteContactTabs } from '../leadlist/contactStore.js';
 
@@ -109,6 +114,11 @@ export const verifyStage: Stage = async (ctx) => {
       createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl }),
       input.source!, opts,
     );
+    // Contacts an earlier Verify left out unverified (a stalled MillionVerifier file, Contacts (Cut)) come back to be checked.
+    if (opts.includeDirect && !input.diagnose && !input.rows) {
+      const have = new Set(rows.map((r) => normalizeEmail(r.email)).filter(Boolean));
+      rows = [...rows, ...await cutContactRows(ctx.db, ctx.job.record_id, have, 'verify_cut IS NOT NULL')];
+    }
     if (!input.seg) return buildCandidates(rows, opts);
     // Contacts an earlier Verify cut for SEG are no longer on the Contacts tab: today's rule decides about them again.
     if (opts.includeDirect) rows = [...rows, ...await segCutRows(ctx.db, ctx.job.record_id, new Set(rows.map((r) => normalizeEmail(r.email)).filter(Boolean)))];
@@ -130,7 +140,7 @@ export const verifyStage: Stage = async (ctx) => {
     }, { timeoutMs: 30 * 60_000 });
   }
   const segNote = seg?.line ? `${seg.line}\n` : '';
-  const mv = createMvClient({ apiKey: ctx.cfg.millionVerifierApiKey, baseUrl: ctx.cfg.millionVerifierBaseUrl });
+  const mv = createMvClient({ apiKey: ctx.cfg.millionVerifierApiKey, baseUrl: ctx.cfg.millionVerifierBaseUrl, stopPath: ctx.cfg.mvStopPath });
   const emails = set.send.map((c) => c.email);
 
   let fileId = input.existingJobId;
@@ -140,6 +150,7 @@ export const verifyStage: Stage = async (ctx) => {
   let reused = false;
   let known: VerifiedEmail[] = [];
   let reusedFrom: string[] = [];
+  let stall: { fileId: string; percent: number; minutes: number; checked: number; unverified: string[]; stop: string } | undefined;
   if (emails.length > 0) {
     // Emails of this list already verified in an earlier MillionVerifier job are never paid
     // again (Alex, 2026-11-20): downloads are free, so collect every earlier result first and
@@ -153,11 +164,13 @@ export const verifyStage: Stage = async (ctx) => {
         let missing = emails;
         const found: VerifiedEmail[] = [];
         const from: string[] = [];
+        // A file the engine stopped after a stall counts too: what it checked is final, only the rest is sent again.
+        const stopped = await stoppedFiles(ctx.db, prior.rows.map((r) => String(r.file_id)));
         for (const row of prior.rows) {
           if (!missing.length) break;
           const id = String(row.file_id);
           const info = await mv.fileInfo(id);
-          if (!FINISHED.includes(info.status)) continue;
+          if (!FINISHED.includes(info.status) && !stopped.has(id)) continue;
           // Newest job first; an unprocessed (Pending) email is not a result and is sent again.
           const got = parseResultsLoose(await mv.download(id), missing).results.filter((r) => r.verdict !== 'Pending');
           if (!got.length) continue;
@@ -199,28 +212,67 @@ export const verifyStage: Stage = async (ctx) => {
     if (toSend.length) {
       const mvStarted = await ctx.step(`mv-started:${id}`, async () => Date.now());
       const info = await mv.fileInfo(id);
-      if (RUNNING.includes(info.status)) {
-        throw new WaitError(statusBlock('Verifying emails (MillionVerifier)', [
-          ['Status', String(info.status)],
-          ['Progress', `${info.percent}% of ${toSend.length.toLocaleString('en-US')} emails`],
-          ['Time', timing(mvStarted, Number(info.percent) || 0, 100)],
-          ['Job', String(id)],
-        ]), ctx.cfg.verifyPollMs);
+      const watch = await watchProgress(ctx.db, id, Number(info.percent) || 0, info.status);
+      let stopped = watch.stoppedAt !== null;
+      let stopNote = '';
+      const limits = { pct: ctx.cfg.mvStallPct, min: ctx.cfg.mvStallMin };
+      // A stop that timed out may still have worked: a stalled file seen afterwards as canceled/stopped is ours.
+      const stoppedAfterFailedTry = !stopped && watch.failures > 0 && isStalled(watch, limits) && ['canceled', 'cancelled', 'stopped'].includes(info.status);
+      if (!stopped && (RUNNING.includes(info.status) || stoppedAfterFailedTry)) {
+        if (!stoppedAfterFailedTry && !isStalled(watch, limits)) {
+          const still = minutesSince(watch.changedAt);
+          throw new WaitError(statusBlock('Verifying emails (MillionVerifier)', [
+            ['Status', String(info.status)],
+            ['Progress', `${info.percent}% of ${toSend.length.toLocaleString('en-US')} emails`],
+            ['Time', timing(mvStarted, Number(info.percent) || 0, 100)],
+            ...(watch.percent >= limits.pct && still > 0 ? [['Stall watch', `no progress for ${still} min (stops waiting at ${limits.min} min)`] as [string, string]] : []),
+            ['Job', String(id)],
+          ]), ctx.cfg.verifyPollMs);
+        }
+        // Stalled: stop the file in MillionVerifier (free). Never uploaded again; a failed stop is tried again next poll.
+        const minutes = minutesSince(watch.changedAt);
+        if (ctx.dryRun) throw new NeedsReviewError(`${stallLine({ percent: watch.percent, minutes, checked: 0, unverified: 0 }).split(':')[0]}; dry run: not stopped. Stop it in MillionVerifier or run Verify live`);
+        if (stoppedAfterFailedTry) stopNote = `stopped (MillionVerifier shows "${info.status}")`;
+        else try {
+          const r = await mv.stop(id);
+          stopNote = r.ok ? `stopped (${r.endpoint}: ${r.answer})` : `not stopped: ${r.answer}; checked results downloaded as they are`;
+        } catch (e) {
+          await stallFailure(ctx.db, id, e, 'stop', ctx.cfg.verifyPollMs);
+        }
+        await markStopped(ctx.db, id, minutes, stopNote);
+        await ctx.log('millionverifier stalled: stopped the file', { fileId: id, percent: watch.percent, minutes, note: stopNote });
+        stopped = true;
       }
-      if (info.status === 'wait_starting') {
+      if (stopped) {
+        const w = (await getWatch(ctx.db, id))!;
+        let csv: string;
+        try {
+          csv = await ctx.step(`download-stalled:${id}`, () => mv.download(id));
+        } catch (e) {
+          await stallFailure(ctx.db, id, e, 'download', ctx.cfg.verifyPollMs);
+          throw e;
+        }
+        const loose = parseResultsLoose(csv, toSend);
+        const got = loose.results.filter((r) => r.verdict !== 'Pending');
+        const have = new Set(got.map((r) => r.email));
+        const unverified = toSend.filter((e) => !have.has(e));
+        stall = { fileId: id, percent: w.percent, minutes: w.stalledMin ?? minutesSince(w.changedAt), checked: got.length, unverified, stop: stopNote || 'stopped earlier' };
+        results = [...known, ...got, ...unverified.map((email) => ({ email, verdict: 'Pending' as const, detail: 'not_verified_millionverifier_stalled' }))];
+      } else if (info.status === 'wait_starting') {
         // Right after an upload MillionVerifier often shows "waiting to start" for a short while
         // and then starts by itself (seen live 2026-11-19, job 32622427). Keep checking for up to
         // 30 minutes; only then ask a person to start it.
         const firstSeen = await ctx.step(`wait-start:${id}`, async () => Date.now());
         if (Date.now() - firstSeen < 30 * 60_000) throw new WaitError(`MillionVerifier job ${id}: waiting to start`, ctx.cfg.verifyPollMs);
         throw new NeedsReviewError(`MillionVerifier job ${id} has been waiting to start for 30 minutes; start it in MillionVerifier (check credits), then run Verify again (it will reuse this job)`);
-      }
-      if (!FINISHED.includes(info.status)) {
+      } else if (!FINISHED.includes(info.status)) {
         throw new NeedsReviewError(`MillionVerifier job ${id} is "${info.status || 'unknown'}"; check it in MillionVerifier before doing anything else`);
       }
     }
 
-    if (input.diagnose) {
+    if (stall) {
+      // Results already taken from the stopped file above.
+    } else if (input.diagnose) {
       if (!input.existingJobId) throw new PermanentError('diagnose mode only works with a saved MillionVerifier job (existingJobId)');
       const loose = await ctx.step('download-results', async () => parseResultsLoose(await mv.download(id), emails));
       results = loose.results;
@@ -349,6 +401,20 @@ export const verifyStage: Stage = async (ctx) => {
     return o;
   });
   if (lmInfo) lmInfo.recovered = out.finalDirect.filter((r) => r.verificationProvider === 'LeadMagic Email Finder').length;
+  // Emails MillionVerifier never checked (stalled file): out of Final, and their contacts go to Contacts (Cut). One a
+  // LeadMagic recovery replaced is not cut (its person is in Final with a LeadMagic-verified email). A later run that
+  // checks them takes the cut away again. Real runs only.
+  const recoveredFrom = new Set(out.finalDirect.map((r) => String(r.originalEmail ?? '')).filter(Boolean));
+  const notVerified = (stall?.unverified ?? []).filter((e) => !recoveredFrom.has(e));
+  let verifyCut: { changed: number; tabs: unknown } | undefined;
+  if (!ctx.dryRun && !input.diagnose && emails.length) {
+    verifyCut = await ctx.step('verify-cut-store', async () => {
+      const { changed } = await storeVerifyCut(ctx.db, ctx.job.record_id, notVerified, emails);
+      if (!changed || !input.source) return { changed, tabs: null };
+      const sheets = createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl });
+      return { changed, tabs: await rewriteContactTabs(ctx.db, sheets, ctx.job.record_id) };
+    }, { timeoutMs: 30 * 60_000 });
+  }
   const leads = out.finalDirect.length + out.finalGeneric.length;
   let finalTabs: { direct: number; generic: number } | undefined;
   if (input.writeFinalTabs && input.source && !ctx.dryRun && !input.diagnose) {
@@ -403,9 +469,13 @@ export const verifyStage: Stage = async (ctx) => {
     finalDirectCount: out.finalDirect.length,
     finalGenericCount: out.finalGeneric.length,
     finalTabs,
-    pendingRemainder: out.pendingEmails.length,
+    pendingRemainder: out.pendingEmails.length - (stall?.unverified.length ?? 0),
+    millionVerifierStall: stall ? { fileId: stall.fileId, percent: stall.percent, minutes: stall.minutes, checked: stall.checked, notVerified: notVerified.length, stop: stall.stop, reason: 'not verified: MillionVerifier stalled' } : undefined,
+    verifyCut,
     seg,
-    message: segNote + (out.pendingEmails.length
+    message: segNote + (stall
+      ? `${stallLine({ percent: stall.percent, minutes: stall.minutes, checked: stall.checked, unverified: notVerified.length })}; verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered` : ''}`
+      : out.pendingEmails.length
       ? `${out.pendingEmails.length} emails were not processed (usually no MillionVerifier credits); run the remainder only after credits are available`
       : `verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${reused ? (known.length === results.length ? ` (results reused from MillionVerifier job ${reusedFrom.join(', ')}; nothing uploaded)` : ` (${known.length} reused from earlier checks; only ${results.length - known.length} new emails verified)`) : ''}${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered of ${lmInfo.candidates} direct contacts not Good${lmInfo.wouldSpend ? ` (dry run: would look up ${lmInfo.wouldSpend})` : ''}` : ''}`),
     // What step 2b will write to the Lead Lists record (not written in shadow mode).
@@ -427,6 +497,17 @@ export const verifyStage: Stage = async (ctx) => {
     pendingEmails: out.pendingEmails,
   };
 };
+
+/** A stop or download of a stalled file failed: wait a poll and try again (never re-upload); after
+ *  STALL_MAX_FAILURES tries in a row a person looks. A missing or refused API key stops at once. */
+async function stallFailure(db: Parameters<typeof noteFailure>[0], id: string, e: unknown, what: 'stop' | 'download', pollMs: number): Promise<never> {
+  if (e instanceof WaitError || e instanceof NeedsReviewError) throw e;
+  const msg = String((e as Error)?.message ?? e);
+  if (e instanceof PermanentError && /API_KEY|HTTP 40[13]/.test(msg)) throw e;
+  const n = await noteFailure(db, id, `${what}: ${msg}`);
+  if (n >= STALL_MAX_FAILURES) throw new NeedsReviewError(`MillionVerifier job ${id} stalled and the ${what} failed ${n} times (${msg}); nothing was uploaded again. Check the file in MillionVerifier, then run Verify again (it reuses this job)`);
+  throw new WaitError(`MillionVerifier job ${id} stalled; the ${what} failed (${msg}); trying again (${n} of ${STALL_MAX_FAILURES}), nothing uploaded again`, pollMs);
+}
 
 /** Why a saved MillionVerifier job no longer matches the sheet, in counts only. */
 function explainDiff(diff: ResultDiff, set: CandidateSet) {

@@ -9,6 +9,7 @@ import { slashDate } from '../dates';
 import { useLive } from '../live';
 import { TaskProgress } from './AgentWork';
 import { OnboardingPanel } from './OnboardingPanel';
+import { NotifyPrefsList } from '../notifyPrefs';
 
 interface ClientDocRow { key: string; name: string; kind: string; size: number; by: string; created: string }
 /** Documents the client uploaded on the portal (kept on the HQ server; the agents read them as client facts). */
@@ -181,6 +182,11 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
           </Card>
         </section>
       </div>
+
+      <section className="mt-6">
+        <SectionHeader title="Client notifications" icon="bell" right={<span className="text-xs text-muted">what the client hears about (Slack + portal) · set in their portal</span>} />
+        <Card><NotifyPrefsList path={`/clients/${encodeURIComponent(id)}/notify-prefs`} staff /></Card>
+      </section>
 
       <section className="mt-6">
         <SectionHeader title="What happened" icon="activity" right={<span className="text-xs text-muted">Activity Log</span>} />

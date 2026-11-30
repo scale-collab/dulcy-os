@@ -14,6 +14,8 @@ import {
 } from './auth.js';
 import { fixIt } from './fixIt.js';
 import { recentFires } from '../agents/fire.js';
+import { hqNotifyPrefs, portalNotifyPrefs } from './clientNotifyRoutes.js';
+import { getPrefs } from './clientNotifyPrefs.js';
 import { cachedPendingDecisions, decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
 import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.js';
@@ -511,7 +513,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (fm && req.method === 'GET') { if (!(await serveClientDoc(db, cfg, user.clientRec ? [user.clientRec] : [], fm[1], res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' }); return true; }
         // Access & logins (credentials): only for a login whose email is proven; every view is logged (portalVerify.ts).
         if (req.method === 'GET' && sub === '/access' && !(await accessAllowed(db, user, clientIp(req)))) { json(res, 403, { error: 'To see your logins, confirm your email first: sign out, tap "Forgot your password?" and use the code we email you.', verify: true }); return true; }
-        if (req.method === 'GET') { const r = await portalRoute(needAt(), user, sub, { meeting: cfg.portalMeetingUrl, ...PORTAL_LINKS }); json(res, r.status, r.body); return true; }
+        // Notification settings (2026-11-30, clientNotifyRoutes.ts): per client, all on by default.
+        if (sub === '/notify-prefs') { const r = await portalNotifyPrefs(db, cfg, needAt(), user, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}); json(res, r.status, r.body); return true; }
+        if (req.method === 'GET') {
+          const prefs = (await getPrefs(db, user.clientRec ? [user.clientRec] : [])).prefs;
+          const r = await portalRoute(needAt(), user, sub, { meeting: cfg.portalMeetingUrl, ...PORTAL_LINKS }, prefs);
+          json(res, r.status, r.body); return true;
+        }
         if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return true; }
         if (sub === '/account') {
           const r = await updateOwnAccount(db, user, await readJson(req, 5_000));
@@ -781,6 +789,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
       // New-client onboarding (Atlas, 2026-11-29): everyone reads the checklist (price: owner only); only the owner
       // starts it, sets the package or marks the call done. Nothing is bought here: buying is the Onboard card's ✅.
+      // A client's notification settings (2026-11-30): owner and members read, only the owner changes.
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/notify-prefs$/);
+      if (m) { const r = await hqNotifyPrefs(db, cfg, at, user, m[1], req.method ?? 'GET', write ? await readJson(req, 5_000) : {}); json(res, r.status, r.body); return true; }
       m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/onboarding$/);
       if (m) {
         const { onboardingAction, onboardingView } = await import('../agents/onboarding.js');

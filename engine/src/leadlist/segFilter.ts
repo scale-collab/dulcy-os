@@ -133,7 +133,12 @@ export const segReason = (provider: string) => `SEG excluded: ${provider}`;
  * back as rows, so today's rule decides again (a changed rule puts them back). Only rows not already given.
  */
 export async function segCutRows(db: Db, listId: string, have: Set<string>): Promise<InputRow[]> {
-  const r = await db.query(`SELECT email, data FROM lead_contacts WHERE list_id=$1 AND seg_cut IS NOT NULL AND tier <> 'Cut' ORDER BY batch, seq`, [listId]);
+  return cutContactRows(db, listId, have, 'seg_cut IS NOT NULL');
+}
+
+/** Contacts of the list matching `cond` (a fixed SQL condition, never user input), as Verify input rows. */
+export async function cutContactRows(db: Db, listId: string, have: Set<string>, cond: 'seg_cut IS NOT NULL' | 'verify_cut IS NOT NULL'): Promise<InputRow[]> {
+  const r = await db.query(`SELECT email, data FROM lead_contacts WHERE list_id=$1 AND ${cond} AND tier <> 'Cut' ORDER BY batch, seq`, [listId]);
   const out: InputRow[] = [];
   for (const x of r.rows) {
     const email = String(x.email ?? '').toLowerCase();

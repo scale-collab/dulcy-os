@@ -281,6 +281,12 @@ export interface Config {
   leadMagicPerMin: number;
   /** How often a waiting verification job checks MillionVerifier again. */
   verifyPollMs: number;
+  /** A MillionVerifier file at or above this percent (MV_STALL_PCT, default 95) ... */
+  mvStallPct: number;
+  /** ... with no progress for this many minutes (MV_STALL_MIN, default 30) is stalled: stopped, its checked emails used (2026-11-30). */
+  mvStallMin: number;
+  /** MV_STOP_PATH: the stop call's path when MillionVerifier moves it (default bulkapi/stop, then bulkapi/v2/stop). */
+  mvStopPath?: string;
   /** Google service-account key file (read-only Sheets access), on the server only. */
   googleKeyFile: string;
   /** Workspace user the service account reads as (domain-wide delegation). */
@@ -350,6 +356,9 @@ export interface Config {
   portalPublicUrl: string;
   /** Schedule Meeting: the booking page the portal links to (Softr's page was a custom-code block; the URL is Alex's to set). */
   portalMeetingUrl: string;
+  /** Client notification settings (2026-11-30): the long-text field on Workspace IDs the prefs are copied to as JSON
+   *  (CLIENT_NOTIFY_PREFS_FIELD, default "Client Notification Prefs"; "off" = never write Airtable). Postgres is the source. */
+  clientNotifyPrefsField: string;
   hqSessionSecret?: string;
   hqGoogleClientId?: string;
   hqGoogleClientSecret?: string;
@@ -611,6 +620,9 @@ export function loadConfig(env = process.env): Config {
     leadMagicConcurrency: Math.max(1, Math.min(100, num('LEADMAGIC_CONCURRENCY', 40, env))),
     leadMagicPerMin: Math.max(1, Math.min(300, num('LEADMAGIC_PER_MIN', 250, env))),
     verifyPollMs: num('VERIFY_POLL_MS', 2 * 60_000, env),
+    mvStallPct: Math.max(50, Math.min(100, num('MV_STALL_PCT', 95, env))),
+    mvStallMin: Math.max(1, num('MV_STALL_MIN', 30, env)),
+    mvStopPath: env.MV_STOP_PATH || undefined,
     googleKeyFile: env.GOOGLE_KEY_FILE || '/app/secrets/google-sa.json',
     googleImpersonateUser: env.GOOGLE_IMPERSONATE_USER || undefined,
     googleSheetsBaseUrl: env.GOOGLE_SHEETS_BASE_URL || 'https://sheets.googleapis.com',
@@ -662,6 +674,7 @@ export function loadConfig(env = process.env): Config {
     portalPublicUrl: (env.PORTAL_PUBLIC_URL || `https://${(env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase()}`).replace(/\/+$/, ''),
     // Unset: Dulcy's own booking link (DEFAULT_PORTAL_MEETING_URL), so "Book a call" never says "coming soon".
     portalMeetingUrl: /^https:\/\/[^\s"'<>]+$/.test(env.PORTAL_MEETING_URL ?? '') ? String(env.PORTAL_MEETING_URL) : DEFAULT_PORTAL_MEETING_URL,
+    clientNotifyPrefsField: (env.CLIENT_NOTIFY_PREFS_FIELD ?? 'Client Notification Prefs').trim().toLowerCase() === 'off' ? '' : (env.CLIENT_NOTIFY_PREFS_FIELD || 'Client Notification Prefs').trim(),
     hqChatMaxRounds: num('HQ_CHAT_MAX_ROUNDS', 4, env),
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),
     hqChatFilesDir: env.HQ_CHAT_FILES_DIR || '/app/data/chat-files',
