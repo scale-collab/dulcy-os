@@ -65,7 +65,8 @@ import { limitsView, previewLimitChange, requestLimitChange } from './inboxLimit
 import { buyAction } from './deliverabilityBuy.js';
 import { buildDeliverability, cachedDeliv, inboxCosts } from './deliverability.js';
 import { bouncesView, verificationView } from './bounceStats.js';
-import { portalRoute, resolvePortalClient } from './portal.js';
+import { portalRoute, portalSeen, resolvePortalClient, startPortalWarm } from './portal.js';
+import { portalPeriod } from './portalPeriods.js';
 import { contentSummary, contentView, decideIdea } from './content.js';
 import { decideDraft, isRunKey, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
@@ -300,6 +301,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const todayView = createTodayView({ db, at, stats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), reports: (owner) => reports(db, owner, null, 8), extras: needExtras(db, at, cfg), alsoWarm });
   // Today never waits on Airtable (2026-11-29): its copies are re-read in the background while an owner uses HQ.
   if (at && (deps.todayRefresh ?? !deps.at)) todayView.startRefresher(cfg.todayRefreshMin * 60_000);
+  // The portal never waits long on Airtable (2026-11-30): an active client's tables are re-read in the background.
+  if (at && (deps.todayRefresh ?? !deps.at)) startPortalWarm(at, cfg.portalWarmMin * 60_000);
 
   return async function handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
     const host = hostOf(req);
@@ -515,9 +518,17 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (req.method === 'GET' && sub === '/access' && !(await accessAllowed(db, user, clientIp(req)))) { json(res, 403, { error: 'To see your logins, confirm your email first: sign out, tap "Forgot your password?" and use the code we email you.', verify: true }); return true; }
         // Notification settings (2026-11-30, clientNotifyRoutes.ts): per client, all on by default.
         if (sub === '/notify-prefs') { const r = await portalNotifyPrefs(db, cfg, needAt(), user, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}); json(res, r.status, r.body); return true; }
+        // The period picker (2026-11-30, portalPeriods.ts): Home and the channel pages, the session's client only.
+        if (req.method === 'GET' && sub === '/period') {
+          if (user.clientRec) portalSeen(user.clientRec);
+          const q = Object.fromEntries(['ch', 'p', 'y', 'q', 'y2', 'q2', 'from', 'to', 'from2', 'to2'].map((k) => [k, (url.searchParams.get(k) ?? '').slice(0, 10) || undefined]));
+          const r = await portalPeriod(needAt(), deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), user, q);
+          json(res, r.status, r.body); return true;
+        }
         if (req.method === 'GET') {
           const prefs = (await getPrefs(db, user.clientRec ? [user.clientRec] : [])).prefs;
-          const r = await portalRoute(needAt(), user, sub, { meeting: cfg.portalMeetingUrl, ...PORTAL_LINKS }, prefs);
+          if (user.clientRec) portalSeen(user.clientRec);
+          const r = await portalRoute(needAt(), user, sub, { meeting: cfg.portalMeetingUrl, contact: cfg.portalContactEmail, ...PORTAL_LINKS }, prefs);
           json(res, r.status, r.body); return true;
         }
         if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return true; }

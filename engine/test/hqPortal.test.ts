@@ -341,10 +341,14 @@ test('portal answers carry no money, draft or internal fields (JSON keys and val
   assert.ok(fields.length > 10);
   for (const f of ['Monthly Fee', 'Outstanding Receivables', 'Estimated LTV', 'Actual Lifetime Revenue', RA.draft, RA.policy, RA.seanReason, RA.seanInput, RA.customReply, EF.history, KF.workflowError, KF.bisonUrl])
     assert.ok(!fields.includes(f), `portal reads ${f}`);
-  // One cached read per table for everyone: a second client within 60 seconds causes no new reads.
+  // 2026-11-30: tables are read per client and cached per client and table: the same client again within
+  // 60 seconds causes no new reads; another client reads its own tables, never Workspace IDs again.
   const n = asked.length;
+  await call('GET', '/hq/api/portal/overview', { cookie: tw });
+  await call('GET', '/hq/api/portal/leads', { cookie: tw });
+  assert.equal(asked.length, n, 'served from the 60-second cache');
   const bolt = await clientCookie('ben@boltlegal.com', B1);
   await call('GET', '/hq/api/portal/overview', { cookie: bolt });
-  await call('GET', '/hq/api/portal/leads', { cookie: bolt });
-  assert.equal(asked.length, n, 'served from the 60-second cache');
+  assert.ok(asked.length > n, 'another client reads its own tables');
+  assert.ok(!asked.slice(n).some((a) => a.table === WORKSPACES), 'Workspace IDs is read once for everyone');
 });
