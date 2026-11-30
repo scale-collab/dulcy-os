@@ -281,7 +281,7 @@ function cfg(): Config {
 test('chat: Riley answers "which campaign is 607?" with airtable_lookup; the instruction is in every agent\'s prompt', { skip }, async () => {
   await db.query(`TRUNCATE hq_chat_messages, hq_chat_threads RESTART IDENTITY CASCADE`).catch(() => undefined);
   await upsertUser(db, 'alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex');
-  const alex = { id: 1, email: 'alex@dulcy.io', name: 'Alex', role: 'owner' as const };
+  const alex = { id: Number((await db.query(`SELECT id FROM hq_users WHERE email='alex@dulcy.io'`)).rows[0].id), email: 'alex@dulcy.io', name: 'Alex', role: 'owner' as const };
   const seen: { tools: string[]; stable: string[] }[] = [];
   let script: any[] = [
     { content: [{ type: 'tool_use', id: 't1', name: 'airtable_lookup', input: { table: 'campaigns', field_equals: { ID: 607 } } }], stop_reason: 'tool_use' },

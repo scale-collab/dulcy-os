@@ -29,6 +29,8 @@ import { markThreadRead, unreadByThread } from './agentMessages.js';
 // Look up anything (Alex 2026-11-30: "it's supposed to be a smart system that has access to all the data it needs").
 import { AIRTABLE_LOOKUP_TOOL, airtableLookup } from './chatLookup.js';
 import { BISON_TOOLS, bisonCampaign, bisonFind } from './chatBison.js';
+import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSearch, engineDeploy, engineErrors, engineJob, engineLogs, engineQueue, engineSql, n8nExecutions, n8nWorkflows } from './chatEngine.js';
+import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -75,6 +77,7 @@ function guide(agent: AgentName, asked: boolean): string {
     '- From chat you cannot send, launch, pause, spend credits, delete or change anything. If asked to, say exactly what would be done and that it needs the owner\'s approval in Decisions or the right screen.',
     '- Never reveal keys, tokens or passwords. Money, finance and content only for the owner.',
     '- If a narrow tool doesn\'t have it, use airtable_lookup / emailbison_* before saying you can\'t find it. Never tell Alex to look it up himself if the data is in Airtable or EmailBison.',
+    '- Use every read tool you have (Airtable, EmailBison, Close, the engine, n8n, chat history) before you ever say "I can\'t" or "I don\'t have access". Say "I can\'t" only for what no tool reads, and say which tool would be needed.',
     '- Only Alex\'s own tap on Approve approves a Decision card. You never approve, reject or change a card, and never say one is approved unless he tapped it.',
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
@@ -190,6 +193,23 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     case 'airtable_lookup': return airtableLookup(needAt(deps.at), deps.cfg.knowledgeDir, { owner: canSeeMoney(user) }, input ?? {});
     case 'emailbison_campaign': return bisonCampaign(needAt(deps.at), deps.cfg, input ?? {});
     case 'emailbison_find': return bisonFind(needAt(deps.at), deps.cfg, input ?? {});
+    case 'engine_job': case 'engine_errors': case 'engine_queue': case 'engine_logs': case 'engine_deploy': case 'n8n_executions': case 'n8n_workflows': case 'engine_sql': {
+      if (!ENGINE_AGENTS.includes(ctx.agent)) throw new Error('the engine tools are Riley\'s and Ada\'s');
+      const who = { owner: canSeeMoney(user) };
+      if (name === 'engine_job') return engineJob(db, who, input ?? {});
+      if (name === 'engine_errors') return engineErrors(db, who, input ?? {});
+      if (name === 'engine_queue') return engineQueue(db, who);
+      if (name === 'engine_logs') return engineLogs(db, who, input ?? {});
+      if (name === 'engine_deploy') return engineDeploy(db, deps.cfg);
+      if (name === 'n8n_executions') return n8nExecutions(deps.cfg, input ?? {});
+      if (name === 'n8n_workflows') return n8nWorkflows(deps.cfg, input ?? {});
+      return engineSql(db, who, input ?? {});
+    }
+    case 'chat_search': return chatSearch(db, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
+    case 'close_lookup': {
+      if (!CLOSE_AGENTS.includes(ctx.agent)) throw new Error('Close is read by Ada, Cole, Echo and Atlas');
+      return closeLookup(deps.cfg, { owner: canSeeMoney(user) }, input ?? {});
+    }
     case 'attach_file': {
       if (user.role !== 'owner') throw new Error('files are for the owner only');
       if (ctx.outFiles.length >= AGENT_FILE.perAnswer) throw new Error(`at most ${AGENT_FILE.perAnswer} files per answer`);
@@ -331,7 +351,13 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const cardsOn = user.role === 'owner' && !asked;
   const plansOn = cardsOn && PLAN_AGENTS.includes(t.agent);
   stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}`;
-  const tools = [...TOOLS, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
+  const owner = user.role === 'owner';
+  const extraTools = [
+    ...(ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []),
+    ...(CLOSE_AGENTS.includes(t.agent) ? [CLOSE_LOOKUP_TOOL] : []),
+    ...(owner && !asked ? [CHAT_SEARCH_TOOL] : []),
+  ] as unknown as Tool[];
+  const tools = [...TOOLS, ...extraTools, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
