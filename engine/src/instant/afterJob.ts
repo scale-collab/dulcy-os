@@ -39,7 +39,12 @@ export async function planWork(db: Db, cfg: Config): Promise<number> {
     const r = await enqueue(db, { kind: 'atlas.plan', recordId: `atlas-plan-${id}`, input: { planId: Number(id) }, requestId: `atlas-plan:${id}:${round}`, dryRun: !live('atlas.plan'), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
     if (r.status === 'queued') n++;
   }
-  for (const p of (await db.query(`SELECT id, copy_round, COALESCE(plan->>'campaign_name','') AS campaign_name, client FROM campaign_plans WHERE copy_state='queued' ORDER BY id LIMIT 1`)).rows) {
+  // A plan whose copy job for this round ended without copy (needs review / failed / cancelled) is skipped, so it can
+  // never hold up the plans after it (2026-11-30: plan 5's Scribe job sat in needs review and 6 plans waited behind it).
+  // `campaign-plan-continue <id>` (cli.ts) starts that plan's copy again in a new round.
+  for (const p of (await db.query(`SELECT p.id, p.copy_round, COALESCE(p.plan->>'campaign_name','') AS campaign_name, p.client FROM campaign_plans p
+      WHERE p.copy_state='queued' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.request_id = 'scribe-copy:' || p.id || ':' || p.copy_round AND j.status IN ('needs_review','failed','cancelled'))
+      ORDER BY p.id LIMIT 1`)).rows) {
     const d = STAGES['scribe.copy'];
     const r = await enqueue(db, { kind: 'scribe.copy', recordId: `scribe-copy-${p.id}`, input: { planId: Number(p.id) }, requestId: `scribe-copy:${p.id}:${p.copy_round}`, dryRun: !live('scribe.copy'), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
     if (r.status === 'queued') {
