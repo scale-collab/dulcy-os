@@ -89,7 +89,7 @@ export async function readHealthRows(at: Pick<AirtableClient, 'list'>, opts: { i
   const [ws, emails, campaigns] = await Promise.all([
     at.list(WORKSPACES, opts.inactive ? `{Name}!=''` : `{Status}='Active'`, [...new Set([...HEALTH_WS_FIELDS, ...(opts.wsFields ?? [])])], 200, { byName: true }),
     at.list(EMAILS, `OR(IS_AFTER({Latest Reply Time},DATEADD(NOW(),-31,'days')),IS_AFTER({Meeting Booked At},DATEADD(NOW(),-31,'days')),IS_AFTER({Date of Call Booked},DATEADD(NOW(),-31,'days')))`, ['Workspace ID (Bison)', 'Lead Status', 'Latest Reply Time', 'Meeting Booked At', 'Date of Call Booked', 'Opportunity Status', 'Pipeline Stage'], 20000, { byName: true }),
-    at.list(CAMPAIGNS, `{Campaign Status}='Active'`, ['Name', 'Client', 'Bounced %', 'Progress', 'Campaign Status', 'Emails Sent', 'Interested'], 1000, { byName: true }),
+    at.list(CAMPAIGNS, `{Campaign Status}='Active'`, ['Name', 'Client', 'Bounced %', 'Progress', 'Campaign Status', 'Emails Sent', 'Interested', 'Unique Replies', 'Meetings Booked'], 1000, { byName: true }),
   ]);
   return { ws, emails, campaigns };
 }

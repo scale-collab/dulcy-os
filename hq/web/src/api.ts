@@ -150,7 +150,8 @@ export async function uploadChatFile(file: Blob, name: string): Promise<ChatFile
   return data.file as ChatFile;
 }
 export type Light = 'red' | 'yellow' | 'green' | 'inactive';
-export interface ClientCampaign { id: string; name: string; progress: number; bounce: number; sent: number; interested: number; perThousand: number | null; flag: 'pause' | 'watch' | null; next: boolean; planExists: boolean }
+/** Results in Alex's three numbers (2026-11-30): emails per interested reply, emails per meeting (meetingsKnown false = UNKNOWN), interested % of replies. */
+export interface ClientCampaign { id: string; name: string; progress: number; bounce: number; sent: number; interested: number; perInterested: number | null; perMeeting: number | null; meetingsKnown: boolean; ofReplies: number | null; flag: 'pause' | 'watch' | null; next: boolean; planExists: boolean }
 /** Only in the owner's answers: the server leaves it out for members. */
 export interface ClientMoney {
   /** Monthly retainer (all retainer lines); 0 = pay per call only; null = UNKNOWN. */
@@ -307,7 +308,7 @@ export interface CampaignNeed { kind: NeedKind; agent: string; text: string }
 export interface CampaignRow {
   id: string; name: string; client: string; clientKey: string; clientRec: string; clientActive: boolean | null;
   status: string; stage: string; group: CampaignGroup; old: boolean;
-  progress: number; sent: number; replies: number; interested: number; booked: number; bounce: number; contacted: number; totalLeads: number; perThousand: number | null;
+  progress: number; sent: number; replies: number; interested: number; booked: number; bounce: number; contacted: number; totalLeads: number; bookedKnown?: boolean;
   flag: 'pause' | 'watch' | null; planned: boolean; steps: CampaignStep[]; now: { key: StepKey; label: string; note: string; state: StepState } | null;
   lastChange: string | null; needs: CampaignNeed[]; owner: string | null; listIds: string[];
   /** 2026-11-29 (the old Campaign Center's columns): the Bounced count (null = empty) and each rate with its pill (engine hq/campaignKpi.ts). Optional: an older engine has none. */
@@ -323,7 +324,8 @@ export interface CampaignList {
   rows: CampaignRow[]; counts: { action: number; live: number; building: number }; client: string;
   clients: { key: string; name: string; count: number; action: number }[]; notes: Note[]; channels: Channel[];
   limits: { watch: number; pause: number; next: number; stuckDays: number; oldDays: number; lowShare: number; minSentToJudge: number };
-  agencyPerThousand: number | null; readAt: string;
+  /** The agency's emails per interested reply and per meeting (500+ sent; Alex 2026-11-30). */
+  agencyPerInterested: number | null; agencyPerMeeting: number | null; readAt: string;
 }
 export interface CampaignLeadList { id: string; name: string; stage: string; qa: string; processing: string; leads: number; engineStatus: string; message: string; airtableUrl: string }
 export interface CampaignPlanRef { id: number; state: string; label: string; client: string; campaignRec: string; error: string; created: string; updated: string }
@@ -784,7 +786,7 @@ export interface LeadListDetailR2 {
 /* ---------- Today, round 2 (2026-11-27): campaigns by how they are doing, the weekly scorecard, agents' 24 h ---------- */
 export type CampaignHow = 'well' | 'pace' | 'time' | 'look';
 export interface TodayCampaign { id: string; name: string; client: string; how: CampaignHow; why: string; signals: string[]; sent: number; interested: number; booked: number; progress: number }
-export interface TodayCampaigns { live: number; agencyPerThousand: number | null; readAt: string; groups: { key: CampaignHow; label: string; sub: string; count: number; campaigns: TodayCampaign[] }[] }
+export interface TodayCampaigns { live: number; agencyPerInterested: number | null; agencyPerMeeting: number | null; readAt: string; groups: { key: CampaignHow; label: string; sub: string; count: number; campaigns: TodayCampaign[] }[] }
 export interface TodayWeekSpan { from: string; to: string; label: string; interested: number; booked: number; sent: number | null }
 export interface TodayWeek { thisWeek: TodayWeekSpan; lastWeek: TodayWeekSpan; sentNote: string }
 export interface TodayAgentDay { agent: string; count: number; failed: number; line: string }

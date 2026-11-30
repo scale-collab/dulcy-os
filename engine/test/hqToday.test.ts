@@ -25,7 +25,9 @@ test('how a campaign is doing: results first, bounce over 4% still needs a look'
   const behind = campaignHow(row({ interested: 20, booked: 1 }), RATE);
   assert.equal(behind.how, 'pace'); assert.match(behind.signals.join(), /Meetings behind: 1 meeting from 20 interested/);
   assert.equal(campaignHow(row({ needs: [{ kind: 'failed', agent: 'Riley', text: 'Build or launch failed.' }] }), RATE).how, 'look');
-  assert.match(campaignHow(row({ interested: 15, booked: 4 }), RATE).why, /^3 interested per 1,000 sent \(agency 2\) · 4 meetings from 15 interested$/);
+  // Alex 2026-11-30: emails per interested, emails per meeting, interested % of replies (never "per 1,000" / "% per email").
+  assert.equal(campaignHow(row({ replies: 100, interested: 15, booked: 4 }), RATE, 3400).why, '1 interested per 333 emails (agency: 1 per 500) · 1 meeting per 1,250 emails (agency: 1 per 3,400) · 15% of replies interested (target 15%) · 4 meetings from 15 interested');
+  assert.match(campaignHow(row({ interested: 15, booked: 0, bookedKnown: false }), RATE).why, / · meetings: UNKNOWN · /, 'meetings that cannot be read are UNKNOWN, never 0');
 });
 
 test('campaign groups: live campaigns of active clients only, four groups in a fixed order', () => {
@@ -40,6 +42,7 @@ test('campaign groups: live campaigns of active clients only, four groups in a f
     ['look', 'Needs a look', ['D']], ['well', 'Performing well', ['A']], ['pace', 'On pace', ['B']], ['time', 'Needs more time', ['C']],
   ]);
   assert.equal(agencyRate([{ sent: 400, interested: 9 }, { sent: 1000, interested: 2 }]), 0.002, 'campaigns under 500 sent do not count');
+  assert.deepEqual([g.agencyPerInterested, g.agencyPerMeeting], [Math.round(25000 / 57), Math.round(25000 / 12)], 'the agency in emails per interested and per meeting');
 });
 
 test('weekly scorecard: Monday to today vs the same days last week, dates with slashes', () => {

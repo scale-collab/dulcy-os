@@ -18,6 +18,7 @@ import { campaignBounce, campaignProgress, campaignsOf, clientFrom, readHealthRo
 import { EF, EMAILS, RA, val } from '../agents/emailsFields.js';
 import { sameName } from '../agents/ledgerPrep.js';
 import { ACTIVITY, AF } from '../activity.js';
+import { emailsPer } from '../campaign/perfText.js';
 import { hasPlan, type PlanRef } from './generators.js';
 import { cachedPendingDecisions, _resetDecisionsCache, type DecisionCard, type HqAirtable } from './decisions.js';
 import { cachedCallFeedback, clientsFeedback, primeCallFeedback, _resetCallFeedbackCache } from './callFeedback.js';
@@ -107,7 +108,16 @@ export function groupWorkspaces(ws: AirtableRecord[]): AirtableRecord[][] {
     || s(a.fields.Name).length - s(b.fields.Name).length));
 }
 
-export interface ClientCampaign { id: string; name: string; progress: number; bounce: number; sent: number; interested: number; perThousand: number | null; flag: 'pause' | 'watch' | null; next: boolean; planExists: boolean }
+/**
+ * One active campaign on the client page. Results in Alex's three numbers (2026-11-30, never "% interested
+ * per email"): perInterested = emails per interested reply, perMeeting = emails per meeting booked (null =
+ * none yet; meetingsKnown false = the field is empty: UNKNOWN), ofReplies = interested % of replies (target 15%).
+ */
+export interface ClientCampaign {
+  id: string; name: string; progress: number; bounce: number; sent: number; interested: number;
+  perInterested: number | null; perMeeting: number | null; meetingsKnown: boolean; ofReplies: number | null;
+  flag: 'pause' | 'watch' | null; next: boolean; planExists: boolean;
+}
 /** Owner only. */
 export interface ClientMoney {
   /** Monthly retainer (all retainer lines added up); 0 for pay per call only. */
@@ -225,8 +235,11 @@ export function buildAll(src: ClientsSource, canSeeMoney: boolean, now = new Dat
     const internal = isInternal(s(f['Client Type']) || airtableType);
     const campaigns: ClientCampaign[] = campaignsOf(wsIds, src.campaigns).map((x): ClientCampaign => {
       const sent = n(x.fields['Emails Sent']) ?? 0, interested = n(x.fields.Interested) ?? 0, bounce = campaignBounce(x), progress = campaignProgress(x);
+      const meetings = n(x.fields['Meetings Booked']), replies = n(x.fields['Unique Replies']);
       return {
-        id: x.id, name: s(x.fields.Name) || 'Campaign', progress, bounce, sent, interested, perThousand: sent >= 100 ? Math.round((interested / sent) * 10_000) / 10 : null,
+        id: x.id, name: s(x.fields.Name) || 'Campaign', progress, bounce, sent, interested,
+        perInterested: sent >= 100 ? emailsPer(sent, interested) ?? null : null, perMeeting: sent >= 100 ? emailsPer(sent, meetings) ?? null : null, meetingsKnown: meetings !== undefined,
+        ofReplies: replies && replies >= interested ? Math.round((interested / replies) * 100) : null,
         flag: bounce > pause ? 'pause' : bounce > watch ? 'watch' : null, next: progress >= next && progress < 1, planExists: wsIds.some((id) => hasPlan({ id: x.id, client: id }, src.plans, now)),
       };
     }).sort((a, b) => b.bounce - a.bounce || b.progress - a.progress);

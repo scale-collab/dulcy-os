@@ -1192,6 +1192,15 @@ CREATE TABLE IF NOT EXISTS hq_urgent_audio (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_urgent_audio_expires ON hq_urgent_audio (expires_at);
+-- Talk back on urgent calls (Alex 2026-11-30: "Is there a way I can talk to it?"): after the message the agent asks
+-- "Anything you want to know?" and answers by phone (Twilio <Gather> speech → chatTurn, read-only). talk_clips: the
+-- call's fixed phrases in the agent's voice (audio ids + their link expiry); talk_thread: the HQ chat "Phone call <date>"
+-- that keeps the whole call; talk_turns: questions answered (at most 6); talk_started_at: the first question (5 minutes).
+ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_clips JSONB;
+ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_thread BIGINT;
+ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_turns INT NOT NULL DEFAULT 0;
+ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_started_at TIMESTAMPTZ;
+ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_ended_at TIMESTAMPTZ;
 
 -- Deploy needed (Alex 2026-11-29): what GitHub main has that the running engine does not (one row).
 -- running = the commit this engine was deployed from (ENGINE_COMMIT); view = what HQ shows (titles,
@@ -1408,6 +1417,12 @@ CREATE TABLE IF NOT EXISTS mv_progress (
   failures     INT NOT NULL DEFAULT 0,
   last_error   TEXT
 );
+-- A stopped file whose download could not be read (2026-11-30, live file 32694659): its emails are uploaded again ONCE
+-- as a new file. unreadable = what MillionVerifier sent instead; retry_file_id = the new file; retry_of (on the new
+-- file's row) = the stalled one, so the new file is never uploaded again.
+ALTER TABLE mv_progress ADD COLUMN IF NOT EXISTS unreadable TEXT;
+ALTER TABLE mv_progress ADD COLUMN IF NOT EXISTS retry_file_id TEXT;
+ALTER TABLE mv_progress ADD COLUMN IF NOT EXISTS retry_of TEXT;
 -- A contact MillionVerifier never checked (stalled file) is cut from the list: Contacts (Cut) shows
 -- "not verified: MillionVerifier stalled". The next Verify run takes it back and checks it (only those emails).
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS verify_cut TEXT;

@@ -28,6 +28,9 @@
 //   cleanup-test <campaignId> <workspaceId> [--yes] [--key=<workspace>]
 //       Remove an ENGINE TEST draft campaign and only the leads and custom variables the test
 //       created. Without --yes it only shows what it would delete.
+//   mv-file-peek <millionVerifierFileId> [--raw]
+//       Free, read-only: the file's status, then its download (filter=all; no filter when that is not readable): size,
+//       the first 3 lines (emails masked unless --raw) and the email / result columns the engine reads, or why not.
 //   cancel <jobId>
 //       Cancel a job that is waiting to run (queued or retrying). A running job is not touched.
 //   job <id>
@@ -302,6 +305,39 @@ async function main() {
         result: Object.fromEntries(keep.filter((k) => k in res).map((k) => [k, res[k]])),
         steps: j.steps.map((s: { step_key: string; status: string }) => `${s.step_key}: ${s.status}`),
       }, null, 2));
+    } else if (cmd === 'mv-file-peek') {
+      // Free and read-only: shows what MillionVerifier's download of one file looks like (e.g. after a stall stop).
+      const fileId = String(args.find((a) => !a.startsWith('--')) ?? '').trim();
+      if (!fileId) throw new Error('usage: mv-file-peek <millionVerifierFileId> [--raw]');
+      const raw = args.includes('--raw');
+      const { createMvClient } = await import('./providers/millionverifier.js');
+      const { readMvFile } = await import('./verify/mvFile.js');
+      const { maskEmail } = await import('./verify/rules.js');
+      const mask = (line: string) => raw ? line : line.replace(/[^\s@,;"\t]+@[^\s@,;"\t]+\.[^\s@,;"\t]+/g, (e) => maskEmail(e));
+      const mv = createMvClient({ apiKey: cfg.millionVerifierApiKey, baseUrl: cfg.millionVerifierBaseUrl });
+      try {
+        const info = await mv.fileInfo(fileId);
+        console.log(`MillionVerifier file ${fileId}: status ${info.status || 'unknown'}, ${info.percent}% done`);
+      } catch (e) { console.log(`fileinfo failed: ${String((e as Error).message ?? e)}`); }
+      const w = (await db.query(`SELECT percent, stopped_at, stop_note, unreadable, retry_file_id, retry_of FROM mv_progress WHERE file_id=$1`, [fileId])).rows[0];
+      if (w) console.log(`engine: ${w.stopped_at ? `stopped ${new Date(w.stopped_at).toISOString()} (${w.stop_note || 'no note'})` : 'not stopped'}${w.unreadable ? `; unreadable: ${w.unreadable}` : ''}${w.retry_file_id ? `; uploaded again once as ${w.retry_file_id}` : ''}${w.retry_of ? `; this is the one re-upload of ${w.retry_of}` : ''}`);
+      for (const filter of ['all', '']) {
+        let body: string;
+        try { body = await mv.download(fileId, filter); } catch (e) { console.log(`\ndownload (${filter ? `filter=${filter}` : 'no filter'}) failed: ${String((e as Error).message ?? e)}`); continue; }
+        const lines = body.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/).filter((l) => l.trim() !== '');
+        console.log(`\ndownload (${filter ? `filter=${filter}` : 'no filter'}): ${body.length.toLocaleString('en-US')} characters, ${lines.length.toLocaleString('en-US')} lines${body.startsWith('\uFEFF') ? ', starts with a BOM' : ''}`);
+        console.log('first 3 lines' + (raw ? '' : ' (emails masked; --raw shows them)') + ':');
+        for (const l of lines.slice(0, 3)) console.log(`  ${JSON.stringify(mask(l).slice(0, 300))}`);
+        const r = readMvFile(body);
+        if (!r.ok) { console.log(`not readable: ${r.reason}`); continue; }
+        const t = r.table;
+        const counts: Record<string, number> = {};
+        for (const row of t.rows) { const v = String(row[t.resultCol] ?? '').trim().toLowerCase() || '(empty: not checked)'; counts[v] = (counts[v] ?? 0) + 1; }
+        console.log(`readable: delimiter ${JSON.stringify(t.delimiter)}${t.headerless ? ', no header row' : ''}; columns ${JSON.stringify(t.header)}`);
+        console.log(`  email column: ${JSON.stringify(t.header[t.emailCol])} (found by ${t.found.email}); result column: ${JSON.stringify(t.header[t.resultCol])} (found by ${t.found.result})`);
+        console.log(`  ${t.rows.length.toLocaleString('en-US')} rows; results: ${Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+        break;
+      }
     } else if (cmd === 'mv-compare') {
       const [recordId, mvJob] = args;
       if (!recordId || !/^rec[A-Za-z0-9]{14}$/.test(recordId) || !mvJob) throw new Error('usage: mv-compare <recordId> <millionVerifierJobId>');
@@ -514,7 +550,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

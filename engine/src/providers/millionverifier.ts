@@ -4,6 +4,10 @@
 //    Anything unclear (network drop, timeout, 5xx) is a plain Error, so the receipt stays
 //    'pending' and a person checks MillionVerifier before anything is uploaded again.
 //  - fileinfo, download and stop are FREE, so timeouts, 429 and 5xx are retryable.
+//  - download: GET <base>/bulkapi/v2/download?key=&file_id=&filter=all (the old n8n workflow's call; MillionVerifier
+//    also has filter=ok / ok_and_catch_all / unknown / invalid). "all" is the safe one: every email with its result.
+//    The body is read by verify/mvFile.ts, which tolerates header, delimiter and BOM variants and quotes a JSON or
+//    text answer. After a stall stop the verify stage tries filter=all, then no filter (stages/verify.ts).
 //  - stop (a file stuck near the end, verify stage): MillionVerifier's "stop a file in progress" call,
 //    GET <base>/bulkapi/stop?key=&file_id= (their API docs, bulk section; the path is configurable with
 //    MV_STOP_PATH and a 404 tries bulkapi/v2/stop next). It never uploads and never pays.
@@ -16,7 +20,8 @@ export interface MvFileInfo { file_id: string; status: string; percent: number; 
 export interface MvClient {
   upload(csv: string, fileName: string): Promise<MvUploadResponse>;
   fileInfo(fileId: string): Promise<MvFileInfo>;
-  download(fileId: string): Promise<string>;
+  /** Free. filter "all" (default) returns every email with its result; "" leaves the filter out (MillionVerifier's own default). */
+  download(fileId: string, filter?: string): Promise<string>;
   /** Stop a file in progress. ok=false only when no stop endpoint answered (every path gave 404). */
   stop(fileId: string): Promise<MvStopResult>;
 }
@@ -90,8 +95,8 @@ export function createMvClient(o: MvOptions): MvClient {
       return { ...r, file_id: String(r.file_id ?? fileId), status: String(r.status ?? '').toLowerCase(), percent: Number(r.percent ?? r.progress ?? 0) };
     },
 
-    async download(fileId) {
-      return free('download', { file_id: fileId, filter: 'all' });
+    async download(fileId, filter = 'all') {
+      return free('download', filter ? { file_id: fileId, filter } : { file_id: fileId });
     },
 
     async stop(fileId) {
