@@ -10,7 +10,7 @@ import type { Config } from '../config.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { AGENTS, AGENT_NAMES, OWNER_ONLY, agentByName, pilesFor, type AgentName } from './agents.js';
 import {
-  MONEY_GOOGLE_ERROR, OAUTH_COOKIE, SESSION_COOKIE, VIEW_HEADER, cookie, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, type HqUser,
+  MONEY_GOOGLE_ERROR, OAUTH_COOKIE, PORTAL_WAITING, SESSION_COOKIE, VIEW_HEADER, cookie, normEmail, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, type HqUser,
 } from './auth.js';
 import { fixIt } from './fixIt.js';
 import { recentFires } from '../agents/fire.js';
@@ -32,8 +32,8 @@ import { primeFinance, readInvoice, XERO_ID, PNL_SHEET_URL, writeExpense, _reset
 import { logActivity } from '../activity.js';
 import { PORTAL_SIGNUP_SENT, SIGNUP_SENT, addUser, googleSignUp, listUsers, manageUser, pendingCount, signUp } from './users.js';
 import { portalWrite, recentPortalWrites } from './portalWrites.js';
-import { forgotPassword, inviteSoftrUser, linkPortalUser, listSoftrUsers, makeSetupLink, portalGoogleNewUser, readyMessage, setPasswordWithToken, suggestedClient, updateOwnAccount, upsertPortalUser } from './portalAccounts.js';
-import { alertPortalRequest, alertPortalReset } from './portalAlerts.js';
+import { forgotPassword, inviteSoftrUser, linkPortalUser, listSoftrUsers, makeSetupLink, setPasswordWithToken, suggestedClient, updateOwnAccount, upsertPortalUser } from './portalAccounts.js';
+import { autoLinkPortalRequest } from './portalAutoLink.js';
 import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk } from './asks.js';
 import { isNeedDay, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
 import { createTodayView } from './todayView.js';
@@ -268,7 +268,6 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   // Batch 4a: read-only Close / Xero / calendar readers for Sales (tests pass fakes).
   const sales: SalesDeps = deps.sales ?? salesDeps(db, cfg, deps.fetchImpl);
   const pushSender: PushSender = deps.pushSender ?? webPushSender();
-  const kickPush = () => { void kickFlush(db, cfg, pushSender); };
   const takeModel: TakeModel | null = deps.coleTakeModel !== undefined ? deps.coleTakeModel : defaultTakeModel(cfg);
   const voice: VoiceProvider = deps.voice ?? voiceProvider(cfg, deps.fetchImpl);
   registerHqCaches();
@@ -324,32 +323,40 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
 
       // ---- Login (no session needed) ----
-      if (p === '/hq/api/auth/config' && req.method === 'GET') { json(res, 200, { google: googleOn(cfg), portal: onPortalHost, staffUrl: `${cfg.hqPublicUrl}/` }); return true; }
+      if (p === '/hq/api/auth/config' && req.method === 'GET') { json(res, 200, { google: googleOn(cfg), portal: onPortalHost, staffUrl: `${cfg.hqPublicUrl}/`, portalUrl: `${cfg.portalPublicUrl.replace(/\/+$/, '')}/` }); return true; }
       if (p === '/hq/api/auth/login' && req.method === 'POST') {
         const b = await readJson(req);
         const r = await passwordLogin(db, String(b.email ?? ''), String(b.password ?? ''), clientIp(req));
-        if (!r.user) { json(res, r.status, { error: r.error }); return true; }
+        let user = r.user;
+        // A held portal request with the right password: try to link it again (Airtable may know them now).
+        if (!user && r.error === PORTAL_WAITING && onPortalHost) {
+          const id = (await db.query(`SELECT id FROM hq_users WHERE email=$1 AND pending AND portal_signup`, [normEmail(b.email)])).rows[0]?.id;
+          if (id) user = (await autoLinkPortalRequest(db, at, Number(id)).catch(() => null))?.user;
+        }
+        if (!user) { json(res, r.status, { error: r.error }); return true; }
         // Staff on the portal host: no session there; their place is HQ.
-        if (onPortalHost && r.user.role !== 'client') { json(res, 200, { redirect: `${cfg.hqPublicUrl}/`, message: 'Dulcy team logins sign in at HQ.' }); return true; }
-        json(res, 200, { user: publicUser(r.user) }, { 'set-cookie': await createSession(db, cfg, r.user.id) });
+        if (onPortalHost && user.role !== 'client') { json(res, 200, { redirect: `${cfg.hqPublicUrl}/`, message: 'Dulcy team logins sign in at HQ.' }); return true; }
+        json(res, 200, { user: publicUser(user) }, { 'set-cookie': await createSession(db, cfg, user.id) });
         return true;
       }
       if (p === '/hq/api/auth/signup' && req.method === 'POST') {
-        // A request for a login: pending until the owner approves. Never a session; same answer for every email.
-        // A sign-up through ANY portal route is a client portal request (2026-11-30: hq.dulcy.io/portal filed it as
-        // a staff request). Trusting "portal" is safe: it only ever makes the request less powerful.
+        // A request for a login: pending until linked or approved. Never a session for staff.
         const b = await readJson(req, 5_000);
-        const portal = onPortalHost || b?.portal === true || portalReferer(req);
-        const r = await signUp(db, b, clientIp(req), { portal });
-        json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message });
-        if (portal && r.requestId) void alertPortalRequest(db, at, r.requestId, kickPush);
+        // Client sign-ups happen on portal.dulcy.io only (Alex, 2026-11-30): the hq.dulcy.io/portal preview refuses
+        // them (it filed them as staff requests before). HQ's own sign-up stays a staff request.
+        if (!onPortalHost && (b?.portal === true || portalReferer(req))) { json(res, 403, { error: `Create your account at ${cfg.portalPublicUrl.replace(/^https:\/\//, '')}.`, portalUrl: cfg.portalPublicUrl }); return true; }
+        const r = await signUp(db, b, clientIp(req), { portal: onPortalHost });
+        if (r.error) { json(res, r.status, { error: r.error }); return true; }
+        // Portal: the account links itself when the email is a known contact or the company's domain (portalAutoLink.ts).
+        const linked = onPortalHost && r.requestId ? await autoLinkPortalRequest(db, at, r.requestId).catch(() => null) : null;
+        if (linked) { json(res, 200, { ok: true, user: publicUser(linked.user) }, { 'set-cookie': await createSession(db, cfg, linked.user.id) }); return true; }
+        json(res, r.status, { ok: true, message: r.message });
         return true;
       }
       if (p === '/hq/api/auth/forgot' && req.method === 'POST') {
         const b = await readJson(req, 2_000);
         const r = await forgotPassword(db, String(b.email ?? ''), clientIp(req));
         json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message });
-        if (r.resetId) void alertPortalReset(db, r.resetId, kickPush);
         return true;
       }
       if (p === '/hq/api/auth/set-password' && req.method === 'POST') {
@@ -380,12 +387,16 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           // Portal: a client signs in; staff go to HQ; a Google-verified email that Airtable Portal Users
           // links to exactly one active client gets its login; anyone else becomes a request.
           if (user && user.role !== 'client') { redirect(res, `${cfg.hqPublicUrl}/`, { 'set-cookie': clear }); return true; }
-          if (!user && g.email && at) user = await portalGoogleNewUser(db, at, g.email).catch(() => null);
+          let s: Awaited<ReturnType<typeof googleSignUp>> | null = null;
+          if (!user && g.email) {
+            // A new (or held) request: it links itself when Airtable knows the person or the company (portalAutoLink.ts).
+            s = await googleSignUp(db, g.email, ip, { portal: true });
+            const id = (await db.query(`SELECT id FROM hq_users WHERE email=$1 AND pending AND portal_signup`, [g.email])).rows[0]?.id;
+            if (s.ok && id) user = (await autoLinkPortalRequest(db, at, Number(id)).catch(() => null))?.user ?? null;
+          }
           await db.query(`INSERT INTO hq_login_attempts (email, ip, ok) VALUES ($1,$2,$3)`, [g.email ?? 'google', ip, Boolean(user)]);
           if (user) { redirect(res, '/', { 'set-cookie': [clear, await createSession(db, cfg, user.id, 'google')] }); return true; }
-          if (g.email) {
-            const s = await googleSignUp(db, g.email, ip, { portal: true });
-            if (s.requestId) void alertPortalRequest(db, at, s.requestId, kickPush);
+          if (g.email && s) {
             redirect(res, `/#/login?${s.ok ? `notice=${encodeURIComponent(PORTAL_SIGNUP_SENT)}` : `error=${encodeURIComponent(s.error ?? 'Try again.')}`}`, { 'set-cookie': clear });
             return true;
           }
@@ -514,8 +525,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
             if (!r.linked) { json(res, r.status, { error: r.error }); return true; }
             // Airtable Portal Users keeps the campaign-review emails reaching this person (never a password field).
             const portalUsers = await upsertPortalUser(at, { email: r.linked.email, name: r.linked.name, clientRec: r.linked.client.id });
-            const signInUrl = `${cfg.portalPublicUrl.replace(/\/+$/, '')}/`;
-            json(res, 200, { ok: true, portalUsers, signInUrl, message: readyMessage({ name: r.linked.name, email: r.linked.email, clientName: r.linked.client.name, signInUrl }) });
+            json(res, 200, { ok: true, portalUsers });
             return true;
           }
           const r = await makeSetupLink(db, user, Number(lm[1]), cfg.portalPublicUrl); json(res, r.status, r.error ? { error: r.error } : { ok: true, url: r.url, expires: r.expires }); return true;

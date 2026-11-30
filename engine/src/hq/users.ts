@@ -14,7 +14,7 @@ import { FAIL_WINDOW_MIN, MAX_FAILS_PER_EMAIL, MAX_FAILS_PER_IP, MIN_PASSWORD, f
 
 export const SIGNUP_SENT = 'Request sent. Alex will approve it.';
 /** The portal's sign-up answer (portal.dulcy.io): the same for every email. */
-export const PORTAL_SIGNUP_SENT = 'Account requested. Your Dulcy team will link it to your company; then you can sign in and see your results.';
+export const PORTAL_SIGNUP_SENT = "Account created. Your account is waiting for your Dulcy team to finish setting it up. You'll be told when it's ready.";
 const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,63}$/;
 type Role = 'owner' | 'member';
 /** The roles approve / role / add-user may set. 'client' is deliberately not one of them. */

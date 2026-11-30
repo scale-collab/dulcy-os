@@ -1,14 +1,14 @@
-// Alex is told about client portal asks (2026-11-30): a new portal account request and a client's
-// "Forgot password" each give the owner ONE phone push (the usual push rules: one per minute, 60 a day,
-// each kind can be switched off; never twice for the same request) and a To-do item that stays until
-// it is handled (linked or denied; a new-password link made). Owner only: members never see them.
+// What waits on Alex from the client portal (2026-11-30), as To-do items (no phone push: Alex, "I don't
+// want to review or approve anything"): a sign-up that could NOT link itself (portalAutoLink.ts: no
+// match, two clients, inactive) and a client's "Forgot password" (HQ sends no email, so Alex sends the
+// link). Each stays until handled (linked or denied; a new-password link made). Owner only.
 //   "Pat from twentywest.com asked for a portal account — link to Twenty West Media"
 //   "Pat (Twenty West Media) asked for a new portal password — send a link"
 // The browser never learns any of this: the client's answer stays the same for every email.
 import type { Db } from '../db/pool.js';
 import type { HqAirtable } from './decisions.js';
 import { firstName } from './auth.js';
-import { notifySafe, pushText } from './push.js';
+import { pushText } from './push.js';
 import { suggestedClient } from './portalAccounts.js';
 
 export interface PortalAsk {
@@ -31,31 +31,7 @@ export function portalAskText(a: Pick<PortalAsk, 'kind' | 'name' | 'email' | 'cl
   return `${name} from ${emailDomain(a.email)} asked for a portal account — ${a.client ? `link to ${pushText(a.client, 60)}` : 'no match in Airtable Portal Users: check who they are'}`;
 }
 
-type Kick = () => void;
 const at0 = (x: unknown) => (x ? new Date(x as string).toISOString() : '');
-
-/** A new portal request (sign-up or Google): one push to the owner. Never throws. */
-export async function alertPortalRequest(db: Db, at: Pick<HqAirtable, 'list'> | undefined, requestId: number, kick?: Kick): Promise<number> {
-  try {
-    const u = (await db.query(`SELECT id, email, name FROM hq_users WHERE id=$1 AND pending AND portal_signup`, [requestId])).rows[0];
-    if (!u) return 0;
-    const s = at ? await suggestedClient(at, String(u.email)).catch(() => null) : null;
-    const n = await notifySafe(db, { type: 'agent', audience: 'owner', title: 'Portal account request', body: portalAskText({ kind: 'request', name: String(u.name ?? ''), email: String(u.email), client: s?.name ?? null }), url: 'users', dedupeKey: `portal-request:${u.id}` });
-    if (n) kick?.();
-    return n;
-  } catch { return 0; }
-}
-
-/** A client's "Forgot password" (a new ask only): one push to the owner. Never throws. */
-export async function alertPortalReset(db: Db, resetId: number, kick?: Kick): Promise<number> {
-  try {
-    const r = (await db.query(`SELECT r.id, u.email, u.name, u.client_name FROM hq_portal_resets r JOIN hq_users u ON u.id=r.user_id WHERE r.id=$1 AND r.handled_at IS NULL`, [resetId])).rows[0];
-    if (!r) return 0;
-    const n = await notifySafe(db, { type: 'agent', audience: 'owner', title: 'Portal password request', body: portalAskText({ kind: 'reset', name: String(r.name ?? ''), email: String(r.email), client: String(r.client_name ?? '') || null }), url: 'users', dedupeKey: `portal-reset:${r.id}` });
-    if (n) kick?.();
-    return n;
-  } catch { return 0; }
-}
 
 /** What waits on the owner (To-do): open portal requests and open new-password asks, oldest first. */
 export async function openPortalAsks(db: Db, at: Pick<HqAirtable, 'list'> | undefined): Promise<PortalAsk[]> {

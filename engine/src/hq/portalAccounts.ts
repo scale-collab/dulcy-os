@@ -1,13 +1,10 @@
-// Client portal logins (portal.dulcy.io, 2026-11-26). As in Softr, anyone can sign up and sees
-// nothing until linked to a client. Unlike Softr, nothing is linked automatically by email (there is
-// no email verification), with one exception: a Google-verified email that the Airtable Portal Users
-// table links to exactly one active client.
-//   - Portal sign-up → a pending request (portal_signup) on HQ → Users, with the client Portal Users
-//     suggests. The owner links it with one tap (linkPortalUser).
-//   - Existing Softr users: their passwords cannot be moved. The owner presses "Send setup link"
-//     (inviteSoftrUser / makeSetupLink): a one-time link, valid 7 days, that the owner copies and
-//     sends (HQ sends no email). The same link answers "Forgot password" (the client asks on the
-//     portal; the owner sees the ask on Users).
+// Client portal logins (portal.dulcy.io, 2026-11-26; auto-link 2026-11-30). Anyone can sign up on the
+// portal; the account links itself when Airtable knows the email or the company domain
+// (portalAutoLink.ts). Anything else waits on HQ -> Users (linkPortalUser, one tap) with a To-do item.
+//   - Every link also adds the person to Airtable Portal Users (upsertPortalUser): the campaign-review
+//     email list of the Airtable automation "Send Campaign for Client Approval".
+//   - A one-time set-password link (makeSetupLink, valid 7 days) answers "Forgot password"
+//     (HQ sends no email: the owner copies and sends it).
 // Portal Users is read by field ID, never its Password column.
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db/pool.js';
@@ -100,20 +97,6 @@ export async function upsertPortalUser(at: Pick<HqAirtable, 'list' | 'create' | 
   }
 }
 
-/** The "Your Dulcy portal is ready" message the owner copies and sends (HQ sends no email). Pure. */
-export function readyMessage(p: { name: string; email: string; clientName: string; signInUrl: string }): string {
-  const first = String(p.name ?? '').trim().split(/\s+/)[0] || 'there';
-  return [
-    `Hi ${first},`,
-    '',
-    `Your Dulcy portal is ready. Sign in here: ${p.signInUrl}`,
-    '',
-    `Use ${p.email} and the password you chose when you created your account (or "Sign in with Google" if you used Google). You'll see ${p.clientName}'s results, leads and campaigns, and you can approve new campaigns there.`,
-    '',
-    'Forgot your password? Tap "Forgot your password?" on the sign-in page and we will send you a new link.',
-  ].join('\n');
-}
-
 /** Owner: a one-time set-password link for a client login (setup or reset). */
 export async function makeSetupLink(db: Db, actor: HqUser, id: number, base: string): Promise<{ status: number; error?: string; url?: string; expires?: string }> {
   if (actor.role !== 'owner') return { status: 403, error: 'only the owner manages users' };
@@ -159,18 +142,6 @@ export async function forgotPassword(db: Db, email: string, ip: string): Promise
   // resetId (server only, never sent to the browser): a new ask, so the owner is told once (portalAlerts.ts).
   const ins = u ? await db.query(`INSERT INTO hq_portal_resets (user_id) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM hq_portal_resets WHERE user_id=$1 AND handled_at IS NULL) RETURNING id`, [u.id]) : null;
   return { status: 200, message: RESET_SENT, ...(ins?.rows.length ? { resetId: Number(ins.rows[0].id) } : {}) };
-}
-
-/** Google on the portal host, for an email with no login: auto-link on a verified, unambiguous Portal Users match; else a request. */
-export async function portalGoogleNewUser(db: Db, at: Pick<HqAirtable, 'list'>, email: string): Promise<HqUser | null> {
-  const e = normEmail(email);
-  const c = await suggestedClient(at, e, { activeOnly: true });
-  if (!c) return null;
-  const r = await db.query(`INSERT INTO hq_users (email, name, role, password_hash, client_rec, client_name) VALUES ($1,$2,'client',NULL,$3,$4) ON CONFLICT (email) DO NOTHING RETURNING id, email, name, role, client_rec`,
-    [e, firstName(e), c.id, c.name]);
-  if (!r.rows.length) return null;
-  await logUserEvent(db, e, 'auto-link', e, `client for ${c.name} (Google-verified email in Airtable Portal Users)`);
-  return toUser(r.rows[0]);
 }
 
 export interface SoftrUser { rec: string; name: string; email: string; client: string; clientActive: boolean; lastSeen: string; hq: 'none' | 'client' | 'other' | 'pending'; hqId: number | null }

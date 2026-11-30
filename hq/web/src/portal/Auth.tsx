@@ -10,13 +10,13 @@ const setHash = (h: string) => window.history.replaceState(null, '', `#/${h}`);
 
 export default function Auth({ mode: start, onIn }: { mode: AuthMode; onIn: (u: User) => void }) {
   const [mode, setMode] = useState<AuthMode>(start);
-  const [cfg, setCfg] = useState<{ google: boolean; portal: boolean }>({ google: false, portal: false });
+  const [cfg, setCfg] = useState<{ google: boolean; portal: boolean; portalUrl?: string }>({ google: false, portal: false });
   const [notice, setNotice] = useState(() => query().get('notice') ?? '');
-  useEffect(() => { api<{ google: boolean; portal: boolean }>('/auth/config').then(setCfg).catch(() => undefined); }, []);
+  useEffect(() => { api<{ google: boolean; portal: boolean; portalUrl?: string }>('/auth/config').then(setCfg).catch(() => undefined); }, []);
   const to = (m: AuthMode) => { setMode(m); setNotice(''); setHash(m); };
   const head: Record<AuthMode, [string, string]> = {
     login: ['Sign in to your portal', 'Your campaigns, leads and meetings with Dulcy.'],
-    signup: ['Create your portal account', 'Your Dulcy team links it to your company.'],
+    signup: ['Create your portal account', 'Use your work email: we match it to your company.'],
     forgot: ['Forgot your password?', 'Your Dulcy team sends you a link to set a new one.'],
     'set-password': ['Set your password', 'Choose a password for your Dulcy portal.'],
   };
@@ -31,7 +31,7 @@ export default function Auth({ mode: start, onIn }: { mode: AuthMode; onIn: (u: 
         <div className="rounded-2xl border border-line bg-surface p-6 shadow-pop">
           {notice ? <Done title={notice} sub="There is nothing else to do for now." />
             : mode === 'login' ? <SignIn onIn={onIn} google={cfg.google && cfg.portal} onForgot={() => to('forgot')} />
-              : mode === 'signup' ? <SignUp google={cfg.google && cfg.portal} onSent={setNotice} />
+              : mode === 'signup' ? (cfg.portal ? <SignUp google={cfg.google} onSent={setNotice} onIn={onIn} /> : <OnlyOnPortal url={cfg.portalUrl ?? 'https://portal.dulcy.io/'} />)
                 : mode === 'forgot' ? <Forgot onSent={setNotice} />
                   : <SetPassword onIn={onIn} />}
         </div>
@@ -84,7 +84,12 @@ function SignIn({ onIn, google, onForgot }: { onIn: (u: User) => void; google: b
   );
 }
 
-function SignUp({ google, onSent }: { google: boolean; onSent: (m: string) => void }) {
+/** The hq.dulcy.io/portal preview: client accounts are created on portal.dulcy.io only (Alex, 2026-11-30). */
+function OnlyOnPortal({ url }: { url: string }) {
+  return <p className="text-sm text-fg-2">Client accounts are created on <a className="font-semibold text-accent-ink underline" href={`${url}#/signup`}>{url.replace(/^https:\/\//, '').replace(/\/$/, '')}</a>.</p>;
+}
+
+function SignUp({ google, onSent, onIn }: { google: boolean; onSent: (m: string) => void; onIn: (u: User) => void }) {
   const [f, setF] = useState({ name: '', email: '', password: '', password2: '' });
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const submit = async (e: FormEvent) => {
@@ -92,7 +97,8 @@ function SignUp({ google, onSent }: { google: boolean; onSent: (m: string) => vo
     if (f.password.length < 12) { setError('The password needs at least 12 characters.'); return; }
     if (f.password !== f.password2) { setError('The two passwords are not the same.'); return; }
     setBusy(true); setError('');
-    try { const r = await api<{ message: string }>('/auth/signup', { body: { ...f, portal: true } }); onSent(r.message); }
+    // A known contact or company domain is linked at once and signed in; anyone else waits for the Dulcy team.
+    try { const r = await api<{ message?: string; user?: User }>('/auth/signup', { body: { ...f, portal: true } }); if (r.user) onIn(r.user); else onSent(r.message ?? ''); }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (

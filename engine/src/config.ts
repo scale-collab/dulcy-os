@@ -16,8 +16,8 @@ function num(name: string, fallback: number, env: NodeJS.ProcessEnv = process.en
 }
 
 /** Where an instant webhook can come from (POST /hooks/<source>, Alex 2026-11-28: agents start on events, not timers). */
-/** The portal's "Book a call" when PORTAL_MEETING_URL is unset: Dulcy's Calendly page (its client calls, e.g. the onboarding Cold Funnel Audit, live there). */
-export const DEFAULT_PORTAL_MEETING_URL = 'https://calendly.com/dulcymedia';
+/** The portal's "Book a call" when PORTAL_MEETING_URL is unset: Dulcy's own "talk with Dulcy" Calendly event (outreach-consultation, the one Echo books Dulcy's calls on; Alex: "use the same link"). */
+export const DEFAULT_PORTAL_MEETING_URL = 'https://calendly.com/dulcymedia/outreach-consultation';
 export const HOOK_SOURCES = ['emailbison', 'n8n', 'make', 'airtable', 'slack', 'fathom', 'close'] as const;
 export type HookSource = (typeof HOOK_SOURCES)[number];
 /** The jobs and loops that now start on events; each keeps a slow backup sweep (<KEY>_BACKUP_EVERY_MIN, default 60 (Alex 2026-11-28: hourly), 0 = off). */
@@ -583,8 +583,7 @@ export function loadConfig(env = process.env): Config {
     hqWebDir: env.HQ_WEB_DIR || '/app/hq-web',
     portalHost: (env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase(),
     portalPublicUrl: (env.PORTAL_PUBLIC_URL || `https://${(env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase()}`).replace(/\/+$/, ''),
-    // Unset: Dulcy's Calendly page (the account behind the client onboarding-call links in the live n8n
-    // onboarding workflow), so "Book a call" never says "coming soon". PORTAL_MEETING_URL overrides it.
+    // Unset: Dulcy's own booking link (DEFAULT_PORTAL_MEETING_URL), so "Book a call" never says "coming soon".
     portalMeetingUrl: /^https:\/\/[^\s"'<>]+$/.test(env.PORTAL_MEETING_URL ?? '') ? String(env.PORTAL_MEETING_URL) : DEFAULT_PORTAL_MEETING_URL,
     hqChatMaxRounds: num('HQ_CHAT_MAX_ROUNDS', 4, env),
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),

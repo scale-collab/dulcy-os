@@ -21,11 +21,15 @@ export default function Users({ user }: { user: User }) {
     setError('');
     try { await api(`/users/${u.id}/${action}`, { body }); load(); return true; } catch (e) { setError((e as Error).message); return false; }
   };
-  // Link a portal request: the answer carries the "portal is ready" message to copy and send (HQ sends no email).
-  const [ready, setReady] = useState<Ready | null>(null);
+  // Link a held portal request; the person is also added to Airtable Portal Users (campaign-review emails).
   const link = async (u: HqUserRow, clientRec: string) => {
     setError('');
-    try { const r = await api<Omit<Ready, 'name'>>(`/users/${u.id}/link`, { body: { clientRec } }); setReady({ ...r, name: u.name || u.email }); load(); return true; } catch (e) { setError((e as Error).message); return false; }
+    try {
+      const r = await api<{ portalUsers?: string }>(`/users/${u.id}/link`, { body: { clientRec } });
+      load();
+      if (r.portalUsers === 'failed' || r.portalUsers === 'off') setError(`${u.name || u.email} is linked, but could not be added to Airtable Portal Users: add them there so campaign-review emails reach them.`);
+      return true;
+    } catch (e) { setError((e as Error).message); return false; }
   };
   const right = (
     <>
@@ -53,10 +57,9 @@ export default function Users({ user }: { user: User }) {
 
       <section className="mb-6">
         <SectionHeader title={`Client portal requests · ${portalReqs.length}`} icon="briefcase" />
-        {ready && <ReadyBox r={ready} onClose={() => setReady(null)} />}
         {portalReqs.length ? (
           <div className="grid gap-3 md:grid-cols-2">{portalReqs.map((u) => <PortalRequest key={u.id} u={u} act={act} link={link} />)}</div>
-        ) : <Card className="p-0"><Empty icon="check" tone="good" title="No client portal requests" sub="People who create an account on the client portal wait here until you link them to their company." /></Card>}
+        ) : <Card className="p-0"><Empty icon="check" tone="good" title="No client portal requests" sub="Sign-ups link themselves when their email is a known client contact or company domain. Only the ones that could not be matched wait here." /></Card>}
       </section>
 
       <section className="mb-6">
@@ -138,34 +141,6 @@ function Request({ u, act }: { u: HqUserRow; act: (u: HqUserRow, a: string, b?: 
 }
 
 /** A client portal sign-up: link it to its company (Airtable Portal Users suggests one), or deny it. */
-interface Ready { name: string; message: string; signInUrl: string; portalUsers: 'created' | 'updated' | 'unchanged' | 'failed' | 'off' }
-const PORTAL_USERS: Record<Ready['portalUsers'], string> = {
-  created: 'Added to Airtable Portal Users, so campaign-review emails reach them.',
-  updated: 'Linked to this client in Airtable Portal Users, so campaign-review emails reach them.',
-  unchanged: 'Already in Airtable Portal Users for this client: campaign-review emails reach them.',
-  failed: 'Could not add them to Airtable Portal Users: campaign-review emails will not reach them until they are added there.',
-  off: 'Airtable is not connected on this server: add them to Airtable Portal Users yourself so campaign-review emails reach them.',
-};
-
-/** After a link: the ready-to-send "Your Dulcy portal is ready" message, with a Copy button. */
-function ReadyBox({ r, onClose }: { r: Ready; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
-  const bad = r.portalUsers === 'failed' || r.portalUsers === 'off';
-  return (
-    <Card className="anim-in mb-3 space-y-3 border-accent/40 bg-accent-soft">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0"><div className="font-semibold text-fg">{r.name} is linked. Send them this:</div><div className="text-xs text-muted">HQ sends no email. Copy it into an email or Slack.</div></div>
-        <Button tone="ghost" icon="x" onClick={onClose} title="Close">Close</Button>
-      </div>
-      <textarea readOnly rows={8} className={cx(field, 'w-full text-sm')} value={r.message} onFocus={(e) => e.currentTarget.select()} aria-label="Portal ready message" />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button tone="accent" icon={copied ? 'check' : 'mail'} onClick={() => { void navigator.clipboard?.writeText(r.message).then(() => setCopied(true)).catch(() => undefined); }}>{copied ? 'Copied' : 'Copy message'}</Button>
-        <span className={cx('text-xs', bad ? 'font-medium text-bad' : 'text-muted')}>{PORTAL_USERS[r.portalUsers] ?? ''}</span>
-      </div>
-    </Card>
-  );
-}
-
 function PortalRequest({ u, act, link }: { u: HqUserRow; act: (u: HqUserRow, a: string, b?: Record<string, unknown>) => Promise<boolean>; link: (u: HqUserRow, clientRec: string) => Promise<boolean> }) {
   const [clients, setClients] = useState<Client[] | null>(null);
   const [rec, setRec] = useState(u.suggest?.id ?? '');

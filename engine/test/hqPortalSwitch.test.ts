@@ -1,10 +1,14 @@
-// The portal switch from Softr (Alex, 2026-11-30: "tell clients today to create accounts"):
-//   1. a sign-up through ANY portal route (portal.dulcy.io, hq.dulcy.io/portal) is a client portal request, never staff;
-//   2. a portal request with the right password is told it is waiting (a wrong one learns nothing);
-//   3. the owner gets one push + a To-do item per request and per new-password ask;
-//   4. linking adds the person to Airtable Portal Users (the campaign-review email list), never a password;
+// The portal switch from Softr (Alex, 2026-11-30: "tell clients today to create accounts"; "I don't want
+// to have to manually link them… I don't want to review or approve anything"):
+//   B. client sign-ups happen on portal.dulcy.io only (hq.dulcy.io/portal refuses them; HQ sign-up stays staff);
+//   A. a portal sign-up links itself: a known contact (Portal Users, Onboarding email, Billing Email) or the
+//      company's website domain of exactly ONE active client. Free mail, dulcy.io, two clients, inactive: held;
+//   2. a held request with the right password is told it is waiting (a wrong one learns nothing);
+//   3. Alex gets one To-do item per held request and per new-password ask (no phone push);
+//   4. every link adds the person to Airtable Portal Users (the campaign-review email list), never a password;
 //   5. old Softr links ("Review your campaign") open that campaign's review;
-//   6. "Book a call" has a link even without PORTAL_MEETING_URL; 7. the "portal is ready" message.
+//   C. no portal answer carries internal data (keys, secrets, money, notes, other clients);
+//   D. "Book a call" is Dulcy's own booking link unless PORTAL_MEETING_URL says otherwise.
 // No real services: a fake Airtable (every field back, formulas ignored, writes recorded).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,10 +26,13 @@ import { PORTAL_WAITING, upsertUser } from '../src/hq/auth.js';
 import { _resetClientsCache } from '../src/hq/clients.js';
 import { WORKSPACES } from '../src/hq/inbox.js';
 import { _resetPortalCache, opaque } from '../src/hq/portal.js';
-import { _resetPortalUsersCache, readyMessage } from '../src/hq/portalAccounts.js';
+import { _resetPortalUsersCache } from '../src/hq/portalAccounts.js';
+import { _resetAutoLinkCache, identifyClient, siteDomain } from '../src/hq/portalAutoLink.js';
+import { CAMPAIGNS_T, KF } from '../src/hq/campaigns.js';
+import { EMAILS, EF, RA } from '../src/agents/emailsFields.js';
 import { portalAskText } from '../src/hq/portalAlerts.js';
 import { loadNeeds } from '../src/hq/needs.js';
-import { PU, T } from '../src/hq/portalFields.js';
+import { DOC, INV, NOTE, ONB_CLIENT, PU, T, TASK, WS_LOGINS } from '../src/hq/portalFields.js';
 import { softrRecordId, softrRoute } from '../src/hq/softrLinks.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -41,7 +48,10 @@ let port = 0;
 let webDir: string;
 
 const rec = (tag: string) => `rec${(tag + '0'.repeat(14)).slice(0, 14)}`;
-const A1 = rec('TwentyWest'), A2 = rec('TwentyWestInt'), B1 = rec('BoltLegal');
+const A1 = rec('TwentyWest'), A2 = rec('TwentyWestInt'), B1 = rec('BoltLegal'), C1 = rec('CopyCatCo'), D1 = rec('DeadClient'), DU = rec('DulcyOwn');
+// Secret-like values (C): none may ever appear in a portal answer.
+const SECRETS = ['EB-API-KEY-tw-123', 'EG-API-KEY-tw-456', 'whsec_TWsecret789', 'Monthly Fee 4517', 'INTERNAL NOTE tw', 'SENDDOMAIN-PASS-tw', 'ECHO DRAFT secret', 'WORKFLOW ERROR internal', 'Xero-Contact-tw',
+  'Bolt Legal private lead', 'BOLT-DOC', 'INV-BOLT-9', 'BOLT NOTE', 'EB-API-KEY-bolt'];
 
 let tables: Record<string, Record<string, Record<string, unknown>>>;
 let writes: { op: 'create' | 'update'; table: string; id: string; fields: Record<string, unknown> }[];
@@ -52,17 +62,42 @@ const at = {
   async create(table: string, fields: Record<string, unknown>) { const id = rec(`New${++n}`); writes.push({ op: 'create', table, id, fields }); (tables[table] ??= {})[id] = { ...fields }; return id; },
   async update(table: string, id: string, fields: Record<string, unknown>) { writes.push({ op: 'update', table, id, fields }); tables[table][id] = { ...tables[table][id], ...fields }; },
 };
+const ONB = { email: 'fld0aNQPMhyEZRhn5', website: 'fld6EvR6lV0EnmVFK' };
 function seed() {
   tables = {
     [WORKSPACES]: {
-      [A1]: { Name: 'Twenty West Media', Status: 'Active', 'Client Type': 'Paying', ID: '11' },
+      [A1]: { Name: 'Twenty West Media', Status: 'Active', 'Client Type': 'Paying', ID: '11', 'Cold Email': true, 'EmailBison API': 'EB-API-KEY-tw-123', 'EmailGuard API': 'EG-API-KEY-tw-456', 'Webhook Secret': 'whsec_TWsecret789', 'Monthly Fee': 'Monthly Fee 4517', Notes: 'INTERNAL NOTE tw', 'Xero Contact ID': 'Xero-Contact-tw', fld2wJOvMqJjLEYVW: 'billing@twentywest-books.com', [WS_LOGINS]: 'Your EmailBison login: see send.dulcy.io' },
       [A2]: { Name: 'Twenty West Media (Internal)', Status: 'Inactive', 'Client Type': 'Internal', ID: '12', Client: [A1] },
-      [B1]: { Name: 'Bolt Legal', Status: 'Active', 'Client Type': 'Paying', ID: '21' },
+      [B1]: { Name: 'Bolt Legal', Status: 'Active', 'Client Type': 'Paying', ID: '21', 'EmailBison API': 'EB-API-KEY-bolt' },
+      [C1]: { Name: 'Copy Cat Co', Status: 'Active', 'Client Type': 'Paying', ID: '31' },
+      [D1]: { Name: 'Dead Client', Status: 'Inactive', 'Client Type': 'Paying', ID: '41' },
+      [DU]: { Name: 'Dulcy', Status: 'Active', 'Client Type': 'Internal', ID: '2' },
     },
     [T.portalUsers]: {
       [rec('PuPat')]: { [PU.name]: 'Pat Softr', [PU.email]: 'pat@twentywest.com', [PU.client]: [A1], [PASSWORD_FIELD]: 'PLAIN PASSWORD' },
       [rec('PuMo')]: { [PU.name]: 'Mo Other', [PU.email]: 'mo@boltlegal.com', [PU.client]: [B1] },
+      [rec('PuTwo')]: { [PU.name]: 'Two Hats', [PU.email]: 'two@hats.com', [PU.client]: [A1, B1] },
     },
+    [T.onboarding]: {
+      [rec('OnbTW')]: { [ONB_CLIENT]: [A1], [ONB.email]: 'founder@gmail.com', [ONB.website]: 'https://www.twentywest.com/about' },
+      [rec('OnbBolt')]: { [ONB_CLIENT]: [B1], [ONB.website]: 'boltlegal.com' },
+      [rec('OnbCopy1')]: { [ONB_CLIENT]: [C1], [ONB.website]: 'https://shared-group.com' },
+      [rec('OnbCopy2')]: { [ONB_CLIENT]: [B1], [ONB.website]: 'shared-group.com' }, // two clients claim one domain
+      [rec('OnbDead')]: { [ONB_CLIENT]: [D1], [ONB.website]: 'deadclient.com' },
+      [rec('OnbDulcy')]: { [ONB_CLIENT]: [DU], [ONB.website]: 'https://dulcy.io' },
+    },
+    [CAMPAIGNS_T]: {
+      [rec('CampTW')]: { [KF.name]: 'TW Dentists', [KF.status]: 'Active', [KF.client]: [A1], [KF.sent]: 100, [KF.workflowError]: 'WORKFLOW ERROR internal', 'Sending Domain Password': 'SENDDOMAIN-PASS-tw' },
+      [rec('CampBolt')]: { [KF.name]: 'Bolt Legal private lead', [KF.status]: 'Active', [KF.client]: [B1] },
+    },
+    [EMAILS]: {
+      [rec('EmTW')]: { [EF.leadName]: 'Ann Prospect', [EF.company]: 'Smile Co', [EF.workspace]: '11', [EF.leadStatus]: 'Interested', [EF.latestReplyAt]: new Date().toISOString(), [RA.draft]: 'ECHO DRAFT secret' },
+      [rec('EmBolt')]: { [EF.leadName]: 'Bolt Legal private lead', [EF.workspace]: '21', [EF.leadStatus]: 'Interested', [EF.latestReplyAt]: new Date().toISOString() },
+    },
+    [T.tasks]: { [rec('TaskBolt')]: { [TASK.name]: 'BOLT-DOC task', [TASK.client]: [B1] } },
+    [T.documents]: { [rec('DocBolt')]: { [DOC.title]: 'BOLT-DOC', [DOC.client]: [B1] }, [rec('DocTWInt')]: { [DOC.title]: 'INTERNAL NOTE tw', [DOC.client]: [A1], [DOC.internal]: true } },
+    [T.invoices]: { [rec('InvBolt')]: { [INV.id]: 'INV-BOLT-9', [INV.client]: [B1], [INV.status]: 'Paid' } },
+    [T.notifications]: { [rec('NoteBolt')]: { [NOTE.title]: 'BOLT NOTE', [NOTE.client]: [B1] } },
   };
 }
 function cfg(over: Partial<Config> = {}): Config {
@@ -96,7 +131,6 @@ const row = async (email: string) => (await db.query(`SELECT id, role, pending, 
 let owner = '';
 let ownerId = 0;
 const pushes = async () => (await db.query(`SELECT title, body, url, dedupe_key FROM hq_push_log WHERE user_id=$1 ORDER BY id`, [ownerId])).rows;
-async function settle(want: number) { for (let i = 0; i < 40 && (await pushes()).length < want; i++) await new Promise((r) => setTimeout(r, 25)); }
 
 before(async () => {
   webDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hqportalswitch-'));
@@ -110,7 +144,7 @@ before(async () => {
 });
 after(async () => { if (!skip) { server.close(); await db.end(); } fs.rmSync(webDir, { recursive: true, force: true }); });
 beforeEach(async () => {
-  seed(); writes = []; _resetPortalCache(); _resetClientsCache(); _resetPortalUsersCache();
+  seed(); writes = []; _resetPortalCache(); _resetClientsCache(); _resetPortalUsersCache(); _resetAutoLinkCache();
   if (skip) return;
   await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_portal_tokens, hq_portal_resets, hq_push_log, hq_push_subscriptions, hq_push_settings RESTART IDENTITY CASCADE');
   await upsertUser(db, 'alex@dulcy.io', 'owner', PW, 'Alex');
@@ -119,131 +153,147 @@ beforeEach(async () => {
   owner = (await login('alex@dulcy.io', PW)).cookie;
 });
 
-// ---------- 1. Portal sign-ups are client requests on every portal route ----------
-test('a sign-up from hq.dulcy.io/portal (flag or referer) or portal.dulcy.io is a client portal request; HQ sign-up stays staff', { skip }, async () => {
-  assert.equal((await signup('a@twentywest.com', { portal: true })).status, 200, 'hq.dulcy.io/portal page (sends portal: true)');
-  assert.equal((await signup('b@twentywest.com', { referer: `https://${HQ_HOST}/portal` })).status, 200, 'an older portal bundle: the referer says portal');
-  assert.equal((await signup('c@twentywest.com', { referer: `https://${HQ_HOST}/hq/portal.html#/signup` })).status, 200);
-  assert.equal((await signup('d@twentywest.com', { host: PORTAL_HOST })).status, 200);
-  assert.equal((await signup('staff@dulcy.io', { referer: `https://${HQ_HOST}/#/login` })).status, 200, 'the HQ login page');
-  for (const e of ['a@twentywest.com', 'b@twentywest.com', 'c@twentywest.com', 'd@twentywest.com']) {
-    const r = await row(e);
-    assert.deepEqual([r.role, r.pending, r.portal_signup, r.client_rec], ['member', true, true, null], e);
-    assert.equal((await call('POST', `/hq/api/users/${r.id}/approve`, { cookie: owner, body: { role: 'member' } })).status, 409, `${e}: never approved into HQ`);
+const linkedTo = async (email: string) => (await row(email))?.client_rec ?? null;
+const portalSignup = (email: string) => signup(email, { host: PORTAL_HOST });
+const ownerUser = () => ({ id: ownerId, email: 'alex@dulcy.io', name: 'Alex', role: 'owner' as const });
+
+// ---------- B. portal.dulcy.io only ----------
+test('client sign-up happens on portal.dulcy.io only: hq.dulcy.io/portal refuses it; HQ sign-up stays a staff request', { skip }, async () => {
+  for (const o of [{ portal: true }, { referer: `https://${HQ_HOST}/portal` }, { referer: `https://${HQ_HOST}/hq/portal.html#/signup` }]) {
+    const r = await signup('pat@twentywest.com', o);
+    assert.equal(r.status, 403, JSON.stringify(o));
+    assert.match(r.body.error, /^Create your account at portal\.test\.local/);
   }
-  assert.equal((await row('staff@dulcy.io')).portal_signup, false, 'HQ sign-up is a staff request');
-  // The same answer on every portal route.
-  const msgs = new Set([(await signup('e@x.com', { portal: true })).body.message, (await signup('f@x.com', { host: PORTAL_HOST })).body.message]);
-  assert.equal(msgs.size, 1);
+  assert.equal(await row('pat@twentywest.com'), undefined, 'nothing filed');
+  assert.equal((await signup('staff@dulcy.io', { referer: `https://${HQ_HOST}/#/login` })).status, 200);
+  const staff = await row('staff@dulcy.io');
+  assert.deepEqual([staff.role, staff.pending, staff.portal_signup], ['member', true, false], 'HQ sign-up is a staff request');
+  assert.equal((await call('GET', '/hq/api/auth/config', { host: HQ_HOST })).body.portalUrl, `https://${PORTAL_HOST}/`);
+});
+
+// ---------- A. The account links itself ----------
+test('a portal sign-up links itself: known contact, or the company domain of exactly one active client; signed in at once', { skip }, async () => {
+  const pat = await portalSignup('pat@twentywest.com'); // Portal Users contact
+  assert.equal(pat.status, 200, pat.text);
+  assert.equal(pat.body.user.role, 'client');
+  assert.ok(sessionOf(pat), 'a session at once');
+  assert.equal((await call('GET', '/hq/api/portal/session', { cookie: sessionOf(pat), host: PORTAL_HOST })).body.client.name, 'Twenty West Media');
+  assert.equal(await linkedTo('pat@twentywest.com'), A1);
+  // The Onboarding form's email (a known contact, even on free mail) and the Billing Email.
+  assert.equal((await portalSignup('founder@gmail.com')).body.user?.role, 'client');
+  assert.equal(await linkedTo('founder@gmail.com'), A1);
+  assert.equal((await portalSignup('billing@twentywest-books.com')).body.user?.role, 'client');
+  assert.equal(await linkedTo('billing@twentywest-books.com'), A1);
+  // Company domain (Onboarding website, www and path stripped) → that client, and added to Portal Users.
+  writes = [];
+  assert.equal((await portalSignup('new.person@twentywest.com')).body.user?.role, 'client');
+  assert.equal(await linkedTo('new.person@twentywest.com'), A1);
+  assert.equal((await portalSignup('kim@boltlegal.com')).body.user?.role, 'client');
+  assert.equal(await linkedTo('kim@boltlegal.com'), B1, 'never the wrong client');
+  assert.deepEqual(writes.map((w) => [w.op, w.table, w.fields[PU.email], w.fields[PU.client]]), [['create', T.portalUsers, 'new.person@twentywest.com', [A1]], ['create', T.portalUsers, 'kim@boltlegal.com', [B1]]]);
+  assert.ok(!JSON.stringify(writes).includes(PASSWORD_FIELD), 'never a password field');
+  const ev = (await db.query(`SELECT detail FROM hq_user_events WHERE action='auto-link' ORDER BY id`)).rows.map((r) => r.detail);
+  assert.ok(ev.includes('client for Bolt Legal (company domain boltlegal.com)'), ev.join(' | '));
+  assert.ok(ev.includes('client for Twenty West Media (known contact)'), ev.join(' | '));
+});
+
+test('never auto-linked: free mail, two clients, an inactive client, dulcy.io, an unknown company; they wait and Alex gets one To-do item each (no push)', { skip }, async () => {
+  const held = ['someone@gmail.com', 'founder2@outlook.com', 'two@hats.com', 'x@shared-group.com', 'y@deadclient.com', 'z@dulcy.io', 'q@unknown-co.com'];
+  for (const e of held) {
+    const r = await portalSignup(e);
+    assert.equal(r.status, 200, e);
+    assert.equal(r.body.user, undefined, `${e}: not signed in`);
+    assert.equal(sessionOf(r), '', e);
+    assert.match(r.body.message, /waiting for your Dulcy team/);
+    const u = await row(e);
+    assert.deepEqual([u.role, u.pending, u.portal_signup, u.client_rec], ['member', true, true, null], `${e}: held`);
+  }
+  assert.deepEqual(await identifyClient(at as any, 'two@hats.com'), { client: null, why: 'ambiguous' });
+  assert.deepEqual(await identifyClient(at as any, 'x@shared-group.com'), { client: null, why: 'ambiguous' });
+  assert.deepEqual(await identifyClient(at as any, 'y@deadclient.com'), { client: null, why: 'inactive' });
+  assert.deepEqual(await identifyClient(at as any, 'z@dulcy.io'), { client: null, why: 'staff' });
+  assert.deepEqual(await identifyClient(at as any, 'someone@gmail.com'), { client: null, why: 'none' });
+  // To-do: one item per held request, owner only; no push at all.
+  const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:'));
+  assert.equal(items.length, held.length);
+  assert.ok(items.some((i) => i.title === 'Pat Smith from hats.com asked for a portal account — no match in Airtable Portal Users: check who they are'), items.map((i) => i.title).join('\n'));
+  assert.ok(items.every((i) => i.action?.href === 'users'));
+  assert.equal((await pushes()).length, 0, 'no phone push');
+  await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
+  const josh = { id: Number((await row('josh@dulcy.io')).id), email: 'josh@dulcy.io', name: 'Josh', role: 'member' as const };
+  assert.equal((await loadNeeds(db, at as any, josh)).items.filter((i) => i.key.startsWith('portal:')).length, 0, 'members never');
+  await call('POST', `/hq/api/users/${(await row('q@unknown-co.com')).id}/deny`, { cookie: owner, body: {} });
+  assert.equal((await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:')).length, held.length - 1, 'handled = gone');
 });
 
 // ---------- 2. Waiting, not "do not match" ----------
-test('an unlinked portal request with the right password is told it is waiting; a wrong password learns nothing', { skip }, async () => {
-  await signup('pat@twentywest.com', { host: PORTAL_HOST });
-  const right = await login('pat@twentywest.com', CPW, PORTAL_HOST);
+test('a held request with the right password is told it is waiting; a wrong one learns nothing; once Airtable knows them, signing in links them', { skip }, async () => {
+  await portalSignup('lee@newclient.com');
+  const right = await login('lee@newclient.com', CPW, PORTAL_HOST);
   assert.equal(right.r.status, 403);
   assert.equal(right.r.body.error, PORTAL_WAITING);
   assert.equal(PORTAL_WAITING, "Your account is waiting for your Dulcy team to finish setting it up. You'll be told when it's ready.");
-  assert.equal(right.cookie, '', 'no session');
-  const wrong = await login('pat@twentywest.com', 'not the password at all', PORTAL_HOST);
+  assert.equal(right.cookie, '');
+  const wrong = await login('lee@newclient.com', 'not the password at all', PORTAL_HOST);
   const unknown = await login('nobody@nowhere.com', 'not the password at all', PORTAL_HOST);
   assert.deepEqual([wrong.r.status, wrong.r.body], [unknown.r.status, unknown.r.body], 'a wrong password looks like an unknown email');
   assert.equal(wrong.r.status, 401);
-  // A staff request is not a portal request: no waiting message.
-  await signup('staff@dulcy.io');
-  assert.equal((await login('staff@dulcy.io', CPW)).r.status, 401);
-  // Once linked, the same password signs in.
-  const id = (await row('pat@twentywest.com')).id;
-  assert.equal((await call('POST', `/hq/api/users/${id}/link`, { cookie: owner, body: { clientRec: A1 } })).status, 200);
-  assert.equal((await login('pat@twentywest.com', CPW, PORTAL_HOST)).r.status, 200);
+  // The new client's onboarding lands in Airtable: the next sign-in links them by domain.
+  tables[T.onboarding][rec('OnbNew')] = { [ONB_CLIENT]: [C1], [ONB.website]: 'https://newclient.com' };
+  _resetAutoLinkCache();
+  const again = await login('lee@newclient.com', CPW, PORTAL_HOST);
+  assert.equal(again.r.status, 200, again.r.text);
+  assert.equal(await linkedTo('lee@newclient.com'), C1);
 });
 
-// ---------- 3. Alex is told: one push and a To-do item per ask ----------
-test('a portal request and a new-password ask each give the owner one push and a To-do item; nothing twice; staff sign-ups stay one line', { skip }, async () => {
-  await signup('pat@twentywest.com', { host: PORTAL_HOST });
-  await settle(1);
-  await signup('pat@twentywest.com', { host: PORTAL_HOST }); // the same person again: no second push
-  await signup('stranger@unknown.io', { portal: true });
-  await settle(2);
-  await new Promise((r) => setTimeout(r, 100));
-  let p = await pushes();
-  assert.equal(p.length, 2, JSON.stringify(p));
-  assert.equal(p[0].body, 'Pat Smith from twentywest.com asked for a portal account — link to Twenty West Media');
-  assert.equal(p[0].url, '#/users');
-  assert.match(p[1].body, /^Pat Smith from unknown\.io asked for a portal account — no match in Airtable Portal Users/);
-  // Forgot password of a linked client login → one push; again → nothing new; an unknown email → nothing.
-  const id = (await row('pat@twentywest.com')).id;
-  await call('POST', `/hq/api/users/${id}/link`, { cookie: owner, body: { clientRec: A1 } });
+// ---------- 3/4. Forgot password To-do; a manual link still syncs Portal Users ----------
+test('a new-password ask is one To-do item (no push); a manual link of a held request adds them to Airtable Portal Users', { skip }, async () => {
+  await portalSignup('pat@twentywest.com');
   await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com' } });
-  await settle(3);
-  await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'pat@twentywest.com' } });
-  await call('POST', '/hq/api/auth/forgot', { host: PORTAL_HOST, body: { email: 'ghost@nowhere.com' } });
-  await new Promise((r) => setTimeout(r, 100));
-  p = await pushes();
-  assert.equal(p.length, 3);
-  assert.equal(p[2].body, 'Pat Smith (Twenty West Media) asked for a new portal password — send a link');
-  // A staff sign-up gets no portal push.
-  await signup('staff@dulcy.io');
-  await new Promise((r) => setTimeout(r, 100));
-  assert.equal((await pushes()).length, 3);
-  // To-do: one item per open ask, the staff sign-up stays the one "sign-ups waiting" line.
-  const ownerUser = { id: ownerId, email: 'alex@dulcy.io', name: 'Alex', role: 'owner' as const };
-  const items = (await loadNeeds(db, at as any, ownerUser)).items;
-  const portal = items.filter((i) => i.key.startsWith('portal:'));
-  assert.deepEqual(portal.map((i) => i.title).sort(), [
-    'Pat Smith (Twenty West Media) asked for a new portal password — send a link',
-    'Pat Smith from unknown.io asked for a portal account — no match in Airtable Portal Users: check who they are',
-  ]);
-  assert.ok(portal.every((i) => i.action?.href === 'users'));
-  assert.equal(items.find((i) => i.key === 'signups')?.count, 1, 'staff sign-ups only');
-  // Members never see them.
-  await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
-  const josh = { id: Number((await row('josh@dulcy.io')).id), email: 'josh@dulcy.io', name: 'Josh', role: 'member' as const };
-  assert.equal((await loadNeeds(db, at as any, josh)).items.filter((i) => i.key.startsWith('portal:')).length, 0);
-  // Handled = gone: the reset link is made, the request denied.
-  await call('POST', `/hq/api/users/${id}/setup-link`, { cookie: owner, body: {} });
-  await call('POST', `/hq/api/users/${(await row('stranger@unknown.io')).id}/deny`, { cookie: owner, body: {} });
-  assert.equal((await loadNeeds(db, at as any, ownerUser)).items.filter((i) => i.key.startsWith('portal:')).length, 0);
-});
-
-// ---------- 4. Airtable Portal Users keeps the review emails reaching new-portal users ----------
-test('linking adds the person to Airtable Portal Users (name, email, client only; never a password) and returns the ready message', { skip }, async () => {
-  // New email → a new Portal Users row for the client's main record.
-  await signup('jane@twentywest.com', { host: PORTAL_HOST });
-  const l = await call('POST', `/hq/api/users/${(await row('jane@twentywest.com')).id}/link`, { cookie: owner, body: { clientRec: A2 } });
+  const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:reset:'));
+  assert.deepEqual(items.map((i) => i.title), ['Pat Smith (Twenty West Media) asked for a new portal password — send a link']);
+  assert.equal((await pushes()).length, 0);
+  await portalSignup('q@unknown-co.com');
+  writes = [];
+  const l = await call('POST', `/hq/api/users/${(await row('q@unknown-co.com')).id}/link`, { cookie: owner, body: { clientRec: A2 } });
   assert.equal(l.status, 200, l.text);
   assert.equal(l.body.portalUsers, 'created');
-  assert.deepEqual(writes, [{ op: 'create', table: T.portalUsers, id: writes[0].id, fields: { [PU.name]: 'Pat Smith', [PU.email]: 'jane@twentywest.com', [PU.client]: [A1] } }]);
-  assert.ok(!JSON.stringify(writes).includes(PASSWORD_FIELD), 'never a password field');
-  assert.equal(l.body.signInUrl, `https://${PORTAL_HOST}/`);
-  assert.equal(l.body.message, readyMessage({ name: 'Pat Smith', email: 'jane@twentywest.com', clientName: 'Twenty West Media', signInUrl: `https://${PORTAL_HOST}/` }));
-  assert.match(l.body.message, /^Hi Pat,\n\nYour Dulcy portal is ready\. Sign in here: https:\/\/portal\.test\.local\//);
-  // Already there for this client → nothing written.
+  assert.deepEqual(writes, [{ op: 'create', table: T.portalUsers, id: writes[0].id, fields: { [PU.name]: 'Pat Smith', [PU.email]: 'q@unknown-co.com', [PU.client]: [A1] } }]);
+  // In Portal Users for another client → this client is added, the old link kept.
+  await db.query(`INSERT INTO hq_users (email, name, role, password_hash, disabled, pending, portal_signup) VALUES ('mo@boltlegal.com','Mo','member',NULL,true,true,true)`);
   writes = [];
-  await signup('pat@twentywest.com', { host: PORTAL_HOST });
-  const l2 = await call('POST', `/hq/api/users/${(await row('pat@twentywest.com')).id}/link`, { cookie: owner, body: { clientRec: A1 } });
-  assert.equal(l2.body.portalUsers, 'unchanged');
-  assert.deepEqual(writes, []);
-  // There for another client → this client is added, the old link kept, the password column untouched.
-  await signup('mo@boltlegal.com', { host: PORTAL_HOST });
-  const l3 = await call('POST', `/hq/api/users/${(await row('mo@boltlegal.com')).id}/link`, { cookie: owner, body: { clientRec: A1 } });
-  assert.equal(l3.body.portalUsers, 'updated');
+  const l2 = await call('POST', `/hq/api/users/${(await row('mo@boltlegal.com')).id}/link`, { cookie: owner, body: { clientRec: A1 } });
+  assert.equal(l2.body.portalUsers, 'updated');
   assert.deepEqual(writes, [{ op: 'update', table: T.portalUsers, id: rec('PuMo'), fields: { [PU.client]: [B1, A1] } }]);
-  // "Add client login" adds them too.
-  writes = [];
-  const add = await call('POST', '/hq/api/users', { cookie: owner, body: { name: 'Kim Bolt', email: 'kim@boltlegal.com', role: 'client', clientRec: B1, password: CPW } });
-  assert.equal(add.body.portalUsers, 'created');
-  assert.deepEqual(writes.map((w) => [w.op, w.fields[PU.email], w.fields[PU.client]]), [['create', 'kim@boltlegal.com', [B1]]]);
-  // An Airtable failure never undoes the link; it says so.
-  writes = [];
+  // "Add client login" adds them too; an Airtable failure never undoes a link and says so.
+  assert.equal((await call('POST', '/hq/api/users', { cookie: owner, body: { name: 'Kai', email: 'kai@x-co.com', role: 'client', clientRec: B1, password: CPW } })).body.portalUsers, 'created');
   const create = at.create; at.create = async () => { throw new Error('Airtable down'); };
   try {
-    await signup('lee@twentywest.com', { host: PORTAL_HOST });
-    const l4 = await call('POST', `/hq/api/users/${(await row('lee@twentywest.com')).id}/link`, { cookie: owner, body: { clientRec: A1 } });
-    assert.equal(l4.status, 200);
-    assert.equal(l4.body.portalUsers, 'failed');
-    assert.equal((await row('lee@twentywest.com')).role, 'client');
+    await portalSignup('r@unknown-co.com');
+    const l3 = await call('POST', `/hq/api/users/${(await row('r@unknown-co.com')).id}/link`, { cookie: owner, body: { clientRec: A1 } });
+    assert.deepEqual([l3.status, l3.body.portalUsers, (await row('r@unknown-co.com')).role], [200, 'failed', 'client']);
   } finally { at.create = create; }
+});
+
+// ---------- C. No internal data in any portal answer ----------
+test('no portal answer carries internal data: API keys, webhook secrets, sending passwords, money, notes, drafts or another client\'s rows', { skip }, async () => {
+  const cookie = sessionOf(await portalSignup('pat@twentywest.com'));
+  assert.ok(cookie);
+  const words = ['me', 'overview', 'leads', 'meetings', 'session', 'home', 'email', 'linkedin', 'ai-caller', 'campaigns', 'calendar', 'pipeline', 'feedback', 'tasks', 'documents', 'our-meetings', 'billing', 'notifications', 'access', 'onboarding', 'pathway'];
+  const bodies: string[] = [];
+  for (const w of words) { const r = await call('GET', `/hq/api/portal/${w}`, { cookie, host: PORTAL_HOST }); assert.ok(r.status < 500, `${w}: ${r.status} ${r.text}`); bodies.push(r.text); }
+  const camps = (JSON.parse(bodies[words.indexOf('campaigns')]).campaigns ?? []) as { key: string }[];
+  assert.ok(camps.length >= 1);
+  for (const c of camps) bodies.push((await call('GET', `/hq/api/portal/campaign/${c.key}`, { cookie, host: PORTAL_HOST })).text);
+  const all = bodies.join('\n');
+  for (const s of SECRETS) assert.ok(!all.includes(s), `leaked: ${s}`);
+  assert.ok(!/rec[A-Za-z0-9]{14}/.test(all), 'no Airtable record IDs');
+  const keys = new Set<string>();
+  const walk = (x: unknown) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { keys.add(k); walk(v); } };
+  for (const b of bodies) { try { walk(JSON.parse(b)); } catch { /* not JSON */ } }
+  const bad = [...keys].filter((k) => /api.?key|secret|token|passw|webhook|fee(?!dback)|margin|profit|cost|xero|internal|draft/i.test(k));
+  assert.deepEqual(bad, [], `secret-like keys: ${bad.join(', ')}`);
+  assert.ok(all.includes('Twenty West Media') && all.includes('TW Dentists'), 'the scan read real answers');
 });
 
 // ---------- 5. Old Softr links ----------
@@ -277,17 +327,18 @@ test('the old Softr path is served the portal page on the portal host (the brows
   assert.match(r.text, /Dulcy client portal/);
 });
 
-// ---------- 6 + 7 ----------
-test('"Book a call" falls back to Dulcy\'s Calendly page when PORTAL_MEETING_URL is unset; the env still wins', () => {
+
+test('"Book a call" is Dulcy\'s own booking link when PORTAL_MEETING_URL is unset; the env still wins', () => {
   assert.equal(cfg().portalMeetingUrl, DEFAULT_PORTAL_MEETING_URL);
-  assert.equal(DEFAULT_PORTAL_MEETING_URL, 'https://calendly.com/dulcymedia');
+  assert.equal(DEFAULT_PORTAL_MEETING_URL, 'https://calendly.com/dulcymedia/outreach-consultation');
   assert.equal(loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', PORTAL_MEETING_URL: 'https://calendly.com/dulcy/client-call' } as NodeJS.ProcessEnv).portalMeetingUrl, 'https://calendly.com/dulcy/client-call');
   assert.equal(loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', PORTAL_MEETING_URL: 'javascript:alert(1)' } as NodeJS.ProcessEnv).portalMeetingUrl, DEFAULT_PORTAL_MEETING_URL);
 });
 
-test('the To-do / push line for each kind of ask', () => {
+test('the To-do line for each kind of ask; website domains', () => {
   assert.equal(portalAskText({ kind: 'request', name: 'Pat', email: 'pat@acme.com', client: 'Acme' }), 'Pat from acme.com asked for a portal account — link to Acme');
-  assert.equal(portalAskText({ kind: 'request', name: '', email: 'jo.lee@acme.com', client: null }), 'Jo from acme.com asked for a portal account — no match in Airtable Portal Users: check who they are');
   assert.equal(portalAskText({ kind: 'reset', name: 'Pat', email: 'pat@acme.com', client: 'Acme' }), 'Pat (Acme) asked for a new portal password — send a link');
-  assert.match(readyMessage({ name: '', email: 'x@y.com', clientName: 'Acme', signInUrl: 'https://portal.dulcy.io/' }), /^Hi there,/);
+  assert.equal(siteDomain('https://www.Acme.com/about?x=1'), 'acme.com');
+  assert.equal(siteDomain('acme.co.uk'), 'acme.co.uk');
+  assert.equal(siteDomain('not a site'), '');
 });
