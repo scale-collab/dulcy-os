@@ -92,7 +92,13 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
     const bu = u.pathname.match(/^\/v4\/spreadsheets\/([^/]+)\/values:batchUpdate$/);
     if (bu && req.method === 'POST') {
       state.writes++;
-      for (const d of JSON.parse(body).data ?? []) ((state as any).rangeWrites ??= []).push(d);
+      for (const d of JSON.parse(body).data ?? []) {
+        ((state as any).rangeWrites ??= []).push(d);
+        // Applied to a tab the engine wrote or a test seeded in `written` (tabs in `tabs` stay as seeded).
+        const t = tabRange(String(d.range)), at = t?.range.match(/^([A-Z]+)(\d+)/);
+        const rows = t && at ? state.written[bu[1]]?.[t.tab] : undefined;
+        if (rows && at) (d.values as unknown[][]).forEach((vals, i) => vals.forEach((v, j) => { const r = (rows[Number(at[2]) - 1 + i] ??= []); r[colIndex(at[1]) + j] = String(v ?? ''); }));
+      }
       return json(200, {});
     }
     const values = decodeURIComponent(u.pathname).match(/\/values\/(.+)$/);

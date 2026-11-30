@@ -472,9 +472,13 @@ async function main() {
       const said: string[] = [];
       if (p.state === 'stuck' && p.lead_list_rec) {
         const last = (await db.query(`SELECT j.kind, j.status FROM airtable_jobs a JOIN jobs j ON j.id=a.job_id WHERE a.record_id=$1 ORDER BY j.id DESC LIMIT 1`, [p.lead_list_rec])).rows[0];
-        const { planStateAfter } = await import('./agents/campaignPlan.js');
+        const { planStateAfter, continueFailedQa } = await import('./agents/campaignPlan.js');
+        // A plan stuck on a failed QA (2026-11-30): Run Automated QA is pressed again on the Lead List (Engine Action).
+        const at = last?.kind === 'leadlist.qa' && cfg.airtableApiKey ? (await import('./providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null;
+        const qaAgain = at && last ? await continueFailedQa(db, at, id, p.lead_list_rec, { kind: String(last.kind), status: String(last.status) }) : undefined;
         const st = last && last.status === 'succeeded' ? planStateAfter(String(last.kind)) : undefined;
-        if (st) { await db.query(`UPDATE campaign_plans SET state=$2, plan_error=NULL, updated_at=now() WHERE id=$1 AND state='stuck'`, [id, st]); said.push(`back at "${st}" (the list's last step ${last.kind} finished)`); }
+        if (qaAgain) said.push(qaAgain);
+        else if (st) { await db.query(`UPDATE campaign_plans SET state=$2, plan_error=NULL, updated_at=now() WHERE id=$1 AND state='stuck'`, [id, st]); said.push(`back at "${st}" (the list's last step ${last.kind} finished)`); }
         else said.push(`left stuck: the list's last step is ${last ? `${last.kind} ${last.status}` : 'unknown'}; press it again on the Lead List first`);
       }
       const cj = (await db.query(`SELECT status FROM jobs WHERE request_id=$1`, [`scribe-copy:${id}:${p.copy_round}`])).rows[0];
