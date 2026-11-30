@@ -92,7 +92,7 @@ function SignUp({ google, onSent }: { google: boolean; onSent: (m: string) => vo
     if (f.password.length < 12) { setError('The password needs at least 12 characters.'); return; }
     if (f.password !== f.password2) { setError('The two passwords are not the same.'); return; }
     setBusy(true); setError('');
-    try { const r = await api<{ message: string }>('/auth/signup', { body: f }); onSent(r.message); }
+    try { const r = await api<{ message: string }>('/auth/signup', { body: { ...f, portal: true } }); onSent(r.message); }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (

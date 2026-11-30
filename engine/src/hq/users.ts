@@ -37,16 +37,21 @@ export async function signupBlocked(db: Db, email: string, ip: string): Promise<
 const recordSignup = (db: Db, email: string, ip: string) => db.query(`INSERT INTO hq_login_attempts (email, ip, ok, kind) VALUES ($1,$2,false,'signup')`, [email, ip]);
 
 /** Insert a pending request unless the email already has a row (then nothing changes). */
-async function addPending(db: Db, email: string, name: string, hash: string | null, via: string, portal = false): Promise<void> {
+async function addPending(db: Db, email: string, name: string, hash: string | null, via: string, portal = false): Promise<number | null> {
   // portal: a client portal request (portal.dulcy.io). Still a pending member: it sees nothing until the owner links it to a client.
   const r = await db.query(
     `INSERT INTO hq_users (email, name, role, password_hash, disabled, pending, requested_at, portal_signup) VALUES ($1,$2,'member',$3,true,true,now(),$4)
      ON CONFLICT (email) DO NOTHING RETURNING id`, [email, name, hash, portal]);
-  if (r.rows.length) await logUserEvent(db, email, portal ? 'portal signup' : 'signup', email, via);
+  if (!r.rows.length) return null;
+  await logUserEvent(db, email, portal ? 'portal signup' : 'signup', email, via);
+  return Number(r.rows[0].id);
 }
 
-/** POST /auth/signup. Never says whether the email exists; never logs in. */
-export async function signUp(db: Db, b: any, ip: string, opts: { portal?: boolean } = {}): Promise<{ status: number; error?: string; message?: string }> {
+/**
+ * POST /auth/signup. Never says whether the email exists; never logs in. requestId (server only, never
+ * sent to the browser) is the new request's id when one was made, so the owner can be told (portalAlerts.ts).
+ */
+export async function signUp(db: Db, b: any, ip: string, opts: { portal?: boolean } = {}): Promise<{ status: number; error?: string; message?: string; requestId?: number }> {
   const email = normEmail(b?.email);
   const name = String(b?.name ?? '').trim().replace(/\s+/g, ' ');
   const password = String(b?.password ?? ''); const again = String(b?.password2 ?? '');
@@ -57,21 +62,25 @@ export async function signUp(db: Db, b: any, ip: string, opts: { portal?: boolea
   if (await signupBlocked(db, email, ip)) return { status: 429, error: `Too many tries. Wait ${FAIL_WINDOW_MIN} minutes and try again.` };
   await recordSignup(db, email, ip);
   const hash = await hashPassword(password); // always, so an existing email takes as long
-  await addPending(db, email, name, hash, 'password', opts.portal === true);
-  return { status: 200, message: opts.portal ? PORTAL_SIGNUP_SENT : SIGNUP_SENT };
+  const id = await addPending(db, email, name, hash, 'password', opts.portal === true);
+  return { status: 200, message: opts.portal ? PORTAL_SIGNUP_SENT : SIGNUP_SENT, ...(id ? { requestId: id } : {}) };
 }
 
 /** Google sign-up for an email with no active login: a pending request (no password). */
-export async function googleSignUp(db: Db, email: string, ip: string, opts: { portal?: boolean } = {}): Promise<{ ok: boolean; error?: string }> {
+export async function googleSignUp(db: Db, email: string, ip: string, opts: { portal?: boolean } = {}): Promise<{ ok: boolean; error?: string; requestId?: number }> {
   const e = normEmail(email);
   if (await signupBlocked(db, e, ip)) return { ok: false, error: `Too many tries. Wait ${FAIL_WINDOW_MIN} minutes and try again.` };
   await recordSignup(db, e, ip);
-  await addPending(db, e, firstName(e), null, 'Google', opts.portal === true);
-  return { ok: true };
+  const id = await addPending(db, e, firstName(e), null, 'Google', opts.portal === true);
+  return { ok: true, ...(id ? { requestId: id } : {}) };
 }
 
 export async function pendingCount(db: Db): Promise<number> {
   return (await db.query(`SELECT count(*)::int AS n FROM hq_users WHERE pending`)).rows[0].n;
+}
+/** Staff sign-up requests only (client portal requests have their own To-do items, portalAlerts.ts). */
+export async function staffPendingCount(db: Db): Promise<number> {
+  return (await db.query(`SELECT count(*)::int AS n FROM hq_users WHERE pending AND NOT portal_signup`)).rows[0].n;
 }
 
 export interface UserRow {

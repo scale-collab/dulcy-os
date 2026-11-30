@@ -136,14 +136,21 @@ export async function recordLogin(db: Db, email: string, ip: string, ok: boolean
 export const normEmail = (e: unknown) => String(e ?? '').trim().toLowerCase();
 export const firstName = (email: string) => { const n = email.split('@')[0].split(/[._-]/)[0]; return n ? n[0].toUpperCase() + n.slice(1) : email; };
 
+/** A client portal request with the right password, before the owner links it (Alex, 2026-11-30). */
+export const PORTAL_WAITING = "Your account is waiting for your Dulcy team to finish setting it up. You'll be told when it's ready.";
+
 /** Email + password. Returns the user, or the reason (never says whether the email exists). */
 export async function passwordLogin(db: Db, email: string, password: string, ip: string): Promise<{ user?: HqUser; error?: string; status: number }> {
   const e = normEmail(email);
   if (!e || !password || password.length > 500) return { error: 'Email and password, please.', status: 400 };
   if (await loginBlocked(db, e, ip)) return { error: `Too many tries. Wait ${FAIL_WINDOW_MIN} minutes and try again.`, status: 429 };
-  const u = (await db.query(`SELECT id, email, name, role, client_rec, password_hash, disabled, pending FROM hq_users WHERE email=$1`, [e])).rows[0];
-  const ok = await verifyPassword(password, u && !u.disabled && !u.pending ? u.password_hash : null);
+  const u = (await db.query(`SELECT id, email, name, role, client_rec, password_hash, disabled, pending, portal_signup FROM hq_users WHERE email=$1`, [e])).rows[0];
+  // A client portal request not linked yet: its own (correct) password says it is waiting. A wrong
+  // password gets the same answer as an unknown email, so nobody learns whether the email exists.
+  const waiting = Boolean(u && u.pending && u.portal_signup);
+  const ok = await verifyPassword(password, u && ((!u.disabled && !u.pending) || waiting) ? u.password_hash : null);
   await recordLogin(db, e, ip, ok);
+  if (ok && waiting) return { error: PORTAL_WAITING, status: 403 };
   const user = ok ? toUser(u) : null;
   if (!user) return { error: 'That email and password do not match.', status: 401 };
   return { status: 200, user };
