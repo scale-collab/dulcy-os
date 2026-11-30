@@ -16,6 +16,7 @@ import { DictateButton } from './dictate';
 import { useChatPresence } from '../presence';
 // Talk about a card in chat (Alex 2026-11-30): the card the agent showed or agreed, with Approve / Request changes / Reject (owner only).
 import { cardsOf, ChatCard } from './chatCard';
+import { SendCard, sendsOf } from './chatSend';
 // Agents message you in chat (Alex 2026-11-30): unread badges per agent and chat; their own messages are marked.
 import { refreshChatUnread } from '../chatUnread';
 import { useLive } from '../live';
@@ -421,6 +422,7 @@ function ThreadLinks({ threads, active, onPick, prefix, onArchive, onRestore }: 
 function Bubble({ m, mine, owner = false }: { m: ChatMessage; mine: boolean; owner?: boolean }) {
   const asks = m.tools.filter((t) => t.name === 'ask_agent' && t.threadId);
   const cards = owner ? cardsOf(m.tools) : [];
+  const sends = owner ? sendsOf(m.tools) : [];
   if (mine) {
     return (
       <div className="flex flex-col items-end anim-fade">
@@ -448,6 +450,7 @@ function Bubble({ m, mine, owner = false }: { m: ChatMessage; mine: boolean; own
         </div>
         <MessageFiles files={m.files} />
         {cards.map((rec) => <ChatCard key={rec} rec={rec} />)}
+        {sends.map((id) => <SendCard key={`send-${id}`} id={id} />)}
         {asks.map((t, i) => <AskThread key={i} agent={String(t.input?.agent ?? '')} threadId={t.threadId!} />)}
         {m.sources.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">

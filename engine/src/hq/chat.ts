@@ -31,6 +31,9 @@ import { AIRTABLE_LOOKUP_TOOL, airtableLookup } from './chatLookup.js';
 import { BISON_TOOLS, bisonCampaign, bisonFind } from './chatBison.js';
 import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSearch, engineDeploy, engineErrors, engineJob, engineLogs, engineQueue, engineSql, n8nExecutions, n8nWorkflows } from './chatEngine.js';
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
+// Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
+import { GMAIL_AGENTS, GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
+import { DRAFT_EMAIL_TOOL, SEND_AGENTS, SEND_GUIDE, draftEmail } from './chatSend.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -205,6 +208,11 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (name === 'n8n_workflows') return n8nWorkflows(deps.cfg, input ?? {});
       return engineSql(db, who, input ?? {});
     }
+    case 'gmail_search': case 'gmail_thread': {
+      if (user.role !== 'owner' || ctx.asked || !GMAIL_AGENTS.includes(ctx.agent)) throw new Error('Alex\'s Gmail is read in his own chat with Ada, Cole or Echo only');
+      return name === 'gmail_search' ? gmailSearch(db, deps.cfg, input ?? {}) : gmailThread(db, deps.cfg, input ?? {});
+    }
+    case 'draft_email': return draftEmail(db, deps.cfg, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'chat_search': return chatSearch(db, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
     case 'close_lookup': {
       if (!CLOSE_AGENTS.includes(ctx.agent)) throw new Error('Close is read by Ada, Cole, Echo and Atlas');
@@ -356,7 +364,10 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     ...(ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []),
     ...(CLOSE_AGENTS.includes(t.agent) ? [CLOSE_LOOKUP_TOOL] : []),
     ...(owner && !asked ? [CHAT_SEARCH_TOOL] : []),
+    ...(owner && !asked && GMAIL_AGENTS.includes(t.agent) ? GMAIL_TOOLS : []),
+    ...(owner && !asked && SEND_AGENTS.includes(t.agent) ? [DRAFT_EMAIL_TOOL] : []),
   ] as unknown as Tool[];
+  if (owner && !asked && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}`;
   const tools = [...TOOLS, ...extraTools, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];

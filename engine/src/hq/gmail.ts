@@ -1,0 +1,167 @@
+// Alex's Gmail in HQ (Alex 2026-11-30: "things in my email — Cole should be able to send emails for me, Cole should be
+// able to read my email"). Owner only.
+//   Connect: HQ → Notifications & settings → "Connect Gmail" (owner) → Google consent with gmail.readonly + gmail.send
+//   (same OAuth client as HQ's Google sign-in, offline access) → the refresh token is sealed with ENGINE_SECRET
+//   (AES-256-GCM, bound to "gmail") into hq_gmail. Never logged or returned; Disconnect deletes it and revokes it at Google.
+//   Read: gmail_search / gmail_thread chat tools (Ada, Cole, Echo; the owner's own chats only).
+//   Send: never by an agent. An agent drafts (chatSend.ts) and only Alex's tap on Send calls sendGmail().
+import { randomBytes } from 'node:crypto';
+import type { Db } from '../db/pool.js';
+import type { Config } from '../config.js';
+import { OAUTH_COOKIE, cookie, googleOn, parseCookies, signValue, unsignValue } from './auth.js';
+import { openSecret, sealSecret } from '../instant/secrets.js';
+import { redactText } from './chatEngine.js';
+
+export const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send'];
+const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
+const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
+const AAD = 'gmail';
+
+let gFetch: typeof fetch | undefined;
+export function _setGmailFetch(f: typeof fetch | undefined): void { gFetch = f; tokenCache = null; }
+const f = () => gFetch ?? fetch;
+
+type GCfg = Pick<Config, 'hqGoogleClientId' | 'hqGoogleClientSecret' | 'hqGoogleAuthUrl' | 'hqGoogleTokenUrl' | 'hqPublicUrl' | 'hqSessionSecret' | 'engineSecret'>;
+export const gmailRedirectUri = (cfg: Pick<Config, 'hqPublicUrl'>) => `${cfg.hqPublicUrl}/hq/api/auth/gmail/callback`;
+
+/** The Google consent address for Gmail (offline: Google returns a refresh token) and its state cookie. */
+export function gmailConnectStart(cfg: GCfg, userId: number): { location: string; setCookie: string } {
+  if (!googleOn(cfg)) throw Object.assign(new Error('Google is not set up on this server (HQ_GOOGLE_CLIENT_ID / HQ_GOOGLE_CLIENT_SECRET)'), { status: 404 });
+  const state = randomBytes(18).toString('base64url');
+  const q = new URLSearchParams({
+    client_id: cfg.hqGoogleClientId!, redirect_uri: gmailRedirectUri(cfg), response_type: 'code', scope: ['openid', 'email', ...GMAIL_SCOPES].join(' '),
+    state, access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true',
+  });
+  return { location: `${cfg.hqGoogleAuthUrl}?${q}`, setCookie: cookie(OAUTH_COOKIE, signValue(cfg.hqSessionSecret!, `${state}:${Date.now()}:gmail:${userId}`), 600, 'Lax') };
+}
+
+/** Google's redirect back: check state, swap the code, keep the refresh token sealed. */
+/**
+ * Google's redirect back is a cross-site navigation, so HQ's Strict session cookie is not sent: the signed state cookie
+ * (set only by the owner's own Connect request) carries who started it, and that person must still be the owner.
+ */
+export async function gmailConnectFinish(db: Db, cfg: GCfg, query: URLSearchParams, cookieHeader: string | undefined): Promise<{ ok: boolean; message: string }> {
+  if (!googleOn(cfg)) return { ok: false, message: 'Google is not set up on this server.' };
+  const saved = unsignValue(cfg.hqSessionSecret!, parseCookies(cookieHeader)[OAUTH_COOKIE]);
+  const [state, at, mode, uid] = String(saved ?? '').split(':');
+  if (!state || mode !== 'gmail' || state !== query.get('state') || Date.now() - Number(at) > 600_000) return { ok: false, message: 'Connecting Gmail expired. Try again.' };
+  const who = (await db.query(`SELECT name, email, role FROM hq_users WHERE id=$1`, [Number(uid) || 0])).rows[0];
+  if (!who || who.role !== 'owner') return { ok: false, message: 'Only the owner connects Gmail.' };
+  const by = String(who.name || who.email);
+  const code = query.get('code');
+  if (!code) return { ok: false, message: 'Connecting Gmail was cancelled.' };
+  let tok: any;
+  try {
+    const res = await f()(cfg.hqGoogleTokenUrl, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code, client_id: cfg.hqGoogleClientId!, client_secret: cfg.hqGoogleClientSecret!, redirect_uri: gmailRedirectUri(cfg), grant_type: 'authorization_code' }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    tok = await res.json();
+    if (!res.ok) return { ok: false, message: 'Google did not accept the connection.' };
+  } catch { return { ok: false, message: 'Could not reach Google. Try again.' }; }
+  const granted = String(tok.scope ?? '').split(/\s+/);
+  const missing = GMAIL_SCOPES.filter((s) => !granted.includes(s));
+  if (missing.length) return { ok: false, message: `Google did not grant ${missing.map((s) => s.split('/').pop()).join(' and ')}. Tick every Gmail box on the consent screen.` };
+  if (!tok.refresh_token) return { ok: false, message: 'Google sent no refresh token. Remove HQ from your Google account\'s third-party access and connect again.' };
+  let email = '';
+  try { email = String(JSON.parse(Buffer.from(String(tok.id_token ?? '').split('.')[1] ?? '', 'base64url').toString('utf8')).email ?? '').toLowerCase(); } catch { /* checked below */ }
+  if (!email) return { ok: false, message: 'Google did not say which mailbox this is.' };
+  await db.query(`INSERT INTO hq_gmail (id, email, sealed_token, scopes, connected_by) VALUES (1,$1,$2,$3,$4)
+    ON CONFLICT (id) DO UPDATE SET email=EXCLUDED.email, sealed_token=EXCLUDED.sealed_token, scopes=EXCLUDED.scopes, connected_by=EXCLUDED.connected_by, connected_at=now()`,
+  [email, sealSecret(cfg.engineSecret, AAD, String(tok.refresh_token)), granted.filter((s) => GMAIL_SCOPES.includes(s)).join(' '), by.slice(0, 80)]);
+  tokenCache = null;
+  return { ok: true, message: `Gmail connected: ${email}` };
+}
+
+export async function gmailStatus(db: Db, cfg: Pick<Config, 'hqGoogleClientId' | 'hqGoogleClientSecret'>) {
+  const r = (await db.query(`SELECT email, scopes, connected_by, connected_at FROM hq_gmail WHERE id=1`)).rows[0];
+  return { available: googleOn(cfg), connected: Boolean(r), email: r?.email ?? null, scopes: r ? String(r.scopes).split(' ').filter(Boolean).map((s: string) => s.split('/').pop()) : [], connectedBy: r?.connected_by ?? null, connectedAt: r?.connected_at ? new Date(r.connected_at).toISOString() : null };
+}
+
+export async function gmailDisconnect(db: Db, cfg: Pick<Config, 'engineSecret'>): Promise<void> {
+  const r = (await db.query(`DELETE FROM hq_gmail WHERE id=1 RETURNING sealed_token`)).rows[0];
+  tokenCache = null;
+  if (r) { try { await f()(`${REVOKE_URL}?token=${encodeURIComponent(openSecret(cfg.engineSecret, AAD, r.sealed_token))}`, { method: 'POST', signal: AbortSignal.timeout(10_000) }); } catch { /* deleted here either way */ } }
+}
+
+let tokenCache: { token: string; until: number } | null = null;
+async function accessToken(db: Db, cfg: GCfg): Promise<string> {
+  if (tokenCache && tokenCache.until > Date.now() + 60_000) return tokenCache.token;
+  const r = (await db.query(`SELECT sealed_token FROM hq_gmail WHERE id=1`)).rows[0];
+  if (!r) throw new Error('Gmail is not connected. Alex connects it once in HQ → Notifications & settings → Connect Gmail.');
+  const res = await f()(cfg.hqGoogleTokenUrl, {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: cfg.hqGoogleClientId ?? '', client_secret: cfg.hqGoogleClientSecret ?? '', refresh_token: openSecret(cfg.engineSecret, AAD, r.sealed_token), grant_type: 'refresh_token' }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const j: any = await res.json().catch(() => ({}));
+  if (!res.ok || !j.access_token) throw new Error(`Google refused the Gmail token (HTTP ${res.status}${j.error ? `: ${j.error}` : ''}); connect Gmail again in HQ`);
+  tokenCache = { token: String(j.access_token), until: Date.now() + Number(j.expires_in ?? 3000) * 1000 };
+  return tokenCache.token;
+}
+
+async function api(db: Db, cfg: GCfg, method: 'GET' | 'POST', path: string, body?: unknown): Promise<any> {
+  const res = await f()(`${GMAIL_API}${path}`, { method, headers: { authorization: `Bearer ${await accessToken(db, cfg)}`, accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`Gmail ${path.split('?')[0]}: HTTP ${res.status}`);
+  return res.json();
+}
+
+const header = (m: any, name: string) => String((m?.payload?.headers ?? []).find((h: any) => String(h.name).toLowerCase() === name.toLowerCase())?.value ?? '');
+/** The plain text of a message (text/plain parts, else text/html without tags). Pure. */
+export function messageText(payload: any): string {
+  const plain: string[] = []; const html: string[] = [];
+  const walk = (p: any) => {
+    if (!p) return;
+    const data = p.body?.data ? Buffer.from(String(p.body.data), 'base64url').toString('utf8') : '';
+    if (p.mimeType === 'text/plain' && data) plain.push(data);
+    else if (p.mimeType === 'text/html' && data) html.push(data.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&'));
+    for (const c of p.parts ?? []) walk(c);
+  };
+  walk(payload);
+  return (plain.length ? plain : html).join('\n').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+/g, ' ').trim();
+}
+
+export async function gmailSearch(db: Db, cfg: GCfg, input: { query?: unknown; limit?: unknown }) {
+  const q = String(input.query ?? '').trim().slice(0, 300);
+  const limit = Math.min(20, Math.max(1, Number(input.limit) || 10));
+  const list = await api(db, cfg, 'GET', `/messages?maxResults=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+  const out = [];
+  for (const m of (list.messages ?? []).slice(0, limit)) {
+    const x = await api(db, cfg, 'GET', `/messages/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`);
+    out.push({ id: x.id, thread_id: x.threadId, from: header(x, 'From'), to: header(x, 'To'), subject: header(x, 'Subject'), date: header(x, 'Date'), snippet: redactText(String(x.snippet ?? ''), 300), unread: (x.labelIds ?? []).includes('UNREAD') });
+  }
+  return { source: "Alex's Gmail (live)", note: `${out.length} emails`, data: { query: q, emails: out, hint: 'gmail_thread with thread_id for the whole conversation' } };
+}
+
+export async function gmailThread(db: Db, cfg: GCfg, input: { thread_id?: unknown }) {
+  const id = String(input.thread_id ?? '').replace(/[^A-Za-z0-9]/g, '');
+  if (!id) throw new Error('thread_id from gmail_search');
+  const t = await api(db, cfg, 'GET', `/threads/${id}?format=full`);
+  const msgs = (t.messages ?? []).slice(-15).map((m: any) => ({ id: m.id, from: header(m, 'From'), to: header(m, 'To'), cc: header(m, 'Cc') || undefined, subject: header(m, 'Subject'), date: header(m, 'Date'), message_id: header(m, 'Message-ID') || undefined, text: redactText(messageText(m.payload), 3000) }));
+  return { source: "Alex's Gmail (live)", note: `${msgs.length} messages`, data: { thread_id: id, messages: msgs } };
+}
+
+const encHeader = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`);
+/** The RFC 2822 message Gmail sends (plain text). Pure. */
+export function rawEmail(e: { from: string; to: string; cc?: string; subject: string; body: string; inReplyTo?: string }): string {
+  const clean = (x: string) => String(x ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const lines = [`From: ${clean(e.from)}`, `To: ${clean(e.to)}`, ...(e.cc ? [`Cc: ${clean(e.cc)}`] : []), `Subject: ${encHeader(clean(e.subject))}`,
+    ...(e.inReplyTo ? [`In-Reply-To: ${clean(e.inReplyTo)}`, `References: ${clean(e.inReplyTo)}`] : []),
+    'MIME-Version: 1.0', 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', Buffer.from(String(e.body ?? '').replace(/\r?\n/g, '\r\n'), 'utf8').toString('base64')];
+  return Buffer.from(lines.join('\r\n'), 'utf8').toString('base64url');
+}
+
+/** SEND (only from Alex's tap on a draft card). */
+export async function sendGmail(db: Db, cfg: GCfg, e: { to: string; cc?: string; subject: string; body: string; threadId?: string; inReplyTo?: string }): Promise<{ id: string }> {
+  const from = (await db.query(`SELECT email FROM hq_gmail WHERE id=1`)).rows[0]?.email;
+  if (!from) throw new Error('Gmail is not connected');
+  const r = await api(db, cfg, 'POST', '/messages/send', { raw: rawEmail({ from, ...e }), ...(e.threadId ? { threadId: e.threadId } : {}) });
+  return { id: String(r.id ?? '') };
+}
+
+export const GMAIL_AGENTS = ['Ada', 'Cole', 'Echo'];
+export const GMAIL_TOOLS = [
+  { name: 'gmail_search', description: "Search Alex's own Gmail live (read-only), with Gmail's search words (from:, to:, subject:, newer_than:7d, is:unread ...): sender, recipient, subject, date, snippet, thread id.", input_schema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, additionalProperties: false } },
+  { name: 'gmail_thread', description: "One Gmail conversation of Alex's (read-only): every message's sender, date and text.", input_schema: { type: 'object', properties: { thread_id: { type: 'string' } }, required: ['thread_id'], additionalProperties: false } },
+] as const;

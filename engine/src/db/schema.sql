@@ -1425,3 +1425,29 @@ CREATE TABLE IF NOT EXISTS client_notify_prefs (
   airtable_state TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS client_notify_prefs_recs ON client_notify_prefs USING GIN (recs);
+
+-- Sends from chat (Alex 2026-11-30: "Cole should be able to send emails for me ... read my email"). An agent only
+-- DRAFTS: one row per email shown as a card in the owner's chat with the exact To / Subject / Body. Only Alex's tap on
+-- Send (POST /hq/api/chat/sends/<id>/send) moves draft → sending → sent | failed; nothing is ever sent automatically.
+CREATE TABLE IF NOT EXISTS hq_chat_sends (
+  id          BIGSERIAL PRIMARY KEY,
+  thread_id   BIGINT,
+  agent       TEXT NOT NULL,
+  channel     TEXT NOT NULL CHECK (channel IN ('close','gmail')),
+  payload     JSONB NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','sending','sent','failed','cancelled')),
+  result      TEXT NOT NULL DEFAULT '',
+  created_by  BIGINT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_by  TEXT,
+  decided_at  TIMESTAMPTZ
+);
+-- Alex's Gmail (owner only): the OAuth refresh token, sealed with ENGINE_SECRET (AES-256-GCM), one row. Never returned.
+CREATE TABLE IF NOT EXISTS hq_gmail (
+  id            INT PRIMARY KEY CHECK (id = 1),
+  email         TEXT NOT NULL,
+  sealed_token  TEXT NOT NULL,
+  scopes        TEXT NOT NULL DEFAULT '',
+  connected_by  TEXT NOT NULL DEFAULT '',
+  connected_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

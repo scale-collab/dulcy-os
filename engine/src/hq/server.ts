@@ -19,6 +19,9 @@ import { getPrefs } from './clientNotifyPrefs.js';
 import { cachedPendingDecisions, decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
 import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.js';
+// Email drafts from chat (only Alex's tap sends) and Alex's Gmail connection (2026-11-30).
+import { cancelDraft, sendDraft, sendView } from './chatSend.js';
+import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
@@ -242,7 +245,7 @@ export function isMoneyRoute(p: string): boolean {
     || p === '/hq/api/sales' || p.startsWith('/hq/api/sales/')
     || p === '/hq/api/deliverability/costs' || p === '/hq/api/deliverability/buy';
 }
-const PUBLIC = new Set(['/hq/api/auth/signup', '/hq/api/auth/login', '/hq/api/auth/config', '/hq/api/auth/google/start', '/hq/api/auth/google/callback', '/hq/api/auth/logout', '/hq/api/auth/forgot', '/hq/api/auth/set-password', '/hq/api/auth/verify', '/hq/api/auth/verify-resend', '/hq/api/auth/reset']);
+const PUBLIC = new Set(['/hq/api/auth/signup', '/hq/api/auth/login', '/hq/api/auth/config', '/hq/api/auth/google/start', '/hq/api/auth/google/callback', '/hq/api/auth/logout', '/hq/api/auth/forgot', '/hq/api/auth/set-password', '/hq/api/auth/verify', '/hq/api/auth/verify-resend', '/hq/api/auth/reset', '/hq/api/auth/gmail/callback']);
 
 /**
  * Host routing (2026-11-26). On PORTAL_HOST (portal.dulcy.io) only the portal shell (portal.html and
@@ -475,6 +478,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         }
         if (!user) { redirect(res, `${home(req)}#/login?error=${encodeURIComponent(g.error ?? 'That Google account has no HQ access.')}`, { 'set-cookie': clear }); return true; }
         redirect(res, home(req), { 'set-cookie': [clear, await createSession(db, cfg, user.id, 'google')] });
+        return true;
+      }
+
+      // Connect Gmail: Google's redirect back (no session cookie on a cross-site navigation; the signed state cookie names the owner).
+      if (p === '/hq/api/auth/gmail/callback' && req.method === 'GET' && !onPortalHost) {
+        const g = await gmailConnectFinish(db, cfg, url.searchParams, req.headers.cookie);
+        redirect(res, `${home(req)}#/notifications?${g.ok ? 'notice' : 'error'}=${encodeURIComponent(g.message)}`, { 'set-cookie': cookie(OAUTH_COOKIE, '', 0, 'Lax') });
         return true;
       }
 
@@ -1338,6 +1348,28 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const r = await chatCardView(db, needAt(), m[1]);
         json(res, r.status, r.error ? { error: r.error } : r.body);
         return true;
+      }
+      // Email drafts from chat (2026-11-30): the card and its Send / Cancel. Owner only; only this tap sends.
+      m = p.match(/^\/hq\/api\/chat\/sends\/(\d{1,15})(\/send|\/cancel)?$/);
+      if (m) {
+        if (!owner) { json(res, 403, { error: 'Email drafts are for the owner only.' }); return true; }
+        const id = Number(m[1]);
+        if (!m[2] && req.method === 'GET') { const v = await sendView(db, id); json(res, v ? 200 : 404, v ?? { error: 'not found' }); return true; }
+        if (m[2] === '/send' && req.method === 'POST') { const b = await readJson(req, 40_000); const r = await sendDraft(db, cfg, id, user.name, { subject: b.subject, body: b.body }); json(res, r.status, r.error ? { error: r.error } : r.view); return true; }
+        if (m[2] === '/cancel' && req.method === 'POST') { const ok = await cancelDraft(db, id, user.name); json(res, ok ? 200 : 409, ok ? await sendView(db, id) : { error: 'not a draft any more' }); return true; }
+        json(res, 405, { error: 'method not allowed' }); return true;
+      }
+      // Alex's Gmail (owner): status, connect (to Google's consent screen), disconnect.
+      if (p.startsWith('/hq/api/gmail/')) {
+        if (!owner) { json(res, 403, { error: 'Gmail is the owner\'s.' }); return true; }
+        if (p === '/hq/api/gmail/status' && req.method === 'GET') { json(res, 200, await gmailStatus(db, cfg)); return true; }
+        if (p === '/hq/api/gmail/connect' && req.method === 'GET') {
+          try { const g = gmailConnectStart(cfg, user.id); redirect(res, g.location, { 'set-cookie': g.setCookie }); }
+          catch (e) { json(res, (e as any).status ?? 400, { error: (e as Error).message }); }
+          return true;
+        }
+        if (p === '/hq/api/gmail/disconnect' && req.method === 'POST') { await gmailDisconnect(db, cfg); json(res, 200, await gmailStatus(db, cfg)); return true; }
+        json(res, 404, { error: 'not found' }); return true;
       }
       if (p === '/hq/api/chat' && req.method === 'POST') {
         const b = await readJson(req, 20_000);
