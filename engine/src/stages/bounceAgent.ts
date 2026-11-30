@@ -14,15 +14,13 @@ const isSoftNotice = (r: any) => isSoft(`${r?.subject ?? ''}\n${r?.text_body ?? 
 import { logActivity } from '../activity.js';
 import { restAccount, ACCOUNTS, EA } from './accountHealth.js';
 import { bounceRate, statsFrom } from '../campaign/bounce.js';
-import { resolveMx } from 'node:dns/promises';
+import { firstMx } from '../campaign/mailSystem.js';
 import type { Db } from '../db/pool.js';
 import { dueIn, trackClose, trackTask } from '../hq/agentTasks.js';
 
 /** MX lookups (step 3: where the bounces land). Swappable in tests. */
-let mxLookup: (domain: string) => Promise<string> = async (domain) => {
-  const r = await Promise.race([resolveMx(domain), new Promise<never>((_, no) => setTimeout(() => no(new Error('timeout')), 5_000))]);
-  return [...r].sort((a, b) => a.priority - b.priority)[0]?.exchange ?? '';
-};
+// The same DNS lookup as the Lead List SEG filter (campaign/mailSystem.ts: time limit, null MX = none).
+let mxLookup: (domain: string) => Promise<string> = firstMx;
 export function setMxLookup(f: typeof mxLookup) { mxLookup = f; mxCache.clear(); }
 /** MX answers kept a day (one bounce run looks up the same receiving domains many times). '' = none found / failed. */
 const mxCache = new Map<string, { mx: string; at: number }>();

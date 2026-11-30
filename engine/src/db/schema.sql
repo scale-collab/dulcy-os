@@ -120,6 +120,27 @@ CREATE TABLE IF NOT EXISTS lead_contacts (
   PRIMARY KEY (list_id, email)
 );
 CREATE INDEX IF NOT EXISTS lead_contacts_batch ON lead_contacts (list_id, batch, seq);
+-- SEG filter (Alex 2026-11-30; leadlist/segFilter.ts): the contact's mail system (SEG Providers words, '' = unknown)
+-- and, when the list's SEG Rule cut it, the provider it was cut for. A SEG cut is kept apart from the fit tier, so
+-- changing SEG Rule back puts the contact back as it was. Contacts (Cut) shows it as "SEG excluded: <provider>".
+ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS mail_provider TEXT;
+ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS seg_cut TEXT;
+-- MX answers per domain (ok / none only; a failed lookup is asked again). Shared by every list.
+CREATE TABLE IF NOT EXISTS mx_cache (
+  domain      TEXT PRIMARY KEY,
+  mx          TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL CHECK (status IN ('ok','none')),
+  checked_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The last SEG filter of each list (rule, providers, counts and the one-line summary HQ and Airtable show).
+CREATE TABLE IF NOT EXISTS lead_list_seg (
+  list_id     TEXT PRIMARY KEY,
+  rule        TEXT NOT NULL DEFAULT '',
+  providers   JSONB NOT NULL DEFAULT '[]',
+  report      JSONB NOT NULL,
+  line        TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- Which companies were already searched for contacts (a re-run only searches new ones).
 CREATE TABLE IF NOT EXISTS lead_contact_domains (
   list_id     TEXT NOT NULL,

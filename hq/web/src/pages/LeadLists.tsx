@@ -73,6 +73,7 @@ export function LeadLists({ client, refresh }: { client: string; refresh: number
                         <a href={`#/campaigns/list/${r.id}`} className="block break-words font-semibold text-fg">{r.name}</a>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">{!client && <span>{r.client}</span>}{r.test && <Pill>test</Pill>}{r.listOnly && <Pill tone="accent">List only</Pill>}</div>
                         {r.message && <div className={cx('mt-1 line-clamp-2 break-words text-xs', r.group === 'failed' ? 'text-bad' : 'text-muted')}>{r.message}</div>}
+                        {r.seg && <div className="mt-1 break-words text-xs text-fg-2">{r.seg}</div>}
                       </td>
                       <td className="px-3 py-3"><StageCell r={r} /></td>
                       <td className="tabular px-3 py-3 text-right">{r.companies ? num(r.companies) : '–'}</td>
@@ -125,6 +126,7 @@ function ListCard({ r, showClient }: { r: LeadListRowR2; showClient: boolean }) 
         ))}
       </dl>
       {r.message && <div className={cx('mt-2 break-words text-xs', r.group === 'failed' ? 'text-bad' : 'text-fg-2')}>{r.message}</div>}
+      {r.seg && <div className="mt-1 break-words text-xs text-fg-2">{r.seg}</div>}
     </Card>
   );
 }
