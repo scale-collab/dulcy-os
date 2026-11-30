@@ -683,7 +683,7 @@ test('clients: one key per client; the active record leads a group; the note for
   ]);
   assert.deepEqual(dg.map((x) => x.map((w) => w.id)), [['recE'], ['recF']], 'a Client link from Free Campaigns to Dulcy does not merge them');
   const base = { active: true, internal: false, waitingApproval: 0, seanWaiting: 0, interested30: 0, booked30: 0, interested7: 0, kpi: null };
-  const camp = (o: Record<string, unknown>) => ({ id: 'c', name: 'X', progress: 0.3, bounce: 1, sent: 1, interested: 0, perThousand: null, flag: null, next: false, planExists: false, ...o }) as any;
+  const camp = (o: Record<string, unknown>) => ({ id: 'c', name: 'X', progress: 0.3, bounce: 1, sent: 1, interested: 0, perInterested: null, perMeeting: null, meetingsKnown: true, ofReplies: null, flag: null, next: false, planExists: false, ...o }) as any;
   assert.deepEqual(noteFor({ ...base, campaigns: [] }), ['No active campaign.']);
   assert.deepEqual(noteFor({ ...base, waitingApproval: 38, interested30: 283, booked30: 17, campaigns: [camp({ bounce: 4.6, flag: 'pause' })] }), ['Bounce 4.6% on X: pause and check.', '38 replies waiting for approval.']);
   assert.deepEqual(noteFor({ ...base, interested30: 283, booked30: 17, campaigns: [camp({})] }), ['283 interested / 17 booked in 30 days.']);

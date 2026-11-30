@@ -55,7 +55,9 @@ test('campaigns: needs action rules (bounce, 60%, low interest, client review, s
   assert.deepEqual(kinds(facts({ sent: 1000, interested: 2 })), ['low:Atlas'], '2 per 1,000 vs 5 average');
   assert.deepEqual(kinds(facts({ sent: 1000, interested: 3 })), [], '3 per 1,000 = 60% of the average: fine');
   assert.deepEqual(kinds(facts({ sent: 400, interested: 0 })), [], 'under 500 sent: too early to judge');
-  assert.match(needsFor(facts({ interested: 2 }), [], ctx())[0].text, /^2 interested per 1,000 sent vs 5 agency average/);
+  // Shown in Alex's three numbers (2026-11-30), never "% interested per email" / "per 1,000".
+  assert.equal(needsFor(facts({ interested: 2 }), [], ctx())[0].text, 'Low interest: 1 interested per 500 emails (agency: 1 per 200); 1 meeting per 1,000 emails; 10% of replies interested (target 15%). New vertical (Scout) or copy test (Scribe).');
+  assert.match(needsFor(facts({ interested: 2, booked: 0, bookedKnown: false }), [], ctx({ agencyPerMeeting: 3400 }))[0].text, /; meetings: UNKNOWN;/, 'an empty Meetings Booked is UNKNOWN, never 0');
   // Building.
   const review = facts({ status: 'Waiting for Approval', stage: 'Client Review', reviewSubmitted: D(1, NOW), autoApprove: new Date(NOW + 86_400_000).toISOString() });
   assert.deepEqual(kinds(review), ['review:Atlas'], 'copy waiting for client review');
@@ -113,7 +115,8 @@ test('campaigns: clients group like the Clients screen; rows, owner and data not
   assert.equal(by('recC00000000000001').clientKey, by('recC00000000000002').clientKey, 'the Twenty West pair is one client');
   assert.deepEqual(by('recC00000000000001').needs.map((x) => x.kind), ['pause', 'next']);
   assert.equal(by('recC00000000000001').owner, 'Atlas');
-  assert.equal(by('recC00000000000001').perThousand, 5);
+  assert.equal(by('recC00000000000001').kpi.perPositive, 200, '2,000 emails ÷ 10 interested');
+  assert.equal(by('recC00000000000001').bookedKnown, false, 'Meetings Booked empty: UNKNOWN');
   assert.equal(by('recC00000000000005').old, true);
   const notes = campaignNotes(rows).map((x) => x.problem);
   assert.deepEqual(notes, ['Active campaign named "DRAFT"', 'Campaign with no client link', 'Active campaigns for an inactive client', 'Stage and status disagree', 'Draft untouched for 30+ days']);
@@ -217,8 +220,10 @@ test('campaigns API: needs a session; needs action first, the Twenty West pair o
   assert.deepEqual(r.body.past.map((x: any) => [x.name, x.group, x.sent, x.needs.length]), [['Old finished', 'done', 5000, 0], ['Small finished', 'done', 100, 0]]);
   const twm = r.body.rows[0];
   assert.deepEqual(twm.needs.map((x: any) => [x.kind, x.agent]), [['pause', 'Atlas'], ['next', 'Atlas']]);
-  assert.equal(r.body.rows[1].needs[0].kind, 'low', '3.3 per 1,000 vs the agency average (40+10+2)/(5000+2000+600) = 6.8');
-  assert.equal(r.body.agencyPerThousand, 6.8);
+  assert.equal(r.body.rows[1].needs[0].kind, 'low', '1 per 300 emails vs the agency average (5000+2000+600)/(40+10+2) = 1 per 146');
+  assert.equal(r.body.agencyPerInterested, 146);
+  assert.equal(r.body.agencyPerThousand, undefined, 'no "per 1,000" anymore (Alex 2026-11-30)');
+  assert.match(r.body.rows[1].needs[0].text, /^Low interest: 1 interested per \d[\d,]* emails \(agency: 1 per 146\); /);
   const roofers = r.body.rows[2];
   assert.deepEqual([roofers.group, roofers.now.key, roofers.needs.length], ['building', 'copy', 0]);
   assert.deepEqual(r.body.clients.map((c: any) => [c.key, c.count, c.action]), [['mjjbrilliant', 1, 1], ['twentywestmedia', 2, 1]]);

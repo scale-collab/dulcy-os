@@ -42,7 +42,13 @@ test('SOP move: ≥70% of the agency rate = top off; 60–70% = flagged top off;
   assert.equal(recommendMove([stat('A', 1000, 5)], [stat('A', 1000, 5), stat('B', 2000, 25)]).move, 'new_vertical');
   assert.equal(recommendMove([stat('A', 1000, 5)], [stat('A', 1000, 5), stat('B', 2000, 25)], true).move, 'new_offer_or_copy_test');
   assert.equal(recommendMove([stat('A', 400, 4)], [stat('A', 400, 4), ...others]).move, 'first_campaign', 'under 500 sent is too early to judge');
-  assert.match(at(10).why, /client 1\.00% interested per email vs agency 1\.00%/);
+  // Alex 2026-11-30: shown as emails per interested reply, emails per meeting, interested % of replies; the moves above are unchanged.
+  assert.match(at(10).why, /client: 1 interested per 100 emails \(agency: 1 per 100\); meetings: UNKNOWN; interested % of replies: UNKNOWN \(target 15%\)/);
+  const full = recommendMove([stat('A', 1000, 8, { replies: 80, meetings: 2 })], [stat('A', 1000, 8, { replies: 80, meetings: 2 }), stat('B', 2000, 22, { replies: 100, meetings: 6 })]);
+  assert.equal(full.move, 'top_off');
+  assert.deepEqual(full.numbers, ['1 interested per 125 emails (agency: 1 per 100)', '1 meeting per 500 emails (agency: 1 per 375)', '10% of replies interested (target 15%)']);
+  assert.match(full.why, /^At or near the agency average \(client: 1 interested per 125 emails \(agency: 1 per 100\); 1 meeting per 500 emails \(agency: 1 per 375\); 10% of replies interested \(target 15%\)\): top off/);
+  for (const r of [at(10), at(6.5), full]) assert.doesNotMatch(r.why, /interested per email|\d%\s*interested per|per 1,000/, 'never "% interested per email"');
 });
 
 const PLAN: PlanT = {
@@ -500,6 +506,12 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
   assert.deepEqual(a.issue.split('\n'), ['Your brief: Roofers in Texas only', 'Your changes: Lead with speed to lead', 'Move: top off', PLAN.why_move, 'Goal: as many as possible (proven audience)',
     'Companies: as many as possible, TAM unknown, so first 2,000 leads ÷ est. 0.5 leads/company × 1.2 = 4,800 companies. Yield: est. 0.5 leads/company (other B2B (manufacturers, industrial, local services, …); estimate: a conservative estimate until a list in this audience measures it). Then the real yield is measured and only the shortfall is pulled, in one go (stops at the TAM or what the client\'s inboxes can send).'], 'short lines, Alex\'s words first');
   assert.equal(alexInput({ brief: '', plan_feedback: '', plan: null }), '', 'nothing from Alex = nothing added');
+  // Alex 2026-11-30: the card shows the client's results in his three numbers; an old "% interested per email" is dropped;
+  // the company count is yield math (goal ÷ yield × 1.2), never the old 1,000 → 4,000 → 10,000 → 20,000 rungs.
+  const old = approvalText({ ...PLAN, why_move: 'At or near the agency average (client 0.19% interested per email vs agency 0.17%): top off with lookalikes.', numbers: ['1 interested per 526 emails (agency: 1 per 588)', '1 meeting per 2,900 emails (agency: 1 per 3,400)', '12% of replies interested (target 15%)'] }, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' });
+  assert.deepEqual(old.issue.split('\n').slice(1, 3), ['At or near the agency average: top off with lookalikes.', 'Client results: 1 interested per 526 emails (agency: 1 per 588) · 1 meeting per 2,900 emails (agency: 1 per 3,400) · 12% of replies interested (target 15%)']);
+  assert.doesNotMatch(old.issue, /interested per email|1,000 first|4,000 → 10,000|10,000 → 20,000/);
+  assert.match(old.issue, /^Companies: .*÷ est\. 0\.5 leads\/company × 1\.2 = 4,800 companies/m);
 });
 
 test('New campaign brief reaches Atlas: HQ stores it, the planner gets it in its input, the plan card shows it', { skip }, async () => {

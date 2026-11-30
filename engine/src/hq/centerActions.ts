@@ -27,6 +27,7 @@ import type { HqAirtable } from './decisions.js';
 import { decide } from './decisions.js';
 import { CAMPAIGNS_T, LEAD_LISTS_T, LIST_ORDER, LLF, campaignActivity, cachedCampaigns, clientIndex, engineHistory, isTest, _resetCampaignsCache, type PlanInfo, PLAN_LABEL } from './campaigns.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
+import { dropOldRate } from '../campaign/perfText.js';
 // Copy fields (Campaigns (Review) and sequence fields).
 import { CC } from '../agents/scribe.js';
 import { reviewPath, prospectLabel, UNKNOWN_PROSPECT, type ReviewPath } from '../agents/freeCampaign.js';
@@ -377,7 +378,7 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
     id: Number(x.id), client: String(x.client ?? ''), clientKey: clientKeyOf(String(x.ws_rec)), state: String(x.state), label: PLAN_LABEL[x.state] ?? String(x.state),
     campaignName: String(plan?.campaign_name ?? ''), campaignRec: String(x.campaign_rec ?? ''), leadListRec: String(x.lead_list_rec ?? ''), error: String(x.plan_error ?? '').slice(0, 400),
     copyState: String(x.copy_state ?? ''), copyRound: Number(x.copy_round ?? 1), created: new Date(x.created_at).toISOString(), updated: new Date(x.updated_at).toISOString(), ended: ENDED.has(String(x.state)),
-    waiting, decisionRec: String((x.state === 'approval2' || x.state === 'prospect_email' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: String(plan?.why_move ?? ''), thesis,
+    waiting, decisionRec: String((x.state === 'approval2' || x.state === 'prospect_email' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: dropOldRate(String(plan?.why_move ?? '')), thesis,
     questions: Array.isArray(plan?.questions_for_alex) ? plan.questions_for_alex.map(String) : [],
     brief: String(x.brief ?? ''), changes: String(x.plan_feedback ?? ''),
     goal: ladder?.goal ?? '', ladder,
