@@ -27,6 +27,7 @@ import { WORKSPACES, XF, oneLine } from './inbox.js';
 import type { HqAirtable } from './decisions.js';
 import type { HqUser } from './auth.js';
 import { filterByPrefs, type NotifyPrefs } from './clientNotifyPrefs.js';
+import { cachedRead, prime, resetSlot, warmSlot, type WarmSlot } from './warm.js';
 import {
   CF, CFB, CX2, DEAL, DOC, EAO, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONB_CLIENT, PERIODS, T, TASK, WS_LOGINS,
   CALL_STATUS, DEAL_TYPES, LEAD_STAGES, REVIEW_CHANGES, REVIEW_FEEDBACK, TARGETING_CHOICES,
@@ -81,47 +82,180 @@ async function retry<T>(f: () => Promise<T>): Promise<T> {
   try { return await f(); } catch (e) { if ((e as Error)?.name !== 'RetryableError' && !/Airtable: (HTTP|network)/.test(String((e as Error)?.message))) throw e; await new Promise((r) => setTimeout(r, 1100)); return f(); }
 }
 
-/** Batched reads for every client at once, in waves of 4 (Airtable allows 5 requests a second). */
-export async function readPortalSource(at: Pick<HqAirtable, 'list'>): Promise<PortalSource> {
-  const L = (table: string, formula: string, fields: string[], max: number, opts?: { byName?: boolean }) => retry(() => at.list(table, formula, fields, max, opts));
-  const [ws, allCampaigns, emails, tasks] = await Promise.all([
-    L(WORKSPACES, `{Name}!=''`, WS_FIELDS, 300, { byName: true }),
-    L(CAMPAIGNS_T, `AND({Client}!='',OR({Campaign Status}!='',{Workflow Stage}!=''))`, C_FIELDS, 5000),
-    L(EMAILS, emailsFormula(), E_FIELDS, 20000),
-    L(T.tasks, `{Client}!=''`, Object.values(TASK), 3000),
-  ]);
-  const [documents, meetings, invoices, notifications] = await Promise.all([
-    L(T.documents, `AND({Workspace IDs}!='',NOT({Internal?}))`, Object.values(DOC), 3000),
-    L(T.meetings, `AND({Workspace IDs}!='',NOT({Hide}))`, Object.values(MEET), 3000),
-    L(T.invoices, `AND({Client}!='',NOT({Hide}))`, Object.values(INV), 3000),
-    L(T.notifications, `AND({Client}!='',NOT({Dismissed}))`, Object.values(NOTE), 3000),
-  ]);
-  const [callFeedback, deals, emailOverview, linkedinOverview] = await Promise.all([
-    L(T.callFeedback, `IS_AFTER({Created},DATEADD(NOW(),-${PIPELINE_DAYS},'days'))`, Object.values(CF), 5000),
-    L(T.closedDeals, `{lead}!=''`, Object.values(DEAL), 3000),
-    L(T.emailOverview, `{Client}!=''`, Object.values(EAO), 3000),
-    L(T.linkedinOverview, `{Client}!=''`, Object.values(LAO), 3000),
-  ]);
-  const linkedinCampaigns = await L(T.linkedinCampaigns, `{Campaign Name}!=''`, Object.values(LIC), 3000);
-  // The formulas already filter; filtered again so a wider copy of the rows can never widen an answer.
+// ---------- Reading (2026-11-30, Alex's walkthrough round 1: "Onboarding answers took 10+ s") ----------
+// Before: every portal page waited for ONE read of 13 tables for EVERY client, in 5 waves one after another
+// (~40 Airtable requests; the Emails pages come one after another), 10.5 s cold, and again every 60 s.
+// Now (test/portalSpeed.bench.ts):
+//   - Workspace IDs is read once for everyone (who owns what; slice() needs every client's records).
+//   - Every other table is read PER CLIENT (a formula naming the client's EmailBison IDs or record names), each
+//     table on its own, all at once, and cached per client and table. slice() still cuts the rows to the
+//     session's client exactly as before: the formula only makes the read smaller, never wider.
+//   - A page waits only for the tables it shows (PARTS_FOR): Onboarding = Workspace IDs + the one record.
+//   - While a client uses the portal (last 30 minutes), its tables are read again in the background every few
+//     minutes (startPortalWarm), and pages are served the warm copy (the warm.ts pattern, per client, bounded).
+export type Part = 'campaigns' | 'emails' | 'tasks' | 'documents' | 'meetings' | 'invoices' | 'notifications' | 'callFeedback' | 'deals' | 'emailOverview' | 'linkedinOverview' | 'linkedinCampaigns';
+export const ALL_PARTS: readonly Part[] = ['campaigns', 'emails', 'tasks', 'documents', 'meetings', 'invoices', 'notifications', 'callFeedback', 'deals', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns'];
+/** How far back the per-client Emails read goes: the pipeline's 12 months, plus a year for the period picker's comparisons. */
+export const EMAILS_READ_DAYS = 2 * PIPELINE_DAYS;
+
+/** An Airtable string literal (double quotes). '' for a name we do not put in a formula (quotes, backslashes, line breaks). */
+const lit = (x: string) => (/^[^"\\\n\r]{1,120}$/.test(x) ? JSON.stringify(x) : '');
+/** What narrows a read to one client: its record IDs, names (as linked fields show them) and EmailBison IDs. Pure. */
+export interface ClientKeys { recs: string[]; names: string[]; bison: string[] }
+export function clientKeys(group: AirtableRecord[]): ClientKeys {
+  const names = group.map((w) => val(w.fields.Name));
   return {
-    ws, allCampaigns, campaigns: allCampaigns.filter((c) => val(c.fields[KF.status]) === 'Active'), emails,
-    tasks, documents: documents.filter((d) => d.fields[DOC.internal] !== true), meetings: meetings.filter((m) => m.fields[MEET.hide] !== true),
-    invoices: invoices.filter((i) => i.fields[INV.hide] !== true), notifications: notifications.filter((x) => x.fields[NOTE.dismissed] !== true),
-    callFeedback, deals, emailOverview, linkedinOverview, linkedinCampaigns, readAt: new Date().toISOString(),
+    recs: group.map((w) => w.id).filter((x) => REC.test(x)),
+    // A name that cannot go in a formula: no narrowing by name at all (the read is everyone's; slice() cuts).
+    names: names.every((x) => lit(x)) ? [...new Set(names)] : [],
+    bison: [...new Set(group.map((w) => val(w.fields.ID)).filter((x) => /^\d{1,9}$/.test(x)))],
+  };
+}
+/** A linked-record field that names one of the client's records (a link shows the linked record's Name). Pure. */
+const linkNames = (field: string, k: ClientKeys) => (k.names.length ? `OR(${k.names.map((x) => `FIND(${lit(x)},ARRAYJOIN({${field}}))`).join(',')})` : '');
+/** The base formula AND the client narrowing (none = the read is every client's; slice() still cuts). Pure. */
+const and = (base: string, narrow: string) => (narrow ? `AND(${base},${narrow})` : base);
+/** The per-client read of each table. Pure (exported for the tests). */
+export function partQuery(part: Part, k: ClientKeys): { table: string; formula: string; fields: string[]; max: number } {
+  switch (part) {
+    case 'campaigns': return { table: CAMPAIGNS_T, formula: and(`AND({Client}!='',OR({Campaign Status}!='',{Workflow Stage}!=''))`, linkNames('Client', k)), fields: C_FIELDS, max: 3000 };
+    case 'emails': {
+      // Every way an Emails row names its client (slice() checks the same): EmailBison ID, the Reply Agent record ID, the Clients Table link.
+      const ors = k.names.length ? [...k.bison.map((b) => `{Workspace ID (Bison)}='${b}'`), ...k.recs.map((r) => `{Dulcy Reply Agent Workspace Record ID}='${r}'`), ...k.names.map((x) => `FIND(${lit(x)},ARRAYJOIN({Clients Table}))`)] : [];
+      return { table: EMAILS, formula: and(emailsFormula(EMAILS_READ_DAYS), ors.length ? `OR(${ors.join(',')})` : ''), fields: E_FIELDS, max: 10000 };
+    }
+    case 'tasks': return { table: T.tasks, formula: and(`{Client}!=''`, linkNames('Client', k)), fields: Object.values(TASK), max: 3000 };
+    case 'documents': return { table: T.documents, formula: and(`AND({Workspace IDs}!='',NOT({Internal?}))`, linkNames('Workspace IDs', k)), fields: Object.values(DOC), max: 3000 };
+    case 'meetings': return { table: T.meetings, formula: and(`AND({Workspace IDs}!='',NOT({Hide}))`, linkNames('Workspace IDs', k)), fields: Object.values(MEET), max: 3000 };
+    case 'invoices': return { table: T.invoices, formula: and(`AND({Client}!='',NOT({Hide}))`, linkNames('Client', k)), fields: Object.values(INV), max: 3000 };
+    case 'notifications': return { table: T.notifications, formula: and(`AND({Client}!='',NOT({Dismissed}))`, linkNames('Client', k)), fields: Object.values(NOTE), max: 3000 };
+    // Deals hang off Emails rows (no client field to narrow by): read for everyone, slice() keeps the client's.
+    // Call feedback: by the EmailBison ID its Emails row carries (a row without one is read too; slice() keeps the client's).
+    case 'callFeedback': return { table: T.callFeedback, formula: and(`IS_AFTER({Created},DATEADD(NOW(),-${PIPELINE_DAYS},'days'))`, k.bison.length && k.names.length ? `OR(ARRAYJOIN({Workspace ID Formula (from Emails)})='',${k.bison.map((b) => `FIND('${b}',ARRAYJOIN({Workspace ID Formula (from Emails)}))`).join(',')})` : ''), fields: Object.values(CF), max: 5000 };
+    case 'deals': return { table: T.closedDeals, formula: `{lead}!=''`, fields: Object.values(DEAL), max: 3000 };
+    case 'emailOverview': return { table: T.emailOverview, formula: and(`{Client}!=''`, linkNames('Client', k)), fields: Object.values(EAO), max: 3000 };
+    case 'linkedinOverview': return { table: T.linkedinOverview, formula: and(`{Client}!=''`, linkNames('Client', k)), fields: Object.values(LAO), max: 3000 };
+    case 'linkedinCampaigns': return { table: T.linkedinCampaigns, formula: and(`{Campaign Name}!=''`, k.recs.length ? `OR(${k.recs.map((r) => `FIND('${r}',ARRAYJOIN({Record ID (from Client) (from Email Campaigns)}))`).join(',')})` : ''), fields: Object.values(LIC), max: 3000 };
+  }
+}
+/** The tables each page shows (a page waits for these only). */
+const HOME_PARTS: Part[] = ['campaigns', 'emails', 'callFeedback', 'tasks', 'notifications', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'meetings'];
+export const PARTS_FOR: Record<string, readonly Part[]> = {
+  session: HOME_PARTS.filter((p) => p !== 'meetings'), home: HOME_PARTS,
+  email: ['campaigns', 'emailOverview'], linkedin: ['linkedinOverview', 'linkedinCampaigns'], 'ai-caller': [],
+  campaigns: ['campaigns'], campaign: ['campaigns'], calendar: ['campaigns'], pathway: ['campaigns', 'emails'],
+  pipeline: ['emails', 'callFeedback', 'deals'], lead: ['emails', 'callFeedback', 'deals'], feedback: ['emails', 'callFeedback'],
+  tasks: ['tasks'], documents: ['documents'], 'our-meetings': ['meetings'], billing: ['invoices'], notifications: ['notifications'],
+  access: [], onboarding: [], period: ['emails', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'campaigns'],
+};
+
+let portalWarmMs = 0;
+/** How long a copy is served: 60 seconds, or one warm round + 2 minutes while the portal warmer runs. */
+const ttl = () => Math.max(PORTAL_CACHE_MS, portalWarmMs);
+const wsCache: WarmSlot<AirtableRecord[]> = warmSlot();
+/** Per client (its main record): one slot per table and the onboarding record. Bounded: the least recently used goes. */
+interface ClientCache { parts: Map<Part, WarmSlot<AirtableRecord[]>>; onboarding: WarmSlot<AirtableRecord | null>; used: number; seen: number }
+export const MAX_CLIENT_CACHES = 40;
+const clients = new Map<string, ClientCache>();
+function clientCache(main: string, now = Date.now()): ClientCache {
+  let c = clients.get(main);
+  if (!c) {
+    if (clients.size >= MAX_CLIENT_CACHES) { const oldest = [...clients].sort((a, b) => a[1].used - b[1].used)[0]; if (oldest) clients.delete(oldest[0]); }
+    c = { parts: new Map(), onboarding: warmSlot(), used: now, seen: 0 };
+    clients.set(main, c);
+  }
+  c.used = now;
+  return c;
+}
+const slotOf = (c: ClientCache, p: Part) => { let w = c.parts.get(p); if (!w) { w = warmSlot(); c.parts.set(p, w); } return w; };
+
+let wsReadAt = 0;
+const readWs = (at: Pick<HqAirtable, 'list'>) => retry(() => at.list(WORKSPACES, `{Name}!=''`, WS_FIELDS, 300, { byName: true })).then((r) => { wsReadAt = Date.now(); return r; });
+/** Pages may use a Workspace IDs copy up to this old while a fresh one is read in the background (who owns what rarely changes). */
+export const WS_STALE_MS = 10 * 60_000;
+/** Workspace IDs for a portal page: the last copy at once when it is under WS_STALE_MS old (a fresh read starts if due), else the read. */
+function wsForPage(at: Pick<HqAirtable, 'list'>, now: number): Promise<AirtableRecord[]> {
+  const fresh = cachedWs(at, now);
+  if (wsCache.last && now - wsReadAt < WS_STALE_MS) { fresh.catch(() => undefined); return Promise.resolve(wsCache.last); }
+  return fresh;
+}
+/** Workspace IDs for everyone (who owns what). */
+export function cachedWs(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<AirtableRecord[]> {
+  return cachedRead(wsCache, () => readWs(at), ttl(), PORTAL_CACHE_MS, false, now);
+}
+async function readPart(at: Pick<HqAirtable, 'list'>, part: Part, k: ClientKeys): Promise<AirtableRecord[]> {
+  const q = partQuery(part, k);
+  const rows = await retry(() => at.list(q.table, q.formula, q.fields, q.max));
+  // The formulas already filter; filtered again so a wider copy of the rows can never widen an answer.
+  if (part === 'documents') return rows.filter((d) => d.fields[DOC.internal] !== true);
+  if (part === 'meetings') return rows.filter((m) => m.fields[MEET.hide] !== true);
+  if (part === 'invoices') return rows.filter((i) => i.fields[INV.hide] !== true);
+  if (part === 'notifications') return rows.filter((x) => x.fields[NOTE.dismissed] !== true);
+  return rows;
+}
+
+/**
+ * The source for ONE client with only the tables asked for (the others empty: the page does not show them).
+ * null = the login's record is not a client any more.
+ */
+export async function clientSource(at: Pick<HqAirtable, 'list'>, clientRec: string, parts: readonly Part[] = ALL_PARTS, now = Date.now()): Promise<PortalSource | null> {
+  const ws = await wsForPage(at, now);
+  const g = groupOf(ws, clientRec);
+  if (!g) return null;
+  const k = clientKeys(g); const c = clientCache(g[0].id, now);
+  const got = await Promise.all(parts.map((p) => cachedRead(slotOf(c, p), () => readPart(at, p, k), ttl(), PORTAL_CACHE_MS, false, now)));
+  const pick = (p: Part) => (parts.includes(p) ? got[parts.indexOf(p)] : []);
+  const allCampaigns = pick('campaigns');
+  return {
+    ws, allCampaigns, campaigns: allCampaigns.filter((x) => val(x.fields[KF.status]) === 'Active'), emails: pick('emails'),
+    tasks: pick('tasks'), documents: pick('documents'), meetings: pick('meetings'), invoices: pick('invoices'), notifications: pick('notifications'),
+    callFeedback: pick('callFeedback'), deals: pick('deals'), emailOverview: pick('emailOverview'), linkedinOverview: pick('linkedinOverview'), linkedinCampaigns: pick('linkedinCampaigns'),
+    readAt: new Date(now).toISOString(),
   };
 }
 
-let cache: { at: number; data: Promise<PortalSource> } | null = null;
-export function _resetPortalCache() { cache = null; }
-/** After a client's own write, so the next read shows it. */
-export const invalidatePortalCache = () => { cache = null; };
-export function cachedPortalSource(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<PortalSource> {
-  if (cache && now - cache.at < PORTAL_CACHE_MS) return cache.data;
-  const data = readPortalSource(at);
-  cache = { at: now, data };
-  data.catch(() => { if (cache?.data === data) cache = null; });
-  return data;
+export function _resetPortalCache() { resetSlot(wsCache); wsCache.last = undefined; wsReadAt = 0; clients.clear(); portalWarmMs = 0; }
+/** After a client's own write (or a campaign change): the next read is fresh. */
+export const invalidatePortalCache = () => { resetSlot(wsCache); for (const c of clients.values()) { for (const w of c.parts.values()) resetSlot(w); resetSlot(c.onboarding); } };
+/** Every client's Workspace IDs rows (Users page, auto-link, notification settings). */
+export async function cachedPortalSource(at: Pick<HqAirtable, 'list'>): Promise<Pick<PortalSource, 'ws'>> { return { ws: await cachedWs(at) }; }
+
+/** A portal request from this client (server.ts): the warmer keeps its tables warm for 30 minutes after. */
+export const PORTAL_IDLE_MS = 30 * 60_000;
+export function portalSeen(clientRec: string, now = Date.now()): void {
+  const g = wsCache.last ? groupOf(wsCache.last, clientRec) : null;
+  if (g) clientCache(g[0].id, now).seen = now;
+}
+/**
+ * One background round: each client seen in the last 30 minutes (newest first, at most `max`) has every table
+ * read again; clients one after another, so the Airtable calls stay bounded. Returns how many clients.
+ */
+export async function warmPortalOnce(at: Pick<HqAirtable, 'list' | 'get'>, now = Date.now(), max = 8): Promise<number> {
+  const active = [...clients].filter(([, c]) => c.seen && now - c.seen <= PORTAL_IDLE_MS).sort((a, b) => b[1].seen - a[1].seen).slice(0, max);
+  if (!active.length) return 0;
+  await prime(wsCache, () => readWs(at));
+  const ws = wsCache.last ?? [];
+  let n = 0;
+  for (const [main, c] of active) {
+    const g = groupOf(ws, main);
+    if (!g) continue;
+    const k = clientKeys(g);
+    await Promise.all(ALL_PARTS.map((p) => prime(slotOf(c, p), () => readPart(at, p, k))));
+    await prime(c.onboarding, () => readOnboarding(at, g));
+    n++;
+  }
+  return n;
+}
+/** Start the portal warmer (everyMs > 0). Returns the stop. */
+export function startPortalWarm(at: Pick<HqAirtable, 'list' | 'get'>, everyMs: number): () => void {
+  if (!(everyMs > 0)) return () => undefined;
+  portalWarmMs = everyMs + 2 * 60_000;
+  // Who owns what, read once at start: the first client after a restart waits only for its own tables.
+  void prime(wsCache, () => readWs(at));
+  let running = false;
+  const t = setInterval(() => { if (running) return; running = true; void warmPortalOnce(at).catch(() => 0).finally(() => { running = false; }); }, everyMs);
+  t.unref?.();
+  return () => { clearInterval(t); portalWarmMs = 0; };
 }
 
 /** Who owns what: each Workspace IDs record and each EmailBison workspace ID → its client group. */
@@ -166,7 +300,8 @@ export function slice(src: PortalSource, clientRec: string): Mine | null {
   const group = o.groups[me];
   const mineOnly = (marks: (number | undefined)[]) => { const set = new Set(marks.filter((x) => x !== undefined)); return set.size === 1 && set.has(me); };
   const byLink = (field: string) => (r: AirtableRecord) => { const ids = recIds(r.fields[field]); return ids.length > 0 && mineOnly(ids.map((id) => o.byRec.get(id) ?? -1)); };
-  const allCampaigns = (src.allCampaigns ?? src.campaigns).filter(byLink(KF.client));
+  // Inactive campaigns are never shown to a client (Alex 2026-11-30).
+  const allCampaigns = (src.allCampaigns ?? src.campaigns).filter(byLink(KF.client)).filter((c) => !hiddenCampaign(c.fields));
   const emails = src.emails.filter((e) => {
     const rec = wsRecordOf(e.fields); const bison = val(e.fields[EF.workspace]);
     const marks = [rec ? o.byRec.get(rec) ?? -1 : undefined, bison ? o.byBison.get(bison) ?? -1 : undefined];
@@ -300,22 +435,40 @@ const inMonth = (iso: string, now: Date) => { const t = Date.parse(iso); return 
 
 export type CampaignState = 'review' | 'changes' | 'building' | 'live' | 'paused' | 'finished';
 export const CAMPAIGN_STATE_LABEL: Record<CampaignState, string> = {
-  review: 'Waiting for your review', changes: 'Updating with your feedback', building: 'Being prepared', live: 'Live', paused: 'Paused', finished: 'Finished',
+  review: 'Waiting for your approval', changes: 'Updating with your feedback', building: 'Being prepared', live: 'Live', paused: 'Paused', finished: 'Completed',
 };
+/**
+ * What the client sees for a campaign (Alex's walkthrough 2026-11-30), from the two fields the portal reads:
+ *   Campaign Status Active                                  -> Live
+ *   Campaign Status Completed                               -> Completed
+ *   Campaign Status Paused                                  -> Paused
+ *   Campaign Status Inactive                                -> never shown (hidden(); slice() drops it)
+ *   Workflow Stage Client Review (any other status)         -> Waiting for your approval
+ *   Workflow Stage Changes Requested                        -> Updating with your feedback
+ *   anything else (Draft, Emails Generated, Spintax Generated, Uploaded, Waiting for Approval = our internal
+ *   approval, or no status with a Workflow Stage)          -> Being prepared
+ * Pure.
+ */
 export function campaignState(f: Record<string, unknown>): CampaignState {
   const st = val(f[KF.status]); const wf = val(f[KF.stage]);
   if (st === 'Active') return 'live';
   if (st === 'Completed') return 'finished';
+  if (st === 'Paused') return 'paused';
   if (wf === 'Client Review') return 'review';
   if (wf === 'Changes Requested') return 'changes';
-  if (st === 'Inactive') return 'paused';
   return 'building';
 }
+/** Campaigns a client never sees: Campaign Status Inactive (tests, stopped drafts; Alex 2026-11-30). Pure. */
+export const hiddenCampaign = (f: Record<string, unknown>) => val(f[KF.status]) === 'Inactive';
+/** The Campaigns page groups, in this order (Paused / Completed starts collapsed). */
+export type CampaignGroup = 'approval' | 'live' | 'preparing' | 'done';
+export const CAMPAIGN_GROUP: Record<CampaignState, CampaignGroup> = { review: 'approval', live: 'live', changes: 'preparing', building: 'preparing', paused: 'done', finished: 'done' };
+export const CAMPAIGN_GROUP_LABEL: Record<CampaignGroup, string> = { approval: 'Waiting for your approval', live: 'Live', preparing: 'Being prepared', done: 'Paused / Completed' };
 
 function campaignRow(c: AirtableRecord) {
   const f = c.fields; const state = campaignState(f);
   return {
-    key: opaque(c.id), name: val(f[KF.name]) || 'Campaign', state, label: CAMPAIGN_STATE_LABEL[state],
+    key: opaque(c.id), name: val(f[KF.name]) || 'Campaign', state, label: CAMPAIGN_STATE_LABEL[state], group: CAMPAIGN_GROUP[state],
     contacted: n(f[KF.contacted]), sent: n(f[KF.sent]), replies: n(f[KF.replies]), interested: n(f[KF.interested]), booked: n(f[KF.booked]),
     deliverability: state === 'live' ? deliverabilityOf(n(f[KF.bouncedPct])) : null,
     launch: isoDay(val(f[CX2.launch])), started: isoDay(val(f[KF.startedAt])), finished: isoDay(val(f[KF.completedAt])),
@@ -324,6 +477,11 @@ function campaignRow(c: AirtableRecord) {
 const STATE_ORDER: CampaignState[] = ['review', 'live', 'changes', 'building', 'paused', 'finished'];
 export function buildCampaigns(mine: Mine) {
   return mine.allCampaigns.map(campaignRow).sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) || b.sent - a.sent || a.name.localeCompare(b.name));
+}
+
+/** The Campaigns page: every group in order (empty ones too, the page leaves them out). Pure. */
+export function campaignGroups(rows: ReturnType<typeof buildCampaigns>) {
+  return (Object.keys(CAMPAIGN_GROUP_LABEL) as CampaignGroup[]).map((g) => ({ key: g, label: CAMPAIGN_GROUP_LABEL[g], collapsed: g === 'done', campaigns: rows.filter((r) => r.group === g) }));
 }
 
 /** Campaign Calendar: what launched, launches and finished, by date. */
@@ -540,18 +698,18 @@ export function buildHome(mine: Mine, user: HqUser, now = new Date()) {
     // v3 (2026-11-26): the one-scroll Home reads everything it shows from this one answer.
     needs: needsOf(mine, now),
     results: homeResults(mine),
-    campaigns: buildCampaigns(mine).filter((c) => c.state !== 'finished').map((c) => ({ key: c.key, name: c.name, state: c.state, label: c.label, sent: c.sent, replies: c.replies, interested: c.interested, booked: c.booked })),
-    finishedCampaigns: buildCampaigns(mine).filter((c) => c.state === 'finished').length,
+    campaigns: buildCampaigns(mine).filter((c) => c.group !== 'done').map((c) => ({ key: c.key, name: c.name, state: c.state, label: c.label, group: c.group, sent: c.sent, replies: c.replies, interested: c.interested, booked: c.booked })),
+    finishedCampaigns: buildCampaigns(mine).filter((c) => c.group === 'done').length,
   };
 }
 
-export interface PortalLinks { meeting: string; esp: string; partnership: string }
+export interface PortalLinks { meeting: string; esp: string; partnership: string; contact?: string }
 /** The shell: client name, which channels to show as active, outside links, badge counts. */
 export function buildSession(mine: Mine, user: HqUser, go: PortalLinks, now = new Date()) {
   return {
     user: { email: user.email, name: user.name, role: 'client' as const }, client: { name: groupName(mine.group) },
     channels: { email: buildEmailResults(mine).active, linkedin: buildLinkedin(mine).active, aiCaller: buildAiCaller(mine).active, directMail: mine.group.some((w) => w.fields['Direct Mail'] === true) },
-    go, badges: { unread: mine.notifications.length, tasks: buildTasks(mine).filter((t) => t.stage === 'open').length, review: mine.allCampaigns.filter((c) => campaignState(c.fields) === 'review').length, feedback: buildFeedback(mine, now.getTime()).missing.length, needs: needsOf(mine, now).count },
+    go: { ...go, contact: go.contact || 'scale@dulcy.io' }, badges: { unread: mine.notifications.length, tasks: buildTasks(mine).filter((t) => t.stage === 'open').length, review: mine.allCampaigns.filter((c) => campaignState(c.fields) === 'review').length, feedback: buildFeedback(mine, now.getTime()).missing.length, needs: needsOf(mine, now).count },
   };
 }
 
@@ -574,29 +732,26 @@ export async function campaignDetail(at: Pick<HqAirtable, 'get'>, mine: Mine, ke
   };
 }
 
-/** Access & Credentials: the Logins text of this client's own Workspace IDs records. Never cached, never logged. */
+/** Access & Credentials: the Logins text of this client's own Workspace IDs records (read at once). Never cached, never logged. */
 export async function accessDetail(at: Pick<HqAirtable, 'get'>, mine: Mine) {
-  const blocks: { label: string; text: string }[] = [];
-  for (const w of mine.group) {
-    const r = await at.get(WORKSPACES, w.id, [WS_LOGINS]);
-    const text = txt(r?.fields[WS_LOGINS]);
-    if (text) blocks.push({ label: val(w.fields.Name), text });
-  }
+  const got = await Promise.all(mine.group.map((w) => at.get(WORKSPACES, w.id, [WS_LOGINS])));
+  const blocks = mine.group.map((w, i) => ({ label: val(w.fields.Name), text: txt(got[i]?.fields[WS_LOGINS]) })).filter((b) => b.text);
   return { blocks: blocks.length > 1 ? blocks : blocks.map((b) => ({ ...b, label: '' })) };
 }
 
-/** The client's Onboarding record: linked from its Workspace IDs, and linked back to this client only. */
-export async function onboardingRecord(at: Pick<HqAirtable, 'get'>, mine: Mine): Promise<AirtableRecord | null> {
-  const groupIds = new Set(mine.group.map((w) => w.id));
-  for (const id of mine.group.flatMap((w) => recIds(w.fields.Onboarding))) {
-    const r = await at.get(T.onboarding, id, [ONB_CLIENT, ...ONBOARDING_EDITABLE.map((f) => f.id)]);
-    const back = recIds(r?.fields[ONB_CLIENT]);
-    if (r && back.length > 0 && back.every((x) => groupIds.has(x))) return r;
-  }
-  return null;
+/** The client's Onboarding record: linked from its Workspace IDs, and linked back to this client only (links read at once). */
+async function readOnboarding(at: Pick<HqAirtable, 'get'>, group: AirtableRecord[]): Promise<AirtableRecord | null> {
+  const groupIds = new Set(group.map((w) => w.id));
+  const ids = [...new Set(group.flatMap((w) => recIds(w.fields.Onboarding)))];
+  const got = await Promise.all(ids.map((id) => at.get(T.onboarding, id, [ONB_CLIENT, ...ONBOARDING_EDITABLE.map((f) => f.id)])));
+  return got.find((r) => { const back = recIds(r?.fields[ONB_CLIENT]); return !!r && back.length > 0 && back.every((x) => groupIds.has(x)); }) ?? null;
 }
+/** Fresh (a write needs the record as it is now). */
+export const onboardingRecord = (at: Pick<HqAirtable, 'get'>, mine: Mine) => readOnboarding(at, mine.group);
+/** The answers page: cached per client like the tables (2026-11-30: it took 10+ s); a save drops the copy. */
 export async function onboardingDetail(at: Pick<HqAirtable, 'get'>, mine: Mine) {
-  const r = await onboardingRecord(at, mine);
+  const c = clientCache(mine.group[0].id);
+  const r = await cachedRead(c.onboarding, () => readOnboarding(at, mine.group), ttl(), PORTAL_CACHE_MS);
   return {
     ready: !!r,
     fields: ONBOARDING_EDITABLE.map((f) => ({ key: f.key, label: f.label, kind: f.kind, group: f.group, choices: f.choices ?? [], value: r ? txt(r.fields[f.id]) : '' })),
@@ -611,16 +766,19 @@ const KEYED = new Set(['campaign', 'lead']);
  * GET /hq/api/portal/<word>[/<key>] for a client session. The client is user.clientRec (from the
  * session); nothing in the path or query can change it. Returns the status and the body to send.
  */
-export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: HqUser, sub: string, links: PortalLinks = { meeting: '', esp: '', partnership: '' }, prefs?: NotifyPrefs): Promise<{ status: number; body: unknown }> {
+export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: HqUser, sub: string, links: PortalLinks = { meeting: '', esp: '', partnership: '', contact: 'scale@dulcy.io' }, prefs?: NotifyPrefs): Promise<{ status: number; body: unknown }> {
   if (user.role !== 'client' || !user.clientRec) return { status: 403, body: { error: 'The portal is for client logins.' } };
   const rec = user.clientRec;
   const [, word = '', key = ''] = sub.split('/');
   if (!WORDS.includes(word) || (KEYED.has(word) ? !KEY_RE.test(key) : key !== '') || sub.split('/').length > 3) return { status: 404, body: { error: 'not found' } };
-  const src = await cachedPortalSource(at);
   if (word === 'me') {
-    const g = groupOf(src.ws, rec);
+    const g = groupOf(await cachedWs(at), rec);
     return g ? { status: 200, body: { user: { email: user.email, name: user.name, role: 'client' as const }, client: { name: groupName(g) } } } : NOT_SET_UP;
   }
+  // Only the tables this page shows (PARTS_FOR); the session also starts Home's last table, so Home is ready next.
+  if (word === 'session') void clientSource(at, rec, PARTS_FOR.home).catch(() => undefined);
+  const src = await clientSource(at, rec, PARTS_FOR[word] ?? ALL_PARTS);
+  if (!src) return NOT_SET_UP;
   if (word === 'overview') { const o = buildOverview(src, rec); return o ? { status: 200, body: o } : NOT_SET_UP; }
   if (word === 'leads') { const l = buildLeads(src, rec); return l ? { status: 200, body: { leads: l, days: PORTAL_DAYS, readAt: src.readAt } } : NOT_SET_UP; }
   if (word === 'meetings') { const m = buildMeetings(src, rec); return m ? { status: 200, body: { meetings: m, days: PORTAL_DAYS, readAt: src.readAt } } : NOT_SET_UP; }
@@ -636,7 +794,7 @@ export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: Hq
     case 'email': return ok({ ...buildEmailResults(mine), readAt: src.readAt });
     case 'linkedin': return ok({ ...buildLinkedin(mine), readAt: src.readAt });
     case 'ai-caller': return ok({ ...buildAiCaller(mine), readAt: src.readAt });
-    case 'campaigns': return ok({ campaigns: buildCampaigns(mine), readAt: src.readAt });
+    case 'campaigns': { const rows = buildCampaigns(mine); return ok({ campaigns: rows, groups: campaignGroups(rows), readAt: src.readAt }); }
     case 'campaign': { const d = await campaignDetail(at, mine, key); return d ? ok(d) : gone; }
     case 'calendar': return ok({ events: buildCalendar(mine), readAt: src.readAt });
     case 'pipeline': return ok({ ...buildPipeline(mine), readAt: src.readAt });

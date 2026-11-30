@@ -53,7 +53,7 @@ async function request<X>(answer: () => X): Promise<X> {
 }
 /** The rows a formula asks for: one client's when it names that client (EmailBison ID or a record name), else all. */
 function narrow(rows: Row[], formula: string): Row[] {
-  const owners = CLIENTS.map((name, i) => (formula.includes(`'${100 + i}'`) || formula.includes(JSON.stringify(name)) || formula.includes(wsRec(i)) ? i : -1)).filter((i) => i >= 0);
+  const owners = CLIENTS.map((name, i) => (formula.includes(`'${100 + i}'`) || formula.includes(`FIND('${100 + i}'`) || formula.includes(JSON.stringify(name)) || formula.includes(wsRec(i)) ? i : -1)).filter((i) => i >= 0);
   const id = /RECORD_ID\(\)='(rec\w+)'/.exec(formula)?.[1];
   if (id) return rows.filter((r) => r.id === id);
   return owners.length ? rows.filter((r) => owners.includes(r.owner)) : rows;
@@ -89,8 +89,19 @@ reset();
 { const a = await time('/documents'); out.push(['Documents, cold', s(a)]); }
 reset();
 { const a = await time('/access'); out.push(['Access & logins, cold', s(a)]); }
-// Warm: the client has been using the portal (Home read just now).
+// Cold, but the server has been up (it reads Workspace IDs when it starts; after this change only).
+const upgraded = typeof (portal as any).cachedWs === 'function';
+if (upgraded) {
+  reset(); await (portal as any).cachedWs(at); nextSlot = 0;
+  { const a = await time('/session'); const b = await time('/home'); out.push(['Home, cold, server up (session, then home)', s(a + b)]); }
+  reset(); await (portal as any).cachedWs(at); nextSlot = 0;
+  { const a = await time('/onboarding'); out.push(['Onboarding, cold, server up', s(a)]); }
+}
+// After 60 s idle (the cache's normal life): before this change every page read everything again.
 reset(); await time('/session'); await time('/home');
-for (const sub of ['/home', '/onboarding', '/documents', '/access', '/billing', '/campaigns', '/email', '/pipeline']) { const a = await time(sub); out.push([`${sub.slice(1)}, warm`, s(a)]); }
+if (upgraded) { (portal as any).portalSeen(user.clientRec); await (portal as any).warmPortalOnce(at); (portal as any).startPortalWarm(at, 180_000)(); }
+// Warm: the client is using the portal (Home read just now; after this change the warmer has run once).
+if (upgraded) { (portal as any).startPortalWarm(at, 180_000); }
+for (const sub of ['/home', '/onboarding', '/documents', '/access', '/billing', '/notifications', '/campaigns', '/email', '/pipeline', '/our-meetings']) { const a = await time(sub); out.push([`${sub.slice(1)}, warm`, s(a)]); }
 for (const [k, v] of out) console.log(`${k.padEnd(56)} ${v}`);
 process.exit(0);
