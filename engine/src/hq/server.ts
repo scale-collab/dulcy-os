@@ -35,6 +35,7 @@ import { portalWrite, recentPortalWrites } from './portalWrites.js';
 import { forgotPassword, inviteSoftrUser, linkPortalUser, listSoftrUsers, makeSetupLink, setPasswordWithToken, updateOwnAccount, upsertPortalUser } from './portalAccounts.js';
 import { autoLinkPortalRequest, identifyClient } from './portalAutoLink.js';
 import { accessAllowed, checkCode, closeCodeMailer, markVerified, resetWithCode, sendCode } from './portalVerify.js';
+import { listClientDocs, serveClientDoc, uploadClientDoc } from './clientDocs.js';
 import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk } from './asks.js';
 import { isNeedDay, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
 import { createTodayView } from './todayView.js';
@@ -169,6 +170,8 @@ export const limitParam = (v: string | null, def: number, max: number): number =
 };
 /** The one write that is not JSON: a chat file upload (raw bytes; still same-origin, owner only). */
 export const RAW_UPLOAD_PATH = '/hq/api/chat/files';
+/** A client's document upload from the portal (raw body, like chat files). */
+export const PORTAL_UPLOAD_PATH = '/hq/api/portal/files';
 /** CSRF: a write must come from a page on this same host. */
 export function sameOrigin(req: http.IncomingMessage): boolean {
   const origin = String(req.headers.origin ?? '');
@@ -322,7 +325,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       const write = !['GET', 'HEAD'].includes(req.method ?? 'GET');
       if (write) {
         if (!sameOrigin(req)) { json(res, 403, { error: 'cross-site request refused' }); return true; }
-        if (!(p === RAW_UPLOAD_PATH && req.method === 'POST') && !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) { json(res, 415, { error: 'send JSON' }); return true; }
+        if (!((p === RAW_UPLOAD_PATH || p === PORTAL_UPLOAD_PATH) && req.method === 'POST') && !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) { json(res, 415, { error: 'send JSON' }); return true; }
       }
 
       // ---- Login (no session needed) ----
@@ -492,6 +495,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // ---- Client portal (Step 4): read only; the client is the session's, never the URL's ----
       if (p.startsWith('/hq/api/portal/')) {
         const sub = p.slice('/hq/api/portal'.length);
+        // Documents from the client (clientDocs.ts): upload (raw body), list and download, the session's client only.
+        if (p === PORTAL_UPLOAD_PATH && req.method === 'POST') { const r = await uploadClientDoc(db, cfg, user, req, url.searchParams.get('name') ?? ''); json(res, r.status, r.body); return true; }
+        if (p === PORTAL_UPLOAD_PATH && req.method === 'GET') { json(res, 200, { docs: user.clientRec ? await listClientDocs(db, [user.clientRec]) : [], maxBytes: 20 * 1024 * 1024 }); return true; }
+        const fm = /^\/hq\/api\/portal\/file\/([A-Za-z0-9_-]{12})$/.exec(p);
+        if (fm && req.method === 'GET') { if (!(await serveClientDoc(db, cfg, user.clientRec ? [user.clientRec] : [], fm[1], res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' }); return true; }
         // Access & logins (credentials): only for a login whose email is proven; every view is logged (portalVerify.ts).
         if (req.method === 'GET' && sub === '/access' && !(await accessAllowed(db, user, clientIp(req)))) { json(res, 403, { error: 'To see your logins, confirm your email first: sign out, tap "Forgot your password?" and use the code we email you.', verify: true }); return true; }
         if (req.method === 'GET') { const r = await portalRoute(needAt(), user, sub, { meeting: cfg.portalMeetingUrl, ...PORTAL_LINKS }); json(res, r.status, r.body); return true; }
@@ -746,6 +754,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         else if (p === '/hq/api/finances') json(res, 200, await companyFinances(needAt(), db, financeDeps(), url.searchParams.get('refresh') === '1'));
         else json(res, 200, await clientFinance(needAt(), db, financeDeps(), url.searchParams.get('refresh') === '1'));
         return true;
+      }
+      // Documents from the client (2026-11-30, clientDocs.ts): owner and members read them on the client's page.
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/client-docs(?:\/([A-Za-z0-9_-]{12}))?$/);
+      if (m && req.method === 'GET') {
+        const main = at ? (await resolvePortalClient(at, m[1]).catch(() => null))?.id : undefined;
+        const recs = [...new Set([m[1], main].filter((x): x is string => Boolean(x)))];
+        if (m[2]) { if (!(await serveClientDoc(db, cfg, recs, m[2], res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' }); return true; }
+        json(res, 200, { docs: await listClientDocs(db, recs) }); return true;
       }
       // New-client onboarding (Atlas, 2026-11-29): everyone reads the checklist (price: owner only); only the owner
       // starts it, sets the package or marks the call done. Nothing is bought here: buying is the Onboard card's ✅.

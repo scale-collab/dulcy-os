@@ -27,6 +27,7 @@ import { createClaude } from '../providers/claude.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { EMAILS, EF, val } from './emailsFields.js';
 import { readKnowledge, clientFileFor } from './knowledge.js';
+import { clientDocsFor } from '../hq/clientDocsAgent.js';
 import { LEAD_LISTS, F, FILTER_CLIENT_FIELDS } from '../airtable/bridge.js';
 // Kept here, not imported from airtable/campaignBuild (that module imports the stage list: import loop).
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
@@ -165,6 +166,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const pick = (re: RegExp, n: number) => replies.filter((r) => re.test(val(r.fields[EF.leadStatus]))).slice(0, n).map((r) => `- [${val(r.fields[EF.leadStatus])}] ${val(r.fields[EF.company])} (${val(r.fields[EF.campaign])}): ${val(r.fields[EF.latestReply]).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n');
   const offer = Object.entries(FILTER_CLIENT_FIELDS).map(([id, label]) => (val(ws?.fields[id]) ? `${label}: ${val(ws?.fields[id])}` : '')).filter(Boolean).join('\n');
   const file = bisonId ? clientFileFor(cfg.knowledgeDir, bisonId) : null;
+  const docs = await clientDocsFor(ctx.db, cfg, at, row.ws_rec);
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   const fromAlex = alexInput(row);
   const user = [
@@ -181,7 +183,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const plan = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Plan, [PLANNER, [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md')].join('\n\n---\n\n')],
-      file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer.', user, 'high'),
+      [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer.', docs ? `# Documents the client shared with us on the portal (client facts; newest first)\n${docs}` : ''].filter(Boolean).join('\n\n'), user, 'high'),
     dryRunResult: () => ({}) as PlanT,
   });
   plan.angles = plan.angles.slice(0, 2);

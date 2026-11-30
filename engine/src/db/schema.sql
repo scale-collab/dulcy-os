@@ -641,6 +641,23 @@ CREATE TABLE IF NOT EXISTS hq_portal_views (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_portal_views_at ON hq_portal_views (created_at DESC);
+-- Documents a client uploads from the portal (2026-11-30): kept per client (main Workspace IDs record),
+-- bytes on the HQ server (HQ_CHAT_FILES_DIR/client-docs), never deleted by HQ. pub_key = the portal's handle.
+CREATE TABLE IF NOT EXISTS hq_client_docs (
+  id           BIGSERIAL PRIMARY KEY,
+  client_rec   TEXT NOT NULL,
+  user_id      INT REFERENCES hq_users(id) ON DELETE SET NULL,
+  uploader     TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  mime         TEXT NOT NULL,                 -- from the content sniff, never from the browser
+  kind         TEXT NOT NULL,
+  size         INTEGER NOT NULL,
+  sha256       TEXT NOT NULL,
+  storage_key  TEXT NOT NULL UNIQUE,
+  pub_key      TEXT NOT NULL UNIQUE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_client_docs_client ON hq_client_docs (client_rec, id DESC);
 
 -- Batch 4b (2026-11-27): chat like Slack. Several chats per agent; HQ opens the one you had open
 -- last (opened_at); old chats can be archived (hidden, restorable). Additive and idempotent: every

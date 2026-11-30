@@ -34,6 +34,7 @@ import { portalAskText } from '../src/hq/portalAlerts.js';
 import { loadNeeds } from '../src/hq/needs.js';
 import { DOC, INV, NOTE, ONB_CLIENT, PU, T, TASK, WS_LOGINS } from '../src/hq/portalFields.js';
 import { softrRecordId, softrRoute } from '../src/hq/softrLinks.js';
+import { clientDocsFor } from '../src/hq/clientDocsAgent.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -42,6 +43,7 @@ const CPW = 'client portal password 1';
 const HQ_HOST = 'hq.test.local';
 const PORTAL_HOST = 'portal.test.local';
 const PASSWORD_FIELD = 'fldDpgfDL6egiRbK0';
+const FILES_DIR = path.join(os.tmpdir(), `hqportalswitch-files-${process.pid}`);
 let db: Db;
 let server: http.Server;
 let port = 0;
@@ -101,7 +103,7 @@ function seed() {
   };
 }
 function cfg(over: Partial<Config> = {}): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST, PORTAL_HOST, CLOSE_API_KEY: 'close-test-key', CLOSE_PORTAL_LEAD_ID: 'lead_PortalCodes' } as NodeJS.ProcessEnv), airtableApiKey: undefined, anthropicApiKey: undefined, ...over };
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST, PORTAL_HOST, CLOSE_API_KEY: 'close-test-key', CLOSE_PORTAL_LEAD_ID: 'lead_PortalCodes', HQ_CHAT_FILES_DIR: FILES_DIR } as NodeJS.ProcessEnv), airtableApiKey: undefined, anthropicApiKey: undefined, ...over };
 }
 // ---------- fake Close: the code emails (POST activity/email/), nothing else ----------
 let outbox: { to: string; subject: string; text: string; lead: string; sender: string; status: string }[] = [];
@@ -156,11 +158,11 @@ before(async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   port = (server.address() as AddressInfo).port;
 });
-after(async () => { if (!skip) { server.close(); await db.end(); } fs.rmSync(webDir, { recursive: true, force: true }); });
+after(async () => { if (!skip) { server.close(); await db.end(); } fs.rmSync(webDir, { recursive: true, force: true }); fs.rmSync(FILES_DIR, { recursive: true, force: true }); });
 beforeEach(async () => {
   seed(); writes = []; outbox = []; closeDown = false; _resetPortalCache(); _resetClientsCache(); _resetPortalUsersCache(); _resetAutoLinkCache();
   if (skip) return;
-  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_portal_tokens, hq_portal_resets, hq_push_log, hq_push_subscriptions, hq_push_settings RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE hq_client_docs, hq_portal_views, hq_portal_codes, hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_portal_tokens, hq_portal_resets, hq_push_log, hq_push_subscriptions, hq_push_settings RESTART IDENTITY CASCADE');
   await upsertUser(db, 'alex@dulcy.io', 'owner', PW, 'Alex');
   ownerId = Number((await db.query(`SELECT id FROM hq_users WHERE email='alex@dulcy.io'`)).rows[0].id);
   await db.query(`INSERT INTO hq_push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1,'https://web.push.apple.com/x','p','a')`, [ownerId]);
@@ -502,4 +504,46 @@ test('a client moves its own lead to another stage (the Emails "Pipeline Stage" 
   assert.equal((await call('POST', `/hq/api/portal/lead/${mine}/stage`, { cookie, host: PORTAL_HOST, body: { stage: 'Won big' } })).status, 400);
   assert.equal((await call('POST', `/hq/api/portal/lead/${theirs}/stage`, { cookie, host: PORTAL_HOST, body: { stage: 'Lost' } })).status, 404);
   assert.equal(writes.length, 1);
+});
+
+// ---------- E. Documents from the client ----------
+function rawPost(p: string, bytes: Buffer, cookie: string): Promise<Res> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: p, headers: { host: PORTAL_HOST, origin: `https://${PORTAL_HOST}`, cookie, 'content-type': 'application/octet-stream', 'content-length': String(bytes.length) } }, (res) => {
+      const chunks: Buffer[] = []; res.on('data', (c) => chunks.push(c));
+      res.on('end', () => { const text = Buffer.concat(chunks).toString('utf8'); let body: any = null; try { body = JSON.parse(text); } catch { /* */ } resolve({ status: res.statusCode ?? 0, body, text, headers: res.headers }); });
+    });
+    req.on('error', reject); req.end(bytes);
+  });
+}
+test('documents from the client: upload (sniffed, 20 MB), listed for that client only, on HQ\'s client page, and read by the agents', { skip }, async () => {
+  const pat = sessionOf(await portalSignup('pat@twentywest.com'));
+  const kim = sessionOf(await portalSignup('kim@boltlegal.com'));
+  const up = await rawPost('/hq/api/portal/files?name=Our%20best%20customers.txt', Buffer.from('Our best customers are family dentists in Ohio with 3+ chairs.'), pat);
+  assert.equal(up.status, 200, up.text);
+  assert.equal(up.body.doc.name, 'Our best customers.txt');
+  assert.equal((await rawPost('/hq/api/portal/files?name=deck.pdf', Buffer.from('not really a pdf'), pat)).status, 415, 'content must match the name');
+  assert.equal((await rawPost('/hq/api/portal/files?name=big.txt', Buffer.alloc(20 * 1024 * 1024 + 1, 97), pat)).status, 413);
+  // Listed and downloadable for Twenty West only.
+  const list = await call('GET', '/hq/api/portal/files', { cookie: pat, host: PORTAL_HOST });
+  assert.deepEqual(list.body.docs.map((d: any) => d.name), ['Our best customers.txt']);
+  const key = list.body.docs[0].key;
+  const dl = await call('GET', `/hq/api/portal/file/${key}`, { cookie: pat, host: PORTAL_HOST });
+  assert.equal(dl.status, 200);
+  assert.match(dl.text, /family dentists in Ohio/);
+  assert.match(String(dl.headers['content-disposition']), /^attachment;/);
+  assert.equal((await call('GET', '/hq/api/portal/files', { cookie: kim, host: PORTAL_HOST })).body.docs.length, 0, 'another client sees none');
+  assert.equal((await call('GET', `/hq/api/portal/file/${key}`, { cookie: kim, host: PORTAL_HOST })).status, 404, 'and cannot download it');
+  // HQ: the client's page (any record of the client), owner and members; never a client login.
+  const hq = await call('GET', `/hq/api/clients/${A2}/client-docs`, { cookie: owner });
+  assert.deepEqual(hq.body.docs.map((d: any) => [d.name, d.by]), [['Our best customers.txt', 'Pat Smith']]);
+  assert.equal((await call('GET', `/hq/api/clients/${A1}/client-docs/${key}`, { cookie: owner })).status, 200);
+  assert.equal((await call('GET', `/hq/api/clients/${B1}/client-docs/${key}`, { cookie: owner })).status, 404, 'only under its own client');
+  await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
+  assert.equal((await call('GET', `/hq/api/clients/${A1}/client-docs`, { cookie: (await login('josh@dulcy.io', PW)).cookie })).status, 200);
+  assert.equal((await call('GET', `/hq/api/clients/${A1}/client-docs`, { cookie: pat })).status, 403);
+  // The agents (Atlas's plan, Scribe's copy) read it as client facts, from any record of the client.
+  const forAgents = await clientDocsFor(db, cfg(), at as any, A2);
+  assert.match(forAgents, /^## Our best customers\.txt \(from the client, \d{4}-\d\d-\d\d\)\nOur best customers are family dentists in Ohio/);
+  assert.equal(await clientDocsFor(db, cfg(), at as any, B1), '');
 });
