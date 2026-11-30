@@ -5,7 +5,7 @@ import { findPlaceholders } from '../placeholders';
 import { Avatar, BackLink, Button, Card, clientKey, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, Label, Marked, PageSkeleton, PageTitle, Pill, Progress, setCount, showToast, timeAgo } from '../ui';
 import { CardText, EmailBlock, Readable, ThesisView } from '../readable';
 import { useLive } from '../live';
-import { approval2View, isApproval2, type Approval2View } from '../cardText';
+import { approval1View, approval2View, isApproval1, isApproval2, type Approval2View } from '../cardText';
 
 // The piles (Alex, 2026-11-27): no "Other". Money and Content are owner-only (the server leaves them out for members).
 const PILES: { key: Pile; who: string; icon: string }[] = [
@@ -268,6 +268,10 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
   const noAction = !d.isReply && (!d.action || d.action === 'None');
   // Approval 2 (Alex 2026-11-30): the leads, one shortfall line, the copy as emails; the rest is "Details for the team".
   const a2 = useMemo(() => (!d.isReply && isApproval2(d) ? approval2View(d.issue, d.checked, details) : null), [d, details]);
+  // Approval 1 (Alex 2026-11-30 evening: "explain where it wants to go"): the plan's facts only; the brief echo, past
+  // results and the SOP reasoning are "Details for the team" (older cards too).
+  const a1 = useMemo(() => (!d.isReply && !a2 && isApproval1(d) ? approval1View(d.issue, d.checked, details) : null), [d, details, a2]);
+  const team = a2?.team ?? a1?.team ?? null;
 
   const send = useCallback(async (verdict: Verdict | 'skip') => {
     if (busy) return;
@@ -372,10 +376,15 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
             </>
           ) : (
             <div className="mt-5 space-y-4">
-              {a2 ? <CopyAndList v={a2} /> : (
+              {a2 ? <CopyAndList v={a2} /> : a1 ? (
+                <div className="space-y-4" data-testid="plan-card">
+                  <Block label="The plan" text={a1.plan} sections />
+                  <Block label="Checked" text={a1.checked} />
+                </div>
+              ) : (
                 <>
-                  <Block label={d.action === 'Approve Campaign Plan' ? 'The plan' : 'Issue'} text={d.issue} />
-                  <Block label={d.action === 'Approve Campaign Plan' ? 'Why, and the first 100 companies' : 'Checked'} text={d.checked} sections={d.action === 'Approve Campaign Plan'} />
+                  <Block label="Issue" text={d.issue} />
+                  <Block label="Checked" text={d.checked} />
                 </>
               )}
               <Block label="Proposed" text={d.fix} strong marks={holes} />
@@ -415,12 +424,12 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
             </div>
           )}
 
-          {a2 ? (!!a2.team.length && (
+          {team ? (!!team.length && (
             <>
               <button onClick={() => setMore((v) => !v)} aria-expanded={more} className="mt-4 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-ink">
-                {more ? 'Hide details for the team' : `Details for the team${a2.questions ? ` (${a2.questions} ${a2.questions === 1 ? 'question' : 'questions'} from Scribe)` : ''}`}<Icon name="chevronDown" size={15} className={cx('transition', more && 'rotate-180')} />
+                {more ? 'Hide details for the team' : `Details for the team${a2?.questions ? ` (${a2.questions} ${a2.questions === 1 ? 'question' : 'questions'} from Scribe)` : ''}`}<Icon name="chevronDown" size={15} className={cx('transition', more && 'rotate-180')} />
               </button>
-              {more && <div className="mt-1 rounded-xl border border-line bg-sunken px-4 py-3 anim-fade" data-testid="team-details"><Readable text={a2.team.join('\n')} className="text-sm leading-relaxed text-fg-2" /></div>}
+              {more && <div className="mt-1 rounded-xl border border-line bg-sunken px-4 py-3 anim-fade" data-testid="team-details"><Readable text={team.join('\n')} className="text-sm leading-relaxed text-fg-2" /></div>}
             </>
           )) : details && (
             <>
@@ -493,11 +502,26 @@ function CopyAndList({ v }: { v: Approval2View }) {
     <div className="space-y-4" data-testid="copy-and-list">
       <div className="rounded-xl border border-line bg-sunken px-4 py-3">
         <Label>Leads</Label>
-        <p className="mt-1 break-words text-[15px] leading-relaxed text-fg" data-testid="leads-line">
-          {v.leads || 'Leads: UNKNOWN'}
-          {v.sheet && <> · <ExtLink href={v.sheet}>Sheet</ExtLink></>}
-        </p>
-        {v.shortfall && <p role="note" className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm font-medium text-fg" data-testid="shortfall">{v.shortfall}</p>}
+        {v.funnel.length ? (
+          // Alex 2026-11-30 evening: the funnel with percentages and a one-word score, so he can judge the list.
+          <ul className="mt-1 space-y-1 break-words text-[15px] leading-relaxed text-fg" data-testid="leads-funnel">
+            {v.funnel.map((f) => (
+              <li key={f.label} className="flex flex-wrap items-baseline gap-x-1.5" data-testid="funnel-line">
+                <span className="font-semibold">{f.label}:</span>
+                <span className="tabular min-w-0">{f.text}</span>
+                {f.label === 'Final leads' && v.sheet && <span>· <ExtLink href={v.sheet}>Sheet</ExtLink></span>}
+                {f.score && <Pill tone={f.score === 'Good' ? 'good' : f.score === 'OK' ? 'warn' : 'bad'} className="self-center" >{f.score}</Pill>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 break-words text-[15px] leading-relaxed text-fg" data-testid="leads-line">
+            {v.leads || 'Leads: UNKNOWN'}
+            {v.sheet && <> · <ExtLink href={v.sheet}>Sheet</ExtLink></>}
+          </p>
+        )}
+        {v.goal && <p className="mt-2 text-sm text-fg-2" data-testid="goal-line">{v.goal}</p>}
+        {v.shortfall &&<p role="note" className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm font-medium text-fg" data-testid="shortfall">{v.shortfall}</p>}
       </div>
       <div>
         <Label>The copy</Label>
