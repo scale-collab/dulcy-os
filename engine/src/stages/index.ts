@@ -157,7 +157,13 @@ export const STAGES: Record<string, StageDef> = {
     run: companyExpandStage,
     deadlineMs: 12 * 60 * 60_000,
     maxAttempts: 5,
-    description: 'Expand an approved company sample to the target number of usable (Tier 1 + Tier 2) companies, 2,500 per batch with a rolling exclusion list; saved in the engine, written to the list sheet once per batch.',
+    description: 'Expand an approved company sample to the target number of usable (Tier 1 + Tier 2) companies, 2,500 per batch with a rolling exclusion list; saved in the engine, written to the list sheet once per batch. Lookalikes first; when they run out below the target and the filters match more, the plain filter search continues (2026-11-30). "Exhausted" only when both are used up.',
+  },
+  'leadlist.tune': {
+    run: async (ctx) => (await import('./filterTuneStage.js')).filterTuneStage(ctx),
+    deadlineMs: 15 * 60_000,
+    maxAttempts: 3,
+    description: 'Auto-tune a list\'s saved filters for volume vs quality (leadlist-expand-more): a few variants, free counts, up to 3 small company samples with receipts; writes the winning variant as the list\'s filters (the Generate Filters fields only). Dry run: nothing counted, sampled or written.',
   },
   'leadlist.refit': {
     run: companyRefitStage,

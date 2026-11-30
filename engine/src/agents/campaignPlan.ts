@@ -626,8 +626,13 @@ async function currentLadder(at: Pick<AirtableClient, 'list'>, r: PlanRowX, fiel
 async function climbLadder(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, fields: Record<string, unknown>, press: (action: string, extra?: Record<string, unknown>) => Promise<void>, say: (s: string) => void): Promise<boolean> {
   if (r.ladder?.ended) return false;
   const lad = await currentLadder(at, r, fields);
-  const last = (await ctx.db.query(`SELECT result->>'stoppedBecause' AS stop FROM jobs WHERE kind='leadlist.expand' AND record_id=$1 AND status='succeeded' AND NOT dry_run ORDER BY id DESC LIMIT 1`, [r.lead_list_rec])).rows[0];
-  const now = { target: lad.target, usable: num(fields[F.companyGood]), leads: num(fields[F.leads]), exhausted: last?.stop === 'exhausted' };
+  // "Exhausted" only when the expand says the filter search is used up too (2026-11-30: a similarity search
+  // that ran out at 2,533 of ~31,854 matching companies was called "TAM used up"). marketExhausted is in every
+  // expand result from 2026-11-30; an older result without it keeps its own stoppedBecause.
+  const last = (await ctx.db.query(`SELECT result->>'stoppedBecause' AS stop, result->>'marketExhausted' AS market, result->'list'->>'total' AS pulled, result->'filterSearch'->>'matching' AS matching
+    FROM jobs WHERE kind='leadlist.expand' AND record_id=$1 AND status='succeeded' AND NOT dry_run ORDER BY id DESC LIMIT 1`, [r.lead_list_rec])).rows[0];
+  const exhausted = last?.stop === 'exhausted' && last?.market !== 'false';
+  const now = { target: lad.target, usable: num(fields[F.companyGood]), leads: num(fields[F.leads]), exhausted, pulled: Number(last?.pulled) || null, matching: Number(last?.matching) || null };
   let relevance = '';
   try { relevance = String(JSON.parse(val(fields[F.contactFiltersJson]) || '{}')?.relevance ?? ''); } catch { /* not JSON: the default */ }
   const step = nextRung(lad, now, { leadMagicOn: fields[F.useLeadMagic] === true, relevance });

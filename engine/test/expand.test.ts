@@ -16,7 +16,7 @@ const REC = 'recExpandTest0001';
 let db: pg.Pool;
 let google: FakeGoogle;
 let server: http.Server;
-const disco = { url: '', pool: [] as any[], lists: new Map<string, Set<string>>(), discoverCalls: 0, lastMax: 0, balancedCap: Infinity, relevances: [] as string[], returned: [] as string[] };
+const disco = { url: '', pool: [] as any[], lists: new Map<string, Set<string>>(), discoverCalls: 0, lastMax: 0, balancedCap: Infinity, relevances: [] as string[], returned: [] as string[], simCap: Infinity, queries: [] as URLSearchParams[], fail429Filters: 0 };
 
 const co = (i: number) => ({ domain: `co${i}.com`, name: `Co ${i}`, description: i % 10 === 0 ? 'Online directory of suppliers' : 'We manufacture outdoor furniture', keywords: { furniture: 1 }, industry_groups: { MANUFACTURING: 1 } });
 
@@ -60,7 +60,11 @@ before(async () => {
       const ex = new Set(u.searchParams.getAll('exclusion_query_id').flatMap((id) => [...(disco.lists.get(id) ?? [])]));
       const rel = u.searchParams.get('relevance') ?? ''; disco.relevances.push(rel);
       // BALANCED stops where the fit estimate drops: only the first balancedCap companies exist for it.
-      const pool = rel === 'BALANCED' ? disco.pool.slice(0, disco.balancedCap) : disco.pool;
+      // The similarity (lookalike) search stops at simCap; the plain filter search (no icp_text) reaches the whole pool.
+      if (u.searchParams.get('icp_text') === null && disco.fail429Filters > 0) { disco.fail429Filters--; res.statusCode = 429; res.setHeader('retry-after', '1'); return res.end('{"detail":"slow down"}'); }
+      disco.queries.push(u.searchParams);
+      const base = u.searchParams.get('icp_text') !== null ? disco.pool.slice(0, disco.simCap) : disco.pool;
+      const pool = rel === 'BALANCED' ? base.slice(0, disco.balancedCap) : base;
       const out = pool.filter((r) => !ex.has(r.domain)).slice(0, max); disco.returned.push(...out.map((r) => r.domain));
       return res.end(JSON.stringify(out));
     }
@@ -74,7 +78,7 @@ before(async () => {
 after(async () => { google.close(); server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   disco.pool = Array.from({ length: 300 }, (_, i) => co(i + 1));
-  disco.lists = new Map(); disco.discoverCalls = 0; disco.balancedCap = Infinity; disco.relevances = []; disco.returned = [];
+  disco.lists = new Map(); disco.discoverCalls = 0; disco.balancedCap = Infinity; disco.relevances = []; disco.returned = []; disco.simCap = Infinity; disco.queries = []; disco.fail429Filters = 0;
   google.written = {}; google.grid = {}; google.writes = 0; google.creates = 0; google.maxWriteBytes = 0;
   if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles RESTART IDENTITY CASCADE');
 });
@@ -294,4 +298,89 @@ test('BALANCED runs out before the target: Expand continues on MAX_COVERAGE and 
   assert.deepEqual(j.job.result.relevanceWidened, { from: 'BALANCED', to: 'MAX_COVERAGE' });
   assert.ok(j.job.result.list.usable >= 100, `usable ${j.job.result.list.usable}`);
   assert.match(j.job.result.message, /^Search widened from BALANCED to MAX_COVERAGE/);
+});
+
+// ---- Past the similarity search (live GMG list recrDyCWeW4DvP2tu, Alex 2026-11-30) ----
+const dupes = async () => (await db.query(`SELECT domain FROM lead_companies WHERE list_id=$1 GROUP BY domain HAVING COUNT(*) > 1`, [REC])).rowCount;
+
+test('lookalikes stop at 2,533 while the filters match 20,000: lookalikes first, then the filter search reaches 9,400 usable; no company twice', { skip }, async () => {
+  disco.pool = Array.from({ length: 20_000 }, (_, i) => co(i + 1)); disco.simCap = 2_533;
+  await sample();
+  const j = await expand({ target: 9_400, batchSize: 2500 });
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  const r = j.job.result;
+  assert.equal(r.stoppedBecause, 'target');
+  assert.equal(r.marketExhausted, false);
+  assert.ok(r.list.usable >= 9_400, `usable ${r.list.usable}`);
+  assert.equal(r.filterSearch.used, true);
+  assert.equal(r.filterSearch.matching, 20_000);
+  assert.equal(r.filterSearch.lookalikes.companies, 2_533, 'what the lookalikes gave when the filters took over');
+  assert.ok(r.batches.some((b: any) => b.search === 'similarity') && r.batches.some((b: any) => b.search === 'filters'));
+  const filterQueries = disco.queries.filter((q) => q.get('icp_text') === null);
+  assert.ok(filterQueries.length > 0);
+  assert.ok(filterQueries.every((q) => q.get('relevance') === null && q.get('domain') === null && q.getAll('country').includes('US')), 'the same filters, without the lookalike parts');
+  assert.ok(filterQueries.every((q) => q.getAll('exclusion_query_id').length > 0), 'the rolling exclusion keeps every earlier company out');
+  assert.equal(disco.returned.length, new Set(disco.returned).size, 'DiscoLike never returned a company twice');
+  assert.equal(await dupes(), 0);
+  assert.match(r.message, /\nLookalikes gave 2,533 \(Tier 1 \d[\d,]*\); goal 9,400 → continued with filters \(~20,000 match the filters\)\.$/);
+  assert.doesNotMatch(r.message, /used up|exhausted/);
+});
+
+test('both truly exhausted (lookalikes 2,533, filters 3,000): only then "market used up", with pulled of matching', { skip }, async () => {
+  disco.pool = Array.from({ length: 3_000 }, (_, i) => co(i + 1)); disco.simCap = 2_533;
+  await sample();
+  const j = await expand({ target: 9_400, batchSize: 2500 });
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  const r = j.job.result;
+  assert.equal(r.stoppedBecause, 'exhausted');
+  assert.equal(r.marketExhausted, true);
+  assert.equal(r.list.total, 3_000);
+  assert.equal(r.filterSearch.added, 467);
+  assert.match(r.message, /short of the 9,400 target: DiscoLike has no more companies matching the filters \(market used up: 3,000 companies pulled of ~3,000 companies matching the filters \(DiscoLike's free count\); the similarity search ran out first, then the filter search\)/);
+  // The filters match no more than the list holds: a new press pays for nothing and says so.
+  const calls = disco.discoverCalls;
+  const again = await expand({ target: 9_400, batchSize: 2500 });
+  assert.equal(again.job.status, 'succeeded', again.job.error);
+  assert.equal(disco.discoverCalls, calls, 'no paid search: the filter count (3,000) is what the list already has');
+  assert.equal(again.job.result.marketExhausted, true);
+  assert.match(again.job.result.message, /market used up: the filters match ~3,000 companies and the list already has 3,000/);
+});
+
+test('lookalikes reach a small goal by themselves: no filter search, said in one line', { skip }, async () => {
+  disco.pool = Array.from({ length: 2_000 }, (_, i) => co(i + 1)); disco.simCap = 1_000;
+  await sample();
+  const j = await expand({ target: 300 });
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  assert.equal(j.job.result.filterSearch.used, false);
+  assert.ok(disco.queries.every((q) => q.get('icp_text') !== null), 'only the similarity search ran');
+  assert.match(j.job.result.message, /\nLookalikes reached the goal \([\d,]+ usable of 300\) → no filter search needed\.$/);
+});
+
+test('a retry in the middle of the filter search (DiscoLike 429) never pays a batch twice', { skip }, async () => {
+  disco.pool = Array.from({ length: 6_000 }, (_, i) => co(i + 1)); disco.simCap = 500; disco.fail429Filters = 1;
+  await sample();
+  const j = await expand({ target: 3_000, batchSize: 1000 });
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  assert.equal(j.job.result.filterSearch.used, true);
+  const simCalls = disco.queries.filter((q) => q.get('icp_text') !== null).length;
+  assert.equal(disco.returned.length, new Set(disco.returned).size, 'no company returned twice across the wait');
+  const r = await db.query(`SELECT receipt_key, status FROM receipts WHERE receipt_key LIKE $1`, [`%${REC}%expand%`]);
+  assert.ok(r.rows.every((x) => x.status === 'done'), 'every paid batch finished once');
+  assert.equal(new Set(r.rows.map((x) => x.receipt_key)).size, r.rowCount);
+  assert.ok(simCalls <= 3, `the similarity batches were not run again after the wait (${simCalls})`);
+  assert.equal(await dupes(), 0);
+});
+
+test('an earlier expand already used the lookalikes up (the live list, stopped "exhausted" before this fix): the next press starts straight with the filters', { skip }, async () => {
+  disco.pool = Array.from({ length: 5_000 }, (_, i) => co(i + 1)); disco.simCap = 400;
+  await sample();
+  await expand({ target: 1_000 }); // the old behaviour is replayed below as a legacy result
+  await db.query(`UPDATE jobs SET result = jsonb_build_object('stoppedBecause','exhausted','list', jsonb_build_object('total', 400, 'tier1', 37)) WHERE kind='leadlist.expand' AND status='succeeded'`);
+  disco.queries = [];
+  const j = await expand({ target: 2_000 });
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  assert.ok(disco.queries.length > 0 && disco.queries.every((q) => q.get('icp_text') === null), 'no similarity call: straight to the filter search');
+  assert.equal(j.job.result.filterSearch.straight, 'an earlier expand stopped when the similarity search ran out (before 2026-11-30 the filter search was never tried)');
+  assert.match(j.job.result.message, /\nLookalikes gave 400 \(Tier 1 37\), used up on an earlier expand; goal 2,000 → continued with filters \(~5,000 match the filters\)\.$/);
+  assert.ok(j.job.result.list.usable >= 2_000);
 });

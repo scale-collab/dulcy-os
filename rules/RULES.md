@@ -426,3 +426,8 @@ Format: `- [date] rule. (why / source)`
 - Alex: "that's not a hard fix… you either could just look it up or go find the domain… I wouldn't cut that contact out just because there's no company name."
 - When a final lead has no Company, the engine finds the real name from its domain (same sheet, the company's website title/site name, then a data provider) and fills it in. Only when no real source has it is the row set aside, with the reason. Never guess a name from the domain letters.
 - Why: one missing name must not block a campaign or lose a good lead.
+
+## Lookalikes first, then the filters; "market used up" only when it is (Alex, 2026-11-30)
+- Alex (GMG Apps, 2,533 companies and "TAM used up" while ~31,854 matched the filters): "Then don't use lookalike [when it limits volume]… you want to keep playing with [the filters] until you find a good balance of volume and quality." Then: "It can use lookalikes, but you have to understand in which circumstances it benefits and when it doesn't."
+- Lookalikes go first (best fit, most Tier 1). When they run out below the goal and the filters match more, Expand continues with the filter search; one line in the Engine Message says what was decided. Generate Filters tunes the filters for volume vs quality automatically (free counts, small samples), and logs what it tried in the Engine Message, never on Alex's card. "Market used up" / "TAM used up" is said only when the filter search is used up too; otherwise say how many were pulled of how many match.
+- Why: 545 leads are used up in a day or two; the similarity search must never be the reason a list stops short.
