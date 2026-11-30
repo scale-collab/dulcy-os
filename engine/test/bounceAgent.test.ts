@@ -168,3 +168,87 @@ test('✅ fix: the burned inbox is removed and the campaign resumes; never left 
   assert.equal(none.job.status, 'needs_review');
   assert.equal(bison.campaigns[0].status, 'paused', 'nothing changed');
 });
+
+// ---------- One bounce card per campaign part; the card says PAUSED or STILL SENDING (2026-11-30) ----------
+// Alex saw the same bounce card twice (11/27 ~00:01 UTC and 11/30 ~00:03 UTC, both Waiting): bounce.check queues an
+// investigation once per 3-day window (rolls over at 00:00 UTC) and each one made a new card without looking.
+import { BOUNCE_CARD, bounceCardVerdict, pauseLine, readBounceCard } from '../src/stages/bounceAgent.js';
+import { memAirtable, serveAirtable, type Tables } from './fakes/airtableMem.js';
+import { DECISIONS, DF } from '../src/decisions/fields.js';
+
+test('bounce card verdict: open = never doubled (numbers updated when they move); rejected = only when it rises; closed = change or 7-day cool-down', () => {
+  const t0 = Date.parse('2026-11-27T00:02:00Z');
+  const card = (status: string, bounce: number | null, paused: boolean | null = true, created = '2026-11-27T00:02:00.000Z') => ({ id: 'recX', status, bounce, paused, created, title: '' });
+  assert.equal(bounceCardVerdict(null, { bounce: 4.83, paused: false }).act, 'new');
+  // The 11/30 re-check of the 11/27 card: same numbers, still Waiting → nothing.
+  const again = bounceCardVerdict(card('Waiting', 4.83, false), { bounce: 4.83, paused: false }, t0 + 3 * 86_400_000);
+  assert.deepEqual([again.act, again.why], ['skip', 'a card for this campaign part is open already (Waiting)']);
+  assert.equal(bounceCardVerdict(card('New', 4.83, false), { bounce: 5.9, paused: false }, t0).act, 'update');
+  assert.equal(bounceCardVerdict(card('Waiting', 4.83, false), { bounce: 4.9, paused: true }, t0).act, 'update', 'paused since: the open card says so');
+  // Rejected: not on the next check, not after the cool-down either; only when the bounce rises 1+ point.
+  assert.equal(bounceCardVerdict(card('Rejected', 4.83, false), { bounce: 4.83, paused: false }, t0 + 3 * 86_400_000).act, 'skip');
+  assert.equal(bounceCardVerdict(card('Rejected', 4.83, false), { bounce: 5.2, paused: false }, t0 + 30 * 86_400_000).act, 'skip');
+  assert.equal(bounceCardVerdict(card('Rejected', 4.83, false), { bounce: 5.83, paused: false }, t0).act, 'new');
+  // Closed (approved / done): a meaningful change, or the cool-down.
+  assert.equal(bounceCardVerdict(card('Done', 4.83), { bounce: 4.9, paused: true }, t0 + 3 * 86_400_000).act, 'skip');
+  assert.equal(bounceCardVerdict(card('Done', 4.83), { bounce: 6.1, paused: true }, t0 + 3 * 86_400_000).act, 'new');
+  assert.equal(bounceCardVerdict(card('Approved', 4.83), { bounce: 4.9, paused: true }, t0 + BOUNCE_CARD.coolDownDays * 86_400_000).act, 'new');
+  // What a card was posted with: its title and first Issue line (old cards too).
+  const old = readBounceCard({ id: 'recOld', fields: { [DF.title]: 'Bounce 4.83% on [Twenty West Media (Internal)] Food & Beverage - Direct Emails: Spam problem', [DF.status]: 'Waiting', [DF.issue]: 'Still sending (Skip Bounce Pause ticked).\nBounce 4.83% at 40% progress' }, createdTime: '2026-11-27T00:03:00.000Z' });
+  assert.deepEqual([old.bounce, old.paused, old.status], [4.83, false, 'Waiting']);
+  assert.match(pauseLine(true, ''), /^PAUSED: the engine paused this campaign/);
+  assert.equal(pauseLine(false, 'Skip Bounce Pause is ticked on it'), 'STILL SENDING: not paused, because Skip Bounce Pause is ticked on it. Pause it in EmailBison if it should stop now.');
+});
+
+test('bounce cards in Decisions: one per campaign part across re-checks; rejected is not re-posted; the card says PAUSED or STILL SENDING (report-only)', { skip }, async () => {
+  const tables: Tables = { [DECISIONS]: {} };
+  const mem = memAirtable(tables); const srv = await serveAirtable(mem);
+  const reset = () => db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
+  try {
+    (bison as any).bounces = { 604: Array.from({ length: 10 }, (_, i) => notice('550 5.1.1 user unknown', String(11 + (i % 4)), `u${i}@acme.com`)) };
+    (bison as any).senderStats = { 11: { emails_sent_count: 300, bounced_count: 15 }, 12: { emails_sent_count: 300, bounced_count: 15 }, 13: { emails_sent_count: 300, bounced_count: 15 }, 14: { emails_sent_count: 300, bounced_count: 15 } };
+    const at = { airtableApiKey: 'at', airtableBaseUrl: srv.url };
+    const cards = () => Object.entries(tables[DECISIONS]).map(([id, f]) => ({ id, title: String(f[DF.title]), status: String(f[DF.status]), issue: String(f[DF.issue]) }));
+    // Report-only: bounce.check is not live, bounce.investigate is. Nothing is paused; the card says so plainly.
+    const report = cfg({ ...at, dryRun: true, liveStages: ['bounce.investigate'] });
+    const chk = await run(report, 'bounce.check', { workspace: 'all' });
+    assert.equal(chk.job.status, 'succeeded', chk.job.error ?? '');
+    for (let i = 0; i < 10; i++) await runOnce(db, report);
+    assert.equal(bison.campaigns[0].status, 'active', 'report-only: never paused');
+    assert.equal(cards().length, 1);
+    assert.match(cards()[0].title, /^Bounce 6% on TW Contractors, STILL SENDING: /);
+    assert.match(cards()[0].issue, /^STILL SENDING: not paused, because the bounce check is report-only here \(bounce\.check is not in LIVE_STAGES/);
+    // The next 3-day window (a new investigation, same numbers, card still open): no second card.
+    const input = (await db.query(`SELECT input FROM jobs WHERE kind='bounce.investigate' ORDER BY id DESC LIMIT 1`)).rows[0].input;
+    await reset();
+    tables[DECISIONS][cards()[0].id][DF.status] = 'Waiting';
+    let j = await run(report, 'bounce.investigate', input);
+    assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+    assert.match(j.job.result.message, /no new card \(a card for this campaign part is open already \(Waiting\)\)/);
+    assert.equal(cards().length, 1);
+    // The bounce moved 1+ point: the open card's numbers are updated, still one card.
+    await reset();
+    j = await run(report, 'bounce.investigate', { ...input, bounce: 7.4 });
+    assert.equal(cards().length, 1);
+    assert.match(cards()[0].title, /^Bounce 7\.4% on TW Contractors, STILL SENDING: /);
+    assert.match(cards()[0].issue, /Bounce 7\.4% at 50% progress/);
+    // Alex rejects it: the next check with the same numbers does not post it again.
+    tables[DECISIONS][cards()[0].id][DF.status] = 'Rejected';
+    await reset();
+    j = await run(report, 'bounce.investigate', { ...input, bounce: 7.4 });
+    assert.match(j.job.result.message, /no new card \(you rejected the last card at 7\.4%/);
+    assert.equal(cards().length, 1);
+    // Live check: it is paused now, a real change → one new card that says PAUSED; the rejected one stays closed.
+    await reset();
+    const live = cfg(at);
+    await run(live, 'bounce.check', { workspace: 'all' });
+    for (let i = 0; i < 10; i++) await runOnce(db, live);
+    assert.equal(bison.campaigns[0].status, 'paused');
+    const all = cards();
+    assert.equal(all.length, 2);
+    const open = all.filter((c) => ['New', 'Waiting'].includes(c.status));
+    assert.equal(open.length, 1, 'at most one open bounce card per campaign part');
+    assert.match(open[0].title, /, PAUSED: /);
+    assert.match(open[0].issue, /^PAUSED: the engine paused this campaign/);
+  } finally { srv.close(); }
+});

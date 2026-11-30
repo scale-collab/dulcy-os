@@ -102,6 +102,8 @@ export const bounceCheckStage: Stage = async (ctx) => {
   }
 
   // The bounce agent (Atlas): investigate each paused or over-4% campaign once every 3 days and post the cause + fix to Slack.
+  // The 3-day key rolls over at 00:00 UTC, so a campaign still over 4% is looked at again then; the investigation itself
+  // keeps it to one card per campaign part (bounceAgent.ts bounceCardVerdict, 2026-11-30).
   let investigating = 0;
   const window = Math.floor(Date.now() / (3 * 86_400_000));
   const justPaused = new Set(paused.map((r) => r.id));
@@ -112,7 +114,10 @@ export const bounceCheckStage: Stage = async (ctx) => {
   for (const { r, key } of toInvestigate) {
     if (!r.teamId) continue;
     const def = STAGES['bounce.investigate'];
-    const input = { teamId: r.teamId, campaignId: r.id, name: r.name, workspaceName: targets.find((t) => t.teamId === r.teamId)?.name ?? '', bounce: r.bounce, progress: r.progress, contacted: r.contacted, bounced: r.bounced, paused: !r.note };
+    // Plain on the card (2026-11-30): paused only when this check really paused it (live); else why it is still sending.
+    const wasPaused = !r.note && !ctx.dryRun;
+    const pauseWhy = wasPaused ? '' : r.note ? 'Skip Bounce Pause is ticked on it' : 'the bounce check is report-only here (bounce.check is not in LIVE_STAGES, so the engine does not pause)';
+    const input = { teamId: r.teamId, campaignId: r.id, name: r.name, workspaceName: targets.find((t) => t.teamId === r.teamId)?.name ?? '', bounce: r.bounce, progress: r.progress, contacted: r.contacted, bounced: r.bounced, paused: wasPaused, pauseWhy };
     const q = await enqueue(ctx.db, {
       kind: 'bounce.investigate', recordId: `bounce-investigate:${r.id}`, requestId: `bounce-investigate:${r.teamId}:${r.id}:${key}`,
       input, dryRun: ctx.cfg.dryRun && !ctx.cfg.liveStages.includes('bounce.investigate'), maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs,
@@ -134,7 +139,7 @@ export const bounceCheckStage: Stage = async (ctx) => {
   if (paused.length || watch.length || failed.length) {
     const fmt = (r: Row) => `• ${r.name} (${r.id})${targets.length > 1 ? ` [${r.workspace}]` : ''}: bounce ${r.bounce}% at ${r.progress}% progress${r.note ? ` (${r.note})` : ''}`;
     const lines = [
-      paused.length ? `${ctx.dryRun ? ':warning: Would pause (report-only)' : ':octagonal_sign: Paused'} for bounce over 4%:\n${paused.map(fmt).join('\n')}` : '',
+      paused.length ? `${ctx.dryRun ? ':warning: STILL SENDING, would pause (report-only: bounce.check is not in LIVE_STAGES)' : ':octagonal_sign: Paused'} for bounce over 4%:\n${paused.map(fmt).join('\n')}` : '',
       watch.length ? `:eyes: Watch, bounce over 2.5%:\n${watch.map(fmt).join('\n')}` : '',
       failed.length ? `:grey_question: Could not check:\n${failed.map((f) => `• ${f}`).join('\n')}` : '',
     ].filter(Boolean);

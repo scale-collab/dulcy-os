@@ -36,6 +36,67 @@ export async function bounceTaskQueued(db: Db, i: { teamId?: number; campaignId:
   });
 }
 
+// ---------- One bounce card per campaign part (2026-11-30) ----------
+// Alex saw the same bounce card twice in Decisions (2026-11-27 ~00:01-00:04 UTC and 2026-11-30 ~00:03-00:07 UTC, both
+// Waiting). Cause: bounce.check queues an investigation once per 3-day window (its request key holds
+// floor(now / 3 days), which rolls over at 00:00 UTC on 11/27 and 11/30), and each investigation created a new card
+// without looking for the one already there. Now the investigation first reads the newest card for that EmailBison
+// campaign (Airtable Decisions, by its Action Input) and decides with bounceCardVerdict.
+export const BOUNCE_CARD = {
+  /** A closed (approved / done / failed) card gets a new one after this long, even with the same numbers. */
+  coolDownDays: 7,
+  /** "Changed meaningfully": the bounce moved at least this many points (or the campaign was paused since). */
+  meaningfulPts: 1,
+} as const;
+export interface BounceCard { id: string; status: string; bounce: number | null; paused: boolean | null; created: string; title: string }
+/** What one check does with the card: post a new one, refresh the numbers on the open one, or nothing. Pure. */
+export function bounceCardVerdict(prev: BounceCard | null, now: { bounce: number; paused: boolean }, nowMs = Date.now()): { act: 'new' | 'update' | 'skip'; why: string } {
+  if (!prev) return { act: 'new', why: 'no card yet for this campaign part' };
+  const was = prev.bounce;
+  const rose = was === null ? false : now.bounce - was >= BOUNCE_CARD.meaningfulPts;
+  const moved = was === null ? false : Math.abs(now.bounce - was) >= BOUNCE_CARD.meaningfulPts;
+  const newlyPaused = now.paused && prev.paused === false;
+  const pts = (x: number) => `${Math.round(x * 100) / 100}%`;
+  if (prev.status === 'New' || prev.status === 'Waiting') {
+    return moved || newlyPaused ? { act: 'update', why: `the open card now says ${pts(now.bounce)}${newlyPaused ? ', paused' : ''} (was ${was === null ? 'UNKNOWN' : pts(was)})` }
+      : { act: 'skip', why: `a card for this campaign part is open already (${prev.status})` };
+  }
+  if (prev.status === 'Rejected') {
+    return rose || newlyPaused ? { act: 'new', why: `you rejected the last card at ${was === null ? 'UNKNOWN' : pts(was)}; the bounce is now ${pts(now.bounce)}${newlyPaused ? ' and it is paused' : ''}` }
+      : { act: 'skip', why: `you rejected the last card${was === null ? '' : ` at ${pts(was)}`}; posted again only if the bounce rises ${BOUNCE_CARD.meaningfulPts}+ point` };
+  }
+  const ageDays = (nowMs - Date.parse(prev.created)) / 86_400_000;
+  if (moved || newlyPaused) return { act: 'new', why: `the last card (${prev.status}) said ${was === null ? 'UNKNOWN' : pts(was)}; now ${pts(now.bounce)}` };
+  if (!(ageDays < BOUNCE_CARD.coolDownDays)) return { act: 'new', why: `the last card (${prev.status}) is ${Math.floor(ageDays)} days old` };
+  return { act: 'skip', why: `the last card (${prev.status}) is ${Math.floor(ageDays)} day(s) old and the bounce has not changed ${BOUNCE_CARD.meaningfulPts}+ point` };
+}
+/** The bounce % and paused state a card was posted with (from its title and first Issue line). Pure. */
+export function readBounceCard(r: { id: string; fields: Record<string, unknown>; createdTime?: string }): BounceCard {
+  const title = String(r.fields[DF.title] ?? ''); const issue = String(r.fields[DF.issue] ?? '');
+  const m = title.match(/Bounce (\d+(?:\.\d+)?)%/) ?? issue.match(/Bounce (\d+(?:\.\d+)?)%/);
+  const paused = /^(PAUSED|Paused)\b/.test(issue) ? true : /^(STILL SENDING|Still sending)\b/.test(issue) ? false : null;
+  return { id: r.id, status: String(r.fields[DF.status] ?? ''), bounce: m ? Number(m[1]) : null, paused, created: r.createdTime ?? new Date(0).toISOString(), title };
+}
+/** The newest bounce card for this EmailBison campaign (any status), or null. One Airtable read. */
+export async function lastBounceCard(at: Pick<ReturnType<typeof createAirtableClient>, 'list'>, teamId: number, campaignId: number): Promise<BounceCard | null> {
+  const rows = await at.list(DECISIONS, `AND({Action Input}!='',FIND('"campaignId":${campaignId},',{Action Input}))`, [DF.title, DF.status, DF.issue, DF.actionInput], 50);
+  const mine = rows.filter((r) => {
+    try { const x = JSON.parse(String(r.fields[DF.actionInput] ?? '')); return Number(x?.campaignId) === campaignId && Number(x?.teamId) === teamId; } catch { return false; }
+  });
+  // Newest first; at the same time an open card first (it is the one Alex still has to answer).
+  const open = (r: { fields: Record<string, unknown> }) => (['New', 'Waiting'].includes(String(r.fields[DF.status] ?? '')) ? 1 : 0);
+  mine.sort((a, b) => String(b.createdTime ?? '').localeCompare(String(a.createdTime ?? '')) || open(b) - open(a));
+  return mine[0] ? readBounceCard(mine[0]) : null;
+}
+/**
+ * The card's first line, in plain words (Alex 2026-11-30: say whether it WAS paused or is STILL SENDING, and why).
+ * RULES: over 4% = paused and investigated; the engine pauses only when bounce.check is live (LIVE_STAGES). Pure.
+ */
+export function pauseLine(paused: boolean, why: string): string {
+  if (paused) return 'PAUSED: the engine paused this campaign (bounce over 4% at 35%+ progress = pause and investigate).';
+  return `STILL SENDING: not paused${why ? `, because ${why}` : ''}. Pause it in EmailBison if it should stop now.`;
+}
+
 /** The recipient mail provider per domain (MX lookup, 8 at a time). Also used by HQ bounce analytics (Batch 3). */
 export async function providersFor(domains: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
@@ -63,6 +124,38 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
   const b = bison(ctx, teamId);
   const track = !ctx.dryRun && i.post !== false; // a check by hand (no decision posted) is not a task
   const taskKey = bounceTaskKey(teamId, id);
+  // Numbers from the bounce check, or read here when run by hand.
+  let st = { bounce: Number(i.bounce) || 0, contacted: Number(i.contacted) || 0, bounced: Number(i.bounced) || 0, progress: Number(i.progress) || 0, status: '' };
+  if (!st.contacted) {
+    const c = (await b.listCampaigns()).map(statsFrom).find((x) => x.id === id);
+    if (c) st = { bounce: bounceRate(c), contacted: c.contacted, bounced: c.bounced, progress: c.progress, status: c.status };
+  }
+  if (!i.name) i.name = `campaign ${id}`;
+  const paused = i.paused === undefined ? (st.status ? st.status !== 'active' : false) : i.paused === true;
+  // Why it is still sending (bounce.check says: Skip Bounce Pause, or report-only because bounce.check is not live).
+  const pauseWhy = paused ? '' : String(i.pauseWhy ?? '') || (i.paused === false ? 'Skip Bounce Pause is ticked on it' : '');
+  const posting = !ctx.dryRun && !!ctx.cfg.airtableApiKey && i.post !== false;
+  const at = posting ? createAirtableClient({ apiKey: ctx.cfg.airtableApiKey!, baseId: ctx.cfg.airtableBaseId, baseUrl: ctx.cfg.airtableBaseUrl }) : null;
+  // One card per campaign part (2026-11-30): an open card is never doubled; a closed one is posted again only when
+  // the bounce changed meaningfully or after the cool-down; a rejected one only when the bounce rose.
+  let prevCard: BounceCard | null = null;
+  if (at) {
+    prevCard = await ctx.step('last-card', () => lastBounceCard(at, teamId, id));
+    const v = bounceCardVerdict(prevCard, { bounce: st.bounce, paused });
+    if (v.act !== 'new' && prevCard) {
+      if (v.act === 'update') {
+        await at.update(DECISIONS, prevCard.id, {
+          [DF.title]: prevCard.title.replace(/Bounce \d+(?:\.\d+)?%/, `Bounce ${st.bounce}%`).replace(/, (PAUSED|STILL SENDING):/, `, ${paused ? 'PAUSED' : 'STILL SENDING'}:`),
+          [DF.issue]: `${pauseLine(paused, pauseWhy)}\nBounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate). ${st.bounced} bounced of ${st.contacted} contacted. Updated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
+        });
+      }
+      if (track) {
+        if (prevCard.status === 'New' || prevCard.status === 'Waiting') await trackTask(ctx.db, { agent: 'Atlas', key: taskKey, title: bounceTitle({ ...i, campaignId: id }), status: 'waiting_alex', note: `Card waiting for your OK (${v.why})`, link: 'decisions/Campaigns', decision: prevCard.id, job: null });
+        else await trackClose(ctx.db, taskKey, `No new card: ${v.why}`);
+      }
+      return { message: `${i.name}: ${v.act === 'update' ? 'numbers updated on the open card' : 'no new card'} (${v.why})`, decisionId: prevCard.id, card: v.act, why: v.why };
+    }
+  }
   if (track) await trackTask(ctx.db, { agent: 'Atlas', key: taskKey, title: bounceTitle({ ...i, campaignId: id }), client: String(i.workspaceName ?? ''), status: 'in_progress', note: 'Reading the bounce codes, inboxes and mail servers', job: { kind: 'bounce.investigate', recordId: `bounce-investigate:${id}`, input: i }, priority: 'high' });
   const inboxes = await ctx.step('inboxes', () => b.campaignSenderStats(id));
   const ours = new Set(inboxes.map((x) => x.email));
@@ -81,20 +174,11 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
       return m;
     } catch { return {}; }
   });
-  // Numbers from the bounce check, or read here when run by hand.
-  let st = { bounce: Number(i.bounce) || 0, contacted: Number(i.contacted) || 0, bounced: Number(i.bounced) || 0, progress: Number(i.progress) || 0, status: '' };
-  if (!st.contacted) {
-    const c = (await b.listCampaigns()).map(statsFrom).find((x) => x.id === id);
-    if (c) st = { bounce: bounceRate(c), contacted: c.contacted, bounced: c.bounced, progress: c.progress, status: c.status };
-  }
-  if (!i.name) i.name = `campaign ${id}`;
-  const paused = i.paused === undefined ? st.status !== 'active' : i.paused !== false;
   const d = diagnose({ ...st, paused }, inboxes, notices, new Map(Object.entries(leadProviders)));
-  const state = paused ? 'Paused' : 'Still sending (Skip Bounce Pause ticked)';
+  const state = pauseLine(paused, pauseWhy);
 
   let decisionId = '', autoDone = '';
-  if (!ctx.dryRun && ctx.cfg.airtableApiKey && i.post !== false) {
-    const at = createAirtableClient({ apiKey: ctx.cfg.airtableApiKey, baseId: ctx.cfg.airtableBaseId, baseUrl: ctx.cfg.airtableBaseUrl });
+  if (at) {
     await logActivity(ctx.cfg, { event: `Bounce ${st.bounce}% diagnosed: ${d.headline}`, type: 'Diagnosed', agent: 'Atlas', details: `${d.facts.join('\n')}\n\nFix: ${d.fix}`, bisonCampaignId: id, jobId: ctx.job.id }, at);
     // Automatic fixes (Alex 2026-11-25): rest the accounts causing it, resume; tell Alex. List / copy / gateway fixes stay proposals.
     autoDone = await ctx.step('auto-fix', async () => {
@@ -115,9 +199,9 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
     });
     if (autoDone) await logActivity(ctx.cfg, { event: `Fixed automatically: ${d.headline}`, type: 'Fixed', agent: 'Atlas', details: autoDone, bisonCampaignId: id, jobId: ctx.job.id }, at);
     decisionId = await ctx.step('decision', () => at.create(DECISIONS, {
-      [DF.title]: `${autoDone ? 'Fixed: ' : ''}Bounce ${st.bounce}% on ${i.name}: ${d.headline}`,
+      [DF.title]: `${autoDone ? 'Fixed: ' : ''}Bounce ${st.bounce}% on ${i.name}, ${paused ? 'PAUSED' : 'STILL SENDING'}: ${d.headline}`,
       [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: String(i.workspaceName ?? ''),
-      [DF.issue]: `${state}.\nBounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate).`,
+      [DF.issue]: `${state}\nBounce ${st.bounce}% at ${st.progress}% progress (over 4% = pause and investigate). ${st.bounced} bounced of ${st.contacted} contacted.`,
       [DF.checked]: d.facts.join('\n'),
       [DF.fix]: autoDone ? `Done automatically: ${autoDone}` : d.fix,
       [DF.details]: `EmailBison campaign ${id}, workspace ${i.workspaceName ?? ''} (${teamId}).\nCause: ${d.cause}.`,
@@ -129,7 +213,7 @@ export const bounceInvestigateStage: Stage = async (ctx) => {
     if (autoDone) await trackClose(ctx.db, taskKey, `Fixed: ${autoDone}`);
     else await trackTask(ctx.db, { agent: 'Atlas', key: taskKey, title: bounceTitle({ ...i, campaignId: id }), status: 'waiting_alex', note: `${d.headline}. Fix waiting for your OK`, link: 'decisions/Campaigns', decision: decisionId || null, job: null });
   }
-  return { message: `${i.name}: ${d.headline}. ${autoDone ? `Done automatically: ${autoDone}` : d.fix}${ctx.dryRun || i.post === false ? ' (check only: no decision posted)' : ''}`, cause: d.cause, action: d.action, stopSendingTo: d.stopSendingTo, facts: d.facts, decisionId };
+  return { message: `${i.name}: ${paused ? 'paused' : 'still sending'}. ${d.headline}. ${autoDone ? `Done automatically: ${autoDone}` : d.fix}${ctx.dryRun || i.post === false ? ' (check only: no decision posted)' : ''}`, cause: d.cause, action: d.action, stopSendingTo: d.stopSendingTo, facts: d.facts, decisionId, paused, ...(prevCard ? { replaces: prevCard.id } : {}) };
 };
 
 /** Resume a campaign, confirm it is sending, and tick Skip Bounce Pause (the cumulative bounce % would re-pause it). */
