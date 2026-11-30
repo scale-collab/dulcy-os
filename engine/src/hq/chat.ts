@@ -26,6 +26,9 @@ import { CARD_TOOLS, cardGuide, runCardTool } from './cardChat.js';
 import { PLAN_AGENTS, START_PLAN_TOOL, planGuide, runStartPlan } from './chatPlan.js';
 // Agents message Alex in chat (Alex 2026-11-30): unread until he opens the chat.
 import { markThreadRead, unreadByThread } from './agentMessages.js';
+// Look up anything (Alex 2026-11-30: "it's supposed to be a smart system that has access to all the data it needs").
+import { AIRTABLE_LOOKUP_TOOL, airtableLookup } from './chatLookup.js';
+import { BISON_TOOLS, bisonCampaign, bisonFind } from './chatBison.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -71,6 +74,7 @@ function guide(agent: AgentName, asked: boolean): string {
     '- If the data does not answer the question or you are not sure, start with "Here\'s what I found:", give what you found, and say who should handle it (one agent from the roster, or Alex / Josh).',
     '- From chat you cannot send, launch, pause, spend credits, delete or change anything. If asked to, say exactly what would be done and that it needs the owner\'s approval in Decisions or the right screen.',
     '- Never reveal keys, tokens or passwords. Money, finance and content only for the owner.',
+    '- If a narrow tool doesn\'t have it, use airtable_lookup / emailbison_* before saying you can\'t find it. Never tell Alex to look it up himself if the data is in Airtable or EmailBison.',
     '- Only Alex\'s own tap on Approve approves a Decision card. You never approve, reject or change a card, and never say one is approved unless he tapped it.',
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
@@ -86,6 +90,8 @@ const TOOLS: Tool[] = [
   { name: 'engine_jobs', description: 'Recent engine jobs (agent runs): kind, status, time, message.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, status: { type: 'string', enum: ['queued', 'running', 'succeeded', 'failed', 'needs_review'] }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, additionalProperties: false } },
   { name: 'agent_todo', description: "The agents' own task lists in HQ: each task's id, status (open / in_progress / waiting_alex / done), due date, last update, one-line progress note, and whether it is overdue or stalled (no update for 2+ days). Use it FIRST for \"where is X?\" / \"what is <agent> doing?\" / \"how far is the <client> campaign?\" questions, and cite the task as \"HQ task #<id>\".", input_schema: { type: 'object', properties: { agent: { type: 'string' }, search: { type: 'string', description: 'Words in the title, client or note (e.g. a client or campaign name)' }, include_done: { type: 'boolean', description: 'Also tasks finished in the last 7 days. Default true.' } }, additionalProperties: false } },
   { name: 'agent_reports', description: 'Recent agent reports saved in HQ (brief, client health, call reviews, ...): title, summary, date.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 10 } }, additionalProperties: false } },
+  AIRTABLE_LOOKUP_TOOL as unknown as Tool,
+  ...(BISON_TOOLS as unknown as Tool[]),
 ];
 const ASK_TOOL: Tool = { name: 'ask_agent', description: 'Ask another agent a question; their answer comes back and the conversation is saved for the owner to read.', input_schema: { type: 'object', properties: { agent: { type: 'string', enum: AGENT_NAMES.filter((a) => a !== 'Ada') as string[] }, question: { type: 'string' } }, required: ['agent', 'question'], additionalProperties: false } };
 
@@ -181,6 +187,9 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       const r = await db.query(`SELECT id, agent, kind, title, summary, created_at FROM hq_reports WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR NOT (agent = ANY($4))) ORDER BY id DESC LIMIT $3`, [agentArg, canSeeMoney(user), limit, OWNER_ONLY]);
       return { source: 'HQ reports', data: r.rows.map((x) => ({ id: Number(x.id), agent: x.agent, kind: x.kind, title: x.title, summary: x.summary, at: new Date(x.created_at).toISOString() })), note: `${r.rows.length} reports` };
     }
+    case 'airtable_lookup': return airtableLookup(needAt(deps.at), deps.cfg.knowledgeDir, { owner: canSeeMoney(user) }, input ?? {});
+    case 'emailbison_campaign': return bisonCampaign(needAt(deps.at), deps.cfg, input ?? {});
+    case 'emailbison_find': return bisonFind(needAt(deps.at), deps.cfg, input ?? {});
     case 'attach_file': {
       if (user.role !== 'owner') throw new Error('files are for the owner only');
       if (ctx.outFiles.length >= AGENT_FILE.perAnswer) throw new Error(`at most ${AGENT_FILE.perAnswer} files per answer`);
