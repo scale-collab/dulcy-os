@@ -26,3 +26,9 @@ Built 2026-11-17 from the 10 most recent builder alerts (`automations/n8n-workfl
 
 ## Limits
 Snapshots are historical and unverified against live n8n. Lead List Center stages 01, 02 and the lock sub-workflow `JXPiiC2XLCvxCRqzEKk_0` are still missing. Nothing here was changed in live systems.
+
+## n8n patterns (added 2026-11-30, Riley)
+| Error text | Where | Meaning | Fix |
+|---|---|---|---|
+| "Paired item data for item from node 'X' is unavailable" | A node after a Code node that uses `$('Trigger').item...` (first seen: Auto Progress Update `y1_4M2YS7pkDVzU-j5AJv`, run 1494940) | The Code node returned brand-new items without `pairedItem`, so n8n can't link them back to the trigger item. | Code node keeps the needed values (e.g. `id`) in its output and sets `pairedItem: { item: i }`; the next node reads `$json.id`, not `$('Trigger').item`. Loop over `$input.all()`, not `$input.first()`. |
+| "Invalid input for 'Status' [item 0]" (Airtable) | Airtable Update with a mapped select | A blank or unknown value was sent to a single-select (the node doesn't create options). | Skip the write when the value is blank; only send existing option names. |
