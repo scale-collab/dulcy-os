@@ -49,7 +49,7 @@ after(async () => { server.close(); if (!skip) await db.end(); });
 function cfg(): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
     dryRun: false, liveStages: ['ledger.prep'], xeroClientId: 'id', xeroClientSecret: 's', xeroApiUrl: `${base}/x`, xeroIdentityUrl: `${base}/x`,
-    mercuryToken: 'secret-token:abc', mercuryBaseUrl: `${base}/m`, slackBotToken: 'xoxb-test', slackBaseUrl: `${base}/s`, ledgerPrepFrom: ago(30).slice(0, 10) };
+    mercuryToken: 'secret-token:abc', mercuryBaseUrl: `${base}/m`, slackBotToken: 'xoxb-test', slackBaseUrl: `${base}/s`, slackReportsOn: true, ledgerPrepFrom: ago(30).slice(0, 10) };
 }
 async function run() {
   const q = await enqueue(db, { kind: 'ledger.prep', recordId: 'ledger-prep', input: {}, dryRun: false, maxAttempts: 2, deadlineMs: 60_000 });
