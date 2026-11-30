@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GmailConnect } from './gmailConnect';
 import { api, viewingAsMember, type User } from './api';
 import { Button, Card, cx, ErrorBox, Icon, PageSkeleton, PageTitle, Pill, SectionHeader, showToast, timeAgo } from './ui';
-// Desktop alerts for new replies (Alex 2026-11-30): the browser's own notification on a computer.
+// Desktop alerts (Alex 2026-11-30): the browser's own notification on a computer, for every kind switched on above.
 import { desktopSupported, permission as desktopPermission, turnOffDesktopAlerts, turnOnDesktopAlerts } from './desktopAlerts';
 
 const SW_URL = '/hq/sw.js';
@@ -407,8 +407,8 @@ function UrgentCalls({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-// ---------- Desktop alerts for new replies (2026-11-30) ----------
-/** On a computer: the browser's own notification for each new Inbox reply while HQ is open (per person; members on by default). */
+// ---------- Desktop alerts (2026-11-30) ----------
+/** On a computer: the browser's own notification, while HQ is open, for every kind switched on above (per person; members on by default). */
 function DesktopReplies({ on, readOnly, onSaved }: { on: boolean; readOnly: boolean; onSaved: (v: boolean) => void }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -417,10 +417,10 @@ function DesktopReplies({ on, readOnly, onSaved }: { on: boolean; readOnly: bool
   const flip = async () => {
     setBusy(true); setNote('');
     try {
-      if (on) { await turnOffDesktopAlerts(); onSaved(false); showToast({ text: 'Desktop alerts for new replies are off.' }); }
+      if (on) { await turnOffDesktopAlerts(); onSaved(false); showToast({ text: 'Desktop alerts are off.' }); }
       else {
         const r = await turnOnDesktopAlerts();
-        if (r === 'on') { onSaved(true); showToast({ text: 'Desktop alerts are on: each new reply shows on this computer.' }); }
+        if (r === 'on') { onSaved(true); showToast({ text: 'Desktop alerts are on: everything switched on above shows on this computer.' }); }
         else if (r === 'denied') setNote('The browser blocked notifications for HQ. Click the lock icon left of the address, set Notifications to Allow, reload, then switch it on.');
         else if (r === 'dismissed') setNote('Notifications were not allowed. Switch it on again and choose Allow.');
         else setNote('This browser cannot show desktop alerts. On a computer, use Chrome, Edge or Safari.');
@@ -429,15 +429,15 @@ function DesktopReplies({ on, readOnly, onSaved }: { on: boolean; readOnly: bool
   };
   return (
     <Card className="mb-5 p-0">
-      <div className="px-5 pt-5"><SectionHeader title="Desktop alerts for new replies" icon="monitor" right={on && perm === 'granted' ? <Pill tone="good" icon="check">On here</Pill> : on ? <Pill tone="warn">Allow on this computer</Pill> : <Pill>Off</Pill>} /></div>
+      <div className="px-5 pt-5"><SectionHeader title="Desktop alerts" icon="monitor" right={on && perm === 'granted' ? <Pill tone="good" icon="check">On here</Pill> : on ? <Pill tone="warn">Allow on this computer</Pill> : <Pill>Off</Pill>} /></div>
       <ul className="divide-y divide-line border-t border-line">
         <li className="flex items-center gap-3 px-5 py-3.5">
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-medium text-fg">Show each new reply on my computer</div>
-            <div className="text-sm text-muted">While HQ is open on a computer (Chrome, Edge or Safari; no app needed), each new Inbox reply pops up; a click opens the thread.{supported ? (perm === 'denied' ? ' Blocked in this browser: allow notifications for HQ in the address bar, then reload.' : '') : ' Not available on this device: phones get the notifications above instead.'}</div>
+            <div className="text-[15px] font-medium text-fg">Show my pings on my computer</div>
+            <div className="text-sm text-muted">Everything switched on above (replies, decisions, agent messages, clients, errors, urgent and the rest) also pops up on your computer while HQ is open there (Chrome, Edge or Safari; no app needed). A click opens it.{supported ? (perm === 'denied' ? ' Blocked in this browser: allow notifications for HQ in the address bar, then reload.' : '') : ' Not available on this device: phones get the notifications above instead.'}</div>
             {note && <div className="mt-1 text-sm text-warn">{note}</div>}
           </div>
-          <Switch on={on} label="Desktop alerts for new replies" onChange={() => void flip()} disabled={readOnly || busy || (!on && !supported)} />
+          <Switch on={on} label="Desktop alerts" onChange={() => void flip()} disabled={readOnly || busy || (!on && !supported)} />
         </li>
       </ul>
     </Card>

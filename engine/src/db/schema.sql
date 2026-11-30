@@ -1469,3 +1469,7 @@ CREATE TABLE IF NOT EXISTS hq_gmail (
   connected_by  TEXT NOT NULL DEFAULT '',
   connected_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Desktop alerts follow the push switches (Alex 2026-11-30): when this person's HQ tab last asked for them.
+-- notify() queues desktop-only rows for someone with no phone only while a tab asked in the last 10 minutes.
+ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS desktop_seen_at TIMESTAMPTZ;

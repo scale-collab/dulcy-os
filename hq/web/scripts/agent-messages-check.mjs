@@ -30,8 +30,8 @@ async function open({ device, role = 'owner', hash = '#/chat/Cole/5', desktopRep
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const seen = { put: [], unreadReads: 0, inboxReads: 0 };
-  const st = { unread: { total: 3, byAgent: { Cole: 2, Riley: 1 } }, rows: [row('recINBOXOLD000001', 'Sam', '2026-11-30T15:00:00Z')], desktop: desktopReplies };
+  const seen = { put: [], unreadReads: 0, inboxReads: 0, desktopReads: 0 };
+  const st = { unread: { total: 3, byAgent: { Cole: 2, Riley: 1 } }, rows: [row('recINBOXOLD000001', 'Sam', '2026-11-30T15:00:00Z')], desktop: desktopReplies, items: [{ id: 7, type: 'reply', title: 'Reply to Sam', body: 'Acme Co', url: '#/thread/recINBOXOLD000001', at: '2026-11-30T15:00:00Z' }] };
   await context.route('**/hq/api/**', async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname.replace('/hq/api', '');
@@ -57,6 +57,8 @@ async function open({ device, role = 'owner', hash = '#/chat/Cole/5', desktopRep
     if (p === '/push/key') return ok({ publicKey: 'BAAA' });
     if (p === '/urgent') return ok({ state: { on: false, reason: 'Urgent calls are off on the server.', missing: [] }, settings: { on: true, quietStart: '22:00', quietEnd: '07:00', types: {} }, quietNow: false, types: [], limits: { perHour: 3, perDay: 10, audioMinutes: 15 }, calls: [] });
     if (p === '/inbox') { seen.inboxReads++; return ok(inbox(st.rows)); }
+    // Desktop alerts (2026-11-30): the server's queue for this person (every kind switched on), not the Inbox list.
+    if (p === '/push/desktop') { seen.desktopReads++; const after = JSON.parse(req.postData() ?? '{}').after; const lastId = Math.max(0, ...st.items.map((i) => i.id)); return ok({ on: st.desktop, lastId, items: after === null || after === undefined ? [] : st.items.filter((i) => i.id > after) }); }
     if (/^\/inbox\/rec/.test(p)) return ok({ error: 'not in this check' }, 404);
     if (p === '/inbox/queue') return ok({ client: '', items: [], noDraft: [], sending: 0, byPriority: { 1: 0, 2: 0, 3: 0, 4: 0 }, caughtUp: true, clients: [], unsorted: 0, truncated: false, readAt: '2026-11-30T17:00:00Z' });
     if (p === '/inbox/live') return ok({ since: '2026-11-30T05:00:00Z', waiting: 0, waitingOldest: null, readAt: '2026-11-30T17:00:00Z', counts: { drafted: 0, needInput: 0, noReply: 0, leftToClient: 0, other: 0, dryRun: 0, redone: 0 }, recent: [], lastRuns: [] });
@@ -135,21 +137,22 @@ for (const device of [null, 'iPhone 13']) {
       check(await page.evaluate(() => window.__asked) === 1, 'desktop: the click asked the browser for permission (once)');
       check(seen.put.some((b) => b.desktopReplies === true), 'desktop: the switch was saved for this person');
       check(!(await banner.isVisible().catch(() => false)), 'desktop: the button goes away once on');
-      await wait(1800); // the first Inbox read only records what is there
-      check(seen.inboxReads >= 1, 'desktop: the Inbox list was read to record what is there');
+      await wait(1800); // the first read only records what is there
+      check(seen.desktopReads >= 1, 'desktop: the alert queue was read to record what is there');
       check(await page.evaluate(() => window.__notes.length) === 0, 'desktop: nothing that was already there is shown');
-      st.rows = [row('recINBOXNEW000002', 'Maria', '2026-11-30T17:05:00Z'), ...st.rows];
+      // A new reply AND a decision (Alex: "It shouldn't just be inbox replies. It should be all.").
+      st.items = [...st.items, { id: 8, type: 'reply', title: 'New reply: Maria at Acme', body: 'Acme Co · Sounds interesting', url: '#/thread/recINBOXNEW000002', at: '2026-11-30T17:05:00Z' }, { id: 9, type: 'decision', title: 'Approve copy + list: Acme roofers', body: 'Scribe', url: '#/decisions/Campaigns', at: '2026-11-30T17:05:10Z' }];
       await page.evaluate(() => window.__emit('inbox'));
       await wait(2200);
       const notes = await page.evaluate(() => window.__notes.map((n) => ({ title: n.title, body: n.opts?.body ?? '', tag: n.opts?.tag ?? '' })));
-      check(notes.length === 1 && /^New reply: Maria at Acme$/.test(notes[0].title), `desktop: one notification for the new reply (${JSON.stringify(notes)})`);
-      check(notes.length === 1 && /Acme Co/.test(notes[0].body), 'desktop: it names the client and what they said');
+      check(notes.length === 2 && /^New reply: Maria at Acme$/.test(notes[0].title), `desktop: a notification for the new reply (${JSON.stringify(notes)})`);
+      check(notes.length === 2 && /^Approve copy \+ list/.test(notes[1].title), 'desktop: and one for the decision (every kind switched on, not only replies)');
       await page.evaluate(() => window.__notes[0].onclick?.());
       await wait(300);
       check(await page.evaluate(() => window.location.hash) === '#/thread/recINBOXNEW000002', 'desktop: a click opens that thread');
       await page.evaluate(() => window.__emit('inbox'));
       await wait(2200);
-      check(await page.evaluate(() => window.__notes.length) === 1, 'desktop: the same reply is never shown twice');
+      check(await page.evaluate(() => window.__notes.length) === 2, 'desktop: the same item is never shown twice');
     }
     await shot(page, `agent-msg-inbox-${label}`);
     check(await wide(page) <= 0, `${label}: no sideways scroll in the Inbox`);
@@ -163,7 +166,7 @@ for (const device of [null, 'iPhone 13']) {
     for (const k of ['Approvals', 'Agent questions and updates', 'Client and prospect messages', 'System errors', 'Deploy needed', 'New replies']) check(await page.getByRole('switch', { name: k, exact: true }).isVisible(), `${label}: a switch for "${k}"`);
     check(await page.getByRole('switch', { name: 'New replies', exact: true }).getAttribute('aria-checked') === 'false', `${label}: "New replies" off by default for Alex`);
     check(await page.getByRole('switch', { name: 'Client and prospect messages', exact: true }).getAttribute('aria-checked') === 'true', `${label}: client messages on for Alex`);
-    check(await page.getByText('Desktop alerts for new replies').first().isVisible(), `${label}: the desktop alerts card`);
+    check(await page.getByText('Show my pings on my computer').first().isVisible(), `${label}: the desktop alerts card`);
     check(await page.getByText(/at most one ping per agent every 10 minutes/).isVisible(), `${label}: the agent message rule is explained`);
     check(await wide(page) <= 0, `${label}: no sideways scroll on Notifications`);
     await shot(page, `agent-msg-settings-${label}`);

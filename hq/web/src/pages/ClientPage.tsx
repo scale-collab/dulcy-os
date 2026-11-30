@@ -3,7 +3,7 @@ import { api, type AgentTask, type Client, type ClientCampaign, type ClientDetai
 import { Avatar, BackLink, Button, Card, cx, dueLabel, ErrorBox, go, Icon, Label, PageSkeleton, Pill, SectionHeader, timeAgo, usd } from '../ui';
 import { dealLine, HealthPill, InsightLines, num, pct1, WINDOW_LABEL } from './Clients';
 import { InboxPanel, INBOX_TABS } from './Inbox';
-import ReplierPanel from './Replier';
+import { ReplierPage } from './Replier';
 import { FixItButton } from '../fixIt';
 import { slashDate } from '../dates';
 import { useLive } from '../live';
@@ -61,11 +61,13 @@ function askAtlas(name: string) {
 export default function ClientPage({ id, user, tab, sub }: { id: string; user: User; tab?: string; sub?: string }) {
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState('');
-  const load = useCallback(() => { setError(''); api<Detail>(`/clients/${encodeURIComponent(id)}`).then(setD).catch((e) => setError(e.message)); }, [id]);
+  // The replier settings page never loads the client page (2026-11-30: nothing with money is fetched from there).
+  const load = useCallback(() => { if (tab === 'replier') return; setError(''); api<Detail>(`/clients/${encodeURIComponent(id)}`).then(setD).catch((e) => setError(e.message)); }, [id, tab]);
   useEffect(load, [load]);
   useLive(['clients', 'campaign', 'team'], load, { delayMs: 3_000 });
   if (tab === 'replier') {
-    return <><BackLink label={d?.client.name ?? 'Client'} onClick={() => go(`clients/${id}`)} /><h1 className="mb-4 text-[22px] font-bold tracking-tight">AI replier settings{d ? ` · ${d.client.name}` : ''}</h1><ReplierPanel clientId={id} /></>;
+    // Back goes where you came from (the Inbox), never Clients → the client's numbers (Alex 2026-11-30).
+    return <ReplierPage clientId={id} />;
   }
   const back = <BackLink label="Clients" onClick={() => go('clients')} />;
   if (error) return <>{back}<ErrorBox error={error} retry={load} /></>;

@@ -19,6 +19,7 @@ import { CATEGORY_LABEL, Conversation, DetailsCard, FlagTags, HistoryCard, INBOX
 import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
 // Desktop alerts for new replies (Alex 2026-11-30): the permission comes from this clear button.
 import { DesktopAlertsBanner } from './DesktopAlerts';
+import { openReplier } from '../replierNav';
 
 /**
  * The full view's filter (a dropdown): Alex's categories (2026-11-28, like the Airtable Inbox tabs), each thread in
@@ -303,7 +304,7 @@ function ReplierLinks({ clients, current }: { clients: { key: string; name: stri
     document.addEventListener('mousedown', off); document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', off); document.removeEventListener('keydown', esc); };
   }, [open]);
-  if (current) return <Button icon="wrench" onClick={() => go(`clients/${current.wsRec}/replier`)} className="min-h-10 px-3 text-sm">Replier settings<span className="hidden sm:inline">&nbsp;· {current.name}</span></Button>;
+  if (current) return <Button icon="wrench" onClick={() => openReplier(current.wsRec)} className="min-h-10 px-3 text-sm">Replier settings<span className="hidden sm:inline">&nbsp;· {current.name}</span></Button>;
   if (!clients.length) return null;
   return (
     <div ref={box} className="relative">
@@ -311,7 +312,7 @@ function ReplierLinks({ clients, current }: { clients: { key: string; name: stri
       {open && (
         <ul role="menu" aria-label="AI replier settings per client" className="absolute right-0 z-30 mt-1.5 max-h-80 w-64 overflow-y-auto max-sm:left-0 max-sm:right-auto max-sm:max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-surface p-1 shadow-pop">
           {clients.map((c) => (
-            <li key={c.key}><button role="menuitem" onClick={() => go(`clients/${c.wsRec}/replier`)} className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-sm text-fg hover:bg-hover">{c.name}<Icon name="chevronRight" size={15} className="text-faint" /></button></li>
+            <li key={c.key}><button role="menuitem" onClick={() => openReplier(c.wsRec)} className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-sm text-fg hover:bg-hover">{c.name}<Icon name="chevronRight" size={15} className="text-faint" /></button></li>
           ))}
         </ul>
       )}

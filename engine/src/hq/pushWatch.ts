@@ -415,7 +415,8 @@ export interface TickResult { ran: string[]; queued: number; pushes: number; ski
 /** One minute of the watch loop. Does nothing (reads nothing) while no device has notifications on. */
 export async function pushTick(db: Db, cfg: Config, deps: WatchDeps = {}, now = new Date()): Promise<TickResult> {
   const out: TickResult = { ran: [], queued: 0, pushes: 0 };
-  const devices = Number((await db.query(`SELECT count(*)::int AS n FROM hq_push_subscriptions`)).rows[0].n);
+  // A phone with push, or a computer with HQ open and desktop alerts on (2026-11-30).
+  const devices = Number((await db.query(`SELECT (SELECT count(*) FROM hq_push_subscriptions) + (SELECT count(*) FROM hq_push_settings WHERE desktop_seen_at > $1) AS n`, [new Date(now.getTime() - 10 * 60_000)])).rows[0].n);
   if (!devices) { out.skipped = 'no device has notifications on'; return out; }
   const run = async (name: string, everyMs: number, fn: () => Promise<number>) => {
     if (!(await watchDue(db, name, everyMs, now))) return;

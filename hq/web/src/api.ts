@@ -290,9 +290,12 @@ export interface ReplierSummaries {
   calendar: { provider: string; status: string; jsonStatus: string; timesOff: boolean; linksOff: boolean; lastRequest: { provider: string; email: string; at: string } | null; lastResult: { status: string; expiresAt: string } | null };
 }
 export interface ReplierChange { field: string; from: unknown; to: unknown }
+/** Auto-send / Draft for approval / Skip, per reply type (engine replier.ts categoriesOf: what Echo really does). */
+export type ReplyCategory = 'auto' | 'draft' | 'skip';
+export interface ReplierExtras { categories: Record<string, ReplyCategory>; templates: Record<string, string>; assets: { description: string; url: string }[] }
 export interface ReplierDetail {
   client: { id: string; name: string }; found: boolean; rowId: string; workspaceRecordId: string; workspaceName: string; lastUpdated: string;
-  values: ReplierValues | null; summaries: ReplierSummaries | null; canEdit: boolean; notes: Note[];
+  values: ReplierValues | null; extras?: ReplierExtras | null; summaries: ReplierSummaries | null; canEdit: boolean; notes: Note[];
   /** 2026-11-29: what happens right now (the Inbox panel's line) and the settings check, one item per setting. */
   mode?: Omit<ReplierMode, 'clientId' | 'clientName'>; check?: { setting: string; level: 'missing' | 'invalid' | 'warning'; text: string }[];
   options: { handoff: string[]; defaultMode: string[]; oooMode: string[]; tone: string[]; length: string[]; replyTypes: string[] };
