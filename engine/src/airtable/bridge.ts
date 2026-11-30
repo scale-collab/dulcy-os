@@ -66,6 +66,9 @@ export const F = {
   useLeadMagic: 'fldJbIiQ35ZFPsXPL',
   leadMagicJobId: 'fld1UmiJ0PsIndCtO',
   footprint200: 'fldAFATYp9G26MmVj',
+  // Lead List Center "Exclude SEGs" (campaign/mailSystem.ts LIST_EXCLUSION): read by Verify and Finalize (leadlist/segFilter.ts).
+  segRule: 'fldfmIbpySyuXFyhf',
+  segProviders: 'fldkfozG1Mpfgq9mI',
   // written back
   processingStatus: 'fldf9wpMGWg0SebHV',
   startedAt: 'fldUZOY2Ubs58DQ3V',
@@ -119,7 +122,7 @@ export const ACTIONS: Record<string, string> = {
 };
 
 const READ_FIELDS = [F.engineAction, F.engineActionSetAt, F.name, F.client, F.filtersJson, F.icp, F.thesis, F.sampleSize, F.sampleApproved,
-  F.expansionTarget, F.personaDna, F.contactFiltersJson, F.contactSampleSize, F.contactApproved, F.contactSource, F.includeGeneric, F.includeDirect, F.useLeadMagic, F.footprint200,
+  F.expansionTarget, F.personaDna, F.contactFiltersJson, F.contactSampleSize, F.contactApproved, F.contactSource, F.includeGeneric, F.includeDirect, F.useLeadMagic, F.footprint200, F.segRule, F.segProviders,
   'fldepbn71awSjmZPV', 'fld8nrebRFL0O8kgj', 'fldUB4WsLi5kq6rUy', F.finalDirect, F.finalGeneric];
 // Field names, not IDs: Airtable formulas only take names. The two fields are the engine's own.
 const QUEUED_FORMULA = `AND({Runs on Engine}, {Engine Action} != '')`;
@@ -275,6 +278,8 @@ export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord
         includeDirect: direct || !generic, includeGeneric: generic || !direct,
         genericFootprintMax200: r[F.footprint200] === true,
         leadMagic: r[F.useLeadMagic] === true,
+        // SEG Rule / SEG Providers, as set on the list: Verify cuts (or flags) those mail systems before paying for them.
+        seg: { rule: r[F.segRule] ?? '', providers: r[F.segProviders] ?? [] },
         writeFinalTabs: true,
         name: text(r[F.name]) || undefined,
       };

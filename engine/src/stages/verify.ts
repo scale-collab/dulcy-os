@@ -23,9 +23,12 @@ import { leadMagicCandidates, mapLeadMagicRow, findAllSingle, type LmCandidate, 
 import { createSheetsClient } from '../providers/google.js';
 import { sheetIdFrom, loadSheetRows, type SheetSource } from '../sources/sheet.js';
 import {
-  buildCandidates, buildOutputs, compare, parseResults, parseResultsLoose, toCsv, type ResultDiff,
+  buildCandidates, buildOutputs, compare, normalizeEmail, parseResults, parseResultsLoose, toCsv, type ResultDiff,
   type CandidateSet, type Expected, type InputRow, type VerifiedEmail,
 } from '../verify/rules.js';
+import { applySegFilter, segCutRows, segPlan, storeSegResult, type SegReport, type SegResult } from '../leadlist/segFilter.js';
+import { lookupMx } from '../campaign/mailSystem.js';
+import { rewriteContactTabs } from '../leadlist/contactStore.js';
 
 interface VerifyInput {
   /** Lead rows given directly, or ... */
@@ -52,6 +55,8 @@ interface VerifyInput {
   /** "Use LeadMagic Fallback": direct contacts not Good after MillionVerifier go to the
    *  LeadMagic email finder (old n8n rules, see verify/leadmagic.ts). */
   leadMagic?: boolean;
+  /** The list's SEG Rule + SEG Providers (leadlist/segFilter.ts): applied to the rows before anything is paid for. */
+  seg?: { rule?: unknown; providers?: unknown };
 }
 
 const LM_MAX_WAIT_MS = 3 * 60 * 60_000;
@@ -75,6 +80,7 @@ function readInput(raw: Record<string, unknown>): VerifyInput {
     writeFinalTabs: raw.writeFinalTabs === true,
     name: typeof raw.name === 'string' ? raw.name : undefined,
     leadMagic: raw.leadMagic === true,
+    seg: raw.seg && typeof raw.seg === 'object' ? raw.seg as VerifyInput['seg'] : undefined,
   };
 }
 
@@ -96,14 +102,34 @@ export const verifyStage: Stage = async (ctx) => {
     includeGeneric: input.includeGeneric !== false,
     genericFootprintMax200: input.genericFootprintMax200 === true,
   };
-  // Reading the sheet is free; it happens once, inside this checkpoint.
-  const set = await ctx.step('build-candidates', async () => {
-    const rows = input.rows ?? await loadSheetRows(
+  // Reading the sheet is free; it happens once, inside this checkpoint. The SEG filter (MX lookups: free) runs here
+  // too, BEFORE the candidates, so a cut contact never reaches MillionVerifier or LeadMagic.
+  const set: CandidateSet & { seg?: { report: SegReport; emails: [string, string, string][] } } = await ctx.step('build-candidates', async () => {
+    let rows = input.rows ?? await loadSheetRows(
       createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl }),
       input.source!, opts,
     );
-    return buildCandidates(rows, opts);
+    if (!input.seg) return buildCandidates(rows, opts);
+    // Contacts an earlier Verify cut for SEG are no longer on the Contacts tab: today's rule decides about them again.
+    if (opts.includeDirect) rows = [...rows, ...await segCutRows(ctx.db, ctx.job.record_id, new Set(rows.map((r) => normalizeEmail(r.email)).filter(Boolean)))];
+    const res = await applySegFilter(rows, segPlan(input.seg.rule, input.seg.providers), async (d) => (await lookupMx(d, { db: ctx.db })).answers);
+    const cut = new Map(res.cut.map((c) => [normalizeEmail(c.row.email), c.provider]));
+    return { ...buildCandidates(res.kept, opts), seg: { report: res.report, emails: [...res.providerOf.entries()].map(([e, p]) => [e, p, cut.get(e) ?? ''] as [string, string, string]) } };
   }, { timeoutMs: 30 * 60_000 });
+  const seg = set.seg?.report;
+  // The provider of each contact and its SEG cut go on the list's own contacts; SEG-cut ones move to Contacts (Cut)
+  // ("SEG excluded: <provider>"). Real runs only (a dry run reports what it would cut).
+  if (set.seg && !ctx.dryRun && !input.diagnose) {
+    await ctx.step('seg-store', async () => {
+      const emails = set.seg!.emails;
+      const res: SegResult = { kept: [], cut: emails.filter((e) => e[2]).map(([email, , p]) => ({ row: { email }, provider: p })), providerOf: new Map(emails.map(([e, p]) => [e, p])), report: set.seg!.report };
+      const { changed } = await storeSegResult(ctx.db, ctx.job.record_id, res);
+      if (!changed || !input.source) return { changed, tabs: null };
+      const sheets = createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl });
+      return { changed, tabs: await rewriteContactTabs(ctx.db, sheets, ctx.job.record_id) };
+    }, { timeoutMs: 30 * 60_000 });
+  }
+  const segNote = seg?.line ? `${seg.line}\n` : '';
   const mv = createMvClient({ apiKey: ctx.cfg.millionVerifierApiKey, baseUrl: ctx.cfg.millionVerifierBaseUrl });
   const emails = set.send.map((c) => c.email);
 
@@ -162,7 +188,7 @@ export const verifyStage: Stage = async (ctx) => {
       }));
       if (!started.file_id) {
         // Dry run with no saved job: report the plan, spend nothing.
-        return { dryRun: true, plan: { ...summary(set), alreadyVerified: known.length, newToVerify: toSend.length }, wouldSpendCredits: toSend.length, note: 'dry run: nothing was uploaded to MillionVerifier' };
+        return { dryRun: true, plan: { ...summary(set), alreadyVerified: known.length, newToVerify: toSend.length }, wouldSpendCredits: toSend.length, seg, note: 'dry run: nothing was uploaded to MillionVerifier', ...(seg?.line ? { message: `${seg.line}\nWould verify ${toSend.length} emails (nothing uploaded)` } : {}) };
       }
       fileId = started.file_id;
       await ctx.log('millionverifier job', { fileId, emails: toSend.length, alreadyVerified: known.length });
@@ -378,9 +404,10 @@ export const verifyStage: Stage = async (ctx) => {
     finalGenericCount: out.finalGeneric.length,
     finalTabs,
     pendingRemainder: out.pendingEmails.length,
-    message: out.pendingEmails.length
+    seg,
+    message: segNote + (out.pendingEmails.length
       ? `${out.pendingEmails.length} emails were not processed (usually no MillionVerifier credits); run the remainder only after credits are available`
-      : `verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${reused ? (known.length === results.length ? ` (results reused from MillionVerifier job ${reusedFrom.join(', ')}; nothing uploaded)` : ` (${known.length} reused from earlier checks; only ${results.length - known.length} new emails verified)`) : ''}${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered of ${lmInfo.candidates} direct contacts not Good${lmInfo.wouldSpend ? ` (dry run: would look up ${lmInfo.wouldSpend})` : ''}` : ''}`,
+      : `verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${reused ? (known.length === results.length ? ` (results reused from MillionVerifier job ${reusedFrom.join(', ')}; nothing uploaded)` : ` (${known.length} reused from earlier checks; only ${results.length - known.length} new emails verified)`) : ''}${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered of ${lmInfo.candidates} direct contacts not Good${lmInfo.wouldSpend ? ` (dry run: would look up ${lmInfo.wouldSpend})` : ''}` : ''}`),
     // What step 2b will write to the Lead Lists record (not written in shadow mode).
     airtablePreview: {
       'Verification Good Count': out.counts.good,
