@@ -1408,6 +1408,12 @@ CREATE TABLE IF NOT EXISTS mv_progress (
   failures     INT NOT NULL DEFAULT 0,
   last_error   TEXT
 );
+-- A stopped file whose download could not be read (2026-11-30, live file 32694659): its emails are uploaded again ONCE
+-- as a new file. unreadable = what MillionVerifier sent instead; retry_file_id = the new file; retry_of (on the new
+-- file's row) = the stalled one, so the new file is never uploaded again.
+ALTER TABLE mv_progress ADD COLUMN IF NOT EXISTS unreadable TEXT;
+ALTER TABLE mv_progress ADD COLUMN IF NOT EXISTS retry_file_id TEXT;
+ALTER TABLE mv_progress ADD COLUMN IF NOT EXISTS retry_of TEXT;
 -- A contact MillionVerifier never checked (stalled file) is cut from the list: Contacts (Cut) shows
 -- "not verified: MillionVerifier stalled". The next Verify run takes it back and checks it (only those emails).
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS verify_cut TEXT;

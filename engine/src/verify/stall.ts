@@ -19,6 +19,12 @@ export interface MvWatch {
   stoppedAt: number | null;
   stalledMin: number | null;
   failures: number;
+  /** The stopped file's download could not be read: what came back instead. */
+  unreadable: string | null;
+  /** That file's emails were uploaded again once, as this file. */
+  retryFile: string | null;
+  /** This file IS that one re-upload (of this stalled file): never uploaded again. */
+  retryOf: string | null;
 }
 
 const toWatch = (r: Record<string, unknown>): MvWatch => ({
@@ -27,7 +33,11 @@ const toWatch = (r: Record<string, unknown>): MvWatch => ({
   stoppedAt: r.stopped_at ? new Date(r.stopped_at as string).getTime() : null,
   stalledMin: r.stalled_min === null || r.stalled_min === undefined ? null : Number(r.stalled_min),
   failures: Number(r.failures) || 0,
+  unreadable: r.unreadable ? String(r.unreadable) : null,
+  retryFile: r.retry_file_id ? String(r.retry_file_id) : null,
+  retryOf: r.retry_of ? String(r.retry_of) : null,
 });
+const COLS = 'percent, changed_at, stopped_at, stalled_min, failures, unreadable, retry_file_id, retry_of';
 
 /** Save what MillionVerifier says now. A new percent (any move) restarts the timer. */
 export async function watchProgress(db: Db, fileId: string, percent: number, status: string): Promise<MvWatch> {
@@ -36,18 +46,18 @@ export async function watchProgress(db: Db, fileId: string, percent: number, sta
      ON CONFLICT (file_id) DO UPDATE SET status = EXCLUDED.status, checked_at = now(),
        changed_at = CASE WHEN mv_progress.percent IS DISTINCT FROM EXCLUDED.percent THEN now() ELSE mv_progress.changed_at END,
        percent = EXCLUDED.percent
-     RETURNING percent, changed_at, stopped_at, stalled_min, failures`,
+     RETURNING ${COLS}`,
     [fileId, Number.isFinite(percent) ? percent : 0, status]);
   return toWatch(r.rows[0]);
 }
 
 export async function getWatch(db: Db, fileId: string): Promise<MvWatch | null> {
-  const r = await db.query(`SELECT percent, changed_at, stopped_at, stalled_min, failures FROM mv_progress WHERE file_id=$1`, [fileId]);
+  const r = await db.query(`SELECT ${COLS} FROM mv_progress WHERE file_id=$1`, [fileId]);
   return r.rows[0] ? toWatch(r.rows[0]) : null;
 }
 
 /** Stalled = at or above the percent limit and no move for the minute limit. Pure. */
-export function isStalled(w: MvWatch, o: { pct: number; min: number }, now = Date.now()): boolean {
+export function isStalled(w: Pick<MvWatch, 'percent' | 'changedAt'>, o: { pct: number; min: number }, now = Date.now()): boolean {
   return w.percent >= o.pct && now - w.changedAt >= o.min * 60_000;
 }
 
@@ -62,6 +72,12 @@ export async function markStopped(db: Db, fileId: string, stalledMin: number, no
 export async function noteFailure(db: Db, fileId: string, error: string): Promise<number> {
   const r = await db.query(`UPDATE mv_progress SET failures = failures + 1, last_error = $2 WHERE file_id=$1 RETURNING failures`, [fileId, error.slice(0, 300)]);
   return Number(r.rows[0]?.failures ?? 1);
+}
+
+/** A stopped file could not be read and its emails went up again once as `retryFile`. */
+export async function markRetry(db: Db, fileId: string, retryFile: string, unreadable: string): Promise<void> {
+  await db.query(`UPDATE mv_progress SET unreadable = $3, retry_file_id = $2 WHERE file_id = $1`, [fileId, retryFile, unreadable.slice(0, 300)]);
+  await db.query(`INSERT INTO mv_progress (file_id, retry_of) VALUES ($1, $2) ON CONFLICT (file_id) DO UPDATE SET retry_of = EXCLUDED.retry_of`, [retryFile, fileId]);
 }
 
 /** Every file of these ids the engine stopped after a stall (their results are final for what was checked). */
@@ -86,6 +102,11 @@ export async function storeVerifyCut(db: Db, listId: string, unverified: string[
       RETURNING k.email`,
     [listId, cut, all, STALL_REASON]);
   return { changed: q.rowCount ?? 0 };
+}
+
+/** The line for a stopped file that could not be read and went up again once. */
+export function retryLine(r: { from: string; reason: string; percent: number; minutes: number; to: string; emails: number }): string {
+  return `MillionVerifier file ${r.from} stalled at ${Math.round(r.percent)}% for ${r.minutes} min and its results could not be read (${r.reason}); its ${r.emails.toLocaleString('en-US')} emails were uploaded again once as file ${r.to} (${r.emails.toLocaleString('en-US')} credits)`;
 }
 
 /** The plain line for the Engine Message. */

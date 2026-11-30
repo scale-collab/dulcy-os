@@ -21,7 +21,7 @@ import { createHash } from 'node:crypto';
 import type { Stage } from './index.js';
 import { NeedsReviewError, PermanentError, WaitError } from '../errors.js';
 import { statusBlock, timing } from '../leadlist/timing.js';
-import { createMvClient } from '../providers/millionverifier.js';
+import { createMvClient, type MvClient } from '../providers/millionverifier.js';
 import { createLeadMagicClient } from '../providers/leadmagic.js';
 import { leadMagicCandidates, mapLeadMagicRow, findAllSingle, type LmCandidate, type LmResult } from '../verify/leadmagic.js';
 import { createSheetsClient } from '../providers/google.js';
@@ -31,7 +31,8 @@ import {
   type CandidateSet, type Expected, type InputRow, type VerifiedEmail,
 } from '../verify/rules.js';
 import { applySegFilter, cutContactRows, segCutRows, segPlan, storeSegResult, type SegReport, type SegResult } from '../leadlist/segFilter.js';
-import { STALL_MAX_FAILURES, getWatch, isStalled, markStopped, minutesSince, noteFailure, stallLine, stoppedFiles, storeVerifyCut, watchProgress } from '../verify/stall.js';
+import { STALL_MAX_FAILURES, getWatch, isStalled, markRetry, markStopped, minutesSince, noteFailure, retryLine, stallLine, stoppedFiles, storeVerifyCut, watchProgress } from '../verify/stall.js';
+import { MvFileUnreadable, readMvFile } from '../verify/mvFile.js';
 import { lookupMx } from '../campaign/mailSystem.js';
 import { rewriteContactTabs } from '../leadlist/contactStore.js';
 
@@ -150,7 +151,107 @@ export const verifyStage: Stage = async (ctx) => {
   let reused = false;
   let known: VerifiedEmail[] = [];
   let reusedFrom: string[] = [];
-  let stall: { fileId: string; percent: number; minutes: number; checked: number; unverified: string[]; stop: string } | undefined;
+  let stall: Stalled | undefined;
+  let reupload: Reupload | undefined;
+  const limits = { pct: ctx.cfg.mvStallPct, min: ctx.cfg.mvStallMin };
+
+  /**
+   * Wait on one MillionVerifier file (free). A stalled file is stopped and what it checked is read. A stopped file
+   * whose download cannot be read (live 2026-11-30, file 32694659) is uploaded again ONCE, its emails only, and the
+   * new file is waited on instead; the new file is never uploaded again (unreadable again = all its emails unverified).
+   */
+  const collect = async (id: string, files: string[], retry?: Reupload): Promise<{ id: string; stall?: Stalled; retry?: Reupload }> => {
+    const prev = await getWatch(ctx.db, id);
+    if (prev?.retryFile) {
+      return collect(prev.retryFile, files, { from: id, reason: prev.unreadable ?? 'unreadable download', percent: prev.percent, minutes: prev.stalledMin ?? 0, to: prev.retryFile, emails: files.length });
+    }
+    if (!retry && prev?.retryOf) {
+      const o = await getWatch(ctx.db, prev.retryOf);
+      retry = { from: prev.retryOf, reason: o?.unreadable ?? 'unreadable download', percent: o?.percent ?? 0, minutes: o?.stalledMin ?? 0, to: id, emails: files.length };
+    }
+    const mvStarted = await ctx.step(`mv-started:${id}`, async () => Date.now());
+    const info = await mv.fileInfo(id);
+    const watch = await watchProgress(ctx.db, id, Number(info.percent) || 0, info.status);
+    let stopped = watch.stoppedAt !== null;
+    let stopNote = '';
+    // A stop that timed out may still have worked: a stalled file seen afterwards as canceled/stopped is ours.
+    const stoppedAfterFailedTry = !stopped && watch.failures > 0 && isStalled(watch, limits) && ['canceled', 'cancelled', 'stopped'].includes(info.status);
+    if (!stopped && (RUNNING.includes(info.status) || stoppedAfterFailedTry)) {
+      if (!stoppedAfterFailedTry && !isStalled(watch, limits)) {
+        const still = minutesSince(watch.changedAt);
+        throw new WaitError(statusBlock('Verifying emails (MillionVerifier)', [
+          ['Status', String(info.status)],
+          ['Progress', `${info.percent}% of ${files.length.toLocaleString('en-US')} emails`],
+          ['Time', timing(mvStarted, Number(info.percent) || 0, 100)],
+          ...(watch.percent >= limits.pct && still > 0 ? [['Stall watch', `no progress for ${still} min (stops waiting at ${limits.min} min)`] as [string, string]] : []),
+          ...(retry ? [['Re-upload', `once: file ${retry.from} stalled and its results could not be read`] as [string, string]] : []),
+          ['Job', String(id)],
+        ]), ctx.cfg.verifyPollMs);
+      }
+      // Stalled: stop the file in MillionVerifier (free). A failed stop is tried again next poll.
+      const minutes = minutesSince(watch.changedAt);
+      if (ctx.dryRun) throw new NeedsReviewError(`${stallLine({ percent: watch.percent, minutes, checked: 0, unverified: 0 }).split(':')[0]}; dry run: not stopped. Stop it in MillionVerifier or run Verify live`);
+      if (stoppedAfterFailedTry) stopNote = `stopped (MillionVerifier shows "${info.status}")`;
+      else try {
+        const r = await mv.stop(id);
+        stopNote = r.ok ? `stopped (${r.endpoint}: ${r.answer})` : `not stopped: ${r.answer}; checked results downloaded as they are`;
+      } catch (e) {
+        await stallFailure(ctx.db, id, e, 'stop', ctx.cfg.verifyPollMs);
+      }
+      await markStopped(ctx.db, id, minutes, stopNote);
+      await ctx.log('millionverifier stalled: stopped the file', { fileId: id, percent: watch.percent, minutes, note: stopNote });
+      stopped = true;
+    }
+    if (stopped) {
+      const w = (await getWatch(ctx.db, id))!;
+      const minutes = w.stalledMin ?? minutesSince(w.changedAt);
+      let dl: Downloaded;
+      try {
+        dl = await ctx.step(`download-stalled:${id}`, () => downloadReadable(mv, id));
+      } catch (e) {
+        await stallFailure(ctx.db, id, e, 'download', ctx.cfg.verifyPollMs);
+        throw e;
+      }
+      const base = { fileId: id, percent: w.percent, minutes, stop: stopNote || 'stopped earlier' };
+      if (!dl.unreadable) {
+        const got = parseResultsLoose(dl.csv, files).results.filter((r) => r.verdict !== 'Pending');
+        const have = new Set(got.map((r) => r.email));
+        return { id, retry, stall: { ...base, checked: got.length, got, unverified: files.filter((e) => !have.has(e)) } };
+      }
+      await ctx.log('millionverifier stopped file could not be read', { fileId: id, reason: dl.unreadable });
+      // Never a second re-upload: this file already is the one re-upload. Every email of it stays unverified.
+      if (retry) return { id, retry, stall: { ...base, checked: 0, got: [], unverified: files, unreadable: dl.unreadable } };
+      if (ctx.dryRun) throw new NeedsReviewError(`MillionVerifier file ${id} stalled and its results could not be read (${dl.unreadable}); dry run: would upload its ${files.length} emails again once`);
+      // Every email of the unreadable file is not verified: upload ONLY those again, once (record-scoped receipt).
+      const key = createHash('sha256').update([...files].sort().join('\n')).digest('hex').slice(0, 16);
+      const up = await ctx.step(`stall-reupload:${id}`, () => ctx.paid({
+        scope: 'record',
+        callKey: `upload:reupload-${id}`,
+        provider: 'millionverifier',
+        units: files.length,
+        run: () => mv.upload(toCsv(files), `${jobName(input.name, ctx.job.record_id, key)} re-upload.csv`),
+        dryRunResult: () => ({ file_id: '', status: 'dry_run' }),
+      }));
+      const to = String(up.file_id ?? '');
+      if (!to) throw new NeedsReviewError(`MillionVerifier file ${id} stalled and its results could not be read (${dl.unreadable}); the one re-upload gave no file id. Check MillionVerifier before anything else`);
+      await markRetry(ctx.db, id, to, dl.unreadable);
+      await ctx.log('millionverifier stalled file uploaded again once', { from: id, to, emails: files.length });
+      return collect(to, files, { from: id, reason: dl.unreadable, percent: w.percent, minutes, to, emails: files.length });
+    }
+    if (info.status === 'wait_starting') {
+      // Right after an upload MillionVerifier often shows "waiting to start" for a short while
+      // and then starts by itself (seen live 2026-11-19, job 32622427). Keep checking for up to
+      // 30 minutes; only then ask a person to start it.
+      const firstSeen = await ctx.step(`wait-start:${id}`, async () => Date.now());
+      if (Date.now() - firstSeen < 30 * 60_000) throw new WaitError(`MillionVerifier job ${id}: waiting to start`, ctx.cfg.verifyPollMs);
+      throw new NeedsReviewError(`MillionVerifier job ${id} has been waiting to start for 30 minutes; start it in MillionVerifier (check credits), then run Verify again (it will reuse this job)`);
+    }
+    if (!FINISHED.includes(info.status)) {
+      throw new NeedsReviewError(`MillionVerifier job ${id} is "${info.status || 'unknown'}"; check it in MillionVerifier before doing anything else`);
+    }
+    return { id, retry };
+  };
+
   if (emails.length > 0) {
     // Emails of this list already verified in an earlier MillionVerifier job are never paid
     // again (Alex, 2026-11-20): downloads are free, so collect every earlier result first and
@@ -172,7 +273,14 @@ export const verifyStage: Stage = async (ctx) => {
           const info = await mv.fileInfo(id);
           if (!FINISHED.includes(info.status) && !stopped.has(id)) continue;
           // Newest job first; an unprocessed (Pending) email is not a result and is sent again.
-          const got = parseResultsLoose(await mv.download(id), missing).results.filter((r) => r.verdict !== 'Pending');
+          let got: VerifiedEmail[];
+          try {
+            got = parseResultsLoose(await mv.download(id), missing).results.filter((r) => r.verdict !== 'Pending');
+          } catch (e) {
+            // A stopped file whose download cannot be read gives nothing to reuse (its emails are sent again).
+            if (e instanceof MvFileUnreadable && stopped.has(id)) continue;
+            throw e;
+          }
           if (!got.length) continue;
           found.push(...got);
           from.push(id);
@@ -207,66 +315,16 @@ export const verifyStage: Stage = async (ctx) => {
       await ctx.log('millionverifier job', { fileId, emails: toSend.length, alreadyVerified: known.length });
     }
 
-    const id = fileId!;
+    let id = fileId!;
     // Nothing new to send: every result came from earlier checks, no job to wait on.
     if (toSend.length) {
-      const mvStarted = await ctx.step(`mv-started:${id}`, async () => Date.now());
-      const info = await mv.fileInfo(id);
-      const watch = await watchProgress(ctx.db, id, Number(info.percent) || 0, info.status);
-      let stopped = watch.stoppedAt !== null;
-      let stopNote = '';
-      const limits = { pct: ctx.cfg.mvStallPct, min: ctx.cfg.mvStallMin };
-      // A stop that timed out may still have worked: a stalled file seen afterwards as canceled/stopped is ours.
-      const stoppedAfterFailedTry = !stopped && watch.failures > 0 && isStalled(watch, limits) && ['canceled', 'cancelled', 'stopped'].includes(info.status);
-      if (!stopped && (RUNNING.includes(info.status) || stoppedAfterFailedTry)) {
-        if (!stoppedAfterFailedTry && !isStalled(watch, limits)) {
-          const still = minutesSince(watch.changedAt);
-          throw new WaitError(statusBlock('Verifying emails (MillionVerifier)', [
-            ['Status', String(info.status)],
-            ['Progress', `${info.percent}% of ${toSend.length.toLocaleString('en-US')} emails`],
-            ['Time', timing(mvStarted, Number(info.percent) || 0, 100)],
-            ...(watch.percent >= limits.pct && still > 0 ? [['Stall watch', `no progress for ${still} min (stops waiting at ${limits.min} min)`] as [string, string]] : []),
-            ['Job', String(id)],
-          ]), ctx.cfg.verifyPollMs);
-        }
-        // Stalled: stop the file in MillionVerifier (free). Never uploaded again; a failed stop is tried again next poll.
-        const minutes = minutesSince(watch.changedAt);
-        if (ctx.dryRun) throw new NeedsReviewError(`${stallLine({ percent: watch.percent, minutes, checked: 0, unverified: 0 }).split(':')[0]}; dry run: not stopped. Stop it in MillionVerifier or run Verify live`);
-        if (stoppedAfterFailedTry) stopNote = `stopped (MillionVerifier shows "${info.status}")`;
-        else try {
-          const r = await mv.stop(id);
-          stopNote = r.ok ? `stopped (${r.endpoint}: ${r.answer})` : `not stopped: ${r.answer}; checked results downloaded as they are`;
-        } catch (e) {
-          await stallFailure(ctx.db, id, e, 'stop', ctx.cfg.verifyPollMs);
-        }
-        await markStopped(ctx.db, id, minutes, stopNote);
-        await ctx.log('millionverifier stalled: stopped the file', { fileId: id, percent: watch.percent, minutes, note: stopNote });
-        stopped = true;
-      }
-      if (stopped) {
-        const w = (await getWatch(ctx.db, id))!;
-        let csv: string;
-        try {
-          csv = await ctx.step(`download-stalled:${id}`, () => mv.download(id));
-        } catch (e) {
-          await stallFailure(ctx.db, id, e, 'download', ctx.cfg.verifyPollMs);
-          throw e;
-        }
-        const loose = parseResultsLoose(csv, toSend);
-        const got = loose.results.filter((r) => r.verdict !== 'Pending');
-        const have = new Set(got.map((r) => r.email));
-        const unverified = toSend.filter((e) => !have.has(e));
-        stall = { fileId: id, percent: w.percent, minutes: w.stalledMin ?? minutesSince(w.changedAt), checked: got.length, unverified, stop: stopNote || 'stopped earlier' };
-        results = [...known, ...got, ...unverified.map((email) => ({ email, verdict: 'Pending' as const, detail: 'not_verified_millionverifier_stalled' }))];
-      } else if (info.status === 'wait_starting') {
-        // Right after an upload MillionVerifier often shows "waiting to start" for a short while
-        // and then starts by itself (seen live 2026-11-19, job 32622427). Keep checking for up to
-        // 30 minutes; only then ask a person to start it.
-        const firstSeen = await ctx.step(`wait-start:${id}`, async () => Date.now());
-        if (Date.now() - firstSeen < 30 * 60_000) throw new WaitError(`MillionVerifier job ${id}: waiting to start`, ctx.cfg.verifyPollMs);
-        throw new NeedsReviewError(`MillionVerifier job ${id} has been waiting to start for 30 minutes; start it in MillionVerifier (check credits), then run Verify again (it will reuse this job)`);
-      } else if (!FINISHED.includes(info.status)) {
-        throw new NeedsReviewError(`MillionVerifier job ${id} is "${info.status || 'unknown'}"; check it in MillionVerifier before doing anything else`);
+      const got = await collect(id, toSend);
+      id = got.id;
+      fileId = got.id;
+      reupload = got.retry;
+      if (got.stall) {
+        stall = got.stall;
+        results = [...known, ...got.stall.got, ...got.stall.unverified.map((email) => ({ email, verdict: 'Pending' as const, detail: 'not_verified_millionverifier_stalled' }))];
       }
     }
 
@@ -470,11 +528,12 @@ export const verifyStage: Stage = async (ctx) => {
     finalGenericCount: out.finalGeneric.length,
     finalTabs,
     pendingRemainder: out.pendingEmails.length - (stall?.unverified.length ?? 0),
-    millionVerifierStall: stall ? { fileId: stall.fileId, percent: stall.percent, minutes: stall.minutes, checked: stall.checked, notVerified: notVerified.length, stop: stall.stop, reason: 'not verified: MillionVerifier stalled' } : undefined,
+    millionVerifierStall: stall ? { fileId: stall.fileId, percent: stall.percent, minutes: stall.minutes, checked: stall.checked, notVerified: notVerified.length, stop: stall.stop, reason: 'not verified: MillionVerifier stalled', ...(stall.unreadable ? { unreadable: stall.unreadable } : {}) } : undefined,
+    millionVerifierReupload: reupload,
     verifyCut,
     seg,
-    message: segNote + (stall
-      ? `${stallLine({ percent: stall.percent, minutes: stall.minutes, checked: stall.checked, unverified: notVerified.length })}; verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered` : ''}`
+    message: segNote + (reupload ? `${retryLine(reupload)}\n` : '') + (stall
+      ? `${stallLine({ percent: stall.percent, minutes: stall.minutes, checked: stall.checked, unverified: notVerified.length })}${stall.unreadable ? ` (the re-upload's results could not be read either: ${stall.unreadable}; nothing uploaded again, check the file with mv-file-peek ${stall.fileId})` : ''}; verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered` : ''}`
       : out.pendingEmails.length
       ? `${out.pendingEmails.length} emails were not processed (usually no MillionVerifier credits); run the remainder only after credits are available`
       : `verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${reused ? (known.length === results.length ? ` (results reused from MillionVerifier job ${reusedFrom.join(', ')}; nothing uploaded)` : ` (${known.length} reused from earlier checks; only ${results.length - known.length} new emails verified)`) : ''}${lmInfo ? `; LeadMagic: ${lmInfo.recovered} recovered of ${lmInfo.candidates} direct contacts not Good${lmInfo.wouldSpend ? ` (dry run: would look up ${lmInfo.wouldSpend})` : ''}` : ''}`),
@@ -497,6 +556,24 @@ export const verifyStage: Stage = async (ctx) => {
     pendingEmails: out.pendingEmails,
   };
 };
+
+/** A stopped (stalled) file: what it checked and the emails it did not. `unreadable` = its download could not be read. */
+interface Stalled { fileId: string; percent: number; minutes: number; checked: number; got: VerifiedEmail[]; unverified: string[]; stop: string; unreadable?: string }
+/** The one re-upload of a stopped file whose download could not be read. */
+interface Reupload { from: string; reason: string; percent: number; minutes: number; to: string; emails: number }
+interface Downloaded { csv: string; unreadable: string | null; filter: string }
+
+/** Download a stopped file's results (free) in a form the reader understands: filter=all first, then no filter
+ *  (MillionVerifier's default). Neither readable = `unreadable` quotes what filter=all sent back. */
+export async function downloadReadable(mv: Pick<MvClient, 'download'>, id: string): Promise<Downloaded> {
+  const first = await mv.download(id, 'all');
+  const a = readMvFile(first);
+  if (a.ok) return { csv: first, unreadable: null, filter: 'all' };
+  let second = '';
+  try { second = await mv.download(id, ''); } catch (e) { if (!(e instanceof PermanentError)) throw e; }
+  if (second && readMvFile(second).ok) return { csv: second, unreadable: null, filter: '' };
+  return { csv: first.slice(0, 2000), unreadable: a.reason, filter: 'all' };
+}
 
 /** A stop or download of a stalled file failed: wait a poll and try again (never re-upload); after
  *  STALL_MAX_FAILURES tries in a row a person looks. A missing or refused API key stops at once. */
