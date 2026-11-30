@@ -1,13 +1,10 @@
-// Client portal logins (portal.dulcy.io, 2026-11-26). As in Softr, anyone can sign up and sees
-// nothing until linked to a client. Unlike Softr, nothing is linked automatically by email (there is
-// no email verification), with one exception: a Google-verified email that the Airtable Portal Users
-// table links to exactly one active client.
-//   - Portal sign-up → a pending request (portal_signup) on HQ → Users, with the client Portal Users
-//     suggests. The owner links it with one tap (linkPortalUser).
-//   - Existing Softr users: their passwords cannot be moved. The owner presses "Send setup link"
-//     (inviteSoftrUser / makeSetupLink): a one-time link, valid 7 days, that the owner copies and
-//     sends (HQ sends no email). The same link answers "Forgot password" (the client asks on the
-//     portal; the owner sees the ask on Users).
+// Client portal logins (portal.dulcy.io, 2026-11-26; auto-link 2026-11-30). Anyone can sign up on the
+// portal; the account links itself when Airtable knows the email or the company domain
+// (portalAutoLink.ts). Anything else waits on HQ -> Users (linkPortalUser, one tap) with a To-do item.
+//   - Every link also adds the person to Airtable Portal Users (upsertPortalUser): the campaign-review
+//     email list of the Airtable automation "Send Campaign for Client Approval".
+//   - A one-time set-password link (makeSetupLink, valid 7 days) answers "Forgot password"
+//     (HQ sends no email: the owner copies and sends it).
 // Portal Users is read by field ID, never its Password column.
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db/pool.js';
@@ -52,18 +49,52 @@ export async function suggestedClient(at: Pick<HqAirtable, 'list'>, email: strin
   return { id: g[0].id, name: groupName(g) };
 }
 
-/** Owner: link a portal request to a client (it becomes that client's login). */
-export async function linkPortalUser(db: Db, actor: HqUser, id: number, clientRec: string, resolve: (rec: string) => Promise<{ id: string; name: string } | null>): Promise<{ status: number; error?: string }> {
+/** Owner: link a portal request to a client (it becomes that client's login). Returns who it was, for the Portal Users sync and the "ready" message. */
+export async function linkPortalUser(db: Db, actor: HqUser, id: number, clientRec: string, resolve: (rec: string) => Promise<{ id: string; name: string } | null>): Promise<{ status: number; error?: string; linked?: { email: string; name: string; client: { id: string; name: string } } }> {
   if (actor.role !== 'owner') return { status: 403, error: 'only the owner manages users' };
   if (!REC.test(clientRec)) return { status: 400, error: 'Pick the client this login is for.' };
-  const u = (await db.query(`SELECT id, email, pending, portal_signup FROM hq_users WHERE id=$1`, [id])).rows[0];
+  const u = (await db.query(`SELECT id, email, name, pending, portal_signup FROM hq_users WHERE id=$1`, [id])).rows[0];
   if (!u) return { status: 404, error: 'no such user' };
   if (!u.pending || !u.portal_signup) return { status: 409, error: 'Only a client portal request can be linked.' };
   const c = await resolve(clientRec);
   if (!c || !REC.test(c.id)) return { status: 400, error: 'That client was not found in Airtable.' };
   await db.query(`UPDATE hq_users SET role='client', client_rec=$2, client_name=$3, pending=false, disabled=false, portal_signup=false, updated_at=now() WHERE id=$1 AND pending AND portal_signup`, [id, c.id, c.name]);
   await logUserEvent(db, actor.email, 'link', u.email, `client for ${c.name}`);
-  return { status: 200 };
+  return { status: 200, linked: { email: String(u.email), name: String(u.name || firstName(u.email)), client: c } };
+}
+
+// ---------- Airtable Portal Users stays the campaign-review mailing list (Alex, 2026-11-30) ----------
+// The Airtable automation "Send Campaign for Client Approval" (airtable/automations/send-campaign-for-
+// client-approval--wflMznciieYULkvic.json) emails the Portal Users rows whose Client link is the
+// campaign's client (findRecords on tbl8VWzIsWJYJfLUA, fldoeEJikSmNTW3Zl = the campaign's Client).
+// Only Softr sign-ups filled that table, so a new-portal login would never get the review email.
+// When the owner links a login, its email, name and client are written there: name, email and the
+// Client link only. Never the Password column (or any other field).
+export type PortalUsersSync = 'created' | 'updated' | 'unchanged' | 'failed' | 'off';
+export async function upsertPortalUser(at: Pick<HqAirtable, 'list' | 'create' | 'update'> | undefined, p: { email: string; name: string; clientRec: string }): Promise<PortalUsersSync> {
+  if (!at) return 'off';
+  const email = normEmail(p.email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !REC.test(p.clientRec)) return 'failed';
+  try {
+    _resetPortalUsersCache(); // read fresh: two links in a row must not make two rows
+    const rows = (await portalUsers(at)).filter((r) => r.email === email);
+    let out: PortalUsersSync;
+    if (!rows.length) {
+      await at.create(T.portalUsers, { [PU.name]: p.name, [PU.email]: email, [PU.client]: [p.clientRec] });
+      out = 'created';
+    } else if (rows.some((r) => r.clients.includes(p.clientRec))) out = 'unchanged';
+    else {
+      // Keep any client the row already has; add this one (the automation matches on the client link).
+      const r = rows[0];
+      await at.update(T.portalUsers, r.rec, { [PU.client]: [...r.clients, p.clientRec], ...(r.name ? {} : { [PU.name]: p.name }) });
+      out = 'updated';
+    }
+    _resetPortalUsersCache();
+    return out;
+  } catch (e) {
+    console.error(JSON.stringify({ level: 'warn', message: 'portal users sync failed', err: String((e as Error).message ?? e).slice(0, 200) }));
+    return 'failed';
+  }
 }
 
 /** Owner: a one-time set-password link for a client login (setup or reset). */
@@ -91,7 +122,8 @@ export async function setPasswordWithToken(db: Db, token: string, password: stri
   if (!t) return { status: 400, error: 'This link has expired or was already used. Ask your Dulcy team for a new one.' };
   const used = await db.query(`UPDATE hq_portal_tokens SET used_at=now() WHERE id_hash=$1 AND used_at IS NULL RETURNING user_id`, [t.id_hash]);
   if (!used.rows.length) return { status: 400, error: 'This link was already used.' };
-  await db.query(`UPDATE hq_users SET password_hash=$2, updated_at=now() WHERE id=$1`, [t.user_id, await hashPassword(password)]);
+  // The owner sent this link to the person's own address: using it proves the email (Access & logins needs that).
+  await db.query(`UPDATE hq_users SET password_hash=$2, email_verified_at=COALESCE(email_verified_at, now()), updated_at=now() WHERE id=$1`, [t.user_id, await hashPassword(password)]);
   await db.query(`DELETE FROM hq_sessions WHERE user_id=$1`, [t.user_id]);
   const u = (await db.query(`SELECT id, email, name, role, client_rec FROM hq_users WHERE id=$1`, [t.user_id])).rows[0];
   await logUserEvent(db, u.email, 'password set', u.email, 'with a setup link');
@@ -100,7 +132,7 @@ export async function setPasswordWithToken(db: Db, token: string, password: stri
 }
 
 /** Public: "Forgot password" on the portal. The same answer whatever the email; rate limited. */
-export async function forgotPassword(db: Db, email: string, ip: string): Promise<{ status: number; error?: string; message?: string }> {
+export async function forgotPassword(db: Db, email: string, ip: string): Promise<{ status: number; error?: string; message?: string; resetId?: number }> {
   const e = normEmail(email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return { status: 400, error: 'That does not look like an email address.' };
   const r = await db.query(`SELECT count(*) FILTER (WHERE email=$1)::int AS by_email, count(*) FILTER (WHERE ip=$2)::int AS by_ip
@@ -108,20 +140,9 @@ export async function forgotPassword(db: Db, email: string, ip: string): Promise
   if (r.rows[0].by_email >= MAX_FAILS_PER_EMAIL || r.rows[0].by_ip >= MAX_FAILS_PER_IP) return { status: 429, error: `Too many tries. Wait ${FAIL_WINDOW_MIN} minutes and try again.` };
   await db.query(`INSERT INTO hq_login_attempts (email, ip, ok, kind) VALUES ($1,$2,false,'forgot')`, [e, ip]);
   const u = (await db.query(`SELECT id FROM hq_users WHERE email=$1 AND role='client' AND NOT disabled AND NOT pending`, [e])).rows[0];
-  if (u) await db.query(`INSERT INTO hq_portal_resets (user_id) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM hq_portal_resets WHERE user_id=$1 AND handled_at IS NULL)`, [u.id]);
-  return { status: 200, message: RESET_SENT };
-}
-
-/** Google on the portal host, for an email with no login: auto-link on a verified, unambiguous Portal Users match; else a request. */
-export async function portalGoogleNewUser(db: Db, at: Pick<HqAirtable, 'list'>, email: string): Promise<HqUser | null> {
-  const e = normEmail(email);
-  const c = await suggestedClient(at, e, { activeOnly: true });
-  if (!c) return null;
-  const r = await db.query(`INSERT INTO hq_users (email, name, role, password_hash, client_rec, client_name) VALUES ($1,$2,'client',NULL,$3,$4) ON CONFLICT (email) DO NOTHING RETURNING id, email, name, role, client_rec`,
-    [e, firstName(e), c.id, c.name]);
-  if (!r.rows.length) return null;
-  await logUserEvent(db, e, 'auto-link', e, `client for ${c.name} (Google-verified email in Airtable Portal Users)`);
-  return toUser(r.rows[0]);
+  // resetId (server only, never sent to the browser): a new ask, so the owner is told once (portalAlerts.ts).
+  const ins = u ? await db.query(`INSERT INTO hq_portal_resets (user_id) SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM hq_portal_resets WHERE user_id=$1 AND handled_at IS NULL) RETURNING id`, [u.id]) : null;
+  return { status: 200, message: RESET_SENT, ...(ins?.rows.length ? { resetId: Number(ins.rows[0].id) } : {}) };
 }
 
 export interface SoftrUser { rec: string; name: string; email: string; client: string; clientActive: boolean; lastSeen: string; hq: 'none' | 'client' | 'other' | 'pending'; hqId: number | null }

@@ -614,6 +614,50 @@ CREATE TABLE IF NOT EXISTS hq_portal_writes (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_portal_writes_at ON hq_portal_writes (created_at DESC);
+-- Portal email codes (2026-11-30): a portal sign-up proves its email with a 6-digit code (sent through
+-- Close from Dulcy's mailbox) before it can link itself; "Forgot password" uses a code too. Only the
+-- code's sha256 is kept; 10 minutes, 5 tries, a new code ends the older one.
+ALTER TABLE hq_users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS hq_portal_codes (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  purpose     TEXT NOT NULL,                    -- 'verify' | 'reset'
+  code_hash   TEXT NOT NULL,
+  sent        BOOLEAN NOT NULL DEFAULT false,
+  tries       INT NOT NULL DEFAULT 0,
+  expires_at  TIMESTAMPTZ NOT NULL,
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_portal_codes_user ON hq_portal_codes (user_id, purpose, created_at DESC);
+-- Who opened Access & logins (credentials), and when: one row per view (no values).
+CREATE TABLE IF NOT EXISTS hq_portal_views (
+  id          BIGSERIAL PRIMARY KEY,
+  user_id     INT REFERENCES hq_users(id) ON DELETE SET NULL,
+  user_email  TEXT NOT NULL,
+  client_rec  TEXT NOT NULL,
+  what        TEXT NOT NULL,
+  ip          TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_portal_views_at ON hq_portal_views (created_at DESC);
+-- Documents a client uploads from the portal (2026-11-30): kept per client (main Workspace IDs record),
+-- bytes on the HQ server (HQ_CHAT_FILES_DIR/client-docs), never deleted by HQ. pub_key = the portal's handle.
+CREATE TABLE IF NOT EXISTS hq_client_docs (
+  id           BIGSERIAL PRIMARY KEY,
+  client_rec   TEXT NOT NULL,
+  user_id      INT REFERENCES hq_users(id) ON DELETE SET NULL,
+  uploader     TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  mime         TEXT NOT NULL,                 -- from the content sniff, never from the browser
+  kind         TEXT NOT NULL,
+  size         INTEGER NOT NULL,
+  sha256       TEXT NOT NULL,
+  storage_key  TEXT NOT NULL UNIQUE,
+  pub_key      TEXT NOT NULL UNIQUE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_client_docs_client ON hq_client_docs (client_rec, id DESC);
 
 -- Batch 4b (2026-11-27): chat like Slack. Several chats per agent; HQ opens the one you had open
 -- last (opened_at); old chats can be archived (hidden, restorable). Additive and idempotent: every

@@ -21,6 +21,16 @@ export default function Users({ user }: { user: User }) {
     setError('');
     try { await api(`/users/${u.id}/${action}`, { body }); load(); return true; } catch (e) { setError((e as Error).message); return false; }
   };
+  // Link a held portal request; the person is also added to Airtable Portal Users (campaign-review emails).
+  const link = async (u: HqUserRow, clientRec: string) => {
+    setError('');
+    try {
+      const r = await api<{ portalUsers?: string }>(`/users/${u.id}/link`, { body: { clientRec } });
+      load();
+      if (r.portalUsers === 'failed' || r.portalUsers === 'off') setError(`${u.name || u.email} is linked, but could not be added to Airtable Portal Users: add them there so campaign-review emails reach them.`);
+      return true;
+    } catch (e) { setError((e as Error).message); return false; }
+  };
   const right = (
     <>
       <Button icon="bell" onClick={() => go('notifications')} title="Phone notifications for you and your team">Notifications</Button>
@@ -48,8 +58,8 @@ export default function Users({ user }: { user: User }) {
       <section className="mb-6">
         <SectionHeader title={`Client portal requests · ${portalReqs.length}`} icon="briefcase" />
         {portalReqs.length ? (
-          <div className="grid gap-3 md:grid-cols-2">{portalReqs.map((u) => <PortalRequest key={u.id} u={u} act={act} />)}</div>
-        ) : <Card className="p-0"><Empty icon="check" tone="good" title="No client portal requests" sub="People who create an account on the client portal wait here until you link them to their company." /></Card>}
+          <div className="grid gap-3 md:grid-cols-2">{portalReqs.map((u) => <PortalRequest key={u.id} u={u} act={act} link={link} />)}</div>
+        ) : <Card className="p-0"><Empty icon="check" tone="good" title="No client portal requests" sub="Sign-ups link themselves when their email is a known client contact or company domain. Only the ones that could not be matched wait here." /></Card>}
       </section>
 
       <section className="mb-6">
@@ -131,7 +141,7 @@ function Request({ u, act }: { u: HqUserRow; act: (u: HqUserRow, a: string, b?: 
 }
 
 /** A client portal sign-up: link it to its company (Airtable Portal Users suggests one), or deny it. */
-function PortalRequest({ u, act }: { u: HqUserRow; act: (u: HqUserRow, a: string, b?: Record<string, unknown>) => Promise<boolean> }) {
+function PortalRequest({ u, act, link }: { u: HqUserRow; act: (u: HqUserRow, a: string, b?: Record<string, unknown>) => Promise<boolean>; link: (u: HqUserRow, clientRec: string) => Promise<boolean> }) {
   const [clients, setClients] = useState<Client[] | null>(null);
   const [rec, setRec] = useState(u.suggest?.id ?? '');
   const [busy, setBusy] = useState(false);
@@ -161,7 +171,7 @@ function PortalRequest({ u, act }: { u: HqUserRow; act: (u: HqUserRow, a: string
       )}
       <div className="mt-4 grid grid-cols-2 gap-2">
         <Button tone="danger" icon="x" disabled={busy} onClick={() => void run('deny')}>Deny</Button>
-        <Button tone="accent" icon="check" disabled={busy || !rec} onClick={() => void run('link', { clientRec: rec })}>{u.suggest && rec === u.suggest.id ? <><span className="sm:hidden">Link</span><span className="hidden truncate sm:inline">Link to {u.suggest.name}</span></> : 'Link'}</Button>
+        <Button tone="accent" icon="check" disabled={busy || !rec} onClick={() => { setBusy(true); void link(u, rec).finally(() => setBusy(false)); }}>{u.suggest && rec === u.suggest.id ? <><span className="sm:hidden">Link</span><span className="hidden truncate sm:inline">Link to {u.suggest.name}</span></> : 'Link'}</Button>
       </div>
     </Card>
   );

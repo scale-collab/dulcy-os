@@ -16,6 +16,8 @@ function num(name: string, fallback: number, env: NodeJS.ProcessEnv = process.en
 }
 
 /** Where an instant webhook can come from (POST /hooks/<source>, Alex 2026-11-28: agents start on events, not timers). */
+/** The portal's "Book a call" when PORTAL_MEETING_URL is unset: Dulcy's own "talk with Dulcy" Calendly event (outreach-consultation, the one Echo books Dulcy's calls on; Alex: "use the same link"). */
+export const DEFAULT_PORTAL_MEETING_URL = 'https://calendly.com/dulcymedia/outreach-consultation';
 export const HOOK_SOURCES = ['emailbison', 'n8n', 'make', 'airtable', 'slack', 'fathom', 'close'] as const;
 export type HookSource = (typeof HOOK_SOURCES)[number];
 /** The jobs and loops that now start on events; each keeps a slow backup sweep (<KEY>_BACKUP_EVERY_MIN, default 60 (Alex 2026-11-28: hourly), 0 = off). */
@@ -141,6 +143,14 @@ export interface Config {
   fathomBaseUrl: string;
   /** Close CRM API key (read only, HQ Sales: hottest deals, touches per close). Optional: without it HQ says "Connect Close". */
   closeApiKey?: string;
+  /**
+   * Portal email codes (2026-11-30) go out through Close from Dulcy's connected mailbox: every code email is
+   * logged on ONE Close lead (CLOSE_PORTAL_LEAD_ID, e.g. a lead named "Dulcy portal codes"), so no lead or
+   * contact is made per sign-up. Unset = no codes: portal sign-ups are held for Alex (never auto-linked).
+   */
+  portalCodeLeadId: string;
+  /** The From of code emails: the Close user's connected mailbox (PORTAL_CODE_SENDER, default "Dulcy <scale@dulcy.io>"). */
+  portalCodeSender: string;
   /** Close → Airtable Won sync (sales.won_sync) every WON_SYNC_EVERY_MIN (default 30; 0 = off). Needs CLOSE_API_KEY + AIRTABLE_API_KEY. Dry run unless in LIVE_STAGES. */
   wonSyncEveryMin: number;
   /** Sienna: Monday content ideas (SIENNA_IDEAS_HOUR) and Thursday scripts for Friday (SIENNA_PREP_HOUR), ET. */
@@ -488,6 +498,8 @@ export function loadConfig(env = process.env): Config {
     fathomApiKey: env.FATHOM_API_KEY || undefined,
     fathomBaseUrl: env.FATHOM_BASE_URL || 'https://api.fathom.ai/external/v1',
     closeApiKey: env.CLOSE_API_KEY || undefined,
+    portalCodeLeadId: /^lead_[A-Za-z0-9]+$/.test((env.CLOSE_PORTAL_LEAD_ID ?? '').trim()) ? (env.CLOSE_PORTAL_LEAD_ID ?? '').trim() : '',
+    portalCodeSender: /^[^<>\n]{0,60}<[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>$|^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test((env.PORTAL_CODE_SENDER ?? '').trim()) ? (env.PORTAL_CODE_SENDER ?? '').trim() : 'Dulcy <scale@dulcy.io>',
     wonSyncEveryMin: num('WON_SYNC_EVERY_MIN', 30, env),
     siennaOn: (env.SIENNA || 'off').toLowerCase() === 'on',
     rileyOn: (env.RILEY || 'off').toLowerCase() === 'on',
@@ -584,7 +596,8 @@ export function loadConfig(env = process.env): Config {
     hqWebDir: env.HQ_WEB_DIR || '/app/hq-web',
     portalHost: (env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase(),
     portalPublicUrl: (env.PORTAL_PUBLIC_URL || `https://${(env.PORTAL_HOST || 'portal.dulcy.io').trim().toLowerCase()}`).replace(/\/+$/, ''),
-    portalMeetingUrl: /^https:\/\/[^\s"'<>]+$/.test(env.PORTAL_MEETING_URL ?? '') ? String(env.PORTAL_MEETING_URL) : '',
+    // Unset: Dulcy's own booking link (DEFAULT_PORTAL_MEETING_URL), so "Book a call" never says "coming soon".
+    portalMeetingUrl: /^https:\/\/[^\s"'<>]+$/.test(env.PORTAL_MEETING_URL ?? '') ? String(env.PORTAL_MEETING_URL) : DEFAULT_PORTAL_MEETING_URL,
     hqChatMaxRounds: num('HQ_CHAT_MAX_ROUNDS', 4, env),
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),
     hqChatFilesDir: env.HQ_CHAT_FILES_DIR || '/app/data/chat-files',

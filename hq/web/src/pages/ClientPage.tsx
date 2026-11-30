@@ -10,6 +10,29 @@ import { useLive } from '../live';
 import { TaskProgress } from './AgentWork';
 import { OnboardingPanel } from './OnboardingPanel';
 
+interface ClientDocRow { key: string; name: string; kind: string; size: number; by: string; created: string }
+/** Documents the client uploaded on the portal (kept on the HQ server; the agents read them as client facts). */
+function ClientDocs({ id }: { id: string }) {
+  const [docs, setDocs] = useState<ClientDocRow[] | null>(null);
+  useEffect(() => { api<{ docs: ClientDocRow[] }>(`/clients/${encodeURIComponent(id)}/client-docs`).then((x) => setDocs(x.docs)).catch(() => setDocs([])); }, [id]);
+  if (!docs) return null;
+  return (
+    <Card className="mt-4">
+      <SectionHeader title={`Documents from the client · ${docs.length}`} icon="file" />
+      {docs.length ? (
+        <ul className="divide-y divide-line">
+          {docs.map((d) => (
+            <li key={d.key} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-sm">
+              <a className="min-w-0 font-medium text-accent-ink [overflow-wrap:anywhere] hover:underline" href={`/hq/api/clients/${encodeURIComponent(id)}/client-docs/${d.key}`}>{d.name}</a>
+              <span className="text-xs text-muted">{d.by} · {timeAgo(d.created)} · {(d.size / 1024 / 1024).toFixed(1)} MB</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-muted">Nothing uploaded yet. Clients upload on the portal: Account → Documents.</p>}
+    </Card>
+  );
+}
+
 interface Detail {
   client: Client;
   activity: { id: string; event: string; when: string; agent: string; type: string; details: string }[];
@@ -91,6 +114,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
         <section className="mt-6">
           <SectionHeader title="Onboarding" icon="list" right={<span className="text-xs text-muted">Atlas · read from Airtable, Close and EmailBison</span>} />
           <OnboardingPanel wsRec={id} data={d.onboardingChecklist ?? null} owner={owner} reload={load} />
+          <ClientDocs id={id} />
         </section>
       )}
       <section className="mt-6">
