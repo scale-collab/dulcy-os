@@ -9,6 +9,10 @@ Tick each one after Alex (or Claude) has seen it work live. "Live" = deployed an
 - [ ] Chat: 🎤 dictate (up to 5 min after DICTATE_MAX_SECONDS=300)
 - [ ] Chat: files both ways (tested ✅ 11/30)
 - [ ] Chat: agents find anything (campaign 607 by id; then the general lookup build)
+- [x] Gmail connected in HQ ✅ (Alex 11/30)
+- [ ] Chat: ask Cole about an email in your Gmail → he finds it
+- [ ] Chat: Cole drafts a reply → card → tap Send → it arrives (Gmail thread / Close)
+- [ ] Chat: agents look up any Airtable record / EmailBison campaign by name or id
 - [ ] Agents message Alex in chat with one push (Echo/Cole replies, Riley errors)
 - [ ] Riley reports n8n errors in chat → then switch off the n8n error emails
 - [ ] Josh: Inbox → "Turn on desktop alerts" → a new reply shows a desktop notification
