@@ -20,7 +20,17 @@ export function setViewAsMember(on: boolean, who?: ViewAsWho) {
 /** Start or stop it, then reload so every screen reads as that role. */
 export function switchViewAsMember(on: boolean, who?: ViewAsWho) { setViewAsMember(on, who); window.location.hash = on ? '#/today' : '#/users'; window.location.reload(); }
 
+/** Calls in flight (the client portal's slim top progress bar listens, 2026-11-30). */
+let inFlight = 0;
+const busyListeners = new Set<(n: number) => void>();
+export function onApiBusy(f: (n: number) => void): () => void { busyListeners.add(f); f(inFlight); return () => { busyListeners.delete(f); }; }
+const busy = (d: number) => { inFlight = Math.max(0, inFlight + d); for (const f of busyListeners) f(inFlight); };
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  busy(1);
+  try { return await apiCall<T>(path, opts); } finally { busy(-1); }
+}
+async function apiCall<T>(path: string, opts: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(`/hq/api${path}`, {
     method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
     credentials: 'same-origin',
