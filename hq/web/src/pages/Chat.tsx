@@ -13,6 +13,8 @@ import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, tim
 import { afterReply, parseChatHash, typingIn, type ChatView, type PendingAsk } from './chatState';
 import { TalkButton } from './VoiceMode';
 import { useChatPresence } from '../presence';
+// Talk about a card in chat (Alex 2026-11-30): the card the agent showed or agreed, with Approve / Request changes / Reject (owner only).
+import { cardsOf, ChatCard } from './chatCard';
 
 const AGENTS = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
 const ROLE: Record<string, string> = { Ada: 'COO', Atlas: 'Clients + campaigns', Scribe: 'Copy and offers', Scout: 'Lead lists', Echo: 'Inbox', Riley: 'Automation', Cole: 'Sales', Ledger: 'Money', Sienna: 'Content' };
@@ -305,7 +307,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
             </div>
           )}
           {thread?.parentId && <button onClick={() => go(`chat/Ada/${thread.parentId}`)} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent-ink"><Icon name="arrowLeft" size={15} />Back to Ada's chat</button>}
-          {thread?.messages.map((m) => <Bubble key={m.id} m={m} mine={m.role === 'user' && !readOnly} />)}
+          {thread?.messages.map((m) => <Bubble key={m.id} m={m} mine={m.role === 'user' && !readOnly} owner={owner} />)}
           {typing && pending && !(thread?.messages.at(-1)?.role === 'user' && thread.messages.at(-1)?.text === pending.text) && <Bubble m={{ id: -1, role: 'user', author: user.name, text: pending.text, sources: [], tools: [], created: new Date().toISOString(), files: pendingFiles }} mine />}
           {typing && (
             <div className="flex items-end gap-2.5 anim-fade">
@@ -393,8 +395,9 @@ function ThreadLinks({ threads, active, onPick, prefix, onArchive, onRestore }: 
   );
 }
 
-function Bubble({ m, mine }: { m: ChatMessage; mine: boolean }) {
+function Bubble({ m, mine, owner = false }: { m: ChatMessage; mine: boolean; owner?: boolean }) {
   const asks = m.tools.filter((t) => t.name === 'ask_agent' && t.threadId);
+  const cards = owner ? cardsOf(m.tools) : [];
   if (mine) {
     return (
       <div className="flex flex-col items-end anim-fade">
@@ -416,6 +419,7 @@ function Bubble({ m, mine }: { m: ChatMessage; mine: boolean }) {
           <Markdown text={m.text} />
         </div>
         <MessageFiles files={m.files} />
+        {cards.map((rec) => <ChatCard key={rec} rec={rec} />)}
         {asks.map((t, i) => <AskThread key={i} agent={String(t.input?.agent ?? '')} threadId={t.threadId!} />)}
         {m.sources.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">

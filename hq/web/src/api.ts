@@ -47,6 +47,15 @@ export interface Decision {
   placeholders?: string[];
   /** Alex's Request changes notes on this card (round 6), oldest first. */
   feedback?: DecisionFeedback[];
+  /** Talk about a card in chat (2026-11-30, owner only): the newest "Agreed:" line and the chat it came from. */
+  agreed?: DecisionAgreed | null;
+}
+export interface DecisionAgreed { text: string; at: string; agent: string; threadId: number | null; versions: number }
+/** GET /chat/cards/<rec> (owner only): a Decision card as the chat shows it, with its Agreed line. */
+export interface ChatCardView {
+  card: { id: string; title: string; agent: string; client: string; pile: Pile; status: string; pending: boolean; action: string; isReply: boolean; issue: string; fix: string };
+  agreed: DecisionAgreed | null;
+  chats: { threadId: number; agent: string }[];
 }
 export interface DecisionFeedback { text: string; by: string; at: string; routed: string; note: string }
 export interface Task { id: string; name: string; client: string; stage: string; due: string; priority: string; status: string; notes: string; clientFacing: boolean; overdue: boolean; box: Box; stale: boolean }
@@ -107,7 +116,7 @@ export type TaskProgressView =
   | { mode: 'stage'; stage: AgentTaskStatus; filled: number; of: number; text: string };
 /** "Usually ~2 h · expected by 4:30 PM ET", "No estimate yet", "Taking longer than usual (usually ~2 h)", "Done in 1 h 20 m". */
 export interface TaskEta { text: string; tone: 'muted' | 'warn' | 'good'; late: boolean; medianMs: number | null; samples: number; basis: 'kind' | 'agent' | null; expectedAt: string | null }
-export interface ChatMessage { id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number }[]; created: string; files?: ChatFile[] }
+export interface ChatMessage { id: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: any; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[] }
 /** A file on a chat message (Alex 2026-11-29): 'in' = Alex attached it, 'out' = the agent sent it. Owner only. */
 export interface ChatFile { id: number; name: string; mime: string; kind: 'image' | 'pdf' | 'docx' | 'xlsx' | 'csv' | 'txt' | 'md'; size: number; direction: 'in' | 'out'; uploader: string; created: string }
 export interface ChatFileLimits { maxBytes: number; perMessage: number; extensions: string[] }
