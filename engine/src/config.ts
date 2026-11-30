@@ -414,6 +414,14 @@ export interface Config {
   voiceMaxSeconds: number;
   voiceTurnsPerHour: number;
   /**
+   * Dictation in HQ Chat (Alex 2026-11-30: "a microphone that is for dictating"): speak, the words land in
+   * the message box (not sent). Needs only OPENAI_API_KEY (not VOICE=on). DICTATE=off hides it.
+   * DICTATE_MAX_SECONDS (default 120, 10-300) per clip; DICTATE_PER_HOUR (default 60) clips per person.
+   */
+  dictateOn: boolean;
+  dictateMaxSeconds: number;
+  dictatePerHour: number;
+  /**
    * Urgent phone calls (Alex 2026-11-29): the engine calls (and then texts) ONE number, Alex's mobile, from the
    * Twilio number. Off unless URGENT_CALLS=on and every Twilio value is set and valid (hq/urgentQueue.ts
    * urgentState). Never logged, never returned by an API, never in a commit: they live in the server .env only.
@@ -678,6 +686,9 @@ export function loadConfig(env = process.env): Config {
       .filter((x) => x.length === 2 && /^[A-Za-z]+$/.test(x[0]) && /^[a-z_]+$/i.test(x[1])).map(([a, v]) => [a[0].toUpperCase() + a.slice(1).toLowerCase(), v.toLowerCase()])),
     voiceMaxSeconds: Math.max(5, Math.min(60, num('VOICE_MAX_SECONDS', 60, env))),
     voiceTurnsPerHour: Math.max(1, Math.min(600, num('VOICE_TURNS_PER_HOUR', 60, env))),
+    dictateOn: (env.DICTATE || 'on').trim().toLowerCase() !== 'off',
+    dictateMaxSeconds: Math.max(10, Math.min(300, num('DICTATE_MAX_SECONDS', 120, env))),
+    dictatePerHour: Math.max(1, Math.min(600, num('DICTATE_PER_HOUR', 60, env))),
     urgentCallsOn: (env.URGENT_CALLS || 'off').trim().toLowerCase() === 'on',
     twilioAccountSid: (env.TWILIO_ACCOUNT_SID ?? '').trim() || undefined,
     twilioAuthToken: (env.TWILIO_AUTH_TOKEN ?? '').trim() || undefined,
