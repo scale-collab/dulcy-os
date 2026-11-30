@@ -1549,3 +1549,36 @@ CREATE TABLE IF NOT EXISTS hq_chat_reactions (
 );
 ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS reply_to BIGINT REFERENCES hq_chat_messages(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS hq_chat_messages_reply_to ON hq_chat_messages (reply_to, id) WHERE reply_to IS NOT NULL;
+-- Inbox stats are real and instant (Alex 2026-11-30: "that's so not true… is this real or not filtered in properly?").
+-- hq/statsWarm.ts precomputes every 5 minutes; the page reads the snapshot (no Airtable or EmailBison call per load).
+--   hq_stats_convs: the Emails fields the stats need, one row per conversation of the last 120 days (a small mirror
+--     of those columns only, synced by Last Modified; Airtable stays the source of truth).
+--   hq_reply_threads: each conversation's real message times from EmailBison (conversation-thread): the prospect's
+--     messages and ours (sent from HQ or typed in EmailBison), read again only when the row changes (sig).
+--   hq_stats_snapshots: the computed numbers per period and client (stats:<days>:<client>, emails:<days>:<client>).
+CREATE TABLE IF NOT EXISTS hq_stats_convs (
+  record_id   TEXT PRIMARY KEY,
+  fields      JSONB NOT NULL,
+  latest_at   TIMESTAMPTZ,
+  synced_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS hq_reply_threads (
+  email_record TEXT PRIMARY KEY,
+  workspace    INT,
+  reply_id     BIGINT,
+  sig          TEXT NOT NULL DEFAULT '',
+  prospect_at  TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
+  ours_at      TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
+  error        TEXT,
+  fetched_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS hq_stats_snapshots (
+  snap_key     TEXT PRIMARY KEY,
+  data         JSONB NOT NULL,
+  computed_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS hq_stats_state (
+  k   TEXT PRIMARY KEY,
+  v   TEXT NOT NULL,
+  at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

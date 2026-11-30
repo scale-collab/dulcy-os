@@ -25,7 +25,9 @@ import { cancelDraft, sendDraft, sendView } from './chatSend.js';
 import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
 import { actOnMyTask, myTasks } from './myTasks.js';
-import { inboxEmailsPer, inboxStats } from './inboxStats.js';
+import { inboxEmailsPer, inboxStats, parseClient, parsePeriod, type EmailsPer, type InboxStats } from './inboxStats.js';
+import { readSnapshot, snapKey, startStatsWarm, threadFetchFrom, warmStats, type WarmDeps } from './statsWarm.js';
+import type { ThreadFetch } from './replyThreads.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readReplies, readThread, suggestQuestions, type ChatModel } from './chat.js';
 import { toggleReaction } from './chatReact.js';
@@ -122,6 +124,8 @@ export interface HqDeps {
   sheets?: Pick<SheetsClient, 'tab'> & Partial<Pick<SheetsClient, 'writeRanges' | 'batchUpdate' | 'meta'>>; xero?: Pick<XeroClient, 'get' | 'pages'>;
   /** Round 4: EmailBison workspace totals for a custom range (fake in tests). */
   bisonStats?: BisonStatsFn;
+  /** Inbox → Stats: one conversation's EmailBison thread (fake in tests; default: the server's key, read only). */
+  bisonThread?: ThreadFetch;
   // Batch 4a: Sales insights deps (Close, calendar; fakes in tests).
   sales?: SalesDeps;
   /** Phone notifications: the push sender (tests pass a fake; nothing goes out from tests). */
@@ -313,6 +317,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   if (at && (deps.todayRefresh ?? !deps.at)) todayView.startRefresher(cfg.todayRefreshMin * 60_000);
   // The portal never waits long on Airtable (2026-11-30): an active client's tables are re-read in the background.
   if (at && (deps.todayRefresh ?? !deps.at)) startPortalWarm(at, cfg.portalWarmMin * 60_000);
+  // Inbox → Stats (2026-11-30): computed every 5 minutes into Postgres; the page reads the copy (statsWarm.ts).
+  const statsDeps = (): WarmDeps => ({ db, at: needAt(), bisonStats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), thread: deps.bisonThread ?? (cfg.emailBisonKeys[cfg.bounceCheckKey] ? threadFetchFrom(cfg) : undefined) });
+  if (at && (deps.todayRefresh ?? !deps.at)) startStatsWarm(statsDeps());
 
   return async function handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
     const host = hostOf(req);
@@ -883,15 +890,25 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         return true;
       }
       // Inbox → Stats (Alex 2026-11-30): reply numbers for 7 / 30 / 90 days, all clients or one. Read only; owner and members.
+      // 2026-11-30: computed every 5 minutes in the background (statsWarm.ts); the page reads that copy. Refresh (or no
+      // copy yet) waits for one run.
       if (p === '/hq/api/inbox/stats' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await inboxStats(needAt(), db, { period: sp.get('period'), client: sp.get('client'), refresh: sp.get('refresh') === '1' }));
+        const period = parsePeriod(sp.get('period')), client = parseClient(sp.get('client'));
+        const refresh = sp.get('refresh') === '1';
+        let snap = refresh ? null : await readSnapshot<InboxStats>(db, snapKey('stats', period, client));
+        if (!snap) { await warmStats(statsDeps(), { refresh, emails: false }); snap = await readSnapshot<InboxStats>(db, snapKey('stats', period, client)); }
+        json(res, 200, snap ?? await inboxStats(needAt(), db, { period: String(period), client, refresh }));
         return true;
       }
       // Emails sent per interested lead / per meeting (EmailBison stats for the same days, read only): its own call, it is slower.
       if (p === '/hq/api/inbox/stats/emails' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await inboxEmailsPer(needAt(), db, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), { period: sp.get('period'), client: sp.get('client'), refresh: sp.get('refresh') === '1' }));
+        const period = parsePeriod(sp.get('period')), client = parseClient(sp.get('client'));
+        const refresh = sp.get('refresh') === '1';
+        let snap = refresh ? null : await readSnapshot<EmailsPer>(db, snapKey('emails', period, client));
+        if (!snap) { await warmStats(statsDeps(), { refresh, emails: true }); snap = await readSnapshot<EmailsPer>(db, snapKey('emails', period, client)); }
+        json(res, 200, snap ?? await inboxEmailsPer(needAt(), db, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), { period: String(period), client, refresh }));
         return true;
       }
       // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.
