@@ -1,18 +1,22 @@
 // Tab 1, Home: "How it's going" in one scroll (v3, 2026-11-26). One read: /portal/home.
 // Round 1 (Alex's walkthrough, 2026-11-30): HQ's greeting ("Good morning, Pat."), a "Needs your review" card on
 // top when a campaign waits for the client's approval, "Next meeting with Dulcy", and a period picker on the numbers.
-//   "Is it working?" + the last 30 days against the 30 before, per active channel (a small switch
-//   when more than one is on; an off channel is not shown) · the next call with us + Book a call ·
-//   "Needs you" (tasks to mark done, campaigns to review, call feedback due, the onboarding form) ·
-//   the active campaigns (tap: the campaign page with numbers, copy and the review form).
+// Round 2 (Alex's voice memo, 2026-11-30):
+//   - Getting started on top while the client is new (until the first campaign is live), with the progress and next step;
+//   - the results card: one compact row of channel pills (only the channels the client has; none with one) and the
+//     period as a small pill on the same row;
+//   - "Next meeting with Dulcy" shows both kinds of call (Talk with Alexander, Sales training), each with its own Book;
+//     on a computer it heads the right column, on the phone it comes right after the results;
+//   - "Needs you": one short line per item (details on tap); tasks keep Mark done;
+//   - "Your inboxes" (send.dulcy.io) is one tap from Home (and in the header).
 import { useState, type ReactNode } from 'react';
 import { dayAndDate, greeting } from '../dates';
 import { api } from '../api';
-import { Button, Card, cx, ErrorBox, go, Icon, Markdown, Pill, SectionHeader, StatusDot } from '../ui';
+import { Button, Card, cx, ErrorBox, go, Icon, Markdown, Pill, Progress, SectionHeader, StatusDot } from '../ui';
 import { StatePill } from './Results';
-import { Files, niceDate, num, Page, Segmented, Updated, useLoad } from './kit';
-import { DEFAULT_PERIOD, PeriodBody, PeriodPicker, usePeriod, type PeriodChoice } from './Periods';
-import type { Home as HomeT, Session, Task, Win } from './types';
+import { Files, niceDate, num, Page, Updated, useLoad, useReadOnly } from './kit';
+import { DEFAULT_PERIOD, PeriodBody, PeriodExtra, PeriodPill, usePeriod, type PeriodChoice } from './Periods';
+import type { Home as HomeT, NextMeeting, PathwayT, Session, Task, Win } from './types';
 
 type Ch = 'email' | 'linkedin' | 'ai' | 'mail';
 const CH_LABEL: Record<Ch, string> = { email: 'Email', linkedin: 'LinkedIn', ai: 'AI caller', mail: 'Direct mail' };
@@ -22,23 +26,47 @@ export function Home({ session, onChanged }: { session: Session; onChanged: () =
   // HQ Today's greeting (dates.ts greeting(), the viewer's local time) with the first name.
   const first = (session.user.name || '').trim().split(/\s+/)[0];
   return (
-    <Page title={first ? `${greeting()}, ${first}.` : `${greeting()}.`} kicker={dayAndDate()} sub="Here's how it's going." state={s} kind="today">
+    <Page title={first ? `${greeting()}, ${first}.` : `${greeting()}.`} kicker={dayAndDate()} sub="Here's how it's going." state={s} kind="today" loading="Loading your numbers…">
       {(d) => (
         <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+          {d.pathway?.onHome && <div className="order-0 lg:col-span-2"><GettingStarted p={d.pathway} /></div>}
           {d.needs.review.length > 0 && <div className="order-0 lg:col-span-2"><NeedsReview items={d.needs.review} /></div>}
-          {/* Phone: one column in the order results, our next call, needs you, campaigns. Computer: results and campaigns left, needs you and our next call right. */}
+          {/* Phone: results, meetings with Dulcy, needs you, your inboxes, campaigns. Computer: results and campaigns left; meetings, needs you and the inboxes right. */}
           <div className="contents lg:flex lg:flex-col lg:gap-5">
             <div className="order-1 lg:order-none"><Results d={d} /></div>
-            <div className="order-4 lg:order-none"><ActiveCampaigns d={d} /></div>
+            <div className="order-5 lg:order-none"><ActiveCampaigns d={d} /></div>
           </div>
           <div className="contents lg:flex lg:flex-col lg:gap-5">
+            <div className="order-2 lg:order-none"><Meetings d={d} session={session} /></div>
             <div className="order-3 lg:order-none"><NeedsYou d={d} reload={() => { s.load(); onChanged(); }} /></div>
-            <div className="order-2 lg:order-none"><NextCall d={d} session={session} /></div>
+            {session.go.esp && <div className="order-4 lg:order-none"><Inboxes href={session.go.esp} /></div>}
           </div>
-          <div className="order-5 lg:col-span-2"><Updated at={d.readAt} /></div>
+          <div className="order-6 lg:col-span-2"><Updated at={d.readAt} /></div>
         </div>
       )}
     </Page>
+  );
+}
+
+/* ---------- Getting started (round 2: on Home while the client is new) ---------- */
+function GettingStarted({ p }: { p: PathwayT }) {
+  return (
+    <Card className="border-accent/40">
+      <div className="flex items-center gap-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name="flag" size={19} /></span>
+        <h2 className="min-w-0 flex-1 text-lg font-bold tracking-tight text-fg">Getting started</h2>
+        <button onClick={() => go('account/pathway')} className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">All steps<Icon name="chevronRight" size={15} /></button>
+      </div>
+      {p.next && <p className="mt-2 text-[15px] text-fg-2">Next: <span className="font-semibold text-fg">{p.next}</span></p>}
+      <Progress done={p.done} total={p.steps.length} className="mt-4" />
+      <ol className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
+        {p.steps.map((x) => (
+          <li key={x.step} className={cx('flex items-center gap-1.5 text-sm', x.done ? 'text-fg' : 'text-muted')}>
+            <span className={cx('grid h-4 w-4 place-items-center rounded-full', x.done ? 'bg-accent text-accent-fg' : 'border border-line-strong')}>{x.done && <Icon name="check" size={11} strokeWidth={3} />}</span>{x.step}
+          </li>
+        ))}
+      </ol>
+    </Card>
   );
 }
 
@@ -52,14 +80,26 @@ function Results({ d }: { d: HomeT }) {
   const [period, setPeriod] = useState<PeriodChoice>(DEFAULT_PERIOD);
   const ps = usePeriod(period, cur === 'linkedin' ? 'linkedin' : cur === 'ai' ? 'ai' : 'email');
   const custom = period.p !== 'last30' && cur !== 'mail' && !!cur;
+  const showPeriod = on.length > 0 && cur !== 'mail';
   return (
     <Card className="relative overflow-hidden border-accent/30 bg-gradient-to-br from-accent-soft via-surface to-surface p-5 sm:p-7">
       <div className="text-xs font-semibold uppercase tracking-[0.08em] text-accent-ink">Is it working?</div>
       <p className="mt-2 text-xl font-bold leading-snug tracking-tight text-fg sm:text-2xl">{d.verdict}</p>
-      {on.length > 1 && (
-        <div className="mt-5"><Segmented label="Channel" value={cur} onChange={setCh} options={on.map((k) => [k, CH_LABEL[k]] as const)} /></div>
+      {(on.length > 1 || showPeriod) && (
+        // Round 2: one compact row: channel pills sized to their text (only when there are two or more), the period pill.
+        <div className="mt-5 flex items-center gap-2">
+          {on.length > 1 && (
+            <div role="radiogroup" aria-label="Channel" className="no-scrollbar flex min-w-0 gap-1.5 overflow-x-auto">
+              {on.map((k) => (
+                <button key={k} role="radio" aria-checked={cur === k} onClick={() => setCh(k)}
+                  className={cx('min-h-9 shrink-0 whitespace-nowrap rounded-full border px-3 text-sm font-semibold transition sm:px-3.5', cur === k ? 'border-accent bg-accent text-accent-fg shadow-card' : 'border-line-strong bg-surface text-fg-2 hover:bg-hover')}>{CH_LABEL[k]}</button>
+              ))}
+            </div>
+          )}
+          {showPeriod && <div className={cx(on.length > 1 && 'ml-auto')}><PeriodPill value={period} onChange={setPeriod} /></div>}
+        </div>
       )}
-      {on.length > 0 && cur !== 'mail' && <div className="mt-4"><PeriodPicker value={period} onChange={setPeriod} /></div>}
+      {showPeriod && <PeriodExtra value={period} onChange={setPeriod} />}
       <div className="mt-5">
         {custom && cur === 'email' && r.email && (
           <>
@@ -130,29 +170,53 @@ const More = ({ onClick, children }: { onClick: () => void; children: ReactNode 
   <button onClick={onClick} className="-mx-2 mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">{children}<Icon name="arrowRight" size={15} /></button>
 );
 
-/* ---------- Next meeting with Dulcy (round 1: was "Your next call with us") ---------- */
+/* ---------- Next meeting with Dulcy (round 2: both kinds of call, each with its own Book) ---------- */
 /** "Thu, Dec 3 · 2:00 PM" (the time only when the meeting record has one). */
 export function meetingWhen(n: { day: string; at?: string }) {
   const day = niceDate(n.day, { weekday: true });
   const t = n.at ? new Date(n.at) : null;
   return t && Number.isFinite(t.getTime()) ? `${day} · ${t.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : day;
 }
-function NextCall({ d, session }: { d: HomeT; session: Session }) {
-  const url = session.go.meeting;
-  const book = url
-    ? <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-accent px-4 text-[15px] font-semibold text-accent-fg shadow-card hover:bg-accent-hover sm:flex-none"><Icon name="calendar" size={17} />Book a call</a>
-    : <Button tone="accent" icon="calendar" onClick={() => go('schedule')} className="flex-1 sm:flex-none">Book a call</Button>;
+const BookLink = ({ href, label }: { href: string; label: string }) => (
+  <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label}
+    className="inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-3.5 text-sm font-semibold text-accent-fg shadow-card hover:bg-accent-hover"><Icon name="calendar" size={15} />Book</a>
+);
+function MeetingRow({ title, m, href, book }: { title: string; m: NextMeeting; href?: string; book: string }) {
+  return (
+    <li className="flex items-center gap-3 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-medium text-muted">{title}</div>
+        {m ? <div className="text-[16px] font-semibold text-fg">{meetingWhen(m)}</div> : <div className="text-[15px] text-fg-2">Not booked yet</div>}
+      </div>
+      {!m && href && <BookLink href={href} label={book} />}
+    </li>
+  );
+}
+function Meetings({ d, session }: { d: HomeT; session: Session }) {
+  const m = d.meetings ?? { call: d.next, training: null, other: null };
   return (
     <Card>
       <SectionHeader title="Next meeting with Dulcy" icon="calendar" />
-      {d.next
-        ? <div><div className="text-lg font-semibold text-fg">{meetingWhen(d.next)}</div><div className="text-sm text-muted [overflow-wrap:anywhere]">{d.next.title}</div></div>
-        : <div className="text-[15px] text-muted">Nothing booked yet.</div>}
-      <div className="mt-4 flex flex-wrap gap-2">
-        {!d.next && book}
-        <Button icon="history" onClick={() => go('our-meetings')} className="flex-1 sm:flex-none">Past calls</Button>
-      </div>
+      <ul className="-my-2 divide-y divide-line">
+        {m.other && (
+          <li className="py-3"><div className="text-sm font-medium text-muted">Next meeting</div><div className="text-[16px] font-semibold text-fg">{meetingWhen(m.other)}</div><div className="text-sm text-muted [overflow-wrap:anywhere]">{m.other.title}</div></li>
+        )}
+        <MeetingRow title="Call with Alexander" m={m.call} href={session.go.meeting} book="Book a call with Alexander" />
+        <MeetingRow title="Sales training" m={m.training} href={session.go.training} book="Book sales training" />
+      </ul>
+      <button onClick={() => go('our-meetings')} className="-mx-2 mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted hover:bg-hover hover:text-fg"><Icon name="history" size={15} />Past calls, summaries and recordings<Icon name="chevronRight" size={15} /></button>
     </Card>
+  );
+}
+
+/* ---------- Your inboxes (round 2: send.dulcy.io one tap from Home) ---------- */
+function Inboxes({ href }: { href: string }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="flex min-h-14 items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3 shadow-card hover:bg-hover">
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sunken text-fg-2"><Icon name="inbox" size={18} /></span>
+      <span className="min-w-0 flex-1"><span className="block font-semibold text-fg">Your inboxes</span><span className="block text-sm text-muted">Your sending inboxes at send.dulcy.io (its own login)</span></span>
+      <Icon name="external" size={16} className="shrink-0 text-faint" />
+    </a>
   );
 }
 
@@ -181,9 +245,16 @@ function NeedsReview({ items }: { items: { key: string; name: string }[] }) {
   );
 }
 
-/* ---------- Needs you ---------- */
+/* ---------- Needs you (round 2: one short line per item, details on tap) ---------- */
+/** "11/19" (with the year when not this year). */
+export const shortDate = (iso: string) => {
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T12:00:00` : iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: '2-digit' } : {}) });
+};
 function NeedsYou({ d, reload }: { d: HomeT; reload: () => void }) {
   const n = d.needs;
+  const ro = useReadOnly();
   const [busy, setBusy] = useState(''); const [error, setError] = useState(''); const [done, setDone] = useState<string[]>([]);
   const markDone = async (t: Task) => {
     setBusy(t.key); setError('');
@@ -201,35 +272,51 @@ function NeedsYou({ d, reload }: { d: HomeT; reload: () => void }) {
         <div className="flex items-center gap-3 rounded-xl bg-good-soft px-3 py-3 text-[15px] font-medium text-good"><Icon name="check" size={18} strokeWidth={2.4} />Nothing needs you right now.</div>
       ) : (
         <ul className="-mx-1 divide-y divide-line">
-          {n.feedback.map((m) => <Item key={m.key} icon="star" title={`How did the call with ${m.name} go?`} sub={[m.company, `booked ${niceDate(m.bookedOn)}`].filter(Boolean).join(' · ')} action="Tell us" onClick={() => go(`lead/${m.key}/feedback`)} />)}
-          {n.onboarding && <Item icon="file" title="Finish your onboarding form" sub="Your company, offer and ideal clients: we build your campaigns from it." action="Open" onClick={() => go('account/onboarding')} />}
-          {tasks.map((t) => (
-            <li key={t.key} className="px-1 py-3">
-              <div className="flex items-start gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name="list" size={18} /></span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-fg [overflow-wrap:anywhere]">{t.name}</span>{t.stage === 'blocked' && <Pill tone="warn">Blocked</Pill>}</div>
-                  {t.details && <div className="mt-0.5 line-clamp-3 text-sm"><Markdown text={t.details} small /></div>}
-                  <Files files={t.files} />
-                  <Button tone="quiet" icon="check" disabled={busy === t.key} onClick={() => markDone(t)} className="mt-2.5 w-full sm:w-auto">{busy === t.key ? 'Saving…' : 'Mark done'}</Button>
-                </div>
-              </div>
-            </li>
-          ))}
+          {n.feedback.map((m) => <Line key={m.key} icon="star" text={`Call feedback: ${[m.name, m.company].filter(Boolean).join(', ')}`} meta={shortDate(m.bookedOn)} action="Tell us" onClick={() => go(`lead/${m.key}/feedback`)} />)}
+          {n.onboarding && <Line icon="file" text="Finish your onboarding form" meta="" action="Open" onClick={() => go('account/onboarding')} />}
+          {tasks.map((t) => <TaskLine key={t.key} t={t} busy={busy === t.key} disabled={ro} onDone={() => markDone(t)} />)}
         </ul>
       )}
       <button onClick={() => go('tasks')} className="-mx-2 mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted hover:bg-hover hover:text-fg">All tasks, with the finished ones<Icon name="chevronRight" size={15} /></button>
     </Card>
   );
 }
-function Item({ icon, title, sub, action, onClick }: { icon: string; title: string; sub: string; action: string; onClick: () => void }) {
+/** One short line: what, a date, and where the tap goes. */
+function Line({ icon, text, meta, action, onClick }: { icon: string; text: string; meta: string; action: string; onClick: () => void }) {
   return (
     <li>
-      <button onClick={onClick} className="flex w-full items-center gap-3 rounded-xl px-1 py-3 text-left hover:bg-hover">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name={icon} size={18} /></span>
-        <span className="min-w-0 flex-1"><span className="block font-semibold text-fg [overflow-wrap:anywhere]">{title}</span>{sub && <span className="block text-sm text-muted [overflow-wrap:anywhere]">{sub}</span>}</span>
-        <span className="flex shrink-0 items-center gap-0.5 text-sm font-semibold text-accent-ink">{action}<Icon name="chevronRight" size={15} /></span>
+      <button onClick={onClick} className="flex min-h-12 w-full items-center gap-2.5 rounded-xl px-1 py-2 text-left hover:bg-hover">
+        <Icon name={icon} size={16} className="shrink-0 text-accent-ink" />
+        <span className="min-w-0 flex-1 text-[15px] font-medium leading-snug text-fg line-clamp-2">{text}{meta && <span className="tabular font-normal text-muted"> · {meta}</span>}</span>
+        <span className="flex shrink-0 items-center gap-0.5 text-sm font-semibold text-accent-ink"><span className="hidden sm:inline">{action}</span><Icon name="chevronRight" size={15} /></span>
       </button>
+    </li>
+  );
+}
+/** A client task: its name on one line (tap for the details and files) and Mark done. Client Tasks has no due-date field. */
+function TaskLine({ t, busy, disabled, onDone }: { t: Task; busy: boolean; disabled: boolean; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const more = !!t.details || t.files.length > 0;
+  return (
+    <li className="py-2">
+      <div className="flex min-h-10 items-center gap-2 px-1">
+        <button onClick={() => more && setOpen(!open)} aria-expanded={more ? open : undefined} className={cx('flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left', more && 'hover:bg-hover')}>
+          <Icon name="list" size={16} className="shrink-0 text-accent-ink" />
+          <span className="min-w-0 flex-1 text-[15px] font-medium leading-snug text-fg line-clamp-2">Task: {t.name}</span>
+          {t.stage === 'blocked' && <Pill tone="warn">Blocked</Pill>}
+          {more && <Icon name={open ? 'chevronDown' : 'chevronRight'} size={15} className="shrink-0 text-muted" />}
+        </button>
+        <button type="button" aria-label="Mark done" disabled={busy || disabled} onClick={onDone}
+          className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-line-strong bg-surface px-3 text-sm font-semibold text-fg hover:bg-hover disabled:opacity-45">
+          <Icon name="check" size={15} strokeWidth={2.2} />{busy ? 'Saving…' : <><span className="sm:hidden">Done</span><span className="hidden sm:inline">Mark done</span></>}
+        </button>
+      </div>
+      {open && (
+        <div className="ml-7 mt-1 pr-1">
+          {t.details && <div className="text-sm"><Markdown text={t.details} small /></div>}
+          <Files files={t.files} />
+        </div>
+      )}
     </li>
   );
 }
@@ -242,7 +329,8 @@ function ActiveCampaigns({ d }: { d: HomeT }) {
       {!d.campaigns.length ? <Card><p className="text-[15px] text-muted">Your first campaign is being prepared. It shows up here as soon as it is ready for your review.</p></Card> : (
         <Card className="divide-y divide-line p-0">
           {d.campaigns.map((c) => (
-            <button key={c.key} onClick={() => go(`campaign/${c.key}`)} className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-hover sm:px-5">
+            // A campaign waiting for the client opens its review page (Approve / Request changes).
+            <button key={c.key} onClick={() => go(c.state === 'review' ? `campaign/${c.key}/review` : `campaign/${c.key}`)} className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-hover sm:px-5">
               <div className="min-w-0 flex-1">
                 <div className="font-semibold text-fg [overflow-wrap:anywhere]">{c.name}</div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted"><StatePill c={c} />{c.sent > 0 && <span className="tabular">{num(c.booked)} booked · {num(c.interested)} interested · {num(c.sent)} sent</span>}</div>

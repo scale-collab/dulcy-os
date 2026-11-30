@@ -104,7 +104,7 @@ for (const device of [null, 'iPhone 13']) {
     check((await sel.inputValue()) === 'last30', `${L}: the period picker starts at "Last 30 days vs the 30 days before"`);
     check(await page.getByText('compared with the 30 days before').isVisible(), `${L}: the default numbers are unchanged`);
     await sel.selectOption('last7');
-    await page.getByText('Last 7 days', { exact: true }).waitFor({ timeout: 3000 });
+    await page.getByText('Last 7 days', { exact: true }).first().waitFor({ timeout: 3000 });
     await page.getByText('210').waitFor({ timeout: 3000 });
     check(await page.getByText('compared with The 7 days before').isVisible(), `${L}: "Last 7 days · compared with The 7 days before"`);
     check(await page.getByText('Up from 180').isVisible(), `${L}: the change against the period before`);
@@ -161,7 +161,7 @@ for (const device of [null, 'iPhone 13']) {
   await page.getByText('Next meeting with Dulcy').waitFor({ timeout: 5000 });
   const head = (await page.locator('header').first().innerText()).trim();
   check(/^Dulcy\b/.test(head) && !head.includes('×') && !/Dulcy\s+with\s+Dulcy/.test(head), `Dulcy's portal header is just "Dulcy" (${head.split('\n')[0]})`);
-  check(await page.getByText('Nothing booked yet.').isVisible() && await page.getByRole('link', { name: 'Book a call' }).isVisible(), 'no meeting: "Book a call"');
+  check(await page.getByText('Not booked yet').first().isVisible() && await page.getByRole('link', { name: 'Book a call with Alexander' }).isVisible(), 'no meeting: "Book" (round 2: a call with Alexander)');
   check((await page.title()) === 'Dulcy', `the tab title is "Dulcy" (${await page.title()})`);
   await context.close();
 }

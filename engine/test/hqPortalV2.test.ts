@@ -236,7 +236,7 @@ test('two clients never see each other on any portal screen (credentials, tasks,
   assert.deepEqual([ai.active, ai.calls, ai.answered, ai.interested], [true, 40, 12, 3]);
   assert.equal((await portalGet(bolt, 'ai-caller')).body.active, false);
   const pipe = (await portalGet(tw, 'pipeline')).body;
-  assert.deepEqual(pipe.stages.filter((s: any) => s.leads.length).map((s: any) => [s.stage, s.leads.map((l: any) => l.name)]), [['New Interested', ['Hank Handed']], ['Booked Meeting', ['Ann Prospect']], ['Lost', ['Lou Lost']]]);
+  assert.deepEqual(pipe.columns.filter((s: any) => s.leads.length).map((s: any) => [s.key, s.leads.map((l: any) => l.name)]), [['new', ['Hank Handed']], ['booked', ['Ann Prospect']], ['lost', ['Lou Lost']]]);
   const onb = (await portalGet(tw, 'onboarding')).body;
   assert.equal(onb.ready, true);
   assert.equal(onb.fields.find((f: any) => f.key === 'company').value, 'Twenty West Media');
@@ -289,7 +289,8 @@ test('no client can write to another client\'s record: forged and borrowed keys 
   assert.equal(writes.length, 1);
   assert.equal(tables[T.tasks][K.boltTask][TASK.stage], 'New Task');
   // Owners and members cannot write through the portal.
-  assert.equal((await call('POST', `/hq/api/portal/task/${opaque(K.twTask)}/done`, { cookie: owner, body: {} })).status, 403);
+  // Round 2: the owner's portal session is the Dulcy account only (none in this data: 404); never another client's write.
+  assert.equal((await call('POST', `/hq/api/portal/task/${opaque(K.twTask)}/done`, { cookie: owner, body: {} })).status, 404);
 });
 
 test('client writes are exactly the Softr writes, and each is logged (who, when, table, record, fields)', { skip }, async () => {
@@ -325,7 +326,7 @@ test('client writes are exactly the Softr writes, and each is logged (who, when,
   assert.equal(ob.status, 400, 'a bad link is refused');
   const ob2 = await call('POST', '/hq/api/portal/onboarding', { cookie: tw, body: { values: { company: 'Twenty West Media', sell: 'Video ads and UGC', size: '11-20' } } });
   assert.equal(ob2.status, 200, ob2.text);
-  assert.deepEqual(writes.at(-1), { op: 'update', table: T.onboarding, id: ONB_TW, fields: { fld1AjmO7gSRAZTnw: 'Video ads and UGC', fldtq9oNmDpGQJBS6: '11-20' } }, 'only the changed answers');
+  assert.deepEqual(writes.at(-1), { op: 'update', table: T.onboarding, id: ONB_TW, fields: { fld1AjmO7gSRAZTnw: 'Video ads and UGC', fldtq9oNmDpGQJBS6: ['11-20'] } }, 'only the changed answers (a multiple select as a list)');
   const dis = await call('POST', '/hq/api/portal/notifications/dismiss', { cookie: tw, body: {} });
   assert.deepEqual(dis.body, { ok: true, dismissed: 1 });
   assert.deepEqual(writes.at(-1), { op: 'update', table: T.notifications, id: K.twNote, fields: { [NOTE.dismissed]: true } });
@@ -372,7 +373,7 @@ test('v3 Home and Leads are one read each: needs, 30-day results per active chan
   for (const x of ['Twenty West', 'TW ', 'Ann', 'pitch deck', '2000']) assert.ok(!bAll.includes(x), `Bolt's Home has ${x}`);
   for (const x of ['Bolt', 'Bea', 'DPA', '777777']) assert.ok(!twAll.includes(x), `Twenty West's Home has ${x}`);
   // Leads: every row carries what they wrote, whether feedback is due, and the last feedback.
-  const rows = (await portalGet(tw, 'pipeline')).body.stages.flatMap((s: any) => s.leads);
+  const rows = (await portalGet(tw, 'pipeline')).body.columns.flatMap((s: any) => s.leads);
   const ann = rows.find((l: any) => l.name === 'Ann Prospect');
   assert.deepEqual([ann.message, ann.feedbackDue, ann.lastFeedback], ['Yes, Tuesday works.', true, null]);
   assert.equal(rows.find((l: any) => l.name === 'Hank Handed').feedbackDue, false, 'not booked: no feedback due');
@@ -380,11 +381,11 @@ test('v3 Home and Leads are one read each: needs, 30-day results per active chan
   // A call booked for a day still to come stays in the list (and no feedback is due yet).
   tables[EMAILS][rec('EmSoon')] = { [EF.leadName]: 'Sue Soon', [EF.latestReply]: 'Friday works', [EF.latestReplyAt]: ago(2), [EF.leadStatus]: 'Interested', [EF.workspace]: '11', [EF.stage]: 'Booked Meeting', [XF.callBookedAt]: day(4) };
   _resetPortalCache();
-  const soon = (await portalGet(tw, 'pipeline')).body.stages.flatMap((s: any) => s.leads).find((l: any) => l.name === 'Sue Soon');
+  const soon = (await portalGet(tw, 'pipeline')).body.columns.flatMap((s: any) => s.leads).find((l: any) => l.name === 'Sue Soon');
   assert.deepEqual([soon?.stage, soon?.feedbackDue], ['Booked Meeting', false]);
   // Feedback given from the lead page clears it from Needs you and shows on the row at once.
   assert.equal((await call('POST', `/hq/api/portal/lead/${opaque(E.ann)}/feedback`, { cookie: tw, body: { status: 'Qualified', rating: 4 } })).status, 200);
-  const after2 = (await portalGet(tw, 'pipeline')).body.stages.flatMap((s: any) => s.leads).find((l: any) => l.name === 'Ann Prospect');
+  const after2 = (await portalGet(tw, 'pipeline')).body.columns.flatMap((s: any) => s.leads).find((l: any) => l.name === 'Ann Prospect');
   assert.deepEqual([after2.feedbackDue, after2.lastFeedback], [false, { status: 'Qualified', rating: 4 }]);
   const h2 = (await portalGet(tw, 'home')).body;
   assert.deepEqual([h2.needs.feedback.length, h2.needs.count], [0, 2]);
@@ -511,9 +512,14 @@ test('Google on the portal: a verified email matching one active client in Porta
     const unverified = await google('pat@twentywest.com', false);
     assert.match(decodeURIComponent(String(unverified.headers.location)), /error=.*could not be verified/);
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_users WHERE email='pat@twentywest.com'`)).rows[0].n, 0, 'an unverified email gets nothing');
+    // Round 2 (Alex 2026-11-30): the owner signs in on the portal (Dulcy's own account); a member is sent to HQ.
     const alex = await google('alex@dulcy.io');
-    assert.equal(alex.headers.location, `https://${HQ_HOST}/`, 'staff are sent to HQ');
-    assert.equal(sessionOf(alex), '', 'no staff session on the portal host');
+    assert.equal(alex.headers.location, '/', 'the owner lands in the portal');
+    assert.ok(sessionOf(alex), 'an owner session on the portal host');
+    await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
+    const josh = await google('josh@dulcy.io');
+    assert.equal(josh.headers.location, `https://${HQ_HOST}/`, 'members are sent to HQ');
+    assert.equal(sessionOf(josh), '', 'no member session on the portal host');
   } finally { port = saved; g.close(); }
 });
 
@@ -536,9 +542,12 @@ test('the portal host serves only the portal shell and the portal + login APIs; 
     assert.equal(r.status, p === '/health' ? 200 : p.startsWith('/hq/api/') ? 404 : 200, `${p} → ${r.status}`);
     assert.ok(!r.text.includes('alex@dulcy.io') && !/"jobs"|signature/i.test(r.text), `${p} leaks nothing`);
   }
-  // Owner signing in on the portal host: no session there, sent to HQ.
+  // Round 2: the owner signing in on the portal host gets a session there (Dulcy's own account); a member is sent to HQ.
   const ol = await call('POST', '/hq/api/auth/login', { host: PORTAL_HOST, body: { email: 'alex@dulcy.io', password: PW } });
-  assert.deepEqual([ol.status, ol.body.redirect, sessionOf(ol)], [200, `https://${HQ_HOST}/`, '']);
+  assert.deepEqual([ol.status, ol.body.redirect, !!sessionOf(ol)], [200, undefined, true]);
+  await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
+  const ml = await call('POST', '/hq/api/auth/login', { host: PORTAL_HOST, body: { email: 'josh@dulcy.io', password: PW } });
+  assert.deepEqual([ml.status, ml.body.redirect, sessionOf(ml)], [200, `https://${HQ_HOST}/`, '']);
   const cfgR = await call('GET', '/hq/api/auth/config', { host: PORTAL_HOST });
   assert.equal(cfgR.body.portal, true);
   // HQ host: the internal app, and the portal preview at /portal.

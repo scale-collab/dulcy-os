@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { Button, Card, cx, Empty, ErrorBox, go, Icon, Label, Markdown, SectionHeader } from '../ui';
 import { CampaignTable, StatePill } from './Results';
-import { BackTo, Choice, Done, Field, HealthPill, niceDate, num, Page, Segmented, TextArea, Updated, useLoad } from './kit';
+import { BackTo, Choice, Done, Field, HealthPill, niceDate, num, Page, Segmented, TextArea, Updated, useLoad, useReadOnly } from './kit';
 import type { Calendar, CampaignDetail, CampaignGroupRow, CampaignRow } from './types';
 
 export function Campaigns({ view }: { view: 'list' | 'calendar' }) {
@@ -20,7 +20,7 @@ export function Campaigns({ view }: { view: 'list' | 'calendar' }) {
 function CampaignList() {
   const s = useLoad<{ campaigns: CampaignRow[]; groups: CampaignGroupRow[]; readAt: string }>('/portal/campaigns');
   return (
-    <Page title="All campaigns" sub="Every campaign we run for you: what waits for your approval, what is live, what we are preparing, and what is done." state={s} kind="list">
+    <Page title="All campaigns" sub="Every campaign we run for you: what waits for your approval, what is live, what we are preparing, and what is done." state={s} kind="list" loading="Loading your campaigns…">
       {(d) => {
         const groups = d.groups.filter((g) => g.campaigns.length > 0);
         if (!groups.length) return <Card><Empty icon="megaphone" title="Your first campaign is being prepared" sub="It shows up here as soon as it is ready for your review." /></Card>;
@@ -71,17 +71,20 @@ function CampaignGroup({ g }: { g: CampaignGroupRow }) {
 
 export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
   const s = useLoad<CampaignDetail>(`/portal/campaign/${encodeURIComponent(id)}`);
+  // Round 2: the owner viewing another client's portal sees the review, never answers it.
+  const ro = useReadOnly();
   // Approve / Request changes at the top pick the answer in the review form and bring the form into view.
   const [pick, setPick] = useState<{ v: string; n: number }>({ v: '', n: 0 });
   const toReview = (v: string) => { setPick((p) => ({ v, n: p.n + 1 })); window.setTimeout(() => document.getElementById('review')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); };
   return (
     <div>
       <BackTo tab="home" />
-      <Page title={s.d?.name ?? 'Campaign'} kicker={s.d ? <StatePill c={s.d} /> : undefined} state={s} kind="list">
+      <Page title={s.d?.name ?? 'Campaign'} kicker={s.d ? <StatePill c={s.d} /> : undefined} state={s} kind="list" loading="Loading the campaign…">
         {(d) => (
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
             <div className="min-w-0 space-y-6">
-              {d.canReview && (
+              {d.canReview && ro && <Card className="border-accent/50 text-[15px] text-fg-2">This campaign is waiting for the client's approval. Read only: you are viewing their portal.</Card>}
+              {d.canReview && !ro && (
                 <Card className="flex flex-col gap-3 border-accent/50 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1 text-[15px] text-fg-2"><span className="font-semibold text-fg">This campaign is waiting for your approval.</span> Read the plan and the emails, then answer.</div>
                   <div className="flex flex-wrap gap-2">
@@ -132,7 +135,7 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
                   {d.deliverability && <div className="flex items-center justify-between gap-3"><dt className="text-muted">Deliverability</dt><dd><HealthPill h={d.deliverability} /></dd></div>}
                 </dl>
               </Card>
-              {d.canReview ? <ReviewForm d={d} focus={review} pick={pick} /> : d.answer.feedback ? (
+              {d.canReview && !ro ? <ReviewForm d={d} focus={review} pick={pick} /> : d.answer.feedback ? (
                 <Card><SectionHeader title="Your answer" icon="check" /><div className="text-[15px] font-semibold text-fg">{d.answer.feedback}</div>{d.answer.changes && <div className="text-sm text-muted">Change: {d.answer.changes}</div>}{d.answer.comments && <p className="mt-2 whitespace-pre-wrap text-sm text-fg-2">{d.answer.comments}</p>}</Card>
               ) : null}
             </aside>

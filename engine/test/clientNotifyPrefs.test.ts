@@ -124,7 +124,7 @@ beforeEach(async () => {
 
 // ---------- pure ----------
 test('types: all on by default; Airtable Types map to the five settings; System and unknown types are never hidden', () => {
-  assert.deepEqual(DEFAULT_PREFS, { interested: true, meetings: true, campaignReview: true, campaignStatus: true, summary: true });
+  assert.deepEqual(DEFAULT_PREFS, { interested: true, meetings: true, campaignReview: true, campaignStatus: true, summary: true, tasks: true, documents: true, weeklyReport: true });
   assert.deepEqual(normalizePrefs({ interested: false, meetings: 'no', extra: false }), { ...DEFAULT_PREFS, interested: false });
   assert.equal(noteKeyOf('Lead'), 'interested');
   assert.equal(noteKeyOf('Booked Meeting'), 'meetings');
@@ -134,7 +134,9 @@ test('types: all on by default; Airtable Types map to the five settings; System 
   assert.equal(noteKeyOf('Campaign', 'Your campaign is live'), 'campaignStatus');
   assert.equal(noteKeyOf('summary'), 'summary');
   assert.equal(noteKeyOf('System'), null);
-  assert.equal(noteKeyOf('Task'), null);
+  assert.equal(noteKeyOf('Task'), 'tasks');
+  assert.equal(noteKeyOf('Document'), 'documents');
+  assert.equal(noteKeyOf('Weekly Report'), 'weeklyReport');
   assert.deepEqual(parsePrefsChange({ prefs: { meetings: false } }), { change: { meetings: false } });
   assert.ok(parsePrefsChange({ prefs: { meetings: 'off' } }).error);
   assert.ok(parsePrefsChange({ prefs: { fee: false } }).error);
@@ -152,15 +154,15 @@ test('portal: all on by default; a change is saved per client, every login of th
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(onOf(r.body), DEFAULT_PREFS);
   assert.equal(r.body.saved, false);
-  assert.equal(r.body.types.length, 5);
+  assert.equal(r.body.types.length, 8);
   assert.ok(!/\brec[A-Za-z0-9]{14}\b/.test(r.text), 'no Airtable record ID');
   // "Some only want booked meetings": everything else off.
   r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: false, campaignReview: false, campaignStatus: false, summary: false } } });
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(onOf(r.body), { interested: false, meetings: true, campaignReview: false, campaignStatus: false, summary: false });
+  assert.deepEqual(onOf(r.body), { ...DEFAULT_PREFS, interested: false, campaignReview: false, campaignStatus: false, summary: false });
   assert.equal(r.body.airtable, undefined, 'the client is not shown internal sync details');
   // The other login of the same client (its Internal record) sees the same; Bolt still has all on.
-  assert.deepEqual(onOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: gina })).body), { interested: false, meetings: true, campaignReview: false, campaignStatus: false, summary: false });
+  assert.deepEqual(onOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: gina })).body), { ...DEFAULT_PREFS, interested: false, campaignReview: false, campaignStatus: false, summary: false });
   assert.deepEqual(onOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: ben })).body), DEFAULT_PREFS);
   // One row for the client, keyed by its main record, holding both records.
   const rows = (await db.query(`SELECT client_rec, recs, airtable_state FROM client_notify_prefs`)).rows;
@@ -240,9 +242,9 @@ test('HQ client page: owner and members read the same settings; only the owner c
   // A client login cannot reach the HQ route, even for its own client.
   r = await call('GET', `/hq/api/clients/${A1}/notify-prefs`, { cookie: pat });
   assert.equal(r.status, 403);
-  // Staff cannot use the portal route (it is for client logins).
+  // Round 2: the owner on the portal route acts only as the Dulcy account (none in this data: 404), never as this client.
   r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: owner, body: { prefs: { summary: true } } });
-  assert.equal(r.status, 403);
+  assert.equal(r.status, 404);
 });
 
 // ---------- n8n hook ----------

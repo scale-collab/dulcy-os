@@ -14,6 +14,8 @@ export default function Auth({ mode: start, onIn }: { mode: AuthMode; onIn: (u: 
   const [notice, setNotice] = useState(() => query().get('notice') ?? '');
   // An emailed code is expected: to finish a sign-up ('verify') or to set a new password ('reset').
   const [code, setCode] = useState<{ kind: 'verify' | 'reset'; email: string } | null>(null);
+  // Round 2: a sign-up with an email that already has an account goes to Sign in with that email filled in.
+  const [prefill, setPrefill] = useState('');
   useEffect(() => { api<{ google: boolean; portal: boolean; portalUrl?: string }>('/auth/config').then(setCfg).catch(() => undefined); }, []);
   const to = (m: AuthMode) => { setMode(m); setNotice(''); setCode(null); setHash(m); };
   const head: Record<AuthMode, [string, string]> = {
@@ -33,8 +35,8 @@ export default function Auth({ mode: start, onIn }: { mode: AuthMode; onIn: (u: 
         <div className="rounded-2xl border border-line bg-surface p-6 shadow-pop">
           {notice ? <Done title={notice} sub="There is nothing else to do for now." />
             : code ? <CodeForm kind={code.kind} email={code.email} onIn={onIn} onSent={(m) => { setCode(null); setNotice(m); }} />
-            : mode === 'login' ? <SignIn onIn={onIn} google={cfg.google && cfg.portal} onForgot={() => to('forgot')} onVerify={(email) => setCode({ kind: 'verify', email })} />
-              : mode === 'signup' ? (cfg.portal ? <SignUp google={cfg.google} onSent={setNotice} onIn={onIn} onVerify={(email) => setCode({ kind: 'verify', email })} /> : <OnlyOnPortal url={cfg.portalUrl ?? 'https://portal.dulcy.io/'} />)
+            : mode === 'login' ? <SignIn key={prefill} start={prefill} onIn={onIn} google={cfg.google && cfg.portal} onForgot={() => to('forgot')} onVerify={(email) => setCode({ kind: 'verify', email })} />
+              : mode === 'signup' ? (cfg.portal ? <SignUp google={cfg.google} onSent={setNotice} onIn={onIn} onVerify={(email) => setCode({ kind: 'verify', email })} onSignIn={(email) => { setPrefill(email); to('login'); }} onForgot={() => to('forgot')} /> : <OnlyOnPortal url={cfg.portalUrl ?? 'https://portal.dulcy.io/'} />)
                 : mode === 'forgot' ? <Forgot onSent={setNotice} onCode={(email) => setCode({ kind: 'reset', email })} />
                   : <SetPassword onIn={onIn} />}
         </div>
@@ -62,8 +64,8 @@ function GoogleButton({ href, label }: { href: string; label: string }) {
   );
 }
 
-function SignIn({ onIn, google, onForgot, onVerify }: { onIn: (u: User) => void; google: boolean; onForgot: () => void; onVerify: (email: string) => void }) {
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
+function SignIn({ start = '', onIn, google, onForgot, onVerify }: { start?: string; onIn: (u: User) => void; google: boolean; onForgot: () => void; onVerify: (email: string) => void }) {
+  const [email, setEmail] = useState(start); const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false); const [error, setError] = useState(() => query().get('error') ?? '');
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setError('');
@@ -95,9 +97,11 @@ function OnlyOnPortal({ url }: { url: string }) {
   return <p className="text-sm text-fg-2">Client accounts are created on <a className="font-semibold text-accent-ink underline" href={`${url}#/signup`}>{url.replace(/^https:\/\//, '').replace(/\/$/, '')}</a>.</p>;
 }
 
-function SignUp({ google, onSent, onIn, onVerify }: { google: boolean; onSent: (m: string) => void; onIn: (u: User) => void; onVerify: (email: string) => void }) {
+function SignUp({ google, onSent, onIn, onVerify, onSignIn, onForgot }: { google: boolean; onSent: (m: string) => void; onIn: (u: User) => void; onVerify: (email: string) => void; onSignIn: (email: string) => void; onForgot: () => void }) {
   const [f, setF] = useState({ name: '', email: '', password: '', password2: '' });
   const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  // Round 2 (Alex 2026-11-30): the email already has an account (any login): say so, before any code.
+  const [exists, setExists] = useState<{ email: string; message: string } | null>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (f.password.length < 12) { setError('The password needs at least 12 characters.'); return; }
@@ -105,8 +109,20 @@ function SignUp({ google, onSent, onIn, onVerify }: { google: boolean; onSent: (
     setBusy(true); setError('');
     // A known contact or company domain is linked at once and signed in; anyone else waits for the Dulcy team.
     try { const r = await api<{ message?: string; user?: User; verify?: boolean }>('/auth/signup', { body: { ...f, portal: true } }); if (r.user) onIn(r.user); else if (r.verify) onVerify(f.email.trim().toLowerCase()); else onSent(r.message ?? ''); }
-    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+    catch (err) {
+      if (err instanceof ApiError && err.data?.clash === 'exists') { setExists({ email: String(err.data.email ?? f.email.trim().toLowerCase()), message: err.message }); return; }
+      setError((err as Error).message);
+    } finally { setBusy(false); }
   };
+  if (exists) return (
+    <div role="alert" className="space-y-4 text-center">
+      <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-accent-soft text-accent-ink"><Icon name="user" size={22} /></span>
+      <p className="text-[15px] font-semibold text-fg">{exists.message}</p>
+      <p className="text-sm text-muted [overflow-wrap:anywhere]">{exists.email}</p>
+      <Button tone="accent" size="lg" className="w-full" onClick={() => onSignIn(exists.email)}>Sign in</Button>
+      <button type="button" onClick={onForgot} className="block min-h-10 w-full text-center text-sm font-medium text-muted hover:text-fg">Reset your password</button>
+    </div>
+  );
   return (
     <>
       <form onSubmit={submit} className="space-y-4" noValidate>

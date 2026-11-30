@@ -47,11 +47,27 @@ async function addPending(db: Db, email: string, name: string, hash: string | nu
   return Number(r.rows[0].id);
 }
 
+/** Portal sign-up with an email that already has a login (Alex 2026-11-30: "it should prevent sign up then right?"). */
+export const PORTAL_SIGNUP_EXISTS = 'You already have an account. Sign in (or reset your password).';
 /**
- * POST /auth/signup. Never says whether the email exists; never logs in. requestId (server only, never
- * sent to the browser) is the new request's id when one was made, so the owner can be told (portalAlerts.ts).
+ * What a portal sign-up says for an email that already has ANY login (owner, member or client; Alex 2026-11-30: "who
+ * cares? I already had a password"): 'exists', before any code is sent. The owner then signs in on the portal itself
+ * (portalOwner.ts); a member's sign-in sends them to HQ. A pending sign-up still waiting for its code, or any other
+ * pending request, goes on as before (a fresh code / the same answer). null = go on.
  */
-export async function signUp(db: Db, b: any, ip: string, opts: { portal?: boolean } = {}): Promise<{ status: number; error?: string; message?: string; requestId?: number }> {
+export async function portalSignupClash(db: Db, email: string): Promise<'exists' | null> {
+  const r = (await db.query(`SELECT role, pending FROM hq_users WHERE email=$1`, [email])).rows[0];
+  if (!r || r.pending) return null;
+  return r.role === 'client' || r.role === 'owner' || r.role === 'member' ? 'exists' : null;
+}
+
+/**
+ * POST /auth/signup. Never logs in. requestId (server only, never sent to the browser) is the new request's id when
+ * one was made, so the owner can be told (portalAlerts.ts). Round 2 (Alex 2026-11-30): on the portal, an email that
+ * already has an account is told so (clash: 'exists') instead of "we emailed you a code" with nothing sent;
+ * this says the email has a login, a trade-off Alex chose; the per-email and per-IP limits still apply first.
+ */
+export async function signUp(db: Db, b: any, ip: string, opts: { portal?: boolean } = {}): Promise<{ status: number; error?: string; message?: string; requestId?: number; clash?: 'exists'; email?: string }> {
   const email = normEmail(b?.email);
   const name = String(b?.name ?? '').trim().replace(/\s+/g, ' ');
   const password = String(b?.password ?? ''); const again = String(b?.password2 ?? '');
@@ -61,6 +77,10 @@ export async function signUp(db: Db, b: any, ip: string, opts: { portal?: boolea
   if (password !== again) return { status: 400, error: 'The two passwords are not the same.' };
   if (await signupBlocked(db, email, ip)) return { status: 429, error: `Too many tries. Wait ${FAIL_WINDOW_MIN} minutes and try again.` };
   await recordSignup(db, email, ip);
+  if (opts.portal) {
+    const clash = await portalSignupClash(db, email);
+    if (clash) return { status: 409, error: PORTAL_SIGNUP_EXISTS, clash, email };
+  }
   const hash = await hashPassword(password); // always, so an existing email takes as long
   const id = await addPending(db, email, name, hash, 'password', opts.portal === true);
   return { status: 200, message: opts.portal ? PORTAL_SIGNUP_SENT : SIGNUP_SENT, ...(id ? { requestId: id } : {}) };

@@ -20,6 +20,14 @@ export function setViewAsMember(on: boolean, who?: ViewAsWho) {
 /** Start or stop it, then reload so every screen reads as that role. */
 export function switchViewAsMember(on: boolean, who?: ViewAsWho) { setViewAsMember(on, who); window.location.hash = on ? '#/today' : '#/users'; window.location.reload(); }
 
+/**
+ * Client portal, owner only (round 2, 2026-11-30): "View as client" = a client's key, per browser tab. Every portal call
+ * sends it; the server reads it for the owner only (a client's session ignores it) and answers read only.
+ */
+const PORTAL_VIEW_KEY = 'portal.viewClient';
+export function portalViewClient(): string { try { const k = sessionStorage.getItem(PORTAL_VIEW_KEY) ?? ''; return /^[A-Za-z0-9_-]{12}$/.test(k) ? k : ''; } catch { return ''; } }
+export function setPortalViewClient(key: string) { try { if (key) sessionStorage.setItem(PORTAL_VIEW_KEY, key); else sessionStorage.removeItem(PORTAL_VIEW_KEY); } catch { /* private window */ } }
+
 /** Calls in flight (the client portal's slim top progress bar listens, 2026-11-30). */
 let inFlight = 0;
 const busyListeners = new Set<(n: number) => void>();
@@ -34,7 +42,7 @@ async function apiCall<T>(path: string, opts: { method?: string; body?: unknown 
   const res = await fetch(`/hq/api${path}`, {
     method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
     credentials: 'same-origin',
-    headers: { ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }), ...(viewingAsMember() ? { 'x-hq-view': 'member' } : {}) },
+    headers: { ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }), ...(viewingAsMember() ? { 'x-hq-view': 'member' } : {}), ...(path.startsWith('/portal/') && portalViewClient() ? { 'x-portal-client': portalViewClient() } : {}) },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
   let data: any = null;

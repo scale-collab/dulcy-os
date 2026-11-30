@@ -7,15 +7,17 @@ import { cx, ErrorBox, Icon, Skeleton } from '../ui';
 import { inputCls, num } from './kit';
 import type { PeriodAnswer, PeriodPreset } from './types';
 
+// Round 2 (Alex: "the dropdown is a little weird"): short labels on a small pill; the numbers below say what they are
+// compared with.
 export const PRESETS: { key: PeriodPreset; label: string }[] = [
-  { key: 'last30', label: 'Last 30 days vs the 30 days before' },
-  { key: 'last7', label: 'Last 7 days vs the 7 days before' },
-  { key: 'last90', label: 'Last 90 days vs the 90 days before' },
-  { key: 'this-month', label: 'This month vs last month' },
-  { key: 'this-quarter', label: 'This quarter vs last quarter' },
-  { key: 'quarter', label: 'A quarter vs another quarter' },
-  { key: 'half', label: 'First half vs second half of a year' },
-  { key: 'this-year', label: 'This year vs last year (same days)' },
+  { key: 'last30', label: 'Last 30 days' },
+  { key: 'last7', label: 'Last 7 days' },
+  { key: 'last90', label: 'Last 90 days' },
+  { key: 'this-month', label: 'This month' },
+  { key: 'this-quarter', label: 'This quarter' },
+  { key: 'quarter', label: 'Quarter vs quarter' },
+  { key: 'half', label: 'Half vs half' },
+  { key: 'this-year', label: 'This year' },
   { key: 'custom', label: 'Custom dates' },
 ];
 export interface PeriodChoice { p: PeriodPreset; y?: string; q?: string; y2?: string; q2?: string; from?: string; to?: string; from2?: string; to2?: string; vs?: boolean }
@@ -35,20 +37,34 @@ export function periodQuery(c: PeriodChoice, ch: 'email' | 'linkedin' | 'ai'): s
 }
 
 const selCls = 'min-h-11 rounded-xl border border-line-strong bg-surface px-3 text-[15px] text-fg';
-/** The picker: one dropdown, and the extra fields a choice needs. */
+/** Round 2: the period as a small pill (a native select: the phone's own picker), sized to its text. */
+export function PeriodPill({ value, onChange }: { value: PeriodChoice; onChange: (c: PeriodChoice) => void }) {
+  return (
+    <label className="relative inline-flex min-h-9 shrink-0 items-center rounded-full border border-line-strong bg-surface whitespace-nowrap pl-2.5 pr-1.5 text-sm sm:pl-3 sm:pr-2 font-medium text-fg-2 shadow-card hover:bg-hover focus-within:ring-4 focus-within:ring-accent-soft">
+      <Icon name="calendar" size={15} className="mr-1.5 hidden shrink-0 text-muted min-[400px]:block" />
+      <span aria-hidden="true">{PRESETS.find((x) => x.key === value.p)?.label}</span>
+      <Icon name="chevronDown" size={15} className="ml-1 shrink-0 text-muted" />
+      <select aria-label="Compare" className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0" value={value.p} onChange={(e) => onChange({ p: e.target.value as PeriodPreset })}>
+        {PRESETS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+      </select>
+    </label>
+  );
+}
+/** The extra fields a choice needs (quarters, a year, custom dates), under the pill row. */
+export function PeriodExtra({ value, onChange }: { value: PeriodChoice; onChange: (c: PeriodChoice) => void }) {
+  if (!['quarter', 'half', 'custom'].includes(value.p)) return null;
+  return <div className="mt-3"><PeriodFields value={value} onChange={onChange} /></div>;
+}
+/** The picker: the pill, and the extra fields a choice needs (the channel pages' Compare card). */
 export function PeriodPicker({ value, onChange }: { value: PeriodChoice; onChange: (c: PeriodChoice) => void }) {
+  return <div className="flex flex-col gap-2"><div><PeriodPill value={value} onChange={onChange} /></div><PeriodFields value={value} onChange={onChange} /></div>;
+}
+function PeriodFields({ value, onChange }: { value: PeriodChoice; onChange: (c: PeriodChoice) => void }) {
   const y = new Date().getFullYear();
   const years = Array.from({ length: 4 }, (_, i) => String(y - i));
   const set = (patch: Partial<PeriodChoice>) => onChange({ ...value, ...patch });
   return (
     <div className="flex flex-col gap-2">
-      <label className="flex min-w-0 items-center gap-2 text-sm text-muted">
-        <Icon name="calendar" size={16} className="shrink-0" />
-        <span className="sr-only">Compare</span>
-        <select aria-label="Compare" className={cx(selCls, 'min-w-0 flex-1 sm:flex-none')} value={value.p} onChange={(e) => onChange({ p: e.target.value as PeriodPreset })}>
-          {PRESETS.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
-        </select>
-      </label>
       {value.p === 'quarter' && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
           <select aria-label="Quarter" className={selCls} value={value.q ?? ''} onChange={(e) => set({ q: e.target.value })}><option value="">This quarter</option>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>Q{n}</option>)}</select>

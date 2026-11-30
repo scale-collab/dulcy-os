@@ -110,6 +110,19 @@ export function onboardingChanges(current: Record<string, unknown>, values: any)
   for (const [k, raw] of Object.entries(values)) {
     const f = known.get(k);
     if (!f) return { error: bad('One of the answers is not part of the onboarding form.') };
+    // Files (the prospect list) are shown, never written from the portal.
+    if (f.kind === 'files') return { error: bad(`"${f.label}": send files to your Dulcy team (Documents → Share a file).`) };
+    if (f.kind === 'multi') {
+      // Several choices, sent as "a, b" (the way the answer is shown); written as a list (an Airtable multiple select).
+      const s = str(raw, 4_000);
+      if (s === null) return { error: bad(`"${f.label}" is too long.`) };
+      const picked = [...new Set(s.split(/\s*,\s*/).map((x) => x.trim()).filter(Boolean))];
+      if (picked.some((x) => !(f.choices ?? []).includes(x))) return { error: bad(`"${f.label}": pick from the choices.`) };
+      const now = (Array.isArray(current[f.id]) ? (current[f.id] as unknown[]).map((x) => val(x)) : val(current[f.id]) ? [val(current[f.id])] : []);
+      if (picked.length === now.length && picked.every((x) => now.includes(x))) continue;
+      out[f.id] = picked;
+      continue;
+    }
     const v = str(raw, f.kind === 'long' ? 10_000 : 2_000);
     if (v === null) return { error: bad(`"${f.label}" is too long.`) };
     if (v && f.kind === 'url' && !/^https?:\/\/\S+$/.test(v)) return { error: bad(`"${f.label}" must be a link starting with https://`) };
