@@ -276,7 +276,7 @@ test('the form must settle 10 minutes (the form automation writes its own passwo
   assert.equal(requests().length, 1);
 });
 
-test('✅ on the card approves exactly the quoted request (same as HQ Approve); a changed quote buys nothing', { skip }, async () => {
+test('✅ on the card approves exactly the quoted request (same as HQ Approve); a changed quote buys nothing', { skip }, async (t) => {
   await seed({ paid: true, form: true });
   tables[PURCHASES].recDPROTHER000001 = { [DPR.request]: 'Someone else - 5 domains', [DPR.client]: [OLD], [DPR.status]: 'Ready for Approval', [DPR.quoteToday]: 50 };
   await onboardSweep(deps());
@@ -291,7 +291,9 @@ test('✅ on the card approves exactly the quoted request (same as HQ Approve); 
   assert.equal(toCard({ id: decId, fields: card }).pile, 'Campaigns');
   // Members never see it (a price is on it).
   assert.equal(Object.values(groupByPile([toCard({ id: decId, fields: { ...card, [DF.status]: 'Waiting' } })], false)).flat().length, 0);
-  // ✅ → the decisions loop runs atlas.onboard_approve (Alex's ✅ only).
+  // ✅ → the decisions loop runs atlas.onboard_approve (Alex's ✅ only). The stage judges the quote's age on the real
+  // clock, so the ✅ is pressed at the test's fixed NOW (the quote is 1 h old), whatever the time of day the suite runs.
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
   tables[DECISIONS][decId][DF.status] = 'Approved'; tables[DECISIONS][decId][DF.decidedBy] = 'Alex';
   const slack = { async post() { return { channel: 'C1', ts: '1.1' }; }, async reactions() { return []; }, async react() { /* */ } };
   const tick = await decisionsTick(db, { ...cfg(), dryRun: false, slackDecisionsOn: false }, at, slack);
@@ -299,6 +301,7 @@ test('✅ on the card approves exactly the quoted request (same as HQ Approve); 
   const job = (await db.query(`SELECT id, kind, input FROM jobs WHERE request_id=$1`, [`decision:${decId}`])).rows[0];
   assert.equal(job.kind, 'atlas.onboard_approve');
   for (let i = 0; i < 5; i++) await runOnce(db, { ...cfg({ airtableBaseUrl: srv.url }), dryRun: false });
+  t.mock.timers.reset();
   const j = await getJob(db, Number(job.id));
   assert.equal(j!.job.status, 'succeeded', JSON.stringify(j!.job.error));
   assert.equal(j!.job.result.approved, true, String(j!.job.result.message));
