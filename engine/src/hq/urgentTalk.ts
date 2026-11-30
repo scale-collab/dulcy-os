@@ -184,7 +184,7 @@ function clips(cfg: Pick<Config, 'engineSecret' | 'enginePublicUrl'>, ids: ClipI
 // ---------- one turn ----------
 interface TurnOut { answer: Clip; final: boolean }
 interface Pending { p: Promise<TurnOut>; value?: TurnOut }
-/** Turns in flight, by "<call id>:<turn>" (in memory: the engine is one process; a lost one says "slow" and the answer is in HQ). */
+/** Turns in flight, by "<call id>:<CallSid>:<turn>" (in memory: the engine is one process; a lost one says "slow" and the answer is in HQ). */
 const pending = new Map<string, Pending>();
 const sleep = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, Math.max(0, ms)); t.unref?.(); });
 async function within<T>(p: Promise<T>, ms: number): Promise<{ v: T } | null> {
@@ -291,7 +291,7 @@ export async function handleTalk(db: Db, cfg: Config, deps: UrgentDeps, req: htt
   const agent: AgentName = agentByName(r.agent) ?? 'Ada';
   const c = clips(cfg, r.talk_clips);
   const now = new Date(nowMs);
-  const key = `${id}:${n}`;
+  const key = `${id}:${r.call_sid}:${n}`;
 
   // Coming back for a slow answer.
   if (m[2]) {
