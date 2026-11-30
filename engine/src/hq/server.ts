@@ -90,7 +90,7 @@ import { unreadCounts } from './agentMessages.js';
 // Finances → Personal through Plaid (read only, owner only), Alex 2026-11-28.
 import { personalRoute, plaidFor } from './plaid.js';
 // Voice mode (talk to the agents), Alex 2026-11-28.
-import { planTurn, runTurn, speakMessage, turnBodyLimit, voiceProvider, voiceState, type VoiceProvider } from './voice.js';
+import { dictate, dictateBodyLimit, dictateState, planTurn, runTurn, speakMessage, turnBodyLimit, voiceProvider, voiceState, type VoiceProvider } from './voice.js';
 import { greetCall, prepareGreeting } from './voiceGreeting.js';
 // Urgent phone calls (Alex 2026-11-29): owner-only settings, test call, the last 10 calls.
 import { urgentRoute, type UrgentDeps } from './urgentCalls.js';
@@ -1336,7 +1336,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // ---- Voice mode (Alex 2026-11-28): HQ Chat by voice. Read only like every chat. ----
       if (p.startsWith('/hq/api/voice/')) {
         const vs = voiceState(cfg, Boolean(deps.chatModel || cfg.anthropicApiKey), Boolean(deps.voice || cfg.openAiApiKey));
-        if (p === '/hq/api/voice/status' && req.method === 'GET') { json(res, 200, vs); return true; }
+        // Dictation (Alex 2026-11-30): the mic between Talk and Send. Only speech to text, so it needs only
+        // the OpenAI key (VOICE=on not needed); owners and members (client logins never get here).
+        const ds = dictateState(cfg, Boolean(deps.voice || cfg.openAiApiKey));
+        if (p === '/hq/api/voice/status' && req.method === 'GET') { json(res, 200, { ...vs, dictate: ds }); return true; }
+        if (p === '/hq/api/voice/dictate' && req.method === 'POST') {
+          if (!ds.on) { json(res, 503, { error: ds.reason, off: true }); return true; }
+          const r = await dictate({ db, cfg, user, voice }, await readJson(req, dictateBodyLimit(cfg)));
+          json(res, 'error' in r ? r.status : 200, r); return true;
+        }
         if (!vs.on) { json(res, 503, { error: vs.reason, off: true }); return true; }
         if (p === '/hq/api/voice/turn' && req.method === 'POST') {
           const plan = await planTurn(db, cfg, user, await readJson(req, turnBodyLimit(cfg)));

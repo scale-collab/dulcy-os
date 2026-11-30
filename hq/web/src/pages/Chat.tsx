@@ -12,6 +12,7 @@ import { AttachmentChips, CHAT_FILE_ACCEPT, MessageFiles, useAttachments } from 
 import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, timeAgo, useCounts, useRoute } from '../ui';
 import { afterReply, parseChatHash, typingIn, type ChatView, type PendingAsk } from './chatState';
 import { TalkButton } from './VoiceMode';
+import { DictateButton } from './dictate';
 import { useChatPresence } from '../presence';
 // Talk about a card in chat (Alex 2026-11-30): the card the agent showed or agreed, with Approve / Request changes / Reject (owner only).
 import { cardsOf, ChatCard } from './chatCard';
@@ -370,13 +371,15 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
                   onPaste={owner ? (e) => { const fs = e.clipboardData?.files; if (fs && fs.length) { e.preventDefault(); void att.add(fs); } } : undefined}
                   className="max-h-[200px] min-h-11 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-6 text-fg outline-none placeholder:text-muted focus-visible:outline-none" />
                 <TalkButton agent={name} threadId={view.threadId} disabled={!!pending} onClosed={(id) => void afterVoice(name, id)} />
+                {/* Dictate (Alex 2026-11-30): speak, the words go in the box above, not sent. Hidden without speech to text. */}
+                <DictateButton box={input} value={text} onChange={setText} disabled={!!pending} />
                 <button type="submit" disabled={!!pending || att.busy || (!text.trim() && !att.ready.length)} aria-label="Send"
                   className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-ink text-ink-fg transition hover:bg-ink-hover active:scale-95 disabled:opacity-35">
                   <Icon name="send" size={18} strokeWidth={2} />
                 </button>
               </div>
             </div>
-            <div className="mt-1.5 hidden px-1 text-xs text-muted md:block">Enter to send · Shift + Enter for a new line{owner ? ' · 📎, paste or drop files' : ''} · Talk to speak with {name}{view.threadId ? ' · this chat keeps going: no need to start over' : ''}</div>
+            <div className="mt-1.5 hidden px-1 text-xs text-muted md:block">Enter to send · Shift + Enter for a new line{owner ? ' · 📎, paste or drop files' : ''} · Talk to speak with {name} · 🎤 to dictate{view.threadId ? ' · this chat keeps going: no need to start over' : ''}</div>
           </form>
         )}
       </div>

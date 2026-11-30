@@ -63,6 +63,21 @@ export function voiceState(cfg: Config, chatOn: boolean, sttOn: boolean): VoiceS
   return { on: true, reason: '', ...base };
 }
 
+export interface DictateState { on: boolean; reason: string; maxSeconds: number; perHour: number }
+/**
+ * Dictation (Alex 2026-11-30: "a microphone that is for dictating, so I can just speak what I want"): only
+ * speech to text, so it needs only the OpenAI key (not VOICE=on, not chat). DICTATE=off hides the button.
+ */
+export function dictateState(cfg: Config, sttOn: boolean): DictateState {
+  const base = { maxSeconds: cfg.dictateMaxSeconds, perHour: cfg.dictatePerHour };
+  if (!cfg.dictateOn) return { on: false, reason: 'Dictation is off on this server (DICTATE=off).', ...base };
+  if (!sttOn) return { on: false, reason: 'Dictation needs the OpenAI key on the server (OPENAI_API_KEY).', ...base };
+  return { on: true, reason: '', ...base };
+}
+export const dictateByteLimit = (cfg: Pick<Config, 'dictateMaxSeconds'>) => cfg.dictateMaxSeconds * BYTES_PER_SECOND + 50_000;
+/** The JSON body limit for a dictation clip: the clip as base64 plus a little. */
+export const dictateBodyLimit = (cfg: Pick<Config, 'dictateMaxSeconds'>) => Math.ceil(dictateByteLimit(cfg) * 1.37) + 4_000;
+
 /** Said once per answer instead of reading a web address out. */
 export const LINK_NOTE = "I've put the link in the chat.";
 const SOURCES_LINE = /^\s*\**\s*sources?\s*\**\s*:/i;
@@ -309,10 +324,11 @@ export function voiceStyle(agent: AgentName): string {
   ].join('\n');
 }
 
-async function usesLastHour(db: Db, userId: number, kind: 'turn' | 'speak'): Promise<number> {
+type UseKind = 'turn' | 'speak' | 'dictate';
+async function usesLastHour(db: Db, userId: number, kind: UseKind): Promise<number> {
   return Number((await db.query(`SELECT count(*)::int AS n FROM hq_voice_uses WHERE user_id=$1 AND kind=$2 AND created_at > now() - interval '1 hour'`, [userId, kind])).rows[0].n);
 }
-async function logUse(db: Db, userId: number, kind: 'turn' | 'speak', seconds: number | null, chars: number | null) {
+async function logUse(db: Db, userId: number, kind: UseKind, seconds: number | null, chars: number | null) {
   // Counts only (for the hourly limit and the cost): never the clip, never the words.
   await db.query(`INSERT INTO hq_voice_uses (user_id, kind, seconds, chars) VALUES ($1,$2,$3,$4)`, [userId, kind, seconds, chars]);
 }
@@ -563,4 +579,37 @@ export async function speakMessage(d: Pick<VoiceTurnDeps, 'db' | 'cfg' | 'user' 
   const audio = await d.voice.speech(text, d.cfg.openAiTtsModel, voiceFor(d.cfg, speaker), voiceStyle(speaker));
   await logUse(d.db, d.user.id, 'speak', null, text.length);
   return { audio };
+}
+
+/**
+ * One dictation clip → text for the message box (Alex 2026-11-30). Nothing is posted, sent or stored: the
+ * same speech to text as a voice turn (model, formats, size checks), its own hourly count (DICTATE_PER_HOUR,
+ * kind 'dictate' in hq_voice_uses: time and length only). Silence → `{text: '', empty: true}`.
+ */
+export async function dictate(d: Pick<VoiceTurnDeps, 'db' | 'cfg' | 'user' | 'voice'>, b: any): Promise<{ text: string; empty?: true } | Fail> {
+  const { cfg } = d;
+  const mime = String(b?.mime ?? '').split(';')[0].trim().toLowerCase();
+  const fileName = CLIP_TYPES[mime];
+  if (!fileName) return { status: 415, error: 'That recording format is not supported (wav, webm, ogg or mp4 audio).' };
+  const seconds = Number(b?.seconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return { status: 400, error: 'clip length missing' };
+  if (seconds > cfg.dictateMaxSeconds + 1) return { status: 413, error: `A dictation can be at most ${Math.round(cfg.dictateMaxSeconds)} seconds.` };
+  const b64 = typeof b?.audio === 'string' ? b.audio : '';
+  if (!b64 || !/^[A-Za-z0-9+/=\s]+$/.test(b64)) return { status: 400, error: 'The recording was empty.' };
+  const audio = new Uint8Array(Buffer.from(b64, 'base64'));
+  if (audio.length < 200) return { status: 400, error: 'The recording was empty.' };
+  if (audio.length > dictateByteLimit(cfg)) return { status: 413, error: `A dictation can be at most ${Math.round(cfg.dictateMaxSeconds)} seconds.` };
+  if (await usesLastHour(d.db, d.user.id, 'dictate') >= cfg.dictatePerHour) return { status: 429, error: `That's ${cfg.dictatePerHour} dictations this hour, the limit. Type it, or try again later.` };
+  let heard: { text: string; seconds: number | null };
+  try {
+    heard = await d.voice.transcribe(audio, fileName, mime, cfg.openAiSttModel);
+  } catch (e) {
+    await logUse(d.db, d.user.id, 'dictate', seconds, null);
+    return { status: 502, error: `I couldn't turn that into text: ${String((e as Error).message ?? e).slice(0, 160)}` };
+  } finally {
+    audio.fill(0); // the clip is gone after the one call
+  }
+  await logUse(d.db, d.user.id, 'dictate', heard.seconds ?? seconds, null);
+  const text = heard.text.replace(/[ \t]+/g, ' ').trim().slice(0, 4000);
+  return isEmptyTranscript(text) ? { text: '', empty: true } : { text };
 }
