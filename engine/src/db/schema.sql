@@ -1391,3 +1391,23 @@ CREATE TABLE IF NOT EXISTS hq_riley_n8n_groups (
   message_id   BIGINT
 );
 CREATE INDEX IF NOT EXISTS hq_riley_n8n_groups_alerted ON hq_riley_n8n_groups (alerted_at DESC);
+
+-- MillionVerifier stall watch (2026-11-30; live job 32694659 sat at 97% of 822 emails for 60+ minutes). One row per
+-- MillionVerifier file: the last percent seen and when it last moved. At MV_STALL_PCT+ with no move for MV_STALL_MIN
+-- minutes the verify stage stops the file (free), downloads what was checked and leaves the rest out unverified.
+-- stopped_at marks a file the engine stopped, so its later "canceled" status is expected and its results are reused.
+CREATE TABLE IF NOT EXISTS mv_progress (
+  file_id      TEXT PRIMARY KEY,
+  percent      NUMERIC NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL DEFAULT '',
+  changed_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  checked_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  stalled_min  INT,
+  stopped_at   TIMESTAMPTZ,
+  stop_note    TEXT,
+  failures     INT NOT NULL DEFAULT 0,
+  last_error   TEXT
+);
+-- A contact MillionVerifier never checked (stalled file) is cut from the list: Contacts (Cut) shows
+-- "not verified: MillionVerifier stalled". The next Verify run takes it back and checks it (only those emails).
+ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS verify_cut TEXT;

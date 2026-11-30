@@ -3,7 +3,10 @@
 //  - upload is PAID. Only a clear "not accepted" answer is safe to retry or fail cleanly.
 //    Anything unclear (network drop, timeout, 5xx) is a plain Error, so the receipt stays
 //    'pending' and a person checks MillionVerifier before anything is uploaded again.
-//  - fileinfo and download are FREE, so timeouts, 429 and 5xx are retryable.
+//  - fileinfo, download and stop are FREE, so timeouts, 429 and 5xx are retryable.
+//  - stop (a file stuck near the end, verify stage): MillionVerifier's "stop a file in progress" call,
+//    GET <base>/bulkapi/stop?key=&file_id= (their API docs, bulk section; the path is configurable with
+//    MV_STOP_PATH and a 404 tries bulkapi/v2/stop next). It never uploads and never pays.
 // The API key goes in the query string (MillionVerifier's scheme); it is never put in errors.
 import { PermanentError, RetryableError } from '../errors.js';
 
@@ -14,9 +17,16 @@ export interface MvClient {
   upload(csv: string, fileName: string): Promise<MvUploadResponse>;
   fileInfo(fileId: string): Promise<MvFileInfo>;
   download(fileId: string): Promise<string>;
+  /** Stop a file in progress. ok=false only when no stop endpoint answered (every path gave 404). */
+  stop(fileId: string): Promise<MvStopResult>;
 }
 
-export interface MvOptions { apiKey?: string; baseUrl: string; timeoutMs?: number; fetchImpl?: typeof fetch }
+export interface MvStopResult { ok: boolean; endpoint: string; answer: string }
+
+/** Where the stop call goes; MV_STOP_PATH first when set, then the documented path, then the v2 spelling. */
+export const MV_STOP_PATHS = ['bulkapi/stop', 'bulkapi/v2/stop'];
+
+export interface MvOptions { apiKey?: string; baseUrl: string; timeoutMs?: number; fetchImpl?: typeof fetch; stopPath?: string }
 
 export function createMvClient(o: MvOptions): MvClient {
   const f = o.fetchImpl ?? fetch;
@@ -26,8 +36,9 @@ export function createMvClient(o: MvOptions): MvClient {
     if (!o.apiKey) throw new PermanentError('MILLIONVERIFIER_API_KEY is not set on the server');
     return o.apiKey;
   };
-  const url = (path: string, params: Record<string, string>) =>
-    `${base}/bulkapi/v2/${path}?${new URLSearchParams({ key: key(), ...params }).toString()}`;
+  const at = (fullPath: string, params: Record<string, string>) =>
+    `${base}/${fullPath.replace(/^\/+/, '')}?${new URLSearchParams({ key: key(), ...params }).toString()}`;
+  const url = (path: string, params: Record<string, string>) => at(`bulkapi/v2/${path}`, params);
   const short = (s: string) => s.replace(/\s+/g, ' ').slice(0, 200);
 
   async function free(path: string, params: Record<string, string>): Promise<string> {
@@ -81,6 +92,26 @@ export function createMvClient(o: MvOptions): MvClient {
 
     async download(fileId) {
       return free('download', { file_id: fileId, filter: 'all' });
+    },
+
+    async stop(fileId) {
+      const paths = [...new Set([o.stopPath, ...MV_STOP_PATHS].map((p) => String(p ?? '').trim().replace(/^\/+|\/+$/g, '')).filter(Boolean))];
+      for (const p of paths) {
+        let res: Response;
+        try {
+          res = await f(at(p, { file_id: fileId }), { signal: AbortSignal.timeout(timeoutMs) });
+        } catch (e) {
+          if (e instanceof PermanentError) throw e;
+          throw new RetryableError('MillionVerifier stop: network error or timeout');
+        }
+        const body = await res.text();
+        if (res.status === 404) continue;
+        if (res.status === 429 || res.status >= 500) throw new RetryableError(`MillionVerifier stop: HTTP ${res.status}`);
+        if (res.status === 401 || res.status === 403) throw new PermanentError(`MillionVerifier stop: HTTP ${res.status} ${short(body)}`);
+        // Any other answer (ok, "already finished", "not in progress") means there is nothing left running to stop.
+        return { ok: true, endpoint: p, answer: short(body) || `HTTP ${res.status}` };
+      }
+      return { ok: false, endpoint: '', answer: 'no stop endpoint answered (404)' };
     },
   };
 }

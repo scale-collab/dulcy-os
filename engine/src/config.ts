@@ -281,6 +281,12 @@ export interface Config {
   leadMagicPerMin: number;
   /** How often a waiting verification job checks MillionVerifier again. */
   verifyPollMs: number;
+  /** A MillionVerifier file at or above this percent (MV_STALL_PCT, default 95) ... */
+  mvStallPct: number;
+  /** ... with no progress for this many minutes (MV_STALL_MIN, default 30) is stalled: stopped, its checked emails used (2026-11-30). */
+  mvStallMin: number;
+  /** MV_STOP_PATH: the stop call's path when MillionVerifier moves it (default bulkapi/stop, then bulkapi/v2/stop). */
+  mvStopPath?: string;
   /** Google service-account key file (read-only Sheets access), on the server only. */
   googleKeyFile: string;
   /** Workspace user the service account reads as (domain-wide delegation). */
@@ -603,6 +609,9 @@ export function loadConfig(env = process.env): Config {
     leadMagicConcurrency: Math.max(1, Math.min(100, num('LEADMAGIC_CONCURRENCY', 40, env))),
     leadMagicPerMin: Math.max(1, Math.min(300, num('LEADMAGIC_PER_MIN', 250, env))),
     verifyPollMs: num('VERIFY_POLL_MS', 2 * 60_000, env),
+    mvStallPct: Math.max(50, Math.min(100, num('MV_STALL_PCT', 95, env))),
+    mvStallMin: Math.max(1, num('MV_STALL_MIN', 30, env)),
+    mvStopPath: env.MV_STOP_PATH || undefined,
     googleKeyFile: env.GOOGLE_KEY_FILE || '/app/secrets/google-sa.json',
     googleImpersonateUser: env.GOOGLE_IMPERSONATE_USER || undefined,
     googleSheetsBaseUrl: env.GOOGLE_SHEETS_BASE_URL || 'https://sheets.googleapis.com',
