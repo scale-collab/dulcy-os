@@ -327,6 +327,13 @@ Format: `- [date] rule. (why / source)`
 - **The HQ in-app voice call stays exactly as it is.** This is an addition.
 - **Why:** Alex: "Is it possible for the agent to call me when there is something urgent, like 'hey, this client said they're ready to sign and want to be onboarded'?" Setup: `engine/GUIDE.md` → "Urgent phone calls".
 
+## HQ Chat files: both ways, owner only, files stay in HQ (Alex, 2026-11-29)
+- **Rule:** 2026-11-29 Alex: chat can attach files both ways; files stay in HQ, owner only; agents never send files out by themselves.
+- **What it means:** Alex attaches photos, PDFs, Word, Excel, CSV and text files to a chat message (📎, paste, drop; up to 5 × 20 MB); agents read them and may attach a CSV, Markdown, text or PDF file to their answer. Only the owner uploads, sees and downloads chat files (members, the client portal and anyone signed out are refused; no public links). Files are kept on the HQ server only.
+- **Agents never send a file anywhere by themselves:** no email, no client portal, no Slack, no upload elsewhere, and they do not offer to. Sending a file outside HQ is Alex's own action. The usual approval rules still apply to everything else.
+- **Bounded:** the file type is checked from the content; what an agent reads per message is capped (10 MB of photos + PDFs, 40 PDF pages, 60,000 characters per text file); a file over the cap is not read and the chat says so.
+- **Why:** Alex wants to share documents and photos with the agents in HQ chat and get files (e.g. client reports) back. How it works: `engine/GUIDE.md` → HQ → "Chat files".
+
 ## Deploy needed: To-do item, Today banner, one push (Alex, 2026-11-29)
 - **Rule:** when GitHub `main` has merged code the server is not running, HQ says so to the owner: one **To-do** item "Deploy needed: N changes waiting" (who made what from the branch names: Riley / Sienna / Claude, up to 8 PR titles with links, a Copy button for `cd /opt/dulcy-os && git pull && bash engine/deploy/deploy.sh`), a small banner at the top of **Today** (phone and desktop), and **one phone push per waiting batch** (never twice for the same main commit). It disappears by itself after a deploy. Owner only; members never see it.
 - **Never a false alarm:** an unknown running commit or no GitHub token shows nothing; a refused token is one Riley-style log line and nothing shown. The GitHub token is read only (Contents: read, this repo only), lives in the server .env only, and is never logged, stored or shown.

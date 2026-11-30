@@ -376,6 +376,28 @@ CREATE TABLE IF NOT EXISTS hq_chat_messages (
 );
 CREATE INDEX IF NOT EXISTS hq_chat_messages_thread ON hq_chat_messages (thread_id, id);
 
+-- HQ Chat files (Alex 2026-11-29): what Alex attaches to a message (direction 'in') and what an agent
+-- sends back in its answer (direction 'out'). The bytes are on the server disk (HQ_CHAT_FILES_DIR,
+-- a persistent volume) under storage_key; only the owner can open them. A file uploaded but never
+-- sent (message_id NULL) is removed after a day.
+CREATE TABLE IF NOT EXISTS hq_chat_files (
+  id           BIGSERIAL PRIMARY KEY,
+  thread_id    BIGINT REFERENCES hq_chat_threads(id) ON DELETE SET NULL,
+  message_id   BIGINT REFERENCES hq_chat_messages(id) ON DELETE SET NULL,
+  user_id      INTEGER,                    -- the HQ login that uploaded it, or whose chat the agent answered
+  uploader     TEXT NOT NULL,              -- 'Alex' or the agent's name
+  direction    TEXT NOT NULL CHECK (direction IN ('in','out')),
+  name         TEXT NOT NULL,
+  mime         TEXT NOT NULL,              -- from the content sniff, never from the browser
+  kind         TEXT NOT NULL,              -- image / pdf / docx / xlsx / csv / txt / md
+  size         INTEGER NOT NULL,
+  sha256       TEXT NOT NULL,
+  storage_key  TEXT NOT NULL UNIQUE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_chat_files_message ON hq_chat_files (message_id);
+CREATE INDEX IF NOT EXISTS hq_chat_files_pending ON hq_chat_files (user_id, created_at) WHERE message_id IS NULL;
+
 -- Each agent's own to-do list (the Airtable Tasks table has no Agent field; kept here instead).
 CREATE TABLE IF NOT EXISTS hq_agent_tasks (
   id          BIGSERIAL PRIMARY KEY,

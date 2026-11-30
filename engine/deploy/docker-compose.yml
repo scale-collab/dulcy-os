@@ -17,6 +17,8 @@ services:
       - ../../clients:/app/knowledge/clients:ro
       - ../../rules:/app/knowledge/rules:ro
       - ../../skills:/app/knowledge/skills:ro
+      # HQ Chat files (Alex 2026-11-29): what Alex attaches and what agents send back. Persistent, never public.
+      - chat-files:/app/data/chat-files
     environment:
       DATABASE_URL: postgres://engine:${POSTGRES_PASSWORD}@db:5432/engine
       GOOGLE_IMPERSONATE_USER: ${GOOGLE_IMPERSONATE_USER:-scale@dulcy.io}
@@ -78,6 +80,7 @@ services:
       retries: 20
 volumes:
   engine-db:
+  chat-files:
 networks:
   coolify:
     external: true

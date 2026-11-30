@@ -19,6 +19,8 @@ import { requestChanges, withFeedback } from './decisionFeedback.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
+// Chat files (Alex 2026-11-29): attach files both ways in HQ chat; owner only, files stay in HQ.
+import { ALLOWED_EXTENSIONS, claimable, removePending, serveFile, uploadFile } from './chatFiles.js';
 import { clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow } from './clients.js';
 // Round 4 (2026-11-28): custom range results, profit per client, Finances (company + personal).
 import { bisonStatsFrom, customResults, profitView, type BisonStatsFn } from './clientProfit.js';
@@ -163,6 +165,8 @@ export const limitParam = (v: string | null, def: number, max: number): number =
   const n = Math.trunc(Number(v));
   return v !== null && v.trim() !== '' && Number.isFinite(n) && n >= 1 ? Math.min(max, n) : def;
 };
+/** The one write that is not JSON: a chat file upload (raw bytes; still same-origin, owner only). */
+export const RAW_UPLOAD_PATH = '/hq/api/chat/files';
 /** CSRF: a write must come from a page on this same host. */
 export function sameOrigin(req: http.IncomingMessage): boolean {
   const origin = String(req.headers.origin ?? '');
@@ -301,7 +305,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       const write = !['GET', 'HEAD'].includes(req.method ?? 'GET');
       if (write) {
         if (!sameOrigin(req)) { json(res, 403, { error: 'cross-site request refused' }); return true; }
-        if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) { json(res, 415, { error: 'send JSON' }); return true; }
+        if (!(p === RAW_UPLOAD_PATH && req.method === 'POST') && !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) { json(res, 415, { error: 'send JSON' }); return true; }
       }
 
       // ---- Login (no session needed) ----
@@ -1148,14 +1152,41 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!t) json(res, 404, { error: 'not found' }); else json(res, 200, { thread: t });
         return true;
       }
+      // ---- Chat files (Alex 2026-11-29): owner only; never the portal (clientMayCall), never public ----
+      if (p === RAW_UPLOAD_PATH && req.method === 'POST') {
+        if (!owner) { req.resume(); json(res, 403, { error: 'Only the owner can attach files in HQ chat.' }); return true; }
+        const r = await uploadFile(db, cfg, user, req, url.searchParams.get('name') ?? '');
+        json(res, r.status, r.body);
+        return true;
+      }
+      if (p === '/hq/api/chat/files/limits' && req.method === 'GET') {
+        if (!owner) { json(res, 403, { error: 'Chat files are for the owner only.' }); return true; }
+        json(res, 200, { maxBytes: cfg.hqChatFileMaxBytes, perMessage: cfg.hqChatFilesPerMessage, extensions: ALLOWED_EXTENSIONS });
+        return true;
+      }
+      m = p.match(/^\/hq\/api\/chat\/files\/(\d{1,15})\/remove$/);
+      if (m && req.method === 'POST') {
+        if (!owner) { json(res, 403, { error: 'Only the owner can attach files in HQ chat.' }); return true; }
+        const ok = await removePending(db, cfg, user, Number(m[1]));
+        json(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'not found (or already sent)' });
+        return true;
+      }
+      m = p.match(/^\/hq\/api\/chat\/files\/(\d{1,15})$/);
+      if (m && req.method === 'GET') {
+        if (!owner) { json(res, 403, { error: 'Chat files are for the owner only.' }); return true; }
+        if (!(await serveFile(db, cfg, Number(m[1]), url.searchParams.get('inline') === '1', res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' });
+        return true;
+      }
       if (p === '/hq/api/chat' && req.method === 'POST') {
         const b = await readJson(req, 20_000);
         const a = agentByName(String(b.agent ?? 'Ada'));
         const text = String(b.message ?? '').trim();
         if (!a) { json(res, 400, { error: 'unknown agent' }); return true; }
-        if (!text || text.length > 4000) { json(res, 400, { error: 'a message (up to 4,000 characters), please' }); return true; }
+        const files = await claimable(db, cfg, user, b.files);
+        if ('error' in files) { json(res, files.status, { error: files.error }); return true; }
+        if ((!text && !files.ids.length) || text.length > 4000) { json(res, 400, { error: 'a message (up to 4,000 characters), please' }); return true; }
         if (!deps.chatModel && !cfg.anthropicApiKey) { json(res, 503, { error: 'Chat is off: no ANTHROPIC_API_KEY on the server.' }); return true; }
-        const r = await chatTurn({ db, cfg, at, model: deps.chatModel, user }, { agent: a, message: text, threadId: b.threadId ? Number(b.threadId) : undefined });
+        const r = await chatTurn({ db, cfg, at, model: deps.chatModel, user }, { agent: a, message: text, threadId: b.threadId ? Number(b.threadId) : undefined, files: files.ids });
         // Phone notification when the person is no longer on this chat (a push problem never fails the answer).
         try { if (await notifyChatReply(db, user, r, { newChat: !b.threadId })) void kickFlush(db, cfg, pushSender); } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'chat push not queued', err: String((e as Error).message ?? e).slice(0, 200) })); }
         json(res, 200, r);

@@ -309,6 +309,21 @@ export interface Config {
   hqWebDir: string;
   hqChatMaxRounds: number;
   hqChatMaxTokens: number;
+  /**
+   * HQ Chat files (Alex 2026-11-29: attach documents, photos and PDFs both ways). Files stay on the
+   * server disk (HQ_CHAT_FILES_DIR, a persistent volume) and in hq_chat_files; owner only.
+   */
+  hqChatFilesDir: string;
+  /** Per file (HQ_CHAT_FILE_MAX_MB, default 20). */
+  hqChatFileMaxBytes: number;
+  /** Per message (HQ_CHAT_FILES_PER_MESSAGE, default 5). */
+  hqChatFilesPerMessage: number;
+  /** Images + PDFs sent to the agent in one turn (HQ_CHAT_FILES_MODEL_MAX_MB, default 10): a bigger file is not read and the chat says so. */
+  hqChatFilesModelMaxBytes: number;
+  /** PDF pages the agent reads in one turn (HQ_CHAT_PDF_MAX_PAGES, default 40). */
+  hqChatPdfMaxPages: number;
+  /** Text read out of one docx / xlsx / csv / txt / md file (HQ_CHAT_FILE_TEXT_MAX, characters, default 60,000). */
+  hqChatFileTextMax: number;
   /** on (default): agent reports also post to Slack. off: they only go to HQ. Urgent alerts always post. */
   slackReportsOn: boolean;
   /** on (default): new Decisions are posted to Slack for ✅/❌. off: they are decided in HQ (or Airtable) only. */
@@ -565,6 +580,12 @@ export function loadConfig(env = process.env): Config {
     portalMeetingUrl: /^https:\/\/[^\s"'<>]+$/.test(env.PORTAL_MEETING_URL ?? '') ? String(env.PORTAL_MEETING_URL) : '',
     hqChatMaxRounds: num('HQ_CHAT_MAX_ROUNDS', 4, env),
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),
+    hqChatFilesDir: env.HQ_CHAT_FILES_DIR || '/app/data/chat-files',
+    hqChatFileMaxBytes: Math.round(Math.max(0.1, Math.min(100, num('HQ_CHAT_FILE_MAX_MB', 20, env))) * 1024 * 1024),
+    hqChatFilesPerMessage: Math.max(1, Math.min(20, Math.trunc(num('HQ_CHAT_FILES_PER_MESSAGE', 5, env)))),
+    hqChatFilesModelMaxBytes: Math.round(Math.max(0.1, Math.min(30, num('HQ_CHAT_FILES_MODEL_MAX_MB', 10, env))) * 1024 * 1024),
+    hqChatPdfMaxPages: Math.max(1, Math.min(100, Math.trunc(num('HQ_CHAT_PDF_MAX_PAGES', 40, env)))),
+    hqChatFileTextMax: Math.max(1_000, Math.min(500_000, Math.trunc(num('HQ_CHAT_FILE_TEXT_MAX', 60_000, env)))),
     slackReportsOn: (env.SLACK_REPORTS || 'on').toLowerCase() !== 'off',
     slackDecisionsOn: (env.SLACK_DECISIONS || 'on').toLowerCase() !== 'off',
     hqPushOn: (env.HQ_PUSH || 'on').toLowerCase() !== 'off',

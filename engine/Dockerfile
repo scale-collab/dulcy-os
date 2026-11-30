@@ -27,6 +27,8 @@ RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY engine/src/db/schema.sql ./src/db/schema.sql
 COPY --from=web /web/dist ./hq-web
+# HQ Chat files (2026-11-29): the chat-files volume mounts here; made in the image so the volume belongs to node.
+RUN mkdir -p /app/data/chat-files && chown -R node:node /app/data
 USER node
 EXPOSE 8080
 CMD ["node", "dist/src/main.js"]
