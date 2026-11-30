@@ -34,12 +34,12 @@ export function createAirtableClient(o: AirtableOptions) {
   const realAirtable = /^https:\/\/api\.airtable\.com/.test(o.baseUrl ?? 'https://api.airtable.com');
   const gapMs = o.minGapMs ?? (realAirtable ? AIRTABLE_GAP_MS : 0);
 
-  async function call(method: string, path: string, body?: unknown): Promise<any> {
+  async function call(method: string, path: string, body?: unknown, root = base): Promise<any> {
     if (!o.apiKey) throw new PermanentError('no Airtable token on the server (AIRTABLE_API_KEY)');
     let res: Response;
     await paced(base, gapMs);
     try {
-      res = await f(`${base}${path}`, {
+      res = await f(`${root}${path}`, {
         method,
         headers: { authorization: `Bearer ${o.apiKey}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -75,6 +75,15 @@ export function createAirtableClient(o: AirtableOptions) {
     async get(tableId: string, recordId: string, fieldIds: string[]): Promise<AirtableRecord | null> {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) return null;
       return (await this.list(tableId, `RECORD_ID()='${recordId}'`, fieldIds, 1))[0] ?? null;
+    },
+    /**
+     * The base's tables and fields (names, IDs, types), read-only (Airtable's schema read). HQ chat's
+     * airtable_lookup uses it to turn field names into IDs (2026-11-30); it reads no records.
+     */
+    async tables(): Promise<{ id: string; name: string; primaryFieldId: string; fields: { id: string; name: string; type: string; options?: any }[] }[]> {
+      const root = `${(o.baseUrl ?? 'https://api.airtable.com').replace(/\/+$/, '')}/v0/meta/bases/${o.baseId}`;
+      const r = await call('GET', '/tables', undefined, root);
+      return Array.isArray(r?.tables) ? r.tables : [];
     },
     /** Create one record (fields by ID); returns its record ID. */
     async create(tableId: string, fields: Record<string, unknown>): Promise<string> {

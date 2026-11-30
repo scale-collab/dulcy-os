@@ -14,18 +14,20 @@ Tick each one after Alex (or Claude) has seen it work live. "Live" = deployed an
 - [ ] Josh: Inbox → "Turn on desktop alerts" → a new reply shows a desktop notification
 - [ ] Notifications settings per person
 - [ ] Request changes example fits the agent
+- [ ] Inbox header: switch + Replier settings in the same place in both views
 - [x] Talk (voice) greeting plays and the call starts on the earpiece ✅ (Alex 11/30)
 - [ ] Urgent call/text names the campaign (client, name, number, bounce %)
-- [ ] Two-way urgent call: ask Atlas questions on the call (building)
+- [ ] Two-way urgent call: after the alert, ask a question → short spoken answer; say "bye" to end; transcript in HQ chat "Phone call …"
 
 ## Campaigns / lists
 - [ ] List size by yield math (Dulcy manufacturers test: real yield reported)
 - [ ] SEG exclusion cuts custom mail servers before Verify (MJJ lists)
-- [ ] MillionVerifier stall: auto-stop + read the file + no dead-end (fix building)
+- [ ] MillionVerifier stall: press Verify and Finalize on the Dulcy manufacturers list → it continues (max one re-upload)
 - [ ] Bounce cards: one per campaign part, PAUSED / STILL SENDING, gateway breakdown
 - [ ] Spintax pressed automatically after Skip client approval (Dulcy)
 - [ ] Campaign Plan Requests table → plans #8–#11 started ✅ (11/30)
 - [ ] Several plans per client at once
+- [ ] Atlas cards/Client page show emails per interested reply, emails per meeting, interested % of replies (no "% per email")
 - [ ] Dulcy manufacturers test: launch → paused at launch → numbers reported
 
 ## Deliverability
