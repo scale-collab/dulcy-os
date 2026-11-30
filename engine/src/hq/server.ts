@@ -1002,7 +1002,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         }
         json(res, 405, { error: 'method not allowed' }); return true;
       }
-      // Client hub → AI replier: everyone reads; only the owner saves or asks for a calendar link (checked here).
+      // Client hub → AI replier: the owner and members (Josh, the inbox manager: Alex 2026-11-30) read and save;
+      // only the owner asks for a calendar link (checked here). Clients never reach HQ routes.
       m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/(replier|calendar-invite)$/);
       if (m) {
         const ctx = { db, cfg, at: needAt(), fetchImpl: deps.fetchImpl };
@@ -1012,9 +1013,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           return true;
         }
         if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return true; }
-        if (!owner) { json(res, 403, { error: 'only the owner changes the AI replier' }); return true; }
+        const team = owner || user.role === 'member';
+        if (m[2] === 'replier' ? !team : !owner) { json(res, 403, { error: m[2] === 'replier' ? 'only the team changes the AI replier' : 'only the owner asks for a calendar link' }); return true; }
         const b = await readJson(req, 60_000);
-        const r = m[2] === 'replier' ? await saveReplier(ctx, m[1], user.name, b.values) : await calendarInvite(ctx, m[1], user.name, b);
+        const r = m[2] === 'replier' ? await saveReplier(ctx, m[1], user.name, b.values, b.extras) : await calendarInvite(ctx, m[1], user.name, b);
         const { status, error, ...rest } = r as { status: number; error?: string };
         json(res, status, error ? { error } : { ok: true, ...rest });
         return true;

@@ -249,7 +249,10 @@ export async function notify(db: Db, ev: PushEvent, now = new Date()): Promise<n
   const users = (await db.query(
     `SELECT u.id, u.role, ${PUSH_TYPES.map((t) => `s.${COL[t]}`).join(', ')}
      FROM hq_users u LEFT JOIN hq_push_settings s ON s.user_id=u.id
-     WHERE u.role IN ('owner','member') AND NOT u.disabled AND NOT u.pending AND EXISTS (SELECT 1 FROM hq_push_subscriptions p WHERE p.user_id=u.id)`)).rows;
+     WHERE u.role IN ('owner','member') AND NOT u.disabled AND NOT u.pending
+       -- A phone (push device) or desktop alerts on (2026-11-30: desktop alerts follow the same switches as push).
+       AND (EXISTS (SELECT 1 FROM hq_push_subscriptions p WHERE p.user_id=u.id)
+            OR (COALESCE(s.desktop_replies, u.role <> 'owner') AND s.desktop_seen_at > $1))`, [new Date(now.getTime() - DESKTOP_SEEN_MS)])).rows;
   let n = 0;
   for (const u of users) {
     if (!mayReceive({ id: Number(u.id), role: String(u.role) }, ev) || !settingsFrom(String(u.role), u)[ev.type]) continue;
@@ -380,7 +383,7 @@ export async function getSettings(db: Db, user: Pick<HqUser, 'id' | 'role'>): Pr
   const r = (await db.query(`SELECT ${COLS} FROM hq_push_settings WHERE user_id=$1`, [user.id])).rows[0];
   return settingsFrom(user.role, r);
 }
-/** Desktop notifications for new Inbox replies (this person, on every computer they use HQ on). */
+/** Desktop alerts on (this person, on every computer they use HQ on). They show every kind switched on above, not only replies. */
 export async function getDesktop(db: Db, user: Pick<HqUser, 'id' | 'role'>): Promise<boolean> {
   const v = (await db.query(`SELECT desktop_replies FROM hq_push_settings WHERE user_id=$1`, [user.id])).rows[0]?.desktop_replies;
   return typeof v === 'boolean' ? v : desktopDefault(user.role);
@@ -398,6 +401,26 @@ export async function saveSettings(db: Db, user: Pick<HqUser, 'id' | 'role'>, bo
      ON CONFLICT (user_id) DO UPDATE SET ${PUSH_TYPES.map((t, i) => `${COL[t]}=$${i + 2}`).join(', ')}, desktop_replies=COALESCE($${d}, hq_push_settings.desktop_replies), updated_at=now()`,
     [user.id, ...PUSH_TYPES.map((t) => next[t]), typeof desktop === 'boolean' ? desktop : null]);
   return next;
+}
+
+// ---------- desktop alerts (2026-11-30) ----------
+// Alex: "It shouldn't just be inbox replies. It should be all. Whatever is checked above for what pings you." The desktop
+// shows exactly what notify() queued for this person (it already applies their switches and what they may see), while
+// an HQ tab is open on a computer. The first read only returns where the log is (nothing old pops up).
+export interface DesktopItem { id: number; type: string; title: string; body: string; url: string; at: string }
+export const DESKTOP_WINDOW_MS = 30 * 60_000;
+/** A computer counts as having HQ open while its tab asked within this long (it asks every minute and on live changes). */
+export const DESKTOP_SEEN_MS = 10 * 60_000;
+export async function desktopItems(db: Db, user: Pick<HqUser, 'id' | 'role'>, after: unknown, now = new Date()): Promise<{ on: boolean; lastId: number; items: DesktopItem[] }> {
+  const on = await getDesktop(db, user);
+  if (on) await db.query(`INSERT INTO hq_push_settings (user_id, desktop_seen_at) VALUES ($1,$2) ON CONFLICT (user_id) DO UPDATE SET desktop_seen_at=$2`, [user.id, now]);
+  const last = Number((await db.query(`SELECT COALESCE(max(id), 0) AS id FROM hq_push_log WHERE user_id=$1`, [user.id])).rows[0].id);
+  const from = Number(after);
+  if (!on || !Number.isInteger(from) || from < 0 || after === null || after === undefined) return { on, lastId: last, items: [] };
+  const rows = (await db.query(
+    `SELECT id, type, title, body, url, created_at FROM hq_push_log WHERE user_id=$1 AND id > $2 AND type <> 'test' AND created_at > $3 ORDER BY id LIMIT 20`,
+    [user.id, from, new Date(now.getTime() - DESKTOP_WINDOW_MS)])).rows;
+  return { on, lastId: last, items: rows.map((r) => ({ id: Number(r.id), type: String(r.type), title: String(r.title), body: String(r.body), url: String(r.url), at: new Date(r.created_at).toISOString() })) };
 }
 
 // ---------- an agent's chat answer ----------
@@ -436,6 +459,7 @@ export async function pushRoute(db: Db, cfg: Parameters<typeof flushPush>[1], se
   if (user.role !== 'owner' && user.role !== 'member') return { status: 403, body: { error: 'not for this login' } };
   if (sub === '/key' && method === 'GET') return { status: 200, body: { publicKey: (await pushKeys(db, cfg)).publicKey } };
   if (sub === '/settings' && method === 'GET') return { status: 200, body: { settings: await getSettings(db, user), desktopReplies: await getDesktop(db, user), devices: await listDevices(db, user), limits: { perMinute: 1, perDay: PUSH_LIMITS.dailyCap, groupMinutes: PUSH_LIMITS.groupMs / 60_000, agentMinutes: 10 }, role: user.role } };
+  if (sub === '/desktop' && method === 'POST') return { status: 200, body: await desktopItems(db, user, body?.after) };
   if (sub === '/settings' && method === 'PUT') {
     const r = await saveSettings(db, user, body);
     return typeof r === 'string' ? { status: 400, body: { error: r } } : { status: 200, body: { ok: true, settings: r, desktopReplies: await getDesktop(db, user) } };

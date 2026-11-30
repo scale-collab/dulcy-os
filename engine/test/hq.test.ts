@@ -1396,7 +1396,7 @@ test('AI replier: validation (HH:MM, IANA timezone, percent 0-100, known types),
   assert.deepEqual(ok.changes.map((c) => c.field), ['Enabled Reply Types', 'Minimum Auto Confidence', 'Timezone', 'Office End']);
 });
 
-test('AI replier API: owner reads and saves (logged), member reads only (403 on save), calendar link off without a token', { skip }, async () => {
+test('AI replier API: owner and members (Josh) read and save (logged), only the owner asks for a calendar link, which is off without a token', { skip }, async () => {
   inboxTables();
   tables[SETTINGS] = { recSET00000000001: settingsRow() };
   const { cookie } = await login();
@@ -1433,11 +1433,17 @@ test('AI replier API: owner reads and saves (logged), member reads only (403 on 
   await upsertUser(db, 'josh@dulcy.io', 'member', 'josh long password 1', 'Josh');
   const j = await login('josh@dulcy.io', 'josh long password 1');
   const mg = await call('GET', '/hq/api/clients/recWSTWMINT000001/replier', { cookie: j.cookie });
-  assert.deepEqual([mg.status, mg.body.canEdit, mg.body.invite.ready], [200, false, false], 'members read');
+  // Alex 2026-11-30: Josh edits the replier settings too; the calendar link stays the owner's.
+  assert.deepEqual([mg.status, mg.body.canEdit, mg.body.invite.ready], [200, true, false], 'members read and edit');
   writes = [];
-  assert.equal((await call('POST', '/hq/api/clients/recWSTWMINT000001/replier', { body: { values: { nudge: false } }, cookie: j.cookie })).status, 403);
+  const ms = await call('POST', '/hq/api/clients/recWSTWMINT000001/replier', { body: { values: { nudge: false } }, cookie: j.cookie });
+  assert.equal(ms.status, 200, JSON.stringify(ms.body));
+  assert.equal(writes.length, 1, 'a member\'s save is written');
+  assert.equal((await db.query(`SELECT actor FROM hq_settings_log ORDER BY id DESC LIMIT 1`)).rows[0].actor, 'Josh', 'and logged under his name');
+  writes = [];
   assert.equal((await call('POST', '/hq/api/clients/recWSTWMINT000001/calendar-invite', { body: { provider: 'google', email: 'a@b.co' }, cookie: j.cookie })).status, 403);
   assert.equal(writes.length, 0);
+  assert.doesNotMatch(JSON.stringify(mg.body), /fee|revenue|ltv|invoice|profit|mrr|\$\d/i, 'no money on the replier page');
   assert.equal((await call('GET', '/hq/api/clients/recNOPE0000000001/replier', { cookie })).status, 404);
 });
 

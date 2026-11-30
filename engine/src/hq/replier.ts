@@ -1,14 +1,14 @@
 // HQ client hub → AI replier (2026-11-25): one client's Reply Agent settings row (Airtable "Dulcy
-// Reply Agent Settings"), the same fields settings.ts parseSettings reads for Echo. Owner edits,
-// members read. Every save writes only the changed fields (typecast) and is logged (who, when, what).
-// The JSON settings (routing, CC/BCC, follow-up plan, templates, calendar) are shown read only.
+// Reply Agent Settings"), the same fields settings.ts parseSettings reads for Echo. The owner and members (Josh, 2026-11-30) edit.
+// Every save writes only the changed fields (typecast) and is logged (who, when, what).
+// Each reply type's choice, example replies and approved links are edited too (written onto the old JSON fields, other keys kept).
 // "Get calendar link" asks the calendar service for a one-time connect link (never sends email).
 import { randomBytes } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import { SETTINGS, val } from '../agents/emailsFields.js';
-import { parseSettings } from '../agents/settings.js';
+import { autoSendDecision, extraTypeOn, parseSettings, typeAllowed } from '../agents/settings.js';
 import { allSteps } from '../agents/followupPlan.js';
 import { groupWorkspaces } from './clients.js';
 import { WORKSPACES, type Note } from './inbox.js';
@@ -155,6 +155,107 @@ const byName = (f: Record<string, unknown>) => Object.fromEntries((Object.keys(S
 /** What Echo reads from a settings row HQ wrote (field IDs → Airtable names → agents/settings.ts parseSettings). Pure. */
 export const echoSettingsOf = (f: Record<string, unknown>) => parseSettings(byName(f));
 
+// ---------- One choice per reply type, RevReply style (Alex 2026-11-30: "replicate RevReply as close as possible
+// and/or what I had before [in Airtable]") ----------
+// Auto-send / Draft for approval / Skip per reply type. There is no new field: a choice is written onto the old
+// Airtable fields Echo already reads (Enabled Reply Types, Always Require Human Review, Not Interested Nudge, OOO
+// Mode, and the "groups" of Routing Settings JSON, every other key of that JSON kept), and the page shows each
+// type's choice by asking Echo's own functions what they would do, so the page never says one thing while Echo
+// does another.
+export type Category = 'auto' | 'draft' | 'skip';
+export interface ReplierExtras {
+  /** Each reply type: auto-send / draft for approval / skip. */
+  categories: Record<string, Category>;
+  /** Example replies Echo starts from, by reply type (Response Settings JSON "templates"). */
+  templates: Record<string, string>;
+  /** Approved links Echo may share (Knowledge Base JSON "assets"). */
+  assets: { description: string; url: string }[];
+}
+/** The mode the "Auto-send" groups get: Echo sends by itself only at or above the client's minimum confidence. */
+export const AUTO_GROUP_MODE = 'Auto High Confidence';
+
+/** Each reply type's choice, from what Echo's own functions do with this row. Pure. */
+export function categoriesOf(f: Record<string, unknown>): Record<string, Category> {
+  const s = echoSettingsOf(f);
+  const out: Record<string, Category> = {};
+  for (const t of REPLY_TYPES) {
+    const on = t === 'Not Interested' || t === 'Out of Office' ? extraTypeOn(s, t) : typeAllowed(s, t);
+    if (!on) { out[t] = 'skip'; continue; }
+    // Would a sure, clean draft of this type go out by itself (engine switch on, no earlier auto replies)?
+    out[t] = autoSendDecision(s, { action: 'reply', intent: t, confidence: 100, draft: 'ok' }, 0, true).auto ? 'auto' : 'draft';
+  }
+  return out;
+}
+/** The extras as the page edits them. Pure. */
+export function extrasOf(f: Record<string, unknown>): ReplierExtras {
+  const s = echoSettingsOf(f);
+  return { categories: categoriesOf(f), templates: s.templates, assets: s.assets };
+}
+
+/**
+ * Per-type choices → the old fields (values) plus the Routing Settings JSON. Pure.
+ *   skip  = not in Enabled Reply Types + a "Do Not Reply" group (so "none ticked = all" can never undo it)
+ *   draft = in Enabled Reply Types + Always Require Human Review
+ *   auto  = in Enabled Reply Types + an "Auto High Confidence" group (Out of Office: OOO Mode = Auto Send)
+ */
+export function categoryWrite(cats: Record<string, Category>, routingRaw: string): { values: Partial<ReplierValues>; routing: string } {
+  const t = (c: Category) => REPLY_TYPES.filter((x) => cats[x] === c);
+  const on = REPLY_TYPES.filter((x) => cats[x] !== 'skip');
+  const old = json(routingRaw) ?? {};
+  const keep = (Array.isArray(old.groups) ? old.groups : []).filter((g: any) => g && g.mode !== 'Do Not Reply' && !AUTO_MODES_ALL.includes(String(g.mode)))
+    .map((g: any) => ({ ...g, intents: (Array.isArray(g.intents) ? g.intents : []).filter((i: unknown) => !REPLY_TYPES.includes(String(i))) }))
+    .filter((g: any) => g.intents.length);
+  const groups = [...keep, ...(t('auto').length ? [{ mode: AUTO_GROUP_MODE, intents: t('auto') }] : []), ...(t('skip').length ? [{ mode: 'Do Not Reply', intents: t('skip') }] : [])];
+  return {
+    values: { replyTypes: on, alwaysReview: t('draft'), nudge: cats['Not Interested'] !== 'skip', oooMode: cats['Out of Office'] === 'auto' ? 'Auto Send' : 'Approval Required' },
+    routing: JSON.stringify({ ...old, groups }, null, 2),
+  };
+}
+const AUTO_MODES_ALL = ['Autopilot', 'Auto Send', 'Auto High Confidence', 'Approval Required'];
+
+/** Checks the extras a save sends (partial). The first problem in plain words, or the parsed extras. Pure. */
+export function checkExtras(input: unknown): { extras: Partial<ReplierExtras> } | { error: string } {
+  if (input === undefined || input === null) return { extras: {} };
+  if (typeof input !== 'object' || Array.isArray(input)) return { error: 'send the extras as an object' };
+  const b = input as Record<string, unknown>;
+  const out: Partial<ReplierExtras> = {};
+  for (const k of Object.keys(b)) if (!['categories', 'templates', 'assets'].includes(k)) return { error: `unknown setting: ${k.slice(0, 40)}` };
+  if (b.categories !== undefined) {
+    const c = b.categories as Record<string, unknown>;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return { error: 'reply types: send each type\'s choice' };
+    for (const [k, v] of Object.entries(c)) {
+      if (!REPLY_TYPES.includes(k)) return { error: `unknown reply type: ${k.slice(0, 40)}` };
+      if (v !== 'auto' && v !== 'draft' && v !== 'skip') return { error: `${k}: choose Auto-send, Draft for approval or Skip` };
+    }
+    out.categories = c as Record<string, Category>;
+  }
+  if (b.templates !== undefined) {
+    const t = b.templates as Record<string, unknown>;
+    if (!t || typeof t !== 'object' || Array.isArray(t)) return { error: 'example replies: send them by reply type' };
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(t)) {
+      if (!REPLY_TYPES.includes(k)) return { error: `unknown reply type: ${k.slice(0, 40)}` };
+      if (typeof v !== 'string') return { error: `${k}: the example reply must be text` };
+      const x = v.replace(/\r\n/g, '\n').trim();
+      if (x.length > 3000) return { error: `${k}: the example reply is too long (max 3,000 characters)` };
+      if (x) clean[k] = x;
+    }
+    out.templates = clean;
+  }
+  if (b.assets !== undefined) {
+    if (!Array.isArray(b.assets) || b.assets.length > 30) return { error: 'approved links: a list of up to 30' };
+    const list: { description: string; url: string }[] = [];
+    for (const a of b.assets as any[]) {
+      const url = String(a?.url ?? '').trim(); const description = String(a?.description ?? '').trim().slice(0, 200);
+      if (!url && !description) continue;
+      if (!/^https?:\/\/\S+$/.test(url) || url.length > 500) return { error: `Approved link "${description || url}" must start with https://` };
+      list.push({ description, url });
+    }
+    out.assets = list;
+  }
+  return { extras: out };
+}
+
 /** The read-only summaries of the JSON settings. Pure. */
 export function summaries(f: Record<string, unknown>) {
   const s = parseSettings(byName(f));
@@ -264,6 +365,7 @@ const cut = (x: unknown) => (typeof x === 'string' && x.length > 200 ? `${x.slic
 
 /** GET /clients/:id/replier */
 export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
+  // `owner` only gates the calendar link below; the settings themselves are edited by the owner and members.
   const l = await load(c.at, id);
   if (!l) return null;
   const f = l.row?.fields ?? null;
@@ -280,7 +382,9 @@ export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
   const calConnected = !!sum && (sum.calendar.status === 'Connected' || sum.calendar.jsonStatus === 'connected');
   return {
     client: { id: l.group[0].id, name: l.name }, found: !!f, rowId: l.row?.id ?? '', workspaceRecordId: wsRec, workspaceName: f ? val(f[SF.wsName]) : '',
-    lastUpdated: f ? val(f[SF.lastUpdated]) : '', values, summaries: sum, options: OPTIONS, canEdit: owner && !!f,
+    lastUpdated: f ? val(f[SF.lastUpdated]) : '', values, extras: f ? extrasOf(f) : null, summaries: sum, options: OPTIONS,
+    // Josh (member) edits these too (Alex 2026-11-30); only the calendar link stays the owner's.
+    canEdit: !!f,
     mode: replierModeOf(!!f, values, sum, engine),
     check: checkSettings(f, { rows: l.sameWs, calendarConnected: calConnected }),
     notes: replierNotes(!!f, l.sameWs, values, sum), history,
@@ -296,23 +400,63 @@ export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
  * Settings JSON notInterestedEnabled), or Echo would still send it. Every other key of that JSON is kept. Pure.
  */
 export function withNudgeSync(fields: Record<string, unknown>, row: Record<string, unknown>): Record<string, unknown> {
-  if (fields[SF.nudge] !== false || !nudgeInJson(row)) return fields;
-  const j = JSON.parse(val(row[SF.response]));
+  // The JSON this save already writes (new example replies) wins over the row's.
+  const cur = fields[SF.response] !== undefined ? { ...row, [SF.response]: fields[SF.response] } : row;
+  if (fields[SF.nudge] !== false || !nudgeInJson(cur)) return fields;
+  const j = JSON.parse(val(cur[SF.response]));
   return { ...fields, [SF.response]: JSON.stringify({ ...j, notInterestedEnabled: false }) };
 }
 
+/**
+ * A save from the page: the plain values, plus the extras (each reply type's choice, example replies, approved
+ * links) turned into the old Airtable fields. Returns the fields to write (by field ID) and the log lines. Pure.
+ */
+export function planSave(input: unknown, extrasIn: unknown, row: Record<string, unknown>): { fields: Record<string, unknown>; changes: Change[] } | { error: string } {
+  const ex = checkExtras(extrasIn);
+  if ('error' in ex) return ex;
+  const before = extrasOf(row);
+  let values = (input && typeof input === 'object' && !Array.isArray(input) ? { ...(input as Record<string, unknown>) } : input ?? {}) as Record<string, unknown>;
+  const extraFields: Record<string, unknown> = {}; const extraChanges: Change[] = [];
+  if (ex.extras.categories) {
+    const cats = { ...before.categories, ...ex.extras.categories };
+    const diff = REPLY_TYPES.filter((t) => cats[t] !== before.categories[t]);
+    if (diff.length) {
+      const w = categoryWrite(cats, val(row[SF.routing]));
+      values = { ...values, ...w.values };
+      extraFields[SF.routing] = w.routing;
+      for (const t of diff) extraChanges.push({ field: `Reply type: ${t}`, from: CATEGORY_NAME[before.categories[t]], to: CATEGORY_NAME[cats[t]] });
+    }
+  }
+  if (ex.extras.templates && JSON.stringify(ex.extras.templates) !== JSON.stringify(before.templates)) {
+    const j = json(val(row[SF.response])) ?? {};
+    extraFields[SF.response] = JSON.stringify({ ...j, templates: ex.extras.templates }, null, 2);
+    for (const t of REPLY_TYPES) if ((ex.extras.templates[t] ?? '') !== (before.templates[t] ?? '')) extraChanges.push({ field: `Example reply: ${t}`, from: before.templates[t] ?? '', to: ex.extras.templates[t] ?? '' });
+  }
+  if (ex.extras.assets && JSON.stringify(ex.extras.assets) !== JSON.stringify(before.assets)) {
+    const j = json(val(row[SF.knowledge])) ?? {};
+    extraFields[SF.knowledge] = JSON.stringify({ ...j, enabled: true, assets: ex.extras.assets }, null, 2);
+    extraChanges.push({ field: 'Approved links', from: before.assets.map((a) => a.url), to: ex.extras.assets.map((a) => a.url) });
+  }
+  const r = validateSave(values, valuesOf(row));
+  if ('error' in r) return r;
+  // The per-type choices already say which types changed: the derived list fields are not logged twice.
+  const derived = ex.extras.categories ? new Set(['Enabled Reply Types', 'Always Require Human Review', 'Not Interested Nudge', 'OOO Mode']) : new Set<string>();
+  return { fields: withNudgeSync({ ...extraFields, ...r.fields }, row), changes: [...r.changes.filter((c) => !derived.has(c.field)), ...extraChanges] };
+}
+export const CATEGORY_NAME: Record<Category, string> = { auto: 'Auto-send', draft: 'Draft for approval', skip: 'Skip' };
+
 /** POST /clients/:id/replier (owner only, checked by the route). */
-export async function saveReplier(c: ReplierCtx, id: string, by: string, input: unknown): Promise<{ status: number; error?: string; changes?: Change[] }> {
+export async function saveReplier(c: ReplierCtx, id: string, by: string, input: unknown, extras?: unknown): Promise<{ status: number; error?: string; changes?: Change[] }> {
   const l = await load(c.at, id);
   if (!l) return { status: 404, error: 'no such client' };
   if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings row in Airtable yet' };
   if (l.sameWs > 1) return { status: 409, error: 'this client has two Reply Agent settings rows; keep one in Airtable first' };
   const fresh = await c.at.get(SETTINGS, l.row.id, Object.values(SF));
   if (!fresh) return { status: 404, error: 'the settings row is gone' };
-  const r = validateSave(input, valuesOf(fresh.fields));
+  const r = planSave(input, extras, fresh.fields);
   if ('error' in r) return { status: 400, error: r.error };
   if (!r.changes.length) return { status: 200, changes: [] };
-  await c.at.update(SETTINGS, l.row.id, { ...withNudgeSync(r.fields, fresh.fields), [SF.lastUpdated]: new Date().toISOString() });
+  await c.at.update(SETTINGS, l.row.id, { ...r.fields, [SF.lastUpdated]: new Date().toISOString() });
   await log(c.db, by, 'save', val(fresh.fields[SF.wsRec]), l.row.id, r.changes);
   return { status: 200, changes: r.changes };
 }

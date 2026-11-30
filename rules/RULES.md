@@ -361,6 +361,11 @@ Format: `- [date] rule. (why / source)`
 - **Rule:** every Decisions card is short bullets, one fact each; email copy is one readable block (Subject on its own line, then the body paragraphs); long lists collapse. Approval 1 = client · market · who · offer · proof (the line and its source) · list goal · the 2 angles. Approval 2 = leads ready (direct/generic) · sheet link · one plain shortfall line if short · the emails. No yield math, provider tips or costs on a card. A card never shows a model's placeholder (the "x" Issue). Questions name exactly what is missing and where it was looked for (the client file, the client's website); never "it's not in the client file".
 - **Why:** Alex could not read the GMG approval 2 card to approve campaigns. Details: `engine/GUIDE.md` change log 2026-11-30.
 
+## AI replier settings and desktop alerts (Alex, 2026-11-30)
+- **Alex's words:** "the screen looks a little confusing. It's like menus everywhere"; "replicate RevReply as close as possible and/or what I had before. What I had before in Airtable was just fine"; "It shouldn't just be inbox replies. It should be all. Whatever is checked above for what pings you."
+- **Rule:** the replier settings are one page per client: on/off, each reply type Auto-send / Draft for approval / Skip, voice, booking, knowledge, example replies, Advanced collapsed. Every setting shown must change what Echo does (a test per setting); none is shown that Echo ignores. The owner and members (Josh) edit them; only the owner sends calendar links. No money on any page reachable from there. Back returns where you came from. Desktop alerts show every kind the person switched on for pings, not only Inbox replies.
+- **Why:** the old Airtable settings were right but did not work; Josh runs the inbox. Details: `engine/GUIDE.md` change log 2026-11-30.
+
 ## HQ round 2 rules (Alex, 2026-11-27 evening)
 - **Bounce is one signal, not the headline.** Don't make HQ or the agents bounce-centric; group campaigns by how they're doing (performing well, on pace, needs more time, needs a look).
 - **Soft bounce = any 4xx code.** Show bounce codes as SMTP codes (550, 551, 552…), with the 5.x.x enhanced code only as detail.

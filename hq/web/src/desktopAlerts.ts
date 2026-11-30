@@ -1,15 +1,17 @@
-// Desktop alerts for new replies (Alex 2026-11-30: Josh gets desktop notifications in the HQ Inbox for new replies;
-// "I didn't test desktop notifications"). The browser's own Notification API on a computer (Chrome, Safari, Edge), no
-// app install and no phone push: while an HQ tab is open on that computer, each NEW prospect reply in the Inbox shows a
-// desktop notification; a click opens that thread in HQ.
-//   • Permission comes from a clear button (Inbox "Turn on desktop alerts", or Notifications → Desktop alerts):
-//     browsers only ask in answer to a click. The per-person switch is kept on the server (desktopReplies on
+// Desktop alerts (Alex 2026-11-30: "Is it just inbox replies for the alerts or all replies? It shouldn't just be inbox
+// replies. It should be all. Whatever is checked above for what pings you."). The browser's own Notification API on a
+// computer (Chrome, Safari, Edge), no app install: while an HQ tab is open on that computer, every kind this person has
+// switched on under Notifications (replies, decisions, agent messages, client updates, errors, urgent, …) shows as a
+// desktop notification; a click opens the item in HQ.
+//   • Permission comes from a clear button (Inbox "Turn on desktop alerts", or Notifications → Desktop alerts): browsers
+//     only ask in answer to a click. The per-person switch is kept on the server (desktopReplies on
 //     /hq/api/push/settings: members on by default, the owner off), the permission per browser.
-//   • New replies come from the live stream (GET /hq/api/events "inbox" changes): the Inbox list of today is read
-//     again and replies not seen before in this tab are shown (the first read only records what is there).
-//   • At most 4 notifications at once; more come as one "N new replies".
+//   • What to show comes from the server (POST /hq/api/push/desktop): the same items the phone push gets, already
+//     filtered by this person's switches and what they may see. Asked on every live change and once a minute; the
+//     first ask only records where the list is (nothing old pops up).
+//   • At most 4 notifications at once; more come as one "N new in HQ".
 import { useEffect, useSyncExternalStore } from 'react';
-import { api, type InboxList, type InboxRow } from './api';
+import { api } from './api';
 import { onLive } from './live';
 
 const subs = new Set<() => void>();
@@ -47,27 +49,19 @@ export async function turnOffDesktopAlerts(): Promise<void> {
   setDesktopEnabled(false);
 }
 
-const replyKey = (r: Pick<InboxRow, 'id' | 'at'>) => `${r.id}|${r.at}`;
-/** A prospect's reply waiting on us (not our own message, not a follow-up we plan). Pure. */
-export const isNewReply = (r: Pick<InboxRow, 'kind' | 'lastSentByUs'>) => r.kind === 'reply' && !r.lastSentByUs;
+/** One item the server queued for this person (engine push.ts desktopItems). */
+export interface DesktopItem { id: number; type: string; title: string; body: string; url: string; at: string }
 export const MAX_AT_ONCE = 4;
-
-/** Which rows are new since the keys already seen. Pure. */
-export function freshReplies(rows: InboxRow[], seen: Set<string>): InboxRow[] {
-  return rows.filter((r) => isNewReply(r) && !seen.has(replyKey(r)));
+/** What to show for one batch: the items one by one, or one summary past MAX_AT_ONCE. Pure. */
+export function desktopBatch(items: DesktopItem[]): { title: string; body: string; url: string; tag: string }[] {
+  if (items.length > MAX_AT_ONCE) return [{ title: `${items.length} new in HQ`, body: items.slice(0, 3).map((x) => x.title).join(' · '), url: '', tag: 'hq-desktop-batch' }];
+  return items.map((x) => ({ title: x.title || 'Dulcy HQ', body: x.body, url: x.url, tag: `hq-${x.type}-${x.id}` }));
 }
 
-function show(rows: InboxRow[]): void {
-  const open = (id: string) => () => { try { window.focus(); } catch { /* ignore */ } window.location.hash = `#/thread/${id}`; };
-  if (rows.length > MAX_AT_ONCE) {
-    const n = new Notification(`${rows.length} new replies in the Inbox`, { body: rows.slice(0, 3).map((r) => `${r.prospect || r.email} (${r.client})`).join(' · '), tag: 'hq-replies' });
-    n.onclick = () => { try { window.focus(); } catch { /* ignore */ } window.location.hash = '#/inbox'; n.close(); };
-    return;
-  }
-  for (const r of rows) {
-    const who = r.prospect || r.email || 'A prospect';
-    const n = new Notification(`New reply: ${who}${r.company ? ` at ${r.company}` : ''}`, { body: [r.client, r.summary?.said || r.theySaid].filter(Boolean).join(' · ').slice(0, 180), tag: `hq-reply-${r.id}` });
-    n.onclick = () => { open(r.id)(); n.close(); };
+function show(items: DesktopItem[]): void {
+  for (const n0 of desktopBatch(items)) {
+    const n = new Notification(n0.title, { body: n0.body.slice(0, 180), tag: n0.tag });
+    n.onclick = () => { try { window.focus(); } catch { /* ignore */ } window.location.hash = n0.url.startsWith('#') ? n0.url : `#/${n0.url || 'today'}`; n.close(); };
   }
 }
 
@@ -79,25 +73,26 @@ export function useDesktopReplyAlerts(on: boolean): void {
   useEffect(() => {
     if (!on || !desktopSupported()) return;
     let stop = false;
-    let seen: Set<string> | null = null;
+    let last: number | null = null;
     let t: number | undefined;
     api<{ desktopReplies?: boolean }>('/push/settings').then((s) => { if (!stop) setDesktopEnabled(s.desktopReplies === true); }).catch(() => undefined);
     const look = () => {
       t = undefined;
-      if (stop || enabled !== true || Notification.permission !== 'granted') { seen = null; return; }
-      api<InboxList>('/inbox?tab=all&when=today').then((x) => {
+      if (stop || enabled !== true || Notification.permission !== 'granted') { last = null; return; }
+      api<{ on: boolean; lastId: number; items: DesktopItem[] }>('/push/desktop', { body: { after: last } }).then((x) => {
         if (stop) return;
-        const keys = new Set(x.rows.filter(isNewReply).map(replyKey));
-        if (seen) { const fresh = freshReplies(x.rows, seen); if (fresh.length) show(fresh); for (const k of keys) seen.add(k); }
-        else seen = keys; // the first read only records what is there
+        if (last !== null && x.items.length) show(x.items);
+        last = Math.max(last ?? 0, x.lastId, ...x.items.map((i) => i.id));
       }).catch(() => undefined);
     };
     const kick = () => { if (t === undefined) t = window.setTimeout(look, 1_500); };
-    const off = onLive((c) => { if (c === 'resync' || c.topic === 'inbox') kick(); });
-    // Switched on (button) → record what is there now.
-    const onSwitch = () => { if (enabled === true) kick(); else seen = null; };
+    // Any live change may have queued something; once a minute also keeps this computer counted as "HQ open".
+    const off = onLive(() => kick());
+    const every = window.setInterval(kick, 60_000);
+    // Switched on (button) → record where the list is now.
+    const onSwitch = () => { if (enabled === true) kick(); else last = null; };
     subs.add(onSwitch);
     kick();
-    return () => { stop = true; off(); subs.delete(onSwitch); window.clearTimeout(t); };
+    return () => { stop = true; off(); window.clearInterval(every); subs.delete(onSwitch); window.clearTimeout(t); };
   }, [on]);
 }
