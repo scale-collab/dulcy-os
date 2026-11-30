@@ -645,9 +645,9 @@ test('Request changes on Scribe\'s copy card = Rewrite with notes; on any other 
 // ---------- The SOP list ladder in the pipeline (Alex, 2026-11-28) ----------
 const TEST_PLAN: PlanT = { ...PLAN, move: 'new_vertical', why_move: '40%+ below the agency average.', lead_goal: 2000 };
 /** A finished leadlist.expand job ON the list (the ladder reads its stoppedBecause). */
-async function expandDone(listRec: string, stoppedBecause: string) {
+async function expandDone(listRec: string, stoppedBecause: string, extra: Record<string, unknown> = {}) {
   const q = await enqueue(db, { kind: 'leadlist.expand', recordId: listRec, input: {}, dryRun: false, maxAttempts: 1, deadlineMs: 60_000 });
-  await db.query(`UPDATE jobs SET status='succeeded', result=$2 WHERE id=$1`, [q.job.id, JSON.stringify({ stoppedBecause })]);
+  await db.query(`UPDATE jobs SET status='succeeded', result=$2 WHERE id=$1`, [q.job.id, JSON.stringify({ stoppedBecause, ...extra })]);
 }
 const planAt = async () => (await db.query('SELECT state, ladder, decision_rec FROM campaign_plans WHERE id=1')).rows[0];
 const TAM = (count: number) => JSON.stringify({ version: 1, status: 'complete', count });
@@ -715,7 +715,7 @@ test('Ladder, TAM used up: the list ends at what exists and says the TAM cannot 
   await bridgeDone('recL0000000000001', 'leadlist.contacts'); await run('campaign.pipeline');
   await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1700, [F.leads]: 1530 });
   const end = await run('campaign.pipeline');
-  assert.match(String(end.job.result.message), /DiscoLike has no more matching companies \(TAM used up\), so the list ends here ⚠️ The TAM can't supply more: 1,530 leads, short of the 2,000 goal/);
+  assert.match(String(end.job.result.message), /DiscoLike has no more companies matching the filters \(market used up\), so the list ends here ⚠️ The market can't supply more: 1,530 leads, short of the 2,000 goal/);
   assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Skip Enrichment');
   const s = await planAt();
   assert.equal(s.ladder.ended, 'tam'); assert.match(s.ladder.flag, /short of the 2,000 goal/);
@@ -725,6 +725,26 @@ test('Ladder, TAM used up: the list ends at what exists and says the TAM cannot 
   const dec2 = Object.values(tables[DECISIONS]).find((d) => d[DF.action] === 'Approve Campaign Copy')!;
   assert.equal(String(dec2[DF.issue]).split('\n')[1], '⚠️ Short of the 2,000 goal: this market only has 1,530.', 'one plain shortfall line');
   assert.doesNotMatch(String(dec2[DF.details]), /TAM|Measured|leads\/company/);
+});
+
+test('Ladder, honest wording (live GMG list 2026-11-30): an expand that is not market-exhausted never ends the list as "used up"; a truly exhausted one says pulled of matching', { skip }, async () => {
+  tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(31_854), [F.expansionTarget]: 2500 } };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state, ladder) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready',$3)`,
+    [JSON.stringify(TEST_PLAN), JSON.stringify(COPY), JSON.stringify({ type: 'test', goalLeads: 2000, capacity: null, tam: 31_854, label: 'Goal: 2,000+ (new industry test)', target: 2500, rungs: [], approvedTo: 100_000 })]);
+  // Stopped at the batch limit (filter search still had companies): the ladder keeps pulling.
+  await expandDone('recL0000000000001', 'batch-limit', { marketExhausted: false, list: { total: 2533 }, filterSearch: { used: true, matching: 31_854 } });
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 2493, [F.leads]: 545 });
+  const p = await run('campaign.pipeline');
+  assert.doesNotMatch(String(p.job.result.message), /used up/);
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Expand Companies');
+  // A truly exhausted expand (similarity AND filter search) ends it, with the numbers.
+  await expandDone('recL0000000000001', 'exhausted', { marketExhausted: true, list: { total: 4100 }, filterSearch: { used: true, matching: 4300 } });
+  tables[LEAD_LISTS].recL0000000000001[F.engineAction] = null;
+  await bridgeDone('recL0000000000001', 'leadlist.expand'); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.contacts'); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 4000, [F.leads]: 900 });
+  const end = await run('campaign.pipeline');
+  assert.match(String(end.job.result.message), /DiscoLike has no more companies matching the filters \(market used up: 4,100 companies pulled of ~4,300 matching the filters\), so the list ends here/);
 });
 
 test('Ladder on an older plan (no ladder yet, the 783-company Dulcy case): it measures the real yield and continues from its current size', { skip }, async () => {

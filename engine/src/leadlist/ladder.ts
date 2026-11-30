@@ -15,7 +15,8 @@
 //   2. After a pull's contacts + verify: the yield is measured on everything so far (blended with the
 //      estimate while it rests on fewer than 20 verified leads). Short = pull only the shortfall the
 //      same way, in one go: + ceil((goal − leads) ÷ yield × 1.2) NEW companies, capped by the TAM.
-//   3. Stop when the goal is met or the TAM is used up (said plainly).
+//   3. Stop when the goal is met or the market is used up (said plainly, and only when the similarity
+//      search AND the filter search have no more companies: 2026-11-30).
 // Guard rails kept: a test (new vertical / offer / copy, first campaign) stops at its goal (2,000+) and
 // goes past 4,000 companies only with Alex's ✅ (Decision "Approve List Size", with the computed
 // number); a proven audience (top off) = as many as possible within the client's sending capacity;
@@ -194,8 +195,12 @@ export interface LadderNow {
   usable: number;
   /** Verified final leads (Final Direct + Final Generic) now. */
   leads: number;
-  /** The last expand stopped because DiscoLike had no more matches. */
+  /** The last expand stopped because DiscoLike had no more matches: the similarity search AND the
+   *  filter search (2026-11-30). A similarity search that ran out alone is never "exhausted". */
   exhausted: boolean;
+  /** Companies pulled into the list so far, and how many match the filters (free count), for the wording. */
+  pulled?: number | null;
+  matching?: number | null;
 }
 /** What is already switched on for the list (for the low-yield note). */
 export interface LadderOpts { leadMagicOn?: boolean; relevance?: string }
@@ -215,7 +220,7 @@ export function lowYieldNote(y: number, opts: LadderOpts = {}): string {
 }
 
 /**
- * After a pull's contacts + verify: stop (goal met / TAM used up), pull the shortfall in one go
+ * After a pull's contacts + verify: stop (goal met / market used up), pull the shortfall in one go
  * (one press of Expand Companies with the new target; only new companies are searched), or ask Alex
  * first (the target is past what his approvals cover). Pure.
  */
@@ -231,8 +236,9 @@ export function nextRung(s: Pick<LadderState, 'type' | 'goalLeads' | 'tam' | 'ap
   if (goal !== null && now.leads >= goal) return { action: 'done', reason: 'goal', note: `${head}; goal ${fmt(goal)} reached`, lowYield, y: yn.y, how: yn.how };
   const cap = Math.min(LADDER_MAX_COMPANIES, s.tam && s.tam > 0 ? s.tam : LADDER_MAX_COMPANIES);
   if (now.exhausted || now.target >= cap) {
-    const why = now.exhausted ? 'DiscoLike has no more matching companies (TAM used up)' : `the TAM is ~${fmt(cap)} companies`;
-    return { action: 'done', reason: 'tam', note: `${head}; ${why}, so the list ends here`, flag: short(`The TAM can't supply more`), lowYield, y: yn.y, how: yn.how };
+    const numbers = now.pulled ? `: ${fmt(now.pulled)} companies pulled${now.matching ? ` of ~${fmt(now.matching)} matching the filters` : ''}` : '';
+    const why = now.exhausted ? `DiscoLike has no more companies matching the filters (market used up${numbers})` : `the TAM is ~${fmt(cap)} companies`;
+    return { action: 'done', reason: 'tam', note: `${head}; ${why}, so the list ends here`, flag: short(`The market can't supply more`), lowYield, y: yn.y, how: yn.how };
   }
   const base = Math.max(now.usable, now.target);
   const yTxt = `${String(Math.round(yn.y * 100) / 100)}${yn.how === 'blended' ? ` (blended with the ${y1(est.yield)} estimate: under ${TRUST_LEADS} verified leads)` : ''}`;
@@ -270,7 +276,7 @@ export function ladderView(state: LadderState | null, plan: { move?: string; lea
   const s = state ?? startLadder(ladderGoal(plan ?? {}), null, expectedYield(planAudienceText(plan)));
   const pulls = [...new Set([...s.rungs.map((g) => g.companies), s.target])].sort((a, b) => a - b);
   const rungNo = Math.max(1, pulls.indexOf(s.target) + 1);
-  const status = s.ended === 'goal' ? 'Goal reached' : s.ended === 'tam' ? 'Ended: TAM used up' : s.ended === 'top' ? 'Ended: top of the ladder' : s.ended === 'declined' ? 'Ended: you kept this size'
+  const status = s.ended === 'goal' ? 'Goal reached' : s.ended === 'tam' ? 'Ended: market used up' : s.ended === 'top' ? 'Ended: top of the ladder' : s.ended === 'declined' ? 'Ended: you kept this size'
     : s.asked ? `Waiting for your OK to expand to ${fmt(s.asked)}` : state ? `Pulling ${fmt(s.target)} companies` : 'Starts after approval 1';
   return {
     goal: s.label, type: s.type, goalLeads: s.goalLeads, capacity: s.capacity, tam: s.tam, rung: s.target, rungNo, rungsPlanned: pulls,

@@ -142,7 +142,7 @@ test('TAM cap: a target past the TAM goes to the TAM and says the projection mis
   assert.equal(s.target, 2500, 'first pull 2,700 capped by the TAM');
   const b = nextRung(s, { target: 2500, usable: 1900, leads: 1710, exhausted: true });
   assert.equal(b.action, 'done'); assert.equal((b as any).reason, 'tam');
-  assert.equal(b.flag, "The TAM can't supply more: 1,710 leads, short of the 2,000 goal");
+  assert.equal(b.flag, "The market can't supply more: 1,710 leads, short of the 2,000 goal");
   const c = startLadder(ladderGoal({ move: 'new_vertical' }), 3_000, ROOFING);
   const m = nextRung({ ...c, approvedTo: 10_000 }, { target: 2000, usable: 2000, leads: 600, exhausted: false });
   assert.equal(m.action, 'expand'); assert.equal((m as any).to, 3000);
@@ -151,7 +151,7 @@ test('TAM cap: a target past the TAM goes to the TAM and says the projection mis
   const out = climb(startLadder(ladderGoal({ move: 'top_off' }), 50_000, AGENCY), 0.9, { tamFound: 2_200 });
   assert.deepEqual(out.pulled, [50_000]);
   assert.equal(out.step.action, 'done'); assert.equal((out.step as any).reason, 'tam');
-  assert.equal(out.step.flag, "The TAM can't supply more: 1,980 leads, short of the 2,000 minimum");
+  assert.equal(out.step.flag, "The market can't supply more: 1,980 leads, short of the 2,000 minimum");
 });
 
 test('proven audience: as many as possible = the TAM in one pull; with a capacity number, sized to fill the inboxes', () => {
@@ -176,4 +176,18 @@ test('HQ view and step names: goal, yield, planned companies; "Expand companies 
   assert.equal(stepLabel('leadlist.expand', {}), 'Expand companies');
   const st = stepOf({ id: 1, kind: 'leadlist.expand', rec: 'recAAAAAAAAAAAAAA', at: 1, target: 10_000 })!;
   assert.equal(stepBody([st]), 'Step 5/11 done: Expand companies to 10,000 · next: Find contacts');
+});
+
+test('honest end (live GMG list, 2026-11-30): "market used up" only when the expand says so, with pulled of matching', () => {
+  const s = { ...startLadder(ladderGoal({ move: 'new_vertical', lead_goal: 7000 }), 31_854, AGENCY), approvedTo: 100_000 };
+  // The similarity search ran out at 2,533 of ~31,854 matching companies: NOT exhausted, the ladder keeps pulling.
+  const go = nextRung({ ...s, target: 9400 }, { target: 9400, usable: 2493, leads: 545, exhausted: false, pulled: 2533, matching: 31_854 });
+  assert.notEqual(go.action, 'done');
+  assert.doesNotMatch(go.note, /used up/);
+  // Both searches used up: the end says so with the numbers.
+  const end = nextRung({ ...s, target: 9400 }, { target: 9400, usable: 2493, leads: 545, exhausted: true, pulled: 2533, matching: 31_854 });
+  assert.equal(end.action, 'done');
+  assert.match(end.note, /DiscoLike has no more companies matching the filters \(market used up: 2,533 companies pulled of ~31,854 matching the filters\), so the list ends here/);
+  assert.equal(end.flag, "The market can't supply more: 545 leads, short of the 7,000 goal");
+  assert.doesNotMatch(end.note + String(end.flag), /TAM used up/);
 });

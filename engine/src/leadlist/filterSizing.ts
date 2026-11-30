@@ -156,6 +156,8 @@ export interface Sizing {
   freeCount: number | null; expectedReal: number | null; enough: boolean | null; widened: string[]; counts: { step: string; freeCount: number; findable?: number | null }[]; note?: string;
   /** How deep DiscoLike's real search goes (MAX_COVERAGE, with the targeting text); null = not probed. */
   findable?: number | null; findableCapped?: boolean;
+  /** The auto-tune's pick when it changed the plan (filterTune.ts), one line. */
+  tuned?: string;
 }
 export function goalText(s: Pick<Sizing, 'leadGoal' | 'source' | 'sourceNote' | 'companiesNeeded'>): string {
   return `Goal ${n(s.leadGoal)} leads (${s.sourceNote ?? s.source}) → needs ~${n(s.companiesNeeded)} companies.`;
@@ -165,9 +167,10 @@ export function sizingLines(s: Sizing): string[] {
   const out = ['Size', `• Goal: ${n(s.leadGoal)} leads (${s.sourceNote ?? s.source}) → needs ~${n(s.companiesNeeded)} companies`];
   if (s.freeCount === null) { out.push(`• ${s.note ?? 'Free count not available for this plan, so the size was not checked.'}`); return out; }
   if (s.findable !== null && s.findable !== undefined && !s.findableCapped && s.findable < s.freeCount * s.countYield)
-    out.push(`• Free count ${n(s.freeCount)}, but the real search only reaches ~${n(s.findable)} companies (the count cannot use the targeting text) → expect ~${n(s.expectedReal ?? 0)} real`);
+    out.push(`• Free count ${n(s.freeCount)} → expect ~${n(s.expectedReal ?? 0)} real. The similarity search only reaches ~${n(s.findable)} of them; Expand goes on with the filter search past that (2026-11-30)`);
   else out.push(`• Free count ${n(s.freeCount)}${s.findable != null ? ` (real search reaches ${s.findableCapped ? '10,000+' : `~${n(s.findable)}`})` : ''} → expect ~${n(s.expectedReal ?? 0)} real`);
   if (s.widened.length) out.push(`• Widened: ${s.widened.join(', ')}`);
+  if (s.tuned) out.push(`• Tuned: ${s.tuned}`);
   if (s.enough === false) out.push(`• Still short of the goal (~${n(s.expectedReal ?? 0)} of ~${n(s.companiesNeeded)} companies): kept the widest plan. Geography is never widened automatically; a broader targeting sentence or more areas would add more. This is a goal, not a block: you can still run the sample.`);
   else if (!s.widened.length) out.push('• Big enough: no widening needed');
   if (s.note) out.push(`• Note: ${s.note}`);

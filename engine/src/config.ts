@@ -354,6 +354,14 @@ export interface Config {
   leadsPerCompany: number;
   /** Share of DiscoLike's free count that turns out real (Alex: 50-70%). */
   countYield: number;
+  /** Generate filters auto-tune (Alex, 2026-11-30): try a few filter variants (free counts + a small company
+   *  sample each), pick the one that reaches the goal at the usable bar. FILTER_TUNE=false switches it off. */
+  filterTune: boolean;
+  /** Companies per variant sample (TUNE_SAMPLE_COMPANIES, 5-100) and how many variants are sampled (TUNE_MAX_SAMPLED, 1-5). */
+  tuneSampleSize: number;
+  tuneMaxSampled: number;
+  /** The usable bar a tuned variant must reach (TUNE_MIN_USABLE, the sample's Passed line 0.8). */
+  tuneMinUsable: number;
   openAiBaseUrl: string;
   /** Airtable token for the engine (server .env only), the base, and how often buttons are checked (0 = off). */
   airtableApiKey?: string;
@@ -694,6 +702,10 @@ export function loadConfig(env = process.env): Config {
     defaultLeadGoal: num('DEFAULT_LEAD_GOAL', 3000, env),
     leadsPerCompany: num('LEADS_PER_COMPANY', 0.4, env),
     countYield: num('COUNT_YIELD', 0.6, env),
+    filterTune: (env.FILTER_TUNE ?? 'true').toLowerCase() !== 'false',
+    tuneSampleSize: Math.min(100, Math.max(5, Math.round(num('TUNE_SAMPLE_COMPANIES', 25, env)))),
+    tuneMaxSampled: Math.min(5, Math.max(1, Math.round(num('TUNE_MAX_SAMPLED', 3, env)))),
+    tuneMinUsable: Math.min(1, Math.max(0.5, num('TUNE_MIN_USABLE', 0.8, env))),
     openAiBaseUrl: env.OPENAI_BASE_URL || 'https://api.openai.com',
     airtableApiKey: env.AIRTABLE_API_KEY || undefined,
     airtableBaseId: env.AIRTABLE_BASE_ID || 'appxqINt5XKw7a76A',
