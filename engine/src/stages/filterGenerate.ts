@@ -25,6 +25,8 @@ import { createOpenAIClient } from '../providers/openai.js';
 import { FILTERGEN_NODES as N } from '../leadlist/legacy/filtergenNodes.js';
 import { runNode, type Items } from '../leadlist/legacy/runNode.js';
 import type { Filters } from '../leadlist/filters.js';
+import { runTune } from '../leadlist/tuneRun.js';
+import { isAppIcp } from '../leadlist/filterTune.js';
 import { MAX_WIDEN_COUNTS, PROBE_RECORDS, WIDEN_STEPS, probeDepth, applyLabels, applyModelsAndExamples, modelsLines, goalText, labelCoverage, labelsLines, sizingLines, type Sizing } from '../leadlist/filterSizing.js';
 
 interface LeadGoalIn { value?: number; source?: string; inboxes?: number; perDay?: number; campaigns?: string[] }
@@ -171,7 +173,10 @@ export const filterGenerateStage: Stage = async (ctx) => {
       const byCount = Math.round(c * yieldShare);
       const d = byCount >= companiesNeeded ? await depth(f) : null; // short on the count already: no need to pay to check
       s.freeCount = c; s.findable = d ? d.depth : null; s.findableCapped = d?.capped ?? false;
-      s.expectedReal = d && !d.capped ? Math.min(byCount, d.depth) : byCount;
+      // 2026-11-30 (Alex: "Then don't use lookalike [when it limits volume]"): the similarity depth no longer caps
+      // the size. Expand goes on with the plain filter search (what the count counts) once the similarity
+      // search runs out, and starts with it when this depth is below its target. The depth is reported only.
+      s.expectedReal = byCount;
       s.enough = s.expectedReal >= companiesNeeded;
       counts.push({ step, freeCount: c, findable: s.findable });
     };
@@ -193,7 +198,17 @@ export const filterGenerateStage: Stage = async (ctx) => {
     return { s, filters };
   });
 
-  const f = sized.filters;
+  // Auto-tune volume vs quality (Alex, 2026-11-30): a few variants, free counts, small samples, one pick.
+  const appIcp = isAppIcp(`${start.icpPrompt} ${String(input.record.fields['Name of the Lead List'] ?? '')}`);
+  const tuned = ctx.cfg.filterTune ? await ctx.step('tune', () => runTune(ctx, disco, sized.filters, {
+    targeting: start.icpPrompt, companiesNeeded, countYield: yieldShare, appIcp, broaderCategories: plan.broaderCategories,
+  }), { timeoutMs: 10 * 60_000 }) : null;
+  if (tuned?.changed) {
+    const t = tuned.tried.find((x) => x.key === tuned.key);
+    if (t && t.count !== null) { sized.s.freeCount = t.count; sized.s.expectedReal = t.expectedReal; sized.s.enough = t.reaches; }
+    sized.s.tuned = `${tuned.note} (${tuned.why})`;
+  }
+  const f = tuned?.filters ?? sized.filters;
   const keywords: string[] = Array.isArray(f.phrase_match) ? f.phrase_match.map(String) : [];
   const catCount = Array.isArray(f.category) ? f.category.length : 0;
   const subCount = Array.isArray(f.sub_industry) ? f.sub_industry.length : 0;
@@ -224,6 +239,8 @@ export const filterGenerateStage: Stage = async (ctx) => {
     dryRun: false, filters: f, airtableFields, discoLikeCompanies: pulled.length, reviewedCompanies: reviewRows.length,
     labels: { used: plan.used.map(pct), heldBack: plan.heldBack.map(pct), skipped: plan.skipped.map(pct), companies: plan.total, minCoverage: 60 },
     sizing: { leadGoal: sized.s.leadGoal, source: sized.s.source, companiesNeeded, freeCount: sized.s.freeCount, findable: sized.s.findable ?? null, findableCapped: sized.s.findableCapped ?? false, expectedReal: sized.s.expectedReal, enough: sized.s.enough, widened: sized.s.widened, counts: sized.s.counts, leadsPerCompany: lpc, countYield: yieldShare },
-    message: summary || 'search plan generated; review it before running the first 100 companies',
+    ...(tuned ? { tuning: { changed: tuned.changed, chosen: tuned.key, why: tuned.why, tried: tuned.tried, sampledCompanies: tuned.sampledCompanies } } : {}),
+    // What the tune tried goes in the Engine Message only (never on Alex's card or the plan summary field).
+    message: tuned ? [...summary.split('\n').slice(0, -1), ...tuned.lines, summary.split('\n').at(-1)].join('\n') : summary || 'search plan generated; review it before running the first 100 companies',
   };
 };

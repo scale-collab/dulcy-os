@@ -12,6 +12,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { startFakeOpenAI, type FakeOpenAI } from './fakes/openai.js';
 import { statusBlock, timing } from '../src/leadlist/timing.js';
 import { applyLabels, applyModelsAndExamples, labelCoverage, widerEmployeeRange } from '../src/leadlist/filterSizing.js';
+import { APP_STORE_PHRASE, isAppIcp, pickVariant, tuneVariants, type Tried } from '../src/leadlist/filterTune.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -29,8 +30,8 @@ const spa = (i: number): Row => ({
 /** A row with these labels present (score 0.8); everything else like a spa row. */
 const labelled = (i: number, cats: string[], subs: string[] = []): Row => ({ ...spa(i), industry_groups: Object.fromEntries(cats.map((c) => [c, 0.8])), sub_industry: Object.fromEntries(subs.map((s) => [s, 0.8])) });
 const disco = {
-  url: '', calls: 0, query: '', key: '', counts: [] as URLSearchParams[], probes: [] as URLSearchParams[], depth: 1_000_000,
-  rows: (n: number): Row[] => Array.from({ length: n }, (_, i) => spa(i)),
+  url: '', calls: 0, query: '', key: '', counts: [] as URLSearchParams[], probes: [] as URLSearchParams[], queries: [] as URLSearchParams[], depth: 1_000_000,
+  rows: (n: number, _p?: URLSearchParams): Row[] => Array.from({ length: n }, (_, i) => spa(i)),
   count: (_p: URLSearchParams): number => 100_000,
 };
 
@@ -46,7 +47,7 @@ const answer = {
 };
 
 function cfg(over: Partial<Config> = {}): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), discoLikeApiKey: 'disco-key', discoLikeBaseUrl: disco.url, openAiApiKey: 'ai-key', openAiBaseUrl: ai.url, dryRun: false, liveStages: [], ...over };
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), discoLikeApiKey: 'disco-key', discoLikeBaseUrl: disco.url, openAiApiKey: 'ai-key', openAiBaseUrl: ai.url, dryRun: false, liveStages: [], filterTune: false, ...over };
 }
 async function settle(c: Config, id: number) {
   for (let i = 0; i < 10; i++) { await runOnce(db, c); const j = await getJob(db, id); if (['succeeded', 'failed', 'needs_review'].includes(j!.job.status)) return j!; await db.query(`UPDATE jobs SET run_after=now() WHERE id=$1 AND status='queued'`, [id]); }
@@ -54,9 +55,9 @@ async function settle(c: Config, id: number) {
 }
 const queue = (dryRun = false) => enqueue(db, { kind: 'leadlist.filters', recordId: REC, dryRun, input: { record, client, action: 'Generate Filters' }, maxAttempts: 3, deadlineMs: 60_000 });
 /** One press with this sentence (and extra input), settled and checked. */
-async function press(sentence: string, id: string, extra: Record<string, unknown> = {}) {
+async function press(sentence: string, id: string, extra: Record<string, unknown> = {}, c: Config = cfg()) {
   const q = await enqueue(db, { kind: 'leadlist.filters', recordId: REC, dryRun: false, input: { record: { ...record, fields: { ...record.fields, 'ICP Description': sentence } }, client, action: 'Generate Filters', ...extra }, requestId: id, maxAttempts: 3, deadlineMs: 60_000 });
-  const j = await settle(cfg(), q.job.id);
+  const j = await settle(c, q.job.id);
   assert.equal(j.job.status, 'succeeded', j.job.error);
   return j.job.result;
 }
@@ -72,7 +73,7 @@ before(async () => {
       disco.probes.push(u.searchParams);
       return res.end(JSON.stringify(Number(u.searchParams.get('offset') ?? 0) < disco.depth ? disco.rows(5) : []));
     }
-    if (u.pathname === '/v1/discover') { disco.calls++; disco.query = u.search; return res.end(JSON.stringify(disco.rows(Number(u.searchParams.get('max_records'))))); }
+    if (u.pathname === '/v1/discover') { disco.calls++; disco.query = u.search; disco.queries.push(u.searchParams); return res.end(JSON.stringify(disco.rows(Number(u.searchParams.get('max_records')), u.searchParams))); }
     if (u.pathname === '/v1/count') { disco.counts.push(u.searchParams); return res.end(JSON.stringify({ count: disco.count(u.searchParams) })); }
     res.statusCode = 404; res.end('{}');
   });
@@ -84,7 +85,7 @@ before(async () => {
 });
 after(async () => { server.close(); ai.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
-  disco.calls = 0; disco.counts = []; disco.probes = []; disco.depth = 1_000_000; ai.calls = 0; ai.answer = answer;
+  disco.calls = 0; disco.counts = []; disco.probes = []; disco.queries = []; disco.depth = 1_000_000; ai.calls = 0; ai.answer = answer;
   disco.rows = (n) => Array.from({ length: n }, (_, i) => spa(i));
   disco.count = () => 100_000;
   if (skip) return;
@@ -371,17 +372,17 @@ test('timing text (unit): minutes running and left at the pace so far', () => {
   assert.equal(statusBlock('Title', [['A', '1'], null, ['B', '2']]), 'Title\n• A: 1\n• B: 2');
 });
 
-test('real search depth (Alex, 2026-11-24): the free count says 23,065 but the search only reaches ~2,000, so the goal uses ~2,000 and widens', { skip }, async () => {
+test('similarity depth (2026-11-24, changed 2026-11-30): the lookalike search reaches ~2,000 of 23,065; Expand goes on with the filter search, so the size is the count and nothing is widened', { skip }, async () => {
   disco.count = () => 23_065; disco.depth = 2_000;
   const r = await press(PET, 'depth');
   assert.ok(disco.probes.length >= 4 && disco.probes.length <= 60, `${disco.probes.length} one-company probes (about 8 per plan checked)`);
   assert.ok(disco.probes.every((p) => p.get('relevance') === 'MAX_COVERAGE'), 'probed as far as Expand can go');
   assert.ok(disco.probes.every((p) => p.get('max_records') === '5'), "DiscoLike's minimum of 5 records");
   assert.ok(r.sizing.findable >= 1_800 && r.sizing.findable <= 2_000, `findable ${r.sizing.findable}`);
-  assert.equal(r.sizing.expectedReal, r.sizing.findable, 'expected real = what the search reaches, not 60% of the count');
-  assert.equal(r.sizing.enough, false);
-  assert.ok(r.sizing.widened.length > 0, 'short: auto-widen tried');
-  assert.match(r.message, /Free count 23,065, but the real search only reaches ~[\d,]+ companies/);
+  assert.equal(r.sizing.expectedReal, Math.round(23_065 * 0.6), 'the similarity depth no longer caps the size (the filter search continues)');
+  assert.equal(r.sizing.enough, true);
+  assert.deepEqual(r.sizing.widened, [], 'no widening because of the lookalike depth');
+  assert.match(r.message, /The similarity search only reaches ~[\d,]+ of them; Expand goes on with the filter search past that/);
 });
 
 test('real search depth: a deep search is capped at 10,000+ and the count decides; a short count is not probed (no spend)', { skip }, async () => {
@@ -394,4 +395,75 @@ test('real search depth: a deep search is capped at 10,000+ and the count decide
   const small = await press(PET, 'small');
   assert.equal(disco.probes.filter((p) => true).length >= 0, true);
   assert.equal(small.sizing.counts[0].findable, null, 'count alone already short: no depth probe for the plan');
+});
+
+// ---- Auto-tune: volume vs quality (Alex, 2026-11-30) ----
+const GAMES = 'US and UK mobile game studios and consumer mobile app developers with 11-200 employees';
+const appRow = (i: number): Row => ({ domain: `gamestudio${i}.com`, name: `Game Studio ${i}`, description: 'We are a mobile game studio. Download our games on the App Store and Google Play.', keywords: { 'mobile game studio': 0.9 }, industry_groups: { SOFTWARE: 0.9 } });
+const dirRow = (i: number): Row => ({ domain: `appdir${i}.com`, name: `App Directory ${i}`, description: 'Online directory of mobile apps and games.', keywords: { 'mobile app': 0.9 }, industry_groups: { SOFTWARE: 0.9 } });
+const tuneOn = () => cfg({ filterTune: true });
+const samples = () => disco.queries.filter((q) => q.get('max_records') === '25');
+
+test('auto-tune (app audience): free counts for each variant, at most 3 samples of 25; the App Store / Google Play variant reaches the goal at the bar and wins; tried lines only in the engine message', { skip }, async () => {
+  ai.answer = { ...answer, keywords: ['mobile game studio', 'mobile game developer', 'consumer mobile app', 'mobile games publisher'], removed: [] };
+  disco.count = (p) => {
+    const ph = p.get('phrase_match') ?? '';
+    if (ph.includes('app store')) return ph.includes('our app') ? 15_000 : 10_000; // broad reaches (9,000 real), strict does not
+    if (!p.get('sub_industry') && !p.get('category')) return 400_000;
+    if (p.get('employee_range') === '1,500') return 30_000;
+    return 20_000;
+  };
+  // Plan-like searches: half the companies are app directories (50% usable); with the App Store wording: real studios.
+  disco.rows = (n, p) => (p?.get('max_records') === '25' && (p.getAll('phrase_match').some((x) => x.includes('app store'))) ? Array.from({ length: n }, (_, i) => appRow(i)) : p?.get('max_records') === '25' ? Array.from({ length: n }, (_, i) => (i % 2 ? dirRow(i) : appRow(i))) : Array.from({ length: n }, (_, i) => spa(i)));
+  const r = await press(GAMES, 'tune-app', {}, tuneOn());
+  assert.equal(r.tuning.chosen, 'app-store-broad', JSON.stringify(r.tuning.tried.map((t: any) => [t.key, t.count, t.usable, t.verdict])));
+  assert.equal(r.tuning.changed, true);
+  assert.equal(r.filters.phrase_match[0], APP_STORE_PHRASE, 'App Store / Google Play presence required on the site');
+  assert.ok(r.filters.phrase_match.includes('mobile app'), 'broad app wording added');
+  assert.ok(r.filters.phrase_match.length <= 20);
+  assert.equal(samples().length, 3, 'at most 3 small samples');
+  assert.ok(samples().every((q) => q.get('icp_text') === null && q.get('domain') === null && q.get('relevance') === null), 'samples run the plain filter search (what Expand pages through for volume)');
+  assert.ok(disco.queries.every((q) => q.get('tech_stack') === null), 'never the tech_stack filter (it matches whole vendor domains: apple.com, google.com)');
+  assert.equal(r.sizing.expectedReal, 9_000); assert.equal(r.sizing.enough, true);
+  assert.match(r.message, /Tuning \(volume vs quality: free counts, 3 small samples; goal ~7,500 companies\)/);
+  assert.match(r.message, /• App Store \/ Google Play on the site required \+ broad app \/ game wording: 15,000 \(~9,000 real, reaches the goal\) · sample 25: 100% usable, \d+% Tier 1 → chosen: reaches the goal with 100% usable/);
+  assert.match(r.message, /• plan as generated: 20,000 \(~12,000 real, reaches the goal\) · sample 25: 52% usable, \d+% Tier 1 → quality under the 80% bar/);
+  assert.match(r.message, /\nNext: review the plan, then run the first 100 companies\.$/);
+  assert.doesNotMatch(r.airtableFields.fldVnH7Pn1PxlZI5b, /Tuning|sample 25/, 'what was tried is not in the plan summary (Alex\'s card side)');
+  assert.match(r.airtableFields.fldVnH7Pn1PxlZI5b, /• Tuned: App Store \/ Google Play on the site required/);
+  assert.deepEqual(JSON.parse(r.airtableFields.fldC2hZQ3gSqLmi1y).phrase_match, r.filters.phrase_match);
+  // A retry of the same press never pays the samples twice (receipts on the list).
+  const id = (await db.query(`SELECT id FROM jobs WHERE request_id='tune-app'`)).rows[0].id;
+  await db.query(`DELETE FROM steps WHERE job_id=$1`, [id]);
+  await db.query(`UPDATE jobs SET status='queued', attempts=0, run_after=now(), result=NULL WHERE id=$1`, [id]);
+  const before = samples().length;
+  assert.equal((await settle(tuneOn(), id)).job.status, 'succeeded');
+  assert.equal(samples().length, before, 'no sample paid again');
+});
+
+test('auto-tune (other audience): the plan already reaches the goal at the bar and keeps the best Tier 1 share → the plan stays', { skip }, async () => {
+  disco.count = () => 20_000;
+  disco.rows = (n, p) => (p?.get('max_records') === '25' ? Array.from({ length: n }, (_, i) => appRow(i)) : Array.from({ length: n }, (_, i) => spa(i)));
+  const r = await press(ICP, 'tune-plain', {}, tuneOn());
+  assert.equal(r.tuning.chosen, 'plan'); assert.equal(r.tuning.changed, false);
+  assert.ok(!r.tuning.tried.some((t: any) => t.key.startsWith('app-store')), 'no App Store variant for a med spa list');
+  assert.match(r.message, /• plan as generated: 20,000 \(~12,000 real, reaches the goal\) · sample 25: 100% usable, \d+% Tier 1 → chosen/);
+  assert.doesNotMatch(r.airtableFields.fldVnH7Pn1PxlZI5b, /Tuned:/);
+});
+
+test('auto-tune rules (unit): app audiences, variants never touch geography, the pick', () => {
+  assert.equal(isAppIcp('US/UK Mobile Apps & Games, $10M+, 11-200 Empl, Lookalikes of Interested'), true);
+  assert.equal(isAppIcp(GAMES), true);
+  assert.equal(isAppIcp('Medical spas and aesthetic clinics in the US'), false);
+  assert.equal(isAppIcp('B2B SaaS with an application process'), false);
+  const base = { country: ['US', 'GB'], state: ['CA'], phrase_match: ['a game', 'b game', 'c game', 'd game'], revenue_range: '0,100000', employee_range: '11,200', category: ['SOFTWARE'], sub_industry: ['SOFTWARE/GAMES'], icp_text: 'mobile games' };
+  const v = tuneVariants(base, { appIcp: true, broaderCategories: ['SOFTWARE'] });
+  assert.deepEqual(v.map((x) => x.key), ['plan', 'keywords-half', 'employees-wider', 'no-revenue', 'no-sub-industry', 'no-labels', 'app-store-strict', 'app-store-broad']);
+  assert.ok(v.every((x) => JSON.stringify(x.filters.country) === '["US","GB"]' && JSON.stringify(x.filters.state) === '["CA"]'), 'geography never changes');
+  assert.ok(v.every((x) => !('tech_stack' in x.filters)));
+  const t = (key: string, count: number, usable: number | null, tier1: number, reaches: boolean): Tried => ({ key, note: key, count, expectedReal: count, reaches, sampled: 25, usable, tier1, verdict: '' });
+  assert.equal(pickVariant([t('plan', 20_000, 0.9, 0.3, true), t('x', 15_000, 0.9, 0.5, true)], 0.8).key, 'x', 'best Tier 1 share among those that reach the goal');
+  assert.equal(pickVariant([t('plan', 20_000, 0.9, 0.5, true), t('x', 15_000, 0.9, 0.5, true)], 0.8).key, 'plan', 'the plan wins a tie');
+  assert.equal(pickVariant([t('plan', 2_000, 0.9, 0.5, false), t('x', 5_000, 0.85, 0.2, false), t('y', 90_000, 0.5, 0.1, true)], 0.8).key, 'x', 'none reaches at the bar: the biggest that keeps the bar');
+  assert.equal(pickVariant([t('plan', 2_000, 0.6, 0.5, false), t('y', 90_000, 0.5, 0.1, true)], 0.8).key, 'plan', 'none keeps the bar: the plan stays');
 });

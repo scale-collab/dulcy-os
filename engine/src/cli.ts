@@ -15,6 +15,10 @@
 //       Queue a company sample from a JSON file on stdin: {"recordId": "rec<lead list>", "filters": {...}, "fit": {...}}.
 //   expand < expand.json
 //       Expand an approved sample: {"recordId": "rec<lead list>", "filters": {...}, "target": N, "sampleApproved": true, ...}.
+//   leadlist-expand-more <rec> [target] [--yes] [--list-only] [--no-tune]
+//       Grow a list an earlier expand ended short (2026-11-30). Without --yes: the plan and its cost only. With --yes:
+//       tunes the saved filters (leadlist.tune), presses Expand Companies (Engine Action) and re-opens the campaign
+//       plan's ladder (contacts + verify for the new companies only follow by themselves). Target default: the ladder.
 //   refit < refit.json
 //       Re-check every saved company of a list with its profile (free). "rebuildProfile": true makes a new profile first.
 //   contacts < contacts.json
@@ -489,6 +493,34 @@ async function main() {
       await (await import('./instant/afterJob.js')).planWork(db, cfg);
       await (await import('./instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `plan ${id} continued` });
       console.log(`Plan ${id}: ${said.join('; ') || 'nothing to change'}.`);
+    } else if (cmd === 'leadlist-expand-more') {
+      // Grow a list an earlier expand ended short (2026-11-30, GMG Apps recrDyCWeW4DvP2tu): tune the filters, press
+      // Expand Companies (Engine Action), re-open the campaign plan's ladder. Without --yes: plan and cost only.
+      const rec = String(args[0] ?? '');
+      const target = Number(args.find((a, i) => i > 0 && /^\d+$/.test(a)) ?? 0) || undefined;
+      if (!/^rec[A-Za-z0-9]{14}$/.test(rec)) throw new Error('usage: leadlist-expand-more <Lead List record id> [target] [--yes] [--list-only] [--no-tune]');
+      if (!cfg.airtableApiKey) throw new Error('no AIRTABLE_API_KEY on the server');
+      const at = (await import('./providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+      const M = await import('./leadlist/expandMore.js');
+      const tune = !args.includes('--no-tune') && cfg.filterTune;
+      const opts = { target, listOnly: args.includes('--list-only'), tuneSamples: tune ? cfg.tuneMaxSampled * cfg.tuneSampleSize : 0 };
+      const info = await M.expandMoreInfo(db, at, rec, opts);
+      for (const l of M.expandMoreText(info)) console.log(l);
+      if (info.blocked) { process.exitCode = 1; return; }
+      if (!args.includes('--yes')) { console.log('Nothing changed. Run again with --yes to tune the filters and press Expand Companies.'); return; }
+      if (tune) {
+        const def = STAGES['leadlist.tune'];
+        const r = await enqueue(db, { kind: 'leadlist.tune', recordId: rec, input: { target: info.target }, requestId: `expand-more-tune:${rec}:${info.target}:${Date.now()}`, dryRun: cfg.dryRun && !cfg.liveStages.includes('leadlist.tune'), maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
+        console.log(`Tuning the filters (job ${r.job.id}, ${r.job.dry_run ? 'dry run: nothing counted or changed' : 'live'})…`);
+        for (let t = 0; t < 450; t++) {
+          const j = (await db.query(`SELECT status, result, error FROM jobs WHERE id=$1`, [r.job.id])).rows[0];
+          if (['succeeded', 'failed', 'needs_review'].includes(j?.status)) { console.log(j.status === 'succeeded' ? String(j.result?.message ?? '') : `Tune ${j.status}: ${j.error} (the saved filters are used as they are)`); break; }
+          await new Promise((ok) => setTimeout(ok, 2_000));
+          if (t === 449) { console.log(`The tune is still running (job ${r.job.id}); nothing pressed yet. Run this command again once it is done.`); return; }
+        }
+      }
+      console.log(await M.pressExpandMore(db, at, await M.expandMoreInfo(db, at, rec, opts)));
+      await (await import('./instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `expand-more ${rec}` }).catch(() => undefined);
     } else if (cmd === 'campaign-plan-resume') {
       // A plan stuck AFTER client approval (e.g. "build failed: 105 senders…") goes back to the inbox step: the engine picks
       // the inboxes again (inboxTarget, the old Campaign Center's cap) and presses Build Campaign. No re-planning, no new copy.

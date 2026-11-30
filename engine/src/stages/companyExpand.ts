@@ -5,12 +5,15 @@
 //  - each batch: one paid search with a receipt (a retry never pays again), the fit check →
 //    Tier 1 / Tier 2 / Cut, saved to the engine's master copy, then written to the list's
 //    Google Sheet in one write at a fixed place (never read back);
-//  - stops at the target number of USABLE companies (Tier 1 + Tier 2), or when DiscoLike runs
-//    out (shortfall reported), or at the batch limit. Target is clamped to 100-100,000.
+//  - when the similarity (lookalike) search runs out below the target, it goes on with the plain
+//    filter search (the Check TAM filters) while those match more than the list holds (2026-11-30);
+//  - stops at the target number of USABLE companies (Tier 1 + Tier 2), or when DiscoLike truly runs
+//    out (similarity AND filter search; shortfall reported), or at the batch limit (not exhausted:
+//    press again). Target is clamped to 100-100,000.
 import { createHash } from 'node:crypto';
 import type { Stage } from './index.js';
 import { statusBlock, timing } from '../leadlist/timing.js';
-import { PermanentError } from '../errors.js';
+import { PermanentError, WaitError } from '../errors.js';
 import { createDiscoLikeClient } from '../providers/discolike.js';
 import { createSheetsClient } from '../providers/google.js';
 import { approvedFilters, type Filters } from '../leadlist/filters.js';
@@ -19,6 +22,9 @@ import { checkCompanyFit, normDomain, type FitCriteria } from '../leadlist/fit.j
 import { ensureCompanySheet, listCounts, listDomains, maxBatch, mirrorCompanies, saveCompanies } from '../leadlist/store.js';
 import { profileCriteria } from '../leadlist/profile.js';
 import { buildProfile, loadProfile, sampleStats } from '../leadlist/profileStore.js';
+import { filterSearchOf, isLookalike, searchLine, stopText, type ExpandStop, type FilterPhase } from '../leadlist/expandSearch.js';
+
+const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
 
 interface ExpandInput {
   filters: Filters;
@@ -36,6 +42,21 @@ interface ExpandInput {
 }
 
 const MAX_PRIOR_DOMAINS = 100_000;
+
+/**
+ * Why this expand starts straight with the filter search, or null: an earlier expand of the list already ran the
+ * similarity search out (or stopped "exhausted" before 2026-11-30, when the filter search was never tried): the
+ * lookalikes already gave this list their best fit, so this press goes on with the filters.
+ */
+export async function straightReason(db: { query: (q: string, v?: unknown[]) => Promise<{ rows: any[] }> }, listId: string, jobId: number): Promise<{ why: string; lookalikes: { companies: number; tier1: number } | null } | null> {
+  const last = (await db.query(`SELECT result FROM jobs WHERE kind='leadlist.expand' AND record_id=$1 AND status='succeeded' AND NOT dry_run AND id<>$2 ORDER BY id DESC LIMIT 1`, [listId, jobId])).rows[0]?.result;
+  const prior = last?.filterSearch?.lookalikes ?? null;
+  if (last?.filterSearch?.used) return { why: 'an earlier expand of this list already ran out of similarity matches', lookalikes: prior };
+  if (last?.stoppedBecause === 'exhausted' && last?.marketExhausted === undefined) return { why: 'an earlier expand stopped when the similarity search ran out (before 2026-11-30 the filter search was never tried)', lookalikes: last?.list ? { companies: Number(last.list.total) || 0, tier1: Number(last.list.tier1) || 0 } : null };
+  // A depth below the target measured by Generate Filters is NOT a reason to skip the lookalikes (Alex,
+  // 2026-11-30: "It can use lookalikes"): they still go first for the best fit, the filters follow for volume.
+  return null;
+}
 
 export const companyExpandStage: Stage = async (ctx) => {
   const input = ctx.job.input as unknown as ExpandInput;
@@ -65,7 +86,7 @@ export const companyExpandStage: Stage = async (ctx) => {
   if (ctx.dryRun) {
     const need = Math.max(0, target - before.usable);
     const est = Math.ceil((need / Math.max(0.5, before.usableRate || 0.9)) * 1.05);
-    return { dryRun: true, target, have: before, plan: { nextBatch: Math.min(batchSize, Math.max(5, est)), batchSize }, wouldSpendCredits: { discolike: need ? `about ${est} (stops at the target)` : 0 }, message: need ? `${before.usable} usable now; needs about ${need} more usable companies` : `already at the target (${before.usable} usable)` };
+    return { dryRun: true, target, have: before, plan: { nextBatch: Math.min(batchSize, Math.max(5, est)), batchSize }, wouldSpendCredits: { discolike: need ? `about ${est} (stops at the target)` : 0 }, message: need ? `${before.usable} usable now; needs about ${need} more usable companies${isLookalike(plan.filters) ? ' (similarity search first, then the filter search if it runs out)' : ''}` :`already at the target (${before.usable} usable)` };
   }
 
   const sheet = await ctx.step('sheet', () => ensureCompanySheet(ctx.db, sheets, listId, { sheetId: input.sheet?.sheetId, title: input.sheet?.title ?? `${input.name ?? listId} - companies (engine)`, tab: input.sheet?.tab }));
@@ -82,18 +103,58 @@ export const companyExpandStage: Stage = async (ctx) => {
       ['Time', timing(t0, Math.max(0, gained), Math.max(0, gained) + Math.max(0, target - c.usable))],
     ]));
   };
-  let stop: 'target' | 'exhausted' | 'batch-limit' = 'batch-limit';
+  let stop: ExpandStop = 'batch-limit';
   // Auto-widen the search depth (Alex, 2026-11-24): BALANCED / MAX_RELEVANCE stop where DiscoLike's
   // fit estimate drops, which can end far below the target (pet e-com: 1,568 of 10,000 while the
   // free count was 23,000). When that happens, continue on MAX_COVERAGE; the fit check still
   // reviews every company. Recorded as a step, so a retry takes the same path.
   let filtersNow: Record<string, unknown> = plan.filters;
   let widenedRelevance: string | null = null;
-  const batches: Array<Record<string, number>> = [];
-  for (let i = 0; i < maxBatches; i++) {
+  // Past the similarity search (Alex, 2026-11-30): when the lookalike search (even MAX_COVERAGE) runs
+  // out but the same filters match more companies than the list holds (DiscoLike's free count, the
+  // Check TAM number), Expand goes on with the plain filter search: same filters, no targeting text /
+  // example sites, the same rolling exclusion (offset 0, every company already in the list excluded:
+  // the API's offset stops at 10,000, the exclusion list does not, and nothing is pulled or paid twice).
+  // Every company still gets the same fit check, tiers and deep review. Decided in a step, so a retry
+  // takes the same path; each batch has its own receipt.
+  const lookalike = isLookalike(plan.filters);
+  let searchPhase: 'similarity' | 'filters' = 'similarity';
+  const phase: FilterPhase = { used: false, matching: null, added: 0 };
+  let budget = maxBatches;
+  const batches: Array<Record<string, number | string>> = [];
+  // Is the filter market bigger than what the list holds? (DiscoLike's free count of the filter search.)
+  const decide = (total: number, key: string) => ctx.step(key, async () => {
+    const plain = filterSearchOf(plan.filters);
+    let matching: number | null = null; let countNote = '';
+    try { const r = await disco.count(plain); matching = r ? r.count : null; if (!r) countNote = 'not countable'; }
+    catch (e) { if (e instanceof WaitError) throw e; countNote = `free count failed: ${String((e as Error).message ?? e).slice(0, 120)}`; }
+    if (!lookalike) return { go: false, matching, skipped: '', countNote };
+    if (countNote === 'not countable') return { go: false, matching, skipped: `the similarity search has no more matches and the plan has no filters to search by beyond the targeting text and example sites (${fmt(total)} companies pulled)`, countNote };
+    if (matching !== null && matching <= total) return { go: false, matching, skipped: `DiscoLike has no more companies matching the filters (market used up: the filters match ~${fmt(matching)} companies and the list already has ${fmt(total)})`, countNote };
+    return { go: true, matching, skipped: '', countNote };
+  });
+  // Lookalikes first, filters for volume (Alex, 2026-11-30: "It can use lookalikes, but you have to understand in
+  // which circumstances it benefits and when it doesn't"). Lookalikes give the best fit and most Tier 1 while
+  // they last; when they run out below the goal and the filter market is bigger, the (tuned) filters take over.
+  // An earlier expand that already ran the lookalikes out = this press starts straight with the filters.
+  const straight = lookalike ? await ctx.step('search-start', () => straightReason(ctx.db, listId, ctx.job.id)) : null;
+  if (straight) {
+    const c = await listCounts(ctx.db, listId);
+    if (c.usable < target) {
+      const d = await decide(c.total, 'filter-search-start');
+      phase.matching = d.matching;
+      phase.lookalikes = straight.lookalikes ?? { companies: c.total, tier1: c.tier1 };
+      if (d.go) {
+        searchPhase = 'filters'; phase.used = true; phase.straight = straight.why;
+        await ctx.progress(statusBlock('Expanding companies · filter search', [['Why', straight.why], ['Now', `the filter search${d.matching !== null ? ` (~${fmt(d.matching)} companies match the filters)` : ''}; every company is still fit-checked`]]));
+      } else if (d.skipped) { phase.skipped = d.skipped; stop = 'exhausted'; budget = 0; }
+    }
+  }
+  for (let i = 0; i < budget; i++) {
     const now = await listCounts(ctx.db, listId);
     if (now.usable >= target) { stop = 'target'; break; }
     const b = start.startBatch + i;
+    const viaFilters = searchPhase === 'filters';
     const out = await ctx.step(`batch-${b}`, async () => {
       const have = await listCounts(ctx.db, listId);
       // Ask for enough that the expected cuts still leave the shortfall covered (+5%), so the
@@ -103,27 +164,44 @@ export const companyExpandStage: Stage = async (ctx) => {
       const prior = [...new Set([...(await listDomains(ctx.db, listId)), ...excluded])];
       if (prior.length > MAX_PRIOR_DOMAINS) throw new PermanentError(`the list already has ${prior.length} domains to exclude (limit ${MAX_PRIOR_DOMAINS})`);
       const queryId = await disco.exclusionList(`Lead List ${listId} expansion batch ${b}`, prior, ['lead-list-expansion', listId]);
-      const filters = { ...filtersNow, exclusion_query_id: [...new Set([...((filtersNow.exclusion_query_id as string[] | undefined) ?? []), queryId])] };
+      const base = viaFilters ? filterSearchOf(filtersNow) : filtersNow;
+      const filters = { ...base, exclusion_query_id: [...new Set([...((base.exclusion_query_id as string[] | undefined) ?? []), queryId])] };
       const rows = await ctx.paid({
-        scope: 'record', provider: 'discolike', callKey: `expand:${plan.hash}:${b}`, units: want,
+        scope: 'record', provider: 'discolike', callKey: `${viaFilters ? 'expand-filters' : 'expand'}:${plan.hash}:${b}`, units: want,
         run: () => disco.discover(filters, want),
         dryRunResult: () => [],
       });
       const companies = rows.map(toCompany).filter((c) => c.domain);
       const saved = await saveCompanies(ctx.db, listId, b, companies.map((company) => ({ company, fit: checkCompanyFit(company, criteria) })));
-      return { batch: b, requested: want, pulled: rows.length, new: saved.inserted, alreadyInList: companies.length - saved.inserted, tier1: saved.tier1, tier2: saved.tier2, cut: saved.cut };
+      return { batch: b, search: viaFilters ? 'filters' : 'similarity', requested: want, pulled: rows.length, new: saved.inserted, alreadyInList: companies.length - saved.inserted, tier1: saved.tier1, tier2: saved.tier2, cut: saved.cut };
     }, { timeoutMs: 15 * 60_000 });
     batches.push(out);
+    if (viaFilters) phase.added += Number(out.new);
     await ctx.step(`mirror-${b}`, () => mirrorCompanies(ctx.db, sheets, listId));
     await tick(b, await listCounts(ctx.db, listId));
-    if (out.pulled < out.requested || out.new === 0) {
+    if (Number(out.pulled) < Number(out.requested) || Number(out.new) === 0) {
       const rel = String(filtersNow.relevance ?? '');
-      const below = (await listCounts(ctx.db, listId)).usable < target;
-      if (below && (rel === 'BALANCED' || rel === 'MAX_RELEVANCE')) {
+      const c = await listCounts(ctx.db, listId);
+      const below = c.usable < target;
+      if (!below) { stop = 'target'; break; }
+      if (!viaFilters && below && (rel === 'BALANCED' || rel === 'MAX_RELEVANCE')) {
         widenedRelevance = await ctx.step(`relevance-widen-${b}`, async () => rel);
         filtersNow = { ...filtersNow, relevance: 'MAX_COVERAGE' };
         await ctx.progress(statusBlock(`Expanding companies · search widened`, [['Why', `DiscoLike ran out of ${rel} matches at batch ${b}`], ['Now', 'continuing with MAX_COVERAGE (every company is still fit-checked)']]));
         continue;
+      }
+      if (!viaFilters && below) {
+        // The similarity search is used up. Is the filter market bigger than what the list holds?
+        const d = await decide(c.total, `filter-search-${b}`);
+        phase.matching = d.matching;
+        phase.lookalikes = { companies: c.total, tier1: c.tier1 };
+        if (d.go) {
+          searchPhase = 'filters'; phase.used = true;
+          budget = i + 1 + Math.min(100, Math.ceil(Math.max(0, target - c.usable) / batchSize) * 2 + 2);
+          await ctx.progress(statusBlock(`Expanding companies · filter search`, [['Why', `the similarity search ran out at ${fmt(c.total)} companies`], ['Now', `continuing with the filter search${d.matching !== null ? ` (~${fmt(d.matching)} companies match the filters)` : ''}; every company is still fit-checked`]]));
+          continue;
+        }
+        if (d.skipped) phase.skipped = d.skipped;
       }
       stop = 'exhausted'; break;
     }
@@ -134,6 +212,9 @@ export const companyExpandStage: Stage = async (ctx) => {
   const after = await listCounts(ctx.db, listId);
   const shortfall = Math.max(0, target - after.usable);
   const status = after.usableRate >= 0.8 ? 'Passed' : after.usableRate >= 0.7 ? 'Needs Review' : 'Failed';
+  const marketExhausted = stop === 'exhausted';
+  const why = stopText({ stop, target, usable: after.usable, total: after.total, lookalike, phase });
+  const searchDecision = searchLine({ lookalike, target, usable: after.usable, phase });
   return {
     dryRun: false,
     target,
@@ -141,9 +222,12 @@ export const companyExpandStage: Stage = async (ctx) => {
     added: { companies: after.total - before.total, usable: after.usable - before.usable },
     batches,
     stoppedBecause: stop,
+    marketExhausted,
+    filterSearch: { used: phase.used, matching: phase.matching, added: phase.added, ...(phase.lookalikes ? { lookalikes: phase.lookalikes } : {}), ...(phase.straight ? { straight: phase.straight } : {}), ...(phase.skipped ? { skipped: phase.skipped } : {}) },
+    searchDecision,
     ...(widenedRelevance ? { relevanceWidened: { from: widenedRelevance, to: 'MAX_COVERAGE' } } : {}),
     shortfall,
     sheet: { url: `https://docs.google.com/spreadsheets/d/${sheet.sheetId}`, tab: sheet.tab },
-    message: `${widenedRelevance ? `Search widened from ${widenedRelevance} to MAX_COVERAGE when the closer matches ran out. ` : ''}${after.usable} usable of ${after.total} companies (Tier 1 ${after.tier1}, Tier 2 ${after.tier2}, Cut ${after.cut}; ${Math.round(after.usableRate * 100)}% usable, ${status})${shortfall ? `; ${shortfall} short of the ${target} target (${stop})` : ''}`,
+    message: `${widenedRelevance ? `Search widened from ${widenedRelevance} to MAX_COVERAGE when the closer matches ran out. ` : ''}${after.usable} usable of ${after.total} companies (Tier 1 ${after.tier1}, Tier 2 ${after.tier2}, Cut ${after.cut}; ${Math.round(after.usableRate * 100)}% usable, ${status})${why ? `. ${why}` : ''}\n${searchDecision}`,
   };
 };
