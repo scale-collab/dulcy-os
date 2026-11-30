@@ -14,6 +14,8 @@ import {
 } from './auth.js';
 import { fixIt } from './fixIt.js';
 import { recentFires } from '../agents/fire.js';
+import { hqNotifyPrefs, portalNotifyPrefs } from './clientNotifyRoutes.js';
+import { getPrefs } from './clientNotifyPrefs.js';
 import { cachedPendingDecisions, decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
 import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.js';
@@ -90,7 +92,7 @@ import { unreadCounts } from './agentMessages.js';
 // Finances → Personal through Plaid (read only, owner only), Alex 2026-11-28.
 import { personalRoute, plaidFor } from './plaid.js';
 // Voice mode (talk to the agents), Alex 2026-11-28.
-import { planTurn, runTurn, speakMessage, turnBodyLimit, voiceProvider, voiceState, type VoiceProvider } from './voice.js';
+import { dictate, dictateBodyLimit, dictateState, planTurn, runTurn, speakMessage, turnBodyLimit, voiceProvider, voiceState, type VoiceProvider } from './voice.js';
 import { greetCall, prepareGreeting } from './voiceGreeting.js';
 // Urgent phone calls (Alex 2026-11-29): owner-only settings, test call, the last 10 calls.
 import { urgentRoute, type UrgentDeps } from './urgentCalls.js';
@@ -511,7 +513,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (fm && req.method === 'GET') { if (!(await serveClientDoc(db, cfg, user.clientRec ? [user.clientRec] : [], fm[1], res, SECURITY_HEADERS))) json(res, 404, { error: 'not found' }); return true; }
         // Access & logins (credentials): only for a login whose email is proven; every view is logged (portalVerify.ts).
         if (req.method === 'GET' && sub === '/access' && !(await accessAllowed(db, user, clientIp(req)))) { json(res, 403, { error: 'To see your logins, confirm your email first: sign out, tap "Forgot your password?" and use the code we email you.', verify: true }); return true; }
-        if (req.method === 'GET') { const r = await portalRoute(needAt(), user, sub, { meeting: cfg.portalMeetingUrl, ...PORTAL_LINKS }); json(res, r.status, r.body); return true; }
+        // Notification settings (2026-11-30, clientNotifyRoutes.ts): per client, all on by default.
+        if (sub === '/notify-prefs') { const r = await portalNotifyPrefs(db, cfg, needAt(), user, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}); json(res, r.status, r.body); return true; }
+        if (req.method === 'GET') {
+          const prefs = (await getPrefs(db, user.clientRec ? [user.clientRec] : [])).prefs;
+          const r = await portalRoute(needAt(), user, sub, { meeting: cfg.portalMeetingUrl, ...PORTAL_LINKS }, prefs);
+          json(res, r.status, r.body); return true;
+        }
         if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return true; }
         if (sub === '/account') {
           const r = await updateOwnAccount(db, user, await readJson(req, 5_000));
@@ -781,6 +789,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
       // New-client onboarding (Atlas, 2026-11-29): everyone reads the checklist (price: owner only); only the owner
       // starts it, sets the package or marks the call done. Nothing is bought here: buying is the Onboard card's ✅.
+      // A client's notification settings (2026-11-30): owner and members read, only the owner changes.
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/notify-prefs$/);
+      if (m) { const r = await hqNotifyPrefs(db, cfg, at, user, m[1], req.method ?? 'GET', write ? await readJson(req, 5_000) : {}); json(res, r.status, r.body); return true; }
       m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/onboarding$/);
       if (m) {
         const { onboardingAction, onboardingView } = await import('../agents/onboarding.js');
@@ -1336,7 +1347,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // ---- Voice mode (Alex 2026-11-28): HQ Chat by voice. Read only like every chat. ----
       if (p.startsWith('/hq/api/voice/')) {
         const vs = voiceState(cfg, Boolean(deps.chatModel || cfg.anthropicApiKey), Boolean(deps.voice || cfg.openAiApiKey));
-        if (p === '/hq/api/voice/status' && req.method === 'GET') { json(res, 200, vs); return true; }
+        // Dictation (Alex 2026-11-30): the mic between Talk and Send. Only speech to text, so it needs only
+        // the OpenAI key (VOICE=on not needed); owners and members (client logins never get here).
+        const ds = dictateState(cfg, Boolean(deps.voice || cfg.openAiApiKey));
+        if (p === '/hq/api/voice/status' && req.method === 'GET') { json(res, 200, { ...vs, dictate: ds }); return true; }
+        if (p === '/hq/api/voice/dictate' && req.method === 'POST') {
+          if (!ds.on) { json(res, 503, { error: ds.reason, off: true }); return true; }
+          const r = await dictate({ db, cfg, user, voice }, await readJson(req, dictateBodyLimit(cfg)));
+          json(res, 'error' in r ? r.status : 200, r); return true;
+        }
         if (!vs.on) { json(res, 503, { error: vs.reason, off: true }); return true; }
         if (p === '/hq/api/voice/turn' && req.method === 'POST') {
           const plan = await planTurn(db, cfg, user, await readJson(req, turnBodyLimit(cfg)));

@@ -84,7 +84,7 @@ before(async () => { setMxResolver(fakeDns); await startMv(); google = await sta
 after(async () => { setMxResolver(); mvServer.close(); google.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   uploads.length = 0; dnsCalls = []; setMxResolver(fakeDns);
-  if (!skip) await db.query(`TRUNCATE jobs, steps, receipts, events, lead_contacts, lead_list_sheets, mx_cache, lead_list_seg RESTART IDENTITY CASCADE`);
+  if (!skip) await db.query(`TRUNCATE jobs, steps, receipts, events, lead_contacts, lead_list_sheets, mx_cache, lead_list_seg, mv_progress RESTART IDENTITY CASCADE`);
 });
 
 const row = (email: string, extra: Partial<InputRow> = {}): InputRow => ({ type: 'direct', email, firstName: email.split('@')[0], lastName: 'X', domain: email.split('@')[1], company: 'Co', ...extra });

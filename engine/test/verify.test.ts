@@ -81,7 +81,7 @@ function cfg(over: Partial<Config> = {}): Config {
 
 before(async () => { await startFake(); google = await startFakeGoogle(); if (skip) return; db = createPool(url!); await migrate(db); });
 after(async () => { mvServer.close(); google.close(); if (!skip) await db.end(); });
-beforeEach(async () => { resetFake(); if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE'); });
+beforeEach(async () => { resetFake(); if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, mv_progress RESTART IDENTITY CASCADE'); });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function runUntilSettled(c: Config, jobId: number, max = 40) {

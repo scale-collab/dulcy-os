@@ -172,7 +172,9 @@ export async function flushAgentPushes(db: Db, now = new Date(), deps: { quiet?:
   if (stale.length) await db.query(`UPDATE hq_chat_messages SET push_state='off' WHERE id = ANY($1::bigint[]) AND push_state='pending'`, [stale]);
   const live = rows.filter((r) => !stale.includes(Number(r.id)));
   if (!live.length) return out;
-  out.quiet = await (deps.quiet ?? ((n: Date) => quietAt(db, n)))(now);
+  // No quiet hours for agent pushes (Alex 2026-11-30: "I don't care about quiet hours, I have that on my phone already").
+  // AGENT_PUSH_QUIET=on brings them back (the Urgent-calls quiet hours).
+  out.quiet = deps.quiet ? await deps.quiet(now) : (process.env.AGENT_PUSH_QUIET === 'on' ? await quietAt(db, now) : false);
   if (out.quiet) { out.held = live.length; return out; }
   const present = deps.present ?? inHq;
   const groups = new Map<string, typeof live>();

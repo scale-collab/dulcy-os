@@ -26,6 +26,20 @@ const UNDO_MS = 6000;
 /** HQ is the one tool (RULES 2026-11-27): no Airtable record links on this screen. */
 const noAirtable = (s: string) => s.split('\n').filter((l) => !/airtable\.com\//i.test(l)).join('\n').trim();
 
+/** An example for "Request changes" that fits the agent (Alex 2026-11-30: the list-targeting example on a Riley fix read strangely). */
+function changesExample(agent?: string): string {
+  switch (agent) {
+    case 'Riley': return 'e.g. Fix it in the workflow itself, not with a retry; keep the old step as a backup.';
+    case 'Echo': return 'e.g. Shorter, offer two times this week, and don\'t mention pricing yet.';
+    case 'Scribe': return 'e.g. Shorter first email; open with the missed-calls angle.';
+    case 'Sienna': return 'e.g. Use the second hook and cut the last 10 seconds.';
+    case 'Ledger': return 'e.g. Check last month\'s invoice before approving this.';
+    case 'Cole': return 'e.g. Softer follow-up; ask for a call next week.';
+    case 'Atlas': case 'Scout': return 'e.g. Only US companies with 11-50 staff; exclude anyone we emailed before.';
+    default: return 'e.g. What to change, in a sentence or two.';
+  }
+}
+
 export default function Decisions({ user: _user, pile, client }: { user: User; pile?: string; client?: string }) {
   const [data, setData] = useState<{ piles: Record<string, Decision[]>; order: Pile[] } | null>(null);
   const [error, setError] = useState('');
@@ -383,7 +397,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
                   <p className="mt-0.5 text-xs text-muted">{changesHint(d)}</p>
                   <textarea id={`changes-${d.id}`} ref={notesBox} value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} maxLength={4000}
                     onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send('changes'); } }}
-                    placeholder="e.g. Only US companies with 11-50 staff; lead with the missed-calls angle."
+                    placeholder={changesExample(d.agent)}
                     className="mt-2 w-full resize-y rounded-xl border border-line-strong bg-surface px-3.5 py-3 text-base leading-relaxed text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" />
                   <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                     <Button disabled={busy} onClick={() => { setChanging(false); setNotes(''); setError(''); }}>Cancel</Button>

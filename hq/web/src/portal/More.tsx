@@ -6,6 +6,7 @@ import { api } from '../api';
 import { Button, Card, cx, Empty, ErrorBox, go, Icon, Markdown, Pill, Progress, SectionHeader } from '../ui';
 import { BackTo, Done, Field, Files, inputCls, money, niceDate, Page, TextArea, Updated, useLoad } from './kit';
 import type { Bill, Doc, Note, OnbField, OurMeeting, Session, Task } from './types';
+import { NotifyPrefsList } from '../notifyPrefs';
 
 /* ---------- Under Home: our calls with you, booking, all tasks ---------- */
 export function OurMeetings() {
@@ -330,6 +331,11 @@ export function Notifications({ onChange }: { onChange: () => void }) {
       right={s.d?.items.length ? <Button icon="check" disabled={busy} onClick={dismiss}>{busy ? 'Clearing…' : 'Dismiss all'}</Button> : undefined}>
       {(d) => (
         <div className="space-y-3">
+          {/* Notification settings (Alex 2026-11-30): per client, all on by default; a type switched off leaves this list and Slack. */}
+          <Card>
+            <SectionHeader title="What we tell you about" icon="bell" />
+            <NotifyPrefsList path="/portal/notify-prefs" onSaved={() => { s.load(); onChange(); }} />
+          </Card>
           {error && <ErrorBox error={error} />}
           {!d.items.length ? <Card><Empty icon="bell" tone="good" title="You're all caught up" /></Card> : d.items.map((n) => (
             <Card key={n.key} className="flex items-start gap-3">
