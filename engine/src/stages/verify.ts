@@ -11,7 +11,9 @@
 //     Stall watch (2026-11-30, verify/stall.ts): a file at MV_STALL_PCT (95) % or more with no progress for
 //     MV_STALL_MIN (30) minutes is stopped in MillionVerifier (free), what it checked is downloaded, and every email
 //     it did not check is left out of Final (counted; its contact moves to Contacts (Cut), "not verified:
-//     MillionVerifier stalled"). Never re-uploaded, never paid twice; a failed stop or download is tried again.
+//     MillionVerifier stalled"). Never paid twice; a failed stop or download is tried again. A stopped file whose
+//     download cannot be read (verify/mvFile.ts, after filter=all and no filter) is uploaded again ONCE (its emails
+//     only); that re-upload is never uploaded again (unreadable again = all its emails left out unverified).
 //  4. download-results (free) → strict parse against this list's emails.
 //  5. outputs: Good/Risky/Bad/Pending counts, Final Direct / Final Generic (Good only).
 //
@@ -207,7 +209,8 @@ export const verifyStage: Stage = async (ctx) => {
       const minutes = w.stalledMin ?? minutesSince(w.changedAt);
       let dl: Downloaded;
       try {
-        dl = await ctx.step(`download-stalled:${id}`, () => downloadReadable(mv, id));
+        // (-v2: a job from before 2026-11-30 saved the raw text under the old key; read it afresh with both filters.)
+        dl = await ctx.step(`download-stalled-v2:${id}`, () => downloadReadable(mv, id));
       } catch (e) {
         await stallFailure(ctx.db, id, e, 'download', ctx.cfg.verifyPollMs);
         throw e;
