@@ -1491,6 +1491,7 @@ CREATE TABLE IF NOT EXISTS hq_watch_state (
   last_ok_at    TIMESTAMPTZ,
   last_error    TEXT NOT NULL DEFAULT '',
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 -- "Waiting on you" means a real card (Alex 2026-11-30: "why do these say waiting on me when there is nothing waiting
 -- on me"). hq/taskWaits.ts: a task shows Waiting on you only with a live open Decision (decision_rec) or HQ To-do
 -- (hq_asks dedupe_key task:<id>). Anything else it waits on is said honestly: waiting_on = deploy | agent | other |
