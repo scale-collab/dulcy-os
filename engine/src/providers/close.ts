@@ -53,6 +53,8 @@ export interface CloseClient {
   statusChanges(sinceIso: string, maxPages?: number): Promise<{ changes: CloseStatusChange[]; truncated: boolean }>;
   /** Leads whose contacts have exactly this email (search, then checked). */
   leadsByEmail(email: string): Promise<CloseLeadLite[]>;
+  /** Leads matching words (company, contact name or email), read only (HQ chat close_lookup, 2026-11-30). */
+  searchLeads?(query: string, limit?: number): Promise<(CloseLeadLite & { status: string; contacts: string[] })[]>;
   /** One lead's opportunities. */
   leadOpportunities(leadId: string): Promise<CloseOpportunity[]>;
   /** One lead with its contacts, addresses, custom fields and opportunities (read only; null when not found). */
@@ -241,6 +243,19 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
         id: str(l?.id), name: str(l?.display_name),
         emails: (Array.isArray(l?.contacts) ? l.contacts : []).flatMap((c: any) => (Array.isArray(c?.emails) ? c.emails : []).map((x: any) => str(x?.email).toLowerCase())).filter(Boolean),
       })).filter((l: CloseLeadLite) => leadOk(l.id) && l.emails.includes(e));
+    },
+    async searchLeads(query, limit = 10) {
+      const q = String(query ?? '').replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (!q) return [];
+      const j = await get('lead/', { query: q, _limit: Math.min(25, Math.max(1, limit)), _fields: 'id,display_name,status_label,contacts' });
+      return (Array.isArray(j?.data) ? j.data : []).map((l: any) => {
+        const contacts = Array.isArray(l?.contacts) ? l.contacts : [];
+        return {
+          id: str(l?.id), name: str(l?.display_name), status: str(l?.status_label),
+          emails: contacts.flatMap((c: any) => (Array.isArray(c?.emails) ? c.emails : []).map((x: any) => str(x?.email).toLowerCase())).filter(Boolean).slice(0, 10),
+          contacts: contacts.map((c: any) => str(c?.name || c?.display_name)).filter(Boolean).slice(0, 10),
+        };
+      }).filter((l: { id: string }) => leadOk(l.id));
     },
     async leadOpportunities(leadId) {
       if (!leadOk(leadId)) return [];

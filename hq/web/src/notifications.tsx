@@ -6,6 +6,7 @@
 // Urgent phone calls (owner only, Alex 2026-11-29): the agent phones Alex's mobile for something urgent
 // (UrgentCalls below; the server is engine/src/hq/urgentCalls.ts). Never shows a phone number or key.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { GmailConnect } from './gmailConnect';
 import { api, viewingAsMember, type User } from './api';
 import { Button, Card, cx, ErrorBox, Icon, PageSkeleton, PageTitle, Pill, SectionHeader, showToast, timeAgo } from './ui';
 // Desktop alerts for new replies (Alex 2026-11-30): the browser's own notification on a computer.
@@ -235,6 +236,8 @@ export default function Notifications({ user }: { user: User }) {
       <DesktopReplies on={data.desktopReplies === true} readOnly={readOnly} onSaved={(v) => setData((d) => (d ? { ...d, desktopReplies: v } : d))} />
 
       {role === 'owner' && <UrgentCalls readOnly={readOnly} />}
+
+      {role === 'owner' && <GmailConnect readOnly={readOnly} />}
 
       <Card className="p-0">
         <div className="px-5 pt-5"><SectionHeader title="Your devices" icon="monitor" right={<span className="text-sm text-muted">{data.devices.length}</span>} /></div>

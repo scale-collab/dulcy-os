@@ -1,0 +1,85 @@
+// Email drafts in chat (Alex 2026-11-30: "Cole should be able to send emails for me"). An agent's draft_email shows the
+// exact From / To / Subject / Body here; Alex can fix the subject or body, then Send. Only this tap sends (POST
+// /chat/sends/<id>/send, owner only, at most once); Cancel drops it. Nothing is sent by the agent.
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import { Button, ErrorBox, Icon, Pill, showToast, timeAgo } from '../ui';
+
+interface SendView {
+  id: number; agent: string; via: 'close' | 'gmail'; status: 'draft' | 'sending' | 'sent' | 'failed' | 'cancelled'; result: string; created: string; decidedBy: string | null; decidedAt: string | null;
+  email: { to: string; cc?: string; subject: string; body: string; from?: string; leadName?: string };
+}
+
+/** The drafts an answer shows. */
+export function sendsOf(tools: { name: string; card?: string; note: string }[]): number[] {
+  const out: number[] = [];
+  for (const t of tools) {
+    const m = t.name === 'draft_email' && !t.note.startsWith('error') ? /^send:(\d+)$/.exec(t.card ?? '') : null;
+    if (m && !out.includes(Number(m[1]))) out.push(Number(m[1]));
+  }
+  return out;
+}
+
+export function SendCard({ id }: { id: number }) {
+  const [v, setV] = useState<SendView | null>(null);
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    api<SendView>(`/chat/sends/${id}`).then((x) => { setV(x); setSubject(x.email.subject); setBody(x.email.body); setError(''); }).catch((e) => setError(e.message));
+  }, [id]);
+  useEffect(load, [load]);
+
+  const act = async (what: 'send' | 'cancel') => {
+    if (busy) return;
+    setBusy(true); setError('');
+    try {
+      const r = await api<SendView>(`/chat/sends/${id}/${what}`, { body: what === 'send' ? { subject, body } : {} });
+      setV(r);
+      showToast({ text: what === 'send' ? (r.status === 'sent' ? 'Email sent' : 'The email did not go out') : 'Draft cancelled', tone: r.status === 'sent' ? 'good' : 'plain' });
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+
+  if (!v) return error ? <div className="mt-2"><ErrorBox error={error} /></div> : <div className="mt-2 h-24 rounded-2xl border border-line bg-sunken skeleton" aria-label="Loading the email" />;
+  const open = v.status === 'draft';
+  const tone = v.status === 'sent' ? 'good' : v.status === 'failed' ? 'bad' : v.status === 'cancelled' ? 'plain' : 'info';
+  return (
+    <div className="mt-2 overflow-hidden rounded-2xl border-2 border-accent/40 bg-surface shadow-card anim-fade" data-testid="send-card">
+      <div className="flex items-center gap-2 border-b border-line bg-sunken px-4 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted">
+        <Icon name="mail" size={14} />Email draft · {v.via === 'gmail' ? 'your Gmail' : 'Close'}
+        <Pill tone={tone} className="ml-auto normal-case tracking-normal">{open ? 'Not sent: waiting on you' : v.status === 'sent' ? 'Sent' : v.status === 'failed' ? 'Failed' : v.status === 'cancelled' ? 'Cancelled' : 'Sending…'}</Pill>
+      </div>
+      <dl className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1 px-4 pt-3 text-sm">
+        <dt className="text-muted">From</dt><dd className="break-all text-fg">{v.email.from}</dd>
+        <dt className="text-muted">To</dt><dd className="break-all text-fg">{v.email.to}{v.email.leadName ? <span className="text-muted"> · {v.email.leadName}</span> : null}</dd>
+        {v.email.cc && <><dt className="text-muted">Cc</dt><dd className="break-all text-fg">{v.email.cc}</dd></>}
+      </dl>
+      <div className="px-4 py-3">
+        {open ? (
+          <>
+            <label className="block text-xs font-semibold text-muted" htmlFor={`send-subj-${id}`}>Subject</label>
+            <input id={`send-subj-${id}`} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200}
+              className="mt-1 w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-base text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" />
+            <label className="mt-2 block text-xs font-semibold text-muted" htmlFor={`send-body-${id}`}>Body</label>
+            <textarea id={`send-body-${id}`} value={body} onChange={(e) => setBody(e.target.value)} rows={8} maxLength={10000}
+              className="mt-1 w-full resize-y rounded-xl border border-line-strong bg-surface px-3 py-2.5 text-base leading-relaxed text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" />
+          </>
+        ) : (
+          <>
+            <div className="text-[15px] font-semibold text-fg">{v.email.subject}</div>
+            <div className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-2">{v.email.body}</div>
+            <div className="mt-2 text-xs text-muted">{v.status === 'failed' ? `Not sent: ${v.result}` : `${v.status === 'sent' ? 'Sent' : 'Cancelled'} by ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}`}</div>
+          </>
+        )}
+        {error && <p role="alert" className="mt-2 text-sm font-medium text-bad">{error}</p>}
+      </div>
+      {open && (
+        <div className="grid grid-cols-2 gap-2 border-t border-line px-3 py-3">
+          <Button compact icon="x" disabled={busy} onClick={() => void act('cancel')}>Cancel</Button>
+          <Button tone="accent" compact icon="send" disabled={busy || !subject.trim() || body.trim().length < 2} onClick={() => void act('send')}>{busy ? 'Sending…' : 'Send'}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
