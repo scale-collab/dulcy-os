@@ -11,10 +11,9 @@
 //      SEG Providers); else rest the named domains (the ones blocked by 3+ receivers first).
 // Pure code, no AI, no network: the MX records come in as a map (bounceAgent looks them up, cached).
 
-/** The Lead Lists option that removes leads by email provider (Lead List Center "Exclude SEGs"). Exact Airtable names. */
-export const LIST_EXCLUSION = {
-  table: 'Lead Lists', rule: 'SEG Rule', ruleValue: 'Exclude Selected', providers: 'SEG Providers', screen: 'Lead List Center → Exclude SEGs',
-} as const;
+// The Lead List option and the mail system classifier live in one shared module (also used by the Lead List SEG filter).
+import { LIST_EXCLUSION, CUSTOM_GROUP, mailSystemOf } from './mailSystem.js';
+export { LIST_EXCLUSION, CUSTOM_GROUP, mailSystemOf };
 
 export type BounceClass = 'not_found' | 'blacklist' | 'policy';
 export const CLASS_LABEL: Record<BounceClass, string> = { not_found: 'Not found (verification)', blacklist: 'Blacklist / reputation', policy: 'Policy / other' };
@@ -90,31 +89,7 @@ export function namedDomains(text: string, ourDomains: string[]): string[] {
   return [...out];
 }
 
-// ---------- (c) the receiving mail system, from the recipient's MX ----------
-export const CUSTOM_GROUP = 'Custom / self-hosted or small host';
-/** Group name → the SEG Providers choice that excludes it ('' = no exact choice on the Lead List). */
-const SEGS: [string, RegExp, string][] = [
-  ['Mimecast', /mimecast/i, 'Mimecast'], ['Proofpoint', /pphosted|proofpoint|ppe-hosted/i, 'Proofpoint'], ['Barracuda', /barracuda(networks)?/i, 'Barracuda'],
-  ['Cisco Secure Email', /iphmx|ironport|cisco/i, ''], ['Sophos', /sophos/i, ''], ['Symantec / Broadcom', /messagelabs|symantec/i, ''],
-  ['Trend Micro', /trendmicro|tmes\./i, ''], ['Forcepoint', /mailcontrol|forcepoint/i, ''], ['Fortinet', /fortimail/i, ''],
-  ['Hornetsecurity', /hornetsecurity/i, ''], ['SpamTitan', /spamtitan/i, ''], ['Mailprotector', /mailprotector/i, ''], ['Zix', /zixmail|zix\./i, ''],
-  ['Trustwave', /mailmarshal|trustwave/i, ''],
-];
-/** The receiving mail system of one recipient: { group, choice } (choice = the SEG Providers value). Pure. */
-export function mailSystemOf(mx: string, recipientDomain = ''): { group: string; choice: string } {
-  const h = String(mx ?? '').toLowerCase().replace(/\.$/, '');
-  if (!h) return { group: 'Unknown (no MX found)', choice: '' };
-  if (/(^|\.)(google|googlemail)\.com$|aspmx/.test(h)) return { group: 'Google', choice: 'Google' };
-  if (/outlook\.com$|protection\.outlook|office365|microsoft/.test(h)) return { group: 'Microsoft 365', choice: 'Outlook' };
-  for (const [group, re, choice] of SEGS) if (re.test(h)) return { group, choice };
-  if (/zoho/.test(h)) return { group: 'Zoho', choice: 'Zoho' };
-  if (/mx\.cloudflare\.net$/.test(h)) return { group: 'Cloudflare', choice: 'Cloudflare' };
-  if (/stackcp/.test(h)) return { group: CUSTOM_GROUP, choice: 'StackCP' };
-  // Everything else is a custom / self-hosted server or a small host: cPanel / Exim mail.<their-domain>, SpamExperts
-  // (antispamcloud), mtaroutes, siteprotect, GoDaddy (secureserver), Rackspace (emailsrvr), IONOS, OVH…
-  void recipientDomain;
-  return { group: CUSTOM_GROUP, choice: 'Custom Mail Server' };
-}
+// ---------- (c) the receiving mail system, from the recipient's MX: mailSystemOf (campaign/mailSystem.ts) ----------
 
 // ---------- the breakdown ----------
 export interface NoticeIn { recipient: string; text: string; senderDomain?: string }
@@ -126,7 +101,8 @@ export interface Breakdown {
   domains: { domain: string; bounces: number; receivers: number; named: boolean }[];
   groups: { group: string; n: number; choices: string[] }[];
   path: 'verification' | 'spam' | 'mixed' | 'none';
-  fix: { kind: 'verification' | 'exclude' | 'rest' | 'none'; text: string; group?: string; choices?: string[]; domains?: string[] };
+  /** exclude: `fields` = the exact Lead Lists writes (SEG Rule / SEG Providers by field ID) that make Verify cut those leads. */
+  fix: { kind: 'verification' | 'exclude' | 'rest' | 'none'; text: string; group?: string; choices?: string[]; domains?: string[]; fields?: Record<string, string | string[]> };
   lines: string[];
 }
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
@@ -187,10 +163,13 @@ export function bounceBreakdown(notices: NoticeIn[], ourDomains: string[], mx: M
     const rest = `Rest the named domains${restList ? `: ${restList}` : ' (no domain of ours was named; check the sending domains in the Spam Center)'}. Domains blocked by 3+ receivers first.`;
     if (big && !mainstream) {
       const choices = topG.choices.length ? topG.choices : [];
+      // Exactly the Lead Lists fields the engine reads at Verify and Finalize (leadlist/segFilter.ts).
+      const other = choices.includes('Other') ? ` ("Other" = every gateway with no choice of its own, ${topG.group} included)` : '';
       const how = choices.length
-        ? `on the Lead List set ${LIST_EXCLUSION.rule} = ${LIST_EXCLUSION.ruleValue} and tick ${LIST_EXCLUSION.providers}: ${choices.join(' + ')} (${LIST_EXCLUSION.screen})`
+        ? `on the Lead List set ${LIST_EXCLUSION.rule} = ${LIST_EXCLUSION.ruleValue} and tick ${LIST_EXCLUSION.providers}: ${choices.join(' + ')}${other} (${LIST_EXCLUSION.screen}); the next Verify and Finalize cuts those leads before MillionVerifier`
         : `${LIST_EXCLUSION.providers} has no choice for ${topG.group}, so remove those leads by hand`;
-      fix = { kind: 'exclude', group: topG.group, choices, text: `Exclude ${topG.group} mail servers from the list: ${pct(topG.n, bl)}% of the blacklist bounces (${topG.n} of ${bl}) land there. ${how[0].toUpperCase()}${how.slice(1)}, then remove those leads not yet contacted from this campaign.` };
+      fix = { kind: 'exclude', group: topG.group, choices, text: `Exclude ${topG.group} mail servers from the list: ${pct(topG.n, bl)}% of the blacklist bounces (${topG.n} of ${bl}) land there. ${how[0].toUpperCase()}${how.slice(1)}. Then remove those leads not yet contacted from this campaign.`,
+        ...(choices.length ? { fields: { [LIST_EXCLUSION.ruleId]: LIST_EXCLUSION.ruleValue, [LIST_EXCLUSION.providersId]: choices } } : {}) };
     } else {
       const note = mainstream ? `${topG.group} takes ${pct(topG.n, bl)}% of the blacklist bounces, but it is most of a normal list, so excluding it would cut most leads. ` : '';
       fix = { kind: 'rest', domains: domList.map((d) => d.domain), text: `${note}${rest}` };
