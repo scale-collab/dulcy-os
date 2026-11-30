@@ -69,6 +69,9 @@
 //       Without --yes it only prints the plan (nothing changes). Run it again any time: it adds only what is missing.
 //   hooks secret <slack|fathom|close>
 //       Store a provider's webhook secret (asked hidden, or from stdin). Never shown or printed.
+//   airtable-plan-requests-setup --print
+//       Print the Airtable table "Campaign Plan Requests" and its exact fields (Claude Code starts campaign plans
+//       through it; the bridge picks up New rows). Prints only: the table is never created by the engine.
 //   mv-compare <recordId> <millionVerifierJobId>
 //       Free: download a MillionVerifier job and compare its verdicts with DiscoLike's own email
 //       check on the list's DiscoLike Contacts-run contacts (counts; emails masked).
@@ -459,6 +462,11 @@ async function main() {
       console.log('Jobs:');
       for (const j of INSTANT_JOBS) { const every = sweepEveryMin(cfg, j.key); console.log(`  ${j.key.padEnd(18)} ${isInstant(cfg, j.key) ? `INSTANT · backup sweep ${every ? `every ${every} min` : 'off'}` : `old timer ${every ? `every ${Math.round(every * 10) / 10} min` : 'off'} (waits for ${j.sources.join(j.all ? ' + ' : ' or ')}: hooks connect)`}`); }
       for (const e of (await db.query(`SELECT source, event, jobs, received_at FROM hook_events ORDER BY id DESC LIMIT 10`)).rows) console.log(`  ${new Date(e.received_at).toISOString().slice(0, 19)} ${e.source} ${e.event} → ${(e.jobs ?? []).join(', ') || 'nothing'}`);
+    } else if (cmd === 'airtable-plan-requests-setup') {
+      // Prints the Airtable table Claude Code uses to start a campaign plan (Alex 2026-11-30). Never creates it.
+      if (!args.includes('--print')) throw new Error('usage: airtable-plan-requests-setup --print   (prints the table and fields to create; nothing is created)');
+      const { planRequestsSetupText } = await import('./airtable/planRequests.js');
+      console.log(planRequestsSetupText());
     } else if (cmd === 'campaign-plans') {
       for (const p of (await db.query(`SELECT id, client, state, copy_state, copy_round, plan->>'campaign_name' AS name, plan_error, updated_at FROM campaign_plans ORDER BY id DESC LIMIT 20`)).rows) console.log(`${p.id} · ${p.client} · ${p.state}${p.copy_state ? ` · copy ${p.copy_state} (round ${p.copy_round})` : ''} · ${p.name ?? ''} · ${new Date(p.updated_at).toISOString().slice(0, 16)}${p.plan_error ? `\n    ${String(p.plan_error).slice(0, 200)}` : ''}`);
     } else if (cmd === 'agent') {
