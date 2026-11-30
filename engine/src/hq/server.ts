@@ -484,7 +484,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Connect Gmail: Google's redirect back (no session cookie on a cross-site navigation; the signed state cookie names the owner).
       if (p === '/hq/api/auth/gmail/callback' && req.method === 'GET' && !onPortalHost) {
         const g = await gmailConnectFinish(db, cfg, url.searchParams, req.headers.cookie);
-        redirect(res, `${home(req)}#/notifications?${g.ok ? 'notice' : 'error'}=${encodeURIComponent(g.message)}`, { 'set-cookie': cookie(OAUTH_COOKIE, '', 0, 'Lax') });
+        if (!g.ok) console.log(JSON.stringify({ level: 'warn', message: 'gmail connect failed', reason: g.message }));
+        redirect(res, `${home(req)}#/notifications?gmail=1&${g.ok ? 'notice' : 'error'}=${encodeURIComponent(g.message)}`, { 'set-cookie': cookie(OAUTH_COOKIE, '', 0, 'Lax') });
         return true;
       }
 

@@ -207,7 +207,7 @@ test('Gmail: connect (owner only, token sealed, never returned), read, send only
   assert.equal((await call('GET', `/hq/api/auth/gmail/callback?state=wrong&code=good`, { cookie: oauth })).headers.location?.includes('error='), true, 'wrong state: refused');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_gmail`)).rows[0].n, 0, 'nothing stored before a good callback');
   const cb = await call('GET', `/hq/api/auth/gmail/callback?state=${state}&code=good`, { cookie: oauth });
-  assert.equal(cb.status, 302); assert.match(String(cb.headers.location), /notifications\?notice=Gmail%20connected/);
+  assert.equal(cb.status, 302); assert.match(String(cb.headers.location), /notifications\?gmail=1&notice=Gmail%20connected/);
   const row = (await db.query(`SELECT email, sealed_token FROM hq_gmail`)).rows[0];
   assert.equal(row.email, OWNER); assert.ok(row.sealed_token.startsWith('v1:') && !row.sealed_token.includes('refresh-secret'));
   const status = await call('GET', '/hq/api/gmail/status', { cookie: ownerC });

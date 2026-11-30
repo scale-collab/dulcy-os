@@ -68,8 +68,9 @@ export async function gmailConnectFinish(db: Db, cfg: GCfg, query: URLSearchPara
       body: new URLSearchParams({ code, client_id: client.id, client_secret: client.secret, redirect_uri: gmailRedirectUri(cfg), grant_type: 'authorization_code' }),
       signal: AbortSignal.timeout(15_000),
     });
-    tok = await res.json();
-    if (!res.ok) return { ok: false, message: 'Google did not accept the connection.' };
+    tok = await res.json().catch(() => ({}));
+    // Google's own error code (invalid_client = wrong client secret, redirect_uri_mismatch, invalid_grant…), never a secret.
+    if (!res.ok) return { ok: false, message: `Google did not accept the connection (${String(tok?.error ?? `HTTP ${res.status}`).slice(0, 60)}${tok?.error === 'invalid_client' ? ': check GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET' : ''}).` };
   } catch { return { ok: false, message: 'Could not reach Google. Try again.' }; }
   const granted = String(tok.scope ?? '').split(/\s+/);
   const missing = GMAIL_SCOPES.filter((s) => !granted.includes(s));
