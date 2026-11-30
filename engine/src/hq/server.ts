@@ -13,6 +13,7 @@ import {
   MONEY_GOOGLE_ERROR, OAUTH_COOKIE, PORTAL_WAITING, SESSION_COOKIE, VIEW_HEADER, cookie, normEmail, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, type HqUser,
 } from './auth.js';
 import { fixIt } from './fixIt.js';
+import { taskWaitsSoon, tasksForDecision } from './taskWaits.js';
 import { recentFires } from '../agents/fire.js';
 import { hqNotifyPrefs, portalNotifyPrefs } from './clientNotifyRoutes.js';
 import { getPrefs } from './clientNotifyPrefs.js';
@@ -23,8 +24,11 @@ import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.j
 import { cancelDraft, sendDraft, sendView } from './chatSend.js';
 import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
 import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
+import { actOnMyTask, myTasks } from './myTasks.js';
+import { inboxEmailsPer, inboxStats } from './inboxStats.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
-import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readThread, suggestQuestions, type ChatModel } from './chat.js';
+import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readReplies, readThread, suggestQuestions, type ChatModel } from './chat.js';
+import { toggleReaction } from './chatReact.js';
 // Chat files (Alex 2026-11-29): attach files both ways in HQ chat; owner only, files stay in HQ.
 import { ALLOWED_EXTENSIONS, claimable, removePending, serveFile, uploadFile } from './chatFiles.js';
 import { clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow, primeClients } from './clients.js';
@@ -706,13 +710,16 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
         const r = await decide(needAt(), m[1], b.verdict, user.name, { canSeeMoney: owner, editedText: typeof b.text === 'string' ? b.text : undefined });
         let task: unknown;
-        if (!r.error && r.todo) {
+        // A card the task sync made for existing tasks (2026-11-30): those tasks move on (taskWaits.ts), no second task.
+        const linked = !r.error && r.todo ? await tasksForDecision(db, m[1]) : [];
+        if (!r.error && r.todo && !linked.length) {
           // The Agreed line from chat (and that chat as background) goes first; none = exactly as before (cardChat.ts).
           const h = await chatHandoff(db, m[1]);
           task = (await fixIt(db, user, r.todo, { cfg, how: 'approved', fireKey: `decision:${m[1]}`, ...(h ? { handoff: handoffText(h) } : {}) })).task; // approve = the agent does it
         }
         json(res, r.status, r.error ? { error: r.error, ...(r.placeholders ? { placeholders: r.placeholders } : {}) } : { ok: true, status: r.result, ...(task ? { task } : {}) });
         if (!r.error) await hqInstant(db, cfg, 'decision'); // the approved action starts now, not on the next poll
+        if (!r.error) taskWaitsSoon(db, cfg, at ?? null); // the tasks waiting on this card move on now
         return true;
       }
 
@@ -750,6 +757,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         return true;
       }
 
+      // Tasks due (Alex 2026-11-30): the viewer's own open Airtable tasks (a block on Today and Needs you). Done / snooze write back.
+      if (p === '/hq/api/my-tasks' && req.method === 'GET') { json(res, 200, await myTasks(needAt(), user, { refresh: url.searchParams.get('refresh') === '1' })); return true; }
+      m = p.match(/^\/hq\/api\/my-tasks\/(rec[A-Za-z0-9]{14})\/(done|snooze)$/);
+      if (m && req.method === 'POST') {
+        const r = await actOnMyTask(needAt(), user, m[1], m[2]);
+        json(res, r.status, r.error ? { error: r.error } : { ok: true, ...(r.due ? { due: r.due } : {}) });
+        if (!r.error) publish(['today', 'needs']);
+        return true;
+      }
       if (p === '/hq/api/tasks' && req.method === 'GET') { json(res, 200, await listTasks(needAt(), db)); return true; }
       if (p === '/hq/api/tasks' && req.method === 'POST') {
         const t = validNewTask(await readJson(req));
@@ -864,6 +880,18 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (p === '/hq/api/inbox' && req.method === 'GET') {
         const sp = url.searchParams;
         json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined, nodraft: sp.get('nodraft') === '1' }, db));
+        return true;
+      }
+      // Inbox → Stats (Alex 2026-11-30): reply numbers for 7 / 30 / 90 days, all clients or one. Read only; owner and members.
+      if (p === '/hq/api/inbox/stats' && req.method === 'GET') {
+        const sp = url.searchParams;
+        json(res, 200, await inboxStats(needAt(), db, { period: sp.get('period'), client: sp.get('client'), refresh: sp.get('refresh') === '1' }));
+        return true;
+      }
+      // Emails sent per interested lead / per meeting (EmailBison stats for the same days, read only): its own call, it is slower.
+      if (p === '/hq/api/inbox/stats/emails' && req.method === 'GET') {
+        const sp = url.searchParams;
+        json(res, 200, await inboxEmailsPer(needAt(), db, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), { period: sp.get('period'), client: sp.get('client'), refresh: sp.get('refresh') === '1' }));
         return true;
       }
       // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.
@@ -1259,6 +1287,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 404, { error: 'not found' }); return true;
       }
 
+      // Agents watch everything (2026-11-30): the whole registry (Team page; members never see owner-only lines).
+      if (p === '/hq/api/watches' && req.method === 'GET') {
+        const { watchLines } = await import('./watches.js');
+        const r = await watchLines(db, cfg, { owner });
+        json(res, 200, { ...r, lines: r.lines.filter((l) => canTalkTo(user, l.agent)) });
+        return true;
+      }
       if (p === '/hq/api/agents' && req.method === 'GET') {
         const agents = await agentCards(db, at, user);
         json(res, 200, { agents, work: agents.map((a) => ({ agent: a.name, ...a.work })) });
@@ -1341,6 +1376,20 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, { threads: await listThreads(db, user, a ?? undefined, { archived: url.searchParams.get('archived') === '1' }) });
         return true;
       }
+      // Reactions and reply threads (Alex 2026-11-30). A reaction toggles (tap again = removed); only in your own chat.
+      m = p.match(/^\/hq\/api\/chat\/messages\/(\d{1,15})\/react$/);
+      if (m && req.method === 'POST') {
+        const b = await readJson(req, 1_000);
+        const r = await toggleReaction(db, user, Number(m[1]), b.emoji);
+        json(res, r.status, r.error ? { error: r.error } : { on: r.on, reactions: r.reactions });
+        return true;
+      }
+      m = p.match(/^\/hq\/api\/chat\/messages\/(\d{1,15})\/replies$/);
+      if (m && req.method === 'GET') {
+        const t = await readReplies(db, user, Number(m[1]));
+        if (!t) json(res, 404, { error: 'not found' }); else json(res, 200, t);
+        return true;
+      }
       m = p.match(/^\/hq\/api\/chat\/threads\/(\d{1,15})$/);
       if (m && req.method === 'GET') {
         const t = await readThread(db, user, Number(m[1]), { open: true });
@@ -1412,7 +1461,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if ('error' in files) { json(res, files.status, { error: files.error }); return true; }
         if ((!text && !files.ids.length) || text.length > 4000) { json(res, 400, { error: 'a message (up to 4,000 characters), please' }); return true; }
         if (!deps.chatModel && !cfg.anthropicApiKey) { json(res, 503, { error: 'Chat is off: no ANTHROPIC_API_KEY on the server.' }); return true; }
-        const r = await chatTurn({ db, cfg, at, model: deps.chatModel, user }, { agent: a, message: text, threadId: b.threadId ? Number(b.threadId) : undefined, files: files.ids });
+        const r = await chatTurn({ db, cfg, at, model: deps.chatModel, user }, { agent: a, message: text, threadId: b.threadId ? Number(b.threadId) : undefined, files: files.ids, ...(b.replyTo ? { replyTo: Number(b.replyTo) } : {}) });
         // Phone notification when the person is no longer on this chat (a push problem never fails the answer).
         try { if (await notifyChatReply(db, user, r, { newChat: !b.threadId })) void kickFlush(db, cfg, pushSender); } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'chat push not queued', err: String((e as Error).message ?? e).slice(0, 200) })); }
         json(res, 200, r);
@@ -1562,5 +1611,7 @@ async function agentDetail(db: Db, cfg: Config, at: HqAirtable | undefined, user
   ]);
   // Riley watches n8n errors (2026-11-30): "last check <time>, N new today", late after 30 minutes.
   const rileyWatch = a === 'Riley' ? await (await import('../agents/rileyAlerts.js')).rileyWatchStatus(db, cfg).catch(() => undefined) : undefined;
-  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}) };
+  // Agents watch everything (2026-11-30): what this agent watches, how fast, on or off and why, and its importance rules.
+  const watches = await (await import('./watches.js')).watchLines(db, cfg, { agent: a, owner: user.role === 'owner' }).catch(() => undefined);
+  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}), ...(watches ? { watches } : {}) };
 }

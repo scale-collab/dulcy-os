@@ -190,6 +190,25 @@ CREATE TABLE IF NOT EXISTS lead_lm_results (
   PRIMARY KEY (list_id, key)
 );
 
+-- LeadMagic bulk jobs per list (2026-11-30): which people (keys, in row order) went into which job, so a person
+-- submitted once is never submitted again (even while its row is still pending), finished rows are read while the
+-- job runs, and the stall timer survives retries. closed_at = the engine stopped waiting on it (finished, stalled,
+-- or the time cap); a stalled / capped job is read once more (free) by a later Verify for rows that finished late.
+CREATE TABLE IF NOT EXISTS lead_lm_jobs (
+  list_id      TEXT NOT NULL,
+  job_id       TEXT NOT NULL,
+  product      TEXT NOT NULL,
+  keys         TEXT[] NOT NULL,
+  processed    INT NOT NULL DEFAULT 0,
+  done         INT NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL DEFAULT '',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  changed_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at    TIMESTAMPTZ,
+  close_reason TEXT,
+  PRIMARY KEY (list_id, job_id)
+);
+
 -- DiscoGen deep review (optional, paid): one verdict per company, so a company is never reviewed twice.
 CREATE TABLE IF NOT EXISTS lead_deep_reviews (
   list_id      TEXT NOT NULL,
@@ -1473,3 +1492,60 @@ CREATE TABLE IF NOT EXISTS hq_gmail (
 -- Desktop alerts follow the push switches (Alex 2026-11-30): when this person's HQ tab last asked for them.
 -- notify() queues desktop-only rows for someone with no phone only while a tab asked in the last 10 minutes.
 ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS desktop_seen_at TIMESTAMPTZ;
+-- Agents watch everything (Alex 2026-11-30: "All these agents should be watching for everything because they're like
+-- employees"). Cole watches Alex's Gmail, Atlas the Slack client channels; a draft is still only sent by Alex's tap
+-- (hq_chat_sends; 'slack' = a reply posted in the client's channel by the Dulcy bot, only on that tap).
+ALTER TABLE hq_chat_sends DROP CONSTRAINT IF EXISTS hq_chat_sends_channel_check;
+ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack'));
+-- A watch keeps one HQ chat per outside conversation (a Gmail thread, a Slack thread): its key, e.g. gmail:<thread id>.
+ALTER TABLE hq_chat_threads ADD COLUMN IF NOT EXISTS watch_key TEXT;
+CREATE INDEX IF NOT EXISTS hq_chat_threads_watch_key ON hq_chat_threads (user_id, agent, watch_key) WHERE watch_key IS NOT NULL;
+-- One row per watch (or per Slack channel): where it got to (Gmail: the newest message time seen, ms; Slack: the
+-- newest message ts; Slack events: the last hook_events id read), when it last looked and the last error (no secrets).
+-- Kept in Postgres, so a watch never repeats itself or floods after a restart or deploy.
+CREATE TABLE IF NOT EXISTS hq_watch_state (
+  name          TEXT PRIMARY KEY,
+  cursor        TEXT NOT NULL DEFAULT '',
+  last_check_at TIMESTAMPTZ,
+  last_ok_at    TIMESTAMPTZ,
+  last_error    TEXT NOT NULL DEFAULT '',
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- "Waiting on you" means a real card (Alex 2026-11-30: "why do these say waiting on me when there is nothing waiting
+-- on me"). hq/taskWaits.ts: a task shows Waiting on you only with a live open Decision (decision_rec) or HQ To-do
+-- (hq_asks dedupe_key task:<id>). Anything else it waits on is said honestly: waiting_on = deploy | agent | other |
+-- no_worker, waiting_label = the words HQ shows ("Waiting on deploy", "Waiting on Riley", "No worker for this agent
+-- yet"), wait_since = since when (a deploy wait ends when the engine runs a commit first seen after it).
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS waiting_on TEXT;
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS waiting_label TEXT;
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS wait_since TIMESTAMPTZ;
+ALTER TABLE hq_agent_tasks DROP CONSTRAINT IF EXISTS hq_agent_tasks_waiting_on_check;
+ALTER TABLE hq_agent_tasks ADD CONSTRAINT hq_agent_tasks_waiting_on_check CHECK (waiting_on IS NULL OR waiting_on IN ('deploy','agent','other','no_worker','failed'));
+-- The agent's own estimate (its update link: eta_minutes); the bar's percentage comes only from real steps (2026-11-30).
+ALTER TABLE hq_agent_tasks ADD COLUMN IF NOT EXISTS eta_at TIMESTAMPTZ;
+-- The commits this engine has run, and when each was first seen (a deploy = a new row).
+CREATE TABLE IF NOT EXISTS engine_commits (
+  commit_sha    TEXT PRIMARY KEY,
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The cards the task sync made for Alex (one per key, never twice): task:<id>:<note hash>, won:<task ids>.
+CREATE TABLE IF NOT EXISTS hq_task_cards (
+  card_key     TEXT PRIMARY KEY,
+  decision_rec TEXT NOT NULL,
+  task_ids     BIGINT[] NOT NULL DEFAULT '{}',
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Reactions and reply threads in HQ chat (Alex 2026-11-30: "react to chats with emojis and reply in threads, so we
+-- could keep things more organized ... yes, no, maybe so"). hq/chatReact.ts. A reaction is one person's emoji on one
+-- message (tap again = removed). The agent sees reactions next turn as feedback (👍/✅ = yes, 👎 = no), never as
+-- approval of a send or spend (that stays the card tap). A reply in a thread is a message in the same chat with
+-- reply_to = the message it hangs under (always the top-level one); the main chat shows "N replies" under it.
+CREATE TABLE IF NOT EXISTS hq_chat_reactions (
+  message_id  BIGINT NOT NULL REFERENCES hq_chat_messages(id) ON DELETE CASCADE,
+  user_id     INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  emoji       TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (message_id, user_id, emoji)
+);
+ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS reply_to BIGINT REFERENCES hq_chat_messages(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS hq_chat_messages_reply_to ON hq_chat_messages (reply_to, id) WHERE reply_to IS NOT NULL;

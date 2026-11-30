@@ -155,7 +155,7 @@ export async function flushAgent(db: Db, cfg: FireCfg, agent: string): Promise<F
   if (!target) return { status: 'off' };
   const now = fireRuntime.now();
   const c = await db.connect();
-  let fireId = 0; let items: { id: number; reason: string; details: string; taskId: number | null }[] = [];
+  let fireId = 0; let items: { id: number; reason: string; details: string; taskId: number | null; taskAgent: string | null }[] = [];
   try {
     await c.query('BEGIN');
     await c.query(`INSERT INTO agent_fire_state (agent) VALUES ($1) ON CONFLICT (agent) DO NOTHING`, [a]);
@@ -166,7 +166,9 @@ export async function flushAgent(db: Db, cfg: FireCfg, agent: string): Promise<F
     // so it is never re-sent; its reasons stay with it.
     await c.query(`UPDATE agent_fires SET status='uncertain', error='the engine stopped while sending; not sent again so it cannot start twice', finished_at=$2 WHERE agent=$1 AND status='sending'`, [a, now]);
     await c.query(`DELETE FROM agent_fire_pending WHERE agent=$1 AND fire_id IS NULL AND created_at < $2`, [a, new Date(now.getTime() - PENDING_MAX_AGE_MS)]);
-    items = (await c.query(`SELECT id, reason, details, task_id FROM agent_fire_pending WHERE agent=$1 AND fire_id IS NULL ORDER BY id LIMIT 50`, [a])).rows.map((r) => ({ id: Number(r.id), reason: String(r.reason), details: String(r.details ?? ''), taskId: r.task_id ? Number(r.task_id) : null }));
+    // A task's own agent signs its link (Riley working Cole's task as the generic worker updates Cole's task).
+    items = (await c.query(`SELECT p.id, p.reason, p.details, p.task_id, t.agent AS task_agent FROM agent_fire_pending p LEFT JOIN hq_agent_tasks t ON t.id = p.task_id
+      WHERE p.agent=$1 AND p.fire_id IS NULL ORDER BY p.id LIMIT 50`, [a])).rows.map((r) => ({ id: Number(r.id), reason: String(r.reason), details: String(r.details ?? ''), taskId: r.task_id ? Number(r.task_id) : null, taskAgent: r.task_agent ? String(r.task_agent) : null }));
     if (!items.length) { await c.query('COMMIT'); return { status: 'idle' }; }
     const waits: [number, string][] = [];
     if (st.last_fire_at) waits.push([new Date(st.last_fire_at).getTime() + FIRE_WINDOW_MS, 'started less than 2 minutes ago']);
@@ -188,10 +190,10 @@ export async function flushAgent(db: Db, cfg: FireCfg, agent: string): Promise<F
   return send(db, cfg, a, target, fireId, items, now);
 }
 
-async function send(db: Db, cfg: FireCfg, a: string, target: { url: string; token: string }, fireId: number, items: { id: number; reason: string; details: string; taskId: number | null }[], at: Date): Promise<FireResult> {
+async function send(db: Db, cfg: FireCfg, a: string, target: { url: string; token: string }, fireId: number, items: { id: number; reason: string; details: string; taskId: number | null; taskAgent?: string | null }[], at: Date): Promise<FireResult> {
   // Each HQ task gets a fresh signed update link (made now; never stored or logged).
   const linkCfg = cfg.engineSecret && cfg.enginePublicUrl ? { engineSecret: cfg.engineSecret, enginePublicUrl: cfg.enginePublicUrl } : null;
-  const withLinks = items.map((x) => ({ ...x, link: linkCfg && x.taskId ? taskLinkUrl(linkCfg, x.taskId, a, at.getTime()) : undefined }));
+  const withLinks = items.map((x) => ({ ...x, link: linkCfg && x.taskId ? taskLinkUrl(linkCfg, x.taskId, x.taskAgent || a, at.getTime()) : undefined }));
   const body = JSON.stringify({ text: fireText(a, withLinks, at) });
   const finish = async (status: string, f: { http?: number; attempts: number; error?: string; sessionId?: string; sessionUrl?: string; release?: boolean; blockedUntil?: Date }) => {
     await db.query(`UPDATE agent_fires SET status=$2, http_status=$3, attempts=$4, error=$5, session_id=$6, session_url=$7, finished_at=$8 WHERE id=$1`,
@@ -278,7 +280,7 @@ export async function resendStaleTasks(db: Db): Promise<number> {
   const rows = (await db.query(
     `SELECT p.id, p.agent, p.reason, p.details, p.task_id FROM agent_fire_pending p
        JOIN agent_fires f ON f.id = p.fire_id AND f.status = 'started' AND COALESCE(f.finished_at, f.created_at) < $1
-       JOIN hq_agent_tasks t ON t.id = p.task_id AND t.status = 'open' AND t.agent = p.agent
+       JOIN hq_agent_tasks t ON t.id = p.task_id AND t.status = 'open' AND (t.agent = p.agent OR p.dedupe_key LIKE 'generic:%')
       WHERE p.task_id IS NOT NULL AND p.resent_at IS NULL AND COALESCE(p.dedupe_key, '') NOT LIKE 'resend-task:%'
       ORDER BY p.id LIMIT 20`, [new Date(now.getTime() - RESEND_AFTER_MS)])).rows;
   let n = 0;

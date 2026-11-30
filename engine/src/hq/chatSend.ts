@@ -9,12 +9,22 @@ import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { chatClose } from './chatClose.js';
 import { sendGmail } from './gmail.js';
+import { createSlackClient } from '../providers/slack.js';
+
+// Slack replies (Atlas watches the client channels, 2026-11-30): posted in the client's channel by the Dulcy bot, only on
+// Alex's tap. Tests swap the fetch.
+let slackFetch: typeof fetch | undefined;
+export function _setChatSlackFetch(f: typeof fetch | undefined): void { slackFetch = f; }
 
 export const SEND_AGENTS = ['Ada', 'Cole', 'Echo', 'Atlas'];
 const EMAIL = /^[^\s@"<>,;]+@[^\s@"<>,;]+\.[^\s@"<>,;]+$/;
 const one = (x: unknown, max: number) => String(x ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
 
-export interface SendPayload { to: string; cc?: string; subject: string; body: string; from?: string; leadId?: string; leadName?: string; threadId?: string; inReplyTo?: string }
+export interface SendPayload {
+  to: string; cc?: string; subject: string; body: string; from?: string; leadId?: string; leadName?: string; threadId?: string; inReplyTo?: string;
+  /** Slack only: the channel ID, its client, and the thread to answer in (ts). */
+  channel?: string; client?: string; threadTs?: string;
+}
 
 /** The agent's draft: checked and saved; nothing is sent. */
 export async function draftEmail(db: Db, cfg: Pick<Config, 'closeApiKey' | 'closeSendFrom' | 'portalCodeSender'>, ctx: { agent: string; threadId: number; userId: number; owner: boolean; asked: boolean }, input: any) {
@@ -62,6 +72,24 @@ export async function draftEmail(db: Db, cfg: Pick<Config, 'closeApiKey' | 'clos
   };
 }
 
+/**
+ * Atlas redrafts a Slack reply in a chat that already has one (Alex: "make it shorter"). Only the channel / thread of
+ * the last Slack draft in this chat (the client's channel Atlas watched), never another; nothing is posted.
+ */
+export async function draftSlack(db: Db, ctx: { agent: string; threadId: number; userId: number; owner: boolean; asked: boolean }, input: any) {
+  if (!ctx.owner || ctx.asked) throw new Error('Slack drafts are made in Alex\'s own chat only');
+  if (ctx.agent !== 'Atlas') throw new Error('Slack reply drafts are Atlas\'s');
+  const prev = (await db.query(`SELECT payload FROM hq_chat_sends WHERE thread_id=$1 AND channel='slack' ORDER BY id DESC LIMIT 1`, [ctx.threadId])).rows[0];
+  if (!prev) throw new Error('no Slack message in this chat to answer: draft_slack only redrafts a reply Atlas suggested here');
+  const text = String(input?.text ?? '').replace(/\r/g, '').trim().slice(0, 4000);
+  if (text.length < 2) throw new Error('text is needed');
+  const old = prev.payload as SendPayload;
+  const p: SendPayload = { to: old.to, subject: '', body: text, channel: old.channel, client: old.client, ...(old.threadTs ? { threadTs: old.threadTs } : {}) };
+  const id = Number((await db.query(`INSERT INTO hq_chat_sends (thread_id, agent, channel, payload, created_by) VALUES ($1,$2,'slack',$3,$4) RETURNING id`,
+    [ctx.threadId, ctx.agent, JSON.stringify(p), ctx.userId])).rows[0].id);
+  return { source: 'Slack (draft, not posted)', card: `send:${id}`, note: `draft #${id} ready: Alex taps Send`, data: { draft: id, channel: old.to, posted: false, note: 'The new draft is shown in this chat with Send. Nothing is posted until Alex taps Send.' } };
+}
+
 export async function sendView(db: Db, id: number) {
   const r = (await db.query(`SELECT id, agent, channel, payload, status, result, created_at, decided_by, decided_at, thread_id FROM hq_chat_sends WHERE id=$1`, [id])).rows[0];
   if (!r) return null;
@@ -76,12 +104,16 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
   const p: SendPayload = { ...cur.email };
   if (edits.subject !== undefined) p.subject = one(edits.subject, 200);
   if (edits.body !== undefined) p.body = String(edits.body ?? '').replace(/\r/g, '').trim().slice(0, 10_000);
-  if (!p.subject || p.body.length < 2) return { status: 400, error: 'subject and body are needed' };
+  if (cur.via === 'slack' ? p.body.length < 2 : (!p.subject || p.body.length < 2)) return { status: 400, error: cur.via === 'slack' ? 'the message is empty' : 'subject and body are needed' };
   const claimed = await db.query(`UPDATE hq_chat_sends SET status='sending', payload=$2, decided_by=$3, decided_at=now() WHERE id=$1 AND status='draft'`, [id, JSON.stringify(p), by.slice(0, 80)]);
   if (!claimed.rowCount) return { status: 409, error: 'this email is already being sent' };
   try {
     let ref = '';
     if (cur.via === 'close') ref = (await chatClose(cfg).sendEmail({ leadId: p.leadId!, sender: p.from!, to: p.to, subject: p.subject, text: p.body })).id;
+    else if (cur.via === 'slack') {
+      if (!p.channel || !/^[CG][A-Z0-9]{6,}$/.test(p.channel)) throw new Error('no Slack channel on this draft');
+      ref = (await createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl, fetchImpl: slackFetch, timeoutMs: 15_000 }).post(p.channel, p.body, p.threadTs)).ts;
+    }
     else ref = (await sendGmail(db, cfg, { to: p.to, cc: p.cc, subject: p.subject, body: p.body, threadId: p.threadId, inReplyTo: p.inReplyTo })).id;
     await db.query(`UPDATE hq_chat_sends SET status='sent', result=$2 WHERE id=$1`, [id, `sent${ref ? ` (${ref})` : ''}`]);
   } catch (e) {
@@ -107,4 +139,10 @@ export const DRAFT_EMAIL_TOOL = {
     required: ['via', 'to', 'subject', 'body'], additionalProperties: false,
   },
 } as const;
+export const DRAFT_SLACK_TOOL = {
+  name: 'draft_slack',
+  description: 'Redraft the Slack reply to the client in this chat (only a chat where you already suggested one; same channel and thread). It is NOT posted: it shows as a card with Send, and only Alex\'s tap posts it.',
+  input_schema: { type: 'object', properties: { text: { type: 'string', description: 'The whole new reply, plain text' } }, required: ['text'], additionalProperties: false },
+} as const;
+export const SLACK_SEND_GUIDE = '- Slack replies to a client: you never post. When Alex asks to change a reply you suggested in this chat, write the new one with draft_slack; only his tap on Send posts it.';
 export const SEND_GUIDE = '- Emails: you never send. When Alex asks you to email someone, write it with draft_email; it shows in this chat as a card with Send, and only his tap sends it. Never say an email was sent unless the card says Sent.';

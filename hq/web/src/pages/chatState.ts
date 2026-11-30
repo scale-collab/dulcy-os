@@ -54,3 +54,11 @@ export function chatHref(agent: string, opts: { ask?: string; threadId?: number;
   const base = `chat/${encodeURIComponent(agent)}${opts.threadId ? `/${opts.threadId}` : opts.fresh ? '/new' : ''}`;
   return opts.ask ? `${base}?ask=${encodeURIComponent(opts.ask)}` : base;
 }
+
+/** #/chat/<agent>/<id>?thread=<message id>: the reply thread open on that chat (Alex 2026-11-30), else null. */
+export function threadOfHash(hash: string): number | null {
+  const query = String(hash ?? '').split('?')[1] ?? '';
+  let v = '';
+  try { v = new URLSearchParams(query).get('thread') ?? ''; } catch { v = ''; }
+  return /^\d{1,15}$/.test(v) ? Number(v) : null;
+}

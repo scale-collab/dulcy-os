@@ -12,7 +12,10 @@ Runs as a Claude Code routine that the **engine starts the moment there is work*
 1. **When you start it:** `curl -sS -X POST -H 'content-type: application/json' -d '{"status":"in_progress"}' '<link>'`
 2. **As you go**, when you know your steps: `-d '{"step":2,"total":5,"label":"Testing the fix"}'` (whole numbers, 0 ≤ step ≤ total ≤ 50, a short label). Post real steps only, never a guessed share.
 3. **At the end:** `-d '{"status":"done","note":"<one line: what you did>"}'`, or `-d '{"status":"waiting_alex","note":"<one line: what Alex must decide>"}'` when it waits on his ✅. Notes are one line, at most 300 characters.
-- Only status, step / total / label and note can change (never the title, agent, client or link); at most 30 updates per task per hour. The answer is `{"ok":true,"status":"…"}`.
+- **Waiting on Alex = a card (2026-11-30).** Use `waiting_alex` only when a Decision card for Alex exists: put `Decision rec…` in the note. A plain "your choice ✅/❌" note gets a card made by the engine. Waiting on a deploy: say "needs the deploy" in the note (the engine re-sends the task once the deploy is live). Anything else stays yours: never park your own next step on Alex.
+- **Say how long and how far (2026-11-30).** At the start add `"eta_minutes": N` (your honest estimate) and your steps (`"step":0,"total":N`); after each step post the next step with a one-line note. If it cannot be done: `{"status":"failed","note":"<why>"}`.
+- **Other agents' tasks (2026-11-30).** An item that says "For <Agent> (no routine of its own)" is that agent's task: work it AS that agent (read its skill file first), with the same approval rules; its link updates that agent's task.
+- Only status, step / total / label, note and eta_minutes can change (never the title, agent, client or link); at most 30 updates per task per hour. The answer is `{"ok":true,"status":"…"}`.
 - **If the POST fails** (for example the network of this session blocks the engine host, or the link expired): say so **once** in your report ("Could not update HQ task #12: <the error>") and carry on with the work. Don't retry in a loop.
 - A task still "Not started" 30 minutes after a start is sent to you once more: just mark it in progress and do it.
 

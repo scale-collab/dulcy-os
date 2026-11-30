@@ -23,7 +23,7 @@ export function _setGmailFetch(f: typeof fetch | undefined): void { gFetch = f; 
 const f = () => gFetch ?? fetch;
 
 type ClientCfg = Pick<Config, 'hqGoogleClientId' | 'hqGoogleClientSecret' | 'gmailClientId' | 'gmailClientSecret'>;
-type GCfg = ClientCfg & Pick<Config, 'hqGoogleAuthUrl' | 'hqGoogleTokenUrl' | 'hqPublicUrl' | 'hqSessionSecret' | 'engineSecret'>;
+export type GCfg = ClientCfg & Pick<Config, 'hqGoogleAuthUrl' | 'hqGoogleTokenUrl' | 'hqPublicUrl' | 'hqSessionSecret' | 'engineSecret'>;
 /** The OAuth client for Gmail: GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET when both are set, else HQ's Google sign-in client. */
 export function gmailClient(cfg: ClientCfg): { id: string; secret: string } | null {
   if (cfg.gmailClientId && cfg.gmailClientSecret) return { id: cfg.gmailClientId, secret: cfg.gmailClientSecret };
@@ -134,6 +134,57 @@ export function messageText(payload: any): string {
   };
   walk(payload);
   return (plain.length ? plain : html).join('\n').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').replace(/[ \t]+/g, ' ').trim();
+}
+
+// ---------- the watch's reads (Cole watches Alex's Gmail, hq/gmailWatch.ts; read only) ----------
+/** One Gmail message as the watch reads it. */
+export interface GmailMsg {
+  id: string; threadId: string; internalMs: number; labels: string[];
+  from: string; fromEmail: string; fromName: string; to: string; cc: string; subject: string; date: string; messageId: string;
+  /** Every header, lower-case name → first value. */
+  headers: Record<string, string>;
+  text: string;
+  /** An inline calendar invite (text/calendar part), as sent; '' when none. */
+  calendar: string;
+}
+/** "Jane Doe <jane@acme.com>" → name and lower-case address. Pure. */
+export function parseFrom(x: string): { name: string; email: string } {
+  const s = String(x ?? '').trim();
+  const m = /^(.*?)<([^<>@\s]+@[^<>\s]+)>\s*$/.exec(s);
+  if (m) return { name: m[1].replace(/^["'\s]+|["'\s]+$/g, '').trim(), email: m[2].toLowerCase() };
+  const e = /[^\s<>"',;]+@[^\s<>"',;]+/.exec(s)?.[0] ?? '';
+  return { name: '', email: e.toLowerCase() };
+}
+/** A Gmail API message (format=full) → GmailMsg. Pure. */
+export function toGmailMsg(raw: any): GmailMsg {
+  const headers: Record<string, string> = {};
+  for (const h of raw?.payload?.headers ?? []) { const k = String(h?.name ?? '').toLowerCase(); if (k && !(k in headers)) headers[k] = String(h?.value ?? ''); }
+  const cal: string[] = [];
+  const walk = (p: any) => { if (!p) return; if (p.mimeType === 'text/calendar' && p.body?.data) cal.push(Buffer.from(String(p.body.data), 'base64url').toString('utf8')); for (const c of p.parts ?? []) walk(c); };
+  walk(raw?.payload);
+  const from = parseFrom(headers.from ?? '');
+  return {
+    id: String(raw?.id ?? ''), threadId: String(raw?.threadId ?? ''), internalMs: Number(raw?.internalDate) || 0, labels: (raw?.labelIds ?? []).map(String),
+    from: headers.from ?? '', fromEmail: from.email, fromName: from.name, to: headers.to ?? '', cc: headers.cc ?? '', subject: headers.subject ?? '', date: headers.date ?? '',
+    messageId: headers['message-id'] ?? '', headers, text: messageText(raw?.payload), calendar: cal.join('\n').slice(0, 20_000),
+  };
+}
+/** The connected mailbox (lower case), or null when Gmail is not connected. */
+export async function gmailMailbox(db: Db): Promise<string | null> {
+  const r = (await db.query(`SELECT email FROM hq_gmail WHERE id=1`)).rows[0];
+  return r?.email ? String(r.email).toLowerCase() : null;
+}
+/** Message ids for a Gmail search, newest first (one call). */
+export async function gmailListIds(db: Db, cfg: GCfg, q: string, max = 25): Promise<{ id: string; threadId: string }[]> {
+  const list = await api(db, cfg, 'GET', `/messages?maxResults=${Math.min(100, Math.max(1, max))}&q=${encodeURIComponent(q)}`);
+  return (list.messages ?? []).map((m: any) => ({ id: String(m.id), threadId: String(m.threadId ?? '') }));
+}
+export async function gmailMessage(db: Db, cfg: GCfg, id: string): Promise<GmailMsg> {
+  return toGmailMsg(await api(db, cfg, 'GET', `/messages/${encodeURIComponent(id)}?format=full`));
+}
+export async function gmailThreadMessages(db: Db, cfg: GCfg, threadId: string): Promise<GmailMsg[]> {
+  const t = await api(db, cfg, 'GET', `/threads/${encodeURIComponent(threadId.replace(/[^A-Za-z0-9]/g, ''))}?format=full`);
+  return (t.messages ?? []).map(toGmailMsg);
 }
 
 export async function gmailSearch(db: Db, cfg: GCfg, input: { query?: unknown; limit?: unknown }) {

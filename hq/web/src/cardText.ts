@@ -6,8 +6,14 @@
 // Scribe's note, once just "x"). Pure and import-free: the engine tests load this file as it ships.
 
 export interface CopyEmail { head: string; subject: string | null; body: string }
+/** One funnel line of approval 2 (Alex 2026-11-30 evening: "If you say you have 400 leads, how do I know if it's good or not?"). */
+export interface FunnelLine { label: string; text: string; score: '' | 'Good' | 'OK' | 'Low' }
 export interface Approval2View {
-  /** "545 leads ready (106 direct, 439 generic), all verified Good" (no link). */
+  /** The list funnel: Companies → Contacts → Emails verified → Final leads, each with its score (new cards). */
+  funnel: FunnelLine[];
+  /** "Goal 7,000 = what the client's inboxes can send in one run" ('' when the card does not say). */
+  goal: string;
+  /** "545 leads ready (106 direct, 439 generic), all verified Good" (no link; older cards without the funnel). */
   leads: string;
   /** The lead sheet link ('' when none). */
   sheet: string;
@@ -43,15 +49,33 @@ function cleanHead(head: string): string {
   return `Email ${m[1]} · Variant ${letter}${what ? ` · ${what}` : ''}`;
 }
 
-/** Shortfall line from an old card's ladder lines and its lead count. */
+/**
+ * Shortfall line from an old card's ladder lines and its lead count. Never "this market only has N" (Alex
+ * 2026-11-30 evening): an old card cannot show the market was really used up, so it says how far short it is.
+ */
 function oldShortfall(lines: string[], leads: number | null): string {
   const all = lines.join('\n');
   const goal = num(/short of the ([\d,]+) goal/i.exec(all)?.[1] ?? /Goal: ([\d,]+)\+/.exec(all)?.[1] ?? /can send ~([\d,]+) leads/.exec(all)?.[1] ?? 'NaN');
   if (!(goal > 0) || leads === null || leads >= goal) return '';
-  if (/TAM|no more matching companies/i.test(all)) return `⚠️ Short of the ${fmt(goal)} goal: this market only has ${fmt(leads)}.`;
-  if (/said no/i.test(all)) return `⚠️ Short of the ${fmt(goal)} goal: you said no to a bigger list, so it stays at ${fmt(leads)}.`;
-  return `⚠️ Short of the ${fmt(goal)} goal: ${fmt(leads)} leads so far.`;
+  return `⚠️ Short of goal by ${fmt(goal - leads)}${/said no/i.test(all) ? ': you said no to a bigger list' : ''}.`;
 }
+/** Where an old card's goal came from, in Alex's words ("where did you get a 7,000 goal from?"). */
+function oldGoal(lines: string[]): string {
+  const all = lines.join('\n');
+  const cap = /can send ~([\d,]+) leads/.exec(all)?.[1];
+  if (cap) return `Goal ${cap} = what the client's inboxes can send in one run`;
+  const test = /Goal: ([\d,]+)\+/.exec(all)?.[1];
+  if (test) return `Goal ${test}+ = ${num(test) > 2000 ? 'the size in the plan' : 'the minimum for a new industry test'}`;
+  return '';
+}
+/** An approval 2 card posted earlier on 2026-11-30 said "this market only has N": the same line, honest. */
+function honestShort(line: string): string {
+  const m = /^⚠️ Short of the ([\d,]+) goal: (?:this market only has ([\d,]+)|you said no to a bigger list, so it stays at ([\d,]+)|([\d,]+) leads so far)/.exec(line);
+  if (!m) return line;
+  const goal = num(m[1]); const leads = num(m[2] ?? m[3] ?? m[4]);
+  return `⚠️ Short of goal by ${fmt(goal - leads)}${m[3] ? ': you said no to a bigger list' : ''}.`;
+}
+const FUNNEL = /^(Companies|Contacts|Emails verified|Final leads):\s*(.*)$/;
 
 /** The card as leads / shortfall / emails / team notes; null when the text has no email blocks (render as before). */
 export function approval2View(issue: string, checked: string, details = ''): Approval2View | null {
@@ -59,16 +83,29 @@ export function approval2View(issue: string, checked: string, details = ''): App
   const first = lines.findIndex((l) => HEAD.test(l.trim()));
   if (first < 0) return null;
   const team: string[] = [];
-  let leads = '', sheet = '', shortfall = '', leadCount: number | null = null;
+  const funnel: FunnelLine[] = [];
+  let leads = '', sheet = '', shortfall = '', goal = '', leadCount: number | null = null;
 
-  // Issue: new cards hold the leads line and the shortfall; old cards hold Scribe's note (or a stray "x").
+  // Issue: new cards hold the funnel, the goal and the shortfall; earlier ones the leads line; old ones Scribe's note (or a stray "x").
   for (const raw of String(issue ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const f = FUNNEL.exec(raw);
+    if (f) {
+      let rest = f[2];
+      const s = /\s*·\s*Sheet:\s*(https?:\/\/\S+)\s*$/.exec(rest);
+      if (s) { sheet = s[1]; rest = rest.slice(0, s.index); }
+      const sc = /\s*·\s*(Good|OK|Low)\s*$/.exec(rest);
+      if (sc) rest = rest.slice(0, sc.index);
+      funnel.push({ label: f[1], text: rest.trim(), score: (sc?.[1] ?? '') as FunnelLine['score'] });
+      continue;
+    }
+    if (/^Goal\b/.test(raw)) { goal = raw; continue; }
+    if (/^(?:⚠️ Short of goal by|List still growing)/.test(raw)) { shortfall = raw; continue; }
     const ready = /^([\d,]+) leads ready\b/.exec(raw);
     if (ready) {
       const s = /\s*·\s*Sheet:\s*(https?:\/\/\S+)\s*$/.exec(raw);
       leads = s ? raw.slice(0, s.index).trim() : raw; sheet = s?.[1] ?? ''; leadCount = num(ready[1]);
     } else if (/^Leads: UNKNOWN/.test(raw)) leads = raw;
-    else if (/^⚠️ Short of the/.test(raw)) shortfall = raw;
+    else if (/^⚠️ Short of the/.test(raw)) shortfall = honestShort(raw);
     else if (words(raw) >= 4) team.push(`Scribe's note: ${raw}`);
   }
 
@@ -86,6 +123,7 @@ export function approval2View(issue: string, checked: string, details = ''): App
     // "no garbage lines"); only the one shortfall line below comes from them.
   }
   if (!shortfall && pre.length) shortfall = oldShortfall(pre, leadCount);
+  if (!goal && pre.length) goal = oldGoal(pre);
 
   // The emails, then the tail (variables, flags, questions) to the team notes.
   const emails: CopyEmail[] = [];
@@ -122,7 +160,51 @@ export function approval2View(issue: string, checked: string, details = ''): App
 
   // New cards keep the team notes in Details (one per line; record ids last).
   for (const l of String(details ?? '').replace(/\r\n?/g, '\n').split('\n').map((x) => x.trim()).filter(Boolean)) if (!team.includes(l)) team.push(l);
-  return { leads, sheet, shortfall, emails, team, questions: team.filter((l) => /^Question from Scribe:/.test(l)).length };
+  return { funnel, goal, leads, sheet, shortfall, emails, team, questions: team.filter((l) => /^Question from Scribe:/.test(l)).length };
+}
+
+// ---------- Approval 1 ("Approve campaign plan"), Alex 2026-11-30 evening: "should be simple and explain where it
+// wants to go… where it is that we're going." New cards: Issue = where we're going · who · offer · proof · why this
+// market (3 bullets) · list goal · 2 angles; Checked = the first 100 companies (and questions); Details = the rest.
+// Older cards (Issue with "Your brief", "Results so far", Client/Market lines; Checked with Move / Why / 15 bullets)
+// keep only the plan's facts on the card; the brief echo, past results and the SOP reasoning go to the team details. ----------
+
+export interface Approval1View {
+  /** The plan, one labelled fact per line (shown as sections, never collapsed). */
+  plan: string;
+  /** The first 100 companies and Atlas's questions. */
+  checked: string;
+  /** "Details for the team". */
+  team: string[];
+}
+
+export function isApproval1(d: { action?: string; title?: string }): boolean {
+  return d.action === 'Approve Campaign Plan' || /^Approve campaign plan/i.test(d.title ?? '');
+}
+
+/** The plan lines an older card keeps on its face. */
+const A1_KEEP = /^(?:Where we're going|Who|Market|Offer|Proof|Why this market|List goal|Angle [A-J](?: \([^)]*\))?):/;
+const linesOf = (t: string) => String(t ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
+
+/** Approval 1 as plan / checked / team details. Pure. */
+export function approval1View(issue: string, checked: string, details = ''): Approval1View {
+  const iss = linesOf(issue);
+  const extra = linesOf(details);
+  if (/^Where we're going:/.test(iss[0] ?? '')) return { plan: iss.join('\n'), checked: linesOf(checked).join('\n'), team: extra };
+  const plan: string[] = [], team: string[] = [];
+  // "Angle B (tests pain point): Empty seats" → "Angle B: Empty seats (tests pain point)": a short label, one row per angle.
+  for (const l of iss) (A1_KEEP.test(l) ? plan : team).push(l.replace(/^(Angle [A-J]) \((tests [^)]*)\):\s*(.*)$/, '$1: $3 ($2)'));
+  if (!plan.length) plan.push(...team.splice(0, Math.min(6, team.length)));
+  const keep: string[] = [];
+  let inQuestions = false;
+  for (const l of linesOf(checked)) {
+    if (/^First 100 companies:/.test(l)) { keep.push(l); inQuestions = false; continue; }
+    if (/^Questions? for you:/.test(l)) { keep.push(l); inQuestions = true; continue; }
+    if (inQuestions && /^[-*•]\s/.test(l)) { keep.push(l); continue; }
+    inQuestions = false;
+    team.push(l);
+  }
+  return { plan: plan.join('\n'), checked: keep.join('\n'), team: [...team, ...extra] };
 }
 
 // ---------- Any card's Issue / Checked text (Alex 2026-11-30: "any time it creates one of these issues and

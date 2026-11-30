@@ -3,7 +3,9 @@
 // its tasks still read "Not started". Each start now carries, per HQ task, a link the routine POSTs to:
 //
 //   POST <ENGINE_PUBLIC_URL>/agent-task/<id>?a=<agent>&e=<expiry>&s=<signature>
-//   {"status": "in_progress" | "waiting_alex" | "done", "step": 2, "total": 5, "label": "…", "note": "…"}
+//   {"status": "in_progress" | "waiting_alex" | "done" | "failed", "step": 2, "total": 5, "label": "…", "note": "…", "eta_minutes": 90}
+//   (2026-11-30: "failed" = it could not be done, the note says why; HQ shows "Failed". eta_minutes = the agent's own
+//   estimate of the time left, 1 to 20160; it shows as "Riley's estimate · expected by …".)
 //
 //   • the signature is an HMAC (a key derived from ENGINE_SECRET, nothing new stored) over the task id,
 //     the agent and the expiry (72 hours); checked with a timing-safe compare; the agent must own the task;
@@ -19,8 +21,9 @@ import { upsertAgentTask } from './agentTasks.js';
 import { checkSteps } from './taskProgress.js';
 
 export const TASK_LINK = { ttlMs: 72 * 3_600_000, perHour: 30, noteMax: 300, bodyMax: 4_000 } as const;
-const STATUSES = new Set(['in_progress', 'waiting_alex', 'done']);
-const ALLOWED = new Set(['status', 'step', 'total', 'label', 'note']);
+const STATUSES = new Set(['in_progress', 'waiting_alex', 'done', 'failed']);
+const ALLOWED = new Set(['status', 'step', 'total', 'label', 'note', 'eta_minutes']);
+export const ETA_MINUTES_MAX = 20_160;
 
 const linkKey = (cfg: Pick<Config, 'engineSecret'>) => createHash('sha256').update(`agent-task-link:${cfg.engineSecret}`).digest();
 export function taskLinkSig(cfg: Pick<Config, 'engineSecret'>, id: number, agent: string, exp: number): string {
@@ -44,17 +47,21 @@ export function taskLinkOk(cfg: Pick<Config, 'engineSecret'>, id: number, a: str
 
 /** The one line each start carries under a task's link. */
 export const taskLinkHowTo = (link: string) =>
-  `Update this task as you work: POST {status:'in_progress'} at start, {step,total,label} as you go, {status:'done', note} at the end (curl -X POST -H 'content-type: application/json' -d '{...}' '${link}')`;
+  `Update this task as you work: POST {status:'in_progress', eta_minutes, step:0, total} at start, {step,total,label,note} after each step, {status:'done', note} at the end ({status:'failed', note:'why'} if it cannot be done) (curl -X POST -H 'content-type: application/json' -d '{...}' '${link}')`;
 
-export type TaskUpdate = { status?: 'in_progress' | 'waiting_alex' | 'done'; steps?: { step: number; total: number; label?: string }; note?: string };
+export type TaskUpdate = { status?: 'in_progress' | 'waiting_alex' | 'done' | 'failed'; steps?: { step: number; total: number; label?: string }; note?: string; etaMinutes?: number };
 /** Check a body: only status / step / total / label / note. Pure. */
 export function checkTaskUpdate(b: unknown): TaskUpdate | { error: string } {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'send a JSON object' };
   const o = b as Record<string, unknown>;
   const bad = Object.keys(o).filter((k) => !ALLOWED.has(k));
-  if (bad.length) return { error: `only status, step, total, label and note can change (not ${bad.slice(0, 5).join(', ')})` };
+  if (bad.length) return { error: `only status, step, total, label, note and eta_minutes can change (not ${bad.slice(0, 5).join(', ')})` };
   const out: TaskUpdate = {};
-  if (o.status !== undefined) { if (typeof o.status !== 'string' || !STATUSES.has(o.status)) return { error: 'status must be in_progress, waiting_alex or done' }; out.status = o.status as TaskUpdate['status']; }
+  if (o.status !== undefined) { if (typeof o.status !== 'string' || !STATUSES.has(o.status)) return { error: 'status must be in_progress, waiting_alex, done or failed' }; out.status = o.status as TaskUpdate['status']; }
+  if (o.eta_minutes !== undefined) {
+    if (typeof o.eta_minutes !== 'number' || !Number.isInteger(o.eta_minutes) || o.eta_minutes < 1 || o.eta_minutes > ETA_MINUTES_MAX) return { error: `eta_minutes must be a whole number, 1 to ${ETA_MINUTES_MAX}` };
+    out.etaMinutes = o.eta_minutes;
+  }
   if (o.step !== undefined || o.total !== undefined) {
     const c = checkSteps({ step: o.step, total: o.total, label: o.label });
     if (!c || 'error' in c) return { error: c ? c.error : 'step and total, please' };
@@ -66,7 +73,8 @@ export function checkTaskUpdate(b: unknown): TaskUpdate | { error: string } {
     if (n.length > TASK_LINK.noteMax) return { error: `note at most ${TASK_LINK.noteMax} characters` };
     out.note = n;
   }
-  if (!out.status && !out.steps && out.note === undefined) return { error: 'nothing to change: status, step + total, or note' };
+  if (out.status === 'failed' && !out.note) return { error: 'a failed task needs a note: why' };
+  if (!out.status && !out.steps && out.note === undefined && out.etaMinutes === undefined) return { error: 'nothing to change: status, step + total, note or eta_minutes' };
   return out;
 }
 
@@ -82,7 +90,10 @@ export async function applyTaskLink(db: Db, id: number, agent: string, body: unk
   if (n >= TASK_LINK.perHour) return { status: 429, body: { ok: false, error: `at most ${TASK_LINK.perHour} updates per task per hour` } };
   const r = await upsertAgentTask(db, {
     agent: t.agent, key: t.source_key, title: t.title,
-    ...(u.status ? { status: u.status } : {}), ...(u.note !== undefined ? { note: u.note } : {}), ...(u.steps ? { progress: u.steps } : {}),
+    // "failed" is shown as Failed (the note says why): still not done, so it stays on the list for a person.
+    ...(u.status === 'failed' ? { status: 'in_progress' as const, waitingOn: { kind: 'failed' as const, label: 'Failed' } } : u.status ? { status: u.status } : {}),
+    ...(u.note !== undefined ? { note: u.note } : {}), ...(u.steps ? { progress: u.steps } : {}),
+    ...(u.etaMinutes !== undefined ? { etaAt: new Date(now.getTime() + u.etaMinutes * 60_000) } : {}),
     ...(u.status === 'done' ? { job: null, waitingUntil: null } : {}),
   });
   if ('error' in r) return { status: 400, body: { ok: false, error: r.error } };

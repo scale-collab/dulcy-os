@@ -212,6 +212,25 @@ export interface Config {
   coleInboundOn: boolean;
   /** ... with a suggested reply draft from the chat model (COLE_INBOUND_DRAFTS, default on; at most 5 a run, 30 a day). */
   coleInboundDraftsOn: boolean;
+  /**
+   * Agents watch everything (Alex 2026-11-30). Cole watches Alex's Gmail for sales mail (COLE_GMAIL, default on once Gmail
+   * is connected in HQ), every COLE_GMAIL_EVERY_MIN minutes (default 2): who wrote, what they need, a reply draft card.
+   */
+  coleGmailOn: boolean;
+  coleGmailEveryMin: number;
+  /**
+   * Atlas watches the Slack client channels (ATLAS_SLACK, default on with SLACK_BOT_TOKEN and Airtable): a client's
+   * message → Atlas tells Alex in chat with a suggested reply (posted only on his tap). Read on every Slack message
+   * event (HOOK_SECRET_SLACK) and polled every ATLAS_SLACK_POLL_MIN minutes (default 3; 15 once Slack events are on).
+   */
+  atlasSlackOn: boolean;
+  atlasSlackPollMin: number;
+  /** Slack user IDs of the Dulcy team (SLACK_DULCY_USERS, comma list; SLACK_APPROVERS always count): their messages are not "a client wrote". */
+  slackDulcyUsers: string[];
+  /** The model the watches use to sort mail / messages and draft (WATCH_MODEL; empty = CLAUDE_MODEL). A cheaper model is fine. */
+  watchModel: string;
+  /** Alex's time zone for meeting times in watch messages (ALEX_TIME_ZONE, default America/New_York). */
+  alexTimeZone: string;
   /** HQ Today: keep its copies warm, re-read every this many minutes while an owner used HQ in the last 30 (0 = off; 2026-11-29). */
   todayRefreshMin: number;
   /** n8n public API (Settings → n8n API) for Riley's error sweep; optional. */
@@ -293,6 +312,19 @@ export interface Config {
   /** Single mode: calls at once (LEADMAGIC_CONCURRENCY, default 40) and per minute (LEADMAGIC_PER_MIN, default 250). */
   leadMagicConcurrency: number;
   leadMagicPerMin: number;
+  /** A direct contact that already has an email MillionVerifier could not confirm goes to LeadMagic's Email Validation
+   *  (verifier-only), not the finder (LEADMAGIC_VALIDATE_EXISTING, default on; 0 = finder for everyone, as before). */
+  leadMagicValidateExisting: boolean;
+  /** Bulk mode: people per job (LEADMAGIC_BULK_BATCH, default 250) and jobs submitted / read at once (LEADMAGIC_BULK_PARALLEL, default 4). */
+  leadMagicBulkBatch: number;
+  leadMagicBulkParallel: number;
+  /** Bulk mode: how often running jobs are read (LEADMAGIC_POLL_MS, default 30 s; free). */
+  leadMagicPollMs: number;
+  /** Bulk mode: a job at LEADMAGIC_STALL_PCT (95) % with no new row for LEADMAGIC_STALL_MIN (15) min, or anything still
+   *  running LEADMAGIC_MAX_WAIT_MIN (120) min after the first submit, is not waited on: its pending people are left out unverified. */
+  leadMagicStallPct: number;
+  leadMagicStallMin: number;
+  leadMagicMaxWaitMin: number;
   /** How often a waiting verification job checks MillionVerifier again. */
   verifyPollMs: number;
   /** A MillionVerifier file at or above this percent (MV_STALL_PCT, default 95) ... */
@@ -502,6 +534,13 @@ export interface Config {
 }
 
 /** ENGINE_COMMIT → a lowercase 40-character sha, or '' (unknown: anything else). */
+/** An IANA time zone name the runtime knows, else undefined. Pure. */
+export function validTimeZone(x: unknown): string | undefined {
+  const z = String(x ?? '').trim();
+  if (!z) return undefined;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: z }); return z; } catch { return undefined; }
+}
+
 export function cleanCommit(x: unknown): string {
   const s = String(x ?? '').trim().toLowerCase();
   return /^[0-9a-f]{40}$/.test(s) ? s : '';
@@ -623,6 +662,13 @@ export function loadConfig(env = process.env): Config {
     rileyN8nWatchMin: num('RILEY_N8N_WATCH_MIN', 15, env),
     coleInboundOn: (env.COLE_INBOUND || 'on').toLowerCase() !== 'off',
     coleInboundDraftsOn: (env.COLE_INBOUND_DRAFTS || 'on').toLowerCase() !== 'off',
+    coleGmailOn: (env.COLE_GMAIL || 'on').trim().toLowerCase() !== 'off',
+    coleGmailEveryMin: Math.max(1, num('COLE_GMAIL_EVERY_MIN', 2, env)),
+    atlasSlackOn: (env.ATLAS_SLACK || 'on').trim().toLowerCase() !== 'off',
+    atlasSlackPollMin: Math.max(1, num('ATLAS_SLACK_POLL_MIN', 3, env)),
+    slackDulcyUsers: (env.SLACK_DULCY_USERS ?? '').split(',').map((x) => x.trim()).filter((x) => /^[UW][A-Z0-9]{4,}$/.test(x)),
+    watchModel: (env.WATCH_MODEL ?? '').trim(),
+    alexTimeZone: validTimeZone(env.ALEX_TIME_ZONE) ?? 'America/New_York',
     todayRefreshMin: num('TODAY_REFRESH_MIN', 3, env),
     n8nApiKey: env.N8N_API_KEY || '',
     n8nBaseUrl: env.N8N_BASE_URL || 'http://localhost:5678',
@@ -665,6 +711,13 @@ export function loadConfig(env = process.env): Config {
     leadMagicMode: (env.LEADMAGIC_MODE || 'single').toLowerCase() === 'bulk' ? 'bulk' : 'single',
     leadMagicConcurrency: Math.max(1, Math.min(100, num('LEADMAGIC_CONCURRENCY', 40, env))),
     leadMagicPerMin: Math.max(1, Math.min(300, num('LEADMAGIC_PER_MIN', 250, env))),
+    leadMagicValidateExisting: !['0', 'false', 'no', 'off'].includes(String(env.LEADMAGIC_VALIDATE_EXISTING ?? '').trim().toLowerCase()),
+    leadMagicBulkBatch: Math.max(10, Math.min(5000, num('LEADMAGIC_BULK_BATCH', 250, env))),
+    leadMagicBulkParallel: Math.max(1, Math.min(10, num('LEADMAGIC_BULK_PARALLEL', 4, env))),
+    leadMagicPollMs: Math.max(1, num('LEADMAGIC_POLL_MS', 30_000, env)),
+    leadMagicStallPct: Math.max(50, Math.min(100, num('LEADMAGIC_STALL_PCT', 95, env))),
+    leadMagicStallMin: Math.max(1, num('LEADMAGIC_STALL_MIN', 15, env)),
+    leadMagicMaxWaitMin: Math.max(1, num('LEADMAGIC_MAX_WAIT_MIN', 120, env)),
     verifyPollMs: num('VERIFY_POLL_MS', 2 * 60_000, env),
     mvStallPct: Math.max(50, Math.min(100, num('MV_STALL_PCT', 95, env))),
     mvStallMin: Math.max(1, num('MV_STALL_MIN', 30, env)),

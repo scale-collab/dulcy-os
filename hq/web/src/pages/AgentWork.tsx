@@ -7,9 +7,15 @@ import { Avatar, Card, cx, dueLabel, ErrorBox, go, Icon, IconButton, PageSkeleto
 import { chatHref } from './chatState';
 import { useLive } from '../live';
 
-export const STATUS_LABEL: Record<AgentTaskStatus, string> = { open: 'Not started', in_progress: 'In progress', waiting_alex: 'Waiting on you', done: 'Done' };
+export const STATUS_LABEL: Record<AgentTaskStatus, string> = { open: 'Not started', in_progress: 'Working', waiting_alex: 'Waiting on you', done: 'Done' };
 const STATUS_TONE: Record<AgentTaskStatus, 'plain' | 'info' | 'warn' | 'good'> = { open: 'plain', in_progress: 'info', waiting_alex: 'warn', done: 'good' };
-export function StatusPill({ status }: { status: AgentTaskStatus }) {
+/**
+ * The status pill. "Waiting on you" only for a real card (the engine checks, 2026-11-30); a task waiting on something
+ * else says what ("Waiting on deploy", "Waiting on Riley", "No worker for this agent yet") instead of a stale status.
+ */
+export function StatusPill({ status, task }: { status: AgentTaskStatus; task?: Pick<AgentTask, 'waitingOn' | 'waitingLabel'> }) {
+  const wait = status !== 'done' && status !== 'waiting_alex' && task?.waitingOn ? task.waitingLabel || '' : '';
+  if (wait) return <Pill tone={task?.waitingOn === 'failed' ? 'bad' : task?.waitingOn === 'no_worker' || wait.startsWith('Stalled') ? 'warn' : 'info'}>{wait}</Pill>;
   return <Pill tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</Pill>;
 }
 
@@ -127,7 +133,7 @@ export function TaskRow({ t, onDone, showAgent }: { t: AgentTask; onDone?: (id: 
       )}
       <div className="min-w-0 flex-1 py-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <StatusPill status={t.status} />
+          <StatusPill status={t.status} task={t} />
           {late && <Pill tone="bad">{late}</Pill>}
           {stuck && <Pill tone="warn" icon="clock">{stuck}</Pill>}
         </div>
@@ -282,7 +288,7 @@ export function TeamBoardView() {
                     </div>
                     {a.current ? (
                       <div className="mt-3 min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5"><StatusPill status={a.current.status} />{a.current.overdue && <Pill tone="bad">{a.current.daysLate} d late</Pill>}{a.current.stalled && <Pill tone="warn">stuck</Pill>}</div>
+                        <div className="flex flex-wrap items-center gap-1.5"><StatusPill status={a.current.status} task={a.current} />{a.current.overdue && <Pill tone="bad">{a.current.daysLate} d late</Pill>}{a.current.stalled && <Pill tone="warn">stuck</Pill>}</div>
                         <div className="mt-1 break-words text-sm font-medium leading-snug text-fg">{a.current.title}</div>
                         <TaskProgress t={a.current} />
                         {(a.current.note || a.current.notes) && <div className="mt-1 line-clamp-2 text-xs text-fg-2">{a.current.note || a.current.notes}</div>}

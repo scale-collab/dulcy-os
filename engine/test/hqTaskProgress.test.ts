@@ -77,13 +77,14 @@ test('Steps: whole numbers, 1 ≤ total ≤ 50, 0 ≤ step ≤ total; the label 
   assert.equal(checkSteps({ step: 1, total: 2, label: 'x'.repeat(200) }) && (checkSteps({ step: 1, total: 2, label: 'x'.repeat(200) }) as any).label.length, 80);
 });
 
-test('Bar: real steps when known ("Step 3 of 5 · label"), otherwise the stage; never a percentage', () => {
+test('Bar: real steps when known ("Step 3 of 5 · 60% · label": a share of real steps, Alex 2026-11-30), otherwise the stage with no percentage', () => {
   const s = progressView({ status: 'in_progress', step: 3, total: 5, label: 'Verifying emails' });
-  assert.deepEqual([s.mode, s.filled, s.of, s.text], ['steps', 3, 5, 'Step 3 of 5 · Verifying emails']);
+  assert.deepEqual([s.mode, s.filled, s.of, s.text], ['steps', 3, 5, 'Step 3 of 5 · 60% · Verifying emails']);
   assert.deepEqual([progressView({ status: 'done', step: 2, total: 5, label: '' }).filled, progressView({ status: 'done', step: 2, total: 5, label: '' }).text], [5, 'Done'], 'done = full');
   const stages = (['open', 'in_progress', 'waiting_alex', 'done'] as const).map((st) => progressView({ status: st, step: null, total: null, label: null }));
   assert.deepEqual(stages.map((x) => [x.mode, x.filled, x.of, x.text]), [['stage', 0, 3, 'Not started'], ['stage', 1, 3, 'In progress'], ['stage', 2, 3, 'Waiting on you'], ['stage', 3, 3, 'Done']]);
-  for (const x of [s, ...stages]) noPct(x.text);
+  for (const x of stages) noPct(x.text); // no steps = no share shown
+  assert.equal(s.pct, 60);
 });
 
 test('Kind = the task key before the first ":"; durations and New York times read simply', () => {
@@ -98,7 +99,7 @@ test('Kind = the task key before the first ":"; durations and New York times rea
   assert.equal(whenText(new Date('2026-12-09T21:30:00Z'), now), '12/9');
 });
 
-test('Estimate (pure): ≥ 3 samples of the same kind, else the agent, else "No estimate yet"; late, waits and done', () => {
+test('Estimate (pure): ≥ 3 samples of the same kind, else the agent, else a first estimate for the kind (2026-11-30); late, waits and done', () => {
   const now = new Date('2026-11-29T18:00:00Z');
   const t = (over: Partial<Parameters<typeof etaView>[0]> = {}) => ({ agent: 'Riley', key: 'fixit:Riley:1', status: 'in_progress' as const, started: new Date(now.getTime() - 30 * MIN).toISOString(), done: null, waitingUntil: null, ...over });
   const stats: EtaStats = new Map([['Riley|fixit', { n: 3, medianMs: 2 * HOUR }], ['Riley|*', { n: 5, medianMs: HOUR }]]);
@@ -109,7 +110,7 @@ test('Estimate (pure): ≥ 3 samples of the same kind, else the agent, else "No 
   const onYou = etaView(t({ status: 'waiting_alex', started: new Date(now.getTime() - 3 * HOUR).toISOString() }), stats, now);
   assert.deepEqual([onYou.text, onYou.late], ['Waiting on you (usually ~2 h)', false], 'waiting on Alex is not the agent running late');
   assert.equal(etaView(t({ key: 'bounce:1:2' }), stats, now).basis, 'agent', 'kind under 3: all of the agent\'s tasks');
-  assert.equal(etaView(t({ key: 'bounce:1:2' }), new Map([['Riley|fixit', { n: 2, medianMs: HOUR }], ['Riley|*', { n: 2, medianMs: HOUR }]]), now).text, 'No estimate yet');
+  assert.equal(etaView(t({ key: 'bounce:1:2' }), new Map([['Riley|fixit', { n: 2, medianMs: HOUR }], ['Riley|*', { n: 2, medianMs: HOUR }]]), now).text, 'First estimate ~2 h · expected by 2:30 PM ET');
   const wait = etaView(t({ waitingUntil: '2026-12-02T14:00:00.000Z', started: new Date(now.getTime() - 9 * HOUR).toISOString() }), stats, now);
   assert.deepEqual([wait.text, wait.late], ['Waiting until 12/2, 9:00 AM ET', false]);
   assert.deepEqual([etaView(t({ status: 'done', done: new Date(now.getTime() + 50 * MIN).toISOString() }), stats, now).text, etaView(t({ status: 'done', done: new Date(now.getTime() + 50 * MIN).toISOString() }), stats, now).tone], ['Done in 1 h 20 m', 'good']);
@@ -134,7 +135,7 @@ test('Steps are stored, validated, cleared with null, dropped when a done task i
   const r = await upsertAgentTask(db, { agent: 'Riley', key: 'fixit:Riley:a', title: 'Fix X', status: 'in_progress', progress: { step: 1, total: 4, label: 'Reading the logs' } });
   assert.ok(!('error' in r));
   let [t] = await listAgentTasks(db);
-  assert.deepEqual([t.step, t.total, t.label, t.progress.text, t.kind], [1, 4, 'Reading the logs', 'Step 1 of 4 · Reading the logs', 'fixit']);
+  assert.deepEqual([t.step, t.total, t.label, t.progress.text, t.kind], [1, 4, 'Reading the logs', 'Step 1 of 4 · 25% · Reading the logs', 'fixit']);
   await db.query(`UPDATE hq_agent_tasks SET updated_at = now() - interval '3 days'`);
   const moved = await upsertAgentTask(db, { agent: 'Riley', key: 'fixit:Riley:a', title: 'Fix X', progress: { step: 2, total: 4, label: 'Testing the fix' } });
   assert.ok(!('error' in moved) && moved.changed, 'a new step is a visible change');
@@ -188,7 +189,7 @@ test('Estimate (stored): median of the same kind in ONE query, falls back to the
   assert.equal(by('bounce:1:3').eta.basis, 'agent', 'only 2 bounce tasks: all 5 of Riley\'s');
   assert.equal(by('bounce:1:3').eta.medianMs, 60 * MIN);
   assert.equal(by('rest:recA').eta.basis, 'agent');
-  assert.equal(by('plan:3').eta.text, 'No estimate yet', 'Atlas has only 2 done tasks');
+  assert.match(by('plan:3').eta.text, /^First estimate ~5 d/, 'Atlas has only 2 done tasks: the first estimate for a plan');
   // Past the usual time: flagged, in the warn tone.
   await db.query(`UPDATE hq_agent_tasks SET started_at = now() - interval '4 hours' WHERE source_key='fixit:Riley:now'`);
   const late = (await listAgentTasks(db, { agent: 'Riley' }, now)).find((t) => t.key === 'fixit:Riley:now')!;
@@ -221,7 +222,7 @@ test('Campaign plan task: the pipeline state becomes Atlas\'s real step', { skip
   await db.query(`INSERT INTO campaign_plans (id, ws_rec, client, trigger_key, state, created_at, updated_at) VALUES (1, 'recW0000000000001', 'GMG', 'manual:1', 'verify', now(), now())`);
   await syncPlanTasks(db);
   let [t] = await listAgentTasks(db);
-  assert.equal(t.progress.text, 'Step 9 of 17 · Verifying emails');
+  assert.equal(t.progress.text, 'Step 9 of 17 · 53% · Verifying emails');
   await db.query(`UPDATE campaign_plans SET state='stuck', plan_error='x' WHERE id=1`);
   await syncPlanTasks(db);
   [t] = await listAgentTasks(db);
@@ -249,8 +250,8 @@ test('Link: signature accepted; bad, expired, too far ahead or for another agent
 test('Link: only status, step/total/label and a ≤ 300 note; never title, agent, client or link', () => {
   assert.deepEqual(checkTaskUpdate({ status: 'in_progress' }), { status: 'in_progress' });
   assert.deepEqual(checkTaskUpdate({ step: 2, total: 5, label: 'Testing' }), { steps: { step: 2, total: 5, label: 'Testing' } });
-  for (const k of ['title', 'agent', 'client', 'link', 'due']) assert.match(String((checkTaskUpdate({ [k]: 'x', status: 'done' }) as any).error), /only status, step, total, label and note/);
-  assert.match(String((checkTaskUpdate({ status: 'open' }) as any).error), /in_progress, waiting_alex or done/);
+  for (const k of ['title', 'agent', 'client', 'link', 'due']) assert.match(String((checkTaskUpdate({ [k]: 'x', status: 'done' }) as any).error), /only status, step, total, label, note and eta_minutes/);
+  assert.match(String((checkTaskUpdate({ status: 'open' }) as any).error), /in_progress, waiting_alex, done or failed/);
   assert.match(String((checkTaskUpdate({ step: 7, total: 5 }) as any).error), /step must be 0 to total/);
   assert.match(String((checkTaskUpdate({ step: 1, total: 51 }) as any).error), /total must be 1 to 50/);
   assert.match(String((checkTaskUpdate({ label: 'x' }) as any).error), /label goes with step and total/);
@@ -269,7 +270,7 @@ test('Link (HTTP): POST moves the task; title stays; bad link 403; wrong agent 4
   res = await post(link, { step: 2, total: 4, label: 'Testing the fix', note: 'Found it: an expired key' });
   assert.equal(res.status, 200);
   let [t] = await listAgentTasks(db);
-  assert.deepEqual([t.status, t.progress.text, t.note, t.title, t.client], ['in_progress', 'Step 2 of 4 · Testing the fix', 'Found it: an expired key', 'Webhook 500', 'GMG']);
+  assert.deepEqual([t.status, t.progress.text, t.note, t.title, t.client], ['in_progress', 'Step 2 of 4 · 50% · Testing the fix', 'Found it: an expired key', 'Webhook 500', 'GMG']);
   assert.equal((await post(link, { title: 'Something else' })).status, 400);
   assert.equal((await post(link.replace(/s=[^&]+/, 's=AAAA'), { status: 'done' })).status, 403);
   assert.equal((await post(pathOf(taskLinkUrl(cfg(), id, 'Sienna')), { status: 'done' })).status, 403, "Sienna's link cannot move Riley's task");
@@ -293,7 +294,7 @@ test('Fire: a start for an HQ task carries its signed link and the how-to line, 
   const link = /HQ task update link: (https:\/\/engine\.test\.local\/agent-task\/\d+\?\S+)/.exec(text)?.[1];
   assert.ok(link, text);
   assert.match(link!, new RegExp(`/agent-task/${r.task!.id}\\?a=Riley&e=\\d+&s=`));
-  assert.ok(text.includes(`Update this task as you work: POST {status:'in_progress'} at start, {step,total,label} as you go, {status:'done', note} at the end (curl -X POST -H 'content-type: application/json' -d '{...}' '${link}')`));
+  assert.ok(text.includes(`Update this task as you work: POST {status:'in_progress', eta_minutes, step:0, total} at start, {step,total,label,note} after each step, {status:'done', note} at the end ({status:'failed', note:'why'} if it cannot be done) (curl -X POST -H 'content-type: application/json' -d '{...}' '${link}')`));
   const stored = JSON.stringify((await db.query(`SELECT * FROM agent_fire_pending`)).rows);
   assert.doesNotMatch(stored, /agent-task\/|s=/, 'the link is made at send time, never stored');
   assert.equal((await db.query(`SELECT task_id FROM agent_fire_pending`)).rows[0].task_id, String(r.task!.id));

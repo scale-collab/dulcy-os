@@ -334,6 +334,7 @@ test('chat card buttons: Approve as the owner hands the Agreed line + the chat t
   assert.equal(b.status, 200);
   const t2 = (await db.query('SELECT notes AS details FROM hq_agent_tasks WHERE id=$1', [b.body.task.id])).rows[0];
   assert.equal(t2.details, 'Riley: n8n Reply sync webhook fails: seen 3 times\n\nChecked: Read the n8n executions\n\nApproved fix: Add a retry');
+  await settleFires(); // the start is queued in the background (the task sync after a decision now runs too)
   const p2 = (await db.query(`SELECT details FROM agent_fire_pending WHERE reason LIKE '%Reply sync%'`)).rows[0];
   assert.doesNotMatch(p2.details, /AGREED|Background/);
 

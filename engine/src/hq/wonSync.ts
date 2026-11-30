@@ -32,6 +32,8 @@ export const WON_SYNC_LIMITS = { lookbackDays: 180, maxPages: 3, maxLeads: 40, m
 /** The Sales Data fields this sync may write (field IDs). Anything else is refused in wonPatch. */
 export const WON_FIELDS = { stage: SF.stage, closed: SF.closed, closedDate: SF.closedDate, offer: SF.offer } as const;
 export const WON_CHOICE = 'Won';
+/** The title of Cole's "Have Cole fix it" task for a skipped deal; hq/taskWaits.ts handles these tasks (2026-11-30). */
+export const WON_TASK_PREFIX = 'Won in Close, not marked Won in Sales Data: ';
 const READ = [SF.opp, SF.company, SF.contact, SF.email, SF.stage, SF.closed, SF.closedDate, SF.offer];
 
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();
@@ -239,7 +241,7 @@ export async function wonSyncView(db: Db, cfg: Pick<Config, 'dryRun' | 'liveStag
       : `Not switched on yet: ${plural(planned, 'deal')} would be marked Won from Close${already ? `, ${already} already Won` : ''}${skippedRows.length ? `, ${skippedRows.length} skipped` : ''}.`;
   // Round 9 bug (Alex 2026-11-29): "Have Cole fix it" looked un-clicked after a refresh, because the
   // button only remembered the press in the page. The server now says which ones are already on Cole's list.
-  const fixTitle = (r: WonSyncRow) => `Won in Close, not marked Won in Sales Data: ${r.leadName}`.slice(0, 200);
+  const fixTitle = (r: WonSyncRow) => `${WON_TASK_PREFIX}${r.leadName}`.slice(0, 200);
   const shown = skippedRows.slice(0, 20);
   const queued = await openFixIts(db, shown.map((r) => ({ agent: 'Cole', title: fixTitle(r) }))).catch(() => new Set<string>());
   return {
