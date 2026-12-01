@@ -2,8 +2,8 @@
 //   • Inbox → Stats: the top "Meetings booked" equals the "Emails per meeting" breakdown, EmailBison reply times,
 //     "Computed … (every 5 minutes)", and a centered loading bar with real progress while the numbers load.
 //   • To-do (#/needs): the Yesterday / Today / Tomorrow tabs are centered, ‹ › go back or ahead any day (#/needs/<date>,
-//     /needs?date=), "Back to today"; the Airtable PM tasks are part of the one list (no "Tasks due" block, never twice),
-//     with Not mine (Done in Airtable with a note, every copy).
+//     /needs?date=), "Back to today". (2026-11-30: the PM tasks are the "Project tasks" section again:
+//     todo-calendar-tasks-check.mjs.)
 //   • Today: no separate Tasks due block; parts still loading show the centered bar with "N of 5 parts".
 // The real HQ bundle (`npm run build`, served by `vite preview`); every /hq/api call is answered here with fake data.
 //   (cd hq/web && npm run build && npx vite preview --port 5193 --strictPort) &
@@ -41,11 +41,10 @@ const STATS = {
 const EMAILS = { period: 30, client: '', from: day(-29), to: today, sent: 48210, interested: 87, meetings: 20, perInterested: 554, perMeeting: 2411, clients: 5, unknown: [], readAt: new Date().toISOString(), computedAt: new Date().toISOString() };
 const ITEMS = [
   { key: 'ask:1', kind: 'ask', group: 'now', agent: 'Atlas', title: 'Reply to Pete about Twenty West', todo: 'Answer his email', why: 'He asked twice', steps: '', action: null, link: null, canDone: true, canSnooze: true, at: '' },
-  { key: 'pm:rec00000000000007', kind: 'pmtask', group: 'later', agent: 'Tasks', icon: 'check', title: 'Submit Payroll', todo: 'Do it, then press Done (it is ticked in Airtable).', why: `Due ${Number(day(1).slice(5, 7))}/${Number(day(1).slice(8))} · Ledger reminds you · in Airtable 2 times`, steps: '', action: null, link: null, canDone: true, canSnooze: true, at: '', money: true, pm: { ids: ['rec00000000000007', 'rec00000000000008'], due: day(1), client: '', copies: 2, notMine: false } },
-  { key: 'pm:rec00000000000002', kind: 'pmtask', group: 'now', agent: 'Tasks', icon: 'check', title: "Prepare Youssef's slide presentation", todo: 'Do it, then press Done (it is ticked in Airtable).', why: 'Overdue 13 d', steps: '', action: null, link: null, canDone: true, canSnooze: true, at: '', pm: { ids: ['rec00000000000002'], due: day(-13), client: '', copies: 1, notMine: false } },
 ];
 const PM = { matched: true, hidden: 4, alerts: 99, byAgent: { Atlas: 93, Echo: 6 }, airtableUrl: 'https://airtable.com/appxqINt5XKw7a76A/tblRBxm2N53331mIm' };
-const NEEDS = { day: 'today', date: today, items: ITEMS, counts: { total: ITEMS.length, now: 2, later: 1 }, errors: [], pm: PM };
+const NEEDS = { day: 'today', date: today, items: ITEMS, counts: { total: ITEMS.length, now: 1, later: 0 }, errors: [] };
+const PROJECT = { date: today, today, matched: true, who: 'Alexander Woung', airtableUrl: PM.airtableUrl, readAt: '', hidden: 0, overdue: [], due: [], week: [], alerts: [] };
 const TODAY = { brief: { title: 'Brief', body: '**Top 3:** 1. one', created: new Date().toISOString(), dryRun: false }, team: [], decisions: {}, needs: { top: ITEMS, counts: NEEDS.counts, errors: [] }, campaigns: null, week: null, activity: [], reports: [], blockErrors: [], pending: ['campaigns', 'week'], asOf: new Date().toISOString() };
 
 async function open(device, { slowStats = 0 } = {}) {
@@ -66,6 +65,7 @@ async function open(device, { slowStats = 0 } = {}) {
       if (date === today) return ok(NEEDS);
       return ok({ day: date < today ? (date === day(-1) ? 'yesterday' : 'date') : (date === day(1) ? 'tomorrow' : 'date'), date, items: [], counts: { total: 0, now: 0, later: 0 }, errors: [], pm: date > today ? PM : undefined });
     }
+    if (p === '/project-tasks') return ok({ ...PROJECT, date: u.searchParams.get('date') ?? today });
     if (p === '/inbox') return ok({ replierClients: [] });
     return ok({});
   });
@@ -115,13 +115,8 @@ for (const [name, device] of [['desktop', null], ['iphone', 'iPhone 13']]) {
     check(off < 24, `${name}: to-do: the day tabs are centered (${Math.round(off)} px off)`);
     check(await page.getByRole('button', { name: 'Previous day' }).isVisible() && await page.getByRole('button', { name: 'Next day' }).isVisible(), `${name}: to-do: ‹ › arrows`);
     check(await page.getByText('Tasks due', { exact: true }).count() === 0, `${name}: to-do: no separate Tasks due block`);
-    check(await page.getByText('Submit Payroll', { exact: true }).count() === 1, `${name}: to-do: a PM task once (copies merged)`);
-    check(await page.getByText(/99 alerts moved to the agents/).isVisible(), `${name}: to-do: the alerts moved to the agents' pages`);
-    // Not mine on the payroll card: both copies closed with a note (server side).
-    const card = page.locator('article', { hasText: 'Submit Payroll' });
-    await card.getByRole('button', { name: 'Not mine' }).click();
-    await wait(300);
-    check(posts.filter((p) => /\/my-tasks\/rec0+[78]\/notmine/.test(p)).length === 2, `${name}: to-do: Not mine closes every copy in Airtable`);
+    check(await page.getByRole('heading', { name: /^Project tasks/ }).isVisible(), `${name}: to-do: the Project tasks section is under the list`);
+    void posts;
     // Back two days, then forward to tomorrow.
     await page.getByRole('button', { name: 'Previous day' }).click();
     await page.waitForFunction(() => location.hash === '#/needs/yesterday');

@@ -3,11 +3,13 @@
 // row ❤️ 👍 👎 ‼️ 😂 ✅ and + opens more. Phone: a long-press opens a sheet with the same, and Reply (a side thread). Reactions
 // show under the message with counts; tap one again to remove yours. The agent reads them next turn as feedback
 // (👍 / ✅ = yes, 👎 = no). A reaction never approves a send or spend: that stays the tap on the card.
-import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type ChatReaction } from '../api';
 import { cx, Icon } from '../ui';
 
+/** How long the buttons stay after the pointer leaves the message and its buttons (ms). */
+export const HIDE_DELAY_MS = 350;
 export const QUICK_REACTIONS = ['❤️', '👍', '👎', '‼️', '😂', '✅'];
 /** The picker: "maybe" first (Alex: "yes, no, maybe so"), then common ones. */
 export const MORE_REACTIONS = ['🤔', '🙏', '🔥', '👀', '❓', '🎉', '💯', '🙌', '👏', '🚀', '😮', '😢', '😅', '🤝', '💪', '⏳', '📌', '💡', '⚠️', '❌', '🟢', '🟡', '🔴', '⭐'];
@@ -71,8 +73,11 @@ function useLongPress(onLong: () => void, ms = 420) {
  * A message with its action bar: on a computer it shows on hover (or keyboard focus), on a phone on a long-press.
  * onReact: an emoji was picked; onReply: open the thread (left out inside a thread).
  */
-export function MessageActions({ children, align = 'left', place = 'beside', onReact, onReply, label, className }: {
-  children: ReactNode; align?: 'left' | 'right';
+export function MessageActions({ children, head, align = 'left', place = 'beside', onReact, onReply, label, className }: {
+  children: ReactNode;
+  /** Shown above the bubble (author · time). Part of the hover area, but the buttons center on the bubble, not on it. */
+  head?: ReactNode;
+  align?: 'left' | 'right';
   /** beside = next to the message (the chat); inside = on its edge, for a narrow panel with no room beside it (a thread). */
   place?: 'beside' | 'inside';
   onReact?: (emoji: string) => void; onReply?: () => void; label: string; className?: string;
@@ -82,6 +87,15 @@ export function MessageActions({ children, align = 'left', place = 'beside', onR
   const [row, setRow] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
+  // Hover (computer, 2026-11-30: "they disappear when the mouse moves toward them"): one hover area holds the message AND
+  // the buttons (they are inside it, joined to the bubble by a padding bridge, no gap), and leaving it hides them only
+  // after a short delay, so a slightly crooked path from the message to a button never loses them.
+  const [hot, setHot] = useState(false);
+  const hideTimer = useRef<number | null>(null);
+  const clearHide = () => { if (hideTimer.current !== null) window.clearTimeout(hideTimer.current); hideTimer.current = null; };
+  useEffect(() => clearHide, []);
+  const enter = (e: ReactPointerEvent) => { if (e.pointerType === 'touch') return; clearHide(); setHot(true); };
+  const leave = (e: ReactPointerEvent) => { if (e.pointerType === 'touch') return; clearHide(); hideTimer.current = window.setTimeout(() => { hideTimer.current = null; setHot(false); }, HIDE_DELAY_MS); };
   // A long-press (phone) opens a sheet from the bottom: big reactions, more, and Reply in thread.
   const lp = useLongPress(() => { setPicker(false); setOpen(true); });
   useEffect(() => {
@@ -91,24 +105,29 @@ export function MessageActions({ children, align = 'left', place = 'beside', onR
     document.addEventListener('pointerdown', away); window.addEventListener('keydown', key);
     return () => { document.removeEventListener('pointerdown', away); window.removeEventListener('keydown', key); };
   }, [open, picker, row]);
-  if (!onReact && !onReply) return <div className={className}>{children}</div>;
+  if (!onReact && !onReply) return <div className={className}>{head}{children}</div>;
   const pick = (e: string) => { setOpen(false); setPicker(false); setRow(false); onReact?.(e); };
   // The row opens toward the room: beside an agent's message to the right, beside yours to the left; inside, the other way.
   const anchor = (align === 'right') === (place === 'inside') ? 'left-0' : 'right-0';
   const shown = picker;
   return (
-    <div ref={box} className={cx('group/msg relative rounded-2xl transition [-webkit-touch-callout:none]', open && 'ring-2 ring-accent-soft', className)} {...lp} onContextMenu={open ? (e) => e.preventDefault() : undefined}>
+    <div ref={box} className={cx('group/msg relative rounded-2xl transition [-webkit-touch-callout:none]', open && 'ring-2 ring-accent-soft', className)} {...lp}
+      onPointerEnter={enter} onPointerLeave={leave} data-hot={hot ? 'true' : undefined} onContextMenu={open ? (e) => e.preventDefault() : undefined}>
+      {head}
+      {/* The buttons center on the bubble itself (2026-11-30: they sat too high, centered on author line + bubble). */}
+      <div className="relative" data-testid="msg-bubble">
       {children}
       {/*
         Computer (Alex 2026-11-30, "like ChatGPT"): on hover, a small smiley and a reply arrow BESIDE the message,
-        vertically centered (to its right; an own message sits at the right edge, so its buttons sit just left of it).
-        The smiley opens the emoji row (❤️ 👍 👎 ‼️ 😂 ✅) and + opens more. Not a bar over the message's top line.
+        vertically centered on the bubble (to its right; an own message sits at the right edge, so its buttons sit just
+        left of it). The smiley opens the emoji row (❤️ 👍 👎 ‼️ 😂 ✅) and + opens more. The toolbar's padding touches the
+        bubble (a bridge: no gap where the pointer leaves the hover area).
       */}
       <div role="toolbar" aria-label={`React or reply to ${label}`} data-testid="msg-actions" data-open={shown || row ? 'true' : undefined}
-        className={cx('absolute top-1/2 z-20 hidden -translate-y-1/2 items-center gap-0.5 transition duration-150 sm:flex',
+        className={cx('absolute top-1/2 z-20 hidden -translate-y-1/2 items-center gap-0.5 transition-opacity duration-150 sm:flex',
           place === 'inside' ? (align === 'right' ? 'left-1 rounded-full border border-line bg-surface p-0.5 shadow-pop' : 'right-1 rounded-full border border-line bg-surface p-0.5 shadow-pop')
-            : align === 'right' ? 'right-full mr-1.5 flex-row-reverse' : 'left-full ml-1.5',
-          shown || row ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100')}>
+            : align === 'right' ? 'right-full flex-row-reverse py-2 pl-2 pr-1.5' : 'left-full py-2 pl-1.5 pr-2',
+          shown || row || hot ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100')}>
         {onReact && (
           <button type="button" onClick={() => { setRow((v) => !v); setPicker(false); }} aria-label="Add a reaction" aria-expanded={row} title="React"
             className={cx('grid h-8 w-8 place-items-center rounded-full text-muted transition hover:bg-hover hover:text-fg', row && 'bg-hover text-fg')}>
@@ -142,6 +161,7 @@ export function MessageActions({ children, align = 'left', place = 'beside', onR
             )}
           </div>
         )}
+      </div>
       </div>
       {open && createPortal(
         <div className="fixed inset-0 z-50" data-testid="msg-sheet">

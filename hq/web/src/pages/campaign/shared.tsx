@@ -74,7 +74,7 @@ export function ConfirmSheet({ a, what, endpoint, extra, onClose, onDone }: { a:
         <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">Spends or changes</dt><dd className="mt-1 text-fg-2">{a.spends || 'Nothing: free, no outside change.'}</dd></div>
         {a.preview && (
           <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">Preview</dt>
-            <dd className="mt-1 text-fg-2">{pv ? <><span className="tabular font-semibold text-fg">{pv.toLookUp.toLocaleString('en-US')} to look up · at most {pv.maxCredits.toLocaleString('en-US')} credits</span><br />{pv.text}</> : pvError ? <span className="text-bad">{pvError}</span> : 'Counting…'}</dd>
+            <dd className="mt-1 text-fg-2">{pv ? <PhonePreviewLines pv={pv} /> : pvError ? <span className="text-bad">{pvError}</span> : 'Counting…'}</dd>
           </div>
         )}
         {a.dryRun && <div className="rounded-xl bg-info-soft px-3.5 py-2.5 text-sm text-info">Dry run on the server: the engine runs every check but spends nothing and changes nothing outside until this stage is switched on (LIVE_STAGES).</div>}
@@ -204,5 +204,27 @@ export function Tabs<K extends string>({ tabs, value, onChange, label }: { tabs:
         </button>
       ))}
     </div>
+  );
+}
+
+/** "Get phone numbers" preview (2026-11-30): leads, already have LinkedIn, will search for LinkedIn (cost), phone lookups (max cost). */
+function PhonePreviewLines({ pv }: { pv: PhonePreviewR }) {
+  const n = (x: number) => (x ?? 0).toLocaleString('en-US');
+  const usd = (x: number) => `$${x >= 1 ? x.toFixed(2) : String(Math.round(x * 1000) / 1000)}`;
+  const skipped = (pv.skippedNoKey ?? 0) + (pv.skippedNoName ?? 0) + (pv.searchedNone ?? 0);
+  const rows: [string, string][] = [
+    ['Leads', n(pv.contacts)],
+    ['Already have LinkedIn', n(pv.haveLinkedIn)],
+    ['Will search for LinkedIn', pv.searchOn ? `${n(pv.toSearch)} · about ${usd(pv.searchCost)}` : '0 · SERPER_API_KEY not set'],
+    ['Phone lookups', `at most ${n(pv.toLookUp)} · at most ${n(pv.maxCredits)} credits`],
+  ];
+  return (
+    <>
+      <dl data-testid="phone-preview" className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-xl border border-line bg-sunken px-3.5 py-2.5 text-sm">
+        {rows.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted">{k}</dt><dd className="tabular text-right font-semibold text-fg">{v}</dd></div>)}
+      </dl>
+      {skipped > 0 && <div className="mt-1.5 text-xs text-muted">{n(skipped)} without LinkedIn are skipped (no phone lookup).</div>}
+      <div className="mt-1.5 text-sm">{pv.text}</div>
+    </>
   );
 }

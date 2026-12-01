@@ -571,7 +571,7 @@ async function main() {
       if (!/^rec[A-Za-z0-9]{14}$/.test(rec)) throw new Error('usage: phones-preview <Lead List record id>');
       const { phonePreview } = await import('./leadlist/phones.js');
       const { createSheetsClient } = await import('./providers/google.js');
-      const r = await phonePreview(db, createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }), rec, cfg.leadMagicMobileCredits);
+      const r = await phonePreview(db, createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }), rec, cfg.leadMagicMobileCredits, { on: !!cfg.serperApiKey, costPerSearch: cfg.serperCostPerSearch });
       console.log('error' in r ? r.error : r.text);
     } else if (cmd === 'leadlist-expand-more') {
       // Grow a list an earlier expand ended short (2026-11-30, GMG Apps recrDyCWeW4DvP2tu): tune the filters, press

@@ -1,7 +1,10 @@
 // Browser check for reactions and reply threads in HQ chat (Alex 2026-11-30: "react to chats with emojis and reply in
 // threads ... yes, no, maybe so"; then "like ChatGPT"). Desktop: on hover a smiley and a reply arrow BESIDE the message,
 // vertically centered (right of an agent's message, left of your own), the smiley opens the emoji row, a quick reaction,
-// taking yours back, + for more (🤔), no "Update" label on an agent-started message,
+// taking yours back, + for more (🤔), no "Update" label on an agent-started message. 2026-11-30 ("they disappear when the
+// mouse moves toward them, and sit slightly too high"): the mouse moves step by step from the middle of the message to the
+// smiley and clicks it (the buttons never vanish on the way, even through the gap or after a short pause off the
+// message), and the buttons are centered on the bubble itself (not on the author line + bubble),
 // "N replies" opening the thread panel beside the chat, a reply sent in the thread with replyTo, Escape closing it.
 // iPhone 13: a long-press opens the bar (inside the screen), Reply opens the bottom sheet, a reply is sent there.
 // The real HQ bundle; every /hq/api call is answered here (nothing real).
@@ -95,13 +98,45 @@ async function open({ device }) {
   check(Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) > 0.9, 'desktop: hovering a message shows the buttons');
   check(await bar.getByRole('button', { name: 'Add a reaction' }).isVisible() && await bar.getByRole('button', { name: 'Reply in thread' }).isVisible(), 'desktop: a smiley and a reply arrow');
   check((await bar.getByRole('button', { name: /^React / }).count()) === 0, 'desktop: no emoji bar until the smiley is clicked');
-  // Beside the message (to its right), vertically centered, not over its top line.
-  const bubbleBox = await answer.boundingBox(), barBox = await bar.boundingBox();
+  // Beside the message (to its right), vertically centered ON THE BUBBLE (2026-11-30: they sat too high), not over its top line.
+  const bubble = answer.locator('[data-testid="msg-bubble"] > div').first();
+  const bubbleBox = await bubble.boundingBox(), barBox = await bar.boundingBox();
+  const smiley = bar.getByRole('button', { name: 'Add a reaction' });
+  const smileyBox = await smiley.boundingBox();
   check(bubbleBox && barBox && barBox.x >= bubbleBox.x + bubbleBox.width - 1, `desktop: the buttons sit to the right of the message (${barBox?.x} vs ${bubbleBox && bubbleBox.x + bubbleBox.width})`);
-  check(bubbleBox && barBox && Math.abs((barBox.y + barBox.height / 2) - (bubbleBox.y + bubbleBox.height / 2)) <= 3, 'desktop: vertically centered on the message');
+  const centerOff = bubbleBox && smileyBox ? Math.abs((smileyBox.y + smileyBox.height / 2) - (bubbleBox.y + bubbleBox.height / 2)) : 99;
+  check(centerOff <= 2, `desktop: the smiley is vertically centered on the bubble (${centerOff.toFixed(1)} px off)`);
   check(bubbleBox && barBox && barBox.y > bubbleBox.y, 'desktop: not a bar on top of the message');
+  // The toolbar touches the bubble: no gap where the pointer leaves the hover area (the padding is the bridge).
+  check(bubbleBox && barBox && barBox.x - (bubbleBox.x + bubbleBox.width) <= 1, `desktop: no gap between the message and its buttons (${barBox && bubbleBox ? (barBox.x - bubbleBox.x - bubbleBox.width).toFixed(1) : '?'} px)`);
   await shot(page, 'desktop-hover');
-  await bar.getByRole('button', { name: 'Add a reaction' }).click();
+  // Move the mouse like a person: from the middle of the bubble to the smiley, in small steps; it never vanishes.
+  await page.mouse.move(bubbleBox.x + bubbleBox.width / 2, bubbleBox.y + bubbleBox.height / 2);
+  await wait(200);
+  let vanished = 0;
+  const tx = smileyBox.x + smileyBox.width / 2, ty = smileyBox.y + smileyBox.height / 2;
+  const sx = bubbleBox.x + bubbleBox.width / 2, sy = bubbleBox.y + bubbleBox.height / 2;
+  for (let i = 1; i <= 25; i++) {
+    await page.mouse.move(sx + ((tx - sx) * i) / 25, sy + ((ty - sy) * i) / 25);
+    await wait(15);
+    if (Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) < 0.9) vanished++;
+  }
+  check(vanished === 0, `desktop: moving from the message to the smiley, the buttons stay (${vanished} of 25 steps hidden)`);
+  // A crooked path: briefly off the message (above it, between messages), then onto the button: still there.
+  await page.mouse.move(bubbleBox.x + bubbleBox.width - 4, bubbleBox.y - 14);
+  await wait(120);
+  check(Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) > 0.9, 'desktop: a short slip off the message does not hide them (small delay)');
+  await page.mouse.move(tx, ty, { steps: 5 });
+  await page.mouse.down(); await page.mouse.up();
+  const rowAfterMove = bar.locator('[data-testid="reaction-row"]');
+  check(await rowAfterMove.isVisible(), 'desktop: clicking the smiley reached by the mouse opens the emoji row');
+  await page.keyboard.press('Escape'); await wait(100);
+  // Away from the message: the buttons go (after the short delay).
+  await page.evaluate(() => document.activeElement?.blur()); // keyboard focus keeps them on purpose
+  await page.mouse.move(5, 5); await wait(600);
+  check(Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) < 0.1, 'desktop: away from the message the buttons hide again');
+  await page.mouse.move(sx, sy); await wait(150);
+  await smiley.click();
   const rowEl = bar.locator('[data-testid="reaction-row"]');
   check(await rowEl.isVisible() && (await rowEl.getByRole('button', { name: /^React / }).count()) === 6, 'desktop: the smiley opens ❤️ 👍 👎 ‼️ 😂 ✅');
   check(await rowEl.getByRole('button', { name: 'More reactions' }).isVisible(), 'desktop: + for more');

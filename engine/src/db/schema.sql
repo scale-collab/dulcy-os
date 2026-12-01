@@ -1564,6 +1564,21 @@ CREATE TABLE IF NOT EXISTS lead_phones (
   first_list   TEXT NOT NULL DEFAULT '',
   checked_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- "Get phone numbers" finds a missing LinkedIn profile first (2026-11-30, leadlist/phones.ts): one row per person
+-- (contact_key = email:<work email>), found or none, so a search is never paid twice (this list or another).
+CREATE TABLE IF NOT EXISTS lead_linkedin (
+  contact_key  TEXT PRIMARY KEY,
+  email        TEXT NOT NULL DEFAULT '',
+  first_name   TEXT NOT NULL DEFAULT '',
+  last_name    TEXT NOT NULL DEFAULT '',
+  company      TEXT NOT NULL DEFAULT '',
+  query        TEXT NOT NULL DEFAULT '',
+  linkedin     TEXT NOT NULL DEFAULT '',
+  status       TEXT NOT NULL CHECK (status IN ('found','none')),
+  source       TEXT NOT NULL DEFAULT 'serper',
+  first_list   TEXT NOT NULL DEFAULT '',
+  checked_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN;
 -- Agents do routine work themselves (Alex 2026-11-30: "these agents should be able to do everything like a real

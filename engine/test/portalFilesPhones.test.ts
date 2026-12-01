@@ -13,7 +13,7 @@ import { _resetPortalCache } from '../src/hq/portal.js';
 import { DOC, T, TASK, ONB_CLIENT } from '../src/hq/portalFields.js';
 import { attribute, documentsText, filesCheckText, groupDocuments, ONB_FILES, portalFilesCheck, staffDocuments } from '../src/hq/portalFiles.js';
 import { clientDocsFor } from '../src/hq/clientDocsAgent.js';
-import { candidatesFromTabs, mapMobile, normalizePhone, phoneKey, phonePreview, phonesLine, withPhoneColumns } from '../src/leadlist/phones.js';
+import { candidatesFromTabs, linkedinQuery, mapMobile, normalizePhone, phoneKey, phonePreview, phonesLine, pickLinkedin, planPhones, withLinkedinColumns, withPhoneColumns } from '../src/leadlist/phones.js';
 import { LIST_ACTIONS, listActions, listState } from '../src/hq/centerActions.js';
 import { ACTIONS } from '../src/airtable/bridge.js';
 import { STAGES } from '../src/stages/index.js';
@@ -134,6 +134,28 @@ test('B: candidates are the people of the Final tabs (name or LinkedIn), one per
   assert.deepEqual(out, [['Email', 'Phone', 'Custom', 'Phone Verified'], ['ann@acme.com', '+1555', 'keep', 'Yes'], ['z@z.com', '', 'k2', '']]);
 });
 
+test('B: LinkedIn first: the query, the first linkedin.com/in/ result only when it names the person, the sheet column', () => {
+  assert.equal(linkedinQuery({ first: 'Ann', last: 'Lee', company: 'Acme Corp' }), 'Ann Lee Acme Corp LinkedIn');
+  const r = (title: string, link: string) => ({ title, link, snippet: '' });
+  assert.equal(pickLinkedin([r('Acme Corp | Home', 'https://acme.com'), r('Ann Lee - CEO - Acme Corp | LinkedIn', 'https://www.linkedin.com/in/ann-lee-12ab/')], 'Ann', 'Lee'), 'https://www.linkedin.com/in/ann-lee-12ab');
+  assert.equal(pickLinkedin([r('Bob Stone - CTO - Acme | LinkedIn', 'https://linkedin.com/in/bob-stone'), r('Ann Lee - CEO | LinkedIn', 'https://linkedin.com/in/ann-lee')], 'Ann', 'Lee'), '', 'only the first profile result counts');
+  assert.equal(pickLinkedin([r('Acme Corp | LinkedIn', 'https://www.linkedin.com/company/acme'), r('José Núñez – Founder | LinkedIn', 'https://uk.linkedin.com/in/jnunez')], 'Jose', 'Nunez'), 'https://www.linkedin.com/in/jnunez', 'a company page is not a profile; accents ignored');
+  assert.equal(pickLinkedin([r('LinkedIn', 'https://www.linkedin.com/in/mary-van-der-berg-9')], 'Mary', 'van der Berg'), 'https://www.linkedin.com/in/mary-van-der-berg-9', 'the slug names her');
+  assert.equal(pickLinkedin([], 'Ann', 'Lee'), '');
+  const rows = withLinkedinColumns([['Email', 'LinkedIn URL', 'Custom'], ['ann@acme.com', '', 'k'], ['bob@b.com', 'https://linkedin.com/in/bob', 'k2']], new Map([['email:ann@acme.com', 'https://www.linkedin.com/in/ann-lee'], ['email:bob@b.com', 'https://x']]));
+  assert.deepEqual(rows, [['Email', 'LinkedIn URL', 'Custom', 'LinkedIn Source'], ['ann@acme.com', 'https://www.linkedin.com/in/ann-lee', 'k', 'found by search'], ['bob@b.com', 'https://linkedin.com/in/bob', 'k2', '']]);
+  // The plan: known = reused; with LinkedIn = looked up; without: searched (key set, full name, never searched) or skipped.
+  const c = candidatesFromTabs({ 'Final Direct': [['Email', 'First Name', 'Last Name', 'Company', 'LinkedIn URL'], ['a@a.com', 'Ann', 'A', 'Acme', ''], ['b@b.com', 'Bob', 'B', 'Bco', 'linkedin.com/in/bob'], ['c@c.com', 'Cy', '', 'Cco', ''], ['d@d.com', 'Di', 'D', 'Dco', ''], ['e@e.com', 'Ed', 'E', 'Eco', '']] });
+  const known = new Map([['email:d@d.com', { status: 'none', phone: '', verified: false, credits: 0 } as const]]);
+  const store = new Map([['email:e@e.com', { status: 'found', linkedin: 'https://www.linkedin.com/in/ed-e' } as const]]);
+  const on = planPhones(c, known, store, true);
+  assert.deepEqual(on.lookUp.map((x) => x.key), ['email:b@b.com', 'email:e@e.com']);
+  assert.deepEqual(on.toSearch.map((x) => x.key), ['email:a@a.com']);
+  assert.equal(on.noName, 1); assert.equal(on.haveLinkedIn, 2);
+  const off = planPhones(c, known, store, false);
+  assert.equal(off.toSearch.length, 0); assert.equal(off.noKey, 1);
+});
+
 test('B: "Get phone numbers" is a Lead List Center action with a preview, wired to the engine', () => {
   const def = LIST_ACTIONS.find((d) => d.key === 'phones')!;
   assert.equal(def.action, 'Get Phone Numbers');
@@ -149,13 +171,25 @@ test('B: "Get phone numbers" is a Lead List Center action with a preview, wired 
 // ---------- (B) phones: the stage, against fakes ----------
 const LIST = 'recLISTphones0002', LIST2 = 'recLISTphones0003';
 const SHEET = 'sheetPhonesTest000000001', SHEET2 = 'sheetPhonesTest000000002';
-let db: Db; let google: FakeGoogle; let lmUrl = ''; const lmCalls: string[] = [];
+let db: Db; let google: FakeGoogle; let lmUrl = ''; const lmCalls: string[] = []; let spUrl = ''; const spCalls: string[] = [];
+// Fake Serper (Google search): Ann and Eve have a profile first; Cy's first profile result is somebody else.
+const sp = http.createServer(async (req, res) => {
+  const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
+  res.setHeader('content-type', 'application/json');
+  if (req.url !== '/search' || req.headers['x-api-key'] !== 'sp-key') { res.statusCode = 401; return res.end('{}'); }
+  const q = String(JSON.parse(Buffer.concat(chunks).toString() || '{}').q ?? '');
+  spCalls.push(q);
+  const organic = /^Ann A /.test(q) ? [{ title: 'Ann A - Owner - a.com | LinkedIn', link: 'https://www.linkedin.com/in/ann-a' }]
+    : /^Eve E /.test(q) ? [{ title: 'Eve E | LinkedIn', link: 'https://linkedin.com/in/eve-e-77/' }]
+      : /^Cy C /.test(q) ? [{ title: 'C.com - Home', link: 'https://c.com' }, { title: 'Zed Other - CEO | LinkedIn', link: 'https://www.linkedin.com/in/zed-other' }] : [];
+  return res.end(JSON.stringify({ organic }));
+});
 const lm = http.createServer(async (req, res) => {
   const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
   res.setHeader('content-type', 'application/json');
   if (req.url !== '/mobile-finder' || req.headers['x-api-key'] !== 'lm-key') { res.statusCode = 404; return res.end('{}'); }
   const b = JSON.parse(Buffer.concat(chunks).toString() || '{}');
-  lmCalls.push(String(b.work_email ?? b.profile_url));
+  lmCalls.push(`${b.work_email ?? ''}|${b.profile_url ?? ''}`);
   if (String(b.work_email ?? '').startsWith('has')) return res.end(JSON.stringify({ message: 'Mobile number found', mobile_number: '+1 (555) 010-1234', credits_consumed: 5 }));
   return res.end(JSON.stringify({ message: 'No mobile number found', mobile_number: null, credits_consumed: 0 }));
 });
@@ -163,11 +197,12 @@ function cfg(over: Partial<Config> = {}): Config {
   return {
     ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
     googleKeyFile: google.keyFile, googleImpersonateUser: 'scale@dulcy.io', googleSheetsBaseUrl: google.url,
-    leadMagicApiKey: 'lm-key', leadMagicBaseUrl: lmUrl, leadMagicPerMin: 10_000, dryRun: false, ...over,
+    leadMagicApiKey: 'lm-key', leadMagicBaseUrl: lmUrl, leadMagicPerMin: 10_000, serperApiKey: 'sp-key', serperBaseUrl: spUrl, dryRun: false, ...over,
   };
 }
 const finalTabs = () => ({
-  'Final Direct': [['Email', 'First Name', 'Last Name', 'LinkedIn URL', 'Custom'], ['has1@a.com', 'Ann', 'A', '', 'c1'], ['has2@b.com', 'Bob', 'B', '', 'c2'], ['none1@c.com', 'Cy', 'C', '', 'c3'], ['none2@d.com', 'Di', 'D', '', 'c4']],
+  // Ann: no LinkedIn, found by search. Bob: LinkedIn in the sheet. Cy: searched, the first profile is somebody else. Di: no last name.
+  'Final Direct': [['Email', 'First Name', 'Last Name', 'LinkedIn URL', 'Custom'], ['has1@a.com', 'Ann', 'A', '', 'c1'], ['has2@b.com', 'Bob', 'B', 'https://www.linkedin.com/in/bob-b', 'c2'], ['none1@c.com', 'Cy', 'C', '', 'c3'], ['none2@d.com', 'Di', '', '', 'c4']],
   'Final Generic': [['Email', 'First Name', 'LinkedIn URL'], ['info@a.com', '', '']],
 });
 async function run(rec: string, sheetId: string, c: Config) {
@@ -178,15 +213,18 @@ async function run(rec: string, sheetId: string, c: Config) {
 
 before(async () => {
   await new Promise<void>((r) => lm.listen(0, () => r()));
+  await new Promise<void>((r) => sp.listen(0, () => r()));
+  spUrl = `http://127.0.0.1:${(sp.address() as any).port}`;
   lmUrl = `http://127.0.0.1:${(lm.address() as any).port}`;
   google = await startFakeGoogle();
   if (skip) return;
   db = createPool(url!); await migrate(db);
 });
-after(async () => { lm.close(); google.close(); if (!skip) await db.end(); });
+after(async () => { lm.close(); sp.close(); google.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
-  lmCalls.length = 0;
+  lmCalls.length = 0; spCalls.length = 0;
   if (!skip) {
+    await db.query(`DELETE FROM lead_linkedin`);
     await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
     await db.query(`DELETE FROM lead_phones`);
     await db.query(`DELETE FROM lead_list_sheets WHERE list_id = ANY($1)`, [[LIST, LIST2]]);
@@ -200,12 +238,17 @@ test('B: preview shows the count and the most it can cost; nothing is called', {
   const { createSheetsClient } = await import('../src/providers/google.js');
   const c = cfg();
   const sheets = createSheetsClient({ keyFile: c.googleKeyFile, impersonate: c.googleImpersonateUser, scope: c.googleScope, sheetsBaseUrl: c.googleSheetsBaseUrl });
-  const p = await phonePreview(db, sheets, LIST, 5);
+  const p = await phonePreview(db, sheets, LIST, 5, { on: true, costPerSearch: 0.001 });
   assert.ok(!('error' in p));
   if ('error' in p) return;
-  assert.equal(p.contacts, 4); assert.equal(p.toLookUp, 4); assert.equal(p.maxCredits, 20);
-  assert.match(p.text, /4 to look up with LeadMagic: at most 20 credits \(5 per number found; nothing when none is found\)/);
-  assert.equal(lmCalls.length, 0);
+  // Leads, already have LinkedIn, will search for LinkedIn (cost), phone lookups (max cost).
+  assert.equal(p.contacts, 4); assert.equal(p.haveLinkedIn, 1); assert.equal(p.toSearch, 2); assert.equal(p.searchCost, 0.002);
+  assert.equal(p.skippedNoName, 1); assert.equal(p.toLookUp, 3); assert.equal(p.maxCredits, 15);
+  assert.match(p.text, /^4 leads in the Final tabs; 1 already have LinkedIn\. 2 will be searched for a LinkedIn profile \(Serper, about \$0\.002\)\. 1 without LinkedIn have no first and last name to search: skipped\. Phone lookups: at most 3 with LeadMagic, at most 15 credits \(5 per number found; nothing when none is found\)\.$/);
+  const off = await phonePreview(db, sheets, LIST, 5, { on: false, costPerSearch: 0.001 });
+  assert.ok(!('error' in off) && off.toSearch === 0 && off.skippedNoKey === 2 && off.toLookUp === 1);
+  if (!('error' in off)) assert.match(off.text, /2 without LinkedIn are skipped: SERPER_API_KEY is not set on the server/);
+  assert.equal(lmCalls.length, 0); assert.equal(spCalls.length, 0);
   assert.deepEqual(await phonePreview(db, sheets, 'recLISTnosheet001', 5), { error: 'This list has no engine sheet yet: run Expand Companies, Find Contacts and Verify first.' });
 });
 
@@ -213,8 +256,9 @@ test('B: dry run calls nothing and writes nothing', { skip }, async () => {
   google.written[SHEET] = finalTabs();
   const j = await run(LIST, SHEET, cfg({ dryRun: true, liveStages: [] }));
   assert.equal(j!.status, 'succeeded');
-  assert.match(String((j!.result as any).message), /would look up 4 of 4 people with LeadMagic \(at most 20 credits\)/);
-  assert.equal(lmCalls.length, 0);
+  assert.match(String((j!.result as any).message), /^would search 2 people for a LinkedIn profile \(about \$0\.002\), then look up at most 3 of 4 people with LeadMagic \(at most 15 credits\); 1 already have LinkedIn/);
+  assert.equal(lmCalls.length, 0); assert.equal(spCalls.length, 0);
+  assert.equal(Number((await db.query(`SELECT count(*)::int AS n FROM lead_linkedin`)).rows[0].n), 0);
   assert.equal(Number((await db.query(`SELECT count(*)::int AS n FROM lead_phones`)).rows[0].n), 0);
 });
 
@@ -224,29 +268,46 @@ test('B: live: phones found, Phone + Phone Verified columns, contact store; a se
   const j = await run(LIST, SHEET, cfg({ liveStages: ['leadlist.phones'] }));
   assert.equal(j!.status, 'succeeded', String(j!.error));
   const res = j!.result as any;
-  assert.match(res.message, /^Phones found: 2 of 4 \(50%\); 2 verified; 4 looked up now \(10 LeadMagic credits\), 0 reused free$/);
-  assert.equal(lmCalls.length, 4);
+  assert.match(res.message, /^Phones found: 2 of 4 \(50%\); 2 verified; 2 looked up now \(10 LeadMagic credits\), 0 reused free\. LinkedIn: 1 had it, 2 searched \(1 found, about \$0\.002\), 2 still without LinkedIn \(no phone lookup\)$/);
+  // Searched first ("first last company LinkedIn"), then the phone finder only for people with a LinkedIn URL.
+  assert.deepEqual(spCalls.sort(), ['Ann A a.com LinkedIn', 'Cy C c.com LinkedIn']);
+  assert.deepEqual(lmCalls.sort(), ['has1@a.com|https://www.linkedin.com/in/ann-a', 'has2@b.com|https://www.linkedin.com/in/bob-b']);
   const direct = google.written[SHEET]['Final Direct'];
-  assert.deepEqual(direct[0], ['Email', 'First Name', 'Last Name', 'LinkedIn URL', 'Custom', 'Phone', 'Phone Verified']);
-  assert.deepEqual(direct[1], ['has1@a.com', 'Ann', 'A', '', 'c1', '+15550101234', 'Yes']);
-  assert.deepEqual(direct[3].slice(4), ['c3', '', 'No (none found)']);
-  assert.deepEqual(google.written[SHEET]['Final Generic'][1], ['info@a.com', '', '', '', '']);
+  assert.deepEqual(direct[0], ['Email', 'First Name', 'Last Name', 'LinkedIn URL', 'Custom', 'LinkedIn Source', 'Phone', 'Phone Verified']);
+  assert.deepEqual(direct[1], ['has1@a.com', 'Ann', 'A', 'https://www.linkedin.com/in/ann-a', 'c1', 'found by search', '+15550101234', 'Yes']);
+  assert.deepEqual(direct[2].slice(3), ['https://www.linkedin.com/in/bob-b', 'c2', '', '+15550101234', 'Yes'], 'a LinkedIn already in the sheet is not marked');
+  assert.deepEqual(direct[3].slice(3), ['', 'c3', '', '', ''], 'Cy: no profile that names him, no lookup');
+  const li = (await db.query(`SELECT contact_key, linkedin, status FROM lead_linkedin ORDER BY contact_key`)).rows;
+  assert.deepEqual(li, [{ contact_key: 'email:has1@a.com', linkedin: 'https://www.linkedin.com/in/ann-a', status: 'found' }, { contact_key: 'email:none1@c.com', linkedin: '', status: 'none' }]);
+  assert.equal(Number((await db.query(`SELECT count(*)::int AS n FROM receipts WHERE provider='serper' AND status='done'`)).rows[0].n), 2);
   const lc = (await db.query(`SELECT phone, phone_verified FROM lead_contacts WHERE list_id=$1`, [LIST])).rows[0];
   assert.deepEqual(lc, { phone: '+15550101234', phone_verified: true });
   const receipts = Number((await db.query(`SELECT count(*)::int AS n FROM receipts WHERE provider='leadmagic' AND status='done'`)).rows[0].n);
-  assert.equal(receipts, 4);
+  assert.equal(receipts, 2);
 
   // The same press again: everyone is in the contact store; nothing is called.
-  lmCalls.length = 0;
+  lmCalls.length = 0; spCalls.length = 0;
   const j2 = await run(LIST, SHEET, cfg({ liveStages: ['leadlist.phones'] }));
-  assert.match(String((j2!.result as any).message), /^Phones found: 2 of 4 \(50%\); 2 verified; 0 looked up now \(0 LeadMagic credits\), 4 reused free$/);
-  assert.equal(lmCalls.length, 0);
+  assert.match(String((j2!.result as any).message), /^Phones found: 2 of 4 \(50%\); 2 verified; 0 looked up now \(0 LeadMagic credits\), 2 reused free\. LinkedIn: 2 had it, 0 searched/);
+  assert.equal(lmCalls.length, 0); assert.equal(spCalls.length, 0, 'a search is never paid twice');
+  assert.equal(google.written[SHEET]['Final Direct'][1][5], 'found by search', 'the found URL stays marked');
 
   // Another list with one of the same people + one new person: only the new one is paid for.
-  google.written[SHEET2] = { 'Final Direct': [['Email', 'First Name'], ['has1@a.com', 'Ann'], ['has3@e.com', 'Eve']], 'Final Generic': [] };
+  google.written[SHEET2] = { 'Final Direct': [['Email', 'First Name', 'Last Name'], ['has1@a.com', 'Ann', 'A'], ['has3@e.com', 'Eve', 'E']], 'Final Generic': [] };
   const j3 = await run(LIST2, SHEET2, cfg({ liveStages: ['leadlist.phones'] }));
-  assert.match(String((j3!.result as any).message), /^Phones found: 2 of 2 \(100%\); 2 verified; 1 looked up now \(5 LeadMagic credits\), 1 reused free$/);
-  assert.deepEqual(lmCalls, ['has3@e.com']);
+  assert.match(String((j3!.result as any).message), /^Phones found: 2 of 2 \(100%\); 2 verified; 1 looked up now \(5 LeadMagic credits\), 1 reused free\. LinkedIn: 1 had it, 1 searched \(1 found/);
+  assert.deepEqual(spCalls, ['Eve E e.com LinkedIn']);
+  assert.deepEqual(lmCalls, ['has3@e.com|https://www.linkedin.com/in/eve-e-77']);
+  assert.deepEqual(google.written[SHEET2]['Final Direct'][0], ['Email', 'First Name', 'Last Name', 'LinkedIn URL', 'LinkedIn Source', 'Phone', 'Phone Verified']);
+});
+
+test('B: no SERPER_API_KEY: nobody is searched; people without LinkedIn are skipped and counted', { skip }, async () => {
+  google.written[SHEET] = finalTabs();
+  const j = await run(LIST, SHEET, cfg({ liveStages: ['leadlist.phones'], serperApiKey: undefined }));
+  assert.equal(j!.status, 'succeeded', String(j!.error));
+  assert.match(String((j!.result as any).message), /^Phones found: 1 of 4 \(25%\); 1 verified; 1 looked up now \(5 LeadMagic credits\), 0 reused free\. LinkedIn: 1 had it, 0 searched \(0 found, about \$0\), 3 still without LinkedIn \(no phone lookup\) \(SERPER_API_KEY not set: no search\)$/);
+  assert.equal(spCalls.length, 0);
+  assert.deepEqual(lmCalls, ['has2@b.com|https://www.linkedin.com/in/bob-b']);
 });
 
 test('B: no LeadMagic key = refused before anything is called', { skip }, async () => {

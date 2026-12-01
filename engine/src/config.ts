@@ -330,6 +330,13 @@ export interface Config {
    *  default 5; nothing is charged when no number is found) and calls at once (LEADMAGIC_MOBILE_CONCURRENCY, default 20). */
   leadMagicMobileCredits: number;
   leadMagicMobileConcurrency: number;
+  /** "Get phone numbers" finds a missing LinkedIn profile first (2026-11-30) with Serper's Google search: SERPER_API_KEY
+   *  (unset = no search; those people are skipped and counted), SERPER_BASE_URL, SERPER_COST_PER_SEARCH (US$, default
+   *  0.001, for the preview) and SERPER_CONCURRENCY (searches at once, default 5). */
+  serperApiKey?: string;
+  serperBaseUrl: string;
+  serperCostPerSearch: number;
+  serperConcurrency: number;
   leadMagicStallMin: number;
   leadMagicMaxWaitMin: number;
   /** How often a waiting verification job checks MillionVerifier again. */
@@ -745,6 +752,10 @@ export function loadConfig(env = process.env): Config {
     leadMagicStallMin: Math.max(1, num('LEADMAGIC_STALL_MIN', 15, env)),
     leadMagicMobileCredits: Math.max(0, Math.min(100, num('LEADMAGIC_MOBILE_CREDITS', 5, env))),
     leadMagicMobileConcurrency: Math.max(1, Math.min(100, num('LEADMAGIC_MOBILE_CONCURRENCY', 20, env))),
+    serperApiKey: env.SERPER_API_KEY || undefined,
+    serperBaseUrl: env.SERPER_BASE_URL || 'https://google.serper.dev',
+    serperCostPerSearch: Math.max(0, Math.min(1, num('SERPER_COST_PER_SEARCH', 0.001, env))),
+    serperConcurrency: Math.max(1, Math.min(50, num('SERPER_CONCURRENCY', 5, env))),
     leadMagicMaxWaitMin: Math.max(1, num('LEADMAGIC_MAX_WAIT_MIN', 120, env)),
     verifyPollMs: num('VERIFY_POLL_MS', 2 * 60_000, env),
     mvStallPct: Math.max(50, Math.min(100, num('MV_STALL_PCT', 95, env))),

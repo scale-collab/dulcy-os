@@ -1,11 +1,11 @@
-// HQ fixes from Alex's live test, 2026-11-30: the To-do and the Airtable PM tasks are ONE list (never twice), any day
+// HQ fixes from Alex's live test, 2026-11-30: any day
 // with the ‹ › arrows, "Not mine" on agent alerts (Done in Airtable with a note), alerts on the agent's page, and the
 // alert copies to close. Fake Airtable; nothing real is written.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { TASKS, TF, _resetClientCache } from '../src/hq/tasks.js';
 import { MF, PORTAL_USERS, PU, _resetMyTasksCache, actOnMyTask, agentAlerts, alertCleanup, nextMonday, notMineNote, toMyTask, type MyTask } from '../src/hq/myTasks.js';
-import { handledItems, pmNeedItems, tomorrowItems, withoutTwice, type NeedItem, type DaySources } from '../src/hq/needs.js';
+import { handledItems, tomorrowItems, type DaySources } from '../src/hq/needs.js';
 
 const NOW = new Date('2026-11-30T17:00:00Z'); // Monday, 12:00 New York
 const task = (id: string, o: Partial<MyTask> = {}): MyTask => ({ id, name: 'A task', client: '', due: '', status: 'In Progress', stage: 'Planning', priority: '', notes: '', assignees: ['recALEX0000000001'], touched: '2026-11-20T10:00:00Z', created: '2026-11-20T10:00:00Z', agent: '', money: false, ...o });
@@ -14,35 +14,7 @@ const mk = (id: string, name: string, due = '', extra: Record<string, unknown> =
 
 beforeEach(() => { _resetMyTasksCache(); _resetClientCache(); });
 
-test('PM tasks join the to-do: own and due only, copies as one, never an agent alert', () => {
-  const tasks = [
-    mk('recT01', 'Prepare slides', '2026-11-30'),
-    mk('recT02', 'Submit Payroll', '2026-12-01'), mk('recT03', 'Submit Payroll', '2026-12-01'),
-    mk('recT04', 'Positve Reply Rate Alert - [Snowball PM] Healthcare platforms', '2026-11-29'),
-    mk('recT05', 'New Campaign - Twenty West Media (Internal)', '2026-11-28'),
-    mk('recT06', 'Renew the domain list', '2026-11-26'),
-    mk('recT07', 'Plan Q1', '2026-12-20'),
-    mk('recT08', 'Old idea', '2026-10-01'),
-  ];
-  const items = pmNeedItems(tasks, '2026-11-30', NOW);
-  assert.deepEqual(items.map((i) => i.title).sort(), ['Prepare slides', 'Renew the domain list', 'Submit Payroll']);
-  const pay = items.find((i) => i.title === 'Submit Payroll')!;
-  assert.deepEqual(pay.pm?.ids, ['recT02', 'recT03']);
-  assert.equal(pay.money, true);
-  assert.equal(pay.group, 'later');
-  assert.equal(items.find((i) => i.title === 'Renew the domain list')!.group, 'now');
-  assert.match(items.find((i) => i.title === 'Renew the domain list')!.why, /Overdue 4 d/);
-  // A later day: only what is due that day.
-  assert.deepEqual(pmNeedItems(tasks, '2026-12-20', NOW).map((i) => i.title), ['Plan Q1']);
-  assert.equal(pmNeedItems(tasks, '2026-12-20', NOW)[0].outcome, 'Due 12/20');
-});
-
-test('one list: a PM task that says the same as an ask is not shown twice', () => {
-  const ask = { key: 'ask:1', kind: 'ask', title: 'Submit payroll', pm: undefined } as unknown as NeedItem;
-  const pm = pmNeedItems([mk('recT02', 'Submit Payroll', '2026-11-30'), mk('recT09', 'Prepare slides', '2026-11-30')], '2026-11-30', NOW);
-  const out = withoutTwice([ask, ...pm, ...pm]);
-  assert.deepEqual(out.map((i) => i.title), ['Submit payroll', 'Prepare slides']);
-});
+// 2026-11-30: the PM tasks are their own "Project tasks" section again (hqProjectTasks.test.ts).
 
 test('any day: handled on a past day, coming up on a later day (labels say the date)', () => {
   const src: DaySources = {
