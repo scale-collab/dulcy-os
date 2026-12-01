@@ -491,3 +491,6 @@ Format: `- [date] rule. (why / source)`
 ## Project tasks: their own section under the to-do (Alex, 2026-11-30 late)
 - **Rule:** the person's Airtable PM tasks show as a clearly visible **Project tasks** section BELOW the to-do items, on To-do (for the selected day) and on Today: overdue, due that day, this week, with Done / Not now / Not mine. Never twice: a task that says the same as a to-do item or an open ask is left out. Only automation alerts (bounce, reply rate, new campaign, 60% review, replenish, warm-up, campaign failed) fold into one line; every other task assigned to the person is listed. Replaces "PM tasks are items of the To-do list, never a second block" (same day).
 - **Why:** Alex: "Where did the tasks go underneath here? Never said to remove that. Where did the project management tasks go?"
+## Meeting times in the prospect's time zone (Alex, 2026-11-30 late)
+- **Rule:** Echo writes offered meeting times in the prospect's time zone, labelled ("Wed 12/2 at 11am PT"). The zone comes from what we have on the lead (EmailBison custom variables, state / city / location, company location, US phone area code); unknown = the client's zone. Booking always uses the client's calendar and office hours.
+- **Why:** Alex: a prospect in California gets Pacific times, not "3 or 6 pm Eastern".

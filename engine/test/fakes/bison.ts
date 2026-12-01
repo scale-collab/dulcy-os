@@ -42,6 +42,8 @@ export interface FakeBison {
   inSequenceElsewhere: Set<string>;
   /** Set when an attach asked to force parallel sending (the engine never should). */
   forcedParallel: boolean;
+  /** GET /api/leads/<email> (Echo reads the lead's custom variables for its time zone, 2026-11-30). */
+  leads: Record<string, Record<string, unknown>>;
   close(): void;
 }
 
@@ -49,7 +51,7 @@ export async function startFakeBison(): Promise<FakeBison> {
   const s: FakeBison = {
     url: '', key: 'bison-key', campaigns: [], leadLists: [], customVariables: new Set(['domain']), calls: [],
     createThen500: false, uploadThen500: false, processAfterChecks: 0, failRowsOnImport: 0, skipRowsOnImport: 0, underReportOnImport: 0, resetLimitsOnSenderAttach: false,
-    senderStatus: () => 'connected', senderEmail: (id) => `sender${id}@dulcy-mail.com`, workspaceSenders: ['11', '12', '13'], pauseIgnored: false, resumeDelayReads: 0, resumeIgnored: false, resumeThen500: false, currentTeam: 2, otherToolSwitches: false, switches: 0, inSequenceElsewhere: new Set(), forcedParallel: false, close: () => undefined,
+    senderStatus: () => 'connected', senderEmail: (id) => `sender${id}@dulcy-mail.com`, workspaceSenders: ['11', '12', '13'], pauseIgnored: false, resumeDelayReads: 0, resumeIgnored: false, resumeThen500: false, currentTeam: 2, otherToolSwitches: false, switches: 0, inSequenceElsewhere: new Set(), forcedParallel: false, leads: {}, close: () => undefined,
   };
   const json = (res: http.ServerResponse, code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   const page = (list: unknown[], u: URL) => ({ data: list, meta: { current_page: Number(u.searchParams.get('page') ?? 1), last_page: 1, total: list.length } });
@@ -64,6 +66,8 @@ export async function startFakeBison(): Promise<FakeBison> {
     if (u.pathname === '/api/workspaces/switch-workspace') { s.currentTeam = Number(body().team_id); s.switches++; return json(res, 200, { data: { success: true } }); }
     s.calls.push(`${req.method} ${u.pathname}`);
     const team = s.currentTeam;
+    const lm = req.method === 'GET' ? decodeURIComponent(u.pathname).match(/^\/api\/leads\/([^/]+@[^/]+)$/) : null;
+    if (lm) { const lead = s.leads[lm[1].toLowerCase()]; return lead ? json(res, 200, { data: lead }) : json(res, 404, { message: 'Lead not found.' }); }
     if (s.otherToolSwitches) s.currentTeam = 9; // the next call finds the key moved, unless the engine switches back
     const cm = u.pathname.match(/^\/api\/campaigns\/(?:v1\.1\/)?(\d+)\//);
     if (cm) { const c: any = s.campaigns.find((y) => y.id === Number(cm[1])); if (c && (c.team ?? 2) !== team) return json(res, 403, { data: { success: false, message: 'This action is unauthorized. Consider using api-user keys or switch to the workspace this record is on.' } }); }
