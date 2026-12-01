@@ -137,6 +137,12 @@ export const Plan = z.object({
  * client's sending for the 2-week list math (agents/planFacts.ts sendCapacity; null = not read).
  * destination / why_market = approval 1 lines of plans made before round 3 (2026-11-30), read for old plans only.
  */
+/**
+ * What Claude is asked for: the same fields, all required (Riley 2026-12-01). With 16 optional fields the API
+ * refused the plan call ("Schema is too complex", System Issue recU84tQ5HR6bExTc); a required field can still be
+ * empty ("" or []). PlanT stays loose because plans saved before 2026-12-01 lack the newer fields.
+ */
+export const PlanAsk = Plan.required();
 export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null };
 
 export function thesisText(p: PlanT): string {
@@ -376,9 +382,9 @@ export const atlasPlanStage: Stage = async (ctx) => {
   ].join('\n\n');
   if (ctx.dryRun) return { message: `Would plan ${wsName}'s next campaign (dry run: Claude not called). Recommended move: ${rec.move}${row.brief ? '. With your brief.' : ''}${row.plan_feedback ? ' Revising with your changes.' : ''}`, recommended: rec };
   const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
-  const plan: PlanT = await ctx.paid({
+  const plan: PlanT = await ctx.paid<PlanT>({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Plan, [plannerSystem(cfg.knowledgeDir), [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md'),
+    run: () => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md'),
         // The experts Alex follows (Nick Abraham, Mitchell Keller): offers and what replies, from the repo knowledge.
         k('skills/forge-offers/references/offer-strategy.md').slice(0, 20_000), k('skills/forge-offers/references/offer-design-nick-abraham.md').slice(0, 15_000), k('skills/scribe-cold-email-copywriter/references/creator-learnings.md').slice(0, 12_000)].join('\n\n---\n\n')],
       [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer.', docs ? `# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}` : '',
