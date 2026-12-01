@@ -90,9 +90,14 @@ export const bounceCheckStage: Stage = async (ctx) => {
   let checked = 0;
   const paused: Row[] = [], watch: Row[] = [], skippedPause: Row[] = [], pausedHigh: Row[] = [], failed: string[] = [];
   const allRows: any[] = [];
+  // Which workspaces' lists showed each campaign. EmailBison keeps one current workspace per key and other
+  // tools (n8n, Airtable) switch the same key, so a list can come back from another workspace without any error
+  // (live 2026-11-30/12-01: campaign 607 of Twenty West Media (Internal) was filed under LuckyDiem 34, then Fivenson 16).
+  const seenIn = new Map<number, number[]>();
   for (const t of targets) {
     try {
       const r = await checkWorkspace(ctx, t.bison, t.label, skip, t.teamId);
+      if (t.teamId) for (const c of r.all) { const id = Number(c.id); const l = seenIn.get(id) ?? []; if (!l.includes(t.teamId)) l.push(t.teamId); seenIn.set(id, l); }
       checked += r.checked; pausedHigh.push(...r.pausedHigh); paused.push(...r.paused); watch.push(...r.watch); skippedPause.push(...r.skippedPause); allRows.push(...r.all);
     } catch (e) {
       // One workspace that cannot be read must not stop the others (a pause that did not hold still goes to review).
@@ -111,8 +116,21 @@ export const bounceCheckStage: Stage = async (ctx) => {
   // on 2026-11-25 that sent 47 long-finished campaigns from 35 workspaces to Slack at once.
   void justPaused; void pausedHigh;
   const toInvestigate = [...paused.map((r) => ({ r, key: String(window) })), ...skippedPause.map((r) => ({ r, key: String(window) }))];
-  for (const { r, key } of toInvestigate) {
-    if (!r.teamId) continue;
+  const sent = new Set<number>(), unsure: string[] = [];
+  for (const { r: r0, key } of toInvestigate) {
+    if (!r0.teamId || sent.has(r0.id)) continue;
+    // Confirm the campaign's workspace before sending it to the bounce agent: a fresh switch + list of each
+    // workspace that showed it (ours first). First one whose own list has it wins; none = left out, said in the report.
+    const candidates = [r0.teamId, ...(seenIn.get(r0.id) ?? []).filter((x) => x !== r0.teamId)];
+    let home: number | undefined;
+    for (const teamId of candidates) {
+      const t = targets.find((x) => x.teamId === teamId);
+      if (!t) continue;
+      try { await t.bison.confirmCampaignHere(r0.id); home = teamId; break; } catch { /* not here (or the key moved again): try the next */ }
+    }
+    if (!home) { unsure.push(`${r0.name} (${r0.id})`); continue; }
+    sent.add(r0.id);
+    const r = home === r0.teamId ? r0 : { ...r0, teamId: home, workspace: targets.find((x) => x.teamId === home)?.label };
     const def = STAGES['bounce.investigate'];
     // Plain on the card (2026-11-30): paused only when this check really paused it (live); else why it is still sending.
     const wasPaused = !r.note && !ctx.dryRun;
@@ -153,6 +171,6 @@ export const bounceCheckStage: Stage = async (ctx) => {
   return {
     dryRun: ctx.dryRun, workspace, workspaces: targets.length, checked,
     paused: ctx.dryRun ? [] : paused, wouldPause: ctx.dryRun ? paused : [], watch, skippedPause, failed, statsUpdated: stats.updated, statsMatched: stats.matched, statsError,
-    message: `${checked} active campaigns checked${targets.length > 1 ? ` in ${targets.length} workspaces` : ''}: ${paused.length} ${ctx.dryRun ? 'would be paused' : 'paused'}, ${watch.length} to watch${skippedPause.length ? ` (${skippedPause.length} not paused: Skip Bounce Pause ticked)` : ''}${failed.length ? `; ${failed.length} workspace(s) could not be checked` : ''}${stats.updated ? `; Airtable numbers updated on ${stats.updated} campaigns` : ''}${statsError ? `; Airtable numbers not written: ${statsError}` : ''}${investigating ? `; ${investigating} sent to the bounce agent` : ''}`,
+    message: `${checked} active campaigns checked${targets.length > 1 ? ` in ${targets.length} workspaces` : ''}: ${paused.length} ${ctx.dryRun ? 'would be paused' : 'paused'}, ${watch.length} to watch${skippedPause.length ? ` (${skippedPause.length} not paused: Skip Bounce Pause ticked)` : ''}${failed.length ? `; ${failed.length} workspace(s) could not be checked` : ''}${stats.updated ? `; Airtable numbers updated on ${stats.updated} campaigns` : ''}${statsError ? `; Airtable numbers not written: ${statsError}` : ''}${investigating ? `; ${investigating} sent to the bounce agent` : ''}${unsure.length ? `; workspace not confirmed, not sent to the bounce agent: ${unsure.join(', ')}` : ''}`,
   };
 };

@@ -83,6 +83,9 @@ export async function startFakeBison(): Promise<FakeBison> {
     if ((x = m(/^\/api\/sender-emails\/(\d+)$/)) && req.method === 'GET') return json(res, 200, { data: { id: Number(x[1]), email: `inbox${x[1]}@dulcy-mail.com` } });
     if ((x = m(/^\/api\/replies\/(\d+)\/reply$/)) && req.method === 'POST') { ((s as any).repliesSent ??= []).push({ replyId: Number(x[1]), team, ...body() }); return json(res, 200, { data: { success: true, reply: { id: 9000 + ((s as any).repliesSent.length) } } }); }
     if (req.method === 'GET' && u.pathname === '/api/workspaces') return json(res, 200, { data: (s as any).workspaces ?? [{ id: 2, name: 'Dulcy' }] });
+    // listRace: { [team]: otherTeam } = the next list of `team` comes back from `otherTeam` (another tool moved the key mid-call), once.
+    const raced = (s as any).listRace?.[team];
+    if (req.method === 'GET' && u.pathname === '/api/campaigns' && raced) { delete (s as any).listRace[team]; return json(res, 200, page(s.campaigns.filter((c: any) => (c.team ?? 2) === raced).map((c: any) => ({ id: c.id, name: c.name, status: c.status ?? 'draft', bounced: c.bounced ?? 0, total_leads_contacted: c.contacted ?? 0, completion_percentage: c.progress ?? 0 })), u)); }
     if (req.method === 'GET' && u.pathname === '/api/campaigns') return json(res, 200, page(s.campaigns.filter((c: any) => (c.team ?? 2) === team).map((c: any) => ({ id: c.id, name: c.name, status: c.status ?? 'draft', bounced: c.bounced ?? 0, total_leads_contacted: c.contacted ?? 0, completion_percentage: c.progress ?? 0 })), u));
     if ((x = m(/^\/api\/campaigns\/(\d+)\/resume$/)) && req.method === 'PATCH') {
       const c: any = s.campaigns.find((y) => y.id === Number(x![1]));
