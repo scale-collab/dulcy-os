@@ -228,3 +228,22 @@
 /* iPhone stale-viewport guard (viewportGuard.ts): bars at the bottom move down by the gap between the
    real screen and iOS's stale layout height, so they never sit mid-screen. 0 everywhere else. */
 .vv-shift { transform: translateY(var(--vv-gap, 0px)); }
+
+/* Chat bubbles on a touch screen (2026-12-01, iPhone): a long-press opens only HQ's own sheet. The bubble is not
+   selectable and has no iOS callout, so iOS never highlights the page or shows its Copy / Look Up / Translate bar.
+   "Select text" in the sheet sets data-selecting on that one message: it alone becomes selectable until a tap elsewhere.
+   Copy in the sheet reads the text directly and works either way. A computer (a mouse) keeps normal selection. */
+@media (hover: none) and (pointer: coarse) {
+  [data-msg-box]:not([data-selecting]),
+  [data-msg-box]:not([data-selecting]) * {
+    -webkit-user-select: none !important;
+    user-select: none !important;
+    -webkit-touch-callout: none !important;
+  }
+  [data-msg-box][data-selecting] [data-copy-text],
+  [data-msg-box][data-selecting] [data-copy-text] * {
+    -webkit-user-select: text !important;
+    user-select: text !important;
+    -webkit-touch-callout: default !important;
+  }
+}

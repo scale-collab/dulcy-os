@@ -69,6 +69,14 @@ export async function bookSlot(cfg: CalCfg, req: BookRequest, fetchImpl: typeof 
 
 export interface Slot { start_time: string }
 
+/** A usable IANA time zone name? ('' / null / "UTC+5" / a typo = no). Pure. */
+export function validTz(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || !tz.trim()) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
+}
+/** The zone to write times in: this one when valid, else the fallback, else New York (never throws later). Pure. */
+export const safeTz = (tz: unknown, fallback: unknown = 'America/New_York'): string => (validTz(tz) ? tz : validTz(fallback) ? fallback : 'America/New_York');
+
 export async function openTimes(cfg: Pick<Config, 'calendarUrl' | 'calendarReaderToken'>, workspaceRecordId: string, fetchImpl: typeof fetch = fetch): Promise<{ slots: string[]; timezone: string } | null> {
   if (!cfg.calendarReaderToken || !cfg.calendarUrl || !/^rec[A-Za-z0-9]{14}$/.test(workspaceRecordId)) return null;
   const start = new Date(Date.now() + 2 * 3_600_000).toISOString(), end = new Date(Date.now() + 6 * 86_400_000).toISOString();
@@ -80,12 +88,15 @@ export async function openTimes(cfg: Pick<Config, 'calendarUrl' | 'calendarReade
     if (!r.ok) return null;
     const b: any = await r.json();
     const slots = (b.collection ?? []).filter((s: any) => s.status === 'available').map((s: any) => String(s.start_time));
-    return slots.length ? { slots, timezone: String(b.connection?.timezone ?? 'America/New_York') } : null;
+    // timezone '' = the calendar did not say (Calendly connections often have none, 2026-12-01: "tz ?"): the caller
+    // falls back to the client's office time zone from the replier settings, else New York (sean.ts bookingFor).
+    return slots.length ? { slots, timezone: validTz(b.connection?.timezone) ? String(b.connection.timezone) : '' } : null;
   } catch { return null; }
 }
 
 /** The two slots to offer: another day if possible, else at least 2 hours later the same day (never 4:00 and 4:05). */
-export function pickTwo(slots: string[], tz = 'America/New_York'): string[] {
+export function pickTwo(slots: string[], zone = 'America/New_York'): string[] {
+  const tz = safeTz(zone);
   const day = (s: string) => new Date(s).toLocaleDateString('en-US', { timeZone: tz });
   // Calendars like Outlook return 5-minute steps: offer :00 / :30 times when there are any (Alex, 2026-11-27: never "10:25").
   const minute = (s: string) => Number(new Date(s).toLocaleString('en-US', { timeZone: tz, minute: '2-digit' }));
@@ -99,13 +110,15 @@ export function pickTwo(slots: string[], tz = 'America/New_York'): string[] {
 }
 
 /** One slot written in the calendar's own time zone, e.g. "Wed, Nov 25, 2:30 PM EST". */
-export function fmtSlot(s: string, tz = 'America/New_York'): string {
+export function fmtSlot(s: string, tzName = 'America/New_York'): string {
+  const tz = safeTz(tzName);
   const zone = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(s)).find((p) => p.type === 'timeZoneName')?.value ?? '';
   return `${new Date(s).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ${zone}`.trim();
 }
 
 /** "Tue 12/2 at 11am PT" (2026-11-30: the times offered in the prospect's own zone). Pure. */
-export function fmtOffer(s: string, tz: string): string {
+export function fmtOffer(s: string, tzName: string): string {
+  const tz = safeTz(tzName);
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).formatToParts(new Date(s)).map((x) => [x.type, x.value]));
   const zones: Record<string, string> = { 'America/New_York': 'ET', 'America/Detroit': 'ET', 'America/Toronto': 'ET', 'America/Indiana/Indianapolis': 'ET', 'America/Chicago': 'CT', 'America/Winnipeg': 'CT', 'America/Denver': 'MT', 'America/Boise': 'MT', 'America/Edmonton': 'MT', 'America/Phoenix': 'MT', 'America/Los_Angeles': 'PT', 'America/Vancouver': 'PT' };
   const zone = zones[tz] ?? new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(s)).find((x) => x.type === 'timeZoneName')?.value ?? tz;
@@ -118,11 +131,18 @@ export function twoTimes(slots: string[], tz = 'America/New_York'): string[] {
   return pickTwo(slots, tz).map((s) => fmtSlot(s, tz));
 }
 
-/** Open slots not already offered to another prospect in the last 3 days (so two people never get the same time). */
+/**
+ * Open slots not already offered to another prospect in the last 3 days (so two people rarely get the same time).
+ * 2026-12-01 (a rewrite "offer two times" came back unchanged): a calendar with only a few open times (Dulcy's own
+ * had 4 in 6 days) was used up by drafts to other prospects, so Echo got NO times. When fewer than two untaken
+ * times are left, the taken ones follow them: offering a time twice is safe (booking re-checks the calendar live),
+ * offering none is not.
+ */
 export async function freeSlots(db: { query: (q: string, v?: unknown[]) => Promise<{ rows: any[] }> }, wsRec: string, slots: string[], emailRecord: string): Promise<string[]> {
   if (!slots.length) return [];
   const taken = new Set((await db.query(`SELECT slot FROM offered_slots WHERE ws_rec = $1 AND email_record <> $2 AND offered_at > now() - interval '3 days'`, [wsRec, emailRecord])).rows.map((r) => String(r.slot)));
-  return slots.filter((s) => !taken.has(s));
+  const open = slots.filter((s) => !taken.has(s));
+  return open.length >= 2 ? open : [...open, ...slots.filter((s) => taken.has(s))];
 }
 
 /** The times already offered to this prospect (this thread), newest first: what "Wednesday at 5 works" refers to. */

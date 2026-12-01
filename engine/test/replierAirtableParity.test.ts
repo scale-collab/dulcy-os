@@ -142,10 +142,11 @@ test('Inbox category tags are the five Airtable classifications', () => {
   assert.equal(classOf('Wrong Person'), 'Soft no');
   assert.equal(classOf('Referred'), 'Delegated');
   assert.equal(classOf('Do Not Contact'), '');
-  assert.equal(priorityLabelOf({ priority: 1, intent: 'Meeting Request', kind: 'reply' }), 'Meeting requests');
-  assert.equal(priorityLabelOf({ priority: 4, intent: 'Referred', kind: 'reply' }), 'Delegated');
-  assert.equal(priorityLabelOf({ priority: 1, intent: 'Other', kind: 'reply' }), 'Meeting requests', 'they agreed a time');
-  assert.equal(priorityLabelOf({ priority: 4, intent: 'Do Not Contact', kind: 'reply' }), 'Asked us to stop');
+  // The Inbox tag itself is the reply type again (Alex 2026-12-01): the five stay in the replier settings.
+  assert.equal(priorityLabelOf({ priority: 1, intent: 'Meeting Request', kind: 'reply' }), 'Meeting request');
+  assert.equal(priorityLabelOf({ priority: 4, intent: 'Referred', kind: 'reply' }), 'Referred');
+  assert.equal(priorityLabelOf({ priority: 1, intent: 'Other', kind: 'reply' }), 'Meeting request', 'they agreed a time');
+  assert.equal(priorityLabelOf({ priority: 4, intent: 'Do Not Contact', kind: 'reply' }), 'Unsubscribe');
 });
 
 test('onboarding answers: read only knowledge for Echo, pricing left out', () => {

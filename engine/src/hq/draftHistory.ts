@@ -28,7 +28,7 @@ const REC = /^rec[A-Za-z0-9]{14}$/;
 export function whoLabel(by: string, role: string, auto = false): string {
   const name = String(by ?? '').trim();
   if (auto) return 'AI auto';
-  if (!name || name === 'Echo') return 'Echo';
+  if (!name || name === 'Echo' || /^sean$/i.test(name)) return 'Echo'; // the old agent name reads as Echo (2026-12-01)
   return role === 'member' ? `${name} (VA)` : name;
 }
 

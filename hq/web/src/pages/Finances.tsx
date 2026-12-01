@@ -111,11 +111,20 @@ function Company({ d, reload }: { d: FinancesData; reload: () => Promise<unknown
       {/* Round 6: the company costs, every line, editable. Round 9: no marks; each line says where it counts. */}
       <section>
         <SectionHeader title="Company costs" icon="list" right={ce ? <span className="text-xs text-muted">{ce.lines.length} lines · {cents(ce.lines.reduce((a, l) => a + (l.amount ?? 0), 0))} a month</span> : undefined} />
-        {!ce ? <Card className="text-sm text-muted">{notRead(d) ? 'Not read: company costs UNKNOWN.' : 'No company costs yet.'}</Card> : (
-          <>
-            <ExpenseList block="company" lines={ce.lines} canEdit={!!d.edit?.sheet} sheetUrl={d.edit?.sheetUrl ?? ''} onChanged={reload} />
-            <Line>{d.edit?.note ?? ''}</Line>
-          </>
+        {!ce ? <Card className="text-sm text-muted">{notRead(d) ? 'Not read: company costs not known.' : 'No company costs yet.'}</Card> : (
+          <div className="space-y-4">
+            {/* 2026-12-01: two groups, each with its own heading: Client operations and Business operations. */}
+            {(['client', 'business'] as const).map((g) => {
+              const ls = ce.lines.filter((l) => (l.group === 'client' ? 'client' : 'business') === g);
+              return (
+                <div key={g}>
+                  <div className="mb-2 flex items-baseline justify-between text-xs font-semibold uppercase tracking-[0.08em] text-muted"><span>{GROUP_LABEL[g]}</span><span className="tabular">{cents(ls.reduce((a, l) => a + (l.amount ?? 0), 0))} a month</span></div>
+                  <ExpenseList block="company" group={g} lines={ls} canEdit={!!d.edit?.sheet} sheetUrl={d.edit?.sheetUrl ?? ''} onChanged={reload} />
+                </div>
+              );
+            })}
+            <Line>{d.edit?.note ?? ''} Notes under each line are kept in HQ.</Line>
+          </div>
         )}
       </section>
 
@@ -154,12 +163,19 @@ function Company({ d, reload }: { d: FinancesData; reload: () => Promise<unknown
 const monthName = (m: string) => { const [y, mo] = m.split('-').map(Number); return y && mo ? `${new Date(Date.UTC(y, mo - 1, 15)).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${y}` : m; };
 /** The page could not read the cost lists (the reason is in d.errors). */
 const notRead = (d: FinancesData) => d.errors.some((x) => /^(Cost lists|P\/L sheet)/.test(x));
-/** "+$50" / "−$30" / "same" / "new" / "UNKNOWN": a cost going up is the bad direction. */
+/** The change vs last month, in words (2026-12-01: "same" alone was unclear): a cost going up is the bad direction. */
+export function changeWords(x: Pick<FinanceBigCost, 'change' | 'isNew'>): string {
+  if (x.change === null) return 'vs last month: not known yet';
+  if (x.isNew) return 'new this month';
+  if (Math.abs(x.change) < 0.005) return 'same as last month';
+  return `${x.change > 0 ? '+' : '−'}${cents(Math.abs(x.change))} vs last month`;
+}
 function Change({ x }: { x: FinanceBigCost }) {
-  if (x.change === null) return <span className="text-xs font-medium text-muted">UNKNOWN</span>;
-  if (x.isNew) return <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-semibold text-warn">new</span>;
-  if (Math.abs(x.change) < 0.005) return <span className="text-xs font-medium text-muted">same</span>;
-  return <span className={cx('tabular text-xs font-semibold', x.change > 0 ? 'text-bad' : 'text-good')}>{x.change > 0 ? '+' : '−'}{cents(Math.abs(x.change))}</span>;
+  const t = changeWords(x);
+  if (x.change === null) return <span className="text-xs font-medium text-muted">{t}</span>;
+  if (x.isNew) return <span className="rounded-full bg-warn-soft px-2 py-0.5 text-xs font-semibold text-warn">{t}</span>;
+  if (Math.abs(x.change) < 0.005) return <span className="text-xs font-medium text-muted">{t}</span>;
+  return <span className={cx('tabular text-xs font-semibold', x.change > 0 ? 'text-bad' : 'text-good')}>{t}</span>;
 }
 
 /** Round 9: the biggest recurring company costs this month, with the change from last month. */
@@ -187,14 +203,20 @@ function BiggestCosts({ d }: { d: FinancesData }) {
   );
 }
 
-const SPLIT_ROWS: { key: 'client' | 'business' | 'personal' | 'all'; label: string }[] = [
-  { key: 'client', label: 'Client operations' }, { key: 'business', label: 'Business operations' }, { key: 'personal', label: 'Personal' }, { key: 'all', label: 'All combined' },
-];
-/** Round 9: every month's costs, split; months across (newest first), the four parts down. */
-function EveryMonth({ d }: { d: FinancesData }) {
+type SplitKey = 'client' | 'business' | 'personal' | 'all' | 'company';
+const SPLIT_ROWS: Record<'company' | 'personal' | 'both', { key: SplitKey; label: string }[]> = {
+  // 2026-12-01: Personal lives only under Personal; Both keeps the whole overview.
+  company: [{ key: 'client', label: 'Client operations' }, { key: 'business', label: 'Business operations' }, { key: 'company', label: 'Company total' }],
+  personal: [{ key: 'personal', label: 'Personal' }],
+  both: [{ key: 'client', label: 'Client operations' }, { key: 'business', label: 'Business operations' }, { key: 'personal', label: 'Personal' }, { key: 'all', label: 'All combined' }],
+};
+const splitOf = (m: FinanceMonthSplit, k: SplitKey): number | null => (k === 'company' ? (m.client === null || m.business === null ? null : Math.round((m.client + m.business) * 100) / 100) : m[k]);
+/** Round 9: every month's costs, split; months across (newest first), the parts down. */
+function EveryMonth({ d, view = 'company' }: { d: FinancesData; view?: 'company' | 'personal' | 'both' }) {
   const months: FinanceMonthSplit[] = d.monthly?.months ?? [];
   if (!months.length) return null;
-  const cell = (v: number | null) => (v === null ? <span className="text-muted">UNKNOWN</span> : usd(v));
+  const rows = SPLIT_ROWS[view];
+  const cell = (v: number | null) => (v === null ? <span className="text-muted">not known</span> : usd(v));
   return (
     <section>
       <SectionHeader title="Every month" icon="calendar" right={<span className="text-xs text-muted">what is paid each month</span>} />
@@ -204,12 +226,15 @@ function EveryMonth({ d }: { d: FinancesData }) {
             <tr><th className="px-4 py-2.5 font-medium sm:px-5">Costs</th>{months.map((m) => <th key={m.month} className="whitespace-nowrap px-3 py-2.5 text-right font-medium last:pr-4 sm:last:pr-5">{m.live ? 'This month' : monthName(m.month)}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-line">
-            {SPLIT_ROWS.map((r) => (
-              <tr key={r.key} className={r.key === 'all' ? 'bg-sunken' : undefined}>
-                <td className={cx('px-4 py-2.5 sm:px-5', r.key === 'all' ? 'font-semibold text-fg' : 'text-fg-2')}>{r.label}</td>
-                {months.map((m) => <td key={m.month} className={cx('tabular whitespace-nowrap px-3 py-2.5 text-right last:pr-4 sm:last:pr-5', r.key === 'all' ? 'font-bold text-fg' : 'font-semibold text-fg')}>{cell(m[r.key])}</td>)}
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const total = r.key === 'all' || r.key === 'company';
+              return (
+                <tr key={r.key} className={total ? 'bg-sunken' : undefined}>
+                  <td className={cx('px-4 py-2.5 sm:px-5', total ? 'font-semibold text-fg' : 'text-fg-2')}>{r.label}</td>
+                  {months.map((m) => <td key={m.month} className={cx('tabular whitespace-nowrap px-3 py-2.5 text-right last:pr-4 sm:last:pr-5', total ? 'font-bold text-fg' : 'font-semibold text-fg')}>{cell(splitOf(m, r.key))}</td>)}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </Card>
@@ -307,6 +332,7 @@ function Personal({ d, tick, reload }: { d: FinancesData; tick: number; reload: 
   return (
     <div className="space-y-8">
       <PersonalPlaid tick={tick} onData={setPlaid} />
+      <EveryMonth d={d} view="personal" />
       {!allReplaced && (
         <section>
           <SectionHeader title="Personal cards" icon="layers" />
@@ -352,6 +378,7 @@ function Both({ d }: { d: FinancesData }) {
       <div className="grid gap-3 md:grid-cols-2">
         {d.both.months.map((m) => <LeftoverCard key={m.label} m={m} />)}
       </div>
+      <EveryMonth d={d} view="both" />
       <section>
         <SectionHeader title="Not counted" />
         <ul className="space-y-1.5 text-sm text-fg-2">{d.both.notCounted.map((x) => <li key={x} className="flex gap-2"><span aria-hidden="true" className="text-muted">·</span><span>{x}</span></li>)}</ul>

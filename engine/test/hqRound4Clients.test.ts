@@ -14,6 +14,7 @@ import { financesView, splitCards, topLines, _resetFinanceCache, type CardDebt, 
 import { activeDays, clientProfit, domainCounts, meetingsByWorkspace, DOMAIN_COM_YEARLY, _resetProfitCache, type ProfitInput } from '../src/hq/clientProfit.js';
 import { _resetClientsCache } from '../src/hq/clients.js';
 import { etYmd } from '../src/agents/ledger.js';
+import { domainYearly, parseDomain, parseTlds } from '../src/providers/cheapInboxes.js';
 
 const NOW = new Date('2026-11-27T15:00:00.000Z');
 
@@ -58,26 +59,34 @@ test('meetings in a range: dated bookings, else a WON row on its latest reply; p
 });
 
 // ---------- profit per client ----------
-const base: ProfitInput = { id: 'rec1', key: 'acme', name: 'Acme', retainer: 1500, perCall: 250, dealType: 'both', start: '2026-01-01', end: '', meetings: 6, inboxes: 40, domains: { com: 20, other: 0 } };
+// 2026-12-01: every number has a plain line on how it was worked out; domains are priced from Cheap Inboxes.
+const doms = (n: number, yearly: number | null, ending = 'com') => Array.from({ length: n }, (_, i) => ({ name: `d${i}-${yearly ?? 'x'}.${ending}`, yearly }));
+const base: ProfitInput = { id: 'rec1', key: 'acme', name: 'Acme', retainer: 1500, perCall: 250, dealType: 'both', start: '2026-01-01', end: '', meetings: 6, inboxes: 40, domains: doms(20, 9.99), domainPrices: 'cheapinboxes' };
 const NOV = { from: '2026-11-01', to: '2026-12-01' };
-test('profit: deal revenue in the period minus inboxes x $2.50 and .com domains x $9.99/yr; leads UNKNOWN', () => {
+test('profit: deal revenue in the period minus inboxes x $2.50 and Cheap Inboxes domain prices; each with a plain line; leads not tracked yet', () => {
   const p = clientProfit(base, NOV);
   assert.equal(p.months, 0.99, '30 days / 30.43');
+  assert.equal(p.periodWords, '0.99 of a month');
   assert.equal(p.revenue, Math.round((1500 * 0.99 + 6 * 250) * 100) / 100);
   assert.match(p.revenueNote, /\$1,500\/mo x 0\.99 mo \+ 6 meetings x \$250/);
+  assert.equal(p.revenueExplain, '$2,985 = $1,500 a month × 0.99 of a month + 6 meetings × $250 per call.');
   const [inbox, dom, leads] = p.costs;
-  assert.deepEqual([inbox.label, inbox.amount], ['Inboxes', Math.round(40 * 2.5 * 0.99 * 100) / 100]);
-  assert.match(inbox.note, /40 inboxes x \$2\.50\/mo/);
-  assert.deepEqual([dom.label, dom.amount], ['Domains', Math.round((20 * DOMAIN_COM_YEARLY / 12) * 0.99 * 100) / 100]);
+  assert.deepEqual([inbox.label, inbox.amount], ['Inboxes', 99]);
+  assert.equal(inbox.explain, "$99 = 40 inboxes × $2.50 a month × 0.99 of a month (today's inbox count).");
+  assert.deepEqual([dom.label, dom.amount], ['Domains', Math.round((199.8 / 12) * 0.99 * 100) / 100]);
+  assert.match(dom.explain, /^\$16\.48 = 20 domains costing \$199\.80 a year ÷ 12 × 0\.99 of a month \(Cheap Inboxes prices\)\.$/);
   assert.deepEqual([leads.label, leads.amount], ['Leads and verification', null], 'never a guessed number');
-  assert.match(leads.note, /^UNKNOWN/);
+  assert.match(leads.explain, /^Not tracked yet: /);
   assert.equal(p.knownCosts, Math.round((inbox.amount! + dom.amount!) * 100) / 100);
   assert.equal(p.profit, Math.round((p.revenue! - p.knownCosts) * 100) / 100);
+  assert.match(p.profitExplain, /^\$[\d,.]+ = revenue \$2,985 − tracked costs \$115\.48 \(costs not tracked yet are not in it\)\.$/);
   assert.deepEqual(p.unknown, ['leads and verification']);
+  for (const c of p.costs) assert.doesNotMatch(c.explain, /UNKNOWN/, 'plain words, never "UNKNOWN"');
 });
-test('profit: unknown parts stay UNKNOWN (deal, meetings, inboxes, other domain endings); part of the period only', () => {
+test('profit: what is not tracked says why (deal, meetings, inboxes, domains with no Cheap Inboxes price); part of the period only', () => {
   const noDeal = clientProfit({ ...base, retainer: null, dealType: 'unknown' }, NOV);
   assert.deepEqual([noDeal.revenue, noDeal.profit, noDeal.revenueNote], [null, null, 'Deal UNKNOWN']);
+  assert.match(noDeal.revenueExplain, /^Not tracked yet: no deal on record/);
   const noMeet = clientProfit({ ...base, meetings: null }, NOV);
   assert.equal(noMeet.revenue, null, 'per-call deal with meetings not read: no revenue number');
   assert.equal(clientProfit({ ...base, perCall: 0, dealType: 'retainer', meetings: null }, NOV).revenue, Math.round(1500 * 0.99 * 100) / 100, 'retainer only: meetings not needed');
@@ -85,21 +94,36 @@ test('profit: unknown parts stay UNKNOWN (deal, meetings, inboxes, other domain 
   assert.deepEqual(blind.costs.map((c) => c.amount), [null, null, null]);
   assert.equal(blind.knownCosts, 0);
   assert.deepEqual(blind.unknown, ['inboxes', 'domains', 'leads and verification']);
-  const mixed = clientProfit({ ...base, domains: { com: 2, other: 150 } }, NOV);
-  assert.ok(mixed.costs[1].amount! > 0, 'the .com part is counted');
-  assert.match(mixed.costs[1].note, /2 \.com x \$9\.99\/yr · 150 other: price UNKNOWN/);
-  assert.ok(mixed.unknown.includes('150 non-.com domains (price UNKNOWN)'));
-  assert.equal(clientProfit({ ...base, domains: { com: 0, other: 3 } }, NOV).costs[1].amount, null, 'only unknown-price domains: UNKNOWN, not $0');
+  const mixed = clientProfit({ ...base, domains: [...doms(2, 12), ...doms(3, null, 'info')] }, NOV);
+  assert.equal(mixed.costs[1].amount, Math.round((24 / 12) * 0.99 * 100) / 100, 'the priced part is counted');
+  assert.match(mixed.costs[1].explain, /2 domains costing \$24 a year .* 3 domains not tracked yet: Cheap Inboxes has no price for them\.$/);
+  assert.ok(mixed.unknown.includes('3 domains with no price in Cheap Inboxes'));
+  assert.equal(clientProfit({ ...base, domains: doms(3, null) }, NOV).costs[1].amount, null, 'only unpriced domains: not tracked yet, not $0');
+  assert.equal(clientProfit({ ...base, domains: [] }, NOV).costs[1].explain, 'No domains on record for this client: $0.');
+  const rule = clientProfit({ ...base, domainPrices: 'com-rule', domains: [...doms(2, null), ...doms(1, null, 'io')] }, NOV);
+  assert.equal(rule.costs[1].amount, Math.round((2 * DOMAIN_COM_YEARLY / 12) * 0.99 * 100) / 100, 'not connected: .com at $9.99');
+  assert.match(rule.costs[1].explain, /Cheap Inboxes is not connected/);
   assert.equal(activeDays(NOV, '2026-11-16', ''), 15, 'started mid-month: 15 days');
   assert.equal(activeDays(NOV, '2025-01-01', '2026-11-10'), 10, 'ended 11/10: 10 days (the end day counts)');
   assert.equal(activeDays(NOV, '2026-12-05', ''), 0);
   assert.equal(clientProfit({ ...base, start: '2026-11-16' }, NOV).months, 0.49);
 });
-test('domain counts per client: inboxes added up, .com vs other endings', () => {
+test('domain counts per client: inboxes added up, .com vs other endings, the names for pricing', () => {
   const m = domainCounts([{ clientKey: 'a', name: 'getacme.com', inboxes: 2 }, { clientKey: 'a', name: 'tryacme.info', inboxes: 2 }, { clientKey: 'none', name: 'x.com', inboxes: 2 }, { clientKey: 'b', name: 'B.COM ', inboxes: 1 }]);
-  assert.deepEqual(m.get('a'), { inboxes: 4, com: 1, other: 1 });
-  assert.deepEqual(m.get('b'), { inboxes: 1, com: 1, other: 0 });
+  assert.deepEqual(m.get('a'), { inboxes: 4, com: 1, other: 1, names: ['getacme.com', 'tryacme.info'] });
+  assert.deepEqual(m.get('b'), { inboxes: 1, com: 1, other: 0, names: ['b.com'] });
   assert.equal(m.has('none'), false);
+});
+test('Cheap Inboxes domain price: the domain record\'s own yearly price, else its ending\'s (GET /discovery/tlds), else none', () => {
+  const tlds = parseTlds({ tlds: [{ tld: 'com', label: '.com', price: 9.99 }, { tld: 'io', label: '.io', price: 39.99 }, { tld: 'bad', price: 0 }] });
+  assert.deepEqual([...tlds], [['com', 9.99], ['io', 39.99]]);
+  const own = parseDomain({ domain: 'Getacme.com', renewal_price_cents: 1299, created_at: '2026-01-05T00:00:00Z' })!;
+  assert.equal(own.yearly, 12.99);
+  const ci = { domains: new Map([[own.domain, own], ['plain.com', parseDomain({ domain: 'plain.com' })!]]), tldPrices: tlds };
+  assert.equal(domainYearly(ci, 'getacme.com'), 12.99);
+  assert.equal(domainYearly(ci, 'plain.com'), 9.99, 'no own price: the .com price');
+  assert.equal(domainYearly(ci, 'x.shop'), null, 'no price anywhere: not tracked');
+  assert.equal(domainYearly(null, 'x.com'), null);
 });
 
 // ---------- Finances: company vs personal ----------

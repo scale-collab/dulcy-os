@@ -103,6 +103,10 @@
 //       the client's own people). --apply marks the first two PORTAL-HIDDEN in Duplicate Cleanup Archive (never deletes).
 //   phones-preview <Lead List record id>
 //       Free: how many final contacts "Get phone numbers" would look up and the most it can cost (LeadMagic).
+//   merge-agent-threads [--apply] [--archive-only] [--agent Cole]
+//       One conversation per agent (2026-12-01): moves the chats an agent started for one item (an email, a meeting) into
+//       that agent's main chat with the person and archives the emptied ones. Without --apply: a dry run (what would move).
+//       --archive-only archives them without moving messages. Chats the person started are never touched.
 //   mv-compare <recordId> <millionVerifierJobId>
 //       Free: download a MillionVerifier job and compare its verdicts with DiscoLike's own email
 //       check on the list's DiscoLike Contacts-run contacts (counts; emails masked).
@@ -140,6 +144,11 @@ async function main() {
       const how = r.via === 'smtp' ? `SMTP ${cfg.smtpHost}:${cfg.smtpPort} as ${cfg.smtpUser}` : r.via === 'close' ? `Close (lead ${cfg.portalCodeLeadId})` : 'nothing';
       if (r.ok) console.log(`OK: test email sent to ${args[0]} via ${how}, from ${r.from}. Check the inbox (and spam).${r.via === 'close' ? ' Close only accepted it: check in Close that it shows sent, not error.' : ''}`);
       else { console.log(`FAILED via ${how}, from ${r.from}: ${r.error}`); process.exitCode = 1; }
+    } else if (cmd === 'merge-agent-threads') {
+      // One conversation per agent (Alex 2026-12-01): the old per-item agent chats moved into each agent's main chat.
+      const { mergeAgentThreads, mergeReport } = await import('./hq/agentThreadsMerge.js');
+      const agent = flag(args, '--agent');
+      console.log(mergeReport(await mergeAgentThreads(db, { apply: args.includes('--apply'), archiveOnly: args.includes('--archive-only'), agent })));
     } else if (cmd === 'hq-user') {
       const email = args[0] ?? '';
       const opt = (n: string) => args.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
@@ -503,13 +512,14 @@ async function main() {
       console.log('Status:', st ? `${st.status} · provider ${st.provider ?? '?'} · can book: ${st.canBook ? 'yes' : 'NO (reconnect)'} · tz ${st.timezone ?? '?'}` : 'no calendar connected (or CALENDAR_READER_TOKEN missing)');
       const open = await openTimes(cfg, ws);
       console.log('Open times:', open?.slots.length ? open.slots.slice(0, 4).join(' | ') : 'none found');
+      if (open && !open.timezone) console.log('The calendar gives no time zone: Echo writes times in the replier office time zone (else America/New_York).');
       const email = flag(args, '--book');
       if (email) {
         if (!st?.canBook) throw new Error('this calendar cannot book yet: reconnect it from HQ (AI replier → Get calendar link)');
         if (!cfg.calendarBookerToken) throw new Error('CALENDAR_BOOKER_TOKEN is not set in the engine .env');
         const start = open?.slots[0];
         if (!start) throw new Error('no open slot to book');
-        const r = await bookSlot(cfg, { workspace: ws, start, tz: open!.timezone, prospect: { name: flag(args, '--name') ?? 'Test Prospect', email, phone: flag(args, '--phone') }, title: 'Dulcy booking test', description: 'Test booking made from the engine (calendar-test).', idempotencyKey: `test:${ws}:${start.slice(0, 16)}` });
+        const r = await bookSlot(cfg, { workspace: ws, start, tz: open!.timezone || 'America/New_York', prospect: { name: flag(args, '--name') ?? 'Test Prospect', email, phone: flag(args, '--phone') }, title: 'Dulcy booking test', description: 'Test booking made from the engine (calendar-test).', idempotencyKey: `test:${ws}:${start.slice(0, 16)}` });
         console.log('Booking:', JSON.stringify(r, null, 2));
       }
     } else if (cmd === 'discord-check') {

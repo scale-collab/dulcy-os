@@ -26,11 +26,13 @@ import { CAMPAIGNS_T, KF } from './campaigns.js';
 import { WORKSPACES, XF, oneLine } from './inbox.js';
 import type { HqAirtable } from './decisions.js';
 import type { HqUser } from './auth.js';
-import { filterByPrefs, type NotifyPrefs } from './clientNotifyPrefs.js';
+import { filterByPrefs, noteKeyOf, type NotifyPrefs } from './clientNotifyPrefs.js';
 import { cachedRead, prime, resetSlot, warmSlot, type WarmSlot } from './warm.js';
 import { buildTimeline } from './thread.js';
+import { onboardingAnswers } from './onboardingQuestions.js';
+import { leadExtras, type BisonLeadRead } from './portalLeadInfo.js';
 import {
-  CF, CFB, CX2, DEAL, DOC, EAO, EX, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONBOARDING_GROUPS, ONB_CLIENT, PERIODS, PU, T, TASK, WS_LOGINS,
+  CF, CFB, CX2, DEAL, DOC, EAO, EX, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONB_CLIENT, PERIODS, PU, T, TASK, WS_LOGINS,
   CALL_STATUS, DEAL_TYPES, LEAD_STAGES, REVIEW_CHANGES, REVIEW_FEEDBACK, TARGETING_CHOICES,
 } from './portalFields.js';
 
@@ -50,7 +52,9 @@ export const PIPELINE_STAGES = ['New Interested', 'In Conversation', 'Booked Mee
 /** Only these Workspace IDs fields are read (by name: grouping, the name, channels, AI caller totals, onboarding). No money field. */
 const WS_FIELDS = ['Name', 'Status', 'Client Type', 'Client', 'ID', 'Cold Email', 'LinkedIn', 'AI Employee', 'Direct Mail', 'Calls Made', 'Answered Calls', 'Interested Calls', 'Onboarding_form_submitted', 'Onboarding',
   // The client's own people and domains (2026-11-30: never shown as leads; see ownPeople).
-  'Billing Email', 'Booked Meeting Exclusion Domains'];
+  'Billing Email', 'Booked Meeting Exclusion Domains',
+  // 2026-12-01: whether the client has its shared Slack channel (notification settings offer Slack only then; never sent to the browser).
+  'Slack Channel'];
 /** Only these Campaigns fields are read. */
 const C_FIELDS = [KF.name, KF.status, KF.stage, KF.client, KF.contacted, KF.sent, KF.replies, KF.interested, KF.booked, KF.bouncedPct, KF.startedAt, KF.completedAt, CX2.launch];
 /** Only these Emails fields are read. No draft, policy, reasoning, history or note field. */
@@ -161,7 +165,9 @@ export const PARTS_FOR: Record<string, readonly Part[]> = {
   campaigns: ['campaigns'], campaign: ['campaigns'], calendar: ['campaigns'], pathway: ['campaigns', 'emails', 'portalUsers'],
   // Round 2: the Leads totals strip also reads the invoices (investment per meeting).
   pipeline: ['emails', 'portalUsers', 'callFeedback', 'deals', 'invoices', 'emailOverview', 'campaigns'], invoice: ['invoices'], lead: ['emails', 'portalUsers', 'callFeedback', 'deals'], feedback: ['emails', 'portalUsers', 'callFeedback'],
-  tasks: ['tasks'], documents: ['documents'], 'our-meetings': ['meetings'], billing: ['invoices'], notifications: ['notifications'],
+  tasks: ['tasks'], documents: ['documents'], 'our-meetings': ['meetings'], billing: ['invoices'],
+  // 2026-12-01: each notification opens its lead or campaign (View), so the list also reads those.
+  notifications: ['notifications', 'emails', 'portalUsers', 'campaigns'],
   access: [], onboarding: [], period: ['emails', 'portalUsers', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'campaigns'],
 };
 
@@ -794,13 +800,22 @@ export function buildLead(mine: Mine, key: string, now = Date.now()) {
     key, name: val(f[EF.leadName]) || 'Unknown name', company: val(f[EF.company]), email: val(f[EF.leadEmail]), campaign: val(f[EF.campaign]),
     linkedin: /^(https?:\/\/)?([a-z]{2,3}\.)?linkedin\.com\//i.test(li) ? (/^https?:\/\//i.test(li) ? li : `https://${li}`) : '',
     phone: val(f[EF.phone]).slice(0, 40),
-    // The Emails table has no address field (UNKNOWN): always '' (the page hides it).
-    address: '',
+    // 2026-12-01: job title and company address are not on the Emails table; the route adds them from the lead's
+    // EmailBison record (portalLeadInfo.ts) when they exist. '' = hidden.
+    title: '', address: '',
     message: oneLine(val(f[EF.latestReply]), 3000), date: val(f[EF.latestReplyAt]), stage, bookedOn: booked,
     feedback: lastFeedbackOf(mine.callFeedback, e.id), deal: dealOf(mine.deals, e.id),
     canFeedback: !!booked || BOOKED_STAGES.includes(stage), feedbackDue: past && lastFeedbackOf(mine.callFeedback, e.id).length === 0,
     canCloseDeal: dealOf(mine.deals, e.id) === null,
   };
+}
+
+/** The EmailBison workspace of one of this client's leads (0 = unknown). Pure. */
+export function leadWorkspace(mine: Mine, key: string): number {
+  const e = findMine(mine.emails.filter((x) => visibleLead(x.fields)), key);
+  const ws = e ? Number(val(e.fields[EF.workspace])) : 0;
+  // Only a workspace of this client's own records (the row passed slice(); this is a second check).
+  return ws > 0 && mine.group.some((w) => Number(val(w.fields.ID)) === ws) ? ws : 0;
 }
 
 /**
@@ -899,9 +914,44 @@ export async function invoiceLink(mine: Mine, key: string, xero: { get(path: str
 /** The client's notifications without the types it switched off (clientNotifyPrefs.ts). Pure. */
 export const notesFor = (rows: AirtableRecord[], prefs: NotifyPrefs) => filterByPrefs(rows, prefs, (x) => ({ type: val(x.fields[NOTE.type]), title: val(x.fields[NOTE.title]) }));
 
+/** What a notification opens in the portal ("View"): a hash path, or null when there is nothing to open. */
+export interface NoteTarget { path: string; label: string }
+/** The name or campaign a notification is about: "New Interested Lead - Ann Brown (Email)" → "Ann Brown". Pure. */
+export function noteSubject(title: string): string {
+  const i = title.indexOf(' - ');
+  return (i < 0 ? '' : title.slice(i + 3)).replace(/\s*\((Email|LinkedIn|SMS|Call|AI Caller|Phone)\)\s*$/i, '').trim();
+}
+const lc = (x: string) => x.trim().replace(/\s+/g, ' ').toLowerCase();
+/**
+ * Where a notification leads (2026-12-01, Alex: "New interested lead: Anne Brown opens that lead; a meeting opens the
+ * meeting; a campaign opens its review page"). The rows have no link to the lead or campaign, so it is matched by the
+ * name in the title among THIS client's own leads and campaigns only; no match = the list it belongs to. Pure.
+ */
+export function noteTarget(mine: Pick<Mine, 'emails' | 'allCampaigns'>, type: string, title: string): NoteTarget | null {
+  const k = noteKeyOf(type, title);
+  const who = lc(noteSubject(title));
+  if (k === 'interested' || k === 'meetings') {
+    const feedback = /feedback/i.test(type) || /feedback/i.test(title);
+    const lead = who ? dedupeLeads(mine.emails.filter((x) => visibleLead(x.fields))).rows
+      .find((e) => lc(val(e.fields[EF.leadName])) === who || lc(val(e.fields[EF.leadEmail])) === who || lc(val(e.fields[EF.company])) === who) : undefined;
+    if (lead) return { path: `lead/${opaque(lead.id)}${feedback ? '/feedback' : ''}`, label: feedback ? 'Give feedback' : k === 'meetings' ? 'View meeting' : 'View lead' };
+    return k === 'meetings' ? { path: 'leads/meetings', label: 'View meetings' } : { path: 'leads', label: 'View leads' };
+  }
+  if (k === 'campaignReview' || k === 'campaignStatus') {
+    const c = who ? mine.allCampaigns.find((x) => lc(val(x.fields[KF.name])) === who) : undefined;
+    if (c) { const review = campaignState(c.fields) === 'review'; return { path: `campaign/${opaque(c.id)}${review ? '/review' : ''}`, label: review ? 'Review campaign' : 'View campaign' }; }
+    return { path: 'campaigns', label: 'View campaigns' };
+  }
+  if (k === 'tasks') return { path: 'tasks', label: 'View tasks' };
+  if (k === 'documents') return { path: 'account/documents', label: 'View documents' };
+  return null;
+}
+
 export function buildNotifications(mine: Mine) {
-  return mine.notifications.map((x) => ({ key: opaque(x.id), title: val(x.fields[NOTE.title]) || 'Update', message: val(x.fields[NOTE.message]), kind: val(x.fields[NOTE.type]) || 'System', date: val(x.fields[NOTE.created]) }))
-    .sort((a, b) => b.date.localeCompare(a.date));
+  return mine.notifications.map((x) => {
+    const title = val(x.fields[NOTE.title]) || 'Update', kind = val(x.fields[NOTE.type]) || 'System';
+    return { key: opaque(x.id), title, message: val(x.fields[NOTE.message]), kind, date: val(x.fields[NOTE.created]), open: noteTarget(mine, kind, title) };
+  }).sort((a, b) => b.date.localeCompare(a.date));
 }
 
 const periodRows = (rows: AirtableRecord[], F: Record<string, string>, pick: (f: Record<string, unknown>) => Record<string, number>) =>
@@ -1103,11 +1153,13 @@ export const onboardingRecord = (at: Pick<HqAirtable, 'get'>, mine: Mine) => rea
 export async function onboardingDetail(at: Pick<HqAirtable, 'get'>, mine: Mine) {
   const c = clientCache(mine.group[0].id);
   const r = await cachedRead(c.onboarding, () => readOnboarding(at, mine.group), ttl(), PORTAL_CACHE_MS);
+  // 2026-12-01 (Alex): exactly the questions the live form asks today, in its order and sections (onboardingQuestions.ts,
+  // the one shared list); a question it no longer asks, an internal field or a credential is never shown.
+  const sections = onboardingAnswers(r ? r.fields : null);
   return {
     ready: !!r,
-    // Round 2: every form question, grouped in the form's order; the prospect list (attachments) as file links, read only.
-    fields: [...ONBOARDING_EDITABLE].sort((a, b) => ONBOARDING_GROUPS.indexOf(a.group as never) - ONBOARDING_GROUPS.indexOf(b.group as never))
-      .map((f) => ({ key: f.key, label: f.label, kind: f.kind, group: f.group, choices: f.choices ?? [], value: r && f.kind !== 'files' ? txt(r.fields[f.id]) : '', ...(f.kind === 'files' ? { files: r ? files(r.fields[f.id]) : [] } : {}) })),
+    sections: sections.map((s) => ({ title: s.section, count: s.questions.length })),
+    fields: sections.flatMap((s) => s.questions.map((q) => ({ ...q, group: s.section }))),
   };
 }
 
@@ -1116,7 +1168,7 @@ const WORDS = ['me', 'overview', 'leads', 'meetings', 'session', 'home', 'email'
 const KEYED = new Set(['campaign', 'lead', 'invoice']);
 
 /** Round 2: the query a portal read may carry (the Leads page's filters and pages; Xero for "View receipt"). */
-export interface PortalReadOpts { query?: URLSearchParams; xero?: { get(path: string): Promise<any> } }
+export interface PortalReadOpts { query?: URLSearchParams; xero?: { get(path: string): Promise<any> }; bisonLead?: BisonLeadRead }
 const COLS = new Set<string>(PIPE_COLUMNS.map((c) => c.key));
 /** The Leads filters from the query (bounded). Pure. */
 const pipeFilter = (q?: URLSearchParams): PipeFilter => ({ q: (q?.get('q') ?? '').slice(0, 80), due: q?.get('due') === '1' });
@@ -1172,7 +1224,13 @@ export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: Hq
       const r = await invoiceLink(mine, key, opts.xero);
       return r.url ? ok({ url: r.url }) : { status: r.status, body: { error: r.error } };
     }
-    case 'lead': { const l = buildLead(mine, key); return l ? ok({ ...l, conversation: await leadConversation(at, mine, key), choices: { status: CALL_STATUS, deal: DEAL_TYPES, stage: LEAD_STAGES } }) : gone; }
+    case 'lead': {
+      const l = buildLead(mine, key);
+      if (!l) return gone;
+      // Job title, phone and company address from the lead's own EmailBison workspace (the row is this client's).
+      const [conversation, more] = await Promise.all([leadConversation(at, mine, key), leadExtras(opts.bisonLead, leadWorkspace(mine, key), l.email)]);
+      return ok({ ...l, title: more.title, phone: l.phone || more.phone, address: more.address, conversation, choices: { status: CALL_STATUS, deal: DEAL_TYPES, stage: LEAD_STAGES } });
+    }
     case 'feedback': return ok({ ...buildFeedback(mine), readAt: src.readAt });
     case 'tasks': return ok({ tasks: buildTasks(mine), readAt: src.readAt });
     case 'documents': return ok({ documents: buildDocuments(mine), readAt: src.readAt });

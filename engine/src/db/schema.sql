@@ -1463,6 +1463,30 @@ CREATE TABLE IF NOT EXISTS client_notify_prefs (
   airtable_state TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS client_notify_prefs_recs ON client_notify_prefs USING GIN (recs);
+-- Where each client LOGIN gets each notification type (Alex 2026-12-01: "for each notification type, let the client pick
+-- where to get it: Text, Email, Slack, plus in the portal always"). prefs = {"<type key>": {"sms":bool,"email":bool,
+-- "slack":bool}}; a missing value = the default (Slack = the client's setting above, email and text off). recs = every
+-- Workspace IDs record of the login's client when saved (so the n8n check finds the row from any of them).
+CREATE TABLE IF NOT EXISTS client_user_notify_prefs (
+  user_id     INT PRIMARY KEY REFERENCES hq_users(id) ON DELETE CASCADE,
+  client_rec  TEXT NOT NULL,
+  recs        TEXT[] NOT NULL DEFAULT '{}',
+  prefs       JSONB NOT NULL DEFAULT '{}',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS client_user_notify_prefs_recs ON client_user_notify_prefs USING GIN (recs);
+-- Each notification sent to a client login outside the portal (portalNotify.ts): once per row, login and channel.
+-- note_id = the Client Notifications record, or "summary:<day>:<hour>" for the daily summary. Never the text.
+CREATE TABLE IF NOT EXISTS client_note_sends (
+  note_id   TEXT NOT NULL,
+  user_id   INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  channel   TEXT NOT NULL,
+  ok        BOOLEAN NOT NULL DEFAULT false,
+  attempts  INT NOT NULL DEFAULT 1,
+  sent_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (note_id, user_id, channel)
+);
 
 -- Sends from chat (Alex 2026-11-30: "Cole should be able to send emails for me ... read my email"). An agent only
 -- DRAFTS: one row per email shown as a card in the owner's chat with the exact To / Subject / Body. Only Alex's tap on
@@ -1743,3 +1767,47 @@ CREATE INDEX IF NOT EXISTS hq_autoapproved_at ON hq_autoapproved (approved_at DE
 -- One re-ask of a Claude call whose earlier outcome is unknown (2026-11-30: "Atlas plan 19 stopped after a deploy cut
 -- off Claude"; Scribe plans 5 and 11 too). context.ts paid(): provider 'anthropic' only; counted so it never happens twice.
 ALTER TABLE receipts ADD COLUMN IF NOT EXISTS reasks INT NOT NULL DEFAULT 0;
+
+-- HQ final walkthrough (Alex 2026-12-01). Client page: "Atlas's notes on this client" (what to know: "very particular
+-- about X"). Atlas's newest read (atlas_text, at most once a day) is shown unless the owner edited the box (source
+-- 'owner'); the owner's text then stays. Keyed by HQ's client key. No money in Atlas's text (members read the box).
+CREATE TABLE IF NOT EXISTS hq_client_notes (
+  client_key  TEXT PRIMARY KEY,
+  text        TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT 'atlas' CHECK (source IN ('atlas','owner')),
+  atlas_text  TEXT NOT NULL DEFAULT '',
+  atlas_at    TIMESTAMPTZ,
+  edited_by   TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The interested-leads target the owner set by hand for a client that answers its own replies (else HQ computes it:
+-- meetings KPI / book rate). The meetings KPI itself is the client record's own field (Airtable).
+CREATE TABLE IF NOT EXISTS hq_client_kpi (
+  client_key         TEXT PRIMARY KEY,
+  interested_target  INT,
+  set_by             TEXT NOT NULL DEFAULT '',
+  set_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Finances: a note on each expense line (Alex types "$600 a year, renews 3/1"), keyed by the list and the line's name
+-- without marks, lower case (line_key "company:framer"). Owner only (money). by_name 'Ledger' = Ledger's own note.
+CREATE TABLE IF NOT EXISTS hq_expense_notes (
+  line_key    TEXT PRIMARY KEY,
+  block       TEXT NOT NULL CHECK (block IN ('company','personal')),
+  name        TEXT NOT NULL,
+  note        TEXT NOT NULL DEFAULT '',
+  by_name     TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Ledger keeps the estimates current (Alex 2026-12-01): each client's last known share of the inbox bill (its inboxes
+-- x the monthly inbox price) and whether it was active. When a client goes Inactive, Ledger takes its share off the
+-- inbox estimate line once (applied_at) and notes it on that line. Owner only (money), internal.
+CREATE TABLE IF NOT EXISTS hq_client_cost_shares (
+  client_key    TEXT PRIMARY KEY,
+  name          TEXT NOT NULL DEFAULT '',
+  active        BOOLEAN NOT NULL DEFAULT true,
+  inboxes       INT NOT NULL DEFAULT 0,
+  monthly       NUMERIC NOT NULL DEFAULT 0,
+  seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  applied_at    TIMESTAMPTZ,
+  applied_note  TEXT NOT NULL DEFAULT ''
+);

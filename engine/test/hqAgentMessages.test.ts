@@ -196,12 +196,14 @@ test('agentMessage: inbox chat made once and reused, unread until opened, dedupe
   assert.deepEqual(await unreadCounts(db, owner), { total: 2, byAgent: { Riley: 2 } });
   assert.deepEqual(await unreadCounts(db, member), { total: 0, byAgent: {} });
   const n = await agentMessage(db, 'Cole', 'Nick emailed.', { kind: 'needs_you', thread: 'new', title: 'Nick: emailed', card: 'recDDDDDDDDDDDDDD', push: 'client' }, plus(3000));
-  assert.notEqual(n[0].threadId, a[0].threadId, 'a new chat');
+  assert.notEqual(n[0].threadId, a[0].threadId, "Cole's own chat, not Riley's");
+  const n2 = await agentMessage(db, 'Cole', 'Meeting recap ready.', { kind: 'update', thread: 'new', title: 'Recap' }, plus(3500));
+  assert.equal(n2[0].threadId, n[0].threadId, 'one ongoing chat per agent: thread "new" no longer starts a chat per item (2026-12-01)');
   const link = (await db.query(`SELECT agent FROM hq_card_links WHERE decision_rec='recDDDDDDDDDDDDDD' AND thread_id=$1`, [n[0].threadId])).rows[0];
   assert.equal(link?.agent, 'Cole', 'the card is linked to the chat');
   // Over HTTP: the badge counts, the chat list, opening reads, the card in the message.
   const cookie = await login(OWNER);
-  assert.deepEqual((await call('GET', '/hq/api/chat/unread', { cookie })).body, { total: 3, byAgent: { Riley: 2, Cole: 1 } });
+  assert.deepEqual((await call('GET', '/hq/api/chat/unread', { cookie })).body, { total: 4, byAgent: { Riley: 2, Cole: 2 } });
   const list = (await call('GET', '/hq/api/chat/threads?agent=Riley', { cookie })).body.threads;
   assert.equal(list[0].unread, 2); assert.equal(list[0].inbox, true); assert.equal(list[0].title, 'Messages from Riley');
   assert.equal((await call('GET', '/hq/api/chat/latest?agent=Cole', { cookie })).body.threadId, n[0].threadId, 'the chat with an unread message opens first');
@@ -339,7 +341,7 @@ test('Echo tells Alex about a reply that needs him, with the card; Cole for Dulc
   assert.equal((await tellAlexAboutReply(db, { ...base, emailsRec: 'recEEEEEEEEEEEEEE', wsRec: 'recCLIENTxxxxxxxx' }, T0)).length, 0, 'once per reply');
   const rows = (await db.query(`SELECT m.author, m.push_kind, m.link, t.title FROM hq_chat_messages m JOIN hq_chat_threads t ON t.id=m.thread_id ORDER BY m.id`)).rows;
   assert.deepEqual(rows.map((r) => [r.author, r.push_kind, r.link]), [['Echo', 'client', 'thread/recEEEEEEEEEEEEEE'], ['Cole', 'client', 'thread/recEEEEEEEEEEEEEF']]);
-  assert.equal(rows[0].title, 'Jane at Acme: Asks about dentists');
+  assert.equal(rows[0].title, 'Messages from Echo', "Echo's one ongoing chat (2026-12-01: one conversation per agent)");
 });
 
 test('Close inbound watch: first look records, then each new incoming touch is one Cole message with a draft (bounded)', { skip }, async () => {
