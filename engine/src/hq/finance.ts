@@ -202,7 +202,14 @@ export function labelFor(c: Pick<CleanExpense, 'block' | 'name' | 'group'>, oldN
   }
   return group === 'client' ? `${c.name} (C)` : c.name;
 }
-export type ViewLine = PersonalExpense & { group: CostGroup };
+/** noteText: the line's note on Finances (2026-12-01: the owner's own note kept in HQ, else the list's own note column); noteBy: who wrote it ('' = the list). */
+export type ViewLine = PersonalExpense & { group: CostGroup; noteText?: string; noteBy?: string };
+/** The notes kept in HQ, by "block:name" (expenseNotes.ts). */
+export type LineNotes = Map<string, { note: string; by: string }>;
+const withNote = (l: ViewLine, block: ExpenseBlock, notes?: LineNotes): ViewLine => {
+  const n = notes?.get(`${block}:${l.name.toLowerCase()}`.slice(0, 200));
+  return n ? { ...l, noteText: n.note, noteBy: n.by || 'owner' } : { ...l, noteText: l.note, noteBy: '' };
+};
 /** A line as the page shows it: no marks, with its group. Pure. */
 export function viewLine(l: PersonalExpense, block: ExpenseBlock): ViewLine { return { ...l, name: cleanName(l.name), group: costGroupOf(l.name, block) }; }
 export interface MonthlySplit { client: number | null; business: number | null; personal: number | null; all: number | null }
@@ -508,13 +515,13 @@ export const NOT_COUNTED = [
   'Coming up: costs you will pay but not yet (e.g. HOA, health insurance, paused savings) are not counted until you start paying them (Alex 2026-11-28).',
 ];
 /** GET /finances (owner only, checked in the route). Pure. */
-export function financesView(fin: Finance, mrr: number, opts: { canWriteSheet?: boolean; month?: string; history?: MonthRecord[] } = {}): FinancesView {
+export function financesView(fin: Finance, mrr: number, opts: { canWriteSheet?: boolean; month?: string; history?: MonthRecord[]; notes?: LineNotes } = {}): FinancesView {
   const x = fin.xero;
   const split = fin.sheet ? splitCards(fin.sheet.cards) : null;
   const pe = fin.sheet?.personal ?? null;
-  const expenses = pe ? { ...pe, lines: pe.lines.map((l) => viewLine(l, 'personal')) } : null;
+  const expenses = pe ? { ...pe, lines: pe.lines.map((l) => withNote(viewLine(l, 'personal'), 'personal', opts.notes)) } : null;
   const ce = fin.sheet?.company ?? null;
-  const companyLines = ce ? ce.lines.map((l) => viewLine(l, 'company')) : [];
+  const companyLines = ce ? ce.lines.map((l) => withNote(viewLine(l, 'company'), 'company', opts.notes)) : [];
   const thisMonth = opts.month ?? etYmd(new Date(fin.readAt || Date.now())).slice(0, 7);
   const lastMonth = prevMonth(thisMonth);
   // Earlier months only (this month is always the live lists), newest first, at most 11 of them.

@@ -10,6 +10,7 @@ import { useLive } from '../live';
 import { TaskProgress } from './AgentWork';
 import { OnboardingPanel } from './OnboardingPanel';
 import { NotifyPrefsList } from '../notifyPrefs';
+import { AtlasNotes, KpiBox, NOTIFY_HELP, OnboardingAnswers } from './ClientPageParts';
 
 interface ClientDocRow { key: string; name: string; kind: string; size: number; by: string; created: string }
 /** Documents the client uploaded on the portal (kept on the HQ server; the agents read them as client facts). */
@@ -19,7 +20,7 @@ function ClientDocs({ id }: { id: string }) {
   if (!docs) return null;
   return (
     <Card className="mt-4">
-      <SectionHeader title={`Documents from the client · ${docs.length}`} icon="file" />
+      <SectionHeader title={`Files the client uploaded · ${docs.length}`} icon="file" />
       {docs.length ? (
         <ul className="divide-y divide-line">
           {docs.map((d) => (
@@ -46,8 +47,8 @@ function PortalDocs({ id }: { id: string }) {
   if (!docs) return null;
   const files = docs.reduce((n, d) => n + d.files.length, 0);
   return (
-    <Card className="mt-4">
-      <SectionHeader title={`Documents (portal) · ${docs.length} · ${files} file${files === 1 ? '' : 's'}`} icon="folder" />
+    <Card>
+      <SectionHeader title={`Documents · ${docs.length} · ${files} file${files === 1 ? '' : 's'}`} icon="folder" />
       {error ? <p className="text-sm text-bad">{error}</p> : docs.length ? (
         <ul className="divide-y divide-line">
           {docs.map((d) => (
@@ -133,6 +134,9 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
           <div className="mt-3"><FixItButton agent={c.insight.decision.split(':')[0]} title={`${c.name}: ${c.insight.decision.split(':').slice(1).join(':').trim()}`} detail={`${c.insight.problem} ${c.insight.support}`} client={c.name} /></div>
         )}
       </Card>
+      {/* Alex 2026-12-01: what to know about the client, between the overview and the rest. */}
+      {tab !== 'inbox' && <AtlasNotes id={id} owner={owner} />}
+      {tab !== 'inbox' && <KpiBox c={c} owner={owner} id={id} reload={load} />}
 
       <div role="tablist" aria-label="Client sections" className="mt-5 flex gap-1 border-b border-line">
         {HUB_TABS.map((t) => {
@@ -153,10 +157,14 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
         <section className="mt-6">
           <SectionHeader title="Onboarding" icon="list" right={<span className="text-xs text-muted">Atlas · read from HQ, Close and EmailBison</span>} />
           <OnboardingPanel wsRec={id} data={d.onboardingChecklist ?? null} owner={owner} reload={load} />
-          <PortalDocs id={id} />
-          <ClientDocs id={id} />
         </section>
       )}
+      {/* The client's documents, always (2026-12-01): the portal's Documents rows and the files they uploaded, with open links. */}
+      <section className="mt-6">
+        <SectionHeader title="Documents" icon="folder" right={<span className="text-xs text-muted">the same as the client's portal shows</span>} />
+        <PortalDocs id={id} />
+        <ClientDocs id={id} />
+      </section>
       <section className="mt-6">
         <SectionHeader title="Results over time" icon="trendUp" right={<span className="text-xs text-muted">EmailBison</span>} />
         <ResultsOverTime d={d} />
@@ -177,9 +185,11 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
       )}
 
       <section className="mt-6">
-        <SectionHeader title="Client results" icon="star" right={<span className="text-xs text-muted">their deals, calls and onboarding</span>} />
+        <SectionHeader title="Client results" icon="star" right={<span className="text-xs text-muted">their deals and calls</span>} />
         <ClientResults d={d} owner={owner} />
       </section>
+
+      <OnboardingAnswers answers={d.results.onboarding.answers} linked={d.results.onboarding.linked} />
 
       <section className="mt-6">
         <SectionHeader title={`Active campaigns · ${c.campaigns.length}`} icon="megaphone" right={<span className="text-xs text-muted">watch &gt; 2.5% · pause &gt; 4%</span>} />
@@ -224,6 +234,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
 
       <section className="mt-6">
         <SectionHeader title="Client notifications" icon="bell" right={<span className="text-xs text-muted">what the client hears about (Slack + portal) · set in their portal</span>} />
+        <p className="-mt-1 mb-2 text-xs text-muted">{NOTIFY_HELP}</p>
         <Card><NotifyPrefsList path={`/clients/${encodeURIComponent(id)}/notify-prefs`} staff /></Card>
       </section>
 
@@ -274,9 +285,9 @@ function ResultsOverTime({ d }: { d: Detail }) {
 }
 
 function ClientResults({ d, owner }: { d: Detail; owner: boolean }) {
-  const { feedback: f, deals, onboarding } = d.results;
+  const { feedback: f, deals } = d.results;
   return (
-    <div className="grid gap-3 lg:grid-cols-3">
+    <div className="grid gap-3 lg:grid-cols-2">
       <Card className="text-sm">
         <Label>Deals they closed</Label>
         <div className="tabular mt-1 text-[22px] font-bold text-fg">{deals.count}{owner && deals.total ? <span className="ml-2 text-sm font-semibold text-fg-2">{usd(deals.total)}</span> : null}</div>
@@ -290,12 +301,6 @@ function ClientResults({ d, owner }: { d: Detail; owner: boolean }) {
         <div className="tabular mt-1 text-[22px] font-bold text-fg">{f.avgStars === null ? '–' : `${f.avgStars} ★`}<span className="ml-2 text-xs font-medium text-muted">{f.rated ? `average of ${f.rated} rated` : 'no stars yet'}</span></div>
         <div className="text-xs text-muted">{f.calls} calls: {f.qualified} qualified · {f.unqualified} unqualified · {f.noShow} no-show</div>
         {f.recent.length > 0 && <ul className="mt-2 space-y-1.5">{f.recent.slice(0, 3).map((x, i) => <li key={i} className="text-fg-2"><span className="font-medium">{x.status}</span>{x.stars ? ` · ${x.stars}★` : ''}{x.notes ? `: ${x.notes}` : ''} <span className="text-xs text-muted">{timeAgo(x.when)}</span></li>)}</ul>}
-      </Card>
-      <Card className="text-sm">
-        <Label>Onboarding form</Label>
-        {onboarding.answers.length ? (
-          <dl className="mt-1 space-y-1.5">{onboarding.answers.map((a) => <div key={a.label}><dt className="text-xs text-muted">{a.label}</dt><dd className="line-clamp-3 text-fg-2">{a.text}</dd></div>)}</dl>
-        ) : <div className="mt-1 text-xs text-muted">{onboarding.linked ? 'Linked, but no answers read.' : 'No onboarding form linked.'}</div>}
       </Card>
     </div>
   );

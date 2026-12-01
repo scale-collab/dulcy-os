@@ -294,6 +294,9 @@ Format: `- [date] rule. (why / source)`
 - **Insights are short:** Problem → Decision → what supports it. No big blocks of information.
 - **Needs you** is today's to-do list for Alex (what he must do), not a copy of Decisions.
 - **Why:** Alex: "we're combining every single tool into one… I want everything to be here, for me and my team. It really just depends on your role, on what you're able to see." Full walkthrough list: `hq/feedback-2026-11-27.md`.
+- [2026-12-01] **Every number on a client card uses ONE window, the last 30 days, and says so.** Interested → booked = meetings ÷ interested over the same days (can pass 100%: say why, never show 0% beside meetings). Every money number says how it was worked out in one line ("$23 = 46 inboxes × $2.50 a month × 0.2 of a month"); a cost HQ cannot price says "not tracked yet" and why, never "unknown". Domain costs come from Cheap Inboxes' own prices. (Alex's final walkthrough: "I don't understand 'Inboxes $23, Domains unknown'".)
+- [2026-12-01] **One conversation per agent.** Proactive agent messages go into the agent's one ongoing chat with the person (like Riley's), never a new chat per email, meeting or item. (Alex: Cole had about 7 chats, Ledger several.)
+- [2026-12-01] **Ledger keeps estimated costs current:** when a client goes Inactive or cancels, Ledger lowers the estimates tied to that client (its inbox share off the Cheap Inboxes line) and notes it on the line. Internal, owner only, no card. (Alex, final walkthrough; example: Twenty West's inboxes.)
 
 ## New client inbox ramp (Alex, 2026-11-27)
 - **Rule:** a new client's inboxes start at **5 cold emails / 10 warm-up per day**. After one week of sending: **10 / 20**. After another week: **15 / 30**, and that is the cap.

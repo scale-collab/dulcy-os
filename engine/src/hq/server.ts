@@ -29,12 +29,12 @@ import { actOnMyTask, agentAlerts, myTasks, openTaskRows, TASKS_URL } from './my
 import { inboxEmailsPer, inboxStats, parseClient, parsePeriod, type EmailsPer, type InboxStats } from './inboxStats.js';
 import { readSnapshot, snapKey, startStatsWarm, threadFetchFrom, warmStats, type WarmDeps } from './statsWarm.js';
 import type { ThreadFetch } from './replyThreads.js';
-import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
+import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard, boardClients } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readReplies, readThread, suggestQuestions, type ChatModel } from './chat.js';
 import { toggleReaction } from './chatReact.js';
 // Chat files (Alex 2026-11-29): attach files both ways in HQ chat; owner only, files stay in HQ.
 import { ALLOWED_EXTENSIONS, claimable, removePending, serveFile, uploadFile } from './chatFiles.js';
-import { clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow, primeClients } from './clients.js';
+import { buildClients, cachedSource, clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow, primeClients } from './clients.js';
 // Round 4 (2026-11-28): custom range results, profit per client, Finances (company + personal).
 import { bisonStatsFrom, customResults, profitView, type BisonStatsFn } from './clientProfit.js';
 // Batch 2: owner money on Clients (Xero via Ledger's client, the P/L sheet via the Google provider).
@@ -881,6 +881,17 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, status, rest);
         return true;
       }
+      // A note on one expense line (2026-12-01, expenseNotes.ts): kept in HQ, never in the sheet or Xero. Owner only (money).
+      if (p === '/hq/api/finances/expense-note' && req.method === 'POST') {
+        if (!owner) { json(res, 403, { error: 'only the owner sees money' }); return true; }
+        const { checkExpenseNote, saveExpenseNote } = await import('./expenseNotes.js');
+        const c = checkExpenseNote(await readJson(req, 5_000));
+        if ('error' in c) { json(res, 400, { error: c.error }); return true; }
+        const saved = await saveExpenseNote(db, c.block, c.name, c.note, user.name);
+        _resetFinanceCache();
+        json(res, 200, { ok: true, note: saved.note });
+        return true;
+      }
       // Round 5: one open client invoice in detail (Xero, read only: one GET). Owner only.
       if (p.startsWith('/hq/api/finances/invoices/') && req.method === 'GET') {
         if (!owner) { json(res, 403, { error: 'only the owner sees money' }); return true; }
@@ -919,6 +930,35 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (m && req.method === 'GET') {
         const docs = await (await import('./portalFiles.js')).staffDocuments(needAt(), m[1]);
         if (!docs) json(res, 404, { error: 'no such client' }); else json(res, 200, { docs });
+        return true;
+      }
+      // Atlas's notes on this client (2026-12-01, clientNotes.ts): everyone reads (no money in Atlas's text); only the owner
+      // edits. GET ?refresh=1 has Atlas re-read now (else at most once a day).
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/notes$/);
+      if (m) {
+        const { clientNotes, editClientNotes } = await import('./clientNotes.js');
+        if (req.method === 'GET') { const v = await clientNotes(needAt(), db, cfg.knowledgeDir, m[1], { refresh: url.searchParams.get('refresh') === '1' }); if (!v) json(res, 404, { error: 'no such client' }); else json(res, 200, { notes: v }); return true; }
+        if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return true; }
+        if (!owner) { json(res, 403, { error: 'only the owner edits the notes' }); return true; }
+        const body = await readJson(req, 20_000);
+        const v = await editClientNotes(needAt(), db, m[1], body?.text, user.name);
+        if (!v) json(res, 404, { error: 'no such client' }); else { publish(['clients']); json(res, 200, { notes: v }); }
+        return true;
+      }
+      // The client's KPI (2026-12-01): only the owner sets the promised meetings (the client record's own field) or a
+      // hand-set interested-leads target (a client that answers its own replies).
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/kpi$/);
+      if (m && req.method === 'POST') {
+        if (!owner) { json(res, 403, { error: 'only the owner changes the KPI' }); return true; }
+        const { setClientKpi } = await import('./clientNotes.js');
+        const body = await readJson(req, 5_000);
+        const r = await setClientKpi(needAt(), db, m[1], body, user.name);
+        if (r.ok) {
+          await logActivity(cfg, { event: 'Client KPI changed in HQ', type: 'Step done', agent: 'Alex', details: `By ${user.name} on the client page: ${body?.meetings !== undefined ? `meetings KPI ${body.meetings === null || body.meetings === '' ? 'cleared' : body.meetings}` : ''}${body?.interestedTarget !== undefined ? ` interested target ${body.interestedTarget === null || body.interestedTarget === '' ? 'back to computed' : body.interestedTarget}` : ''}.`, clientRecordIds: [m[1]] }, at).catch(() => undefined);
+          publish(['clients']);
+        }
+        const { status, ...rest } = r;
+        json(res, status, rest);
         return true;
       }
       // New-client onboarding (Atlas, 2026-11-29): everyone reads the checklist (price: owner only); only the owner
@@ -1287,6 +1327,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, { conversations: await agentConversations(db, user, { agent: a, limit: limitParam(url.searchParams.get('limit'), 80, 200) }) });
         return true;
       }
+      // A hand-off thread (2026-12-01: one conversation per pair of agents and topic).
+      m = p.match(/^\/hq\/api\/team\/conversations\/thread-([A-Za-z0-9_-]{12})$/);
+      if (m && req.method === 'GET') {
+        const x = await agentConversation(db, user, `thread-${m[1]}`);
+        if (!x) json(res, 404, { error: 'not found' }); else json(res, 200, x);
+        return true;
+      }
       m = p.match(/^\/hq\/api\/team\/conversations\/(ask|handoff|pass)-(\d{1,12})$/);
       if (m && req.method === 'GET') {
         const x = await agentConversation(db, user, `${m[1]}-${m[2]}`);
@@ -1446,7 +1493,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (q('agent') && (!agent || !visible.includes(agent))) { json(res, 404, { error: 'no such agent' }); return true; }
         const status = q('status') || 'all', due = q('due') || 'any';
         if (!isBoardStatus(status) || !isBoardDue(due)) { json(res, 400, { error: 'status or due filter not known' }); return true; }
-        json(res, 200, await loadTeamBoard(db, owner, visible, { agent, client: q('client').slice(0, 120), status, due }));
+        // The client filter: the same Active clients as the Clients page (2026-12-01); without the database read, the tasks' own names.
+        const active = at ? await cachedSource(at, db).then((src) => boardClients(buildClients(src, false).filter((r) => r.active).map((r) => ({ name: r.name, names: r.workspaces.map((w) => w.name) })))).then((l) => (l.length ? l : undefined)).catch(() => undefined) : undefined;
+        json(res, 200, await loadTeamBoard(db, owner, visible, { agent, client: q('client').slice(0, 120), status, due }, new Date(), active));
         return true;
       }
       if (p === '/hq/api/chat/latest' && req.method === 'GET') {

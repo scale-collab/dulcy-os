@@ -275,8 +275,7 @@ async function handleEmail(db: Db, cfg: Config, h: Handle, m: GmailMsg, thread: 
   const agent = cls.category === 'client_request' ? 'Atlas' : 'Cole';
   const name = m.fromName || m.fromEmail;
   const posted = await agentMessageSafe(db, agent, gmailWatchMessage({ m, d, meeting, sources: facts.sources, hasDraft: !!d.reply, draftNote, catchUp: h.catchUp }), {
-    kind: 'needs_you', push: 'client', thread: 'new', threadKey: `gmail:${m.threadId || m.id}`, link: 'sales',
-    title: pushText(`${name}: ${m.subject || 'email'}`, 80), dedupeKey: `gmail-in:${m.id}`,
+    kind: 'needs_you', push: 'client', link: 'sales', dedupeKey: `gmail-in:${m.id}`,
     ...(d.reply ? { send: { channel: 'gmail' as const, payload: { to: m.headers['reply-to'] ? parseFrom(m.headers['reply-to']).email || m.fromEmail : m.fromEmail, subject: subject.slice(0, 200), body: d.reply, from: me, threadId: m.threadId, ...(m.messageId ? { inReplyTo: m.messageId } : {}) } } } : {}),
   }, now);
   if (posted.length) { out.messages++; if (h.catchUp) out.caughtUp++; }

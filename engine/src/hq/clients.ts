@@ -27,11 +27,12 @@ import { agentTasks } from './team.js';
 import { kpiTargetsFrom, type KpiTargets } from '../config.js';
 import { SETTINGS } from '../agents/emailsFields.js';
 import {
-  DEAL_LABEL, HEALTH_LABEL, NO_FIXED_KPI, SHEET_ALIASES, WINDOWS, agencyNumbers, customRanges, dealFor, healthOf, kpiNumber, ltvOf, monthsBetween, resultsFor,
-  type BookClient, type Deal, type DealLine, type DealType, type Health, type Insight, type OverviewRow, type Period, type Results, type Window,
+  DEAL_LABEL, HEALTH_LABEL, NO_FIXED_KPI, SHEET_ALIASES, WINDOWS, agencyNumbers, cardKpis, customRanges, kpiCalc, dealFor, healthOf, kpiNumber, ltvOf, monthsBetween, resultsFor,
+  type BookClient, type CardKpis, type KpiCalc, type Deal, type DealLine, type DealType, type Health, type Insight, type OverviewRow, type Period, type Results, type Window,
 } from './clientDeals.js';
 import { billingByClient, financesView, readFinance, type Finance, type FinanceDeps, type MonthRecord } from './finance.js';
 import { keepMonth, keptMonths, monthOf } from './financeMonths.js';
+import { readExpenseNotes } from './expenseNotes.js';
 
 export const CACHE_MS = 5 * 60_000;
 /** Bounce over 2.5% = watch, over 4% = pause (RULES.md); 60%+ sent = plan the next campaign. */
@@ -48,25 +49,28 @@ export const CLOSED_DEALS = 'tblObFlCC7BrdaruO';
 export const CD = { lead: 'fldOiKKVLzBQ5UPMj', value: 'fldlDCUqZHM4lci6A', date: 'fldpzEEcRXaLPbatb', type: 'fldC4MEYuOALLMasQ', why: 'fld8azgjeA3IqTuwa', emails: 'flde9Y79JLlFxKdEv' } as const;
 /** Airtable "Onboarding": only these answers ever leave the server (never logins, passwords or 2FA). */
 export const ONBOARDING = 'tbljhM1JmUwr99tu4';
-export const ONBOARDING_FIELDS: { id: string; label: string; owner?: boolean }[] = [
-  { id: 'fldXzgvvLUGoErYsi', label: 'Submitted' },
-  { id: 'fldaC92hnYYPogUvw', label: 'Filled in by' },
-  { id: 'fldgvimk1wMZjiqdW', label: 'Takes the sales calls' },
-  { id: 'fld1AjmO7gSRAZTnw', label: 'What they sell' },
-  { id: 'fldt14pabzQ15V55U', label: 'Target market' },
-  { id: 'fldW9QJs393tLxwxh', label: 'Job titles' },
-  { id: 'fldoM5rgmkctQWxmS', label: 'Locations' },
-  { id: 'fldF4sn3RBUjgvuy3', label: 'Dream clients' },
-  { id: 'flds20AzmmjGKmU22', label: 'Appointments wanted per month' },
-  { id: 'fldAPVf9KrBGa1vTv', label: 'Appointments booked per month now' },
-  { id: 'fldwswWg39Y34CcnG', label: 'Guarantee' },
-  { id: 'fldTSO9lkDq3wTnMX', label: 'Time to results' },
-  { id: 'fldje1pp7U1qllFd1', label: 'Why clients choose them' },
-  { id: 'fldh6D7in0eg9LJgI', label: 'What success looks like' },
-  { id: 'fldfM1fSpVYD3EGVM', label: 'CRM' },
-  { id: 'fldhVMoa5gJ4fBhfB', label: 'Their pricing', owner: true },
-  { id: 'fldKCtXxGgpSdXb2D', label: 'Their monthly revenue now', owner: true },
-  { id: 'fldliuriQs0FrR2yT', label: 'Revenue they want', owner: true },
+/** Sections of the client page's "Onboarding answers" (2026-12-01: question → answer pairs, grouped), in page order. */
+export const ONBOARDING_SECTIONS = ['About the form', 'Their business', 'Who to target', 'Goals and promises', 'Money'] as const;
+export type OnboardingSection = (typeof ONBOARDING_SECTIONS)[number];
+export const ONBOARDING_FIELDS: { id: string; label: string; question: string; section: OnboardingSection; owner?: boolean }[] = [
+  { id: 'fldXzgvvLUGoErYsi', label: 'Submitted', question: 'When was the form sent?', section: 'About the form' },
+  { id: 'fldaC92hnYYPogUvw', label: 'Filled in by', question: 'Who filled it in?', section: 'About the form' },
+  { id: 'fld1AjmO7gSRAZTnw', label: 'What they sell', question: 'What do they sell?', section: 'Their business' },
+  { id: 'fldje1pp7U1qllFd1', label: 'Why clients choose them', question: 'Why do clients choose them?', section: 'Their business' },
+  { id: 'fldgvimk1wMZjiqdW', label: 'Takes the sales calls', question: 'Who takes the sales calls?', section: 'Their business' },
+  { id: 'fldfM1fSpVYD3EGVM', label: 'CRM', question: 'Which CRM do they use?', section: 'Their business' },
+  { id: 'fldt14pabzQ15V55U', label: 'Target market', question: 'Which market do they want to reach?', section: 'Who to target' },
+  { id: 'fldW9QJs393tLxwxh', label: 'Job titles', question: 'Which job titles?', section: 'Who to target' },
+  { id: 'fldoM5rgmkctQWxmS', label: 'Locations', question: 'Which locations?', section: 'Who to target' },
+  { id: 'fldF4sn3RBUjgvuy3', label: 'Dream clients', question: 'Who are their dream clients?', section: 'Who to target' },
+  { id: 'flds20AzmmjGKmU22', label: 'Appointments wanted per month', question: 'How many appointments a month do they want?', section: 'Goals and promises' },
+  { id: 'fldAPVf9KrBGa1vTv', label: 'Appointments booked per month now', question: 'How many do they book a month now?', section: 'Goals and promises' },
+  { id: 'fldwswWg39Y34CcnG', label: 'Guarantee', question: 'What guarantee do they expect?', section: 'Goals and promises' },
+  { id: 'fldTSO9lkDq3wTnMX', label: 'Time to results', question: 'How soon do they expect results?', section: 'Goals and promises' },
+  { id: 'fldh6D7in0eg9LJgI', label: 'What success looks like', question: 'What does success look like to them?', section: 'Goals and promises' },
+  { id: 'fldhVMoa5gJ4fBhfB', label: 'Their pricing', question: 'What do they charge?', section: 'Money', owner: true },
+  { id: 'fldKCtXxGgpSdXb2D', label: 'Their monthly revenue now', question: 'What is their monthly revenue now?', section: 'Money', owner: true },
+  { id: 'fldliuriQs0FrR2yT', label: 'Revenue they want', question: 'What revenue do they want?', section: 'Money', owner: true },
 ];
 
 export type Light = 'red' | 'yellow' | 'green' | 'inactive';
@@ -144,8 +148,12 @@ export interface ClientRow {
    * campaigns). kpiLine is the one line the page shows ("Interested leads: 12 of 50 target", "Target 30–40").
    */
   kpiMode: 'meetings' | 'interested' | 'dulcy' | 'none'; kpiLine: string; interestedTarget: number | null; selfReply: boolean;
+  /** How the target is worked out, and whether it was set by hand or computed (the client page shows and edits it). */
+  kpiCalc: KpiCalc;
   /** Results for the chosen window (EmailBison); null when Airtable has no row for this client. */
   results: Results | null;
+  /** The card's numbers, every one over the last 30 days (2026-12-01; clientDeals.cardKpis). */
+  card: CardKpis;
   dealType: DealType; dealLabel: string;
   interested7: number; interestedPrev7: number; interested30: number; booked7: number; bookedPrev7: number; booked30: number;
   waitingApproval: number; seanWaiting: number; campaigns: ClientCampaign[];
@@ -154,11 +162,11 @@ export interface ClientRow {
   money?: ClientMoney;
 }
 
-export interface ClientsSource extends HealthRows { /** Workspace record ids whose Reply Agent hands every reply to the client. */ selfReply?: string[]; waiting: AirtableRecord[]; decisions: DecisionCard[]; plans: PlanRef[]; overview: OverviewRow[]; feedback: AirtableRecord[]; readAt: string }
+export interface ClientsSource extends HealthRows { /** Workspace record ids whose Reply Agent hands every reply to the client. */ selfReply?: string[]; /** Interested-leads targets the owner set by hand, by client key (hq_client_kpi, 2026-12-01). */ interestedTargets?: Record<string, number>; waiting: AirtableRecord[]; decisions: DecisionCard[]; plans: PlanRef[]; overview: OverviewRow[]; feedback: AirtableRecord[]; readAt: string }
 
 /** Every row needed, from Airtable and the engine DB. */
 export async function readClientsSource(at: HqAirtable, db: Db): Promise<ClientsSource> {
-  const [rows, waiting, decisions, plans, overview, feedback, replier] = await Promise.all([
+  const [rows, waiting, decisions, plans, overview, feedback, replier, interestedTargets] = await Promise.all([
     readHealthRows(at, { inactive: true, wsFields: WS_EXTRA }),
     at.list(EMAILS, `{Dulcy Reply Agent State}='Needs Approval'`, [RA.state, EF.workspace, RA.clients, RA.wsRecord], 3000),
     cachedPendingDecisions(at).catch(() => [] as DecisionCard[]),
@@ -168,13 +176,15 @@ export async function readClientsSource(at: HqAirtable, db: Db): Promise<Clients
     cachedCallFeedback(at).then(clientsFeedback).catch(() => [] as AirtableRecord[]),
     // Reply Agent settings: who answers (Reply Handoff Mode). All Replies = the client books its own calls.
     at.list(SETTINGS, `{Reply Handoff Mode}='All Replies'`, [RS.wsRec, RS.handoff], 100).catch(() => [] as AirtableRecord[]),
+    db.query(`SELECT client_key, interested_target FROM hq_client_kpi WHERE interested_target IS NOT NULL`)
+      .then((r) => Object.fromEntries(r.rows.map((x) => [String(x.client_key), Number(x.interested_target)])) as Record<string, number>).catch(() => ({} as Record<string, number>)),
   ]);
   // The formulas above already filter; filtered again here so a copy of the rows can never widen them.
   return {
     ...rows, campaigns: rows.campaigns.filter((c) => s(c.fields['Campaign Status']) === 'Active'),
     waiting: waiting.filter((r) => s(r.fields[RA.state]) === 'Needs Approval'), decisions, plans, readAt: new Date().toISOString(),
     overview: overview.map((r) => ({ period: s(r.fields['Date Period']), clientId: s(r.fields['Client ID']), sent: n(r.fields['Emails Sent']) ?? 0, replies: n(r.fields['Unique Replies']) ?? 0, interested: n(r.fields.Interested) ?? 0, meetings: n(r.fields['Meetings Booked']) ?? 0, updatedAt: s(r.fields['Updated At']), contacted: n(r.fields['Total Leads Contacted']) })).filter((r) => r.clientId),
-    feedback, selfReply: replier.filter((r) => s(r.fields[RS.handoff]) === 'All Replies').map((r) => s(r.fields[RS.wsRec])).filter(Boolean),
+    feedback, interestedTargets, selfReply: replier.filter((r) => s(r.fields[RS.handoff]) === 'All Replies').map((r) => s(r.fields[RS.wsRec])).filter(Boolean),
   };
 }
 /** Reply Agent settings fields (Dulcy Reply Agent Settings, the same IDs as replier.ts SF). */
@@ -287,13 +297,14 @@ export function buildAll(src: ClientsSource, canSeeMoney: boolean, now = new Dat
     const start = deal.startDate || startDate;
     const interested30 = r30?.interested ?? c.interested30;
     const base = { active, kpi, meetings30, interested30, sent30: r30 ? r30.sent : null, activeCampaigns: campaigns.length, startDate: start, maxMode, prevMeetings30 };
-    const interestedTarget = selfReply && kpi ? Math.ceil(kpi / targets.selfReplyBookRate) : null;
+    const handTarget = selfReply ? src.interestedTargets?.[key] ?? null : null;
+    const interestedTarget = selfReply ? handTarget ?? (kpi ? Math.ceil(kpi / targets.selfReplyBookRate) : null) : null;
     const hl = free ? freeHealth(interested30, meetings30, active)
       : selfReply ? selfReplyHealth(base, interestedTarget, targets.selfReplyBookRate, now)
         : healthOf(base, now);
     const kpiMode: ClientRow['kpiMode'] = free ? 'none' : selfReply ? 'interested' : dulcy ? 'dulcy' : 'meetings';
     const kpiLine = kpiMode === 'none' ? 'No KPI (free campaigns)'
-      : kpiMode === 'interested' ? (interestedTarget ? `Interested leads: ${interested30} of ${interestedTarget} target` : 'Interested leads: no target (meetings KPI UNKNOWN)')
+      : kpiMode === 'interested' ? (interestedTarget ? `Interested leads: ${interested30} of ${interestedTarget} target` : 'Interested leads: no target (meetings KPI not set)')
         : kpiMode === 'dulcy' ? `Target ${targetText(targets)}`
           : maxMode ? 'No fixed KPI' : kpi ? `KPI ${kpi}/mo` : 'KPI UNKNOWN';
 
@@ -301,7 +312,7 @@ export function buildAll(src: ClientsSource, canSeeMoney: boolean, now = new Dat
       id: main.id, key, name, workspaces: group.map((x) => ({ id: x.id, name: s(x.fields.Name), status: s(x.fields.Status), bisonId: s(x.fields.ID) })),
       active, internal, type, typeSource, startDate: start, endDate: active ? '' : deal.endDate, inactiveReason: active ? '' : s(f['Inactive Reason']),
       health: hl.health, healthLabel: internal && hl.health === 'unknown' ? internalLabel(name) : HEALTH_LABEL[hl.health], light: LIGHT[hl.health], insight: hl.insight, pace: hl.pace,
-      kpi, kpiSource, meetings30, kpiMode, kpiLine, interestedTarget, selfReply, results, dealType: internal ? 'unknown' : deal.type, dealLabel: internal ? internalLabel(name) : DEAL_LABEL[deal.type],
+      kpi, kpiSource, meetings30, kpiMode, kpiLine, interestedTarget, selfReply, kpiCalc: kpiCalc({ kpiMode, kpi, kpiSource }, targets.selfReplyBookRate, handTarget), results, card: cardKpis(r30, meetings30, interested30), dealType: internal ? 'unknown' : deal.type, dealLabel: internal ? internalLabel(name) : DEAL_LABEL[deal.type],
       interested7: c.interested7, interestedPrev7: c.interestedPrev7, interested30: c.interested30, booked7: c.booked7, bookedPrev7: c.bookedPrev7, booked30: c.booked30,
       waitingApproval, seanWaiting, campaigns, note: hl.insight ? [hl.insight.problem] : [],
     };
@@ -379,7 +390,8 @@ export async function companyFinances(at: HqAirtable, db: Db, finance: FinanceDe
   const now = new Date();
   const month = await keepMonth(db, fin.sheet, now).catch(() => monthOf(now));
   const history: MonthRecord[] = await keptMonths(db, month).catch(() => []);
-  return financesView(fin, summarize(rows, true, src.readAt).mrr ?? 0, { canWriteSheet, month, history });
+  const notes = await readExpenseNotes(db).catch(() => new Map());
+  return financesView(fin, summarize(rows, true, src.readAt).mrr ?? 0, { canWriteSheet, month, history, notes });
 }
 
 /** GET /clients/finance (owner only, checked in the route): Xero + P/L sheet money. */
@@ -430,12 +442,13 @@ export function feedbackFor(rows: AirtableRecord[], bisonIds: string[]): CallFee
 }
 
 /** Onboarding answers, whitelisted (members never get the money answers). Pure. */
-export function onboardingOut(fields: Record<string, unknown> | null, canSeeMoney: boolean): { label: string; text: string }[] {
+export function onboardingOut(fields: Record<string, unknown> | null, canSeeMoney: boolean): { label: string; question: string; section: OnboardingSection; text: string }[] {
   if (!fields) return [];
   return ONBOARDING_FIELDS.filter((x) => canSeeMoney || !x.owner).map((x) => {
     const v = fields[x.id];
     const t = Array.isArray(v) ? v.map((y) => s(y)).filter(Boolean).join(', ') : s(v);
-    return { label: x.label, text: x.id === 'fldXzgvvLUGoErYsi' ? t.slice(0, 10) : t.slice(0, 600) };
+    // The whole answer (the page folds the section away; it no longer cuts answers to three lines).
+    return { label: x.label, question: x.question, section: x.section, text: x.id === 'fldXzgvvLUGoErYsi' ? t.slice(0, 10) : t.slice(0, 3000) };
   }).filter((x) => x.text);
 }
 

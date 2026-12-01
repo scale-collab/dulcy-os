@@ -14,22 +14,26 @@ import { field } from './Users';
 export const cents = (x: number | null | undefined) => (x === null || x === undefined ? '–' : `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 export const GROUP_LABEL: Record<CostGroup, string> = { client: 'Client operations', business: 'Business operations', personal: 'Personal' };
 
-export function ExpenseList({ block, lines, canEdit, sheetUrl, onChanged }: {
+export function ExpenseList({ block, lines, canEdit, sheetUrl, onChanged, group }: {
   block: 'personal' | 'company'; lines: ExpenseLine[]; canEdit: boolean; sheetUrl: string;
   /** Rereads the page; the form stays open (Saving…) until it is done. */
   onChanged: () => Promise<unknown> | void;
+  /** A company list of one group (Client operations / Business operations): a new line goes in it. */
+  group?: 'client' | 'business';
 }) {
   const [editing, setEditing] = useState<number | 'new' | null>(null);
   return (
     <Card className="p-0">
       <ul className="divide-y divide-line">
         {lines.map((l, i) => {
-          const sub = l.aside !== null ? 'coming up: not paying yet' : block === 'company' && l.group ? [GROUP_LABEL[l.group], l.note].filter(Boolean).join(' · ') : l.note;
+          // 2026-12-01: no group or sheet note squeezed after a dot ("Framer · $600/yr"): the note is its own field below.
+          const sub = l.aside !== null ? 'coming up: not paying yet' : '';
           return (
             <li key={`${l.row ?? i}-${l.name}`} className="px-4 py-2.5 text-sm sm:px-5">
               {editing === l.row && l.row ? (
-                <LineForm block={block} line={l} onSaved={onChanged} onDone={() => setEditing(null)} />
+                <LineForm block={block} line={l} group={group} onSaved={onChanged} onDone={() => setEditing(null)} />
               ) : (
+                <>
                 <div className="flex items-center justify-between gap-3">
                   <span className="min-w-0 flex-1"><span className="block break-words text-fg-2 sm:truncate">{l.name}</span>{sub && <span className="block truncate text-xs text-muted">{sub}</span>}</span>
                   <span className={cx('tabular shrink-0', l.amount === null ? 'text-muted' : 'font-semibold text-fg')}>{cents(l.amount ?? l.aside)}</span>
@@ -37,6 +41,8 @@ export function ExpenseList({ block, lines, canEdit, sheetUrl, onChanged }: {
                     <button onClick={() => setEditing(l.row!)} aria-label={`Edit ${l.name}`} title="Edit" className="-my-1 grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-hover hover:text-fg"><Icon name="pen" size={15} /></button>
                   )}
                 </div>
+                <LineNote block={block} line={l} onSaved={onChanged} />
+                </>
               )}
             </li>
           );
@@ -44,18 +50,47 @@ export function ExpenseList({ block, lines, canEdit, sheetUrl, onChanged }: {
         {!lines.length && <li className="px-5 py-3 text-sm text-muted">No lines yet.</li>}
       </ul>
       <div className="border-t border-line px-4 py-2.5 sm:px-5">
-        {editing === 'new' ? <LineForm block={block} onSaved={onChanged} onDone={() => setEditing(null)} />
-          : canEdit ? <button onClick={() => setEditing('new')} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent-ink"><Icon name="plus" size={15} />Add a {block === 'personal' ? 'personal expense' : 'company cost'}</button>
+        {editing === 'new' ? <LineForm block={block} group={group} onSaved={onChanged} onDone={() => setEditing(null)} />
+          : canEdit ? <button onClick={() => setEditing('new')} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-accent-ink"><Icon name="plus" size={15} />Add a {block === 'personal' ? 'personal expense' : group ? `${GROUP_LABEL[group].toLowerCase()} cost` : 'company cost'}</button>
             : <span className="text-xs text-muted">Editing is not set up on this server{sheetUrl ? <>: <ExtLink href={sheetUrl}>open the list</ExtLink></> : null}.</span>}
       </div>
     </Card>
   );
 }
 
-function LineForm({ block, line, onSaved, onDone }: { block: 'personal' | 'company'; line?: ExpenseLine; onSaved: () => Promise<unknown> | void; onDone: () => void }) {
+/** The line's note (2026-12-01): Alex types "$600 a year, renews 3/1"; kept in HQ, never in the sheet or the books. */
+function LineNote({ block, line, onSaved }: { block: 'personal' | 'company'; line: ExpenseLine; onSaved: () => Promise<unknown> | void }) {
+  const cur = line.noteText ?? line.note ?? '';
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(cur);
+  const [busy, setBusy] = useState(false);
+  const save = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      await api('/finances/expense-note', { body: { block, name: line.name, note: text } });
+      try { await onSaved(); } catch { /* the page shows its own error */ }
+      setOpen(false);
+    } catch (err) { showToast({ tone: 'bad', text: (err as Error).message }); }
+    setBusy(false);
+  };
+  if (open) return (
+    <form onSubmit={save} className="mt-2 space-y-2">
+      <label className="block text-xs font-medium text-muted">Notes<textarea className={cx(field, 'mt-1 min-h-20 py-2 text-sm leading-snug')} value={text} onChange={(e) => setText(e.target.value)} maxLength={500} autoFocus placeholder="e.g. $600 a year, renews 3/1" /></label>
+      <div className="flex gap-2"><Button type="submit" tone="primary" disabled={busy}>{busy ? 'Saving…' : 'Save note'}</Button><Button onClick={() => { setText(cur); setOpen(false); }} disabled={busy}>Cancel</Button></div>
+    </form>
+  );
+  return (
+    <button type="button" onClick={() => { setText(cur); setOpen(true); }} className="mt-1 flex w-full items-start gap-1.5 rounded-lg text-left text-xs text-muted hover:text-fg-2">
+      <Icon name="pen" size={12} className="mt-0.5 shrink-0" />
+      {cur ? <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="font-medium text-fg-2">Notes:</span> {cur}{line.noteBy === 'Ledger' ? ' (Ledger)' : ''}</span> : <span>Add a note</span>}
+    </button>
+  );
+}
+
+function LineForm({ block, line, group: fixed, onSaved, onDone }: { block: 'personal' | 'company'; line?: ExpenseLine; group?: 'client' | 'business'; onSaved: () => Promise<unknown> | void; onDone: () => void }) {
   const [name, setName] = useState(line?.name ?? '');
   const [amount, setAmount] = useState(line?.amount !== null && line?.amount !== undefined ? String(line.amount) : '');
-  const [group, setGroup] = useState<'client' | 'business'>(line?.group === 'client' ? 'client' : 'business');
+  const [group, setGroup] = useState<'client' | 'business'>(line?.group === 'client' || (!line && fixed === 'client') ? 'client' : 'business');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const save = async (e: FormEvent) => {

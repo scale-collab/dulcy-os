@@ -24,6 +24,7 @@ import { gmailMailbox } from './gmail.js';
 import { gmailWatch, type GmailWatchDeps } from './gmailWatch.js';
 import { slackClientWatch, type SlackWatchDeps } from './slackWatch.js';
 import { LEDGER_WATCH, ledgerMoneyWatch, type MoneyReader } from './ledgerWatch.js';
+import { LEDGER_ESTIMATES, defaultEstimateDeps, ledgerEstimates, type EstimateDeps } from './ledgerEstimates.js';
 import type { HqAirtable } from './decisions.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { registerLoop, unregisterLoop } from '../instant/kick.js';
@@ -112,7 +113,7 @@ export async function closeInboundWatch(db: Db, cfg: Config, deps: InboundDeps =
       catch { note = 'No draft: the model did not answer; ask me here and I\'ll write one.'; }
     }
     const posted = await agentMessageSafe(db, 'Cole', inboundMessage(o, a, text, note), {
-      kind: 'needs_you', push: 'client', link: 'sales', thread: 'new', title: pushText(`${o.contactName || o.leadName}: ${inboundVerb(a)}`, 80), dedupeKey: `close-in:${a.id}`,
+      kind: 'needs_you', push: 'client', link: 'sales', dedupeKey: `close-in:${a.id}`,
     }, now);
     if (posted.length) out.messages++;
   }
@@ -124,6 +125,8 @@ export interface AgentWatchDeps extends InboundDeps {
   gmail?: GmailWatchDeps;
   slack?: SlackWatchDeps;
   ledger?: { reader?: MoneyReader | null };
+  /** Ledger's estimate upkeep (tests pass fakes); null = off. */
+  ledgerEstimates?: EstimateDeps | null;
   payroll?: import('./payroll.js').PayrollWatchDeps;
   at?: HqAirtable | null;
   /** Cole's no-show watch fakes (tests). */
@@ -170,6 +173,12 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   if (at && (await watchDue(db, 'ledger-task-watch', LEDGER_TASKS_EVERY_MS, now))) {
     try { const { ledgerTaskWatch } = await import('./myTasks.js'); ran.push(`ledger-tasks:${await ledgerTaskWatch(db, at, now)}`); }
     catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'ledger task watch failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
+  }
+  // Ledger keeps the estimates current (2026-12-01): a client gone Inactive comes off the inbox estimate, once an hour.
+  const est = deps.ledgerEstimates !== undefined ? deps.ledgerEstimates : at && cfg.ledgerOn ? defaultEstimateDeps(at, db, cfg) : null;
+  if (est && (await watchDue(db, 'ledger-estimates', LEDGER_ESTIMATES.everyMs, now))) {
+    try { const r = await ledgerEstimates(db, est, now); ran.push(`ledger-estimates:${r.drops}`); }
+    catch (e) { warn('ledger estimates failed', e); }
   }
   // Cole: no-show watch (2026-12-01), every 15 minutes, from HQ Sales' own cached read (hq/noShowWatch.ts).
   if (at && cfg.coleNoShowOn && (await watchDue(db, 'cole-noshow-watch', NOSHOW_EVERY_MS, now))) {

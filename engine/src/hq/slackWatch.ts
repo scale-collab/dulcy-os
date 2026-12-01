@@ -269,7 +269,7 @@ export async function slackClientWatch(db: Db, cfg: Config, deps: SlackWatchDeps
       const imp = slackImportance({ category, lastDulcyAt, now: now.getTime() });
       if (!imp.post) { out.quiet++; out.reasons.push(`${c.client}: ${imp.why}`); continue; }
       const posted = await agentMessageSafe(db, 'Atlas', `${slackWatchMessage({ c, who, text: m.text, j: { category, said: [], needs: '', reply: '', confident: true, unknown: [] }, canPost: false, inThread })}\n\n(No draft: the chat model is off on the server.)`, {
-        kind: 'needs_you', push: 'client', thread: 'new', threadKey: `slack:${cand.channel}:${m.threadTs ?? m.ts}`, link: `clients/${c.wsRec}`, title: pushText(`${c.client}: ${m.text}`, 80), dedupeKey: `slack-in:${cand.channel}:${m.ts}`,
+        kind: 'needs_you', push: 'client', link: `clients/${c.wsRec}`, dedupeKey: `slack-in:${cand.channel}:${m.ts}`,
       }, now);
       if (posted.length) out.messages++;
       continue;
@@ -289,7 +289,7 @@ export async function slackClientWatch(db: Db, cfg: Config, deps: SlackWatchDeps
     if (!imp.post) { out.quiet++; out.reasons.push(`${c.client}: ${imp.why}`); continue; }
     const canPost = !!cfg.slackBotToken;
     const posted = await agentMessageSafe(db, 'Atlas', slackWatchMessage({ c, who, text: m.text, j, canPost, inThread }), {
-      kind: 'needs_you', push: 'client', thread: 'new', threadKey: `slack:${cand.channel}:${m.threadTs ?? m.ts}`, link: `clients/${c.wsRec}`,
+      kind: 'needs_you', push: 'client', link: `clients/${c.wsRec}`,
       title: pushText(`${c.client}: ${j.said[0] ?? m.text}`, 80), dedupeKey: `slack-in:${cand.channel}:${m.ts}`,
       ...(j.reply && canPost ? { send: { channel: 'slack' as const, payload: { to: `${c.client} Slack channel`, subject: '', body: j.reply, channel: cand.channel, client: c.client, threadTs: m.threadTs ?? m.ts } } } : {}),
     }, now);

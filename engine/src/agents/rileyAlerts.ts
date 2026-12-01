@@ -31,8 +31,10 @@ export const RILEY_WATCH = {
 const NEEDS_ALEX = /\b(401|402|403|unauthori[sz]ed|forbidden|credentials?|invalid (api )?key|api key|access token|token (has )?expired|expired token|oauth|re-?auth\w*|reconnect|permission|access denied|insufficient (credits|funds|balance)|out of credits|quota|billing|payment required|subscription)\b/i;
 export const needsAlex = (error: string) => NEEDS_ALEX.test(String(error ?? ''));
 
-/** The workflow of an n8n problem: "Workflow › Node" → "Workflow". Pure. */
-export const workflowOf = (f: Pick<Found, 'where'>) => String(f.where ?? '').split(' › ')[0].trim() || 'n8n (name not sent)';
+/** An n8n workflow id ('y1_4MabcdEFG…'): letters, digits, _ and -, 10+ characters, no space. Pure. */
+export const looksLikeWorkflowId = (x: string) => /^[A-Za-z0-9_-]{10,}$/.test(String(x ?? '').trim()) && /\d/.test(String(x));
+/** The workflow of an n8n problem: "Workflow › Node" → "Workflow"; a bare id is never shown as the name (2026-12-01). Pure. */
+export const workflowOf = (f: Pick<Found, 'where'>) => { const w = String(f.where ?? '').split(' › ')[0].trim(); return !w ? 'n8n (name not sent)' : looksLikeWorkflowId(w) ? `an n8n automation (name not read; id ${w})` : w; };
 
 /** The first sentence of the error, cleaned (emails masked, keys redacted), at most 140 characters. Pure. */
 export function shortCause(error: string): string {
@@ -41,7 +43,7 @@ export function shortCause(error: string): string {
   return (first.length > 140 ? `${first.slice(0, 139).trimEnd()}…` : first) || 'error (no message)';
 }
 
-export interface ErrorGroup { key: string; workflow: string; cause: string; needsAlex: boolean; runs: number; at: string; executions: string[] }
+export interface ErrorGroup { key: string; workflow: string; cause: string; needsAlex: boolean; runs: number; at: string; executions: string[]; workflowId?: string }
 /** The n8n problems of one collect, grouped by workflow + error text (oldest first). Pure. */
 export function groupN8n(found: Found[]): ErrorGroup[] {
   const m = new Map<string, ErrorGroup>();
@@ -49,7 +51,7 @@ export function groupN8n(found: Found[]): ErrorGroup[] {
     if (f.source !== 'n8n') continue;
     const wf = workflowOf(f);
     const key = signature('n8n', wf, f.error);
-    const g = m.get(key) ?? { key, workflow: wf, cause: shortCause(f.error), needsAlex: needsAlex(f.error), runs: 0, at: f.at, executions: [] };
+    const g = m.get(key) ?? { key, workflow: wf, cause: shortCause(f.error), needsAlex: needsAlex(f.error), runs: 0, at: f.at, executions: [], workflowId: String(f.details.workflowId ?? '') || undefined };
     g.runs++;
     if (f.at > g.at) g.at = f.at;
     for (const x of (f.details.executionIds as string[] | undefined) ?? []) if (!g.executions.includes(String(x))) g.executions.push(String(x));
@@ -59,13 +61,17 @@ export function groupN8n(found: Found[]): ErrorGroup[] {
 }
 
 /** Riley's chat line for one new error group. Pure. */
-export function alertText(g: Pick<ErrorGroup, 'workflow' | 'cause' | 'needsAlex' | 'runs'>, back = false): string {
-  const head = `n8n: **${g.workflow}** failed: ${g.cause}.`;
+export function alertText(g: Pick<ErrorGroup, 'workflow' | 'cause' | 'needsAlex' | 'runs'> & Partial<Pick<ErrorGroup, 'workflowId' | 'executions'>>, back = false): string {
+  // The automation's name in the line; its id only in the details at the end (Alex 2026-12-01).
+  const name = g.workflow.replace(/\s*\(name not read; id [^)]*\)$/, ' (name not read)');
+  const head = `n8n: **${name}** failed: ${g.cause}.`;
   const runs = g.runs > 1 ? ` (${g.runs} runs)` : '';
   const again = back ? ' It came back after a quiet day.' : '';
+  const idOf = g.workflowId || /id ([A-Za-z0-9_-]+)\)$/.exec(g.workflow)?.[1] || '';
+  const details = idOf || g.executions?.length ? `\n\nDetails: ${[idOf ? `workflow id ${idOf}` : '', g.executions?.length ? `run ${g.executions.slice(0, 3).join(', ')}` : ''].filter(Boolean).join(' · ')}` : '';
   return g.needsAlex
-    ? `${head}${runs}${again}\n\n**Needs you:** this is a login, key or quota problem, and I never change n8n logins. Reconnect or top it up in n8n, then tell me here and I'll check the next run.`
-    : `${head}${runs}${again} I'm on it: I'll find the cause and put the fix in Decisions → Fixes for your OK.`;
+    ? `${head}${runs}${again}\n\n**Needs you:** this is a login, key or quota problem, and I never change n8n logins. Reconnect or top it up in n8n, then tell me here and I'll check the next run.${details}`
+    : `${head}${runs}${again} I'm on it: I'll find the cause and put the fix in Decisions → Fixes for your OK.${details}`;
 }
 
 /**

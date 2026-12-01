@@ -222,6 +222,10 @@ export interface Client {
   kpi: number | null; kpiSource: string; meetings30: number; results: ClientResults | null; dealType: DealType; dealLabel: string;
   /** 2026-12-01: what the client is judged on, and the one line to show ("Interested leads: 12 of 50 target", "Target 30–40"). */
   kpiMode?: 'meetings' | 'interested' | 'dulcy' | 'none'; kpiLine?: string; interestedTarget?: number | null; selfReply?: boolean;
+  /** How the target is worked out, set by hand or computed (2026-12-01). */
+  kpiCalc?: KpiCalc;
+  /** The card's numbers, every one over the last 30 days (2026-12-01). */
+  card?: CardKpis;
   interested7: number; interestedPrev7: number; interested30: number; booked7: number; bookedPrev7: number; booked30: number;
   waitingApproval: number; seanWaiting: number; campaigns: ClientCampaign[]; note: string[]; money?: ClientMoney;
 }
@@ -522,11 +526,17 @@ export interface ClientResults {
   emailsPerMeeting: number | null; emailsPerPositive: number | null; interestedToBooked: number | null; stale: boolean;
 }
 export interface ClientFeedback { calls: number; qualified: number; unqualified: number; noShow: number; rated: number; avgStars: number | null; recent: { status: string; stars: number | null; notes: string; when: string }[] }
+export interface KpiCalc {
+  mode: 'meetings' | 'interested' | 'dulcy' | 'none'; meetings: number | null; meetingsFrom: 'hand' | 'onboarding' | 'internal' | 'target' | 'none';
+  interested: number | null; interestedFrom: 'computed' | 'hand' | 'none'; computedInterested: number | null; bookRate: number; line: string;
+}
+export interface CardKpis { window: '30'; sent: number | null; interested: number; meetings: number; emailsPerMeeting: number | null; bookRate: number | null; bookRateNote: string }
+export interface ClientNotes { key: string; text: string; source: 'atlas' | 'owner'; atlasText: string; atlasAt: string | null; editedBy: string; updatedAt: string | null }
 export interface ClientDetailResults {
   windows: ClientResults[]; feedback: ClientFeedback;
   /** total and roi only for the owner. */
   deals: { count: number; total?: number; roi?: number | null; list: { lead: string; value?: number | null; date: string; type: string; why: string }[] };
-  onboarding: { linked: boolean; answers: { label: string; text: string }[] };
+  onboarding: { linked: boolean; answers: { label: string; question?: string; section?: string; text: string }[] };
 }
 export type ClientPeriod = 'this-month' | 'last-month' | '3m' | '6m' | '12m' | 'this-year';
 export interface ClientRangeNumbers { label: string; from: string; to: string; newClients: number; lost: number; net: number; activeAtStart: number; churnRate: number | null; newNames: string[]; lostNames: string[] }
@@ -543,8 +553,8 @@ export interface ClientFinance {
 /* ---------- Round 4 (2026-11-28): custom range results, profit per client, Finances ---------- */
 export interface CustomRange { from: string; to: string }
 export interface ClientCustomResults { from: string; to: string; label: string; rows: { id: string; key: string; name: string; results: ClientResults | null; note: string }[]; errors: string[]; readAt: string }
-export interface ProfitCost { label: string; amount: number | null; note: string }
-export interface ClientProfit { id: string; key: string; name: string; months: number; revenue: number | null; revenueNote: string; costs: ProfitCost[]; knownCosts: number; profit: number | null; unknown: string[] }
+export interface ProfitCost { label: string; amount: number | null; note: string; explain?: string }
+export interface ClientProfit { id: string; key: string; name: string; months: number; periodWords?: string; revenue: number | null; revenueNote: string; revenueExplain?: string; costs: ProfitCost[]; knownCosts: number; profit: number | null; profitExplain?: string; unknown: string[] }
 /** Owner only (members get 403). */
 export interface ClientProfitView {
   period: ClientPeriod | 'custom'; range: { from: string; to: string; label: string }; clients: ClientProfit[];
@@ -565,7 +575,7 @@ export interface FinanceInvoiceDetail {
 }
 /** One expense line; row = where it is kept (Round 6: edited in place from HQ). Round 9: the name has no M / C / P mark; group = which part of the month it counts in. */
 export type CostGroup = 'client' | 'business' | 'personal';
-export interface ExpenseLine { name: string; amount: number | null; note: string; aside: number | null; row?: number; group?: CostGroup }
+export interface ExpenseLine { name: string; amount: number | null; note: string; aside: number | null; row?: number; group?: CostGroup; noteText?: string; noteBy?: string }
 export interface PersonalExpenses {
   lines: ExpenseLine[];
   total: number; totalFrom: 'sheet' | 'sum'; asideTotal: number; paidWith: { name: string; amount: number }[]; totalRow?: number | null;
@@ -931,7 +941,7 @@ export interface PricingModel {
 }
 export interface CloseFieldChange { field: 'confidence' | 'value' | 'value_period'; from: string; to: string }
 export interface CloseUpdateRow { id: number; recordingId: string; leadId: string; oppId: string; prospect: string; status: 'updated' | 'planned' | 'unchanged' | 'no_lead' | 'no_opportunity' | 'failed'; changes: CloseFieldChange[]; note: string; applied: boolean; created: string; closeUrl: string }
-export interface AgentExchange { id: string; kind: 'ask' | 'handoff'; from: string; to: string; title: string; preview: string; at: string; messages: number; threadId?: number; parentId?: number | null; taskId?: number; status?: string }
+export interface AgentExchange { id: string; kind: 'ask' | 'handoff'; from: string; to: string; title: string; preview: string; at: string; messages: number; threadId?: number; parentId?: number | null; taskId?: number; status?: string; agents?: string[] }
 export interface AgentExchangeDetail { exchange: AgentExchange; messages: { author: string; role: 'question' | 'answer' | 'note'; text: string; at: string }[]; parent: { id: number; agent: string; title: string } | null }
 
 /** Team → Connections (GET /team/connections): each webhook source and whether its events reach the agents. No secrets. */
