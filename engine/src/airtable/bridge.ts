@@ -118,6 +118,8 @@ export const ACTIONS: Record<string, string> = {
   'Run Enrichment': 'leadlist.enrich',
   'Build Campaign': 'campaign.build',
   'Restart Companies': 'leadlist.restart',
+  // HQ task #372: start only the contacts over (companies and their approval kept).
+  'Restart Contacts': 'leadlist.restartcontacts',
   'Skip Enrichment': 'leadlist.skipenrich',
   // 2026-11-30: LeadMagic Mobile Finder for the Final tabs' people (leadlist/phones.ts). HQ's "Get phone numbers".
   'Get Phone Numbers': 'leadlist.phones',
@@ -252,6 +254,7 @@ export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord
     case 'leadlist.refit':
       return { filters: filters(), ...who };
     case 'leadlist.restart':
+    case 'leadlist.restartcontacts':
       return { name: text(r[F.name]) || undefined };
     case 'leadlist.skipenrich':
       return { finalDirect: num(r[F.finalDirect]) ?? 0, finalGeneric: num(r[F.finalGeneric]) ?? 0 };
@@ -356,6 +359,7 @@ export function resultFields(kind: string, res: any): Record<string, unknown> {
     case 'leadlist.enrichprompt':
     case 'leadlist.enrich':
     case 'leadlist.restart':
+    case 'leadlist.restartcontacts':
     case 'leadlist.skipenrich':
       return { ...(res.airtableFields ?? {}) };
     case 'leadlist.sample': {
