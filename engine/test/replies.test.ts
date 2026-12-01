@@ -11,7 +11,7 @@ import { repliesTick, workspaceCopies, toHtml } from '../src/agents/replies.js';
 import { decisionsTick } from '../src/decisions/loop.js';
 import { EMAILS, EF, RA, SETTINGS, REPLY_LEARNING } from '../src/agents/emailsFields.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -28,7 +28,7 @@ const slack = {
 const at = () => createAirtableClient({ apiKey: 'at', baseId: 'appxqINt5XKw7a76A', baseUrl: atUrl });
 function cfg(over: Partial<Config> = {}): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
-    emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, slackBotToken: 'xoxb-test', slackBaseUrl: slackUrl,
+    emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, slackBotToken: 'xoxb-test', slackBaseUrl: slackUrl,
     dryRun: false, liveStages: ['reply.send'], replySenderOn: true, ...over };
 }
 const name = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as any).name : v);

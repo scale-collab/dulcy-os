@@ -36,7 +36,7 @@ import type { HqAirtable } from '../hq/decisions.js';
 import { PermanentError } from '../errors.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { createCloseClient } from '../providers/close.js';
-import { bisonFor } from '../providers/emailbison.js';
+import { bisonFor, createBisonClient } from '../providers/emailbison.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { val } from './emailsFields.js';
 import { logActivity } from '../activity.js';
@@ -681,8 +681,10 @@ function depsFor(ctx: Parameters<Stage>[0]): OnboardDeps {
   return {
     db: ctx.db, cfg, at, dryRun: ctx.dryRun, jobId: ctx.job.id,
     close: createCloseClient(cfg.closeApiKey),
-    bisonSenders: hasBison ? (teamId) => bisonFor(cfg, key, teamId).workspaceSenders() : undefined,
-    bisonWorkspaces: hasBison ? () => (wsCache ??= bisonFor(cfg, key).listWorkspaces()) : undefined,
+    // Each workspace with its own key (env or Airtable); none = "no own EmailBison key ... run bison-keys-sync". Never switched.
+    bisonSenders: async (teamId) => bisonFor(cfg, key, teamId).workspaceSenders(),
+    // The admin key only lists workspaces (GET /api/workspaces: no switch).
+    bisonWorkspaces: hasBison ? () => (wsCache ??= createBisonClient({ apiKey: cfg.emailBisonKeys[key], baseUrl: cfg.emailBisonBaseUrl }).listWorkspaces()) : undefined,
   };
 }
 

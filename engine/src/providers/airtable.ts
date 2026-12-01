@@ -3,6 +3,10 @@
 // (returnFieldsByFieldId), so renaming a field in Airtable never breaks the engine.
 // Every read names its fields: the engine never pulls a whole record, so key fields in
 // other tables (EmailBison API, passwords) are never read.
+// One exception (Alex 2026-12-01): Workspace IDs → "EmailBison API" (a workspace's own EmailBison key) is read by
+// exactly one runtime function, workspaceBisonKey(teamId): that one field of that one workspace, when the server has
+// no EMAILBISON_KEY_WS<ID> (new clients from onboarding work without bison-keys-sync). The hand-run bison-keys-sync
+// command reads it through bisonKeysForSync(). Every other read refuses that field and strips it from any answer.
 import { PermanentError, RetryableError } from '../errors.js';
 
 export interface AirtableOptions { apiKey?: string; baseId: string; baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch; minGapMs?: number }
@@ -24,6 +28,16 @@ async function paced(key: string, gapMs: number): Promise<void> {
   const at = Math.max(now, nextSlot.get(key) ?? 0);
   nextSlot.set(key, at + gapMs);
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
+/** Workspace IDs table and its "EmailBison API" field (a secret: a workspace's own EmailBison key). */
+export const BISON_KEY_TABLE = 'tblcjRBGJEWh5KgOt';
+export const BISON_KEY_FIELD = 'fld6bFQolVFg4Ub3N';
+const BISON_KEY_NAME = /^\s*emailbison\s*api\s*$/i;
+const isBisonKeyField = (f: string) => f === BISON_KEY_FIELD || BISON_KEY_NAME.test(f);
+/** Remove the key field from an answer (by ID and by name): a read with no field list returns every field. */
+function stripBisonKey(fields: Record<string, unknown>): Record<string, unknown> {
+  for (const k of Object.keys(fields)) if (isBisonKeyField(k)) delete fields[k];
+  return fields;
 }
 export interface AirtableRecord { id: string; fields: Record<string, unknown>; createdTime?: string }
 
@@ -54,22 +68,46 @@ export function createAirtableClient(o: AirtableOptions) {
     try { return text ? JSON.parse(text) : {}; } catch { throw new RetryableError('Airtable: answer was not JSON'); }
   }
 
+  async function rawList(tableId: string, formula: string, fieldIds: string[], maxRecords: number, opts: { byName?: boolean; sortField?: string; sortDesc?: boolean }): Promise<AirtableRecord[]> {
+    const out: AirtableRecord[] = [];
+    let offset: string | undefined;
+    do {
+      // byName: fields come back keyed by name (for tables whose field IDs we do not keep).
+      const q = new URLSearchParams({ filterByFormula: formula, returnFieldsByFieldId: opts.byName ? 'false' : 'true', pageSize: '100', maxRecords: String(maxRecords) });
+      for (const id of fieldIds) q.append('fields[]', id);
+      if (opts.sortField) { q.set('sort[0][field]', opts.sortField); q.set('sort[0][direction]', opts.sortDesc ? 'desc' : 'asc'); }
+      if (offset) q.set('offset', offset);
+      const r = await call('GET', `/${tableId}?${q}`);
+      out.push(...(r.records ?? []).map((x: any) => ({ id: String(x.id), fields: x.fields ?? {}, ...(x.createdTime ? { createdTime: String(x.createdTime) } : {}) })));
+      offset = r.offset;
+    } while (offset && out.length < maxRecords);
+    return out;
+  }
+
   return {
-    /** Records matching a formula, only the named fields (all pages). */
+    /** Records matching a formula, only the named fields (all pages). Never the "EmailBison API" key field (refused, and stripped). */
     async list(tableId: string, formula: string, fieldIds: string[], maxRecords = 100, opts: { byName?: boolean; sortField?: string; sortDesc?: boolean } = {}): Promise<AirtableRecord[]> {
-      const out: AirtableRecord[] = [];
-      let offset: string | undefined;
-      do {
-        // byName: fields come back keyed by name (for tables whose field IDs we do not keep).
-        const q = new URLSearchParams({ filterByFormula: formula, returnFieldsByFieldId: opts.byName ? 'false' : 'true', pageSize: '100', maxRecords: String(maxRecords) });
-        for (const id of fieldIds) q.append('fields[]', id);
-        if (opts.sortField) { q.set('sort[0][field]', opts.sortField); q.set('sort[0][direction]', opts.sortDesc ? 'desc' : 'asc'); }
-        if (offset) q.set('offset', offset);
-        const r = await call('GET', `/${tableId}?${q}`);
-        out.push(...(r.records ?? []).map((x: any) => ({ id: String(x.id), fields: x.fields ?? {}, ...(x.createdTime ? { createdTime: String(x.createdTime) } : {}) })));
-        offset = r.offset;
-      } while (offset && out.length < maxRecords);
-      return out;
+      if (fieldIds.some(isBisonKeyField) || formula.includes(BISON_KEY_FIELD) || /\{\s*emailbison\s*api\s*\}/i.test(formula)) {
+        throw new PermanentError('Airtable: the "EmailBison API" field is never read here (a workspace key)');
+      }
+      const rows = await rawList(tableId, formula, fieldIds, maxRecords, opts);
+      for (const r of rows) stripBisonKey(r.fields);
+      return rows;
+    },
+    /**
+     * THE one runtime read of a workspace's own EmailBison key (Alex 2026-12-01): only the "EmailBison API" field, only
+     * of the Active Workspace IDs record whose ID is this workspace. undefined when there is none, or when two records
+     * disagree. The value is returned to the caller only: never logged, quoted in an error or stored.
+     */
+    async workspaceBisonKey(teamId: number): Promise<string | undefined> {
+      if (!(Number.isSafeInteger(teamId) && teamId > 0)) return undefined;
+      const rows = await rawList(BISON_KEY_TABLE, `AND({ID}=${teamId},{Status}='Active')`, [BISON_KEY_FIELD], 2, {});
+      const keys = [...new Set(rows.map((r) => String(r.fields[BISON_KEY_FIELD] ?? '').trim()).filter(Boolean))];
+      return keys.length === 1 ? keys[0] : undefined;
+    },
+    /** For the hand-run `cli.js bison-keys-sync` command only: Workspace IDs rows with these fields, the key field included. */
+    async bisonKeysForSync(formula: string, fieldIds: string[], maxRecords = 300): Promise<AirtableRecord[]> {
+      return rawList(BISON_KEY_TABLE, formula, fieldIds, maxRecords, {});
     },
     /** One record, only the named fields (a list call by RECORD_ID, so no other field is read). */
     async get(tableId: string, recordId: string, fieldIds: string[]): Promise<AirtableRecord | null> {

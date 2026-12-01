@@ -350,7 +350,7 @@ async function main() {
       const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
       const envFile = args.find((a) => a.startsWith('--env-file='))?.slice('--env-file='.length) || process.env[ENV_FILE_VAR] || DEFAULT_ENV_FILE;
       process.exitCode = await bisonKeysSync(
-        { at, engineKeys: cfg.emailBisonKeys, out: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), stdoutIsTTY: !!process.stdout.isTTY },
+        { at: { list: (_t, f, fields, max) => at.bisonKeysForSync(f, fields, max) }, engineKeys: cfg.emailBisonKeys, out: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), stdoutIsTTY: !!process.stdout.isTTY },
         { yes: args.includes('--yes'), envFile, forceScript: args.includes('--script') },
       );
     } else if (cmd === 'whereis') {

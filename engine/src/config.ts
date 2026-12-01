@@ -418,7 +418,7 @@ export interface Config {
   airtableBaseId: string;
   airtableBaseUrl: string;
   airtablePollMs: number;
-  /** EmailBison key name (EMAILBISON_KEY_<NAME>) used for Airtable campaign builds; it is switched to the inboxes' workspace on every call. */
+  /** EmailBison key name (EMAILBISON_KEY_<NAME>) used for Airtable campaign builds; with a workspace ID the workspace's own key is used instead (never switched, 2026-12-01). */
   emailBisonBuildWorkspace: string;
   /** Dulcy HQ (the private web app): its host name, the session-cookie key (HQ is off without it),
    *  optional Google sign-in, where the built web files are, and the chat cost guard. */

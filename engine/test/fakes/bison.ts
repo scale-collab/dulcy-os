@@ -51,6 +51,12 @@ export interface FakeBison {
   close(): void;
 }
 
+/** A workspace's own key the fake always accepts for that workspace (EMAILBISON_KEY_WS<ID> in tests). */
+export const fakeOwnKey = (team: number) => `fake-own-key-ws${team}`;
+const FAKE_OWN = /^fake-own-key-ws(\d+)$/;
+/** cfg.emailBisonKeys entries (ws<ID> → own key) for the workspaces tests use. */
+export const fakeOwnKeys = (teams: number[] = [2, 7, 9, 16, 34, 41, 66, 72, 78]) => Object.fromEntries(teams.map((t) => [`ws${t}`, fakeOwnKey(t)]));
+
 export async function startFakeBison(): Promise<FakeBison> {
   const s: FakeBison = {
     url: '', key: 'bison-key', campaigns: [], leadLists: [], customVariables: new Set(['domain']), calls: [],
@@ -61,7 +67,7 @@ export async function startFakeBison(): Promise<FakeBison> {
   const page = (list: unknown[], u: URL) => ({ data: list, meta: { current_page: Number(u.searchParams.get('page') ?? 1), last_page: 1, total: list.length } });
   const server = http.createServer(async (req, res) => {
     const token = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
-    const ownTeam = Object.prototype.hasOwnProperty.call(s.ownKeys, token) ? s.ownKeys[token] : undefined;
+    const ownTeam = Object.prototype.hasOwnProperty.call(s.ownKeys, token) ? s.ownKeys[token] : FAKE_OWN.test(token) ? Number(FAKE_OWN.exec(token)![1]) : undefined;
     if (token !== s.key && ownTeam === undefined) return json(res, 401, { message: 'Unauthenticated.' });
     const u = new URL(req.url ?? '/', 'http://x');
     s.keyed.push(`${ownTeam !== undefined ? `own:${ownTeam}` : `shared:${s.currentTeam}`} ${req.method} ${u.pathname}`);
@@ -70,9 +76,9 @@ export async function startFakeBison(): Promise<FakeBison> {
     const raw = Buffer.concat(chunks);
     const body = () => JSON.parse(raw.toString() || '{}');
     const m = (re: RegExp) => u.pathname.match(re);
-    // A workspace key cannot switch (only the shared admin key can).
-    if (u.pathname === '/api/workspaces/switch-workspace' && ownTeam !== undefined) return json(res, 403, { message: 'This action is unauthorized.' });
-    if (u.pathname === '/api/workspaces/switch-workspace') { s.currentTeam = Number(body().team_id); s.switches++; return json(res, 200, { data: { success: true } }); }
+    // The engine must NEVER switch workspaces (Alex 2026-12-01: a switch moved Alex out of the workspace he was viewing).
+    // Any switch call fails here, loudly, and is counted (tests assert switches === 0).
+    if (u.pathname.includes('switch-workspace')) { s.switches++; return json(res, 500, { message: 'TEST FAKE: switch-workspace must never be called by the engine' }); }
     s.calls.push(`${req.method} ${u.pathname}`);
     const team = ownTeam ?? s.currentTeam;
     const lm = req.method === 'GET' ? decodeURIComponent(u.pathname).match(/^\/api\/leads\/([^/]+@[^/]+)$/) : null;

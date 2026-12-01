@@ -5,7 +5,7 @@
 // List and gateway fixes are proposed only (they change leads, so Atlas prepares them for Alex).
 import type { Stage } from './index.js';
 import { PermanentError, NeedsReviewError } from '../errors.js';
-import { bisonForTeam, canReach } from '../providers/emailbison.js';
+import { bisonForTeam } from '../providers/emailbison.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { diagnose, readBounce, providerOfMx } from '../campaign/bounceDiagnosis.js';
@@ -128,10 +128,9 @@ export async function providersFor(domains: string[]): Promise<Map<string, strin
 }
 import { CAMPAIGNS_TABLE as CAMPAIGNS, SKIP_BOUNCE_PAUSE, campaignRecordsFor } from '../airtable/campaignLookup.js';
 
-/** The workspace's own key when the server has it (no switch), else the shared key switched to it (2026-12-01). */
+/** The workspace's own key (env, or Airtable on the first call); none = noOwnKeyError. Never switched (2026-12-01). */
 function bison(ctx: Parameters<Stage>[0], teamId: number) {
   if (!(teamId > 0)) throw new PermanentError('input.teamId (EmailBison workspace ID) is required');
-  if (!canReach(ctx.cfg, ctx.cfg.bounceCheckKey, teamId)) throw new PermanentError(`no EmailBison key on the server for workspace ${teamId} (EMAILBISON_KEY_WS${teamId}, or the shared EMAILBISON_KEY_${ctx.cfg.bounceCheckKey.toUpperCase()})`);
   return bisonForTeam(ctx.cfg, ctx.cfg.bounceCheckKey, teamId);
 }
 
