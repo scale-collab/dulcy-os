@@ -110,5 +110,25 @@ test('alerts on the agent page: copies merged, newest first; cleanup closes copi
   assert.deepEqual(atlas[1].ids.sort(), ['recA1', 'recA2', 'recA3']);
   assert.equal(agentAlerts(all, 'Ledger').length, 0, 'money tasks stay the person\'s');
   const plan = alertCleanup(all, new Set(['GLOBALMEDIAGROUP LTD', 'TwoTreesPPC']));
-  assert.deepEqual(plan.map((p) => `${p.id}:${p.why.split(' ')[0]}`).sort(), ['recA1:duplicate', 'recA2:duplicate', 'recA4:client', 'recE1:client'].filter((x) => x !== 'recE1:client'));
+  assert.deepEqual(plan.map((p) => `${p.id}:${p.why.split(' ')[0]}`).sort(), ['recA1:duplicate', 'recA2:duplicate', 'recA4:client']);
+});
+
+test('agent tasks cleanup: plan-next for ended campaigns and duplicates close; plans and waiting-on-you stay', async () => {
+  const { cleanupPlan, cleanupReport } = await import('../src/hq/taskCleanup.js');
+  const t = (id: number, agent: string, key: string, title: string, o: Partial<{ client: string; status: string; updated: string }> = {}) => ({ id, agent, key, title, client: o.client ?? '', status: o.status ?? 'open', updated: o.updated ?? `2026-11-${String(10 + id).padStart(2, '0')}T10:00:00Z` });
+  const open = [
+    t(1, 'Atlas', 'plan-next:recLIVE', 'Plan next campaign for GMG', { client: 'GMG' }),
+    t(2, 'Atlas', 'plan-next:recENDED', 'Plan next campaign for Lead Flo', { client: 'Lead Flo' }),
+    t(3, 'Atlas', 'plan:7', 'New campaign for Twenty West', { client: 'Twenty West', status: 'in_progress' }),
+    t(4, 'Atlas', 'plan:8', 'New campaign for Twenty West', { client: 'Twenty West', status: 'in_progress' }),
+    t(5, 'Atlas', 'bounce:66:1', 'Bounce 4.2% on [GMG] Beauty', { client: 'GMG' }),
+    t(6, 'Atlas', 'fixit:Atlas:a', 'Bounce 4.2% on [GMG] Beauty', { client: 'GMG' }),
+    t(7, 'Atlas', 'fixit:Atlas:b', 'Check copy', { status: 'waiting_alex' }),
+    t(8, 'Atlas', 'fixit:Atlas:c', 'Check copy', { status: 'waiting_alex' }),
+  ];
+  const lines = cleanupPlan(open, new Set(['recLIVE']));
+  assert.deepEqual(lines.map((l) => l.id).sort(), [2, 5]);
+  assert.match(lines.find((l) => l.id === 5)!.why, /duplicate of #6/);
+  assert.equal(cleanupPlan(open, null).length, 1, 'campaigns not read: duplicates only');
+  assert.match(cleanupReport(open, lines, false), /Atlas: 8 open/);
 });

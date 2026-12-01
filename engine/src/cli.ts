@@ -185,6 +185,23 @@ async function main() {
       const r = await syncTaskWaits({ db, cfg, at, apply: args.includes('--apply') });
       if (r.apply) { const { settleFires } = await import('./agents/fire.js'); await settleFires(); }
       console.log(taskWaitReport(r));
+    } else if (cmd === 'agent-tasks-cleanup') {
+      // Why an agent has many open tasks, and the duplicates / ended-campaign tasks to close (2026-11-30). --apply closes.
+      const { applyCleanup, cleanupPlan, cleanupReport, openTasks } = await import('./hq/taskCleanup.js');
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      const at = cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null;
+      let live: Set<string> | null = null;
+      if (at) {
+        const { CP } = await import('./agents/campaignPlan.js');
+        const rows = await at.list('tblAVAA6uBPaMj28P', `{Campaign Status}='Active'`, [CP.status, CP.progress], 1000);
+        const prog = (x: unknown) => { const n = Number(Array.isArray(x) ? x[0] : x); return !Number.isFinite(n) ? 0 : n > 1 ? n / 100 : n; };
+        live = new Set(rows.filter((r) => prog(r.fields[CP.progress]) < 1).map((r) => r.id));
+      } else console.log('No AIRTABLE_API_KEY: the ended-campaign rule is skipped (duplicates only).');
+      const open = await openTasks(db);
+      const lines = cleanupPlan(open, live);
+      const apply = args.includes('--apply');
+      if (apply) await applyCleanup(db, lines);
+      console.log(cleanupReport(open, lines, apply));
     } else if (cmd === 'agent-task') {
       // An agent's own task list in HQ (for Claude sessions such as Riley's runbook): open/update, list, close.
       const [sub, ...rest] = args;

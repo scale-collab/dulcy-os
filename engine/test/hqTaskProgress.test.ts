@@ -110,7 +110,12 @@ test('Estimate (pure): ≥ 3 samples of the same kind, else the agent, else a fi
   const onYou = etaView(t({ status: 'waiting_alex', started: new Date(now.getTime() - 3 * HOUR).toISOString() }), stats, now);
   assert.deepEqual([onYou.text, onYou.late], ['Waiting on you (usually ~2 h)', false], 'waiting on Alex is not the agent running late');
   assert.equal(etaView(t({ key: 'bounce:1:2' }), stats, now).basis, 'agent', 'kind under 3: all of the agent\'s tasks');
-  assert.equal(etaView(t({ key: 'bounce:1:2' }), new Map([['Riley|fixit', { n: 2, medianMs: HOUR }], ['Riley|*', { n: 2, medianMs: HOUR }]]), now).text, 'First estimate ~2 h · expected by 2:30 PM ET');
+  assert.equal(etaView(t({ key: 'bounce:1:2' }), new Map([['Riley|fixit', { n: 2, medianMs: HOUR }], ['Riley|*', { n: 2, medianMs: HOUR }]]), now).text, 'About 2 h of work · expected by 2:30 PM ET');
+  // 2026-11-30: a campaign is a couple of hours of work; 3 days of history measured waiting, not work.
+  const camp = etaView(t({ agent: 'Atlas', key: 'plan:9' }), new Map([['Atlas|plan', { n: 6, medianMs: 3 * 24 * HOUR }]]), now);
+  assert.equal(camp.text, 'About 2 h of work · expected by 2:30 PM ET');
+  assert.equal(camp.basis, 'default');
+  assert.equal(etaView(t({ agent: 'Riley', key: 'rest:recA' }), new Map([['Riley|rest', { n: 4, medianMs: 3 * 24 * HOUR }]]), now).basis, 'kind', 'an inbox rest really takes days');
   const wait = etaView(t({ waitingUntil: '2026-12-02T14:00:00.000Z', started: new Date(now.getTime() - 9 * HOUR).toISOString() }), stats, now);
   assert.deepEqual([wait.text, wait.late], ['Waiting until 12/2, 9:00 AM ET', false]);
   assert.deepEqual([etaView(t({ status: 'done', done: new Date(now.getTime() + 50 * MIN).toISOString() }), stats, now).text, etaView(t({ status: 'done', done: new Date(now.getTime() + 50 * MIN).toISOString() }), stats, now).tone], ['Done in 1 h 20 m', 'good']);
@@ -189,7 +194,7 @@ test('Estimate (stored): median of the same kind in ONE query, falls back to the
   assert.equal(by('bounce:1:3').eta.basis, 'agent', 'only 2 bounce tasks: all 5 of Riley\'s');
   assert.equal(by('bounce:1:3').eta.medianMs, 60 * MIN);
   assert.equal(by('rest:recA').eta.basis, 'agent');
-  assert.match(by('plan:3').eta.text, /^First estimate ~5 d/, 'Atlas has only 2 done tasks: the first estimate for a plan');
+  assert.match(by('plan:3').eta.text, /^About 2 h of work/, 'Atlas has only 2 done tasks: the work estimate for a campaign');
   // Past the usual time: flagged, in the warn tone.
   await db.query(`UPDATE hq_agent_tasks SET started_at = now() - interval '4 hours' WHERE source_key='fixit:Riley:now'`);
   const late = (await listAgentTasks(db, { agent: 'Riley' }, now)).find((t) => t.key === 'fixit:Riley:now')!;
