@@ -162,7 +162,7 @@ for (const device of [null, 'iPhone 13']) {
   const head = (await page.locator('header').first().innerText()).trim();
   check(/^Dulcy\b/.test(head) && !head.includes('×') && !/Dulcy\s+with\s+Dulcy/.test(head), `Dulcy's portal header is just "Dulcy" (${head.split('\n')[0]})`);
   // 2026-11-30: no "Not booked yet" wording (booking is not a task): just Book.
-  check(!(await page.getByText('Not booked yet').count()) && await page.getByRole('link', { name: 'Book a call with Alexander', exact: true }).isVisible(), 'no meeting: just "Book" (a call with Alexander)');
+  check(!(await page.getByText('Not booked yet').count()) && await page.getByRole('link', { name: 'Book a strategy call', exact: true }).isVisible(), 'no meeting: just "Book" (a strategy call)');
   check((await page.title()) === 'Dulcy', `the tab title is "Dulcy" (${await page.title()})`);
   await context.close();
 }

@@ -79,7 +79,8 @@ async function open({ device, path = '/hq/portal.html#/home', o = {}, pipeMs = 0
     if (p === '/portal/billing') return ok({ items: BILLS, readAt: new Date().toISOString() });
     if (p === '/portal/onboarding') return ok(ONB);
     if (p === '/portal/campaign/CampKey0000A') return ok(DETAIL);
-    if (p === '/portal/notify-prefs') return ok({ types: ['Interested lead', 'Meeting booked', 'Campaign needs your review / created', 'Campaign status updates', 'Daily summary', 'New task for you', 'New document', 'Weekly report'].map((label, i) => ({ key: `k${i}`, label, sub: '', on: true })), saved: false, updatedAt: null, canChange: true });
+    // 2026-12-01: per login, where each type goes (Text · Email · Slack; the portal always).
+    if (p === '/portal/notify-prefs') return ok({ types: ['Interested lead', 'Meeting booked', 'Campaign needs your review / created', 'Campaign status updates', 'Daily summary', 'New task for you', 'New document', 'Weekly report'].map((label, i) => ({ key: `k${i}`, label, sub: '', channels: { sms: false, email: false, slack: true } })), channels: [{ key: 'sms', label: 'Text', available: false, note: 'Coming soon' }, { key: 'email', label: 'Email', available: true, note: '' }, { key: 'slack', label: 'Slack', available: true, note: 'Your shared channel with us' }], email: 'pat@x.test', saved: false, updatedAt: null, canChange: true });
     if (p === '/portal/notifications') return ok({ items: [], readAt: new Date().toISOString() });
     if (p === '/auth/config') return ok({ google: false, portal: true });
     if (p === '/auth/signup') return ok({ error: 'You already have an account. Sign in (or reset your password).', clash: 'exists', email: 'alex@dulcy.io' }, 0, 409);
@@ -111,7 +112,7 @@ for (const device of [null, 'iPhone 13']) {
     // Meetings with Dulcy: both kinds, each with its own Book.
     const book = page.getByRole('link', { name: 'Book sales training' });
     check(await book.isVisible() && (await book.getAttribute('href')) === TRAIN, `${L}: Sales training not booked → Book (sales-training-with-alexander)`);
-    check(await page.getByText('Call with Alexander').isVisible() && !(await page.getByRole('link', { name: 'Book a call with Alexander', exact: true }).count()) && await page.getByRole('link', { name: 'Book a call with Alexander (another)' }).isVisible(), `${L}: the call with Alexander is booked (Next: its date, Book another)`);
+    check(await page.getByText('Strategy call', { exact: true }).isVisible() && !(await page.getByRole('link', { name: 'Book a strategy call', exact: true }).count()) && await page.getByRole('link', { name: 'Book a strategy call (another)' }).isVisible(), `${L}: the strategy call is booked (Next: its date, Book another)`);
     check(await page.getByText('Next meeting', { exact: true }).isVisible(), `${L}: a booked call of UNKNOWN kind shows as "Next meeting"`);
     check(!(await page.locator('a[href*="outreach-consultation"]').count()), `${L}: the prospect sales-call link is nowhere`);
     const meet = await box(page.getByText('Next meeting with Dulcy'));
@@ -214,13 +215,13 @@ for (const device of [null, 'iPhone 13']) {
     check((await page.getByRole('checkbox', { name: '21-50' }).getAttribute('aria-checked')) === 'true' && (await page.getByRole('checkbox', { name: '1-10' }).getAttribute('aria-checked')) === 'false', `${L}: several choices pick as chips`);
     await context.close();
   }
-  // 5. Notifications: a switch for every client-facing automation.
+  // 5. Notifications: every client-facing automation, each with Text / Email / Slack (2026-12-01).
   {
     const { context, page } = await open({ device, path: '/hq/portal.html#/account/notifications' });
     // 2026-11-30: the settings sit behind the gear (the bell shows only the notifications).
     await page.getByRole('button', { name: 'Notification settings' }).click();
-    await page.getByRole('switch', { name: 'Weekly report' }).waitFor({ timeout: 5000 });
-    check((await page.getByRole('switch').count()) === 8 && await page.getByRole('switch', { name: 'New task for you' }).isVisible(), `${L}: 8 notification switches (task, document, weekly report included)`);
+    await page.getByRole('checkbox', { name: 'Weekly report by Email' }).waitFor({ timeout: 5000 });
+    check((await page.getByRole('checkbox').count()) === 24 && await page.getByRole('checkbox', { name: 'New task for you by Slack' }).isVisible(), `${L}: 8 notification types × Text / Email / Slack (task, document, weekly report included)`);
     await context.close();
   }
 }
