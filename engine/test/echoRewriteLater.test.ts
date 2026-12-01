@@ -86,7 +86,7 @@ test('5a/5b: the follow-up day comes from the message (out of office: the day af
   assert.equal(p.day, '2027-03-01'); assert.equal(p.label, 'Follow-up scheduled Mon, Mar 1 (asked to check back)');
   assert.equal(laterPlan({ type: 'Check Back Later', text: 'Reach out after the new year', now }).day, '2027-01-05');
   assert.equal(laterPlan({ type: 'Check Back Later', text: 'Try me again next quarter', now }).day, '2027-01-05');
-  assert.equal(laterPlan({ type: 'Check Back Later', text: 'Busy, maybe later.', now }).day, '2026-12-31', '30 days when no date is named');
+  assert.equal(laterPlan({ type: 'Check Back Later', text: 'Busy, maybe later.', now }).day, '2026-12-08', '7 days when no date is named (Alex 2026-12-01)');
 });
 
 test('4: the Inbox tag is the reply type again (grey); the five classifications stay in the replier settings', () => {

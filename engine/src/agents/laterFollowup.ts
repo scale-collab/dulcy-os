@@ -91,7 +91,7 @@ export interface LaterPlan { day: string; due: string; why: string; label: strin
 
 /**
  * When the one follow-up goes out. Out of office: the day after the return date (from the message, else Echo's
- * follow_up_on); no date given = 7 days. Check back later: the date they named; none = 30 days. Never in the past,
+ * follow_up_on); no date given = 7 days. Check back later: the date they named; none = 7 days (Alex 2026-12-01). Never in the past,
  * never on a weekend; 9:00 New York. Pure.
  */
 export function laterPlan(o: { type: LaterType; text: string; followUpOn?: string; now?: number }): LaterPlan {
@@ -105,7 +105,7 @@ export function laterPlan(o: { type: LaterType; text: string; followUpOn?: strin
     day = back ? addDays(back, 1) : (fromMessage = false, addDays(today, 7));
   } else {
     const when = explicit[0] || relativeDay(o.text, today) || said;
-    day = when || (fromMessage = false, addDays(today, 30));
+    day = when || (fromMessage = false, addDays(today, 7));
   }
   if (day <= today) day = addDays(today, 1);
   day = weekday(day);
