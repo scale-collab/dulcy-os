@@ -26,3 +26,8 @@ Built 2026-11-17 from the 10 most recent builder alerts (`automations/n8n-workfl
 
 ## Limits
 Snapshots are historical and unverified against live n8n. Lead List Center stages 01, 02 and the lock sub-workflow `JXPiiC2XLCvxCRqzEKk_0` are still missing. Nothing here was changed in live systems.
+
+## Engine: Claude API errors
+| Error text | Where | Meaning | Fix | Status |
+|---|---|---|---|---|
+| "Claude refused the request: 400 … Schema is too complex" | atlas.plan (2026-12-01, System Issue recU84tQ5HR6bExTc) | The structured-output schema has too many optional fields (16 after cb9641d). Not transient: a Retry fails the same way. | Ask Claude for an all-required copy of the schema (`.required()`, empty values allowed) and keep the loose type for stored data. Keep optional fields in any schema sent to Claude at 2 or fewer (test: `engine/test/planAskSchema.test.ts`). | Proven (fix on claude/riley-plan-schema-optional) |
