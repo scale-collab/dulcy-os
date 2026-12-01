@@ -743,7 +743,9 @@ export interface InboxCapR9 { total: number; generic: number; direct: number; le
 /** Round 5: Atlas's take on one campaign (2-3 sentences, rule-based from its numbers, his plan and his newest note). */
 export interface AtlasTakeR5 { lines: string[]; text: string; basis: 'plan' | 'note' | 'numbers'; source: string }
 /** One button: what it does, what it spends, why it is off; comesNext = no engine path yet. */
-export interface ActionR2 { key: string; label: string; section: string; does: string; spends: string; enabled: boolean; why: string; comesNext: boolean; dryRun: boolean; tone: 'primary' | 'quiet' | 'danger'; needsNotes?: boolean }
+export interface ActionR2 { key: string; label: string; section: string; does: string; spends: string; enabled: boolean; why: string; comesNext: boolean; dryRun: boolean; tone: 'primary' | 'quiet' | 'danger'; needsNotes?: boolean; /** A free preview (count + cost) shown before the press. */ preview?: string }
+/** "Get phone numbers" preview (2026-11-30). */
+export interface PhonePreviewR { contacts: number; known: number; knownWithPhone: number; toLookUp: number; perNumber: number; maxCredits: number; text: string }
 export interface PressR2 { ok: true; message: string; dryRun?: boolean; planId?: number }
 /** Round 4: the Airtable Campaign Center's sender states (Available · Sending · Releasing Soon · Reserved Next · Disconnected · Warming). */
 export type BucketR2 = 'available' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';

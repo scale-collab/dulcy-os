@@ -319,7 +319,7 @@ export const scribeCopyStage: Stage = async (ctx) => {
   const siteUrl = (await loadSettings(at, row.ws_rec)).companyUrl;
   const site = siteUrl ? await clientSiteText(siteUrl) : '';
   const clientBlock = [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer and the plan.',
-    ...(docs ? [`# Documents the client shared with us on the portal (client facts; newest first)\n${docs}`] : []),
+    ...(docs ? [`# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}`] : []),
     site ? `# The client's own website, read just now (client facts; cite the page as the source)\n${site}` : `# The client's website: ${siteUrl ? `could not be read (${siteUrl})` : 'no website on file (AI replier settings → Company website)'}`,
     ran ? `# Every script we already ran for THIS client, with results (build on what worked, don't repeat what failed; re-sent copy fatigues)\n${ran}` : '# No past scripts for this client.'].join('\n\n');
   const draft = await ctx.paid({ callKey: `scribe-draft:${row.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',

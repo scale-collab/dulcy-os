@@ -123,6 +123,15 @@ export function createLeadMagicClient(o: LeadMagicOptions) {
     async validateOne(email: string): Promise<any> {
       return call('/v1/people/email-validation', true, { email });
     },
+    /**
+     * Paid: one person's mobile (personal) phone number (LeadMagic Mobile Finder, POST /mobile-finder). LeadMagic's bulk
+     * queue has no mobile product (SDK bulk products: email_finder, email_validation, company_finder, company_funding,
+     * company_search), so a list runs this one call per person, in parallel (leadlist/phones.ts). Give the work email
+     * and/or the LinkedIn URL. Answer as-is (mobile_number, message, credits_consumed).
+     */
+    async findMobile(body: { work_email?: string; profile_url?: string }): Promise<any> {
+      return call('/mobile-finder', true, body);
+    },
     /** Free: job status and counters. */
     async job(id: string): Promise<LmJob> {
       const b0 = await call(`/bulk/jobs/${encodeURIComponent(id)}`, false);

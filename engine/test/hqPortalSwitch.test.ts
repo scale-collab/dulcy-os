@@ -665,5 +665,8 @@ test('documents from the client: upload (sniffed, 20 MB), listed for that client
   // The agents (Atlas's plan, Scribe's copy) read it as client facts, from any record of the client.
   const forAgents = await clientDocsFor(db, cfg(), at as any, A2);
   assert.match(forAgents, /^## Our best customers\.txt \(from the client, \d{4}-\d\d-\d\d\)\nOur best customers are family dentists in Ohio/);
-  assert.equal(await clientDocsFor(db, cfg(), at as any, B1), '');
+  // 2026-11-30: the client's Documents table rows (the old portal's files) are client facts too; never another client's uploads.
+  const forB = await clientDocsFor(db, cfg(), at as any, B1);
+  assert.equal(forB, '## BOLT-DOC (client document)\n');
+  assert.doesNotMatch(forB, /best customers|INTERNAL NOTE tw/);
 });

@@ -115,6 +115,8 @@ export function LeadListPage({ id }: { id: string }) {
               <div key={String(k)} className="rounded-2xl border border-line bg-surface p-4 shadow-card"><div className="text-xs text-muted">{k}</div><div className="tabular mt-1 text-[22px] font-bold leading-none text-fg">{Number(v) ? num(Number(v)) : '–'}</div></div>
             ))}
           </div>
+          {/* 2026-11-30: "Get phone numbers" also here (it lives with Verification): preview first, then the confirmed press. */}
+          <ActionBar actions={d.actions.filter((a) => a.key === 'phones')} what={`${l.name} · ${l.client}`} endpoint={`/campaigns/lists/${id}/action`} onDone={load} />
           <Card className="p-4 text-sm text-fg-2">
             <Row k="Contacts found by">{l.source}</Row>
             <Row k="Emails verified by">{l.verifiers || 'Not verified yet'}</Row>

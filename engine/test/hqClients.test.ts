@@ -240,7 +240,7 @@ beforeEach(async () => {
     tblcjRBGJEWh5KgOt: {
       recACME0000000001: { Name: 'Acme Co', Status: 'Active', 'Client Type': 'Paying Client', 'Monthly Fee': 900, ID: 5, 'Client Start Date': '2026-06-01', 'Actual Lifetime Revenue': 1000, 'Outstanding Receivables': 2000 },
       recGMG00000000001: { Name: 'GLOBALMEDIAGROUP LTD', Status: 'Active', 'Client Type': 'Paying Client', 'Monthly Fee': 2900, 'Billing Rate': 280, ID: 42, 'Client Start Date': '2025-07-30' },
-      recOLD00000000001: { Name: 'Old Client', Status: 'Inactive', 'Client Type': 'Paying Client', 'Monthly Fee': 1000, ID: 9, 'Client Start Date': '2026-01-01', 'Client End Date': `${today.slice(0, 8)}02` },
+      recOLD00000000001: { Name: 'Old Client', Status: 'Inactive', 'Client Type': 'Paying Client', 'Monthly Fee': 1000, ID: 9, 'Client Start Date': '2026-01-01', 'Client End Date': new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) },
     },
     tblZkEi6qylqfOj9Z: { recOV1: { 'Client ID': '42', 'Date Period': 'All time', 'Emails Sent': 400000, Interested: 900, 'Meetings Booked': 79, 'Updated At': today } },
     tblAVAA6uBPaMj28P: { recC1: { Name: 'Acme - X', Client: ['recACME0000000001'], 'Campaign Status': 'Active', Progress: 0.2 } },
