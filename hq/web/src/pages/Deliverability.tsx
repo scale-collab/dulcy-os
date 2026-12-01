@@ -332,7 +332,7 @@ function EngineLine({ d }: { d: Attention }) {
         {run ? ` · last run ${timeAgo(run.at)} (${run.status})${run.message ? `: ${run.message}` : ''}` : ' · no run yet'}.
         {bounce ? ` Bounce check ${timeAgo(bounce.at)}.` : ''}
       </p>
-      <p>From Airtable (Email Accounts, Domains, Inbox Placement Testing, Spam Remediation Queue), read {timeAgo(d.readAt) || 'just now'}; kept 1 minute.{d.hidden.inactiveInboxes ? ` ${d.hidden.inactiveInboxes} inboxes of inactive clients not shown.` : ''}</p>
+      <p>Read {timeAgo(d.readAt) || 'just now'}; kept 1 minute.{d.hidden.inactiveInboxes ? ` ${d.hidden.inactiveInboxes} inboxes of inactive clients not shown.` : ''}</p>
     </div>
   );
 }
@@ -393,9 +393,9 @@ function InboxesTab({ client, status, refresh, setBusy }: { client: string; stat
             {d.groups.map((g) => <DomainGroup key={`${g.clientKey}:${g.domain}`} g={g} showClient={!client} canEdit={!!limits?.canEdit} live={!!limits?.live} onSaved={done} pick={bulk ? { picked, all, toggle } : null} />)}
           </div>
           {bulk && limits && (picked.size > 0 || all) && <BulkLimits scope={scope} label={scopeLabel} live={limits.live} onDone={done} onClear={() => { setBulk(false); setPicked(new Set()); setAll(false); }} />}
-          {d.noClient > 0 && !client && <p className="text-xs text-muted">{d.noClient} inbox{d.noClient === 1 ? ' has' : 'es have'} no client in Airtable: <button className="font-semibold underline underline-offset-2" onClick={() => route('inboxes', 'none')}>show them</button>.</p>}
+          {d.noClient > 0 && !client && <p className="text-xs text-muted">{d.noClient} inbox{d.noClient === 1 ? ' has' : 'es have'} no client: <button className="font-semibold underline underline-offset-2" onClick={() => route('inboxes', 'none')}>show them</button>.</p>}
           {limits && <LimitHistory limits={limits} />}
-          <p className="text-xs text-muted">Cold = cold emails per day; warm-up = warm-up emails per day; warm-up placement = EmailBison's warm-up score (share landing in the inbox); test = the newest inbox placement test. From Airtable, read {timeAgo(d.readAt) || 'just now'}; kept 1 minute.</p>
+          <p className="text-xs text-muted">Cold = cold emails per day; warm-up = warm-up emails per day; warm-up placement = EmailBison's warm-up score (share landing in the inbox); test = the newest inbox placement test. Read {timeAgo(d.readAt) || 'just now'}; kept 1 minute.</p>
         </>
       )}
     </div>
@@ -526,7 +526,7 @@ function PlacementTab({ client, refresh, setBusy }: { client: string; refresh: n
         ))}
       </div>
       {d.untested.length > 0 && <p className="text-sm text-muted">No test in {d.windowDays} days: {d.untested.map((u) => `${u.name} (${u.inboxes} inboxes)`).join(', ')}.</p>}
-      <p className="text-xs text-muted">From Airtable (Inbox Placement Testing), read {timeAgo(d.readAt) || 'just now'}; tests are kept 10 minutes (they come in once a week). The score per domain is its worst inbox.</p>
+      <p className="text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'}; tests are kept 10 minutes (they come in once a week). The score per domain is its worst inbox.</p>
     </div>
   );
 }
@@ -599,7 +599,7 @@ function DomainsTab({ client, refresh, setBusy }: { client: string; refresh: num
         </Card>
       )}
       <BuyPanel purchases={d.purchases} clients={d.clients.map((c) => ({ key: c.key, name: c.name }))} canBuy={owner} client={client} onDone={load} />
-      {!d.clients.length && <Card><Empty icon="layers" title="No domains" sub="No domains with inboxes for active clients in Airtable." /></Card>}
+      {!d.clients.length && <Card><Empty icon="layers" title="No domains" sub="No domains with inboxes for active clients." /></Card>}
       {d.clients.map((c) => (
         <Card key={c.key} className="min-w-0 overflow-hidden p-0">
           <SubHead title={c.name} right={<span className="text-xs text-muted"><span className="tabular font-semibold text-fg-2">{c.domains.length}</span> domains · <span className="tabular font-semibold text-fg-2">{c.inboxes}</span> inboxes{c.notTwo ? <span className="text-warn"> · {c.notTwo} not 2</span> : ''}{owner && <CostLine c={cost.get(c.key)} rule={d.costRule} />}</span>} />
@@ -625,7 +625,7 @@ function DomainsTab({ client, refresh, setBusy }: { client: string; refresh: num
           </ul>
         </Card>
       ))}
-      <p className="text-xs text-muted">{d.rule} Renews (estimated) = no Renewal Date in Airtable, so 1 year from the date the domain was added. Domains with no inbox are hidden. From Airtable (Domains, Spam Remediation Queue, Domain Purchase Requests), read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. HQ buys nothing: buying stays a ✅ in Decisions.</p>
+      <p className="text-xs text-muted">{d.rule} Renews (estimated) = no Renewal Date, so 1 year from the date the domain was added. Domains with no inbox are hidden. Read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. HQ buys nothing: buying stays a ✅ in Decisions.</p>
     </div>
   );
 }

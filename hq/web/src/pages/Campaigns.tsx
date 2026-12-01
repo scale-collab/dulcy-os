@@ -87,7 +87,7 @@ function Shell({ channel, section, view = 'all', client }: { channel: string; se
         right={(
           <div className="flex items-center gap-2 max-sm:flex-wrap">
             {section === 'campaigns' && <Button tone="primary" icon="plus" onClick={() => setCreating(true)} disabled={!plans?.canAct} title={plans?.canAct ? 'Atlas plans a new campaign for a client' : 'Alex starts new campaigns'}>New campaign</Button>}
-            {section === 'campaigns' && plans?.canAct && <Button icon="plus" onClick={() => setByHand(true)} title="A Draft campaign and its lead list, made by hand (the Airtable Campaign Center's New Campaign)">By hand</Button>}
+            {section === 'campaigns' && plans?.canAct && <Button icon="plus" onClick={() => setByHand(true)} title="A Draft campaign and its lead list, made by hand (the Campaign Center's New Campaign)">By hand</Button>}
             {section === 'campaigns' && plans?.canAct && <SyncButton which="campaigns" />}
             {section === 'lists' && plans?.canAct && <Button tone="primary" icon="plus" onClick={() => setNewList(true)}>New lead list</Button>}
             <IconButton icon="refresh" label="Refresh" onClick={() => { setRefresh((x) => x + 1); load(true); }} className={cx('border border-line bg-surface', busy && '[&_svg]:animate-spin')} />
@@ -183,7 +183,7 @@ function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR
       ))}
       <PhaseLegend phases={d.phases ?? []} />
       <p className="mt-4 text-xs leading-5 text-muted">
-        From Airtable (Campaigns) and the engine, read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Replies and bounces are % of leads contacted, interested % of replies,
+        Read and the engine, read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Replies and bounces are % of leads contacted, interested % of replies,
         meetings % of interested (the Campaigns formulas). Pills use the old Campaign Center's bands; — = not known yet. Bounce watch over {d.limits.watch}% · pause over {d.limits.pause}% ·
         agency: 1 interested per {d.agencyPerInterested?.toLocaleString('en-US') ?? 'UNKNOWN'} emails, 1 meeting per {d.agencyPerMeeting?.toLocaleString('en-US') ?? 'UNKNOWN'} emails.
       </p>

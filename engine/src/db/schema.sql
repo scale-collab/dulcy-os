@@ -1497,7 +1497,7 @@ ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS desktop_seen_at TIMESTAMPT
 -- employees"). Cole watches Alex's Gmail, Atlas the Slack client channels; a draft is still only sent by Alex's tap
 -- (hq_chat_sends; 'slack' = a reply posted in the client's channel by the Dulcy bot, only on that tap).
 ALTER TABLE hq_chat_sends DROP CONSTRAINT IF EXISTS hq_chat_sends_channel_check;
-ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack'));
+ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack','wise','slack_post'));
 -- A watch keeps one HQ chat per outside conversation (a Gmail thread, a Slack thread): its key, e.g. gmail:<thread id>.
 ALTER TABLE hq_chat_threads ADD COLUMN IF NOT EXISTS watch_key TEXT;
 CREATE INDEX IF NOT EXISTS hq_chat_threads_watch_key ON hq_chat_threads (user_id, agent, watch_key) WHERE watch_key IS NOT NULL;
@@ -1627,7 +1627,7 @@ CREATE TABLE IF NOT EXISTS hq_payroll_runs (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE hq_chat_sends DROP CONSTRAINT IF EXISTS hq_chat_sends_channel_check;
-ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack','wise'));
+ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack','wise','slack_post'));
 -- Inbox stats are real and instant (Alex 2026-11-30: "that's so not true… is this real or not filtered in properly?").
 -- hq/statsWarm.ts precomputes every 5 minutes; the page reads the snapshot (no Airtable or EmailBison call per load).
 --   hq_stats_convs: the Emails fields the stats need, one row per conversation of the last 120 days (a small mirror

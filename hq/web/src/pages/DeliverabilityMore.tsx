@@ -144,7 +144,7 @@ export function BouncesTab({ client, refresh }: { client: string; refresh: numbe
           {!account && <BarList title="By sending inbox (tap to filter)" rows={d.byAccount} onPick={(k) => setAccount(k)} />}
         </div>
       )}
-      <p className="text-xs text-muted">From Airtable (Emails with Lead Status Bounced: the rows the Spam Center charts read), read {timeAgo(d.readAt) || 'just now'}; kept 10 minutes. Where it lands: the row's mail provider, or an MX lookup when that is empty. Codes are the SMTP reply codes (550, 452…); the 5.x.x / 4.x.x code under each is the detail. Soft = any 4xx. A bare 550 counts as "address not found" (approximate).</p>
+      <p className="text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'}; kept 10 minutes. Where it lands: the row's mail provider, or an MX lookup when that is empty. Codes are the SMTP reply codes (550, 452…); the 5.x.x / 4.x.x code under each is the detail. Soft = any 4xx. A bare 550 counts as "address not found" (approximate).</p>
     </div>
   );
 }

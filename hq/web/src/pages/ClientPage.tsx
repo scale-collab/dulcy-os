@@ -65,7 +65,7 @@ function PortalDocs({ id }: { id: string }) {
             </li>
           ))}
         </ul>
-      ) : <p className="text-sm text-muted">No documents for this client in Airtable (Documents).</p>}
+      ) : <p className="text-sm text-muted">No documents for this client.</p>}
     </Card>
   );
 }
@@ -151,7 +151,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
       ) : <>
       {(d.onboardingChecklist || (owner && c.active && !c.campaigns.length)) && (
         <section className="mt-6">
-          <SectionHeader title="Onboarding" icon="list" right={<span className="text-xs text-muted">Atlas · read from Airtable, Close and EmailBison</span>} />
+          <SectionHeader title="Onboarding" icon="list" right={<span className="text-xs text-muted">Atlas · read from HQ, Close and EmailBison</span>} />
           <OnboardingPanel wsRec={id} data={d.onboardingChecklist ?? null} owner={owner} reload={load} />
           <PortalDocs id={id} />
           <ClientDocs id={id} />
@@ -171,7 +171,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
             <Money label={c.money.invoices.some((i) => i.late) ? 'Open invoices (some late)' : 'Coming up'} v={c.money.receivables ? usd(c.money.receivables) : '$0'} bad={c.money.invoices.some((i) => i.late)}
               sub={c.money.invoices.length ? c.money.invoices.map((i) => `${usd(i.amount)} ${i.late ? 'late' : 'due'} ${slashDate(i.due)}`).join(' · ') : c.money.invoicesSource} />
             <Money label="Months paying" v={c.money.months === null ? '–' : String(c.money.months)} sub={d.results.deals.roi ? `client ROI ${d.results.deals.roi}x` : undefined} />
-            {c.money.feeNote && <div className="col-span-2 flex gap-2 text-xs text-muted sm:col-span-4"><Icon name="wrench" size={13} className="mt-0.5" />Atlas to fix in Airtable: {c.money.feeNote}</div>}
+            {c.money.feeNote && <div className="col-span-2 flex gap-2 text-xs text-muted sm:col-span-4"><Icon name="wrench" size={13} className="mt-0.5" />Atlas to fix: {c.money.feeNote}</div>}
           </Card>
         </section>
       )}
@@ -248,7 +248,7 @@ export default function ClientPage({ id, user, tab, sub }: { id: string; user: U
           ) : <div className="px-5 py-4 text-sm text-muted">No Activity Log rows for this client yet.</div>}
         </Card>
       </section>
-      <p className="mt-6 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'} from Airtable; kept for 5 minutes.</p>
+      <p className="mt-6 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'}; kept for 5 minutes.</p>
       </>}
     </div>
   );
@@ -283,7 +283,7 @@ function ClientResults({ d, owner }: { d: Detail; owner: boolean }) {
         {owner && deals.roi ? <div className="text-xs text-muted">ROI {deals.roi}x on what they paid Dulcy</div> : null}
         {deals.list.length ? (
           <ul className="mt-2 space-y-1">{deals.list.slice(0, 5).map((x, i) => <li key={i} className="text-fg-2">{x.lead || 'Lead'} · {x.date}{x.type ? ` · ${x.type}` : ''}{owner && x.value ? ` · ${usd(x.value)}` : ''}</li>)}</ul>
-        ) : <div className="mt-1 text-xs text-muted">None recorded in Airtable (Client Closed Deals) yet.</div>}
+        ) : <div className="mt-1 text-xs text-muted">None recorded yet.</div>}
       </Card>
       <Card className="text-sm">
         <Label>Call feedback</Label>
@@ -295,7 +295,7 @@ function ClientResults({ d, owner }: { d: Detail; owner: boolean }) {
         <Label>Onboarding form</Label>
         {onboarding.answers.length ? (
           <dl className="mt-1 space-y-1.5">{onboarding.answers.map((a) => <div key={a.label}><dt className="text-xs text-muted">{a.label}</dt><dd className="line-clamp-3 text-fg-2">{a.text}</dd></div>)}</dl>
-        ) : <div className="mt-1 text-xs text-muted">{onboarding.linked ? 'Linked, but no answers read.' : 'No onboarding form linked in Airtable.'}</div>}
+        ) : <div className="mt-1 text-xs text-muted">{onboarding.linked ? 'Linked, but no answers read.' : 'No onboarding form linked.'}</div>}
       </Card>
     </div>
   );

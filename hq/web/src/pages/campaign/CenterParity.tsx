@@ -223,7 +223,7 @@ export function CampaignCenterSection({ id, section, onDone }: { id: string; sec
             <DoButton label="Clear saved status" path={doPath} body={{ action: 'clear-status' }} disabled={ro || d.locked || !(d.saved.processing || d.saved.message || d.saved.error)} why={d.locked ? 'A step is running.' : 'Nothing saved to clear.'} onDone={reload}
               does="Clears Processing Status, Workflow Message and Workflow Error on this campaign. Engine fields are not changed and nothing is stopped." />
             {DELETE_IN_HQ && <DoButton label="Delete" tone="danger" typed="DELETE" path={doPath} body={{ action: 'delete' }} disabled={ro || d.locked} why={d.locked ? 'A step is running.' : 'Only Alex can press this.'} onDone={() => go('campaigns')}
-              does="Sends Delete to the Airtable automation (Bison Action = Delete): it deletes the EmailBison campaign first when there is one, then this Airtable record. This cannot be undone." />}
+              does="Sends Delete to the automation (Bison Action = Delete): it deletes the EmailBison campaign first when there is one, then this record. This cannot be undone." />}
           </div>
         </Card>
       </>}
@@ -651,7 +651,7 @@ export function NewCampaignByHand({ clients, client, onClose }: { clients: { key
   return (
     <Sheet label="New campaign (by hand)" onClose={onClose}>
       <h2 className="text-[20px] font-bold tracking-tight text-fg">New campaign by hand</h2>
-      <p className="mt-2 text-sm text-fg-2">Creates a Draft campaign (Strategy Draft) and, if you want, its lead list, as the Airtable Campaign Center does. Nothing runs or spends: Generate filters on the list is the next press.</p>
+      <p className="mt-2 text-sm text-fg-2">Creates a Draft campaign (Strategy Draft) and, if you want, its lead list, as the Campaign Center does. Nothing runs or spends: Generate filters on the list is the next press.</p>
       <div className="mt-4 space-y-3">
         <label className="block"><span className={lab}>Client</span><select value={c} onChange={(e) => setC(e.target.value)} className={input}><option value="">Pick an active client…</option>{clients.map((x) => <option key={x.key} value={x.key}>{x.name}</option>)}</select></label>
         <label className="block"><span className={lab}>Campaign name</span><input value={title} onChange={(e) => setTitle(e.target.value)} className={input} placeholder="Roofers Oklahoma" /><span className="mt-1 block text-xs text-muted">Saved as: [{name || 'Client'}] {title || '…'}</span></label>
@@ -696,7 +696,7 @@ export function ListCenterSection({ id, tab, onDone }: { id: string; tab: ListTa
           {d.bisonListId && <p className="mt-2 text-sm text-muted">EmailBison list {d.bisonListId}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
             <DoButton label="Delete lead list" tone="danger" typed="DELETE" path={doPath} body={{ action: 'delete' }} disabled={ro || d.locked} why={why} onDone={() => go('campaigns/lists')}
-              does="Removes this lead list from the Airtable Lead Lists table, the same as the Lead List Center's Delete. External lists, campaigns and files are not deleted. This cannot be undone." />
+              does="Removes this lead list from the Lead Lists table, the same as the Lead List Center's Delete. External lists, campaigns and files are not deleted. This cannot be undone." />
           </div>
           {(d.saved.processing || d.saved.message || d.saved.error) && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -728,7 +728,7 @@ export function ListCenterSection({ id, tab, onDone }: { id: string; tab: ListTa
         {d.linked[0] && <div className="px-1"><DoButton label="Use campaign thesis as targeting sentence" path={doPath} body={{ action: 'use-thesis' }} disabled={ro} why={why} onDone={reload} does="Copies the linked campaign's thesis into the targeting sentence (replacing it). Review it, then Generate filters." /></div>}
         {/* Round 7: the readable rows are above (Company filters); the exact JSON is behind a toggle. */}
         <div className="px-1"><JsonToggle label={d.canAct ? 'Edit filters (JSON)' : 'Show filters (JSON)'}>
-          <FieldGroup title="DiscoLike search plan" keys={['filters']} d={d} path={path} onSaved={reload} note="The exact filters JSON Generate filters wrote (every key the Airtable editor sets: industries, countries, states, employee range, keywords, lookalikes, tech, social, language). Up to 20 homepage keywords each side." />
+          <FieldGroup title="DiscoLike search plan" keys={['filters']} d={d} path={path} onSaved={reload} note="The exact filters JSON Generate filters wrote (every key the editor sets: industries, countries, states, employee range, keywords, lookalikes, tech, social, language). Up to 20 homepage keywords each side." />
         </JsonToggle></div>
       </>}
       {tab === 'companies' && <>

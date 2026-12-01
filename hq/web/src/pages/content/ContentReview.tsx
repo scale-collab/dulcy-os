@@ -107,7 +107,7 @@ export function FinalReview({ id, d, reload }: { id: string; d: ContentItemDetai
   return (
     <section>
       <Head title="Final review" icon="film" sub={`Watch, then approve or say what to change.${waiting ? ` ${waiting} clip${waiting === 1 ? '' : 's'} waiting.` : ''} Approving never schedules or posts.`} />
-      {blocked && <div className="mb-3 rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm text-fg">Clip approvals from HQ wait for one n8n change (your OK in Decisions): n8n only accepts approvals written by your own Airtable login, and HQ's Airtable key writes as another user.</div>}
+      {blocked && <div className="mb-3 rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm text-fg">Clip approvals from HQ wait for one n8n change (your OK in Decisions): n8n only accepts approvals written by your own database login, and HQ writes as another user.</div>}
       <Card className="overflow-hidden p-0">
         <ul className="divide-y divide-line">
           {r.video.finalUrl && (

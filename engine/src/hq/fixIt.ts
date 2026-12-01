@@ -52,7 +52,10 @@ export async function openFixIts(db: Db, items: { agent: string; title: string; 
 /** Turn a suggestion into a task on that agent's list. Returns the HTTP status and the task. */
 export async function fixIt(db: Db, user: HqUser, body: any, opts: { cfg?: FireCfg; how?: FixItHow; fireKey?: string; handoff?: string } = {}): Promise<{ status: number; error?: string; task?: { id: number; agent: string; created: boolean; title: string } }> {
   const agent = agentByName(String(body?.agent ?? ''));
-  if (!agent || !canTalkTo(user, agent)) return { status: 400, error: 'Which agent should fix it?' };
+  if (!agent) return { status: 400, error: 'Which agent should fix it?' };
+  // Members (Josh) may queue any agent's task except the owner-only ones (Ledger, Sienna: money and content stay
+  // Alex's). Queuing a task changes nothing by itself; buying stays owner-only in its own route (2026-12-01).
+  if (!canTalkTo(user, agent)) return { status: 403, error: `Only Alex can hand this to ${agent} (money and purchases stay with the owner).` };
   const title = oneLine(body?.title, 200);
   if (!title) return { status: 400, error: 'What should be fixed? (a title, please)' };
   // Talk about a card in chat (Alex 2026-11-30): an approved card's Agreed line (and its chat as background) goes first.

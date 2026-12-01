@@ -15,7 +15,8 @@ import { ClientPicker, rememberedClient } from '../../clientPicker';
 import { Button, Card, cx, ErrorBox, go, Icon, Kbd, PageSkeleton, Progress, showToast } from '../../ui';
 import { useLive } from '../../live';
 import { ClientTag, Conversation, FlagTags, PriorityPill, SummaryBox, Tag, TagLegend, WaitTag, plural } from './parts';
-import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './DraftEditor';
+import { DraftEditor, copiesProblem, sendBody, toastSent, useDraft, type DraftEditorHandle } from './DraftEditor';
+import { NavArrows, SyncedLine, usePoll } from './nav';
 
 const UNDO_MS = 6000;
 /** gone = sent or skipped by someone else while it was open (not counted as this person's). */
@@ -42,6 +43,8 @@ export function Queue() {
   useEffect(() => { window.addEventListener('pagehide', flush); return () => { window.removeEventListener('pagehide', flush); flush(); }; }, [flush]);
   // Live: the line refreshes (new replies at the end); never while a Skip waits for its Undo.
   useLive(['inbox'], () => { if (!pending.current) load(); }, { delayMs: 1_200 });
+  // Stale page (Josh 2026-12-01): the line also refreshes on focus and every 60 s (never while a Skip waits).
+  usePoll(() => { if (!pending.current) load(); }, 60_000);
 
   // The line: the server's order, minus what was handled here, with "later" ones moved to the end.
   const order = useMemo(() => {
@@ -53,6 +56,9 @@ export function Queue() {
   // The one on screen stays on screen until it is handled (a live reload never swaps it).
   useEffect(() => { if (!order.length) { if (current) setCurrent(''); return; } if (!current || !order.some((r) => r.id === current)) setCurrent(order[0].id); }, [order, current]);
   const row = order.find((r) => r.id === current) ?? null;
+  // Arrows between conversations (Josh 2026-12-01: "you only can do one at a time"): move without sending or skipping.
+  const idx = row ? order.findIndex((r) => r.id === row.id) : -1;
+  const prev = idx > 0 ? order[idx - 1] : null, next = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : null;
   const doneCount = Object.values(handled).filter((x) => x !== 'gone').length;
   const stats = { sent: Object.values(handled).filter((x) => x === 'sent').length, skipped: Object.values(handled).filter((x) => x === 'skipped').length };
 
@@ -89,15 +95,17 @@ export function Queue() {
       </div>
       {total > 0 && <Progress done={doneCount} total={total} className="mb-2" />}
       <TagLegend className="mb-3" />
-      {q.truncated && <p className="mb-4 rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">The list may be incomplete (Airtable gave the most it gives in one read). Pick a client to see all of theirs.</p>}
+      {q.truncated && <p className="mb-4 rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">The list may be incomplete (the database gave the most it gives in one read). Pick a client to see all of theirs.</p>}
 
-      {row ? <QueueItem key={row.id} r={row} remaining={order.length} onSent={(edited) => { toastSent(row.prospect, edited); leave(row.id, 'sent'); }} onSkip={() => skip(row)} onLater={() => putOff(row)} onGone={() => { leave(row.id, 'gone'); load(true); }} />
+      {row ? <QueueItem key={row.id} r={row} remaining={order.length} pos={idx + 1}
+        nav={{ prev: prev ? () => setCurrent(prev.id) : null, next: next ? () => setCurrent(next.id) : null }} onSent={(edited) => { toastSent(row.prospect, edited); leave(row.id, 'sent'); }} onSkip={() => skip(row)} onLater={() => putOff(row)} onGone={() => { leave(row.id, 'gone'); load(true); }} />
         : <CaughtUp q={q} done={stats} />}
 
       {/* One at a time: while a conversation is on screen, the ones waiting for Echo are a count, not a list of names. */}
       {q.noDraft.length > 0 && (row
         ? <p className="mt-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted"><Icon name="clock" size={15} />{plural(q.noDraft.length, 'reply is', 'replies are')} waiting for Echo's draft: each joins the line when its draft is ready.<button onClick={() => go('inbox/all')} className="inline-flex min-h-9 items-center rounded-lg px-1 font-medium text-accent-ink hover:underline">See them</button></p>
         : <NoDraftList rows={q.noDraft} />)}
+      <SyncedLine readAt={q.readAt} lastManualSend={q.lastManualSend} className="mt-6" />
     </div>
   );
 }
@@ -145,8 +153,8 @@ function NoDraftList({ rows }: { rows: InboxRow[] }) {
   );
 }
 
-function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
-  r: InboxRow; remaining: number;
+function QueueItem({ r, remaining, pos, nav, onSent, onSkip, onLater, onGone }: {
+  r: InboxRow; remaining: number; pos: number; nav: { prev: (() => void) | null; next: (() => void) | null };
   onSent: (edited: boolean) => void; onSkip: () => void; onLater: () => void; onGone: () => void;
 }) {
   const [t, setT] = useState<InboxThread | null>(null);
@@ -154,7 +162,6 @@ function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
   const [busy, setBusy] = useState(false);
   const [sendError, setSendError] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const [editing, setEditing] = useState(false);
   const editor = useRef<DraftEditorHandle>(null);
   const load = useCallback(() => { api<InboxThread>(`/inbox/${r.id}`).then((x) => { setT(x); setError(''); }).catch((e) => setError(e.message)); }, [r.id]);
   useEffect(load, [load]);
@@ -174,10 +181,10 @@ function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
   const gone = !!t && !t.canAct; // handled elsewhere (another tab, another person)
 
   const send = useCallback(async () => {
-    if (!t || busy || !act || s.holes.length || !s.draft.trim()) return;
+    if (!t || busy || !act || s.holes.length || !s.draft.trim() || copiesProblem(s.cc) || copiesProblem(s.bcc)) return;
     setBusy(true); setSendError('');
     try {
-      await api(`/inbox/${r.id}`, { body: s.edited ? { verdict: 'edited', text: s.draft } : { verdict: 'approve' } });
+      await api(`/inbox/${r.id}`, { body: sendBody(s) });
       onSent(s.edited);
     } catch (e) {
       const err = e as ApiError;
@@ -185,15 +192,19 @@ function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
       if (err.status === 409) load();
     } finally { setBusy(false); }
   }, [t, busy, act, s, r.id, onSent, load]);
-  const edit = () => { setEditing(true); editor.current?.focus(); };
+  const edit = () => editor.current?.focus();
 
-  // Keyboard (computer): S send · E edit · X skip · L later · W rewrite · Esc stop typing. Ctrl/⌘+Enter sends while typing.
+  // Keyboard (computer): S send · E edit · X skip · L later · W rewrite · ← / → (or K / J) previous / next · Esc stop typing.
+  // Ctrl/⌘+Enter sends while typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && ['TEXTAREA', 'INPUT', 'SELECT'].includes(el.tagName)) { if (e.key === 'Escape') el.blur(); return; }
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !act) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const k = e.key.toLowerCase();
+      if ((k === 'arrowleft' || k === 'k') && nav.prev) { e.preventDefault(); nav.prev(); return; }
+      if ((k === 'arrowright' || k === 'j') && nav.next) { e.preventDefault(); nav.next(); return; }
+      if (!act) return;
       if (k === 's') { e.preventDefault(); void send(); }
       else if (k === 'e') { e.preventDefault(); edit(); }
       else if (k === 'x') { e.preventDefault(); onSkip(); }
@@ -202,7 +213,7 @@ function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [send, onSkip, onLater, act]);
+  }, [send, onSkip, onLater, act, nav]);
 
   const latest = t?.timeline?.filter((m) => m.who !== 'us').slice(-1)[0];
   // Who, where from: one item per line on a phone, spaced out on a computer (round 9: the line was cramped).
@@ -217,7 +228,7 @@ function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
         <Card className="p-0 anim-in">
           <div className="px-4 pt-4 sm:px-6 sm:pt-5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="pr-1 text-xs font-semibold text-muted tabular">{remaining === 1 ? 'Last one' : `${remaining} left`}</span>
+              <span className="pr-1 text-xs font-semibold text-muted tabular">{remaining === 1 ? 'Last one' : `${pos} of ${remaining}`}</span>
               <WaitTag r={r} />
               <PriorityPill r={r} />
               <ClientTag name={r.client} />
@@ -267,22 +278,27 @@ function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
         {t && act && (
           <>
             <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
-              <div className="grid grid-cols-3 gap-2 md:grid-cols-[1.6fr_1fr_1fr_auto]">
-                <Button tone="accent" size="lg" disabled={busy || s.holes.length > 0 || !s.draft.trim()} onClick={() => void send()} icon="send" kbd="S" className="col-span-3 md:col-span-1">{busy ? 'Sending…' : s.edited ? 'Send my edit' : 'Send'}</Button>
-                <Button size="lg" disabled={busy} onClick={edit} icon="pen" kbd="E" className={cx(editing && 'border-accent text-accent-ink')}><span>Edit<span className="hidden sm:inline"> &amp; send</span></span></Button>
-                <Button tone="danger" size="lg" disabled={busy} onClick={onSkip} icon="x" kbd="X">Skip</Button>
-                <Button tone="ghost" size="lg" disabled={busy} onClick={onLater} kbd="L">Later</Button>
+              {/* One clear action (Alex 2026-12-01): type in the draft above, then Send. Arrows on both sides, in reach on a phone. */}
+              <div className="grid grid-cols-[auto_1fr_auto] gap-2 md:grid-cols-[auto_1.6fr_1fr_auto_auto]">
+                <NavArrows which="prev" onClick={nav.prev} />
+                <Button tone="accent" size="lg" disabled={busy || s.holes.length > 0 || !s.draft.trim() || !!copiesProblem(s.cc) || !!copiesProblem(s.bcc)} onClick={() => void send()} icon="send" kbd="S" className="md:order-none">{busy ? 'Sending…' : s.edited ? 'Send my edit' : 'Send'}</Button>
+                <NavArrows which="next" onClick={nav.next} className="md:order-last" />
+                <div className="col-span-3 grid grid-cols-2 gap-2 md:col-span-2 md:grid-cols-[1fr_auto]">
+                  <Button tone="danger" size="lg" disabled={busy} onClick={onSkip} icon="x" kbd="X">Skip</Button>
+                  <Button tone="ghost" size="lg" disabled={busy} onClick={onLater} kbd="L">Later</Button>
+                </div>
               </div>
             </div>
             <p className="-mt-2 text-xs text-muted md:hidden">Skip = no reply is sent (you get 6 seconds to undo). Later = come back to it at the end.</p>
             <div className="hidden flex-wrap items-center justify-center gap-3 text-xs text-muted md:flex">
-              <Icon name="keyboard" size={15} /><span className="flex items-center gap-1"><Kbd>S</Kbd> send</span><span className="flex items-center gap-1"><Kbd>E</Kbd> edit</span><span className="flex items-center gap-1"><Kbd>X</Kbd> skip (no reply)</span><span className="flex items-center gap-1"><Kbd>L</Kbd> later</span><span className="flex items-center gap-1"><Kbd>W</Kbd> rewrite</span><span className="flex items-center gap-1"><Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> send while typing</span>
+              <Icon name="keyboard" size={15} /><span className="flex items-center gap-1"><Kbd>S</Kbd> send</span><span className="flex items-center gap-1"><Kbd>E</Kbd> type in the draft</span><span className="flex items-center gap-1"><Kbd>←</Kbd><Kbd>→</Kbd> previous / next</span><span className="flex items-center gap-1"><Kbd>X</Kbd> skip (no reply)</span><span className="flex items-center gap-1"><Kbd>L</Kbd> later</span><span className="flex items-center gap-1"><Kbd>W</Kbd> rewrite</span><span className="flex items-center gap-1"><Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> send while typing</span>
             </div>
           </>
         )}
       </div>
 
-      <div className="mt-4 flex justify-center"><Button icon="external" onClick={() => go(`thread/${r.id}`)} className="min-h-10 px-3 text-sm">Open full details</Button></div>
+      {/* Not a second way to answer: the history, the settings that applied and the approval trail. */}
+      <div className="mt-4 flex justify-center"><button onClick={() => go(`thread/${r.id}`)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-muted hover:text-fg hover:underline">Draft history and settings<Icon name="chevronRight" size={14} /></button></div>
     </div>
   );
 }

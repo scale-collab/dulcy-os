@@ -17,7 +17,8 @@ import { useLive } from '../live';
 import { Queue } from './inbox/Queue';
 import { StatsView } from './inbox/Stats';
 import { CATEGORY_LABEL, ClientTag, Conversation, DetailsCard, FlagTags, HistoryCard, INBOX_FACE, PriorityPill, SettingsCard, StatusTag, SummaryBox, Tag, TagLegend, TrailCard, WaitTag, plural } from './inbox/parts';
-import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
+import { DraftEditor, copiesProblem, sendBody, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
+import { NavArrows, SyncedLine, neighbours, rememberList, usePoll } from './inbox/nav';
 // Desktop alerts for new replies (Alex 2026-11-30): the permission comes from this clear button.
 import { DesktopAlertsBanner } from './DesktopAlerts';
 import { openReplier } from '../replierNav';
@@ -109,7 +110,7 @@ export default function Inbox({ tab, client, user }: { tab?: string; client?: st
   if (mode === 'queue') {
     return (
       <div>
-        <InboxHeader mode="queue" kicker="One at a time · biggest first" sub="Read what happened, check Echo's reply, then Send, Edit or Skip." />
+        <InboxHeader mode="queue" kicker="One at a time · biggest first" sub="Read what happened, change Echo's reply if you want, then Send or Skip. The arrows move between conversations." />
         <DesktopAlertsBanner />
         <Queue />
       </div>
@@ -142,12 +143,16 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
   }, [tab, page, key, search, when, noDraftOnly]);
   useEffect(() => load(), [load]);
   useLive(['inbox'], load, { delayMs: 1_000 });
+  // Stale page (Josh 2026-12-01): also on focus and every 60 s.
+  usePoll(() => load(), 60_000);
   useEffect(() => setPage(1), [tab, key, search, when, noDraftOnly]);
   useEffect(() => { const h = setTimeout(() => setSearch(q.trim()), 300); return () => clearTimeout(h); }, [q]);
   const pickWhen = (w: InboxWhen) => { setWhen(w); try { if (w) localStorage.setItem('hq.inbox.when', w); else localStorage.removeItem('hq.inbox.when'); } catch { /* private window */ } };
 
   const oldTab = OLD_TABS.find((x) => x.key === tab);
   const info = INBOX_TABS.find((x) => x.key === tab) ?? oldTab ?? INBOX_TABS[INBOX_TABS.length - 1];
+  // Previous / Next on an opened conversation step through this list, in this order (Josh 2026-12-01).
+  useEffect(() => { if (d) rememberList(d.rows.map((r) => r.id), info.label); }, [d, info.label]);
   const here = d?.replierClients.find((c) => c.key === key);
   const needs = d ? d.counts.approve + d.counts.nodraft : 0;
   const noDraftTotal = d ? Object.values(d.noDraftBy ?? {}).reduce((n, x) => n + x, 0) : 0;
@@ -249,7 +254,8 @@ export function InboxPanel({ tab, client, route, fixedClient, links, owner = fal
                   <Button disabled={d.page >= d.pages} onClick={() => setPage(d.page + 1)}>Older<Icon name="arrowRight" size={17} /></Button>
                 </div>
               )}
-              <p className="mt-4 text-xs text-muted">From Airtable (Emails), read {timeAgo(d.readAt) || 'just now'}; updates by itself. Times in New York (ET).</p>
+              <SyncedLine readAt={d.readAt} lastManualSend={d.lastManualSend} className="mt-4" />
+              <p className="mt-1 text-xs text-muted">Times in New York (ET).</p>
             </>
           )}
         </>
@@ -467,7 +473,7 @@ function LinkDraftsPanel({ client }: { client: string }) {
         {d.rows.length ? <ul className="divide-y divide-line">{d.rows.map((r) => <LinkDraftItem key={r.id} r={r} busy={busy === r.id} disabled={!!busy} redo={() => void redo([r.id], r.id)} />)}</ul>
           : <Empty icon="check" tone="good" title="No drafts with a link" sub="Every pending draft offers times (or there are none)." />}
       </Card>
-      <p className="mt-3 text-xs text-muted">Read only, from Airtable (Emails), read {timeAgo(d.readAt) || 'just now'}. Each redo is a task on Echo's list (Team → Echo).</p>
+      <p className="mt-3 text-xs text-muted">Read only, read {timeAgo(d.readAt) || 'just now'}. Each redo is a task on Echo's list (Team → Echo).</p>
     </div>
   );
 }
@@ -511,14 +517,21 @@ export function ThreadPage({ id, user }: { id: string; user?: User }) {
   useEffect(load, [load]);
   // Live: Echo's new draft, a send finishing, a reply arriving (the reply box keeps what is typed).
   useLive(['inbox'], load, { id });
-  const back = <BackLink label="Inbox" onClick={() => (window.history.length > 1 ? window.history.back() : go('inbox'))} />;
+  usePoll(load, 60_000);
+  // Arrows step through the list this conversation was opened from (replacing this page in the history, so Back
+  // still returns to the list).
+  const nb = neighbours(id);
+  const step = (to: string | null) => (to ? () => window.location.replace(`#/thread/${to}`) : null);
+  const nav = { prev: step(nb.prev), next: step(nb.next), pos: nb.pos, total: nb.total, label: nb.label };
+  const back = <BackLink label="Inbox" onClick={() => go('inbox')} />;
   if (error && !t) return <div className="mx-auto max-w-3xl">{back}<ErrorBox error={error} retry={load} /></div>;
   if (!t) return <div className="mx-auto max-w-3xl">{back}<PageSkeleton kind="deck" /></div>;
-  return <div className="mx-auto max-w-6xl">{back}<ThreadBody key={t.row.id} t={t} reload={load} owner={owner} /></div>;
+  return <div className="mx-auto max-w-6xl">{back}<ThreadBody key={t.row.id} t={t} reload={load} owner={owner} nav={nav} /></div>;
 }
+type ThreadNav = { prev: (() => void) | null; next: (() => void) | null; pos: number; total: number; label: string };
 
 type Done = '' | 'sent' | 'edited' | 'skipped';
-function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; owner: boolean }) {
+function ThreadBody({ t, reload, owner, nav }: { t: InboxThread; reload: () => void; owner: boolean; nav: ThreadNav }) {
   const r = t.row;
   const s = useDraft(t.draft);
   const [busy, setBusy] = useState(false);
@@ -537,23 +550,26 @@ function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; 
 
   const send = useCallback(async (verdict: 'approve' | 'edited' | 'reject') => {
     if (busy || !act) return;
-    if (verdict !== 'reject' && (s.holes.length || !s.draft.trim())) return;
+    if (verdict !== 'reject' && (s.holes.length || !s.draft.trim() || copiesProblem(s.cc) || copiesProblem(s.bcc))) return;
     setBusy(true); setError('');
     try {
-      await api(`/inbox/${r.id}`, { body: verdict === 'edited' ? { verdict, text: s.draft } : { verdict } });
+      await api(`/inbox/${r.id}`, { body: verdict === 'reject' ? { verdict } : sendBody(s) });
       setDone(verdict === 'reject' ? 'skipped' : verdict === 'edited' ? 'edited' : 'sent');
       if (verdict === 'reject') showToast({ text: `Skipped: nothing is sent to ${r.prospect}.` }); else toastSent(r.prospect, verdict === 'edited');
     } catch (e) { const err = e as ApiError; setError(err.message); if (err.status === 409) reload(); } finally { setBusy(false); }
   }, [busy, act, s, r.id, r.prospect, reload]);
   const sendNow = () => void send(s.edited ? 'edited' : 'approve');
 
-  // Keyboard (computer), the same as One at a time: S send · E edit · X skip · W rewrite · Esc stop typing.
+  // Keyboard (computer), the same as One at a time: S send · E edit · X skip · W rewrite · ← / → (K / J) previous / next · Esc stop typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && ['TEXTAREA', 'INPUT', 'SELECT'].includes(el.tagName)) { if (e.key === 'Escape') el.blur(); return; }
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !act) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const k = e.key.toLowerCase();
+      if ((k === 'arrowleft' || k === 'k') && nav.prev) { e.preventDefault(); nav.prev(); return; }
+      if ((k === 'arrowright' || k === 'j') && nav.next) { e.preventDefault(); nav.next(); return; }
+      if (!act) return;
       if (k === 's') { e.preventDefault(); sendNow(); }
       else if (k === 'x') { e.preventDefault(); void send('reject'); }
       else if (k === 'e') { e.preventDefault(); editor.current?.focus(); }
@@ -630,16 +646,22 @@ function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; 
           </Card>
         )}
 
-        {act && (
+        {(act || nav.prev || nav.next) && (
           <>
+            {/* The arrows sit in the sticky bar with Send, so they stay in reach on a phone (Josh 2026-12-01). */}
             <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
-              <div className="grid grid-cols-[1fr_1.4fr] gap-2">
-                <Button tone="danger" disabled={busy} onClick={() => void send('reject')} icon="x" kbd="X">Skip (no reply)</Button>
-                <Button tone="accent" disabled={busy || s.holes.length > 0 || !s.draft.trim()} onClick={sendNow} icon="send" kbd="S">{busy ? 'Sending…' : s.edited ? 'Send my edit' : 'Send'}</Button>
+              {nav.total > 0 && <div className="mb-1.5 text-center text-xs font-medium text-muted tabular" data-testid="thread-pos">{nav.pos} of {nav.total}{nav.label ? ` · ${nav.label}` : ''}</div>}
+              <div className={cx('grid gap-2', act ? 'grid-cols-[auto_1fr_1.4fr_auto]' : 'grid-cols-[auto_1fr_auto]')}>
+                <NavArrows which="prev" onClick={nav.prev} />
+                {act ? <>
+                  <Button tone="danger" disabled={busy} onClick={() => void send('reject')} icon="x" kbd="X">Skip<span className="hidden sm:inline">&nbsp;(no reply)</span></Button>
+                  <Button tone="accent" disabled={busy || s.holes.length > 0 || !s.draft.trim() || !!copiesProblem(s.cc) || !!copiesProblem(s.bcc)} onClick={sendNow} icon="send" kbd="S">{busy ? 'Sending…' : s.edited ? 'Send my edit' : 'Send'}</Button>
+                </> : <span className="self-center text-center text-sm text-muted">Nothing to send here</span>}
+                <NavArrows which="next" onClick={nav.next} />
               </div>
             </div>
             <div className="hidden items-center justify-center gap-3 text-xs text-muted md:flex">
-              <Icon name="keyboard" size={15} /><span className="flex items-center gap-1"><Kbd>S</Kbd> send</span><span className="flex items-center gap-1"><Kbd>E</Kbd> edit</span><span className="flex items-center gap-1"><Kbd>X</Kbd> skip</span><span className="flex items-center gap-1"><Kbd>W</Kbd> rewrite</span><span className="flex items-center gap-1"><Kbd>Esc</Kbd> stop editing</span>
+              <Icon name="keyboard" size={15} />{act && <><span className="flex items-center gap-1"><Kbd>S</Kbd> send</span><span className="flex items-center gap-1"><Kbd>E</Kbd> type in the draft</span><span className="flex items-center gap-1"><Kbd>X</Kbd> skip</span><span className="flex items-center gap-1"><Kbd>W</Kbd> rewrite</span></>}<span className="flex items-center gap-1"><Kbd>←</Kbd><Kbd>→</Kbd> previous / next</span><span className="flex items-center gap-1"><Kbd>Esc</Kbd> stop editing</span>
             </div>
           </>
         )}
