@@ -179,7 +179,7 @@ test('Cole watches Gmail: first look records; a prospect email → one message +
   assert.ok(r.reasons.some((x) => /not important: fyi/.test(x)), 'FYI: quiet');
   const msgs = (await db.query(`SELECT m.author, m.kind, m.push_kind, m.text, m.tools, t.title, t.watch_key FROM hq_chat_messages m JOIN hq_chat_threads t ON t.id=m.thread_id`)).rows;
   assert.equal(msgs.length, 1);
-  assert.deepEqual([msgs[0].author, msgs[0].kind, msgs[0].push_kind, msgs[0].watch_key], ['Cole', 'needs_you', 'client', 'gmail:m1']);
+  assert.deepEqual([msgs[0].author, msgs[0].kind, msgs[0].push_kind, msgs[0].watch_key, msgs[0].title], ['Cole', 'needs_you', 'client', null, 'Messages from Cole'], 'one ongoing chat per agent (2026-12-01)');
   assert.match(msgs[0].text, /\*\*Jane Doe\*\* \(jane@bigpxl\.test\) emailed you: "Re: Your proposal"/);
   assert.match(msgs[0].text, /- Asks if the \$3,000 plan includes LinkedIn/);
   assert.match(msgs[0].text, /\*\*What they need:\*\*/);
@@ -199,13 +199,13 @@ test('Cole watches Gmail: first look records; a prospect email → one message +
   assert.deepEqual([r.fresh, r.messages], [0, 0]);
   assert.equal(brain.classified.length, before);
 
-  // A new email in the same Gmail thread → the same HQ chat; a meeting invite → time in Alex's zone + prep.
+  // A new email in the same Gmail thread, and a meeting invite (time in Alex's zone + prep): all in Cole's ONE chat (2026-12-01).
   box.push(mk({ id: 'm5', threadId: 'm1', subject: 'Re: Your proposal', text: 'Also, what about Slack?', internalMs: at(5).getTime() }));
   box.push(mk({ id: 'm6', threadId: 't6', subject: 'Invitation: BigPxl follow-up', fromEmail: 'calendar-notification@google.com', from: 'Google Calendar <calendar-notification@google.com>', calendar: ICS, internalMs: at(5).getTime() }));
   r = await gmailWatch(db, c, { reader, brain, closeFacts }, at(6));
   assert.equal(r.messages, 2);
   const threads = (await db.query(`SELECT t.id, t.watch_key, count(m.id)::int AS n FROM hq_chat_threads t JOIN hq_chat_messages m ON m.thread_id=t.id GROUP BY t.id ORDER BY t.id`)).rows;
-  assert.deepEqual(threads.map((t) => [t.watch_key, t.n]), [['gmail:m1', 2], ['gmail:t6', 1]]);
+  assert.deepEqual(threads.map((t) => [t.watch_key, t.n]), [[null, 3]], 'never a new chat per email');
   const invite = (await db.query(`SELECT text FROM hq_chat_messages ORDER BY id DESC LIMIT 1`)).rows[0].text;
   assert.match(invite, /\*\*Meeting:\*\* BigPxl follow-up tomorrow 11:00 AM CST/);
   assert.match(invite, /Prep:\n- Proposal sent last week/);
@@ -219,7 +219,7 @@ test('Cole: Alex answers "make it shorter" in that chat and Cole sees his draft 
   await gmailWatch(db, c, { reader, brain, closeFacts: null }, T0);
   box.push(mk({ id: 'z1', subject: 'Re: proposal', internalMs: at(1).getTime() }));
   await gmailWatch(db, c, { reader, brain, closeFacts: null }, at(2));
-  const threadId = Number((await db.query(`SELECT id FROM hq_chat_threads WHERE watch_key='gmail:z1'`)).rows[0].id);
+  const threadId = Number((await db.query(`SELECT id FROM hq_chat_threads WHERE agent='Cole' AND inbox`)).rows[0].id);
   let seen = '';
   const model: ChatModel = async (_s, _v, messages) => { seen = JSON.stringify(messages); return { content: [{ type: 'text', text: 'Shorter draft coming.' }], stop_reason: 'end_turn' }; };
   await chatTurn({ db, cfg: c, at: { list: async () => [] } as any, model, user: { id: ownerId, email: 'owner@example.test', name: 'Alex', role: 'owner' } as any }, { agent: 'Cole', message: 'make it shorter', threadId });
@@ -285,7 +285,7 @@ test('Atlas watches Slack: a client question / problem → one message + a Slack
   assert.ok(r.reasons.some((x) => /from the Dulcy team/.test(x)));
   const m = (await db.query(`SELECT m.author, m.kind, m.text, m.tools, m.link, t.watch_key FROM hq_chat_messages m JOIN hq_chat_threads t ON t.id=m.thread_id`)).rows;
   assert.equal(m.length, 1);
-  assert.deepEqual([m[0].author, m[0].kind, m[0].link, m[0].watch_key], ['Atlas', 'needs_you', 'clients/recACMEACMEACME01', 'slack:C0ACME0001:1764522000.000100']);
+  assert.deepEqual([m[0].author, m[0].kind, m[0].link, m[0].watch_key], ['Atlas', 'needs_you', 'clients/recACMEACMEACME01', null], "Atlas's one ongoing chat");
   assert.match(m[0].text, /\*\*Carla Client\*\* \(Acme Co\) wrote in your Slack channel/);
   assert.match(m[0].text, /Nothing is posted until you tap Send/);
   assert.deepEqual(m[0].tools.map((t: any) => [t.name, t.card]), [['draft_slack', 'send:1']]);

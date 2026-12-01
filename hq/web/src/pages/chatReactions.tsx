@@ -70,6 +70,9 @@ export function messageText(box: HTMLElement | null, fallback = ''): string {
   return seen || fallback.trim();
 }
 
+/** A touch screen with no mouse (a phone): where bubbles are not selectable until "Select text". */
+const touchOnly = () => { try { return window.matchMedia('(hover: none) and (pointer: coarse)').matches; } catch { return false; } };
+
 /** Select a message's text (phone: "Select text" in the sheet), so the phone's own handles and Copy show. */
 function selectText(box: HTMLElement | null) {
   const el = box?.querySelector<HTMLElement>('[data-copy-text]'); const sel = window.getSelection();
@@ -78,11 +81,12 @@ function selectText(box: HTMLElement | null) {
 }
 
 /**
- * Long-press on a phone (a small buzz). A move cancels it, so scrolling never opens the bar. The text stays selectable
- * (2026-12-01): no touch-callout block, and a long-press on text that is already selected (the phone's own handles) is
- * left to the phone, so a selection is never swallowed.
+ * Long-press on a phone (a small buzz). A move cancels it, so scrolling never opens the bar. iPhone (2026-12-01): a
+ * bubble is not selectable on a touch screen (index.css [data-msg-box]: user-select none, no touch callout), so a
+ * long-press shows only our sheet, never iOS's own highlight and Copy / Look Up bar. "Select text" in the sheet makes
+ * that one message selectable (data-selecting) until a tap elsewhere; while it is, a long-press is left to the phone.
  */
-function useLongPress(onLong: () => void, box: { current: HTMLElement | null }, ms = 420) {
+function useLongPress(onLong: () => void, box: { current: HTMLElement | null }, selecting = false, ms = 420) {
   const timer = useRef<number | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const fired = useRef(false);
@@ -91,11 +95,18 @@ function useLongPress(onLong: () => void, box: { current: HTMLElement | null }, 
   return {
     onTouchStart: (e: TouchEvent) => {
       if ((e.target as HTMLElement).closest('button, a, input, textarea, [data-no-longpress]')) return;
+      if (selecting) return; // "Select text" is on: the phone's own handles and Copy work on this message
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed && sel.anchorNode && box.current?.contains(sel.anchorNode)) return;
       start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       fired.current = false;
-      timer.current = window.setTimeout(() => { timer.current = null; fired.current = true; try { navigator.vibrate?.(10); } catch { /* no vibration */ } onLong(); }, ms);
+      timer.current = window.setTimeout(() => {
+        timer.current = null; fired.current = true;
+        // A highlight the phone may have started anyway is dropped: only our sheet shows.
+        try { const s = window.getSelection(); if (s && !s.isCollapsed && s.anchorNode && box.current?.contains(s.anchorNode)) s.removeAllRanges(); } catch { /* no selection API */ }
+        try { navigator.vibrate?.(10); } catch { /* no vibration */ }
+        onLong();
+      }, ms);
     },
     onTouchMove: (e: TouchEvent) => {
       const s = start.current; if (!s) return;
@@ -137,7 +148,19 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
   const enter = (e: ReactPointerEvent) => { if (e.pointerType === 'touch') return; clearHide(); setHot(true); };
   const leave = (e: ReactPointerEvent) => { if (e.pointerType === 'touch') return; clearHide(); hideTimer.current = window.setTimeout(() => { hideTimer.current = null; setHot(false); }, HIDE_DELAY_MS); };
   // A long-press (phone) opens a sheet from the bottom: big reactions, more, and Reply in thread.
-  const lp = useLongPress(() => { setPicker(false); setCopied(false); setOpen(true); }, box);
+  // "Select text" (phone): only this message becomes selectable, until a tap elsewhere (2026-12-01).
+  const [selecting, setSelecting] = useState(false);
+  useEffect(() => {
+    if (!selecting) return;
+    const away = (e: Event) => {
+      if (box.current?.contains(e.target as Node)) return;
+      setSelecting(false);
+      try { const s = window.getSelection(); if (s?.anchorNode && box.current?.contains(s.anchorNode)) s.removeAllRanges(); } catch { /* no selection API */ }
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [selecting]);
+  const lp = useLongPress(() => { setPicker(false); setCopied(false); setOpen(true); }, box, selecting);
   // Copy: the button says "Copied" for a moment; in the phone sheet, the sheet then closes.
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<number | null>(null);
@@ -164,7 +187,10 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
   const shown = picker;
   return (
     <div ref={box} className={cx('group/msg relative rounded-2xl transition', open && 'ring-2 ring-accent-soft', className)} {...lp}
-      onPointerEnter={enter} onPointerLeave={leave} data-hot={hot ? 'true' : undefined} onContextMenu={open ? (e) => e.preventDefault() : undefined}>
+      data-msg-box="" data-selecting={selecting ? 'true' : undefined}
+      onPointerEnter={enter} onPointerLeave={leave} data-hot={hot ? 'true' : undefined}
+      // A touch long-press must not open the phone's own menu (Android's contextmenu); a mouse right-click stays the browser's.
+      onContextMenu={open || (!selecting && touchOnly()) ? (e) => e.preventDefault() : undefined}>
       {head}
       {/* The buttons center on the bubble itself (2026-11-30: they sat too high, centered on author line + bubble). */}
       <div className="relative" data-testid="msg-bubble">
@@ -251,7 +277,7 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
                 </button>
               )}
               {canCopy && (
-                <button type="button" onClick={() => { setOpen(false); window.setTimeout(() => selectText(box.current), 50); }}
+                <button type="button" onClick={() => { setOpen(false); setSelecting(true); window.setTimeout(() => selectText(box.current), 50); }}
                   className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left text-[16px] font-medium text-fg transition active:bg-hover">
                   <Icon name="pen" size={18} className="text-muted" />Select text
                 </button>

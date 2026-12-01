@@ -178,8 +178,8 @@ test('call feedback and onboarding: per client; secrets never; members miss the 
   const f = feedbackFor(rows, ['66']);
   assert.deepEqual([f.calls, f.qualified, f.unqualified, f.noShow, f.rated, f.avgStars, f.recent[0].status], [2, 1, 1, 0, 2, 3.5, 'Unqualified']);
   const fields = { fld1AjmO7gSRAZTnw: 'Jewelry', fldKCtXxGgpSdXb2D: '$90k', fld30MCMI88q4c3VE: 'pw', fldRvFwsA7NtTwG1e: 'totp', fldVSYmIVrxbJrEIo: 'ci' };
-  assert.deepEqual(onboardingOut(fields, true), [{ label: 'What they sell', text: 'Jewelry' }, { label: 'Their monthly revenue now', text: '$90k' }]);
-  assert.deepEqual(onboardingOut(fields, false), [{ label: 'What they sell', text: 'Jewelry' }]);
+  assert.deepEqual(onboardingOut(fields, true), [{ label: 'What they sell', question: 'What do they sell?', section: 'Their business', text: 'Jewelry' }, { label: 'Their monthly revenue now', question: 'What is their monthly revenue now?', section: 'Money', text: '$90k' }]);
+  assert.deepEqual(onboardingOut(fields, false), [{ label: 'What they sell', question: 'What do they sell?', section: 'Their business', text: 'Jewelry' }]);
   assert.deepEqual(onboardingOut(null, true), []);
 });
 

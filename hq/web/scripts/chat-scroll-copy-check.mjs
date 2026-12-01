@@ -1,7 +1,8 @@
 // Browser check, iPhone 13 (Alex 2026-12-01 on the phone: a chat opened at the TOP; he could not copy messages):
 // the chat opens at the newest message, stays at the bottom on a new message, does not jump when scrolled up and shows
-// "↓ New messages", the text is selectable, and Copy (long-press sheet) puts the plain text on the clipboard, for an
-// agent's message and your own. The HQ API is mocked.
+// "↓ New messages", and Copy (long-press sheet) puts the plain text on the clipboard, for an agent's message and your own.
+// 2026-12-01: a long-press shows only HQ's sheet (no iOS page highlight); "Select text" makes only that message selectable
+// until a tap elsewhere. The HQ API is mocked.
 //   (cd hq/web && npm run build && npx vite preview --port 5184 --strictPort) &
 //   HQ_PREVIEW_URL=http://localhost:5184 node hq/web/scripts/chat-scroll-copy-check.mjs
 import { createRequire } from 'node:module';
@@ -94,13 +95,12 @@ await (async () => {
   check('tap "New messages": back at the bottom', (await gap()) <= 4, { gap: await gap() });
   check('button hidden again', !(await page.$('[data-testid="new-messages"]')), {});
 
-  // 4. Text is selectable (no user-select: none on bubbles or their parents).
+  // 4. iPhone (2026-12-01): a bubble is NOT selectable on a touch screen until "Select text" (no iOS highlight / callout).
   const sel = await page.evaluate(() => {
-    const el = [...document.querySelectorAll('[data-copy-text]')].at(-1); const out = [];
-    for (let e = el; e; e = e.parentElement) { const cs = getComputedStyle(e); out.push(cs.userSelect || cs.webkitUserSelect); }
-    return { none: out.includes('none'), callout: getComputedStyle(el.closest('.group\\/msg')).webkitTouchCallout };
+    const el = [...document.querySelectorAll('[data-copy-text]')].at(-1); const cs = getComputedStyle(el); const box = getComputedStyle(el.closest('[data-msg-box]'));
+    return { text: cs.userSelect || cs.webkitUserSelect, callout: box.webkitTouchCallout ?? '' };
   });
-  check('message text selectable (no user-select: none up the tree)', !sel.none, sel);
+  check('touch: bubble text not selectable by default, no callout', sel.text === 'none' && (sel.callout === '' || sel.callout === 'none'), sel);
 
   // 5. Long-press an agent message (touch, CDP) → sheet → Copy → clipboard has the plain text; "Copied" shows.
   const cdp = await ctx.newCDPSession(page);
@@ -113,6 +113,7 @@ await (async () => {
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   const sheet = await page.waitForSelector('[data-testid="msg-sheet"]', { timeout: 3000 }).catch(() => null);
   check('long-press opens the actions sheet', !!sheet, {});
+  check('long-press: no page highlight (nothing selected)', await page.evaluate(() => { const s = window.getSelection(); return !s || s.isCollapsed || !String(s).trim(); }), { selected: await page.evaluate(() => String(window.getSelection() ?? '').slice(0, 80)) });
   if (sheet) {
     await page.tap('[data-testid="sheet-copy"]');
     const copiedShown = await page.waitForSelector('[data-testid="sheet-copy"]:has-text("Copied")', { timeout: 1000 }).then(() => true).catch(() => false);
@@ -133,6 +134,28 @@ await (async () => {
     const clip2 = await page.evaluate(() => navigator.clipboard.readText());
     check('clipboard has your own message', clip2 === 'ping two', { clip2 });
   } else check('long-press on your own message opens the sheet', false, {});
+  // 7. "Select text": only that message becomes selectable (and selected); a tap elsewhere ends it.
+  await page.waitForTimeout(900);
+  const t3 = page.locator('[data-copy-text]', { hasText: 'NEW REPLY to "ping two"' }).last();
+  const b3 = await t3.boundingBox();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: b3.x + 20, y: b3.y + b3.height / 2 }] });
+  await page.waitForTimeout(650);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  if (await page.waitForSelector('[data-testid="msg-sheet"]', { timeout: 3000 }).catch(() => null)) {
+    await page.tap('[data-testid="msg-sheet"] button:has-text("Select text")');
+    await page.waitForTimeout(300);
+    const s7 = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll('[data-msg-box]')];
+      const on = boxes.filter((b) => b.hasAttribute('data-selecting'));
+      const el = on[0]?.querySelector('[data-copy-text]');
+      const other = boxes.find((b) => !b.hasAttribute('data-selecting'))?.querySelector('[data-copy-text]');
+      return { on: on.length, text: el ? getComputedStyle(el).userSelect : '', other: other ? getComputedStyle(other).userSelect : '', selected: String(window.getSelection() ?? '').slice(0, 40) };
+    });
+    check('"Select text": only that message selectable, its text selected', s7.on === 1 && s7.text === 'text' && s7.other === 'none' && s7.selected.startsWith('NEW REPLY'), s7);
+    await page.tap('textarea[aria-label="Message Ada"]');
+    await page.waitForTimeout(200);
+    check('a tap elsewhere ends "Select text"', await page.evaluate(() => !document.querySelector('[data-msg-box][data-selecting]')), {});
+  } else check('long-press opens the sheet again', false, {});
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/chat-iphone13.png` });
 
   check('no page errors', errors.length === 0, { errors });

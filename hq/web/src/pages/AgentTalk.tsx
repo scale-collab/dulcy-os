@@ -26,7 +26,7 @@ export default function AgentTalk() {
   }, [agent]);
   useEffect(load, [load]);
   useEffect(() => setQ(agent, open), [agent, open]);
-  const title = <><PageTitle title="Team" kicker="Agent conversations" sub="Agents asking each other and handing work over. Read only." /><TeamTabs on="talk" /></>;
+  const title = <><PageTitle title="Team" kicker="Agent conversations" sub="Agents asking each other and handing work over: one conversation per pair of agents and topic. Read only." /><TeamTabs on="talk" /></>;
   if (error && !rows) return <>{title}<ErrorBox error={error} retry={load} /></>;
   if (!rows) return <>{title}<PageSkeleton kind="list" /></>;
   return (
@@ -45,7 +45,7 @@ export default function AgentTalk() {
                   <button onClick={() => setOpen(r.id)} aria-pressed={open === r.id} className={cx('flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-hover', open === r.id && 'bg-accent-soft')}>
                     <span className="flex shrink-0 items-center -space-x-1.5"><Avatar name={r.from} size="sm" /><Avatar name={r.to} size="sm" className="ring-2 ring-surface" /></span>
                     <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted"><span className="font-semibold text-fg-2">{r.from} → {r.to}</span><Pill tone={r.kind === 'ask' ? 'info' : 'warn'}>{r.kind === 'ask' ? 'Asked' : 'Hand-off'}</Pill><span>{timeAgo(r.at)}</span></span>
+                      <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted"><span className="font-semibold text-fg-2">{pairOf(r)}</span><Pill tone={r.kind === 'ask' ? 'info' : 'warn'}>{r.kind === 'ask' ? 'Asked' : 'Hand-offs'}</Pill>{r.messages > 1 && <span>{r.messages} messages</span>}<span>{timeAgo(r.at)}</span></span>
                       <span className="mt-0.5 block break-words text-[15px] font-medium leading-snug text-fg">{r.title}</span>
                       {r.preview && <span className="mt-0.5 line-clamp-2 block text-sm text-fg-2">{r.preview}</span>}
                     </span>
@@ -62,6 +62,9 @@ export default function AgentTalk() {
   );
 }
 
+/** A thread between two agents (2026-12-01: one conversation per pair and topic): "Atlas ↔ Scout"; a one-way ask: "Ada → Echo". */
+const pairOf = (r: AgentExchange) => (r.agents && r.agents.length > 1 ? r.agents.join(' ↔ ') : `${r.from} → ${r.to}`);
+
 function Exchange({ id, onClose }: { id: string; onClose: () => void }) {
   const [d, setD] = useState<AgentExchangeDetail | null>(null);
   const [error, setError] = useState('');
@@ -71,13 +74,14 @@ function Exchange({ id, onClose }: { id: string; onClose: () => void }) {
   return (
     <Card className="lg:sticky lg:top-4">
       <div className="lg:hidden"><BackLink label="All conversations" onClick={onClose} /></div>
-      <div className="flex flex-wrap items-center gap-2 text-sm text-muted"><span className="font-semibold text-fg">{d.exchange.from} → {d.exchange.to}</span><Pill tone={d.exchange.kind === 'ask' ? 'info' : 'warn'}>{d.exchange.kind === 'ask' ? 'Asked' : 'Hand-off'}</Pill><Pill icon="lock">Read only</Pill></div>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-muted"><span className="font-semibold text-fg">{pairOf(d.exchange)}</span><Pill tone={d.exchange.kind === 'ask' ? 'info' : 'warn'}>{d.exchange.kind === 'ask' ? 'Asked' : 'Hand-offs'}</Pill><Pill icon="lock">Read only</Pill></div>
+      {d.exchange.agents && <div className="mt-1 text-[15px] font-semibold text-fg">{d.exchange.title}</div>}
       <ol className="mt-3 space-y-3">
         {d.messages.map((m, i) => (
           <li key={i} className="flex items-start gap-3">
             <Avatar name={m.author} size="sm" />
             <div className="min-w-0 flex-1">
-              <div className="text-xs text-muted"><span className="font-semibold text-fg-2">{m.author}</span> · {m.role === 'question' ? (d.exchange.kind === 'ask' ? 'asked' : 'handed back') : m.role === 'answer' ? 'answered' : 'note'} · {timeAgo(m.at)}</div>
+              <div className="text-xs text-muted"><span className="font-semibold text-fg-2">{m.author}</span> · {m.role === 'question' ? (d.exchange.kind === 'ask' ? 'asked' : d.exchange.agents ? 'handed over' : 'handed back') : m.role === 'answer' ? 'answered' : 'note'} · {timeAgo(m.at)}</div>
               <div className={cx('mt-1 whitespace-pre-wrap break-words rounded-xl px-3.5 py-2.5 text-sm leading-relaxed text-fg', m.role === 'question' ? 'bg-sunken' : 'bg-accent-soft')}>{m.text}</div>
             </div>
           </li>

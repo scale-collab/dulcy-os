@@ -12,8 +12,10 @@
 //   - Never calls a write endpoint (no /orders/*, no checkout). Bounded: at most MAX_PAGES pages
 //     each, cached 6 hours for everyone.
 export interface CheapInboxesConfig { apiKey: string; baseUrl: string; authHeader: string }
-export interface CiDomain { domain: string; renewal: string; status: string; mailboxes: number; monthly: number | null }
-export interface CiIndex { domains: Map<string, CiDomain>; mailboxPrice: number | null; readAt: string; error: string }
+/** yearly: the domain's own yearly price (renewal or registration) when its record has one (2026-12-01: profit per client). */
+export interface CiDomain { domain: string; renewal: string; status: string; mailboxes: number; monthly: number | null; yearly?: number | null }
+/** tldPrices: Cheap Inboxes' yearly price per domain ending (GET /discovery/tlds: "com" → 9.99), the price a domain renews at when its own record has none. */
+export interface CiIndex { domains: Map<string, CiDomain>; mailboxPrice: number | null; readAt: string; error: string; tldPrices?: Map<string, number> }
 
 export const CI_MAX_PAGES = 40;
 export const CI_CACHE_MS = 6 * 3_600_000;
@@ -70,7 +72,34 @@ export function parseDomain(o: any): CiDomain | null {
     status: str(firstOf(o, ['status', 'state'])).toLowerCase(),
     mailboxes: Number(firstOf(o, ['mailbox_count', 'mailboxes_count', 'mailboxes.length'])) || 0,
     monthly: priceOf(o, ['mailbox_monthly_cents', 'monthly_cost_cents', 'monthly_price_cents'], ['mailbox_monthly', 'monthly_cost', 'monthly_price']),
+    ...yearlyOf(o),
   };
+}
+/** The domain record's own yearly price, when it has one (left out otherwise). */
+function yearlyOf(o: any): { yearly?: number } {
+  const y = priceOf(o, ['renewal_price_cents', 'renewal_cost_cents', 'yearly_price_cents', 'annual_price_cents', 'registration_price_cents', 'domain_price_cents', 'price_cents', 'pricing.renewal_cents'],
+      ['renewal_price', 'renewal_cost', 'yearly_price', 'annual_price', 'registration_price', 'domain_price', 'price', 'pricing.renewal']);
+  return y !== null && y > 0 ? { yearly: y } : {};
+}
+/** GET /discovery/tlds → yearly price per ending ("com" → 9.99). Pure. */
+export function parseTlds(body: any): Map<string, number> {
+  const out = new Map<string, number>();
+  const rows: any[] = Array.isArray(body?.tlds) ? body.tlds : Array.isArray(body) ? body : [];
+  for (const t of rows) {
+    const tld = str(t?.tld ?? t?.label).replace(/^\./, '').toLowerCase();
+    const p = priceOf(t, ['price_cents', 'renewal_price_cents'], ['price', 'renewal_price']);
+    if (tld && p !== null && p > 0) out.set(tld, p);
+  }
+  return out;
+}
+/** A domain's yearly price: its own record's, else its ending's (null = Cheap Inboxes has none). Pure. */
+export function domainYearly(ci: Pick<CiIndex, 'domains' | 'tldPrices'> | null | undefined, domain: string): number | null {
+  const d = String(domain ?? '').trim().toLowerCase();
+  if (!ci || !d) return null;
+  const own = ci.domains.get(d)?.yearly;
+  if (typeof own === 'number' && own > 0) return own;
+  const tld = d.split('.').slice(1).join('.');
+  return ci.tldPrices?.get(tld) ?? ci.tldPrices?.get(d.split('.').pop() ?? '') ?? null;
 }
 /** One mailbox → its domain and monthly price. Pure. */
 export function parseMailbox(o: any): { domain: string; monthly: number | null; status: string } | null {
@@ -116,7 +145,8 @@ export function tierPrice(body: any, active: number): number | null {
 export async function readCheapInboxes(c: CheapInboxesConfig, f: typeof fetch = fetch): Promise<CiIndex> {
   const domains = new Map<string, CiDomain>();
   try {
-    const [ds, ms] = await Promise.all([pages(c, '/domains', f), pages(c, '/mailboxes', f).catch(() => [] as any[])]);
+    const [ds, ms, tl] = await Promise.all([pages(c, '/domains', f), pages(c, '/mailboxes', f).catch(() => [] as any[]), getJson(c, `${c.baseUrl}/discovery/tlds`, f).catch(() => null)]);
+    const tldPrices = parseTlds(tl);
     for (const o of ds) { const d = parseDomain(o); if (d) domains.set(d.domain, d); }
     const prices: number[] = [];
     const per = new Map<string, { n: number; sum: number; priced: number }>();
@@ -134,7 +164,7 @@ export async function readCheapInboxes(c: CheapInboxesConfig, f: typeof fetch = 
       domains.set(domain, d);
     }
     const mailboxPrice = prices.length ? Math.round((prices.reduce((a, b) => a + b, 0) / prices.length) * 100) / 100 : null;
-    return { domains, mailboxPrice, readAt: new Date().toISOString(), error: '' };
+    return { domains, mailboxPrice, readAt: new Date().toISOString(), error: '', tldPrices };
   } catch (e) {
     return { domains, mailboxPrice: null, readAt: new Date().toISOString(), error: String((e as Error).message ?? e).slice(0, 200) };
   }

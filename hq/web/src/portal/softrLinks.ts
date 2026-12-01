@@ -16,6 +16,8 @@ const PAGES: Record<string, string> = {
   pipeline: 'pipeline', 'lead-details-full': 'pipeline', 'call-feedback': 'feedback', 'call-feedback-form': 'feedback', 'close-a-deal': 'pipeline',
   'onboarding-form': 'onboarding', 'implementation-pathway': 'pathway', documents: 'documents', 'documents-info': 'documents', logins: 'access',
   billing: 'billing', notifications: 'notifications', 'account-settings': 'account', 'partnership-information': 'account', 'dulcy-esp-portal': 'account',
+  // The Close "Dulcy Client Portal Sign Up" email links https://portal.dulcy.io/sign-up (the Softr page): it opens Sign up (2026-12-01).
+  'sign-up': 'signup', signup: 'signup', 'sign-in': 'login', login: 'login', 'forgot-password': 'forgot',
 };
 
 /** The Campaigns record ID an old link points at (directly, or inside Softr's "modal" parameter), or ''. Pure. */
