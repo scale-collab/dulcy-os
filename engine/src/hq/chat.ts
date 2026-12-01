@@ -36,6 +36,7 @@ import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSea
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
 import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
+import { DRAFT_SLACK_POST_TOOL, SLACK_POST_AGENTS, SLACK_POST_GUIDE, draftSlackPost } from './chatSlackPost.js';
 import { DRAFT_EMAIL_TOOL, DRAFT_SLACK_TOOL, SEND_AGENTS, SEND_GUIDE, SLACK_SEND_GUIDE, draftEmail, draftSlack } from './chatSend.js';
 // Reactions and reply threads (Alex 2026-11-30): reactions are feedback for the agent, never approval.
 import { REACTION_RULE, reactionContext, reactionsFor, replyCounts, threadPreface, threadRoot, type Reaction } from './chatReact.js';
@@ -221,6 +222,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (user.role !== 'owner' || ctx.asked) throw new Error('Alex\'s Gmail is read in his own chats only');
       return name === 'gmail_search' ? gmailSearch(db, deps.cfg, input ?? {}) : gmailThread(db, deps.cfg, input ?? {});
     }
+    case 'draft_slack_post': return draftSlackPost(db, deps.at, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'draft_slack': return draftSlack(db, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'draft_email': return draftEmail(db, deps.cfg, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'chat_search': return chatSearch(db, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
@@ -300,7 +302,7 @@ async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tool
   for (const r of rows) {
     if (r.proactive !== true || !Array.isArray(r.tools)) continue;
     const ids = (r.tools as { name?: string; card?: string }[])
-      .filter((t) => t.name === 'draft_email' || t.name === 'draft_slack' || t.name === 'payroll_wise')
+      .filter((t) => t.name === 'draft_email' || t.name === 'draft_slack' || t.name === 'draft_slack_post' || t.name === 'payroll_wise')
       .map((t) => Number(/^send:(\d+)$/.exec(String(t.card ?? ''))?.[1]))
       .filter((n) => n > 0);
     if (ids.length) want.set(Number(r.id), ids);
@@ -313,7 +315,7 @@ async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tool
     const notes = ids.map((i) => sends.get(i)).filter(Boolean).map((x: any) => {
       const p = x.payload ?? {};
       if (x.channel === 'wise') return `(Your payroll card #${x.id} under this message, ${x.status === 'draft' ? 'waiting on Alex\'s Pay tap' : x.status}: ${p.currency === 'USD' ? '$' : ''}${p.amount} ${p.currency === 'USD' ? '' : p.currency} to ${p.to} via Wise for ${p.runDate}.${Array.isArray(p.missing) && p.missing.length ? ` Not set on the server yet: ${p.missing.join(', ')}.` : ''})`;
-      const head = x.channel === 'slack' ? `Slack reply in ${p.to ?? 'the client channel'}` : `email via ${x.channel} to ${p.to ?? '?'}${p.subject ? `, subject "${p.subject}"` : ''}`;
+      const head = x.channel === 'slack_post' ? `Slack post to ${(p.targets ?? []).map((t: any) => t.client).join(', ')}` : x.channel === 'slack' ? `Slack reply in ${p.to ?? 'the client channel'}` : `email via ${x.channel} to ${p.to ?? '?'}${p.subject ? `, subject "${p.subject}"` : ''}`;
       return `(Your draft #${x.id} in the card under this message, ${x.status}: ${head}:\n${String(p.body ?? '').slice(0, 3000)})`;
     });
     if (notes.length) out.set(mid, `\n\n${notes.join('\n\n')}`);
@@ -437,8 +439,10 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     ...(owner && !asked ? GMAIL_TOOLS : []),
     ...(owner && !asked && SEND_AGENTS.includes(t.agent) ? [DRAFT_EMAIL_TOOL] : []),
     ...(owner && !asked && t.agent === 'Atlas' ? [DRAFT_SLACK_TOOL] : []),
+    ...(owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent) ? [DRAFT_SLACK_POST_TOOL] : []),
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
+  if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
   const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];

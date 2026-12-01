@@ -12,6 +12,7 @@ import { sendGmail } from './gmail.js';
 import { createSlackClient } from '../providers/slack.js';
 import { cancelPayrollRun, payPayrollCard, payrollMissing, type PayDeps, type PayrollCfg } from './payroll.js';
 import { createAirtableClient } from '../providers/airtable.js';
+import { postToChannels, type PostTarget, type PostResult } from './chatSlackPost.js';
 
 // Slack replies (Atlas watches the client channels, 2026-11-30): posted in the client's channel by the Dulcy bot, only on
 // Alex's tap. Tests swap the fetch.
@@ -26,6 +27,8 @@ export interface SendPayload {
   to: string; cc?: string; subject: string; body: string; from?: string; leadId?: string; leadName?: string; threadId?: string; inReplyTo?: string;
   /** Slack only: the channel ID, its client, and the thread to answer in (ts). */
   channel?: string; client?: string; threadTs?: string;
+  /** New post to client channels (slack_post): the channels, who was left out, the Drive reminder, each channel's result. */
+  targets?: PostTarget[]; excluded?: string[]; note?: string; results?: PostResult[];
 }
 
 /** The agent's draft: checked and saved; nothing is sent. */
@@ -114,9 +117,22 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
   const p: SendPayload = { ...cur.email };
   if (edits.subject !== undefined) p.subject = one(edits.subject, 200);
   if (edits.body !== undefined) p.body = String(edits.body ?? '').replace(/\r/g, '').trim().slice(0, 10_000);
-  if (cur.via === 'slack' ? p.body.length < 2 : (!p.subject || p.body.length < 2)) return { status: 400, error: cur.via === 'slack' ? 'the message is empty' : 'subject and body are needed' };
+  if (cur.via === 'slack' || cur.via === 'slack_post' ? p.body.length < 2 : (!p.subject || p.body.length < 2)) return { status: 400, error: cur.via === 'slack' || cur.via === 'slack_post' ? 'the message is empty' : 'subject and body are needed' };
   const claimed = await db.query(`UPDATE hq_chat_sends SET status='sending', payload=$2, decided_by=$3, decided_at=now() WHERE id=$1 AND status='draft'`, [id, JSON.stringify(p), by.slice(0, 80)]);
   if (!claimed.rowCount) return { status: 409, error: 'this email is already being sent' };
+  if (cur.via === 'slack_post') {
+    const slack = createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl, fetchImpl: slackFetch, timeoutMs: 15_000 });
+    let results: PostResult[];
+    try { results = await postToChannels(db, slack, { id, agent: cur.agent, threadId: cur.thread, by }, p.body, p.targets ?? []); } catch (e) {
+      await db.query(`UPDATE hq_chat_sends SET status='failed', result=$2 WHERE id=$1`, [id, String((e as Error).message ?? e).slice(0, 300)]);
+      return { status: 200, view: await sendView(db, id, cfg) };
+    }
+    const ok = results.filter((r) => r.ok).length;
+    const bad = results.filter((r) => !r.ok).map((r) => `${r.client} (${r.error})`);
+    await db.query(`UPDATE hq_chat_sends SET status=$2, result=$3, payload=$4 WHERE id=$1`,
+      [id, ok ? 'sent' : 'failed', `posted ${ok} of ${results.length}${bad.length ? `; failed: ${bad.join(', ')}` : ''}`.slice(0, 600), JSON.stringify({ ...p, results })]);
+    return { status: 200, view: await sendView(db, id, cfg) };
+  }
   try {
     let ref = '';
     if (cur.via === 'close') ref = (await chatClose(cfg).sendEmail({ leadId: p.leadId!, sender: p.from!, to: p.to, subject: p.subject, text: p.body })).id;
