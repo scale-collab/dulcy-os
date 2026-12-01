@@ -564,7 +564,7 @@ export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser
   // The person's Airtable PM tasks are NOT items here (Alex 2026-11-30): they are the "Project tasks" section below the
   // list, read per viewer by GET /project-tasks (projectTasks.ts), which leaves out a task already shown here.
   const noAt = !at;
-  if (noAt) errors.push('Airtable is not connected on this server, so decisions and Riley\'s fixes are not shown');
+  if (noAt) errors.push('The database is not connected on this server, so decisions and Riley\'s fixes are not shown');
   // The founder items start with the rest (2026-11-29: they waited for the first reads to finish, one after the other).
   const extras = Promise.all([
     owner && pre.extras?.calls ? soft('Sales calls', pre.extras.calls(), [] as CallToday[]) : Promise.resolve([] as CallToday[]),
@@ -633,7 +633,7 @@ export async function loadNeedsDay(db: Db, at: HqAirtable | undefined, user: HqU
   const owner = user.role === 'owner';
   const errors: string[] = [];
   const soft = <T>(what: string, p: Promise<T>, fallback: T) => p.catch(() => { errors.push(what); return fallback; });
-  if (!at) errors.push('Airtable is not connected on this server, so decisions and Riley\'s fixes are not shown');
+  if (!at) errors.push('The database is not connected on this server, so decisions and Riley\'s fixes are not shown');
   const y = date < today;
   // Days back from today the reads must cover (3 at least, as before).
   const back = y ? Math.max(3, Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86_400_000) + 1) : 3;

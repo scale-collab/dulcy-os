@@ -576,7 +576,7 @@ test('chat: read-only tool, sources saved, history per agent', { skip }, async (
   const r = await call('POST', '/hq/api/chat', { body: { message: 'What is waiting on me?' }, cookie });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.reply.author, 'Ada', 'Ada by default');
-  assert.deepEqual(r.body.reply.sources, ['Airtable Decisions']);
+  assert.deepEqual(r.body.reply.sources, ['Decisions']);
   assert.ok(modelCalls[0].tools.includes('ask_agent'), 'Ada can ask other agents');
   // Safe writes (2026-11-30): only the routine internal ones (chatWrites.ts); nothing that sends, creates or deletes.
   assert.ok(!modelCalls[0].tools.filter((t) => !WRITE_TOOL_NAMES.includes(t)).some((t) => /send|update|create|write|delete/.test(t)), 'no write tools beyond the safe ones');
@@ -763,8 +763,8 @@ test('clients API: active by default, the Twenty West pair counted once, health 
   assert.equal(twm.results.sent, 71893, 'the stale old workspace row (stopped syncing) counts as nothing sent');
   assert.deepEqual([twm.dealType, twm.type], ['retainer', 'Paying Client']);
   assert.equal(twm.money.fee, 2995, 'Twenty West: $1,500 + $1,495 assets (contract on file), not $2,500 from the inactive record');
-  assert.equal(twm.money.invoicesSource, 'Airtable (Xero sync): open invoices, coming up', 'not "owes"');
-  assert.match(twm.money.feeNote, /Airtable Monthly Fee says \$2,500; the deal is \$2,995\/mo/);
+  assert.equal(twm.money.invoicesSource, 'Xero sync: open invoices, coming up', 'not "owes"');
+  assert.match(twm.money.feeNote, /The client record's Monthly Fee says \$2,500; the deal is \$2,995\/mo/);
   assert.equal(r.body.summary.mrr, 2995 + 2000, 'MRR = Twenty West + MJJ (from the signed agreement)');
   const mjj = r.body.clients.find((c: any) => /MJJ/.test(c.name));
   assert.equal(mjj.waitingApproval, 1, 'matched by Bison workspace id');

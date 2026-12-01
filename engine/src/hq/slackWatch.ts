@@ -137,7 +137,7 @@ export function defaultClientFacts(cfg: Config, db: Db, at: Pick<HqAirtable, 'li
       const src = await cachedCampaigns(at, db);
       const camps = src.campaigns.map(factsOf).filter((x) => x.clientRec === c.wsRec && groupOf(x.status) !== 'done');
       lines.push(camps.length
-        ? `Campaigns now (Airtable Campaigns): ${camps.map((x) => `"${x.name}" ${x.status}: ${x.sent.toLocaleString('en-US')} sent, ${x.replies} replies, ${x.interested} interested, ${x.bookedKnown ? `${x.booked} meetings booked` : 'meetings booked not recorded'}, ${Math.round(x.progress * 100)}% done`).join('; ')}.`
+        ? `Campaigns now (campaign records): ${camps.map((x) => `"${x.name}" ${x.status}: ${x.sent.toLocaleString('en-US')} sent, ${x.replies} replies, ${x.interested} interested, ${x.bookedKnown ? `${x.booked} meetings booked` : 'meetings booked not recorded'}, ${Math.round(x.progress * 100)}% done`).join('; ')}.`
         : 'Campaigns now: none running.');
     } catch { lines.push('Campaigns: could not be read.'); }
     if (c.wsId) {
@@ -150,7 +150,7 @@ export function defaultClientFacts(cfg: Config, db: Db, at: Pick<HqAirtable, 'li
         const month = tzMidnight(`${new Date(now).toLocaleDateString('en-CA', { timeZone: cfg.alexTimeZone }).slice(0, 8)}01`, cfg.alexTimeZone);
         const count = (field: string, from: number, f: (r: any) => boolean = () => true) => mine.filter((r) => { const t = Date.parse(v(r.fields[field])); return Number.isFinite(t) && t >= from && t <= now && f(r); }).length;
         const weekLabel = new Date(week).toLocaleDateString('en-US', { timeZone: cfg.alexTimeZone, weekday: 'short', month: 'short', day: 'numeric' });
-        lines.push(`Meetings booked (Airtable Emails, Meeting Booked At): this week since ${weekLabel}: ${count('Meeting Booked At', week)}; last 7 days: ${count('Meeting Booked At', now - 7 * 86_400_000)}; this month: ${count('Meeting Booked At', month)}.`);
+        lines.push(`Meetings booked (reply records, Meeting Booked At): this week since ${weekLabel}: ${count('Meeting Booked At', week)}; last 7 days: ${count('Meeting Booked At', now - 7 * 86_400_000)}; this month: ${count('Meeting Booked At', month)}.`);
         const interested = (r: any) => /interested/i.test(v(r.fields['Lead Status'])) && !/not interested/i.test(v(r.fields['Lead Status']));
         lines.push(`Interested replies (Lead Status Interested, by Latest Reply Time): this week: ${count('Latest Reply Time', week, interested)}; last 7 days: ${count('Latest Reply Time', now - 7 * 86_400_000, interested)}.`);
       } catch { lines.push('Meetings and replies: could not be read.'); }

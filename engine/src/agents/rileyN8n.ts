@@ -785,7 +785,7 @@ export async function rollbackN8nFix(db: Db, cfg: Pick<Config, 'n8nApiKey' | 'n8
   try {
     const at = opts.at ?? (cfg.airtableApiKey ? (await import('../providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : undefined);
     if (at) await at.update(ISSUES, issueId, { [F.status]: 'Fix failed', [F.result]: note });
-    else airtable = ' (no Airtable key: issue not updated)';
+    else airtable = ' (no database key: issue not updated)';
   } catch (e) { airtable = ` (System Issue not updated: ${(e as Error).message})`; }
   return `Done: ${plan}.${airtable}`;
 }

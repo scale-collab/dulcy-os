@@ -487,7 +487,7 @@ export async function campaignDo(at: HqAirtable, db: Db, cfg: Config, id: string
     }
     case 'spintax': {
       await write(spintaxPress(f, now));
-      return ok(`Spintax generation and validation sent to the Airtable automation for "${name}". Campaign Status becomes Spintax Generated when it is done.`);
+      return ok(`Spintax generation and validation sent to the automation for "${name}". Campaign Status becomes Spintax Generated when it is done.`);
     }
     case 'delete-variant': {
       const st = Number(body?.step); const v = Number(body?.variant);
@@ -519,7 +519,7 @@ export async function campaignDo(at: HqAirtable, db: Db, cfg: Config, id: string
       if (s(f[CF.bisonAction])) { await at.update(CAMPAIGNS_T, id, { [CF.bisonAction]: null }); await sleep(deps.delayMs ?? 500); }
       const request = JSON.stringify({ kind: 'Delete', label: 'Delete campaign', requestedAt: now.toISOString(), baselineStatus: s(f[CX.status]), baselineBisonId: s(f[CF.bisonId]) });
       await write({ [CF.automationRequest]: request, [CF.bisonAction]: 'Delete' });
-      return ok(`Delete request sent to the Airtable automation for "${name}": it deletes the EmailBison campaign first (when it has one), then the Airtable record.`);
+      return ok(`Delete request sent to the automation for "${name}": it deletes the EmailBison campaign first (when it has one), then the record.`);
     }
     case 'clear-status': {
       if (locked) return refuse(409, 'A current automation request cannot be cleared. Wait for its result.');
@@ -677,7 +677,7 @@ export async function createListByHand(at: HqAirtable, db: Db, body: any, actor:
   if (body?.confirm !== true) return refuse(400, 'confirm: true is required');
   const name = String(body?.name ?? '').replace(/\s+/g, ' ').trim();
   if (!name || name.length > 200) return refuse(400, 'Name the lead list.');
-  if (body?.sourceType && body.sourceType !== 'DiscoLike') return refuse(400, 'HQ makes DiscoLike lists; a third-party domain upload is still made in Airtable.');
+  if (body?.sourceType && body.sourceType !== 'DiscoLike') return refuse(400, 'HQ makes DiscoLike lists; a third-party domain upload is still made outside HQ.');
   const src = await cachedCampaigns(at, db, true); const ws = clientIndex(src.ws);
   const key = String(body?.client ?? '');
   const client = key ? src.ws.filter((w) => ws.get(w.id)?.key === key && ws.get(w.id)?.active).sort((a, b) => Number(s(b.fields.Status) === 'Active') - Number(s(a.fields.Status) === 'Active') || s(a.fields.Name).length - s(b.fields.Name).length)[0] : undefined;
@@ -752,7 +752,7 @@ export async function listDo(at: HqAirtable & { remove?: (t: string, id: string)
       await at.remove(LEAD_LISTS_T, id);
       await audit(db, actor, 'list-delete', id, { list: name });
       _resetCampaignsCache();
-      return ok(`"${name}" was deleted from Airtable. External lists, campaigns and files were not touched.`);
+      return ok(`"${name}" was deleted. External lists, campaigns and files were not touched.`);
     }
     case 'link-campaign': {
       const cid = String(body?.campaignId ?? '');

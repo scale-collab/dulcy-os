@@ -65,7 +65,7 @@ test('limit edit: the plan skips resting, replaced, unknown and unchanged inboxe
   assert.equal(describePlan(p), '2 inboxes of Twenty West → cold 10/day, warm-up 20/day');
   const one = planLimitChange(rows, { accounts: ['recACC00000000006', 'recNOTTHERE000001'], client: '', cold: 15, warmup: null, reason: '' });
   assert.deepEqual(one.changes.map((c) => c.email), ['f@other.com']);
-  assert.deepEqual(one.skipped, [{ email: '1 inbox', why: 'not an active client\'s inbox in Airtable' }]);
+  assert.deepEqual(one.skipped, [{ email: '1 inbox', why: 'not an active client\'s inbox' }]);
 });
 
 /* ---------- the ramp (pure) ---------- */

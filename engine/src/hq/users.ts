@@ -208,7 +208,7 @@ export async function addUser(db: Db, actor: HqUser, b: any, resolveClient?: Cli
     const rec = String(b?.clientRec ?? '');
     if (!REC_RE.test(rec)) return { status: 400, error: 'Pick the client this login is for.' };
     client = resolveClient ? await resolveClient(rec) : null;
-    if (!client || !REC_RE.test(client.id)) return { status: 400, error: 'That client was not found in Airtable.' };
+    if (!client || !REC_RE.test(client.id)) return { status: 400, error: 'That client was not found in the client records.' };
   }
   // A client login the owner adds is vouched for by the owner (email_verified_at): it may see Access & logins.
   const r = await db.query(`INSERT INTO hq_users (email, name, role, password_hash, client_rec, client_name, email_verified_at) VALUES ($1,$2,$3,$4,$5,$6, CASE WHEN $3='client' THEN now() END) ON CONFLICT (email) DO NOTHING RETURNING id`,

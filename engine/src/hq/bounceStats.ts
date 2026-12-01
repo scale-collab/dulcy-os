@@ -389,7 +389,7 @@ export function statsRow(activity: ActivityRow[], campaigns: CampaignTotals[], b
     sent, contacted, campaigns: camps.length, replies: replied.length, interested: replied.filter((r) => INTERESTED_STATUSES.includes(r.status)).length,
     meetings: rows.filter((r) => inP(r.bookedAt)).length, bounces: b, bounceRate: rate, bisonBounced,
     note: f.account ? 'Replies, interested and meetings in the period for this inbox; sends per inbox are on All inboxes.'
-      : `Replies, interested and meetings in the last ${days} days. Sent and bounce rate = ${scope} (EmailBison: bounced / contacted).${bisonBounced !== null && bisonBounced > b ? ` EmailBison counts ${bisonBounced.toLocaleString('en-US')} bounced on ${f.campaign ? 'it' : 'them'} (lifetime); the codes below come from the ${b.toLocaleString('en-US')} with a bounce notice in Airtable in the period.` : ''}`,
+      : `Replies, interested and meetings in the last ${days} days. Sent and bounce rate = ${scope} (EmailBison: bounced / contacted).${bisonBounced !== null && bisonBounced > b ? ` EmailBison counts ${bisonBounced.toLocaleString('en-US')} bounced on ${f.campaign ? 'it' : 'them'} (lifetime); the codes below come from the ${b.toLocaleString('en-US')} with a bounce notice in the reply records in the period.` : ''}`,
   };
 }
 /**

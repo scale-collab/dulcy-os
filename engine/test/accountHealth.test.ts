@@ -126,7 +126,7 @@ test('a test that cannot be processed: the report says what failed and that Rile
   const r = (await db.query(`SELECT title, body, urgent FROM hq_reports WHERE kind='account_health' ORDER BY id DESC LIMIT 1`)).rows[0];
   assert.equal(r.title, 'Account health: 0 rested, 0 recovered, 0 to replace, 1 could not be processed (Riley)');
   assert.match(r.body, /Could not process 1 test\. Riley fixes this/);
-  assert.match(r.body, /No Email Accounts row in Airtable for this inbox.*: 1 \(a99@dulcyx\.info\)/);
+  assert.match(r.body, /No Email Accounts record for this inbox.*: 1 \(a99@dulcyx\.info\)/);
   assert.equal(r.urgent, true);
 });
 
@@ -136,7 +136,7 @@ test('failure reasons in plain words, grouped', () => {
   assert.equal(failureReason('EmailBison 429 too many requests').key, 'emailbison');
   const lines = failureLines(['a@x.io: Airtable 422 INVALID_VALUE_FOR_COLUMN', 'b@x.io: Airtable 422 INVALID_VALUE_FOR_COLUMN', 'c@x.io: no Email Accounts record with Email ID 5']);
   assert.equal(lines.length, 4);
-  assert.match(lines[1], /Airtable refused the update.*: 2 \(a@x\.io, b@x\.io\)\. The daily limit may already be 0/);
+  assert.match(lines[1], /The database refused the update.*: 2 \(a@x\.io, b@x\.io\)\. The daily limit may already be 0/);
   assert.deepEqual(failureLines([]), []);
 });
 

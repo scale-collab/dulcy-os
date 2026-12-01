@@ -209,7 +209,7 @@ export const seanFollowupStage: Stage = async (ctx) => {
             [DF.title]: action === 'reply' ? `Follow-up ${n} to ${who}` : `Need your input: follow-up ${n} to ${who}`,
             [DF.agent]: 'Echo', [DF.status]: 'New', [DF.client]: client.name, [DF.emailsRecord]: r.id,
             [DF.issue]: `${type === 'No Response' ? 'No answer to our last email' : type}. ${d.they_said}`.trim(),
-            [DF.checked]: action === 'ask_alex' ? `${question} (answer it in Airtable: edit the draft, then Send Edited)` : d.reason,
+            [DF.checked]: action === 'ask_alex' ? `${question} (answer it in the HQ Inbox: edit the draft, then Send)` : d.reason,
             [DF.fix]: d.draft,
             [DF.details]: `Thread: https://send.dulcy.io/inbox?reply_uuid=${val(f[EF.replyUuid])}\nCampaign: ${val(f[EF.campaign])}\n\nTheir last message:\n${val(f[EF.latestReply]).slice(0, 2500)}`,
             [DF.action]: action === 'reply' ? 'Approve Reply' : 'None',

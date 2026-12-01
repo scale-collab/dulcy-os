@@ -162,7 +162,7 @@ test('dry run: counts captured / missing / behind / unmatched / skipped; writes 
     { ws: 2, checked: 15, conv: 14, captured: 6, missing: 3, behind: 1, unmatched: 2, skipped: 2, tooNew: 1, created: 0, updated: 0 });
   assert.ok(!at.calls.some((c) => c.startsWith('create') || c.startsWith('update')), 'nothing written');
   // Alex 2026-11-28: the untracked reply to a known client is not Unsorted any more (it would be written after the filter).
-  assert.deepEqual(r.unmatchedList.map((u) => u.why).sort(), ['campaign 777 is not in Airtable Campaigns', 'workspace 9 (Unknown WS) is not in Airtable Workspace IDs']);
+  assert.deepEqual(r.unmatchedList.map((u) => u.why).sort(), ['campaign 777 is not in the campaign records', 'workspace 9 (Unknown WS) is not in the client records (Workspaces)']);
   assert.equal(classified.length, 0, 'a dry run never calls the filter (no Claude)');
   assert.ok(r.unmatchedList.every((u) => !/pat\d+@example/.test(u.from)), 'emails are masked in the list');
   // Bounded pages: the window ends on page 2, page 3 is never read.

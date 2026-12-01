@@ -159,7 +159,7 @@ export function routeEvent(source: HookSource, body: any, headers: http.Incoming
   }
   if (source === 'airtable') {
     const ev = str(b.event).toLowerCase();
-    const why = `Airtable ${ev}${b.recordId ? ` ${str(b.recordId).slice(0, 20)}` : ''}`;
+    const why = `records ${ev}${b.recordId ? ` ${str(b.recordId).slice(0, 20)}` : ''}`;
     if (ev === 'engine_action') return { event: ev, jobs: [], kicks: ['airtable.bridge'] };
     if (ev === 'decision' || ev === 'reply_action') return { event: ev, jobs: [], kicks: ['decisions.loop'] };
     if (ev === 'idea_approved') return { event: ev, jobs: cfg.siennaOn ? [{ kind: 'sienna.prep', recordId: 'sienna-prep', reason: why }] : [], kicks: [] };

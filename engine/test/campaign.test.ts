@@ -216,7 +216,7 @@ test('lead count differs from Airtable: stops before creating anything', { skip 
   const q = await queue({ expectedLeads: 5 });
   const j = await settle(cfg(), q.job.id);
   assert.equal(j.job.status, 'failed');
-  assert.match(j.job.error, /has 3 uploadable leads but Airtable expects 5/);
+  assert.match(j.job.error, /has 3 uploadable leads but the list record expects 5/);
   assert.equal(bison.campaigns.length, 0);
 });
 

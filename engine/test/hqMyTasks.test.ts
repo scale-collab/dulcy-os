@@ -141,7 +141,7 @@ test('Ledger heads-up: 2 days before (or the day before) and on the day', () => 
   assert.equal(headsUpStep('2026-12-03', NOW), null);
   assert.equal(headsUpStep('2026-11-29', NOW), null, 'overdue: not repeated');
   assert.equal(headsUpStep('', NOW), null);
-  assert.match(headsUpText('Submit Payroll', '2026-12-01', 'soon', 2, '2026-11-30'), /"Submit Payroll" is due tomorrow \(Tue, Dec 1\)\. It is in Airtable 2 times/);
+  assert.match(headsUpText('Submit Payroll', '2026-12-01', 'soon', 2, '2026-11-30'), /"Submit Payroll" is due tomorrow \(Tue, Dec 1\)\. It is in the PM tasks 2 times/);
   assert.match(headsUpText('Pay taxes', '2026-11-30', 'due', 1, '2026-11-30'), /is due today/);
   assert.equal(tableCounts([task('a', { money: true }), task('b', { agent: 'Atlas' })], NOW).agents, 1);
 });

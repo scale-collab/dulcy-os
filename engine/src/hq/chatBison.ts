@@ -45,7 +45,7 @@ async function workspaceArg(at: Pick<HqAirtable, 'list'>, want: string): Promise
   const all = await knownWorkspaces(at);
   const w = want.trim().toLowerCase();
   const hit = all.find((x) => String(x.teamId) === w) ?? all.find((x) => x.client.toLowerCase() === w) ?? all.find((x) => x.client.toLowerCase().includes(w));
-  if (!hit) throw new Error(`no workspace "${want}" in Airtable Workspace IDs`);
+  if (!hit) throw new Error(`no workspace "${want}" in the client records (Workspaces)`);
   return hit;
 }
 

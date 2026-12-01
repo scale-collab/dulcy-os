@@ -42,8 +42,8 @@ export function grade(c: Client): { light: Light; reasons: string[] } {
   if (c.campaigns.active > 0 && c.campaigns.active === c.campaigns.ending) yellow.push('every campaign is almost done: plan the next one');
   else if (c.campaigns.past60) yellow.push(`${c.campaigns.past60} campaign${c.campaigns.past60 === 1 ? '' : 's'} past 60%: plan the next one`);
   if (c.interested7 === 0 && c.interestedPrev7 > 0) yellow.push('no interested replies this week');
-  if (/risk/i.test(c.healthField)) yellow.push(`marked "${c.healthField}" in Airtable`);
-  if (c.fee === undefined || c.fee === 0) yellow.push('monthly fee missing in Airtable (UNKNOWN)');
+  if (/risk/i.test(c.healthField)) yellow.push(`marked "${c.healthField}" on the client record`);
+  if (c.fee === undefined || c.fee === 0) yellow.push('monthly fee missing on the client record (UNKNOWN)');
   return red.length ? { light: '🔴', reasons: [...red, ...yellow] } : yellow.length ? { light: '🟡', reasons: yellow } : { light: '🟢', reasons: [] };
 }
 
@@ -74,7 +74,7 @@ export function writeHealth(d: HealthData): string {
   const plan = graded.filter((x) => x.c.campaigns.past60 || (x.c.campaigns.active && x.c.campaigns.active === x.c.campaigns.ending));
   if (plan.length && top.length < 3) top.push(`Plan the next campaign for ${plan.map((x) => x.c.name).slice(0, 3).join(', ')}.`);
   const noFee = paying.filter((c) => !c.fee);
-  if (noFee.length && top.length < 3) top.push(`Add the monthly fee in Airtable for ${noFee.map((c) => c.name).join(', ')} so MRR and LTV are right.`);
+  if (noFee.length && top.length < 3) top.push(`Add the monthly fee on the client record for ${noFee.map((c) => c.name).join(', ')} so MRR and LTV are right.`);
   lines.push(`*Top ${Math.max(1, Math.min(3, top.length))} for you:* ${top.length ? top.slice(0, 3).map((t, i) => `${i + 1}. ${t}`).join('  ') : '1. Every client is healthy: spend the week on sales.'}`);
   return lines.join('\n');
 }

@@ -121,7 +121,7 @@ export function sendWho(job: { via: string; requestId: string }, press?: { kind:
   if (/auto/i.test(job.via)) return { who: 'auto', by: 'Echo (auto-send)' };
   const action = job.requestId.startsWith('send:') ? job.requestId.split(':')[2] ?? '' : '';
   if (press) return { who: press.kind === 'edit_sent' ? 'person' : 'approved', by: press.by || 'HQ' };
-  const where = /slack/i.test(job.via) ? 'Slack' : /airtable/i.test(job.via) ? 'Airtable' : 'UNKNOWN';
+  const where = /slack/i.test(job.via) ? 'Slack' : /airtable/i.test(job.via) ? 'outside HQ' : 'UNKNOWN';
   return { who: action === 'Send Edited Reply' ? 'person' : 'approved', by: where };
 }
 
@@ -346,7 +346,7 @@ export function computeStats(src: StatsSource, waitingNow: Pick<InboxRow, 'id' |
   if (byHandConvs.length) unknown.push(`${byHandConvs.length} conversation${byHandConvs.length === 1 ? ' was' : 's were'} answered in EmailBison and not read yet: when is UNKNOWN until the read.`);
   if (withoutSends) unknown.push(`${withoutSends} of ${booked.length} meeting${booked.length === 1 ? '' : 's'} had no reply of ours before the booking (booked by the client or on a call): they count 0 touches.`);
   if (noDate) unknown.push(`${noDate} conversation${noDate === 1 ? ' is' : 's are'} marked booked with no date anywhere: not counted as meetings.`);
-  if (src.truncated) unknown.push(`Airtable returned ${STATS_LIMITS.read.toLocaleString('en-US')} conversations, the most one read takes: the numbers may be low.`);
+  if (src.truncated) unknown.push(`The records returned ${STATS_LIMITS.read.toLocaleString('en-US')} conversations, the most one read takes: the numbers may be low.`);
 
   const clientMap = new Map<string, string>();
   for (const c of src.convs) if (c.clientKey && !clientMap.has(c.clientKey)) clientMap.set(c.clientKey, c.client);

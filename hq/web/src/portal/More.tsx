@@ -50,8 +50,8 @@ function MeetingCard({ m }: { m: OurMeeting }) {
 /** Round 2: the two kinds of call clients book with Alex (Talk with Alexander, Sales training), each its own page. */
 export function Schedule({ session }: { session: Session }) {
   const links = [
-    { title: 'Call with Alexander', sub: 'Strategy, results and anything about your campaigns.', href: session.go.meeting },
-    { title: 'Sales training', sub: 'Sales training with Alexander for you and your team.', href: session.go.training ?? '' },
+    { title: 'Strategy call', sub: 'Strategy, results and anything about your campaigns.', href: session.go.meeting },
+    { title: 'Sales training', sub: 'Sales training for you and your team.', href: session.go.training ?? '' },
   ].filter((x) => x.href);
   return (
     <div>

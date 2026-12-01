@@ -231,7 +231,7 @@ function Meetings({ d, session }: { d: HomeT; session: Session }) {
         {m.other && (
           <li className="py-3"><div className="text-sm font-medium text-muted">Next meeting</div><div className="text-[16px] font-semibold text-fg">{meetingWhen(m.other)}</div><div className="text-sm text-muted [overflow-wrap:anywhere]">{m.other.title}</div></li>
         )}
-        <MeetingRow title="Call with Alexander" m={m.call} href={session.go.meeting} book="Book a call with Alexander" />
+        <MeetingRow title="Strategy call" m={m.call} href={session.go.meeting} book="Book a strategy call" />
         <MeetingRow title="Sales training" m={m.training} href={session.go.training} book="Book sales training" />
       </ul>
       <button onClick={() => go('our-meetings')} className="-mx-2 mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-muted hover:bg-hover hover:text-fg"><Icon name="history" size={15} />Past calls, summaries and recordings<Icon name="chevronRight" size={15} /></button>

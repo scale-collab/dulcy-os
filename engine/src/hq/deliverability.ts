@@ -245,8 +245,8 @@ export function inboxReasons(a: InboxFacts): Reason[] {
   const rate = a.contacted >= LIMITS.bounceMinContacted ? Math.round((a.bounced / a.contacted) * 1000) / 10 : null;
   if (rate !== null && rate > LIMITS.bounceSick) out.push({ code: 'bounce', level: 'spam', owner: 'Atlas', text: `Bounce ${rate}% (${a.bounced} of ${a.contacted.toLocaleString('en-US')})` });
   else if (rate !== null && rate > LIMITS.bounceWatch) out.push({ code: 'bounce', level: 'risk', owner: 'Atlas', text: `Bounce ${rate}% (${a.bounced} of ${a.contacted.toLocaleString('en-US')})` });
-  if (a.airtableStatus === 'Spam' && !out.some((r) => r.level === 'spam')) out.push({ code: 'airtable', level: 'spam', owner: 'Atlas', text: 'Marked Spam in Airtable' });
-  else if (a.airtableStatus === 'At Risk' && !out.length) out.push({ code: 'airtable', level: 'risk', owner: 'Atlas', text: 'Marked At Risk in Airtable' });
+  if (a.airtableStatus === 'Spam' && !out.some((r) => r.level === 'spam')) out.push({ code: 'airtable', level: 'spam', owner: 'Atlas', text: 'Marked Spam' });
+  else if (a.airtableStatus === 'At Risk' && !out.length) out.push({ code: 'airtable', level: 'risk', owner: 'Atlas', text: 'Marked At Risk' });
   if (a.protocolError) out.push({ code: 'loopError', level: 'risk', owner: 'Riley', text: `Health loop error: ${a.protocolError.slice(0, 120)}` });
   if (a.test && a.test.outcome === 'Failed') out.push({ code: 'loopError', level: 'risk', owner: 'Riley', text: `Health loop could not read its test: ${(a.test.error || 'no reason given').slice(0, 120)}` });
   return out;
@@ -592,7 +592,7 @@ export function buildDeliverability(src: DelivSource, cfg: Pick<Config, 'airtabl
     domains.push({
       id: '', name: k.slice(5) || 'UNKNOWN', client: mine[0].client, clientKey: mine[0].clientKey, status: 'healthy', reasons: [], doing: '', inboxes: mine.length, emails: mine.map((i) => i.email).sort(),
       renewal: '', daysToRenewal: null, purchaseStatus: '', blacklist: '', blacklistCount: 0, lastBlacklistCheck: '', monitoring: '', placement: null, provider: '', replacement: null, links: [],
-      renewalEstimated: false, added: '', blacklistText: 'Not checked', blacklistWhy: 'No Domains record in Airtable, so EmailGuard has nothing to check.',
+      renewalEstimated: false, added: '', blacklistText: 'Not checked', blacklistWhy: 'No Domains record, so EmailGuard has nothing to check.',
       renewalSource: '', inboxMonthly: src.cheap?.domains.get(k.slice(5))?.monthly ?? null,
     });
   }

@@ -57,7 +57,7 @@ export async function linkPortalUser(db: Db, actor: HqUser, id: number, clientRe
   if (!u) return { status: 404, error: 'no such user' };
   if (!u.pending || !u.portal_signup) return { status: 409, error: 'Only a client portal request can be linked.' };
   const c = await resolve(clientRec);
-  if (!c || !REC.test(c.id)) return { status: 400, error: 'That client was not found in Airtable.' };
+  if (!c || !REC.test(c.id)) return { status: 400, error: 'That client was not found in the client records.' };
   await db.query(`UPDATE hq_users SET role='client', client_rec=$2, client_name=$3, pending=false, disabled=false, portal_signup=false, updated_at=now() WHERE id=$1 AND pending AND portal_signup`, [id, c.id, c.name]);
   await logUserEvent(db, actor.email, 'link', u.email, `client for ${c.name}`);
   return { status: 200, linked: { email: String(u.email), name: String(u.name || firstName(u.email)), client: c } };
@@ -171,7 +171,7 @@ export async function inviteSoftrUser(db: Db, actor: HqUser, at: Pick<HqAirtable
   if (!row || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email)) return { status: 404, error: 'That Softr user was not found (or has no email).' };
   const ws = (await cachedPortalSource(at)).ws;
   const groups = [...new Set(row.clients.map((id) => groupOf(ws, id)).filter(Boolean).map((g) => g![0].id))];
-  if (groups.length !== 1) return { status: 409, error: groups.length ? 'This Softr user is linked to more than one client. Fix it in Airtable first.' : 'This Softr user is not linked to a client in Airtable.' };
+  if (groups.length !== 1) return { status: 409, error: groups.length ? 'This Softr user is linked to more than one client. Fix its client link first.' : 'This Softr user is not linked to a client.' };
   const g = groupOf(ws, groups[0])!;
   const existing = (await db.query(`SELECT id, role, client_rec, pending FROM hq_users WHERE email=$1`, [row.email])).rows[0];
   let id: number;

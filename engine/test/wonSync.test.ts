@@ -160,7 +160,7 @@ test('a refused Airtable write = failed, said why; no Activity Log', { skip }, a
   const f = fakeAirtable();
   const r = await wonSync({ db, cfg: cfg(), close: createCloseClient('k', fakeClose([]))!, at: f.at, live: true, now: NOW, activityAt: f.at as any, write: async () => { throw new Error('Airtable refused the request: HTTP 422'); } });
   assert.deepEqual([r.marked, r.failed, f.created.length], [0, 1, 0]);
-  assert.match((await db.query(`SELECT note FROM hq_won_sync WHERE opp_id='oppo_nick'`)).rows[0].note, /Airtable did not take the change: Airtable refused the request: HTTP 422/);
+  assert.match((await db.query(`SELECT note FROM hq_won_sync WHERE opp_id='oppo_nick'`)).rows[0].note, /The record did not take the change: Airtable refused the request: HTTP 422/);
 });
 
 test('stage and schedule: sales.won_sync every 30 min with Close + Airtable; dry run unless in LIVE_STAGES', { skip }, async () => {

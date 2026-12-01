@@ -88,7 +88,7 @@ export const campaignBuildStage: Stage = async (ctx) => {
   const plan = await ctx.step('check-leads', async () => {
     const p = prepareLeads(await sheets().tab(sheetIdFrom(input.source.sheetId), tab), { campaignId: 0, outputType: input.outputType, tags });
     if (input.expectedLeads !== undefined && p.rows.length !== Number(input.expectedLeads)) {
-      throw new PermanentError(`the "${tab}" tab has ${p.rows.length} uploadable leads but Airtable expects ${input.expectedLeads}; fix the list before building`);
+      throw new PermanentError(`the "${tab}" tab has ${p.rows.length} uploadable leads but the list record expects ${input.expectedLeads}; fix the list before building`);
     }
     const cap = senderCap(p.rows.length, input.daysBetween!, input.senderDailyLimit);
     const senderCount = input.senderEmails?.length ?? input.senderEmailIds.length;

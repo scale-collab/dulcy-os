@@ -105,7 +105,7 @@ function startBuild(d: TodayDeps, role: Role): Build {
   const b = { role, started: now, parts: {} } as Build;
   const { db, at } = d;
   // Airtable first (the pacer is first come, first served): the small, important reads queue before the big ones.
-  const decisions = at ? cachedPendingDecisions(at) : Promise.reject(new Error('no Airtable'));
+  const decisions = at ? cachedPendingDecisions(at) : Promise.reject(new Error('no database connection'));
   const issues: Promise<RileyIssue[]> = owner && at ? manualIssues(at).catch(() => []) : Promise.resolve([]);
   settle(decisions, (s) => { b.parts.decisions = s; });
   decisions.catch(() => undefined);
@@ -149,7 +149,7 @@ function startBuild(d: TodayDeps, role: Role): Build {
   })();
   settle(full, (s) => { b.parts.needs = s; });
   const blockErrors: string[] = b.blockErrors = [];
-  const block = <T>(name: string, p: () => Promise<T>) => (at ? p() : Promise.reject(new Error('no Airtable'))).catch(() => { blockErrors.push(name); return null; });
+  const block = <T>(name: string, p: () => Promise<T>) => (at ? p() : Promise.reject(new Error('no database connection'))).catch(() => { blockErrors.push(name); return null; });
   const campaigns = block('Campaigns', () => todayCampaigns(at!, db, now));
   const week = block('Replies and emails sent', () => todayWeek(at!, db, now, d.stats, TODAY_VIEW.sentWaitMs));
   const activity = block('Activity Log', () => todayActivity(at!, visible, now));

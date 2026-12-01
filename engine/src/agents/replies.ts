@@ -206,7 +206,7 @@ export async function repliesTick(db: Db, cfg: Config, at: Pick<AirtableClient, 
   // Skip pressed in Airtable (or ❌ in Slack): mark the row skipped and close the Slack decision.
   for (const r of await at.list(EMAILS, `{Dulcy Reply Agent Human Action}='Skip'`, [RA.humanAction], 20)) {
     await at.update(EMAILS, r.id, { [RA.state]: 'Skipped', [RA.humanAction]: 'None', [RA.updatedAt]: new Date().toISOString() });
-    await mirrorToSlack(at, slack, r.id, 'Rejected', ':no_entry_sign: Skipped in Airtable. Nothing sent.');
+    await mirrorToSlack(at, slack, r.id, 'Rejected', ':no_entry_sign: Skipped. Nothing sent.');
     skipped++;
   }
   // Answered some other way (the old Send Email button, EmailBison by hand): close the Slack decision.
@@ -218,7 +218,7 @@ export async function repliesTick(db: Db, cfg: Config, at: Pick<AirtableClient, 
       // A follow-up waiting for approval always has "Last Email Sent By Dulcy": that is not an answer.
       const pendingFollowup = policyOf(row.fields).kind === 'followup' && val(row.fields[RA.state]) === 'Needs Approval';
       if (!pendingFollowup && (val(row.fields[EF.lastSent]) === 'Last Email Sent By Dulcy' || val(row.fields[RA.state]) === 'Sent')) {
-        await mirrorToSlack(at, slack, row.id, 'Done', ':white_check_mark: Answered in Airtable / EmailBison. Nothing more to do here.');
+        await mirrorToSlack(at, slack, row.id, 'Done', ':white_check_mark: Answered already (EmailBison). Nothing more to do here.');
         closed++;
       }
     }

@@ -112,7 +112,7 @@ export function writesGuide(on: boolean, owner: boolean): string {
 // ---------- helpers ----------
 const txt = (v: unknown): string => (v === undefined || v === null ? '' : Array.isArray(v) ? txt(v[0]) : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();
 const links = (v: unknown): string[] => (Array.isArray(v) ? v : []).map((x) => (typeof x === 'string' ? x : String((x as any)?.id ?? ''))).filter(Boolean);
-const needAt = (at?: WriteAirtable): WriteAirtable => { if (!at) throw new Error('Airtable is not connected on this server (AIRTABLE_API_KEY)'); return at; };
+const needAt = (at?: WriteAirtable): WriteAirtable => { if (!at) throw new Error('The database is not connected on this server (no API key)'); return at; };
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 const owner = (c: WriteCtx) => c.user.role === 'owner';
 
@@ -179,7 +179,7 @@ async function updatePmTask(c: WriteCtx, input: any) {
     const people = await portalUsers(at);
     const exact = people.filter((p) => p.name.toLowerCase() === want || p.email.toLowerCase() === want);
     const loose = exact.length ? exact : people.filter((p) => p.name.toLowerCase().split(/\s+/)[0].startsWith(want.split(/\s+/)[0]) && want.split(/\s+/)[0].length >= 3);
-    if (loose.length !== 1) throw new Error(loose.length ? `${loose.length} people match "${want}": ${loose.map((p) => p.name).join(', ')}` : `no one called "${want}" in Airtable Portal Users`);
+    if (loose.length !== 1) throw new Error(loose.length ? `${loose.length} people match "${want}": ${loose.map((p) => p.name).join(', ')}` : `no one called "${want}" in the team list`);
     person = { id: loose[0].id, name: loose[0].name };
   }
   const done: { write: number; task: string; id: string; change: string }[] = [];
@@ -196,7 +196,7 @@ async function updatePmTask(c: WriteCtx, input: any) {
   }
   dropTaskCache();
   return {
-    source: 'Airtable Tasks (written)', data: { changed: done, skipped, note: 'Done. Each change has a write id; undo_write reverses it.' },
+    source: 'Tasks (written)', data: { changed: done, skipped, note: 'Done. Each change has a write id; undo_write reverses it.' },
     note: done.length ? `${done.length} PM task${done.length === 1 ? '' : 's'} ${action === 'done' ? 'marked done' : action === 'snooze' ? 'snoozed' : 'reassigned'}` : 'nothing changed',
   };
 }
@@ -231,7 +231,7 @@ async function updateMyTask(c: WriteCtx, input: any) {
 // ---------- add_note ----------
 async function addNote(c: WriteCtx, input: any) {
   const at = needAt(c.at);
-  if (!at.comment) throw new Error('notes need the Airtable connection on the server');
+  if (!at.comment) throw new Error('notes need the database connection on the server');
   const kind = input?.kind === 'lead_list' ? 'lead_list' : input?.kind === 'client' ? 'client' : '';
   if (!kind) throw new Error('kind must be client or lead_list');
   const note = String(input?.note ?? '').replace(/\r/g, '').trim().slice(0, WRITE_LIMITS.noteMax);
@@ -258,7 +258,7 @@ async function addNote(c: WriteCtx, input: any) {
   const text = `[${c.agent} via HQ, for ${c.user.name}] ${note}`;
   const comment = await at.comment(table, rec, text);
   const write = await logWrite(c, { action: `note_${kind}`, target: `airtable:${table}/${rec}`, label, before: null, after: { comment, text }, undo: { kind: 'comment', table, record: rec, comment } });
-  return { source: `Airtable ${kind === 'client' ? 'Workspace IDs' : 'Lead Lists'} (comment added)`, data: { write, record: rec, name: label, note: text }, note: `note added to ${label}` };
+  return { source: `${kind === 'client' ? 'Client records' : 'Lead Lists'} (comment added)`, data: { write, record: rec, name: label, note: text }, note: `note added to ${label}` };
 }
 
 // ---------- close_duplicate_alert ----------
@@ -281,7 +281,7 @@ async function closeDuplicate(c: WriteCtx, input: any) {
   await at.update(TASKS, id, fields);
   dropTaskCache();
   const write = await logWrite(c, { action: 'alert_closed_duplicate', target: `airtable:${TASKS}/${id}`, label: t.name, before, after: fields, undo: { kind: 'airtable', table: TASKS, record: id, fields: before } });
-  return { source: 'Airtable Tasks (written)', data: { write, closed: id, name: t.name, kept_open: dup }, note: `duplicate alert closed` };
+  return { source: 'Tasks (written)', data: { write, closed: id, name: t.name, kept_open: dup }, note: `duplicate alert closed` };
 }
 
 // ---------- undo ----------
@@ -298,7 +298,7 @@ export async function undoWrite(c: Pick<WriteCtx, 'db' | 'at' | 'user'> & { thre
   if (!claimed.rowCount) return { ok: false, error: 'already undone' };
   try {
     if (u.kind === 'airtable') { await needAt(c.at as WriteAirtable).update(u.table, u.record, u.fields); dropTaskCache(); }
-    else if (u.kind === 'comment') { const at = needAt(c.at as WriteAirtable); if (!at.deleteComment) throw new Error('no Airtable connection'); await at.deleteComment(u.table, u.record, u.comment); }
+    else if (u.kind === 'comment') { const at = needAt(c.at as WriteAirtable); if (!at.deleteComment) throw new Error('no database connection'); await at.deleteComment(u.table, u.record, u.comment); }
     else {
       const row = (await c.db.query(`SELECT agent, title, source_key FROM hq_agent_tasks WHERE id=$1`, [u.id])).rows[0];
       if (!row) throw new Error('the HQ task is gone');

@@ -231,7 +231,7 @@ test('xero: a payment in Xero counts as paid; the onboarding form is not hidden 
   assert.deepEqual(d.agreementRoles.map((r) => [r.primary, r.why]), [[true, 'Current agreement'], [false, 'Same agreement, second record (Dulcy Sign copy)'], [false, 'Expired or voided'], [false, 'Sent, never signed: replaced by the signed one']]);
   assert.equal(d.agreement?.id, 'recIMJJ0000000001', 'the current one is the signed one');
   const notes = salesNotes(deals, mjj(), TODAY);
-  const paidNote = notes.find((n) => n.problem === 'Paid in Xero, "not paid" in Airtable')!;
+  const paidNote = notes.find((n) => n.problem === 'Paid in Xero, "not paid" on the client record')!;
   assert.match(paidNote.data, /Initial Payment Received unticked, no Client Invoices row/);
   assert.match(paidNote.fix, /Fanbasis Transaction Successful/);
   assert.ok(notes.some((n) => n.problem === 'Onboarding form submitted, checkbox unticked' && /2\.3 POSTCALL/.test(n.fix)));
