@@ -23,8 +23,8 @@ import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.j
 // Email drafts from chat (only Alex's tap sends) and Alex's Gmail connection (2026-11-30).
 import { cancelDraft, sendDraft, sendView } from './chatSend.js';
 import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
-import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
-import { actOnMyTask, myTasks } from './myTasks.js';
+import { listTasks, markDone, notYet, nyDate, quickAdd, validNewTask } from './tasks.js';
+import { actOnMyTask, agentAlerts, myTasks, openTaskRows, TASKS_URL } from './myTasks.js';
 import { inboxEmailsPer, inboxStats, parseClient, parsePeriod, type EmailsPer, type InboxStats } from './inboxStats.js';
 import { readSnapshot, snapKey, startStatsWarm, threadFetchFrom, warmStats, type WarmDeps } from './statsWarm.js';
 import type { ThreadFetch } from './replyThreads.js';
@@ -49,7 +49,7 @@ import { autoLinkPortalRequest, identifyClient } from './portalAutoLink.js';
 import { accessAllowed, checkCode, markVerified, portalCodeMailer, resetWithCode, sendCode, type SmtpSend } from './portalVerify.js';
 import { listClientDocs, serveClientDoc, uploadClientDoc } from './clientDocs.js';
 import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk } from './asks.js';
-import { isNeedDay, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
+import { DAY_RANGE, isNeedDay, isYmd, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
 import { createTodayView } from './todayView.js';
 import { workSummary } from './agentTasks.js';
 import { actOnThread, echoLive, listInbox, threadDetail, withEchoNotes } from './inbox.js';
@@ -733,9 +733,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Needs you: what the agents need from this person (one item per Decisions pile, Riley's manual fixes, sign-ups, asks).
       if (p === '/hq/api/needs' && req.method === 'GET') {
         // ?day=yesterday|today|tomorrow (default today): what got handled / what is due now / what comes back.
-        const day = url.searchParams.get('day') ?? 'today';
-        if (!isNeedDay(day)) { json(res, 400, { error: 'day must be yesterday, today or tomorrow' }); return true; }
-        if (day === 'today') void deployPageLook(db, cfg, user, { fetchImpl: deps.fetchImpl });
+        // ?date=YYYY-MM-DD (2026-11-30, the day arrows): any day from 60 back to 60 ahead.
+        const date = url.searchParams.get('date');
+        const day = date ?? url.searchParams.get('day') ?? 'today';
+        if (date !== null) {
+          const off = isYmd(date) ? Math.round((Date.parse(`${date}T12:00:00Z`) - Date.parse(`${nyDate(new Date())}T12:00:00Z`)) / 86_400_000) : NaN;
+          if (!Number.isFinite(off) || off < -DAY_RANGE.back || off > DAY_RANGE.ahead) { json(res, 400, { error: `date must be YYYY-MM-DD, within ${DAY_RANGE.back} days back and ${DAY_RANGE.ahead} ahead` }); return true; }
+        } else if (!isNeedDay(day)) { json(res, 400, { error: 'day must be yesterday, today or tomorrow' }); return true; }
+        if (day === 'today' || day === nyDate(new Date())) void deployPageLook(db, cfg, user, { fetchImpl: deps.fetchImpl });
         json(res, 200, await loadNeedsDay(db, at, user, day, new Date(), needExtras(db, at, cfg)));
         return true;
       }
@@ -766,9 +771,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
 
       // Tasks due (Alex 2026-11-30): the viewer's own open Airtable tasks (a block on Today and Needs you). Done / snooze write back.
       if (p === '/hq/api/my-tasks' && req.method === 'GET') { json(res, 200, await myTasks(needAt(), user, { refresh: url.searchParams.get('refresh') === '1' })); return true; }
-      m = p.match(/^\/hq\/api\/my-tasks\/(rec[A-Za-z0-9]{14})\/(done|snooze)$/);
+      // done · snooze ({until: 'monday'} = next Monday, else tomorrow) · notmine (an agent alert: Done with a note, 2026-11-30).
+      m = p.match(/^\/hq\/api\/my-tasks\/(rec[A-Za-z0-9]{14})\/(done|snooze|notmine)$/);
       if (m && req.method === 'POST') {
-        const r = await actOnMyTask(needAt(), user, m[1], m[2]);
+        const b = await readJson(req, 2_000).catch(() => ({} as Record<string, unknown>));
+        const r = await actOnMyTask(needAt(), user, m[1], m[2], new Date(), { until: b?.until === 'monday' ? 'monday' : undefined });
         json(res, r.status, r.error ? { error: r.error } : { ok: true, ...(r.due ? { due: r.due } : {}) });
         if (!r.error) publish(['today', 'needs']);
         return true;
@@ -1630,5 +1637,8 @@ async function agentDetail(db: Db, cfg: Config, at: HqAirtable | undefined, user
   const rileyWatch = a === 'Riley' ? await (await import('../agents/rileyAlerts.js')).rileyWatchStatus(db, cfg).catch(() => undefined) : undefined;
   // Agents watch everything (2026-11-30): what this agent watches, how fast, on or off and why, and its importance rules.
   const watches = await (await import('./watches.js')).watchLines(db, cfg, { agent: a, owner: user.role === 'owner' }).catch(() => undefined);
-  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}), ...(watches ? { watches } : {}) };
+  // The Airtable PM alerts this agent handles (Alex 2026-11-30: "PM alert tasks go to the agent, not Alex"): the
+  // n8n alert tasks (bounce, 60% review, reply rate, new campaign…), copies as one row; owner only (Remove = Done).
+  const alerts = at && user.role === 'owner' ? await openTaskRows(at).then((all) => agentAlerts(all, a)).catch(() => undefined) : undefined;
+  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}), ...(watches ? { watches } : {}), ...(alerts ? { alerts, alertsUrl: TASKS_URL } : {}) };
 }

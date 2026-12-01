@@ -103,7 +103,7 @@ export interface DeployView {
   items: DeployChange[]; more: number; command: string; compareUrl: string; since: string; checkedAt: string;
 }
 export interface Need {
-  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy'; group: 'now' | 'later';
+  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'pmtask'; group: 'now' | 'later';
   agent: string; icon?: string; title: string; why: string; steps: string;
   action: NeedLink | null; link: NeedLink | null; canDone: boolean; canSnooze: boolean; count?: number; at: string;
   /** Today's order: money and client-facing first. */
@@ -112,7 +112,11 @@ export interface Need {
   outcome?: string; when?: string;
   /** Deploy needed (owner only). */
   deploy?: DeployView;
+  /** An Airtable PM task of yours (2026-11-30: one list with the to-do): its copies' ids. */
+  pm?: { ids: string[]; due: string; client: string; copies: number; notMine: boolean };
 }
+/** What the PM part of the to-do leaves out, and the alerts now on the agents' pages. */
+export interface PmInfo { matched: boolean; hidden: number; alerts: number; byAgent: Record<string, number>; airtableUrl: string }
 export interface NeedCounts { total: number; now: number; later: number }
 export type NeedDay = 'yesterday' | 'today' | 'tomorrow';
 export interface Report { id: number; agent: string; kind: string; title: string; summary: string; link: string | null; urgent: boolean; dryRun: boolean; created: string; data: any; body?: string }
@@ -558,7 +562,7 @@ export interface PersonalData {
 // ---------- Batch 4b: Needs you (to-do), Team board, Chat threads and suggestions ----------
 /** One to-do on "Needs you": the problem (title), what to do (todo), why (why), one action. */
 export interface TodoItem extends Omit<Need, 'kind'> {
-  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy';
+  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'pmtask';
   todo?: string; rank?: number;
 }
 /** A chat in the list (GET /chat/threads): `mine` = your own; archived chats only with ?archived=1. */
