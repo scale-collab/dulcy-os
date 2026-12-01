@@ -6,6 +6,7 @@ import { findPlaceholders } from '../placeholders';
 import { Avatar, BackLink, Button, Card, clientKey, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, Label, Marked, PageSkeleton, PageTitle, Pill, Progress, setCount, showToast, timeAgo } from '../ui';
 import { CardText, EmailBlock, Readable, ThesisView } from '../readable';
 import { useLive } from '../live';
+import { DictateButton } from './dictate';
 import { approval1View, approval2View, isApproval1, isApproval2, type Approval2View } from '../cardText';
 
 // The piles (Alex, 2026-11-27): no "Other". Money and Content are owner-only (the server leaves them out for members).
@@ -436,6 +437,8 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
                     className="mt-2 w-full resize-y rounded-xl border border-line-strong bg-surface px-3.5 py-3 text-base leading-relaxed text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" />
                   <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                     <Button disabled={busy} onClick={() => { setChanging(false); setNotes(''); setError(''); }}>Cancel</Button>
+                    {/* Dictate (Alex 2026-12-01): speak your notes (up to the server's limit, 5 min); the words go in the box, nothing is sent. */}
+                    <DictateButton box={notesBox} value={notes} onChange={setNotes} disabled={busy} />
                     <Button tone="primary" icon="send" disabled={busy || notes.trim().length < 3} onClick={() => void send('changes')}>{busy ? 'Sending…' : `Send to ${d.agent || 'Ada'}`}</Button>
                   </div>
                 </div>
