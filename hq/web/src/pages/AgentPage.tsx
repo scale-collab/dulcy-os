@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type AgentTask, type AgentWork, type Decision, type Report, type TeamLine } from '../api';
-import { Avatar, BackLink, Button, Card, cleanLine, cx, ErrorBox, go, Icon, PageSkeleton, Pill, SectionHeader, StatusDot, teamTone, timeAgo } from '../ui';
+import { Avatar, BackLink, Button, Card, cleanLine, cx, ErrorBox, ExtLink, go, Icon, PageSkeleton, Pill, SectionHeader, showToast, StatusDot, teamTone, timeAgo } from '../ui';
 import { ReportList } from './Reports';
 import { askForProgress, TaskList, TeamBoardView } from './AgentWork';
 import AgentTalk from './AgentTalk';
@@ -17,6 +17,53 @@ interface Detail {
   rileyWatch?: RileyWatch;
   /** Agents watch everything (2026-11-30): what this agent watches, how fast, on or off and why, and its importance rules. */
   watches?: { lines: WatchLine[]; rules: string[] };
+  /** The Airtable PM alerts this agent handles (owner only, 2026-11-30): copies as one row. */
+  alerts?: AgentAlert[]; alertsUrl?: string;
+}
+interface AgentAlert { id: string; ids: string[]; name: string; client: string; due: string; created: string; copies: number; status: string; stage: string }
+
+/**
+ * Alerts from the Airtable Tasks table (n8n makes them: bounce, 60% review, reply rate, new campaign…). Alex 2026-11-30:
+ * "they belong to Atlas/Echo, show them on the agent's page, not in Alex's due list". Remove = Done in Airtable with a note.
+ */
+function AlertsCard({ name, alerts, url, onRemoved }: { name: string; alerts: AgentAlert[]; url?: string; onRemoved: () => void }) {
+  const [gone, setGone] = useState<string[]>([]);
+  const [all, setAll] = useState(false);
+  const [err, setErr] = useState('');
+  const live = alerts.filter((x) => !gone.includes(x.id));
+  const copies = live.reduce((a, x) => a + x.copies, 0);
+  const remove = async (x: AgentAlert) => {
+    setGone((g) => [...g, x.id]); setErr('');
+    try { for (const id of x.ids) await api(`/my-tasks/${id}/notmine`, { body: {} }); showToast({ text: x.copies > 1 ? `Closed in Airtable (${x.copies} copies)` : 'Closed in Airtable' }); onRemoved(); }
+    catch (e) { setGone((g) => g.filter((y) => y !== x.id)); setErr((e as Error).message); }
+  };
+  const cap = all ? live.length : 8;
+  return (
+    <section className="mt-6" data-testid="agent-alerts">
+      <SectionHeader title={`Airtable alerts · ${live.length}`} icon="bell" right={<span className="text-xs text-muted">{copies > live.length ? `${copies} rows, copies merged` : 'From the Tasks table'}</span>} />
+      <Card className="p-0">
+        {err && <div className="border-b border-line bg-bad-soft px-5 py-2 text-sm text-bad">{err}</div>}
+        {live.length ? (
+          <ul className="divide-y divide-line">
+            {live.slice(0, cap).map((x) => (
+              <li key={x.id} className="flex items-center gap-2 py-1.5 pl-5 pr-2">
+                <div className="min-w-0 flex-1 py-1">
+                  <div className="break-words text-[15px] font-medium leading-snug text-fg">{x.name}{x.copies > 1 && <span className="ml-1.5 text-xs font-normal text-muted">×{x.copies}</span>}</div>
+                  <div className="text-xs text-muted">{[x.client, x.created ? `made ${timeAgo(x.created)}` : '', x.stage].filter(Boolean).join(' · ')}</div>
+                </div>
+                <Button tone="ghost" compact icon="x" onClick={() => void remove(x)} className="border border-line">Remove</Button>
+              </li>
+            ))}
+          </ul>
+        ) : <div className="px-5 py-4 text-sm text-muted">No open Airtable alerts for {name}.</div>}
+        {live.length > cap && <button onClick={() => setAll(true)} className="flex min-h-11 w-full items-center justify-center gap-1 border-t border-line text-sm font-medium text-accent-ink hover:bg-hover">Show {live.length - cap} more<Icon name="chevronDown" size={15} /></button>}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 text-xs text-muted">
+          <span>Not in your to-do any more. Remove = Done in Airtable, with a note that {name} handles it.</span>
+          {url && <ExtLink href={url}>Tasks in Airtable ↗</ExtLink>}
+        </div>
+      </Card>
+    </section>
+  );
 }
 interface WatchLine { id: string; source: string; does: string; speed: string; where: string; on: boolean; why: string; lastCheck: string | null; lastError: string }
 
@@ -150,6 +197,7 @@ function AgentDetail({ name }: { name: string }) {
       </Card>
 
       {d.watches && <WatchesCard name={a.name} w={d.watches} />}
+      {d.alerts && (d.alerts.length > 0 || ['Atlas', 'Echo'].includes(a.name)) && <AlertsCard name={a.name} alerts={d.alerts} url={d.alertsUrl} onRemoved={load} />}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <section className="min-w-0">

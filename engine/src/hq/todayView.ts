@@ -128,7 +128,7 @@ function startBuild(d: TodayDeps, role: Role): Build {
   // The to-do twice: first without the slow founder items (sales calls, client health), then complete.
   const quick = (async (): Promise<NeedsOut> => {
     const cards = await decided;
-    const n = await loadNeeds(db, at, user, { decisions: cards ?? [], issues: await issues, extras: { deploy: d.extras.deploy } });
+    const n = await loadNeeds(db, at, user, { decisions: cards ?? [], issues: await issues, extras: { deploy: d.extras.deploy }, pm: false });
     return cards ? n : { ...n, errors: ['Decisions (Airtable)', ...n.errors] };
   })();
   settle(quick, (s) => { b.parts.needsQuick = s; });

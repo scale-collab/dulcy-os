@@ -54,7 +54,7 @@ test('stats: replies, positive, who sent, by hand (7 days, all clients)', () => 
   assert.deepEqual([s.sent.auto, s.sent.approved, s.sent.person], [1, 1, 1]);
   assert.deepEqual(s.sent.byWho.map((w) => `${w.who}:${w.by}:${w.count}`).sort(), ['approved:Alex:1', 'auto:Echo (auto-send):1', 'person:Josh:1']);
   assert.equal(s.sent.byHand, 1, 'E was answered outside HQ');
-  assert.ok(s.unknown.some((u) => /answered outside HQ/.test(u)));
+  assert.ok(s.unknown.some((u) => /answered in EmailBison and not read yet/.test(u)));
 });
 
 test('stats: speed to our first reply, 15 min and 1 hour', () => {

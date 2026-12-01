@@ -22,9 +22,21 @@ export const ETA_MIN_SAMPLES = 3;
 export const ETA_WINDOW_DAYS = 90;
 export const MAX_STEPS = 50;
 export const LABEL_MAX = 80;
-/** A first estimate per kind of task, used only until the agent states one, posts steps or has history. */
-export const DEFAULT_ETA_MS: Record<string, number> = { fixit: 2 * 3_600_000, bounce: 2 * 3_600_000, ramp: 24 * 3_600_000, plan: 5 * 86_400_000, rest: 3 * 86_400_000 };
-export const DEFAULT_ETA_OTHER_MS = 4 * 3_600_000;
+/**
+ * The realistic time per kind of task (Alex 2026-11-30: '"New campaign for Twenty West: usually 3 days" is wrong; a
+ * campaign is a couple of hours of work'). Work kinds = the hands-on time; calendar kinds (an inbox ramping or resting)
+ * really take days. Used until the agent states one or posts steps, and instead of a work kind's history when that
+ * history is more than HISTORY_CAP_X times this (it then measured waiting on Alex, a client or a warm-up, not work).
+ */
+export const DEFAULT_ETA_MS: Record<string, number> = {
+  plan: 2 * 3_600_000, 'plan-next': 3_600_000, onboard: 2 * 3_600_000, 'scribe-copy': 3_600_000,
+  fixit: 2 * 3_600_000, bounce: 2 * 3_600_000, 'riley-retry': 30 * 60_000,
+  ramp: 24 * 3_600_000, rest: 3 * 86_400_000,
+};
+export const DEFAULT_ETA_OTHER_MS = 2 * 3_600_000;
+/** Kinds whose time is calendar time: their history is used as it is. */
+export const CALENDAR_KINDS: ReadonlySet<string> = new Set(['ramp', 'rest']);
+export const HISTORY_CAP_X = 3;
 /** "No estimate yet" only this long after the work started. */
 export const NO_ESTIMATE_GRACE_MS = 5 * 60_000;
 const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
@@ -133,7 +145,12 @@ export function etaView(t: { agent: string; key: string; status: TaskStatus; sta
     const done = t.done ? Date.parse(t.done) : NaN;
     return Number.isFinite(done) && Number.isFinite(started) && done > started ? none(`Done in ${exactDuration(done - started)}`, 'good') : none('Done', 'good');
   }
-  const picked = pickStat(stats, t.agent, taskKind(t.key));
+  const kind = taskKind(t.key);
+  const work = DEFAULT_ETA_MS[kind] ?? DEFAULT_ETA_OTHER_MS;
+  const raw = pickStat(stats, t.agent, kind);
+  // A work kind's history that is far longer than the work itself measured waiting, not work: not an estimate.
+  const tooLong = !!raw && !CALENDAR_KINDS.has(kind) && raw.stat.medianMs > HISTORY_CAP_X * work;
+  const picked = tooLong ? null : raw;
   const usual = picked ? `usually ${approxDuration(picked.stat.medianMs)}` : '';
   const base = (text: string, tone: EtaView['tone'], late: boolean, expectedAt: string | null): EtaView =>
     ({ text, tone, late, medianMs: picked?.stat.medianMs ?? null, samples: picked?.stat.n ?? 0, basis: picked?.basis ?? null, expectedAt });
@@ -159,8 +176,8 @@ export function etaView(t: { agent: string; key: string; status: TaskStatus; sta
   // 4. No history: a first estimate for the kind (not in a task's first minutes, before anyone has looked at it).
   if (!picked) {
     if (t.status === 'open' && now.getTime() - started < NO_ESTIMATE_GRACE_MS) return none('No estimate yet');
-    const ms = DEFAULT_ETA_MS[taskKind(t.key)] ?? DEFAULT_ETA_OTHER_MS;
-    return other('default', started + ms, `first estimate ${approxDuration(ms)}`);
+    const ms = work;
+    return other('default', started + ms, tooLong || !CALENDAR_KINDS.has(kind) ? `about ${approxDuration(ms).replace(/^~/, '')} of work` : `first estimate ${approxDuration(ms)}`);
   }
   // 3. The agent's history.
   const expected = new Date(roundUp5(started + picked.stat.medianMs));

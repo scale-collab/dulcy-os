@@ -3,11 +3,10 @@
 // list). Then campaigns grouped by how they are doing (not by bounce alone), the weekly scorecard
 // (this week vs the same days last week), Ada's brief, the team check (what each agent did in 24 h),
 // Content (once a week, so under the team check) and the reports.
-import { TasksDue } from './TasksDue';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, viewingAsMember, viewingAsWho, type CampaignHow, type DeployView, type Need, type NeedCounts, type Report, type TeamLine, type TodayAgentDay, type TodayCampaigns, type TodayWeek, type User } from '../api';
 import {
-  Avatar, Button, Card, cleanLine, cx, ErrorBox, go, Icon, IconButton, Inline, Markdown, PageSkeleton, PageTitle,
+  Avatar, Button, Card, cleanLine, cx, ErrorBox, go, Icon, IconButton, Inline, LoadingBar, Markdown, PageSkeleton, PageTitle,
   Pill, setCount, SkeletonCard, StatusDot, teamTone, timeAgo, type Tone,
 } from '../ui';
 import { ReportList } from './Reports';
@@ -43,6 +42,7 @@ interface TodayData {
   asOf?: string;
 }
 type TodayPart = 'decisions' | 'needs' | 'campaigns' | 'week' | 'activity';
+const TODAY_PARTS = 5;
 /** While parts are pending, look again this often in case the live stream is down (at most 20 times). */
 const PENDING_POLL_MS = 2_500;
 export const PILE_ICON: Record<string, string> = { Replies: 'reply', Campaigns: 'megaphone', Fixes: 'wrench', Money: 'dollar', Sales: 'trendUp', Content: 'film', Orchestrator: 'sparkles' };
@@ -106,6 +106,8 @@ export default function Today({ user }: { user: User }) {
     <div>
       {head}
       {banner}
+      {/* Parts still being read (2026-11-30): a centered bar with how many of Today's parts are in. */}
+      {pending.size > 0 && <LoadingBar label="Reading the newest numbers" steps={{ done: TODAY_PARTS - pending.size, total: TODAY_PARTS }} className="mb-2" />}
       {error && <div className="mb-4"><ErrorBox error={error} retry={load} /></div>}
 
       <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -115,8 +117,7 @@ export default function Today({ user }: { user: User }) {
               ? <DoNow items={needs.top} counts={needs.counts} piles={d.decisions} errors={needs.errors} more={pending.has('needs') && owner} />
               : <SectionLoading what="your to-do" lines={4} />}
           </Block>
-          {/* Your Airtable PM tasks that are due (Alex 2026-11-30): one compact block under Do now. */}
-          <TasksDue />
+          {/* Your Airtable PM tasks are part of the to-do above (2026-11-30: one list, never twice). */}
           <Block icon="megaphone" tone="accent" title="Campaigns" sub={d.campaigns ? `${d.campaigns.live} live, grouped by how they are doing` : 'How the live campaigns are doing'}>
             {pending.has('campaigns') ? <SectionLoading what="the campaigns" lines={3} /> : <CampaignsBlock c={d.campaigns ?? null} />}
           </Block>

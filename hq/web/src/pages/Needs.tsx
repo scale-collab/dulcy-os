@@ -4,37 +4,69 @@
 // Members (Josh) get their own list from the server (no money, no owner-only agents).
 // Day switcher (Alex 2026-11-25): Yesterday = what got handled; Today = the to-do; Tomorrow = back
 // from "Not now" + due tomorrow. Phone: one column, the action full width at the bottom of each card.
-import { TasksDue } from './TasksDue';
+// 2026-11-30 (Alex's live test): the tabs are centered, with ‹ › to go back or ahead any number of days (#/needs/2026-11-28);
+// the person's Airtable PM tasks are part of this one list (never a second block, never twice), with Done, Not now
+// (moves the due date in Airtable) and Not mine (an agent alert: Done in Airtable with a note).
 import { useCallback, useEffect, useState } from 'react';
-import { api, viewingAsMember, viewingAsWho, type Need, type NeedCounts, type NeedDay, type NeedLink, type TodoItem, type User } from '../api';
+import { api, viewingAsMember, viewingAsWho, type Need, type NeedCounts, type NeedDay, type NeedLink, type PmInfo, type TodoItem, type User } from '../api';
 import { slashDate } from '../dates';
 import { FixItButton } from '../fixIt';
-import { Avatar, Button, cx, Empty, ErrorBox, go, Icon, IconButton, Label, Markdown, PageSkeleton, PageTitle, Pill, setCount, timeAgo, useRoute } from '../ui';
+import { Avatar, Button, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Label, Markdown, PageSkeleton, PageTitle, Pill, setCount, showToast, timeAgo, useRoute } from '../ui';
 import { useLive } from '../live';
 import { DeployDetails } from '../deploy';
 
-interface NeedsData { day?: NeedDay; date?: string; items: TodoItem[]; counts: NeedCounts; errors: string[] }
+interface NeedsData { day?: NeedDay | 'date'; date?: string; items: TodoItem[]; counts: NeedCounts; errors: string[]; pm?: PmInfo; asked?: string }
 const DAYS: NeedDay[] = ['yesterday', 'today', 'tomorrow'];
+const isYmd = (x: string | undefined): x is string => !!x && /^\d{4}-\d{2}-\d{2}$/.test(x);
+/** How far the arrows go (the server reads 60 days back and ahead). */
+const RANGE = 60;
 const DAY_LABEL: Record<NeedDay, string> = { yesterday: 'Yesterday', today: 'Today', tomorrow: 'Tomorrow' };
 /** "11/25" for a YYYY-MM-DD (New York) date: slashes, no weekday (RULES 2026-11-27, round 4). */
 const dateLabel = (ymd?: string) => (ymd ? slashDate(ymd) : '');
 const nyToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const shift = (ymd: string, n: number) => { const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
-function DaySwitch({ day, onPick }: { day: NeedDay; onPick: (d: NeedDay) => void }) {
+/** The route for a day: today → needs, yesterday / tomorrow by name, any other day by its date. Pure. */
+export function dayRoute(ymd: string, today = nyToday()): string {
+  if (ymd === today) return 'needs';
+  if (ymd === shift(today, -1)) return 'needs/yesterday';
+  if (ymd === shift(today, 1)) return 'needs/tomorrow';
+  return `needs/${ymd}`;
+}
+const weekday = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
+
+/** ‹ Yesterday · Today · Tomorrow ›, centered (Alex 2026-11-30). The arrows move one day at a time, as far as needed. */
+function DaySwitch({ date, onPick }: { date: string; onPick: (ymd: string) => void }) {
   const today = nyToday();
+  const off = daysBetween(today, date);
+  const arrow = 'grid h-12 w-11 shrink-0 place-items-center rounded-xl border border-line bg-surface text-fg-2 shadow-card transition hover:bg-hover hover:text-fg disabled:opacity-40';
   return (
-    <div role="tablist" aria-label="Day" className="mb-5 grid grid-cols-3 gap-1 rounded-2xl border border-line bg-sunken p-1 sm:inline-grid sm:w-auto sm:min-w-[420px]">
-      {DAYS.map((d, i) => {
-        const on = d === day;
-        return (
-          <button key={d} role="tab" aria-selected={on} onClick={() => onPick(d)}
-            className={cx('flex min-h-12 flex-col items-center justify-center rounded-xl px-2 leading-tight transition', on ? 'bg-surface text-fg shadow-card' : 'text-muted hover:text-fg')}>
-            <span className="text-[15px] font-semibold">{DAY_LABEL[d]}</span>
-            <span className="text-[11px] font-medium text-muted">{dateLabel(shift(today, i - 1))}</span>
-          </button>
-        );
-      })}
+    <div className="mb-5 flex flex-col items-center gap-2">
+      <div className="flex w-full items-center justify-center gap-2">
+        <button aria-label="Previous day" title="Previous day" disabled={off <= -RANGE} onClick={() => onPick(shift(date, -1))} className={arrow}><Icon name="chevronRight" size={18} className="rotate-180" /></button>
+        <div role="tablist" aria-label="Day" className="grid min-w-0 flex-1 grid-cols-3 gap-1 rounded-2xl border border-line bg-sunken p-1 sm:w-[420px] sm:flex-none">
+          {DAYS.map((d, i) => {
+            const ymd = shift(today, i - 1);
+            const on = ymd === date;
+            return (
+              <button key={d} role="tab" aria-selected={on} onClick={() => onPick(ymd)}
+                className={cx('flex min-h-12 flex-col items-center justify-center rounded-xl px-2 leading-tight transition', on ? 'bg-surface text-fg shadow-card' : 'text-muted hover:text-fg')}>
+                <span className="text-[15px] font-semibold">{DAY_LABEL[d]}</span>
+                <span className="text-[11px] font-medium text-muted">{dateLabel(ymd)}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button aria-label="Next day" title="Next day" disabled={off >= RANGE} onClick={() => onPick(shift(date, 1))} className={arrow}><Icon name="chevronRight" size={18} /></button>
+      </div>
+      {Math.abs(off) > 1 && (
+        <div className="flex items-center gap-2 text-sm">
+          <span className="rounded-full border border-line-strong bg-surface px-3 py-1 font-semibold text-fg shadow-card">{weekday(date)} {dateLabel(date)}</span>
+          <span className="text-muted">{off < 0 ? `${-off} days ago` : `in ${off} days`}</span>
+          <button onClick={() => onPick(today)} className="min-h-8 rounded-lg px-2 font-medium text-accent-ink hover:bg-hover">Back to today</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -67,35 +99,46 @@ export const whoLabel = (n: { agent: string; kind: string }) => (n.kind === 'sig
 
 export default function Needs({ user }: { user: User }) {
   const route = useRoute();
-  const day: NeedDay = DAYS.includes(route[1] as NeedDay) ? (route[1] as NeedDay) : 'today';
+  const today = nyToday();
+  const date = isYmd(route[1]) ? route[1] : shift(today, route[1] === 'yesterday' ? -1 : route[1] === 'tomorrow' ? 1 : 0);
+  const day: 'yesterday' | 'today' | 'tomorrow' = date === today ? 'today' : date < today ? 'yesterday' : 'tomorrow';
   const [d, setD] = useState<NeedsData | null>(null);
   const [error, setError] = useState('');
   const [gone, setGone] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const load = useCallback(() => {
     setError(''); setRefreshing(true);
-    api<NeedsData>(`/needs${day === 'today' ? '' : `?day=${day}`}`).then((x) => { setD({ ...x, day }); setGone([]); if (day === 'today') setCount('needs', x.counts.total); })
+    api<NeedsData>(`/needs${day === 'today' ? '' : `?date=${date}`}`).then((x) => { setD({ ...x, asked: date }); setGone([]); if (day === 'today') setCount('needs', x.counts.total); })
       .catch((e) => setError(e.message)).finally(() => setRefreshing(false));
-  }, [day]);
+  }, [day, date]);
   useEffect(() => { setD(null); load(); }, [load]);
   useLive(['needs', 'decisions'], load, { delayMs: 1_500 });
   const items = (d?.items ?? []).filter((i) => !gone.includes(i.key));
   useEffect(() => { if (d && day === 'today') setCount('needs', items.length); }, [d, day, items.length]);
-  const pick = (x: NeedDay) => go(x === 'today' ? 'needs' : `needs/${x}`);
+  const pick = (ymd: string) => go(dayRoute(ymd));
 
-  const act = async (n: TodoItem, what: 'done' | 'tomorrow' | 'monday') => {
+  const act = async (n: TodoItem, what: Act) => {
     setGone((g) => [...g, n.key]);
     const [kind, id] = n.key.split(':');
-    const path = kind === 'ask' ? `/asks/${id}/${what === 'done' ? 'done' : 'snooze'}` : `/needs/issue/${id}/snooze`;
-    try { await api(path, { body: what === 'done' ? {} : { until: what } }); } catch (e) { setGone((g) => g.filter((x) => x !== n.key)); setError((e as Error).message); }
+    try {
+      if (n.kind === 'pmtask' && n.pm) {
+        // An Airtable PM task (all its copies): Done, Not now (moves its due date) or Not mine (Done with a note).
+        const step = what === 'done' ? 'done' : what === 'notmine' ? 'notmine' : 'snooze';
+        for (const rec of n.pm.ids) await api(`/my-tasks/${rec}/${step}`, { body: what === 'monday' ? { until: 'monday' } : {} });
+        showToast({ text: what === 'done' ? 'Done in Airtable' : what === 'notmine' ? 'Closed in Airtable as not yours' : `Moved to ${what === 'monday' ? 'Monday' : 'tomorrow'} in Airtable` });
+        return;
+      }
+      const path = kind === 'ask' ? `/asks/${id}/${what === 'done' ? 'done' : 'snooze'}` : `/needs/issue/${id}/snooze`;
+      await api(path, { body: what === 'done' ? {} : { until: what } });
+    } catch (e) { setGone((g) => g.filter((x) => x !== n.key)); setError((e as Error).message); }
   };
 
   const refresh = <span className="hidden sm:block"><IconButton icon="refresh" label="Refresh" onClick={load} className={cx('border border-line bg-surface', refreshing && '[&_svg]:animate-spin')} /></span>;
   const refreshPhone = <button onClick={load} aria-label="Refresh" className="-my-2 -mr-2 grid h-11 w-11 shrink-0 place-items-center rounded-xl text-muted hover:bg-hover hover:text-fg sm:hidden"><Icon name="refresh" size={17} className={refreshing ? 'animate-spin' : undefined} /></button>;
   const title = 'To-do';
-  const switcher = <DaySwitch day={day} onPick={pick} />;
+  const switcher = <DaySwitch date={date} onPick={pick} />;
   if (error && !d) return <><PageTitle title={title} right={refresh} />{switcher}<ErrorBox error={error} retry={load} /></>;
-  if (!d || d.day !== day) return <><PageTitle title={title} right={refresh} />{switcher}<PageSkeleton kind="list" /></>;
+  if (!d || d.asked !== date) return <><PageTitle title={title} right={refresh} />{switcher}<PageSkeleton kind="list" /></>;
 
   const now = items.filter((i) => i.group === 'now');
   const later = items.filter((i) => i.group === 'later');
@@ -122,17 +165,18 @@ export default function Needs({ user }: { user: User }) {
         {!items.length ? (
           <div className="rounded-3xl border border-line bg-surface shadow-card">
             {day === 'yesterday'
-              ? <Empty icon="history" title="Nothing was handled yesterday" sub="Decisions you made, asks you finished, Riley's fixes and the tasks the agents closed show up here." />
-              : <Empty icon="clock" tone="good" title="Nothing lined up for tomorrow" sub={'What you put off with "Not now" and what is due tomorrow shows up here.'} />}
+              ? <Empty icon="history" title={`Nothing was handled ${d.day === 'yesterday' ? 'yesterday' : `on ${dateLabel(d.date)}`}`} sub="Decisions you made, asks you finished, Riley's fixes and the tasks the agents closed show up here." />
+              : <Empty icon="clock" tone="good" title={`Nothing lined up for ${d.day === 'tomorrow' ? 'tomorrow' : dateLabel(d.date)}`} sub={'What you put off with "Not now" and what is due that day (your Airtable tasks too) shows up here.'} />}
           </div>
         ) : day === 'yesterday' ? (
           <ul className="grid items-start gap-3 lg:grid-cols-2">{items.map((n) => <li key={n.key} className="min-w-0"><HandledCard n={n} /></li>)}</ul>
         ) : (
           <div className="grid items-start gap-8 lg:grid-cols-2 lg:gap-6">
-            <Group title="Due tomorrow" dot="bg-dot-warn" items={now} empty="Nothing due tomorrow." onAct={act} />
-            <Group title="Back tomorrow" dot="bg-dot-idle" items={later} empty="Nothing comes back tomorrow." onAct={act} />
+            <Group title={d.day === 'tomorrow' ? 'Due tomorrow' : `Due ${dateLabel(d.date)}`} dot="bg-dot-warn" items={now} empty="Nothing due that day." onAct={act} />
+            <Group title={d.day === 'tomorrow' ? 'Back tomorrow' : `Back on ${dateLabel(d.date)}`} dot="bg-dot-idle" items={later} empty="Nothing comes back that day." onAct={act} />
           </div>
         )}
+        <PmFoot pm={d.pm} />
       </div>
     );
   }
@@ -154,8 +198,26 @@ export default function Needs({ user }: { user: User }) {
           {items.map((n, i) => <li key={n.key}><TodoCard n={n} pos={i + 1} onAct={act} owner={user.role === 'owner'} /></li>)}
         </ol>
       )}
-      {/* Your Airtable PM tasks that are due (Alex 2026-11-30): one compact block, done / snooze in one tap. */}
-      <TasksDue className="mx-auto mt-8 max-w-3xl" />
+      <PmFoot pm={d.pm} className="mx-auto max-w-3xl" />
+    </div>
+  );
+}
+
+type Act = 'done' | 'tomorrow' | 'monday' | 'notmine';
+/** One line under the list: the Airtable tasks it leaves out, and the alerts that moved to the agents' pages. */
+function PmFoot({ pm, className }: { pm?: PmInfo; className?: string }) {
+  if (!pm?.matched) return null;
+  const agents = Object.entries(pm.byAgent).sort((a, b) => b[1] - a[1]);
+  return (
+    <div className={cx('mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs text-muted', className)}>
+      <span>Your Airtable tasks are in this list{pm.hidden ? ` (${pm.hidden} later or old not shown)` : ''}.</span>
+      {pm.alerts > 0 && (
+        <span>
+          {pm.alerts} alert{pm.alerts === 1 ? '' : 's'} moved to the agents:{' '}
+          {agents.map(([a, k], i) => <span key={a}>{i ? ', ' : ''}<button onClick={() => go(`agents/${a}`)} className="font-medium text-accent-ink hover:underline">{a} {k}</button></span>)}
+        </span>
+      )}
+      <ExtLink href={pm.airtableUrl}>All tasks in Airtable ↗</ExtLink>
     </div>
   );
 }
@@ -176,7 +238,7 @@ function Line({ label, text, strong }: { label: string; text?: string; strong?: 
 }
 
 /** One to-do: Problem (the title) → Do → Why, one primary action, and Not now / Done where they apply. */
-function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (n: TodoItem, what: 'done' | 'tomorrow' | 'monday') => void; owner?: boolean }) {
+function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (n: TodoItem, what: Act) => void; owner?: boolean }) {
   // A failed run is a system problem: Riley can take it on his own list (owner only).
   const fixIt = owner && n.kind === 'checkin' && n.key.startsWith('checkin:failed:');
   const [open, setOpen] = useState(false);
@@ -247,6 +309,7 @@ function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (
               {second && <Button tone="ghost" compact className={SECONDARY} icon={isExternal(second.href) ? 'external' : 'arrowRight'} onClick={() => follow(second)}>{second.label}</Button>}
               {n.canSnooze && <Button tone="ghost" compact className={SECONDARY} icon="clock" onClick={() => setSnoozing(true)}>Not now</Button>}
               {n.canDone && !primaryIsDone && <Button tone="ghost" compact className={SECONDARY} icon="check" onClick={() => onAct(n, 'done')}>Done</Button>}
+              {n.kind === 'pmtask' && <Button tone="ghost" compact className={SECONDARY} icon="x" onClick={() => onAct(n, 'notmine')}>Not mine</Button>}
             </div>
           )}
           {primary && (
@@ -262,7 +325,7 @@ function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (
 }
 
 /** Tomorrow: the same card, read as "what comes back" (Not now and Done still work). */
-function Group({ title, dot, items, empty, onAct }: { title: string; dot: string; items: TodoItem[]; empty: string; onAct: (n: TodoItem, what: 'done' | 'tomorrow' | 'monday') => void }) {
+function Group({ title, dot, items, empty, onAct }: { title: string; dot: string; items: TodoItem[]; empty: string; onAct: (n: TodoItem, what: Act) => void }) {
   return (
     <section aria-label={title} className="min-w-0">
       <div className="mb-3 flex items-center gap-2 px-1">

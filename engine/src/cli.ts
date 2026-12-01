@@ -191,6 +191,47 @@ async function main() {
       const r = await syncTaskWaits({ db, cfg, at, apply: args.includes('--apply') });
       if (r.apply) { const { settleFires } = await import('./agents/fire.js'); await settleFires(); }
       console.log(taskWaitReport(r));
+    } else if (cmd === 'pm-alerts-cleanup') {
+      // The Airtable Tasks alerts (n8n / Airtable automations) that are copies of another open alert, or for a client
+      // that is no longer active (2026-11-30). Report only; --apply sets Status Done with a note on each (never deletes).
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      if (!cfg.airtableApiKey) throw new Error('AIRTABLE_API_KEY is needed');
+      const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+      const { alertCleanup, openTaskRows } = await import('./hq/myTasks.js');
+      const { TASKS, TF, nyDate } = await import('./hq/tasks.js');
+      const { workspaceNames } = await import('./hq/inbox.js');
+      const names = await workspaceNames(at);
+      const { clientKey } = await import('./hq/clients.js');
+      // Tasks link the client by name (the Workspace's Name): the active ones by HQ's client key.
+      const activeNames = new Set([...names.rec.values()].filter((n) => names.active?.has(clientKey(n))));
+      const lines = alertCleanup(await openTaskRows(at), names.active ? activeNames : undefined);
+      const apply = args.includes('--apply');
+      for (const l of lines) {
+        console.log(`  ${l.id} ${l.name.slice(0, 80)} → ${l.why}`);
+        if (apply) {
+          const r = await at.get(TASKS, l.id, [TF.notes]);
+          const note = `[${nyDate(new Date())}] Closed by HQ cleanup (Alex 2026-11-30: close duplicates and done ones): ${l.why}.`;
+          await at.update(TASKS, l.id, { [TF.status]: 'Done', [TF.notes]: [note, String(r?.fields[TF.notes] ?? '').trim()].filter(Boolean).join('\n\n').slice(0, 5000) });
+        }
+      }
+      console.log(`${apply ? 'Closed' : 'Would close'} ${lines.length} alert task${lines.length === 1 ? '' : 's'}.${apply ? '' : ' Nothing was changed. Run again with --apply to close them.'}`);
+    } else if (cmd === 'agent-tasks-cleanup') {
+      // Why an agent has many open tasks, and the duplicates / ended-campaign tasks to close (2026-11-30). --apply closes.
+      const { applyCleanup, cleanupPlan, cleanupReport, openTasks } = await import('./hq/taskCleanup.js');
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      const at = cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null;
+      let live: Set<string> | null = null;
+      if (at) {
+        const { CP } = await import('./agents/campaignPlan.js');
+        const rows = await at.list('tblAVAA6uBPaMj28P', `{Campaign Status}='Active'`, [CP.status, CP.progress], 1000);
+        const prog = (x: unknown) => { const n = Number(Array.isArray(x) ? x[0] : x); return !Number.isFinite(n) ? 0 : n > 1 ? n / 100 : n; };
+        live = new Set(rows.filter((r) => prog(r.fields[CP.progress]) < 1).map((r) => r.id));
+      } else console.log('No AIRTABLE_API_KEY: the ended-campaign rule is skipped (duplicates only).');
+      const open = await openTasks(db);
+      const lines = cleanupPlan(open, live);
+      const apply = args.includes('--apply');
+      if (apply) await applyCleanup(db, lines);
+      console.log(cleanupReport(open, lines, apply));
     } else if (cmd === 'agent-task') {
       // An agent's own task list in HQ (for Claude sessions such as Riley's runbook): open/update, list, close.
       const [sub, ...rest] = args;

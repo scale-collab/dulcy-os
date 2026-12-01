@@ -23,9 +23,11 @@ import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.j
 // Email drafts from chat (only Alex's tap sends) and Alex's Gmail connection (2026-11-30).
 import { cancelDraft, sendDraft, sendView } from './chatSend.js';
 import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
-import { listTasks, markDone, notYet, quickAdd, validNewTask } from './tasks.js';
-import { actOnMyTask, myTasks } from './myTasks.js';
-import { inboxEmailsPer, inboxStats } from './inboxStats.js';
+import { listTasks, markDone, notYet, nyDate, quickAdd, validNewTask } from './tasks.js';
+import { actOnMyTask, agentAlerts, myTasks, openTaskRows, TASKS_URL } from './myTasks.js';
+import { inboxEmailsPer, inboxStats, parseClient, parsePeriod, type EmailsPer, type InboxStats } from './inboxStats.js';
+import { readSnapshot, snapKey, startStatsWarm, threadFetchFrom, warmStats, type WarmDeps } from './statsWarm.js';
+import type { ThreadFetch } from './replyThreads.js';
 import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readReplies, readThread, suggestQuestions, type ChatModel } from './chat.js';
 import { toggleReaction } from './chatReact.js';
@@ -47,7 +49,7 @@ import { autoLinkPortalRequest, identifyClient } from './portalAutoLink.js';
 import { accessAllowed, checkCode, markVerified, portalCodeMailer, resetWithCode, sendCode, type SmtpSend } from './portalVerify.js';
 import { listClientDocs, serveClientDoc, uploadClientDoc } from './clientDocs.js';
 import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk } from './asks.js';
-import { isNeedDay, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
+import { DAY_RANGE, isNeedDay, isYmd, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
 import { createTodayView } from './todayView.js';
 import { workSummary } from './agentTasks.js';
 import { actOnThread, echoLive, listInbox, threadDetail, withEchoNotes } from './inbox.js';
@@ -122,6 +124,8 @@ export interface HqDeps {
   sheets?: Pick<SheetsClient, 'tab'> & Partial<Pick<SheetsClient, 'writeRanges' | 'batchUpdate' | 'meta'>>; xero?: Pick<XeroClient, 'get' | 'pages'>;
   /** Round 4: EmailBison workspace totals for a custom range (fake in tests). */
   bisonStats?: BisonStatsFn;
+  /** Inbox → Stats: one conversation's EmailBison thread (fake in tests; default: the server's key, read only). */
+  bisonThread?: ThreadFetch;
   // Batch 4a: Sales insights deps (Close, calendar; fakes in tests).
   sales?: SalesDeps;
   /** Phone notifications: the push sender (tests pass a fake; nothing goes out from tests). */
@@ -313,6 +317,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   if (at && (deps.todayRefresh ?? !deps.at)) todayView.startRefresher(cfg.todayRefreshMin * 60_000);
   // The portal never waits long on Airtable (2026-11-30): an active client's tables are re-read in the background.
   if (at && (deps.todayRefresh ?? !deps.at)) startPortalWarm(at, cfg.portalWarmMin * 60_000);
+  // Inbox → Stats (2026-11-30): computed every 5 minutes into Postgres; the page reads the copy (statsWarm.ts).
+  const statsDeps = (): WarmDeps => ({ db, at: needAt(), bisonStats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), thread: deps.bisonThread ?? (cfg.emailBisonKeys[cfg.bounceCheckKey] ? threadFetchFrom(cfg) : undefined) });
+  if (at && (deps.todayRefresh ?? !deps.at)) startStatsWarm(statsDeps());
 
   return async function handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
     const host = hostOf(req);
@@ -726,9 +733,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Needs you: what the agents need from this person (one item per Decisions pile, Riley's manual fixes, sign-ups, asks).
       if (p === '/hq/api/needs' && req.method === 'GET') {
         // ?day=yesterday|today|tomorrow (default today): what got handled / what is due now / what comes back.
-        const day = url.searchParams.get('day') ?? 'today';
-        if (!isNeedDay(day)) { json(res, 400, { error: 'day must be yesterday, today or tomorrow' }); return true; }
-        if (day === 'today') void deployPageLook(db, cfg, user, { fetchImpl: deps.fetchImpl });
+        // ?date=YYYY-MM-DD (2026-11-30, the day arrows): any day from 60 back to 60 ahead.
+        const date = url.searchParams.get('date');
+        const day = date ?? url.searchParams.get('day') ?? 'today';
+        if (date !== null) {
+          const off = isYmd(date) ? Math.round((Date.parse(`${date}T12:00:00Z`) - Date.parse(`${nyDate(new Date())}T12:00:00Z`)) / 86_400_000) : NaN;
+          if (!Number.isFinite(off) || off < -DAY_RANGE.back || off > DAY_RANGE.ahead) { json(res, 400, { error: `date must be YYYY-MM-DD, within ${DAY_RANGE.back} days back and ${DAY_RANGE.ahead} ahead` }); return true; }
+        } else if (!isNeedDay(day)) { json(res, 400, { error: 'day must be yesterday, today or tomorrow' }); return true; }
+        if (day === 'today' || day === nyDate(new Date())) void deployPageLook(db, cfg, user, { fetchImpl: deps.fetchImpl });
         json(res, 200, await loadNeedsDay(db, at, user, day, new Date(), needExtras(db, at, cfg)));
         return true;
       }
@@ -759,9 +771,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
 
       // Tasks due (Alex 2026-11-30): the viewer's own open Airtable tasks (a block on Today and Needs you). Done / snooze write back.
       if (p === '/hq/api/my-tasks' && req.method === 'GET') { json(res, 200, await myTasks(needAt(), user, { refresh: url.searchParams.get('refresh') === '1' })); return true; }
-      m = p.match(/^\/hq\/api\/my-tasks\/(rec[A-Za-z0-9]{14})\/(done|snooze)$/);
+      // done · snooze ({until: 'monday'} = next Monday, else tomorrow) · notmine (an agent alert: Done with a note, 2026-11-30).
+      m = p.match(/^\/hq\/api\/my-tasks\/(rec[A-Za-z0-9]{14})\/(done|snooze|notmine)$/);
       if (m && req.method === 'POST') {
-        const r = await actOnMyTask(needAt(), user, m[1], m[2]);
+        const b = await readJson(req, 2_000).catch(() => ({} as Record<string, unknown>));
+        const r = await actOnMyTask(needAt(), user, m[1], m[2], new Date(), { until: b?.until === 'monday' ? 'monday' : undefined });
         json(res, r.status, r.error ? { error: r.error } : { ok: true, ...(r.due ? { due: r.due } : {}) });
         if (!r.error) publish(['today', 'needs']);
         return true;
@@ -891,15 +905,25 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         return true;
       }
       // Inbox → Stats (Alex 2026-11-30): reply numbers for 7 / 30 / 90 days, all clients or one. Read only; owner and members.
+      // 2026-11-30: computed every 5 minutes in the background (statsWarm.ts); the page reads that copy. Refresh (or no
+      // copy yet) waits for one run.
       if (p === '/hq/api/inbox/stats' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await inboxStats(needAt(), db, { period: sp.get('period'), client: sp.get('client'), refresh: sp.get('refresh') === '1' }));
+        const period = parsePeriod(sp.get('period')), client = parseClient(sp.get('client'));
+        const refresh = sp.get('refresh') === '1';
+        let snap = refresh ? null : await readSnapshot<InboxStats>(db, snapKey('stats', period, client));
+        if (!snap) { await warmStats(statsDeps(), { refresh, emails: false }); snap = await readSnapshot<InboxStats>(db, snapKey('stats', period, client)); }
+        json(res, 200, snap ?? await inboxStats(needAt(), db, { period: String(period), client, refresh }));
         return true;
       }
       // Emails sent per interested lead / per meeting (EmailBison stats for the same days, read only): its own call, it is slower.
       if (p === '/hq/api/inbox/stats/emails' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await inboxEmailsPer(needAt(), db, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), { period: sp.get('period'), client: sp.get('client'), refresh: sp.get('refresh') === '1' }));
+        const period = parsePeriod(sp.get('period')), client = parseClient(sp.get('client'));
+        const refresh = sp.get('refresh') === '1';
+        let snap = refresh ? null : await readSnapshot<EmailsPer>(db, snapKey('emails', period, client));
+        if (!snap) { await warmStats(statsDeps(), { refresh, emails: true }); snap = await readSnapshot<EmailsPer>(db, snapKey('emails', period, client)); }
+        json(res, 200, snap ?? await inboxEmailsPer(needAt(), db, deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), { period: String(period), client, refresh }));
         return true;
       }
       // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.
@@ -1631,5 +1655,8 @@ async function agentDetail(db: Db, cfg: Config, at: HqAirtable | undefined, user
   const rileyWatch = a === 'Riley' ? await (await import('../agents/rileyAlerts.js')).rileyWatchStatus(db, cfg).catch(() => undefined) : undefined;
   // Agents watch everything (2026-11-30): what this agent watches, how fast, on or off and why, and its importance rules.
   const watches = await (await import('./watches.js')).watchLines(db, cfg, { agent: a, owner: user.role === 'owner' }).catch(() => undefined);
-  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}), ...(watches ? { watches } : {}) };
+  // The Airtable PM alerts this agent handles (Alex 2026-11-30: "PM alert tasks go to the agent, not Alex"): the
+  // n8n alert tasks (bounce, 60% review, reply rate, new campaign…), copies as one row; owner only (Remove = Done).
+  const alerts = at && user.role === 'owner' ? await openTaskRows(at).then((all) => agentAlerts(all, a)).catch(() => undefined) : undefined;
+  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}), ...(watches ? { watches } : {}), ...(alerts ? { alerts, alertsUrl: TASKS_URL } : {}) };
 }
