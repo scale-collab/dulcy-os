@@ -1185,7 +1185,7 @@ async function postApproval2(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
 }
 
 // ---------- The thesis for plans made before it (Alex 2026-11-30: cards already posted show it too) ----------
-const ThesisFill = Plan.pick({ learned: true, thesis_why: true, who_plain: true, opportunity: true, offer_why: true, success: true, take: true });
+const ThesisFill = Plan.pick({ learned: true, thesis_why: true, who_plain: true, opportunity: true, offer: true, offer_why: true, success: true, take: true });
 export type ThesisFillT = z.infer<typeof ThesisFill>;
 /** Does the plan already have the campaign thesis fields? Pure. */
 export const hasThesis = (p: PlanT | null | undefined) => Boolean(p && (p.who_plain || p.thesis_why || p.opportunity || p.success));
@@ -1194,7 +1194,7 @@ export async function thesisInput(at: Pick<AirtableClient, 'list'>, r: Pick<Plan
   const bisonId = num((await at.list(WORKSPACES, `RECORD_ID()='${r.ws_rec}'`, ['ID'], 1, { byName: true }).catch(() => []))[0]?.fields.ID);
   const replies = bisonId ? await clientReplies(at, bisonId) : [];
   return [`Client: ${r.client}. Write the campaign thesis fields for this plan (already approved in shape; do not change the plan, only explain it).`,
-    'Rules: never write "UNKNOWN". offer_why = precisely what they get (the hook this plan actually uses for THIS audience) and why it is relevant, different and credible; ignore an old offer line written for a different vertical, and never use unverified claims (e.g. "4-17 new deals in 30 days"). who_plain = the buyer in plain words with NO employee or revenue numbers. learned bullets: max 25 words each. If something is missing (approved offer, proof, price), say it once in "thin" as "ask Alex: …".',
+    'Rules: never write "UNKNOWN". offer = ONE line: the exact offer this campaign makes to THIS audience (e.g. "a free 2-minute breakdown of the live ChatGPT answer in their category"), never an old offer line written for a different vertical. offer_why = precisely what they get (the hook this plan actually uses for THIS audience) and why it is relevant, different and credible; ignore an old offer line written for a different vertical, and never use unverified claims (e.g. "4-17 new deals in 30 days"). who_plain = the buyer in plain words with NO employee or revenue numbers. learned bullets: max 25 words each. If something is missing (approved offer, proof, price), say it once in "thin" as "ask Alex: …".',
     `The plan:\n${thesisText(r.plan!)}`, `Why this move: ${dropOldRate(r.plan!.why_move)}`, `Client's past results: ${(r.plan!.numbers ?? []).join('; ') || 'none with 500+ emails sent'}`,
     `Offer: ${r.plan!.offer ?? 'UNKNOWN'}`, replyDigest(replies)].join('\n\n');
 }
