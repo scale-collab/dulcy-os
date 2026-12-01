@@ -43,6 +43,7 @@ export const XE = {
 } as const;
 const CAMPAIGN_IDS = [CAMPAIGN_FIELDS.ID, CAMPAIGN_FIELDS['EmailBison Direct Campaign ID'], CAMPAIGN_FIELDS['EmailBison Generic Campaign ID']];
 const CAMPAIGN_NAME = CAMPAIGN_FIELDS.Name;
+const CAMPAIGN_CLIENT = CAMPAIGN_FIELDS.Client;
 
 export interface ReconcileOpts {
   live: boolean;
@@ -207,15 +208,21 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
   // Workspace IDs: EmailBison workspace id → client record (the n8n intake's "Get client"; an Active record wins).
   const wsRows = await deps.at.list(WORKSPACES, `{Name}!=''`, ['ID', 'Name', 'Status'], 300, { byName: true });
   const wsByTeam = new Map<number, { rec: string; name: string }>();
+  const recsByTeam = new Map<number, Set<string>>();
   for (const w of [...wsRows].sort((a, b) => Number(val(b.fields.Status) === 'Active') - Number(val(a.fields.Status) === 'Active'))) {
     const id = num(val(w.fields.ID)); if (id && !wsByTeam.has(id)) wsByTeam.set(id, { rec: w.id, name: val(w.fields.Name) });
+    if (id) recsByTeam.set(id, new Set([...(recsByTeam.get(id) ?? []), w.id]));
   }
-  let campaigns: Map<number, { rec: string; name: string }> | null = null;
+  let campaigns: Map<number, { rec: string; name: string; clients: string[] }> | null = null;
   const campaignOf = async (id: number) => {
     if (!campaigns) {
       campaigns = new Map();
-      const recs = await deps.at.list(CAMPAIGNS_TABLE, `OR({ID}&''!='',{EmailBison Direct Campaign ID}&''!='',{EmailBison Generic Campaign ID}&''!='')`, [...CAMPAIGN_IDS, CAMPAIGN_NAME], 5000);
-      for (const r of recs) for (const f of CAMPAIGN_IDS) { const m = /(\d+)\s*$/.exec(val(r.fields[f])); const x = m ? Number(m[1]) : 0; if (x > 0 && !campaigns.has(x)) campaigns.set(x, { rec: r.id, name: val(r.fields[CAMPAIGN_NAME]) }); }
+      const recs = await deps.at.list(CAMPAIGNS_TABLE, `OR({ID}&''!='',{EmailBison Direct Campaign ID}&''!='',{EmailBison Generic Campaign ID}&''!='')`, [...CAMPAIGN_IDS, CAMPAIGN_NAME, CAMPAIGN_CLIENT], 5000);
+      for (const r of recs) for (const f of CAMPAIGN_IDS) {
+        const m = /(\d+)\s*$/.exec(val(r.fields[f])); const x = m ? Number(m[1]) : 0;
+        const clients = (Array.isArray(r.fields[CAMPAIGN_CLIENT]) ? r.fields[CAMPAIGN_CLIENT] as unknown[] : []).map((c: any) => (typeof c === 'string' ? c : c?.id)).filter((c): c is string => typeof c === 'string');
+        if (x > 0 && !campaigns.has(x)) campaigns.set(x, { rec: r.id, name: val(r.fields[CAMPAIGN_NAME]), clients });
+      }
     }
     return campaigns.get(id) ?? null;
   };
@@ -326,6 +333,10 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
       }
       const camp = await campaignOf(campaignId);
       if (!camp) { await unmatched(`campaign ${campaignId} is not in Airtable Campaigns`); continue; }
+      // 2026-11-30 (a Twenty West reply written as Human Marketing's, shown in Human Marketing's portal): the shared key can
+      // be switched to another workspace by another tool between our switch and the read, and the replies list answers for
+      // THAT workspace without an error. A campaign whose client is not this workspace's client = that happened: never written.
+      if (camp.clients.length && !camp.clients.some((c) => recsByTeam.get(t.id)?.has(c))) { await unmatched(`campaign ${campaignId} belongs to another workspace's client (the EmailBison key was on another workspace during the read): not written`); continue; }
       if (r.automated_reply === true || r.automated_reply === 1) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'automatic reply (out of office): not recreated' }); continue; }
       if (looksBulk(r)) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'bulk mail / newsletter: not recreated' }); continue; }
       res.missing++;

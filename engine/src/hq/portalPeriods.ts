@@ -148,7 +148,8 @@ export async function portalPeriod(at: Pick<HqAirtable, 'list'>, stats: BisonSta
   if (!mine) return { status: 404, body: { error: 'Your account is not linked to a client yet. Please contact your Dulcy team.' } };
   const bison = [...new Set(mine.group.map((w) => val(w.fields.ID)).filter((x) => /^\d{1,9}$/.test(x)))];
   const notes: string[] = [];
-  const readFrom = etDay(now - EMAILS_READ_DAYS * DAY);
+  // EMAILS_READ_DAYS 0 = the Emails read is all time (2026-11-30): every range can be counted.
+  const readFrom = EMAILS_READ_DAYS > 0 ? etDay(now - EMAILS_READ_DAYS * DAY) : '0000-00-00';
   const booked = (r: PRange): number | null => {
     if (r.from < readFrom) return null;
     return mine.emails.filter((e) => e.fields[EF.dnc] !== true).filter((e) => { const d = (val(e.fields[XF.meetingBookedAt]) || val(e.fields[XF.callBookedAt])).slice(0, 10); return !!d && d >= r.from && d < r.to; }).length;

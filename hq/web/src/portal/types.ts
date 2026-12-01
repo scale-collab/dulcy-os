@@ -29,7 +29,8 @@ export interface Home {
   health: HealthText; readAt: string;
   needs: { tasks: Task[]; review: { key: string; name: string }[]; feedback: Meeting[]; onboarding: boolean; count: number };
   results: {
-    email: { label: string; now: Win; before: Win | null; health: HealthText } | null;
+    /** perMeeting (2026-11-30): emails sent ÷ meetings booked in the window; null with 0 meetings ("—"). */
+    email: { label: string; now: Win; before: Win | null; perMeeting?: number | null; health: HealthText } | null;
     linkedin: { label: string; now: Win; before: Win | null } | null;
     aiCaller: { label: string; calls: number; answered: number; interested: number } | null;
     directMail: boolean;
@@ -63,7 +64,7 @@ export interface EmailResults { active: boolean; periods: Period[]; total: { con
 export interface LinkedinResults { active: boolean; periods: Period[]; campaigns: { key: string; name: string; status: string; leads: number; sent: number; accepted: number; replies: number; booked: number }[]; readAt: string }
 export interface AiCaller { active: boolean; calls: number; answered: number; interested: number; readAt: string }
 export interface PipelineLead {
-  key: string; name: string; company: string; stage: string; date: string; bookedOn: string; message: string;
+  key: string; name: string; company: string; campaign: string; stage: string; date: string; bookedOn: string; message: string;
   feedback: boolean; feedbackDue: boolean; lastFeedback: { status: string; rating: number } | null; deal: boolean;
 }
 /** Round 2: the Leads pipeline (columns = the data's stages), the totals strip, server filters and pages. */
@@ -71,12 +72,16 @@ export type PipeColumnKey = 'new' | 'talking' | 'booked' | 'held' | 'won' | 'los
 export interface PipeColumn { key: PipeColumnKey; label: string; count: number; leads: PipelineLead[]; more: boolean }
 export interface PipeTotals {
   interested: number; meetings: number; deals: number; dealValue: number;
-  perMeeting: { value: number; currency: string; paid: number; meetings: number } | null; interestedPct: number | null; days: number;
+  /** toMeetingPct = meetings ÷ interested leads (%), null with none; all time (2026-11-30). */
+  perMeeting: { value: number; currency: string; paid: number; meetings: number } | null; toMeetingPct: number | null; range: 'All time';
 }
 export interface Pipeline { columns: PipeColumn[]; total: number; shown: number; totals: PipeTotals; needFeedback: number; deals: { count: number; value: number }; readAt: string }
 export interface FeedbackGiven { key: string; status: string; rating: number; comments: string; recording: string; newDate: string; date: string }
 export interface LeadDetail {
   key: string; name: string; company: string; email: string; campaign: string; message: string; date: string; stage: string; bookedOn: string;
+  /** 2026-11-30 (like the Softr lead page): '' = not known (hidden). The conversation is oldest first. */
+  linkedin: string; phone: string; address: string;
+  conversation: { who: 'us' | 'them'; at: string; body: string }[];
   feedback: FeedbackGiven[]; deal: { value: number; day: string; type: string; why: string } | null;
   canFeedback: boolean; feedbackDue: boolean; canCloseDeal: boolean; choices: { status: readonly string[]; deal: readonly string[]; stage?: readonly string[] };
 }

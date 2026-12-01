@@ -37,6 +37,13 @@ export const CFB = {
 export const EAO = { period: 'fld2lNnwaEWOXJDbm', client: 'fldzd0LKSIVCPvxOs', contacted: 'fldp5wg8A6XA10bAl', sent: 'fldVs2haZDtFqeYJK', replies: 'fldZPsJKQz1Sn0UJQ', interested: 'fld5OvaOUVdOQZ4wX', booked: 'fldtysdSyWu4GSJkF', updated: 'fldrFsU3zkW0nZJDr' } as const;
 export const LAO = { period: 'flduCc6xsfbeCyha3', client: 'fldaLJfTunR6rmU5C', sent: 'fldjpHcc5qimYF06k', accepted: 'fldNzkmv0ITOTJ6eK', messages: 'fldy8A5YEHwAhI3fP', replies: 'fldT9DFOlTmEkFJfP', booked: 'fldnSD9W3gPQDxyQE', updated: 'fld8hQwdDzmOrk5L6' } as const;
 export const LIC = { name: 'fldIqrIuJziAvf1n1', clientRecs: 'fldfclKZb0SNQsYxJ', status: 'fldFGS5XOc2pCbf9Y', leads: 'fldUtwAWw3PSUx5Ki', sent: 'fldxdWO9mKpIRmKji', accepted: 'fld1nzYsh20aMqQrI', replies: 'fld7XShLCdt0dmtsN', booked: 'fldBGSLTkAWcwei3C' } as const;
+/**
+ * Emails fields the portal reads beyond emailsFields.ts EF (2026-11-30, Alex's review): LinkedIn URL and our sending
+ * inbox (Inbox Email: its domain is the client's own; never shown), the Campaign link (cleanup), the conversation
+ * (read on demand for one lead), and Duplicate Cleanup Archive (the only duplicate-style field on Emails; there is no
+ * hide checkbox: `portal-leads-cleanup --apply` writes a PORTAL-HIDDEN line there). There is no address field on Emails.
+ */
+export const EX = { linkedin: 'fldlC9uaoYyYwFvDz', inbox: 'fldxUxP1jBXt3u7dl', campaignLink: 'fldo7dscqE4vDjOpJ', history: 'fldYocEhrAzRUw9sA', archive: 'fldv2Fme7RGnuDqZ8', replyUuid: 'fldT2Nvl3qPmSMsgb' } as const;
 /** Portal Users: never the Password column. */
 export const PU = { name: 'fldeUgIKgDSvskRub', email: 'fldE01Huu5atFdpmX', client: 'fldoeEJikSmNTW3Zl', lastSeen: 'fldQK7YYlT52NFgjy' } as const;
 /** Campaigns fields the portal reads beyond campaigns.ts KF (thesis and targeting; the review copy is CC.review in scribe.ts). */
