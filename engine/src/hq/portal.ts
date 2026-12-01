@@ -57,7 +57,7 @@ const C_FIELDS = [KF.name, KF.status, KF.stage, KF.client, KF.contacted, KF.sent
 const E_FIELDS = [EF.leadName, EF.leadEmail, EF.company, EF.campaign, EF.latestReply, EF.latestReplyAt, EF.leadStatus, EF.stage, EF.workspace, EF.clientHandling, EF.dnc,
   RA.intent, RA.ownership, RA.clients, RA.wsRecord, XF.meetingBookedAt, XF.callBookedAt,
   // 2026-11-30 (Alex's review): the lead page shows phone and LinkedIn; our sending inbox tells the client's own domains.
-  EF.phone, EX.linkedin, EX.inbox];
+  EF.phone, EX.linkedin, EX.inbox, 'fldv66oGZQQ9Qscmb' /* EmailBison lead id: one lead = one card */];
 
 const n = (x: unknown): number => { const t = val(x); const v = Number(t); return t !== '' && Number.isFinite(v) ? v : 0; };
 const txt = (x: unknown): string => (Array.isArray(x) ? x.map(txt).filter(Boolean).join(', ') : x === undefined || x === null ? '' : typeof x === 'object' ? String((x as any).name ?? '') : String(x)).trim();
@@ -69,6 +69,8 @@ export const KEY_RE = /^[A-Za-z0-9_-]{12}$/;
 
 /** Marked by `portal-leads-cleanup --apply` (a duplicate or another client's row): never read for the portal. */
 export const PORTAL_HIDDEN = 'PORTAL-HIDDEN';
+/** The EmailBison lead id on an Emails row. */
+export const LEAD_ID = 'fldv66oGZQQ9Qscmb';
 /** days 0 = all time (the pipeline, 2026-11-30: long sales cycles). */
 export function emailsFormula(days = PIPELINE_DAYS): string {
   const after = (f: string) => `IS_AFTER({${f}},DATEADD(NOW(),-${days},'days'))`;
@@ -321,27 +323,27 @@ function logDropped(table: string, id: string, client: string, why: string) {
 const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|gmx|zoho|mail|yandex)\.[a-z.]+$/;
 const domainOf = (email: string) => { const m = /@([a-z0-9.-]+\.[a-z]{2,})$/i.exec(email.trim()); return m ? m[1].toLowerCase().replace(/^www\./, '') : ''; };
 const nameParts = (name: string) => name.toLowerCase().replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter((x) => x.length > 0);
-export interface OwnPeople { emails: Set<string>; domains: Set<string>; names: { first: string; last: string }[] }
+export interface OwnPeople { emails: Set<string>; domains: Set<string>; names: { first: string; last: string }[]; /** our sending inboxes (not own people; see leadRows) */ inboxes?: Set<string> }
 /**
  * The client's own people (2026-11-30, Alex: "Zach Keahey shows as a lead even though he is the client's own contact"):
  * Portal Users (name, email), Workspace IDs Billing Email and Booked Meeting Exclusion Domains, and the client's sending
  * inboxes (Inbox Email on its rows: the domain, and "first.last@" as a sender name). Free-mail domains never count. Pure.
  */
 export function ownPeople(group: AirtableRecord[], portalUsers: AirtableRecord[], emails: AirtableRecord[]): OwnPeople {
-  const out: OwnPeople = { emails: new Set(), domains: new Set(), names: [] };
+  const out: OwnPeople = { emails: new Set(), domains: new Set(), names: [], inboxes: new Set() };
   const addEmail = (e: string) => { const x = e.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+$/.test(x)) return; out.emails.add(x); const d = domainOf(x); if (d && !FREE_MAIL.test(d)) out.domains.add(d); };
   const addName = (n: string) => { const p = nameParts(n); if (p.length >= 2) out.names.push({ first: p[0], last: p[p.length - 1] }); };
   for (const u of portalUsers) { addEmail(val(u.fields[PU.email])); addName(val(u.fields[PU.name])); }
   for (const w of group) {
     addEmail(val(w.fields['Billing Email']));
-    for (const d of String(w.fields['Booked Meeting Exclusion Domains'] ?? '').toLowerCase().split(/[\s,;]+/)) {
-      const x = d.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '').replace(/^@/, '');
-      if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(x) && !FREE_MAIL.test(x)) out.domains.add(x);
-    }
+    // NOT 'Booked Meeting Exclusion Domains': those are PROSPECTS who already booked (kept out of new campaigns), the
+    // best leads, never the client's own people (2026-11-30 fix: they hid HeyBode, a WON deal).
   }
   for (const e of emails) {
     const inbox = val(e.fields[EX.inbox]).toLowerCase();
-    const d = domainOf(inbox); if (d && !FREE_MAIL.test(d)) out.domains.add(d);
+    // The sending inboxes are NOT "own people" for the lead-email check: many rows hold our inbox in Leads Email (the last
+    // message was ours), and those are real leads (2026-11-30 fix). Only the sender NAME is the client's person.
+    if (inbox) out.inboxes!.add(inbox);
     const local = /^([a-z]+)[._]([a-z]+)@/.exec(inbox); if (local) out.names.push({ first: local[1], last: local[2] });
   }
   return out;
@@ -359,6 +361,9 @@ export function leadRows(rows: AirtableRecord[], p: OwnPeople): AirtableRecord[]
   const out: AirtableRecord[] = [];
   for (const e of rows) {
     if (isOwnEmail(val(e.fields[EF.leadEmail]), p)) continue;
+    // Lead email = our own sending inbox (the last message was ours): a real lead when it has a name or company; with
+    // neither there is nothing to show (2026-11-30).
+    if (p.inboxes?.has(val(e.fields[EF.leadEmail]).trim().toLowerCase()) && !val(e.fields[EF.leadName]).trim() && !val(e.fields[EF.company]).trim()) continue;
     if (isOwnName(val(e.fields[EF.leadName]), p)) out.push({ ...e, fields: { ...e.fields, [EF.leadName]: val(e.fields[EF.company]) || val(e.fields[EF.leadEmail]) || 'Unknown name' } });
     else out.push(e);
   }
@@ -622,7 +627,15 @@ const stageOf = (f: Record<string, unknown>): string => {
  */
 export function dedupeLeads(rows: AirtableRecord[]): { rows: AirtableRecord[]; ids: Map<string, string[]> } {
   const by = new Map<string, AirtableRecord[]>();
-  for (const e of rows) { const k = val(e.fields[EF.leadEmail]).trim().toLowerCase() || `#${e.id}`; by.set(k, [...(by.get(k) ?? []), e]); }
+  // One lead = the EmailBison lead id, else a lead email that is not our own sending inbox (many rows hold the inbox
+  // when the last message was ours: those are different leads, 2026-11-30 fix), else the row alone.
+  for (const e of rows) {
+    const lid = String(e.fields[LEAD_ID] ?? '').trim();
+    const em = val(e.fields[EF.leadEmail]).trim().toLowerCase();
+    const inbox = val(e.fields[EX.inbox]).trim().toLowerCase();
+    const k = lid ? `lead:${lid}` : em && em !== inbox ? em : `#${e.id}`;
+    by.set(k, [...(by.get(k) ?? []), e]);
+  }
   const out: AirtableRecord[] = []; const ids = new Map<string, string[]>();
   for (const g of by.values()) {
     const keep = [...g].sort((a, b) => val(b.fields[EF.latestReplyAt]).localeCompare(val(a.fields[EF.latestReplyAt])) || bookedAt(b.fields).localeCompare(bookedAt(a.fields)))[0];

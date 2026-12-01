@@ -43,13 +43,29 @@ export function cleanupRowsFor(src: Parameters<typeof slice>[0], clientRec: stri
   for (const [keep, ids] of d.ids) for (const id of ids) if (id !== keep) out.push({ client, id, kind: 'duplicate', lead: lead(byId.get(id)!), why: `same email as ${keep} (newest reply, kept)`, keep });
   for (const r of src.emails) {
     if (!marks1(r)) continue;
-    if (isOwnEmail(val(r.fields[EF.leadEmail]), mine.own)) out.push({ client, id: r.id, kind: 'own-person', lead: lead(r), why: `${client}'s own person or domain (the portal leaves it out; not changed)` });
+    const em = val(r.fields[EF.leadEmail]).trim().toLowerCase();
+    if (isOwnEmail(em, mine.own) || (mine.own.inboxes?.has(em) && !val(r.fields[EF.leadName]).trim() && !val(r.fields[EF.company]).trim())) out.push({ client, id: r.id, kind: 'own-person', lead: lead(r), why: `${client}'s own person or domain (the portal leaves it out; not changed)` });
   }
   return out;
   function marks1(r: AirtableRecord) { const m = emailOwnerMarks(r.fields, o); return m.length > 0 && m.every((x) => x === me); }
 }
 
 /** Every active client (or the one named), its rows to clean, and with apply the PORTAL-HIDDEN marks written. */
+/**
+ * Undo (2026-11-30 night): take every PORTAL-HIDDEN line this command wrote off the Emails rows, so the fixed rules can
+ * decide again (the first run keyed duplicates on our own sending inbox and hid real leads). Returns the rows cleared.
+ */
+export async function portalLeadsUnhide(at: HqAirtable): Promise<string[]> {
+  const rows = await at.list(EMAILS, `FIND('${PORTAL_HIDDEN}',{Duplicate Cleanup Archive}&'')`, [EX.archive], 10000);
+  const out: string[] = [];
+  for (const r of rows) {
+    const old = String(r.fields[EX.archive] ?? '');
+    const next = old.split('\n').filter((l) => !l.includes(PORTAL_HIDDEN)).join('\n').trim();
+    await at.update(EMAILS, r.id, { [EX.archive]: next });
+    out.push(r.id);
+  }
+  return out;
+}
 export async function portalLeadsCleanup(at: HqAirtable, opts: { client?: string; apply?: boolean; now?: Date } = {}) {
   const ws = await cachedWs(at);
   const want = (opts.client ?? '').trim().toLowerCase();
