@@ -9,7 +9,7 @@
 
 ## Open after 12-01 (all builds live, commit 27e155c)
 - Friday: content review with Sienna.
-- Alex: rotate the old EmailBison admin token (server EMAILBISON_KEY_DULCY, n8n Onboarding Pt1 create-bison steps).
+- Done 2026-12-01: Alex rotated the old EmailBison admin token.
 - 12/19: set Twenty West Inactive.
 - Check runs of the 2 scheduled own-key Airtable automations (Daily Total Campaign Data 6 am, Fetch Campaign Data Auto 9 pm) and the WON webhook on its next use.
 

@@ -104,7 +104,8 @@ export type NotifyChannel = 'sms' | 'email' | 'slack';
 export interface NotifyChannels {
   types: { key: string; label: string; sub: string; channels: Record<NotifyChannel, boolean> }[];
   channels: { key: NotifyChannel; label: string; available: boolean; note: string }[];
-  email: string; saved: boolean; updatedAt: string | null; canChange: boolean;
+  /** This login's own mobile number for texts, "(555) 123-4567", or "" (2026-12-01). */
+  email: string; mobile: string; saved: boolean; updatedAt: string | null; canChange: boolean;
 }
 export interface OnbField { key: string; label: string; kind: 'text' | 'long' | 'url' | 'email' | 'select' | 'multi' | 'files'; group: string; choices: string[]; value: string; files?: FileRef[] }
 export interface Calendar { events: { key: string; name: string; what: 'launch' | 'started' | 'finished'; day: string; label: string }[]; readAt: string }

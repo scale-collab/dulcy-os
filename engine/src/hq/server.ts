@@ -17,6 +17,8 @@ import { taskWaitsSoon, tasksForDecision } from './taskWaits.js';
 import { recentFires } from '../agents/fire.js';
 import { hqNotifyPrefs } from './clientNotifyRoutes.js';
 import { portalChannelPrefs, startClientEmails } from './portalNotify.js';
+import { startReviewNotices } from './reviewNotice.js';
+import { startClientTexts } from './portalSms.js';
 import { cachedPendingDecisions, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { activeAutoApprove, approveCard, autoApproveLog, autoApproveStates, autoApprovedSince, bannerText, setAutoApprove, waitLine } from './autoApprove.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
@@ -349,6 +351,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   if (at && (deps.todayRefresh ?? !deps.at)) startPortalWarm(at, cfg.portalWarmMin * 60_000);
   // Client notification emails (2026-12-01, portalNotify.ts): to the client logins that chose Email (SMTP; never in tests).
   if (at && (deps.todayRefresh ?? !deps.at)) startClientEmails(db, cfg, at, deps.smtpSend);
+  // "Campaign ready for your review" by the engine (2026-12-01, reviewNotice.ts): REVIEW_NOTICE_BY_ENGINE=on only.
+  if (at && (deps.todayRefresh ?? !deps.at)) startReviewNotices(db, cfg, at, { mail: deps.smtpSend, fetchImpl: deps.fetchImpl });
+  // Client notification texts (2026-12-01, portalSms.ts): to the client logins that chose Text and saved a mobile (Twilio; never in tests).
+  if (at && (deps.todayRefresh ?? !deps.at)) startClientTexts(db, cfg, at, deps.urgent?.twilioFetch);
   // Inbox → Stats (2026-11-30): computed every 5 minutes into Postgres; the page reads the copy (statsWarm.ts).
   const statsDeps = (): WarmDeps => ({ db, at: needAt(), bisonStats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), thread: deps.bisonThread ?? (cfg.emailBisonKeys[cfg.bounceCheckKey] ? threadFetchFrom(cfg) : undefined) });
   if (at && (deps.todayRefresh ?? !deps.at)) startStatsWarm(statsDeps());

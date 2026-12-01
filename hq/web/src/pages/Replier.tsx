@@ -175,15 +175,17 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
               <Select label="Language" value={x.objective.language} options={[...new Set([...(o?.language ?? ['English']), x.objective.language])]} set={(s) => setIn('objective', { language: s })} ro={ro} />
             </div>
             {x.objective.goal === 'Other' && <Area label="Define the custom objective" help="For example: signup, free trial, application, assessment." value={x.objective.customGoal} max={2000} set={(s) => setIn('objective', { customGoal: s })} ro={ro} />}
-            <div className="space-y-3 rounded-xl border border-line p-3.5" data-testid="stop-list">
-              <Toggle label="Stop-response list (Google Sheet)" help="Addresses or domains in this sheet never get a reply or a follow-up. Share the sheet with the engine's Google account. The do-not-contact list and unsubscribes always apply too." on={x.stopList.enabled} set={(b) => setIn('stopList', { enabled: b })} ro={ro} />
-              {x.stopList.enabled && (
-                <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
-                  <Text label="Google Sheet link" help="Paste the sheet's link (docs.google.com/spreadsheets/…)." value={x.stopList.url} max={500} type="url" set={(s) => setIn('stopList', { url: s })} ro={ro} />
-                  <Text label="Column name" help="The column with the addresses." value={x.stopList.column} max={80} set={(s) => setIn('stopList', { column: s })} ro={ro} />
-                </div>
-              )}
-            </div>
+            {x.objective.goal === 'Other' && (
+              <div className="space-y-3 rounded-xl border border-line p-3.5" data-testid="stop-list">
+                <Toggle label="Connect a sign-up sheet (optional)" help="For goals like sign-ups: when someone signs up they are added to this Google Sheet, and Echo stops replying to them and following up. The sheet must be shared with Dulcy's Google account." on={x.stopList.enabled} set={(b) => setIn('stopList', { enabled: b })} ro={ro} />
+                {x.stopList.enabled && (
+                  <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+                    <Text label="Google Sheet link" help="Paste the sheet's link (docs.google.com/spreadsheets/…)." value={x.stopList.url} max={500} type="url" set={(s) => setIn('stopList', { url: s })} ro={ro} />
+                    <Text label="Email column name" help="The column that holds the sign-up's email." value={x.stopList.column} max={80} set={(s) => setIn('stopList', { column: s })} ro={ro} />
+                  </div>
+                )}
+              </div>
+            )}
           </Section>
 
           <CalendarGroup d={d} v={v} set={(s) => set('calendarLink', s)} ro={ro} note={checks.filter((c) => c.setting === 'Booking link')}>

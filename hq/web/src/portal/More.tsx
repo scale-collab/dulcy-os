@@ -461,13 +461,23 @@ function NoteText({ n }: { n: Note }) {
 
 /**
  * Where each notification goes (Alex 2026-12-01): per login, per type: Text, Email, Slack, and the portal always.
- * Text is "coming soon" (off); Email goes to this login's own address; Slack is the team's shared channel with us.
+ * Text goes to this login's own mobile number (asked for once any type has Text on), when texting is set up on the
+ * server ("Text not set up yet" otherwise); Email goes to this login's own address; Slack is the team's shared channel.
  */
 export function ChannelSettings() {
   const [d, setD] = useState<NotifyChannels | null>(null);
   const [error, setError] = useState(''); const [busy, setBusy] = useState('');
-  const load = () => { setError(''); api<NotifyChannels>('/portal/notify-prefs').then(setD).catch((e) => setError((e as Error).message)); };
+  const [mobile, setMobile] = useState(''); const [mobileMsg, setMobileMsg] = useState('');
+  const load = () => { setError(''); api<NotifyChannels>('/portal/notify-prefs').then((x) => { setD(x); setMobile(x.mobile ?? ''); }).catch((e) => setError((e as Error).message)); };
   useEffect(load, []);
+  const saveMobile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!d?.canChange || busy) return;
+    setBusy('mobile'); setError(''); setMobileMsg('');
+    try { const x = await api<NotifyChannels>('/portal/notify-prefs', { body: { mobile: mobile.trim() } }); setD(x); setMobile(x.mobile ?? ''); setMobileMsg(x.mobile ? 'Saved.' : 'Removed.'); }
+    catch (er) { setError((er as Error).message); }
+    finally { setBusy(''); }
+  };
   const flip = async (type: string, ch: NotifyChannel, on: boolean) => {
     if (!d?.canChange || busy) return;
     const id = `${type}:${ch}`;
@@ -480,6 +490,8 @@ export function ChannelSettings() {
   if (error && !d) return <ErrorBox error={error} retry={load} />;
   if (!d) return <Skeleton className="h-64 w-full" />;
   const cols = d.channels;
+  const smsCol = cols.find((c) => c.key === 'sms');
+  const textOn = !!smsCol?.available && d.types.some((t) => t.channels.sms);
   return (
     <div>
       {error && <div className="mb-3"><ErrorBox error={error} /></div>}
@@ -521,10 +533,25 @@ export function ChannelSettings() {
           ))}
         </tbody>
       </table>
+      {textOn && (
+        <form onSubmit={(e) => void saveMobile(e)} className="mt-4 rounded-xl border border-line p-3">
+          <Field label="Mobile number">
+            <div className="flex gap-2">
+              <input className={inputCls} type="tel" inputMode="tel" autoComplete="tel" placeholder="(555) 123-4567" maxLength={30} value={mobile} disabled={!d.canChange || busy === 'mobile'}
+                onChange={(e) => { setMobile(e.target.value); setMobileMsg(''); }} aria-describedby="mobile-help" />
+              <Button type="submit" tone="accent" disabled={!d.canChange || busy === 'mobile' || mobile.trim() === (d.mobile ?? '')}>Save</Button>
+            </div>
+          </Field>
+          <p id="mobile-help" className="mt-1.5 text-xs text-muted">
+            {d.mobile ? `Texts go to ${d.mobile}.` : 'Add your US mobile number to get texts. No number, no texts.'} Reply STOP to any text to stop them.
+            {mobileMsg && <span className="ml-1 font-medium text-fg-2">{mobileMsg}</span>}
+          </p>
+        </form>
+      )}
       <ul className="mt-3 space-y-1 text-xs text-muted">
         <li>Email goes to {d.email}{cols.find((c) => c.key === 'email')?.available ? '' : ' (not available yet)'}.</li>
         <li>Slack posts go to your team's shared channel with us: they are on when anyone on your team keeps them on.</li>
-        <li>Text messages are coming soon. Everything always shows here in the portal.</li>
+        <li>{smsCol?.available ? 'Texts go only to your own mobile number, once per notification.' : 'Text not set up yet.'} Everything always shows here in the portal.</li>
       </ul>
     </div>
   );

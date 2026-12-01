@@ -36,7 +36,7 @@ export interface ClientSettings {
   delegated: { enabled: boolean; noOOO: boolean };
   /** Same-day call alerts (Routing Settings JSON sameDayAlerts / alertOwner): owner '' or "Client" = the client (2026-12-01). */
   sameDay: { alerts: boolean; owner: string };
-  /** The client's Google Sheet stop-response list (Objective Settings JSON dncEnabled / dncSource / dncColumn). */
+  /** The client's sign-up sheet (Objective Settings JSON dncEnabled / dncSource / dncColumn); only when the goal is "Other" (Alex 2026-12-01). */
   stopList: { enabled: boolean; url: string; column: string };
   plan: FollowupPlan;
   /** Default Mode: Approval Required (default) / Auto High Confidence / Autopilot. */
@@ -95,7 +95,8 @@ export function parseSettings(f: Record<string, unknown> | null): ClientSettings
     timePrefs: cal.customFormat === true ? { customFormat: true, day: cal.day, date: cal.date, joiner: cal.joiner, ampm: cal.ampm, timezoneStyle: cal.timezoneStyle, omitZero: cal.omitZero !== false } : { customFormat: false },
     delegated: { enabled: resp.delegatedEnabled !== false, noOOO: resp.disableDelegatedOOO !== false },
     sameDay: { alerts: routing.sameDayAlerts !== false, owner: typeof routing.alertOwner === 'string' ? routing.alertOwner : '' },
-    stopList: { enabled: obj.dncEnabled === true && typeof obj.dncSource === 'string' && !!obj.dncSource.trim(), url: String(obj.dncSource ?? '').trim(), column: String(obj.dncColumn ?? '').trim() || 'STOP_RESPONSE' },
+    // Sign-up sheet (Alex 2026-12-01): only used when the goal is "Other" (e.g. sign-ups); people on it already converted, so Echo stops.
+    stopList: { enabled: String(obj.goal ?? '') === 'Other' && obj.dncEnabled === true && typeof obj.dncSource === 'string' && !!obj.dncSource.trim(), url: String(obj.dncSource ?? '').trim(), column: String(obj.dncColumn ?? '').trim() || 'STOP_RESPONSE' },
     plan: parsePlanJson(val(g('Follow-up Plan JSON'))),
     mode: val(g('Default Mode')) || 'Approval Required',
     oooAuto: val(g('OOO Mode')) === 'Auto Send',
