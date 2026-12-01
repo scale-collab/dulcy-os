@@ -45,7 +45,7 @@ export function hasPlan(c: Pick<CampaignRow, 'id' | 'client'>, plans: PlanRef[],
 
 const prog = (x: unknown) => { const n = Number(val(x)); return !Number.isFinite(n) ? 0 : n > 1 ? n / 100 : n; };
 
-export async function generateAtlasTasks(db: Db, at: Pick<AirtableClient, 'list'>, now = new Date()): Promise<{ created: string[]; closed: number }> {
+export async function generateAtlasTasks(db: Db, at: Pick<AirtableClient, 'list'>, now = new Date()): Promise<{ created: string[]; closed: number; live: Set<string> }> {
   const [rows, names, plans] = await Promise.all([
     at.list(CAMPAIGNS, `{Campaign Status}='Active'`, [CP.name, CP.client, CP.status, CP.progress], 1000),
     clientNames(at),
@@ -73,7 +73,9 @@ export async function generateAtlasTasks(db: Db, at: Pick<AirtableClient, 'list'
       [t.agent, t.title, t.due, t.client, t.notes, t.sourceKey]);
     if (r.rows.length) created.push(t.title);
   }
-  return { created, closed };
+  // The campaigns still running (Active, under 100% sent): a plan-next task for any other campaign is done (taskCleanup).
+  const live = new Set(campaigns.filter((c) => /active/i.test(c.status) && c.progress < 1).map((c) => c.id));
+  return { created, closed, live };
 }
 
 // ---------- Atlas: one task per new campaign in progress (campaign_plans) ----------
@@ -201,5 +203,9 @@ export const atlasTasksStage: Stage = async (ctx) => {
   const r = await generateAtlasTasks(ctx.db, at);
   const plans = await syncPlanTasks(ctx.db);
   const decided = await syncDecisionTasks(ctx.db, at);
-  return { message: `${r.created.length} new Atlas task${r.created.length === 1 ? '' : 's'}${r.created.length ? ` (${r.created.join('; ')})` : ''}, ${r.closed} closed (plan started); ${plans.changed} campaign task${plans.changed === 1 ? '' : 's'} moved; ${decided} decided`, ...r, plansChanged: plans.changed, decided };
+  // 2026-11-30 (Alex: "why does Atlas show ~100 open tasks; close duplicates and done ones"): taskCleanup.ts.
+  const { applyCleanup, cleanupPlan, openTasks } = await import('./taskCleanup.js');
+  const cleaned = await applyCleanup(ctx.db, cleanupPlan(await openTasks(ctx.db), r.live));
+  const { live: _live, ...rest } = r;
+  return { message: `${r.created.length} new Atlas task${r.created.length === 1 ? '' : 's'}${r.created.length ? ` (${r.created.join('; ')})` : ''}, ${r.closed} closed (plan started), ${cleaned} closed (duplicate or campaign ended); ${plans.changed} campaign task${plans.changed === 1 ? '' : 's'} moved; ${decided} decided`, ...rest, cleaned, plansChanged: plans.changed, decided };
 };

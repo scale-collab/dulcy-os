@@ -26,7 +26,7 @@ export const AGENTS: Record<AgentName, AgentInfo> = {
   Echo: { name: 'Echo', role: 'Inbox', does: 'Turns prospect replies into booked calls: drafts every reply for approval.', reportsTo: 'Ada', manages: [], skill: 'skills/echo-reply-handling/SKILL.md' },
   Riley: { name: 'Riley', role: 'Automation and fixes', does: 'Watches the systems, finds why things break and prepares the fix for your OK.', reportsTo: 'Ada', manages: [], skill: 'skills/riley-systems-repair/SKILL.md' },
   Cole: { name: 'Cole', role: 'Sales', does: 'Reviews your sales calls: score, 3 fixes with better lines, a follow-up draft.', reportsTo: 'Ada', manages: [], skill: 'skills/cole-sales-closing/SKILL.md' },
-  Ledger: { name: 'Ledger', role: 'Accountant', does: 'Money report, purchase yes/no, and Xero reconciliation checks. Read only.', reportsTo: 'Ada', manages: [], skill: 'skills/ledger-finance/SKILL.md', ownerOnly: true },
+  Ledger: { name: 'Ledger', role: 'Accountant', does: 'Money report, purchase yes/no, Xero reconciliation checks, payroll (a one-tap Wise card) and money tasks (marks them done).', reportsTo: 'Ada', manages: [], skill: 'skills/ledger-finance/SKILL.md', ownerOnly: true },
   Sienna: { name: 'Sienna', role: 'Content', does: 'Finds video ideas with real demand and writes the scripts. Posts nothing.', reportsTo: 'Ada', manages: [], skill: 'skills/sienna-social-content/SKILL.md', ownerOnly: true },
 };
 

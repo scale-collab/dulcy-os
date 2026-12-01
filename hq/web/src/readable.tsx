@@ -104,6 +104,21 @@ export function Readable({ text, marks = [], className }: { text: string; marks?
 
 /** One email inside a card: its head, the subject, and the body with its paragraphs (never one bullet per line). */
 export function EmailBlock({ email }: { email: CopyEmail }) {
+  // Round 3 (Alex 2026-11-30): one block per email; Email 1's variants sit inside it, each labelled.
+  if (email.variants?.length) return (
+    <article className="rounded-xl border border-line bg-surface px-4 py-3.5 shadow-card" data-testid="copy-email">
+      {email.head && <div className="text-sm font-semibold text-fg">{email.head}</div>}
+      <div className="mt-2 space-y-3">
+        {email.variants.map((v, i) => (
+          <section key={i} className={cx(i > 0 && 'border-t border-line pt-3')} data-testid="copy-variant">
+            <div className="text-xs font-semibold uppercase tracking-wide text-accent-ink">{v.label}</div>
+            {v.subject !== null && <div className="mt-1 text-sm text-fg-2"><span className="font-medium text-muted">Subject: </span>{v.subject || '(empty)'}</div>}
+            <div className="mt-2 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-fg">{v.body}</div>
+          </section>
+        ))}
+      </div>
+    </article>
+  );
   return (
     <article className="rounded-xl border border-line bg-surface px-4 py-3.5 shadow-card" data-testid="copy-email">
       {email.head && <div className="text-sm font-semibold text-fg">{email.head}</div>}

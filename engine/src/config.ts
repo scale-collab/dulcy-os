@@ -294,6 +294,9 @@ export interface Config {
   /** LIST_YIELD_ESTIMATES (JSON, e.g. {"agency_tech":0.9,"other_b2b":0.5}): expected verified leads per
    *  usable company by audience, before a list measures its own (leadlist/ladder.ts; Alex 2026-11-30). */
   listYieldEstimates?: Record<string, number> | null;
+  /** LEAD_MAX_CLIENTS (comma list of client names or Workspace record ids): lead-maxing clients, whose campaign lists go
+   *  as big as the market allows (Alex 2026-11-30: "Twenty West"). Default: Twenty West. */
+  leadMaxClients?: string[];
   capFreeProviders: string[];
   /** A step running longer than this is treated as stuck. */
   stepTimeoutMs: number;
@@ -535,6 +538,24 @@ export interface Config {
   githubToken?: string;
   githubRepo: string;
   githubApiUrl: string;
+  /**
+   * Payroll via Wise (Alex 2026-11-30: the same $200 every 2 weeks). Ledger posts a one-tap Pay card on the due date;
+   * only Alex's tap sends it through the Wise API (hq/payroll.ts), once per pay date (receipt + Wise idempotency key).
+   * WISE_API_TOKEN is a secret: set on the server with `read -s`, only ever put in the Authorization header, never
+   * logged or returned. WISE_PAYROLL_RECIPIENT_ID: the Wise recipient account id. WISE_PROFILE_ID: optional (default:
+   * the business profile). PAYROLL_AMOUNT / PAYROLL_CURRENCY: default 200 USD. PAYROLL_FIRST_DATE: one past pay date
+   * (YYYY-MM-DD), then every PAYROLL_EVERY_DAYS (14); without it the PM "payroll" task's due date is the pay date.
+   * PAYROLL=off stops the cards.
+   */
+  wiseApiToken?: string;
+  wiseApiUrl: string;
+  wiseProfileId?: string;
+  wisePayrollRecipientId?: string;
+  payrollAmount: number;
+  payrollCurrency: string;
+  payrollFirstDate?: string;
+  payrollEveryDays: number;
+  payrollOn: boolean;
 }
 
 /** ENGINE_COMMIT → a lowercase 40-character sha, or '' (unknown: anything else). */
@@ -703,6 +724,7 @@ export function loadConfig(env = process.env): Config {
     capPerDay: num('CAP_PER_DAY', 100_000, env),
     legacyContactsEnd: env.LEGACY_CONTACTS_END || '2026-11-24T00:00:00Z', // Alex 2026-11-24: one way only, the Contacts Run
     listYieldEstimates: (() => { try { const x = JSON.parse(env.LIST_YIELD_ESTIMATES || 'null'); return x && typeof x === 'object' ? x : null; } catch { return null; } })(),
+    leadMaxClients: (env.LEAD_MAX_CLIENTS ?? 'Twenty West').split(',').map((x) => x.trim()).filter(Boolean),
     capFreeProviders: (env.CAP_FREE_PROVIDERS ?? 'discolike').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
     stepTimeoutMs: num('STEP_TIMEOUT_MS', 10 * 60_000, env),
     leaseMs: num('LEASE_MS', 60_000, env),
@@ -830,5 +852,14 @@ export function loadConfig(env = process.env): Config {
     githubToken: (env.GITHUB_TOKEN ?? '').trim() || undefined,
     githubRepo: cleanRepo(env.GITHUB_REPO),
     githubApiUrl: /^https:\/\/[^\s"'<>]+$/.test(env.GITHUB_API_URL ?? '') ? String(env.GITHUB_API_URL).replace(/\/+$/, '') : 'https://api.github.com',
+    wiseApiToken: (env.WISE_API_TOKEN ?? '').trim() || undefined,
+    wiseApiUrl: /^https:\/\/[^\s"'<>]+$/.test(env.WISE_API_URL ?? '') ? String(env.WISE_API_URL).replace(/\/+$/, '') : 'https://api.wise.com',
+    wiseProfileId: /^\d{1,20}$/.test((env.WISE_PROFILE_ID ?? '').trim()) ? (env.WISE_PROFILE_ID ?? '').trim() : undefined,
+    wisePayrollRecipientId: /^\d{1,20}$/.test((env.WISE_PAYROLL_RECIPIENT_ID ?? '').trim()) ? (env.WISE_PAYROLL_RECIPIENT_ID ?? '').trim() : undefined,
+    payrollAmount: Math.max(0, num('PAYROLL_AMOUNT', 200, env)),
+    payrollCurrency: /^[A-Za-z]{3}$/.test((env.PAYROLL_CURRENCY ?? '').trim()) ? (env.PAYROLL_CURRENCY ?? '').trim().toUpperCase() : 'USD',
+    payrollFirstDate: /^\d{4}-\d{2}-\d{2}$/.test((env.PAYROLL_FIRST_DATE ?? '').trim()) ? (env.PAYROLL_FIRST_DATE ?? '').trim() : undefined,
+    payrollEveryDays: Math.max(1, Math.round(num('PAYROLL_EVERY_DAYS', 14, env))),
+    payrollOn: (env.PAYROLL || 'on').trim().toLowerCase() !== 'off',
   };
 }

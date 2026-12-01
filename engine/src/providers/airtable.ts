@@ -104,6 +104,22 @@ export function createAirtableClient(o: AirtableOptions) {
       if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Airtable: not a record id');
       await call('DELETE', `/${tableId}/${recordId}`);
     },
+    /**
+     * Add a comment to one record (HQ chat's add_note, 2026-11-30: an internal note that changes no field). Returns the
+     * comment id, kept so the note can be removed again (deleteComment).
+     */
+    async comment(tableId: string, recordId: string, text: string): Promise<string> {
+      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Airtable: not a record id');
+      const r = await call('POST', `/${tableId}/${recordId}/comments`, { text: String(text).slice(0, 10_000) });
+      const id = String(r?.id ?? '');
+      if (!id) throw new RetryableError('Airtable: no comment id returned');
+      return id;
+    },
+    /** Remove one comment (undo of add_note). */
+    async deleteComment(tableId: string, recordId: string, commentId: string): Promise<void> {
+      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId) || !/^com[A-Za-z0-9]{14}$/.test(commentId)) throw new PermanentError('Airtable: not a record or comment id');
+      await call('DELETE', `/${tableId}/${recordId}/comments/${commentId}`);
+    },
     /** Update up to 10 records in one call (Airtable's limit). HQ round 2: bulk inbox limits mirror. */
     async updateMany(tableId: string, records: { id: string; fields: Record<string, unknown> }[]): Promise<void> {
       if (records.length > 10) throw new PermanentError('Airtable: at most 10 records per update');

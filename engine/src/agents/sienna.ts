@@ -18,6 +18,7 @@ import { createClaude } from '../providers/claude.js';
 import { createSlackClient } from '../providers/slack.js';
 import { readKnowledge } from './knowledge.js';
 import { saveReport, slackReports } from '../hq/reports.js';
+import { alexVoice } from './alexVoice.js';
 
 export const CONTENT = 'tblcSzvicm3wivvhh';
 export const SETTINGS = 'tblbG7YbCpi84tQYM';
@@ -66,6 +67,9 @@ export const Script = z.object({
 
 const VOICE = `You are Sienna, content lead for Alex Woung (founder of Dulcy, a B2B growth agency: AI omnichannel outreach, cold email first).
 Alex's voice: plain, direct, first person, operator lessons from actually running campaigns. Short sentences. No hype, no "game-changer", no emojis, no AI-sounding filler ("In today's fast-paced world", "Let's dive in"). Never invent results, client names, numbers or stories; if a point needs proof Alex must supply it, write [ALEX: add real example] and list it in facts_to_check.`;
+
+/** Sienna's instructions with Alex's voice profile (Talk like Alex, 2026-11-30): scripts and posts in his speech pattern. */
+export const siennaSystem = (dir: string) => `${VOICE}\n\n${alexVoice(dir)}`;
 
 function knowledge(dir: string): string {
   const k = (rel: string) => readKnowledge(dir, rel);
@@ -122,7 +126,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   });
   const ideas = await ctx.paid({
     callKey: `sienna-ideas:${etYmd(now)}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Ideas, [VOICE, knowledge(cfg.knowledgeDir)], `Return exactly ${want} ideas, best first: ${Object.entries(quota).map(([c, n]) => `${n} for "${c}"`).join(', ')}. Main channel ideas are bigger, scripted topics; Raw channel ideas are one quick point Alex can talk through unpolished. Every idea needs at least one evidence URL taken from the research notes (never invent a URL); an idea from a prospect question may cite the research URL that shows the same demand.`, `Research notes:\n${research}`, 'high'),
+    run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], `Return exactly ${want} ideas, best first: ${Object.entries(quota).map(([c, n]) => `${n} for "${c}"`).join(', ')}. Main channel ideas are bigger, scripted topics; Raw channel ideas are one quick point Alex can talk through unpolished. Every idea needs at least one evidence URL taken from the research notes (never invent a URL); an idea from a prospect question may cite the research URL that shows the same demand.`, `Research notes:\n${research}`, 'high'),
     dryRunResult: () => ({ ideas: [] }),
   });
   const friday = nextFriday(now); const made: string[] = [];
@@ -184,7 +188,7 @@ export const siennaPrepStage: Stage = async (ctx) => {
     const f = r.fields;
     const s = await ctx.paid({
       callKey: `sienna-script:${r.id}`, provider: 'anthropic', units: 1, scope: 'record',
-      run: () => claude.structured(Script, [VOICE, knowledge(cfg.knowledgeDir), samples ? `# How Alex actually talks (recent videos)\n${samples}` : ''],
+      run: () => claude.structured(Script, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir), samples ? `# How Alex actually talks (recent videos)\n${samples}` : ''],
         v(f[CF.channel]) === 'Alex Woung Raw'
           ? 'Format: Raw channel video: unpolished talking head, one point, about 3-6 minutes. Write short talking points in Alex\'s words (not a word-for-word script), one strong opening line, no B-roll cues.'
           : `Format: ${v(f[CF.style]) || 'Long Form'} YouTube video, about 8-12 minutes for Long Form, under 60 seconds for Shorts.`,

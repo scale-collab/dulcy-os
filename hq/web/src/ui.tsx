@@ -1,5 +1,6 @@
 // Small building blocks. Everything is rendered as React text nodes (escaped); no raw HTML anywhere.
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { onApiProgress, type ApiProgress } from './api';
 
 export const cx = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ');
 
@@ -267,9 +268,32 @@ export function SkeletonCard({ lines = 3, className }: { lines?: number; classNa
   );
 }
 /** Page-shaped placeholders while data loads (no spinners). */
-export function PageSkeleton({ kind = 'list' }: { kind?: 'today' | 'list' | 'deck' | 'grid' | 'board' }) {
+/**
+ * The centered loading bar (Alex 2026-11-30: "on ANY slow page, a centered loading bar with real progress where known
+ * (steps or chunks loaded), not only a spinner"). `steps` = the page's own parts (Today's sections, Stats' reads);
+ * else the API calls of this load: how many came back of how many were asked. No guessed percentage: with nothing
+ * known yet it moves without a number.
+ */
+export function LoadingBar({ steps, label = 'Loading', className }: { steps?: { done: number; total: number }; label?: string; className?: string }) {
+  const [calls, setCalls] = useState<ApiProgress>({ done: 0, total: 0 });
+  useEffect(() => onApiProgress(setCalls), []);
+  const s = steps ?? calls;
+  const known = s.total > 0;
+  const share = known ? Math.min(1, s.done / s.total) : 0;
+  return (
+    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={known ? s.total : undefined} aria-valuenow={known ? s.done : undefined}
+      className={cx('mx-auto flex w-full max-w-xs flex-col items-center gap-2 py-4 anim-fade', className)}>
+      {known ? (
+        <div className="h-1 w-full overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${Math.max(6, Math.round(share * 100))}%` }} /></div>
+      ) : <div className="center-bar w-full"><span /></div>}
+      <div className="tabular text-xs text-muted">{label}{known ? ` · ${s.done} of ${s.total} ${steps ? 'parts' : 'loaded'}` : '…'}</div>
+    </div>
+  );
+}
+export function PageSkeleton({ kind = 'list', steps }: { kind?: 'today' | 'list' | 'deck' | 'grid' | 'board'; steps?: { done: number; total: number } }) {
   return (
     <div role="status" aria-label="Loading" className="anim-fade">
+      <LoadingBar steps={steps} className="pt-0" />
       {kind === 'today' && (
         <div className="space-y-6">
           <Skeleton className="h-40 rounded-2xl" />
@@ -287,7 +311,7 @@ export function PageSkeleton({ kind = 'list' }: { kind?: 'today' | 'list' | 'dec
 export function Loading({ what = 'Loading' }: { what?: string }) {
   return (
     <div role="status" className="grid min-h-[50dvh] place-items-center">
-      <div className="flex flex-col items-center gap-4 anim-fade"><Logo className="h-10 w-10 animate-pulse" /><div className="text-sm text-muted">{what}…</div></div>
+      <div className="flex w-full flex-col items-center gap-4 anim-fade"><Logo className="h-10 w-10 animate-pulse" /><LoadingBar label={what} className="py-0" /></div>
     </div>
   );
 }

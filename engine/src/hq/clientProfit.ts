@@ -27,15 +27,23 @@ const CACHE_MS = 5 * 60_000;
 
 /* ---------- Meetings booked in a range (Emails table) ---------- */
 const MEETING_FIELDS = ['Workspace ID (Bison)', 'Meeting Booked At', 'Date of Call Booked', 'Latest Reply Time', 'Opportunity Status', 'Pipeline Stage'];
+/**
+ * The New York day a meeting counts on ('' = none), from atlas.bookedAt's answer: a plain date stays as written; a time
+ * is read in New York (by the UTC day a 9 pm ET booking on the 30th was next month's). The one rule for Clients, Today
+ * and Inbox → Stats (Alex 2026-11-30: the top number must equal the breakdown). Pure.
+ */
+export function bookedDayOf(at: string): string {
+  if (!at) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(at)) return at;
+  const t = Date.parse(at);
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : '';
+}
 /** Meetings booked in [from, to) per EmailBison workspace id, by atlas.bookedAt (dated, else a WON row's latest reply). Pure. */
 export function meetingsByWorkspace(rows: AirtableRecord[], r: Pick<Range, 'from' | 'to'>): Map<string, number> {
   const out = new Map<string, number>();
   for (const e of rows) {
-    const at = bookedAt(e);
-    if (!at || !Number.isFinite(Date.parse(at))) continue;
-    // The New York day (a plain date stays as written): by the UTC day a 9 pm ET booking on the 30th was next month's.
-    const d = /^\d{4}-\d{2}-\d{2}$/.test(at) ? at : new Date(Date.parse(at)).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-    if (d < r.from || d >= r.to) continue;
+    const d = bookedDayOf(bookedAt(e));
+    if (!d || d < r.from || d >= r.to) continue;
     const ws = val(e.fields['Workspace ID (Bison)']);
     if (ws) out.set(ws, (out.get(ws) ?? 0) + 1);
   }

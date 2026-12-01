@@ -37,6 +37,8 @@ export interface MyTask {
   assignees: string[];
   /** When the task was last really touched: its Stage changed, else when it was made (ISO; '' = unknown). */
   touched: string;
+  /** When the row was made (ISO; '' = unknown). */
+  created?: string;
   /** The agent that watches it ('' = a person's own task). */
   agent: AgentName | '';
   money: boolean;
@@ -146,6 +148,8 @@ export function viewerIds(user: Pick<HqUser, 'email' | 'name'>, people: PortalUs
 let usersCache: { at: number; data: Promise<PortalUser[]> } | null = null;
 let taskCache: { at: number; data: Promise<MyTask[]> } | null = null;
 export function _resetMyTasksCache() { usersCache = null; taskCache = null; }
+/** After a write to the Tasks table (one tap, or an agent's safe write): the next read is fresh. */
+export function dropTaskCache() { taskCache = null; }
 
 export function portalUsers(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<PortalUser[]> {
   if (usersCache && now - usersCache.at < MY_TASKS_LIMITS.usersCacheMs) return usersCache.data;
@@ -165,6 +169,7 @@ export function toMyTask(r: AirtableRecord, clients: Map<string, string>): MyTas
     due: text(f[TF.due]).slice(0, 10), status: text(f[TF.status]), stage: text(f[TF.stage]), priority: text(f[TF.priority]), notes: text(f[TF.notes]).slice(0, 1000),
     assignees: links(MF.assignee),
     touched: text(f[MF.stageChanged]) || text(f[MF.created]) || r.createdTime || '',
+    created: text(f[MF.created]) || r.createdTime || '',
     agent: agentFor(name), money,
   };
 }
@@ -208,21 +213,75 @@ export function tableCounts(all: MyTask[], now = new Date(), unassigned = all.fi
 
 // ---------- write-back (one tap) ----------
 const REC = /^rec[A-Za-z0-9]{14}$/;
-/** Done → Status Done; snooze → Due Date tomorrow (New York). Only the viewer's own open tasks. */
-export async function actOnMyTask(at: Pick<HqAirtable, 'list' | 'get' | 'update'>, user: Pick<HqUser, 'email' | 'name' | 'role'>, id: string, action: string, now = new Date()): Promise<{ status: number; error?: string; due?: string }> {
+/** The next Monday after today (New York), for "Not now → Monday". Pure. */
+export function nextMonday(now = new Date()): string {
+  const today = nyDate(now);
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay();
+  return addDays(today, ((8 - dow) % 7) || 7);
+}
+/** The note a "Not mine" press leaves on the task (Alex 2026-11-30: "it marks them done in Airtable with a note"). Pure. */
+export function notMineNote(by: string, agent: string, now = new Date(), old = ''): string {
+  const line = `[${nyDate(now)}] Closed from HQ by ${by || 'HQ'}: not a person's task${agent ? ` (an alert ${agent} handles in HQ)` : ' (an agent alert)'}.`;
+  return [line, old.trim()].filter(Boolean).join('\n\n').slice(0, 5000);
+}
+/**
+ * Done → Status Done; snooze → Due Date tomorrow (or next Monday, until='monday'), New York; notmine (Alex 2026-11-30:
+ * "Remove / not mine" on PM tasks that are really agent alerts) → Status Done with a note saying so. A person acts on
+ * their own open tasks; the owner may also close an agent alert (any assignee) as not mine.
+ */
+export async function actOnMyTask(at: Pick<HqAirtable, 'list' | 'get' | 'update'>, user: Pick<HqUser, 'email' | 'name' | 'role'>, id: string, action: string, now = new Date(), opts: { until?: string } = {}): Promise<{ status: number; error?: string; due?: string }> {
   if (!REC.test(id)) return { status: 400, error: 'not a task id' };
-  if (action !== 'done' && action !== 'snooze') return { status: 400, error: 'action must be done or snooze' };
-  const r = await at.get(TASKS, id, [TF.name, TF.status, TF.stage, MF.assignee]);
+  if (action !== 'done' && action !== 'snooze' && action !== 'notmine') return { status: 400, error: 'action must be done, snooze or notmine' };
+  const r = await at.get(TASKS, id, [TF.name, TF.status, TF.stage, TF.notes, MF.assignee]);
   if (!r) return { status: 404, error: 'task not found' };
   const ids = viewerIds(user, await portalUsers(at));
   const assignees = (Array.isArray(r.fields[MF.assignee]) ? (r.fields[MF.assignee] as unknown[]) : []).map((x) => (typeof x === 'string' ? x : String((x as any)?.id ?? '')));
-  if (!assignees.some((a) => ids.includes(a))) return { status: 403, error: 'this task is not assigned to you' };
+  const mine = assignees.some((a) => ids.includes(a));
+  const agent = agentFor(text(r.fields[TF.name]));
+  const ownerAlert = action === 'notmine' && user.role === 'owner' && !!agent && !isMoneyTask(text(r.fields[TF.name]));
+  if (!mine && !ownerAlert) return { status: 403, error: 'this task is not assigned to you' };
   if (text(r.fields[TF.status]) === 'Done' || text(r.fields[TF.stage]) === 'Completed') return { status: 409, error: 'already done' };
   if (action === 'done') await at.update(TASKS, id, { [TF.status]: 'Done' });
-  const due = addDays(nyDate(now), 1);
+  if (action === 'notmine') await at.update(TASKS, id, { [TF.status]: 'Done', [TF.notes]: notMineNote(user.name, agent === 'Ledger' ? '' : agent, now, String(r.fields[TF.notes] ?? '')) });
+  const due = opts.until === 'monday' ? nextMonday(now) : addDays(nyDate(now), 1);
   if (action === 'snooze') await at.update(TASKS, id, { [TF.due]: due });
   taskCache = null;
   return { status: 200, ...(action === 'snooze' ? { due } : {}) };
+}
+
+// ---------- agent alerts (Alex 2026-11-30: "PM alert tasks go to the agent, not Alex") ----------
+/** An alert an agent handles: the name says whose it is, and it is not a money task (those stay the person's). Pure. */
+export const isAgentAlert = (t: Pick<MyTask, 'agent' | 'money'>): boolean => !!t.agent && !t.money;
+const nameKey = (n: string) => n.toLowerCase().replace(/[\s\u00a0]+/g, ' ').replace(/\s*[-–—]\s*/g, ' - ').trim();
+export interface AgentAlert { id: string; ids: string[]; name: string; client: string; due: string; created: string; copies: number; status: string; stage: string }
+/** One agent's open alerts from the Tasks table, copies (same name) as one row, newest first. Pure. */
+export function agentAlerts(all: MyTask[], agent: string): AgentAlert[] {
+  const m = new Map<string, AgentAlert>();
+  for (const t of all) {
+    if (!isAgentAlert(t) || t.agent !== agent) continue;
+    const k = nameKey(t.name);
+    const g = m.get(k);
+    const created = t.created || t.touched;
+    if (g) { g.ids.push(t.id); g.copies++; if (created > g.created) Object.assign(g, { id: t.id, created, due: t.due || g.due }); }
+    else m.set(k, { id: t.id, ids: [t.id], name: t.name, client: t.client, due: t.due, created, copies: 1, status: t.status, stage: t.stage });
+  }
+  return [...m.values()].sort((a, b) => b.created.localeCompare(a.created) || a.name.localeCompare(b.name));
+}
+/**
+ * Alert copies to close (Alex 2026-11-30: "close duplicates and done ones"): of the open alerts with the same name, the
+ * newest stays and the others close; an alert for a client that is no longer active closes. Pure.
+ */
+export function alertCleanup(all: MyTask[], activeClients?: Set<string>): { id: string; name: string; why: string }[] {
+  const out: { id: string; name: string; why: string }[] = [];
+  const groups = new Map<string, MyTask[]>();
+  for (const t of all) { if (!isAgentAlert(t)) continue; const k = nameKey(t.name); groups.set(k, [...(groups.get(k) ?? []), t]); }
+  for (const g of groups.values()) {
+    const sorted = [...g].sort((a, b) => (b.created || b.touched).localeCompare(a.created || a.touched) || b.id.localeCompare(a.id));
+    const [keep, ...rest] = sorted;
+    for (const t of rest) out.push({ id: t.id, name: t.name, why: `duplicate of ${keep.id}` });
+    if (activeClients && keep.client && keep.client.split(', ').every((c) => !activeClients.has(c))) out.push({ id: keep.id, name: keep.name, why: `client not active (${keep.client})` });
+  }
+  return out;
 }
 
 // ---------- Ledger watches money tasks ----------
@@ -242,7 +301,11 @@ const dayLabel = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateStrin
 export function headsUpText(name: string, due: string, step: HeadsUpStep, copies: number, today: string): string {
   const when = step === 'due' ? `is due today (${dayLabel(due)})` : due === addDays(today, 1) ? `is due tomorrow (${dayLabel(due)})` : `is due in 2 days (${dayLabel(due)})`;
   const dup = copies > 1 ? ` It is in Airtable ${copies} times; tick one done and the others too.` : '';
-  return `Heads-up: "${name}" ${when}.${dup}\nIt's in HQ → Needs you → Tasks due. I don't pay or send anything; tell me if you want the numbers first.`;
+  // Payroll (2026-11-30): Ledger posts a Wise Pay card on the day; nothing is paid before Alex's tap.
+  const tail = /\bpayroll\b/i.test(name)
+    ? 'On the day I put a Wise Pay card in this chat; nothing is paid before your tap. Already done? Tell me and I\'ll mark it done.'
+    : 'I don\'t pay or send anything; tell me if you want the numbers first, or tell me when it\'s done and I\'ll mark it.';
+  return `Heads-up: "${name}" ${when}.${dup}\nIt's in HQ → Needs you → Tasks due. ${tail}`;
 }
 
 /**

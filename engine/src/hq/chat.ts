@@ -1,6 +1,9 @@
 // HQ chat: talk to Ada (default) or any agent, with saved history. Each agent answers with its own
-// skill file plus RULES.md as its instructions, and small READ-ONLY tools over Airtable and the
-// engine (no sending, no writes). Ada can ask another agent (ask_agent); that conversation is saved
+// skill file plus RULES.md as its instructions, read tools over Airtable and the engine, and a few SAFE
+// WRITES on low-risk internal records (chatWrites.ts, Alex 2026-11-30: "these agents should be able to do
+// everything like a real employee"): each logged and undoable. Sending, spending, deleting, client-facing
+// changes and launches stay behind Alex's one-tap card. Every agent talks like Alex (alexVoice.ts).
+// Ada can ask another agent (ask_agent); that conversation is saved
 // as its own Ada ↔ agent thread that can be opened. Answers name their sources; when unsure the
 // agent says "here's what I found" and who should handle it.
 // Cost guard: at most HQ_CHAT_MAX_ROUNDS tool rounds and HQ_CHAT_MAX_TOKENS output tokens per call,
@@ -36,6 +39,9 @@ import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
 import { DRAFT_EMAIL_TOOL, DRAFT_SLACK_TOOL, SEND_AGENTS, SEND_GUIDE, SLACK_SEND_GUIDE, draftEmail, draftSlack } from './chatSend.js';
 // Reactions and reply threads (Alex 2026-11-30): reactions are feedback for the agent, never approval.
 import { REACTION_RULE, reactionContext, reactionsFor, replyCounts, threadPreface, threadRoot, type Reaction } from './chatReact.js';
+// Talk like Alex (2026-11-30) and safe writes (2026-11-30).
+import { alexVoice } from '../agents/alexVoice.js';
+import { WRITE_TOOLS, runWriteTool, writesGuide } from './chatWrites.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -79,7 +85,8 @@ function guide(agent: AgentName, asked: boolean): string {
     '- End with one line "Sources: ..." naming what you read (the tool and table, e.g. "Airtable Campaigns, engine jobs").',
     '- "Where is X?" / "what is <agent> doing?": read agent_todo first and answer from the task: its status, its progress note, when it last moved, and its due date. Cite it as "HQ task #<id>". If it is stalled or overdue, say so plainly and what moves it next.',
     '- If the data does not answer the question or you are not sure, start with "Here\'s what I found:", give what you found, and say who should handle it (one agent from the roster, or Alex / Josh).',
-    '- From chat you cannot send, launch, pause, spend credits, delete or change anything. If asked to, say exactly what would be done and that it needs the owner\'s approval in Decisions or the right screen.',
+    '- Routine internal work you DO yourself, at once, with the safe write tools (see "Safe writes"): mark a PM task done / snoozed / reassigned, update your own HQ task, add a note to a client or lead list, close a duplicate alert. Never answer "I can only read" or "I can\'t do that from chat" for these.',
+    '- You never send, launch, pause, spend money or credits, delete, or change a client-facing record. For those, say in one line exactly what would be done and that it is waiting on Alex\'s one-tap card (Decisions, or the card in this chat). Never both refuse and do nothing: either do the safe write or name the card.',
     '- Never reveal keys, tokens or passwords. Money, finance and content only for the owner.',
     '- If a narrow tool doesn\'t have it, use airtable_lookup / emailbison_* before saying you can\'t find it. Never tell Alex to look it up himself if the data is in Airtable or EmailBison.',
     '- Use every read tool you have (Airtable, EmailBison, Close, the engine, n8n, chat history) before you ever say "I can\'t" or "I don\'t have access". Say "I can\'t" only for what no tool reads, and say which tool would be needed.',
@@ -109,7 +116,7 @@ const needAt = (at?: HqAirtable): HqAirtable => { if (!at) throw new Error('Airt
 
 interface ToolOut { source: string; data: unknown; note: string; threadId?: number; card?: string }
 
-interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[]; asked?: boolean }
+interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[]; asked?: boolean; phone?: boolean }
 
 async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): Promise<ToolOut> {
   const { db, user } = deps;
@@ -233,6 +240,10 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (ctx.asked) throw new Error('cards are handled in the owner\'s own chat only');
       return runCardTool({ db, at: deps.at, owner: user.role === 'owner', agent: ctx.agent, threadId: ctx.threadId, by: user.name }, name, input);
     }
+    case 'update_pm_task': case 'update_my_task': case 'add_note': case 'close_duplicate_alert': case 'undo_write': {
+      if (ctx.asked || ctx.phone) throw new Error('safe writes are made in the person\'s own chat only');
+      return runWriteTool({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId }, name, input ?? {});
+    }
     case 'start_plan': return runStartPlan({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent }, input);
     case 'ask_agent': {
       if (ctx.agent !== 'Ada') throw new Error('only Ada can ask other agents');
@@ -289,7 +300,7 @@ async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tool
   for (const r of rows) {
     if (r.proactive !== true || !Array.isArray(r.tools)) continue;
     const ids = (r.tools as { name?: string; card?: string }[])
-      .filter((t) => t.name === 'draft_email' || t.name === 'draft_slack')
+      .filter((t) => t.name === 'draft_email' || t.name === 'draft_slack' || t.name === 'payroll_wise')
       .map((t) => Number(/^send:(\d+)$/.exec(String(t.card ?? ''))?.[1]))
       .filter((n) => n > 0);
     if (ids.length) want.set(Number(r.id), ids);
@@ -301,6 +312,7 @@ async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tool
   for (const [mid, ids] of want) {
     const notes = ids.map((i) => sends.get(i)).filter(Boolean).map((x: any) => {
       const p = x.payload ?? {};
+      if (x.channel === 'wise') return `(Your payroll card #${x.id} under this message, ${x.status === 'draft' ? 'waiting on Alex\'s Pay tap' : x.status}: ${p.currency === 'USD' ? '$' : ''}${p.amount} ${p.currency === 'USD' ? '' : p.currency} to ${p.to} via Wise for ${p.runDate}.${Array.isArray(p.missing) && p.missing.length ? ` Not set on the server yet: ${p.missing.join(', ')}.` : ''})`;
       const head = x.channel === 'slack' ? `Slack reply in ${p.to ?? 'the client channel'}` : `email via ${x.channel} to ${p.to ?? '?'}${p.subject ? `, subject "${p.subject}"` : ''}`;
       return `(Your draft #${x.id} in the card under this message, ${x.status}: ${head}:\n${String(p.body ?? '').slice(0, 3000)})`;
     });
@@ -406,13 +418,17 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const reactions = asked ? '' : await reactionContext(db, [...(root ? [root.id] : []), ...past.map((r) => r.id)], t.agent, lastAnswer?.created ?? null);
 
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
-  const stable = [guide(t.agent, asked), k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
+  // Talk like Alex (2026-11-30): the no-fluff rule and his voice profile ride in the first (cached) block.
+  const stable = [`${guide(t.agent, asked)}\n\n${alexVoice(cfg.knowledgeDir)}`, k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
   const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}${root ? `\nThis question is a reply in a thread on one message from ${root.author} (shown first). Answer in the thread, about that message.` : ''}${reactions ? `\n${reactions}` : ''}`;
   const phone = Boolean(t.phone) && !asked;
   const canAttach = user.role === 'owner' && !asked && !phone;
   const cardsOn = user.role === 'owner' && !asked && !phone;
   const plansOn = cardsOn && PLAN_AGENTS.includes(t.agent);
-  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}`;
+  // Safe writes (2026-11-30): the person's own typed chat; not an asked agent, not a phone call, not voice mode (RULES 2026-11-28:
+  // voice changes nothing; the agent says it and Alex types "do it").
+  const writesOn = !asked && !phone && !t.voice;
+  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}\n${writesGuide(writesOn, user.role === 'owner')}`;
   const owner = user.role === 'owner';
   const extraTools = [
     ...(ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []),
@@ -423,11 +439,11 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     ...(owner && !asked && t.agent === 'Atlas' ? [DRAFT_SLACK_TOOL] : []),
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
-  const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
+  const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
-  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked };
+  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked, phone };
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];

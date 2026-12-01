@@ -7,15 +7,17 @@ import { api } from '../api';
 import { Button, cx, ErrorBox, Icon, Pill, showToast, timeAgo } from '../ui';
 
 interface SendView {
-  id: number; agent: string; via: 'close' | 'gmail' | 'slack'; status: 'draft' | 'sending' | 'sent' | 'failed' | 'cancelled'; result: string; created: string; decidedBy: string | null; decidedAt: string | null;
-  email: { to: string; cc?: string; subject: string; body: string; from?: string; leadName?: string; client?: string };
+  id: number; agent: string; via: 'close' | 'gmail' | 'slack' | 'wise'; status: 'draft' | 'sending' | 'sent' | 'failed' | 'cancelled'; result: string; created: string; decidedBy: string | null; decidedAt: string | null;
+  email: { to: string; cc?: string; subject: string; body: string; from?: string; leadName?: string; client?: string;
+    /** Payroll via Wise (2026-11-30): the run on the card. */
+    amount?: number; currency?: string; runDate?: string; taskName?: string; missing?: string[] };
 }
 
-/** The drafts an answer shows. */
+/** The drafts an answer shows (and Ledger's payroll card). */
 export function sendsOf(tools: { name: string; card?: string; note: string }[]): number[] {
   const out: number[] = [];
   for (const t of tools) {
-    const m = (t.name === 'draft_email' || t.name === 'draft_slack') && !t.note.startsWith('error') ? /^send:(\d+)$/.exec(t.card ?? '') : null;
+    const m = (t.name === 'draft_email' || t.name === 'draft_slack' || t.name === 'payroll_wise') && !t.note.startsWith('error') ? /^send:(\d+)$/.exec(t.card ?? '') : null;
     if (m && !out.includes(Number(m[1]))) out.push(Number(m[1]));
   }
   return out;
@@ -35,14 +37,16 @@ export function SendCard({ id }: { id: number }) {
   const act = async (what: 'send' | 'cancel') => {
     if (busy) return;
     setBusy(true); setError('');
+    const pay = v?.via === 'wise';
     try {
-      const r = await api<SendView>(`/chat/sends/${id}/${what}`, { body: what === 'send' ? { subject, body } : {} });
+      const r = await api<SendView>(`/chat/sends/${id}/${what}`, { body: what === 'send' && !pay ? { subject, body } : {} });
       setV(r);
-      showToast({ text: what === 'send' ? (r.status === 'sent' ? 'Email sent' : 'The email did not go out') : 'Draft cancelled', tone: r.status === 'sent' ? 'good' : 'plain' });
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      showToast({ text: what === 'send' ? (r.status === 'sent' ? (pay ? 'Paid through Wise' : 'Email sent') : pay ? 'Not paid' : 'The email did not go out') : pay ? 'Payroll card cancelled' : 'Draft cancelled', tone: r.status === 'sent' ? 'good' : 'plain' });
+    } catch (e) { setError((e as Error).message); if (pay) load(); } finally { setBusy(false); }
   };
 
   if (!v) return error ? <div className="mt-2"><ErrorBox error={error} /></div> : <div className="mt-2 h-24 rounded-2xl border border-line bg-sunken skeleton" aria-label="Loading the email" />;
+  if (v.via === 'wise') return <PayrollCard v={v} busy={busy} error={error} act={act} />;
   const open = v.status === 'draft';
   const slack = v.via === 'slack';
   const copy = () => { void navigator.clipboard?.writeText(body).then(() => showToast({ text: 'Copied', tone: 'plain' })).catch(() => undefined); };
@@ -84,6 +88,44 @@ export function SendCard({ id }: { id: number }) {
           <Button compact icon="x" disabled={busy} onClick={() => void act('cancel')}>Cancel</Button>
           {slack && <Button compact icon="file" disabled={busy} onClick={copy}>Copy</Button>}
           <Button tone="accent" compact icon="send" disabled={busy || (!slack && !subject.trim()) || body.trim().length < 2} onClick={() => void act('send')}>{busy ? 'Sending…' : 'Send'}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Ledger's payroll card (2026-11-30): amount, recipient, date and Pay. Only this tap pays (through Wise, once per pay
+ * date); without WISE_API_TOKEN the card says what is missing and Pay is off. Cancel = Alex paid it himself or skips it.
+ */
+function PayrollCard({ v, busy, error, act }: { v: SendView; busy: boolean; error: string; act: (what: 'send' | 'cancel') => Promise<void> }) {
+  const p = v.email;
+  const open = v.status === 'draft';
+  const missing = p.missing ?? [];
+  const amount = `${p.currency === 'USD' || !p.currency ? '$' : ''}${(p.amount ?? 0).toLocaleString('en-US')}${p.currency && p.currency !== 'USD' ? ` ${p.currency}` : ''}`;
+  const tone = v.status === 'sent' ? 'good' : v.status === 'failed' ? 'bad' : v.status === 'cancelled' ? 'plain' : 'info';
+  return (
+    <div className="mt-2 overflow-hidden rounded-2xl border-2 border-accent/40 bg-surface shadow-card anim-fade" data-testid="payroll-card">
+      <div className="flex items-center gap-2 border-b border-line bg-sunken px-4 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted">
+        <Icon name="dollar" size={14} />Payroll · Wise
+        <Pill tone={tone} className="ml-auto normal-case tracking-normal">{open ? 'Not paid: waiting on you' : v.status === 'sent' ? 'Paid' : v.status === 'failed' ? 'Not paid' : v.status === 'cancelled' ? 'Cancelled' : 'Paying…'}</Pill>
+      </div>
+      <dl className="grid grid-cols-[5rem_1fr] gap-x-2 gap-y-1 px-4 pt-3 text-sm">
+        <dt className="text-muted">Amount</dt><dd className="text-lg font-semibold text-fg">{amount}</dd>
+        <dt className="text-muted">To</dt><dd className="break-words text-fg">{p.to}</dd>
+        <dt className="text-muted">Date</dt><dd className="text-fg">{p.runDate}</dd>
+        {p.taskName && <><dt className="text-muted">Task</dt><dd className="break-words text-fg-2">{p.taskName} (marked done after paying)</dd></>}
+      </dl>
+      <div className="px-4 py-3 text-sm">
+        {open && missing.length > 0 && <p className="font-medium text-bad">Can't pay yet: set {missing.join(' and ')} on the server (read -s, never in chat).</p>}
+        {open && v.result && <p className="mt-1 text-muted">{v.result}</p>}
+        {!open && <p className="text-muted">{v.status === 'sent' ? `${v.result} · ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}` : v.status === 'failed' ? v.result : v.status === 'cancelled' ? `Cancelled by ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}` : 'Paying through Wise…'}</p>}
+        {error && <p role="alert" className="mt-2 font-medium text-bad">{error}</p>}
+      </div>
+      {open && (
+        <div className="grid grid-cols-2 gap-2 border-t border-line px-3 py-3">
+          <Button compact icon="x" disabled={busy} onClick={() => void act('cancel')}>Cancel</Button>
+          <Button tone="accent" compact icon="dollar" disabled={busy || missing.length > 0} onClick={() => void act('send')}>{busy ? 'Paying…' : `Pay ${amount}`}</Button>
         </div>
       )}
     </div>

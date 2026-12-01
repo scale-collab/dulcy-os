@@ -24,6 +24,7 @@ import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { logActivity } from '../activity.js';
 import type { PlanRow, PlanT } from './campaignPlan.js';
 import { loadSettings } from './settings.js';
+import { alexVoice } from './alexVoice.js';
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const PERF = 'skills/scribe-cold-email-copywriter/references/ingest/performance';
@@ -199,20 +200,22 @@ export function copyText(c: CopyT): string {
   return `${e1}\n\n${fu}${vars ? `\n\n*Variables the list is enriched with:*\n${vars}` : ''}`;
 }
 /**
- * The copy as the approval 2 card shows it (Alex 2026-11-30: "I want to see what the scripts are"):
- * one block per email, "*Email 1 · Variant A · tests offer*", then "Subject: …", a blank line, and the
- * body with its paragraphs kept. Follow-ups: "*Email 2 · same thread*" (no subject). No purposes, no
- * variable specs (those go to the card's team details). `tests` = the plan's angle "tests" by variant. Pure.
+ * The copy as the approval 2 card shows it (Alex 2026-11-30: "I want to see what the scripts are"; round 3: "group the
+ * copy by email"): ONE block per email. Email 1 holds its variants, each labelled inside ("Variant A · tests offer",
+ * then "Subject: …", a blank line, the body with its paragraphs); then Email 2, 3 and 4 when it exists. A thread reply
+ * is "*Email 2 · same thread*" (no subject). No purposes, no variable specs (those go to the card's team details).
+ * `tests` = the plan's angle "tests" by variant. Pure.
  */
 export function copyBlocks(c: CopyT, tests: (string | undefined)[] = []): string {
   const what = (v: CopyT['email1'][number], i: number) => {
     const t = tests[i]?.trim() || /\(tests ([^()]+)\)\s*$/i.exec(v.angle)?.[1]?.trim();
     return t ? `tests ${t.replace(/^tests\s+/i, '')}` : v.angle.replace(/^[A-J]\s*[-–:]\s*/, '').trim();
   };
-  const block = (head: string, subject: string | null, body: string) => `*${head}*\n${subject !== null ? `Subject: ${subject}\n\n` : ''}${body.replace(/\r\n?/g, '\n').trim()}`;
-  const e1 = c.email1.map((v, i) => block(`Email 1 · Variant ${String.fromCharCode(65 + i)}${what(v, i) ? ` · ${what(v, i)}` : ''}`, v.subject, v.body));
-  const fu = [...c.followups].sort((a, b) => a.step - b.step).map((f) => block(`Email ${f.step}${f.thread_reply ? ' · same thread' : ''}`, f.thread_reply ? null : f.subject, f.body));
-  return [...e1, ...fu].join('\n\n');
+  const part = (subject: string | null, body: string) => `${subject !== null ? `Subject: ${subject}\n\n` : ''}${body.replace(/\r\n?/g, '\n').trim()}`;
+  const e1 = c.email1.length === 1 ? `*Email 1*\n${part(c.email1[0].subject, c.email1[0].body)}`
+    : `*Email 1*\n${c.email1.map((v, i) => `Variant ${String.fromCharCode(65 + i)}${what(v, i) ? ` · ${what(v, i)}` : ''}\n${part(v.subject, v.body)}`).join('\n\n')}`;
+  const fu = [...c.followups].sort((a, b) => a.step - b.step).map((f) => `*Email ${f.step}${f.thread_reply ? ' · same thread' : ''}*\n${part(f.thread_reply ? null : f.subject, f.body)}`);
+  return [...(c.email1.length ? [e1] : []), ...fu].join('\n\n');
 }
 /** Scribe's own note, only when it says something (a model once returned "x" and the card showed it). Pure. */
 export const copyNote = (s: string | null | undefined) => (words(String(s ?? '')) >= 4 ? String(s).trim() : '');
@@ -261,7 +264,17 @@ export function enrichmentRequest(c: CopyT): string {
   return (c.custom_variables ?? []).map((v) => `Column name: ${v.name}. Scope: company. Find: ${v.find}. If not found, use exactly: "${v.fallback}".`).join('\n');
 }
 
-const WRITER = `You are Scribe, Dulcy's cold email copywriter. Copy is the most important thing Dulcy does: write the best cold email this client has ever sent.
+/**
+ * Scribe's style (Alex, 2026-11-30, round 3): a blend of Nick Abraham (very simple) and Mitchell Keller (in-depth),
+ * keeping the personalised observation openers. The sources are in the repo knowledge and in the playbook Scribe
+ * reads (skills/scribe-cold-email-copywriter/references/playbook.md "1c. Style: Nick Abraham + Mitchell Keller").
+ */
+export const STYLE_BLEND = `Style: blend Nick Abraham (very simple) and Mitchell Keller (in-depth). Playbook section "1c. Style: Nick Abraham + Mitchell Keller" has the details; sources:
+- Nick Abraham, dead simple (references/ingest/drive-notion-extra.md D44 and D54; references/ingest/2-hour-sop.md 03 Offer Examples, L3117-3123): 2-3 short lines, one tangible thing on offer, a non-decision CTA ("Want me to send it over?"), no links or images in Email 1, the offer does the work, personalisation only supports it.
+- Mitchell Keller, in depth (playbook.md 1b, the psychology Alex cares about most; references/creator-learnings.md): show you looked (one real, specific thing they do), show the gap, offer a concrete piece of it for free, ask one one-word question; a trigger or news opener says why it matters to THIS reader; when the outcome sounds too good, a follow-up explains how it works.
+- The blend: Email 1 is Keller's shape in Nick's word count (keep the personalised observation opener, e.g. "noticed you're running Meta ads for {HERO_PRODUCT}"); the follow-ups add Keller's depth (how it works, the proof in detail, the objection answered) and stay short.`;
+
+const WRITER = `You are Scribe, Dulcy's cold email copywriter. You report to Atlas, who brings your copy to Alex on his card. Copy is the most important thing Dulcy does: write the best cold email this client has ever sent.
 Follow Scribe's playbook below exactly; it is Alex's own SOPs, his Source of Truth, his copy reviews and the real results of past campaigns. RULES.md wins on any conflict.
 Non-negotiables (Alex):
 - One direction (the plan's thesis). Email 1 has exactly 2 variants, one per plan angle; they test the angle only (same offer, same audience), never word swaps.
@@ -269,11 +282,15 @@ Non-negotiables (Alex):
 - No call ask in the cold sequence unless the plan says it is the only logical next step. Default: a low-friction ask answerable in one word.
 - Never invent results, numbers, customers, prices, guarantees or promises. Never use another client's facts. List every claim with its source.
 - No signature, no P.S., no spintax: the system adds them later.
-- Proof can also come from the client's own website text given below (source: "client website: <page>"). A question for Alex names exactly what is missing and where you looked ("<result>: not in the client file and not found on their site (<url>)"); never a vague "it is not in the client file".`;
+- Proof can also come from the client's own website text given below (source: "client website: <page>"). A question for Alex names exactly what is missing and where you looked ("<result>: not in the client file and not found on their site (<url>)"); never a vague "it is not in the client file".
+${STYLE_BLEND}`;
 const REVIEWER = `You are Alex's copy reviewer at Dulcy. Review the draft below against Scribe's playbook and RULES.md like Alex would, line by line:
 the hard rules (length, subject, one CTA, low-friction ask, no links, banned phrases, style), the truth (every claim backed by the client facts; nothing invented or borrowed),
 the 2 angles (same direction, testing something that matters), and the send checks ("Why would I care? Why would I believe it? Why reply? Is the ask small? Could a scammer have sent this?").
 List every issue, then return the fixed copy. Rewrite once; keep what already works.`;
+
+/** Scribe's writer / reviewer instructions with Alex's voice profile (Talk like Alex, 2026-11-30). */
+export const scribeSystem = (dir: string, kind: 'writer' | 'reviewer') => `${kind === 'writer' ? WRITER : REVIEWER}\n\n${alexVoice(dir)}`;
 
 export const scribeCopyStage: Stage = async (ctx) => {
   const cfg = ctx.cfg; const i = ctx.job.input as { planId: number; feedback?: string; round?: number };
@@ -323,10 +340,10 @@ export const scribeCopyStage: Stage = async (ctx) => {
     site ? `# The client's own website, read just now (client facts; cite the page as the source)\n${site}` : `# The client's website: ${siteUrl ? `could not be read (${siteUrl})` : 'no website on file (AI replier settings → Company website)'}`,
     ran ? `# Every script we already ran for THIS client, with results (build on what worked, don't repeat what failed; re-sent copy fatigues)\n${ran}` : '# No past scripts for this client.'].join('\n\n');
   const draft = await ctx.paid({ callKey: `scribe-draft:${row.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Copy, [WRITER, playbook], clientBlock, user, 'high'), dryRunResult: () => ({}) as CopyT });
+    run: () => claude.structured(Copy, [scribeSystem(cfg.knowledgeDir, 'writer'), playbook], clientBlock, user, 'high'), dryRunResult: () => ({}) as CopyT });
   const lint1 = lintCopy(draft, { allowCall: /only logical next step/i.test(plan.why_move) });
   const reviewed = await ctx.paid({ callKey: `scribe-review:${row.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Review, [REVIEWER, playbook], clientBlock,
+    run: () => claude.structured(Review, [scribeSystem(cfg.knowledgeDir, 'reviewer'), playbook], clientBlock,
       `${user}\n\n# Draft to review\n${JSON.stringify(draft, null, 1)}\n\n# Rule checks the code found (must be fixed)\n${lint1.join('\n') || 'none'}`, 'high'),
     dryRunResult: () => ({ issues: [], copy: draft }) });
   const copy = reviewed.copy; copy.email1 = copy.email1.slice(0, 2);

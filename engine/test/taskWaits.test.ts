@@ -316,7 +316,7 @@ test('Progress: the percentage comes from real steps only; every task has an est
   const pace = etaView({ ...base, step: 1, total: 4 }, none, now);
   assert.equal(pace.basis, 'steps'); assert.match(pace.text, /^About ~3 h left at this pace · expected by /);
   const first = etaView(base, none, now);
-  assert.equal(first.basis, 'default'); assert.match(first.text, /^First estimate ~2 h · expected by /);
+  assert.equal(first.basis, 'default'); assert.match(first.text, /^About 2 h of work · expected by /);
   assert.equal(etaView({ ...base, status: 'open', started: '2026-11-30T14:58:00Z' }, none, now).text, 'No estimate yet', 'only in the first minutes');
   const late = etaView({ ...base, started: '2026-11-30T10:00:00Z' }, none, now);
   assert.equal(late.late, true); assert.match(late.text, /^Taking longer than expected/);

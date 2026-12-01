@@ -1,5 +1,7 @@
 // Browser check for reactions and reply threads in HQ chat (Alex 2026-11-30: "react to chats with emojis and reply in
-// threads ... yes, no, maybe so"). Desktop: the bar on hover, a quick reaction, taking yours back, the picker (🤔),
+// threads ... yes, no, maybe so"; then "like ChatGPT"). Desktop: on hover a smiley and a reply arrow BESIDE the message,
+// vertically centered (right of an agent's message, left of your own), the smiley opens the emoji row, a quick reaction,
+// taking yours back, + for more (🤔), no "Update" label on an agent-started message,
 // "N replies" opening the thread panel beside the chat, a reply sent in the thread with replyTo, Escape closing it.
 // iPhone 13: a long-press opens the bar (inside the screen), Reply opens the bottom sheet, a reply is sent there.
 // The real HQ bundle; every /hq/api call is answered here (nothing real).
@@ -39,6 +41,7 @@ async function open({ device }) {
     msg(51, 'assistant', '3 campaigns are past 60%:\n- GMG Q4: 72%\n- Acme Ops: 66%\n- Lumen: 61%\n\nShall I plan the next one for GMG?', { reactions: st.reactions[51], replies: st.replies.length, lastReply: T }),
     msg(52, 'user', 'Any bounce rates over 2.5%?'),
     msg(53, 'assistant', 'One: Lumen at 2.9% (watch).', { reactions: st.reactions[53] }),
+    msg(54, 'assistant', 'Heads-up: GMG replied on the Beauty campaign.', { proactive: true, kind: 'update' }),
   ].map((m) => (m.reactions && !m.reactions.length ? { ...m, reactions: undefined } : m));
   const toggle = (id, emoji) => {
     const list = (st.reactions[id] ??= []);
@@ -86,18 +89,38 @@ async function open({ device }) {
   const { context, page, errors, st } = await open({});
   const answer = page.locator('.group\\/msg', { hasText: 'One: Lumen at 2.9%' });
   const bar = answer.locator('[data-testid="msg-actions"]');
-  check(Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) < 0.1, 'desktop: the bar is hidden until hover');
+  check(Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) < 0.1, 'desktop: the buttons are hidden until hover');
   await answer.hover();
   await wait(250);
-  check(Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) > 0.9, 'desktop: hovering a message shows the bar');
-  check(await bar.getByRole('button', { name: 'React Yes', exact: true }).isVisible() && await bar.getByRole('button', { name: 'Reply in thread' }).isVisible(), 'desktop: ❤️ 👍 👎 ‼️ 😂 ✅ plus Reply');
-  check((await bar.getByRole('button', { name: /^React / }).count()) === 6, 'desktop: six quick reactions');
+  check(Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) > 0.9, 'desktop: hovering a message shows the buttons');
+  check(await bar.getByRole('button', { name: 'Add a reaction' }).isVisible() && await bar.getByRole('button', { name: 'Reply in thread' }).isVisible(), 'desktop: a smiley and a reply arrow');
+  check((await bar.getByRole('button', { name: /^React / }).count()) === 0, 'desktop: no emoji bar until the smiley is clicked');
+  // Beside the message (to its right), vertically centered, not over its top line.
+  const bubbleBox = await answer.boundingBox(), barBox = await bar.boundingBox();
+  check(bubbleBox && barBox && barBox.x >= bubbleBox.x + bubbleBox.width - 1, `desktop: the buttons sit to the right of the message (${barBox?.x} vs ${bubbleBox && bubbleBox.x + bubbleBox.width})`);
+  check(bubbleBox && barBox && Math.abs((barBox.y + barBox.height / 2) - (bubbleBox.y + bubbleBox.height / 2)) <= 3, 'desktop: vertically centered on the message');
+  check(bubbleBox && barBox && barBox.y > bubbleBox.y, 'desktop: not a bar on top of the message');
   await shot(page, 'desktop-hover');
-  await bar.getByRole('button', { name: 'React No' }).click();
+  await bar.getByRole('button', { name: 'Add a reaction' }).click();
+  const rowEl = bar.locator('[data-testid="reaction-row"]');
+  check(await rowEl.isVisible() && (await rowEl.getByRole('button', { name: /^React / }).count()) === 6, 'desktop: the smiley opens ❤️ 👍 👎 ‼️ 😂 ✅');
+  check(await rowEl.getByRole('button', { name: 'More reactions' }).isVisible(), 'desktop: + for more');
+  await shot(page, 'desktop-row');
+  await rowEl.getByRole('button', { name: 'React No' }).click();
   await wait(200);
   check(st.reacts.at(-1)?.id === 53 && st.reacts.at(-1)?.emoji === '👎', 'desktop: 👎 is saved on that message');
+  check(await rowEl.count() === 0, 'desktop: the row closes after a reaction');
   const pills53 = page.locator('[data-testid="reactions"]').filter({ has: page.getByRole('button', { name: /^No: 1/ }) });
   check(await pills53.count() === 1, 'desktop: the 👎 shows under the message with its count');
+  // Your own message: the buttons sit on its free side (left), centered.
+  const mine = page.locator('.group\\/msg', { hasText: 'Any bounce rates over 2.5%?' });
+  await mine.hover(); await wait(200);
+  const mb = await mine.boundingBox(), mbar = await mine.locator('[data-testid="msg-actions"]').boundingBox();
+  check(mb && mbar && mbar.x + mbar.width <= mb.x + 1 && Math.abs((mbar.y + mbar.height / 2) - (mb.y + mb.height / 2)) <= 3, 'desktop: on your own message the buttons sit beside it, centered');
+  // No stray "Update" label on an agent-started message.
+  const proactive = page.locator('[data-proactive="true"]', { hasText: 'Heads-up: GMG replied' });
+  check(await proactive.count() === 1, 'desktop: the agent-started message shows');
+  check(await page.getByText('Update', { exact: true }).count() === 0, 'desktop: no "Update" label at the top of a message');
   // Take your 👍 back on the first answer.
   const yes = page.getByRole('button', { name: /^Yes: 1, yours/ });
   check(await yes.count() === 1, 'desktop: my existing 👍 is highlighted as mine');
@@ -106,8 +129,9 @@ async function open({ device }) {
   check(st.reacts.at(-1)?.id === 51 && st.reacts.at(-1)?.emoji === '👍' && await page.getByRole('button', { name: /^Yes: 1, yours/ }).count() === 0, 'desktop: tapping my 👍 again removes it');
   // Picker: maybe.
   await answer.hover(); await wait(150);
+  await bar.getByRole('button', { name: 'Add a reaction' }).click();
   await bar.getByRole('button', { name: 'More reactions' }).click();
-  await page.getByRole('dialog', { name: 'Pick a reaction' }).getByRole('button', { name: 'React Maybe' }).click();
+  await page.getByRole('dialog', { name: 'More reactions' }).getByRole('button', { name: 'React Maybe' }).click();
   await wait(200);
   check(st.reacts.at(-1)?.emoji === '🤔', 'desktop: the picker adds 🤔 (maybe)');
   // Threads.
@@ -144,7 +168,7 @@ async function open({ device }) {
   await bubble.scrollIntoViewIfNeeded();
   const bar = page.locator('.group\\/msg', { hasText: 'One: Lumen at 2.9%' }).locator('[data-testid="msg-actions"]');
   const msgSheet = page.locator('[data-testid="msg-sheet"]');
-  check(Number(await bar.evaluate((el) => getComputedStyle(el).opacity)) < 0.1 && await msgSheet.count() === 0, 'phone: nothing shows before the long-press');
+  check(!(await bar.isVisible()) && await msgSheet.count() === 0, 'phone: nothing shows before the long-press (no hover buttons on a phone)');
   // A long-press: touchstart, hold, touchend.
   const longPress = () => bubble.evaluate(async (el) => {
     const r = el.getBoundingClientRect();

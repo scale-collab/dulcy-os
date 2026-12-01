@@ -22,6 +22,7 @@ import { pushText } from './push.js';
 import { redactText } from './chatEngine.js';
 import { readKnowledge } from '../agents/knowledge.js';
 import { createSlackClient, type SlackMessage, type SlackUser } from '../providers/slack.js';
+import { alexVoice } from '../agents/alexVoice.js';
 
 export const SLACK_WATCH = { perRun: 10, eventsPerRun: 300, historyLimit: 50, judgePerDay: 200, channelsCacheMs: 10 * 60_000, contextMs: 6 * 3_600_000 } as const;
 export const EVENTS_STATE = 'atlas-slack-events';
@@ -95,13 +96,15 @@ Be strict: when nothing needs an answer it is fyi, chit_chat or thanks.
 said: 1 to 3 short bullets of what they said. needs: one line, what is needed from Dulcy.
 reply: the Slack reply Alex could post (short, friendly, plain; no greeting fluff). Use ONLY the FACTS given: never invent numbers, results, dates, prices or promises. For a data question, answer with the exact numbers from FACTS and say where they come from in a few words. If FACTS do not answer it, do not guess: say Dulcy will check and come back.
 confident: true only if every number and claim in the reply is in FACTS. unknown: what you could not find (empty if nothing).`;
+/** Atlas's Slack instructions with Alex's voice (Talk like Alex, 2026-11-30). */
+export const slackJudgeSystem = (knowledgeDir: string) => `${JUDGE}\n\n${alexVoice(knowledgeDir)}`;
 export function defaultSlackBrain(cfg: Config): SlackBrain | null {
   if (!cfg.anthropicApiKey) return null;
   return {
     async judge(x) {
       const { createClaude } = await import('../providers/claude.js');
       const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.watchModel || cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
-      const r = await c.structured(JudgeSchema, [JUDGE], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
+      const r = await c.structured(JudgeSchema, [slackJudgeSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
         `Client: ${x.client}\n\nFACTS (the only facts you may use):\n${x.facts || '(none)'}\n\nCLIENT FILE:\n${x.clientFile || '(none)'}\n\nRECENT MESSAGES (oldest first):\n${x.context || '(none)'}\n\nTHE NEW MESSAGE from ${x.who}:\n${x.text}`, 'low');
       return { category: r.category, said: r.said.slice(0, 3), needs: r.needs, reply: r.reply.trim().slice(0, 3000), confident: !!r.confident, unknown: r.unknown.slice(0, 5) };
     },

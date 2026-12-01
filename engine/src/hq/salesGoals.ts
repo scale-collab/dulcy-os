@@ -18,6 +18,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
 import { nyDay, topNumbers, type Deal } from './sales.js';
 import { ensureSalesTables } from './salesInsights.js';
+import { NO_FLUFF } from '../agents/alexVoice.js';
 
 export const GOALS_T = 'tbl9RIrdbapavGdI0'; // Sales Goals (airtable/SCHEMA.md)
 export const GOALS_WORKFLOW = 'Airtable Monthly Goals Auto';
@@ -261,9 +262,10 @@ export function defaultTakeModel(cfg: Pick<Config, 'anthropicApiKey' | 'claudeMo
   return async (input, rule) => {
     const { createClaude } = await import('../providers/claude.js');
     const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
-    const r = await c.structured(z.object({ take: z.string().describe('1-2 short plain sentences') }), [
+    const r = await c.structured(z.object({ take: z.string().describe('1-2 short plain sentences') }), [[
       "You are Cole, Dulcy's Head of Sales. Give Alex your take on this month's sales so far in 1-2 short plain sentences (under 40 words): ahead of goal → say so and suggest raising next month's goal; on track → say so; behind → say it is below goal and name the most likely reason from the numbers (show rate, close rate, calls booked). Use only the numbers given. Never invent numbers, deals, prices or reasons. No hype, no emojis.",
-    ], '', `Numbers (JSON):\n${JSON.stringify(input)}\n\nRule-based line for reference:\n${rule}`, 'low');
+      NO_FLUFF,
+    ].join('\n\n')], '', `Numbers (JSON):\n${JSON.stringify(input)}\n\nRule-based line for reference:\n${rule}`, 'low');
     return r.take;
   };
 }

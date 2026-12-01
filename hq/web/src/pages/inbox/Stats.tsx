@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type EmailsPer, type InboxStats, type StatsPeriod } from '../../api';
 import { ClientPicker, rememberedClient } from '../../clientPicker';
 import { BarList } from '../../charts';
-import { cx, ErrorBox, Icon, IconButton, SkeletonCard, timeAgo } from '../../ui';
+import { cx, ErrorBox, Icon, IconButton, LoadingBar, SkeletonCard, timeAgo } from '../../ui';
 import { useLive } from '../../live';
 
 const PERIODS: StatsPeriod[] = [7, 30, 90];
@@ -23,6 +23,8 @@ export function minutes(m: number | null): string {
   return `${Math.round((m / 1440) * 10) / 10} d`;
 }
 const pct = (x: number | null) => (x === null ? 'UNKNOWN' : `${x}%`);
+/** 2026-11-24 → 11/24 (RULES: slashes, no weekday). */
+const slash = (ymd: string) => (/^\d{4}-(\d{2})-(\d{2})$/.test(ymd) ? `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}` : ymd);
 
 export function StatsView({ client, onClient }: { client?: string; onClient: (key: string) => void }) {
   const [period, setPeriod] = useState<StatsPeriod>(savedPeriod);
@@ -33,18 +35,22 @@ export function StatsView({ client, onClient }: { client?: string; onClient: (ke
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
+  const shown = useRef('');
   const load = useCallback((refresh = false) => {
     const mine = ++seq.current;
     setBusy(true); setError(''); setEErr('');
     const qs = new URLSearchParams({ period: String(period), ...(key ? { client: key } : {}), ...(refresh ? { refresh: '1' } : {}) });
     api<InboxStats>(`/inbox/stats?${qs}`).then((x) => { if (mine === seq.current) setD(x); })
       .catch((x) => { if (mine === seq.current) setError(x.message); }).finally(() => { if (mine === seq.current) setBusy(false); });
-    // The EmailBison numbers are slower (one read per workspace): they fill in on their own.
-    setE(null);
+    // The EmailBison numbers fill in on their own; a background look keeps the ones on screen until the new ones come.
+    const view = `${period}|${key}`;
+    if (shown.current !== view) { setE(null); setD(null); shown.current = view; }
     api<EmailsPer>(`/inbox/stats/emails?${qs}`).then((x) => { if (mine === seq.current) setE(x); }).catch((x) => { if (mine === seq.current) setEErr(x.message); });
   }, [period, key]);
   useEffect(() => load(), [load]);
   useLive(['inbox'], () => load(), { delayMs: 5_000 });
+  // The numbers are computed every 5 minutes on the server (a small database read here): look for the newer copy.
+  useEffect(() => { const t = window.setInterval(() => load(), 60_000); return () => window.clearInterval(t); }, [load]);
   const pick = (p: StatsPeriod) => { setPeriod(p); try { localStorage.setItem(PERIOD_KEY, String(p)); } catch { /* private window */ } };
 
   const who = d ? d.sent.byWho.map((w) => ({
@@ -69,15 +75,20 @@ export function StatsView({ client, onClient }: { client?: string; onClient: (ke
       </div>
 
       {error && <div className="mt-4"><ErrorBox error={error} retry={() => load()} /></div>}
-      {!d && !error && <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <SkeletonCard key={i} lines={2} />)}</div>}
+      {!d && !error && (
+        <div className="mt-5">
+          <LoadingBar label="Reading the reply numbers" steps={{ done: (d ? 1 : 0) + (e || eErr ? 1 : 0), total: 2 }} />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <SkeletonCard key={i} lines={2} />)}</div>
+        </div>
+      )}
       {d && (
         <div className="mt-5 space-y-7">
           <Group title="Replies">
             <Tile label="Replies received" value={n(d.received.messages)} sub={`in ${n(d.received.conversations)} conversation${d.received.conversations === 1 ? '' : 's'}`} />
             <Tile label="Positive replies" value={n(d.positive.conversations)} sub={d.positive.pctOfConversations === null ? 'Interested, meeting or info request' : `${d.positive.pctOfConversations}% of conversations`} />
-            <Tile label="Meetings booked" value={n(d.meetings.booked)} sub="Meeting Booked At in these days" />
+            <Tile label="Meetings booked" value={n(d.meetings.booked)} sub={d.meetings.fromDay ? `Booked ${slash(d.meetings.fromDay)} to ${slash(d.meetings.toDay ?? '')} (booking or call date; won rows)` : 'Booked in these days'} />
             <Tile label="Touches per meeting" value={d.meetings.touchesPerMeeting === null ? 'UNKNOWN' : String(d.meetings.touchesPerMeeting)}
-              sub={d.meetings.booked ? `${n(d.meetings.touches)} replies + follow-ups ÷ ${n(d.meetings.booked)} meeting${d.meetings.booked === 1 ? '' : 's'}` : 'No meeting booked yet'} />
+              sub={d.meetings.booked ? `${n(d.meetings.touches)} of our replies + follow-ups before the booking ÷ ${n(d.meetings.booked)} meeting${d.meetings.booked === 1 ? '' : 's'}` : 'No meeting booked in these days'} />
           </Group>
 
           <Group title="Emails sent (campaigns)">
@@ -93,7 +104,7 @@ export function StatsView({ client, onClient }: { client?: string; onClient: (ke
           <Group title="Speed">
             <Tile label="Awaiting our first reply" value={n(d.awaiting.first)} tone={d.awaiting.first ? 'warn' : 'good'}
               sub={d.awaiting.oldestFirstMin !== null ? `Oldest waits ${minutes(d.awaiting.oldestFirstMin)}${d.awaiting.oldestProspect ? ` · ${d.awaiting.oldestProspect}, ${d.awaiting.oldestClient}` : ''}` : `Right now${d.awaiting.next ? ` · ${d.awaiting.next} more wait for our next reply` : ''}`} />
-            <Tile label="Median to first reply" value={minutes(d.speed.medianMin)} sub={`Average ${minutes(d.speed.avgMin)}`} />
+            <Tile label="Median to first reply" value={minutes(d.speed.medianMin)} sub={`Average ${minutes(d.speed.avgMin)}${d.threads ? ` · times from EmailBison (${n(d.threads.read)} of ${n(d.threads.of)} read)` : ''}`} />
             <Tile label="Answered within 15 min" value={pct(d.speed.pct15)} sub={d.speed.measured ? `${n(d.speed.within15)} of ${n(d.speed.measured)} conversations` : 'Nothing to measure yet'} />
             <Tile label="Answered within 1 hour" value={pct(d.speed.pct60)} sub={d.speed.measured ? `${n(d.speed.within60)} of ${n(d.speed.measured)}${d.speed.waiting ? ` · ${d.speed.waiting} still waiting` : ''}` : 'Nothing to measure yet'} />
           </Group>
@@ -102,10 +113,11 @@ export function StatsView({ client, onClient }: { client?: string; onClient: (ke
             <h2 className="mb-2 text-sm font-semibold text-fg-2">Who sent our replies</h2>
             <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
               <BarList title={`${n(d.sent.total)} replies and follow-ups sent through HQ`} rows={who} unit="sent" empty="Nothing sent through HQ in these days." />
-              <div className="grid grid-cols-3 gap-2 lg:grid-cols-1">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-1">
                 <Mini label="Person" value={d.sent.person} sub="own words or edited" />
                 <Mini label="Echo auto" value={d.sent.auto} sub="sent by itself" />
                 <Mini label="Echo approved" value={d.sent.approved} sub="a person said send" />
+                {d.sent.inBison !== undefined && <Mini label="In EmailBison" value={d.sent.inBison} sub="typed there (who: UNKNOWN)" />}
               </div>
             </div>
             {d.sent.byHand > 0 && <p className="mt-2 text-sm text-muted">Plus {n(d.sent.byHand)} conversation{d.sent.byHand === 1 ? '' : 's'} answered in EmailBison by hand (who and when: UNKNOWN).</p>}
@@ -120,8 +132,8 @@ export function StatsView({ client, onClient }: { client?: string; onClient: (ke
             </section>
           )}
           <p className="text-xs text-muted">
-            The last {d.period} days. Replies: Airtable Emails and Echo's log. Sends: the engine's send log and HQ presses. Emails: EmailBison.
-            Read {timeAgo(d.readAt) || 'just now'}. Times in New York (ET).
+            The last {d.period} days. Replies and meetings: Airtable Emails. Reply times: EmailBison. Who pressed send: HQ's send log. Emails: EmailBison.
+            {d.computedAt ? ` Computed ${timeAgo(d.computedAt) || 'just now'} (every 5 minutes).` : ` Read ${timeAgo(d.readAt) || 'just now'}.`} Times in New York (ET).
           </p>
         </div>
       )}
