@@ -269,6 +269,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 |---|---|
 | Deploy a new build | `cd /opt/dulcy-os && git pull && bash engine/deploy/deploy.sh` |
 | See a job | `cd /opt/dulcy-os/engine/deploy && docker compose exec engine node dist/src/cli.js job <id>` |
+| Resume a failed job from its saved steps | `cd /opt/dulcy-os/engine/deploy && docker compose exec engine node dist/src/cli.js job-resume <id>` (only a failed or needs-review job; the same job runs again with one more attempt and skips the steps it finished; refused while another job for the same record and action is queued or running; a paid call with an unclear outcome still goes to review, never paid twice) |
 | Cancel a waiting job | `cd /opt/dulcy-os/engine/deploy && docker compose exec engine node dist/src/cli.js cancel <id>` (works only while it is queued/waiting; a running job needs the engine stopped first) |
 | Grow a list that ended short (tune the filters, press Expand Companies, re-open the plan's ladder; without `--yes` only the plan and cost) | `cd /opt/dulcy-os/engine/deploy && docker compose exec engine node dist/src/cli.js leadlist-expand-more <lead list rec> [target] --yes` |
 | Look at a MillionVerifier file's download (free, read-only): status, first 3 lines, detected columns | `cd /opt/dulcy-os/engine/deploy && docker compose exec engine node dist/src/cli.js mv-file-peek <file id>` (add `--raw` to show emails unmasked) |
