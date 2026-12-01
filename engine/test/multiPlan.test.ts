@@ -43,6 +43,9 @@ test('several plans (pure): the in-progress states are the pipeline\'s own; the 
 
 // ---------- Fake world ----------
 let tables: Record<string, Record<string, Record<string, unknown>>> = {};
+// The planner asks with every field required (empty allowed; 'Schema is too complex' fix, 2026-11-30 ET).
+const ASK_EMPTY = { offer: '', goal_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
+const askShape = (x: any) => (x && typeof x === 'object' && 'move' in x && 'campaign_name' in x ? { ...ASK_EMPTY, ...x } : x);
 let claudeAnswers: unknown[] = []; let claudeCalls: any[] = [];
 let db: Db, server: http.Server, base = '';
 before(async () => {
@@ -53,7 +56,7 @@ before(async () => {
       const u = new URL(req.url ?? '/', 'http://x');
       if (u.pathname.startsWith('/c/')) {
         claudeCalls.push(JSON.parse(raw));
-        return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'test', content: [{ type: 'text', text: JSON.stringify(claudeAnswers.shift() ?? {}) }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+        return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'test', content: [{ type: 'text', text: JSON.stringify(askShape(claudeAnswers.shift() ?? {})) }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } }));
       }
       const table = u.pathname.split('/')[4]; const rows = (tables[table] ??= {});
       if (req.method === 'GET') {

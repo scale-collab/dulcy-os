@@ -51,6 +51,10 @@ test('SOP move: ≥70% of the agency rate = top off; 60–70% = flagged top off;
   for (const r of [at(10), at(6.5), full]) assert.doesNotMatch(r.why, /interested per email|\d%\s*interested per|per 1,000/, 'never "% interested per email"');
 });
 
+// The planner asks Claude with every field required (empty allowed; 'Schema is too complex' fix, 2026-11-30 ET):
+// a fake plan answer gets the missing fields as empty, like the real model returns them.
+const ASK_EMPTY = { offer: '', goal_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
+const askShape = (x: any) => (x && typeof x === 'object' && 'move' in x && 'campaign_name' in x ? { ...ASK_EMPTY, ...x } : x);
 const PLAN: PlanT = {
   move: 'top_off', why_move: 'At the agency average (1.00% vs 1.00%).', campaign_name: '[Acme] US Roofers, 11-50 Empl - DiscoLike (Missed Calls)',
   icp: 'US roofing companies, 11-50 staff', targeting: 'US roofing contractors with 11-50 employees; exclude franchises', persona: 'Owners, founders, GMs; cut office staff',
@@ -136,7 +140,7 @@ before(async () => {
         // Atlas's take (Alex 2026-11-30): its own small call, answered here without using the queue.
         if (/Write YOUR TAKE/.test(raw)) { takeCalls.push(JSON.parse(raw)); return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: JSON.stringify({ take: TAKE_ANSWER }) }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } })); }
         claudeCalls.push(JSON.parse(raw));
-        return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: JSON.stringify(claudeAnswers.shift()) }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+        return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: JSON.stringify(askShape(claudeAnswers.shift())) }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } }));
       }
       if (u.pathname === '/d/v1/count') { // DiscoLike's free count (Check TAM)
         discoCalls.push(Object.fromEntries(u.searchParams));
