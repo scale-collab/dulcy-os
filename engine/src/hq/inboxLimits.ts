@@ -20,7 +20,7 @@ import type { Config } from '../config.js';
 import type { Stage } from '../stages/index.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import { createAirtableClient } from '../providers/airtable.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { bisonForTeam, canReach } from '../providers/emailbison.js';
 import { PermanentError } from '../errors.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
@@ -138,8 +138,9 @@ export const inboxLimitsStage: Stage = async (ctx) => {
   const i = ctx.job.input as { changes?: LimitChange[]; by?: string; reason?: string; source?: string; rampKey?: string; client?: string };
   const changes = (Array.isArray(i.changes) ? i.changes : []).filter((c) => Number(c?.senderId) > 0 && Number(c?.teamId) > 0);
   if (!changes.length) throw new PermanentError('no inboxes to change (input.changes is empty)');
-  const apiKey = ctx.cfg.emailBisonKeys[ctx.cfg.bounceCheckKey];
-  if (!apiKey && !ctx.dryRun) throw new PermanentError(`no EmailBison key on the server named EMAILBISON_KEY_${ctx.cfg.bounceCheckKey.toUpperCase()} (BOUNCE_CHECK_KEY)`);
+  // Each workspace's own key when the server has it (no switch), else the shared key switched to it (2026-12-01).
+  const missing = [...new Set(changes.map((c) => Number(c.teamId)))].filter((t) => !canReach(ctx.cfg, ctx.cfg.bounceCheckKey, t));
+  if (missing.length && !ctx.dryRun) throw new PermanentError(`no EmailBison key on the server for workspace ${missing.join(', ')} (EMAILBISON_KEY_WS<ID>, or the shared EMAILBISON_KEY_${ctx.cfg.bounceCheckKey.toUpperCase()})`);
   const groups = new Map<string, { team: number; kind: 'cold' | 'warmup'; to: number; ids: number[] }>();
   for (const c of changes) {
     for (const kind of ['cold', 'warmup'] as const) {
@@ -154,7 +155,7 @@ export const inboxLimitsStage: Stage = async (ctx) => {
   const calls: string[] = [];
   for (const g of groups.values()) {
     const all = [...new Set(g.ids)].sort((a, b) => a - b);
-    const b = createBisonClient({ apiKey, baseUrl: ctx.cfg.emailBisonBaseUrl, teamId: g.team });
+    const b = bisonForTeam(ctx.cfg, ctx.cfg.bounceCheckKey, g.team);
     // Round 2: the same bulk call n8n Bulk Controls makes, at most BULK_CHUNK ids each; a receipt per call (never twice).
     for (let i = 0; i < all.length; i += BULK_CHUNK) {
       const ids = all.slice(i, i + BULK_CHUNK);

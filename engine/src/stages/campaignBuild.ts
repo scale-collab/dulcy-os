@@ -20,7 +20,7 @@ import { NeedsReviewError, PermanentError, WaitError } from '../errors.js';
 
 const MAX_GROWTH_CHECKS = 20;
 import { uploadAndAttach, waitOrReview } from '../campaign/upload.js';
-import { bisonFor, type BisonClient, type BisonStep } from '../providers/emailbison.js';
+import { bisonFor, bisonKeyFor, type BisonClient, type BisonStep } from '../providers/emailbison.js';
 import { createSheetsClient } from '../providers/google.js';
 import { sheetIdFrom } from '../sources/sheet.js';
 import {
@@ -73,7 +73,8 @@ function readInput(raw: Record<string, unknown>): BuildInput {
 
 export const campaignBuildStage: Stage = async (ctx) => {
   const input = readInput(ctx.job.input);
-  const apiKey = ctx.cfg.emailBisonKeys[input.workspace.toLowerCase()];
+  // The inboxes' workspace's own key when the server has it (EMAILBISON_KEY_WS<ID>, no switch); else the named key switched to it.
+  const haveKey = bisonKeyFor(ctx.cfg, input.workspace, input.workspaceId);
   const bison: BisonClient = bisonFor(ctx.cfg, input.workspace, input.workspaceId);
 
   // 1. Copy: checked before anything is created.
@@ -97,7 +98,7 @@ export const campaignBuildStage: Stage = async (ctx) => {
 
   // Dry-run: report the plan; create nothing in EmailBison.
   if (ctx.dryRun) return { dryRun: true, note: 'dry run: nothing was created in EmailBison', plan };
-  if (!apiKey) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}" (EMAILBISON_KEY_${input.workspace.toUpperCase()})`);
+  if (!haveKey) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}" (EMAILBISON_KEY_${input.workspace.toUpperCase()})`);
 
   // 2. Campaign: find-or-create, ID saved at once.
   const campaign = input.existingCampaignId

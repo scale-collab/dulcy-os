@@ -336,7 +336,7 @@ test('a campaign created while the key pointed at another workspace is caught ri
   assert.equal(k.job.status, 'needs_review');
   assert.match(k.job.error, /campaign 700 is not in workspace 2/);
   const { findCampaignWorkspace } = await import('../src/providers/emailbison.js');
-  assert.deepEqual((await findCampaignWorkspace(bison.key, bison.url, 700, [2, 41])).map((f) => f.teamId), [41]);
+  assert.deepEqual((await findCampaignWorkspace({ emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url }, 'dulcy', 700, [2, 41])).map((f) => f.teamId), [41]);
 });
 
 test('Build Campaign queued message: one line per campaign, warns when many leads share few inboxes (Alex, 2026-11-24)', async () => {
