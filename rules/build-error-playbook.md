@@ -24,6 +24,12 @@ Built 2026-11-17 from the 10 most recent builder alerts (`automations/n8n-workfl
 3. Fail-closed gates (EmailGuard, QA) must create a visible human task, not only an error email.
 4. A node that can run past 300 seconds belongs in the server worker, not an n8n code node.
 
+## Engine: EmailBison list from the wrong workspace (Riley, 2026-12-01)
+- **Error:** `bounce.investigate: failed` with `GET /api/campaigns/<id>/sender-emails: the key was on another workspace (another tool switched it); retrying`, 3 attempts, every job for that campaign.
+- **Meaning:** not a race on the read. The bounce check filed the campaign under the wrong workspace. EmailBison keeps one current workspace per key, n8n/Airtable switch the same key, and a **list** call answers from whatever workspace the key is on, with no error (single-record reads 403 instead). Proof: campaign 607 (Twenty West Media (Internal), team 66) was filed under LuckyDiem 34 on 11/30 and Fivenson 16 on 12/01.
+- **Fix:** bounce.check confirms a campaign's workspace (fresh switch + that workspace's own list) before queuing bounce.investigate; unconfirmed = not queued, named in the report. Branch `claude/riley-bounce-check-workspace`.
+- **Rule:** never trust one workspace-scoped EmailBison **list** alone to say which workspace a campaign is in; confirm with `confirmCampaignHere` before acting on it.
+
 ## Limits
 Snapshots are historical and unverified against live n8n. Lead List Center stages 01, 02 and the lock sub-workflow `JXPiiC2XLCvxCRqzEKk_0` are still missing. Nothing here was changed in live systems.
 

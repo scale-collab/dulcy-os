@@ -278,3 +278,32 @@ test('the card carries the breakdown block and, with 50%+ of the blacklist bounc
     assert.match(String(card[DF.fix]), /^Keep it paused\. Exclude Custom \/ self-hosted or small host mail servers from the list: 70% of the blacklist bounces \(7 of 10\) land there\. On the Lead List set SEG Rule = Exclude Selected and tick SEG Providers: Custom Mail Server/);
   } finally { srv.close(); setMxLookup(async (d) => (d.startsWith('pp') ? 'mx0a.pphosted.com' : 'aspmx.l.google.com')); }
 });
+
+// ---------- The bounce check confirms a campaign's workspace before investigating it (Riley, 2026-12-01) ----------
+// Live: campaign 607 (Twenty West Media (Internal), team 66) was sent to the bounce agent under LuckyDiem 34 on 11/30
+// and under Fivenson 16 on 12/01: another tool moved the shared key while that workspace was listed, the list came
+// back from 66 with no error, and every investigation then failed 3 times on a 403 (System Issue recJef4OHt2arpudr).
+test('a campaign listed under the wrong workspace (key moved mid-list) is investigated in its real one', { skip }, async () => {
+  bison.campaigns[0].status = 'active';
+  // Like live 607: Skip Bounce Pause is ticked, so no pause call. Dulcy (2) is listed first; that list comes back from Twenty West (66), so 604 shows up under both.
+  (bison as any).listRace = { 2: 66 };
+  await db.query(`DELETE FROM hq_agent_tasks`);
+  const chk = await run(cfg(), 'bounce.check', { workspace: 'all', skipPauseCampaignIds: [604] });
+  assert.equal(chk.job.status, 'succeeded', chk.job.error ?? '');
+  assert.match(chk.job.result.message, /1 sent to the bounce agent/);
+  const inv = (await db.query(`SELECT input FROM jobs WHERE kind='bounce.investigate'`)).rows;
+  assert.equal(inv.length, 1, 'one investigation, not one per workspace that showed it');
+  assert.equal(inv[0].input.teamId, 66, 'its real workspace');
+  assert.ok(!(await db.query(`SELECT 1 FROM hq_agent_tasks WHERE source_key='bounce:2:604'`)).rows.length, 'no task under the wrong workspace');
+});
+
+test('a campaign whose workspace cannot be confirmed is not sent to the bounce agent, and the report says so', { skip }, async () => {
+  bison.campaigns[0].status = 'active';
+  // Only Dulcy (2) is checked, and its list comes back from 66: 604 looks like Dulcy's but is not in Dulcy's own list.
+  (bison as any).listRace = { 2: 66 };
+  (bison as any).workspaces = [{ id: 2, name: 'Dulcy' }];
+  const chk = await run(cfg(), 'bounce.check', { workspace: 'all', skipPauseCampaignIds: [604] });
+  assert.equal(chk.job.status, 'succeeded', chk.job.error ?? '');
+  assert.match(chk.job.result.message, /workspace not confirmed, not sent to the bounce agent: .*\(604\)/);
+  assert.equal((await db.query(`SELECT 1 FROM jobs WHERE kind='bounce.investigate'`)).rows.length, 0);
+});
