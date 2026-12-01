@@ -17,7 +17,7 @@ import { ACTIVITY, AF } from '../src/activity.js';
 import { rememberOffered } from '../src/agents/calendar.js';
 import { zonedToUtc, utcToZoned, fmtBooked, fmtCard, pickSlot, slotAllowed, namedWeekdays, bookingKey, confirmationText, bookedLine } from '../src/agents/booking.js';
 import { toRow } from '../src/hq/inbox.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -81,7 +81,7 @@ let cal: { status: Record<string, { status: string; canBook: boolean; provider: 
 function cfg(over: Partial<Config> = {}): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
     airtableApiKey: 'at', airtableBaseUrl: atUrl, anthropicApiKey: 'sk-test', anthropicBaseUrl: claudeUrl, knowledgeDir: REPO,
-    emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, replySenderOn: true,
+    emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, replySenderOn: true,
     calendarUrl: calUrl, calendarReaderToken: 'r'.repeat(40), calendarBookerToken: 'b'.repeat(40),
     dryRun: false, liveStages: ['sean.draft', 'calendar.book', 'reply.send'], ...over };
 }

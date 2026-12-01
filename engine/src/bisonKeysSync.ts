@@ -1,9 +1,10 @@
 // bison-keys-sync (Alex 2026-12-01): one-time copy of each client's own EmailBison workspace key from Airtable
 // (Workspace IDs → "EmailBison API") into the server .env as EMAILBISON_KEY_WS<ID>=<key>.
-// Why: the engine read EmailBison with ONE shared key that it switches between workspaces; n8n and Make move the same
+// Why: the engine used to read EmailBison with ONE shared key switched between workspaces (never since 2026-12-01); n8n and Make move the same
 // key mid-read and EmailBison then answers from the wrong workspace without any error (a Twenty West reply saved as
 // Human Marketing's; campaign 607 filed under workspaces 34 and 16). A workspace's own key only answers for itself.
-// Rules: the engine never reads secrets from Airtable at runtime (only this hand-run command does), and a key value is
+// Rules: this command and the one runtime fallback (airtable.ts workspaceBisonKey, Alex 2026-12-01: a workspace with no
+// EMAILBISON_KEY_WS<ID> is read with its Airtable key, cached in memory 1 hour) are the only readers; a key value is
 // never printed, logged, shown or committed: the dry run lists names and workspace IDs only; --yes writes the .env, or,
 // when the .env is not reachable from here (in Docker it is an env_file, not mounted), prints a shell script for the
 // host ONLY into a pipe (never onto a terminal), to be run as  ... --yes | sh -s -- .env
@@ -136,7 +137,7 @@ export async function bisonKeysSync(d: SyncDeps, o: SyncOpts): Promise<number> {
   const word = { same: 'on the engine already (same key)', different: 'on the engine with a DIFFERENT key: will be replaced', none: 'not on the engine yet' } as const;
   say(`EmailBison own keys: ${plan.ready.length} Active workspace${plan.ready.length === 1 ? '' : 's'} with a key, ${plan.missing.length} without (names and IDs only; key values are never shown)`);
   for (const k of plan.ready) say(`  ✓ ${k.name} (workspace ${k.teamId}): ${word[onEngine(d.engineKeys, k)]}`);
-  for (const m of plan.missing) say(`  ✗ ${m.name}${m.teamId ? ` (workspace ${m.teamId})` : ''}: ${m.why}. Its reads keep the shared key (switched).`);
+  for (const m of plan.missing) say(`  ✗ ${m.name}${m.teamId ? ` (workspace ${m.teamId})` : ''}: ${m.why}. Without a key the engine skips that workspace (it never switches).`);
   if (!o.yes) {
     say(`Dry run: nothing written. To write: ${CMD} --yes | sh -s -- .env   (from the deploy folder; .env is not mounted in the container)`);
     return 0;

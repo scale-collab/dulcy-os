@@ -2,12 +2,11 @@
 // I'm slightly concerned about complex projects"). emailbison_campaign({campaign_id, workspace?}) and
 // emailbison_find({search, workspace?}): name, workspace/client, status, stats, settings (limits), sender count.
 // Only GET calls (getCampaign, listCampaigns, campaignSenders); nothing is written, paused or launched.
-// A workspace with its own key on the server (EMAILBISON_KEY_WS<ID>, 2026-12-01) is read with it, no switch. Otherwise
-// the shared key is switched to the campaign's workspace right before each call, and every chat look-up goes
-// through the same one-at-a-time queue as HQ's other shared-key reads (clientProfit.oneAtATime), so two
-// look-ups never read each other's workspace.
+// Each workspace is read with its own key (EMAILBISON_KEY_WS<ID>, or Airtable's "EmailBison API" at runtime). The engine
+// never switches workspaces (Alex 2026-12-01): a workspace with no own key is skipped and said so. Look-ups still go
+// through the one-at-a-time queue (clientProfit.oneAtATime) to keep EmailBison's load low.
 import type { Config } from '../config.js';
-import { bisonForTeam, isOwnKeyName } from '../providers/emailbison.js';
+import { bisonForTeam, isOwnKeyName, ownKeysFor, skippedNoKeyLine } from '../providers/emailbison.js';
 import { oneAtATime } from './clientProfit.js';
 import type { HqAirtable } from './decisions.js';
 
@@ -22,14 +21,14 @@ const SCAN_MAX = 15;
 let bisonFetch: typeof fetch | undefined;
 export function _setChatBisonFetch(f: typeof fetch | undefined): void { bisonFetch = f; }
 
-type BisonCfg = Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'bounceCheckKey'>;
+type BisonCfg = Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'bounceCheckKey'> & Partial<Pick<Config, 'airtableApiKey' | 'airtableBaseId' | 'airtableBaseUrl'>>;
 const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : String(v)).trim();
 
 function keyOf(cfg: BisonCfg): void {
-  if (!cfg.emailBisonKeys[cfg.bounceCheckKey] && !Object.keys(cfg.emailBisonKeys).some(isOwnKeyName)) throw new Error('EmailBison is not connected on this server (no EmailBison key)');
+  if (!cfg.emailBisonKeys[cfg.bounceCheckKey] && !Object.keys(cfg.emailBisonKeys).some(isOwnKeyName) && !cfg.airtableApiKey) throw new Error('EmailBison is not connected on this server (no EmailBison key)');
 }
-/** The workspace's own key when the server has it (no switch), else the shared key switched to it. */
+/** The workspace's own key (env or Airtable); never switched. Callers pass only workspaces ownKeysFor found ready. */
 const clientFor = (cfg: BisonCfg, teamId: number) => bisonForTeam(cfg, cfg.bounceCheckKey, teamId, { fetchImpl: bisonFetch, timeoutMs: 20_000 });
 
 interface Ws { teamId: number; client: string }
@@ -96,7 +95,9 @@ export async function bisonCampaign(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg,
     if (fromAirtable) candidates.push(fromAirtable);
     for (const w of (await knownWorkspaces(at)).slice(0, SCAN_MAX)) if (!candidates.some((c) => c.teamId === w.teamId)) candidates.push(w);
   }
+  const { ready, skipped } = await ownKeysFor(cfg, candidates.map((c) => c.teamId));
   for (const w of candidates) {
+    if (!ready.includes(w.teamId)) continue;
     const r = await read(w);
     if (!r) continue;
     return {
@@ -107,7 +108,8 @@ export async function bisonCampaign(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg,
       },
     };
   }
-  throw new Error(`campaign ${id} was not found in ${candidates.length} EmailBison workspace(s) (${candidates.map((c) => c.client || c.teamId).join(', ')})`);
+  const looked = candidates.filter((c) => ready.includes(c.teamId));
+  throw new Error(`campaign ${id} was not found in ${looked.length} EmailBison workspace(s) (${looked.map((c) => c.client || c.teamId).join(', ')})${skipped.length ? `; ${skippedNoKeyLine(skipped.length)} (run bison-keys-sync)` : ''}`);
 }
 
 /** Campaigns by words in the name, from the workspaces' own lists (one workspace, or the known ones, active first). */
@@ -116,14 +118,16 @@ export async function bisonFind(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg, inp
   if (!words.length) throw new Error('search: words in the campaign name');
   keyOf(cfg);
   const match = (name: string) => words.every((w) => name.toLowerCase().includes(w));
-  const workspaces = input.workspace !== undefined && String(input.workspace).trim() ? [await workspaceArg(at, String(input.workspace))] : (await knownWorkspaces(at)).slice(0, SCAN_MAX);
+  const asked = input.workspace !== undefined && String(input.workspace).trim() ? [await workspaceArg(at, String(input.workspace))] : (await knownWorkspaces(at)).slice(0, SCAN_MAX);
+  const { ready, skipped } = await ownKeysFor(cfg, asked.map((w) => w.teamId));
+  const workspaces = asked.filter((w) => ready.includes(w.teamId));
   const out: Record<string, unknown>[] = [];
   for (const w of workspaces) {
     const list = await oneAtATime(() => clientFor(cfg, w.teamId).listCampaigns()).catch(() => [] as any[]);
     for (const c of list) if (match(s(c.name))) out.push({ campaign_id: n(c.id), name: s(c.name), status: s(c.status), workspace: { id: w.teamId, client: w.client }, stats: campaignStats(c) });
     if (out.length >= 20) break;
   }
-  return { source: 'EmailBison (live)', note: `${out.length} campaign${out.length === 1 ? '' : 's'} in ${workspaces.length} workspace(s)`, data: { search: words.join(' '), campaigns: out.slice(0, 20), workspaces_searched: workspaces.length } };
+  return { source: 'EmailBison (live)', note: `${out.length} campaign${out.length === 1 ? '' : 's'} in ${workspaces.length} workspace(s)${skipped.length ? `; ${skippedNoKeyLine(skipped.length)}` : ''}`, data: { search: words.join(' '), campaigns: out.slice(0, 20), workspaces_searched: workspaces.length } };
 }
 
 export const BISON_TOOLS = [

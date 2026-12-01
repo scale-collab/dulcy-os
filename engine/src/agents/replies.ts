@@ -105,7 +105,9 @@ export const replySendStage: Stage = async (ctx) => {
 
   const ws = Number(val(f[EF.workspace])), replyId = Number(val(f[EF.replyId]));
   if (!(ws > 0) || !(replyId > 0)) throw await fail('this row has no EmailBison workspace or reply ID');
-  const bison = bisonFor(cfg, cfg.bounceCheckKey, ws);
+  // The workspace's own key (env or Airtable); never switched (2026-12-01). No key: the row says so.
+  let bison: ReturnType<typeof bisonFor>;
+  try { bison = bisonFor(cfg, cfg.bounceCheckKey, ws); } catch (e) { throw await fail(String((e as Error).message)); }
 
   const thread = await bison.conversationThread(replyId);
   const cur = thread.current_reply;

@@ -1,7 +1,7 @@
-// 2026-12-01: each workspace's own EmailBison key (EMAILBISON_KEY_WS<ID>). The shared key is switched between workspaces
-// and n8n / Make move it mid-read, so EmailBison answered from the wrong workspace without an error (a Twenty West reply
-// saved as Human Marketing's; campaign 607 filed under 34 and 16). Own key = no switch call; no own key = shared key, as
-// before. Keys never reach logs, errors, results or a terminal. Fake EmailBison and fake Airtable only; fake keys only.
+// 2026-12-01: each workspace's own EmailBison key (EMAILBISON_KEY_WS<ID>, or Airtable's "EmailBison API" at runtime).
+// The engine NEVER calls switch-workspace (Alex 2026-12-01: a switch moved Alex out of the workspace he was viewing in
+// send.dulcy.io). No own key = the workspace is skipped with a clear message. The fake EmailBison fails any switch call.
+// Keys never reach logs, errors, results or a terminal. Fake EmailBison and fake Airtable only; fake keys only.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +13,9 @@ import { loadConfig, type Config } from '../src/config.js';
 import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { PermanentError } from '../src/errors.js';
-import { bisonFor, bisonForTeam, bisonKeyFor, canReach, createBisonClient, findCampaignWorkspace, isOwnKeyName, ownKeyOf } from '../src/providers/emailbison.js';
+import { bisonFor, bisonForTeam, bisonKeyFor, canReach, clearBisonKeyCache, createBisonClient, findCampaignWorkspace, isOwnKeyName, loadOwnKey, ownKeyOf } from '../src/providers/emailbison.js';
+import { BISON_KEY_FIELD, BISON_KEY_TABLE, createAirtableClient } from '../src/providers/airtable.js';
+import { memAirtable, serveAirtable } from './fakes/airtableMem.js';
 import { bisonKeysSync, hostScript, mergeEnv, planKeys, HEADER, WSF, type WsKey } from '../src/bisonKeysSync.js';
 import { startFakeBison, type FakeBison } from './fakes/bison.js';
 
@@ -31,21 +33,21 @@ function cfg(over: Partial<Config> = {}): Config {
 before(async () => { bison = await startFakeBison(); if (skip) return; db = createPool(url!); await migrate(db); });
 after(async () => { bison.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
-  Object.assign(bison, { ownKeys: { [OWN78]: 78 }, keyed: [], calls: [], currentTeam: 2, otherToolSwitches: false, listRace: {}, workspaces: [{ id: 2, name: 'Dulcy' }, { id: 78, name: 'The Marketing Cartel' }],
+  clearBisonKeyCache();
+  Object.assign(bison, { ownKeys: { [OWN78]: 78 }, keyed: [], calls: [], switches: 0, currentTeam: 2, otherToolSwitches: false, listRace: {}, workspaces: [{ id: 2, name: 'Dulcy' }, { id: 78, name: 'The Marketing Cartel' }],
     campaigns: [c(1, 50, 1000, 40), c(7, 60, 1000, 50, 78), c(8, 30, 1000, 80, 78)] });
   if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
 });
 
 // ---------- the provider: which key, and whether it switches ----------
-test('config: EMAILBISON_KEY_WS72 is parsed as the own key of workspace 72; a shared key name is not an own key', () => {
+test('config: EMAILBISON_KEY_WS72 is parsed as the own key of workspace 72; a shared key name is not an own key', async () => {
   const conf = loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', EMAILBISON_KEY_DULCY: 'shared-key-1', EMAILBISON_KEY_WS72: 'own-key-72' } as NodeJS.ProcessEnv);
   assert.equal(ownKeyOf(conf, 72), 'own-key-72');
   assert.equal(ownKeyOf(conf, 2), undefined);
   assert.equal(ownKeyOf(conf, undefined), undefined);
   assert.ok(isOwnKeyName('ws72')); assert.ok(!isOwnKeyName('dulcy')); assert.ok(!isOwnKeyName('wsx'));
-  assert.ok(canReach(conf, 'dulcy', 5), 'the shared key reaches any workspace');
-  assert.ok(canReach({ emailBisonKeys: { ws72: 'k' } }, 'dulcy', 72));
-  assert.ok(!canReach({ emailBisonKeys: { ws72: 'k' } }, 'dulcy', 5), 'no own key and no shared key = unreachable');
+  assert.ok(await canReach(conf, 'dulcy', 72));
+  assert.ok(!await canReach(conf, 'dulcy', 5), 'the shared key no longer reaches other workspaces (never switched)');
 });
 
 test('own key: read with it, no switch-workspace call, right workspace even while another tool moves the shared key', async () => {
@@ -59,31 +61,41 @@ test('own key: read with it, no switch-workspace call, right workspace even whil
   assert.ok(bison.keyed.every((k) => k.startsWith('own:78 ')));
 });
 
-test('fallback: no own key = the shared key, switched before every call (unchanged)', async () => {
-  const b = bisonForTeam(cfg(), 'dulcy', 2);
-  assert.equal(b.keyMode, 'switch');
-  assert.deepEqual((await b.listCampaigns()).map((x) => x.id), [1]);
-  assert.deepEqual(bison.keyed, ['shared:2 POST /api/workspaces/switch-workspace', 'shared:2 GET /api/campaigns']);
-  assert.equal(createBisonClient({ apiKey: 'k', baseUrl: bison.url }).keyMode, 'key');
+test('no own key (and no Airtable): a clear PermanentError, no request at all, never the shared key + switch', async () => {
+  const msg = /^no own EmailBison key for workspace 2 on the server: run bison-keys-sync$/;
+  assert.throws(() => bisonForTeam(cfg(), 'dulcy', 2), (e: Error) => e instanceof PermanentError && msg.test(e.message));
+  assert.throws(() => bisonFor(cfg(), 'dulcy', 2), (e: Error) => e instanceof PermanentError && msg.test(e.message));
+  assert.throws(() => createBisonClient({ apiKey: bison.key, baseUrl: bison.url, teamId: 2 }), (e: Error) => e instanceof PermanentError && msg.test(e.message), 'a shared key with a workspace ID is refused');
+  assert.deepEqual(bison.keyed, [], 'nothing was sent');
+  assert.equal(bison.switches, 0);
+  assert.equal(createBisonClient({ apiKey: 'k', baseUrl: bison.url }).keyMode, 'key', 'a key with no workspace (listing workspaces) is fine');
 });
 
-test('bisonFor (builds, launches, top-ups, Echo, chat, stats): prefers the own key of the job\'s workspace ID, else the named key', async () => {
+test('listing workspaces with the admin key is fine: GET /api/workspaces only, no switch', async () => {
+  const list = await createBisonClient({ apiKey: bison.key, baseUrl: bison.url }).listWorkspaces();
+  assert.ok(list.length >= 1);
+  assert.equal(bison.switches, 0);
+  assert.ok(bison.keyed.every((k) => k.endsWith(' GET /api/workspaces')), bison.keyed.join(', '));
+});
+
+test('bisonFor (builds, launches, top-ups, Echo, chat, stats): the own key of the job\'s workspace ID, else refused (never switched)', async () => {
   const conf = cfg({ emailBisonTeams: { client: 78 } });
   assert.equal(bisonFor(conf, 'dulcy', 78).keyMode, 'own', 'workspace ID from the job');
   assert.equal(bisonFor(conf, 'client').keyMode, 'own', 'workspace ID from EMAILBISON_TEAM_<NAME>');
-  assert.equal(bisonFor(conf, 'dulcy', 2).keyMode, 'switch');
-  assert.ok(bisonKeyFor({ emailBisonKeys: { ws78: 'k' }, emailBisonTeams: {} }, 'client-without-a-named-key', 78), 'an own key is enough');
-  assert.ok(!bisonKeyFor({ emailBisonKeys: { ws78: 'k' }, emailBisonTeams: {} }, 'client-without-a-named-key', 5));
+  assert.throws(() => bisonFor(conf, 'dulcy', 2), /no own EmailBison key for workspace 2 on the server: run bison-keys-sync/);
+  assert.ok(await bisonKeyFor({ emailBisonKeys: { ws78: 'k' }, emailBisonTeams: {} }, 'client-without-a-named-key', 78), 'an own key is enough');
+  assert.ok(!await bisonKeyFor({ emailBisonKeys: { ws78: 'k' }, emailBisonTeams: {} }, 'client-without-a-named-key', 5));
+  assert.ok(!await bisonKeyFor({ emailBisonKeys: { dulcy: 'shared' }, emailBisonTeams: {} }, 'dulcy', 5), 'a named shared key does not reach a workspace ID');
   await bisonFor(conf, 'dulcy', 78).pauseCampaign(7);
   assert.equal(bison.campaigns.find((x) => x.id === 7)!.status, 'paused');
   assert.deepEqual(bison.keyed, ['own:78 PATCH /api/campaigns/7/pause']);
 });
 
-test('whereis: each workspace with its own key is asked with it', async () => {
+test('whereis: each workspace with its own key is asked with it; one without is skipped, never switched to', async () => {
   const found = await findCampaignWorkspace(cfg(), 'dulcy', 7, [2, 78]);
   assert.deepEqual(found.map((f) => f.teamId), [78]);
-  assert.ok(bison.keyed.includes('own:78 GET /api/campaigns'));
-  assert.ok(bison.keyed.includes('shared:2 POST /api/workspaces/switch-workspace'));
+  assert.deepEqual(bison.keyed, ['own:78 GET /api/campaigns']);
+  assert.equal(bison.switches, 0);
 });
 
 test('own key: "switch to the workspace" = the record is elsewhere: a plain refusal, never retried as "the key moved"', async () => {
@@ -96,8 +108,7 @@ test('errors never quote the key, even when EmailBison\'s answer echoes it', asy
   const echo: typeof fetch = async () => new Response(JSON.stringify({ message: `Token ${key} is not valid for this action` }), { status: 422 });
   const b = createBisonClient({ apiKey: key, baseUrl: 'http://bison.invalid', teamId: 5, ownKey: true, fetchImpl: echo });
   await assert.rejects(b.listCampaigns(), (e: Error) => !e.message.includes(key) && /\[key\]/.test(e.message));
-  const sw = createBisonClient({ apiKey: key, baseUrl: 'http://bison.invalid', teamId: 5, fetchImpl: echo });
-  await assert.rejects(sw.listCampaigns(), (e: Error) => /refused to switch/.test(e.message) && !e.message.includes(key));
+  assert.throws(() => createBisonClient({ apiKey: key, baseUrl: 'http://bison.invalid', teamId: 5, fetchImpl: echo }), (e: Error) => /no own EmailBison key for workspace 5/.test(e.message) && !e.message.includes(key));
 });
 
 // ---------- the bounce check ----------
@@ -106,17 +117,20 @@ async function settle(conf: Config, id: number) {
   throw new Error('job did not settle');
 }
 
-test('bounce check (all): a workspace with its own key is read and paused with it, never switched; the others keep the shared key', { skip }, async () => {
+test('bounce check (all): a workspace with its own key is read and paused with it; one without (2) is skipped and said once; no switch', { skip }, async () => {
   (bison as any).listRace = { 78: 2 }; // a shared-key read of 78 would be answered by workspace 2 (campaign 607's case)
   const q = await enqueue(db, { kind: 'bounce.check', recordId: 'bounce:all', input: { workspace: 'all' }, dryRun: false, maxAttempts: 3, deadlineMs: 60_000 });
   const j = await settle(cfg({ dryRun: false, liveStages: ['bounce.check'] }), Number(q.job.id));
   assert.equal(j.status, 'succeeded', j.error);
-  assert.deepEqual(j.result.paused.map((p: any) => `${p.teamId}:${p.id}`).sort(), ['2:1', '78:7'], 'each campaign under its own workspace only');
+  assert.deepEqual(j.result.paused.map((p: any) => `${p.teamId}:${p.id}`).sort(), ['78:7'], 'only the workspace with its own key');
   assert.deepEqual(j.result.watch.map((p: any) => `${p.teamId}:${p.id}`), ['78:8']);
   assert.equal(bison.campaigns.find((x) => x.id === 7)!.status, 'paused');
-  assert.equal(bison.keyed.filter((k) => k.startsWith('own:78') && k.includes('switch-workspace')).length, 0, 'no switch call with the own key');
-  assert.deepEqual([...new Set(bison.keyed.filter((k) => k.includes('switch-workspace')).map((k) => k.split(' ')[0]))], ['shared:2'], 'the shared key is switched only to workspace 2');
+  assert.equal(bison.campaigns.find((x) => x.id === 1)!.status, 'active', 'workspace 2 (no own key) is not touched');
+  assert.equal(bison.switches, 0, 'no switch-workspace call at all');
+  assert.deepEqual(bison.keyed.filter((k) => !k.startsWith('own:78 ')), ['shared:2 GET /api/workspaces'], 'the shared key only lists workspaces');
   assert.ok(bison.keyed.includes('own:78 PATCH /api/campaigns/7/pause'));
+  assert.equal(j.result.noKeySkipped, 1);
+  assert.equal(j.result.message.match(/skipped 1 workspace with no own key/g)?.length, 1, j.result.message);
 });
 
 test('a refused own key: the job says which workspace failed; the key is in no error, result or log line', { skip }, async () => {
@@ -139,6 +153,117 @@ test('a refused own key: the job says which workspace failed; the key is in no e
   assert.match(j.result.failed[0], /The Marketing Cartel \(78\).*HTTP 401/);
   const everything = JSON.stringify({ j, steps: (await db.query('SELECT * FROM steps')).rows, events: (await db.query('SELECT * FROM events')).rows }) + said.join('\n');
   assert.ok(!everything.includes(bad), 'the key is nowhere');
+});
+
+// ---------- the Airtable fallback (Alex 2026-12-01): Workspace IDs → "EmailBison API", read at runtime ----------
+const AT_KEY78 = '78|airtableOwnKeyOfTheCartel1111';
+const AT_KEY_NEW = '91|brandNewOnboardedClientKey2222';
+function atTables() {
+  return {
+    [BISON_KEY_TABLE]: {
+      recWS00000000078A: { ID: 78, Name: 'The Marketing Cartel', Status: 'Active', [BISON_KEY_FIELD]: AT_KEY78 },
+      recWS00000000091A: { ID: 91, Name: 'New Client', Status: 'Active', [BISON_KEY_FIELD]: AT_KEY_NEW },
+      recWS00000000044A: { ID: 44, Name: 'Lead Flo', Status: 'Inactive', [BISON_KEY_FIELD]: 'x|inactiveKeyZZZZZZZZZZZ' },
+    },
+  };
+}
+async function withAirtable<T>(tables: any, run: (atUrl: string, reads: string[]) => Promise<T>): Promise<T> {
+  const mem = memAirtable(tables);
+  const reads: string[] = [];
+  const orig = mem.list.bind(mem);
+  mem.list = async (t: string, f: string) => { reads.push(`${t} ${f}`); return orig(t, f); };
+  const srv = await serveAirtable(mem);
+  try { return await run(srv.url, reads); } finally { srv.close(); }
+}
+const atCfg = (atUrl: string, keys: Record<string, string> = { dulcy: bison.key }) => cfg({ emailBisonKeys: keys, airtableApiKey: 'at-token', airtableBaseUrl: atUrl });
+
+test('Airtable fallback: an env key wins (Airtable is not even asked)', async () => {
+  await withAirtable(atTables(), async (atUrl, reads) => {
+    await bisonForTeam(atCfg(atUrl, { dulcy: bison.key, ws78: OWN78 }), 'dulcy', 78).listCampaigns();
+    assert.ok(await loadOwnKey(atCfg(atUrl, { dulcy: bison.key, ws78: OWN78 }), 78));
+    assert.deepEqual(bison.keyed, ['own:78 GET /api/campaigns'], 'the env key was used');
+    assert.equal(reads.length, 0, 'no Airtable read');
+  });
+});
+
+test('Airtable fallback: no env key → that one field of that one Active record, cached; used as the own key; never a switch', async () => {
+  bison.ownKeys = { [AT_KEY78]: 78, [AT_KEY_NEW]: 91 };
+  await withAirtable(atTables(), async (atUrl, reads) => {
+    const c = atCfg(atUrl);
+    const b = bisonForTeam(c, 'dulcy', 78);
+    assert.equal(b.keyMode, 'own');
+    assert.deepEqual((await b.listCampaigns()).map((x) => x.id).sort(), [7, 8]);
+    await bisonForTeam(c, 'dulcy', 78).listCampaigns();
+    assert.equal(reads.length, 1, 'read once, then from memory');
+    assert.match(reads[0], /AND\(\{ID\}=78,\{Status\}='Active'\)/);
+    assert.ok(await loadOwnKey(c, 91), 'a brand-new onboarded client works without bison-keys-sync');
+    assert.ok(!await loadOwnKey(c, 44), 'an inactive record\'s key is not used');
+    assert.ok(!await loadOwnKey(c, 2), 'no record = no key');
+    assert.equal(bison.switches, 0);
+    assert.ok(bison.keyed.every((k) => k.startsWith('own:78 ')), bison.keyed.join(', '));
+  });
+});
+
+test('Airtable fallback: only the key field is asked for (fields[] = EmailBison API), in Workspace IDs', async () => {
+  const seen: string[] = [];
+  const f = (async (u: unknown) => { seen.push(String(u)); return new Response(JSON.stringify({ records: [{ id: 'recX', fields: { [BISON_KEY_FIELD]: 'k|someKeyValue123' } }] }), { status: 200 }); }) as typeof fetch;
+  const at = createAirtableClient({ apiKey: 't', baseId: 'appTEST', baseUrl: 'http://at.invalid', fetchImpl: f });
+  assert.equal(await at.workspaceBisonKey(78), 'k|someKeyValue123');
+  assert.deepEqual(new URL(seen[0]).searchParams.getAll('fields[]'), [BISON_KEY_FIELD]);
+  assert.ok(seen[0].includes(`/${BISON_KEY_TABLE}?`));
+});
+
+test('Airtable fallback: neither key → skipped with the clear message (bounce check), never a switch', { skip }, async () => {
+  bison.ownKeys = { [AT_KEY78]: 78 };
+  await withAirtable(atTables(), async (atUrl) => {
+    const q = await enqueue(db, { kind: 'bounce.check', recordId: 'bounce:all', input: { workspace: 'all' }, dryRun: true, maxAttempts: 1, deadlineMs: 60_000 });
+    const j = await settle(atCfg(atUrl), Number(q.job.id));
+    assert.equal(j.status, 'succeeded', j.error);
+    assert.equal(j.result.workspaces, 1, 'only 78 (its key from Airtable)');
+    assert.match(j.result.message, /skipped 1 workspace with no own key/);
+    assert.equal(bison.switches, 0);
+    await assert.rejects(bisonForTeam(atCfg(atUrl), 'dulcy', 2).listCampaigns(), (e: Error) => e instanceof PermanentError && /^no own EmailBison key for workspace 2 on the server: run bison-keys-sync$/.test(e.message));
+  });
+});
+
+test('Airtable fallback: the key never appears in logs, errors, job results, steps or events', { skip }, async () => {
+  const bad = '78|airtableKeyThatEmailBisonRefuses99';
+  const said: string[] = [];
+  const orig = { log: console.log, error: console.error, warn: console.warn };
+  console.log = (...a: unknown[]) => { said.push(a.map(String).join(' ')); };
+  console.error = console.log; console.warn = console.log;
+  let j: any; let err = '';
+  try {
+    await withAirtable({ [BISON_KEY_TABLE]: { recWS00000000078A: { ID: 78, Name: 'The Marketing Cartel', Status: 'Active', [BISON_KEY_FIELD]: bad } } }, async (atUrl) => {
+      const c = atCfg(atUrl);
+      // EmailBison refuses it and echoes it back: the error carries [key], never the value.
+      const echo = (async () => new Response(JSON.stringify({ message: `Token ${bad} is not valid` }), { status: 422 })) as unknown as typeof fetch;
+      await bisonForTeam(c, 'dulcy', 78, { fetchImpl: echo }).listCampaigns().catch((e) => { err = String(e.message); });
+      const q = await enqueue(db, { kind: 'bounce.check', recordId: 'bounce:all', input: { workspace: 'all' }, dryRun: true, maxAttempts: 1, deadlineMs: 60_000 });
+      j = await settle(c, Number(q.job.id));
+    });
+  } finally {
+    console.log = orig.log; console.error = orig.error; console.warn = orig.warn;
+  }
+  assert.match(err, /\[key\]/);
+  assert.match(j.result.failed[0], /The Marketing Cartel \(78\).*HTTP 401/);
+  const everything = err + JSON.stringify({ j, steps: (await db.query('SELECT * FROM steps')).rows, events: (await db.query('SELECT * FROM events')).rows }) + said.join('\n');
+  assert.ok(!everything.includes(bad), 'the key is nowhere');
+});
+
+test('the block stays everywhere else: no other Airtable read can ask for or receive the "EmailBison API" field', async () => {
+  const asked: string[] = [];
+  const f = (async (u: unknown) => { asked.push(String(u)); return new Response(JSON.stringify({ records: [{ id: 'recWS00000000078A', fields: { ID: 78, Name: 'Cartel', [BISON_KEY_FIELD]: 'leak|keyValue', 'EmailBison API': 'leak|keyValue' } }] }), { status: 200 }); }) as typeof fetch;
+  const at = createAirtableClient({ apiKey: 't', baseId: 'appTEST', baseUrl: 'http://at.invalid', fetchImpl: f });
+  await assert.rejects(at.list(BISON_KEY_TABLE, `{ID}=78`, [BISON_KEY_FIELD]), /never read here/);
+  await assert.rejects(at.list(BISON_KEY_TABLE, `{ID}=78`, ['Name', 'EmailBison API'], 10, { byName: true }), /never read here/);
+  await assert.rejects(at.list(BISON_KEY_TABLE, `{EmailBison API}!=''`, ['Name'], 10, { byName: true }), /never read here/);
+  await assert.rejects(at.get(BISON_KEY_TABLE, 'recWS00000000078A', [BISON_KEY_FIELD]), /never read here/);
+  assert.equal(asked.length, 0, 'refused before any request');
+  // A read that names no fields (Airtable then returns every field) never hands the key back.
+  const rows = await at.list(BISON_KEY_TABLE, `{ID}=78`, []);
+  assert.ok(!JSON.stringify(rows).includes('leak|keyValue'), 'stripped from the answer');
+  assert.equal(rows[0].fields.Name, 'Cartel');
 });
 
 // ---------- bison-keys-sync ----------

@@ -6,7 +6,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { runOnce } from '../src/worker.js';
 import { decisionsTick, decisionMessage } from '../src/decisions/loop.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -33,7 +33,7 @@ const slack = {
 let botReacts: string[];
 
 function cfg(over: Partial<Config> = {}): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, dryRun: true, liveStages: [], airtableApiKey: undefined, slackDecisionsOn: true, ...over };
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, dryRun: true, liveStages: [], airtableApiKey: undefined, slackDecisionsOn: true, ...over };
 }
 async function settle(conf: Config) { for (let i = 0; i < 10; i++) await runOnce(db, conf); }
 const reply = (over: Record<string, unknown> = {}) => ({
