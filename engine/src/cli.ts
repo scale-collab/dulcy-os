@@ -43,6 +43,8 @@
 //       Cancel a job that is waiting to run (queued or retrying). A running job is not touched.
 //   job <id>
 //       Show a job's status and summary (counts and comparison; no lead rows).
+//   job-resume <id>
+//       Queue a failed or needs-review job again (one more attempt); steps it finished are skipped.
 //   xero-connect ["<address from the browser bar>"]
 //       One-time Xero login for Ledger. Without an address: prints the link to open. Click Allow;
 //       the browser lands on a localhost page that fails to load (expected). Copy that whole
@@ -101,7 +103,7 @@
 import { loadConfig } from './config.js';
 import { bookSlot, calendarStatus, openTimes } from './agents/calendar.js';
 import { createPool, migrate } from './db/pool.js';
-import { enqueue, getJob } from './queue.js';
+import { enqueue, getJob, resume } from './queue.js';
 import { STAGES } from './stages/index.js';
 
 /** Ask for a secret on the terminal without echoing it. */
@@ -370,6 +372,17 @@ async function main() {
     } else if (cmd === 'cancel') {
       const r = await db.query(`UPDATE jobs SET status='cancelled', lease_owner=NULL, lease_until=NULL, updated_at=now() WHERE id=$1 AND status='queued' RETURNING id`, [Number(args[0])]);
       console.log(r.rowCount ? `job ${args[0]} cancelled` : `job ${args[0]} was not waiting to run (running or already finished); nothing changed`);
+    } else if (cmd === 'job-resume') {
+      // The same job runs again from its saved steps (finished steps are skipped). Only failed or needs-review jobs.
+      const id = Number(args[0]); if (!(id > 0)) throw new Error('usage: job-resume <job id>');
+      const j = await resume(db, id);
+      if (j) console.log(`job ${id} queued again (${j.kind} ${j.record_id}); finished steps will be skipped`);
+      else {
+        const cur = await getJob(db, id);
+        console.log(!cur ? `job ${id} not found; nothing changed`
+          : !['failed', 'needs_review'].includes(cur.job.status) ? `job ${id} is ${cur.job.status}, not failed or needs review; nothing changed`
+          : `job ${id} not resumed: another ${cur.job.kind} job for ${cur.job.record_id} is queued or running; nothing changed`);
+      }
     } else if (cmd === 'job') {
       const j = await getJob(db, Number(args[0]));
       if (!j) throw new Error('job not found');
@@ -724,7 +737,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

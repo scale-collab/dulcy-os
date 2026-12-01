@@ -136,6 +136,38 @@ export async function fail(db: Db, job: Job, error: string, opts: { retryable: b
 }
 
 /**
+ * Resume a failed (or needs-review) job by hand: the SAME job goes back in the queue, so every step it
+ * already finished is skipped (context.ts step()). It gets one more attempt from now; a time limit, if
+ * set, is given its full length again from now (never shortened). Refused (null) when the job is not
+ * failed/needs_review, or another job of the same kind and record is queued or running (the
+ * one-active-job index). A pending paid-call receipt still goes to review on the next run: resuming
+ * never pays twice. HQ task #374 (Riley 2026-12-01).
+ */
+export async function resume(db: Db, jobId: number): Promise<Job | null> {
+  try {
+    const r = await db.query<Job>(
+      `UPDATE jobs j SET status='queued', max_attempts = j.attempts + 1, run_after = now(),
+              lease_owner = NULL, lease_until = NULL,
+              deadline_at = CASE WHEN j.deadline_at IS NULL THEN NULL
+                                 ELSE GREATEST(j.deadline_at, now() + (j.deadline_at - j.created_at)) END,
+              updated_at = now()
+       WHERE j.id = $1 AND j.status IN ('failed','needs_review')
+         AND NOT EXISTS (SELECT 1 FROM jobs o WHERE o.kind = j.kind AND o.record_id = j.record_id
+                         AND o.id <> j.id AND o.status IN ('queued','running'))
+       RETURNING j.*`,
+      [jobId],
+    );
+    const job = r.rows[0] ?? null;
+    if (job) wake();
+    return job;
+  } catch (err: unknown) {
+    // Another job for the same record was queued at the same moment: the unique index refused this one.
+    if ((err as { code?: string }).code === '23505') return null;
+    throw err;
+  }
+}
+
+/**
  * Put a running job back in the queue to run again later (it is waiting, not failing).
  * The attempt it used is given back, so waiting never exhausts max_attempts.
  */
