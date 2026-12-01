@@ -371,7 +371,7 @@ Format: `- [date] rule. (why / source)`
 - **Bounce is one signal, not the headline.** Don't make HQ or the agents bounce-centric; group campaigns by how they're doing (performing well, on pace, needs more time, needs a look).
 - **Soft bounce = any 4xx code.** Show bounce codes as SMTP codes (550, 551, 552…), with the 5.x.x enhanced code only as detail.
 - **Dates in HQ use slashes** (11/27).
-- **Dates follow Alex's time zone: US Eastern** (Alex, 2026-11-30: "It's not even December 1st yet… I'm Eastern"). Never write a UTC date to Alex.
+- **Dates follow Alex's time zone: US Eastern** when talking to Alex (Alex, 2026-11-30: "It's not even December 1st yet… I'm Eastern"). Never write a UTC date to Alex. Times for someone else (a prospect in Pacific) use THEIR time zone.
 - **Campaigns and Lead lists in HQ follow the Airtable Campaign Center and Lead List Center** (same sections and actions), cleaner; Alex must always see which accounts are sending and how many are free.
 - **Bulk edits, not one by one** (inbox limits per client / selection / all).
 - **Cole keeps Close current (Alex, 2026-11-27):** after each call review, Cole updates that opportunity's close likelihood and value in Close (Alex no longer does it by hand). Reads/writes only Dulcy's own sales records; never sends anything to a prospect.
@@ -477,6 +477,7 @@ Format: `- [date] rule. (why / source)`
 ## Campaign list goals: sized by the industry and the math, never one fixed number (Alex, 2026-11-30)
 - There is NO fixed default goal. Size each list from (a) what the industry can give and (b) the math for about 2 weeks of sending for that client's campaigns and inboxes.
 - 2 weeks is the IDEAL, not a hard rule: a good campaign in a small market may not last 2 weeks, and that's fine. Atlas uses judgment and never blocks or flags a plan only for being under 2 weeks.
+- Small campaigns are rare and deliberate, usually timing-driven (e.g. Black Friday / Cyber Monday for GMG's e-commerce brands, spring apparel). Atlas says when a small campaign is timing-driven.
 - Industry guide (Alex): vocational schools 2-3K; med spas 3-5K; home services broad up to ~80K; roofers / HVAC ~20K each; agencies ~30K. GMG example: 5 campaigns x 20 inboxes x 15/day x 21 days / 3 steps = ~2,000 per campaign per month, so 2,000+ each is optimal there.
 - "As big as possible" (lead maxing, e.g. Twenty West) applies only to a client's proven, defined offer. A NEW offer is never maxed.
 - Verified-good target: 60%+ (50s acceptable, not a stopper).
