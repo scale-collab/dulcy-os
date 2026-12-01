@@ -82,7 +82,14 @@ export interface Decision {
   feedback?: DecisionFeedback[];
   /** Talk about a card in chat (2026-11-30, owner only): the newest "Agreed:" line and the chat it came from. */
   agreed?: DecisionAgreed | null;
+  /** Auto-approve (2026-11-30, owner only): why this card still waits although its agent's auto-approve is on. */
+  autoHold?: string;
 }
+/** An agent's auto-approve toggle (owner only, 2026-11-30). label: "until Tue 6 pm" / "until you turn it off" / "" when off. */
+export interface AutoApproveState { agent: string; on: boolean; until: string | null; setBy: string; setAt: string; label: string; banner?: string }
+export interface AutoApproveChange { on: boolean; until: string | null; by: string; note: string; at: string }
+/** A card the toggle approved (decided by "Auto-approve (Alex)"). */
+export interface AutoApprovedCard { id: string; agent: string; title: string; client: string; action: string; taskId: number | null; at: string }
 export interface DecisionAgreed { text: string; at: string; agent: string; threadId: number | null; versions: number }
 /** GET /chat/cards/<rec> (owner only): a Decision card as the chat shows it, with its Agreed line. */
 export interface ChatCardView {
@@ -128,6 +135,8 @@ export interface AgentWork { open: number; inProgress: number; waitingAlex: numb
 export interface AgentCard {
   name: string; role: string; does: string; reportsTo: string; manages: string[]; status?: TeamLine; waiting: number; openTasks: number; lastOk: string | null; lastFail: string | null;
   work?: AgentWork;
+  /** Owner only: the agent's auto-approve toggle. */
+  autoApprove?: AutoApproveState | null;
 }
 export type AgentTaskStatus = 'open' | 'in_progress' | 'waiting_alex' | 'done';
 /** New-client onboarding (Atlas, 2026-11-29): the checklist on a client's page. Prices only for the owner. */
@@ -624,14 +633,15 @@ export type SalesDetail4a = Omit<SalesDetail, 'deal' | 'links' | 'tasks'> & {
 export type SalesDealType = 'retainer' | 'per_call';
 export interface SalesContractDraft {
   dealType: SalesDealType; monthly: number | null; perCall: number | null; initialFee: number | null; startDate: string;
-  signerName: string; signerEmail: string; signerPhone: string; legalName: string; company: string; address: string;
+  /** signerName = the person signing; legalName = the company's legal name on the contract. No phone (2026-11-30). */
+  signerName: string; signerEmail: string; legalName: string; company: string; address: string;
   serviceKey: string; termKey: string; scopeKeys: string[]; clientRespondsToLeads: boolean;
   service: string; scope: string; term: string; specialTerms: string;
   channels: { linkedin: boolean; aiCaller: boolean; directMail: boolean };
 }
 export interface SalesSavedDraft { id: number; dealId: string; status: 'saved' | 'creating' | 'created' | 'failed'; input: SalesContractDraft; contractsRec: string; error: string; by: string; created: string; updated: string }
 export interface SalesContractOptions {
-  services: { key: string; label: string }[]; terms: { key: string; label: string; type: SalesDealType; text: string }[];
+  services: { key: string; label: string }[]; terms: { key: string; label: string; text: string }[];
   scope: { key: string; label: string; type: SalesDealType }[]; clientRespondsClause: string;
 }
 export interface SalesContractForm {

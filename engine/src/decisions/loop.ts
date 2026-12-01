@@ -64,7 +64,7 @@ export function wantReactions(ts: string): void { if (ts) priority.add(ts); }
  * opts.reactions: 'all' (default; the old poll and the backup sweep) reads reactions on Waiting rows by age;
  * 'priority' (an instant kick once Slack Events are on) reads only the messages Slack said were reacted on.
  */
-export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient, 'list' | 'update'>, slack: Pick<SlackClient, 'post' | 'reactions' | 'react'>, opts: { reactions?: 'all' | 'priority' } = {}): Promise<{ posted: number; decided: number; started: number; finished: number }> {
+export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient, 'list' | 'update'> & Partial<Pick<AirtableClient, 'get'>>, slack: Pick<SlackClient, 'post' | 'reactions' | 'react'>, opts: { reactions?: 'all' | 'priority' } = {}): Promise<{ posted: number; decided: number; started: number; finished: number }> {
   let posted = 0, decided = 0, started = 0, finished = 0;
   const now = () => new Date().toISOString();
 
@@ -82,6 +82,16 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
       try { await slack.react(m.channel, m.ts, name); } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'could not pre-add reaction (add reactions:write to the Slack app)', err: String(e) })); break; }
     }
     posted++;
+  }
+
+  // 1b. Auto-approve (Alex 2026-11-30): an agent with its HQ toggle on gets its new Waiting cards approved, the same
+  // path as Approve in HQ (decided by "Auto-approve (Alex)"); purchases, payments and deletes still wait. Step 3 below
+  // then starts the approved actions in this same tick. A failure here never stops the loop.
+  if (at.get) {
+    try {
+      const { autoApproveTick } = await import('../hq/autoApprove.js');
+      decided += (await autoApproveTick(db, cfg, at as Pick<AirtableClient, 'list' | 'update' | 'get'>)).approved;
+    } catch (e) { console.error(JSON.stringify({ level: 'error', message: 'auto-approve failed', err: String((e as Error).message ?? e).slice(0, 300) })); }
   }
 
   // 2. Read reactions on Waiting rows. ❌ wins if an approver put both.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type Client, type Decision, type DecisionFeedback, type Pile, type User } from '../api';
+import { api, type AutoApprovedCard, type AutoApproveState, type Client, type Decision, type DecisionFeedback, type Pile, type User } from '../api';
+import { AutoApproveBanner, AutoApprovedList } from './autoApprove';
 import { ClientPicker, rememberedClient, type ClientOption } from '../clientPicker';
 import { findPlaceholders } from '../placeholders';
 import { Avatar, BackLink, Button, Card, clientKey, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Kbd, Label, Marked, PageSkeleton, PageTitle, Pill, Progress, setCount, showToast, timeAgo } from '../ui';
@@ -42,7 +43,7 @@ function changesExample(agent?: string): string {
 }
 
 export default function Decisions({ user: _user, pile, client }: { user: User; pile?: string; client?: string }) {
-  const [data, setData] = useState<{ piles: Record<string, Decision[]>; order: Pile[] } | null>(null);
+  const [data, setData] = useState<{ piles: Record<string, Decision[]>; order: Pile[]; autoApprove?: AutoApproveState[]; autoApproved?: AutoApprovedCard[] } | null>(null);
   const [error, setError] = useState('');
   // handled = decided in this deck (for the progress bar); later = put off, in the order they went to the back.
   const [handled, setHandled] = useState<string[]>([]);
@@ -52,7 +53,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const [stats, setStats] = useState({ approved: 0, rejected: 0, skipped: 0, changes: 0 });
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [pick, setPick] = useState(() => rememberedClient('decisions', client));
-  const load = useCallback(() => { setError(''); api<{ piles: Record<string, Decision[]>; order: Pile[] }>('/decisions').then((x) => { setData(x); setDecided([]); }).catch((e) => setError(e.message)); }, []);
+  const load = useCallback(() => { setError(''); api<{ piles: Record<string, Decision[]>; order: Pile[]; autoApprove?: AutoApproveState[]; autoApproved?: AutoApprovedCard[] }>('/decisions').then((x) => { setData(x); setDecided([]); }).catch((e) => setError(e.message)); }, []);
   useEffect(load, [load]);
   useEffect(() => { setHandled([]); setLater([]); setCursor(0); setStats({ approved: 0, rejected: 0, skipped: 0, changes: 0 }); }, [pile, client]);
   // The client dropdown: active clients only (the Clients API answers active ones).
@@ -93,6 +94,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
       <div>
         <PageTitle title="Decisions" kicker={shown.length ? `${shown.length} waiting on you` : 'Nothing waiting'}
           right={shown.length > 0 && <Button tone="accent" icon="play" onClick={() => go(`decisions/all${pick ? `/${pick}` : ''}`)}>Go through all {shown.length}</Button>} />
+        <AutoApproveBanner on={data.autoApprove ?? []} />
         {clients.length > 0 && <div className="mb-4">{picker(setPick, pick)}</div>}
         {focus === null && <Card className="mb-4"><p className="text-sm text-muted">That decision is not waiting any more: it was decided or removed.</p></Card>}
         {!shown.length && <Card className="mb-6"><Empty icon="check" tone="good" title="All clear" sub={pick ? 'No decisions waiting for this client.' : 'No decisions waiting on you. New cards land here when an agent needs your OK.'} /></Card>}
@@ -117,6 +119,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
             return n ? <Card key={p.key} onClick={() => go(`decisions/${p.key}${pick ? `/${pick}` : ''}`)} label={`${p.key}: ${n} waiting`}>{body}</Card> : <Card key={p.key} className="opacity-70">{body}</Card>;
           })}
         </div>
+        <AutoApprovedList cards={data.autoApproved ?? []} />
       </div>
     );
   }
@@ -336,6 +339,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
 
         <div className="px-5 pb-6 pt-5 sm:px-6">
           <h2 className="text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{d.title}</h2>
+          {d.autoHold && <div className="mt-2 flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-fg-2" data-testid="auto-hold"><Icon name="alert" size={15} className="mt-0.5 shrink-0 text-warn" /><span className="min-w-0 break-words">{d.autoHold}</span></div>}
 
           {d.isReply ? (
             <>

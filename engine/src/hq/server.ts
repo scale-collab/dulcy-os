@@ -17,7 +17,8 @@ import { taskWaitsSoon, tasksForDecision } from './taskWaits.js';
 import { recentFires } from '../agents/fire.js';
 import { hqNotifyPrefs, portalNotifyPrefs } from './clientNotifyRoutes.js';
 import { getPrefs } from './clientNotifyPrefs.js';
-import { cachedPendingDecisions, decide, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
+import { cachedPendingDecisions, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
+import { activeAutoApprove, approveCard, autoApproveLog, autoApproveStates, autoApprovedSince, bannerText, setAutoApprove, waitLine } from './autoApprove.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
 import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.js';
 // Email drafts from chat (only Alex's tap sends) and Alex's Gmail connection (2026-11-30).
@@ -701,8 +702,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const { livePlanCards } = await import('../agents/campaignPlan.js');
         const cards = await withFeedback(db, await livePlanCards(db, await pendingDecisions(needAt()), cfg));
         // Talk about a card in chat (2026-11-30): "Agreed in chat: …" on the card, owner only.
-        const piles = groupByPile(owner ? await withAgreed(db, cards) : cards, owner);
-        json(res, 200, { piles, order: pilesFor(owner) });
+        // Auto-approve (2026-11-30, owner only): the banner, the "Auto-approved" list (last 24 h) and, on a waiting card of an
+        // agent with it on, the line saying why it still waits.
+        const auto = owner ? await activeAutoApprove(db).catch(() => []) : [];
+        const shown = owner ? (await withAgreed(db, cards)).map((c) => { const w = waitLine(c, auto); return w ? { ...c, autoHold: w } : c; }) : cards;
+        const piles = groupByPile(shown, owner);
+        const autoApproved = owner ? await autoApprovedSince(db, new Date(Date.now() - 86_400_000)).catch(() => []) : [];
+        json(res, 200, { piles, order: pilesFor(owner), ...(owner ? { autoApprove: auto.map((a) => ({ ...a, banner: bannerText(a) })), autoApproved } : {}) });
         return true;
       }
       // Request changes (round 6): Alex's notes go back to the agent that made the card (decisionFeedback.ts).
@@ -717,18 +723,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (m && req.method === 'POST') {
         const b = await readJson(req);
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
-        const r = await decide(needAt(), m[1], b.verdict, user.name, { canSeeMoney: owner, editedText: typeof b.text === 'string' ? b.text : undefined });
-        let task: unknown;
-        // A card the task sync made for existing tasks (2026-11-30): those tasks move on (taskWaits.ts), no second task.
-        const linked = !r.error && r.todo ? await tasksForDecision(db, m[1]) : [];
-        if (!r.error && r.todo && !linked.length) {
-          // The Agreed line from chat (and that chat as background) goes first; none = exactly as before (cardChat.ts).
-          const h = await chatHandoff(db, m[1]);
-          task = (await fixIt(db, user, r.todo, { cfg, how: 'approved', fireKey: `decision:${m[1]}`, ...(h ? { handoff: handoffText(h) } : {}) })).task; // approve = the agent does it
-          // Link the task to its card so it closes when the agent marks the card Done (Alex 2026-11-30).
-          const tid = (task as { id?: number } | undefined)?.id;
-          if (tid) await db.query(`UPDATE hq_agent_tasks SET decision_rec=$2 WHERE id=$1 AND decision_rec IS NULL`, [tid, m[1]]).catch(() => undefined);
-        }
+        // The same path auto-approve uses (autoApprove.ts approveCard): decide() + the "go do it" task for a card that runs nothing.
+        const r = await approveCard({ db, cfg, at: needAt() }, m[1], b.verdict, user, { canSeeMoney: owner, editedText: typeof b.text === 'string' ? b.text : undefined });
+        const task = r.task;
         json(res, r.status, r.error ? { error: r.error, ...(r.placeholders ? { placeholders: r.placeholders } : {}) } : { ok: true, status: r.result, ...(task ? { task } : {}) });
         if (!r.error) await hqInstant(db, cfg, 'decision'); // the approved action starts now, not on the next poll
         if (!r.error) taskWaitsSoon(db, cfg, at ?? null); // the tasks waiting on this card move on now
@@ -1355,6 +1352,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, { agents, work: agents.map((a) => ({ agent: a.name, ...a.work })) });
         return true;
       }
+      // Auto-approve toggle (Alex 2026-11-30): owner only; members never see it. Body { on, until? }. Every change is logged.
+      m = p.match(/^\/hq\/api\/agents\/([A-Za-z]+)\/auto-approve$/);
+      if (m && req.method === 'POST') {
+        if (!owner) { json(res, 403, { error: 'owner only' }); return true; }
+        const r = await setAutoApprove(db, m[1], await readJson(req, 2_000), user.name);
+        json(res, r.status, r.error ? { error: r.error } : { ok: true, state: r.state });
+        if (!r.error) { publish(['team', 'decisions']); if (r.state?.on) await hqInstant(db, cfg, 'decision'); }
+        return true;
+      }
       m = p.match(/^\/hq\/api\/agents\/([A-Za-z]+)$/);
       if (m && req.method === 'GET') {
         const a = agentByName(m[1]);
@@ -1641,7 +1647,7 @@ function needExtras(db: Db, at: HqAirtable | undefined, cfg: Config): NeedExtras
 
 async function agentCards(db: Db, at: HqAirtable | undefined, user: HqUser) {
   const visible = AGENT_NAMES.filter((a) => canTalkTo(user, a));
-  const [decisions, health, tasks] = await Promise.all([at ? pendingDecisions(at).catch(() => []) : Promise.resolve([]), jobHealth(db), agentTasks(db)]);
+  const [decisions, health, tasks, auto] = await Promise.all([at ? pendingDecisions(at).catch(() => []) : Promise.resolve([]), jobHealth(db), agentTasks(db), user.role === 'owner' ? autoApproveStates(db).catch(() => null) : Promise.resolve(null)]);
   const check = teamCheck(health, decisions, Date.now(), visible);
   const work = workSummary(tasks, visible);
   return visible.map((a) => {
@@ -1650,6 +1656,8 @@ async function agentCards(db: Db, at: HqAirtable | undefined, user: HqUser) {
       ...AGENTS[a], status: check.find((c) => c.agent === a), waiting: decisions.filter((d) => d.agent === a).length,
       openTasks: w.open, lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null,
       work: { open: w.open, inProgress: w.inProgress, waitingAlex: w.waitingAlex, overdue: w.overdue, stalled: w.stalled },
+      // Owner only: the agent's auto-approve toggle (members never get it).
+      ...(auto ? { autoApprove: auto.find((x) => x.agent === a) ?? null } : {}),
     };
   });
 }
@@ -1672,5 +1680,7 @@ async function agentDetail(db: Db, cfg: Config, at: HqAirtable | undefined, user
   // The Airtable PM alerts this agent handles (Alex 2026-11-30: "PM alert tasks go to the agent, not Alex"): the
   // n8n alert tasks (bounce, 60% review, reply rate, new campaign…), copies as one row; owner only (Remove = Done).
   const alerts = at && user.role === 'owner' ? await openTaskRows(at).then((all) => agentAlerts(all, a)).catch(() => undefined) : undefined;
-  return { agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}), ...(watches ? { watches } : {}), ...(alerts ? { alerts, alertsUrl: TASKS_URL } : {}) };
+  // Auto-approve toggle (2026-11-30), owner only: its state and the last changes.
+  const autoApprove = user.role === 'owner' ? await Promise.all([autoApproveStates(db), autoApproveLog(db, a, 5)]).then(([st, log]) => ({ ...st.find((x) => x.agent === a)!, log })).catch(() => undefined) : undefined;
+  return { ...(autoApprove ? { autoApprove } : {}), agent: AGENTS[a], status: teamCheck(health, decisions, Date.now(), [a])[0], lastOk: health.get(a)?.lastOk ?? null, lastFail: health.get(a)?.lastFail ?? null, runs, decisions, activity, tasks, work: workSummary(tasks, [a])[0], reports: recent, starts, ...(rileyWatch ? { rileyWatch } : {}), ...(watches ? { watches } : {}), ...(alerts ? { alerts, alertsUrl: TASKS_URL } : {}) };
 }
