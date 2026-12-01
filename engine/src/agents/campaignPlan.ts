@@ -664,8 +664,13 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     const clients = await at.list(WORKSPACES, `AND({Status}='Active',FIND('Paying',{Client Type}))`, ['Name', 'Created'], 200, { byName: true });
     newClients = clients.filter((w) => !all.some((c) => c.client === w.id)).map((w) => ({ ws: w.id, client: val(w.fields.Name) }));
     const candidates: { key: string; ws: string; client: string }[] = [];
+    // A Direct + Generic pair is ONE audience (Alex 2026-11-30): one plan per pair, never two.
+    const pairBase = (n: string) => n.replace(/\s*[-–]\s*(?:Direct|Generic)(?: Emails)?\s*$/i, '').trim().toLowerCase();
+    const basesTaken = new Set(all.filter((c) => seen.has(`next:${c.id}`)).map((c) => `${c.client}|${pairBase(c.name)}`));
     for (const c of all.filter((x) => /active/i.test(x.status) && x.progress >= 0.6 && x.progress < 1)) {
-      const cl = clients.find((w) => w.id === c.client); if (cl) candidates.push({ key: `next:${c.id}`, ws: c.client, client: val(cl.fields.Name) });
+      const base = `${c.client}|${pairBase(c.name)}`;
+      if (basesTaken.has(base)) continue;
+      const cl = clients.find((w) => w.id === c.client); if (cl) { candidates.push({ key: `next:${c.id}`, ws: c.client, client: val(cl.fields.Name) }); basesTaken.add(base); }
     }
     // New-client onboarding (Alex 2026-11-29): the first campaign waits for the onboarding call info (form + call),
     // and a client Atlas onboards starts here once both are in, even before its Client Type says Paying.

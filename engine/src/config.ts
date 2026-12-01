@@ -671,7 +671,7 @@ export function loadConfig(env = process.env): Config {
     atlasCampaignsOn: (env.ATLAS_CAMPAIGNS || 'off').toLowerCase() === 'on',
     atlasOnboardingOn: (env.ATLAS_ONBOARDING || 'off').toLowerCase() === 'on',
     campaignPipelineEveryMin: num('CAMPAIGN_PIPELINE_EVERY_MIN', 5, env),
-    campaignPlansMaxOpen: num('CAMPAIGN_PLANS_MAX_OPEN', 2, env),
+    campaignPlansMaxOpen: num('CAMPAIGN_PLANS_MAX_OPEN', 8, env), // Alex 2026-11-30: every client's campaigns past 60% get a plan (was 2 across all clients)
     plansPerClientMax: num('PLANS_PER_CLIENT_MAX', 5, env),
     atlasHour: num('ATLAS_HOUR', 9, env),
     atlasChannel: (env.ATLAS_CHANNEL || env.ADA_CHANNEL || 'U070Z26377C').trim(),
