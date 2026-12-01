@@ -210,6 +210,10 @@ export interface Config {
   rileyN8nWatchMin: number;
   /** Cole tells Alex in HQ chat about new incoming Close emails / SMS / calls on open deals (COLE_INBOUND, default on with CLOSE_API_KEY). */
   coleInboundOn: boolean;
+  /** Cole's no-show watch (2026-12-01, hq/noShowWatch.ts), every 15 minutes; COLE_NOSHOW=off stops it. */
+  coleNoShowOn: boolean;
+  /** The Close sender for the No Show sequence (CLOSE_NOSHOW_SENDER_ACCOUNT_ID / _EMAIL / _NAME); unset = the sequence's newest enrollment's sender. */
+  closeNoShowSender?: { accountId: string; email: string; name: string };
   /** ... with a suggested reply draft from the chat model (COLE_INBOUND_DRAFTS, default on; at most 5 a run, 30 a day). */
   coleInboundDraftsOn: boolean;
   /**
@@ -686,6 +690,8 @@ export function loadConfig(env = process.env): Config {
     rileyEveryMin: num('RILEY_EVERY_MIN', 15, env),
     rileyN8nWatchMin: num('RILEY_N8N_WATCH_MIN', 15, env),
     coleInboundOn: (env.COLE_INBOUND || 'on').toLowerCase() !== 'off',
+    coleNoShowOn: (env.COLE_NOSHOW || 'on').toLowerCase() !== 'off',
+    closeNoShowSender: env.CLOSE_NOSHOW_SENDER_ACCOUNT_ID && env.CLOSE_NOSHOW_SENDER_EMAIL ? { accountId: env.CLOSE_NOSHOW_SENDER_ACCOUNT_ID, email: env.CLOSE_NOSHOW_SENDER_EMAIL, name: env.CLOSE_NOSHOW_SENDER_NAME || '' } : undefined,
     coleInboundDraftsOn: (env.COLE_INBOUND_DRAFTS || 'on').toLowerCase() !== 'off',
     coleGmailOn: (env.COLE_GMAIL || 'on').trim().toLowerCase() !== 'off',
     coleGmailEveryMin: Math.max(1, num('COLE_GMAIL_EVERY_MIN', 2, env)),

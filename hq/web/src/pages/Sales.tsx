@@ -114,7 +114,7 @@ function SalesHome({ view, days }: { view: View; days: 30 | 90 }) {
         </div>
       )}
       {(view === "action" || view === "numbers") && <p className="mt-5 text-xs text-muted">
-        From Airtable sales records{d.xeroConnected ? ', Xero' : ''} and Cole's call reviews, read {timeAgo(d.readAt) || 'just now'}. Show rate = past calls that showed (canceled left out); close rate = shows that signed.
+        From Airtable sales records{d.xeroConnected ? ', Xero' : ''} and Cole's call reviews, read {timeAgo(d.readAt) || 'just now'}. Qualified = scheduled calls minus canceled / unqualified; show rate = past qualified calls that showed (Cole's no-shows count); pitched = shows with Offer Made? (or a contract sent); close rate = shows that signed.
         Not signed = sent {d.limits.unsignedDays}+ days ago.
       </p>}
     </div>
@@ -129,7 +129,10 @@ function KeyNumbers({ now, last, onNumbers }: { now: SalesMonth; last: SalesMont
   const prev = last.label.slice(0, 3);
   const tiles: { label: string; v: string; unit?: string; up: number | null; sub: string }[] = [
     { label: 'Meetings booked', v: String(now.booked), up: now.booked - last.booked, sub: `${prev}: ${last.booked}` },
+    // 2026-12-01 (Alex's funnel: scheduled → qualified → show → pitched → close): same bubbles; no data = "—".
+    ...(now.qualifiedRate ? [{ label: 'Qualified', v: p(now.qualifiedRate), up: diff(now.qualifiedRate, last.qualifiedRate), sub: `${now.qualifiedRate.n} of ${now.qualifiedRate.of} not canceled / unqualified · ${prev}: ${p(last.qualifiedRate)}` }] : []),
     { label: 'Show rate', v: p(now.showRate), up: diff(now.showRate, last.showRate), sub: `${now.showRate ? `${now.showRate.n} of ${now.showRate.of} calls` : ''} · ${prev}: ${p(last.showRate)}` },
+    ...(now.qualifiedRate ? [{ label: 'Pitched', v: now.pitchRate ? p(now.pitchRate) : '—', up: now.pitchRate ? diff(now.pitchRate, last.pitchRate ?? undefined) : null, sub: now.pitchRate ? `${now.pitchRate.n} of ${now.pitchRate.of} shows got the offer · ${prev}: ${last.pitchRate ? p(last.pitchRate) : '—'}` : 'No data: Offer Made? is not filled in Sales Data' }] : []),
     { label: 'Close rate', v: p(now.closeRate), up: diff(now.closeRate, last.closeRate), sub: `${now.closeRate ? `${now.closeRate.n} of ${now.closeRate.of} shows signed` : ''} · ${prev}: ${p(last.closeRate)}` },
     ...(now.mrr !== undefined ? [{ label: 'Revenue signed', v: usd(now.mrr), unit: '/mo', up: (now.mrr ?? 0) - (last.mrr ?? 0), sub: `${now.closed} signed${now.mrrUnknown ? ` (${now.mrrUnknown} with no amount)` : ''} · ${prev}: ${usd(last.mrr)}` }] : []),
   ];
@@ -140,7 +143,7 @@ function KeyNumbers({ now, last, onNumbers }: { now: SalesMonth; last: SalesMont
         {/* QA 11/28: on the Numbers view this link pointed at the page already open (a button that did nothing). */}
         {!onNumbers && <button onClick={() => go('sales/numbers')} className="inline-flex min-h-8 items-center gap-1 text-xs font-semibold text-accent-ink hover:underline">All numbers<Icon name="chevronRight" size={13} /></button>}
       </div>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className={cx('grid grid-cols-2 gap-3', tiles.length > 4 ? 'sm:grid-cols-3' : 'lg:grid-cols-4')}>
         {tiles.map((t) => (
           <div key={t.label} className="min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card">
             <div className="text-xs font-medium text-muted max-sm:leading-snug sm:truncate">{t.label}</div>

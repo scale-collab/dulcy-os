@@ -1665,3 +1665,29 @@ CREATE TABLE IF NOT EXISTS list_actuals (
 );
 CREATE INDEX IF NOT EXISTS list_actuals_ws ON list_actuals (ws_rec);
 CREATE INDEX IF NOT EXISTS list_actuals_audience ON list_actuals (audience);
+-- Warm-up off for bounces (2026-12-01): n8n turns EmailBison warm-up back on 24 h after a bounce pause; the old
+-- "Verify Resumed Warm Up" task checked it did. One row per inbox seen with warm-up off for bounces, from when HQ first
+-- saw it (known=false: it was already off when tracking began, age unknown). Row '*' = when tracking began.
+-- hq/warmupWatch.ts recordBounceOff; 48 h+ = a red flag (push) and one Atlas task.
+CREATE TABLE IF NOT EXISTS hq_warmup_bounce_off (
+  account_rec  TEXT PRIMARY KEY,
+  first_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  known        BOOLEAN NOT NULL DEFAULT true
+);
+-- Cole's no-show watch (2026-12-01, hq/noShowWatch.ts): one row per Sales Data call it settled. state: held (Fathom
+-- recording found; Call Held? written by us or already by Make), asked (No-show card waiting for Alex), skipped (already
+-- in the Close No Show sequence), started (cole.noshow running), done (Close set to No Show + sequence started).
+-- The receipt that makes cole.noshow run once per call.
+CREATE TABLE IF NOT EXISTS cole_noshows (
+  sales_rec     TEXT PRIMARY KEY,
+  name          TEXT NOT NULL DEFAULT '',
+  email         TEXT NOT NULL DEFAULT '',
+  call_date     DATE,
+  state         TEXT NOT NULL,
+  decision_rec  TEXT,
+  lead_id       TEXT,
+  note          TEXT NOT NULL DEFAULT '',
+  job_id        BIGINT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

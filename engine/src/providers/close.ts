@@ -8,6 +8,9 @@
 // status set to a Won status of its own pipeline (status_id only). Callers: the signed-contract step of
 // sales.won_sync and the owner-confirmed catch-up (hq/signedWon.ts). Nothing else is ever written (no lead,
 // contact, email, SMS, task, value or other status change).
+// 2026-12-01 (Cole's no-show watch; only the cole.noshow job, on Alex's ✅): setOpportunityStatus (one opportunity to
+// its pipeline's "No Show" status) and createSequenceSubscription (one contact into the No Show sequence).
+// updateOpportunity stays limited to confidence / value / value period.
 // hooks connect (2026-11-28): closeWebhooks() lists the account's webhook subscriptions and creates / deletes
 // the engine's OWN one (its URL is the engine's /hooks/close); it never touches another subscription.
 import { PermanentError, RetryableError } from '../errors.js';
@@ -74,6 +77,21 @@ export interface CloseClient {
    * (POST activity/email/, status "outbox"). Close files every email on a lead: the caller passes one fixed lead.
    */
   sendEmail(e: { leadId: string; sender: string; to: string; subject: string; text: string }): Promise<{ id: string }>;
+  /** Cole's no-show watch (2026-12-01): the lead and contact that have exactly this email (read only; null = none). */
+  findContact?(email: string): Promise<{ leadId: string; contactId: string; name: string } | null>;
+  /** Sequence subscriptions of one lead, or of one sequence (newest first; read only). */
+  sequenceSubscriptions?(q: { leadId?: string; sequenceId?: string; limit?: number }): Promise<CloseSequenceSub[]>;
+  /** WRITE (2026-12-01, cole.noshow only): enroll one contact in one sequence (POST sequence_subscription/). */
+  createSequenceSubscription?(s: { sequenceId: string; contactId: string; contactEmail: string; senderAccountId: string; senderName: string; senderEmail: string }): Promise<CloseSequenceSub>;
+  /** WRITE (2026-12-01, cole.noshow only): one opportunity's status (a status_id of its own pipeline, e.g. "No Show"). */
+  setOpportunityStatus?(oppId: string, statusId: string): Promise<CloseOpportunity>;
+}
+export interface CloseSequenceSub { id: string; sequenceId: string; leadId: string; contactId: string; contactEmail: string; status: string; senderAccountId: string; senderName: string; senderEmail: string; created: string }
+export function toSequenceSub(x: any): CloseSequenceSub {
+  return {
+    id: str(x?.id), sequenceId: str(x?.sequence_id), leadId: str(x?.lead_id), contactId: str(x?.contact_id), contactEmail: str(x?.contact_email).toLowerCase(), status: str(x?.status),
+    senderAccountId: str(x?.sender_account_id), senderName: str(x?.sender_name), senderEmail: str(x?.sender_email), created: str(x?.date_created),
+  };
 }
 
 const str = (v: unknown) => (v === undefined || v === null ? '' : String(v)).trim();
@@ -295,6 +313,42 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
       if (!oppOk(oppId)) throw new PermanentError('Close: not an opportunity id');
       const j = await get(`opportunity/${oppId}/`, {}, 'PUT', opportunityBody(patch));
       return toOpportunity(j);
+    },
+    async findContact(email) {
+      const e = String(email ?? '').trim().toLowerCase();
+      if (!/^[^\s@"]+@[^\s@"]+\.[^\s@"]+$/.test(e) || e.length > 200) return null;
+      const j = await get('lead/', { query: `"${e}"`, _limit: 5, _fields: 'id,display_name,contacts' });
+      for (const l of Array.isArray(j?.data) ? j.data : []) {
+        if (!leadOk(str(l?.id))) continue;
+        for (const c of Array.isArray(l?.contacts) ? l.contacts : []) {
+          const emails = (Array.isArray(c?.emails) ? c.emails : []).map((x: any) => str(x?.email).toLowerCase());
+          if (emails.includes(e) && /^cont_[A-Za-z0-9]+$/.test(str(c?.id))) return { leadId: str(l.id), contactId: str(c.id), name: str(c?.name || c?.display_name) };
+        }
+      }
+      return null;
+    },
+    async sequenceSubscriptions(q) {
+      const params: Record<string, string | number> = { _limit: Math.min(100, Math.max(1, q.limit ?? 50)) };
+      if (q.leadId) { if (!leadOk(q.leadId)) return []; params.lead_id = q.leadId; }
+      if (q.sequenceId) { if (!/^seq_[A-Za-z0-9]+$/.test(q.sequenceId)) return []; params.sequence_id = q.sequenceId; }
+      if (!q.leadId && !q.sequenceId) return [];
+      const j = await get('sequence_subscription/', params);
+      return (Array.isArray(j?.data) ? j.data : []).map(toSequenceSub).filter((x: CloseSequenceSub) => x.id)
+        .sort((a: CloseSequenceSub, b: CloseSequenceSub) => b.created.localeCompare(a.created));
+    },
+    async createSequenceSubscription(x) {
+      if (!/^seq_[A-Za-z0-9]+$/.test(x.sequenceId)) throw new PermanentError('Close: not a sequence id');
+      if (!/^cont_[A-Za-z0-9]+$/.test(x.contactId)) throw new PermanentError('Close: not a contact id');
+      if (!x.senderAccountId || !x.senderEmail) throw new PermanentError('Close: a sequence needs a sender (account and email)');
+      const j = await get('sequence_subscription/', {}, 'POST', {
+        sequence_id: x.sequenceId, contact_id: x.contactId, contact_email: x.contactEmail, sender_account_id: x.senderAccountId, sender_name: x.senderName, sender_email: x.senderEmail,
+      });
+      return toSequenceSub(j);
+    },
+    async setOpportunityStatus(oppId, statusId) {
+      if (!oppOk(oppId)) throw new PermanentError('Close: not an opportunity id');
+      if (!/^stat_[A-Za-z0-9]+$/.test(statusId)) throw new PermanentError('Close: not a status id');
+      return toOpportunity(await get(`opportunity/${oppId}/`, {}, 'PUT', { status_id: statusId }));
     },
     async markOpportunityWon(oppId, wonStatusId) {
       if (!oppOk(oppId)) throw new PermanentError('Close: not an opportunity id');
