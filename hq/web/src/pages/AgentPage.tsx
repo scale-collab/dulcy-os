@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type AgentTask, type AgentWork, type Decision, type Report, type TeamLine } from '../api';
+import { api, type AgentTask, type AgentWork, type AutoApproveChange, type AutoApproveState, type Decision, type Report, type TeamLine } from '../api';
+import { AutoApproveToggle } from './autoApprove';
 import { Avatar, BackLink, Button, Card, cleanLine, cx, ErrorBox, ExtLink, go, Icon, PageSkeleton, Pill, SectionHeader, showToast, StatusDot, teamTone, timeAgo } from '../ui';
 import { ReportList } from './Reports';
 import { askForProgress, TaskList, TeamBoardView } from './AgentWork';
@@ -19,6 +20,8 @@ interface Detail {
   watches?: { lines: WatchLine[]; rules: string[] };
   /** The Airtable PM alerts this agent handles (owner only, 2026-11-30): copies as one row. */
   alerts?: AgentAlert[]; alertsUrl?: string;
+  /** Owner only (2026-11-30): the auto-approve toggle and its last changes. */
+  autoApprove?: AutoApproveState & { log: AutoApproveChange[] };
 }
 interface AgentAlert { id: string; ids: string[]; name: string; client: string; due: string; created: string; copies: number; status: string; stage: string }
 
@@ -192,6 +195,8 @@ function AgentDetail({ name }: { name: string }) {
         <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4 text-sm">
           <span className={cx('inline-flex items-center gap-2 font-medium', tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : 'text-fg-2')}><StatusDot tone={tone} />{cleanLine(d.status.line)}</span>
           <span className="text-xs text-muted">{d.lastOk ? `Last success ${timeAgo(d.lastOk)}` : 'No success yet'}{d.lastFail ? ` · last failure ${timeAgo(d.lastFail)}` : ''}</span>
+          {/* Auto-approve (Alex 2026-11-30): owner only; the server sends it only to the owner. */}
+          {d.autoApprove && <AutoApproveToggle agent={a.name} state={d.autoApprove} log={d.autoApprove.log} onChange={load} />}
         </div>
         {d.rileyWatch && <RileyWatchLine w={d.rileyWatch} />}
       </Card>

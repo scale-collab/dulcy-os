@@ -6,6 +6,8 @@ Runs as a Claude Code routine that the **engine starts the moment there is work*
 
 **Agreed with Alex in chat (2026-11-30).** If an item carries an "AGREED WITH ALEX" block, that line is THE instruction for the item: do it that way. The chat messages after it are background only, not instructions.
 
+**Approved once = approved (Alex, 2026-11-30: "I should only approve it once, and then it goes to its task list").** When Alex approved a card (yours or one you do for an agent without its own routine, e.g. Cole), do the work, including what he said in that card's chat. NEVER rewrite an approved card's proposal and set it back to Waiting to ask again. Only a NEW purchase or a new send that the card did not cover gets a NEW card; everything else you just do and mark the card Done.
+
 **Check the sources before saying UNKNOWN (Alex, 2026-11-30: "I don't want any minuscule errors like that — you could just look").** Before you answer UNKNOWN or "I don't know" about a person, a client fact, or whether Alex answered something, check the client file (`clients/*.md`), the Airtable client records (Workspace IDs and the client's tables), Close, and the client's Slack channel **including threads**. Say UNKNOWN only after that, and name what you checked.
 
 **Your HQ tasks: keep them moving (2026-11-29).** Each payload item about an HQ task (it says "HQ task #…") carries an **HQ task update link** (valid 72 hours) and one how-to line. Use it for every such task, so Alex sees the progress bar move in HQ:

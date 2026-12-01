@@ -65,12 +65,15 @@ export function serviceText(key: string, ch: Channels): string {
   if (key === 'cold_email' || key === 'omnichannel') return 'AI-powered cold email outreach to generate qualified sales opportunities';
   return '';
 }
-export const TERM_OPTIONS: { key: string; label: string; text: string; type: DealType }[] = [
-  // Retainer template, "Term & Termination".
-  { key: 'month_to_month', label: 'Month to month, 14-day notice', type: 'retainer', text: 'Month to month, no minimum commitment. Either party may cancel with 14 days\' written notice before the next billing cycle.' },
-  // PPC / PPL template, clause 12.
-  { key: 'until_cancelled', label: 'Until the client stops, 14-day notice', type: 'per_call', text: 'Starts on the signing date and continues until the Client stops the services. Either party may end it with 14 days\' notice.' },
+// Alex 2026-11-30: exactly three terms, the same for retainer and pay per call (both bill monthly: the fee or the tech
+// fee). The month-to-month line is the retainer template's "Term & Termination" wording; the minimums follow its style.
+export const TERM_OPTIONS: { key: string; label: string; text: string }[] = [
+  { key: 'month_to_month', label: 'Month to month, 14-day notice', text: 'Month to month, no minimum commitment. Either party may cancel with 14 days\' written notice before the next billing cycle.' },
+  { key: 'min_3', label: '3-month minimum, 14-day notice', text: '3-month minimum commitment from the start date, then month to month. Either party may cancel with 14 days\' written notice before the next billing cycle; the cancellation takes effect no earlier than the end of the 3-month minimum.' },
+  { key: 'min_6', label: '6-month minimum, 14-day notice', text: '6-month minimum commitment from the start date, then month to month. Either party may cancel with 14 days\' written notice before the next billing cycle; the cancellation takes effect no earlier than the end of the 6-month minimum.' },
 ];
+/** Term keys from before 2026-11-30 that map to today's choices (pay per call's "until the client stops" = month to month). */
+const OLD_TERM: Record<string, string> = { until_cancelled: 'month_to_month' };
 export const SCOPE_ITEMS: { key: string; label: string; type: DealType }[] = [
   // Retainer template, "Scope of Work".
   { key: 'cold_email', label: 'Cold email', type: 'retainer' },
@@ -87,7 +90,8 @@ export const SCOPE_ITEMS: { key: string; label: string; type: DealType }[] = [
 ];
 /** The scope ticked by default for a deal type: everything its template lists. Pure. */
 export const defaultScope = (t: DealType) => SCOPE_ITEMS.filter((s) => s.type === t).map((s) => s.key);
-export const defaultTerm = (t: DealType) => TERM_OPTIONS.find((o) => o.type === t)!.key;
+/** Month to month for both deal types (Alex 2026-11-30). */
+export const defaultTerm = (_t?: DealType) => 'month_to_month';
 /** The Agreed Scope text: one line per ticked item, in the template's order. Pure. */
 export function scopeText(keys: string[]): string {
   return SCOPE_ITEMS.filter((s) => keys.includes(s.key)).map((s) => `- ${s.label}`).join('\n');
@@ -108,8 +112,10 @@ export function specialTermsText(x: { clientRespondsToLeads: boolean; specialTer
 }
 
 export interface DraftInput {
+  /** initialFee: pay per call only (Alex 2026-11-30: a retainer is the monthly fee only). */
   dealType: DealType; monthly: number | null; perCall: number | null; initialFee: number | null; startDate: string;
-  signerName: string; signerEmail: string; signerPhone: string; legalName: string; company: string; address: string;
+  /** signerName = the person signing; legalName = the company's legal name printed on the contract. No phone (Alex 2026-11-30). */
+  signerName: string; signerEmail: string; legalName: string; company: string; address: string;
   /** The choices (Round 5). '' = none picked (an old draft keeps its own text below). */
   serviceKey: string; termKey: string; scopeKeys: string[]; clientRespondsToLeads: boolean;
   /** The text written to Dulcy Sign: from the choices, or an old draft's own text. */
@@ -127,7 +133,7 @@ export function validateDraft(b: any, today: string): { draft: DraftInput; error
   const errors: string[] = [];
   const dealType = dealTypeOf(b?.dealType);
   if (!dealType) errors.push('Pick the deal type: retainer or pay per call.');
-  const monthly = money(b?.monthly), perCall = money(b?.perCall), initialFee = money(b?.initialFee);
+  const monthly = money(b?.monthly), perCall = money(b?.perCall), initialFee = dealType === 'retainer' ? null : money(b?.initialFee);
   for (const [k, v] of [['Monthly fee', monthly], ['Per-call fee', perCall], ['Initial fee', initialFee]] as const) if (Number.isNaN(v)) errors.push(`${k}: a number from 0 to 100,000.`);
   if (dealType === 'retainer' && !(Number(monthly) > 0)) errors.push('Monthly fee: needed for a retainer.');
   if (dealType === 'per_call' && !(Number(perCall) > 0)) errors.push('Per-call fee: needed for pay per call.');
@@ -139,12 +145,13 @@ export function validateDraft(b: any, today: string): { draft: DraftInput; error
   const t = dealType ?? 'retainer';
   // The choices: only known keys. A known key writes its own text; no key keeps an old draft's text.
   const serviceKey = SERVICE_OPTIONS.some((o) => o.key === b?.serviceKey) ? String(b.serviceKey) : '';
-  const termKey = TERM_OPTIONS.some((o) => o.key === b?.termKey) ? String(b.termKey) : '';
+  const tk = OLD_TERM[String(b?.termKey ?? '')] ?? b?.termKey;
+  const termKey = TERM_OPTIONS.some((o) => o.key === tk) ? String(tk) : '';
   const scopeKeys = Array.isArray(b?.scopeKeys) ? SCOPE_ITEMS.filter((s) => s.type === t && b.scopeKeys.includes(s.key)).map((s) => s.key) : [];
   const usesScopeChoices = Array.isArray(b?.scopeKeys) && (b.scopeKeys.length > 0 || !str(b?.scope, 3000));
   const draft: DraftInput = {
     dealType: t, monthly: Number.isNaN(monthly) ? null : monthly, perCall: Number.isNaN(perCall) ? null : perCall, initialFee: Number.isNaN(initialFee) ? null : initialFee, startDate,
-    signerName: str(b?.signerName, 120), signerEmail, signerPhone: str(b?.signerPhone, 40), legalName: str(b?.legalName, 200), company: str(b?.company, 200), address: str(b?.address, 500),
+    signerName: str(b?.signerName, 120), signerEmail, legalName: str(b?.legalName, 200), company: str(b?.company, 200), address: str(b?.address, 500),
     serviceKey, termKey, scopeKeys, clientRespondsToLeads: b?.clientRespondsToLeads === true,
     service: serviceKey ? serviceText(serviceKey, channels) : str(b?.service, 200),
     term: termKey ? TERM_OPTIONS.find((o) => o.key === termKey)!.text : str(b?.term, 300),
@@ -153,11 +160,11 @@ export function validateDraft(b: any, today: string): { draft: DraftInput; error
   };
   if (t === 'retainer') draft.perCall = null;
   if (serviceKey === 'omnichannel' && !CHANNEL_NAMES.some(([k]) => channels[k])) errors.push('Omnichannel: tick at least one extra channel, or pick cold email.');
-  if (!draft.signerName) errors.push('Signer name: who signs for the client.');
+  if (!draft.signerName) errors.push('Person signing: who signs for the client.');
   if (!EMAIL.test(signerEmail)) errors.push('Signer email: a valid email.');
   if (!draft.company) errors.push('Company: the client\'s company or brand.');
   const missing = [
-    !draft.legalName && 'Client legal name', !draft.address && 'Client address', !draft.service && 'Agreed service', !draft.scope && 'Agreed scope', !draft.term && 'Contract term',
+    !draft.legalName && 'Company legal name', !draft.address && 'Client address', !draft.service && 'Agreed service', !draft.scope && 'Agreed scope', !draft.term && 'Contract term',
     t === 'per_call' && !(Number(draft.monthly) > 0) && 'Monthly tech fee',
   ].filter((x): x is string => !!x);
   return { draft, errors, missing };
@@ -168,10 +175,10 @@ export function normalizeDraft(input: any): DraftInput {
   const t = dealTypeOf(input?.dealType) ?? 'retainer';
   const old = !('serviceKey' in (input ?? {}));
   return {
-    dealType: t, monthly: input?.monthly ?? null, perCall: t === 'retainer' ? null : input?.perCall ?? null, initialFee: input?.initialFee ?? null, startDate: String(input?.startDate ?? ''),
-    signerName: String(input?.signerName ?? ''), signerEmail: String(input?.signerEmail ?? ''), signerPhone: String(input?.signerPhone ?? ''),
+    dealType: t, monthly: input?.monthly ?? null, perCall: t === 'retainer' ? null : input?.perCall ?? null, initialFee: t === 'retainer' ? null : input?.initialFee ?? null, startDate: String(input?.startDate ?? ''),
+    signerName: String(input?.signerName ?? ''), signerEmail: String(input?.signerEmail ?? ''),
     legalName: String(input?.legalName ?? ''), company: String(input?.company ?? ''), address: String(input?.address ?? ''),
-    serviceKey: String(input?.serviceKey ?? ''), termKey: String(input?.termKey ?? ''),
+    serviceKey: String(input?.serviceKey ?? ''), termKey: OLD_TERM[String(input?.termKey ?? '')] ?? String(input?.termKey ?? ''),
     // An old draft with no scope text gets the template's scope; one with its own text keeps it (no choices).
     scopeKeys: Array.isArray(input?.scopeKeys) ? input.scopeKeys.map(String) : old && !input?.scope ? defaultScope(t) : [],
     clientRespondsToLeads: input?.clientRespondsToLeads === true,
@@ -191,7 +198,7 @@ export function prefill(d: Pick<Deal, 'name' | 'email' | 'company' | 'agreement'
   const scopeKeys = defaultScope(t), termKey = defaultTerm(t);
   return {
     dealType: t, monthly: monthly ?? null, perCall: ppc ? perCall ?? null : null, initialFee: null, startDate: '',
-    signerName: /@/.test(d.name) ? '' : d.name, signerEmail: d.email, signerPhone: '', legalName: '', company, address: '',
+    signerName: /@/.test(d.name) ? '' : d.name, signerEmail: d.email, legalName: '', company, address: '',
     serviceKey: 'cold_email', termKey, scopeKeys, clientRespondsToLeads: false,
     service: serviceText('cold_email', channels), scope: scopeText(scopeKeys), term: TERM_OPTIONS.find((o) => o.key === termKey)!.text, specialTerms: '',
     channels,
@@ -205,7 +212,7 @@ const fmtAddress = (a: CloseLeadDetail['addresses'][number]) =>
 const usdText = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 /**
  * What Close has for the contract: company, legal name (a custom field named "legal…"), the signer
- * (the contact with the deal's email, else the first one with an email), phone, address, and the deal
+ * (the contact with the deal's email, else the first one with an email), address, and the deal
  * value when it is monthly (the retainer fee, or the pay-per-call monthly tech fee). Never guesses the
  * rest: what Close does not hold is listed as missing. Pure.
  */
@@ -217,12 +224,11 @@ export function closePrefill(lead: CloseLeadDetail, dealEmail: string, dealType:
   };
   put('company', lead.name.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/.*$/, ''), 'Company');
   const legalKey = Object.keys(lead.custom).find((k) => /legal/i.test(k) && lead.custom[k]);
-  put('legalName', legalKey ? lead.custom[legalKey] : '', 'Legal name');
+  put('legalName', legalKey ? lead.custom[legalKey] : '', 'Company legal name');
   const e = dealEmail.trim().toLowerCase();
   const c = lead.contacts.find((x) => e && x.emails.includes(e)) ?? lead.contacts.find((x) => x.emails.length) ?? lead.contacts[0];
-  put('signerName', c?.name ?? '', 'Signer name');
+  put('signerName', c?.name ?? '', 'Person signing');
   put('signerEmail', c ? (e && c.emails.includes(e) ? e : c.emails[0] ?? '') : '', 'Signer email');
-  put('signerPhone', c?.phones[0] ?? '', 'Phone');
   put('address', lead.addresses.map(fmtAddress).find(Boolean) ?? '', 'Address');
   // The deal: the newest open opportunity, else the newest won one.
   const newest = (xs: CloseOpportunity[]) => [...xs].sort((a, b) => (b.updated || b.created).localeCompare(a.updated || a.created))[0];
@@ -269,14 +275,13 @@ export function contractFields(x: DraftInput, ctx: { deal: Pick<Deal, 'closeLead
     [F.linkedin]: x.channels.linkedin, [F.aiCaller]: x.channels.aiCaller, [F.directMail]: x.channels.directMail,
     [F.notes]: [
       `Drafted in HQ by ${ctx.by} on ${ctx.today}. Deal type: ${typeLine}.`,
-      x.signerPhone ? `Signer phone: ${x.signerPhone}.` : '',
       x.clientRespondsToLeads ? 'Includes the "Client responds to leads" clause (Agreed Special Terms).' : '',
       'Review in Dulcy Sign before sending; HQ never sends.',
     ].filter(Boolean).join(' '),
   };
   if (x.dealType === 'retainer') fields[F.fee] = x.monthly;
   else { fields[F.callFee] = x.perCall; if (x.monthly) fields[F.techFee] = x.monthly; }
-  if (x.initialFee) fields[F.initialFee] = x.initialFee;
+  if (x.initialFee && x.dealType === 'per_call') fields[F.initialFee] = x.initialFee; // a retainer is the monthly fee only
   for (const [k, v] of [[F.legalName, x.legalName], [F.address, x.address], [F.service, x.service], [F.scope, x.scope], [F.term, x.term], [F.special, special]] as const) if (v) fields[k] = v;
   if (ctx.missing.length) fields[F.missing] = `Not confirmed yet (from HQ): ${ctx.missing.join(', ')}.`;
   if (/^lead_[A-Za-z0-9]+$/.test(ctx.deal.closeLead)) fields[F.closeLead] = ctx.deal.closeLead;
@@ -301,7 +306,7 @@ export async function draftForm(db: Db, deal: Deal, today: string, closeConnecte
   return {
     deal: { id: deal.id, name: deal.name, company: deal.company, email: deal.email, closeLead: deal.closeLead, client: deal.client ? { id: deal.client.id, name: deal.client.name, status: deal.client.status } : null, agreement: deal.agreement ? { state: deal.agreement.state, tool: deal.agreement.tool, title: deal.agreement.title } : null },
     draft, saved, missing: validateDraft(draft, today).missing, types: DEAL_TYPES.map(({ key, label, sub }) => ({ key, label, sub })),
-    options: { services: SERVICE_OPTIONS, terms: TERM_OPTIONS.map(({ key, label, type, text }) => ({ key, label, type, text })), scope: SCOPE_ITEMS, clientRespondsClause: CLIENT_RESPONDS_CLAUSE },
+    options: { services: SERVICE_OPTIONS, terms: TERM_OPTIONS.map(({ key, label, text }) => ({ key, label, text })), scope: SCOPE_ITEMS, clientRespondsClause: CLIENT_RESPONDS_CLAUSE },
     closeConnected: !!closeConnected,
   };
 }

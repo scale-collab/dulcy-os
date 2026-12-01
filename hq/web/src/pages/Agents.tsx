@@ -40,6 +40,7 @@ export default function Agents() {
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted">
                   <span>reports to <span className="font-medium text-fg-2">{a.reportsTo}</span></span>
+                  {a.autoApprove?.on && <span className="font-medium text-good" title="Auto-approve: purchases, payments and deletes still wait for you">Auto-approve on {a.autoApprove.label}</span>}
                   {a.waiting > 0 && <span className="font-medium text-warn">{a.waiting} decision{a.waiting === 1 ? '' : 's'} waiting</span>}
                   {a.work ? <WorkChips w={a.work} /> : a.openTasks > 0 && <span>{a.openTasks} tasks</span>}
                 </div>

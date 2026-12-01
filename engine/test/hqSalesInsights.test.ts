@@ -258,17 +258,17 @@ test('cole: one line for the next step on each deal', () => {
 // ---------- the contract draft (pure) ----------
 test('contract draft: checks the form; retainer / per call (an old "both" = per call) map to Dulcy Sign; never Action, Status or Review Status', () => {
   const bad = validateDraft({ dealType: 'both', monthly: 1500, signerEmail: 'nope' }, TODAY);
-  assert.deepEqual(bad.errors, ['Per-call fee: needed for pay per call.', 'Start date: pick a day.', 'Signer name: who signs for the client.', 'Signer email: a valid email.', 'Company: the client\'s company or brand.']);
+  assert.deepEqual(bad.errors, ['Per-call fee: needed for pay per call.', 'Start date: pick a day.', 'Person signing: who signs for the client.', 'Signer email: a valid email.', 'Company: the client\'s company or brand.']);
   const ok = validateDraft({ dealType: 'both', monthly: '1,500', perCall: 250, startDate: '2026-12-01', signerName: 'Raana', signerEmail: 'R@Human.com', company: 'Human Marketing', scope: 'Cold email', bogus: 'x' }, TODAY);
   assert.deepEqual(ok.errors, []);
   assert.deepEqual([ok.draft.monthly, ok.draft.perCall, ok.draft.signerEmail], [1500, 250, 'r@human.com']);
-  assert.deepEqual(ok.missing, ['Client legal name', 'Client address', 'Agreed service', 'Contract term']);
+  assert.deepEqual(ok.missing, ['Company legal name', 'Client address', 'Agreed service', 'Contract term']);
   const deal = mk({ closeLead: 'lead_hm1', client: { id: 'recWHUMAN00000001', name: 'Human Marketing', status: 'Active', paid: true, formDone: true, onboardingLinked: true, start: '' } });
   const f = contractFields(ok.draft, { deal, by: 'Alex', today: TODAY, missing: ok.missing });
   assert.equal(f[DRAFT_F.type], 'PPC / PPL', 'both = PPC / PPL with the monthly fee as the tech fee (like Human Marketing: $1,500 + $250 a call)');
   assert.deepEqual([f[DRAFT_F.techFee], f[DRAFT_F.callFee], f[DRAFT_F.fee]], [1500, 250, undefined]);
   assert.deepEqual([f[DRAFT_F.start], f[DRAFT_F.billing], f[DRAFT_F.currency], f[DRAFT_F.test], f[DRAFT_F.closeLead], f[DRAFT_F.ws]], ['2026-12-01', 'Monthly', 'USD', false, 'lead_hm1', ['recWHUMAN00000001']]);
-  assert.match(String(f[DRAFT_F.missing]), /Client legal name, Client address, Agreed service, Contract term/);
+  assert.match(String(f[DRAFT_F.missing]), /Company legal name, Client address, Agreed service, Contract term/);
   for (const k of NEVER_WRITE) assert.ok(!(k in f), `never writes ${k}`);
   const r = contractFields(validateDraft({ dealType: 'retainer', monthly: 2000, perCall: 99, startDate: '2026-12-01', signerName: 'Chris', signerEmail: 'c@x.com', company: 'MJJ' }, TODAY).draft, { deal, by: 'Alex', today: TODAY, missing: [] });
   assert.deepEqual([r[DRAFT_F.type], r[DRAFT_F.fee], r[DRAFT_F.callFee], r[DRAFT_F.missing]], ['Monthly / Retainer', 2000, undefined, undefined]);
@@ -421,7 +421,7 @@ test('routes (round 5): Pull from Close reads the lead (GETs only, nothing saved
   assert.deepEqual([g.body.closeConnected, g.body.types.map((x: any) => x.key), g.body.draft.serviceKey, g.body.options.clientRespondsClause.slice(0, 24)], [true, ['retainer', 'per_call'], 'cold_email', 'Client responds to leads']);
   const r = await call('/hq/api/sales/recSMJJ0000000001/contract/close?type=retainer', cookie);
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual([r.body.found, r.body.lead.id, r.body.patch.legalName, r.body.patch.signerPhone, r.body.patch.address, r.body.patch.monthly, r.body.missing], [true, 'lead_mjj1', 'MJJ Brilliant Inc.', '+15550111', '5 Gem Rd, Edison, NJ 08817', 2000, []]);
+  assert.deepEqual([r.body.found, r.body.lead.id, r.body.patch.legalName, 'signerPhone' in r.body.patch, r.body.patch.address, r.body.patch.monthly, r.body.missing], [true, 'lead_mjj1', 'MJJ Brilliant Inc.', false, '5 Gem Rd, Edison, NJ 08817', 2000, []]);
   assert.ok(calls.length === 2 && calls.every((c) => c.method === 'GET'), 'Close is only read');
   assert.deepEqual(writes, [], 'nothing written to Airtable');
   assert.equal((await db.query('SELECT count(*)::int AS n FROM hq_contract_drafts')).rows[0].n, 0, 'nothing saved: the form is saved separately');
