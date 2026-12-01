@@ -414,8 +414,8 @@ test('Gmail switch-over: the first run after a deploy surfaces the unanswered sa
   assert.ok(r.reasons.some((x) => /Lunch FYI: not important/.test(x)), 'the FYI stays quiet');
   const msgs = (await db.query(`SELECT author, text, dedupe_key FROM hq_chat_messages ORDER BY id`)).rows;
   assert.deepEqual(msgs.map((m) => [m.author, m.dedupe_key.split(':u')[0]]), [['Cole', 'gmail-in:e1'], ['Atlas', 'gmail-in:e2']]);
-  assert.match(msgs[0].text, /^_Catch-up: this came in at 4:19 PM ET before I was switched on, and you haven't replied yet\._/);
-  assert.match(msgs[1].text, /^_Catch-up: this came in at 5:29 PM ET/);
+  assert.match(msgs[0].text, /^Catch-up: this came in at 4:19 PM ET before I was switched on, and you haven't replied yet\./);
+  assert.match(msgs[1].text, /^Catch-up: this came in at 5:29 PM ET/);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_chat_sends WHERE channel='gmail' AND status='draft'`)).rows[0].n, 2, 'a draft each; nothing sent');
 
   // The same deploy again, and the next deploy: nothing repeats, nothing is classified again.
