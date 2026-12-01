@@ -12,8 +12,9 @@
 // item is called: the message is spoken in that agent's own voice (OpenAI text to speech, voice.ts AGENT_VOICES),
 // kept as an mp3 behind a signed link on the engine host that expires in 15 minutes, and Twilio plays it
 // (inline TwiML <Play>; Twilio's own <Say> when the audio could not be made). Then one text with the HQ link.
-// Safety: the ONLY number ever called or texted is URGENT_CALL_TO (createTwilio refuses any other, in code);
-// never a prospect or client. At most 3 calls an hour and 10 a day; no retries: an unanswered call is not
+// Safety: the ONLY number ever called or texted here is URGENT_CALL_TO (createTwilio refuses any other, in code);
+// never a prospect or client. (Client notification texts, Alex 2026-12-01, are a separate path: portalSms.ts, texts
+// only, only to a client login's own saved mobile; nothing ever CALLS a client.) At most 3 calls an hour and 10 a day; no retries: an unanswered call is not
 // called again (the text still goes and the item stays in HQ). Quiet hours (default 22:00-07:00 New York): no
 // call and no text, only the phone notification (push); the call comes when quiet hours end if it is still not
 // handled. System down calls in quiet hours too. Keys and numbers are read from the server .env only and are never
@@ -32,6 +33,7 @@ import { createAirtableClient } from '../providers/airtable.js';
 import { EMAILS, EF, BK, val } from '../agents/emailsFields.js';
 import { URGENT_INFO, URGENT_TYPES, insertUrgent, isUrgentType, queueUrgent, sentence, urgentState, type UrgentItem, type UrgentType } from './urgentQueue.js';
 import type { ChatModel } from './chat.js';
+import { phoneText } from './smsFormat.js';
 // Talk back on urgent calls (Alex 2026-11-30): the conversation after the message (only functions cross the import cycle).
 import { clipTag, gatherTag, handleTalk, talkSetup, type TalkSetup } from './urgentTalk.js';
 
@@ -43,6 +45,8 @@ export const URGENT_LIMITS = {
   perDay: 10,
   /** Texts per New York day (one per call). */
   smsPerDay: 20,
+  /** A text with a full list (paused campaigns) stops adding lines here, then "+N more in HQ". */
+  listTextMax: 1500,
   /** The signed audio link lives this long. */
   audioTtlMs: 15 * 60_000,
   /** Test calls: one a minute, five an hour. */
@@ -111,11 +115,25 @@ export function callText(agent: string, what: string, need: string): string {
 }
 /** The HQ link for a route ("thread/rec…" → https://hq.dulcy.io/#/thread/rec…). */
 export const hqLink = (cfg: Pick<Config, 'hqPublicUrl'>, route: string) => `${cfg.hqPublicUrl}/#/${/^[A-Za-z0-9_\-./%?=&]{1,200}$/.test(route) ? route : 'today'}`;
-/** "Echo: Jane at Acme says they're ready to sign — https://hq.dulcy.io/#/thread/rec…" (at most 320 characters). Pure. */
-export function smsText(agent: string, what: string, link: string): string {
+/** The first line of Alex's text per type ("Echo: Ready to sign"). */
+export const TEXT_HEAD: Record<string, string> = { ready_to_sign: 'Ready to sign', meeting_today: 'Meeting booked for today', campaign_alert: 'Campaign alert', system_down: 'System down' };
+/**
+ * Alex's text for one item (Alex 2026-12-01, "this goes for any text"): "Echo: Ready to sign", a blank line, "• what
+ * happened", "• what is needed", a blank line, "Details in HQ: https://hq.dulcy.io/#/thread/rec…". Pure.
+ */
+export function smsText(agent: string, what: string, link: string, o: { head?: string; need?: string } = {}): string {
   const name = agentByName(agent) ?? 'Ada';
-  const room = Math.max(40, 320 - name.length - link.length - 5);
-  return `${name}: ${sentence(what, room).replace(/[.!?]$/, '')} — ${link}`;
+  return phoneText({ head: `${name}: ${o.head || 'Urgent'}`, items: [what, o.need ?? ''], link, linkLabel: 'Details in HQ', max: 480 });
+}
+/**
+ * A text with a full list (Alex 2026-12-01: the call said "14 campaigns … and 12 more" and he could not see which):
+ * "<Agent>: <heading>", a blank line, one item per line, a blank line, "Details in HQ: <link>". Items that would take
+ * it past `max` characters are left out and counted: "+N more in HQ". Pure.
+ */
+export function listText(agent: string, stored: string, link: string, max = URGENT_LIMITS.listTextMax): string {
+  const name = agentByName(agent) ?? 'Ada';
+  const [head = '', ...items] = String(stored ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return phoneText({ head: `${name}: ${head}`, items, link, linkLabel: 'Details in HQ', more: 'more in HQ', max });
 }
 export const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 /** The call: a 3-second pause (Alex 2026-11-29: by the time he had the phone at his ear the message was nearly over),
@@ -192,13 +210,17 @@ export function isAlexNumber(cfg: Parameters<typeof urgentState>[0], to: unknown
 export class UrgentRefused extends Error {}
 const TWILIO = 'https://api.twilio.com/2010-04-01';
 
-/** Twilio's REST API through fetch (tests pass a fake fetch). Calls and texts to any number but URGENT_CALL_TO are refused before anything is sent. */
-export function createTwilio(cfg: Config, fetchImpl: typeof fetch = fetch): TwilioApi {
+/**
+ * One request to Twilio's REST API for this account (the API key or the auth token), through fetch. Errors are
+ * scrubbed of numbers and IDs. No number check here: createTwilio (Alex's urgent calls and texts, only URGENT_CALL_TO)
+ * and portalSms.ts (client notification texts, only a client login's own saved mobile) each guard their own.
+ */
+export function twilioRequest(cfg: Config, fetchImpl: typeof fetch = fetch): (method: 'GET' | 'POST', path: string, form?: URLSearchParams) => Promise<any> {
   const user = cfg.twilioApiKeySid && cfg.twilioApiKeySecret ? cfg.twilioApiKeySid : cfg.twilioAccountSid ?? '';
   const pass = cfg.twilioApiKeySid && cfg.twilioApiKeySecret ? cfg.twilioApiKeySecret : cfg.twilioAuthToken ?? '';
   const auth = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
   const base = `${TWILIO}/Accounts/${encodeURIComponent(cfg.twilioAccountSid ?? '')}`;
-  const req = async (method: 'GET' | 'POST', path: string, form?: URLSearchParams): Promise<any> => {
+  return async (method, path, form) => {
     let res: Response;
     try {
       res = await fetchImpl(`${base}${path}`, { method, headers: { authorization: auth, ...(form ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) }, body: form?.toString(), signal: AbortSignal.timeout(20_000) });
@@ -209,6 +231,11 @@ export function createTwilio(cfg: Config, fetchImpl: typeof fetch = fetch): Twil
     if (!res.ok) throw new Error(`Twilio refused (HTTP ${res.status}${j?.code ? `, code ${j.code}` : ''}): ${scrub(j?.message ?? text)}`);
     return j ?? {};
   };
+}
+
+/** Twilio's REST API through fetch (tests pass a fake fetch). Calls and texts to any number but URGENT_CALL_TO are refused before anything is sent. */
+export function createTwilio(cfg: Config, fetchImpl: typeof fetch = fetch): TwilioApi {
+  const req = twilioRequest(cfg, fetchImpl);
   const guard = (to: string) => { if (!isAlexNumber(cfg, to)) throw new UrgentRefused('refused: urgent calls and texts only ever go to URGENT_CALL_TO'); };
   return {
     async call(to, twiml, statusCallback) {
@@ -221,7 +248,7 @@ export function createTwilio(cfg: Config, fetchImpl: typeof fetch = fetch): Twil
     },
     async sms(to, body) {
       guard(to);
-      const j = await req('POST', '/Messages.json', new URLSearchParams({ To: to, From: cfg.twilioFrom ?? '', Body: body.slice(0, 600) }));
+      const j = await req('POST', '/Messages.json', new URLSearchParams({ To: to, From: cfg.twilioFrom ?? '', Body: body.slice(0, 1600) }));
       return { sid: String(j.sid ?? ''), status: String(j.status ?? 'queued') };
     },
     async fetchCall(sid) {
@@ -307,12 +334,18 @@ export async function saveUrgentSettings(db: Db, body: any): Promise<UrgentSetti
 // ---------- detectors (each bounded; first run only records what is there) ----------
 type At = Pick<HqAirtable, 'list'>;
 
-/** The paused campaigns listed in a bounce report body ("• <name> (<id>) [ws]: bounce 5.1% at 97% progress"). Pure. */
+/**
+ * The paused campaigns listed in a bounce report body ("• <name> (<id>) [ws]: bounce 5.1% at 97% progress"): only the
+ * "Paused" section. The saved report has real emoji (reports.ts turns ":eyes:" into 👀), so the watch and "could not
+ * check" sections start with either form, or their words; a line that says "not paused" (Skip Bounce Pause) is never
+ * counted (2026-12-01: a call said 14 paused when 1 was). Pure.
+ */
 export function pausedCampaigns(body: string): { client: string; name: string; id: string; bounce: string }[] {
-  const sec = body.split(/\n(?=:eyes:|:grey_question:)/)[0] ?? '';
+  const sec = String(body ?? '').split(/\n(?=[^\S\n]*(?::eyes:|:grey_question:|\u{1F440}|\u2754|\u2753|Watch, bounce|Could not check))/u)[0] ?? '';
   if (!/Paused|would pause/i.test(sec)) return [];
   const out: { client: string; name: string; id: string; bounce: string }[] = [];
   for (const line of sec.split('\n')) {
+    if (/not paused/i.test(line)) continue;
     const m = /^•\s*(.+?)\s*\((\d+)\)(?:\s*\[[^\]]*\])?:\s*bounce\s*([\d.]+)%/.exec(line.trim());
     if (!m) continue;
     const full = m[1];
@@ -320,6 +353,13 @@ export function pausedCampaigns(body: string): { client: string; name: string; i
     out.push({ client: c ? c[1].replace(/\s*\(Internal\)\s*/i, ' ').trim() : '', name: (c ? c[2] : full).trim(), id: m[2], bounce: m[3] });
   }
   return out;
+}
+
+/** The text's list: "<n> campaign(s) auto-paused for bounces over 4%:" then "• Client — Name (id): 6.61%" per campaign. Pure. */
+export function pausedList(named: { client: string; name: string; id: string; bounce: string }[]): string {
+  const head = `${named.length} campaign${named.length === 1 ? '' : 's'} auto-paused for bounces over 4%:`;
+  const line = (c: (typeof named)[number]) => `• ${c.client ? `${c.client} — ` : ''}${c.name.replace(/\s+/g, ' ').slice(0, 90).trim()} (${c.id}): ${c.bounce}%`;
+  return [head, ...named.map(line)].join('\n');
 }
 
 /** One paused campaign said out loud: client, a short name, the number and the bounce. Pure. */
@@ -346,6 +386,8 @@ async function reportItems(db: Db, now: Date): Promise<number> {
       const list = named.slice(0, 2).map(spokenCampaign).join('; and ');
       const more = named.length > 2 ? `, and ${named.length - 2} more` : '';
       it = { type: 'campaign_alert', agent: 'Atlas', key: `report:${r.id}`, ref: String(r.id), link: `report/${r.id}`,
+        // The call says the first 2; the text lists every one (Alex 2026-12-01).
+        text: named.length ? pausedList(named) : undefined,
         what: named.length
           ? `${named.length === 1 ? 'A campaign was' : `${named.length} campaigns were`} auto-paused for bounces over 4 percent: ${list}${more}`
           : count === 1 ? 'A campaign was auto-paused for bounces over 4 percent' : `${count} campaigns were auto-paused for bounces over 4 percent`,
@@ -353,7 +395,8 @@ async function reportItems(db: Db, now: Date): Promise<number> {
     } else if (r.kind === 'launch_refused') {
       const name = /^Launch refused:\s*(.+?)\s*\(nothing launched\)/.exec(title)?.[1] ?? 'a campaign';
       it = { type: 'campaign_alert', agent: 'Atlas', key: `report:${r.id}`, ref: String(r.id), link: `report/${r.id}`,
-        what: `The launch of ${name.slice(0, 80)} was refused by the launch checks, so nothing went out`, need: 'A check needs fixing before it can launch' };
+        what: `The launch of ${name.slice(0, 80)} was refused by the launch checks, so nothing went out`, need: 'A check needs fixing before it can launch',
+        text: ['Launch refused', `${name.slice(0, 120)}: nothing went out`, 'A launch check needs fixing first'].join('\n') };
     } else {
       it = { type: 'system_down', agent: 'Riley', key: `report:${r.id}`, ref: String(r.id), link: `report/${r.id}`, what: title.replace(/^Riley:\s*/i, '') || 'A system is down', need: 'It needs a look now' };
     }
@@ -434,7 +477,7 @@ export interface UrgentDeps {
   talkBudgetMs?: number;
   talkWaitMs?: number;
 }
-interface Row { id: number; type: string; agent: string; dedupe_key: string; what: string; need: string; link: string; ref: string | null; meeting_at: Date | null; status: string; created_at: Date }
+interface Row { id: number; type: string; agent: string; dedupe_key: string; what: string; need: string; link: string; ref: string | null; meeting_at: Date | null; status: string; created_at: Date; sms_text?: string | null }
 
 async function callCounts(db: Db, now: Date): Promise<{ hour: number; day: number; sms: number }> {
   const dayStart = nyWallToUtc(nyDay(now), '00:00');
@@ -459,7 +502,7 @@ async function handled(db: Db, row: Row, now: Date): Promise<string> {
  * Call Alex for one row (claimed first, so it is never called twice), then text him (not for a test). The only
  * number is cfg.urgentCallTo. Limits: 3 calls an hour, 10 a day (over: the text only), 20 texts a day.
  */
-export async function placeCall(db: Db, cfg: Config, deps: UrgentDeps, row: Pick<Row, 'id' | 'type' | 'agent' | 'what' | 'need' | 'link'>, now = new Date()): Promise<{ status: string; callStatus?: string; audio?: string; sms?: string; error?: string }> {
+export async function placeCall(db: Db, cfg: Config, deps: UrgentDeps, row: Pick<Row, 'id' | 'type' | 'agent' | 'what' | 'need' | 'link'> & { sms_text?: string | null }, now = new Date()): Promise<{ status: string; callStatus?: string; audio?: string; sms?: string; error?: string }> {
   const test = row.type === 'test';
   const claim = await db.query(`UPDATE hq_urgent_calls SET status='calling', updated_at=$2 WHERE id=$1 AND status IN ('new','held') RETURNING id`, [row.id, now]);
   if (!claim.rowCount) return { status: 'skipped' };
@@ -502,7 +545,8 @@ export async function placeCall(db: Db, cfg: Config, deps: UrgentDeps, row: Pick
   if (!test) {
     if (counts.sms >= URGENT_LIMITS.smsPerDay) out.sms = 'skipped';
     else {
-      try { await twilio.sms(to, smsText(agent, row.what, hqLink(cfg, row.link))); out.sms = 'sent'; } catch (e) {
+      const body = row.sms_text ? listText(agent, row.sms_text, hqLink(cfg, row.link)) : smsText(agent, row.what, hqLink(cfg, row.link), { head: TEXT_HEAD[row.type], need: row.need });
+      try { await twilio.sms(to, body); out.sms = 'sent'; } catch (e) {
         out.sms = 'failed';
         console.error(JSON.stringify({ level: 'warn', message: 'urgent text not sent', type: row.type, err: scrub((e as Error).message ?? e) }));
       }
@@ -520,7 +564,7 @@ async function processItems(db: Db, cfg: Config, deps: UrgentDeps, st: UrgentSet
   const out = { called: 0, held: 0 };
   await db.query(`UPDATE hq_urgent_calls SET status='expired', updated_at=$2 WHERE status IN ('new','held') AND type <> 'test' AND created_at < $1`, [new Date(now.getTime() - URGENT_LIMITS.staleMs), now]);
   const rows = (await db.query(
-    `SELECT id, type, agent, dedupe_key, what, need, link, ref, meeting_at, status, created_at FROM hq_urgent_calls
+    `SELECT id, type, agent, dedupe_key, what, need, link, ref, meeting_at, status, created_at, sms_text FROM hq_urgent_calls
      WHERE type <> 'test' AND (status='new' OR (status='held' AND call_after <= $1)) ORDER BY id LIMIT 20`, [now])).rows as Row[];
   const quiet = inQuiet(now, st);
   for (const r of rows) {

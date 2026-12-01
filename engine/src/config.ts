@@ -444,6 +444,10 @@ export interface Config {
   /** Client notification emails (2026-12-01, portalNotify.ts): minutes between looks for new client notifications to email
    *  to the client logins that chose Email (CLIENT_NOTIFY_EMAIL_MIN, default 3; 0 = off). Needs SMTP_USER + SMTP_PASS. */
   clientNotifyEmailMin: number;
+  /** Client notification texts (2026-12-01, portalSms.ts): minutes between looks for new client notifications to text to
+   *  the client logins that chose Text and saved a mobile number (CLIENT_NOTIFY_SMS_MIN, default 3; 0 = off). Needs the
+   *  Twilio values (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN or an API key, TWILIO_FROM); not URGENT_CALLS. */
+  clientNotifySmsMin: number;
   hqSessionSecret?: string;
   hqGoogleClientId?: string;
   hqGoogleClientSecret?: string;
@@ -836,6 +840,7 @@ export function loadConfig(env = process.env): Config {
     portalWarmMin: num('PORTAL_WARM_MIN', 3, env),
     clientNotifyPrefsField: (env.CLIENT_NOTIFY_PREFS_FIELD ?? 'Client Notification Prefs').trim().toLowerCase() === 'off' ? '' : (env.CLIENT_NOTIFY_PREFS_FIELD || 'Client Notification Prefs').trim(),
     clientNotifyEmailMin: Math.max(0, Math.min(60, num('CLIENT_NOTIFY_EMAIL_MIN', 3, env))),
+    clientNotifySmsMin: Math.max(0, Math.min(60, num('CLIENT_NOTIFY_SMS_MIN', 3, env))),
     hqChatMaxRounds: num('HQ_CHAT_MAX_ROUNDS', 4, env),
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),
     hqChatFilesDir: env.HQ_CHAT_FILES_DIR || '/app/data/chat-files',

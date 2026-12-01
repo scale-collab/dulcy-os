@@ -145,13 +145,15 @@ test('notifications: View opens this client\'s own lead / campaign review; never
   assert.deepEqual(n.map((x: any) => x.open?.label), ['View lead']);
 });
 
-test('channels: defaults, a change, Text never on; the email text; Eastern slots', () => {
+test('channels: defaults, a change, Text only when set up on the server; the email text; Eastern slots', () => {
   const base = defaultUserPrefs({ ...DEFAULT_PREFS, summary: false });
   assert.deepEqual(base.interested, { sms: false, email: false, slack: true });
   assert.deepEqual(base.summary, { sms: false, email: false, slack: false }, 'Slack follows the client setting');
-  assert.deepEqual(normalizeUserPrefs({ interested: { email: true, sms: true, slack: 'x' } }, base).interested, { sms: false, email: true, slack: true });
+  assert.deepEqual(normalizeUserPrefs({ interested: { email: true, sms: true, slack: 'x' } }, base).interested, { sms: true, email: true, slack: true }, 'a saved Text choice is kept (2026-12-01)');
+  assert.deepEqual(normalizeUserPrefs({ interested: { sms: 'yes' } }, base).interested.sms, false, 'Text defaults off');
   assert.deepEqual(parseChannelChange({ prefs: { meetings: { email: true } } }), { change: { meetings: { email: true } } });
-  assert.match(parseChannelChange({ prefs: { meetings: { sms: true } } }).error ?? '', /coming soon/i);
+  assert.match(parseChannelChange({ prefs: { meetings: { sms: true } } }).error ?? '', /not set up yet/i, 'no Twilio on the server: Text cannot be turned on');
+  assert.deepEqual(parseChannelChange({ prefs: { meetings: { sms: true } } }, true), { change: { meetings: { sms: true } } }, 'Twilio set: Text can be turned on');
   assert.deepEqual(parseChannelChange({ prefs: { meetings: { sms: false } } }), { change: { meetings: { sms: false } } });
   const m = noteEmail({ title: 'New Interested Lead - Anne Brown (Email)', message: 'Good news.', key: 'interested', path: 'lead/AbCdEfGhIjKl', portalUrl: 'https://portal.dulcy.io/' });
   assert.equal(m.subject, 'New Interested Lead - Anne Brown (Email)');

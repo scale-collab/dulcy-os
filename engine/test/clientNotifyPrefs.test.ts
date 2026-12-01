@@ -150,7 +150,7 @@ test('types: all on by default; Airtable Types map to the five settings; System 
 const chOf = (b: any) => Object.fromEntries(b.types.map((t: any) => [t.key, t.channels]));
 const ALL_SLACK = Object.fromEntries(Object.keys(DEFAULT_PREFS).map((k) => [k, { sms: false, email: false, slack: true }]));
 
-test('portal: per login; defaults Slack on (the client setting), Email and Text off; Text is "coming soon"; another login is untouched', { skip }, async () => {
+test('portal: per login; defaults Slack on (the client setting), Email and Text off; Text "not set up yet" without Twilio; another login is untouched', { skip }, async () => {
   const pat = await clientCookie('pat@twentywest.com', A1);
   const gina = await clientCookie('gina@twentywest.com', A2);
   const ben = await clientCookie('ben@boltlegal.com', B1);
@@ -161,7 +161,8 @@ test('portal: per login; defaults Slack on (the client setting), Email and Text 
   assert.equal(r.body.types.length, 8);
   assert.equal(r.body.email, 'pat@twentywest.com', 'emails go to the login\'s own address');
   assert.deepEqual(r.body.channels.map((c: any) => [c.key, c.available]), [['sms', false], ['email', false], ['slack', false]], 'no SMTP, no Slack channel in this test');
-  assert.equal(r.body.channels[0].note, 'Coming soon');
+  assert.equal(r.body.channels[0].note, 'Text not set up yet', 'no Twilio values in this test');
+  assert.equal(r.body.mobile, '', 'no mobile number saved');
   assert.ok(!/\brec[A-Za-z0-9]{14}\b/.test(r.text) && !/airtable/i.test(r.text), 'no record ID, no internal names');
   r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: { slack: false, email: true }, meetings: { email: true } } } });
   assert.equal(r.status, 200, r.text);

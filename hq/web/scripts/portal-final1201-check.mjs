@@ -2,7 +2,8 @@
 //   1. the lead page: job title and company under the name, then Job title · Company · Company address · Phone (empty ones hidden);
 //   2. Onboarding answers: the live form's sections in order, question (small, muted) and answer (its own block) distinct;
 //   3. Notifications: a visible Dismiss (X) and a View button on every row (no hover), View / a tap on the row opens the
-//      lead; the settings: Text · Email · Slack per type (Text "coming soon", disabled), the portal always.
+//      lead; the settings: Text · Email · Slack per type, the portal always. Text (2026-12-01): on the desktop run the
+//      server can text (Text on → "Mobile number" input → Save); on the phone run it cannot ("Text not set up yet", disabled).
 // Screenshots (deviceScaleFactor 1) go to SHOTS (default /tmp/portal-final1201).
 //   (cd hq/web && npm run build && npx vite preview --port 5183 --strictPort) &
 //   node hq/web/scripts/portal-final1201-check.mjs
@@ -54,10 +55,11 @@ const NOTES = [
   { key: 'NoteSys0000C', title: 'Investment Failed', message: '', kind: 'System', date: '2026-11-29T10:00:00Z', open: null },
 ];
 const TYPES = ['Interested lead', 'Meeting booked', 'Campaign needs your review / created', 'Campaign status updates', 'Daily summary', 'New task for you', 'New document', 'Weekly report'];
+let smsAvailable = true; let mobile = '';
 const prefs = (changed = {}) => ({
   types: TYPES.map((label, i) => ({ key: `k${i}`, label, sub: 'When it happens.', channels: { sms: false, email: false, slack: true, ...(changed[`k${i}`] ?? {}) } })),
-  channels: [{ key: 'sms', label: 'Text', available: false, note: 'Coming soon' }, { key: 'email', label: 'Email', available: true, note: '' }, { key: 'slack', label: 'Slack', available: true, note: 'Your shared channel with us' }],
-  email: 'pat@social.test', saved: true, updatedAt: null, canChange: true,
+  channels: [{ key: 'sms', label: 'Text', available: smsAvailable, note: smsAvailable ? 'To your mobile' : 'Text not set up yet' }, { key: 'email', label: 'Email', available: true, note: '' }, { key: 'slack', label: 'Slack', available: true, note: 'Your shared channel with us' }],
+  email: 'pat@social.test', mobile, saved: true, updatedAt: null, canChange: true,
 });
 
 async function open({ device, path }) {
@@ -70,7 +72,11 @@ async function open({ device, path }) {
     const ok = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON?.() ?? null; posted.push({ p, body });
-      if (p === '/portal/notify-prefs') { for (const [k, v] of Object.entries(body.prefs)) changed[k] = { ...(changed[k] ?? {}), ...v }; return ok({ ok: true, ...prefs(changed) }); }
+      if (p === '/portal/notify-prefs') {
+        for (const [k, v] of Object.entries(body.prefs ?? {})) changed[k] = { ...(changed[k] ?? {}), ...v };
+        if ('mobile' in body) mobile = body.mobile ? '(555) 234-5678' : '';
+        return ok({ ok: true, ...prefs(changed) });
+      }
       return ok({ ok: true });
     }
     if (p === '/portal/session') return ok(session());
@@ -91,6 +97,7 @@ const dd = (page, label) => page.locator('dt', { hasText: label }).locator('xpat
 
 for (const device of [null, 'iPhone 13']) {
   const L = device ? 'phone' : 'desktop';
+  smsAvailable = !device; mobile = '';
   // 1. The lead page.
   {
     const { context, page, errors } = await open({ device, path: '/hq/portal.html#/lead/LeadAnne000A' });
@@ -172,13 +179,26 @@ for (const device of [null, 'iPhone 13']) {
     await page.screenshot({ path: `${SHOTS}/${L}-notification-settings.png`, fullPage: true });
     check((await page.getByRole('checkbox').count()) === 24, `${L}: 8 types × Text / Email / Slack`);
     const sms = page.getByRole('checkbox', { name: /^Interested lead by Text/ });
-    check(await sms.isDisabled() && await page.getByText('Coming soon').first().isVisible(), `${L}: Text is "Coming soon" and cannot be turned on`);
+    check(!(await page.getByText('Coming soon').count()), `${L}: no "Coming soon" anywhere`);
+    if (smsAvailable) {
+      check(!(await sms.isDisabled()) && !(await page.getByLabel('Mobile number').count()), `${L}: Text can be turned on; no number asked while Text is off everywhere`);
+      await sms.click(); await wait(300);
+      check((await sms.getAttribute('aria-checked')) === 'true' && await page.getByLabel('Mobile number').isVisible(), `${L}: Text on → "Mobile number" shows`);
+      check(await page.getByText('Add your US mobile number to get texts.', { exact: false }).isVisible(), `${L}: says no number = no texts`);
+      await page.getByLabel('Mobile number').fill('555-234-5678');
+      await page.getByRole('button', { name: 'Save' }).click(); await wait(300);
+      check(posted.some((x) => x.p === '/portal/notify-prefs' && x.body?.mobile === '555-234-5678'), `${L}: Save sends the number`);
+      check(await page.getByText('Texts go to (555) 234-5678.', { exact: false }).isVisible(), `${L}: shows where texts go`);
+      await page.screenshot({ path: `${SHOTS}/${L}-notification-settings-text.png`, fullPage: true });
+    } else {
+      check(await sms.isDisabled() && await page.getByText('Text not set up yet').first().isVisible(), `${L}: no Twilio on the server: "Text not set up yet", disabled`);
+    }
     check(await page.getByRole('img', { name: 'Interested lead in the portal: always' }).isVisible(), `${L}: the portal always`);
     const email = page.getByRole('checkbox', { name: 'Interested lead by Email' });
     check((await email.getAttribute('aria-checked')) === 'false' && (await page.getByRole('checkbox', { name: 'Interested lead by Slack' }).getAttribute('aria-checked')) === 'true', `${L}: defaults Slack on, Email off`);
     await email.click();
     await wait(300);
-    const w = posted.find((x) => x.p === '/portal/notify-prefs');
+    const w = posted.find((x) => x.p === '/portal/notify-prefs' && x.body?.prefs?.k0?.email !== undefined);
     check(!!w && JSON.stringify(w.body) === JSON.stringify({ prefs: { k0: { email: true } } }), `${L}: tapping Email saves that one choice (${JSON.stringify(w?.body)})`);
     check((await email.getAttribute('aria-checked')) === 'true', `${L}: Email now on`);
     check(await page.getByText('Email goes to pat@social.test.').isVisible(), `${L}: says where emails go`);
