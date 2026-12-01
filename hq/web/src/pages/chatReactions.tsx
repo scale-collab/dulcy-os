@@ -1,5 +1,6 @@
-// Reactions on chat messages (Alex 2026-11-30: "react to chats with emojis ... yes, no, maybe so"). A small bar on
-// hover (computer) or long-press (phone): ❤️ 👍 👎 ‼️ 😂 ✅, a picker for more, and Reply (a side thread). Reactions
+// Reactions on chat messages (Alex 2026-11-30: "react to chats with emojis ... yes, no, maybe so"). Computer: on hover,
+// a smiley and a reply arrow beside the message, vertically centered ("like ChatGPT", same day); the smiley opens the
+// row ❤️ 👍 👎 ‼️ 😂 ✅ and + opens more. Phone: a long-press opens a sheet with the same, and Reply (a side thread). Reactions
 // show under the message with counts; tap one again to remove yours. The agent reads them next turn as feedback
 // (👍 / ✅ = yes, 👎 = no). A reaction never approves a send or spend: that stays the tap on the card.
 import { useEffect, useRef, useState, type ReactNode, type TouchEvent } from 'react';
@@ -70,54 +71,75 @@ function useLongPress(onLong: () => void, ms = 420) {
  * A message with its action bar: on a computer it shows on hover (or keyboard focus), on a phone on a long-press.
  * onReact: an emoji was picked; onReply: open the thread (left out inside a thread).
  */
-export function MessageActions({ children, align = 'left', onReact, onReply, label, className }: {
-  children: ReactNode; align?: 'left' | 'right'; onReact?: (emoji: string) => void; onReply?: () => void; label: string; className?: string;
+export function MessageActions({ children, align = 'left', place = 'beside', onReact, onReply, label, className }: {
+  children: ReactNode; align?: 'left' | 'right';
+  /** beside = next to the message (the chat); inside = on its edge, for a narrow panel with no room beside it (a thread). */
+  place?: 'beside' | 'inside';
+  onReact?: (emoji: string) => void; onReply?: () => void; label: string; className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [row, setRow] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   // A long-press (phone) opens a sheet from the bottom: big reactions, more, and Reply in thread.
   const lp = useLongPress(() => { setPicker(false); setOpen(true); });
   useEffect(() => {
-    if (!open && !picker) return;
-    const away = (e: Event) => { const t = e.target as Node; if (!box.current?.contains(t) && !sheet.current?.contains(t)) { setOpen(false); setPicker(false); } };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); setPicker(false); } };
+    if (!open && !picker && !row) return;
+    const away = (e: Event) => { const t = e.target as Node; if (!box.current?.contains(t) && !sheet.current?.contains(t)) { setOpen(false); setPicker(false); setRow(false); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); setPicker(false); setRow(false); } };
     document.addEventListener('pointerdown', away); window.addEventListener('keydown', key);
     return () => { document.removeEventListener('pointerdown', away); window.removeEventListener('keydown', key); };
-  }, [open, picker]);
+  }, [open, picker, row]);
   if (!onReact && !onReply) return <div className={className}>{children}</div>;
-  const pick = (e: string) => { setOpen(false); setPicker(false); onReact?.(e); };
+  const pick = (e: string) => { setOpen(false); setPicker(false); setRow(false); onReact?.(e); };
+  // The row opens toward the room: beside an agent's message to the right, beside yours to the left; inside, the other way.
+  const anchor = (align === 'right') === (place === 'inside') ? 'left-0' : 'right-0';
   const shown = picker;
   return (
     <div ref={box} className={cx('group/msg relative rounded-2xl transition [-webkit-touch-callout:none]', open && 'ring-2 ring-accent-soft', className)} {...lp} onContextMenu={open ? (e) => e.preventDefault() : undefined}>
       {children}
-      <div role="toolbar" aria-label={`React or reply to ${label}`} data-testid="msg-actions" data-open={shown ? 'true' : undefined}
-        className={cx('absolute -top-4 z-20 flex items-center gap-0.5 rounded-full border border-line bg-surface p-0.5 shadow-pop transition duration-150',
-          align === 'right' ? 'right-1' : 'left-1',
-          shown ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100')}>
-        {onReact && QUICK_REACTIONS.map((e) => (
-          <button key={e} type="button" onClick={() => pick(e)} aria-label={`React ${reactionLabel(e)}`} title={reactionLabel(e)}
-            className="grid h-8 w-8 place-items-center rounded-full text-[17px] leading-none transition sm:h-9 sm:w-9 sm:text-[18px] hover:scale-110 hover:bg-hover active:scale-95">{e}</button>
-        ))}
+      {/*
+        Computer (Alex 2026-11-30, "like ChatGPT"): on hover, a small smiley and a reply arrow BESIDE the message,
+        vertically centered (to its right; an own message sits at the right edge, so its buttons sit just left of it).
+        The smiley opens the emoji row (❤️ 👍 👎 ‼️ 😂 ✅) and + opens more. Not a bar over the message's top line.
+      */}
+      <div role="toolbar" aria-label={`React or reply to ${label}`} data-testid="msg-actions" data-open={shown || row ? 'true' : undefined}
+        className={cx('absolute top-1/2 z-20 hidden -translate-y-1/2 items-center gap-0.5 transition duration-150 sm:flex',
+          place === 'inside' ? (align === 'right' ? 'left-1 rounded-full border border-line bg-surface p-0.5 shadow-pop' : 'right-1 rounded-full border border-line bg-surface p-0.5 shadow-pop')
+            : align === 'right' ? 'right-full mr-1.5 flex-row-reverse' : 'left-full ml-1.5',
+          shown || row ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100')}>
         {onReact && (
-          <button type="button" onClick={() => setPicker((v) => !v)} aria-label="More reactions" aria-expanded={picker} title="More"
-            className={cx('grid h-8 w-8 place-items-center rounded-full text-fg-2 sm:h-9 sm:w-9 transition hover:bg-hover hover:text-fg', picker && 'bg-hover text-fg')}>
+          <button type="button" onClick={() => { setRow((v) => !v); setPicker(false); }} aria-label="Add a reaction" aria-expanded={row} title="React"
+            className={cx('grid h-8 w-8 place-items-center rounded-full text-muted transition hover:bg-hover hover:text-fg', row && 'bg-hover text-fg')}>
             <Icon name="smilePlus" size={17} />
           </button>
         )}
         {onReply && (
-          <button type="button" onClick={() => { setOpen(false); setPicker(false); onReply(); }} aria-label="Reply in thread" title="Reply in thread"
-            className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-sm sm:h-9 font-medium text-fg-2 transition hover:bg-hover hover:text-fg">
-            <Icon name="reply" size={15} /><span>Reply</span>
+          <button type="button" onClick={() => { setOpen(false); setPicker(false); setRow(false); onReply(); }} aria-label="Reply in thread" title="Reply in thread"
+            className="grid h-8 w-8 place-items-center rounded-full text-muted transition hover:bg-hover hover:text-fg">
+            <Icon name="reply" size={16} />
           </button>
         )}
-        {picker && (
-          <div role="dialog" aria-label="Pick a reaction" className={cx('absolute top-full z-30 mt-1.5 grid w-[17.5rem] grid-cols-8 gap-0.5 rounded-2xl border border-line bg-surface p-1.5 shadow-pop anim-fade', align === 'right' ? 'right-0' : 'left-0')}>
-            {[...MORE_REACTIONS, ...QUICK_REACTIONS].map((e) => (
+        {row && onReact && (
+          <div role="dialog" aria-label="Pick a reaction" data-testid="reaction-row"
+            className={cx('absolute bottom-full z-30 mb-1.5 flex items-center gap-0.5 rounded-full border border-line bg-surface p-0.5 shadow-pop anim-fade', anchor)}>
+            {QUICK_REACTIONS.map((e) => (
               <button key={e} type="button" onClick={() => pick(e)} aria-label={`React ${reactionLabel(e)}`} title={reactionLabel(e)}
-                className="grid h-8 w-8 place-items-center rounded-lg text-[18px] leading-none transition hover:bg-hover active:scale-95">{e}</button>
+                className="grid h-9 w-9 place-items-center rounded-full text-[18px] leading-none transition hover:scale-110 hover:bg-hover active:scale-95">{e}</button>
             ))}
+            <button type="button" onClick={() => setPicker((v) => !v)} aria-label="More reactions" aria-expanded={picker} title="More"
+              className={cx('grid h-9 w-9 place-items-center rounded-full text-fg-2 transition hover:bg-hover hover:text-fg', picker && 'bg-hover text-fg')}>
+              <Icon name="plus" size={16} />
+            </button>
+            {picker && (
+              <div role="dialog" aria-label="More reactions" className={cx('absolute bottom-full z-40 mb-1.5 grid w-[17.5rem] grid-cols-8 gap-0.5 rounded-2xl border border-line bg-surface p-1.5 shadow-pop anim-fade', anchor)}>
+                {MORE_REACTIONS.map((e) => (
+                  <button key={e} type="button" onClick={() => pick(e)} aria-label={`React ${reactionLabel(e)}`} title={reactionLabel(e)}
+                    className="grid h-8 w-8 place-items-center rounded-lg text-[18px] leading-none transition hover:bg-hover active:scale-95">{e}</button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

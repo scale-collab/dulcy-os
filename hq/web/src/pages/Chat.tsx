@@ -457,9 +457,9 @@ function Bubble({ m, mine, owner = false, onReact, onReply, onOpenReplies, reply
   if (mine) {
     return (
       <div className={cx('relative flex flex-col items-end rounded-2xl anim-fade hover:z-30 focus-within:z-30', replyActive && 'bg-accent-soft/40 ring-1 ring-accent-soft')}>
-        <MessageActions align="right" onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} label="your message" className="flex w-full justify-end">
+        <MessageActions align="right" onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} label="your message" className="max-w-[85%] sm:max-w-[75%]">
           {m.text && (
-            <div className="max-w-[85%] rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-ink-fg shadow-card sm:max-w-[75%]">
+            <div className="rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-ink-fg shadow-card">
               <div className="whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div>
             </div>
           )}
@@ -477,7 +477,8 @@ function Bubble({ m, mine, owner = false, onReact, onReply, onOpenReplies, reply
         <MessageActions onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} label={`${m.author}'s message`}>
         <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span>
-          {m.proactive && <Pill tone={m.kind === 'needs_you' ? 'warn' : m.kind === 'question' ? 'info' : 'plain'}>{m.kind === 'needs_you' ? 'Needs you' : m.kind === 'question' ? 'Question' : 'Update'}</Pill>}
+          {/* 2026-11-30: the "Update" label on every agent-started message said nothing (and sat under the old hover bar): only Needs you / Question are labelled. */}
+          {m.proactive && (m.kind === 'needs_you' || m.kind === 'question') && <Pill tone={m.kind === 'needs_you' ? 'warn' : 'info'}>{m.kind === 'needs_you' ? 'Needs you' : 'Question'}</Pill>}
           {m.unread && <span data-testid="unread-mark" className="font-semibold text-accent-ink">New</span>}
         </div>
         <div className={cx('rounded-2xl rounded-tl-md border bg-surface px-4 py-3 shadow-card', m.unread ? 'border-accent' : 'border-line')} data-proactive={m.proactive ? 'true' : undefined}>
