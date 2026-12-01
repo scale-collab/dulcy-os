@@ -35,7 +35,7 @@ export const IMPORTANCE_RULES: Record<AgentName, string[]> = {
     'Stay quiet while Alex is mid-conversation: he wrote in that thread in the last 30 minutes.',
     'Close: a new incoming email, SMS or call on an open deal.',
   ],
-  Ledger: ['Money only: a new invoice, a payment received, a client not paying or overdue, a failed charge.'],
+  Ledger: ['Money only: a new invoice, a payment received, a client not paying or overdue, a failed charge.', 'Payroll: one Wise Pay card on the pay date; nothing is paid before Alex taps Pay.'],
   Sienna: ['Friday ideas and scripts on approval; no chat message per event.'],
 };
 
@@ -150,6 +150,8 @@ export const WATCHES: WatchDef[] = [
 
   { id: 'ledger-money', agent: 'Ledger', source: 'Xero invoices and payments', does: 'Money only: a new invoice, a payment received, an invoice overdue (one message per look). Failed charges: not visible yet (no payment processor connected).', speed: 'every 15 minutes', where: 'Chat', stateName: 'ledger-money', ownerOnly: true,
     status: ({ cfg }) => on(cfg.ledgerOn && !!cfg.xeroClientId, !cfg.ledgerOn ? 'LEDGER=on is not set' : 'Xero is not set up (XERO_CLIENT_ID, then xero-connect)') },
+  { id: 'ledger-payroll', agent: 'Ledger', source: 'Payroll (the PM payroll task, or every 14 days)', does: 'On the pay date: one Wise Pay card (amount, who, date). Only your tap pays, once; then the PM task is marked done.', speed: 'hourly from 7 AM New York', where: 'Chat', ownerOnly: true,
+    status: ({ cfg }) => on(cfg.payrollOn && !!cfg.wiseApiToken && !!cfg.wisePayrollRecipientId, !cfg.payrollOn ? 'PAYROLL=off' : !cfg.wiseApiToken ? 'no WISE_API_TOKEN (the card still comes, and says what is missing)' : 'no WISE_PAYROLL_RECIPIENT_ID') },
   { id: 'ledger-report', agent: 'Ledger', source: 'Xero, Mercury and the finance tables', does: 'The weekly money report and the daily prep.', speed: 'Saturdays; prep daily', where: 'Today', ownerOnly: true, status: ({ cfg }) => on(cfg.ledgerOn, 'LEDGER=on is not set') },
   { id: 'ledger-check', agent: 'Ledger', source: 'Purchase questions (Slack check channel)', does: 'Yes / no on a purchase.', speed: 'on the Slack message', where: 'Slack (check channel)', ownerOnly: true, status: ({ cfg }) => on(ledgerCheckIsOn(cfg), 'LEDGER_CHECK is off') },
 

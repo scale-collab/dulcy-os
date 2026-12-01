@@ -12,6 +12,7 @@ import {
 import { closeLookup, _setChatCloseFetch } from '../src/hq/chatClose.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
 import { upsertUser } from '../src/hq/auth.js';
+import { WRITE_TOOL_NAMES } from '../src/hq/chatWrites.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const url = process.env.TEST_DATABASE_URL;
@@ -176,5 +177,5 @@ test('chat: who gets which tool (Riley/Ada engine, engine_sql + chat_search owne
   assert.ok(cole.includes('close_lookup') && !cole.includes('engine_job'));
   const scribe = await ask(josh, 'Scribe');
   assert.ok(!scribe.some((t) => /^engine_(job|errors|queue|logs|deploy|sql)$|^n8n_|close_lookup|chat_search/.test(t)), scribe.join());
-  assert.ok(![...rileyAlex, ...cole].some((t) => /send|update|create|write|delete/.test(t)), 'no write tools among the read tools');
+  assert.ok(![...rileyAlex, ...cole].filter((t) => !WRITE_TOOL_NAMES.includes(t)).some((t) => /send|update|create|write|delete/.test(t)), 'no write tools among the read tools (beyond the safe writes, 2026-11-30)');
 });

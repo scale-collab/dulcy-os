@@ -24,6 +24,7 @@ import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { logActivity } from '../activity.js';
 import type { PlanRow, PlanT } from './campaignPlan.js';
 import { loadSettings } from './settings.js';
+import { alexVoice } from './alexVoice.js';
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const PERF = 'skills/scribe-cold-email-copywriter/references/ingest/performance';
@@ -275,6 +276,9 @@ the hard rules (length, subject, one CTA, low-friction ask, no links, banned phr
 the 2 angles (same direction, testing something that matters), and the send checks ("Why would I care? Why would I believe it? Why reply? Is the ask small? Could a scammer have sent this?").
 List every issue, then return the fixed copy. Rewrite once; keep what already works.`;
 
+/** Scribe's writer / reviewer instructions with Alex's voice profile (Talk like Alex, 2026-11-30). */
+export const scribeSystem = (dir: string, kind: 'writer' | 'reviewer') => `${kind === 'writer' ? WRITER : REVIEWER}\n\n${alexVoice(dir)}`;
+
 export const scribeCopyStage: Stage = async (ctx) => {
   const cfg = ctx.cfg; const i = ctx.job.input as { planId: number; feedback?: string; round?: number };
   if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
@@ -323,10 +327,10 @@ export const scribeCopyStage: Stage = async (ctx) => {
     site ? `# The client's own website, read just now (client facts; cite the page as the source)\n${site}` : `# The client's website: ${siteUrl ? `could not be read (${siteUrl})` : 'no website on file (AI replier settings → Company website)'}`,
     ran ? `# Every script we already ran for THIS client, with results (build on what worked, don't repeat what failed; re-sent copy fatigues)\n${ran}` : '# No past scripts for this client.'].join('\n\n');
   const draft = await ctx.paid({ callKey: `scribe-draft:${row.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Copy, [WRITER, playbook], clientBlock, user, 'high'), dryRunResult: () => ({}) as CopyT });
+    run: () => claude.structured(Copy, [scribeSystem(cfg.knowledgeDir, 'writer'), playbook], clientBlock, user, 'high'), dryRunResult: () => ({}) as CopyT });
   const lint1 = lintCopy(draft, { allowCall: /only logical next step/i.test(plan.why_move) });
   const reviewed = await ctx.paid({ callKey: `scribe-review:${row.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Review, [REVIEWER, playbook], clientBlock,
+    run: () => claude.structured(Review, [scribeSystem(cfg.knowledgeDir, 'reviewer'), playbook], clientBlock,
       `${user}\n\n# Draft to review\n${JSON.stringify(draft, null, 1)}\n\n# Rule checks the code found (must be fixed)\n${lint1.join('\n') || 'none'}`, 'high'),
     dryRunResult: () => ({ issues: [], copy: draft }) });
   const copy = reviewed.copy; copy.email1 = copy.email1.slice(0, 2);

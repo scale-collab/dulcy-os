@@ -1566,3 +1566,49 @@ CREATE TABLE IF NOT EXISTS lead_phones (
 );
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN;
+-- Agents do routine work themselves (Alex 2026-11-30: "these agents should be able to do everything like a real
+-- employee"). hq/chatWrites.ts: every safe write an agent makes from chat (a PM task done / snoozed / reassigned, its own
+-- HQ task, a note on a client or lead list, a duplicate alert closed): which agent, for whom, in which chat, what, which
+-- record, the value before and after, and how to undo it (null = cannot). undone_at: reversed with undo_write.
+CREATE TABLE IF NOT EXISTS hq_agent_writes (
+  id          BIGSERIAL PRIMARY KEY,
+  agent       TEXT NOT NULL,
+  user_id     BIGINT,
+  by_name     TEXT NOT NULL DEFAULT '',
+  thread_id   BIGINT,
+  action      TEXT NOT NULL,
+  target      TEXT NOT NULL,
+  label       TEXT NOT NULL DEFAULT '',
+  before      JSONB,
+  after       JSONB,
+  undo        JSONB,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  undone_at   TIMESTAMPTZ,
+  undone_by   TEXT
+);
+CREATE INDEX IF NOT EXISTS hq_agent_writes_agent ON hq_agent_writes (agent, id DESC);
+-- Payroll via Wise (Alex 2026-11-30: the same $200 every 2 weeks). hq/payroll.ts. One row per pay date, ever: Ledger's
+-- one-tap card (send_id: hq_chat_sends, channel 'wise'), the status (card, paying, paid, failed, cancelled), the fixed
+-- idempotency key sent to Wise as customerTransactionId (Wise returns the same transfer if asked again), and the receipt
+-- (quote, transfer id, amounts; never the token). So a pay date is never paid twice.
+CREATE TABLE IF NOT EXISTS hq_payroll_runs (
+  run_date        DATE PRIMARY KEY,
+  amount          NUMERIC(12,2) NOT NULL,
+  currency        TEXT NOT NULL,
+  recipient_id    TEXT NOT NULL DEFAULT '',
+  recipient_name  TEXT NOT NULL DEFAULT '',
+  task_ids        TEXT[] NOT NULL DEFAULT '{}',
+  tasks_done      TEXT[] NOT NULL DEFAULT '{}',
+  send_id         BIGINT,
+  status          TEXT NOT NULL DEFAULT 'card' CHECK (status IN ('card','paying','paid','failed','cancelled')),
+  idempotency_key TEXT NOT NULL,
+  tries           INT NOT NULL DEFAULT 0,
+  transfer_id     TEXT,
+  receipt         JSONB,
+  error           TEXT,
+  paid_by         TEXT,
+  paid_at         TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE hq_chat_sends DROP CONSTRAINT IF EXISTS hq_chat_sends_channel_check;
+ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack','wise'));

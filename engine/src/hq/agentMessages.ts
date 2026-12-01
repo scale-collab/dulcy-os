@@ -59,7 +59,7 @@ export interface AgentMessageOpts {
    * A draft shown under the message as a Send card (owners only; agents watch everything, 2026-11-30): an email (Gmail /
    * Close) or a Slack reply. Saved as a DRAFT in hq_chat_sends; only the owner's tap on Send sends it (chatSend.ts).
    */
-  send?: { channel: 'gmail' | 'close' | 'slack'; payload: Record<string, unknown> };
+  send?: { channel: 'gmail' | 'close' | 'slack' | 'wise'; payload: Record<string, unknown> };
 }
 export interface PostedMessage { messageId: number; threadId: number; userId: number }
 
@@ -112,11 +112,11 @@ export async function agentMessage(db: Db, agentName: string, text: string, opts
     const threadId = opts.thread === 'new' ? await newThread(db, u.id, agent, title, opts.threadKey) : await inboxThread(db, u.id, agent, title);
     const tools: { name: string; input: unknown; note: string; card: string }[] = card && u.role === 'owner' ? [{ name: 'show_card', input: {}, note: 'card shown', card }] : [];
     let draftId = 0;
-    if (opts.send && u.role === 'owner' && ['gmail', 'close', 'slack'].includes(opts.send.channel)) {
+    if (opts.send && u.role === 'owner' && ['gmail', 'close', 'slack', 'wise'].includes(opts.send.channel)) {
       // A draft, never sent from here: the card's Send (the owner's tap) is the only way out.
       const d = draftId = Number((await db.query(`INSERT INTO hq_chat_sends (thread_id, agent, channel, payload, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
         [threadId, agent, opts.send.channel, JSON.stringify(opts.send.payload), u.id])).rows[0].id);
-      tools.push({ name: opts.send.channel === 'slack' ? 'draft_slack' : 'draft_email', input: {}, note: `draft #${d} ready: Alex taps Send`, card: `send:${d}` });
+      tools.push({ name: opts.send.channel === 'slack' ? 'draft_slack' : opts.send.channel === 'wise' ? 'payroll_wise' : 'draft_email', input: {}, note: opts.send.channel === 'wise' ? `payroll card #${d}: Alex taps Pay` : `draft #${d} ready: Alex taps Send`, card: `send:${d}` });
     }
     const r = await db.query(
       `INSERT INTO hq_chat_messages (thread_id, role, author, text, sources, tools, proactive, kind, link, dedupe_key, push_kind, push_state, created_at)

@@ -32,6 +32,7 @@ import { ISSUES, IF } from '../src/agents/riley.js';
 import { EF, SETTINGS } from '../src/agents/emailsFields.js';
 import { WORKSPACES, XF, CAMPAIGNS as INBOX_CAMPAIGNS, _resetCopyCache, _resetInboxCache, bookingLinks, oneLine, parseHistory, tabOf } from '../src/hq/inbox.js';
 import { SF, CALENDAR_PROVIDERS, calendarInvite, isTimezone, providerKeyOf, validateSave, valuesOf } from '../src/hq/replier.js';
+import { WRITE_TOOL_NAMES } from '../src/hq/chatWrites.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -576,7 +577,9 @@ test('chat: read-only tool, sources saved, history per agent', { skip }, async (
   assert.equal(r.body.reply.author, 'Ada', 'Ada by default');
   assert.deepEqual(r.body.reply.sources, ['Airtable Decisions']);
   assert.ok(modelCalls[0].tools.includes('ask_agent'), 'Ada can ask other agents');
-  assert.ok(!modelCalls[0].tools.some((t) => /send|update|create|write|delete/.test(t)), 'no write tools');
+  // Safe writes (2026-11-30): only the routine internal ones (chatWrites.ts); nothing that sends, creates or deletes.
+  assert.ok(!modelCalls[0].tools.filter((t) => !WRITE_TOOL_NAMES.includes(t)).some((t) => /send|update|create|write|delete/.test(t)), 'no write tools beyond the safe ones');
+  assert.ok(!modelCalls[0].tools.some((t) => /send|create|delete/.test(t)), 'nothing sends, creates or deletes');
   const t = await call('GET', `/hq/api/chat/threads/${r.body.threadId}`, { cookie });
   assert.deepEqual(t.body.thread.messages.map((m: any) => m.author), ['Alex', 'Ada']);
   // Follow-up in the same thread carries the history.

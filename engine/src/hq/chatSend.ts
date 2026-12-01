@@ -10,6 +10,8 @@ import type { Config } from '../config.js';
 import { chatClose } from './chatClose.js';
 import { sendGmail } from './gmail.js';
 import { createSlackClient } from '../providers/slack.js';
+import { cancelPayrollRun, payPayrollCard, payrollMissing, type PayDeps, type PayrollCfg } from './payroll.js';
+import { createAirtableClient } from '../providers/airtable.js';
 
 // Slack replies (Atlas watches the client channels, 2026-11-30): posted in the client's channel by the Dulcy bot, only on
 // Alex's tap. Tests swap the fetch.
@@ -90,16 +92,24 @@ export async function draftSlack(db: Db, ctx: { agent: string; threadId: number;
   return { source: 'Slack (draft, not posted)', card: `send:${id}`, note: `draft #${id} ready: Alex taps Send`, data: { draft: id, channel: old.to, posted: false, note: 'The new draft is shown in this chat with Send. Nothing is posted until Alex taps Send.' } };
 }
 
-export async function sendView(db: Db, id: number) {
+/** cfg: a payroll card shows what is missing on the server NOW (a token set after the card was posted counts). */
+export async function sendView(db: Db, id: number, cfg?: PayrollCfg) {
   const r = (await db.query(`SELECT id, agent, channel, payload, status, result, created_at, decided_by, decided_at, thread_id FROM hq_chat_sends WHERE id=$1`, [id])).rows[0];
   if (!r) return null;
-  return { id: Number(r.id), agent: r.agent, via: r.channel, status: r.status, result: r.result, thread: r.thread_id ? Number(r.thread_id) : null, created: new Date(r.created_at).toISOString(), decidedBy: r.decided_by, decidedAt: r.decided_at ? new Date(r.decided_at).toISOString() : null, email: r.payload as SendPayload };
+  const payload = r.channel === 'wise' && cfg ? { ...r.payload, missing: payrollMissing(cfg) } : r.payload;
+  return { id: Number(r.id), agent: r.agent, via: r.channel, status: r.status, result: r.result, thread: r.thread_id ? Number(r.thread_id) : null, created: new Date(r.created_at).toISOString(), decidedBy: r.decided_by, decidedAt: r.decided_at ? new Date(r.decided_at).toISOString() : null, email: payload as SendPayload };
 }
 
 /** Alex's tap. edits: the subject / body as he left them on the card. Sends at most once. */
-export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edits: { subject?: unknown; body?: unknown } = {}): Promise<{ status: number; error?: string; view?: unknown }> {
+export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edits: { subject?: unknown; body?: unknown } = {}, deps: { payroll?: PayDeps } = {}): Promise<{ status: number; error?: string; view?: unknown }> {
   const cur = await sendView(db, id);
   if (!cur) return { status: 404, error: 'no such draft' };
+  // Payroll via Wise (2026-11-30): the card's Pay. The amount and recipient come from the run, never from edits.
+  if (cur.via === 'wise') {
+    const at = deps.payroll?.at !== undefined ? deps.payroll.at : cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null;
+    const r = await payPayrollCard(db, cfg, id, by, { ...deps.payroll, at });
+    return { status: r.status, ...(r.error ? { error: r.error } : {}), view: await sendView(db, id, cfg) };
+  }
   if (cur.status !== 'draft') return { status: 409, error: `this email is already ${cur.status}` };
   const p: SendPayload = { ...cur.email };
   if (edits.subject !== undefined) p.subject = one(edits.subject, 200);
@@ -120,11 +130,13 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
     // The outcome of a failed call can be unknown: it is never retried by itself; Alex sees why.
     await db.query(`UPDATE hq_chat_sends SET status='failed', result=$2 WHERE id=$1`, [id, String((e as Error).message ?? e).slice(0, 300)]);
   }
-  return { status: 200, view: await sendView(db, id) };
+  return { status: 200, view: await sendView(db, id, cfg) };
 }
 
 export async function cancelDraft(db: Db, id: number, by: string): Promise<boolean> {
-  return ((await db.query(`UPDATE hq_chat_sends SET status='cancelled', decided_by=$2, decided_at=now() WHERE id=$1 AND status='draft'`, [id, by.slice(0, 80)])).rowCount ?? 0) > 0;
+  const ok = ((await db.query(`UPDATE hq_chat_sends SET status='cancelled', decided_by=$2, decided_at=now() WHERE id=$1 AND status='draft'`, [id, by.slice(0, 80)])).rowCount ?? 0) > 0;
+  if (ok) await cancelPayrollRun(db, id);
+  return ok;
 }
 
 export const DRAFT_EMAIL_TOOL = {

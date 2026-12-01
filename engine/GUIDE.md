@@ -1213,8 +1213,44 @@ Alex: "Where inside the inbox can I see our reply statistics? Human replies vs A
   - **Done** (✓) = Status Done in Airtable. **Snooze** (clock) = Due Date moved to tomorrow in Airtable. One tap each. Copies of the same task (two "Submit Payroll" rows for one date) are one row; one tap does both.
   - **Not listed here:** later tasks, tasks with no due date, and **old** tasks (no due date and untouched 60+ days, or overdue 30+ days). One line says how many, with **All tasks in Airtable ↗**. "Untouched" = the Stage did not change (Airtable's Last Modified watches Stage only); Last Updated cannot be used because a daily automation rewrites Project Health on most rows.
   - **What an agent watches** is folded into one line ("99 alerts the agents watch", with the count per agent), opened with a tap: bounce, reply-rate, failed and new-campaign alerts and 60% reviews → Atlas; replies and the replier → Echo; automations, syncs, errors → Riley; content → Sienna; sales calls → Cole; copy → Scribe; lists and targeting → Scout. Only where the task name says it plainly; anything else stays yours.
-- **Ledger watches money tasks:** payroll, invoices, taxes, bills, Xero (not an automation build that mentions an invoice, not a campaign named after accountants). Once an hour from 7 AM New York, Ledger writes in his chat with Alex: **2 days before** (or the day before, if that hour was missed) and **on the due date**, once per task name + date + step, copies merged ("It is in Airtable 2 times"). A snoozed task is told again for its new date. Overdue ones are not repeated. Ledger pays and sends nothing. Members never see Ledger.
+- **Ledger watches money tasks:** payroll, invoices, taxes, bills, Xero (not an automation build that mentions an invoice, not a campaign named after accountants). Once an hour from 7 AM New York, Ledger writes in his chat with Alex: **2 days before** (or the day before, if that hour was missed) and **on the due date**, once per task name + date + step, copies merged ("It is in Airtable 2 times"). A snoozed task is told again for its new date. Overdue ones are not repeated. Ledger pays nothing by himself (payroll is a Pay card, below). Members never see Ledger.
 - **The table on 2026-11-30 (live read):** 496 tasks, **359 open**; old **75** (5 with no due date untouched 60+ days, 70 overdue 30+ days); **9 money tasks** (4 Submit Payroll, of them 2 copies due 12/1; 4 Balance Accounts in Xero; 1 invoice); 162 open tasks have no Assignee (they show for nobody); 325 are agent alerts (mostly Atlas's). Alex: 185 open, the block lists **10** of his (overdue, today, this week) and folds 99 agent alerts.
+
+## Agents work like employees (Alex, 2026-11-30)
+
+Alex asked Ledger "I already submitted payroll, mark those tasks complete" and got "I can only read Airtable tables". Alex: *"these agents should be able to do everything like a real employee."*
+
+### Routine work: the agent just does it (safe writes)
+- **What any agent does by itself in chat, no card:** mark an Airtable PM task (Tasks, `tblRBxm2N53331mIm`) **done**, **snooze** it (new due date, default tomorrow, at most 60 days out) or **reassign** it to a person; update **its own** HQ task (status, progress note, steps, due date); add an internal **note** to a client (Workspace IDs) or a Lead List (an Airtable record **comment**: no field changes, clients never see it); **close a duplicate alert** (an agent alert in the PM tasks with the same name as another open one → Done, with a note naming the one kept).
+- **Ask it plainly:** "I submitted payroll, mark those tasks done" → Ledger finds the open "payroll" tasks (both copies) and marks them done, then says so with the names.
+- **Logged and undoable:** every write is a row in `hq_agent_writes` (which agent, for whom, which chat, what, which record, the value before and after) plus an Activity Log row. Say **"undo that"** in the same chat within 7 days: the old value is put back (a note's comment is deleted).
+- **Who:** your own chats. Josh (member): only his own PM tasks (done / snooze) and notes. Not when Ada asks another agent, not on a phone call, not in voice mode (RULES 2026-11-28: voice changes nothing; type it and it is done).
+- **Still a one-tap card (RULES non-negotiable 1):** anything that sends outside, spends money or credits, deletes, changes a client-facing record, launches or pauses. No write tool can do any of that. Agents never say "I can only read": they do the safe write, or name the one card.
+- Code: `engine/src/hq/chatWrites.ts`.
+
+### Payroll through Wise (Ledger)
+- **What happens:** on the pay date, from 7 AM New York, Ledger posts **one card** in his chat: amount, who, date, **Pay** and **Cancel**. The pay date is the due date of the open PM "payroll" task (e.g. "Submit Payroll"); with `PAYROLL_FIRST_DATE` set, also every 14 days from it. **Only your tap on Pay pays**: the engine sends it through the Wise API (quote → transfer → paid from the Wise balance), then marks the PM payroll task(s) done (logged, undoable) and Ledger says "Paid: $200 to … (transfer #…)".
+- **Never twice:** one run per pay date (`hq_payroll_runs`), the tap is claimed once (a double tap pays once), and Wise gets the run's fixed key (`customerTransactionId`), so Wise returns the same transfer if asked again. The receipt (quote, transfer id, amounts, who tapped, when) is kept on the run. A try that failed before any transfer goes back to the card (tap again); a transfer made but not funded is **never retried by itself**: the card says to fund it in the Wise app.
+- **Cancel** = you paid it yourself or skip it: the run is cancelled; tell Ledger "mark payroll done" and he ticks the task.
+- **Without the token** the card says what is missing ("set WISE_API_TOKEN on the server") and Pay is off; nothing changes until it is set.
+- **Set it up (Alex, once, on the server; never in chat):**
+  ```
+  cd /opt/dulcy-os/engine/deploy
+  cp .env .env.bak-$(date +%F-%H%M) && chmod 600 .env.bak-*
+  sed -i '/^WISE_API_TOKEN=/d;/^WISE_PAYROLL_RECIPIENT_ID=/d' .env
+  read -s -p 'Wise API token: ' V && echo && printf 'WISE_API_TOKEN=%s\n' "$V" >> .env; unset V
+  read -p 'Wise recipient id (the person you pay): ' V && printf 'WISE_PAYROLL_RECIPIENT_ID=%s\n' "$V" >> .env; unset V
+  ```
+  Optional: `WISE_PROFILE_ID` (default: your business profile), `PAYROLL_AMOUNT` (200), `PAYROLL_CURRENCY` (USD), `PAYROLL_FIRST_DATE` (one past pay date, YYYY-MM-DD) and `PAYROLL_EVERY_DAYS` (14), `PAYROLL=off` to stop the cards. Then deploy. The token is read-write in Wise: make it in Wise → Settings → API tokens. Wise may ask for extra approval before an API token can fund a transfer; if so, the card says so and you fund it in the app.
+- Code: `engine/src/hq/payroll.ts`.
+
+### Talk like Alex (every agent, every message and draft)
+- **The voice profile:** `company/alex-voice.md`, built from Alex's own words (voice memos, his quotes in the rules and decisions log, HQ feedback, the copy notes). Edit it there; agents read it fresh.
+- **Where it goes:** next to the "no fluff" rule (answer first, then the support, then optional details; banned: "that's planning math, not a promise", "I'd recommend considering", "great question", "just bumping this", …) in every agent's instructions: HQ chat (all agents), Cole's Gmail and Close drafts, Echo's reply and follow-up drafts, Atlas's plan cards and Slack replies, Scribe's copy and review, Sienna's ideas and scripts, Cole's sales take. Code: `engine/src/agents/alexVoice.ts`.
+
+### Cole's Gmail: the switch-over catch-up
+- The first look of the Gmail watch only records what is already there (so you never get a flood). On 2026-11-30 two client emails came in at 4:19 pm and 5:29 pm ET before the deploy, so they were only recorded.
+- **Now:** the first run after every deploy (each `ENGINE_COMMIT`; without it, each engine start) also looks back **12 hours** and surfaces the sales emails **you have not replied to** (no reply from you later in that Gmail thread; only the newest one per thread), through the same rules and threshold, with a draft card. The message starts "Catch-up: this came in at 4:19 PM ET before I was switched on". Each email is caught up once ever, and one already messaged is never repeated. At most 8 per deploy.
 
 ## Riley, systems repair (2026-11-25)
 

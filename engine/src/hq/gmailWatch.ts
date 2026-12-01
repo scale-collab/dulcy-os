@@ -6,6 +6,8 @@
 //   1. Read new inbox mail since the stored cursor (hq_watch_state "cole-gmail": the last look, ms; Gmail search
 //      `in:inbox after:<cursor - 15 min>`, the overlap catches late-indexed mail). Each message id is claimed once
 //      (hq_push_seen "gmailin:<id>"), so nothing repeats after a restart. The first look only records what is there.
+//   1b. Switch-over (2026-11-30): the first run of each deploy also looks back 12 hours and surfaces the sales emails
+//      Alex has not replied to (same rules and threshold below), once each ("gmailcatch:<id>"), at most 8.
 //   2. Rules first (free): not in the inbox, our own sends, Gmail's Promotions / Social / Updates / Forums, newsletters
 //      and lists (List-Unsubscribe, List-Id, Precedence bulk), automated mail (Auto-Submitted, noreply@, notifications@),
 //      receipts, password and sign-in mail, out-of-office → skipped. Calendar invites always go on.
@@ -27,6 +29,7 @@ import { ownWords } from './urgentQueue.js';
 import { redactText } from './chatEngine.js';
 import { pushText } from './push.js';
 import { readKnowledge } from '../agents/knowledge.js';
+import { alexVoice } from '../agents/alexVoice.js';
 
 export const GMAIL_WATCH = { overlapMs: 15 * 60_000, listMax: 50, perRun: 8, classifyPerDay: 300, draftsPerDay: 40, firstLookDays: 2 } as const;
 export const WATCH_NAME = 'cole-gmail';
@@ -126,6 +129,9 @@ Return:
 - prep: for a meeting, 2 to 5 prep bullets from the facts (who they are, the deal, open questions). Else [].
 - meeting_title: for a meeting, a short title ("BigPxl follow-up"). Else "".`;
 
+/** Cole's draft instructions with Alex's voice (Talk like Alex, 2026-11-30): the draft must sound like Alex. */
+export const gmailDraftSystem = (knowledgeDir: string) => `${DRAFT}\n\n${alexVoice(knowledgeDir)}`;
+
 /** The default brain: the watch model (WATCH_MODEL, else CLAUDE_MODEL). Null without ANTHROPIC_API_KEY. */
 export function defaultGmailBrain(cfg: Config): GmailBrain | null {
   if (!cfg.anthropicApiKey) return null;
@@ -136,7 +142,7 @@ export function defaultGmailBrain(cfg: Config): GmailBrain | null {
       return { category: r.category, needsAlex: !!r.needs_alex, why: String(r.why ?? '').slice(0, 200) };
     },
     async draft(x) {
-      const r = await (await claude()).structured(DraftSchema, [DRAFT], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
+      const r = await (await claude()).structured(DraftSchema, [gmailDraftSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
         `FACTS (the only facts you may use):\n${x.facts}\n\nTHE EMAIL\nFrom: ${x.from}\nTo: ${x.to}\nSubject: ${x.subject}\n${x.meeting ? `Calendar invite: ${x.meeting}\n` : ''}\n${x.text.slice(0, 6000)}`, 'medium');
       return { who: r.who, said: r.said.slice(0, 4), needs: r.needs, missing: r.missing.slice(0, 5), reply: r.reply.trim().slice(0, 4000), prep: r.prep.slice(0, 5), meetingTitle: r.meeting_title };
     },
@@ -176,7 +182,7 @@ export function defaultCloseFacts(cfg: Config): CloseFacts | null {
 }
 
 export interface GmailWatchDeps { reader?: GmailReader | null; brain?: GmailBrain | null; closeFacts?: CloseFacts | null }
-export interface GmailWatchResult { first: boolean; listed: number; fresh: number; skipped: number; quiet: number; messages: number; drafts: number; reasons: string[] }
+export interface GmailWatchResult { first: boolean; listed: number; fresh: number; skipped: number; quiet: number; messages: number; drafts: number; reasons: string[]; /** The switch-over look: emails checked, and messages posted from it. */ catchUpChecked: number; caughtUp: number }
 
 const msgDay = (now: Date) => new Date(now.getTime() - 86_400_000);
 const short = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}…` : t);
@@ -206,11 +212,11 @@ async function gatherFacts(cfg: Config, reader: GmailReader, closeFacts: CloseFa
   if (kb) { parts.push(`DULCY KNOWLEDGE BASE (what Dulcy does and may say):\n${kb}`); sources.push('the knowledge base'); }
   return { text: parts.join('\n\n') || '(no other facts)', sources };
 }
-
-/** The chat message for one important email. Pure. */
-export function gmailWatchMessage(x: { m: GmailMsg; d: DraftOut; meeting: { label: string; cancelled: boolean } | null; sources: string[]; hasDraft: boolean; draftNote: string }): string {
+/** The chat message for one important email. catchUp: it came in before the switch-over (a deploy). Pure. */
+export function gmailWatchMessage(x: { m: GmailMsg; d: DraftOut; meeting: { label: string; cancelled: boolean } | null; sources: string[]; hasDraft: boolean; draftNote: string; catchUp?: boolean }): string {
   const name = x.m.fromName || x.m.fromEmail;
   const lines = [
+    x.catchUp ? `_Catch-up: this came in ${x.m.internalMs ? `at ${new Date(x.m.internalMs).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })} ET ` : ''}before I was switched on, and you haven't replied yet._` : '',
     `**${name}** (${x.m.fromEmail}) emailed you: "${short(x.m.subject || '(no subject)', 120)}"${x.d.who && x.d.who !== name ? `\n${x.d.who}` : ''}`,
     x.d.said.filter(Boolean).map((s) => `- ${s}`).join('\n'),
     x.d.needs ? `**What they need:** ${x.d.needs}` : '',
@@ -223,76 +229,138 @@ export function gmailWatchMessage(x: { m: GmailMsg; d: DraftOut; meeting: { labe
   return lines.filter(Boolean).join('\n\n');
 }
 
+/**
+ * The switch-over (Alex 2026-11-30: two client emails came in at 4:19 pm and 5:29 pm ET, before the deploy, so the first
+ * look only recorded them): the first run of each deploy (ENGINE_COMMIT; without it, each start of the engine) also
+ * looks back CATCH_UP_HOURS and surfaces the sales emails Alex has NOT replied to (no reply from him later in the
+ * thread; only the newest unanswered email per thread). Deduped: each email is claimed once ever ("gmailcatch:<id>"),
+ * one already messaged is skipped, and it goes through the same rules, classifier and importance threshold.
+ */
+export const CATCH_UP = { hours: 12, perRun: 8 } as const;
+export const CATCH_UP_STATE = 'cole-gmail-catchup';
+const BOOT_MS = Date.now();
+/** What one deploy is: the commit it runs, else this process's start. Pure. */
+export const deployMark = (cfg: Pick<Config, 'engineCommit'>, bootMs = BOOT_MS) => cfg.engineCommit || `boot:${bootMs}`;
+
+interface Handle { reader: GmailReader; me: string; brain: GmailBrain | null; closeFacts: CloseFacts | null; out: GmailWatchResult; today: number; classified: { n: number }; catchUp?: boolean }
+/** One email through the rules, the classifier, the importance threshold, the facts and the draft; posts the message. */
+async function handleEmail(db: Db, cfg: Config, h: Handle, m: GmailMsg, thread: GmailMsg[] | null, now: Date): Promise<void> {
+  const { out, me, brain } = h;
+  const pre = gmailPreFilter(m, me);
+  if ('skip' in pre) { out.skipped++; out.reasons.push(`${m.subject.slice(0, 40)}: ${pre.skip}`); return; }
+  thread ??= m.threadId ? await h.reader.thread(m.threadId).catch(() => [m]) : [m];
+  const lastAlexAt = Math.max(0, ...thread.filter((t) => t.fromEmail === me || t.labels.includes('SENT')).map((t) => t.internalMs));
+  let cls: ClassifyOut;
+  if (!brain) cls = { category: pre.kind === 'meeting' ? 'meeting' : 'prospect_question', needsAlex: true, why: 'not sorted: the model is off' };
+  else if (h.classified.n >= GMAIL_WATCH.perRun || (await classifiedToday(db, now)) >= GMAIL_WATCH.classifyPerDay) { out.reasons.push(`${m.subject.slice(0, 40)}: classify limit`); return; }
+  else {
+    try { cls = await brain.classify({ from: m.from, subject: m.subject, text: redactText(ownWords(m.text), 3000), kind: pre.kind, hasThreadHistory: thread.length > 1 }); h.classified.n++; await countClassified(db, now); }
+    catch { out.reasons.push(`${m.subject.slice(0, 40)}: the classifier failed`); return; }
+  }
+  const imp = gmailImportance({ category: cls.category, needsAlex: cls.needsAlex, lastAlexAt: lastAlexAt || null, now: now.getTime() });
+  if (!imp.post) { out.quiet++; out.reasons.push(`${m.subject.slice(0, 40)}: ${imp.why}`); return; }
+  const ev = pre.kind === 'meeting' && m.calendar ? icsEvent(m.calendar) : null;
+  const meeting = pre.kind === 'meeting' || cls.category === 'meeting' ? { label: ev?.startMs ? whenLabel(ev.startMs, cfg.alexTimeZone, now.getTime()) : 'time not in the invite', cancelled: !!ev?.cancelled } : null;
+  const facts = await gatherFacts(cfg, h.reader, h.closeFacts, m, thread);
+  let d: DraftOut = { who: '', said: [short(ownWords(m.text).replace(/\s+/g, ' ').trim(), 300)], needs: '', missing: [], reply: '', prep: [], meetingTitle: ev?.title ?? '' };
+  let draftNote = '';
+  if (!brain) draftNote = 'No draft: the chat model is off on the server (ANTHROPIC_API_KEY).';
+  else if (h.today + out.drafts >= GMAIL_WATCH.draftsPerDay) draftNote = 'No draft this time (today\'s drafts limit); ask me here and I\'ll write one.';
+  else {
+    try { d = await brain.draft({ from: m.from, fromName: m.fromName, to: m.to, subject: m.subject, text: redactText(ownWords(m.text), 6000), meeting: ev ? `${ev.title} at ${meeting?.label}${ev.cancelled ? ' (cancelled)' : ''}` : '', facts: facts.text, kind: pre.kind }); out.drafts++; }
+    catch { draftNote = 'No draft: the model did not answer; ask me here and I\'ll write one.'; }
+  }
+  if (!d.reply && !draftNote) draftNote = meeting ? 'No reply needed for the invite; tell me if you want one.' : 'No draft: tell me what to say and I\'ll write it.';
+  const subject = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject || ''}`.trim();
+  const agent = cls.category === 'client_request' ? 'Atlas' : 'Cole';
+  const name = m.fromName || m.fromEmail;
+  const posted = await agentMessageSafe(db, agent, gmailWatchMessage({ m, d, meeting, sources: facts.sources, hasDraft: !!d.reply, draftNote, catchUp: h.catchUp }), {
+    kind: 'needs_you', push: 'client', thread: 'new', threadKey: `gmail:${m.threadId || m.id}`, link: 'sales',
+    title: pushText(`${name}: ${m.subject || 'email'}`, 80), dedupeKey: `gmail-in:${m.id}`,
+    ...(d.reply ? { send: { channel: 'gmail' as const, payload: { to: m.headers['reply-to'] ? parseFrom(m.headers['reply-to']).email || m.fromEmail : m.fromEmail, subject: subject.slice(0, 200), body: d.reply, from: me, threadId: m.threadId, ...(m.messageId ? { inReplyTo: m.messageId } : {}) } } } : {}),
+  }, now);
+  if (posted.length) { out.messages++; if (h.catchUp) out.caughtUp++; }
+}
+
+/** The switch-over look: unanswered sales emails of the last 12 hours, once per deploy. */
+async function catchUp(db: Db, cfg: Config, h: Handle, now: Date): Promise<void> {
+  const mark = deployMark(cfg);
+  const st = await getWatchState(db, CATCH_UP_STATE);
+  if (st?.cursor === mark) return;
+  const since = now.getTime() - CATCH_UP.hours * 3_600_000;
+  const ids = await h.reader.list(`in:inbox after:${Math.floor(since / 1000)} -category:promotions -category:social -category:forums`, GMAIL_WATCH.listMax);
+  // Already messaged (by the normal watch or an earlier catch-up) = not again.
+  const told = new Set((await db.query(`SELECT dedupe_key FROM hq_chat_messages WHERE dedupe_key LIKE ANY($1)`, [ids.map((x) => `gmail-in:${x.id}:%`)])).rows.map((r) => String(r.dedupe_key).split(':')[1]));
+  const byThread = new Map<string, GmailMsg>();
+  const threads = new Map<string, GmailMsg[]>();
+  for (const x of ids) {
+    let m: GmailMsg;
+    try { m = await h.reader.message(x.id); } catch { continue; }
+    if (!m.internalMs || m.internalMs < since || !m.labels.includes('INBOX') || m.fromEmail === h.me) continue;
+    // Newsletters, receipts, our own team…: never a catch-up (and they do not use up the bound).
+    if ('skip' in gmailPreFilter(m, h.me)) continue;
+    const key = m.threadId || m.id;
+    const thread = threads.get(key) ?? (m.threadId ? await h.reader.thread(m.threadId).catch(() => [m]) : [m]);
+    threads.set(key, thread);
+    // Alex has replied after it (in Gmail): answered, not a catch-up.
+    if (thread.some((t) => (t.fromEmail === h.me || t.labels.includes('SENT')) && t.internalMs > m.internalMs)) continue;
+    const prev = byThread.get(key);
+    if (!prev || m.internalMs > prev.internalMs) byThread.set(key, m);
+  }
+  // Only the newest unanswered email of each thread, and not one already messaged.
+  const want = [...byThread.values()].filter((m) => !told.has(m.id)).sort((a, b) => a.internalMs - b.internalMs);
+  let done = 0;
+  const hc: Handle = { ...h, catchUp: true, classified: { n: 0 } };
+  for (const m of want) {
+    if (done >= CATCH_UP.perRun) break;
+    if (!(await claimItem(db, `gmailcatch:${m.id}`, now))) continue;
+    await markSeen(db, [`gmailin:${m.id}`], now);
+    done++;
+    h.out.catchUpChecked++;
+    try { await handleEmail(db, cfg, hc, m, threads.get(m.threadId || m.id) ?? null, now); }
+    catch (e) { h.out.reasons.push(`${m.subject.slice(0, 40)}: catch-up failed (${String((e as Error).message ?? e).slice(0, 80)})`); }
+  }
+  await setWatchState(db, CATCH_UP_STATE, { cursor: mark }, now);
+}
+
 /** One look at Alex's Gmail. Never sends anything; never throws for one bad email. */
 export async function gmailWatch(db: Db, cfg: Config, deps: GmailWatchDeps = {}, now = new Date()): Promise<GmailWatchResult> {
-  const out: GmailWatchResult = { first: false, listed: 0, fresh: 0, skipped: 0, quiet: 0, messages: 0, drafts: 0, reasons: [] };
+  const out: GmailWatchResult = { first: false, listed: 0, fresh: 0, skipped: 0, quiet: 0, messages: 0, drafts: 0, caughtUp: 0, catchUpChecked: 0, reasons: [] };
   const reader = deps.reader !== undefined ? deps.reader : defaultGmailReader(db, cfg);
   if (!reader) return out;
   const me = await reader.mailbox();
   if (!me) return out;
   const state = await getWatchState(db, WATCH_NAME);
   const cursorMs = Number(state?.cursor) || 0;
+  const brain = deps.brain !== undefined ? deps.brain : defaultGmailBrain(cfg);
+  const closeFacts = deps.closeFacts !== undefined ? deps.closeFacts : defaultCloseFacts(cfg);
+  const today = Number((await db.query(`SELECT count(*)::int AS n FROM hq_chat_messages WHERE proactive AND dedupe_key LIKE 'gmail-in:%' AND created_at > $1`, [msgDay(now)])).rows[0].n);
+  const h: Handle = { reader, me, brain, closeFacts, out, today, classified: { n: 0 } };
   try {
     if (!cursorMs) {
-      // First look: what is already there is recorded, never messaged.
+      // First look: what is already there is recorded, never messaged (the catch-up below surfaces the unanswered ones).
       const ids = await reader.list(`in:inbox newer_than:${GMAIL_WATCH.firstLookDays}d`, 100);
       await markSeen(db, ids.map((x) => `gmailin:${x.id}`), now);
       await setWatchState(db, WATCH_NAME, { cursor: String(now.getTime()) }, now);
       out.first = true; out.listed = ids.length;
-      return out;
-    }
-    const after = Math.floor((cursorMs - GMAIL_WATCH.overlapMs) / 1000);
-    const ids = await reader.list(`in:inbox after:${after} -category:promotions -category:social -category:forums`, GMAIL_WATCH.listMax);
-    out.listed = ids.length;
-    const seen = new Set((await db.query(`SELECT key FROM hq_push_seen WHERE key = ANY($1)`, [ids.map((x) => `gmailin:${x.id}`)])).rows.map((r) => String(r.key).slice(8)));
-    const fresh = ids.filter((x) => !seen.has(x.id)).reverse(); // oldest first
-    const now30 = now.getTime();
-    const today = Number((await db.query(`SELECT count(*)::int AS n FROM hq_chat_messages WHERE proactive AND dedupe_key LIKE 'gmail-in:%' AND created_at > $1`, [msgDay(now)])).rows[0].n);
-    const brain = deps.brain !== undefined ? deps.brain : defaultGmailBrain(cfg);
-    const closeFacts = deps.closeFacts !== undefined ? deps.closeFacts : defaultCloseFacts(cfg);
-    let classified = 0;
-    for (const x of fresh.slice(0, GMAIL_WATCH.perRun)) {
-      if (!(await claimItem(db, `gmailin:${x.id}`, now))) continue;
-      out.fresh++;
-      let m: GmailMsg;
-      try { m = await reader.message(x.id); } catch { out.reasons.push(`${x.id}: could not be read`); continue; }
-      const pre = gmailPreFilter(m, me);
-      if ('skip' in pre) { out.skipped++; out.reasons.push(`${m.subject.slice(0, 40)}: ${pre.skip}`); continue; }
-      const thread = m.threadId ? await reader.thread(m.threadId).catch(() => [m]) : [m];
-      const lastAlexAt = Math.max(0, ...thread.filter((t) => t.fromEmail === me || t.labels.includes('SENT')).map((t) => t.internalMs));
-      let cls: ClassifyOut;
-      if (!brain) cls = { category: pre.kind === 'meeting' ? 'meeting' : 'prospect_question', needsAlex: true, why: 'not sorted: the model is off' };
-      else if (classified >= GMAIL_WATCH.perRun || (await classifiedToday(db, now)) >= GMAIL_WATCH.classifyPerDay) { out.reasons.push(`${m.subject.slice(0, 40)}: classify limit`); continue; }
-      else {
-        try { cls = await brain.classify({ from: m.from, subject: m.subject, text: redactText(ownWords(m.text), 3000), kind: pre.kind, hasThreadHistory: thread.length > 1 }); classified++; await countClassified(db, now); }
-        catch { out.reasons.push(`${m.subject.slice(0, 40)}: the classifier failed`); continue; }
+    } else {
+      const after = Math.floor((cursorMs - GMAIL_WATCH.overlapMs) / 1000);
+      const ids = await reader.list(`in:inbox after:${after} -category:promotions -category:social -category:forums`, GMAIL_WATCH.listMax);
+      out.listed = ids.length;
+      const seen = new Set((await db.query(`SELECT key FROM hq_push_seen WHERE key = ANY($1)`, [ids.map((x) => `gmailin:${x.id}`)])).rows.map((r) => String(r.key).slice(8)));
+      const fresh = ids.filter((x) => !seen.has(x.id)).reverse(); // oldest first
+      for (const x of fresh.slice(0, GMAIL_WATCH.perRun)) {
+        if (!(await claimItem(db, `gmailin:${x.id}`, now))) continue;
+        out.fresh++;
+        let m: GmailMsg;
+        try { m = await reader.message(x.id); } catch { out.reasons.push(`${x.id}: could not be read`); continue; }
+        await handleEmail(db, cfg, h, m, null, now);
       }
-      const imp = gmailImportance({ category: cls.category, needsAlex: cls.needsAlex, lastAlexAt: lastAlexAt || null, now: now30 });
-      if (!imp.post) { out.quiet++; out.reasons.push(`${m.subject.slice(0, 40)}: ${imp.why}`); continue; }
-      const ev = pre.kind === 'meeting' && m.calendar ? icsEvent(m.calendar) : null;
-      const meeting = pre.kind === 'meeting' || cls.category === 'meeting' ? { label: ev?.startMs ? whenLabel(ev.startMs, cfg.alexTimeZone, now30) : 'time not in the invite', cancelled: !!ev?.cancelled } : null;
-      const facts = await gatherFacts(cfg, reader, closeFacts, m, thread);
-      let d: DraftOut = { who: '', said: [short(ownWords(m.text).replace(/\s+/g, ' ').trim(), 300)], needs: '', missing: [], reply: '', prep: [], meetingTitle: ev?.title ?? '' };
-      let draftNote = '';
-      if (!brain) draftNote = 'No draft: the chat model is off on the server (ANTHROPIC_API_KEY).';
-      else if (today + out.drafts >= GMAIL_WATCH.draftsPerDay) draftNote = 'No draft this time (today\'s drafts limit); ask me here and I\'ll write one.';
-      else {
-        try { d = await brain.draft({ from: m.from, fromName: m.fromName, to: m.to, subject: m.subject, text: redactText(ownWords(m.text), 6000), meeting: ev ? `${ev.title} at ${meeting?.label}${ev.cancelled ? ' (cancelled)' : ''}` : '', facts: facts.text, kind: pre.kind }); out.drafts++; }
-        catch { draftNote = 'No draft: the model did not answer; ask me here and I\'ll write one.'; }
-      }
-      if (!d.reply && !draftNote) draftNote = meeting ? 'No reply needed for the invite; tell me if you want one.' : 'No draft: tell me what to say and I\'ll write it.';
-      const subject = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject || ''}`.trim();
-      const agent = cls.category === 'client_request' ? 'Atlas' : 'Cole';
-      const name = m.fromName || m.fromEmail;
-      const posted = await agentMessageSafe(db, agent, gmailWatchMessage({ m, d, meeting, sources: facts.sources, hasDraft: !!d.reply, draftNote }), {
-        kind: 'needs_you', push: 'client', thread: 'new', threadKey: `gmail:${m.threadId || m.id}`, link: 'sales',
-        title: pushText(`${name}: ${m.subject || 'email'}`, 80), dedupeKey: `gmail-in:${m.id}`,
-        ...(d.reply ? { send: { channel: 'gmail' as const, payload: { to: m.headers['reply-to'] ? parseFrom(m.headers['reply-to']).email || m.fromEmail : m.fromEmail, subject: subject.slice(0, 200), body: d.reply, from: me, threadId: m.threadId, ...(m.messageId ? { inReplyTo: m.messageId } : {}) } } } : {}),
-      }, now);
-      if (posted.length) out.messages++;
+      // The cursor moves to this look only when every new email was handled (the rest are read next time).
+      await setWatchState(db, WATCH_NAME, { cursor: fresh.length > GMAIL_WATCH.perRun ? String(cursorMs) : String(now.getTime()) }, now);
     }
-    // The cursor moves to this look only when every new email was handled (the rest are read next time).
-    await setWatchState(db, WATCH_NAME, { cursor: fresh.length > GMAIL_WATCH.perRun ? String(cursorMs) : String(now.getTime()) }, now);
+    // The first run of a deploy also looks back 12 hours for unanswered sales emails (bounded, deduped).
+    await catchUp(db, cfg, h, now);
   } catch (e) {
     await setWatchState(db, WATCH_NAME, { error: String((e as Error).message ?? e) }, now);
     throw e;

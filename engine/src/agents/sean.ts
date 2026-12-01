@@ -29,6 +29,7 @@ import { trackTask } from '../hq/agentTasks.js';
 import { queueUrgent, readyToSign } from '../hq/urgentQueue.js';
 import { lessonsBlock, recentLessons } from './echoLessons.js';
 import type { Db } from '../db/pool.js';
+import { alexVoice } from './alexVoice.js';
 
 export const DraftSchema = z.object({
   action: z.enum(['reply', 'skip', 'ask_alex']),
@@ -148,6 +149,8 @@ export function sections(md: string, keep: RegExp): string {
 export function sharedKnowledge(dir: string): string {
   const closers = sections(readKnowledge(dir, 'skills/cole-sales-closing/references/closers-methods.md'), /^#{2,3} (2\.1|2\.6|2\.7)\b/);
   return [
+    // Talk like Alex (2026-11-30): every reply and follow-up draft sounds like Alex.
+    alexVoice(dir),
     `# Echo skill\n${readKnowledge(dir, 'skills/echo-reply-handling/SKILL.md')}`,
     `# Reply decisions\n${readKnowledge(dir, 'skills/echo-reply-handling/references/reply-decision.md')}\n${readKnowledge(dir, 'skills/echo-reply-handling/references/decision-playbook.md')}`,
     `# What worked before (real reply data)\n${readKnowledge(dir, 'skills/echo-reply-handling/references/historical-patterns.md')}`,
