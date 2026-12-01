@@ -473,9 +473,10 @@ Format: `- [date] rule. (why / source)`
 - Every message and draft from every agent: the answer first, then the support, then an optional details section. Cut-to-the-point, short bullets, colors where they help reading.
 - Never filler like "that's planning math, not a promise". Mimic Alex's own speech pattern (his voice memos are the reference) in drafts, scripts and content.
 
-## Campaign list goals (Alex, 2026-11-30)
-- Default goal: 2,000+ final leads per campaign. GMG example: 5 campaigns × 20 inboxes × 15/day × 21 days ÷ 3 steps ≈ 2,000 per campaign per month.
-- Judge the size by the industry: B2B manufacturers ~2,000 is good; vocational schools are a 2,000–4,000 market; very targeted lists (e.g. past interested leads, a narrow niche) can be far smaller and still good. Lead-maxing clients (Twenty West) go as big as possible. No hard "new industry test" minimum.
+## Campaign list goals: sized by the industry and the math, never one fixed number (Alex, 2026-11-30, corrected 12-01)
+- There is NO fixed default goal. Size each list from (a) what the industry can give and (b) the math so the list lasts at least 2 weeks for that client's campaigns and inboxes.
+- Industry guide (Alex): vocational schools 2-3K; med spas 3-5K; home services broad up to ~80K; roofers / HVAC ~20K each; agencies ~30K. GMG example: 5 campaigns x 20 inboxes x 15/day x 21 days / 3 steps = ~2,000 per campaign per month, so 2,000+ each is optimal there.
+- "As big as possible" (lead maxing, e.g. Twenty West) applies only to a client's proven, defined offer. A NEW offer is never maxed.
 - Verified-good target: 60%+ (50s acceptable, not a stopper).
 
 ## Agents do routine work themselves (Alex, 2026-11-30)
@@ -488,3 +489,10 @@ Format: `- [date] rule. (why / source)`
 - **Fast pages:** heavy numbers are precomputed in the background into Postgres and served from there; any slow page shows a centered loading bar with real progress (parts or calls loaded), never a guessed percentage. Airtable stays the source of truth.
 - **One to-do list:** a person's Airtable PM tasks are items of the To-do list, never a second block and never twice. Alert tasks n8n / Airtable automations make (60% review, bounce, reply rate, new campaign, replenishment, warm-up) belong to the agent (Atlas / Echo) and show on the agent's page, not in Alex's list; "Not mine" / "Remove" = Done in Airtable with a note.
 - **Estimates are work time:** an agent task's estimate is the hands-on time for its kind (a new campaign ≈ 2 hours of work), not the calendar time its history measured while waiting; only inbox ramps and rests use calendar time. Why: Alex: '"New campaign for Twenty West: usually 3 days" is wrong; a campaign is a couple of hours of work.'
+
+## Each agent has one job; no overlap (Alex, 2026-12-01)
+- Atlas = client success (campaigns, client health). Sales items (signed agreements, deals, Close) are Cole's, never Atlas's.
+- Atlas's take on a card = WHY he thinks it will work and what success he expects (with the reason), not a repeat of the numbers below it.
+
+## Voice mode is not limited (Alex, 2026-12-01)
+- Agents may do the same safe updates in voice mode as in typed chat. Sends, spending and client-facing changes still need the tap.
