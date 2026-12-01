@@ -725,6 +725,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           // The Agreed line from chat (and that chat as background) goes first; none = exactly as before (cardChat.ts).
           const h = await chatHandoff(db, m[1]);
           task = (await fixIt(db, user, r.todo, { cfg, how: 'approved', fireKey: `decision:${m[1]}`, ...(h ? { handoff: handoffText(h) } : {}) })).task; // approve = the agent does it
+          // Link the task to its card so it closes when the agent marks the card Done (Alex 2026-11-30).
+          const tid = (task as { id?: number } | undefined)?.id;
+          if (tid) await db.query(`UPDATE hq_agent_tasks SET decision_rec=$2 WHERE id=$1 AND decision_rec IS NULL`, [tid, m[1]]).catch(() => undefined);
         }
         json(res, r.status, r.error ? { error: r.error, ...(r.placeholders ? { placeholders: r.placeholders } : {}) } : { ok: true, status: r.result, ...(task ? { task } : {}) });
         if (!r.error) await hqInstant(db, cfg, 'decision'); // the approved action starts now, not on the next poll
