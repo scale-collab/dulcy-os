@@ -90,7 +90,7 @@
 //       One-time, read only (2026-11-30): per client, the files the old Softr portal showed (Documents, Client Tasks
 //       and Onboarding attachments in Airtable) vs the files the new portal shows that client, and every file whose
 //       client cannot be matched (listed for Alex). Exit code 2 when a client is missing a file.
-//   portal-leads-cleanup [--client <name>] [--apply]
+//   portal-leads-cleanup [--client <name>] [--apply | --unhide]
 //       Lists the Emails rows a client's portal Leads should not show (another client's row, duplicates of one lead,
 //       the client's own people). --apply marks the first two PORTAL-HIDDEN in Duplicate Cleanup Archive (never deletes).
 //   phones-preview <Lead List record id>
@@ -570,6 +570,7 @@ async function main() {
       if (!cfg.airtableApiKey) throw new Error('no AIRTABLE_API_KEY on the server');
       const at = (await import('./providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
       const C = await import('./hq/portalCleanup.js');
+      if (args.includes('--unhide')) { const ids = await C.portalLeadsUnhide(at); console.log(`Unhid ${ids.length} rows (PORTAL-HIDDEN lines removed). Run again without flags to see the new list.`); return; }
       const apply = args.includes('--apply');
       const r = await C.portalLeadsCleanup(at, { client: flag(args, '--client'), apply });
       for (const l of C.cleanupText(r, apply)) console.log(l);
@@ -724,7 +725,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

@@ -36,7 +36,7 @@ beforeEach(() => {
   _resetPortalCache(); writes.length = 0;
   tables = {
     [WORKSPACES]: {
-      [HM]: { Name: 'Human Marketing', Status: 'Active', ID: '72', 'Cold Email': true, 'Booked Meeting Exclusion Domains': 'human.marketing' },
+      [HM]: { Name: 'Human Marketing', Status: 'Active', ID: '72', 'Cold Email': true, 'Billing Email': 'billing@human.marketing', 'Booked Meeting Exclusion Domains': 'kiddangerous.test' },
       [TW]: { Name: 'Twenty West Media (Internal)', Status: 'Active', ID: '66', 'Cold Email': true },
       [TWX]: { Name: 'Twenty West Media', Status: 'Inactive', ID: '65', Client: [TW] },
     },
