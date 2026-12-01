@@ -542,7 +542,7 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
   assert.deepEqual(a.issue.split('\n'), ["Atlas's take: It should work because it is lookalikes of the companies that already replied in US Roofers.",
     'What we learned: no Acme campaign has 500+ emails sent yet',
     'Campaign thesis: Top up: At the agency average (1.00% vs 1.00%)',
-    "Who we're going after: US roofing companies, 11-50 staff, talking to Owners, founders, GMs; cut office staff",
+    "Who we're going after: US roofing companies, talking to Owners, founders, GMs; cut office staff",
     'Market opportunity: Missed calls lose jobs; they want more booked jobs',
     'Offer: none found yet (where Atlas looked is in the details)',
     'What success looks like: no history yet: the first ~1,000 emails set the baseline',

@@ -252,7 +252,7 @@ test('Approval 1 = the campaign thesis (Alex 2026-11-30: "your plan tells me not
   // An older plan (no thesis fields): what exists, never an UNKNOWN wall; a lead-maxing client; a first campaign says so.
   const old = approvalText({ ...PLAN, numbers: NUMBERS, why_move: 'The best performer so far (client 1 interested per 393 emails; agency 1 per 601). Lookalikes next.' }, { good: 81, bad: 19, fitRate: '0.81', summary: '', sheet: '' }, { client: 'Twenty West' }, undefined, true);
   assert.deepEqual(old.issue.split('\n').slice(1, 5), ['What we learned: Past campaigns: 1 interested per 393 emails vs agency 1 per 601; 1 meeting per 2,900 emails vs agency 1 per 3,400', 'Campaign thesis: Top up: The best performer so far',
-    "Who we're going after: US/UK mobile app and game studios, $10M+, 11-200 staff, talking to Founders, heads of marketing and UA", 'Market opportunity: Paid UA is expensive; they want cheaper installs']);
+    "Who we're going after: US/UK mobile app and game studios, $10M+, talking to Founders, heads of marketing and UA", 'Market opportunity: Paid UA is expensive; they want cheaper installs']);
   assert.ok(old.issue.split('\n').includes('What success looks like: ~1 interested per 393 emails again (agency 1 per 601), then 1 meeting per ~2,900 emails'));
   assert.equal(old.issue.split('\n').at(-1), 'List: as many leads as the market gives (lead-maxing client)');
   assert.doesNotMatch(old.issue, /UNKNOWN/);
