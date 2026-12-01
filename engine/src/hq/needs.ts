@@ -596,12 +596,12 @@ export async function manualIssues(at: Pick<HqAirtable, 'list'>): Promise<RileyI
 /** Read every source and build the list. A source that fails is named in `errors`; the rest still shows. */
 /** Optional readers for the founder items (the server passes them; tests leave them out). */
 export interface NeedExtras { calls?: () => Promise<CallToday[]>; clients?: () => Promise<ClientRisk[]>; deploy?: () => Promise<DeployView | null> }
-export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; issues?: RileyIssue[]; extras?: NeedExtras } = {}): Promise<{ items: NeedItem[]; errors: string[]; pm?: PmInfo }> {
+export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; issues?: RileyIssue[]; extras?: NeedExtras; /** false = leave the PM tasks out (Today's quick first paint). */ pm?: boolean } = {}): Promise<{ items: NeedItem[]; errors: string[]; pm?: PmInfo }> {
   const owner = user.role === 'owner';
   const errors: string[] = [];
   const soft = <T>(what: string, p: Promise<T>, fallback: T) => p.catch(() => { errors.push(what); return fallback; });
   // The person's own Airtable PM tasks join the same list (2026-11-30), read alongside the rest.
-  const pmP = at ? soft('Your Airtable tasks', loadPm(at, user), null) : Promise.resolve(null);
+  const pmP = at && pre.pm !== false ? soft('Your Airtable tasks', loadPm(at, user), null) : Promise.resolve(null);
   const noAt = !at;
   if (noAt) errors.push('Airtable is not connected on this server, so decisions and Riley\'s fixes are not shown');
   // The founder items start with the rest (2026-11-29: they waited for the first reads to finish, one after the other).
