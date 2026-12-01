@@ -321,6 +321,19 @@ test('Riley’s credential rule: a new node may use the engine’s own "Dulcy en
   assert.match(planN8nPatch(wf, add('n8n-nodes-base.slack', 'credE').patch, eng).refused[0], /never adds new credentials/, 'not an HTTP Request node: refused');
 });
 
+test('2026-12-01: the engine login on a new node gets its Authentication even when the workflow already uses it (Riley recmTdnSgweO18yVL)', () => {
+  const eng = { engineCredential: { id: 'credE', name: ENGINE_CREDENTIAL_NAME } };
+  const wf = { id: 'w1', name: 'W', nodes: [
+    { id: '1', name: 'Start', type: 'n8n-nodes-base.manualTrigger', parameters: {} },
+    { id: '2', name: 'Tell engine: reply', type: 'n8n-nodes-base.httpRequest', parameters: { authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth' }, credentials: { httpHeaderAuth: { id: 'credE', name: ENGINE_CREDENTIAL_NAME } } },
+  ], connections: {} };
+  const v = validateN8nPatch({ workflowId: 'w1', changes: [{ addNode: { name: 'Check client prefs', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2, position: [0, 0], parameters: { method: 'GET', url: 'https://e/hooks/client-prefs/x' }, credentials: { httpHeaderAuth: { id: 'credE', name: ENGINE_CREDENTIAL_NAME } } } }] }) as { patch: N8nPatch };
+  const plan = planN8nPatch(wf, v.patch, eng);
+  assert.deepEqual(plan.refused, []);
+  const node = plan.next.nodes.find((n: any) => n.name === 'Check client prefs');
+  assert.deepEqual([node.parameters.authentication, node.parameters.genericAuthType], ['genericCredentialType', 'httpHeaderAuth']);
+});
+
 test('Error Workflow where none is set: allowed, and the rollback unsets it', () => {
   const wf = { id: 'w1', name: 'W', active: true, settings: { executionOrder: 'v1' }, nodes: [], connections: {} };
   const v = validateN8nPatch({ workflowId: 'w1', changes: [{ workflowSetting: { key: 'errorWorkflow', old: null, new: 'engErr1' } }] }) as { patch: N8nPatch };
