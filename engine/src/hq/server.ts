@@ -15,8 +15,8 @@ import {
 import { fixIt } from './fixIt.js';
 import { taskWaitsSoon, tasksForDecision } from './taskWaits.js';
 import { recentFires } from '../agents/fire.js';
-import { hqNotifyPrefs, portalNotifyPrefs } from './clientNotifyRoutes.js';
-import { getPrefs } from './clientNotifyPrefs.js';
+import { hqNotifyPrefs } from './clientNotifyRoutes.js';
+import { portalChannelPrefs, startClientEmails } from './portalNotify.js';
 import { cachedPendingDecisions, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { activeAutoApprove, approveCard, autoApproveLog, autoApproveStates, autoApprovedSince, bannerText, setAutoApprove, waitLine } from './autoApprove.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
@@ -78,6 +78,8 @@ import { bouncesView, verificationView } from './bounceStats.js';
 import { portalRoute, portalSeen, resolvePortalClient, startPortalWarm } from './portal.js';
 import { ownerPortalView, PORTAL_CLIENT_HEADER, VIEW_READ_ONLY, type OwnerView } from './portalOwner.js';
 import { portalPeriod } from './portalPeriods.js';
+import type { BisonLeadRead } from './portalLeadInfo.js';
+import { bisonForTeam } from '../providers/emailbison.js';
 import { contentSummary, contentView, decideIdea } from './content.js';
 import { decideDraft, isRunKey, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
@@ -139,6 +141,8 @@ export interface HqDeps {
   urgent?: UrgentDeps;
   /** Portal code emails by SMTP (tests pass a fake; nothing goes out from tests). Default: nodemailer when SMTP_USER + SMTP_PASS are set. */
   smtpSend?: SmtpSend;
+  /** The portal lead page's job title / phone / address: one EmailBison lead by email, the workspace's own key (fake in tests). */
+  bisonLead?: BisonLeadRead;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -328,6 +332,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   });
   // Round 2: the client portal's "View receipt" asks Xero (read only) for an invoice's public page.
   const portalXero = deps.xero ?? (cfg.xeroClientId && cfg.xeroClientSecret ? createXeroClient(db, cfg, deps.fetchImpl) : undefined);
+  // 2026-12-01: the lead page's job title, phone and company address (portalLeadInfo.ts): the lead's own workspace, its own key.
+  const portalBisonLead: BisonLeadRead = deps.bisonLead ?? ((ws, email) => bisonForTeam(cfg, '', ws).leadByEmail(email));
   // Campaigns and Clients never wait on Airtable (2026-11-30, warm.ts): their sources are read again in the same
   // refresh cycle as Today's (one after another, so the Airtable calls stay bounded; Today then finds them cached).
   const alsoWarm = at ? async () => {
@@ -341,6 +347,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   if (at && (deps.todayRefresh ?? !deps.at)) todayView.startRefresher(cfg.todayRefreshMin * 60_000);
   // The portal never waits long on Airtable (2026-11-30): an active client's tables are re-read in the background.
   if (at && (deps.todayRefresh ?? !deps.at)) startPortalWarm(at, cfg.portalWarmMin * 60_000);
+  // Client notification emails (2026-12-01, portalNotify.ts): to the client logins that chose Email (SMTP; never in tests).
+  if (at && (deps.todayRefresh ?? !deps.at)) startClientEmails(db, cfg, at, deps.smtpSend);
   // Inbox → Stats (2026-11-30): computed every 5 minutes into Postgres; the page reads the copy (statsWarm.ts).
   const statsDeps = (): WarmDeps => ({ db, at: needAt(), bisonStats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), thread: deps.bisonThread ?? (cfg.emailBisonKeys[cfg.bounceCheckKey] ? threadFetchFrom(cfg) : undefined) });
   if (at && (deps.todayRefresh ?? !deps.at)) startStatsWarm(statsDeps());
@@ -591,7 +599,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         // Access & logins (credentials): only for a login whose email is proven; every view is logged (portalVerify.ts).
         if (req.method === 'GET' && sub === '/access' && !ov && !(await accessAllowed(db, pu, clientIp(req)))) { json(res, 403, { error: 'To see your logins, confirm your email first: sign out, tap "Forgot your password?" and use the code we email you.', verify: true }); return true; }
         // Notification settings (2026-11-30, clientNotifyRoutes.ts): per client, all on by default.
-        if (sub === '/notify-prefs') { const r = await portalNotifyPrefs(db, cfg, needAt(), pu, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}); json(res, r.status, ov?.readOnly && r.status === 200 ? { ...(r.body as object), canChange: false } : r.body); return true; }
+        // 2026-12-01 (portalNotify.ts): per login, where each type goes (Text · Email · Slack; the portal always).
+        if (sub === '/notify-prefs') { const r = await portalChannelPrefs(db, cfg, needAt(), pu, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}, !!ov?.readOnly); json(res, r.status, r.body); return true; }
         // The period picker (2026-11-30, portalPeriods.ts): Home and the channel pages, the session's client only.
         if (req.method === 'GET' && sub === '/period') {
           if (pu.clientRec) portalSeen(pu.clientRec);
@@ -600,10 +609,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           json(res, r.status, r.body); return true;
         }
         if (req.method === 'GET') {
-          const prefs = (await getPrefs(db, pu.clientRec ? [pu.clientRec] : [])).prefs;
+          // Every notification type is in the portal's list (Alex 2026-12-01: "plus in the portal always"): no prefs filter.
           if (pu.clientRec) portalSeen(pu.clientRec);
           // Round 2: the query (Leads filters and pages) and Xero (an invoice's public page, "View receipt") go with the read.
-          const r = await portalRoute(needAt(), pu, sub, { meeting: cfg.portalMeetingUrl, training: cfg.portalTrainingUrl, contact: cfg.portalContactEmail, ...PORTAL_LINKS }, prefs, { query: url.searchParams, xero: portalXero });
+          const r = await portalRoute(needAt(), pu, sub, { meeting: cfg.portalMeetingUrl, training: cfg.portalTrainingUrl, contact: cfg.portalContactEmail, ...PORTAL_LINKS }, undefined, { query: url.searchParams, xero: portalXero, bisonLead: portalBisonLead });
           // The owner's session also carries the "View as client" picker (owner only; never in a client's answer).
           const body = ov && sub === '/session' && r.status === 200 ? { ...(r.body as object), viewer: { current: ov.current, own: ov.own, readOnly: ov.readOnly, clients: ov.clients } } : r.body;
           json(res, r.status, body); return true;

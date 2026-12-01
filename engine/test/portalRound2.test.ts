@@ -162,15 +162,16 @@ test('billing: "View receipt" only with a Xero ID and Xero connected; the public
 
 test('onboarding: every form question is shown (never a credential); multiple selects write a list; files are read only', async () => {
   const onb = (await get('/onboarding')).body;
-  assert.equal(onb.fields.length, ONBOARDING_EDITABLE.length);
-  assert.ok(onb.fields.length >= 60, `${onb.fields.length} questions`);
+  // 2026-12-01: exactly the live form's questions (43; the calendar link only when they have one or answered it).
+  assert.equal(onb.fields.length, ONBOARDING_EDITABLE.length - 1);
+  assert.ok(onb.fields.length >= 40, `${onb.fields.length} questions`);
   const s = JSON.stringify(onb);
   assert.ok(!s.includes('SECRET-PW') && !s.includes('fld'), 'no credential, no field ID');
   assert.equal(onb.fields.find((f: any) => f.key === 'size').value, '11-20, 21-50');
   assert.deepEqual(onb.fields.find((f: any) => f.key === 'prospectList').files, [{ name: 'leads.csv', href: 'https://dl.airtable.com/x/leads.csv' }]);
   // Groups come in the form's order.
   const groups = [...new Set(onb.fields.map((f: any) => f.group))];
-  assert.deepEqual(groups, ['Your company', 'Your offer', 'Proof', 'Ideal clients', "Your clients' story", 'Sales', 'Sending accounts']);
+  assert.deepEqual(groups, ['Basic Info', 'Calendar Questions', 'Offer, Fulfillment & Results', 'Proof & Assets', 'Your Ideal Client', 'Goals & Expectations']);
   const cur = tables[T.onboarding][ONB];
   assert.deepEqual(onboardingChanges(cur, { size: '21-50, 11-20' }).fields, {}, 'same choices: nothing written');
   assert.deepEqual(onboardingChanges(cur, { size: '1-10, 11-20' }).fields, { fldtq9oNmDpGQJBS6: ['1-10', '11-20'] });

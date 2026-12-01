@@ -81,7 +81,7 @@ async function open({ device, path }) {
     if (p === '/portal/pipeline') return ok(pipeline(moved));
     if (p === '/portal/lead/L00000000000') return ok(LEAD);
     if (p === '/portal/notifications') return ok({ items: NOTES, readAt: new Date().toISOString() });
-    if (p === '/portal/notify-prefs') return ok({ types: [{ key: 'k0', label: 'Interested lead', sub: '', on: true }], saved: false, updatedAt: null, canChange: true });
+    if (p === '/portal/notify-prefs') return ok({ types: ['Interested lead', 'Meeting booked', 'Campaign needs your review / created', 'Campaign status updates', 'Daily summary', 'New task for you', 'New document', 'Weekly report'].map((label, i) => ({ key: `k${i}`, label, sub: '', channels: { sms: false, email: false, slack: true } })), channels: [{ key: 'sms', label: 'Text', available: false, note: 'Coming soon' }, { key: 'email', label: 'Email', available: true, note: '' }, { key: 'slack', label: 'Slack', available: true, note: 'Your shared channel with us' }], email: 'pat@x.test', saved: false, updatedAt: null, canChange: true });
     if (p === '/auth/config') return ok({ google: false, portal: true });
     return ok({});
   });
@@ -152,7 +152,7 @@ for (const device of [null, 'iPhone 13']) {
     await page.screenshot({ path: `${SHOTS}/${L}-home.png`, fullPage: true });
     check(await page.getByText('1 meeting per 1,240 emails').isVisible() && await page.getByText('Emails per meeting').isVisible(), `${L}: "1 meeting per 1,240 emails"`);
     check(!(await page.getByText(/not booked yet/i).count()), `${L}: no "not booked yet"`);
-    check(await page.getByText(/^Next: /).first().isVisible() && await page.getByRole('link', { name: /Book a call with Alexander \(another\)/ }).isVisible(), `${L}: booked call = "Next: …" + Book another`);
+    check(await page.getByText(/^Next: /).first().isVisible() && await page.getByRole('link', { name: 'Book a strategy call (another)' }).isVisible(), `${L}: booked call = "Next: …" + Book another`);
     const book = page.getByRole('link', { name: 'Book sales training', exact: true });
     check(await book.isVisible() && (await book.getAttribute('href')) === TRAIN, `${L}: training not booked = just Book`);
     check(!errors.length, `${L}: no page errors (${errors.join('; ')})`);
@@ -164,7 +164,7 @@ for (const device of [null, 'iPhone 13']) {
     await page.getByText('New interested lead').waitFor({ timeout: 6000 });
     await wait(200);
     await page.screenshot({ path: `${SHOTS}/${L}-notifications.png`, fullPage: true });
-    check(!(await page.getByRole('heading', { name: 'What we tell you about' }).count()), `${L}: only the notifications (settings not on the screen)`);
+    check(!(await page.getByRole('heading', { name: 'Where you get each notification' }).count()), `${L}: only the notifications (settings not on the screen)`);
     const first = (await page.getByText('New interested lead').boundingBox()).y, second = (await page.getByText('Campaign live').boundingBox()).y;
     check(first < second, `${L}: newest first`);
     const gear = await page.getByRole('button', { name: 'Notification settings' }).boundingBox();
@@ -174,9 +174,9 @@ for (const device of [null, 'iPhone 13']) {
     await wait(300);
     check(posted.some((x) => x.p === '/portal/notification/NoteKey0000B/dismiss') && !(await page.getByText('Campaign live').count()), `${L}: its own X dismisses one`);
     await page.getByRole('button', { name: 'Notification settings' }).click();
-    await page.getByRole('heading', { name: 'What we tell you about' }).waitFor({ timeout: 3000 });
+    await page.getByRole('heading', { name: 'Where you get each notification' }).waitFor({ timeout: 3000 });
     await page.screenshot({ path: `${SHOTS}/${L}-notification-settings.png`, fullPage: true });
-    check(await page.getByRole('heading', { name: 'What we tell you about' }).isVisible() && !(await page.getByText('New interested lead').count()), `${L}: the gear opens the settings view (in place of the list)`);
+    check(await page.getByRole('heading', { name: 'Where you get each notification' }).isVisible() && !(await page.getByText('New interested lead').count()), `${L}: the gear opens the settings view (in place of the list)`);
     check(!errors.length, `${L}: no page errors (${errors.join('; ')})`);
     await context.close();
   }

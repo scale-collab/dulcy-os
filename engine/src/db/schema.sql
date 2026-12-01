@@ -1463,6 +1463,30 @@ CREATE TABLE IF NOT EXISTS client_notify_prefs (
   airtable_state TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS client_notify_prefs_recs ON client_notify_prefs USING GIN (recs);
+-- Where each client LOGIN gets each notification type (Alex 2026-12-01: "for each notification type, let the client pick
+-- where to get it: Text, Email, Slack, plus in the portal always"). prefs = {"<type key>": {"sms":bool,"email":bool,
+-- "slack":bool}}; a missing value = the default (Slack = the client's setting above, email and text off). recs = every
+-- Workspace IDs record of the login's client when saved (so the n8n check finds the row from any of them).
+CREATE TABLE IF NOT EXISTS client_user_notify_prefs (
+  user_id     INT PRIMARY KEY REFERENCES hq_users(id) ON DELETE CASCADE,
+  client_rec  TEXT NOT NULL,
+  recs        TEXT[] NOT NULL DEFAULT '{}',
+  prefs       JSONB NOT NULL DEFAULT '{}',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS client_user_notify_prefs_recs ON client_user_notify_prefs USING GIN (recs);
+-- Each notification sent to a client login outside the portal (portalNotify.ts): once per row, login and channel.
+-- note_id = the Client Notifications record, or "summary:<day>:<hour>" for the daily summary. Never the text.
+CREATE TABLE IF NOT EXISTS client_note_sends (
+  note_id   TEXT NOT NULL,
+  user_id   INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  channel   TEXT NOT NULL,
+  ok        BOOLEAN NOT NULL DEFAULT false,
+  attempts  INT NOT NULL DEFAULT 1,
+  sent_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (note_id, user_id, channel)
+);
 
 -- Sends from chat (Alex 2026-11-30: "Cole should be able to send emails for me ... read my email"). An agent only
 -- DRAFTS: one row per email shown as a card in the owner's chat with the exact To / Subject / Body. Only Alex's tap on
