@@ -16,7 +16,7 @@ import { Avatar, BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon,
 import { useLive } from '../live';
 import { Queue } from './inbox/Queue';
 import { StatsView } from './inbox/Stats';
-import { CATEGORY_LABEL, Conversation, DetailsCard, FlagTags, HistoryCard, INBOX_FACE, PriorityPill, SettingsCard, StatusTag, SummaryBox, Tag, TagLegend, TrailCard, WaitTag, plural } from './inbox/parts';
+import { CATEGORY_LABEL, ClientTag, Conversation, DetailsCard, FlagTags, HistoryCard, INBOX_FACE, PriorityPill, SettingsCard, StatusTag, SummaryBox, Tag, TagLegend, TrailCard, WaitTag, plural } from './inbox/parts';
 import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './inbox/DraftEditor';
 // Desktop alerts for new replies (Alex 2026-11-30): the permission comes from this clear button.
 import { DesktopAlertsBanner } from './DesktopAlerts';
@@ -358,9 +358,8 @@ function Row({ r, showClient, showCategory }: { r: InboxRow; showClient: boolean
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <StatusTag tab={r.tab} />
-            {showCategory && r.category && r.category !== 'unsorted' && <Tag kind="info">{CATEGORY_LABEL[r.category]}</Tag>}
-            {needsReply && r.priority === 4 && <PriorityPill r={r} />}
-            {showClient && <Tag kind="info">{r.client}</Tag>}
+            {(showCategory || needsReply) && <PriorityPill r={r} />}
+            {showClient && <ClientTag name={r.client} />}
             <RowPills r={r} />
           </div>
           <div className="mt-2 text-sm leading-snug text-fg"><span className="line-clamp-2 sm:line-clamp-1">{r.summary.said}</span></div>
@@ -580,9 +579,8 @@ function ThreadBody({ t, reload, owner }: { t: InboxThread; reload: () => void; 
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                 <StatusTag tab={r.tab} />
                 {(r.tab === 'approve' || r.tab === 'nodraft') && !done && <WaitTag r={r} />}
-                <Tag kind="info">{r.client}</Tag>
-                {r.category && r.category !== 'unsorted' && <Tag kind="info">{CATEGORY_LABEL[r.category]}</Tag>}
-                {(r.tab === 'approve' || r.tab === 'nodraft') && <PriorityPill r={r} />}
+                <ClientTag name={r.client} />
+                <PriorityPill r={r} />
                 <RowPills r={{ ...r, pressed: done ? (done === 'skipped' ? 'Skip' : 'Approve Draft') : r.pressed, bookingLink: false, gap: false }} />
               </div>
               {(t.subject || r.email) && <div className="mt-1.5 break-words text-xs text-muted [overflow-wrap:anywhere] sm:truncate">{[r.email, t.subject && `“${t.subject}”`].filter(Boolean).join(' · ')}</div>}

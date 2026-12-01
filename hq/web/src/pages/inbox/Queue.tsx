@@ -14,7 +14,7 @@ import { nyDateTime } from '../../dates';
 import { ClientPicker, rememberedClient } from '../../clientPicker';
 import { Button, Card, cx, ErrorBox, go, Icon, Kbd, PageSkeleton, Progress, showToast } from '../../ui';
 import { useLive } from '../../live';
-import { Conversation, FlagTags, PriorityPill, SummaryBox, Tag, TagLegend, WaitTag, plural } from './parts';
+import { ClientTag, Conversation, FlagTags, PriorityPill, SummaryBox, Tag, TagLegend, WaitTag, plural } from './parts';
 import { DraftEditor, toastSent, useDraft, type DraftEditorHandle } from './DraftEditor';
 
 const UNDO_MS = 6000;
@@ -220,7 +220,7 @@ function QueueItem({ r, remaining, onSent, onSkip, onLater, onGone }: {
               <span className="pr-1 text-xs font-semibold text-muted tabular">{remaining === 1 ? 'Last one' : `${remaining} left`}</span>
               <WaitTag r={r} />
               <PriorityPill r={r} />
-              <Tag kind="info">{r.client}</Tag>
+              <ClientTag name={r.client} />
               <FlagTags r={r} />
             </div>
             <h2 className="mt-3 break-words text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{r.prospect}{r.company && <span className="font-normal text-muted"> · {r.company}</span>}</h2>

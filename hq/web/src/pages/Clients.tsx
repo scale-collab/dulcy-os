@@ -182,7 +182,9 @@ function ClientCard({ c, owner }: { c: Client; owner: boolean }) {
       {c.insight && <InsightLines i={c.insight} className="mt-4 rounded-xl bg-sunken px-3 py-2.5" />}
       {c.active && (
         <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-          <Num label={"Meetings · 30\u00a0d"} sub={c.kpi ? `KPI ${c.kpi}/mo` : 'KPI UNKNOWN'} v={num(c.meetings30)} tone={c.health === 'attention' ? 'bad' : c.health === 'at_risk' ? 'warn' : undefined} />
+          {c.kpiMode === 'interested'
+            ? <Num label={"Interested · 30\u00a0d"} sub={c.interestedTarget ? `of ${c.interestedTarget} target` : 'target UNKNOWN'} v={num(c.interested30)} tone={c.health === 'attention' ? 'bad' : c.health === 'at_risk' ? 'warn' : undefined} />
+            : <Num label={"Meetings · 30\u00a0d"} sub={c.kpiMode === 'dulcy' || c.kpiMode === 'none' ? c.kpiLine ?? '' : c.kpi ? `KPI ${c.kpi}/mo` : 'KPI UNKNOWN'} v={num(c.meetings30)} tone={c.kpiMode === 'none' ? undefined : c.health === 'attention' ? 'bad' : c.health === 'at_risk' ? 'warn' : undefined} />}
           <Num label="Emails / meeting" sub={r ? WINDOW_LABEL[r.window].toLowerCase() : 'no data'} v={num(r?.emailsPerMeeting)} />
           <Num label="Interested → booked" sub={r ? `${num(r.interested)} interested` : 'no data'} v={pct1(r?.interestedToBooked)} />
         </div>

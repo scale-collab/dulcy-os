@@ -22,21 +22,30 @@ export const STATUS_LABEL: Record<string, string> = {
  *   you  = Needs you (amber, bold, outlined): someone must do something before it can go.
  *   wait = Waiting (blue): time is passing, or Echo / the sender is working on it.
  *   good = Good news (green): a meeting is booked or will be.
- *   info = Info (grey): who, which client, what kind of reply.
+ *   info = Info (grey): what kind of reply (Alex's five Airtable classifications) and other facts.
+ *   client = Client (purple, 2026-12-01): which client, so it never blends in with the grey category tag.
  */
-export type TagKind = 'you' | 'wait' | 'good' | 'info';
+export type TagKind = 'you' | 'wait' | 'good' | 'info' | 'client';
 const TAG_STYLE: Record<TagKind, string> = {
   you: 'bg-warn-soft text-warn ring-1 ring-inset ring-warn/45 font-semibold',
   wait: 'bg-info-soft text-info',
   good: 'bg-good-soft text-good',
   info: 'bg-sunken text-fg-2 border border-line',
+  client: 'bg-accent-soft text-accent-ink',
 };
+/** Which client (purple, not the grey category tag). */
+export function ClientTag({ name }: { name: string }) {
+  return <Tag kind="client" icon="briefcase">{name}</Tag>;
+}
 export function Tag({ kind, icon, children, className }: { kind: TagKind; icon?: string; children: ReactNode; className?: string }) {
   const body = typeof children === 'string' || typeof children === 'number' ? <span className="max-sm:min-w-0 max-sm:truncate">{children}</span> : children;
   return <span data-tag={kind} className={cx('inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium', TAG_STYLE[kind], className)}>{icon && <Icon name={icon} size={12} strokeWidth={2.2} />}{body}</span>;
 }
 
-/** What the prospect wants (biggest first). The 4th group names itself ("Follow-up 2 due", "Out of office", "New reply"). */
+/**
+ * The category tag: Alex's five Airtable reply-control classifications (2026-12-01: Interested replies, Meeting
+ * requests, Follow-up later, Soft no, Delegated); our own follow-up says "Follow-up 2 due". Sorting stays biggest first.
+ */
 export function PriorityPill({ r }: { r: Pick<InboxRow, 'priority' | 'priorityLabel'> }) {
   return <Tag kind="info" icon={r.priority === 1 ? 'star' : undefined}>{r.priorityLabel}</Tag>;
 }
@@ -94,11 +103,17 @@ const LEGEND: { kind: TagKind; title: string; line: string; tags: [string, strin
   { kind: 'good', title: 'Green = good news', line: 'A meeting is booked, or Send will book it.', tags: [
     ['Send books Wed 5:00 PM', 'They agreed a time: Send books it on the client\'s calendar.'],
   ] },
-  { kind: 'info', title: 'Grey = info', line: 'Who and what. Nothing to do because of it.', tags: [
-    ['Wants to talk', 'What they want. Biggest first: Wants to talk, Has a question, Has a concern.'],
+  { kind: 'info', title: 'Grey = kind of reply', line: 'The same five classifications as the Airtable reply controls. Nothing to do because of it.', tags: [
+    ['Interested replies', 'Interested, a question, or a price / process concern.'],
+    ['Meeting requests', 'They ask for a call or agreed a time.'],
+    ['Follow-up later', 'Out of office, or check back later.'],
+    ['Soft no', 'Not interested, or the wrong person.'],
+    ['Delegated', 'They point you to someone else.'],
     ['Follow-up 2 due', 'Our next follow-up email. The prospect has not answered yet.'],
-    ['Out of office', 'Other replies say what they are: Out of office, Check back later, Wrong person, New reply.'],
     ['From outside the campaign', 'Someone who is not in the campaign wrote to the client.'],
+  ] },
+  { kind: 'client', title: 'Purple = client', line: 'Which client the reply is for.', tags: [
+    ['Acme Roofing', 'The client. Tap the thread to see that client\'s AI replier rules.'],
   ] },
 ];
 /** "What the tags mean": one tap opens it (inline, so it never covers the conversation). */
