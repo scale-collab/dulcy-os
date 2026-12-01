@@ -218,6 +218,8 @@ export interface Client {
   active: boolean; internal: boolean; type: string; typeSource: string; startDate: string; endDate: string; inactiveReason: string;
   health: ClientHealth; healthLabel: string; light: Light; insight: ClientInsight | null; pace: number | null;
   kpi: number | null; kpiSource: string; meetings30: number; results: ClientResults | null; dealType: DealType; dealLabel: string;
+  /** 2026-12-01: what the client is judged on, and the one line to show ("Interested leads: 12 of 50 target", "Target 30–40"). */
+  kpiMode?: 'meetings' | 'interested' | 'dulcy' | 'none'; kpiLine?: string; interestedTarget?: number | null; selfReply?: boolean;
   interested7: number; interestedPrev7: number; interested30: number; booked7: number; bookedPrev7: number; booked30: number;
   waitingApproval: number; seanWaiting: number; campaigns: ClientCampaign[]; note: string[]; money?: ClientMoney;
 }
@@ -336,13 +338,36 @@ export interface ReplierSummaries {
 export interface ReplierChange { field: string; from: unknown; to: unknown }
 /** Auto-send / Draft for approval / Skip, per reply type (engine replier.ts categoriesOf: what Echo really does). */
 export type ReplyCategory = 'auto' | 'draft' | 'skip';
-export interface ReplierExtras { categories: Record<string, ReplyCategory>; templates: Record<string, string>; assets: { description: string; url: string }[] }
+/** The rest of Alex's Airtable Dulcy Reply Agent controls (engine/src/hq/replierMore.ts; JSON keys of the settings row). */
+export interface ReplierCalendarPrefs {
+  disableTimes: boolean; disableLinks: boolean; autoBookProspectLink: boolean; bookingOnBehalfName: string; bookingOnBehalfTitle: string;
+  customFormat: boolean; day: string; date: string; joiner: string; ampm: string; timezoneStyle: string; omitZero: boolean;
+}
+export interface ReplierFollowupStep { delay: number; unit: 'hours' | 'days'; calendar: boolean; slots: boolean; message: string }
+export interface ReplierMore {
+  calendar: ReplierCalendarPrefs;
+  sameDay: { sameDayAlerts: boolean; alertOwner: string };
+  limits: { autoDeactivateGeneration: number };
+  followups: { enabled: boolean; skipWeekends: boolean; skipHolidays: boolean; steps: ReplierFollowupStep[] };
+  notInterested: { mode: string; instructions: string; aggressiveness: number; finalCourtesyNudge: boolean };
+  copies: { ccEnabled: boolean; cc: string[]; ccScope: 'all' | 'selected'; ccTypes: string[]; bccEnabled: boolean; bcc: string[]; bccScope: 'all' | 'selected'; bccTypes: string[]; delegatedEnabled: boolean; disableDelegatedOOO: boolean };
+  objective: { goal: string; customGoal: string; language: string };
+  shareAssets: boolean;
+}
+export interface ReplierExtras extends ReplierMore { categories: Record<string, ReplyCategory>; templates: Record<string, string>; assets: { description: string; url: string }[] }
+export interface ReplierFixed { roundRobin: boolean; newDelegatedEmail: boolean; ignoreCalendar: boolean; dnc: { enabled: boolean; source: string }; alertOwnerResolved: string; requiredFields: string[]; planSaved: boolean }
+export interface OnboardingKnowledge { found: boolean; recordId: string; sections: { heading: string; rows: { q: string; a: string }[] }[]; text: string }
 export interface ReplierDetail {
   client: { id: string; name: string }; found: boolean; rowId: string; workspaceRecordId: string; workspaceName: string; lastUpdated: string;
   values: ReplierValues | null; extras?: ReplierExtras | null; summaries: ReplierSummaries | null; canEdit: boolean; notes: Note[];
   /** 2026-11-29: what happens right now (the Inbox panel's line) and the settings check, one item per setting. */
   mode?: Omit<ReplierMode, 'clientId' | 'clientName'>; check?: { setting: string; level: 'missing' | 'invalid' | 'warning'; text: string }[];
   options: { handoff: string[]; defaultMode: string[]; oooMode: string[]; tone: string[]; length: string[]; replyTypes: string[] };
+  /** 2026-12-01: read-only switches, the extra blocks' choices, Alex's five classifications, the onboarding answers Echo reads. */
+  fixed?: ReplierFixed | null;
+  moreOptions?: { day: string[]; date: string[]; joiner: string[]; ampm: string[]; timezoneStyle: string[]; goal: string[]; language: string[]; notInterestedMode: string[]; copyTypes: string[] };
+  classes?: { name: string; intents: string[] }[];
+  onboarding?: OnboardingKnowledge;
   history: { by: string; action: string; at: string; changes: ReplierChange[] | { provider: string; email: string; expiresAt: string } }[];
   invite: { ready: boolean; why: string; provider: CalendarProvider; email: string };
 }

@@ -7,6 +7,8 @@
 //     ("Asked for pricing; wants a call next week" · "Echo's draft offers Tue 12/1 2:00 PM or Wed 12/2 10:00 AM").
 // No model call: the words come from Echo's own one-line "they said" and the draft's facts.
 
+import { classOf } from '../agents/replyClasses.js';
+
 export type Priority = 1 | 2 | 3 | 4;
 export const PRIORITY_LABEL: Record<Priority, string> = { 1: 'Wants to talk', 2: 'Has a question', 3: 'Has a concern', 4: 'Follow-up or other reply' };
 
@@ -15,10 +17,16 @@ const LOW_LABEL: Record<string, string> = {
   'Out of Office': 'Out of office', 'Out Of Office': 'Out of office', 'Check Back Later': 'Check back later', Referred: 'Pointed to someone else',
   'Wrong Person': 'Wrong person', 'Not Interested': 'Not interested', 'Do Not Contact': 'Asked us to stop', 'Automatic Reply': 'Automatic reply',
 };
-/** The tag a VA reads: the group (1-3), or for the 4th what it really is ("Follow-up 2 due", "Out of office", "New reply"). Pure. */
+/**
+ * The category tag a VA reads (Alex 2026-12-01): one of the five Airtable reply-control classifications (Interested
+ * replies, Meeting requests, Follow-up later, Soft no, Delegated; agents/replyClasses.ts). Our own follow-up says
+ * "Follow-up 2 due"; a reply outside the five says what it is ("Asked us to stop", "Automatic reply", "New reply"). Pure.
+ */
 export function priorityLabelOf(o: { priority: Priority; intent: string; kind: 'reply' | 'followup'; followup?: number }): string {
-  if (o.priority !== 4) return PRIORITY_LABEL[o.priority];
   if (o.kind === 'followup') return `Follow-up ${o.followup || 1} due`;
+  const c = classOf(o.intent);
+  if (c) return c;
+  if (o.priority === 1) return 'Meeting requests'; // they agreed a time: Send books it
   return LOW_LABEL[o.intent] ?? 'New reply';
 }
 
