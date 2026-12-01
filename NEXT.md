@@ -1,8 +1,8 @@
 # Where we are (update this at the end of every session)
 
-## 2026-12-01 review (Alex)
+## 2026-11-30 evening review (Alex)
 - Building now: plan view on Campaigns simplified like Decisions; Atlas's take = WHY + expected success; list goals by industry + 2-week math; signed agreements → Cole; 165 rest tasks → 1; voice mode writes on; to-do mini calendar; PM tasks section back; reaction buttons stay + centered; LinkedIn search before phone finder (needs SERPER_API_KEY).
-- **Saved for later:** Wise payroll ($200 every 2 weeks, one-tap card). Not building today (Alex 12-01).
+- **Saved for later:** Wise payroll ($200 every 2 weeks, one-tap card). Not building today (Alex 11-30).
 - Done: Zack Email Signature Photo linked to Human. Duplicates (13) came from old n8n/Airtable alert automations; Riley card stops them.
 
 ## Overnight 2026-11-28 → 11-29 (Alex asleep)
