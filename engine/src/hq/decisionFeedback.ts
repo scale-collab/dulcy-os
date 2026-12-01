@@ -107,8 +107,8 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     const p = await pressPlanAction(d.at, d.db, d.cfg, Number(plan.id), { action: 'rewrite', notes: text, confirm: true }, by, d.owner);
     if (p.status !== 200) return { status: p.status, error: String((p.body as any).error ?? 'not saved') };
     await d.at.update(DECISIONS, id, { [DF.result]: result(text) }).catch(() => null);
-    const note = String((p.body as any).message ?? 'Scribe rewrites the copy with your notes; approval 2 comes back as a new card.');
-    const s = await save(d.db, id, card.agent || 'Scribe', text, by, 'copy', note);
+    const note = String((p.body as any).message ?? 'Atlas has Scribe rewrite the copy with your notes; approval 2 comes back as a new card.');
+    const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'copy', note);
     return { status: 200, routed: 'copy', note, closed: true, feedback: s.feedback };
   }
 

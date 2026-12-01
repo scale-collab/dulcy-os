@@ -1549,3 +1549,23 @@ CREATE TABLE IF NOT EXISTS hq_chat_reactions (
 );
 ALTER TABLE hq_chat_messages ADD COLUMN IF NOT EXISTS reply_to BIGINT REFERENCES hq_chat_messages(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS hq_chat_messages_reply_to ON hq_chat_messages (reply_to, id) WHERE reply_to IS NOT NULL;
+-- Campaign list goals learn from real lists (Alex, 2026-11-30: "vocational schools is a 2,000-4,000 market"; RULES.md
+-- "Campaign list goals"). One row per plan, written when its list is final (approval 2): the market size (Check TAM),
+-- companies pulled and usable, final leads and the goal. Atlas's planner reads the client's and the same industry's
+-- rows, so a later goal rests on real history, not a guess. agents/campaignPlan.ts recordListActuals.
+CREATE TABLE IF NOT EXISTS list_actuals (
+  plan_id      INT PRIMARY KEY,
+  ws_rec       TEXT NOT NULL,
+  client       TEXT NOT NULL DEFAULT '',
+  market       TEXT NOT NULL DEFAULT '',
+  audience     TEXT NOT NULL DEFAULT '',
+  tam          INT,
+  companies    INT,
+  usable       INT,
+  leads        INT NOT NULL DEFAULT 0,
+  goal         INT,
+  lead_max     BOOLEAN NOT NULL DEFAULT false,
+  recorded_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS list_actuals_ws ON list_actuals (ws_rec);
+CREATE INDEX IF NOT EXISTS list_actuals_audience ON list_actuals (audience);

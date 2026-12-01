@@ -352,7 +352,7 @@ const planActions = (p: { state: string; ws_rec?: string; copy_state: string | n
       : path === 'free' ? 'Free campaign: no client portal. Atlas drafts the email to the prospect (the copy + the lead list link) and posts it for your OK; nothing is sent without it.'
         : 'Sends the campaign to the client portal for approval (Client Review; auto-approves after 48 business hours). After the client approves: spintax, free healthy inboxes, Build, Launch (only if every launch check passes).';
     out.push(a('approve-copy', 'Approve copy + list', does, no, { tone: 'primary', dryRun: dry(cfg, 'campaign.copy_approved') }));
-    out.push(a('reject-copy', 'Reject copy', 'Rejects the copy: Scribe waits for your notes (use Rewrite with notes).', no, { tone: 'danger' }));
+    out.push(a('reject-copy', 'Reject copy', 'Rejects the copy: Atlas holds it for your notes (use Rewrite with notes; Scribe rewrites).', no, { tone: 'danger' }));
   }
   if (p.state === 'prospect_email') {
     const no = p.decision2_rec ? '' : 'The email card is missing: see Decisions.';
@@ -485,7 +485,7 @@ const PLAN_DECIDE: Record<string, { state: string; col: 'decision_rec' | 'decisi
   'approve-size': { state: 'approval_ladder', col: 'decision_rec', verdict: 'approve', done: 'Bigger list approved: expanding to the next rung (new companies only).' },
   'reject-size': { state: 'approval_ladder', col: 'decision_rec', verdict: 'reject', done: 'List kept at this size: it goes on to the copy and QA.' },
   'approve-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'approve', done: 'Copy + list approved: it goes to the client portal for approval.' },
-  'reject-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'reject', done: 'Copy rejected: Scribe waits for your notes.' },
+  'reject-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'reject', done: 'Copy rejected: Atlas holds it for your notes; Scribe rewrites with them.' },
   'approve-email': { state: 'prospect_email', col: 'decision2_rec', verdict: 'approve', done: "Email approved: the ready-to-paste email and recipient go in the card's result for you to send (the engine sends nothing)." },
   'reject-email': { state: 'prospect_email', col: 'decision2_rec', verdict: 'reject', done: 'Not emailed: the copy waits for your notes.' },
 };
@@ -504,7 +504,7 @@ export async function pressPlanAction(at: HqAirtable, db: Db, cfg: Config, planI
     // The old approval 2 (or prospect email) card is answered (the rewrite replaces it; a new card comes with the new copy).
     if ((row.state === 'approval2' || row.state === 'prospect_email') && isRec(row.decision2_rec)) await decide(at, row.decision2_rec, 'reject', actor, { canSeeMoney: owner }).catch(() => null);
     await audit(db, actor, 'plan-rewrite', String(row.campaign_rec ?? ''), { planId, round: r.copy_round, notes });
-    return { status: 200, body: { ok: true, dryRun: dry(cfg, 'scribe.copy'), message: `Scribe rewrites the copy (round ${r.copy_round}) within a few minutes; approval 2 comes back to you.${cfg.atlasCampaignsOn ? '' : ' Note: ATLAS_CAMPAIGNS is off on the server, so it waits until that is on.'}` } };
+    return { status: 200, body: { ok: true, dryRun: dry(cfg, 'scribe.copy'), message: `Atlas has Scribe rewrite the copy (round ${r.copy_round}) within a few minutes; Atlas brings approval 2 back to you.${cfg.atlasCampaignsOn ? '' : ' Note: ATLAS_CAMPAIGNS is off on the server, so it waits until that is on.'}` } };
   }
   if (key === 'prospect-approved') {
     // Dulcy Free Campaigns (Alex 2026-11-29): the prospect's OK comes by email to Alex; he marks it here.

@@ -294,6 +294,9 @@ export interface Config {
   /** LIST_YIELD_ESTIMATES (JSON, e.g. {"agency_tech":0.9,"other_b2b":0.5}): expected verified leads per
    *  usable company by audience, before a list measures its own (leadlist/ladder.ts; Alex 2026-11-30). */
   listYieldEstimates?: Record<string, number> | null;
+  /** LEAD_MAX_CLIENTS (comma list of client names or Workspace record ids): lead-maxing clients, whose campaign lists go
+   *  as big as the market allows (Alex 2026-11-30: "Twenty West"). Default: Twenty West. */
+  leadMaxClients?: string[];
   capFreeProviders: string[];
   /** A step running longer than this is treated as stuck. */
   stepTimeoutMs: number;
@@ -699,6 +702,7 @@ export function loadConfig(env = process.env): Config {
     capPerDay: num('CAP_PER_DAY', 100_000, env),
     legacyContactsEnd: env.LEGACY_CONTACTS_END || '2026-11-24T00:00:00Z', // Alex 2026-11-24: one way only, the Contacts Run
     listYieldEstimates: (() => { try { const x = JSON.parse(env.LIST_YIELD_ESTIMATES || 'null'); return x && typeof x === 'object' ? x : null; } catch { return null; } })(),
+    leadMaxClients: (env.LEAD_MAX_CLIENTS ?? 'Twenty West').split(',').map((x) => x.trim()).filter(Boolean),
     capFreeProviders: (env.CAP_FREE_PROVIDERS ?? 'discolike').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
     stepTimeoutMs: num('STEP_TIMEOUT_MS', 10 * 60_000, env),
     leaseMs: num('LEASE_MS', 60_000, env),
