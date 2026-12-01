@@ -18,7 +18,7 @@
 //   - Every answer is built field by field (an allow-list), never by copying a record.
 import { createHash } from 'node:crypto';
 import type { AirtableRecord } from '../providers/airtable.js';
-import { EMAILS, EF, RA, val, wsRecordOf } from '../agents/emailsFields.js';
+import { EMAILS, EF, RA, val } from '../agents/emailsFields.js';
 import { clientFrom } from '../agents/atlas.js';
 import { CC } from '../agents/scribe.js';
 import { groupWorkspaces } from './clients.js';
@@ -28,15 +28,16 @@ import type { HqAirtable } from './decisions.js';
 import type { HqUser } from './auth.js';
 import { filterByPrefs, type NotifyPrefs } from './clientNotifyPrefs.js';
 import { cachedRead, prime, resetSlot, warmSlot, type WarmSlot } from './warm.js';
+import { buildTimeline } from './thread.js';
 import {
-  CF, CFB, CX2, DEAL, DOC, EAO, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONBOARDING_GROUPS, ONB_CLIENT, PERIODS, T, TASK, WS_LOGINS,
+  CF, CFB, CX2, DEAL, DOC, EAO, EX, INV, LAO, LIC, MEET, NOTE, ONBOARDING_EDITABLE, ONBOARDING_GROUPS, ONB_CLIENT, PERIODS, PU, T, TASK, WS_LOGINS,
   CALL_STATUS, DEAL_TYPES, LEAD_STAGES, REVIEW_CHANGES, REVIEW_FEEDBACK, TARGETING_CHOICES,
 } from './portalFields.js';
 
 export const PORTAL_CACHE_MS = 60_000;
 /** Leads and meetings go back this far. */
 export const PORTAL_DAYS = 90;
-/** The pipeline and call feedback go back this far. */
+/** Call feedback goes back this far (the pipeline itself is all time since 2026-11-30: long sales cycles). */
 export const PIPELINE_DAYS = 365;
 /** Bounce over 4% = we're fixing it; over 2.5% = we're watching it (RULES.md). Shown in words only. */
 const LIMITS = { watch: 2.5, fix: 4 } as const;
@@ -47,12 +48,16 @@ const BOOKED_STAGES = ['Booked Meeting', 'Completed Meeting', 'Closed Deal'];
 export const PIPELINE_STAGES = ['New Interested', 'In Conversation', 'Booked Meeting', 'Completed Meeting', 'Closed Deal', 'Closed -- Not Moving Forward', 'Lost'] as const;
 
 /** Only these Workspace IDs fields are read (by name: grouping, the name, channels, AI caller totals, onboarding). No money field. */
-const WS_FIELDS = ['Name', 'Status', 'Client Type', 'Client', 'ID', 'Cold Email', 'LinkedIn', 'AI Employee', 'Direct Mail', 'Calls Made', 'Answered Calls', 'Interested Calls', 'Onboarding_form_submitted', 'Onboarding'];
+const WS_FIELDS = ['Name', 'Status', 'Client Type', 'Client', 'ID', 'Cold Email', 'LinkedIn', 'AI Employee', 'Direct Mail', 'Calls Made', 'Answered Calls', 'Interested Calls', 'Onboarding_form_submitted', 'Onboarding',
+  // The client's own people and domains (2026-11-30: never shown as leads; see ownPeople).
+  'Billing Email', 'Booked Meeting Exclusion Domains'];
 /** Only these Campaigns fields are read. */
 const C_FIELDS = [KF.name, KF.status, KF.stage, KF.client, KF.contacted, KF.sent, KF.replies, KF.interested, KF.booked, KF.bouncedPct, KF.startedAt, KF.completedAt, CX2.launch];
 /** Only these Emails fields are read. No draft, policy, reasoning, history or note field. */
 const E_FIELDS = [EF.leadName, EF.leadEmail, EF.company, EF.campaign, EF.latestReply, EF.latestReplyAt, EF.leadStatus, EF.stage, EF.workspace, EF.clientHandling, EF.dnc,
-  RA.intent, RA.ownership, RA.clients, RA.wsRecord, XF.meetingBookedAt, XF.callBookedAt];
+  RA.intent, RA.ownership, RA.clients, RA.wsRecord, XF.meetingBookedAt, XF.callBookedAt,
+  // 2026-11-30 (Alex's review): the lead page shows phone and LinkedIn; our sending inbox tells the client's own domains.
+  EF.phone, EX.linkedin, EX.inbox];
 
 const n = (x: unknown): number => { const t = val(x); const v = Number(t); return t !== '' && Number.isFinite(v) ? v : 0; };
 const txt = (x: unknown): string => (Array.isArray(x) ? x.map(txt).filter(Boolean).join(', ') : x === undefined || x === null ? '' : typeof x === 'object' ? String((x as any).name ?? '') : String(x)).trim();
@@ -62,9 +67,13 @@ const recIds = (x: unknown): string[] => (Array.isArray(x) ? x : x ? [x] : []).m
 export const opaque = (id: string) => createHash('sha256').update(`portal:${id}`).digest('base64url').slice(0, 12);
 export const KEY_RE = /^[A-Za-z0-9_-]{12}$/;
 
+/** Marked by `portal-leads-cleanup --apply` (a duplicate or another client's row): never read for the portal. */
+export const PORTAL_HIDDEN = 'PORTAL-HIDDEN';
+/** days 0 = all time (the pipeline, 2026-11-30: long sales cycles). */
 export function emailsFormula(days = PIPELINE_DAYS): string {
   const after = (f: string) => `IS_AFTER({${f}},DATEADD(NOW(),-${days},'days'))`;
-  return `AND(OR(${after('Latest Reply Time')},${after('Meeting Booked At')},${after('Date of Call Booked')}),`
+  return `AND(${days > 0 ? `OR(${after('Latest Reply Time')},${after('Meeting Booked At')},${after('Date of Call Booked')}),` : ''}`
+    + `NOT(FIND('${PORTAL_HIDDEN}',{Duplicate Cleanup Archive}&'')),`
     + `OR(${INTERESTED.map((s) => `{Lead Status}='${s}'`).join(',')},{Pipeline Stage}!='',`
     + `{Meeting Booked At}!='',{Date of Call Booked}!='',{Client Handling},{Reply Ownership}='Handoff'))`;
 }
@@ -75,6 +84,8 @@ export interface PortalSource {
   allCampaigns?: AirtableRecord[];
   tasks?: AirtableRecord[]; documents?: AirtableRecord[]; meetings?: AirtableRecord[]; invoices?: AirtableRecord[]; notifications?: AirtableRecord[];
   callFeedback?: AirtableRecord[]; deals?: AirtableRecord[]; emailOverview?: AirtableRecord[]; linkedinOverview?: AirtableRecord[]; linkedinCampaigns?: AirtableRecord[];
+  /** Portal Users (name, email, client link; never the password): the client's own people, never shown as leads. */
+  portalUsers?: AirtableRecord[];
 }
 
 /** One retry on a busy Airtable (HTTP 429 / 5xx). */
@@ -93,10 +104,10 @@ async function retry<T>(f: () => Promise<T>): Promise<T> {
 //   - A page waits only for the tables it shows (PARTS_FOR): Onboarding = Workspace IDs + the one record.
 //   - While a client uses the portal (last 30 minutes), its tables are read again in the background every few
 //     minutes (startPortalWarm), and pages are served the warm copy (the warm.ts pattern, per client, bounded).
-export type Part = 'campaigns' | 'emails' | 'tasks' | 'documents' | 'meetings' | 'invoices' | 'notifications' | 'callFeedback' | 'deals' | 'emailOverview' | 'linkedinOverview' | 'linkedinCampaigns';
-export const ALL_PARTS: readonly Part[] = ['campaigns', 'emails', 'tasks', 'documents', 'meetings', 'invoices', 'notifications', 'callFeedback', 'deals', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns'];
-/** How far back the per-client Emails read goes: the pipeline's 12 months, plus a year for the period picker's comparisons. */
-export const EMAILS_READ_DAYS = 2 * PIPELINE_DAYS;
+export type Part = 'campaigns' | 'emails' | 'tasks' | 'documents' | 'meetings' | 'invoices' | 'notifications' | 'callFeedback' | 'deals' | 'emailOverview' | 'linkedinOverview' | 'linkedinCampaigns' | 'portalUsers';
+export const ALL_PARTS: readonly Part[] = ['campaigns', 'emails', 'tasks', 'documents', 'meetings', 'invoices', 'notifications', 'callFeedback', 'deals', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'portalUsers'];
+/** How far back the per-client Emails read goes: all time (0; 2026-11-30, Alex: the pipeline shows every lead, long sales cycles). */
+export const EMAILS_READ_DAYS = 0;
 
 /** An Airtable string literal (double quotes). '' for a name we do not put in a formula (quotes, backslashes, line breaks). */
 const lit = (x: string) => (/^[^"\\\n\r]{1,120}$/.test(x) ? JSON.stringify(x) : '');
@@ -135,19 +146,21 @@ export function partQuery(part: Part, k: ClientKeys): { table: string; formula: 
     case 'deals': return { table: T.closedDeals, formula: `{lead}!=''`, fields: Object.values(DEAL), max: 3000 };
     case 'emailOverview': return { table: T.emailOverview, formula: and(`{Client}!=''`, linkNames('Client', k)), fields: Object.values(EAO), max: 3000 };
     case 'linkedinOverview': return { table: T.linkedinOverview, formula: and(`{Client}!=''`, linkNames('Client', k)), fields: Object.values(LAO), max: 3000 };
+    case 'portalUsers': return { table: T.portalUsers, formula: and(`{Email}!=''`, linkNames('Client Associated', k)), fields: [PU.name, PU.email, PU.client], max: 2000 };
     case 'linkedinCampaigns': return { table: T.linkedinCampaigns, formula: and(`{Campaign Name}!=''`, k.recs.length ? `OR(${k.recs.map((r) => `FIND('${r}',ARRAYJOIN({Record ID (from Client) (from Email Campaigns)}))`).join(',')})` : ''), fields: Object.values(LIC), max: 3000 };
   }
 }
 /** The tables each page shows (a page waits for these only). */
-const HOME_PARTS: Part[] = ['campaigns', 'emails', 'callFeedback', 'tasks', 'notifications', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'meetings'];
+const HOME_PARTS: Part[] = ['campaigns', 'emails', 'portalUsers', 'callFeedback', 'tasks', 'notifications', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'meetings'];
+// Every page that shows Emails rows also reads Portal Users (the client's own people are never shown as leads).
 export const PARTS_FOR: Record<string, readonly Part[]> = {
   session: HOME_PARTS.filter((p) => p !== 'meetings'), home: HOME_PARTS,
   email: ['campaigns', 'emailOverview'], linkedin: ['linkedinOverview', 'linkedinCampaigns'], 'ai-caller': [],
-  campaigns: ['campaigns'], campaign: ['campaigns'], calendar: ['campaigns'], pathway: ['campaigns', 'emails'],
-  // Round 2: the Leads totals strip also reads the invoices (investment per meeting) and the email totals (interested % of replies).
-  pipeline: ['emails', 'callFeedback', 'deals', 'invoices', 'emailOverview', 'campaigns'], invoice: ['invoices'], lead: ['emails', 'callFeedback', 'deals'], feedback: ['emails', 'callFeedback'],
+  campaigns: ['campaigns'], campaign: ['campaigns'], calendar: ['campaigns'], pathway: ['campaigns', 'emails', 'portalUsers'],
+  // Round 2: the Leads totals strip also reads the invoices (investment per meeting).
+  pipeline: ['emails', 'portalUsers', 'callFeedback', 'deals', 'invoices', 'emailOverview', 'campaigns'], invoice: ['invoices'], lead: ['emails', 'portalUsers', 'callFeedback', 'deals'], feedback: ['emails', 'portalUsers', 'callFeedback'],
   tasks: ['tasks'], documents: ['documents'], 'our-meetings': ['meetings'], billing: ['invoices'], notifications: ['notifications'],
-  access: [], onboarding: [], period: ['emails', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'campaigns'],
+  access: [], onboarding: [], period: ['emails', 'portalUsers', 'emailOverview', 'linkedinOverview', 'linkedinCampaigns', 'campaigns'],
 };
 
 let portalWarmMs = 0;
@@ -211,7 +224,7 @@ export async function clientSource(at: Pick<HqAirtable, 'list'>, clientRec: stri
     ws, allCampaigns, campaigns: allCampaigns.filter((x) => val(x.fields[KF.status]) === 'Active'), emails: pick('emails'),
     tasks: pick('tasks'), documents: pick('documents'), meetings: pick('meetings'), invoices: pick('invoices'), notifications: pick('notifications'),
     callFeedback: pick('callFeedback'), deals: pick('deals'), emailOverview: pick('emailOverview'), linkedinOverview: pick('linkedinOverview'), linkedinCampaigns: pick('linkedinCampaigns'),
-    readAt: new Date(now).toISOString(),
+    portalUsers: pick('portalUsers'), readAt: new Date(now).toISOString(),
   };
 }
 
@@ -259,13 +272,97 @@ export function startPortalWarm(at: Pick<HqAirtable, 'list' | 'get'>, everyMs: n
   return () => { clearInterval(t); portalWarmMs = 0; };
 }
 
-/** Who owns what: each Workspace IDs record and each EmailBison workspace ID → its client group. */
-interface Owners { groups: AirtableRecord[][]; byRec: Map<string, number>; byBison: Map<string, number> }
-function owners(ws: AirtableRecord[]): Owners {
+/** Who owns what: each Workspace IDs record, EmailBison workspace ID and workspace name → its client group. */
+export interface Owners { groups: AirtableRecord[][]; byRec: Map<string, number>; byBison: Map<string, number>; byName: Map<string, number> }
+export function owners(ws: AirtableRecord[]): Owners {
   const groups = groupWorkspaces(ws);
-  const byRec = new Map<string, number>(); const byBison = new Map<string, number>();
-  groups.forEach((g, i) => g.forEach((w) => { byRec.set(w.id, i); const b = val(w.fields.ID); if (b) byBison.set(b, i); }));
-  return { groups, byRec, byBison };
+  const byRec = new Map<string, number>(); const byBison = new Map<string, number>(); const byName = new Map<string, number>();
+  const twice = new Set<string>();
+  groups.forEach((g, i) => g.forEach((w) => {
+    byRec.set(w.id, i); const b = val(w.fields.ID); if (b) byBison.set(b, i);
+    const nm = val(w.fields.Name).toLowerCase();
+    if (nm) { if (byName.has(nm) && byName.get(nm) !== i) twice.add(nm); else byName.set(nm, i); }
+  }));
+  for (const nm of twice) byName.delete(nm); // a name two clients share tells nothing
+  return { groups, byRec, byBison, byName };
+}
+/** The workspace a campaign name starts with ("[Twenty West Media (Internal)] …" → that name), '' when none. Pure. */
+export const campaignOwnerName = (campaign: string) => (/^\s*\[([^\]]{1,120})\]/.exec(campaign)?.[1] ?? '').trim();
+/**
+ * Every client an Emails row points at, by the row's own fields: each Clients Table link, the Reply Agent workspace
+ * record, the EmailBison workspace ID, and the workspace its campaign name starts with ("[Name] …", when that name
+ * is a known workspace). -1 = a record / ID that is not in Workspace IDs. Pure.
+ *
+ * 2026-11-30 leak (Alex, View as Human Marketing): Joseph LaPointe's row rec83By7Z5F8fFB2f had Workspace ID 72, Clients
+ * Table and Reply Agent record all = Human Marketing, but campaign "[Twenty West Media (Internal)] …" (a copy of
+ * Twenty West's row recZgJjwRtGDhqyML, same reply id 1872968). The engine's reply reconcile wrote it while the shared
+ * EmailBison key was switched to workspace 66 under its read of 72. Every client link on the row was wrong, so only
+ * the campaign could tell; slice() now counts the campaign too, and a row naming two clients is nobody's.
+ */
+export function emailOwnerMarks(f: Record<string, unknown>, o: Pick<Owners, 'byRec' | 'byBison' | 'byName'>): number[] {
+  const marks: number[] = [];
+  for (const id of recIds(f[RA.clients])) marks.push(o.byRec.get(id) ?? -1);
+  const ra = val(f[RA.wsRecord]); if (ra) marks.push(REC.test(ra) ? o.byRec.get(ra) ?? -1 : -1);
+  const bison = val(f[EF.workspace]); if (bison) marks.push(o.byBison.get(bison) ?? -1);
+  const camp = campaignOwnerName(val(f[EF.campaign])).toLowerCase();
+  if (camp && o.byName.has(camp)) marks.push(o.byName.get(camp)!);
+  return marks;
+}
+/** Rows dropped by the ownership guard, logged once each (no names or emails in the log). */
+const guardLogged = new Set<string>();
+function logDropped(table: string, id: string, client: string, why: string) {
+  const k = `${table}:${id}:${client}`;
+  if (guardLogged.has(k)) return;
+  if (guardLogged.size > 5000) guardLogged.clear();
+  guardLogged.add(k);
+  console.error(JSON.stringify({ level: 'warn', message: 'portal: row dropped by the client guard', table, record: id, client, why }));
+}
+
+const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|mac|aol|proton|protonmail|gmx|zoho|mail|yandex)\.[a-z.]+$/;
+const domainOf = (email: string) => { const m = /@([a-z0-9.-]+\.[a-z]{2,})$/i.exec(email.trim()); return m ? m[1].toLowerCase().replace(/^www\./, '') : ''; };
+const nameParts = (name: string) => name.toLowerCase().replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter((x) => x.length > 0);
+export interface OwnPeople { emails: Set<string>; domains: Set<string>; names: { first: string; last: string }[] }
+/**
+ * The client's own people (2026-11-30, Alex: "Zach Keahey shows as a lead even though he is the client's own contact"):
+ * Portal Users (name, email), Workspace IDs Billing Email and Booked Meeting Exclusion Domains, and the client's sending
+ * inboxes (Inbox Email on its rows: the domain, and "first.last@" as a sender name). Free-mail domains never count. Pure.
+ */
+export function ownPeople(group: AirtableRecord[], portalUsers: AirtableRecord[], emails: AirtableRecord[]): OwnPeople {
+  const out: OwnPeople = { emails: new Set(), domains: new Set(), names: [] };
+  const addEmail = (e: string) => { const x = e.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+$/.test(x)) return; out.emails.add(x); const d = domainOf(x); if (d && !FREE_MAIL.test(d)) out.domains.add(d); };
+  const addName = (n: string) => { const p = nameParts(n); if (p.length >= 2) out.names.push({ first: p[0], last: p[p.length - 1] }); };
+  for (const u of portalUsers) { addEmail(val(u.fields[PU.email])); addName(val(u.fields[PU.name])); }
+  for (const w of group) {
+    addEmail(val(w.fields['Billing Email']));
+    for (const d of String(w.fields['Booked Meeting Exclusion Domains'] ?? '').toLowerCase().split(/[\s,;]+/)) {
+      const x = d.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '').replace(/^@/, '');
+      if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(x) && !FREE_MAIL.test(x)) out.domains.add(x);
+    }
+  }
+  for (const e of emails) {
+    const inbox = val(e.fields[EX.inbox]).toLowerCase();
+    const d = domainOf(inbox); if (d && !FREE_MAIL.test(d)) out.domains.add(d);
+    const local = /^([a-z]+)[._]([a-z]+)@/.exec(inbox); if (local) out.names.push({ first: local[1], last: local[2] });
+  }
+  return out;
+}
+/** The email is one of the client's own people (or on one of its domains). Pure. */
+export const isOwnEmail = (email: string, p: OwnPeople) => { const x = email.trim().toLowerCase(); const d = domainOf(x); return !!x && (p.emails.has(x) || (!!d && p.domains.has(d))); };
+/** The name is one of the client's own people: same last name and first initial ("Zack Keahey" = "Zachary Keahey"). Pure. */
+export const isOwnName = (name: string, p: OwnPeople) => { const n = nameParts(name); if (n.length < 2) return false; const first = n[0], last = n[n.length - 1]; return p.names.some((x) => x.last === last && x.first[0] === first[0]); };
+/**
+ * The rows a client sees as leads: not one of its own people. A row whose EMAIL is the client's own (or on its domain)
+ * is left out. A row whose NAME is the client's (their person answered in the thread, e.g. "Zack Keahey" on
+ * steve@kiddangerous.com, a real booked lead) is kept, shown under the company or the email instead. Pure.
+ */
+export function leadRows(rows: AirtableRecord[], p: OwnPeople): AirtableRecord[] {
+  const out: AirtableRecord[] = [];
+  for (const e of rows) {
+    if (isOwnEmail(val(e.fields[EF.leadEmail]), p)) continue;
+    if (isOwnName(val(e.fields[EF.leadName]), p)) out.push({ ...e, fields: { ...e.fields, [EF.leadName]: val(e.fields[EF.company]) || val(e.fields[EF.leadEmail]) || 'Unknown name' } });
+    else out.push(e);
+  }
+  return out;
 }
 
 /** The client's group from any of its records (null = not a client any more). Pure. */
@@ -288,6 +385,8 @@ export interface Mine {
   group: AirtableRecord[]; campaigns: AirtableRecord[]; allCampaigns: AirtableRecord[]; emails: AirtableRecord[];
   tasks: AirtableRecord[]; documents: AirtableRecord[]; meetings: AirtableRecord[]; invoices: AirtableRecord[]; notifications: AirtableRecord[];
   callFeedback: AirtableRecord[]; deals: AirtableRecord[]; emailOverview: AirtableRecord[]; linkedinOverview: AirtableRecord[]; linkedinCampaigns: AirtableRecord[];
+  /** The client's own people (never shown as leads). */
+  own: OwnPeople;
 }
 
 /**
@@ -300,32 +399,37 @@ export function slice(src: PortalSource, clientRec: string): Mine | null {
   if (me < 0) return null;
   const group = o.groups[me];
   const mineOnly = (marks: (number | undefined)[]) => { const set = new Set(marks.filter((x) => x !== undefined)); return set.size === 1 && set.has(me); };
+  // The hard guard (2026-11-30): every row a client gets belongs to this client by its own link(s); anything else is
+  // dropped and logged (the per-client reads already narrow; this is what makes a wrong row impossible to show).
+  const clientId = group[0].id;
+  const guard = (table: string, ok: (r: AirtableRecord) => boolean) => (r: AirtableRecord) => { if (ok(r)) return true; logDropped(table, r.id, clientId, 'not this client\'s by its own link'); return false; };
   const byLink = (field: string) => (r: AirtableRecord) => { const ids = recIds(r.fields[field]); return ids.length > 0 && mineOnly(ids.map((id) => o.byRec.get(id) ?? -1)); };
   // Inactive campaigns are never shown to a client (Alex 2026-11-30).
   const allCampaigns = (src.allCampaigns ?? src.campaigns).filter(byLink(KF.client)).filter((c) => !hiddenCampaign(c.fields));
-  const emails = src.emails.filter((e) => {
-    const rec = wsRecordOf(e.fields); const bison = val(e.fields[EF.workspace]);
-    const marks = [rec ? o.byRec.get(rec) ?? -1 : undefined, bison ? o.byBison.get(bison) ?? -1 : undefined];
-    return mineOnly(marks);
-  });
+  const owned = src.emails.filter(guard(EMAILS, (e) => mineOnly(emailOwnerMarks(e.fields, o))));
+  const portalUsers = (src.portalUsers ?? []).filter(byLink(PU.client));
+  const own = ownPeople(group, portalUsers, owned);
+  // The client's own people are never leads (feedback and deals still match the rows they hang off).
+  const emails = leadRows(owned, own);
   // Feedback and deals hang off an Emails row: kept only when every lead they name is one of this client's rows.
-  const myEmails = new Set(emails.map((e) => e.id));
+  const myEmails = new Set(owned.map((e) => e.id));
   const byLead = (leadField: string, linkField: string) => (r: AirtableRecord) => {
     const ids = [...recIds(val(r.fields[leadField])), ...recIds(r.fields[linkField])];
     return ids.length > 0 && ids.every((id) => myEmails.has(id));
   };
   return {
     group, allCampaigns, campaigns: allCampaigns.filter((c) => val(c.fields[KF.status]) === 'Active'), emails,
-    tasks: (src.tasks ?? []).filter(byLink(TASK.client)),
-    documents: (src.documents ?? []).filter((d) => d.fields[DOC.internal] !== true).filter(byLink(DOC.client)),
-    meetings: (src.meetings ?? []).filter((m) => m.fields[MEET.hide] !== true).filter(byLink(MEET.client)),
-    invoices: (src.invoices ?? []).filter((i) => i.fields[INV.hide] !== true).filter(byLink(INV.client)),
-    notifications: (src.notifications ?? []).filter((x) => x.fields[NOTE.dismissed] !== true).filter(byLink(NOTE.client)),
+    tasks: (src.tasks ?? []).filter(guard(T.tasks, byLink(TASK.client))),
+    documents: (src.documents ?? []).filter((d) => d.fields[DOC.internal] !== true).filter(guard(T.documents, byLink(DOC.client))),
+    meetings: (src.meetings ?? []).filter((m) => m.fields[MEET.hide] !== true).filter(guard(T.meetings, byLink(MEET.client))),
+    invoices: (src.invoices ?? []).filter((i) => i.fields[INV.hide] !== true).filter(guard(T.invoices, byLink(INV.client))),
+    notifications: (src.notifications ?? []).filter((x) => x.fields[NOTE.dismissed] !== true).filter(guard(T.notifications, byLink(NOTE.client))),
     callFeedback: (src.callFeedback ?? []).filter(byLead(CF.lead, CF.emails)),
     deals: (src.deals ?? []).filter(byLead(DEAL.lead, DEAL.emails)),
     emailOverview: (src.emailOverview ?? []).filter(byLink(EAO.client)),
     linkedinOverview: (src.linkedinOverview ?? []).filter(byLink(LAO.client)),
     linkedinCampaigns: (src.linkedinCampaigns ?? []).filter((r) => { const ids = recIds(txt(r.fields[LIC.clientRecs]).split(/\s*,\s*/)); return ids.length > 0 && mineOnly(ids.map((id) => o.byRec.get(id) ?? -1)); }),
+    own,
   };
 }
 
@@ -355,7 +459,7 @@ const isPositive = (f: Record<string, unknown>) => INTERESTED.includes(val(f[EF.
 const within = (iso: string, now: number, days: number) => { const t = Date.parse(iso); return Number.isFinite(t) && t >= now - days * DAY && t <= now + DAY; };
 const recent = (iso: string, now: number) => within(iso, now, PORTAL_DAYS);
 /** Shown to the client: booked, or a yes handed to them, or on the pipeline. Never a reply Echo is still working on. */
-const visibleLead = (f: Record<string, unknown>) => f[EF.dnc] !== true && (isBooked(f) || (isHanded(f) && isPositive(f)) || (PIPELINE_STAGES as readonly string[]).includes(val(f[EF.stage])));
+export const visibleLead = (f: Record<string, unknown>) => f[EF.dnc] !== true && (isBooked(f) || (isHanded(f) && isPositive(f)) || (PIPELINE_STAGES as readonly string[]).includes(val(f[EF.stage])));
 
 export type Deliverability = 'healthy' | 'watching' | 'fixing';
 const deliverabilityOf = (bounce: number): Deliverability => (bounce > LIMITS.fix ? 'fixing' : bounce > LIMITS.watch ? 'watching' : 'healthy');
@@ -512,24 +616,43 @@ const stageOf = (f: Record<string, unknown>): string => {
 };
 
 /**
- * Pipeline: every lead shown to the client, by stage (the Softr kanban), last 12 months. v3
- * (2026-11-26): each row also carries the start of what they wrote, whether call feedback is due and
- * the last feedback's status and stars, so the Leads tab is one read (the same rows, nothing new shown).
+ * Each lead once (2026-11-30, Alex: "two Anne Brown rows"): rows with the same email are one lead, the row with the
+ * newest reply kept; a row without an email stands alone. Returns the kept rows and, per kept row, every row id it
+ * stands for (their feedback, deals and booking still count). Pure.
+ */
+export function dedupeLeads(rows: AirtableRecord[]): { rows: AirtableRecord[]; ids: Map<string, string[]> } {
+  const by = new Map<string, AirtableRecord[]>();
+  for (const e of rows) { const k = val(e.fields[EF.leadEmail]).trim().toLowerCase() || `#${e.id}`; by.set(k, [...(by.get(k) ?? []), e]); }
+  const out: AirtableRecord[] = []; const ids = new Map<string, string[]>();
+  for (const g of by.values()) {
+    const keep = [...g].sort((a, b) => val(b.fields[EF.latestReplyAt]).localeCompare(val(a.fields[EF.latestReplyAt])) || bookedAt(b.fields).localeCompare(bookedAt(a.fields)))[0];
+    // The kept row has no booking but a copy has: the booking still shows (a meeting is never lost by the dedupe).
+    const booked = bookedAt(keep.fields) ? null : g.map((x) => x.fields).filter((f) => bookedAt(f)).sort((a, b) => bookedAt(b).localeCompare(bookedAt(a)))[0];
+    out.push(booked ? { ...keep, fields: { ...keep.fields, [XF.meetingBookedAt]: booked[XF.meetingBookedAt], [XF.callBookedAt]: booked[XF.callBookedAt] } } : keep);
+    ids.set(keep.id, g.map((x) => x.id));
+  }
+  return { rows: out, ids };
+}
+
+/**
+ * Pipeline: every lead shown to the client, by stage (the Softr kanban), ALL TIME (2026-11-30, Alex: long sales cycles;
+ * was the last 12 months). v3 (2026-11-26): each row also carries the start of what they wrote, whether call feedback is
+ * due and the last feedback's status and stars, so the Leads tab is one read. 2026-11-30: each lead once (dedupeLeads),
+ * and the card shows the campaign and the last reply's date and time.
  */
 export function pipelineRows(mine: Mine, now = Date.now()) {
-  // In the 12 months: booked or replied in them, or a call still to come ("Date of Call Booked" can be
-  // the call's future day; v3 fix: such a lead used to drop out of the list until the day came).
-  const inWindow = (f: Record<string, unknown>) => within(bookedAt(f), now, PIPELINE_DAYS) || within(val(f[EF.latestReplyAt]), now, PIPELINE_DAYS) || Date.parse(bookedAt(f)) > now;
   // Round 2 (speed): feedback and deals indexed once by their Emails row (was a scan of every row per lead).
   const fbBy = new Map<string, AirtableRecord[]>(); const dealBy = new Set<string>();
   for (const r of mine.callFeedback) for (const id of new Set([val(r.fields[CF.lead]), ...recIds(r.fields[CF.emails])])) if (id) fbBy.set(id, [...(fbBy.get(id) ?? []), r]);
   for (const r of mine.deals) for (const id of [val(r.fields[DEAL.lead]), ...recIds(r.fields[DEAL.emails])]) if (id) dealBy.add(id);
-  return mine.emails.filter((e) => visibleLead(e.fields) && inWindow(e.fields)).map((e) => {
-    const f = e.fields; const fb = (fbBy.get(e.id) ?? []).sort((a, b) => val(b.fields[CF.created]).localeCompare(val(a.fields[CF.created]))); const booked = bookedAt(f);
+  const d = dedupeLeads(mine.emails.filter((e) => visibleLead(e.fields)));
+  return d.rows.map((e) => {
+    const f = e.fields; const all = d.ids.get(e.id) ?? [e.id];
+    const fb = all.flatMap((id) => fbBy.get(id) ?? []).sort((a, b) => val(b.fields[CF.created]).localeCompare(val(a.fields[CF.created]))); const booked = bookedAt(f);
     return {
-      key: opaque(e.id), name: val(f[EF.leadName]) || 'Unknown name', company: val(f[EF.company]), stage: stageOf(f), date: val(f[EF.latestReplyAt]), bookedOn: booked,
+      key: opaque(e.id), name: val(f[EF.leadName]) || 'Unknown name', company: val(f[EF.company]), campaign: val(f[EF.campaign]), stage: stageOf(f), date: val(f[EF.latestReplyAt]), bookedOn: booked,
       // Round 2: the card is compact; the whole message is on the lead's page.
-      message: oneLine(val(f[EF.latestReply]), 140), feedback: fb.length > 0, deal: dealBy.has(e.id),
+      message: oneLine(val(f[EF.latestReply]), 140), feedback: fb.length > 0, deal: all.some((id) => dealBy.has(id)),
       feedbackDue: !!booked && callHappened(f, now) && recent(booked, now) && fb.length === 0, lastFeedback: fb[0] ? { status: val(fb[0].fields[CF.status]), rating: n(fb[0].fields[CF.rating]) } : null,
     };
   }).sort((a, b) => (b.bookedOn || b.date).localeCompare(a.bookedOn || a.date));
@@ -553,36 +676,35 @@ export type PipeColumn = (typeof PIPE_COLUMNS)[number]['key'];
 /** Cards per column in one answer; "Show more" asks for the next ones (?col=&offset=). */
 export const PIPE_PAGE = 30;
 export interface PipeFilter { q?: string; due?: boolean }
-/** The rows a filter keeps: a name / company search and "call feedback needed". Pure. */
+/** The rows a filter keeps: a name / company / campaign search and "call feedback needed". Pure. */
 export function filterRows(rows: PipelineRow[], f: PipeFilter = {}): PipelineRow[] {
   const q = (f.q ?? '').trim().toLowerCase().slice(0, 80);
-  return rows.filter((r) => (!q || `${r.name} ${r.company}`.toLowerCase().includes(q)) && (!f.due || r.feedbackDue));
+  return rows.filter((r) => (!q || `${r.name} ${r.company} ${r.campaign}`.toLowerCase().includes(q)) && (!f.due || r.feedbackDue));
 }
 
 /**
- * The totals strip on top of Leads (round 2), real data only; a number that cannot be read is null (UNKNOWN).
- *   interested    the leads in the pipeline (positive replies shown to the client, last 12 months)
+ * The totals strip on top of Leads (round 2), real data only; a number that cannot be read is null (UNKNOWN). All time
+ * (2026-11-30, Alex: long sales cycles).
+ *   interested    the leads in the pipeline (positive replies shown to the client, each lead once)
  *   meetings      of them, the ones with a meeting booked (or a stage after it)
+ *   toMeetingPct  meetings ÷ interested, a percentage (2026-11-30: "Interested → meeting", replaces "Interested %");
+ *                 null with no interested lead
  *   deals, dealValue the deals the client recorded (Close a deal) and their total value, as the client entered it
- *   perMeeting    what the client paid Dulcy (Client Invoices marked paid, last 12 months) ÷ meetings booked (same
- *                 12 months); null with no paid invoice, no meeting, or invoices in more than one currency
- *   interestedPct interested ÷ replies (rule 2026-11-17), from the email totals (Email Analytics "All time", else the
- *                 campaigns' totals); null when there are no replies
+ *   perMeeting    what the client paid Dulcy (Client Invoices marked paid) ÷ meetings booked; null with no paid
+ *                 invoice, no meeting, or invoices in more than one currency
  * Pure.
  */
 export function pipelineTotals(mine: Mine, rows: PipelineRow[], now = Date.now()) {
   const meetings = rows.filter((r) => r.bookedOn || BOOKED_STAGES.includes(r.stage)).length;
   const values = mine.deals.map((d) => n(d.fields[DEAL.value]));
-  const paid = shownInvoices(mine).filter((i) => billState(i.fields) === 'Paid' && within(val(i.fields[INV.date]), now, PIPELINE_DAYS));
+  const paid = shownInvoices(mine).filter((i) => billState(i.fields) === 'Paid' && Date.parse(val(i.fields[INV.date])) <= now + DAY);
   const currencies = [...new Set(paid.map((i) => val(i.fields[INV.currency]).toUpperCase() || 'USD'))];
   const paidSum = paid.reduce((a, i) => a + n(i.fields[INV.amount]), 0);
   const perMeeting = paid.length && meetings && currencies.length === 1 && paidSum > 0 ? { value: Math.round(paidSum / meetings), currency: currencies[0], paid: Math.round(paidSum), meetings } : null;
-  const all = mine.emailOverview.find((r) => val(r.fields[EAO.period]) === 'All time');
-  const em = all ? { replies: n(all.fields[EAO.replies]), interested: n(all.fields[EAO.interested]) } : buildCampaigns(mine).reduce((a, c) => ({ replies: a.replies + c.replies, interested: a.interested + c.interested }), { replies: 0, interested: 0 });
   return {
     interested: rows.length, meetings, deals: values.length, dealValue: values.reduce((a, b) => a + b, 0),
-    perMeeting, interestedPct: em.replies > 0 ? Math.round((em.interested / em.replies) * 1000) / 10 : null,
-    days: PIPELINE_DAYS,
+    perMeeting, toMeetingPct: rows.length > 0 ? Math.round((meetings / rows.length) * 1000) / 10 : null,
+    range: 'All time' as const,
   };
 }
 
@@ -595,7 +717,7 @@ export function pipelineColumn(rows: PipelineRow[], key: PipeColumn, offset = 0)
 }
 
 /**
- * Pipeline: every lead shown to the client, by column (the Softr kanban), last 12 months. Round 2: columns of compact
+ * Pipeline: every lead shown to the client, by column (the Softr kanban), all time. Round 2: columns of compact
  * cards (PIPE_PAGE each, the rest on Show more), the totals strip, and the filters on the server (the rows are cached
  * there, so a filter or a page is one quick answer, never a second Airtable read). Pure.
  */
@@ -615,14 +737,20 @@ export function buildPipelineMeetings(mine: Mine, now = Date.now(), filter: Pipe
   return { meetings: rows.slice(0, 300), count: rows.length };
 }
 
-/** One lead (Lead Details Full): what they wrote, the stage, feedback given, the deal. */
+/** One lead (Lead Details Full; 2026-11-30 like the Softr lead page): who (company, campaign, email, LinkedIn, phone;
+ *  an empty one is ''), when they replied, the stage, feedback given, the deal. The conversation is leadConversation. */
 export function buildLead(mine: Mine, key: string, now = Date.now()) {
   const e = findMine(mine.emails.filter((x) => visibleLead(x.fields)), key);
   if (!e) return null;
   const f = e.fields; const booked = bookedAt(f); const stage = stageOf(f);
   const past = booked ? callHappened(f, now) : false;
+  const li = val(f[EX.linkedin]).trim();
   return {
     key, name: val(f[EF.leadName]) || 'Unknown name', company: val(f[EF.company]), email: val(f[EF.leadEmail]), campaign: val(f[EF.campaign]),
+    linkedin: /^(https?:\/\/)?([a-z]{2,3}\.)?linkedin\.com\//i.test(li) ? (/^https?:\/\//i.test(li) ? li : `https://${li}`) : '',
+    phone: val(f[EF.phone]).slice(0, 40),
+    // The Emails table has no address field (UNKNOWN): always '' (the page hides it).
+    address: '',
     message: oneLine(val(f[EF.latestReply]), 3000), date: val(f[EF.latestReplyAt]), stage, bookedOn: booked,
     feedback: lastFeedbackOf(mine.callFeedback, e.id), deal: dealOf(mine.deals, e.id),
     canFeedback: !!booked || BOOKED_STAGES.includes(stage), feedbackDue: past && lastFeedbackOf(mine.callFeedback, e.id).length === 0,
@@ -630,9 +758,23 @@ export function buildLead(mine: Mine, key: string, now = Date.now()) {
   };
 }
 
+/**
+ * The conversation on a lead's page (2026-11-30, Alex: "what we said vs what they said, newest at the bottom, like HQ's
+ * inbox thread"): the row's Conversation History read on demand for this one lead, through HQ's own thread code
+ * (thread.ts buildTimeline), oldest first. Only who, when and the text (no inbox address, no sender, no AI marks).
+ */
+export async function leadConversation(at: Pick<HqAirtable, 'get'>, mine: Mine, key: string): Promise<{ who: 'us' | 'them'; at: string; body: string }[]> {
+  const e = findMine(mine.emails.filter((x) => visibleLead(x.fields)), key);
+  if (!e) return [];
+  const r = await at.get(EMAILS, e.id, [EF.history, EF.latestReply, EF.latestReplyAt, EF.leadEmail]).catch(() => null);
+  const f = r?.fields ?? e.fields;
+  const msgs = buildTimeline(val(f[EF.history]), { prospectEmail: val(f[EF.leadEmail]), latest: val(f[EF.latestReply]), latestAt: val(f[EF.latestReplyAt]) });
+  return msgs.filter((m) => m.body.trim()).slice(-60).map((m) => ({ who: m.who === 'us' ? 'us' as const : 'them' as const, at: m.at, body: m.body.slice(0, 6000) }));
+}
+
 /** Call Feedback: booked calls that already happened with no feedback yet (90 days), and feedback given. */
 export function buildFeedback(mine: Mine, now = Date.now()) {
-  const missing = mine.emails.filter((e) => e.fields[EF.dnc] !== true && bookedAt(e.fields) && callHappened(e.fields, now) && recent(bookedAt(e.fields), now) && lastFeedbackOf(mine.callFeedback, e.id).length === 0)
+  const missing = dedupeLeads(mine.emails).rows.filter((e) => e.fields[EF.dnc] !== true && bookedAt(e.fields) && callHappened(e.fields, now) && recent(bookedAt(e.fields), now) && lastFeedbackOf(mine.callFeedback, e.id).length === 0)
     .map((e) => ({ key: opaque(e.id), name: val(e.fields[EF.leadName]) || 'Unknown name', company: val(e.fields[EF.company]), bookedOn: bookedAt(e.fields) }))
     .sort((a, b) => b.bookedOn.localeCompare(a.bookedOn));
   const byId = new Map(mine.emails.map((e) => [e.id, e]));
@@ -789,8 +931,10 @@ export function homeResults(mine: Mine) {
   const emailPick = (f: Record<string, unknown>) => ({ sent: n(f[EAO.sent]), replies: n(f[EAO.replies]), interested: n(f[EAO.interested]), booked: n(f[EAO.booked]) });
   const liPick = (f: Record<string, unknown>) => ({ sent: n(f[LAO.sent]), accepted: n(f[LAO.accepted]), replies: n(f[LAO.replies]), booked: n(f[LAO.booked]) });
   const liTotal = li.campaigns.reduce((a, c) => ({ sent: a.sent + c.sent, accepted: a.accepted + c.accepted, replies: a.replies + c.replies, booked: a.booked + c.booked }), { sent: 0, accepted: 0, replies: 0, booked: 0 });
+  const email = em.active ? (window30(mine.emailOverview, EAO, emailPick) ?? { label: 'All time', now: { sent: em.total.sent, replies: em.total.replies, interested: em.total.interested, booked: em.total.booked }, before: null }) : null;
   return {
-    email: em.active ? { ...(window30(mine.emailOverview, EAO, emailPick) ?? { label: 'All time', now: { sent: em.total.sent, replies: em.total.replies, interested: em.total.interested, booked: em.total.booked }, before: null }), health: em.health } : null,
+    // 2026-11-30: "Emails per meeting" (emails sent ÷ meetings booked, as HQ shows it: "1 meeting per 1,240 emails"); null with 0 meetings.
+    email: email ? { ...email, perMeeting: email.now.booked > 0 && email.now.sent > 0 ? Math.round(email.now.sent / email.now.booked) : null, health: em.health } : null,
     linkedin: li.active ? (window30(mine.linkedinOverview, LAO, liPick) ?? { label: 'All time', now: liTotal, before: null }) : null,
     aiCaller: ai.active ? { label: 'All time', calls: ai.calls, answered: ai.answered, interested: ai.interested } : null,
     directMail: mine.group.some((w) => w.fields['Direct Mail'] === true),
@@ -961,7 +1105,7 @@ export async function portalRoute(at: Pick<HqAirtable, 'list' | 'get'>, user: Hq
       const r = await invoiceLink(mine, key, opts.xero);
       return r.url ? ok({ url: r.url }) : { status: r.status, body: { error: r.error } };
     }
-    case 'lead': { const l = buildLead(mine, key); return l ? ok({ ...l, choices: { status: CALL_STATUS, deal: DEAL_TYPES, stage: LEAD_STAGES } }) : gone; }
+    case 'lead': { const l = buildLead(mine, key); return l ? ok({ ...l, conversation: await leadConversation(at, mine, key), choices: { status: CALL_STATUS, deal: DEAL_TYPES, stage: LEAD_STAGES } }) : gone; }
     case 'feedback': return ok({ ...buildFeedback(mine), readAt: src.readAt });
     case 'tasks': return ok({ tasks: buildTasks(mine), readAt: src.readAt });
     case 'documents': return ok({ documents: buildDocuments(mine), readAt: src.readAt });

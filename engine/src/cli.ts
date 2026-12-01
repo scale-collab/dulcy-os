@@ -90,6 +90,9 @@
 //       One-time, read only (2026-11-30): per client, the files the old Softr portal showed (Documents, Client Tasks
 //       and Onboarding attachments in Airtable) vs the files the new portal shows that client, and every file whose
 //       client cannot be matched (listed for Alex). Exit code 2 when a client is missing a file.
+//   portal-leads-cleanup [--client <name>] [--apply]
+//       Lists the Emails rows a client's portal Leads should not show (another client's row, duplicates of one lead,
+//       the client's own people). --apply marks the first two PORTAL-HIDDEN in Duplicate Cleanup Archive (never deletes).
 //   phones-preview <Lead List record id>
 //       Free: how many final contacts "Get phone numbers" would look up and the most it can cost (LeadMagic).
 //   mv-compare <recordId> <millionVerifierJobId>
@@ -561,6 +564,15 @@ async function main() {
       await (await import('./instant/afterJob.js')).planWork(db, cfg);
       await (await import('./instant/trigger.js')).trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: `plan ${id} continued` });
       console.log(`Plan ${id}: ${said.join('; ') || 'nothing to change'}.`);
+    } else if (cmd === 'portal-leads-cleanup') {
+      // 2026-11-30 (Alex's portal review): the Emails rows a client's Leads pipeline should not show (another client's
+      // row, duplicates of one lead, the client's own people). Lists only; --apply marks them PORTAL-HIDDEN (never deletes).
+      if (!cfg.airtableApiKey) throw new Error('no AIRTABLE_API_KEY on the server');
+      const at = (await import('./providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+      const C = await import('./hq/portalCleanup.js');
+      const apply = args.includes('--apply');
+      const r = await C.portalLeadsCleanup(at, { client: flag(args, '--client'), apply });
+      for (const l of C.cleanupText(r, apply)) console.log(l);
     } else if (cmd === 'portal-files-check') {
       // One-time (2026-11-30): every file the old Softr portal showed (Documents, Client Tasks, Onboarding attachments)
       // vs what the new portal shows that client. Read only.
@@ -712,7 +724,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-files-check, phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

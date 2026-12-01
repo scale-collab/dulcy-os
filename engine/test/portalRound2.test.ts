@@ -115,14 +115,15 @@ test('Leads pipeline: data stages as columns, pages of cards, server filters, th
   assert.equal(filterRows([{ name: 'A', company: 'B', feedbackDue: false } as PipelineRow], { q: 'zz' }).length, 0);
 });
 
-test('Leads totals strip: real numbers only; investment per meeting from paid invoices (12 months); UNKNOWN = null', async () => {
+test('Leads totals strip: real numbers only, all time; investment per meeting from paid invoices; interested → meeting; UNKNOWN = null', async () => {
   const t = (await get('/pipeline')).body.totals;
   assert.equal(t.interested, 40);
   assert.equal(t.meetings, 4);
   assert.deepEqual([t.deals, t.dealValue], [1, 12000]);
-  // 3,000 + 3,000 paid in the last 12 months (the 500-day-old one is out; Bolt's is not Twenty West's) ÷ 4 meetings.
-  assert.deepEqual(t.perMeeting, { value: 1500, currency: 'USD', paid: 6000, meetings: 4 });
-  assert.equal(t.interestedPct, 15, '12 of 80 replies (Email Analytics All time)');
+  // All time (2026-11-30): 3,000 + 3,000 + 9,999 paid (Bolt's is not Twenty West's) ÷ 4 meetings.
+  assert.deepEqual(t.perMeeting, { value: 4000, currency: 'USD', paid: 15999, meetings: 4 });
+  assert.equal(t.toMeetingPct, 10, 'Interested → meeting: 4 meetings of 40 interested leads');
+  assert.equal(t.range, 'All time');
   // No paid invoice: UNKNOWN. Two currencies: UNKNOWN. No replies: UNKNOWN.
   for (const k of Object.keys(tables[T.invoices])) tables[T.invoices][k][INV.status] = 'Awaiting Payment';
   delete tables[T.invoices][rec('InvPaid2')][INV.type];
@@ -130,7 +131,7 @@ test('Leads totals strip: real numbers only; investment per meeting from paid in
   _resetPortalCache();
   const u = (await get('/pipeline')).body.totals;
   assert.equal(u.perMeeting, null);
-  assert.equal(u.interestedPct, null);
+  assert.equal(u.toMeetingPct, 10, 'from the leads themselves, not the email totals');
   tables[T.invoices][rec('InvPaid1')][INV.status] = 'Paid';
   tables[T.invoices][rec('InvPaid2')][INV.status] = 'Paid'; tables[T.invoices][rec('InvPaid2')][INV.currency] = 'EUR';
   _resetPortalCache();

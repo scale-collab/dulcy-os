@@ -111,6 +111,11 @@ function Results({ d }: { d: HomeT }) {
           <>
             <Window label={r.email.label} before={!!r.email.before} />
             <Numbers now={r.email.now} before={r.email.before} rows={[['sent', 'Emails sent'], ['replies', 'Replies'], ['interested', 'Interested'], ['booked', 'Meetings booked']]} />
+            {/* 2026-11-30: emails sent ÷ meetings booked, as HQ shows it; "—" with no meeting. */}
+            <div className="mt-2.5 flex min-w-0 items-baseline gap-2 rounded-xl border border-line bg-surface/80 px-3 py-3 sm:px-4">
+              <span className="tabular text-[22px] font-bold leading-none tracking-tight text-fg">{r.email.perMeeting ? `1 meeting per ${num(r.email.perMeeting)} emails` : '—'}</span>
+              <span className="text-sm font-medium text-fg-2">Emails per meeting</span>
+            </div>
             <div className="mt-4 flex items-start gap-2 text-sm text-fg-2"><StatusDot tone={r.email.health.status === 'healthy' ? 'good' : r.email.health.status === 'watching' ? 'warn' : 'bad'} className="mt-1.5 h-2 w-2" /><span>Inbox delivery: {r.email.health.text}</span></div>
             <More onClick={() => go('email')}>All email numbers and campaigns</More>
           </>
@@ -181,13 +186,18 @@ const BookLink = ({ href, label }: { href: string; label: string }) => (
   <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label}
     className="inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-3.5 text-sm font-semibold text-accent-fg shadow-card hover:bg-accent-hover"><Icon name="calendar" size={15} />Book</a>
 );
+/**
+ * One kind of call with Dulcy (2026-11-30, Alex: not a task; clients book any time, as often as they want): booked =
+ * "Next: <date time>" and a small "Book another"; none booked = just Book (no "not booked yet").
+ */
 function MeetingRow({ title, m, href, book }: { title: string; m: NextMeeting; href?: string; book: string }) {
   return (
     <li className="flex items-center gap-3 py-3">
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium text-muted">{title}</div>
-        {m ? <div className="text-[16px] font-semibold text-fg">{meetingWhen(m)}</div> : <div className="text-[15px] text-fg-2">Not booked yet</div>}
+        {m && <div className="text-[16px] font-semibold text-fg">Next: {meetingWhen(m)}</div>}
       </div>
+      {m && href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${book} (another)`} className="inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2 text-sm font-medium text-accent-ink hover:bg-hover">Book another</a>}
       {!m && href && <BookLink href={href} label={book} />}
     </li>
   );

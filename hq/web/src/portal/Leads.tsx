@@ -6,10 +6,15 @@
 // tabs with counts on the phone; compact cards (name, company, last activity; tap = the lead's page); the totals strip
 // on top (real numbers only, UNKNOWN when they cannot be read); the filters (search, call feedback needed, Meetings)
 // run on the server, which keeps the rows cached, and each column comes 30 cards at a time (Show more).
+// 2026-11-30 (Alex's live review; the look stays as it is): all time; each card is the name, the campaign and the last
+// reply's date and time; on a computer a card can be dragged to another stage (the same Pipeline Stage the stage menu
+// writes; the phone keeps tap → stage menu); the lead's page shows the details on top, "Replied …", Report closed deal /
+// Call feedback, then the conversation as HQ's inbox thread shows it (newest at the bottom).
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../api';
 import { Button, Card, cx, Empty, ErrorBox, go, Icon, Pill, SectionHeader } from '../ui';
-import { BackTo, CenterLoader, Choice, Done, Field, inputCls, money, niceDate, Page, Quote, StarRow, Stars, TextArea, Updated, useLoad, useReadOnly, useSlow } from './kit';
+import { BackTo, CenterLoader, Choice, Done, Field, inputCls, money, niceDate, niceDateTime, Page, StarRow, Stars, TextArea, Updated, useLoad, useReadOnly, useSlow } from './kit';
+import { Message } from '../pages/inbox/parts';
 import type { LeadDetail, PipeColumn, PipeColumnKey, PipeTotals, Pipeline as PipelineT, PipelineLead } from './types';
 import { PageSkeleton, PageTitle } from '../ui';
 
@@ -21,6 +26,8 @@ const STAGE_LABEL: Record<string, string> = {
 };
 const stageLabel = (s: string) => STAGE_LABEL[s] ?? s;
 const COL_TONE: Record<PipeColumnKey, string> = { new: 'bg-info', talking: 'bg-info', booked: 'bg-accent', held: 'bg-accent', won: 'bg-good', lost: 'bg-line-strong' };
+/** The Pipeline Stage a card dropped on a column gets (the column's first stage; Closed lost = Lost). */
+const COL_STAGE: Record<PipeColumnKey, string> = { new: 'New Interested', talking: 'In Conversation', booked: 'Booked Meeting', held: 'Completed Meeting', won: 'Closed Deal', lost: 'Lost' };
 
 /** Old links (#/leads/<chip>) still land: a stage tab, or the Meetings view. */
 export type LeadChip = 'all' | 'new' | 'talking' | 'booked' | 'held' | 'won' | 'closed' | 'lost' | 'meetings';
@@ -57,7 +64,7 @@ export function Leads({ chip }: { chip: LeadChip }) {
   useEffect(() => { setView(chip === 'meetings' ? 'meetings' : 'pipeline'); setCol(chipColumn(chip)); }, [chip]);
   const s = useFresh<PipelineT>(leadsQuery(q, due));
   const slow = useSlow(!s.d && !s.error);
-  const head = <PageTitle title="Your leads" sub="Everyone who said yes to your campaigns, by stage (last 12 months). Tap a lead to see the conversation." />;
+  const head = <PageTitle title="Your leads" sub="Everyone who said yes to your campaigns, by stage (all time). Tap a lead to see the conversation." />;
   if (s.error && !s.d) return <>{head}<ErrorBox error={s.error} retry={s.load} /></>;
   if (!s.d) return <>{head}{slow ? <CenterLoader what="Loading your leads…" /> : <PageSkeleton kind="board" />}</>;
   const d = s.d;
@@ -84,7 +91,7 @@ export function Leads({ chip }: { chip: LeadChip }) {
           </label>
         </div>
         {s.busy && <div role="status" aria-label="Updating" className="center-bar"><span /></div>}
-        {view === 'meetings' ? <MeetingsView q={q} due={due} /> : <Board d={d} col={col} setCol={setCol} q={q} due={due} />}
+        {view === 'meetings' ? <MeetingsView q={q} due={due} /> : <Board d={d} col={col} setCol={setCol} q={q} due={due} reload={s.load} />}
         <Updated at={d.readAt} />
       </div>
     </div>
@@ -105,24 +112,43 @@ const UNKNOWN = <span className="text-[17px] text-muted">UNKNOWN</span>;
 function Totals({ t }: { t: PipeTotals }) {
   return (
     <section aria-label="Totals" className="no-scrollbar -mx-4 flex snap-x gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-3 sm:px-0 lg:grid-cols-6">
-      <Tile label="Interested leads" value={t.interested.toLocaleString('en-US')} sub="last 12 months" />
+      <Tile label="Interested leads" value={t.interested.toLocaleString('en-US')} sub="All time" />
       <Tile label="Meetings booked" value={t.meetings.toLocaleString('en-US')} sub="of those leads" strong />
       <Tile label="Deals closed" value={t.deals.toLocaleString('en-US')} sub="as you recorded them" />
       <Tile label="Revenue you reported" value={money(t.dealValue)} sub="from your closed deals" />
       <Tile label="Investment per meeting" value={t.perMeeting ? money(t.perMeeting.value, t.perMeeting.currency) : UNKNOWN}
-        sub={t.perMeeting ? `${money(t.perMeeting.paid, t.perMeeting.currency)} paid ÷ ${t.perMeeting.meetings} meetings (12 months)` : 'needs paid invoices and meetings'} />
-      <Tile label="Interested % of replies" value={t.interestedPct === null ? UNKNOWN : `${t.interestedPct}%`} sub="target 15%" />
+        sub={t.perMeeting ? `${money(t.perMeeting.paid, t.perMeeting.currency)} paid ÷ ${t.perMeeting.meetings} meetings (all time)` : 'needs paid invoices and meetings'} />
+      <Tile label="Interested → meeting" value={t.toMeetingPct === null ? UNKNOWN : `${t.toMeetingPct}%`} sub="meetings ÷ interested leads" />
     </section>
   );
 }
 
 /* ---------- The board: columns on a computer, stage tabs on the phone ---------- */
-function Board({ d, col, setCol, q, due }: { d: PipelineT; col: PipeColumnKey; setCol: (c: PipeColumnKey) => void; q: string; due: boolean }) {
+function Board({ d, col, setCol, q, due, reload }: { d: PipelineT; col: PipeColumnKey; setCol: (c: PipeColumnKey) => void; q: string; due: boolean; reload: () => void }) {
   // Extra pages (Show more) per column, dropped whenever the filters change.
   const [extra, setExtra] = useState<Record<string, { leads: PipelineLead[]; more: boolean }>>({});
   const [busy, setBusy] = useState(''); const [error, setError] = useState('');
-  useEffect(() => setExtra({}), [d]);
-  const leadsOf = (c: PipeColumn) => [...c.leads, ...(extra[c.key]?.leads ?? [])];
+  // Drag and drop (computer only): cards moved here wait in `moved` until the next answer has them in their new column.
+  const ro = useReadOnly();
+  const [moved, setMoved] = useState<Record<string, { lead: PipelineLead; to: PipeColumnKey }>>({});
+  const [drag, setDrag] = useState<{ key: string; from: PipeColumnKey } | null>(null);
+  const [over, setOver] = useState<PipeColumnKey | null>(null);
+  useEffect(() => { setExtra({}); setMoved({}); }, [d]);
+  const leadsOf = (c: PipeColumn) => [
+    ...[...c.leads, ...(extra[c.key]?.leads ?? [])].filter((l) => !moved[l.key] || moved[l.key].to === c.key),
+    ...Object.values(moved).filter((m) => m.to === c.key && !c.leads.some((l) => l.key === m.lead.key)).map((m) => m.lead),
+  ];
+  const countOf = (c: PipeColumn) => c.count + Object.values(moved).filter((m) => m.to === c.key).length - Object.values(moved).filter((m) => m.to !== c.key && [...c.leads, ...(extra[c.key]?.leads ?? [])].some((l) => l.key === m.lead.key)).length;
+  const drop = async (to: PipeColumn) => {
+    const g = drag; setDrag(null); setOver(null);
+    if (!g || g.from === to.key) return;
+    const lead = d.columns.flatMap((c) => leadsOf(c)).find((l) => l.key === g.key);
+    if (!lead) return;
+    setMoved((m) => ({ ...m, [g.key]: { lead: { ...lead, stage: COL_STAGE[to.key] }, to: to.key } }));
+    setError('');
+    try { await api(`/portal/lead/${encodeURIComponent(g.key)}/stage`, { body: { stage: COL_STAGE[to.key] } }); reload(); }
+    catch (e) { setMoved((m) => { const n = { ...m }; delete n[g.key]; return n; }); setError((e as Error).message); }
+  };
   const moreOf = (c: PipeColumn) => extra[c.key]?.more ?? c.more;
   const showMore = async (c: PipeColumn) => {
     setBusy(c.key); setError('');
@@ -145,15 +171,19 @@ function Board({ d, col, setCol, q, due }: { d: PipelineT; col: PipeColumnKey; s
       <div className="hidden lg:block">
         <div className="no-scrollbar -mx-2 grid snap-x auto-cols-[minmax(164px,1fr)] grid-flow-col gap-2.5 overflow-x-auto px-2 pb-2">
           {d.columns.map((c) => (
-            <section key={c.key} aria-label={`${c.label}: ${c.count}`} className="flex min-w-0 snap-start flex-col rounded-2xl border border-line bg-sunken/60 p-2">
+            <section key={c.key} aria-label={`${c.label}: ${countOf(c)}`} data-col={c.key}
+              onDragOver={(e) => { if (drag && drag.from !== c.key) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== c.key) setOver(c.key); } }}
+              onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === c.key ? null : o)); }}
+              onDrop={(e) => { e.preventDefault(); void drop(c); }}
+              className={cx('flex min-w-0 snap-start flex-col rounded-2xl border border-line bg-sunken/60 p-2 transition', over === c.key && 'border-accent ring-4 ring-accent-soft')}>
               <header className="flex items-center gap-2 px-1.5 pb-2 pt-1">
                 <span aria-hidden="true" className={cx('h-2 w-2 rounded-full', COL_TONE[c.key])} />
                 <h3 className="min-w-0 flex-1 text-sm font-semibold leading-tight text-fg">{c.label}</h3>
-                <span className="tabular rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-fg-2">{c.count}</span>
+                <span className="tabular rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-fg-2">{countOf(c)}</span>
               </header>
               <div className="-mr-1 flex max-h-[calc(100dvh-15rem)] min-h-24 flex-col gap-2 overflow-y-auto overscroll-contain pr-1">
-                {leadsOf(c).map((l) => <LeadCard key={l.key} l={l} />)}
-                {!c.count && <p className="px-1.5 pb-2 text-xs text-muted">No one here yet.</p>}
+                {leadsOf(c).map((l) => <LeadCard key={l.key} l={l} drag={ro ? undefined : { start: () => setDrag({ key: l.key, from: c.key }), end: () => { setDrag(null); setOver(null); } }} />)}
+                {!countOf(c) && <p className="px-1.5 pb-2 text-xs text-muted">No one here yet.</p>}
                 {more(c)}
               </div>
             </section>
@@ -180,24 +210,24 @@ function Board({ d, col, setCol, q, due }: { d: PipelineT; col: PipeColumnKey; s
   );
 }
 
-/** A compact lead card: name, company, last activity; tap = the conversation and details. */
-function LeadCard({ l }: { l: PipelineLead }) {
-  const when = l.bookedOn ? `Meeting ${niceDate(l.bookedOn)}` : l.date ? `Replied ${niceDate(l.date)}` : '';
+/**
+ * A compact lead card (2026-11-30, like the old Softr portal): the person's name, the campaign, the last reply's date and
+ * time. Nothing else. Tap = the lead's page; on a computer it can be dragged to another stage.
+ */
+function LeadCard({ l, drag }: { l: PipelineLead; drag?: { start: () => void; end: () => void } }) {
   return (
-    <button onClick={() => go(l.feedbackDue ? `lead/${l.key}/feedback` : `lead/${l.key}`)} aria-label={`${l.name}${l.company ? `, ${l.company}` : ''}`}
-      className="w-full min-w-0 rounded-xl border border-line bg-surface px-3 py-2.5 text-left shadow-card transition hover:border-line-strong hover:shadow-pop">
+    <button onClick={() => go(l.feedbackDue ? `lead/${l.key}/feedback` : `lead/${l.key}`)} aria-label={`${l.name}${l.campaign ? `, ${l.campaign}` : ''}`}
+      draggable={!!drag} onDragStart={drag ? (e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', l.key); drag.start(); } : undefined} onDragEnd={drag?.end}
+      className={cx('w-full min-w-0 rounded-xl border border-line bg-surface px-3 py-2.5 text-left shadow-card transition hover:border-line-strong hover:shadow-pop', drag && 'cursor-grab active:cursor-grabbing')}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <div className="truncate text-[15px] font-semibold text-fg">{l.name}</div>
-          {l.company && <div className="truncate text-sm text-fg-2">{l.company}</div>}
+          {/* The campaign without its "[Client name]" prefix (the client's own name tells them nothing on the card). */}
+          {l.campaign && <div className="line-clamp-2 text-sm text-fg-2 [overflow-wrap:anywhere]" title={l.campaign}>{l.campaign.replace(/^\s*\[[^\]]*\]\s*/, '') || l.campaign}</div>}
         </div>
         <Icon name="chevronRight" size={15} className="mt-1 shrink-0 text-faint" />
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-        {when && <span>{when}</span>}
-        {l.feedbackDue && <Pill tone="accent" icon="star">Feedback needed</Pill>}
-        {l.deal && <Pill tone="good" icon="dollar">Deal</Pill>}
-      </div>
+      {l.date && <div className="mt-1 text-xs text-muted">{niceDateTime(l.date)}</div>}
     </button>
   );
 }
@@ -274,18 +304,32 @@ export function LeadPage({ id, open }: { id: string; open?: 'feedback' | 'deal' 
   return (
     <div>
       <BackTo tab="leads" />
-      <Page title={s.d?.name ?? 'Lead'} kicker={s.d?.company} state={s} loading="Loading the conversation…">
+      <Page title={s.d?.name ?? 'Lead'} state={s} loading="Loading the conversation…">
         {(d) => (
           <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_380px]">
             <div className="min-w-0 space-y-4">
               <Card>
-                <div className="flex flex-wrap items-center gap-2"><Pill tone={STAGE_TONE[d.stage] ?? 'plain'}>{stageLabel(d.stage)}</Pill>{d.bookedOn && <span className="text-sm text-muted">Booked {niceDate(d.bookedOn)}</span>}</div>
-                {d.message && <><div className="mt-4 text-xs font-semibold uppercase tracking-wide text-muted">What they wrote {d.date && `· ${niceDate(d.date)}`}</div><Quote>{d.message}</Quote></>}
-                <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-                  {d.email && <div><dt className="text-muted">Email</dt><dd><a className="inline-flex min-h-10 items-center gap-1.5 font-medium text-accent-ink hover:underline [overflow-wrap:anywhere]" href={`mailto:${d.email}`}><Icon name="mail" size={15} />{d.email}</a></dd></div>}
-                  {d.campaign && <div><dt className="text-muted">Campaign</dt><dd className="font-medium text-fg">{d.campaign}</dd></div>}
+                {/* The lead's details (2026-11-30, like the Softr lead page): whatever exists, empty ones hidden. */}
+                <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[7rem_1fr]">
+                  {d.company && <><dt className="text-muted">Company</dt><dd className="font-medium text-fg [overflow-wrap:anywhere]">{d.company}</dd></>}
+                  {d.campaign && <><dt className="text-muted">Campaign</dt><dd className="font-medium text-fg [overflow-wrap:anywhere]">{d.campaign}</dd></>}
+                  {d.email && <><dt className="text-muted">Email</dt><dd><a className="inline-flex items-center gap-1.5 font-medium text-accent-ink hover:underline [overflow-wrap:anywhere]" href={`mailto:${d.email}`}><Icon name="mail" size={15} />{d.email}</a></dd></>}
+                  {d.linkedin && <><dt className="text-muted">LinkedIn</dt><dd><a className="inline-flex items-center gap-1.5 font-medium text-accent-ink hover:underline [overflow-wrap:anywhere]" href={d.linkedin} target="_blank" rel="noopener noreferrer"><Icon name="link" size={15} />{d.linkedin.replace(/^https?:\/\/(www\.)?/, '')}</a></dd></>}
+                  {d.phone && <><dt className="text-muted">Phone</dt><dd><a className="inline-flex items-center gap-1.5 font-medium text-accent-ink hover:underline" href={`tel:${d.phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={15} />{d.phone}</a></dd></>}
+                  {d.address && <><dt className="text-muted">Address</dt><dd className="font-medium text-fg">{d.address}</dd></>}
                 </dl>
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {d.date && <span className="text-sm font-medium text-fg-2">Replied {niceDateTime(d.date)}</span>}
+                  <Pill tone={STAGE_TONE[d.stage] ?? 'plain'}>{stageLabel(d.stage)}</Pill>{d.bookedOn && <span className="text-sm text-muted">Booked {niceDate(d.bookedOn)}</span>}
+                </div>
               </Card>
+              {!ro && !form && (d.canCloseDeal || d.canFeedback) && (
+                <div className="flex flex-wrap gap-2">
+                  {d.canCloseDeal && <Button icon="dollar" onClick={() => setForm('deal')}>Report closed deal</Button>}
+                  {d.canFeedback && <Button tone={d.feedbackDue ? 'accent' : 'quiet'} icon="star" onClick={() => setForm('feedback')}>Call feedback</Button>}
+                </div>
+              )}
+              <Conversation d={d} />
               {d.feedback.length > 0 && (
                 <Card>
                   <SectionHeader title="Your call feedback" icon="star" />
@@ -314,13 +358,9 @@ export function LeadPage({ id, open }: { id: string; open?: 'feedback' | 'deal' 
                 : form === 'deal' && d.canCloseDeal ? <DealForm d={d} onDone={() => { setForm(null); s.load(); }} />
                   : (
                     <Card>
+                      {/* Report closed deal and Call feedback sit under "Replied …" (2026-11-30); here the stage menu (the phone's way to move a lead). */}
                       <SectionHeader title="What happened next?" icon="flag" />
-                      <div className="space-y-2">
-                        {d.canFeedback && <Button tone={d.feedbackDue ? 'accent' : 'quiet'} icon="star" className="w-full" onClick={() => setForm('feedback')}>{d.feedback.length ? 'Add call feedback' : 'Give call feedback'}</Button>}
-                        {d.canCloseDeal && <Button icon="dollar" className="w-full" onClick={() => setForm('deal')}>I closed a deal</Button>}
-                        {!d.canFeedback && !d.canCloseDeal && <p className="text-sm text-muted">Nothing to add right now.</p>}
-                      </div>
-                      {d.feedbackDue && <p className="mt-3 text-sm text-muted">The call has happened: 30 seconds of feedback helps us book better calls.</p>}
+                      {d.feedbackDue && <p className="text-sm text-muted">The call has happened: 30 seconds of feedback helps us book better calls.</p>}
                       {d.choices.stage && <StagePicker id={id} stage={d.stage} choices={d.choices.stage} onDone={() => s.load()} />}
                     </Card>
                   )}
@@ -329,6 +369,24 @@ export function LeadPage({ id, open }: { id: string; open?: 'feedback' | 'deal' 
         )}
       </Page>
     </div>
+  );
+}
+
+/** The conversation: what we said vs what they said, newest at the bottom, with HQ's inbox thread message (parts.tsx). */
+function Conversation({ d }: { d: LeadDetail }) {
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { const el = end.current?.parentElement; if (el) el.scrollTop = el.scrollHeight; }, [d.conversation.length]);
+  const msgs = d.conversation.map((m) => ({ who: m.who, name: m.who === 'us' ? 'Your team' : d.name, email: '', at: m.at, body: m.body, quoted: '', kind: 'reply' as const, step: null, stepFrom: null, latest: false }));
+  return (
+    <section aria-label="Conversation">
+      <SectionHeader title="Conversation" icon="message" />
+      {msgs.length ? (
+        <div tabIndex={0} aria-label="Messages, scroll up for older ones" className="max-h-[70dvh] space-y-4 overflow-y-auto overscroll-contain rounded-2xl border border-line bg-sunken/50 p-3 outline-none focus-visible:ring-4 focus-visible:ring-accent-soft sm:p-4">
+          {msgs.map((m, i) => <Message key={i} m={m} />)}
+          <div ref={end} />
+        </div>
+      ) : <Card className="text-sm text-muted">{d.message ? d.message : 'No messages saved for this lead yet.'}</Card>}
+    </section>
   );
 }
 

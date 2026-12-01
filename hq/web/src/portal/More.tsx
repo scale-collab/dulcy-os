@@ -373,29 +373,49 @@ export function Billing() {
 }
 
 /* ---------- Notifications ---------- */
+// 2026-11-30 (Alex): the bell shows only the notifications, newest first; each has its own X, plus Dismiss all; the
+// settings ("what we tell you about") open from the gear left of Dismiss all, in a small view of their own.
 export function Notifications({ onChange }: { onChange: () => void }) {
   const s = useLoad<{ items: Note[]; readAt: string }>('/portal/notifications');
-  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const dismiss = async () => {
-    setBusy(true); setError('');
+  const ro = useReadOnly();
+  const [busy, setBusy] = useState(''); const [error, setError] = useState('');
+  const [settings, setSettings] = useState(false);
+  const dismissAll = async () => {
+    setBusy('all'); setError('');
     try { await api('/portal/notifications/dismiss', { body: {} }); s.setD((d) => d && { ...d, items: [] }); onChange(); }
-    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   };
+  const dismissOne = async (key: string) => {
+    setBusy(key); setError('');
+    try { await api(`/portal/notification/${encodeURIComponent(key)}/dismiss`, { body: {} }); s.setD((d) => d && { ...d, items: d.items.filter((x) => x.key !== key) }); onChange(); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(''); }
+  };
+  const gear = (
+    <button onClick={() => setSettings((v) => !v)} aria-pressed={settings} aria-label="Notification settings" title="Notification settings"
+      className={cx('grid h-10 w-10 shrink-0 place-items-center rounded-xl border transition', settings ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line-strong bg-surface text-fg-2 hover:bg-hover')}>
+      <Icon name="settings" size={18} />
+    </button>
+  );
   return (
-    <Page title="Notifications" sub="What's new: tasks, leads, campaigns and meetings." state={s} loading="Loading your notifications…"
-      right={s.d?.items.length ? <Button icon="check" disabled={busy} onClick={dismiss}>{busy ? 'Clearing…' : 'Dismiss all'}</Button> : undefined}>
+    <Page title="Notifications" state={s} loading="Loading your notifications…"
+      right={<div className="flex items-center gap-2">{gear}{!settings && s.d?.items.length ? <Button icon="check" disabled={!!busy || ro} onClick={dismissAll}>{busy === 'all' ? 'Clearing…' : 'Dismiss all'}</Button> : null}</div>}>
       {(d) => (
         <div className="space-y-3">
-          {/* Notification settings (Alex 2026-11-30): per client, all on by default; a type switched off leaves this list and Slack. */}
-          <Card>
-            <SectionHeader title="What we tell you about" icon="bell" />
-            <NotifyPrefsList path="/portal/notify-prefs" onSaved={() => { s.load(); onChange(); }} />
-          </Card>
           {error && <ErrorBox error={error} />}
-          {!d.items.length ? <Card><Empty icon="bell" tone="good" title="You're all caught up" /></Card> : d.items.map((n) => (
+          {settings ? (
+            // Notification settings (Alex 2026-11-30): per client, all on by default; a type switched off leaves this list and Slack.
+            <Card>
+              <SectionHeader title="What we tell you about" icon="settings" right={<button className="min-h-10 px-2 text-sm text-muted hover:text-fg" onClick={() => setSettings(false)}>Done</button>} />
+              <NotifyPrefsList path="/portal/notify-prefs" onSaved={() => { s.load(); onChange(); }} />
+            </Card>
+          ) : !d.items.length ? <Card><Empty icon="bell" tone="good" title="You're all caught up" /></Card> : [...d.items].sort((a, b) => b.date.localeCompare(a.date)).map((n) => (
             <Card key={n.key} className="flex items-start gap-3">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name={NOTE_ICON[n.kind] ?? 'bell'} size={18} /></span>
               <div className="min-w-0 flex-1"><div className="font-semibold text-fg">{n.title}</div>{n.message && <div className="mt-0.5 whitespace-pre-wrap text-[15px] text-fg-2">{n.message}</div>}<div className="mt-1 text-xs text-muted">{niceDate(n.date)}</div></div>
+              {!ro && (
+                <button onClick={() => void dismissOne(n.key)} disabled={!!busy} aria-label={`Dismiss: ${n.title}`} title="Dismiss"
+                  className="-mr-1 -mt-1 grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-fg disabled:opacity-50"><Icon name="x" size={16} /></button>
+              )}
             </Card>
           ))}
         </div>

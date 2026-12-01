@@ -45,12 +45,12 @@ const home = (o = {}) => ({
   },
   campaigns: [{ key: 'CampKey0000A', name: 'TW Dentists', state: 'review', label: 'Waiting for your approval', group: 'approval', sent: 0, replies: 0, interested: 0, booked: 0 }], finishedCampaigns: 0,
 });
-const lead = (i, stage, extra = {}) => ({ key: `L${String(i).padStart(11, '0')}`, name: `Lead ${i}`, company: i === 2 ? 'Acme Dental Group of Northern California' : 'Co', stage, date: '2026-11-20T15:00:00Z', bookedOn: '', message: 'Sure, send times', feedback: false, feedbackDue: false, lastFeedback: null, deal: false, ...extra });
+const lead = (i, stage, extra = {}) => ({ key: `L${String(i).padStart(11, '0')}`, name: `Lead ${i}`, company: i === 2 ? 'Acme Dental Group of Northern California' : 'Co', campaign: i === 2 ? 'Acme Dental Group of Northern California' : 'Co', stage, date: '2026-11-20T15:00:00Z', bookedOn: '', message: 'Sure, send times', feedback: false, feedbackDue: false, lastFeedback: null, deal: false, ...extra });
 const COLS = [['new', 'New interested', 'New Interested', 34], ['talking', 'In conversation', 'In Conversation', 0], ['booked', 'Meeting booked', 'Booked Meeting', 2], ['held', 'Call done', 'Completed Meeting', 1], ['won', 'Closed won', 'Closed Deal', 1], ['lost', 'Closed lost', 'Lost', 1]];
 const pipeline = (o = {}) => ({
   columns: COLS.map(([key, label, stage, count]) => ({ key, label, count, more: count > 30, leads: Array.from({ length: Math.min(30, count) }, (_, i) => lead(i + (key === 'new' ? 0 : 100 + COLS.findIndex((c) => c[0] === key) * 10), stage, key === 'booked' ? { bookedOn: '2026-11-25', feedbackDue: i === 0 } : key === 'won' ? { deal: true, bookedOn: '2026-10-02' } : {})) })),
   total: 39, shown: 39, needFeedback: 1, deals: { count: 1, value: 12000 }, readAt: new Date().toISOString(),
-  totals: { interested: 39, meetings: 4, deals: 1, dealValue: 12000, perMeeting: o.unknown ? null : { value: 1500, currency: 'USD', paid: 6000, meetings: 4 }, interestedPct: o.unknown ? null : 15, days: 365 },
+  totals: { interested: 39, meetings: 4, deals: 1, dealValue: 12000, perMeeting: o.unknown ? null : { value: 1500, currency: 'USD', paid: 6000, meetings: 4 }, toMeetingPct: o.unknown ? null : 15, range: 'All time' },
 });
 const BILLS = [{ key: 'InvKey0000A1', number: 'INV-1', amount: 3000, currency: 'USD', day: '2026-11-01', state: 'Paid', from: '', to: '', view: 'invoice' }, { key: 'InvKey0000A2', number: 'INV-2', amount: 3000, currency: 'USD', day: '2026-10-01', state: 'Paid', from: '', to: '', view: '' }];
 const ONB = { ready: true, fields: [
@@ -111,7 +111,7 @@ for (const device of [null, 'iPhone 13']) {
     // Meetings with Dulcy: both kinds, each with its own Book.
     const book = page.getByRole('link', { name: 'Book sales training' });
     check(await book.isVisible() && (await book.getAttribute('href')) === TRAIN, `${L}: Sales training not booked → Book (sales-training-with-alexander)`);
-    check(await page.getByText('Call with Alexander').isVisible() && !(await page.getByRole('link', { name: 'Book a call with Alexander' }).count()), `${L}: the call with Alexander is booked (its date, no Book)`);
+    check(await page.getByText('Call with Alexander').isVisible() && !(await page.getByRole('link', { name: 'Book a call with Alexander', exact: true }).count()) && await page.getByRole('link', { name: 'Book a call with Alexander (another)' }).isVisible(), `${L}: the call with Alexander is booked (Next: its date, Book another)`);
     check(await page.getByText('Next meeting', { exact: true }).isVisible(), `${L}: a booked call of UNKNOWN kind shows as "Next meeting"`);
     check(!(await page.locator('a[href*="outreach-consultation"]').count()), `${L}: the prospect sales-call link is nowhere`);
     const meet = await box(page.getByText('Next meeting with Dulcy'));
@@ -164,8 +164,8 @@ for (const device of [null, 'iPhone 13']) {
     await wait(300);
     await page.screenshot({ path: `${SHOTS}/${L}-leads.png`, fullPage: true });
     const totals = page.getByRole('region', { name: 'Totals' });
-    for (const t of ['Interested leads', 'Meetings booked', 'Deals closed', 'Revenue you reported', 'Investment per meeting', 'Interested % of replies']) check(await totals.getByText(t).isVisible(), `${L}: totals strip: ${t}`);
-    check(await totals.getByText('$1,500').isVisible() && await totals.getByText('15%', { exact: true }).isVisible(), `${L}: investment per meeting and interested % of replies`);
+    for (const t of ['Interested leads', 'Meetings booked', 'Deals closed', 'Revenue you reported', 'Investment per meeting', 'Interested → meeting']) check(await totals.getByText(t, { exact: true }).isVisible(), `${L}: totals strip: ${t}`);
+    check(await totals.getByText('$1,500').isVisible() && await totals.getByText('15%', { exact: true }).isVisible(), `${L}: investment per meeting and interested → meeting`);
     if (!device) {
       const cols = await page.locator('section[aria-label]').evaluateAll((s) => s.map((x) => x.getAttribute('aria-label')).filter((x) => /: \d+$/.test(x)));
       check(JSON.stringify(cols) === JSON.stringify(['New interested: 34', 'In conversation: 0', 'Meeting booked: 2', 'Call done: 1', 'Closed won: 1', 'Closed lost: 1']), `${L}: the stages as columns (${cols.join(' · ')})`);
@@ -217,6 +217,8 @@ for (const device of [null, 'iPhone 13']) {
   // 5. Notifications: a switch for every client-facing automation.
   {
     const { context, page } = await open({ device, path: '/hq/portal.html#/account/notifications' });
+    // 2026-11-30: the settings sit behind the gear (the bell shows only the notifications).
+    await page.getByRole('button', { name: 'Notification settings' }).click();
     await page.getByRole('switch', { name: 'Weekly report' }).waitFor({ timeout: 5000 });
     check((await page.getByRole('switch').count()) === 8 && await page.getByRole('switch', { name: 'New task for you' }).isVisible(), `${L}: 8 notification switches (task, document, weekly report included)`);
     await context.close();
