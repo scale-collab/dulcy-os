@@ -619,8 +619,22 @@ export function n8nClient(base: string, key: string, fetchImpl: typeof fetch = f
     },
     get: (id: string) => api('GET', `/workflows/${encodeURIComponent(id)}`),
     put: (id: string, w: any) => api('PUT', `/workflows/${encodeURIComponent(id)}`, putBody(w)),
-    /** n8n re-registers triggers and webhooks only on (re)activation. */
-    reactivate: async (id: string) => { await api('POST', `/workflows/${encodeURIComponent(id)}/deactivate`).catch(() => {}); await api('POST', `/workflows/${encodeURIComponent(id)}/activate`); },
+    /**
+     * n8n re-registers triggers and webhooks only on (re)activation. n8n switches "Available in MCP" off when a
+     * workflow is deactivated (2026-12-01: every workflow the engine fixed vanished from the n8n connector, though
+     * the PUT kept the setting on), so it is switched back on afterwards unless it was explicitly off before.
+     */
+    reactivate: async (id: string) => {
+      const enc = encodeURIComponent(id);
+      const before = await api('GET', `/workflows/${enc}`).catch(() => null);
+      await api('POST', `/workflows/${enc}/deactivate`).catch(() => {});
+      await api('POST', `/workflows/${enc}/activate`);
+      if (before?.settings?.availableInMCP === false) return;
+      const now = await api('GET', `/workflows/${enc}`);
+      if (now?.settings?.availableInMCP === true) return;
+      const saved = await api('PUT', `/workflows/${enc}`, putBody({ ...now, settings: { ...(now.settings ?? {}), availableInMCP: true } }));
+      if (saved && saved.active === false) await api('POST', `/workflows/${enc}/activate`);
+    },
     /** Switch a workflow off (its triggers and webhooks stop). Nothing in it changes; it is never deleted. */
     deactivate: (id: string) => api('POST', `/workflows/${encodeURIComponent(id)}/deactivate`),
   };
