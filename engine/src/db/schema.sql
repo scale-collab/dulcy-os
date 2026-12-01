@@ -1811,3 +1811,19 @@ CREATE TABLE IF NOT EXISTS hq_client_cost_shares (
   applied_at    TIMESTAMPTZ,
   applied_note  TEXT NOT NULL DEFAULT ''
 );
+-- "Campaign ready for your review" sent by the engine (2026-12-01, hq/reviewNotice.ts). engine_switch_on: when a switch
+-- (REVIEW_NOTICE_BY_ENGINE) was first seen on, so nothing older is ever sent (no backfill); removed when it is off.
+CREATE TABLE IF NOT EXISTS engine_switch_on (
+  key       TEXT PRIMARY KEY,
+  on_since  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- One row per Client Review submission the engine handled (key = the Airtable ledger key "<campaignRec>:<ISO submittedAt>").
+CREATE TABLE IF NOT EXISTS review_notices (
+  key           TEXT PRIMARY KEY,
+  campaign_rec  TEXT NOT NULL,
+  submitted_at  TIMESTAMPTZ NOT NULL,
+  state         TEXT NOT NULL DEFAULT 'claimed',
+  detail        JSONB NOT NULL DEFAULT '{}',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
