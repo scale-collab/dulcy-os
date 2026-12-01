@@ -156,7 +156,7 @@ function gmailBrain(map: Record<string, ClassifyOut['category']>): GmailBrain & 
 
 test('Cole watches Gmail: first look records; a prospect email → one message + a send-on-tap draft in the same thread; noise and mid-conversation stay quiet; no repeat after a restart', { skip }, async () => {
   const c = cfg();
-  const old = mk({ id: 'm0', subject: 'Old question about the proposal', internalMs: T0.getTime() - 3_600_000 });
+  const old = mk({ id: 'm0', subject: 'Old question about the proposal', internalMs: T0.getTime() - 13 * 3_600_000 }); // older than the 12-hour switch-over look
   const box: GmailMsg[] = [old];
   const reader = fakeGmail(box);
   const brain = gmailBrain({ proposal: 'proposal_reply', 'FYI': 'fyi', Invitation: 'meeting', 'Quick one': 'prospect_question' });
@@ -213,7 +213,7 @@ test('Cole watches Gmail: first look records; a prospect email → one message +
 
 test('Cole: Alex answers "make it shorter" in that chat and Cole sees his draft to redraft it', { skip }, async () => {
   const c = cfg();
-  const box = [mk({ id: 'z0', internalMs: T0.getTime() - 3_600_000 })];
+  const box = [mk({ id: 'z0', internalMs: T0.getTime() - 13 * 3_600_000 })]; // older than the 12-hour switch-over look
   const reader = fakeGmail(box);
   const brain = gmailBrain({ proposal: 'proposal_reply' });
   await gmailWatch(db, c, { reader, brain, closeFacts: null }, T0);
@@ -344,7 +344,7 @@ test('Ledger watches money: first look records; a payment → one Ledger message
 
 test('agent watch tick runs the watches on their cadence (Gmail every 2 minutes); the HQ registry shows each agent\'s watches', { skip }, async () => {
   const c = cfg();
-  const box = [mk({ id: 'q0', internalMs: T0.getTime() - 3_600_000 })];
+  const box = [mk({ id: 'q0', internalMs: T0.getTime() - 13 * 3_600_000 })]; // older than the 12-hour switch-over look
   const reader = fakeGmail(box);
   const brain = gmailBrain({ proposal: 'proposal_reply' });
   const deps = { close: null, gmail: { reader, brain, closeFacts: null }, slack: { reader: null }, ledger: { reader: null } };

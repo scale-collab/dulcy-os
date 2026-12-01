@@ -25,6 +25,7 @@ import { logActivity } from '../activity.js';
 import { CC, parseVariants, type CopyT } from './scribe.js';
 import { val } from './emailsFields.js';
 import { LEAD_LISTS, F } from '../airtable/bridge.js';
+import { alexVoice } from './alexVoice.js';
 
 /** Dulcy's own Workspace IDs record (EmailBison workspace 2; clients/dulcy.md [WS-Dulcy]). */
 export const DULCY_WS = 'recJx0WwHsdsvcVIN';
@@ -174,7 +175,7 @@ export async function draftFreeEmail(ctx: Ctx, at: Pick<AirtableClient, 'get' | 
     const prev: EmailWords = { ...words, subject: r.prospect_email?.subject ?? words.subject };
     words = await ctx.paid({
       callKey: `free-email:${r.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
-      run: () => claude.structured(Words, ["You are Atlas at Dulcy. Rewrite only the subject, the short note and the one-line ask of Alex's email to a prospect, exactly as his notes say. Friendly, plain, short; Alex's voice. Never invent results, prices or promises. Do not mention the campaign copy or the list link (they are added below your text)."], '',
+      run: () => claude.structured(Words, [`You are Atlas at Dulcy. Rewrite only the subject, the short note and the one-line ask of Alex's email to a prospect, exactly as his notes say. Friendly, plain, short; Alex's voice. Never invent results, prices or promises. Do not mention the campaign copy or the list link (they are added below your text).\n\n${alexVoice(ctx.cfg.knowledgeDir)}`], '',
         `The current words:\n${JSON.stringify(prev)}\n\nProspect: ${to.name || 'UNKNOWN name'}${to.company ? ` at ${to.company}` : ''}.\n\nAlex's notes:\n${notes}`, 'low'),
       dryRunResult: () => prev,
     });

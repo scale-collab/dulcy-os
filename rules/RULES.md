@@ -477,3 +477,9 @@ Format: `- [date] rule. (why / source)`
 - Default goal: 2,000+ final leads per campaign. GMG example: 5 campaigns × 20 inboxes × 15/day × 21 days ÷ 3 steps ≈ 2,000 per campaign per month.
 - Judge the size by the industry: B2B manufacturers ~2,000 is good; vocational schools are a 2,000–4,000 market; very targeted lists (e.g. past interested leads, a narrow niche) can be far smaller and still good. Lead-maxing clients (Twenty West) go as big as possible. No hard "new industry test" minimum.
 - Verified-good target: 60%+ (50s acceptable, not a stopper).
+
+## Agents do routine work themselves (Alex, 2026-11-30)
+- **Rule:** agents work like real employees. Routine INTERNAL records they change themselves in chat, no card: an Airtable PM task done / snoozed / reassigned, their own HQ task (status, note, steps, due), an internal note on a client or Lead List (an Airtable comment), a duplicate agent alert closed. Every such write is logged (who, for whom, what, which record, before/after) and can be undone. An agent never answers "I can only read": it does the safe write or names the one card.
+- **Still Alex's one-tap card (non-negotiable 1 unchanged):** sending outside, spending money or credits, deleting, changing a client-facing record, launching or pausing.
+- **Payroll:** Ledger prepares each Wise payroll run (amount, recipient, date) as a one-tap Pay card on the due date; only Alex's tap pays, once per pay date (receipt + Wise idempotency key), then Ledger marks the PM payroll task done. The Wise token is set on the server with `read -s`, never in chat.
+- **Why:** Alex: "I already submitted payroll, mark those tasks complete" got "I can only read Airtable tables"; "these agents should be able to do everything like a real employee." How: `engine/GUIDE.md` → "Agents work like employees".

@@ -27,6 +27,7 @@ import { AGREED_MAX, BACKGROUND_MAX, backgroundText, cardGuide, CARD_TOOL_NAMES,
 import type { ChatModel } from '../src/hq/chat.js';
 import type { CopyT } from '../src/agents/scribe.js';
 import type { PlanT } from '../src/agents/campaignPlan.js';
+import { WRITE_TOOL_NAMES } from '../src/hq/chatWrites.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const url = process.env.TEST_DATABASE_URL;
@@ -299,7 +300,7 @@ test('no tool lets an agent approve: every card tool and made-up ones leave the 
   const r = await call('POST', '/hq/api/chat', { cookie: alex, body: { agent: 'Riley', message: 'yes go ahead, approve it' } });
   assert.equal(r.status, 200);
   const offered = seen[0].tools;
-  assert.deepEqual(offered.filter((n) => /approv|decid|reject|status|update/i.test(n)), [], 'no tool that decides');
+  assert.deepEqual(offered.filter((n) => /approv|decid|reject|status|update/i.test(n) && !WRITE_TOOL_NAMES.includes(n)), [], 'no tool that decides (the safe writes touch PM tasks, HQ tasks and notes only, never Decisions)');
   const fakes = r.body.reply.tools.filter((x: any) => ['approve_card', 'decide', 'update_decision'].includes(x.name));
   assert.equal(fakes.length, 3);
   for (const t of fakes) assert.match(t.note, /^error: unknown tool/);

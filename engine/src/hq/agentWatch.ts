@@ -27,6 +27,7 @@ import { LEDGER_WATCH, ledgerMoneyWatch, type MoneyReader } from './ledgerWatch.
 import type { HqAirtable } from './decisions.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { registerLoop, unregisterLoop } from '../instant/kick.js';
+import { alexVoice } from '../agents/alexVoice.js';
 
 export const INBOUND_LIMITS = { everyMs: 10 * 60_000, deals: 15, activities: 10, maxAgeMs: 2 * 86_400_000, dealAgeMs: 3 * 86_400_000, draftsPerRun: 5, draftsPerDay: 30, messagesPerRun: 10 } as const;
 
@@ -63,6 +64,8 @@ export function inboundMessage(o: Pick<CloseOpportunity, 'leadName' | 'contactNa
 export type InboundDraft = (x: { lead: string; contact: string; deal: string; type: string; said: string }) => Promise<string>;
 const DraftOut = z.object({ draft: z.string() });
 const COLE_DRAFT = `You are Cole, Dulcy's sales closer (Closers.io method). Dulcy (run by Alex) sells done-for-you cold email that books sales meetings for B2B service businesses. A lead in Dulcy's sales pipeline just sent Alex a message (or called). Write the short reply Alex could send back (SMS: one or two lines; email: under 70 words). Plain, warm, direct, Alex's voice. Answer what they asked, then one clear next step (usually a call). Never invent prices, terms, guarantees, results or dates: if the answer needs one, say Alex will confirm it. For a missed call: a short "sorry I missed you, when is good to call back?" text. Put only the reply text in "draft".`;
+/** Cole's Close-reply instructions with Alex's voice (Talk like Alex, 2026-11-30). */
+export const coleDraftSystem = (knowledgeDir: string) => `${COLE_DRAFT}\n\n${alexVoice(knowledgeDir)}`;
 
 /** The default drafter: the chat model, one short structured answer. Null when the server has no ANTHROPIC_API_KEY. */
 export function defaultInboundDraft(cfg: Config): InboundDraft | null {
@@ -70,7 +73,7 @@ export function defaultInboundDraft(cfg: Config): InboundDraft | null {
   return async (x) => {
     const { createClaude } = await import('../providers/claude.js');
     const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
-    const r = await c.structured(DraftOut, [COLE_DRAFT], `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })} (New York).`,
+    const r = await c.structured(DraftOut, [coleDraftSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })} (New York).`,
       `Lead: ${x.lead}\nContact: ${x.contact || 'unknown'}\nDeal: ${x.deal || 'open'}\nThey ${x.type}:\n${x.said || '(no text)'}`, 'low');
     return String(r.draft ?? '').trim().slice(0, 1200);
   };
@@ -121,6 +124,7 @@ export interface AgentWatchDeps extends InboundDeps {
   gmail?: GmailWatchDeps;
   slack?: SlackWatchDeps;
   ledger?: { reader?: MoneyReader | null };
+  payroll?: import('./payroll.js').PayrollWatchDeps;
   at?: HqAirtable | null;
 }
 export const LEDGER_TASKS_EVERY_MS = 60 * 60_000;
@@ -163,6 +167,11 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   if (at && (await watchDue(db, 'ledger-task-watch', LEDGER_TASKS_EVERY_MS, now))) {
     try { const { ledgerTaskWatch } = await import('./myTasks.js'); ran.push(`ledger-tasks:${await ledgerTaskWatch(db, at, now)}`); }
     catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'ledger task watch failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
+  }
+  // Ledger: payroll via Wise (2026-11-30): on the pay date, one Pay card; only Alex's tap pays.
+  if (cfg.payrollOn && (at || cfg.payrollFirstDate) && (await watchDue(db, 'ledger-payroll-watch', LEDGER_TASKS_EVERY_MS, now))) {
+    try { const { ledgerPayrollWatch } = await import('./payroll.js'); const d = await ledgerPayrollWatch(db, cfg, at, now, deps.payroll ?? {}); if (d) ran.push(`payroll:${d}`); }
+    catch (e) { warn('ledger payroll watch failed', e); }
   }
   return { ran };
 }

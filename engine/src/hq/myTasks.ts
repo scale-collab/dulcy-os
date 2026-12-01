@@ -146,6 +146,8 @@ export function viewerIds(user: Pick<HqUser, 'email' | 'name'>, people: PortalUs
 let usersCache: { at: number; data: Promise<PortalUser[]> } | null = null;
 let taskCache: { at: number; data: Promise<MyTask[]> } | null = null;
 export function _resetMyTasksCache() { usersCache = null; taskCache = null; }
+/** After a write to the Tasks table (one tap, or an agent's safe write): the next read is fresh. */
+export function dropTaskCache() { taskCache = null; }
 
 export function portalUsers(at: Pick<HqAirtable, 'list'>, now = Date.now()): Promise<PortalUser[]> {
   if (usersCache && now - usersCache.at < MY_TASKS_LIMITS.usersCacheMs) return usersCache.data;
@@ -242,7 +244,11 @@ const dayLabel = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateStrin
 export function headsUpText(name: string, due: string, step: HeadsUpStep, copies: number, today: string): string {
   const when = step === 'due' ? `is due today (${dayLabel(due)})` : due === addDays(today, 1) ? `is due tomorrow (${dayLabel(due)})` : `is due in 2 days (${dayLabel(due)})`;
   const dup = copies > 1 ? ` It is in Airtable ${copies} times; tick one done and the others too.` : '';
-  return `Heads-up: "${name}" ${when}.${dup}\nIt's in HQ → Needs you → Tasks due. I don't pay or send anything; tell me if you want the numbers first.`;
+  // Payroll (2026-11-30): Ledger posts a Wise Pay card on the day; nothing is paid before Alex's tap.
+  const tail = /\bpayroll\b/i.test(name)
+    ? 'On the day I put a Wise Pay card in this chat; nothing is paid before your tap. Already done? Tell me and I\'ll mark it done.'
+    : 'I don\'t pay or send anything; tell me if you want the numbers first, or tell me when it\'s done and I\'ll mark it.';
+  return `Heads-up: "${name}" ${when}.${dup}\nIt's in HQ → Needs you → Tasks due. ${tail}`;
 }
 
 /**
