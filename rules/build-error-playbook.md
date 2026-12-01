@@ -26,3 +26,9 @@ Built 2026-11-17 from the 10 most recent builder alerts (`automations/n8n-workfl
 
 ## Limits
 Snapshots are historical and unverified against live n8n. Lead List Center stages 01, 02 and the lock sub-workflow `JXPiiC2XLCvxCRqzEKk_0` are still missing. Nothing here was changed in live systems.
+
+## n8n connector: "Workflow not found" after an engine fix (2026-12-01)
+- **Seen:** Onboarding Pt1 (`EEMXAIGSGDZz5M9P0mo9n`) read fine at 03:19Z, "Workflow not found" right after the engine applied an n8n patch at 03:31Z. Same for 3 other engine-fixed workflows.
+- **Cause (inferred from the pattern):** the engine re-activates after a fix (deactivate → activate); n8n switches "Available in MCP" off on deactivate.
+- **Fix:** branch `claude/riley-n8n-mcp-after-reactivate` (System Issue `recmfzwIt8NyeFNoV`): switch it back on after re-activation. Already hidden ones: `n8n-mcp-all --yes` on the server.
+- **Until deployed:** don't treat "not found" after a fix as a broken workflow; verify from the engine result and the next run.
