@@ -94,6 +94,21 @@ This is the same pattern the data shows winning: "one concrete thing built from 
 
 **What it is not:** generic GPT copy ("We help businesses like yours grow…") is exactly what this replaces. Atlas teaches Scribe these patterns, and the Friday watch adds to them.
 
+## 1c. Style: Nick Abraham + Mitchell Keller (Alex, 2026-11-30)
+
+Alex: blend Nick Abraham's **very simple** scripts with Mitchell Keller's **in-depth** ones, and keep the personalised observation openers ("noticed you're running Meta ads for <product>"). Scribe reports to Atlas; Atlas brings the copy to Alex on his card.
+
+**Nick Abraham: dead simple.** Sources: references/ingest/drive-notion-extra.md D44 ("Keep it dead simple": one line on who they are, one sentence on what you did, a small ask) and D54 ("Personalization can help a weak offer perform slightly better, but it won't scale your campaign. What truly scales is a strong offer." / "No images, PDFs, or links in the first email."); references/ingest/2-hour-sop.md 03 Offer Examples, Nick Abraham thread ("Make the CTA a non-decision. / 'Want me to set it up? Takes 30 seconds and it's free.'", L3117-3123); references/ingest/source-of-truth.md §6.1 (his 5 things for a copy skill).
+- 2-3 short lines in Email 1. One tangible thing on offer. A non-decision CTA.
+- The offer does the work; personalisation only supports it.
+
+**Mitchell Keller: in depth.** Sources: section 1b above (most of Alex's SOP scripts follow Keller's approach: show you looked, show the gap, offer a concrete piece for free, a one-word question); references/creator-learnings.md (a trigger or news opener must say why the news is bad for THIS reader; when the outcome sounds too good, follow-up 2 or 3 explains how it works).
+
+**The blend.**
+1. Email 1 = Keller's shape in Nick's word count: the observation opener (one real, checkable thing they do), the gap, the free concrete piece, a one-word ask. Short.
+2. Follow-ups carry Keller's depth: how it works, the proof in detail, the top objection answered. Still under 75 words each.
+3. Keep the personalised observation openers; never force a variable a lookup can't fill (section 2, "The observation opener").
+
 ## 2. Before writing
 
 ### 2.1 Use every input the engine gives

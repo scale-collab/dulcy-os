@@ -17,10 +17,10 @@
 //      same way, in one go: + ceil((goal − leads) ÷ yield × 1.2) NEW companies, capped by the TAM.
 //   3. Stop when the goal is met or the market is used up (said plainly, and only when the similarity
 //      search AND the filter search have no more companies: 2026-11-30).
-// Guard rails kept: a test (new vertical / offer / copy, first campaign) stops at its goal (2,000+) and
-// goes past 4,000 companies only with Alex's ✅ (Decision "Approve List Size", with the computed
-// number); a proven audience (top off) = as many as possible within the client's sending capacity;
-// never below 2,000 unless the TAM can't supply it; each pull searches and pays for NEW companies only.
+// Guard rails kept: a set goal (2,000+ by default, Alex 2026-11-30; smaller only for a very targeted
+// list with the plan's reason) stops at its goal and goes past 4,000 companies only with Alex's ✅
+// (Decision "Approve List Size", with the computed number); a lead-maxing client = as many as the market
+// gives (never the inbox capacity, 2026-11-30); each pull searches and pays for NEW companies only.
 // Low measured yield (< 0.5): the plan and the list say what could raise it (LeadMagic fallback,
 // the Contacts Run's max_coverage) and what each costs; nothing is switched on by itself.
 // Pure functions here; the campaign pipeline (agents/campaignPlan.ts) does the reads and presses.
@@ -109,31 +109,46 @@ export function yieldNow(m: { usable: number; leads: number }, est: number): { y
 }
 
 export type GoalType = 'max' | 'test';
-/** Only a top-off (lookalikes of an audience that already worked) is a proven audience. */
-export const goalTypeOf = (move: Move | string | undefined): GoalType => (move === 'top_off' ? 'max' : 'test');
+/**
+ * Campaign list goals (Alex, 2026-11-30, RULES.md "Campaign list goals"): 2,000+ final leads per campaign by default
+ * (never the client's inbox capacity); a lead-maxing client (a flag per client, Twenty West) goes as big as the market
+ * allows ('max'); a very targeted list (past interested leads, a narrow niche) may be smaller when the plan says why.
+ * No hard "new industry test" minimum. 'test' = a set number of leads (the name is kept for stored ladders).
+ */
+export const goalTypeOf = (leadMax: boolean | undefined): GoalType => (leadMax ? 'max' : 'test');
 
 export interface LadderGoal {
   type: GoalType;
-  /** Leads to reach; null = as many as possible (no sending-capacity number known). */
+  /** Leads to reach; null = as many as possible (a lead-maxing client: the market decides). */
   leads: number | null;
-  /** The client's sending capacity in leads (inboxes x daily limit x run days / steps); null = unknown. */
+  /** Kept for ladders stored before 2026-11-30 (the inbox-capacity goal); always null now. */
   capacity: number | null;
+  /** Where the number comes from, in a few words ("the default per campaign", the plan's own reason). */
+  why: string;
   label: string;
+  /** A top up (lookalikes of an audience that already worked): approval 1 covers the market, no 4,000-company card. */
+  proven?: boolean;
 }
 
-/** "Goal: as many as possible (proven audience)" / "Goal: 2,000+ (new industry test)". Pure. */
-export function goalLabel(type: GoalType, leads: number | null, capacity: number | null = null): string {
-  if (type === 'max') return `Goal: as many as possible (proven audience)${capacity ? `; the client's inboxes can send ~${fmt(capacity)} leads in a campaign run` : ''}`;
-  return `Goal: ${fmt(leads ?? MIN_LEADS)}+ (new industry test)`;
+/** The smallest goal a very targeted list may set (one expand pull). */
+export const MIN_TARGETED = 100;
+/** "Goal: as many as possible (lead-maxing client)" / "Goal: 2,000+ leads". Pure. */
+export function goalLabel(type: GoalType, leads: number | null): string {
+  if (type === 'max') return 'Goal: as many as possible (lead-maxing client)';
+  return `Goal: ${fmt(leads ?? MIN_LEADS)}+ leads`;
 }
 
-/** The plan's goal. A test keeps a plan's higher number (approval 1 shows it); a proven audience is "max". Pure. */
-export function ladderGoal(plan: { move?: Move | string; lead_goal?: number }, capacity: number | null = null): LadderGoal {
-  const type = goalTypeOf(plan.move);
-  const cap = capacity && capacity > 0 ? Math.round(capacity) : null;
-  if (type === 'max') return { type, leads: cap ? Math.max(MIN_LEADS, cap) : null, capacity: cap, label: goalLabel(type, null, cap) };
-  const leads = Math.max(MIN_LEADS, Math.round(Number(plan.lead_goal) || 0));
-  return { type, leads, capacity: cap, label: goalLabel(type, leads) };
+/**
+ * The plan's goal. `leadMax` = the client is lead-maxing (agents/campaignPlan.ts leadMaxClient); else the plan's
+ * lead_goal with its goal_why (Atlas sets it from the industry and the TAM), 2,000+ when it gives no reason. A plan
+ * from before 2026-11-30 (no goal_why) keeps 2,000+ at least; its top-off "10,000" (= the inboxes) is now 2,000+. Pure.
+ */
+export function ladderGoal(plan: { move?: Move | string; lead_goal?: number; goal_why?: string; lead_max?: boolean }, leadMax: boolean = plan.lead_max === true): LadderGoal {
+  if (leadMax) return { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: goalLabel('max', null) };
+  const why = String(plan.goal_why ?? '').trim();
+  const asked = Math.round(Number(plan.lead_goal) || 0);
+  const leads = why ? (asked >= MIN_TARGETED ? asked : MIN_LEADS) : plan.move === 'top_off' ? MIN_LEADS : Math.max(MIN_LEADS, asked);
+  return { type: 'test', leads, capacity: null, why: why || (leads === MIN_LEADS ? 'the default per campaign' : 'the size in the plan'), label: goalLabel('test', leads), ...(plan.move === 'top_off' ? { proven: true } : {}) };
 }
 
 /** One measured pull: its target, what it gave, and the yield. */
@@ -141,6 +156,8 @@ export interface RungResult { companies: number; usable: number; leads: number; 
 /** The ladder as it is kept on the plan (campaign_plans.ladder). */
 export interface LadderState {
   type: GoalType; goalLeads: number | null; capacity: number | null; tam: number | null; label: string;
+  /** Where the goal comes from (2026-11-30); absent on older ladders. */
+  why?: string;
   /** The current expansion target (usable companies). */
   target: number;
   rungs: RungResult[];
@@ -179,12 +196,14 @@ export function firstPull(goal: Pick<LadderGoal, 'type' | 'leads'>, est: YieldEs
 /** The ladder a plan starts with at approval 1. Pure. */
 export function startLadder(goal: LadderGoal, tam: number | null, est: YieldEstimate = FALLBACK()): LadderState {
   const cap = Math.min(LADDER_MAX_COMPANIES, tam && tam > 0 ? Math.round(tam) : LADDER_MAX_COMPANIES);
-  const approvedTo = goal.type === 'test' ? TEST_APPROVED_COMPANIES : cap;
+  // A proven audience (top up) or a lead-maxing client: approval 1 covers the market. A new market: up to 4,000 companies.
+  const capped = goal.type === 'test' && !goal.proven;
+  const approvedTo = capped ? TEST_APPROVED_COMPANIES : cap;
   const p = firstPull(goal, est, tam);
   // A test's first pull stays within what approval 1 covers; the measured yield decides the rest (a card past 4,000).
-  const target = goal.type === 'test' ? Math.min(p.companies, Math.max(MIN_PULL, approvedTo)) : p.companies;
+  const target = capped ? Math.min(p.companies, Math.max(MIN_PULL, approvedTo)) : p.companies;
   const note = target < p.companies ? `${p.note}; pulling ${fmt(target)} first (your plan approval covers ${fmt(approvedTo)}), then measuring` : p.note;
-  return { type: goal.type, goalLeads: goal.leads, capacity: goal.capacity, tam: tam && tam > 0 ? Math.round(tam) : null, label: goal.label, target, rungs: [], approvedTo,
+  return { type: goal.type, goalLeads: goal.leads, capacity: goal.capacity, why: goal.why, tam: tam && tam > 0 ? Math.round(tam) : null, label: goal.label, target, rungs: [], approvedTo,
     est, planned: p.companies, yieldUsed: est.yield, yieldHow: 'estimate', note };
 }
 
@@ -271,7 +290,7 @@ export interface LadderView {
   rungs: RungResult[]; note: string; flag: string; ended: string; asked: number | null; status: string;
 }
 /** The ladder for HQ. Without a saved ladder (before approval 1) it shows the plan's goal and the planned first pull. Pure. */
-export function ladderView(state: LadderState | null, plan: { move?: string; lead_goal?: number; targeting?: string; icp?: string; campaign_name?: string } | null, now: { companies: number; usable: number; leads: number }): LadderView | null {
+export function ladderView(state: LadderState | null, plan: { move?: string; lead_goal?: number; goal_why?: string; lead_max?: boolean; targeting?: string; icp?: string; campaign_name?: string } | null, now: { companies: number; usable: number; leads: number }): LadderView | null {
   if (!state && !plan) return null;
   const s = state ?? startLadder(ladderGoal(plan ?? {}), null, expectedYield(planAudienceText(plan)));
   const pulls = [...new Set([...s.rungs.map((g) => g.companies), s.target])].sort((a, b) => a - b);

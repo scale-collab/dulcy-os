@@ -5,10 +5,18 @@
 // (Checked = "List: …" + ladder lines + "*Email N · Variant M (…)*" blocks + variables + questions; Issue =
 // Scribe's note, once just "x"). Pure and import-free: the engine tests load this file as it ships.
 
-export interface CopyEmail { head: string; subject: string | null; body: string }
+/** One variant inside an email block (round 3, 2026-11-30: Email 1 is one block with Variant A and B labelled inside). */
+export interface CopyVariant { label: string; subject: string | null; body: string }
+export interface CopyEmail { head: string; subject: string | null; body: string; variants?: CopyVariant[] }
 /** One funnel line of approval 2 (Alex 2026-11-30 evening: "If you say you have 400 leads, how do I know if it's good or not?"). */
 export interface FunnelLine { label: string; text: string; score: '' | 'Good' | 'OK' | 'Low' }
 export interface Approval2View {
+  /** Atlas's take on the copy and the list, 1-3 sentences (round 3; '' on older cards). */
+  take: string;
+  /** "Market: ~31,854 matching companies (Check TAM)" ('' when the card does not say). */
+  market: string;
+  /** "Signals checked: Meta pixel: found on 92% · …" ('' when the plan names no signal). */
+  signals: string;
   /** The list funnel: Companies → Contacts → Emails verified → Final leads, each with its score (new cards). */
   funnel: FunnelLine[];
   /** "Goal 7,000 = what the client's inboxes can send in one run" ('' when the card does not say). */
@@ -22,7 +30,7 @@ export interface Approval2View {
   emails: CopyEmail[];
   /** "Details for the team": everything else, one short line each. */
   team: string[];
-  /** How many of the team lines are Scribe's questions. */
+  /** How many of the team lines are copy questions (Scribe's, brought by Atlas). */
   questions: number;
 }
 
@@ -76,6 +84,24 @@ function honestShort(line: string): string {
   return `⚠️ Short of goal by ${fmt(goal - leads)}${m[3] ? ': you said no to a bigger list' : ''}.`;
 }
 const FUNNEL = /^(Companies|Contacts|Emails verified|Final leads):\s*(.*)$/;
+/** A variant label line inside an email block: "Variant A · tests offer". */
+const VARIANT = /^Variant\s+[A-J](?:\s*·\s*.*)?$/;
+/**
+ * Older cards hold one block per variant ("Email 1 · Variant A · tests offer", "Email 1 · Variant B · …"): grouped into
+ * one "Email 1" block with the variants inside, as new cards are (Alex 2026-11-30, round 3). Pure.
+ */
+function groupVariants(emails: CopyEmail[]): CopyEmail[] {
+  const out: CopyEmail[] = [];
+  for (const e of emails) {
+    const m = /^(Email\s+\d+)\s*·\s*(Variant\s+[A-J].*)$/.exec(e.head);
+    if (!m) { out.push(e); continue; }
+    const last = out.at(-1);
+    const v = { label: m[2].trim(), subject: e.subject, body: e.body };
+    if (last && last.head === m[1] && last.variants) last.variants.push(v);
+    else out.push({ head: m[1], subject: null, body: '', variants: [v] });
+  }
+  return out;
+}
 
 /** The card as leads / shortfall / emails / team notes; null when the text has no email blocks (render as before). */
 export function approval2View(issue: string, checked: string, details = ''): Approval2View | null {
@@ -84,7 +110,7 @@ export function approval2View(issue: string, checked: string, details = ''): App
   if (first < 0) return null;
   const team: string[] = [];
   const funnel: FunnelLine[] = [];
-  let leads = '', sheet = '', shortfall = '', goal = '', leadCount: number | null = null;
+  let leads = '', sheet = '', shortfall = '', goal = '', take = '', market = '', signals = '', leadCount: number | null = null;
 
   // Issue: new cards hold the funnel, the goal and the shortfall; earlier ones the leads line; old ones Scribe's note (or a stray "x").
   for (const raw of String(issue ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean)) {
@@ -98,6 +124,9 @@ export function approval2View(issue: string, checked: string, details = ''): App
       funnel.push({ label: f[1], text: rest.trim(), score: (sc?.[1] ?? '') as FunnelLine['score'] });
       continue;
     }
+    if (/^Atlas's take:/.test(raw)) { take = raw.replace(/^Atlas's take:\s*/, ''); continue; }
+    if (/^Market:/.test(raw)) { market = raw; continue; }
+    if (/^Signals checked:/.test(raw)) { signals = raw; continue; }
     if (/^Goal\b/.test(raw)) { goal = raw; continue; }
     if (/^(?:⚠️ Short of goal by|List still growing)/.test(raw)) { shortfall = raw; continue; }
     const ready = /^([\d,]+) leads ready\b/.exec(raw);
@@ -106,7 +135,7 @@ export function approval2View(issue: string, checked: string, details = ''): App
       leads = s ? raw.slice(0, s.index).trim() : raw; sheet = s?.[1] ?? ''; leadCount = num(ready[1]);
     } else if (/^Leads: UNKNOWN/.test(raw)) leads = raw;
     else if (/^⚠️ Short of the/.test(raw)) shortfall = honestShort(raw);
-    else if (words(raw) >= 4) team.push(`Scribe's note: ${raw}`);
+    else if (words(raw) >= 4) team.push(`Copy note (Scribe): ${raw}`);
   }
 
   // Old cards: the list line and the ladder lines before the first email.
@@ -127,9 +156,16 @@ export function approval2View(issue: string, checked: string, details = ''): App
 
   // The emails, then the tail (variables, flags, questions) to the team notes.
   const emails: CopyEmail[] = [];
-  let cur: { head: string; subject: string | null; body: string[] } | null = null;
+  type Open = { head: string; subject: string | null; body: string[]; variants: { label: string; subject: string | null; body: string[] }[] };
+  let cur: Open | null = null;
   let tail = false;
-  const close = () => { if (cur) emails.push({ head: cur.head, subject: cur.subject, body: trimBlank(cur.body).join('\n') }); cur = null; };
+  const close = () => {
+    const o = cur as Open | null;
+    if (o) emails.push(o.variants.length
+      ? { head: o.head, subject: null, body: '', variants: o.variants.map((v) => ({ label: v.label, subject: v.subject, body: trimBlank(v.body).join('\n') })) }
+      : { head: o.head, subject: o.subject, body: trimBlank(o.body).join('\n') });
+    cur = null;
+  };
   for (const line of lines.slice(first)) {
     const t = line.trim();
     const h = !tail ? HEAD.exec(t) : null;
@@ -140,27 +176,31 @@ export function approval2View(issue: string, checked: string, details = ''): App
       // Old follow-up heads: "*Email 2* (same thread) · purpose" / "*Email 2* (subject: x) · purpose".
       const r = /^\((same thread|subject:\s*(.*?))\)\s*(?:·\s*(.*))?$/.exec(rest);
       if (r) { if (r[1] === 'same thread') head += ' · same thread'; else subject = r[2] ?? ''; if (r[3]?.trim()) team.push(`${head.replace(/ · same thread$/, '')} purpose: ${r[3].trim()}`); }
-      cur = { head, subject, body: [] };
+      cur = { head, subject, body: [], variants: [] };
       continue;
     }
     if (!tail && TAIL.test(t)) { close(); tail = true; }
     if (tail) {
       if (!t || /^\*Variables[^*]*\*$/.test(t)) continue;
       const q = /^Questions for you:\s*(.*)$/.exec(t);
-      if (q) { for (const x of q[1].split(/\s+·\s+/).map((s) => s.trim()).filter(Boolean)) team.push(`Question from Scribe: ${x}`); continue; }
+      if (q) { for (const x of q[1].split(/\s+·\s+/).map((s) => s.trim()).filter(Boolean)) team.push(`Copy question: ${x}`); continue; }
       team.push(t);
       continue;
     }
     if (!cur) continue;
-    const c: { head: string; subject: string | null; body: string[] } = cur;
-    if (c.subject === null && !c.body.some((b) => b.trim()) && /^Subject:\s*/.test(t)) { c.subject = t.replace(/^Subject:\s*/, ''); continue; }
-    c.body.push(line.replace(/\s+$/, ''));
+    const c: Open = cur;
+    // Round 3: "Variant A · tests offer" inside an "Email N" block opens a variant (its own subject and body).
+    const vm = !/·\s*Variant\b/.test(c.head) ? VARIANT.exec(t) : null;
+    if (vm && (c.variants.length || !c.body.some((b) => b.trim()))) { c.variants.push({ label: vm[0].trim(), subject: null, body: [] }); continue; }
+    const into = c.variants.at(-1) ?? c;
+    if (into.subject === null && !into.body.some((b) => b.trim()) && /^Subject:\s*/.test(t)) { into.subject = t.replace(/^Subject:\s*/, ''); continue; }
+    into.body.push(line.replace(/\s+$/, ''));
   }
   close();
 
   // New cards keep the team notes in Details (one per line; record ids last).
   for (const l of String(details ?? '').replace(/\r\n?/g, '\n').split('\n').map((x) => x.trim()).filter(Boolean)) if (!team.includes(l)) team.push(l);
-  return { funnel, goal, leads, sheet, shortfall, emails, team, questions: team.filter((l) => /^Question from Scribe:/.test(l)).length };
+  return { take, market, signals, funnel, goal, leads, sheet, shortfall, emails: groupVariants(emails), team, questions: team.filter((l) => /^(?:Copy question|Question from Scribe):/.test(l)).length };
 }
 
 // ---------- Approval 1 ("Approve campaign plan"), Alex 2026-11-30 evening: "should be simple and explain where it
@@ -183,14 +223,14 @@ export function isApproval1(d: { action?: string; title?: string }): boolean {
 }
 
 /** The plan lines an older card keeps on its face. */
-const A1_KEEP = /^(?:Where we're going|Who|Market|Offer|Proof|Why this market|List goal|Angle [A-J](?: \([^)]*\))?):/;
+const A1_KEEP = /^(?:What we learned|Where we're going|Who|Market|Offer|Proof|Why this market|List goal|Signals checked|Angle [A-J](?: \([^)]*\))?):/;
 const linesOf = (t: string) => String(t ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
 
 /** Approval 1 as plan / checked / team details. Pure. */
 export function approval1View(issue: string, checked: string, details = ''): Approval1View {
   const iss = linesOf(issue);
   const extra = linesOf(details);
-  if (/^Where we're going:/.test(iss[0] ?? '')) return { plan: iss.join('\n'), checked: linesOf(checked).join('\n'), team: extra };
+  if (/^(?:What we learned|Where we're going):/.test(iss[0] ?? '')) return { plan: iss.join('\n'), checked: linesOf(checked).join('\n'), team: extra };
   const plan: string[] = [], team: string[] = [];
   // "Angle B (tests pain point): Empty seats" → "Angle B: Empty seats (tests pain point)": a short label, one row per angle.
   for (const l of iss) (A1_KEEP.test(l) ? plan : team).push(l.replace(/^(Angle [A-J]) \((tests [^)]*)\):\s*(.*)$/, '$1: $3 ($2)'));

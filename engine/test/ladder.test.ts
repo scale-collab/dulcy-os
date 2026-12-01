@@ -25,21 +25,23 @@ function climb(start: LadderState, yieldPerCompany: number, opts: { tamFound?: n
   throw new Error('ladder did not stop');
 }
 
-test('goal types: only a top-off is a proven audience; every other move is a test', () => {
-  assert.equal(goalTypeOf('top_off'), 'max');
-  for (const m of ['new_vertical', 'new_offer_or_copy_test', 'first_campaign', undefined]) assert.equal(goalTypeOf(m), 'test');
-  assert.equal(goalLabel('max', null), 'Goal: as many as possible (proven audience)');
-  assert.equal(goalLabel('test', 2000), 'Goal: 2,000+ (new industry test)');
+test('goal types (Alex 2026-11-30): only a lead-maxing client goes "as many as possible"; every other list has a set goal', () => {
+  assert.equal(goalTypeOf(true), 'max');
+  for (const m of [false, undefined]) assert.equal(goalTypeOf(m), 'test');
+  assert.equal(goalLabel('max', null), 'Goal: as many as possible (lead-maxing client)');
+  assert.equal(goalLabel('test', 2000), 'Goal: 2,000+ leads');
 });
 
-test('goal floor: never below 2,000; a test keeps a plan\'s higher goal; a proven audience is "max" (or the inboxes\' capacity, floored at 2,000)', () => {
-  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 500 }).leads, MIN_LEADS);
+test('list goals (Alex 2026-11-30): 2,000+ by default, never the inboxes; the plan\'s own goal with its reason (bigger or a small targeted list); lead-maxing = as many as possible', () => {
+  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 500 }).leads, MIN_LEADS, 'no reason given: never under 2,000');
   assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 0 }).leads, 2000);
+  assert.deepEqual([ladderGoal({ move: 'new_vertical' }).why, ladderGoal({ move: 'new_vertical', lead_goal: 3000 }).why], ['the default per campaign', 'the size in the plan']);
   assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 3000 }).leads, 3000, 'the plan\'s higher goal is kept');
-  assert.equal(ladderGoal({ move: 'top_off', lead_goal: 3000 }).leads, null, 'proven: as many as possible');
-  assert.equal(ladderGoal({ move: 'top_off' }, 9_000).leads, 9_000, 'proven: capped by what the inboxes can send');
-  assert.equal(ladderGoal({ move: 'top_off' }, 280).leads, 2000, 'a small capacity never takes it under 2,000');
-  assert.match(ladderGoal({ move: 'top_off' }, 9_000).label, /^Goal: as many as possible \(proven audience\); the client's inboxes can send ~9,000 leads/);
+  assert.deepEqual(ladderGoal({ move: 'new_vertical', lead_goal: 3500, goal_why: 'vocational schools are a 2,000-4,000 market' }), { type: 'test', leads: 3500, capacity: null, why: 'vocational schools are a 2,000-4,000 market', label: 'Goal: 3,500+ leads' });
+  assert.equal(ladderGoal({ move: 'top_off', lead_goal: 600, goal_why: 'past interested leads only' }).leads, 600, 'a very targeted list may be smaller, with its reason');
+  assert.equal(ladderGoal({ move: 'top_off', lead_goal: 10000 }).leads, 2000, 'an older top-off\'s 10,000 (= the inboxes) is now the 2,000+ default');
+  assert.deepEqual(ladderGoal({ move: 'new_vertical', lead_goal: 3000 }, true), { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: 'Goal: as many as possible (lead-maxing client)' });
+  assert.equal(ladderGoal({ move: 'top_off', lead_max: true }).type, 'max', 'the plan\'s own lead-max flag');
 });
 
 test('expected yield by audience: agency / marketing / tech 0.9 (measured on the Dulcy list), other B2B 0.5 (estimate); earlier lists in the audience win; the table is configurable', () => {
@@ -83,7 +85,7 @@ test('first pull from the expected yield (never goal ÷ 4, never a fixed 1,000),
   const t = startLadder(ladderGoal({ move: 'new_vertical' }), 50_000, ROOFING);
   assert.deepEqual([t.target, t.planned, t.approvedTo], [4000, 4800, 4000]);
   assert.match(String(t.note), /= 4,800 companies; pulling 4,000 first \(your plan approval covers 4,000\), then measuring$/);
-  assert.equal(startLadder(ladderGoal({ move: 'top_off' }), 50_000, AGENCY).approvedTo, 50_000, 'proven: approval 1 covers the TAM');
+  assert.equal(startLadder(ladderGoal({ move: 'top_off' }, true), 50_000, AGENCY).approvedTo, 50_000, 'lead-maxing: approval 1 covers the TAM');
   assert.equal(startLadder(ladderGoal({ move: 'new_vertical' }), null).est?.key, 'other_b2b', 'no estimate given: the conservative one');
 });
 
@@ -121,7 +123,7 @@ test('approval: a test past 4,000 companies asks Alex with the computed number; 
   assert.equal(step.note, 'Measured 0.3 leads/company on 4,000 companies → 1,200 leads; short 800: 800 ÷ 0.3 × 1.2 = 3,200 more companies → going to 7,200');
   assert.match(String(step.lowYield), /^Yield is low \(0\.3 leads\/company\)\. It could go up if you tick "Use LeadMagic Fallback".*; or set "relevance": "max_coverage".*Neither is switched on by itself\.$/);
   assert.equal(nextRung({ ...s, approvedTo: 7200 }, { target: 4000, usable: 4000, leads: 1200, exhausted: false }).action, 'expand');
-  assert.notEqual(nextRung(startLadder(ladderGoal({ move: 'top_off' }, 9000), 50_000, AGENCY), { target: 12_000, usable: 12_000, leads: 3000, exhausted: false }).action, 'ask');
+  assert.notEqual(nextRung(startLadder(ladderGoal({ move: 'top_off' }, true), 50_000, AGENCY), { target: 12_000, usable: 12_000, leads: 3000, exhausted: false }).action, 'ask');
   // A small sample is blended: 100 usable, 10 leads, agency estimate 0.9 → 0.5/company.
   const b = nextRung(startLadder(ladderGoal({ move: 'new_vertical' }), 50_000, AGENCY), { target: 100, usable: 100, leads: 10, exhausted: false });
   assert.equal((b as any).to, 4900); assert.equal((b as any).how, 'blended');
@@ -148,24 +150,24 @@ test('TAM cap: a target past the TAM goes to the TAM and says the projection mis
   assert.equal(m.action, 'expand'); assert.equal((m as any).to, 3000);
   assert.equal(m.flag, "Projected ~900 leads at 3,000 companies (the TAM) still misses the 2,000 goal: going to what's available");
   // DiscoLike running out mid-pull also ends it, even when the free count looked bigger.
-  const out = climb(startLadder(ladderGoal({ move: 'top_off' }), 50_000, AGENCY), 0.9, { tamFound: 2_200 });
+  const out = climb(startLadder(ladderGoal({ move: 'top_off' }, true), 50_000, AGENCY), 0.9, { tamFound: 2_200 });
   assert.deepEqual(out.pulled, [50_000]);
   assert.equal(out.step.action, 'done'); assert.equal((out.step as any).reason, 'tam');
   assert.equal(out.step.flag, "The market can't supply more: 1,980 leads, short of the 2,000 minimum");
 });
 
-test('proven audience: as many as possible = the TAM in one pull; with a capacity number, sized to fill the inboxes', () => {
-  const r = climb(startLadder(ladderGoal({ move: 'top_off' }), 45_000, AGENCY), 0.9);
+test('lead-maxing client: as many as possible = the TAM in one pull; anyone else: the 2,000+ default', () => {
+  const r = climb(startLadder(ladderGoal({ move: 'top_off' }, true), 45_000, AGENCY), 0.9);
   assert.deepEqual(r.pulled, [45_000]);
   assert.equal(r.step.action, 'done'); assert.equal((r.step as any).reason, 'tam');
   assert.equal(r.step.flag, undefined, 'plenty of leads: no shortfall flag');
-  assert.deepEqual(climb(startLadder(ladderGoal({ move: 'top_off' }, 9_000), 45_000, AGENCY), 0.9).pulled, [12_000]);
+  assert.deepEqual(climb(startLadder(ladderGoal({ move: 'top_off' }), 45_000, AGENCY), 0.9).pulled, [2_700], 'a top-off for a normal client is the 2,000+ default, never the inboxes');
 });
 
 test('HQ view and step names: goal, yield, planned companies; "Expand companies to 4,000"', () => {
   const s: LadderState = { ...startLadder(ladderGoal({ move: 'new_vertical' }), 18_400, ROOFING), target: 7200, planned: 7200, yieldUsed: 0.3, yieldHow: 'measured', rungs: [{ companies: 4000, usable: 4000, leads: 1200, yield: 0.3, at: '' }], note: 'x' };
   const v = ladderView(s, null, { companies: 7400, usable: 7200, leads: 2100 })!;
-  assert.equal(v.goal, 'Goal: 2,000+ (new industry test)');
+  assert.equal(v.goal, 'Goal: 2,000+ leads');
   assert.deepEqual([v.rung, v.rungNo, v.rungsPlanned], [7200, 2, [4000, 7200]]);
   assert.deepEqual([v.leads, v.goalLeads, v.yieldPerCompany, v.status], [2100, 2000, 0.29, 'Pulling 7,200 companies']);
   assert.deepEqual([v.planned, v.yieldUsed, v.yieldHow], [7200, 0.3, 'measured']);

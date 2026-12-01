@@ -14,10 +14,11 @@ import { PermanentError, RetryableError, WaitError } from '../errors.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { createDiscoLikeClient } from '../providers/discolike.js';
 import { F, LEAD_LISTS, tamAnswer, tamRequest } from '../airtable/bridge.js';
+import { checkSignals, signalsLine, type SignalSpec } from '../leadlist/signals.js';
 
 /** The filter stage's sizing for this list (its job result `sizing`); all optional. */
 export interface TamSizing { leadGoal?: number; companiesNeeded?: number; countYield?: number; enough?: boolean | null; widened?: string[] }
-interface TamInput { planId?: number; filtersJobId?: number; requestId?: string; sizing?: TamSizing }
+interface TamInput { planId?: number; filtersJobId?: number; requestId?: string; sizing?: TamSizing; signals?: SignalSpec[] }
 
 const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
 
@@ -56,10 +57,20 @@ export const tamCheckStage: Stage = async (ctx) => {
     }
   });
   const { note, small } = tamNote(answer, input.sizing);
-  const out = { ...answer, notes: [note] };
+  // Scout checks the targeting is real (Alex 2026-11-30): each signal the plan names, against the filters and the free count.
+  const specs = Array.isArray(input.signals) ? input.signals.filter((s) => s && typeof s.key === 'string') : [];
+  const signals = specs.length ? await ctx.step('signals', async () => {
+    let filters: Record<string, unknown> | null = null;
+    try { const f = JSON.parse(String(answer.source ?? '')); filters = f && typeof f === 'object' && !Array.isArray(f) ? f : null; } catch { /* not JSON: UNKNOWN below */ }
+    const total = answer.status === 'complete' ? Number(answer.count) : null;
+    return checkSignals(specs, filters, total, async (f) => {
+      try { return (await disco.count(f))?.count ?? null; } catch (e) { if (e instanceof WaitError || e instanceof RetryableError) return null; throw e; }
+    });
+  }) : [];
+  const out = { ...answer, notes: [note], ...(signals.length ? { signals } : {}) };
   await ctx.step('write', () => at.update(LEAD_LISTS, listId, { [F.tamCheck]: JSON.stringify(out) }));
   return {
     dryRun: ctx.dryRun, status: answer.status, count: answer.status === 'complete' ? Number(answer.count) : null, small,
-    planId: input.planId ?? null, filtersJobId: input.filtersJobId ?? null, message: note,
+    planId: input.planId ?? null, filtersJobId: input.filtersJobId ?? null, message: signals.length ? `${note} ${signalsLine(signals)}` : note, signals,
   };
 };

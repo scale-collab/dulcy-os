@@ -8,9 +8,10 @@
 //       --write-final writes the Final Direct / Final Generic tabs into that sheet (what the campaign build reads).
 //   topup < topup.json
 //       Queue a top-up from a JSON file on stdin: {"recordId": "rec<top-up lead list>", ...input}.
-//   cards-refresh [--yes]
-//       One-time: rebuild the text of every OPEN approval 1 / approval 2 Decision card (Issue, Checked, Details only;
-//       never Status or the decided fields) from its plan and Lead List. Without --yes: dry run, prints what would change.
+//   cards-refresh [--yes] [--no-site]
+//       Rebuild the text of every OPEN approval 1 / approval 2 Decision card (Issue, Checked, Details, and Agent Scribe →
+//       Atlas; never Status or the decided fields) from its plan and Lead List. Without --yes: dry run, prints what would
+//       change. --no-site: no client website read when a card searches for proof.
 //   campaign < build.json
 //       Queue a campaign build from a JSON file on stdin: {"recordId": "rec...", ...input}.
 //       Use:  docker compose exec -T engine node dist/src/cli.js campaign < build.json
@@ -657,7 +658,9 @@ async function main() {
       const { refreshCards } = await import('./agents/campaignPlan.js');
       const at = (await import('./providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
       const write = args.includes('--yes');
-      const rows = await refreshCards(db, at, cfg, { write });
+      // Round 3 (2026-11-30): the new format too (Atlas's take, market, signals, Email 1 with its variants, "what we
+      // learned", the offer and proof searched for, Agent Scribe → Atlas). --no-site: do not read client websites for proof.
+      const rows = await refreshCards(db, at, cfg, { write, site: !args.includes('--no-site') });
       for (const x of rows) {
         console.log(`plan ${x.plan} · ${x.kind} · ${x.rec} · ${x.result}${x.why ? ` (${x.why})` : ''} · ${x.title.slice(0, 90)}`);
         if (x.after && !write) console.log(`    new Issue:\n${x.after.issue.split('\n').map((l) => `      ${l}`).join('\n')}`);

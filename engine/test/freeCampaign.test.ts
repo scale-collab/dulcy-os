@@ -46,7 +46,7 @@ test('Who reviews: by the Workspace IDs record, never by a name ("[Dulcy] … (F
   assert.equal(reviewPath(null), 'portal');
   assert.equal(DULCY_WS, SALES_DULCY_WS, 'one Dulcy workspace record everywhere');
   assert.match(approval2Text(PLAN(DULCY_NAME), COPY, null, undefined, 'dulcy').fix, /no client review, straight to spintax/);
-  assert.match(approval2Text(PLAN('[Dulcy Free Campaigns] x'), COPY, null, undefined, 'free').fix, /drafts the email to the prospect[^]*nothing is sent without it/);
+  assert.match(approval2Text(PLAN('[Dulcy Free Campaigns] x'), COPY, null, undefined, 'free').fix, /draft the email to the prospect[^]*nothing is sent without it/);
   assert.match(approval2Text(PLAN('[Acme] x'), COPY, null).fix, /client portal for approval \(auto-approves after 48 business hours\)/);
 });
 

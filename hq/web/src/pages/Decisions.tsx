@@ -427,7 +427,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
           {team ? (!!team.length && (
             <>
               <button onClick={() => setMore((v) => !v)} aria-expanded={more} className="mt-4 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-ink">
-                {more ? 'Hide details for the team' : `Details for the team${a2?.questions ? ` (${a2.questions} ${a2.questions === 1 ? 'question' : 'questions'} from Scribe)` : ''}`}<Icon name="chevronDown" size={15} className={cx('transition', more && 'rotate-180')} />
+                {more ? 'Hide details for the team' : `Details for the team${a2?.questions ? ` (${a2.questions} copy ${a2.questions === 1 ? 'question' : 'questions'})` : ''}`}<Icon name="chevronDown" size={15} className={cx('transition', more && 'rotate-180')} />
               </button>
               {more && <div className="mt-1 rounded-xl border border-line bg-sunken px-4 py-3 anim-fade" data-testid="team-details"><Readable text={team.join('\n')} className="text-sm leading-relaxed text-fg-2" /></div>}
             </>
@@ -500,8 +500,16 @@ function Block({ label, text, strong, marks = [], sections }: { label: string; t
 function CopyAndList({ v }: { v: Approval2View }) {
   return (
     <div className="space-y-4" data-testid="copy-and-list">
+      {/* Round 3 (Alex 2026-11-30): Atlas's take on the copy and the list, above the leads. */}
+      {v.take && (
+        <div className="rounded-xl border border-accent/30 bg-accent-soft/40 px-4 py-3" data-testid="atlas-take">
+          <Label>Atlas's take</Label>
+          <p className="mt-1 break-words text-[15px] leading-relaxed text-fg">{v.take}</p>
+        </div>
+      )}
       <div className="rounded-xl border border-line bg-sunken px-4 py-3">
         <Label>Leads</Label>
+        {v.market && <p className="mt-1 break-words text-sm text-fg-2" data-testid="market-line">{v.market}</p>}
         {v.funnel.length ? (
           // Alex 2026-11-30 evening: the funnel with percentages and a one-word score, so he can judge the list.
           <ul className="mt-1 space-y-1 break-words text-[15px] leading-relaxed text-fg" data-testid="leads-funnel">
@@ -522,6 +530,7 @@ function CopyAndList({ v }: { v: Approval2View }) {
         )}
         {v.goal && <p className="mt-2 text-sm text-fg-2" data-testid="goal-line">{v.goal}</p>}
         {v.shortfall &&<p role="note" className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm font-medium text-fg" data-testid="shortfall">{v.shortfall}</p>}
+        {v.signals && <p className="mt-2 break-words text-sm text-fg-2" data-testid="signals-line">{v.signals}</p>}
       </div>
       <div>
         <Label>The copy</Label>
@@ -536,7 +545,7 @@ function CopyAndList({ v }: { v: Approval2View }) {
 /** What a Request changes note does on this card (so Alex knows before sending). */
 function changesHint(d: Decision): string {
   if (d.action === 'Approve Campaign Plan') return 'Atlas re-plans with your notes (a new first-100 sample) and sends the revised plan back as a new card. This card closes.';
-  if (/campaign copy/i.test(d.action) || /^Approve copy \+ list/i.test(d.title)) return 'Scribe rewrites the copy with your notes and approval 2 comes back as a new card. This card closes.';
+  if (/campaign copy/i.test(d.action) || /^Approve copy \+ list/i.test(d.title)) return 'Atlas has Scribe rewrite the copy with your notes and brings approval 2 back as a new card. This card closes.';
   return `It goes on ${d.agent || 'Ada'}'s list${d.agent === 'Riley' || d.agent === 'Sienna' ? ' and starts them now' : ''}. This card stays here with your notes until you approve or reject the revised version.`;
 }
 
@@ -566,7 +575,7 @@ function FeedbackList({ items, agent }: { items: DecisionFeedback[]; agent: stri
       <ol className="mt-2 space-y-2.5">
         {items.map((f, i) => (
           <li key={i} className="text-sm">
-            <div className="text-xs text-muted">{f.by || 'You'} · {timeAgo(f.at)} · {f.routed === 'task' ? `sent to ${agent}` : f.routed === 'plan' ? 'Atlas re-plans' : f.routed === 'copy' ? 'Scribe rewrites' : 'sent'}</div>
+            <div className="text-xs text-muted">{f.by || 'You'} · {timeAgo(f.at)} · {f.routed === 'task' ? `sent to ${agent}` : f.routed === 'plan' ? 'Atlas re-plans' : f.routed === 'copy' ? 'Atlas → Scribe rewrites' : 'sent'}</div>
             <div className="mt-0.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-fg">{f.text}</div>
           </li>
         ))}
