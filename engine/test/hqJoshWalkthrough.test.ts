@@ -120,7 +120,7 @@ test('to-do: reply cards become ONE "replies waiting in the Inbox" line (owner a
   assert.ok(owner.some((i) => i.kind === 'checkin'), 'the owner still gets check-ins');
   // memberInbox from Inbox rows: pressed drafts are not waiting; follow-up drafts are follow-ups.
   const rows = [{ tab: 'approve', pressed: '', kind: 'reply', at: 'b' }, { tab: 'approve', pressed: 'Approve Draft', kind: 'reply', at: 'a' }, { tab: 'nodraft', pressed: '', kind: 'reply', at: 'c' }, { tab: 'approve', pressed: '', kind: 'followup', at: 'd' }] as never;
-  assert.deepEqual(memberInbox(rows), { waiting: 2, followups: 1, oldest: 'b' });
+  assert.deepEqual(memberInbox(rows), { waiting: 2, followups: 1, oldest: 'b', later: [] });
 });
 
 test('Josh\'s Today: the team panel is Ada and Echo (no Riley); his brief is Atlas\'s, about replies only', () => {

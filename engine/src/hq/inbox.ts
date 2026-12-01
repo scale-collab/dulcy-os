@@ -95,7 +95,7 @@ export function inboxFormula(): string {
     + `NOT(${any('Lead Status', NOT_NEW_STATUS)}),NOT(${any('Dulcy Reply Agent Intent', NOT_NEW_INTENT)}),NOT(${any('Pipeline Stage', [...BOOKED, ...LOST])}),{Dulcy Reply Agent State}!='Needs Approval',`
     + `OR({Dulcy Reply Agent State}!='Skipped',IS_AFTER({Latest Reply Time},{Dulcy Reply Agent Updated At})))`;
   return `OR({Dulcy Reply Agent State}='Needs Approval',`
-    + `AND({Dulcy Reply Agent State}='Scheduled',{Last Email Sent}='Last Email Sent By Dulcy'),`
+    + `AND({Dulcy Reply Agent State}='Scheduled',OR({Last Email Sent}='Last Email Sent By Dulcy',{Dulcy Reply Agent Follow-up Type}='Out of Office',{Dulcy Reply Agent Follow-up Type}='Check Back Later')),`
     + `AND(OR(${BOOKED.map((s) => `{Pipeline Stage}='${s}'`).join(',')},{Meeting Booked At}!=''),OR(${recent(60)},IS_AFTER({Meeting Booked At},DATEADD(NOW(),-60,'days')))),`
     + `AND(OR({Client Handling},{Reply Ownership}='Handoff'),${recent(30)}),`
     + `AND(OR({Dulcy Reply Agent State}='Skipped',${any('Pipeline Stage', LOST)}),${recent(30)}),`
@@ -127,6 +127,8 @@ export function tabOf(f: Record<string, unknown>): InboxTab | null {
   if (f[EF.clientHandling] === true || val(f[RA.ownership]) === 'Handoff') return 'handed';
   if (LOST.includes(val(f[EF.stage]))) return 'closed';
   const theyWroteLast = val(f[EF.lastSent]) === 'Last Email Sent By Prospect';
+  // Out of office / check back later (2026-12-01): no reply; one follow-up is scheduled for the day they named.
+  if (state === 'Scheduled' && askedLater(f) && !(val(f[EF.latestReplyAt]) > val(f[RA.updatedAt]))) return 'waiting';
   // A skipped thread the prospect wrote to again (after the skip) needs a reply again.
   const newerThanSkip = state === 'Skipped' && !!val(f[RA.updatedAt]) && val(f[EF.latestReplyAt]) > val(f[RA.updatedAt]);
   if (theyWroteLast && f[EF.dnc] !== true && (draftedType(f) || newUntracked(f)) && (state !== 'Skipped' || newerThanSkip)) return 'nodraft';
@@ -135,6 +137,9 @@ export function tabOf(f: Record<string, unknown>): InboxTab | null {
   if (byHand) return 'waiting';
   return null;
 }
+
+/** A follow-up the prospect asked for (back from out of office, check back later), scheduled with no reply. Pure. */
+export const askedLater = (f: Record<string, unknown>): boolean => ['Out of Office', 'Check Back Later'].includes(val(f[RA.followupType]));
 
 /**
  * Someone answered this thread by hand from our side (EmailBison master inbox, Josh 2026-12-01: "if I reply by email,
@@ -188,6 +193,8 @@ export function linkDraftOf(draft: string, policy: Record<string, any>, prospect
 export interface InboxRow {
   id: string; tab: InboxTab | null; prospect: string; email: string; company: string; client: string; clientKey: string; wsRec: string;
   intent: string; at: string; theySaid: string; followup: number; followupType: string; nextFollowUp: string | null; bookedAt: string;
+  /** "Follow-up scheduled Tue, Jan 2 (back from OOO)": an out-of-office / check-back-later thread with no reply ('' = none). */
+  scheduledLine: string;
   state: string; pressed: string; error: string; bookingLink: boolean; gap: boolean;
   /** Echo booked it: "Booked: Wed Dec 3, 5:00 PM ET (Google Meet)" and the event / meeting link ('' = none). */
   bookedLine: string; bookedUrl: string;
@@ -250,6 +257,8 @@ export function toRow(r: AirtableRecord, names: WorkspaceName, any = false): Inb
   const bookingLink = tab === 'approve' && bookingLinks(draft, String(p.calendarEvidence?.link ?? '')).length > 0;
   const followupN = kind ? Number(p.followupNumber) || 1 : 0, followupType = kind ? String(p.followupType ?? '') : '';
   const nextFollowUp = tab === 'waiting' ? val(f[RA.dueAt]) || null : null;
+  // "Follow-up scheduled Tue, Jan 2 (back from OOO)" (2026-12-01).
+  const scheduledLine = tab === 'waiting' && val(f[RA.state]) === 'Scheduled' && askedLater(f) ? String(p.scheduledLabel || '') || `Follow-up scheduled (${val(f[RA.followupType]) === 'Out of Office' ? 'back from OOO' : 'asked to check back'})` : '';
   const priority = priorityOf({ intent, kind: kind ? 'followup' : 'reply', booksAt });
   const offered: string[] = Array.isArray(p.calendarEvidence?.times) ? p.calendarEvidence.times.map(String).filter(Boolean) : [];
   const gap = /\[GAP|\{\{/.test(draft);
@@ -261,6 +270,7 @@ export function toRow(r: AirtableRecord, names: WorkspaceName, any = false): Inb
   if (tab === 'nodraft' && !echoDrafts) summary.next = 'A new reply from outside the campaign: Echo drafts interested replies only. Read it and answer in EmailBison if it needs one.';
   const byHand = answeredOutside(f);
   if (byHand && tab === 'waiting') summary.next = 'Answered in EmailBison by hand: nothing to do here. Echo\'s draft was not sent.';
+  if (scheduledLine) summary.next = `${scheduledLine}. No reply was sent; Echo writes the follow-up that day and it waits for a person.`;
   return {
     campaign: val(f[EF.campaign]), home, clientActive: !key || !names.active || names.active.has(key),
     category: categoryOf({ tab, home, intent, kind: kind ? 'followup' : 'reply', booksAt, untracked }), noDraft: tab === 'nodraft', untracked, echoDrafts, echoFailed: false,
@@ -268,7 +278,7 @@ export function toRow(r: AirtableRecord, names: WorkspaceName, any = false): Inb
     summary,
     id: r.id, tab, prospect: val(f[EF.leadName]) || val(f[EF.leadEmail]) || 'Unknown prospect', email: val(f[EF.leadEmail]), company: val(f[EF.company]),
     client: wsName ? shortClient(wsName) : (val(f[EF.workspace]) ? `Workspace ${val(f[EF.workspace])}` : 'UNKNOWN client'), clientKey: key, wsRec,
-    intent, at: val(f[EF.latestReplyAt]), theySaid, followup: followupN, followupType, nextFollowUp,
+    intent, at: val(f[EF.latestReplyAt]), theySaid, followup: followupN, followupType, nextFollowUp, scheduledLine,
     bookedAt: val(f[XF.meetingBookedAt]) || val(f[XF.callBookedAt]),
     state: val(f[RA.state]), pressed, error: val(f[RA.lastError]), bookingLink, gap,
     bookedLine: bookedLine(booking), bookedUrl: booking?.status === 'booked' ? String(booking.meetLink || booking.htmlLink || '') : '',
@@ -388,7 +398,7 @@ export async function withEchoNotes(db: Db | undefined, rows: InboxRow[]): Promi
       const moved = { ...r, tab: 'handed' as const, noDraft: false, echoNote: why || 'Left to the client (AI replier settings)', summary: { ...r.summary, next: 'The client answers this one (their AI replier settings); Dulcy does not send here.' } };
       return { ...moved, category: categoryOf(moved) };
     }
-    if (x.action === 'dry_run') return { ...r, echoNote: 'Echo ran in dry run (sean.draft is not live): no draft was written' };
+    if (x.action === 'dry_run') return { ...r, echoNote: 'Echo ran in dry run (Echo drafting is not switched live): no draft was written' };
     return { ...r, echoNote: `Echo looked at it (${String(x.action)}) but no draft is on the thread${why ? `: ${why}` : ''}` };
   });
 }

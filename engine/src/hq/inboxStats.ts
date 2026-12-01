@@ -25,6 +25,7 @@
 //   • The live Inbox read (cachedInbox) for what waits right now.
 //   • Emails per interested lead / per meeting: EmailBison's campaign emails sent in the same days (Clients custom-range
 //     read, read only) ÷ its interested count / the meetings booked counted here.
+import { canonAgent } from '../activity.js';
 import type { Db } from '../db/pool.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import { EMAILS, EF, RA, BK, val, wsRecordOf } from '../agents/emailsFields.js';
@@ -120,7 +121,8 @@ export function toConv(id: string, f: Record<string, unknown>, names: { rec: Map
 export function sendWho(job: { via: string; requestId: string }, press?: { kind: string; by: string; role: string }): { who: SendWho; by: string } {
   if (/auto/i.test(job.via)) return { who: 'auto', by: 'Echo (auto-send)' };
   const action = job.requestId.startsWith('send:') ? job.requestId.split(':')[2] ?? '' : '';
-  if (press) return { who: press.kind === 'edit_sent' ? 'person' : 'approved', by: press.by || 'HQ' };
+  // The old agent name (Sean) reads as Echo everywhere a user looks (2026-12-01).
+  if (press) return { who: press.kind === 'edit_sent' ? 'person' : 'approved', by: canonAgent(press.by || 'HQ') };
   const where = /slack/i.test(job.via) ? 'Slack' : /airtable/i.test(job.via) ? 'outside HQ' : 'UNKNOWN';
   return { who: action === 'Send Edited Reply' ? 'person' : 'approved', by: where };
 }

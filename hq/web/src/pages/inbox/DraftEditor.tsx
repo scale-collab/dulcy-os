@@ -103,7 +103,9 @@ export const DraftEditor = forwardRef<DraftEditorHandle, {
     } finally { setAsking(''); }
   };
   const last = rw?.last;
-  const lastLine = !last ? '' : last.outcome === 'working' ? `Echo is rewriting it (“${last.ask}”, asked by ${last.by})…` : last.outcome === 'failed' ? `Last rewrite (“${last.ask}”) did not happen: ${last.note.replace(/^Not (?:redone|rewritten):\s*/i, '')}` : last.outcome === 'done' ? `Rewritten (“${last.ask}”, asked by ${last.by}).` : '';
+  // 2026-12-01: a rewrite that changed nothing (or could not be made) says why, never "Rewritten".
+  const why = (n: string) => n.replace(/^Not (?:redone|rewritten):\s*/i, '').replace(/^Echo couldn't make that change:\s*/i, '');
+  const lastLine = !last ? '' : last.outcome === 'working' ? `Echo is rewriting it (“${last.ask}”, asked by ${last.by})…` : last.outcome === 'failed' ? `Echo couldn't make that change (“${last.ask}”): ${why(last.note)}` : last.outcome === 'done' ? `Rewritten (“${last.ask}”, asked by ${last.by}).` : '';
 
   return (
     <section aria-label="Echo's draft" className="rounded-2xl border-2 border-dashed border-accent/50 bg-surface p-4 shadow-card sm:p-5">

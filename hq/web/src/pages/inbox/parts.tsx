@@ -22,7 +22,7 @@ export const STATUS_LABEL: Record<string, string> = {
  *   you  = Needs you (amber, bold, outlined): someone must do something before it can go.
  *   wait = Waiting (blue): time is passing, or Echo / the sender is working on it.
  *   good = Good news (green): a meeting is booked or will be.
- *   info = Info (grey): what kind of reply (Alex's five Airtable classifications) and other facts.
+ *   info = Info (grey): what kind of reply (the reply type: Interested, Info request, … 2026-12-01) and other facts.
  *   client = Client (purple, 2026-12-01): which client, so it never blends in with the grey category tag.
  */
 export type TagKind = 'you' | 'wait' | 'good' | 'info' | 'client';
@@ -43,8 +43,9 @@ export function Tag({ kind, icon, children, className }: { kind: TagKind; icon?:
 }
 
 /**
- * The category tag: Alex's five Airtable reply-control classifications (2026-12-01: Interested replies, Meeting
- * requests, Follow-up later, Soft no, Delegated); our own follow-up says "Follow-up 2 due". Sorting stays biggest first.
+ * The reply-type tag (grey, 2026-12-01): Interested, Info request, Meeting request, Cost objection, Process objection,
+ * Not interested, Out of office, Follow up later, Referred, Unsubscribe. The five classifications stay in the AI replier
+ * settings only. Our own follow-up says "Follow-up 2 due". Sorting stays biggest first.
  */
 export function PriorityPill({ r }: { r: Pick<InboxRow, 'priority' | 'priorityLabel'> }) {
   return <Tag kind="info" icon={r.priority === 1 ? 'star' : undefined}>{r.priorityLabel}</Tag>;
@@ -82,6 +83,7 @@ export function FlagTags({ r }: { r: InboxRow }) {
       {r.booksAt && <Tag kind="good" icon="calendar">Send books {r.booksAt}</Tag>}
       {r.bookedLine && <Tag kind="good" icon="calendar">{r.bookedLine}</Tag>}
       {r.untracked && <Tag kind="info">From outside the campaign</Tag>}
+      {r.scheduledLine && <Tag kind="wait" icon="clock">{r.scheduledLine}</Tag>}
     </>
   );
 }
@@ -95,25 +97,31 @@ const LEGEND: { kind: TagKind; title: string; line: string; tags: [string, strin
     ["Echo couldn't draft", 'Echo tried 3 times and stopped. Write the answer yourself in EmailBison.'],
     ['Client unknown', 'The reply matched no client. Answer it if you can and tell the owner which client it is.'],
   ] },
+  { kind: 'good', title: 'Green = good news', line: 'A meeting is booked, or Send will book it.', tags: [
+    ['Send books Wed 5:00 PM', 'They agreed a time: Send books it on the client\'s calendar.'],
+  ] },
+  { kind: 'client', title: 'Purple = client', line: 'Which client the reply is for.', tags: [
+    ['Acme Roofing', 'The client. Tap the thread to see that client\'s AI replier rules.'],
+  ] },
   { kind: 'wait', title: 'Blue = waiting', line: 'Time is passing, or something is working on it.', tags: [
     ['Waiting 25 min', 'Time since the prospect\'s last message (under 1 hour).'],
     ['No draft yet', 'The prospect wrote and Echo is still writing the draft.'],
     ['Sending…', 'Someone pressed Send (or Skip). It finishes within a minute.'],
+    ['Follow-up scheduled Fri, Jan 2 (back from OOO)', 'Out of office or "check back later": no reply was sent. Echo writes one follow-up that day.'],
   ] },
-  { kind: 'good', title: 'Green = good news', line: 'A meeting is booked, or Send will book it.', tags: [
-    ['Send books Wed 5:00 PM', 'They agreed a time: Send books it on the client\'s calendar.'],
-  ] },
-  { kind: 'info', title: 'Grey = kind of reply', line: 'The same five classifications as the reply controls. Nothing to do because of it.', tags: [
-    ['Interested replies', 'Interested, a question, or a price / process concern.'],
-    ['Meeting requests', 'They ask for a call or agreed a time.'],
-    ['Follow-up later', 'Out of office, or check back later.'],
-    ['Soft no', 'Not interested, or the wrong person.'],
-    ['Delegated', 'They point you to someone else.'],
+  { kind: 'info', title: 'Grey = kind of reply', line: 'What the prospect wrote. Nothing to do because of it.', tags: [
+    ['Interested', 'They want to hear more.'],
+    ['Info request', 'They ask a question or for details.'],
+    ['Meeting request', 'They ask for a call or agreed a time.'],
+    ['Cost objection', 'They push back on price.'],
+    ['Process objection', 'They push back on how it works or the timing.'],
+    ['Not interested', 'They say no.'],
+    ['Out of office', 'An away message. No reply; one follow-up after they are back.'],
+    ['Follow up later', 'Not now: they asked us to check back. No reply; one follow-up on that date.'],
+    ['Referred', 'They point you to someone else.'],
+    ['Unsubscribe', 'They asked us to stop. Never answered.'],
     ['Follow-up 2 due', 'Our next follow-up email. The prospect has not answered yet.'],
     ['From outside the campaign', 'Someone who is not in the campaign wrote to the client.'],
-  ] },
-  { kind: 'client', title: 'Purple = client', line: 'Which client the reply is for.', tags: [
-    ['Acme Roofing', 'The client. Tap the thread to see that client\'s AI replier rules.'],
   ] },
 ];
 /** "What the tags mean": one tap opens it (inline, so it never covers the conversation). */
@@ -127,12 +135,12 @@ export function TagLegend({ className }: { className?: string }) {
       </button>
       {open && (
         <Card className="mt-2 p-4 sm:p-5 anim-in">
-          <div className="grid gap-5 md:grid-cols-2">
+          <div className="space-y-4">
             {LEGEND.map((g) => (
               <section key={g.kind} aria-label={g.title}>
                 <h3 className="text-sm font-semibold text-fg">{g.title}</h3>
                 <p className="text-sm text-muted">{g.line}</p>
-                <ul className="mt-2 space-y-2.5">
+                <ul className="mt-1.5 space-y-2">
                   {g.tags.map(([t, line]) => <li key={t} className="text-sm leading-snug text-fg-2"><Tag kind={g.kind}>{t}</Tag><div className="mt-1">{line}</div></li>)}
                 </ul>
               </section>

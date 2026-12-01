@@ -247,6 +247,8 @@ export interface Note { problem: string; data: string; fix: string }
 export interface InboxRow {
   id: string; tab: InboxTab | null; prospect: string; email: string; company: string; client: string; clientKey: string; wsRec: string;
   intent: string; at: string; theySaid: string; followup: number; followupType: string; nextFollowUp: string | null; bookedAt: string;
+  /** "Follow-up scheduled Tue, Jan 2 (back from OOO)" ('' = none). */
+  scheduledLine?: string;
   state: string; pressed: string; error: string; bookingLink: boolean; gap: boolean;
   /** "Booked: Wed Dec 3, 5:00 PM ET (Google Meet)" + its link, when Echo booked it. */
   bookedLine: string; bookedUrl: string;
@@ -361,9 +363,11 @@ export interface ReplierMore {
   copies: { ccEnabled: boolean; cc: string[]; ccScope: 'all' | 'selected'; ccTypes: string[]; bccEnabled: boolean; bcc: string[]; bccScope: 'all' | 'selected'; bccTypes: string[]; delegatedEnabled: boolean; disableDelegatedOOO: boolean };
   objective: { goal: string; customGoal: string; language: string };
   shareAssets: boolean;
+  /** The client's Google Sheet stop-response list (Echo never answers an address on it). */
+  stopList: { enabled: boolean; url: string; column: string };
 }
 export interface ReplierExtras extends ReplierMore { categories: Record<string, ReplyCategory>; templates: Record<string, string>; assets: { description: string; url: string }[] }
-export interface ReplierFixed { roundRobin: boolean; newDelegatedEmail: boolean; ignoreCalendar: boolean; dnc: { enabled: boolean; source: string }; alertOwnerResolved: string; requiredFields: string[]; planSaved: boolean }
+export interface ReplierFixed { roundRobin: boolean; alertOwnerResolved: string; requiredFields: string[]; planSaved: boolean }
 export interface OnboardingKnowledge { found: boolean; recordId: string; sections: { heading: string; rows: { q: string; a: string }[] }[]; text: string }
 export interface ReplierDetail {
   client: { id: string; name: string }; found: boolean; rowId: string; workspaceRecordId: string; workspaceName: string; lastUpdated: string;
@@ -373,6 +377,8 @@ export interface ReplierDetail {
   options: { handoff: string[]; defaultMode: string[]; oooMode: string[]; tone: string[]; length: string[]; replyTypes: string[] };
   /** 2026-12-01: read-only switches, the extra blocks' choices, Alex's five classifications, the onboarding answers Echo reads. */
   fixed?: ReplierFixed | null;
+  /** "Fill from client record": suggestions for the empty agent / company fields (null = all filled). */
+  fill?: { firstName: string; lastName: string; companyName: string; companyUrl: string; from: string[] } | null;
   moreOptions?: { day: string[]; date: string[]; joiner: string[]; ampm: string[]; timezoneStyle: string[]; goal: string[]; language: string[]; notInterestedMode: string[]; copyTypes: string[] };
   classes?: { name: string; intents: string[] }[];
   onboarding?: OnboardingKnowledge;

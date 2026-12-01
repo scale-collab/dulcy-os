@@ -113,6 +113,27 @@ export function draftValues(d: DraftInput): Draft {
   return { values: forceSafe(v).values, sources, unknown, kept };
 }
 
+/**
+ * "Fill from client record" on the AI replier page (2026-12-01): who signs and which company, from the client record
+ * and its onboarding form (who takes the sales calls, company name, website), else the client's own name. Only
+ * suggestions: the page puts them in the empty fields and a person saves. Never throws ('' = not found).
+ */
+export async function recordFill(at: Pick<HqAirtable, 'get'>, wsRec: string, clientName: string): Promise<{ firstName: string; lastName: string; companyName: string; companyUrl: string; from: string[] }> {
+  const out = { firstName: '', lastName: '', companyName: '', companyUrl: '', from: [] as string[] };
+  try {
+    const ws = /^rec[A-Za-z0-9]{14}$/.test(wsRec) ? await at.get(WORKSPACES, wsRec, [WSF.onboarding, WSF.name]) : null;
+    const link = ws?.fields[WSF.onboarding];
+    const onb = Array.isArray(link) ? link.map((x) => (typeof x === 'string' ? x : (x as any)?.id)).find((x) => /^rec[A-Za-z0-9]{14}$/.test(String(x))) : '';
+    const o = onb ? (await at.get(ONB.table, onb, [ONB.company, ONB.website, ONB.salesPerson]))?.fields ?? {} : {};
+    const person = personName(val(o[ONB.salesPerson]));
+    out.firstName = person.first; out.lastName = person.last;
+    out.companyName = val(o[ONB.company]); out.companyUrl = urlOf(val(o[ONB.website]));
+    if (out.firstName || out.companyName || out.companyUrl) out.from.push('the onboarding form');
+  } catch { /* suggestions only */ }
+  if (!out.companyName && clientName) { out.companyName = clientName; out.from.push('the client record'); }
+  return out;
+}
+
 /** Automatic sending stays off: Approval Required for every reply and out-of-office reply. Pure. */
 export function forceSafe(v: ReplierValues): { values: ReplierValues; notes: string[] } {
   const notes: string[] = [];

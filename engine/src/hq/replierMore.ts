@@ -11,10 +11,12 @@
 //                            interested response); delegatedEnabled, disableDelegatedOOO (delegated replies)
 //   Follow-up Plan JSON      enabled, skipWeekends, skipHolidays, steps[{delay, unit, calendar, slots, message}]; as in
 //                            Airtable, the weekday/holiday switches also write Exclude Weekends / Exclude US Holidays
-//   Objective Settings JSON  goal, customGoal, language
+//   Objective Settings JSON  goal, customGoal, language; dncEnabled, dncSource, dncColumn (Stop-response list: a Google
+//                            Sheet link the engine reads, 2026-12-01; was "not connected")
 //   Knowledge Base JSON      enabled (Allow the agent to share approved assets)
-// Every other key of each JSON is kept. Switches Airtable shows as "not connected" (round robin, a new email to a
-// referred contact, skip calendar check, the Google Sheet stop list) are shown read only, never written. Pure.
+// Every other key of each JSON is kept. Round robin (nothing acts on it) is never written; "skip calendar check" was
+// removed (2026-12-01: the calendar is always checked); the new email to a referred contact is no longer locked: it
+// follows the Delegated class's send mode, with "Email the referred person" (delegatedEnabled) as its ON/OFF. Pure.
 
 export const CAL_OPTIONS = {
   day: ['Short', 'Full', 'None'], date: ['MM/DD', 'Month D', 'None'], joiner: ['@', 'at', '-'], ampm: ['Lowercase', 'Uppercase'], timezoneStyle: ['Lowercase', 'Uppercase', 'None'],
@@ -40,15 +42,16 @@ export interface Copies {
   delegatedEnabled: boolean; disableDelegatedOOO: boolean;
 }
 export interface Objective { goal: string; customGoal: string; language: string }
+/** The client's Google Sheet of addresses that must never get a reply (Objective Settings JSON dnc* keys). */
+export interface StopList { enabled: boolean; url: string; column: string }
 export interface ReplierMore {
-  calendar: CalendarPrefs; sameDay: SameDay; limits: Limits; followups: Followups; notInterested: NotInterested; copies: Copies; objective: Objective; shareAssets: boolean;
+  calendar: CalendarPrefs; sameDay: SameDay; limits: Limits; followups: Followups; notInterested: NotInterested; copies: Copies; objective: Objective; shareAssets: boolean; stopList: StopList;
 }
-export const MORE_KEYS = ['calendar', 'sameDay', 'limits', 'followups', 'notInterested', 'copies', 'objective', 'shareAssets'] as const;
+export const MORE_KEYS = ['calendar', 'sameDay', 'limits', 'followups', 'notInterested', 'copies', 'objective', 'shareAssets', 'stopList'] as const;
 export type MoreKey = typeof MORE_KEYS[number];
 /** Shown, never written by HQ (Airtable marks them "not connected" / "not supported"). */
 export interface MoreFixed {
-  roundRobin: boolean; newDelegatedEmail: boolean; ignoreCalendar: boolean; dnc: { enabled: boolean; source: string };
-  alertOwnerResolved: string; requiredFields: string[]; planSaved: boolean;
+  roundRobin: boolean; alertOwnerResolved: string; requiredFields: string[]; planSaved: boolean;
 }
 
 /** The raw JSON texts (and the two checkbox fields) of one settings row. */
@@ -100,10 +103,10 @@ export function moreOf(r: MoreRaw): { more: ReplierMore; fixed: MoreFixed } {
       },
       objective: { goal: pick(ob.goal, GOALS, 'Schedule a Meeting'), customGoal: str(ob.customGoal), language: str(ob.language) || 'English' },
       shareAssets: kb.enabled !== false,
+      stopList: { enabled: ob.dncEnabled === true, url: str(ob.dncSource), column: str(ob.dncColumn) || 'STOP_RESPONSE' },
     },
     fixed: {
-      roundRobin: rt.roundRobin === true, newDelegatedEmail: bool(resp.newDelegatedEmail, true), ignoreCalendar: plan.ignoreCalendar === true,
-      dnc: { enabled: ob.dncEnabled === true, source: str(ob.dncSource) },
+      roundRobin: rt.roundRobin === true,
       alertOwnerResolved: rt.alertOwnerSlackId && rt.alertOwner && rt.alertOwner === rt.alertOwnerResolvedLabel ? str(rt.alertOwnerName || rt.alertOwner) : '',
       requiredFields: Array.isArray(cal.requiredFields) ? cal.requiredFields.map(String) : [], planSaved,
     },
@@ -168,6 +171,12 @@ export function checkMore<K extends MoreKey>(k: K, input: unknown, cur: ReplierM
       if (n[`${kind}Enabled`] && n[`${kind}Scope`] === 'selected' && !types.length) return { error: `Select at least one ${kind.toUpperCase()} reply type.` };
     }
   }
+  if (k === 'stopList') {
+    if (n.url.length > 500 || n.column.length > 80) return { error: 'Stop-response list: the link is max 500 characters, the column name max 80' };
+    if (n.url && !/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{20,}([/?#]\S*)?$/.test(n.url)) return { error: 'Stop-response list: paste a Google Sheets link (https://docs.google.com/spreadsheets/d/…)' };
+    if (n.enabled && !n.url) return { error: 'Stop-response list: paste the Google Sheet link, or turn it off.' };
+    if (!n.column) n.column = 'STOP_RESPONSE';
+  }
   if (k === 'objective') {
     if (!GOALS.includes(n.goal)) return { error: `Primary objective must be ${GOALS.join(' or ')}` };
     if (n.goal === 'Other' && !n.customGoal) return { error: 'Describe your custom objective before saving.' };
@@ -181,10 +190,12 @@ export function checkMore<K extends MoreKey>(k: K, input: unknown, cur: ReplierM
 export const LABEL: Record<MoreKey, string> = {
   calendar: 'Availability and booking controls', sameDay: 'Same-day call instructions', limits: 'Automatic reply limits', followups: 'Follow-up plan',
   notInterested: 'Not interested response', copies: 'CC, BCC and delegated replies', objective: 'Objective', shareAssets: 'Share approved links',
+  stopList: 'Stop-response list (Google Sheet)',
 };
 /** Which JSON field each block's keys go into (copies is split over two). */
 export const TARGET: Record<MoreKey, (keyof MoreRaw)[]> = {
   calendar: ['calendar'], sameDay: ['routing'], limits: ['ccBcc'], followups: ['plan'], notInterested: ['response'], copies: ['ccBcc', 'response'], objective: ['objective'], shareAssets: ['knowledge'],
+  stopList: ['objective'],
 };
 /** A block's value → the JSON keys it writes, by target field. Pure. */
 export function jsonKeysOf<K extends MoreKey>(k: K, v: ReplierMore[K]): Partial<Record<keyof MoreRaw, Record<string, unknown>>> {
@@ -201,6 +212,7 @@ export function jsonKeysOf<K extends MoreKey>(k: K, v: ReplierMore[K]): Partial<
     };
     case 'objective': return { objective: { goal: x.goal, customGoal: x.customGoal, language: x.language } };
     case 'shareAssets': return { knowledge: { enabled: x } };
+    case 'stopList': return { objective: { dncEnabled: x.enabled, dncSource: x.url, dncColumn: x.column } };
   }
   return {};
 }

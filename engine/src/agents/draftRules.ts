@@ -16,7 +16,8 @@ export function bookingLinks(draft: string, savedLink = ''): string[] {
 }
 
 /** Specific times written in a draft: "Tue, Dec 1 at 2:00 PM", "Wed 10am", "Thursday at 3:30pm ET". */
-const TIME_RE = /\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+(?:[a-z]{3,9}\.?\s+\d{1,2},?\s+|\d{1,2}\/\d{1,2}\s+)?(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)/gi;
+// The client's custom format joins with "@", "at" or "-" ("Wed, 12/2 @ 2:30pm est", replier Calendar Settings, 2026-12-01).
+const TIME_RE = /\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+(?:[a-z]{3,9}\.?\s+\d{1,2},?\s+|\d{1,2}\/\d{1,2},?\s+)?(?:(?:at|@|-|–)\s*)?\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)/gi;
 
 /** How many distinct specific times a draft offers (the calendar's own times count first). Pure. */
 export function timesInDraft(draft: string, offered: string[] = []): number {
@@ -24,7 +25,7 @@ export function timesInDraft(draft: string, offered: string[] = []): number {
   const lower = text.toLowerCase().replace(/\s+/g, ' ');
   const hits = new Set<string>();
   for (const t of offered) {
-    const core = String(t).toLowerCase().replace(/\s+(?:e[sd]t|c[sd]t|m[sd]t|p[sd]t|et|ct|mt|pt|utc|gmt)$/, '').replace(/\s+/g, ' ').trim();
+    const core = String(t).toLowerCase().replace(/\s+(?:e[sd]t|c[sd]t|m[sd]t|p[sd]t|et|ct|mt|pt|utc|gmt|gmt[+-]\d+)$/, '').replace(/\s+/g, ' ').trim();
     if (core && lower.includes(core)) hits.add(core);
   }
   // A calendar time already counted is not counted again from the pattern.
