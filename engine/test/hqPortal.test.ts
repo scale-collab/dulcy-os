@@ -71,7 +71,9 @@ function seed() {
       [rec('EmOld')]: { [EF.leadName]: 'Olga Old', [EF.company]: 'Old Co', [EF.latestReply]: 'Ok', [EF.latestReplyAt]: ago(200), [EF.leadStatus]: 'Interested', [EF.workspace]: '11', [EF.clientHandling]: true },
       [rec('EmBea')]: { [EF.leadName]: 'Bea Bolt', [EF.company]: 'Bolt Client Co', [EF.leadEmail]: 'bea@boltclient.com', [EF.latestReply]: 'Book me in', [EF.latestReplyAt]: ago(4), [EF.leadStatus]: 'Interested', [EF.workspace]: '21', [XF.callBookedAt]: ago(3).slice(0, 10), [RA.draft]: SECRET.draft },
       // Linked to Twenty West but carrying Bolt's EmailBison workspace: nobody's (fail closed).
-      [rec('EmCarl')]: { [EF.leadName]: 'Conflict Carl', [EF.company]: 'Conflict Co', [EF.latestReply]: 'Yes', [EF.latestReplyAt]: ago(2), [EF.leadStatus]: 'Interested', [EF.workspace]: '21', [RA.clients]: [A1], [XF.meetingBookedAt]: ago(2) },
+      [rec('EmCarl')]: { [EF.leadName]: 'Conflict Carl', [EF.company]: 'Conflict Co', [EF.latestReply]: 'Yes', [EF.latestReplyAt]: ago(2), [EF.leadStatus]: 'Interested', [EF.workspace]: '21', [RA.clients]: [A1, B1], [XF.meetingBookedAt]: ago(2) },
+      // One stale Clients Table link (A1) but workspace 21 = Bolt Legal (B1): Bolt Legal's (2026-12-01: the workspace ID decides).
+      [rec('EmStale')]: { [EF.leadName]: 'Stale Link Sam', [EF.company]: 'Stale Co', [EF.latestReply]: 'Sure', [EF.latestReplyAt]: ago(3), [EF.leadStatus]: 'Not Interested', [EF.workspace]: '21', [RA.clients]: [A1] },
     },
   };
 }
@@ -157,6 +159,7 @@ test('slice: Twenty West + (Internal) count as one client; a row pointing at two
   assert.deepEqual(a.group.map((w) => w.id), [A1, A2]);
   assert.deepEqual(a.campaigns.map((c) => c.fields[KF.name]).sort(), ['TW Clinics', 'TW Dentists']);
   assert.ok(!a.emails.some((e) => e.id === rec('EmCarl')) && !slice(src, B1)!.emails.some((e) => e.id === rec('EmCarl')), 'conflict row in neither');
+  assert.ok(!a.emails.some((e) => e.id === rec('EmStale')) && slice(src, B1)!.emails.some((e) => e.id === rec('EmStale')), 'a stale single link: the workspace ID decides');
   assert.ok(!slice(src, B1)!.campaigns.some((c) => c.fields[KF.name] === 'Shared Mystery'));
   assert.equal(slice(src, rec('Nobody')), null);
   assert.deepEqual(buildLeads(src, A1)!.map((l) => l.name), ['Ann Prospect', 'Hank Handed'], 'booked + handed positive, newest first; not DNC, not old, not not-interested, not merely waiting');

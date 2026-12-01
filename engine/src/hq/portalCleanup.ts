@@ -10,15 +10,15 @@
 // read skips such rows). A row whose archive already holds merged data (JSON from the old duplicate cleanup) is not
 // touched (listed as skipped), so that data is never altered. Alex runs it.
 import type { AirtableRecord } from '../providers/airtable.js';
-import { EMAILS, EF, val } from '../agents/emailsFields.js';
+import { EMAILS, EF, RA, val } from '../agents/emailsFields.js';
 import type { HqAirtable } from './decisions.js';
 import {
-  cachedWs, campaignOwnerName, clientSource, dedupeLeads, emailOwnerMarks, groupName, isOwnEmail, owners, PORTAL_HIDDEN, slice, visibleLead,
+  cachedWs, campaignOwnerName, clientSource, dedupeLeads, emailOwnerMarks, trueOwner, groupName, isOwnEmail, owners, PORTAL_HIDDEN, slice, visibleLead,
 } from './portal.js';
 import { groupWorkspaces } from './clients.js';
 import { EX } from './portalFields.js';
 
-export interface CleanupRow { client: string; id: string; kind: 'wrong-client' | 'duplicate' | 'own-person'; lead: string; why: string; keep?: string }
+export interface CleanupRow { client: string; id: string; kind: 'wrong-client' | 'relink' | 'duplicate' | 'own-person'; lead: string; why: string; keep?: string; /** relink: the right client's Workspace IDs record */ to?: string }
 const isActive = (g: AirtableRecord[]) => g.some((w) => val(w.fields.Status) === 'Active');
 const nyDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 
@@ -34,6 +34,15 @@ export function cleanupRowsFor(src: Parameters<typeof slice>[0], clientRec: stri
   for (const r of src.emails) {
     const marks = emailOwnerMarks(r.fields, o);
     if (!marks.includes(me) || marks.every((m) => m === me)) continue;
+    // Its workspace ID decides (2026-12-01): a stale Clients Table link is fixed, not hidden. Listed once (by its owner).
+    const owner = trueOwner(r.fields, o);
+    if (owner !== null) {
+      if (owner !== me) continue;
+      const bisonId = val(r.fields[EF.workspace]);
+      const main = o.groups[owner].find((w) => val(w.fields.ID) === bisonId) ?? o.groups[owner][0];
+      out.push({ client, id: r.id, kind: 'relink', lead: lead(r), why: `its workspace ID ${bisonId} is ${client}'s; the Clients Table link is fixed to ${client}`, to: main.id });
+      continue;
+    }
     const camp = campaignOwnerName(val(r.fields[EF.campaign]));
     const campOther = !!camp && o.byName.has(camp.toLowerCase()) && o.byName.get(camp.toLowerCase()) !== me;
     out.push({ client, id: r.id, kind: 'wrong-client', lead: lead(r), why: campOther ? `its links say ${client}, its campaign is ${camp}'s` : `it is linked to ${client} and to another client` });
@@ -47,7 +56,7 @@ export function cleanupRowsFor(src: Parameters<typeof slice>[0], clientRec: stri
     if (isOwnEmail(em, mine.own) || (mine.own.inboxes?.has(em) && !val(r.fields[EF.leadName]).trim() && !val(r.fields[EF.company]).trim())) out.push({ client, id: r.id, kind: 'own-person', lead: lead(r), why: `${client}'s own person or domain (the portal leaves it out; not changed)` });
   }
   return out;
-  function marks1(r: AirtableRecord) { const m = emailOwnerMarks(r.fields, o); return m.length > 0 && m.every((x) => x === me); }
+  function marks1(r: AirtableRecord) { return trueOwner(r.fields, o) === me; }
 }
 
 /** Every active client (or the one named), its rows to clean, and with apply the PORTAL-HIDDEN marks written. */
@@ -81,6 +90,8 @@ export async function portalLeadsCleanup(at: HqAirtable, opts: { client?: string
     const day = nyDay(opts.now ?? new Date());
     for (const r of rows.filter((x) => x.kind !== 'own-person')) {
       if (marked.includes(r.id)) continue;
+      // A stale Clients Table link: point it at the client its workspace ID names (no hide mark).
+      if (r.kind === 'relink' && r.to) { await at.update(EMAILS, r.id, { [RA.clients]: [r.to] }); marked.push(r.id); continue; }
       const cur = await at.get(EMAILS, r.id, [EX.archive]);
       const old = String(cur?.fields[EX.archive] ?? '').trim();
       if (old.includes(PORTAL_HIDDEN)) { marked.push(r.id); continue; }
@@ -96,14 +107,14 @@ export async function portalLeadsCleanup(at: HqAirtable, opts: { client?: string
 /** The CLI's lines. Pure. */
 export function cleanupText(r: Awaited<ReturnType<typeof portalLeadsCleanup>>, apply: boolean): string[] {
   const lines: string[] = [];
-  const label = { 'wrong-client': 'Wrong client', duplicate: 'Duplicate', 'own-person': "Client's own person" } as const;
-  for (const kind of ['wrong-client', 'duplicate', 'own-person'] as const) {
+  const label = { 'wrong-client': 'Wrong client (hidden)', relink: 'Wrong Clients Table link (fixed)', duplicate: 'Duplicate', 'own-person': "Client's own person" } as const;
+  for (const kind of ['relink', 'wrong-client', 'duplicate', 'own-person'] as const) {
     const list = r.rows.filter((x) => x.kind === kind);
     lines.push(`${label[kind]}: ${list.length}`);
     for (const x of list) lines.push(`  ${x.client} · ${x.id} · ${x.lead} → ${x.why}${r.skipped.includes(x.id) ? ' [skipped: its archive holds merged data]' : ''}`);
   }
   const fix = r.rows.filter((x) => x.kind !== 'own-person').length;
-  lines.push(apply ? `Marked ${r.marked.length} row${r.marked.length === 1 ? '' : 's'} PORTAL-HIDDEN (Duplicate Cleanup Archive); ${r.skipped.length} skipped. Nothing deleted.`
-    : `Would mark ${fix} row${fix === 1 ? '' : 's'} PORTAL-HIDDEN. Nothing was changed. Run again with --apply.`);
+  lines.push(apply ? `Fixed or marked ${r.marked.length} row${r.marked.length === 1 ? '' : 's'} (links fixed; others PORTAL-HIDDEN in Duplicate Cleanup Archive); ${r.skipped.length} skipped. Nothing deleted.`
+    : `Would fix ${r.rows.filter((x) => x.kind === 'relink').length} links and hide ${fix - r.rows.filter((x) => x.kind === 'relink').length} rows. Nothing was changed. Run again with --apply.`);
   return lines;
 }
