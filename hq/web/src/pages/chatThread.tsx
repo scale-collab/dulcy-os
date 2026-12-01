@@ -135,8 +135,8 @@ function ThreadMessage({ m, mine, owner, onReact }: { m: ChatMessage; mine: bool
     <div className="relative flex items-start gap-2 anim-fade hover:z-30 focus-within:z-30">
       <Avatar name={m.author} size="xs" className="mt-0.5" />
       <div className="min-w-0 flex-1">
-        <MessageActions place="inside" onReact={onReact} label={`${m.author}'s message`}>
-          <div className="mb-0.5 flex items-center gap-2 text-xs"><span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span></div>
+        <MessageActions place="inside" onReact={onReact} label={`${m.author}'s message`}
+          head={<div className="mb-0.5 flex items-center gap-2 text-xs"><span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span></div>}>
           <div className="rounded-2xl rounded-tl-md border border-line bg-surface px-3.5 py-2.5 shadow-card"><Markdown text={m.text} small /></div>
         </MessageActions>
         <MessageFiles files={m.files} />

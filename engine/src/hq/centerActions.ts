@@ -148,8 +148,8 @@ export const LIST_ACTIONS: ListDef[] = [
     ready: (l) => (!l.verified ? 'Run Verify first.' : null) },
   // 2026-11-30 (Alex: a client buying a list wants verified phone numbers). leadlist/phones.ts.
   { key: 'phones', action: 'Get Phone Numbers', label: 'Get phone numbers', section: 'verification', kind: 'leadlist.phones',
-    does: 'Looks up a personal (mobile) phone number for each person in the Final tabs with LeadMagic\'s Mobile Finder. Writes Phone + Phone Verified columns into the Final tabs and the contact store. A person already looked up (this list or another) is never paid for again. Engine Message: "Phones found: N of M (X%)".',
-    spends: () => 'LeadMagic credits: 5 per number found (nothing when none is found); the exact count and the most it can cost show before you confirm',
+    does: 'LinkedIn first (2026-11-30): each person with no LinkedIn URL is searched on Google (Serper: "first last company LinkedIn"; the first linkedin.com/in/ result, only when it names them), saved to the contact store and the sheet\'s LinkedIn URL column ("found by search"). Then LeadMagic\'s Mobile Finder looks up a mobile number for everyone with a LinkedIn URL. Writes Phone + Phone Verified columns into the Final tabs and the contact store. A search or lookup already made (this list or another) is never paid for again. Engine Message: "Phones found: N of M (X%)".',
+    spends: () => 'Serper searches (about $0.001 each) for people with no LinkedIn, and LeadMagic credits: 5 per number found (nothing when none is found); the exact counts and the most it can cost show before you confirm',
     preview: (id) => `/campaigns/lists/${id}/phones`,
     ready: (l) => (!l.finalLeads ? 'Run Verify first: phone numbers are looked up for the final contacts.' : null) },
   { key: 'enrich-prompt', action: 'Prepare Enrichment Prompt', label: 'Prepare enrichment prompt', section: 'enrichment', kind: 'leadlist.enrichprompt',

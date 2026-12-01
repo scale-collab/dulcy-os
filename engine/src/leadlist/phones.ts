@@ -15,14 +15,30 @@
 //    list's own contacts (lead_contacts.phone / phone_verified). Engine Message: "Phones found: N of M (X%)".
 //  - Verified = LeadMagic's Mobile Finder returned the number and it is a well-formed phone number (7-15 digits).
 //    No call is placed to test it.
+//  - LinkedIn first (Alex 2026-11-30: "LeadMagic's mobile finder works from the LinkedIn profile"): a person with no
+//    LinkedIn URL is searched on Google through Serper ("<first> <last> <company> LinkedIn", SERPER_API_KEY, about
+//    $0.001 a search); the FIRST linkedin.com/in/ result is taken only when it names the person (first and last name in
+//    its title or profile slug), else none. Found URLs go to the contact store (lead_linkedin: one row per person, so a
+//    search is never paid twice, this list or another) and to the sheet's LinkedIn URL column, with "LinkedIn Source" =
+//    "found by search". No key = no search: those people are skipped and counted. Neither LeadMagic's nor DiscoLike's
+//    client here has a name -> LinkedIn profile finder (checked 2026-11-30: LeadMagic = email finder / validation /
+//    mobile finder / bulk; DiscoLike = company search and contact discovery by company), so Serper is the only one.
+//    Then the Mobile Finder runs for everyone WITH a LinkedIn URL (and the work email); no LinkedIn = no lookup.
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import type { SheetsClient } from '../providers/google.js';
 
 export const PHONE_TABS = ['Final Direct', 'Final Generic'] as const;
 export const PHONE_COLUMNS = ['Phone', 'Phone Verified'] as const;
+export const LINKEDIN_SOURCE = 'found by search';
 
-export interface PhoneCandidate { key: string; email: string; linkedin: string; tab: string }
+export interface PhoneCandidate {
+  key: string; email: string; linkedin: string; tab: string;
+  /** For the LinkedIn search (2026-11-30). */
+  first?: string; last?: string; company?: string;
+  /** The LinkedIn URL came from the search (this run or the contact store), not from the sheet. */
+  liFound?: boolean;
+}
 export interface PhoneAnswer { status: 'found' | 'none'; phone: string; verified: boolean; credits: number }
 
 const low = (v: unknown) => (v === undefined || v === null ? '' : String(v)).trim().toLowerCase();
@@ -46,14 +62,17 @@ export function candidatesFromTabs(tabs: Record<string, string[][]>): PhoneCandi
   for (const tab of PHONE_TABS) {
     const rows = tabs[tab] ?? [];
     const head = (rows[0] ?? []).map((h) => String(h ?? ''));
-    const ei = col(head, 'Email'), fi = col(head, 'First Name'), li = col(head, 'LinkedIn URL');
+    const ei = col(head, 'Email'), fi = col(head, 'First Name'), li = col(head, 'LinkedIn URL'), lni = col(head, 'Last Name');
+    const ci = col(head, 'Company') >= 0 ? col(head, 'Company') : col(head, 'Company Name'), di = col(head, 'Domain');
     for (const r of rows.slice(1)) {
       const email = ei >= 0 ? low(r[ei]) : '', first = fi >= 0 ? String(r[fi] ?? '').trim() : '', linkedin = li >= 0 ? String(r[li] ?? '').trim() : '';
+      const last = lni >= 0 ? String(r[lni] ?? '').trim() : '';
+      const company = (ci >= 0 ? String(r[ci] ?? '').trim() : '') || (di >= 0 ? String(r[di] ?? '').trim() : '') || (email.split('@')[1] ?? '');
       if (!first && !linkedinPath(linkedin)) continue;
       const key = phoneKey(email, linkedin);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      out.push({ key, email: key.startsWith('email:') ? email : '', linkedin: linkedinPath(linkedin) ? linkedin : '', tab });
+      out.push({ key, email: key.startsWith('email:') ? email : '', linkedin: linkedinPath(linkedin) ? linkedin : '', tab, first, last, company });
     }
   }
   return out;
@@ -84,6 +103,82 @@ export function mobileBody(c: PhoneCandidate): { work_email?: string; profile_ur
 }
 /** The receipt call key of one person (record scope: the list). */
 export const mobileCallKey = (key: string) => `mobile:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+
+// ---------- LinkedIn first (2026-11-30) ----------
+/** Letters only, no accents, lower case, as words. Pure. */
+const words = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+/** The Google query for one person: "first last company LinkedIn". Pure. */
+export function linkedinQuery(c: Pick<PhoneCandidate, 'first' | 'last' | 'company'>): string {
+  return [c.first, c.last, c.company, 'LinkedIn'].map((x) => String(x ?? '').trim()).filter(Boolean).join(' ').replace(/\s+/g, ' ');
+}
+/** Whether a search result names the person: every word of the first and last name in the title's name part or in the profile slug. Pure. */
+export function resultNamesPerson(r: { title: string; link: string }, first: string, last: string): boolean {
+  const f = words(first), l = words(last);
+  if (!f.length || !l.length) return false;
+  const titleName = words(String(r.title ?? '').split(/\s[-–—|]\s|\|/)[0] ?? '');
+  const slug = words((linkedinPath(r.link).split('/')[2] ?? '').replace(/-/g, ' '));
+  const has = (hay: string[]) => f.every((w) => hay.includes(w)) && l.every((w) => hay.includes(w));
+  return has(titleName) || has(slug);
+}
+/** The first linkedin.com/in/ result, if it names the person; else ''. Pure. */
+export function pickLinkedin(results: { title: string; link: string }[], first: string, last: string): string {
+  const firstLi = results.find((r) => /^linkedin\.com\/in\//.test(linkedinPath(r.link)));
+  if (!firstLi || !resultNamesPerson(firstLi, first, last)) return '';
+  return `https://www.${linkedinPath(firstLi.link)}`;
+}
+/** The receipt call key of one search (record scope: the list). */
+export const searchCallKey = (key: string) => `li-search:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+export interface LinkedinAnswer { status: 'found' | 'none'; linkedin: string }
+export async function savedLinkedins(db: Db, keys: string[]): Promise<Map<string, LinkedinAnswer>> {
+  if (!keys.length) return new Map();
+  const r = await db.query(`SELECT contact_key, linkedin, status FROM lead_linkedin WHERE contact_key = ANY($1::text[])`, [keys]);
+  return new Map(r.rows.map((x) => [String(x.contact_key), { status: x.status, linkedin: String(x.linkedin) } as LinkedinAnswer]));
+}
+export async function saveLinkedin(db: Db, listId: string, c: PhoneCandidate, query: string, a: LinkedinAnswer): Promise<void> {
+  await db.query(
+    `INSERT INTO lead_linkedin (contact_key, email, first_name, last_name, company, query, linkedin, status, source, first_list) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'serper',$9)
+     ON CONFLICT (contact_key) DO NOTHING`,
+    [c.key, c.email, c.first ?? '', c.last ?? '', c.company ?? '', query.slice(0, 300), a.linkedin, a.status, listId]);
+}
+/**
+ * Who gets what (pure): `known` = already looked up for a phone (reused free); the others with a LinkedIn URL (the
+ * sheet, or found by an earlier search: liStore) get a phone lookup; without one: searched when search is on, there is
+ * a first and last name and no earlier search; else skipped (counted).
+ */
+export function planPhones(cands: PhoneCandidate[], known: Map<string, PhoneAnswer>, liStore: Map<string, LinkedinAnswer>, searchOn: boolean) {
+  const all: PhoneCandidate[] = cands.map((c) => {
+    if (c.linkedin) return c;
+    const s = liStore.get(c.key);
+    return s?.status === 'found' && s.linkedin ? { ...c, linkedin: s.linkedin, liFound: true } : c;
+  });
+  const open = all.filter((c) => !known.has(c.key));
+  const noLi = open.filter((c) => !c.linkedin);
+  const searchable = noLi.filter((c) => !liStore.has(c.key) && c.first && c.last);
+  return {
+    all, haveLinkedIn: all.filter((c) => c.linkedin).length,
+    lookUp: open.filter((c) => c.linkedin), toSearch: searchOn ? searchable : [], noKey: searchOn ? 0 : searchable.length,
+    searchedNone: noLi.filter((c) => liStore.get(c.key)?.status === 'none').length,
+    noName: noLi.filter((c) => !liStore.has(c.key) && !(c.first && c.last)).length,
+  };
+}
+/** A tab with the found LinkedIn URLs filled in (only where the cell was empty) and "LinkedIn Source" = found by search. Pure. */
+export function withLinkedinColumns(rows: string[][], found: Map<string, string>): string[][] {
+  if (!rows.length || !found.size) return rows;
+  const head = [...rows[0].map((h) => String(h ?? ''))];
+  const ei = col(head, 'Email');
+  let li = col(head, 'LinkedIn URL'), si = col(head, 'LinkedIn Source');
+  if (li < 0) { head.push('LinkedIn URL'); li = head.length - 1; }
+  if (si < 0) { head.push('LinkedIn Source'); si = head.length - 1; }
+  return [head, ...rows.slice(1).map((r) => {
+    const row = [...r.map((v) => String(v ?? ''))];
+    while (row.length < head.length) row.push('');
+    if (!linkedinPath(row[li])) {
+      const url = found.get(phoneKey(ei >= 0 ? row[ei] : '', ''));
+      if (url) { row[li] = url; row[si] = LINKEDIN_SOURCE; }
+    }
+    return row;
+  })];
+}
 
 // ---------- the contact store ----------
 export async function savedPhones(db: Db, keys: string[]): Promise<Map<string, PhoneAnswer>> {
@@ -131,13 +226,13 @@ export function withPhoneColumns(rows: string[][], answers: Map<string, PhoneAns
     return row;
   })];
 }
-export async function writePhoneColumns(sheets: Sheets, sheetId: string, answers: Map<string, PhoneAnswer>): Promise<Record<string, number>> {
+export async function writePhoneColumns(sheets: Sheets, sheetId: string, answers: Map<string, PhoneAnswer>, linkedins: Map<string, string> = new Map()): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const tab of PHONE_TABS) {
     let rows: string[][];
     try { rows = await sheets.tab(sheetId, tab); } catch { continue; }
     if (!rows.length) continue;
-    const next = withPhoneColumns(rows, answers);
+    const next = withPhoneColumns(withLinkedinColumns(rows, linkedins), answers);
     await sheets.clearTab(sheetId, tab);
     await sheets.writeRows(sheetId, tab, 1, next);
     out[tab] = next.length - 1;
@@ -146,21 +241,46 @@ export async function writePhoneColumns(sheets: Sheets, sheetId: string, answers
 }
 
 // ---------- preview and the message ----------
-export interface PhonePreview { sheetId: string; contacts: number; known: number; knownWithPhone: number; toLookUp: number; perNumber: number; maxCredits: number; text: string }
+export interface PhonePreview {
+  sheetId: string; contacts: number; known: number; knownWithPhone: number;
+  /** Leads with a LinkedIn URL already (the sheet, or found by an earlier search). */
+  haveLinkedIn: number;
+  /** Leads to search for a LinkedIn profile now, and what it costs (US$, Serper); searchOn = SERPER_API_KEY is set. */
+  toSearch: number; searchCost: number; searchOn: boolean;
+  /** Left out: no LinkedIn and no SERPER_API_KEY / no first + last name / searched before with none found. */
+  skippedNoKey: number; skippedNoName: number; searchedNone: number;
+  /** Phone lookups at most (everyone with a LinkedIn URL not looked up before + everyone searched now), and the most it can cost. */
+  toLookUp: number; perNumber: number; maxCredits: number; text: string;
+}
+/** "$0.08", "$0.001", "$1.25". Pure. */
+export const usd = (x: number) => `$${x >= 1 ? x.toFixed(2) : String(Math.round(x * 1000) / 1000)}`;
 export function previewText(p: Omit<PhonePreview, 'text' | 'sheetId'>): string {
   if (!p.contacts) return 'No people in the Final tabs yet (run Verify first).';
   const n = (x: number) => x.toLocaleString('en-US');
-  return `${n(p.contacts)} people in the Final tabs. ${n(p.toLookUp)} to look up with LeadMagic: at most ${n(p.maxCredits)} credits (${p.perNumber} per number found; nothing when none is found).`
-    + (p.known ? ` ${n(p.known)} already looked up before (${n(p.knownWithPhone)} with a number): free.` : '');
+  const parts = [`${n(p.contacts)} leads in the Final tabs; ${n(p.haveLinkedIn)} already have LinkedIn.`];
+  if (p.toSearch) parts.push(`${n(p.toSearch)} will be searched for a LinkedIn profile (Serper, about ${usd(p.searchCost)}).`);
+  if (p.skippedNoKey) parts.push(`${n(p.skippedNoKey)} without LinkedIn are skipped: SERPER_API_KEY is not set on the server.`);
+  if (p.skippedNoName) parts.push(`${n(p.skippedNoName)} without LinkedIn have no first and last name to search: skipped.`);
+  if (p.searchedNone) parts.push(`${n(p.searchedNone)} were searched before with no profile found: skipped (never paid twice).`);
+  parts.push(`Phone lookups: at most ${n(p.toLookUp)} with LeadMagic, at most ${n(p.maxCredits)} credits (${p.perNumber} per number found; nothing when none is found).`);
+  if (p.known) parts.push(`${n(p.known)} already looked up before (${n(p.knownWithPhone)} with a number): free.`);
+  return parts.join(' ');
 }
-/** Free: who would be looked up and the most it can cost. */
-export async function phonePreview(db: Db, sheets: Pick<SheetsClient, 'tab'>, listId: string, perNumber: number): Promise<PhonePreview | { error: string }> {
+/** Free: who would be searched and looked up, and the most it can cost. */
+export async function phonePreview(db: Db, sheets: Pick<SheetsClient, 'tab'>, listId: string, perNumber: number, search: { on: boolean; costPerSearch: number } = { on: false, costPerSearch: 0.001 }): Promise<PhonePreview | { error: string }> {
   const s = (await db.query(`SELECT sheet_id FROM lead_list_sheets WHERE list_id=$1 AND kind='companies'`, [listId])).rows[0];
   if (!s) return { error: 'This list has no engine sheet yet: run Expand Companies, Find Contacts and Verify first.' };
   const cands = candidatesFromTabs(await readFinalTabs(sheets, String(s.sheet_id)));
   const known = await savedPhones(db, cands.map((c) => c.key));
-  const toLookUp = cands.length - known.size;
-  const p = { contacts: cands.length, known: known.size, knownWithPhone: [...known.values()].filter((a) => a.status === 'found').length, toLookUp, perNumber, maxCredits: toLookUp * perNumber };
+  const liStore = await savedLinkedins(db, cands.filter((c) => !c.linkedin).map((c) => c.key));
+  const plan = planPhones(cands, known, liStore, search.on);
+  const toLookUp = plan.lookUp.length + plan.toSearch.length;
+  const p = {
+    contacts: cands.length, known: known.size, knownWithPhone: [...known.values()].filter((a) => a.status === 'found').length,
+    haveLinkedIn: plan.haveLinkedIn, toSearch: plan.toSearch.length, searchCost: Math.round(plan.toSearch.length * search.costPerSearch * 1000) / 1000, searchOn: search.on,
+    skippedNoKey: plan.noKey, skippedNoName: plan.noName, searchedNone: plan.searchedNone,
+    toLookUp, perNumber, maxCredits: toLookUp * perNumber,
+  };
   return { sheetId: String(s.sheet_id), ...p, text: previewText(p) };
 }
 /** "Phones found: N of M (X%)". Pure. */

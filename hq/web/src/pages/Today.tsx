@@ -11,6 +11,7 @@ import {
 } from '../ui';
 import { ReportList } from './Reports';
 import { NeedFace, whoLabel } from './Needs';
+import { ProjectTasks } from './ProjectTasks';
 import { ContentCard } from './Content';
 import { FixItButton } from '../fixIt';
 import { dayAndDate, greeting } from '../dates';
@@ -117,7 +118,8 @@ export default function Today({ user }: { user: User }) {
               ? <DoNow items={needs.top} counts={needs.counts} piles={d.decisions} errors={needs.errors} more={pending.has('needs') && owner} />
               : <SectionLoading what="your to-do" lines={4} />}
           </Block>
-          {/* Your Airtable PM tasks are part of the to-do above (2026-11-30: one list, never twice). */}
+          {/* Project tasks (Alex 2026-11-30: "Where did the project management tasks go?"): your Airtable PM tasks under Do now. */}
+          <ProjectTasks date={new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })} skip={needs?.top.map((n) => n.title) ?? []} />
           <Block icon="megaphone" tone="accent" title="Campaigns" sub={d.campaigns ? `${d.campaigns.live} live, grouped by how they are doing` : 'How the live campaigns are doing'}>
             {pending.has('campaigns') ? <SectionLoading what="the campaigns" lines={3} /> : <CampaignsBlock c={d.campaigns ?? null} />}
           </Block>

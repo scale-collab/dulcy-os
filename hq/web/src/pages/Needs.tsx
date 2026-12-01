@@ -5,17 +5,19 @@
 // Day switcher (Alex 2026-11-25): Yesterday = what got handled; Today = the to-do; Tomorrow = back
 // from "Not now" + due tomorrow. Phone: one column, the action full width at the bottom of each card.
 // 2026-11-30 (Alex's live test): the tabs are centered, with ‹ › to go back or ahead any number of days (#/needs/2026-11-28);
-// the person's Airtable PM tasks are part of this one list (never a second block, never twice), with Done, Not now
-// (moves the due date in Airtable) and Not mine (an agent alert: Done in Airtable with a note).
+// 2026-11-30 (Alex): the Airtable PM tasks are their own "Project tasks" section again, under the to-do items, for the
+// selected day (ProjectTasks.tsx; never twice). The date under the tabs opens a mini calendar to jump to any day.
 import { useCallback, useEffect, useState } from 'react';
-import { api, viewingAsMember, viewingAsWho, type Need, type NeedCounts, type NeedDay, type NeedLink, type PmInfo, type TodoItem, type User } from '../api';
+import { api, viewingAsMember, viewingAsWho, type Need, type NeedCounts, type NeedDay, type NeedLink, type TodoItem, type User } from '../api';
 import { slashDate } from '../dates';
 import { FixItButton } from '../fixIt';
 import { Avatar, Button, cx, Empty, ErrorBox, ExtLink, go, Icon, IconButton, Label, Markdown, PageSkeleton, PageTitle, Pill, setCount, showToast, timeAgo, useRoute } from '../ui';
 import { useLive } from '../live';
 import { DeployDetails } from '../deploy';
+import { ProjectTasks } from './ProjectTasks';
+import { DatePicker } from './datePicker';
 
-interface NeedsData { day?: NeedDay | 'date'; date?: string; items: TodoItem[]; counts: NeedCounts; errors: string[]; pm?: PmInfo; asked?: string }
+interface NeedsData { day?: NeedDay | 'date'; date?: string; items: TodoItem[]; counts: NeedCounts; errors: string[]; asked?: string }
 const DAYS: NeedDay[] = ['yesterday', 'today', 'tomorrow'];
 const isYmd = (x: string | undefined): x is string => !!x && /^\d{4}-\d{2}-\d{2}$/.test(x);
 /** How far the arrows go (the server reads 60 days back and ahead). */
@@ -60,13 +62,13 @@ function DaySwitch({ date, onPick }: { date: string; onPick: (ymd: string) => vo
         </div>
         <button aria-label="Next day" title="Next day" disabled={off >= RANGE} onClick={() => onPick(shift(date, 1))} className={arrow}><Icon name="chevronRight" size={18} /></button>
       </div>
-      {Math.abs(off) > 1 && (
-        <div className="flex items-center gap-2 text-sm">
-          <span className="rounded-full border border-line-strong bg-surface px-3 py-1 font-semibold text-fg shadow-card">{weekday(date)} {dateLabel(date)}</span>
-          <span className="text-muted">{off < 0 ? `${-off} days ago` : `in ${off} days`}</span>
-          <button onClick={() => onPick(today)} className="min-h-8 rounded-lg px-2 font-medium text-accent-ink hover:bg-hover">Back to today</button>
-        </div>
-      )}
+      {/* The date is a button (Alex 2026-11-30): a mini calendar to jump to any day (phone: a sheet from the bottom). */}
+      <div className="flex flex-wrap items-center justify-center gap-2 text-sm">
+        <DatePicker value={date} today={today} min={shift(today, -RANGE)} max={shift(today, RANGE)} onPick={onPick}
+          label={`${weekday(date)} ${dateLabel(date)}`} />
+        {Math.abs(off) > 1 && <span className="text-muted">{off < 0 ? `${-off} days ago` : `in ${off} days`}</span>}
+        {off !== 0 && <button onClick={() => onPick(today)} className="min-h-8 rounded-lg px-2 font-medium text-accent-ink hover:bg-hover">Back to today</button>}
+      </div>
     </div>
   );
 }
@@ -121,13 +123,6 @@ export default function Needs({ user }: { user: User }) {
     setGone((g) => [...g, n.key]);
     const [kind, id] = n.key.split(':');
     try {
-      if (n.kind === 'pmtask' && n.pm) {
-        // An Airtable PM task (all its copies): Done, Not now (moves its due date) or Not mine (Done with a note).
-        const step = what === 'done' ? 'done' : what === 'notmine' ? 'notmine' : 'snooze';
-        for (const rec of n.pm.ids) await api(`/my-tasks/${rec}/${step}`, { body: what === 'monday' ? { until: 'monday' } : {} });
-        showToast({ text: what === 'done' ? 'Done in Airtable' : what === 'notmine' ? 'Closed in Airtable as not yours' : `Moved to ${what === 'monday' ? 'Monday' : 'tomorrow'} in Airtable` });
-        return;
-      }
       const path = kind === 'ask' ? `/asks/${id}/${what === 'done' ? 'done' : 'snooze'}` : `/needs/issue/${id}/snooze`;
       await api(path, { body: what === 'done' ? {} : { until: what } });
     } catch (e) { setGone((g) => g.filter((x) => x !== n.key)); setError((e as Error).message); }
@@ -176,7 +171,7 @@ export default function Needs({ user }: { user: User }) {
             <Group title={d.day === 'tomorrow' ? 'Back tomorrow' : `Back on ${dateLabel(d.date)}`} dot="bg-dot-idle" items={later} empty="Nothing comes back that day." onAct={act} />
           </div>
         )}
-        <PmFoot pm={d.pm} />
+        <ProjectTasks date={date} skip={items.map((i) => i.title)} className="mx-auto mt-8 max-w-3xl" />
       </div>
     );
   }
@@ -198,30 +193,13 @@ export default function Needs({ user }: { user: User }) {
           {items.map((n, i) => <li key={n.key}><TodoCard n={n} pos={i + 1} onAct={act} owner={user.role === 'owner'} /></li>)}
         </ol>
       )}
-      <PmFoot pm={d.pm} className="mx-auto max-w-3xl" />
+      {/* Project tasks (Alex 2026-11-30): the Airtable PM tasks, a section of their own under the to-do. */}
+      <ProjectTasks date={date} skip={items.map((i) => i.title)} className="mx-auto mt-8 max-w-3xl" />
     </div>
   );
 }
 
-type Act = 'done' | 'tomorrow' | 'monday' | 'notmine';
-/** One line under the list: the Airtable tasks it leaves out, and the alerts that moved to the agents' pages. */
-function PmFoot({ pm, className }: { pm?: PmInfo; className?: string }) {
-  if (!pm?.matched) return null;
-  const agents = Object.entries(pm.byAgent).sort((a, b) => b[1] - a[1]);
-  return (
-    <div className={cx('mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs text-muted', className)}>
-      <span>Your Airtable tasks are in this list{pm.hidden ? ` (${pm.hidden} later or old not shown)` : ''}.</span>
-      {pm.alerts > 0 && (
-        <span>
-          {pm.alerts} alert{pm.alerts === 1 ? '' : 's'} moved to the agents:{' '}
-          {agents.map(([a, k], i) => <span key={a}>{i ? ', ' : ''}<button onClick={() => go(`agents/${a}`)} className="font-medium text-accent-ink hover:underline">{a} {k}</button></span>)}
-        </span>
-      )}
-      <ExtLink href={pm.airtableUrl}>All tasks in Airtable ↗</ExtLink>
-    </div>
-  );
-}
-
+type Act = 'done' | 'tomorrow' | 'monday';
 const TRAILING = new Set(['arrowRight', 'external']);
 /** Secondary buttons: outlined on the phone (so they read as buttons without icons), plain on a computer. */
 const SECONDARY = 'border border-line sm:border-transparent';
@@ -309,7 +287,6 @@ function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (
               {second && <Button tone="ghost" compact className={SECONDARY} icon={isExternal(second.href) ? 'external' : 'arrowRight'} onClick={() => follow(second)}>{second.label}</Button>}
               {n.canSnooze && <Button tone="ghost" compact className={SECONDARY} icon="clock" onClick={() => setSnoozing(true)}>Not now</Button>}
               {n.canDone && !primaryIsDone && <Button tone="ghost" compact className={SECONDARY} icon="check" onClick={() => onAct(n, 'done')}>Done</Button>}
-              {n.kind === 'pmtask' && <Button tone="ghost" compact className={SECONDARY} icon="x" onClick={() => onAct(n, 'notmine')}>Not mine</Button>}
             </div>
           )}
           {primary && (

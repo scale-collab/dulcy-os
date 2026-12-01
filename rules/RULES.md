@@ -494,10 +494,16 @@ Format: `- [date] rule. (why / source)`
 ## HQ numbers are real, one list, alerts to the agents, realistic estimates (Alex, 2026-11-30)
 - **One number, one rule:** a meeting is counted by HQ's one booking rule everywhere (Meeting Booked At, else Date of Call Booked, else the last reply on a WON / booked row), so a top number always equals its breakdown. Reply speed comes from EmailBison's own message times, not only HQ's send log. A number no source has says UNKNOWN with the reason in one line. Why: Alex: "that's so not true… is this real or not filtered in properly?"
 - **Fast pages:** heavy numbers are precomputed in the background into Postgres and served from there; any slow page shows a centered loading bar with real progress (parts or calls loaded), never a guessed percentage. Airtable stays the source of truth.
-- **One to-do list:** a person's Airtable PM tasks are items of the To-do list, never a second block and never twice. Alert tasks n8n / Airtable automations make (60% review, bounce, reply rate, new campaign, replenishment, warm-up) belong to the agent (Atlas / Echo) and show on the agent's page, not in Alex's list; "Not mine" / "Remove" = Done in Airtable with a note.
+- **One to-do list:** ~~a person's Airtable PM tasks are items of the To-do list, never a second block~~ (replaced 2026-11-30 late, below) and never twice. Alert tasks n8n / Airtable automations make (60% review, bounce, reply rate, new campaign, replenishment, warm-up) belong to the agent (Atlas / Echo) and show on the agent's page, not in Alex's list; "Not mine" / "Remove" = Done in Airtable with a note.
 - **Estimates are work time:** an agent task's estimate is the hands-on time for its kind (a new campaign ≈ 2 hours of work), not the calendar time its history measured while waiting; only inbox ramps and rests use calendar time. Why: Alex: '"New campaign for Twenty West: usually 3 days" is wrong; a campaign is a couple of hours of work.'
 
 ## Each agent has one job; no overlap (Alex, 2026-11-30)
 - Atlas = client success (campaigns, client health). Sales items (signed agreements, deals, Close) are Cole's, never Atlas's.
 - Atlas's take on a card = WHY he thinks it will work and what success he expects (with the reason), not a repeat of the numbers below it.
 
+## Project tasks: their own section under the to-do (Alex, 2026-11-30 late)
+- **Rule:** the person's Airtable PM tasks show as a clearly visible **Project tasks** section BELOW the to-do items, on To-do (for the selected day) and on Today: overdue, due that day, this week, with Done / Not now / Not mine. Never twice: a task that says the same as a to-do item or an open ask is left out. Only automation alerts (bounce, reply rate, new campaign, 60% review, replenish, warm-up, campaign failed) fold into one line; every other task assigned to the person is listed. Replaces "PM tasks are items of the To-do list, never a second block" (same day).
+- **Why:** Alex: "Where did the tasks go underneath here? Never said to remove that. Where did the project management tasks go?"
+## Meeting times in the prospect's time zone (Alex, 2026-11-30 late)
+- **Rule:** Echo writes offered meeting times in the prospect's time zone, labelled ("Wed 12/2 at 11am PT"). The zone comes from what we have on the lead (EmailBison custom variables, state / city / location, company location, US phone area code); unknown = the client's zone. Booking always uses the client's calendar and office hours.
+- **Why:** Alex: a prospect in California gets Pacific times, not "3 or 6 pm Eastern".

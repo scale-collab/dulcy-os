@@ -114,6 +114,11 @@ export function createBisonClient(o: BisonOptions) {
       const r = await call('GET', `/api/replies/${replyId}/conversation-thread`);
       return { current_reply: r?.data?.current_reply ?? null, newer_messages: r?.data?.newer_messages ?? [], older_messages: r?.data?.older_messages ?? [] };
     },
+    /** Free: one lead by its email (custom_variables [{name, value}] and its fields), or null when EmailBison has none. */
+    async leadByEmail(email: string): Promise<Record<string, any> | null> {
+      try { const r = await call('GET', `/api/leads/${encodeURIComponent(email.trim().toLowerCase())}`); return (r?.data && typeof r.data === 'object' ? r.data : r) ?? null; }
+      catch (e) { if (e instanceof PermanentError && /HTTP 404\b/.test(e.message)) return null; throw e; }
+    },
     async senderEmail(id: number): Promise<{ id: number; email: string }> {
       const r = await call('GET', `/api/sender-emails/${id}`);
       return { id: Number(r?.data?.id ?? 0), email: String(r?.data?.email ?? r?.data?.email_address ?? '').toLowerCase() };

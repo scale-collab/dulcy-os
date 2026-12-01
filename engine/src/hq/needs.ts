@@ -38,7 +38,6 @@ import { DECISIONS, DF } from '../decisions/fields.js';
 import { ISSUES, IF } from '../agents/riley.js';
 import { val } from '../agents/emailsFields.js';
 import type { DeployView } from './deployNeeded.js';
-import { groupTask, isAgentAlert, isOwnTask, openTaskRows, portalUsers, viewerIds, TASKS_URL, type GroupedTask, type MyTask } from './myTasks.js';
 
 export type NeedGroup = 'now' | 'later';
 /**
@@ -46,7 +45,7 @@ export type NeedGroup = 'now' | 'later';
  * checkin = talk to an agent (failed runs, late or stuck tasks); task = an agent's task waiting on
  * Alex with no Decision behind it; handled = done or decided (Yesterday).
  */
-export type NeedKind = 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'pmtask';
+export type NeedKind = 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy';
 export type NeedDay = 'yesterday' | 'today' | 'tomorrow';
 export const isNeedDay = (x: unknown): x is NeedDay => x === 'yesterday' || x === 'today' || x === 'tomorrow';
 export interface NeedLink { label: string; href: string }
@@ -80,11 +79,6 @@ export interface NeedItem {
   when?: string;
   /** Deploy needed (owner only): what is merged on GitHub main and not running yet, and the command to copy. */
   deploy?: DeployView;
-  /**
-   * An Airtable PM task (Tasks table) of this person (2026-11-30: "the Tasks-due block and the to-do list are ONE list").
-   * ids = its copies (same name and due date), closed or moved together. notMine = it reads like an agent alert.
-   */
-  pm?: { ids: string[]; due: string; client: string; copies: number; notMine: boolean };
 }
 export interface RileyIssue { id: string; title: string; why: string; fix: string; decision: string; seen: string }
 
@@ -414,65 +408,6 @@ function taskItem(t: AgentTask): NeedItem {
   };
 }
 
-// ---------- Airtable PM tasks in the same list (Alex 2026-11-30: "the Tasks-due block and the to-do list are ONE
-// list: the same item never appears twice") ----------
-const titleKey = (t: string) => String(t ?? '').toLowerCase().replace(/[\s\u00a0]+/g, ' ').replace(/[^a-z0-9 ]/g, '').trim();
-const slashDay = (ymd: string) => `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}`;
-/**
- * This person's own PM tasks as to-do items: on today, overdue + today + the next 7 days (not old ones); on a later
- * day, the ones due that day. Agent alerts are not here (they are on the agent's page). Copies of one task (same name
- * and due date) are one item. Pure.
- */
-export function pmNeedItems(tasks: MyTask[], day: string, now = new Date()): NeedItem[] {
-  const today = nyDate(now);
-  const g: GroupedTask[] = tasks.map((t) => groupTask(t, now)).filter((t) => isOwnTask(t) && !isAgentAlert(t));
-  const pick = day === today ? g.filter((t) => !t.old && (t.group === 'overdue' || t.group === 'today' || t.group === 'week')) : g.filter((t) => t.due === day);
-  const groups = new Map<string, GroupedTask[]>();
-  for (const t of pick) { const k = `${titleKey(t.name)}|${t.due}`; groups.set(k, [...(groups.get(k) ?? []), t]); }
-  const out: NeedItem[] = [];
-  for (const ts of groups.values()) {
-    const t = ts[0];
-    const late = t.group === 'overdue', dueToday = t.due === today;
-    const when = !t.due ? 'No due date' : late ? `Overdue ${t.daysLate} d (due ${slashDay(t.due)})` : dueToday ? 'Due today' : `Due ${slashDay(t.due)}`;
-    out.push({
-      key: `pm:${t.id}`, kind: 'pmtask', group: day === today ? (late || dueToday ? 'now' : 'later') : 'now', agent: 'Tasks', icon: 'check',
-      title: t.name, todo: 'Do it, then press Done (it is ticked in Airtable).',
-      why: [when, t.client, t.money ? 'Ledger reminds you' : '', ts.length > 1 ? `in Airtable ${ts.length} times` : ''].filter(Boolean).join(' · '),
-      steps: t.notes ? t.notes.slice(0, 1000) : '', action: null, link: null, canDone: true, canSnooze: true,
-      at: t.touched || '', rank: late || dueToday ? RANK.ask : RANK.ask + 1, money: t.money, clientFacing: !!t.client,
-      ...(day !== today ? { outcome: `Due ${slashDay(day)}`, when: `${day}T13:00:00.000Z` } : {}),
-      pm: { ids: ts.map((x) => x.id), due: t.due, client: t.client, copies: ts.length, notMine: false },
-    });
-  }
-  return out;
-}
-/** Drop a PM item that says the same as another item on the list (an ask with the same title). Pure. */
-export function withoutTwice(items: NeedItem[]): NeedItem[] {
-  const others = new Set(items.filter((i) => i.kind !== 'pmtask').map((i) => titleKey(i.title)));
-  const seen = new Set<string>();
-  return items.filter((i) => {
-    if (i.kind !== 'pmtask') return true;
-    const k = titleKey(i.title);
-    if (others.has(k) || seen.has(`${k}|${i.pm?.due ?? ''}`)) return false;
-    seen.add(`${k}|${i.pm?.due ?? ''}`);
-    return true;
-  });
-}
-/** What the PM part of the list leaves out (one line under it): later / old tasks, and the alerts on the agents' pages. */
-export interface PmInfo { matched: boolean; hidden: number; alerts: number; byAgent: Record<string, number>; airtableUrl: string }
-export async function loadPm(at: Pick<HqAirtable, 'list'>, user: Pick<HqUser, 'email' | 'name' | 'role'>): Promise<{ mine: MyTask[]; info: PmInfo }> {
-  const [all, people] = await Promise.all([openTaskRows(at), portalUsers(at)]);
-  const ids = viewerIds(user, people);
-  const mine = all.filter((t) => t.assignees.some((a) => ids.includes(a)));
-  const now = new Date();
-  const g = mine.map((t) => groupTask(t, now));
-  const alerts = g.filter(isAgentAlert);
-  const byAgent: Record<string, number> = {};
-  for (const t of alerts) byAgent[t.agent] = (byAgent[t.agent] ?? 0) + 1;
-  const hidden = g.filter((t) => isOwnTask(t) && !isAgentAlert(t) && (t.old || t.group === 'later')).length;
-  return { mine, info: { matched: ids.length > 0, hidden, alerts: alerts.length, byAgent, airtableUrl: TASKS_URL } };
-}
-
 // ---------- Yesterday and Tomorrow ----------
 export interface DecidedCard { id: string; pile: Pile; agent: string; title: string; status: string; decidedAt: string; decidedBy: string }
 export interface FixedIssue { id: string; title: string; at: string }
@@ -596,12 +531,12 @@ export async function manualIssues(at: Pick<HqAirtable, 'list'>): Promise<RileyI
 /** Read every source and build the list. A source that fails is named in `errors`; the rest still shows. */
 /** Optional readers for the founder items (the server passes them; tests leave them out). */
 export interface NeedExtras { calls?: () => Promise<CallToday[]>; clients?: () => Promise<ClientRisk[]>; deploy?: () => Promise<DeployView | null> }
-export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; issues?: RileyIssue[]; extras?: NeedExtras; /** false = leave the PM tasks out (Today's quick first paint). */ pm?: boolean } = {}): Promise<{ items: NeedItem[]; errors: string[]; pm?: PmInfo }> {
+export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; issues?: RileyIssue[]; extras?: NeedExtras; /** Ignored (2026-11-30: the PM tasks are their own section, /project-tasks). */ pm?: boolean } = {}): Promise<{ items: NeedItem[]; errors: string[] }> {
   const owner = user.role === 'owner';
   const errors: string[] = [];
   const soft = <T>(what: string, p: Promise<T>, fallback: T) => p.catch(() => { errors.push(what); return fallback; });
-  // The person's own Airtable PM tasks join the same list (2026-11-30), read alongside the rest.
-  const pmP = at && pre.pm !== false ? soft('Your Airtable tasks', loadPm(at, user), null) : Promise.resolve(null);
+  // The person's Airtable PM tasks are NOT items here (Alex 2026-11-30): they are the "Project tasks" section below the
+  // list, read per viewer by GET /project-tasks (projectTasks.ts), which leaves out a task already shown here.
   const noAt = !at;
   if (noAt) errors.push('Airtable is not connected on this server, so decisions and Riley\'s fixes are not shown');
   // The founder items start with the rest (2026-11-29: they waited for the first reads to finish, one after the other).
@@ -626,10 +561,7 @@ export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser
   const portalAsks = owner ? await soft('Client portal requests', openPortalAsks(db, at), [] as PortalAsk[]) : [];
   const failed: FailedRuns[] = [...health].map(([agent, h]) => ({ agent, fails: h.openFails }));
   const items = aggregateNeeds({ owner, decisions, issues, signups, portalAsks, asks, quiet, tasks, failed, moneyReports, calls, clients, deploy });
-  const pm = await pmP;
-  if (!pm) return { items, errors };
-  const now = new Date();
-  return { items: rankNeeds(withoutTwice([...items, ...pmNeedItems(pm.mine, nyDate(now), now)]), now.getTime()), errors, pm: pm.info };
+  return { items, errors };
 }
 
 /** Ledger's urgent reports from the last 3 days (owner only: the caller checks). */
@@ -655,7 +587,7 @@ export async function fixedIssues(at: Pick<HqAirtable, 'list'>, days = 3): Promi
     .filter((i) => i.at);
 }
 
-export interface NeedsDay { day: NeedDay | 'date'; date: string; items: NeedItem[]; counts: ReturnType<typeof needCounts>; errors: string[]; pm?: PmInfo }
+export interface NeedsDay { day: NeedDay | 'date'; date: string; items: NeedItem[]; counts: ReturnType<typeof needCounts>; errors: string[] }
 export const isYmd = (x: unknown): x is string => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && Number.isFinite(Date.parse(`${x}T12:00:00Z`));
 /** How far back or ahead the day arrows go (Alex 2026-11-30: "any number of days"; the reads are bounded). */
 export const DAY_RANGE = { back: 60, ahead: 60 } as const;
@@ -668,7 +600,7 @@ export async function loadNeedsDay(db: Db, at: HqAirtable | undefined, user: HqU
   const today = nyDate(now);
   const date = isYmd(day) ? day : addDays(today, day === 'yesterday' ? -1 : day === 'tomorrow' ? 1 : 0);
   const label: NeedsDay['day'] = date === today ? 'today' : date === addDays(today, -1) ? 'yesterday' : date === addDays(today, 1) ? 'tomorrow' : 'date';
-  if (date === today) { const n = await loadNeeds(db, at, user, { extras }); return { day: label, date, items: n.items, counts: needCounts(n.items), errors: n.errors, ...(n.pm ? { pm: n.pm } : {}) }; }
+  if (date === today) { const n = await loadNeeds(db, at, user, { extras }); return { day: label, date, items: n.items, counts: needCounts(n.items), errors: n.errors }; }
   const owner = user.role === 'owner';
   const errors: string[] = [];
   const soft = <T>(what: string, p: Promise<T>, fallback: T) => p.catch(() => { errors.push(what); return fallback; });
@@ -676,7 +608,7 @@ export async function loadNeedsDay(db: Db, at: HqAirtable | undefined, user: HqU
   const y = date < today;
   // Days back from today the reads must cover (3 at least, as before).
   const back = y ? Math.max(3, Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86_400_000) + 1) : 3;
-  const [decided, fixed, issues, asks, tasks, events, quiet, pm] = await Promise.all([
+  const [decided, fixed, issues, asks, tasks, events, quiet] = await Promise.all([
     y && at ? soft('Decisions (Airtable)', decidedDecisions(at, back), []) : Promise.resolve([] as DecidedCard[]),
     y && owner && at ? soft("Riley's fixes (Airtable)", fixedIssues(at, back), []) : Promise.resolve([] as FixedIssue[]),
     !y && owner && at ? soft("Riley's issues (Airtable)", manualIssues(at), []) : Promise.resolve([] as RileyIssue[]),
@@ -684,11 +616,10 @@ export async function loadNeedsDay(db: Db, at: HqAirtable | undefined, user: HqU
     listAgentTasks(db, { doneDays: back, owner, limit: 500 }, now),
     y && owner ? db.query(`SELECT created_at FROM hq_user_events WHERE action IN ('approve','deny') AND created_at > now() - ($1::int * interval '1 day')`, [back]).then((r) => r.rows.map((x) => new Date(x.created_at).toISOString())) : Promise.resolve([] as string[]),
     !y ? db.query(`SELECT item_key, quiet_until FROM hq_needs_quiet WHERE quiet_until > now()`).then((r) => new Map(r.rows.map((x) => [String(x.item_key), new Date(x.quiet_until).toISOString()]))) : Promise.resolve(new Map<string, string>()),
-    !y && at ? soft('Your Airtable tasks', loadPm(at, user), null) : Promise.resolve(null),
   ]);
   const src: DaySources = { owner, decided, asks, fixed, tasks, signupEvents: events, issues, quietUntil: quiet, now: now.getTime(), day: date };
-  const items = y ? handledItems(src) : rankNeeds(withoutTwice([...tomorrowItems(src), ...(pm ? pmNeedItems(pm.mine, date, now) : [])]), now.getTime());
-  return { day: label, date, items, counts: needCounts(items), errors, ...(pm ? { pm: pm.info } : {}) };
+  const items = y ? handledItems(src) : rankNeeds(tomorrowItems(src), now.getTime());
+  return { day: label, date, items, counts: needCounts(items), errors };
 }
 
 export const needCounts = (items: NeedItem[]) => ({ total: items.length, now: items.filter((i) => i.group === 'now').length, later: items.filter((i) => i.group === 'later').length });
