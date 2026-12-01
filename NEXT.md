@@ -7,6 +7,14 @@
 ## Later
 - Lead detail: attach LinkedIn data and AI caller call feedback when available
 
+## Pick up here (2026-12-01 ET morning)
+- Alex: deploy, then `portal-leads-cleanup --unhide`, then the dry-run list → Claude checks it before any `--apply`. Portal not announced to clients until then.
+- Emails row rec83By7Z5F8fFB2f (Joseph LaPointe copy under Human Marketing): ask Alex before deleting.
+- Scribe plans 5 and 11: check they moved (cut-off fix only covers new attempts); `campaign-plan-continue <id>` if not.
+- Fix date-dependent test hqClients "owner: deals from the P/L sheet…" (month order at the Dec 1 rollover).
+- Riley routine can't git commit (7 times): fix its permissions.
+- Content review with Alex (Sienna).
+
 ## System complete for now (2026-11-30 night, Alex)
 - All 11-29/11-30 review items built, tested (1,420 pass, 0 fail) and merged to main (PRs #311, #312, #313).
 - Open on Alex: Dulcy Sign agreement expiry 14 → 30 days (his own app, sign.dulcy.io; he's changing it). Slack app cleanup (audit running). Content review next.
