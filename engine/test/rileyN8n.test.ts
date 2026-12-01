@@ -58,7 +58,8 @@ before(async () => {
           Object.assign(w, body, { settings: { ...(w.settings ?? {}), ...(body.settings ?? {}) }, versionId: `${w.versionId}+` }); return res.end(JSON.stringify(w));
         }
         if (verb === 'activate') { w.active = true; return res.end(JSON.stringify(w)); }
-        if (verb === 'deactivate') { w.active = false; return res.end(JSON.stringify(w)); }
+        // Like n8n: deactivating a workflow switches "Available in MCP" off.
+        if (verb === 'deactivate') { w.active = false; w.settings = { ...(w.settings ?? {}), availableInMCP: false }; return res.end(JSON.stringify(w)); }
         res.statusCode = 404; return res.end('{}');
       }
       if (!u.pathname.startsWith('/a/')) { res.statusCode = 404; return res.end('{}'); }
@@ -105,7 +106,10 @@ function issue(patch: unknown = PATCH, extra: Record<string, unknown> = {}) {
     [IF.details]: JSON.stringify({ workflowId: 'wfPlace1', executionIds: ['123'], n8nPatch: patch }), [IF.rollback]: 'Set it back to 1 minute.', ...extra } };
   return tables[ISSUES][ISSUE];
 }
-const puts = () => calls.filter((c) => c.method === 'PUT');
+// The PUT right after a re-activation only switches "Available in MCP" back on (n8n turns it off on deactivate).
+const isMcpPut = (i: number) => calls[i].method === 'PUT' && calls[i - 1]?.method === 'GET' && /\/activate$/.test(calls[i - 2]?.path ?? '');
+const puts = () => calls.filter((c, i) => c.method === 'PUT' && !isMcpPut(i));
+const mcpPuts = () => calls.filter((_, i) => isMcpPut(i));
 const rollbacks = async () => (await db.query('SELECT * FROM riley_n8n_rollbacks ORDER BY id')).rows;
 
 test('Patch format: found in Details or in a JSON block in Fix; credential-looking paths and values are refused', () => {
@@ -146,6 +150,9 @@ test('Riley n8n apply: ✅ checks the old value, saves the previous workflow, PU
   assert.deepEqual(body.nodes[1], workflow().nodes[1], 'other nodes and their credentials are sent back untouched');
   assert.deepEqual(calls.filter((c) => c.method === 'POST').map((c) => c.path.split('/').pop()), ['deactivate', 'activate']);
   assert.equal(wfs.wfPlace1.active, true);
+  assert.equal(wfs.wfPlace1.settings.availableInMCP, true, 'still readable by the n8n connector after the re-activation');
+  assert.equal(mcpPuts().length, 1); assert.equal(mcpPuts()[0].body.settings.availableInMCP, true);
+  assert.deepEqual(mcpPuts()[0].body.nodes, puts()[0].body.nodes, 'the re-save after activation keeps the fixed nodes');
   assert.equal(row[IF.status], 'Applied');
   assert.ok(row[IF.appliedAt]);
   assert.match(String(row[IF.result]), /through the n8n API.*Workflow re-activated/);
