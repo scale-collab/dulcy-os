@@ -11,9 +11,10 @@
 //   document) within minutes, and the daily summary at 9 AM and 3 PM Eastern ("You have N new updates"). Once per row,
 //   login and channel (client_note_sends); only rows created after the login turned Email on; never another client's row
 //   (a row that names two clients is nobody's, the same rule as the portal's).
-// - Text (SMS): not available ("coming soon"). The server's Twilio number may only call and text the owner's own phone
-//   (rule 2026-11-29: "never a prospect, never a client"); texting clients needs that rule changed, a mobile number per
-//   login and US carrier registration (A2P 10DLC) for the number. Nothing here sends a text.
+// - Text (SMS) (Alex 2026-12-01: "it doesnt need to be locked ... we can use that number to text them that is fine"):
+//   available when the Twilio values are set on the server (clientText.ts textState). Only to the login's own saved
+//   mobile number (hq_users.mobile, US, validated), only for the types that login set to Text, once per notification,
+//   at most 20 a day per login, no retries; the sending is portalSms.ts. Calls stay locked to Alex's own number.
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { HqUser } from './auth.js';
@@ -26,6 +27,7 @@ import { cachedWs, clientSource, groupOf, noteTarget, owners, slice } from './po
 import { NOTE, T } from './portalFields.js';
 import { nodemailerSend, safeReason, smtpConfigured, type SmtpSend } from './portalVerify.js';
 import { logWrite, tooMany } from './portalWrites.js';
+import { normalizeMobile, prettyMobile, textState } from './clientText.js';
 
 export const CHANNELS = ['sms', 'email', 'slack'] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -38,16 +40,16 @@ const REC = /^rec[A-Za-z0-9]{14}$/;
 export function defaultUserPrefs(client: NotifyPrefs): UserNotifyPrefs {
   return Object.fromEntries(NOTIFY_KEYS.map((k) => [k, { sms: false, email: false, slack: client[k] !== false }])) as UserNotifyPrefs;
 }
-/** Saved choices over the defaults; anything that is not a boolean keeps the default. Text is always off (not available). Pure. */
+/** Saved choices over the defaults; anything that is not a boolean keeps the default (Text: off). Pure. */
 export function normalizeUserPrefs(raw: unknown, base: UserNotifyPrefs): UserNotifyPrefs {
   const o = raw && typeof raw === 'object' ? raw as Record<string, any> : {};
   return Object.fromEntries(NOTIFY_KEYS.map((k) => {
     const v = o[k] && typeof o[k] === 'object' ? o[k] : {};
-    return [k, { sms: false, email: typeof v.email === 'boolean' ? v.email : base[k].email, slack: typeof v.slack === 'boolean' ? v.slack : base[k].slack }];
+    return [k, { sms: typeof v.sms === 'boolean' ? v.sms : base[k].sms, email: typeof v.email === 'boolean' ? v.email : base[k].email, slack: typeof v.slack === 'boolean' ? v.slack : base[k].slack }];
   })) as UserNotifyPrefs;
 }
-/** A change: { prefs: { <type>: { email?: bool, slack?: bool, sms?: bool } } }; Text cannot be turned on. Pure. */
-export function parseChannelChange(b: unknown): { change?: Partial<Record<NotifyKey, Partial<ChannelSet>>>; error?: string } {
+/** A change: { prefs: { <type>: { email?: bool, slack?: bool, sms?: bool } } }; Text can be turned on only when the server can text. Pure. */
+export function parseChannelChange(b: unknown, smsAvailable = false): { change?: Partial<Record<NotifyKey, Partial<ChannelSet>>>; error?: string } {
   const p = (b as any)?.prefs;
   if (!p || typeof p !== 'object' || Array.isArray(p)) return { error: 'Send the settings to change.' };
   const change: Partial<Record<NotifyKey, Partial<ChannelSet>>> = {};
@@ -58,7 +60,7 @@ export function parseChannelChange(b: unknown): { change?: Partial<Record<Notify
     for (const [ch, on] of Object.entries(v as Record<string, unknown>)) {
       if (!(CHANNELS as readonly string[]).includes(ch)) return { error: 'One of the channels is not known.' };
       if (typeof on !== 'boolean') return { error: 'Each channel is on or off.' };
-      if (ch === 'sms' && on) return { error: 'Text messages are coming soon.' };
+      if (ch === 'sms' && on && !smsAvailable) return { error: 'Text messages are not set up yet.' };
       c[ch as Channel] = on;
     }
     if (Object.keys(c).length) change[k as NotifyKey] = c;
@@ -77,7 +79,7 @@ export async function getUserPrefs(db: Db, userId: number, recs: string[]): Prom
 /** Save a change for one login (its client's Workspace IDs group, main record first). */
 export async function saveUserPrefs(db: Db, userId: number, recs: string[], change: Partial<Record<NotifyKey, Partial<ChannelSet>>>): Promise<UserPrefsView> {
   const now = await getUserPrefs(db, userId, recs);
-  const merged = Object.fromEntries(NOTIFY_KEYS.map((k) => [k, { ...now.prefs[k], ...(change[k] ?? {}), sms: false }])) as UserNotifyPrefs;
+  const merged = Object.fromEntries(NOTIFY_KEYS.map((k) => [k, { ...now.prefs[k], ...(change[k] ?? {}) }])) as UserNotifyPrefs;
   const r = (await db.query(
     `INSERT INTO client_user_notify_prefs (user_id, client_rec, recs, prefs) VALUES ($1, $2, $3, $4::jsonb)
      ON CONFLICT (user_id) DO UPDATE SET client_rec = EXCLUDED.client_rec, recs = EXCLUDED.recs, prefs = EXCLUDED.prefs, updated_at = now()
@@ -105,22 +107,39 @@ export async function slackWanted(db: Db, recs: string[], key: NotifyKey): Promi
   return false;
 }
 
-/** The channels this server and this client can use. Text is never available (see the top of this file). */
-export function channelState(cfg: Pick<Config, 'smtpUser' | 'smtpPass' | 'clientNotifyEmailMin'>, group: AirtableRecord[]) {
+/** The channels this server and this client can use. Text: when the Twilio values are set on the server (clientText.ts). */
+export function channelState(cfg: Pick<Config, 'smtpUser' | 'smtpPass' | 'clientNotifyEmailMin'> & Parameters<typeof textState>[0], group: AirtableRecord[]) {
   const slack = group.some((w) => !!channelIdOf(w.fields['Slack Channel']));
+  const sms = textState(cfg).on;
   return [
-    { key: 'sms' as const, label: CHANNEL_LABEL.sms, available: false, note: 'Coming soon' },
+    { key: 'sms' as const, label: CHANNEL_LABEL.sms, available: sms, note: sms ? 'To your mobile' : 'Text not set up yet' },
     { key: 'email' as const, label: CHANNEL_LABEL.email, available: smtpConfigured(cfg) && cfg.clientNotifyEmailMin > 0, note: smtpConfigured(cfg) && cfg.clientNotifyEmailMin > 0 ? '' : 'Not available yet' },
     { key: 'slack' as const, label: CHANNEL_LABEL.slack, available: slack, note: slack ? 'Your shared channel with us' : 'No Slack channel yet' },
   ];
 }
 
-/** What the portal's settings screen gets. */
-export function userPrefsBody(v: UserPrefsView, channels: ReturnType<typeof channelState>, canChange: boolean, email: string) {
+/** What the portal's settings screen gets. `mobile` = this login's OWN number (never another login's). */
+export function userPrefsBody(v: UserPrefsView, channels: ReturnType<typeof channelState>, canChange: boolean, email: string, mobile: string | null = null) {
   return {
     types: NOTIFY_TYPES.map((t) => ({ key: t.key, label: t.label, sub: t.sub, channels: v.prefs[t.key] })),
-    channels, email, saved: v.saved, updatedAt: v.updatedAt, canChange,
+    channels, email, mobile: prettyMobile(mobile), saved: v.saved, updatedAt: v.updatedAt, canChange,
   };
+}
+
+/** The login's own saved mobile (client logins only). */
+export async function ownMobile(db: Db, userId: number): Promise<string | null> {
+  const r = (await db.query(`SELECT mobile FROM hq_users WHERE id=$1 AND role='client'`, [userId])).rows[0];
+  return r?.mobile ? String(r.mobile) : null;
+}
+
+/** { mobile: "<number>" | "" | null } in a settings change: undefined = not sent, null = remove it. Pure. */
+export function parseMobileChange(b: unknown, twilioFrom?: string): { mobile?: string | null; error?: string } {
+  if (!b || typeof b !== 'object' || !('mobile' in (b as object))) return {};
+  const raw = (b as any).mobile;
+  if (raw === null || (typeof raw === 'string' && !raw.trim())) return { mobile: null };
+  if (typeof raw !== 'string') return { error: 'Enter a US mobile number, like (555) 123-4567.' };
+  const m = normalizeMobile(raw, twilioFrom);
+  return m.error ? { error: m.error } : { mobile: m.mobile! };
 }
 
 type Out = { status: number; body: unknown };
@@ -131,30 +150,42 @@ export async function portalChannelPrefs(db: Db, cfg: Config, at: HqAirtable, us
   if (!group) return { status: 404, body: { error: 'Your account is not linked to a client yet. Please contact your Dulcy team.' } };
   const recs = group.map((w) => w.id);
   const channels = channelState(cfg, group);
-  if (method === 'GET') return { status: 200, body: userPrefsBody(await getUserPrefs(db, user.id, recs), channels, !readOnly, user.email) };
+  if (method === 'GET') return { status: 200, body: userPrefsBody(await getUserPrefs(db, user.id, recs), channels, !readOnly, user.email, await ownMobile(db, user.id)) };
   if (method !== 'POST') return { status: 405, body: { error: 'method not allowed' } };
   if (readOnly) return { status: 403, body: { error: 'Read only: you are viewing this client\'s portal.' } };
-  const p = parseChannelChange(b);
+  // Text (2026-12-01): the body may carry the login's own mobile number, with or without channel changes.
+  const m = parseMobileChange(b, cfg.twilioFrom);
+  if (m.error) return { status: 400, body: { error: m.error } };
+  const onlyMobile = m.mobile !== undefined && (b as any)?.prefs === undefined;
+  const p = onlyMobile ? { change: {} as Partial<Record<NotifyKey, Partial<ChannelSet>>>, error: undefined } : parseChannelChange(b, textState(cfg).on);
   if (p.error) return { status: 400, body: { error: p.error } };
   if (await tooMany(db, user)) return { status: 429, body: { error: 'Too many changes in an hour. Try again later.' } };
-  const v = await saveUserPrefs(db, user.id, recs, p.change!);
-  await logWrite(db, user, 'notify_channels', 'client_user_notify_prefs', recs[0], Object.keys(p.change!));
-  return { status: 200, body: { ok: true, ...userPrefsBody(v, channels, true, user.email) } };
+  if (m.mobile !== undefined) {
+    const ok = ((await db.query(`UPDATE hq_users SET mobile=$2, updated_at=now() WHERE id=$1 AND role='client'`, [user.id, m.mobile])).rowCount ?? 0) > 0;
+    if (!ok) return { status: 400, body: { error: 'Text messages go to client logins only.' } };
+  }
+  const v = Object.keys(p.change!).length ? await saveUserPrefs(db, user.id, recs, p.change!) : await getUserPrefs(db, user.id, recs);
+  // Logged: which settings changed (the word "mobile", never the number).
+  await logWrite(db, user, 'notify_channels', 'client_user_notify_prefs', recs[0], [...Object.keys(p.change!), ...(m.mobile !== undefined ? ['mobile'] : [])]);
+  return { status: 200, body: { ok: true, ...userPrefsBody(v, channels, true, user.email, await ownMobile(db, user.id)) } };
 }
 
 // ---------- email delivery ----------
 export interface NotifyMailDeps { db: Db; cfg: Config; at: Pick<HqAirtable, 'list' | 'get'>; mail: SmtpSend; now?: Date }
-interface Login { id: number; email: string; clientRec: string; prefs: UserNotifyPrefs; since: number }
+export interface Login { id: number; email: string; clientRec: string; prefs: UserNotifyPrefs; since: number }
 
-/** Client logins with Email on for at least one type (saved choices only: the default is off). */
-async function emailLogins(db: Db): Promise<Login[]> {
+/**
+ * Client logins with `channel` on for at least one type (saved choices only: Email and Text are off by default).
+ * Text: only logins with a saved mobile number (no number = no text).
+ */
+export async function channelLogins(db: Db, channel: 'email' | 'sms'): Promise<Login[]> {
   const rows = (await db.query(`SELECT u.id, u.email, u.client_rec, p.prefs, p.recs, p.updated_at FROM client_user_notify_prefs p JOIN hq_users u ON u.id = p.user_id
-    WHERE u.role = 'client' AND NOT u.disabled AND NOT u.pending AND u.client_rec IS NOT NULL`)).rows;
+    WHERE u.role = 'client' AND NOT u.disabled AND NOT u.pending AND u.client_rec IS NOT NULL ${channel === 'sms' ? 'AND u.mobile IS NOT NULL' : ''}`)).rows;
   const out: Login[] = [];
   for (const r of rows) {
     const base = defaultUserPrefs((await getPrefs(db, (r.recs ?? []).length ? r.recs : [r.client_rec])).prefs);
     const prefs = normalizeUserPrefs(r.prefs, base);
-    if (NOTIFY_KEYS.some((k) => prefs[k].email)) out.push({ id: Number(r.id), email: String(r.email), clientRec: String(r.client_rec), prefs, since: new Date(r.updated_at).getTime() });
+    if (NOTIFY_KEYS.some((k) => prefs[k][channel])) out.push({ id: Number(r.id), email: String(r.email), clientRec: String(r.client_rec), prefs, since: new Date(r.updated_at).getTime() });
   }
   return out;
 }
@@ -170,7 +201,7 @@ async function claim(db: Db, note: string, userId: number, channel: Channel): Pr
 const settle = (db: Db, note: string, userId: number, channel: Channel, ok: boolean) =>
   db.query(`UPDATE client_note_sends SET ok = $4 WHERE note_id = $1 AND user_id = $2 AND channel = $3`, [note, userId, channel, ok]);
 
-const label = (k: NotifyKey) => NOTIFY_TYPES.find((t) => t.key === k)?.label ?? 'Update';
+export const label = (k: NotifyKey) => NOTIFY_TYPES.find((t) => t.key === k)?.label ?? 'Update';
 const footer = (k: NotifyKey, url: string) => `You get this email because you chose Email for "${label(k)}" in your client portal. Change it there: ${url}/#/account/notifications`;
 
 /** The email for one notification row. Pure. */
@@ -190,27 +221,17 @@ export function etSlot(now: Date): { day: string; hour: number; minute: number }
 }
 export const SUMMARY_HOURS = [9, 15];
 
+export interface NoteHit { note: string; login: Login; key: NotifyKey; title: string; message: string; path: string | null }
 /**
- * One look: email every new Client Notifications row (last 90 minutes) to the logins of its client that chose Email for
- * its type, and the daily summary at 9 AM / 3 PM Eastern. Reads nothing when no login chose Email. Returns how many went.
+ * New Client Notifications rows (last 90 minutes), each matched to the logins of the ONE client it names that chose
+ * `channel` for its type, and only rows created after the login last saved its choices. A row naming two clients is
+ * nobody's; System / billing rows are never sent. `path` = the portal page the row opens (this client's own item).
  */
-export async function deliverClientEmails(d: NotifyMailDeps): Promise<{ sent: number; failed: number }> {
-  const out = { sent: 0, failed: 0 };
-  const logins = await emailLogins(d.db);
-  if (!logins.length) return out;
-  const now = d.now ?? new Date();
-  const portalUrl = d.cfg.portalPublicUrl;
-  const ws = await cachedWs(d.at);
-  const o = owners(ws);
+export async function newNoteHits(at: Pick<HqAirtable, 'list' | 'get'>, logins: Login[], channel: 'email' | 'sms'): Promise<NoteHit[]> {
+  const hits: NoteHit[] = [];
+  const o = owners(await cachedWs(at));
   const groupIdx = (rec: string) => o.byRec.get(rec);
-  const send = async (note: string, l: Login, subject: string, text: string) => {
-    if (!(await claim(d.db, note, l.id, 'email'))) return;
-    try { await d.mail({ from: d.cfg.portalCodeSender, to: l.email, subject, text }); await settle(d.db, note, l.id, 'email', true); out.sent++; }
-    catch (e) { await settle(d.db, note, l.id, 'email', false); out.failed++; console.error(JSON.stringify({ level: 'warn', message: 'client notification email not sent', note: note.slice(0, 40), err: safeReason(e, d.cfg) })); }
-  };
-
-  // 1) New rows (each to the logins of the ONE client it names).
-  const rows = await d.at.list(T.notifications, `AND(NOT({Dismissed}),IS_AFTER({Created Time},DATEADD(NOW(),-90,'minutes')))`, [NOTE.title, NOTE.message, NOTE.client, NOTE.type, NOTE.created], 300);
+  const rows = await at.list(T.notifications, `AND(NOT({Dismissed}),IS_AFTER({Created Time},DATEADD(NOW(),-90,'minutes')))`, [NOTE.title, NOTE.message, NOTE.client, NOTE.type, NOTE.created], 300);
   const mineCache = new Map<string, Awaited<ReturnType<typeof slice>>>();
   for (const r of rows) {
     const links = (Array.isArray(r.fields[NOTE.client]) ? r.fields[NOTE.client] as unknown[] : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x): x is string => typeof x === 'string');
@@ -222,31 +243,62 @@ export async function deliverClientEmails(d: NotifyMailDeps): Promise<{ sent: nu
     const key = noteKeyOf(type, title);
     if (!key) continue; // System / billing: the portal list and the existing automations only
     const created = Date.parse(val(r.fields[NOTE.created]) || r.createdTime || '');
-    const who = logins.filter((l) => groupRecs.has(l.clientRec) && l.prefs[key].email && (!Number.isFinite(created) || created >= l.since));
+    const who = logins.filter((l) => groupRecs.has(l.clientRec) && l.prefs[key][channel] && (!Number.isFinite(created) || created >= l.since));
     if (!who.length) continue;
     const main = o.groups[g][0].id;
-    if (!mineCache.has(main)) { const src = await clientSource(d.at, main, ['emails', 'portalUsers', 'campaigns']).catch(() => null); mineCache.set(main, src ? slice(src, main) : null); }
+    if (!mineCache.has(main)) { const src = await clientSource(at, main, ['emails', 'portalUsers', 'campaigns']).catch(() => null); mineCache.set(main, src ? slice(src, main) : null); }
     const mine = mineCache.get(main);
     const target = mine ? noteTarget(mine, type, title) : null;
-    const m = noteEmail({ title, message: val(r.fields[NOTE.message]), key, path: target?.path ?? null, portalUrl });
-    for (const l of who) await send(r.id, l, m.subject, m.text);
+    for (const l of who) hits.push({ note: r.id, login: l, key, title, message: val(r.fields[NOTE.message]), path: target?.path ?? null });
   }
+  return hits;
+}
 
-  // 2) The daily summary (9 AM and 3 PM Eastern, the same times as the Slack summary): only with something new.
+/**
+ * The daily summary slot (9 AM and 3 PM Eastern, the same times as the Slack summary): for each login that chose
+ * `channel` for the summary, how many updates its client has (only logins with something new). Empty outside a slot.
+ */
+export async function summaryHits(at: Pick<HqAirtable, 'list' | 'get'>, logins: Login[], channel: 'email' | 'sms', now: Date): Promise<{ note: string; login: Login; n: number }[]> {
   const t = etSlot(now);
-  if (SUMMARY_HOURS.includes(t.hour) && t.minute < 30) {
-    for (const l of logins.filter((x) => x.prefs.summary.email)) {
-      const g = groupIdx(l.clientRec);
-      if (g === undefined) continue;
-      const main = o.groups[g][0].id;
-      const src = await clientSource(d.at, main, ['notifications']).catch(() => null);
-      const n = src ? slice(src, main)?.notifications.length ?? 0 : 0;
-      const note = `summary:${t.day}:${t.hour}`;
-      if (!n) continue;
-      const url = portalUrl.replace(/\/+$/, '');
-      await send(note, l, `You have ${n} new update${n === 1 ? '' : 's'} in your client portal`,
-        [`You have ${n} new update${n === 1 ? '' : 's'} in your client portal. Take a look when you get a moment.`, `Open your notifications: ${url}/#/account/notifications`, footer('summary', url)].join('\n\n'));
-    }
+  if (!SUMMARY_HOURS.includes(t.hour) || t.minute >= 30) return [];
+  const o = owners(await cachedWs(at));
+  const out: { note: string; login: Login; n: number }[] = [];
+  for (const l of logins.filter((x) => x.prefs.summary[channel])) {
+    const g = o.byRec.get(l.clientRec);
+    if (g === undefined) continue;
+    const main = o.groups[g][0].id;
+    const src = await clientSource(at, main, ['notifications']).catch(() => null);
+    const n = src ? slice(src, main)?.notifications.length ?? 0 : 0;
+    if (n) out.push({ note: `summary:${t.day}:${t.hour}`, login: l, n });
+  }
+  return out;
+}
+
+/**
+ * One look: email every new Client Notifications row (last 90 minutes) to the logins of its client that chose Email for
+ * its type, and the daily summary at 9 AM / 3 PM Eastern. Reads nothing when no login chose Email. Returns how many went.
+ */
+export async function deliverClientEmails(d: NotifyMailDeps): Promise<{ sent: number; failed: number }> {
+  const out = { sent: 0, failed: 0 };
+  const logins = await channelLogins(d.db, 'email');
+  if (!logins.length) return out;
+  const now = d.now ?? new Date();
+  const portalUrl = d.cfg.portalPublicUrl;
+  const send = async (note: string, l: Login, subject: string, text: string) => {
+    if (!(await claim(d.db, note, l.id, 'email'))) return;
+    try { await d.mail({ from: d.cfg.portalCodeSender, to: l.email, subject, text }); await settle(d.db, note, l.id, 'email', true); out.sent++; }
+    catch (e) { await settle(d.db, note, l.id, 'email', false); out.failed++; console.error(JSON.stringify({ level: 'warn', message: 'client notification email not sent', note: note.slice(0, 40), err: safeReason(e, d.cfg) })); }
+  };
+  // 1) New rows (each to the logins of the ONE client it names).
+  for (const h of await newNoteHits(d.at, logins, 'email')) {
+    const m = noteEmail({ title: h.title, message: h.message, key: h.key, path: h.path, portalUrl });
+    await send(h.note, h.login, m.subject, m.text);
+  }
+  // 2) The daily summary: only with something new.
+  const url = portalUrl.replace(/\/+$/, '');
+  for (const h of await summaryHits(d.at, logins, 'email', now)) {
+    await send(h.note, h.login, `You have ${h.n} new update${h.n === 1 ? '' : 's'} in your client portal`,
+      [`You have ${h.n} new update${h.n === 1 ? '' : 's'} in your client portal. Take a look when you get a moment.`, `Open your notifications: ${url}/#/account/notifications`, footer('summary', url)].join('\n\n'));
   }
   return out;
 }

@@ -1217,6 +1217,9 @@ CREATE INDEX IF NOT EXISTS hq_urgent_audio_expires ON hq_urgent_audio (expires_a
 -- call's fixed phrases in the agent's voice (audio ids + their link expiry); talk_thread: the HQ chat "Phone call <date>"
 -- that keeps the whole call; talk_turns: questions answered (at most 6); talk_started_at: the first question (5 minutes).
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_clips JSONB;
+-- The text's full list (2026-12-01, Alex: "which campaigns?"): first line = the heading, then one line per item.
+-- The call says only the first 2; the text lists every one (up to ~1,500 characters, then "+N more in HQ").
+ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS sms_text TEXT;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_thread BIGINT;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_turns INT NOT NULL DEFAULT 0;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_started_at TIMESTAMPTZ;
@@ -1487,6 +1490,19 @@ CREATE TABLE IF NOT EXISTS client_note_sends (
   sent_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (note_id, user_id, channel)
 );
+-- Client notification texts (Alex 2026-12-01, portalSms.ts): each client login's own mobile number (+1XXXXXXXXXX,
+-- validated), the only number a client text ever goes to. Never logged, never in another client's API answer.
+ALTER TABLE hq_users ADD COLUMN IF NOT EXISTS mobile TEXT;
+ALTER TABLE hq_users DROP CONSTRAINT IF EXISTS hq_users_mobile_us;
+ALTER TABLE hq_users ADD CONSTRAINT hq_users_mobile_us CHECK (mobile IS NULL OR mobile ~ '^\+1[2-9][0-9]{2}[2-9][0-9]{6}$');
+CREATE INDEX IF NOT EXISTS hq_users_mobile ON hq_users (mobile) WHERE mobile IS NOT NULL;
+-- The numbers already texted once (keyed by a keyed hash, not the number): the first text carries "Reply STOP to opt out".
+CREATE TABLE IF NOT EXISTS client_sms_numbers (
+  num_hash  TEXT PRIMARY KEY,
+  first_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The daily cap on texts per login reads this.
+CREATE INDEX IF NOT EXISTS client_note_sends_user_channel ON client_note_sends (user_id, channel, sent_at);
 
 -- Sends from chat (Alex 2026-11-30: "Cole should be able to send emails for me ... read my email"). An agent only
 -- DRAFTS: one row per email shown as a card in the owner's chat with the exact To / Subject / Body. Only Alex's tap on
