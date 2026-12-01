@@ -383,11 +383,16 @@ test('Generate Filters: the soft lead goal comes from the inboxes actually linke
   assert.deepEqual(j.input.leadGoal, { value: 420, source: 'campaign', inboxes: 5, perDay: 90, campaigns: ['[Dulcy] Med Spas', '[Dulcy] Med Spas - Direct Emails'] });
 });
 
-test('Restart Companies and Skip Enrichment buttons queue their engine stages', { skip }, async () => {
+test('Restart Companies, Restart Contacts and Skip Enrichment buttons queue their engine stages', { skip }, async () => {
   press('Restart Companies');
   await pollActions(db, cfg(), at());
   let j = (await db.query(`SELECT * FROM jobs WHERE record_id=$1 ORDER BY id DESC LIMIT 1`, [REC])).rows[0];
   assert.equal(j.kind, 'leadlist.restart');
+  await db.query(`UPDATE jobs SET status='succeeded' WHERE id=$1`, [j.id]);
+  press('Restart Contacts');
+  await pollActions(db, cfg(), at());
+  j = (await db.query(`SELECT * FROM jobs WHERE record_id=$1 ORDER BY id DESC LIMIT 1`, [REC])).rows[0];
+  assert.equal(j.kind, 'leadlist.restartcontacts');
   await db.query(`UPDATE jobs SET status='succeeded' WHERE id=$1`, [j.id]);
   press('Skip Enrichment', { [F.finalDirect]: 80, [F.finalGeneric]: 20 });
   await pollActions(db, cfg(), at());

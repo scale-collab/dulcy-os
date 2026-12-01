@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ChatCardView } from '../api';
 import { Button, cx, ErrorBox, go, Icon, Pill, showToast, timeAgo } from '../ui';
+import { DictateButton } from './dictate';
 
 /** The cards an answer shows: one widget per card, in the order the agent showed or agreed them. */
 export function cardsOf(tools: { name: string; card?: string; note: string }[]): string[] {
@@ -78,8 +79,9 @@ export function ChatCard({ rec }: { rec: string }) {
           <label htmlFor={`chat-changes-${rec}`} className="block text-sm font-semibold text-fg">What should {c.agent || 'Ada'} change?</label>
           <textarea id={`chat-changes-${rec}`} ref={box} value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} maxLength={4000}
             className="mt-2 w-full resize-y rounded-xl border border-line-strong bg-surface px-3 py-2.5 text-base leading-relaxed text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" />
-          <div className="mt-2 grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <div className="mt-2 flex flex-wrap items-center gap-2 sm:justify-end">
             <Button disabled={busy} onClick={() => { setMode('idle'); setNotes(''); setError(''); }}>Cancel</Button>
+            <DictateButton box={box} value={notes} onChange={setNotes} disabled={busy} />
             <Button tone="primary" icon="send" disabled={busy || notes.trim().length < 3} onClick={() => void act('changes')}>{busy ? 'Sending…' : 'Send'}</Button>
           </div>
         </div>

@@ -13,7 +13,7 @@ import { deepReviewStage } from './deepReview.js';
 import { deepContactsStage } from './deepContacts.js';
 import { automatedQaStage } from './automatedQa.js';
 import { enrichPromptStage, enrichRunStage } from './enrichment.js';
-import { restartStage, skipEnrichStage } from './listControl.js';
+import { restartStage, restartContactsStage, skipEnrichStage } from './listControl.js';
 import { sendReplyStage } from './decisionAct.js';
 import { seanDraftStage } from '../agents/sean.js';
 import { seanFollowupStage } from '../agents/followups.js';
@@ -221,6 +221,12 @@ export const STAGES: Record<string, StageDef> = {
     deadlineMs: 20 * 60_000,
     maxAttempts: 3,
     description: 'Restart Companies: back up every working row of the list (companies, contacts, reviews, profiles), clear it and the sheet tabs, and reset counts, approvals, verify and QA. Spends nothing; earlier paid results stay reusable.',
+  },
+  'leadlist.restartcontacts': {
+    run: restartContactsStage,
+    deadlineMs: 20 * 60_000,
+    maxAttempts: 3,
+    description: 'Restart Contacts: back up and clear only the contact rows (contacts, searched domains, persona reviews, contact profile) and the contact sheet tabs; keep companies, deep reviews and the company approval; reset contact, verify, final and QA fields; stage back to Source Imported. Spends nothing.',
   },
   'leadlist.skipenrich': {
     run: skipEnrichStage,
