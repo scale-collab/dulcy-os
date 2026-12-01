@@ -216,7 +216,7 @@ async function gatherFacts(cfg: Config, reader: GmailReader, closeFacts: CloseFa
 export function gmailWatchMessage(x: { m: GmailMsg; d: DraftOut; meeting: { label: string; cancelled: boolean } | null; sources: string[]; hasDraft: boolean; draftNote: string; catchUp?: boolean }): string {
   const name = x.m.fromName || x.m.fromEmail;
   const lines = [
-    x.catchUp ? `_Catch-up: this came in ${x.m.internalMs ? `at ${new Date(x.m.internalMs).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })} ET ` : ''}before I was switched on, and you haven't replied yet._` : '',
+    x.catchUp ? `Catch-up: this came in ${x.m.internalMs ? `at ${new Date(x.m.internalMs).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })} ET ` : ''}before I was switched on, and you haven't replied yet.` : '',
     `**${name}** (${x.m.fromEmail}) emailed you: "${short(x.m.subject || '(no subject)', 120)}"${x.d.who && x.d.who !== name ? `\n${x.d.who}` : ''}`,
     x.d.said.filter(Boolean).map((s) => `- ${s}`).join('\n'),
     x.d.needs ? `**What they need:** ${x.d.needs}` : '',
@@ -224,7 +224,7 @@ export function gmailWatchMessage(x: { m: GmailMsg; d: DraftOut; meeting: { labe
     x.meeting && x.d.prep.length ? `Prep:\n${x.d.prep.map((p) => `- ${p}`).join('\n')}` : '',
     x.d.missing.length ? `**Missing facts:** ${x.d.missing.join('; ')}. The draft says you'll confirm ${x.d.missing.length === 1 ? 'it' : 'them'}.` : '',
     x.hasDraft ? 'My draft reply is in the card below, in the same Gmail thread. Nothing is sent until you tap Send. Tell me what to change ("make it shorter") and I\'ll redraft.' : x.draftNote,
-    `_Read: ${x.sources.join(', ')}. Gmail thread ${x.m.threadId}._`,
+    x.sources.length ? `What I read: ${x.sources.join(', ')}.` : '',
   ];
   return lines.filter(Boolean).join('\n\n');
 }

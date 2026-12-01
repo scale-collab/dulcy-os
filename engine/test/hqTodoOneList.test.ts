@@ -1,11 +1,11 @@
-// HQ fixes from Alex's live test, 2026-11-30: the To-do and the Airtable PM tasks are ONE list (never twice), any day
+// HQ fixes from Alex's live test, 2026-11-30: any day
 // with the ‹ › arrows, "Not mine" on agent alerts (Done in Airtable with a note), alerts on the agent's page, and the
 // alert copies to close. Fake Airtable; nothing real is written.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { TASKS, TF, _resetClientCache } from '../src/hq/tasks.js';
 import { MF, PORTAL_USERS, PU, _resetMyTasksCache, actOnMyTask, agentAlerts, alertCleanup, nextMonday, notMineNote, toMyTask, type MyTask } from '../src/hq/myTasks.js';
-import { handledItems, pmNeedItems, tomorrowItems, withoutTwice, type NeedItem, type DaySources } from '../src/hq/needs.js';
+import { handledItems, tomorrowItems, type DaySources } from '../src/hq/needs.js';
 
 const NOW = new Date('2026-11-30T17:00:00Z'); // Monday, 12:00 New York
 const task = (id: string, o: Partial<MyTask> = {}): MyTask => ({ id, name: 'A task', client: '', due: '', status: 'In Progress', stage: 'Planning', priority: '', notes: '', assignees: ['recALEX0000000001'], touched: '2026-11-20T10:00:00Z', created: '2026-11-20T10:00:00Z', agent: '', money: false, ...o });
@@ -14,35 +14,7 @@ const mk = (id: string, name: string, due = '', extra: Record<string, unknown> =
 
 beforeEach(() => { _resetMyTasksCache(); _resetClientCache(); });
 
-test('PM tasks join the to-do: own and due only, copies as one, never an agent alert', () => {
-  const tasks = [
-    mk('recT01', 'Prepare slides', '2026-11-30'),
-    mk('recT02', 'Submit Payroll', '2026-12-01'), mk('recT03', 'Submit Payroll', '2026-12-01'),
-    mk('recT04', 'Positve Reply Rate Alert - [Snowball PM] Healthcare platforms', '2026-11-29'),
-    mk('recT05', 'New Campaign - Twenty West Media (Internal)', '2026-11-28'),
-    mk('recT06', 'Renew the domain list', '2026-11-26'),
-    mk('recT07', 'Plan Q1', '2026-12-20'),
-    mk('recT08', 'Old idea', '2026-10-01'),
-  ];
-  const items = pmNeedItems(tasks, '2026-11-30', NOW);
-  assert.deepEqual(items.map((i) => i.title).sort(), ['Prepare slides', 'Renew the domain list', 'Submit Payroll']);
-  const pay = items.find((i) => i.title === 'Submit Payroll')!;
-  assert.deepEqual(pay.pm?.ids, ['recT02', 'recT03']);
-  assert.equal(pay.money, true);
-  assert.equal(pay.group, 'later');
-  assert.equal(items.find((i) => i.title === 'Renew the domain list')!.group, 'now');
-  assert.match(items.find((i) => i.title === 'Renew the domain list')!.why, /Overdue 4 d/);
-  // A later day: only what is due that day.
-  assert.deepEqual(pmNeedItems(tasks, '2026-12-20', NOW).map((i) => i.title), ['Plan Q1']);
-  assert.equal(pmNeedItems(tasks, '2026-12-20', NOW)[0].outcome, 'Due 12/20');
-});
-
-test('one list: a PM task that says the same as an ask is not shown twice', () => {
-  const ask = { key: 'ask:1', kind: 'ask', title: 'Submit payroll', pm: undefined } as unknown as NeedItem;
-  const pm = pmNeedItems([mk('recT02', 'Submit Payroll', '2026-11-30'), mk('recT09', 'Prepare slides', '2026-11-30')], '2026-11-30', NOW);
-  const out = withoutTwice([ask, ...pm, ...pm]);
-  assert.deepEqual(out.map((i) => i.title), ['Submit payroll', 'Prepare slides']);
-});
+// 2026-11-30: the PM tasks are their own "Project tasks" section again (hqProjectTasks.test.ts).
 
 test('any day: handled on a past day, coming up on a later day (labels say the date)', () => {
   const src: DaySources = {
@@ -131,4 +103,35 @@ test('agent tasks cleanup: plan-next for ended campaigns and duplicates close; p
   assert.match(lines.find((l) => l.id === 5)!.why, /duplicate of #6/);
   assert.equal(cleanupPlan(open, null).length, 1, 'campaigns not read: duplicates only');
   assert.match(cleanupReport(open, lines, false), /Atlas: 8 open/);
+});
+
+test('agent tasks cleanup, one-time steps (Alex 2026-11-30): Atlas sales tasks → Cole; per-inbox rest tasks close into one', { skip: !process.env.TEST_DATABASE_URL ? 'TEST_DATABASE_URL not set' : false }, async () => {
+  const { reassignPlan, restRollupPlan, applyReassign, cleanupReport, openTasks } = await import('../src/hq/taskCleanup.js');
+  const { createPool, migrate } = await import('../src/db/pool.js');
+  const { upsertAgentTask } = await import('../src/hq/agentTasks.js');
+  const t = (id: number, agent: string, key: string, title: string, status = 'open') => ({ id, agent, key, title, client: '', status, updated: '2026-11-30T10:00:00Z' });
+  const open = [
+    t(1, 'Atlas', 'fixit:Atlas:a', 'Sales data: Signed agreements not linked to their client'),
+    t(2, 'Atlas', 'fixit:Atlas:b', 'Sales data: One deal, several agreement records'),
+    t(3, 'Atlas', 'onboard:recW', 'Onboard Brilliant'),
+    t(4, 'Atlas', 'plan:9', 'New campaign for Twenty West'),
+    t(5, 'Atlas', 'rest:recAcc1', 'Rest a@x.io until its retest', 'in_progress'),
+    t(6, 'Atlas', 'rest:recAcc2', 'Replace x.io? (b@x.io failed its retest)', 'waiting_alex'),
+    t(7, 'Atlas', 'rest:all', '2 inboxes resting · next test Fri', 'in_progress'),
+    t(8, 'Cole', 'fixit:Cole:c', 'Sales data: Contracts sent 90+ days ago, still open'),
+  ];
+  assert.deepEqual(reassignPlan(open).map((l) => [l.id, l.to]), [[1, 'Cole'], [2, 'Cole']]);
+  assert.deepEqual(restRollupPlan(open).map((l) => l.id), [5], 'a replacement waiting for Alex and the one summary task stay');
+  assert.match(cleanupReport(open, restRollupPlan(open), false, reassignPlan(open)), /Would move 2 to Cole \(sales work\)/);
+  // Applied on the real table: the task changes agent, keeps its title.
+  const db = createPool(process.env.TEST_DATABASE_URL!); await migrate(db);
+  try {
+    await db.query(`DELETE FROM hq_agent_tasks WHERE source_key LIKE 'test-reassign:%'`);
+    await upsertAgentTask(db, { agent: 'Atlas', key: 'test-reassign:1', title: 'Sales data: Signed deal with no client record', status: 'open' });
+    const rows = (await openTasks(db)).filter((x) => x.key.startsWith('test-reassign:'));
+    assert.equal(await applyReassign(db, reassignPlan(rows)), 1);
+    const after = (await db.query(`SELECT agent, title FROM hq_agent_tasks WHERE source_key='test-reassign:1'`)).rows[0];
+    assert.deepEqual([after.agent, after.title], ['Cole', 'Sales data: Signed deal with no client record']);
+    await db.query(`DELETE FROM hq_agent_tasks WHERE source_key LIKE 'test-reassign:%'`);
+  } finally { await db.end(); }
 });

@@ -1,7 +1,7 @@
 // HQ voice (Alex, 2026-11-28: "call and talk to the agents, like how GPT does it"). Voice mode is
 // HQ Chat with a microphone: the clip is turned into text (OpenAI speech to text), that text goes
 // into the SAME chat thread as a typed message, the agent answers through the normal chat path
-// (chatTurn, same read-only tools and rules, told to keep it to 1-3 spoken sentences), and the answer
+// (chatTurn, same tools and rules as typed chat, told to keep it to 1-3 spoken sentences), and the answer
 // is read aloud (OpenAI text to speech).
 // Streaming (Alex 2026-11-28, after his iPhone test: "As soon as it gets the answer back it should continue
 // to talk through the sentence as it's being written instead of me sitting here waiting"): the agent's
@@ -11,9 +11,8 @@
 // the same one Claude answer and the same text to speech, only split into pieces.
 //
 // Safety: owner/member logins only (clients are refused by the server's guard), members only in their
-// own chats, owner-only agents stay owner-only (chatTurn's checks). Voice never approves, sends or
-// changes anything: it only calls chatTurn, whose tools are read only; anything that needs approval
-// stays a card in Decisions. A clip is at most VOICE_MAX_SECONDS (60) and is never stored: it lives in
+// own chats, owner-only agents stay owner-only (chatTurn's checks). Voice only calls chatTurn, exactly
+// like typed chat; anything that needs approval stays a card in Decisions. A clip is at most VOICE_MAX_SECONDS (60) and is never stored: it lives in
 // memory for the one transcription call. Per person: at most VOICE_TURNS_PER_HOUR turns an hour (and
 // twice that many read-alouds). VOICE=on switches it on; off, every voice route says why.
 import type { Db } from '../db/pool.js';

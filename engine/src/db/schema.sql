@@ -315,6 +315,7 @@ ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS decision2_rec TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy JSONB;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_state TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_issues JSONB;
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS atlas_take TEXT; -- approval 2: why Atlas thinks it will work + the success he expects (Alex 2026-11-30)
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_round INT NOT NULL DEFAULT 1;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_feedback TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS plan_round INT NOT NULL DEFAULT 1;
@@ -1564,6 +1565,21 @@ CREATE TABLE IF NOT EXISTS lead_phones (
   first_list   TEXT NOT NULL DEFAULT '',
   checked_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- "Get phone numbers" finds a missing LinkedIn profile first (2026-11-30, leadlist/phones.ts): one row per person
+-- (contact_key = email:<work email>), found or none, so a search is never paid twice (this list or another).
+CREATE TABLE IF NOT EXISTS lead_linkedin (
+  contact_key  TEXT PRIMARY KEY,
+  email        TEXT NOT NULL DEFAULT '',
+  first_name   TEXT NOT NULL DEFAULT '',
+  last_name    TEXT NOT NULL DEFAULT '',
+  company      TEXT NOT NULL DEFAULT '',
+  query        TEXT NOT NULL DEFAULT '',
+  linkedin     TEXT NOT NULL DEFAULT '',
+  status       TEXT NOT NULL CHECK (status IN ('found','none')),
+  source       TEXT NOT NULL DEFAULT 'serper',
+  first_list   TEXT NOT NULL DEFAULT '',
+  checked_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE lead_contacts ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN;
 -- Agents do routine work themselves (Alex 2026-11-30: "these agents should be able to do everything like a real
@@ -1665,3 +1681,29 @@ CREATE TABLE IF NOT EXISTS list_actuals (
 );
 CREATE INDEX IF NOT EXISTS list_actuals_ws ON list_actuals (ws_rec);
 CREATE INDEX IF NOT EXISTS list_actuals_audience ON list_actuals (audience);
+-- Warm-up off for bounces (2026-12-01): n8n turns EmailBison warm-up back on 24 h after a bounce pause; the old
+-- "Verify Resumed Warm Up" task checked it did. One row per inbox seen with warm-up off for bounces, from when HQ first
+-- saw it (known=false: it was already off when tracking began, age unknown). Row '*' = when tracking began.
+-- hq/warmupWatch.ts recordBounceOff; 48 h+ = a red flag (push) and one Atlas task.
+CREATE TABLE IF NOT EXISTS hq_warmup_bounce_off (
+  account_rec  TEXT PRIMARY KEY,
+  first_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  known        BOOLEAN NOT NULL DEFAULT true
+);
+-- Cole's no-show watch (2026-12-01, hq/noShowWatch.ts): one row per Sales Data call it settled. state: held (Fathom
+-- recording found; Call Held? written by us or already by Make), asked (No-show card waiting for Alex), skipped (already
+-- in the Close No Show sequence), started (cole.noshow running), done (Close set to No Show + sequence started).
+-- The receipt that makes cole.noshow run once per call.
+CREATE TABLE IF NOT EXISTS cole_noshows (
+  sales_rec     TEXT PRIMARY KEY,
+  name          TEXT NOT NULL DEFAULT '',
+  email         TEXT NOT NULL DEFAULT '',
+  call_date     DATE,
+  state         TEXT NOT NULL,
+  decision_rec  TEXT,
+  lead_id       TEXT,
+  note          TEXT NOT NULL DEFAULT '',
+  job_id        BIGINT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

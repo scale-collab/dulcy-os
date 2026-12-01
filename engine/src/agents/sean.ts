@@ -17,8 +17,10 @@ import { createClaude } from '../providers/claude.js';
 import { recordEchoUsage } from '../hq/replyCost.js';
 import { EMAILS, EF, RA, INTENTS, SETTINGS, REPLY_LEARNING, waitingFormula, extraTypeOf, val, wsRecordOf } from './emailsFields.js';
 import { clientFileFor, readKnowledge } from './knowledge.js';
-import { openTimes, pickTwo, fmtSlot, freeSlots, rememberOffered, offeredTo } from './calendar.js';
-import { pickSlot, planBooking, confirmationText, manualText, fallbackText, bookingKey, askReconnect, utcToZoned, type Plan, type BookingPolicy } from './booking.js';
+import { openTimes, pickTwo, fmtSlot, fmtOffer, freeSlots, rememberOffered, offeredTo } from './calendar.js';
+import { prospectTimeZone, type ProspectZone } from './prospectTz.js';
+import { bisonFor } from '../providers/emailbison.js';
+import { pickSlot, planBooking, confirmationText, manualText, fallbackText, bookingKey, askReconnect, utcToZoned, fmtBooked, type Plan, type BookingPolicy } from './booking.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { loadSettings, parseSettings, settingsBlock, blockedBy, typeAllowed, autoSendDecision, extraTypeOn, type ClientSettings } from './settings.js';
 import { logActivity } from '../activity.js';
@@ -70,7 +72,8 @@ How Alex writes (follow it exactly):
 
 When the prospect agrees a time (Dulcy books it for them):
 - "time_choice": "accepts_offered" when the latest message accepts one specific time we offered (e.g. "Wednesday at 5 works"); "proposes_time" when they give their own specific day and hour; "vague" when they want a call but name no exact day and hour ("sometime next week", "Tuesday works" with no hour, "afternoons are good"); otherwise "none".
-- For accepts_offered and proposes_time, put that exact time in "chosen_time" as YYYY-MM-DDTHH:MM in the client's time zone (given below with "Now"), working the date out from "Now" and the times we offered before. If they name another time zone, convert it to the client's. If you cannot tell the exact day and hour, use "vague".
+- Times are written in the PROSPECT's time zone (given below as "The prospect's time zone"; when unknown it is the client's). Write every time in your draft exactly as the "Times to offer" give them, with their zone label.
+- For accepts_offered and proposes_time, put that exact time in "chosen_time" as YYYY-MM-DDTHH:MM in the prospect's time zone (given below), working the date out from "Now" and the times we offered before. If they name another time zone, convert it to the prospect's. If you cannot tell the exact day and hour, use "vague".
 - For accepts_offered and proposes_time, write "draft" as if that time has just been taken: one short "that time just got taken" line and the two "Times to offer" below. The engine checks the client's calendar live; if the time is open it books it and sends its own short confirmation instead of your draft.
 - For "vague", offer the two "Times to offer" (never book a time they did not name).
 
@@ -117,13 +120,29 @@ export function newestFirst<T extends { createdTime?: string }>(rows: T[]): T[] 
 /** Booking options for a workspace: two live times from the client's connected calendar, else the saved booking link. */
 export interface Booking { slots: string[]; tz: string; link: string }
 
-/** The times to offer this prospect (not offered to anyone else lately) and the line for Claude. */
-export async function bookingForDraft(db: Parameters<typeof freeSlots>[0], b: Booking, wsRec: string, emailRecord: string): Promise<{ slots: string[]; times: string[]; text: string }> {
+/**
+ * The times to offer this prospect (not offered to anyone else lately) and the line for Claude. `showTz` (2026-11-30,
+ * Alex: a California prospect gets Pacific times) = the prospect's zone: the slots still come from the client's
+ * calendar; only how they are written changes ("Tue 12/2 at 11am PT"). Without it, the client's zone as before.
+ */
+export async function bookingForDraft(db: Parameters<typeof freeSlots>[0], b: Booking, wsRec: string, emailRecord: string, showTz?: string): Promise<{ slots: string[]; times: string[]; text: string }> {
   const slots = b.slots.length ? pickTwo(await freeSlots(db, wsRec, b.slots, emailRecord), b.tz) : [];
-  const times = slots.map((s) => fmtSlot(s, b.tz));
-  const text = times.length ? `Times to offer (from the client's own calendar, free and not offered to anyone else): ${times.join(' or ')}.`
+  const times = slots.map((s) => (showTz && showTz !== b.tz ? fmtOffer(s, showTz) : fmtSlot(s, b.tz)));
+  const text = times.length ? `Times to offer (from the client's own calendar, free and not offered to anyone else${showTz && showTz !== b.tz ? ', written in the prospect\'s time zone' : ''}): ${times.join(' or ')}.`
     : b.link ? `No open calendar time to offer: use this booking link: ${b.link}` : 'No calendar and no booking link for this client: ask what their week looks like.';
   return { slots, times, text };
+}
+
+/**
+ * The prospect's time zone from the lead (2026-11-30): EmailBison's lead (custom variables, address fields) and the
+ * phone on the Emails row (prospectTz.ts). A read that fails is ignored (the client's zone is used). Never throws.
+ */
+export async function prospectZone(cfg: Parameters<typeof bisonFor>[0] & { bounceCheckKey: string }, ws: number, email: string, phone: string): Promise<ProspectZone | null> {
+  let lead: Record<string, any> | null = null;
+  if (email && ws > 0) { try { lead = await bisonFor(cfg, cfg.bounceCheckKey, ws).leadByEmail(email); } catch { lead = null; } }
+  const fields: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(lead ?? {})) if (!['custom_variables', 'notes', 'email', 'first_name', 'last_name', 'title', 'company'].includes(k)) fields[k] = v;
+  return prospectTimeZone({ vars: Array.isArray(lead?.custom_variables) ? lead!.custom_variables : undefined, fields, phone: phone || String(lead?.phone ?? '') });
 }
 
 /** Booking options for a workspace from its settings: live slots from the client's connected calendar, else the saved booking link. */
@@ -241,14 +260,19 @@ export const seanDraftStage: Stage = async (ctx) => {
       return;
     }
     const now = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' });
-    const offer = await bookingForDraft(ctx.db, booking, wsRec, r.id);
     // What "Wednesday at 5 works" refers to: the times already offered to this prospect.
     const tz = booking.tz;
+    // The prospect's own time zone (2026-11-30): the times are written in it; unknown = the client's, as before.
+    const pz = ctx.dryRun ? null : await prospectZone(cfg, ws, val(f[EF.leadEmail]), val(f[EF.phone]));
+    const showTz = pz?.tz ?? tz;
+    const offer = await bookingForDraft(ctx.db, booking, wsRec, r.id, showTz);
     const earlier = await offeredTo(ctx.db, wsRec, r.id);
     const varying = [
       `Now: ${now} ET. The client's time zone is ${tz}; there it is ${utcToZoned(new Date().toISOString(), tz)} (${new Date().toLocaleDateString('en-US', { timeZone: tz, weekday: 'long' })}).`,
+      pz ? `The prospect's time zone: ${showTz} (from ${pz.why}); there it is ${utcToZoned(new Date().toISOString(), showTz)} (${new Date().toLocaleDateString('en-US', { timeZone: showTz, weekday: 'long' })}). Write times in it.`
+        : `The prospect's time zone: unknown, so use the client's (${tz}).`,
       offer.text,
-      earlier.length ? `Times we offered this prospect before (as YYYY-MM-DDTHH:MM in the client's time zone): ${earlier.map((s) => `${fmtSlot(s, tz)} = ${utcToZoned(s, tz)}`).join('; ')}.` : '',
+      earlier.length ? `Times we offered this prospect before (as YYYY-MM-DDTHH:MM in the prospect's time zone): ${earlier.map((s) => `${showTz !== tz ? fmtOffer(s, showTz) : fmtSlot(s, tz)} = ${utcToZoned(s, showTz)}`).join('; ')}.` : '',
     ].filter(Boolean).join('\n');
     const user = [
       `Campaign: ${val(f[EF.campaign])}`,
@@ -278,8 +302,11 @@ export const seanDraftStage: Stage = async (ctx) => {
     // The prospect picked one specific time: check it and the client's calendar live (Alex 2026-11-27).
     let plan: Plan = { kind: 'none' };
     if (!ctx.dryRun && d.action === 'reply' && (d.time_choice === 'accepts_offered' || d.time_choice === 'proposes_time')) {
-      const pick = pickSlot({ choice: d.time_choice, chosenLocal: d.chosen_time, tz, offered: earlier, prospectText: val(f[EF.latestReply]), office: settings.office });
+      // chosen_time is in the prospect's zone (2026-11-30): converted to the instant there; the office hours stay the client's.
+      const pick = pickSlot({ choice: d.time_choice, chosenLocal: d.chosen_time, tz: showTz, offered: earlier, prospectText: val(f[EF.latestReply]), office: { ...settings.office, tz: settings.office.tz || tz } });
       plan = await planBooking(cfg, wsRec, pick, tz);
+      // The confirmation the prospect reads is in their zone; the card label stays the client's.
+      if ((plan.kind === 'book' || plan.kind === 'manual') && showTz !== tz) plan = { ...plan, long: fmtBooked(plan.start, showTz) };
     }
 
     // A redo that Echo now thinks needs no reply leaves the old draft as it was (a person decides).

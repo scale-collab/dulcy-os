@@ -104,6 +104,15 @@ export function fmtSlot(s: string, tz = 'America/New_York'): string {
   return `${new Date(s).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ${zone}`.trim();
 }
 
+/** "Tue 12/2 at 11am PT" (2026-11-30: the times offered in the prospect's own zone). Pure. */
+export function fmtOffer(s: string, tz: string): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).formatToParts(new Date(s)).map((x) => [x.type, x.value]));
+  const zones: Record<string, string> = { 'America/New_York': 'ET', 'America/Detroit': 'ET', 'America/Toronto': 'ET', 'America/Indiana/Indianapolis': 'ET', 'America/Chicago': 'CT', 'America/Winnipeg': 'CT', 'America/Denver': 'MT', 'America/Boise': 'MT', 'America/Edmonton': 'MT', 'America/Phoenix': 'MT', 'America/Los_Angeles': 'PT', 'America/Vancouver': 'PT' };
+  const zone = zones[tz] ?? new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(s)).find((x) => x.type === 'timeZoneName')?.value ?? tz;
+  const time = `${p.hour}${p.minute === '00' ? '' : `:${p.minute}`}${String(p.dayPeriod ?? '').toLowerCase()}`;
+  return `${p.weekday} ${p.month}/${p.day} at ${time} ${zone}`;
+}
+
 /** Two open times on different days, written in the calendar's own time zone. */
 export function twoTimes(slots: string[], tz = 'America/New_York'): string[] {
   return pickTwo(slots, tz).map((s) => fmtSlot(s, tz));

@@ -229,10 +229,17 @@ async function main() {
         live = new Set(rows.filter((r) => prog(r.fields[CP.progress]) < 1).map((r) => r.id));
       } else console.log('No AIRTABLE_API_KEY: the ended-campaign rule is skipped (duplicates only).');
       const open = await openTasks(db);
-      const lines = cleanupPlan(open, live);
+      // One-time steps (Alex 2026-11-30): Atlas's sales tasks → Cole; the per-inbox rest tasks close into ONE task.
+      const { applyReassign, reassignPlan, restRollupPlan } = await import('./hq/taskCleanup.js');
+      const moved = reassignPlan(open);
+      const lines = [...cleanupPlan(open, live), ...restRollupPlan(open)].filter((l, i, a) => a.findIndex((x) => x.id === l.id) === i);
       const apply = args.includes('--apply');
-      if (apply) await applyCleanup(db, lines);
-      console.log(cleanupReport(open, lines, apply));
+      if (apply) {
+        await applyCleanup(db, lines);
+        await applyReassign(db, moved);
+        if (at) { const { syncRestSummary } = await import('./stages/accountHealth.js'); console.log(`Inboxes resting now (one task): ${await syncRestSummary(db, at)}`); }
+      }
+      console.log(cleanupReport(open, lines, apply, moved));
     } else if (cmd === 'agent-task') {
       // An agent's own task list in HQ (for Claude sessions such as Riley's runbook): open/update, list, close.
       const [sub, ...rest] = args;
@@ -571,7 +578,7 @@ async function main() {
       if (!/^rec[A-Za-z0-9]{14}$/.test(rec)) throw new Error('usage: phones-preview <Lead List record id>');
       const { phonePreview } = await import('./leadlist/phones.js');
       const { createSheetsClient } = await import('./providers/google.js');
-      const r = await phonePreview(db, createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }), rec, cfg.leadMagicMobileCredits);
+      const r = await phonePreview(db, createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }), rec, cfg.leadMagicMobileCredits, { on: !!cfg.serperApiKey, costPerSearch: cfg.serperCostPerSearch });
       console.log('error' in r ? r.error : r.text);
     } else if (cmd === 'leadlist-expand-more') {
       // Grow a list an earlier expand ended short (2026-11-30, GMG Apps recrDyCWeW4DvP2tu): tune the filters, press

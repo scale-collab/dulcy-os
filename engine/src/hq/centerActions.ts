@@ -33,6 +33,7 @@ import { CC } from '../agents/scribe.js';
 import { reviewPath, prospectLabel, UNKNOWN_PROSPECT, type ReviewPath } from '../agents/freeCampaign.js';
 import { outputCopy, type SignatureInfo } from '../campaign/airtableCopy.js';
 import { ladderView, type LadderState, type LadderView } from '../leadlist/ladder.js';
+import { planFull, planLines, type PlanT } from '../agents/campaignPlan.js';
 import { planStep } from './generators.js';
 import { createHash } from 'node:crypto';
 import { capRefusal, plansInProgress } from '../campaign/siblings.js';
@@ -148,8 +149,8 @@ export const LIST_ACTIONS: ListDef[] = [
     ready: (l) => (!l.verified ? 'Run Verify first.' : null) },
   // 2026-11-30 (Alex: a client buying a list wants verified phone numbers). leadlist/phones.ts.
   { key: 'phones', action: 'Get Phone Numbers', label: 'Get phone numbers', section: 'verification', kind: 'leadlist.phones',
-    does: 'Looks up a personal (mobile) phone number for each person in the Final tabs with LeadMagic\'s Mobile Finder. Writes Phone + Phone Verified columns into the Final tabs and the contact store. A person already looked up (this list or another) is never paid for again. Engine Message: "Phones found: N of M (X%)".',
-    spends: () => 'LeadMagic credits: 5 per number found (nothing when none is found); the exact count and the most it can cost show before you confirm',
+    does: 'LinkedIn first (2026-11-30): each person with no LinkedIn URL is searched on Google (Serper: "first last company LinkedIn"; the first linkedin.com/in/ result, only when it names them), saved to the contact store and the sheet\'s LinkedIn URL column ("found by search"). Then LeadMagic\'s Mobile Finder looks up a mobile number for everyone with a LinkedIn URL. Writes Phone + Phone Verified columns into the Final tabs and the contact store. A search or lookup already made (this list or another) is never paid for again. Engine Message: "Phones found: N of M (X%)".',
+    spends: () => 'Serper searches (about $0.001 each) for people with no LinkedIn, and LeadMagic credits: 5 per number found (nothing when none is found); the exact counts and the most it can cost show before you confirm',
     preview: (id) => `/campaigns/lists/${id}/phones`,
     ready: (l) => (!l.finalLeads ? 'Run Verify first: phone numbers are looked up for the final contacts.' : null) },
   { key: 'enrich-prompt', action: 'Prepare Enrichment Prompt', label: 'Prepare enrichment prompt', section: 'enrichment', kind: 'leadlist.enrichprompt',
@@ -326,6 +327,8 @@ export interface PlanView {
   /** A free campaign's email to the prospect (to, subject, body), once Atlas drafted it. */
   prospectEmail: { to: string; subject: string; body: string; status: string } | null;
   decisionRec: string; move: string; why: string; thesis: string; questions: string[];
+  /** The plan as on approval 1, tightened (Alex 2026-11-30): Atlas's take, then one short line per section; full = "Show full plan". */
+  summary: string; full: string;
   /** Alex's New campaign brief (round 6) and his latest Request changes note on the plan, shown on the card. */
   brief: string; changes: string;
   /** The list goal (SOP ladder, Alex 2026-11-28): "Goal: as many as possible (proven audience)" / "Goal: 2,000+ (new industry test)". */
@@ -382,12 +385,21 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
   const waiting = x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval_ladder' ? 'size' : x.state === 'approval2' ? 'copy' : x.state === 'prospect_email' ? 'email' : x.state === 'prospect_review' ? 'prospect' : '';
   const pe = x.prospect_email ?? null;
   const ladder = ladderView(x.ladder ?? null, plan, lastRung(x.ladder));
+  // The same tight builder as approval 1 (Alex 2026-11-30): every place that shows a plan shows the same short plan.
+  let summary = '', full = '';
+  try {
+    if (plan?.campaign_name && Array.isArray(plan.angles)) {
+      const goal = x.ladder ? { type: x.ladder.type, leads: x.ladder.goalLeads ?? null, why: x.ladder.why } : undefined;
+      const facts = { client: String(x.client ?? ''), tam: x.ladder?.tam ?? null, ...(goal ? { goal } : {}) };
+      summary = planLines(plan as PlanT, facts).join('\n'); full = planFull(plan as PlanT, facts).join('\n');
+    }
+  } catch { summary = ''; }
   const thesis = plan ? [`ICP: ${plan.icp ?? ''}`, `Pain: ${plan.pain ?? ''}`, `Proof: ${plan.proof ?? ''}`, ...(Array.isArray(plan.angles) ? plan.angles.map((g: any, i: number) => `Angle ${i + 1}: ${g?.name ?? ''} (${g?.tests ?? ''}): ${g?.hypothesis ?? ''}`) : [])].join('\n') : '';
   return {
     id: Number(x.id), client: String(x.client ?? ''), clientKey: clientKeyOf(String(x.ws_rec)), state: String(x.state), label: PLAN_LABEL[x.state] ?? String(x.state),
     campaignName: String(plan?.campaign_name ?? ''), campaignRec: String(x.campaign_rec ?? ''), leadListRec: String(x.lead_list_rec ?? ''), error: String(x.plan_error ?? '').slice(0, 400),
     copyState: String(x.copy_state ?? ''), copyRound: Number(x.copy_round ?? 1), created: new Date(x.created_at).toISOString(), updated: new Date(x.updated_at).toISOString(), ended: ENDED.has(String(x.state)),
-    waiting, decisionRec: String((x.state === 'approval2' || x.state === 'prospect_email' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: dropOldRate(String(plan?.why_move ?? '')), thesis,
+    waiting, decisionRec: String((x.state === 'approval2' || x.state === 'prospect_email' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: dropOldRate(String(plan?.why_move ?? '')), thesis, summary, full,
     questions: Array.isArray(plan?.questions_for_alex) ? plan.questions_for_alex.map(String) : [],
     brief: String(x.brief ?? ''), changes: String(x.plan_feedback ?? ''),
     goal: ladder?.goal ?? '', ladder,

@@ -34,10 +34,12 @@ export function createFathomClient(o: { apiKey?: string; baseUrl?: string; fetch
   }
   return {
     /** Meetings created after a date, with transcripts and summaries (all pages, at most maxPages). */
-    async meetings(createdAfter: string, maxPages = 5): Promise<FathomMeeting[]> {
+    async meetings(createdAfter: string, maxPages = 5, opts: { light?: boolean; createdBefore?: string } = {}): Promise<FathomMeeting[]> {
       const out: FathomMeeting[] = []; let cursor = '';
+      // light (Cole's no-show watch, 2026-12-01): only who was invited and when; no transcript or summary.
+      const body: Record<string, string> = opts.light ? {} : { include_transcript: 'true', include_summary: 'true' };
       for (let i = 0; i < maxPages; i++) {
-        const j = await get('/meetings', { created_after: createdAfter, include_transcript: 'true', include_summary: 'true', ...(cursor ? { cursor } : {}) });
+        const j = await get('/meetings', { created_after: createdAfter, ...(opts.createdBefore ? { created_before: opts.createdBefore } : {}), ...body, ...(cursor ? { cursor } : {}) });
         for (const m of j.items ?? j.meetings ?? []) out.push(parseMeeting(m));
         cursor = String(j.next_cursor ?? ''); if (!cursor) break;
       }

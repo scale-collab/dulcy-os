@@ -27,6 +27,7 @@ import { spamBriefs, warmupBrief } from './deliverabilityFix.js';
 import { pendingTests, readPendingTests, waitingForRun, type PendingTest } from './deliverabilityPending.js';
 import { warmVerification } from './bounceStats.js';
 import { cachedCheapInboxes, cheapInboxesConfig, type CiIndex } from '../providers/cheapInboxes.js';
+import { bounceOffAge, bounceOffLate, recordBounceOff, type BounceOffSeen } from './warmupWatch.js';
 
 export const DELIV_CACHE_MS = 60_000;
 /**
@@ -90,6 +91,7 @@ export interface InboxRow {
   /** EmailBison sender id and workspace (team) id: what the limit edit writes to. */ emailId: number | null; teamId: number | null;
   /** Warm-up is switched off for no known reason: a red flag (Alex 2026-11-27), listed first. Round 2: not when the spam protocol rested it. */ warmupOff: boolean;
   /** Why warm-up is off (null = on). */ warmupWhy: WarmupWhy | null;
+  /** 2026-12-01: off for bounces 48 h+ (n8n did not turn it back on): warmupOff is true too (the red flag and its push). */ warmupLate?: boolean;
 }
 export interface DomainRow {
   id: string; name: string; client: string; clientKey: string; status: Health; reasons: Reason[]; doing: string; inboxes: number; emails: string[];
@@ -210,6 +212,18 @@ export function warmupOffWhy(a: Pick<InboxFacts, 'stage' | 'airtableStatus' | 'w
   return 'unexpected';
 }
 
+/**
+ * 2026-12-01: warm-up is off because EmailBison paused it for bounces, and it is not on again (n8n turns it back on
+ * after 24 h). From one Email Accounts row (field ids), the same test as Deliverability's. Pure.
+ */
+export function bounceOffFromFields(f: Record<string, unknown>): boolean {
+  const warmupOn = s(f[EX.lastWarmupCheck]) ? f[EX.warmupOn] === true : null;
+  if (warmupOn === true) return false;
+  return warmupOffWhy({ stage: s(f[EA.stage]), airtableStatus: s(f[EA.status]), warmupOn, warmupDisable: s(f[EX.warmupDisable]), dailyLimit: num(f[EA.dailyLimit]), previousLimit: num(f[EA.previousLimit]) }) === 'bounces';
+}
+/** The Email Accounts fields bounceOffFromFields reads (plus the email and client, for Atlas's task). */
+export const BOUNCE_OFF_FIELDS = [EA.email, EA.client, EA.stage, EA.status, EA.dailyLimit, EA.previousLimit, EX.warmupOn, EX.lastWarmupCheck, EX.warmupDisable];
+
 /** An inbox's own reasons (not its domain's). Pure. */
 export function inboxReasons(a: InboxFacts): Reason[] {
   const out: Reason[] = [];
@@ -326,6 +340,7 @@ export interface DelivSource {
   /** Round 4: tests still waiting at EmailGuard (Inbox Placement Tests base); null = that base cannot be read. */ pending?: AirtableRecord[] | null;
   queue: AirtableRecord[]; purchases: AirtableRecord[]; decisions: DecisionCard[]; runs: EngineRun[]; readAt: string;
   /** Round 3: Cheap Inboxes (real renewal dates and inbox prices); null when CHEAPINBOXES_API_KEY is not set. */ cheap?: CiIndex | null;
+  /** 2026-12-01: when HQ first saw each inbox with warm-up off for bounces (hq/warmupWatch.ts); missing = not tracked. */ bounceOff?: Map<string, BounceOffSeen>;
 }
 /** Where Cheap Inboxes is read from (the server's key; tests swap in a fake). */
 let ciReader: (refresh: boolean) => Promise<CiIndex> | null = (refresh) => cachedCheapInboxes(cheapInboxesConfig(), fetch, refresh);
@@ -354,8 +369,10 @@ export async function readDelivSource(at: HqAirtable, db: Db, tests?: Promise<Te
       .catch(() => [] as EngineRun[]),
     Promise.resolve(ciReader(refresh)).catch(() => null),
   ]);
+  // 2026-12-01: when each inbox's warm-up went off for bounces (first seen); a failure here never stops the page.
+  const bounceOff = await recordBounceOff(db, accounts.filter((a) => bounceOffFromFields(a.fields)).map((a) => a.id)).catch(() => undefined);
   // The formulas already filter; filtered again here so a wider copy of the rows never shows.
-  return { ws, accounts, domains, tests: t.tests, newestTest: t.newestTest, pending: t.pending ?? null, queue: queue.filter((q) => !['Completed', 'Rejected'].includes(s(q.fields[SQ.status]))), purchases: purchases.filter((p) => !['Completed', 'Failed'].includes(s(p.fields[DPR.status]))), decisions, runs, readAt: new Date().toISOString(), cheap: cheap ?? null };
+  return { bounceOff, ws, accounts, domains, tests: t.tests, newestTest: t.newestTest, pending: t.pending ?? null, queue: queue.filter((q) => !['Completed', 'Rejected'].includes(s(q.fields[SQ.status]))), purchases: purchases.filter((p) => !['Completed', 'Failed'].includes(s(p.fields[DPR.status]))), decisions, runs, readAt: new Date().toISOString(), cheap: cheap ?? null };
 }
 
 const source = warmSlot<DelivSource>();
@@ -519,7 +536,11 @@ export function buildDeliverability(src: DelivSource, cfg: Pick<Config, 'airtabl
       dailyLimit: num(f[EA.dailyLimit]), previousLimit: num(f[EA.previousLimit]),
     };
     const warmupWhy = warmupOffWhy(facts);
+    // 2026-12-01: off for bounces 48 h+ (n8n should have turned it back on after 24 h) = a red flag, like "off for no reason".
+    const bounceSeen = warmupWhy === 'bounces' && facts.warmupOn !== true ? src.bounceOff?.get(a.id) : undefined;
+    const bounceLate = bounceOffLate(bounceSeen, now);
     const own = inboxReasons(facts);
+    if (bounceLate && bounceSeen) own.push({ code: 'warmupLate', level: 'risk', owner: 'Atlas', text: `Warm-up still off ${bounceOffAge(bounceSeen, now)} after the bounce pause: turn it back on` });
     const fromDomain = dRec ? domainReasonsOf(dRec).filter((r) => ['blacklist', 'expired'].includes(r.code)).map((r) => ({ ...r, fromDomain: true })) : [];
     const reasons = [...own, ...fromDomain];
     const resting = facts.stage === 'Resting 7 Days';
@@ -534,7 +555,7 @@ export function buildDeliverability(src: DelivSource, cfg: Pick<Config, 'airtabl
       dailyLimit: extra.dailyLimit, previousLimit: extra.previousLimit, stage: facts.stage, restStarted: extra.restStarted ? nyDate(extra.restStarted) : '',
       retestFriday: resting && extra.retestDue ? fridayOnOrAfter(nyDate(extra.retestDue)) : '', campaigns: links(f[EA.campaigns]).length,
       links: decisionLink(replacement), warmupLimit: num(f[EX.warmupLimit]), emailId: num(f[EA.emailId]), teamId: num(f[EA.workspaceId]),
-      warmupOff: warmupWhy === 'unexpected', warmupWhy,
+      warmupOff: warmupWhy === 'unexpected' || bounceLate, warmupWhy, ...(bounceLate ? { warmupLate: true } : {}),
     });
   }
 

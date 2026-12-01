@@ -62,12 +62,12 @@ Keep founder voice and company voice separate (see [organic-content.md](referenc
 - **Content Automation Settings:** limits and toggles.
 
 **n8n `[Content OS]` workflows** (`automations/n8n-live-2026-11-17/`):
-- Ideas and research: the Reddit weekly intakes (Agency, Entrepreneur, ColdEmailsForLiving, EmailOutreach, Coldemailing), fed by the Make "Reddit RSS Relay".
+- Ideas and research: Sienna's own web research does the sourcing (engine `sienna.ideas`). The old Reddit weekly intakes (Agency, Entrepreneur, ColdEmailsForLiving, EmailOutreach, Coldemailing) get nothing: the Make "Reddit RSS Relay" is off (paused 2026-11-26, 404 from Reddit since 11-20).
 - Scripts: Generate Teleprompter Script (there are 2 copies, which needs checking), Generate Instagram Story Sequence.
 - Production: Frame.io Sync, OpusClip Submit and Refresh, Current Clip Review and Preview, Generate Thumbnail, Revise Thumbnail.
 - Publishing: Generate Distribution Pack, Prepare YouTube Details, Prepare Newsletter Preview, Publish Framer Blog Draft, Schedule Approved Social Posts.
 
-**Make:** Content Script Creator (Nik) (on; no runs in the last 30 days) and the Reddit RSS Relay (on; 18 runs in the last 30 days). See `automations/make-2026-11-17/`.
+**Make:** Content Script Creator (Nik) and the Reddit RSS Relay are both off (paused 2026-11-26, `automations/audit-2026-11-28.md`). See `automations/make-2026-11-17/` for the old setup.
 
 **Tools:** Frame.io (raw footage), OpusClip (clips), Framer (blog), Typefully (social scheduling), YouTube.
 

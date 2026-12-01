@@ -865,7 +865,7 @@ export function contentNotes(src: ContentSource, c: { fri: string; fweek: { star
 /** Clean-up for Riley: where n8n and the engine do the same job (shown once in HQ). */
 export const OVERLAPS = [
   'Scripts: three writers. The engine\'s sienna.prep (automatic after an approval) and two copies of n8n "[Content OS] Generate Teleprompter Script" (the Content Center\'s Generate script button). All write Script + Production Stage "Script". HQ shows one step: Sienna writes the script.',
-  'Ideas: two sources. The engine\'s sienna.ideas (Friday 7 AM) and the five n8n "[Content OS] Reddit … Weekly Intake" flows (Saturday 9 AM) both add rows with Idea Decision "Needs Review". HQ shows them in one list and says who proposed each.',
+  'Ideas: one source. The engine\'s sienna.ideas (Friday 7 AM, Sienna\'s own web research) adds rows with Idea Decision "Needs Review". The five n8n "[Content OS] Reddit … Weekly Intake" flows get nothing since the Make Reddit RSS relay was switched off (2026-11-26): switch them off too. Older Reddit rows still show who proposed them.',
   'Final video edit: Sienna\'s editor (scheduled task) and the Content Center\'s Submit to OpusClip / Refresh Opus Clips buttons (n8n "OpusClip Submit and Refresh") both work in OpusClip on the same video.',
 ];
 

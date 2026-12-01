@@ -100,7 +100,7 @@ export const WRITE_TOOL_NAMES: string[] = WRITE_TOOLS.map((t) => t.name);
 
 /** What the agent is told about writes. Pure. */
 export function writesGuide(on: boolean, owner: boolean): string {
-  if (!on) return 'Safe writes: not here (a question from Ada, a phone call or voice mode). Say in one line what you would change; it is done when the owner asks in his typed chat.';
+  if (!on) return 'Safe writes: not here (a question from Ada or a phone call). Say in one line what you would change; it is done when the owner asks in his own chat.';
   return ['Safe writes (Alex 2026-11-30: "these agents should be able to do everything like a real employee"):',
     '- Do routine internal work yourself, at once, no card: update_pm_task (PM task done / snooze / reassign), update_my_task (your own HQ task), add_note (internal note on a client or lead list), close_duplicate_alert. Then say it is done, with the record names.',
     '- When Alex says he already did something (e.g. "I submitted payroll, mark those tasks complete"), find the tasks and mark them done. Never answer "I can only read".',

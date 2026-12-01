@@ -65,6 +65,8 @@ export const isOwnTask = (t: Pick<MyTask, 'agent' | 'money'>): boolean => !t.age
 const ROUTES: [AgentName, RegExp][] = [
   // The campaign alerts Airtable makes (bounce, reply rate, failed, new campaign, 60% review): Atlas (and his bounce agent).
   ['Atlas', /\b(bounce|paused campaign|campaign failed|reply rate|new campaign|60% review|replenish\w*|top-?up)\b/i],
+  // Sales items are Cole's, never Atlas's (Alex 2026-11-30, "Each agent has one job"): agreements, contracts, deals, Close won/lost.
+  ['Cole', /\b(agreements?|contracts?|signed|deals?|dulcy sign|closed? won|marked won|won in close|closed? lost)\b/i],
   ['Echo', /\b(repl(y|ies)|replier|inbox manager|ooo|out of office|booked meeting)\b/i],
   ['Riley', /\b(n8n|make\.com|automations?|integrations?|webhooks?|sync|workflow|script|bug|broken|error|repair)\b/i],
   ['Atlas', /\b(warm ?up|inbox placement|deliverability|campaigns?)\b/i],
@@ -141,7 +143,15 @@ export function viewerIds(user: Pick<HqUser, 'email' | 'name'>, people: PortalUs
   const first = (name.split(/\s+/)[0] || email.split('@')[0].split(/[._-]/)[0]).replace(/[^a-z]/g, '');
   if (first.length < 3) return [];
   const loose = people.filter((p) => { const f = norm(p.name).split(/\s+/)[0].replace(/[^a-z]/g, ''); return f.length >= 3 && (f.startsWith(first) || first.startsWith(f)); });
-  return loose.length === 1 ? [loose[0].id] : [];
+  if (loose.length === 1) return [loose[0].id];
+  // Portal Users also holds client contacts ("Alexis …" at a client): among several, the staff row wins (2026-11-30):
+  // the same email domain as the login, else a dulcy.io address. Still only when that leaves exactly one.
+  const domain = (e: string) => e.split('@')[1] ?? '';
+  for (const d of [domain(email), 'dulcy.io']) {
+    const staff = d ? loose.filter((p) => domain(norm(p.email)) === d) : [];
+    if (staff.length === 1) return [staff[0].id];
+  }
+  return [];
 }
 
 // ---------- reads (cached) ----------

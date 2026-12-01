@@ -178,6 +178,8 @@ const NOT_HELD_STAGES = new Set(['No Show', 'Canceled', 'Reschedule']);
 export interface StageFacts {
   airtableStage: string; callDate: string; heldDate: string; heldFlag: boolean; offerMade: boolean; dealClosed: boolean; cash: number;
   feedbackStatus: string; agreement: Agreement | null; clientPaid: boolean; onboarded: boolean;
+  /** 2026-12-01: Cole's no-show watch found this first call did not happen (no recording, no contract): not shown. */
+  noShow?: boolean;
 }
 /** Which pipeline stages a deal reached, from the fields the Make / n8n flows write. Pure. */
 export function stagesOf(x: StageFacts): Record<StageKey, boolean> {
@@ -186,7 +188,8 @@ export function stagesOf(x: StageFacts): Record<StageKey, boolean> {
   const signed = a?.state === 'signed' || x.dealClosed || st === 'Won';
   const sent = signed || (!!a && ['sent', 'viewed', 'declined', 'expired'].includes(a.state)) || st === 'Contract Sent';
   // A No Show / Canceled / Reschedule stage wins over a stray "Call Held?" tick (a data note says so).
-  const missed = NOT_HELD_STAGES.has(st) && !sent;
+  // Cole's no-show watch only flags first calls with no outcome (never a follow-up), so a flagged one is a no-show too.
+  const missed = (NOT_HELD_STAGES.has(st) || (!!x.noShow && !HELD_STAGES.has(st))) && !sent;
   const showed = sent || (!missed && (x.heldFlag || !!x.heldDate || HELD_STAGES.has(st) || /^(qualified|unqualified)/i.test(x.feedbackStatus)));
   const qualified = sent || (showed && (x.offerMade || QUALIFIED_STAGES.has(st) || /^qualified/i.test(x.feedbackStatus)));
   const paid = signed && (x.clientPaid || x.cash > 0);
@@ -221,6 +224,11 @@ export interface Deal {
   id: string; salesRec: string; name: string; company: string; email: string; source: string; rep: string; campaign: string;
   airtableStage: string; lossReason: string; notes: string; callDate: string; heldDate: string; bookedAt: string; startDay: string;
   stages: Record<StageKey, boolean>; stage: StageKey; lost: boolean; inactiveClient: boolean;
+  /**
+   * 2026-12-01 (the funnel): Offer Made? ticked in Sales Data (the "Offers" of the Closer Tracker sheet); Cole's no-show
+   * watch found a first call that did not happen (noShow) or Alex ruled it canceled / unqualified (canceled).
+   */
+  offerMade?: boolean; noShow?: boolean; canceled?: boolean;
   agreements: Agreement[]; agreement: Agreement | null; signedDay: string;
   client: ClientRef | null; clientMatch: 'link' | 'name' | null; paidKnown: boolean; paidVia: string; onboardingStarted: boolean;
   feedback: FeedbackRow[]; reviews: ColeReport[]; prep: ColeReport | null; emailRecs: string[];
@@ -260,7 +268,7 @@ export function reportMatches(title: string, d: { name: string; company: string;
   return keys.some((k) => flat.includes(k));
 }
 
-export interface BuildCtx { now: number; reports: ColeReport[]; xero?: XeroPayment[] | null }
+export interface BuildCtx { now: number; reports: ColeReport[]; xero?: XeroPayment[] | null; /** Cole's no-show watch: Sales Data rec → its state (cole_noshows). */ coleCalls?: Map<string, string> }
 
 export interface AgreementRole { id: string; primary: boolean; why: string }
 /** One current agreement per deal; every other record gets the reason it is folded. Pure. */
@@ -348,9 +356,12 @@ export function buildDeals(src: SalesSource, ctx: BuildCtx): Deal[] {
     const onboarded = !!client && (client.formDone || client.onboardingLinked);
     const paidDay = paidInvoices.length ? dayOf(paidInvoices.map((v) => v.date).sort()[0]) : xeroPaid.length ? xeroPaid[0].day : client?.paid ? signedDay : cash > 0 ? signedDay : '';
     const feedbackStatus = fb[0]?.status ?? '';
+    const cole = dr.rec ? ctx.coleCalls?.get(dr.rec.id) ?? '' : '';
+    const noShow = ['asked', 'started', 'done', 'skipped'].includes(cole);
+    const canceledByAlex = cole === 'canceled';
     const stages = stagesOf({
       airtableStage: s(f[SF.stage]), callDate: s(f[SF.callDate]), heldDate: s(f[SF.heldDate]), heldFlag: yes(f[SF.held]), offerMade: yes(f[SF.offerMade]),
-      dealClosed: yes(f[SF.closed]), cash, feedbackStatus, agreement: lead, clientPaid, onboarded,
+      dealClosed: yes(f[SF.closed]), cash, feedbackStatus, agreement: lead, clientPaid, onboarded, noShow,
     });
     const stage = furthest(stages);
     const lost = !stages.signed && (LOST_STAGES.has(s(f[SF.stage])) || /unqualified/i.test(feedbackStatus) || (!!lead && ['declined', 'expired'].includes(lead.state)));
@@ -365,7 +376,7 @@ export function buildDeals(src: SalesSource, ctx: BuildCtx): Deal[] {
       id: dr.rec?.id ?? (lead ?? first)!.id, salesRec: dr.rec?.id ?? '', name, company, email: dr.email, source: s(f[SF.source]), rep: names(f[SF.rep])[0] ?? '',
       campaign: names(f[SF.campaign])[0] ?? '', airtableStage: s(f[SF.stage]), lossReason: s(f[SF.lossReason]), notes: s(f[SF.notes]).slice(0, 2000),
       callDate, heldDate: s(f[SF.heldDate]), bookedAt: s(f[SF.created]) || dr.rec?.createdTime || '', startDay,
-      stages, stage, lost, inactiveClient, agreements: [...dr.agreements].sort((a, b) => (b.sentAt || b.created).localeCompare(a.sentAt || a.created)), agreement: lead, signedDay,
+      stages, stage, lost: lost || canceledByAlex, inactiveClient, offerMade: yes(f[SF.offerMade]), ...(noShow ? { noShow } : {}), ...(canceledByAlex ? { canceled: true } : {}), agreements: [...dr.agreements].sort((a, b) => (b.sentAt || b.created).localeCompare(a.sentAt || a.created)), agreement: lead, signedDay,
       client, clientMatch: linked ? 'link' : named ? 'name' : null, paidKnown: !!client || xeroPaid.length > 0,
       paidVia: client?.paid ? 'Initial Payment Received' : paidInvoices.length ? `${plural(paidInvoices.length, 'paid invoice')}` : xeroPaid.length ? `Xero: ${xeroPaid[0].contact} ${xeroPaid[0].kind === 'invoice' ? 'invoice paid' : 'payment received'} ${shortDay(xeroPaid[0].day)}` : cash > 0 ? 'Total Cash Collected' : '',
       onboardingStarted: onboarded || dr.agreements.some((a) => !!a.forwardedAt), feedback: fb, reviews, prep, emailRecs,
@@ -386,7 +397,7 @@ export function buildDeals(src: SalesSource, ctx: BuildCtx): Deal[] {
  *   Alex: the client signed and Dulcy's signature is missing; a contract drafted and not sent.
  *   Ledger: signed and no payment recorded. Atlas: paid and onboarding not started.
  */
-export function needsFor(d: Pick<Deal, 'callDate' | 'heldDate' | 'airtableStage' | 'stages' | 'lost' | 'inactiveClient' | 'agreement' | 'agreements' | 'feedback' | 'prep' | 'client' | 'paidKnown' | 'onboardingStarted' | 'signedDay'>, today: string): ActionLine[] {
+export function needsFor(d: Pick<Deal, 'callDate' | 'heldDate' | 'airtableStage' | 'stages' | 'lost' | 'inactiveClient' | 'agreement' | 'agreements' | 'feedback' | 'prep' | 'client' | 'paidKnown' | 'onboardingStarted' | 'signedDay'> & Partial<Pick<Deal, 'noShow'>>, today: string): ActionLine[] {
   const L = SALES_LIMITS;
   const out: ActionLine[] = [];
   const st = d.airtableStage;
@@ -399,7 +410,7 @@ export function needsFor(d: Pick<Deal, 'callDate' | 'heldDate' | 'airtableStage'
   const ago = d.callDate ? daysBetween(d.callDate, today) : -1;
   const recentCall = ago >= 1 && ago <= L.callDays;
   if (recentCall && !d.stages.sent && !d.lost) {
-    if ((st === 'No Show' || st === 'Reschedule' || (fbNoShow && !d.stages.showed))) {
+    if ((st === 'No Show' || st === 'Reschedule' || ((fbNoShow || d.noShow) && !d.stages.showed))) {
       out.push({ kind: 'rebook', owner: 'Cole', text: `${st === 'Reschedule' ? 'Asked to reschedule' : 'No-show'} on ${shortDay(d.callDate)}: re-book the call.` });
     } else if (!d.stages.showed && (st === 'Audit Call Scheduled' || st === '')) {
       out.push({ kind: 'no_outcome', owner: 'Cole', text: `Call was ${shortDay(d.callDate)}: no outcome logged (Sales Data still says "${st || 'no stage'}").` });
@@ -494,7 +505,7 @@ export function pipelineOf(deals: Deal[], days: number, today: string) {
     deals: inWin.filter((d) => d.stage === k).sort((a, b) => (b.callDate || b.startDay).localeCompare(a.callDate || a.startDay)).map((d) => lite(d, today)),
   }));
   // Show rate: calls whose date has passed, canceled ones left out (they never were a call).
-  const held = inWin.filter((d) => d.salesRec && d.callDate && d.callDate < today && d.airtableStage !== 'Canceled');
+  const held = inWin.filter((d) => d.salesRec && d.callDate && d.callDate < today && d.airtableStage !== 'Canceled' && !d.canceled);
   const showed = held.filter((d) => d.stages.showed);
   const signed = showed.filter((d) => d.stages.signed);
   return {
@@ -514,21 +525,32 @@ export function pipelineOf(deals: Deal[], days: number, today: string) {
 const monthOf = (day: string) => day.slice(0, 7);
 const prevMonth = (m: string) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
 const monthName = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' });
+/** A scheduled call that does not count as qualified: canceled (Alex 2026-12-01: canceled = unqualified) or Unqualified feedback. Pure. */
+export const isUnqualified = (d: Pick<Deal, 'airtableStage' | 'canceled' | 'feedback'>): boolean =>
+  d.airtableStage === 'Canceled' || !!d.canceled || /^unqualified/i.test(d.feedback?.[0]?.status ?? '');
 /** Booked, showed, closed and new MRR, this month vs last month (New York). Money only with canSeeMoney. Pure. */
 export function topNumbers(deals: Deal[], today: string, canSeeMoney: boolean) {
   const now = monthOf(today), last = prevMonth(now);
+  const pitchKnown = deals.some((d) => d.offerMade);
   const calc = (m: string) => {
     const booked = deals.filter((d) => d.salesRec && monthOf(d.callDate) === m);
     // Rates (Round 4): show rate = of the month's calls already past (canceled left out), how many showed;
     // close rate = of those that showed, how many signed (any day). Same rules as the pipeline.
-    const held = booked.filter((d) => d.callDate < today && d.airtableStage !== 'Canceled');
+    // 2026-12-01 (Alex's funnel, his "Closer Tracker" sheet): scheduled → qualified → showed → pitched → signed.
+    // Qualified = scheduled minus canceled / unqualified (a canceled call is unqualified, never a no-show).
+    const qualified = booked.filter((d) => !isUnqualified(d));
+    const held = qualified.filter((d) => d.callDate < today);
     const heldShowed = held.filter((d) => d.stages.showed);
     const closed = deals.filter((d) => d.stages.signed && monthOf(d.signedDay) === m);
     const mrr = closed.reduce((a, d) => a + (d.money?.monthly ?? 0), 0);
     const unknown = closed.filter((d) => d.money?.monthly == null).length;
+    // Pitched = Offer Made? in Sales Data (a contract sent counts too). Only when the field is used at all: else no number ("—").
+    const pitched = pitchKnown ? heldShowed.filter((d) => d.offerMade || d.stages.sent) : null;
     return {
       month: m, label: monthName(m), booked: booked.length, showed: booked.filter((d) => d.stages.showed && monthOf(d.heldDate || d.callDate) === m).length, closed: closed.length,
+      qualifiedRate: rate(qualified.length, booked.length, 'qualified'), noShows: held.filter((d) => !d.stages.showed).length,
       showRate: rate(heldShowed.length, held.length, 'showed'), closeRate: rate(heldShowed.filter((d) => d.stages.signed).length, heldShowed.length, 'signed'),
+      pitchRate: pitched ? rate(pitched.length, heldShowed.length, 'pitched') : null,
       ...(canSeeMoney ? { mrr, mrrUnknown: unknown } : {}),
     };
   };
@@ -555,7 +577,10 @@ export function noteActions(n: Pick<Note, 'problem' | 'data' | 'fix' | 'why' | '
       "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing Close, Airtable or Dulcy Sign. Nothing is sent to anyone."].join('\n').slice(0, 2000),
   }));
 }
-/** Real data problems (Problem → Data → Fix → Why). Read only: HQ never fixes them. Pure. */
+/**
+ * Real data problems (Problem → Data → Fix → Why). Read only: HQ never fixes them. Each agent has one job (Alex
+ * 2026-11-30): agreements, deals, Close won/lost and contracts are Cole's, never Atlas's (Atlas = client success). Pure.
+ */
 export function salesNotes(deals: Deal[], src: Pick<SalesSource, 'sales' | 'feedback'>, today: string): Note[] {
   const out: Note[] = [];
   const L = SALES_LIMITS;
@@ -568,9 +593,9 @@ export function salesNotes(deals: Deal[], src: Pick<SalesSource, 'sales' | 'feed
   const ticked = deals.filter((d) => NOT_HELD_STAGES.has(d.airtableStage) && (d.heldDate || src.sales.some((r) => r.id === d.salesRec && yes(r.fields[SF.held]))) && !d.stages.sent);
   if (ticked.length) out.push({ problem: `Sales Data says ${ticked.length === 1 ? 'No Show / Canceled but the call is' : 'No Show / Canceled but the calls are'} ticked as held`, data: few(ticked.map((d) => `${label(d)}: "${d.airtableStage}" · Call Held? ticked`)), fix: 'Cole: check the recording; untick Call Held? or fix the stage in Close.', why: 'HQ trusts the stage (not shown); Sales Goals counts it as held.', owner: 'Cole' });
   const noClient = deals.filter((d) => d.stages.signed && !d.client);
-  if (noClient.length) out.push({ problem: `Signed ${noClient.length === 1 ? 'deal' : 'deals'} with no client record`, data: few(noClient.map((d) => `${label(d)}, signed ${shortDay(d.signedDay)}`)), fix: 'Atlas: link the agreement to its Workspace IDs record (or create the client).', why: 'Payment and onboarding are read from the client record, so they show as UNKNOWN.', owner: 'Atlas' });
+  if (noClient.length) out.push({ problem: `Signed ${noClient.length === 1 ? 'deal' : 'deals'} with no client record`, data: few(noClient.map((d) => `${label(d)}, signed ${shortDay(d.signedDay)}`)), fix: 'Cole: link the agreement to its Workspace IDs record (or create the client).', why: 'Payment and onboarding are read from the client record, so they show as UNKNOWN.', owner: 'Cole' });
   const byName = deals.filter((d) => d.stages.signed && d.clientMatch === 'name');
-  if (byName.length) out.push({ problem: 'Signed agreements not linked to their client', data: few(byName.map((d) => `${label(d)} → "${d.client?.name}" (matched by name)`)), fix: 'Atlas: set Workspace IDs on the agreement in New Client Intake.', why: 'HQ found the client by name; a link makes payment and onboarding certain.', owner: 'Atlas' });
+  if (byName.length) out.push({ problem: 'Signed agreements not linked to their client', data: few(byName.map((d) => `${label(d)} → "${d.client?.name}" (matched by name)`)), fix: 'Cole: set Workspace IDs on the agreement in New Client Intake.', why: 'HQ found the client by name; a link makes payment and onboarding certain.', owner: 'Cole' });
   const stale = deals.filter((d) => d.salesRec && d.callDate && daysBetween(d.callDate, today) > L.callDays && !d.stages.showed && ['Audit Call Scheduled', ''].includes(d.airtableStage));
   if (stale.length) out.push({ problem: `Old calls still "Audit Call Scheduled"`, data: few(stale.map((d) => `${label(d)} · ${shortDay(d.callDate)}`)), fix: 'Cole: set the real outcome in Close (the stage syncs to Sales Data).', why: `They are older than ${L.callDays} days, so they are left out of Needs action but still count as booked.`, owner: 'Cole' });
   const behind = deals.filter((d) => d.salesRec && d.stages.sent && !['Contract Sent', 'Won'].includes(d.airtableStage) && !d.inactiveClient);
@@ -589,7 +614,7 @@ export function salesNotes(deals: Deal[], src: Pick<SalesSource, 'sales' | 'feed
   const formBox = deals.filter((d) => d.stages.signed && d.client && d.client.onboardingLinked && !d.client.formDone);
   if (formBox.length) out.push({ problem: 'Onboarding form submitted, checkbox unticked', data: few(formBox.map((d) => `${label(d)} → "${d.client!.name}": Onboarding record linked, Onboarding_form_submitted unticked`)), fix: 'Riley: add "Onboarding_form_submitted = true" to the n8n "2.3 POSTCALL Onboarding Form Complete" update (the old Make scenario that ticked it is off). Atlas: tick it for these clients.', why: 'Screens that read the checkbox show the form as not done. HQ Sales counts the linked record.', owner: 'Riley' });
   const dupes = deals.filter((d) => d.agreementRoles.filter((r) => !r.primary).length >= 2);
-  if (dupes.length) out.push({ problem: 'One deal, several agreement records', data: few(dupes.map((d) => `${label(d)}: ${d.agreements.length} records (${[...new Set(d.agreementRoles.filter((r) => !r.primary).map((r) => r.why))].join('; ')})`)), fix: 'Atlas: void the old ones or mark them Test Only in Dulcy Sign / New Client Intake (nothing goes to the client).', why: 'HQ shows the current agreement and folds the others with the reason.', owner: 'Atlas' });
+  if (dupes.length) out.push({ problem: 'One deal, several agreement records', data: few(dupes.map((d) => `${label(d)}: ${d.agreements.length} records (${[...new Set(d.agreementRoles.filter((r) => !r.primary).map((r) => r.why))].join('; ')})`)), fix: 'Cole: void the old ones or mark them Test Only in Dulcy Sign / New Client Intake (nothing goes to the client).', why: 'HQ shows the current agreement and folds the others with the reason.', owner: 'Cole' });
   const signedDeals = deals.filter((d) => d.salesRec && d.stages.signed);
   const won = src.sales.filter((r) => s(r.fields[SF.stage]) === 'Won' || yes(r.fields[SF.closed]) || s(r.fields[SF.closedDate]));
   if (signedDeals.length && !won.length) out.push({ problem: 'No Sales Data row is marked Won', data: `${signedDeals.length} signed · 0 of ${src.sales.length} Sales Data rows have Won, Deal Closed? or Deal Closed Date`, fix: 'Cole: move signed deals to Won in Close; the Close → Airtable Won sync then marks their Sales Data rows Won.', why: 'Sales Goals (close rate, revenue to goal) read those fields, so they show 0 closed. HQ counts signed agreements instead.', owner: 'Cole' });
@@ -654,8 +679,9 @@ export async function coleReports(db: Db): Promise<ColeReport[]> {
 /** Optional read-only extras: Xero payments (null = Xero not connected). */
 export interface SalesExtras { xero?: () => Promise<XeroPayment[] | null> }
 export async function allDeals(at: Pick<HqAirtable, 'list'>, db: Db, refresh: boolean, now: number, extras: SalesExtras = {}) {
-  const [src, reports, xero] = await Promise.all([cachedSales(at, refresh, now), coleReports(db), extras.xero ? extras.xero().catch(() => null) : Promise.resolve(null)]);
-  return { src, deals: buildDeals(src, { now, reports, xero }), xeroConnected: xero !== null };
+  const [src, reports, xero, coleCalls] = await Promise.all([cachedSales(at, refresh, now), coleReports(db), extras.xero ? extras.xero().catch(() => null) : Promise.resolve(null),
+    db.query(`SELECT sales_rec, state FROM cole_noshows`).then((r) => new Map(r.rows.map((x) => [String(x.sales_rec), String(x.state)]))).catch(() => new Map<string, string>())]);
+  return { src, deals: buildDeals(src, { now, reports, xero, coleCalls }), xeroConnected: xero !== null };
 }
 
 /** Round 9: each note's Fix it button says "On <agent>'s list" when that task is already open (it looked un-clicked after a refresh). */

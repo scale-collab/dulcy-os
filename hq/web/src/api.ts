@@ -103,7 +103,7 @@ export interface DeployView {
   items: DeployChange[]; more: number; command: string; compareUrl: string; since: string; checkedAt: string;
 }
 export interface Need {
-  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'pmtask'; group: 'now' | 'later';
+  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy'; group: 'now' | 'later';
   agent: string; icon?: string; title: string; why: string; steps: string;
   action: NeedLink | null; link: NeedLink | null; canDone: boolean; canSnooze: boolean; count?: number; at: string;
   /** Today's order: money and client-facing first. */
@@ -112,11 +112,13 @@ export interface Need {
   outcome?: string; when?: string;
   /** Deploy needed (owner only). */
   deploy?: DeployView;
-  /** An Airtable PM task of yours (2026-11-30: one list with the to-do): its copies' ids. */
-  pm?: { ids: string[]; due: string; client: string; copies: number; notMine: boolean };
 }
-/** What the PM part of the to-do leaves out, and the alerts now on the agents' pages. */
-export interface PmInfo { matched: boolean; hidden: number; alerts: number; byAgent: Record<string, number>; airtableUrl: string }
+/** Project tasks (2026-11-30): the viewer's Airtable PM tasks for one day, the section under the to-do. */
+export interface ProjectTaskRow { ids: string[]; name: string; due: string; client: string; copies: number; money: boolean; agent: string; priority: string; notes: string; daysLate: number; when: string }
+export interface ProjectTasksData {
+  date: string; today: string; matched: boolean; who: string; airtableUrl: string; readAt: string; hidden: number;
+  overdue: ProjectTaskRow[]; due: ProjectTaskRow[]; week: ProjectTaskRow[]; alerts: ProjectTaskRow[];
+}
 export interface NeedCounts { total: number; now: number; later: number }
 export type NeedDay = 'yesterday' | 'today' | 'tomorrow';
 export interface Report { id: number; agent: string; kind: string; title: string; summary: string; link: string | null; urgent: boolean; dryRun: boolean; created: string; data: any; body?: string }
@@ -433,7 +435,11 @@ export interface SalesDealLite {
 }
 export interface SalesRate { n: number; of: number; text: string; pct?: number | null }
 export interface SalesConversion { from: string; to: string; n: number; of: number; pct: number | null }
-export interface SalesMonth { month: string; label: string; booked: number; showed: number; closed: number; showRate?: SalesRate; closeRate?: SalesRate; mrr?: number; mrrUnknown?: number }
+export interface SalesMonth {
+  month: string; label: string; booked: number; showed: number; closed: number; showRate?: SalesRate; closeRate?: SalesRate; mrr?: number; mrrUnknown?: number;
+  /** 2026-12-01 (Alex's funnel): scheduled minus canceled / unqualified; showed and pitched (Offer Made?); null = no data ("—"). */
+  qualifiedRate?: SalesRate; pitchRate?: SalesRate | null; noShows?: number;
+}
 export interface SalesNote { problem: string; data: string; fix: string; why: string; owner: string }
 export interface SalesView {
   today: string; top: { thisMonth: SalesMonth; lastMonth: SalesMonth }; action: SalesDealLite[];
@@ -562,7 +568,7 @@ export interface PersonalData {
 // ---------- Batch 4b: Needs you (to-do), Team board, Chat threads and suggestions ----------
 /** One to-do on "Needs you": the problem (title), what to do (todo), why (why), one action. */
 export interface TodoItem extends Omit<Need, 'kind'> {
-  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'pmtask';
+  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy';
   todo?: string; rank?: number;
 }
 /** A chat in the list (GET /chat/threads): `mine` = your own; archived chats only with ?archived=1. */
@@ -764,7 +770,11 @@ export interface AtlasTakeR5 { lines: string[]; text: string; basis: 'plan' | 'n
 /** One button: what it does, what it spends, why it is off; comesNext = no engine path yet. */
 export interface ActionR2 { key: string; label: string; section: string; does: string; spends: string; enabled: boolean; why: string; comesNext: boolean; dryRun: boolean; tone: 'primary' | 'quiet' | 'danger'; needsNotes?: boolean; /** A free preview (count + cost) shown before the press. */ preview?: string }
 /** "Get phone numbers" preview (2026-11-30). */
-export interface PhonePreviewR { contacts: number; known: number; knownWithPhone: number; toLookUp: number; perNumber: number; maxCredits: number; text: string }
+export interface PhonePreviewR {
+  contacts: number; known: number; knownWithPhone: number; toLookUp: number; perNumber: number; maxCredits: number; text: string;
+  /** LinkedIn first (2026-11-30). */
+  haveLinkedIn: number; toSearch: number; searchCost: number; searchOn: boolean; skippedNoKey: number; skippedNoName: number; searchedNone: number;
+}
 export interface PressR2 { ok: true; message: string; dryRun?: boolean; planId?: number }
 /** Round 4: the Airtable Campaign Center's sender states (Available · Sending · Releasing Soon · Reserved Next · Disconnected · Warming). */
 export type BucketR2 = 'available' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';
@@ -786,6 +796,8 @@ export interface PlanR2 {
   /** A free campaign's email to the prospect, once Atlas drafted it (the engine never sends it). */
   prospectEmail?: { to: string; subject: string; body: string; status: string } | null;
   move: string; why: string; thesis: string; questions: string[]; actions: ActionR2[];
+  /** The campaign thesis as on approval 1 (Alex 2026-11-30): Atlas's take, the thesis sections, the list size; full = "Show full plan". */
+  summary?: string; full?: string;
   /** SOP list ladder (2026-11-28): "Goal: as many as possible (proven audience)" / "Goal: 2,000+ (new industry test)". */
   goal?: string; ladder?: LadderR2 | null;
   /** Round 6: Alex's New campaign brief and his latest Request changes note on the plan. */

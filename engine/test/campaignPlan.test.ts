@@ -122,7 +122,8 @@ test('Client review clock: 48 weekday hours (Friday noon → Tuesday noon)', () 
 // ---------- End to end ----------
 let db: Db, server: http.Server, base = '';
 let tables: Record<string, Record<string, Record<string, unknown>>> = {};
-let claudeAnswers: unknown[] = []; let claudeCalls: any[] = [];
+let claudeAnswers: unknown[] = []; let claudeCalls: any[] = []; let takeCalls: any[] = [];
+const TAKE_ANSWER = 'Roofers reply when the email names the jobs lost to missed calls; I expect about 1 interested per 400 emails, close to this client\'s 1 per 100 so far.';
 let discoCount: number | 'fail' = 18_400; let discoCalls: Record<string, string>[] = [];
 const WS = 'tblcjRBGJEWh5KgOt';
 before(async () => {
@@ -132,6 +133,8 @@ before(async () => {
       res.setHeader('content-type', 'application/json');
       const u = new URL(req.url ?? '/', 'http://x');
       if (u.pathname.startsWith('/c/')) {
+        // Atlas's take (Alex 2026-11-30): its own small call, answered here without using the queue.
+        if (/Write YOUR TAKE/.test(raw)) { takeCalls.push(JSON.parse(raw)); return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: JSON.stringify({ take: TAKE_ANSWER }) }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } })); }
         claudeCalls.push(JSON.parse(raw));
         return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: JSON.stringify(claudeAnswers.shift()) }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } }));
       }
@@ -164,7 +167,7 @@ before(async () => {
 });
 after(async () => { server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
-  tables = {}; claudeAnswers = []; claudeCalls = []; discoCount = 18_400; discoCalls = [];
+  tables = {}; claudeAnswers = []; claudeCalls = []; takeCalls = []; discoCount = 18_400; discoCalls = [];
   if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans RESTART IDENTITY CASCADE');
 });
 function cfg(stage: string): Config {
@@ -206,7 +209,7 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.match(claudeCalls[0].system.map((s: any) => s.text).join('\n'), /Next campaign/i, 'Atlas reads the next-campaign rules');
   assert.match(JSON.stringify(claudeCalls[0].messages), /Recommended move \(Alex's SOP, computed\): top_off/);
   const [campRec, camp] = Object.entries(tables[CAMPAIGNS]).find(([, r]) => r[CP.name] === PLAN.campaign_name)!;
-  assert.match(String(camp[CP.thesis]), /Move: top off/);
+  assert.match(String(camp[CP.thesis]), /^What we learned: .*\nCampaign thesis: Top up/, 'the Campaign record holds the thesis (Alex 2026-11-30)');
   const [listRec, list] = Object.entries(tables[LEAD_LISTS])[0];
   assert.equal(list[F.engineAction], 'Generate Filters'); assert.deepEqual(list[LL.whichCampaign], [campRec]);
   const plan = (await db.query('SELECT * FROM campaign_plans WHERE id=1')).rows[0];
@@ -312,10 +315,16 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.equal(dec2[DF.agent], 'Atlas', 'campaign cards come from Atlas (org chart, 2026-11-30)');
   // Alex 2026-11-30: the leads and the copy on the card; the yield math and its tips in the team details.
   // Alex 2026-11-30 evening: the funnel with % and a score per line, and where the goal comes from.
-  assert.match(String(dec2[DF.issue]), /^Atlas's take: Copy: 3 emails; .* List: 2,400 final leads, Good against the 2,000 goal, 96% verified good\. My take: both are ready for the client\.\nMarket: ~18,400 matching companies \(Check TAM\)\nCompanies: 5,500 usable/m, 'Atlas\'s take on top, the market above Companies (round 3)');
+  // Atlas's take (Alex 2026-11-30): why it will work + the success he expects; never the counts shown below it.
+  assert.equal(String(dec2[DF.issue]).split('\n')[0], `Atlas's take: ${TAKE_ANSWER}`, 'the model\'s take, from the real history');
+  assert.match(String(dec2[DF.issue]), /\nMarket: ~18,400 matching companies \(Check TAM\)\nCompanies: 5,500 usable/m, 'Atlas\'s take on top, the market above Companies');
+  assert.equal(takeCalls.length, 1);
+  assert.match(JSON.stringify(takeCalls[0].messages), /Client's past results: 1 interested per 100 emails/, 'the take reads the real history');
+  assert.equal((await db.query('SELECT atlas_take FROM campaign_plans WHERE id=1')).rows[0].atlas_take, TAKE_ANSWER, 'kept on the plan');
+  assert.doesNotMatch(String(dec2[DF.issue]).split('\n')[0], /emails;|final leads|copy questions?/, 'the take does not repeat the card\'s counts');
   assert.match(String(dec2[DF.issue]), /\nEmails verified: 2,300 good \(96%\) · 100 risky · /);
-  assert.match(String(dec2[DF.issue]), /\nFinal leads: 2,400 \(2,000 direct · 400 generic\) · goal 2,000\+ · 0\.44 per company · Good\n/, 'goal met = Good, whatever the per-company yield (Alex 2026-11-30)');
-  assert.match(String(dec2[DF.issue]), /\nGoal 2,000\+ = the default per campaign$/, 'the goal says where it comes from: 2,000+ by default, never the inboxes');
+  assert.match(String(dec2[DF.issue]), /\nFinal leads: 2,400 \(2,000 direct · 400 generic\) · goal 2,000 · 0\.44 per company · Good\n/, 'goal met = Good, whatever the per-company yield (Alex 2026-11-30)');
+  assert.match(String(dec2[DF.issue]), /\nGoal 2,000 = the plan's size \(inboxes UNKNOWN\)$/, 'the goal says where it comes from (this plan was made before the inboxes were read)');
   assert.doesNotMatch(String(dec2[DF.issue]), /Short of|still growing/, 'goal reached: no shortfall line');
   assert.doesNotMatch(String(dec2[DF.issue]) + String(dec2[DF.checked]) + String(dec2[DF.details]), /LeadMagic|max_coverage|\$0\.002|leads\/company|TAM used up|Measured/, 'no yield math, provider tips or costs anywhere (Alex 2026-11-30)');
   assert.match(String(dec2[DF.checked]), /^\*Email 1\*\nVariant A · [^\n]+\n[^]*\n\nVariant B · [^\n]+\nSubject: first to answer\n\nHi \{FIRST_NAME\},\n\nWhen a homeowner/);
@@ -528,19 +537,50 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
   const a = approvalText(PLAN, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' }, { brief: 'Roofers in Texas only', changes: 'Lead with speed to lead' });
   // Alex 2026-11-30, round 3: what we learned, the move with its why, who, offer, proof (searched, never "UNKNOWN, ask"),
   // the goal (2,000+ default), angles.
-  assert.deepEqual(a.issue.split('\n'), ['What we learned: no Acme campaign has 500+ emails sent yet, so no results to learn from.',
-    'Move: Top up: At the agency average (1.00% vs 1.00%)', 'Who: US roofing companies, 11-50 staff',
-    'Offer: NONE FOUND. Looked in: the plan, the client\'s onboarding offer fields (Cold Traffic Offer, Front End Offer(s)), past approved campaigns',
-    'Proof: NONE FOUND. Looked in: client file, portal documents, website, past approved copy',
-    'List goal: 2,000+ = the default per campaign', 'Angle A: Missed calls (tests pain point)', 'Angle B: Speed to lead (tests solution angle)']);
-  assert.match(a.details, /^Your brief: Roofers in Texas only\nYour changes: Lead with speed to lead\n\nMove: top off\nWhy: At the agency average/, 'Alex\'s words echoed in the team details, then the move');
-  assert.doesNotMatch(a.issue + a.checked, /Your brief|Your changes|Move: top off/);
+  // The campaign thesis (Alex 2026-11-30: "your plan tells me nothing"): Atlas's WHY on top, the go-to-market case in plain
+  // words, the list size at the bottom; no Move / Who / Proof / Angle labels. An older plan shows what it has (pain, ICP).
+  assert.deepEqual(a.issue.split('\n'), ["Atlas's take: It should work because it is lookalikes of the companies that already replied in US Roofers.",
+    'What we learned: no Acme campaign has 500+ emails sent yet',
+    'Campaign thesis: Top up: At the agency average (1.00% vs 1.00%)',
+    "Who we're going after: US roofing companies, 11-50 staff, talking to Owners, founders, GMs; cut office staff",
+    'Market opportunity: Missed calls lose jobs; they want more booked jobs',
+    'Offer: none found yet (where Atlas looked is in the details)',
+    'What success looks like: no history yet: the first ~1,000 emails set the baseline',
+    "What we'll test:", '- pain point: Missed calls', '- solution angle: Speed to lead',
+    "List: 2,000 leads = the plan's size (inboxes UNKNOWN)"]);
+  assert.doesNotMatch(a.issue, /^(?:Move|Who|Proof|List goal|Angle [AB]):/m, 'the old labels are gone');
+  assert.doesNotMatch(a.issue, /UNKNOWN wall|Proof: NONE FOUND/);
+  assert.match(a.details, /^Your brief: Roofers in Texas only\nYour changes: Lead with speed to lead\n\nMove: top off\. Why: At the agency average/, 'Alex\'s words echoed in the team details, then the move');
+  assert.match(a.details, /Offer: NONE FOUND\. Looked in: the plan/);
+  assert.match(a.details, /Proof: NONE FOUND\. Looked in: client file, portal documents, website, past approved copy/);
+  assert.match(a.details, /Angle A: Missed calls \(tests pain point\)/, 'the angles are in "Show full plan"');
+  assert.doesNotMatch(a.issue + a.checked, /Your brief|Your changes|Move: top off\./);
   assert.ok(a.details.includes('How the list is sized: Companies: 2,000 leads ÷ est. 0.5 leads/company × 1.2 = 4,800 companies.'), 'the yield math is in the team details (Alex 2026-11-30)');
   assert.equal(alexInput({ brief: '', plan_feedback: '', plan: null }), '', 'nothing from Alex = nothing added');
   // Alex 2026-11-30: the client's results in his three numbers; an old "% interested per email" is dropped;
   // the company count is yield math (goal ÷ yield × 1.2), never the old 1,000 → 4,000 → 10,000 → 20,000 rungs.
   const old = approvalText({ ...PLAN, why_move: 'At or near the agency average (client 0.19% interested per email vs agency 0.17%): top off with lookalikes.', numbers: ['1 interested per 526 emails (agency: 1 per 588)', '1 meeting per 2,900 emails (agency: 1 per 3,400)', '12% of replies interested (target 15%)'] }, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' });
-  assert.deepEqual(old.issue.split('\n').slice(0, 3), ['What we learned:', '- Past campaigns: 1 interested per 526 emails vs agency 1 per 588; 1 meeting per 2,900 emails vs agency 1 per 3,400', 'Move: Top up: At or near the agency average: top off with lookalikes']);
+  // The expected numbers come from the client's real results (success), the take is the WHY only (no repeated facts).
+  assert.deepEqual(old.issue.split('\n').slice(0, 3), ["Atlas's take: It should work because it is lookalikes of the companies that already replied in US Roofers.",
+    'What we learned: Past campaigns: 1 interested per 526 emails vs agency 1 per 588; 1 meeting per 2,900 emails vs agency 1 per 3,400', 'Campaign thesis: Top up: At or near the agency average: top off with lookalikes']);
+  assert.match(old.issue, /\nWhat success looks like: ~1 interested per 526 emails again \(agency 1 per 588\), then 1 meeting per ~2,900 emails\n/);
+  // The planner's thesis fields win; a timing campaign says so.
+  const t = approvalText({ ...PLAN, offer: 'Free missed-call audit', learned: ['Owners answered, office managers did not', 'Objection: "we already have an answering service" (4 of 9 no\'s)'], thesis_why: 'the owners who replied want booked jobs, so we go deeper on them',
+    who_plain: 'owners of small roofing companies who answer their own phones; the office manager is the blocker', opportunity: 'storm season is starting and every missed call is a lost job', offer_why: 'it costs nothing to try; we did it for a Dallas roofer: 14 jobs in a month',
+    success: '~1 interested per 400 emails and a meeting every ~2,000; owners replied at that rate last time', timing: 'storm season', lead_goal: 800, take: 'Owners replied; this goes straight at them.',
+    tests: [{ what: 'pain', a: 'missed calls after 5pm', b: 'slow callbacks lose storm jobs' }, { what: 'job titles', a: 'owners', b: 'GMs' }, { what: 'offer', a: 'free missed-call audit' }],
+    comparables: [{ campaign: '[Acme] TX Roofers', why: 'same industry, offer and buyer', match: 'strong' }, { campaign: '[Cartel] Med spas', why: 'both local businesses', match: 'weak' }], thin: 'only 9 replies so far' }, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '', tam: 9_800 });
+  assert.deepEqual(t.issue.split('\n'), ["Atlas's take: Owners replied; this goes straight at them.", 'What we learned:', '- Owners answered, office managers did not', '- Objection: "we already have an answering service" (4 of 9 no\'s)',
+    'Learned from: [Acme] TX Roofers (same industry, offer and buyer); [Cartel] Med spas (weak match: both local businesses)',
+    'Campaign thesis: Timing campaign (storm season): the owners who replied want booked jobs, so we go deeper on them',
+    "Who we're going after: owners of small roofing companies who answer their own phones; the office manager is the blocker",
+    'Market opportunity: storm season is starting and every missed call is a lost job',
+    'Offer: Free missed-call audit. Why: it costs nothing to try; we did it for a Dallas roofer: 14 jobs in a month', 'Market: ~9,800 companies',
+    'What success looks like: ~1 interested per 400 emails and a meeting every ~2,000; owners replied at that rate last time',
+    "What we'll test:", '- pain: missed calls after 5pm vs slow callbacks lose storm jobs', '- job titles: owners vs GMs', '- offer: free missed-call audit',
+    'List: 800 leads = a timing campaign (storm season): small on purpose', 'Thin data: only 9 replies so far']);
+  // A revival of old interested leads may test nothing, and says so.
+  assert.ok(approvalText({ ...PLAN, angles: [], tests: [] }, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' }).issue.includes("What we'll test: nothing: a revival of old interested leads"));
   assert.ok(old.details.includes('Why: At or near the agency average: top off with lookalikes.\nClient results: 1 interested per 526 emails (agency: 1 per 588) · 1 meeting per 2,900 emails (agency: 1 per 3,400) · 12% of replies interested (target 15%)'));
   assert.doesNotMatch(old.issue + old.checked + old.details, /interested per email|1,000 first|4,000 → 10,000|10,000 → 20,000/);
   assert.match(old.details, /Companies: .*÷ est\. 0\.5 leads\/company × 1\.2 = 4,800 companies/);
@@ -675,7 +715,7 @@ test('Ladder, approval needed: a test short of 2,000 at 1,000 companies whose ne
   assert.equal(s.state, 'approval_ladder'); assert.equal(s.ladder.asked, 7800); assert.equal(s.ladder.planned, 7800); assert.equal(s.ladder.type, 'test');
   const card = tables[DECISIONS][s.decision_rec];
   assert.equal(card[DF.action], 'Approve List Size'); assert.match(String(card[DF.title]), /^Expand to 7,800 companies \(yield 0\.3\/company measured on 1,000 companies\)\? \[Acme\]/);
-  assert.match(String(card[DF.issue]), /^Goal: 2,000\+ leads\. The list is short/);
+  assert.match(String(card[DF.issue]), /^Goal: 2,000 leads\. The list is short/);
   assert.match(String(card[DF.checked]), /Pull to 1,000: 1,000 usable companies → 300 verified leads \(0\.3 per company\)/);
   assert.match(String(card[DF.fix]), /❌ = keep the list as it is \(300 leads\)/);
   // Waiting: the pipeline does nothing more.
@@ -713,30 +753,28 @@ test('Ladder, ❌ on the size card: the list keeps its size, the shortfall is fl
   assert.equal((await planAt()).state, 'enrich');
 });
 
-test('Ladder, TAM used up: the list ends at what exists and says the TAM cannot supply 2,000 (never a stop)', { skip }, async () => {
+test('Ladder, small market: the goal is what the market has (TAM x yield), never flagged for being under 2 weeks (Alex 2026-11-30)', { skip }, async () => {
   tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(2_500), [F.expansionTarget]: 1000 } };
   await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(TEST_PLAN), JSON.stringify(COPY)]);
   await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 900 });
+  // ~2,500 companies x 0.5 leads each = ~1,300 leads in this market: the goal, not 2,000.
   const p = await run('campaign.pipeline');
-  assert.match(String(p.job.result.message), /going to 2,500 → Expand companies to 2,500/, 'TAM 2,500 is below the 4,000 rung: go to the TAM');
-  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.expansionTarget], 2500);
+  assert.match(String(p.job.result.message), /short 400: .* → going to 1,600 → Expand companies to 1,600/);
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.expansionTarget], 1600);
   await expandDone('recL0000000000001', 'exhausted');
   await bridgeDone('recL0000000000001', 'leadlist.expand'); await run('campaign.pipeline');
   await bridgeDone('recL0000000000001', 'leadlist.contacts'); await run('campaign.pipeline');
-  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1700, [F.leads]: 1530 });
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1500, [F.leads]: 1350 });
   const end = await run('campaign.pipeline');
-  assert.match(String(end.job.result.message), /DiscoLike has no more companies matching the filters \(market used up\), so the list ends here ⚠️ The market can't supply more: 1,530 leads, short of the 2,000 goal/);
+  assert.match(String(end.job.result.message), /goal 1,300 reached/);
   assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Skip Enrichment');
   const s = await planAt();
-  assert.equal(s.ladder.ended, 'tam'); assert.match(s.ladder.flag, /short of the 2,000 goal/);
-  // Approval 2 shows the goal and the shortfall with the list.
+  assert.equal(s.ladder.ended, 'goal'); assert.equal(s.ladder.flag ?? '', '', 'a small market is not flagged');
   await bridgeDone('recL0000000000001', 'leadlist.skipenrich'); await run('campaign.pipeline');
-  await bridgeDone('recL0000000000001', 'leadlist.qa', { [F.leads]: 1530, [LL.qa]: 'Passed' }); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.qa', { [F.leads]: 1350, [LL.qa]: 'Passed' }); await run('campaign.pipeline');
   const dec2 = Object.values(tables[DECISIONS]).find((d) => d[DF.action] === 'Approve Campaign Copy')!;
-  // Alex 2026-11-30 evening: never "this market only has" unless the expand said the market is used up (this older
-  // expand result has no marketExhausted), and the goal says where it comes from.
-  assert.deepEqual(String(dec2[DF.issue]).split('\n').slice(-2), ['Goal 2,000+ = the default per campaign', '⚠️ Short of goal by 470.'], 'one plain shortfall line');
-  assert.doesNotMatch(String(dec2[DF.details]), /TAM|Measured|leads\/company/);
+  assert.equal(String(dec2[DF.issue]).split('\n').at(-1), 'Goal 1,300 = what this market has (~2,500 companies x 0.5 leads each)', 'one line on where the goal comes from, no warning');
+  assert.doesNotMatch(String(dec2[DF.issue]), /Short of|⚠️/);
 });
 
 test('Ladder, honest wording (live GMG list 2026-11-30): an expand that is not market-exhausted never ends the list as "used up"; a truly exhausted one says pulled of matching', { skip }, async () => {
@@ -784,6 +822,6 @@ test('Ladder in HQ: the plan card and the lead list show the goal type, the rung
   const p1 = l.plans.find((p) => p.id === 1)!; const p2 = l.plans.find((p) => p.id === 2)!;
   assert.equal(p1.goal, 'Goal: 2,000+ (new industry test)');
   assert.deepEqual([p1.ladder?.rung, p1.ladder?.status, p1.ladder?.note], [4000, 'Pulling 4,000 companies', 'Rung 1,000: 0.9 leads/company → 900 leads; going to 4,000']);
-  assert.equal(p2.goal, 'Goal: 2,000+ leads', 'before approval 1: the goal from the plan (a top-off is the 2,000+ default now, Alex 2026-11-30)');
+  assert.equal(p2.goal, 'Goal: 2,000 leads', 'before approval 1: the goal from the plan (inboxes not read: 2,000, said so)');
   assert.equal(PLAN_LABEL.approval_ladder, 'Waiting for your OK (list size)');
 });

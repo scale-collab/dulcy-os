@@ -210,6 +210,10 @@ export interface Config {
   rileyN8nWatchMin: number;
   /** Cole tells Alex in HQ chat about new incoming Close emails / SMS / calls on open deals (COLE_INBOUND, default on with CLOSE_API_KEY). */
   coleInboundOn: boolean;
+  /** Cole's no-show watch (2026-12-01, hq/noShowWatch.ts), every 15 minutes; COLE_NOSHOW=off stops it. */
+  coleNoShowOn: boolean;
+  /** The Close sender for the No Show sequence (CLOSE_NOSHOW_SENDER_ACCOUNT_ID / _EMAIL / _NAME); unset = the sequence's newest enrollment's sender. */
+  closeNoShowSender?: { accountId: string; email: string; name: string };
   /** ... with a suggested reply draft from the chat model (COLE_INBOUND_DRAFTS, default on; at most 5 a run, 30 a day). */
   coleInboundDraftsOn: boolean;
   /**
@@ -330,6 +334,13 @@ export interface Config {
    *  default 5; nothing is charged when no number is found) and calls at once (LEADMAGIC_MOBILE_CONCURRENCY, default 20). */
   leadMagicMobileCredits: number;
   leadMagicMobileConcurrency: number;
+  /** "Get phone numbers" finds a missing LinkedIn profile first (2026-11-30) with Serper's Google search: SERPER_API_KEY
+   *  (unset = no search; those people are skipped and counted), SERPER_BASE_URL, SERPER_COST_PER_SEARCH (US$, default
+   *  0.001, for the preview) and SERPER_CONCURRENCY (searches at once, default 5). */
+  serperApiKey?: string;
+  serperBaseUrl: string;
+  serperCostPerSearch: number;
+  serperConcurrency: number;
   leadMagicStallMin: number;
   leadMagicMaxWaitMin: number;
   /** How often a waiting verification job checks MillionVerifier again. */
@@ -686,6 +697,8 @@ export function loadConfig(env = process.env): Config {
     rileyEveryMin: num('RILEY_EVERY_MIN', 15, env),
     rileyN8nWatchMin: num('RILEY_N8N_WATCH_MIN', 15, env),
     coleInboundOn: (env.COLE_INBOUND || 'on').toLowerCase() !== 'off',
+    coleNoShowOn: (env.COLE_NOSHOW || 'on').toLowerCase() !== 'off',
+    closeNoShowSender: env.CLOSE_NOSHOW_SENDER_ACCOUNT_ID && env.CLOSE_NOSHOW_SENDER_EMAIL ? { accountId: env.CLOSE_NOSHOW_SENDER_ACCOUNT_ID, email: env.CLOSE_NOSHOW_SENDER_EMAIL, name: env.CLOSE_NOSHOW_SENDER_NAME || '' } : undefined,
     coleInboundDraftsOn: (env.COLE_INBOUND_DRAFTS || 'on').toLowerCase() !== 'off',
     coleGmailOn: (env.COLE_GMAIL || 'on').trim().toLowerCase() !== 'off',
     coleGmailEveryMin: Math.max(1, num('COLE_GMAIL_EVERY_MIN', 2, env)),
@@ -745,6 +758,10 @@ export function loadConfig(env = process.env): Config {
     leadMagicStallMin: Math.max(1, num('LEADMAGIC_STALL_MIN', 15, env)),
     leadMagicMobileCredits: Math.max(0, Math.min(100, num('LEADMAGIC_MOBILE_CREDITS', 5, env))),
     leadMagicMobileConcurrency: Math.max(1, Math.min(100, num('LEADMAGIC_MOBILE_CONCURRENCY', 20, env))),
+    serperApiKey: env.SERPER_API_KEY || undefined,
+    serperBaseUrl: env.SERPER_BASE_URL || 'https://google.serper.dev',
+    serperCostPerSearch: Math.max(0, Math.min(1, num('SERPER_COST_PER_SEARCH', 0.001, env))),
+    serperConcurrency: Math.max(1, Math.min(50, num('SERPER_CONCURRENCY', 5, env))),
     leadMagicMaxWaitMin: Math.max(1, num('LEADMAGIC_MAX_WAIT_MIN', 120, env)),
     verifyPollMs: num('VERIFY_POLL_MS', 2 * 60_000, env),
     mvStallPct: Math.max(50, Math.min(100, num('MV_STALL_PCT', 95, env))),
