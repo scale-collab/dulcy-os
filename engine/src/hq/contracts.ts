@@ -350,6 +350,6 @@ export async function createInDulcySign(at: Pick<HqAirtable, 'create'>, db: Db, 
   } catch (e) {
     const msg = String((e as Error).message ?? e).slice(0, 300);
     await db.query(`UPDATE hq_contract_drafts SET status='failed', error=$2, updated_at=now() WHERE id=$1`, [draftId, msg]);
-    return { status: 502, body: { error: `Airtable did not take the draft: ${msg}` } };
+    return { status: 502, body: { error: `The record did not take the draft: ${msg}` } };
   }
 }

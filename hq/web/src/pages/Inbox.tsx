@@ -278,7 +278,7 @@ function CountsLine({ d, onUnsorted, onNoDraft }: { d: InboxList; onUnsorted: ()
       </p>
       {d.unsorted.total > 0 && (
         <div className="flex flex-col gap-2 rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-fg-2"><b className="text-warn">{plural(d.unsorted.total, 'new reply', 'new replies')} with no client</b> (the workspace is not in Workspaces). They are in New replies; tell Alex where {d.unsorted.total === 1 ? 'it belongs' : 'they belong'}.</span>
+          <span className="text-fg-2"><b className="text-warn">{plural(d.unsorted.total, 'new reply', 'new replies')} with no client</b> (the workspace is not in Workspaces). They are in New replies; tell the owner where {d.unsorted.total === 1 ? 'it belongs' : 'they belong'}.</span>
           {d.tab !== 'unsorted' && <Button onClick={onUnsorted} icon="folder" className="min-h-10 shrink-0 px-3 text-sm">Show them</Button>}
         </div>
       )}
@@ -460,7 +460,7 @@ function LinkDraftsPanel({ client }: { client: string }) {
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-fg">{d.total} of {d.pending} pending drafts offer a booking link, not two times</h2>
             <p className="mt-1 text-sm text-fg-2">{d.byClient.map((c) => `${c.name} ${c.count}`).join(' · ') || 'None'}</p>
-            <p className="mt-1 text-sm text-muted">Alex's rule: two specific times from the client's calendar; a link only if they asked for one. Echo can redraft each with real times. Nothing is sent: the new draft waits for approval.</p>
+            <p className="mt-1 text-sm text-muted">The rule: two specific times from the client's calendar; a link only if they asked for one. Echo can redraft each with real times. Nothing is sent: the new draft waits for approval.</p>
           </div>
           {can.length > 0 && (confirmAll
             ? <div className="flex flex-wrap gap-2"><Button tone="accent" icon="sparkles" disabled={!!busy} onClick={() => void redo('all', 'all')}>Yes, redo {plural(can.length, 'draft')}</Button><Button tone="ghost" onClick={() => setConfirmAll(false)}>Cancel</Button></div>

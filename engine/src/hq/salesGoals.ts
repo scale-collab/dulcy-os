@@ -22,6 +22,8 @@ import { NO_FLUFF } from '../agents/alexVoice.js';
 
 export const GOALS_T = 'tbl9RIrdbapavGdI0'; // Sales Goals (airtable/SCHEMA.md)
 export const GOALS_WORKFLOW = 'Airtable Monthly Goals Auto';
+/** The workflow's name as people read it (2026-12-01: no "Airtable" in product text). */
+export const GOALS_WORKFLOW_LABEL = 'Monthly Goals Auto';
 export const GF = {
   month: 'fldyMn4xAsSsVcgLW', date: 'fldEQYFlxaqmbIyAI', revenueGoal: 'fldspmYjIhRdGMPAM', cashGoal: 'fld2QFTJiFiby5a1P', callsGoal: 'fld90phsp5D6q6GEB',
   dealsGoal: 'flddQglaQbHUz8rMb', growth: 'fldqPhz3xiJVWHYd2', confidence: 'fldeovslY51mdm5ve', reasoning: 'fld1ePGZlcLkxu4S7',
@@ -185,7 +187,7 @@ export function goalsView(rows: GoalRow[], deals: Deal[], today: string, canSeeM
     const setOn = row.created ? slash(nyDay(row.created)) : '';
     source = {
       kind: 'airtable', reasoning: row.reasoning, confidence: row.confidence, growth: row.growth,
-      text: `Set${setOn ? ` ${setOn}` : ''} by the n8n workflow "${GOALS_WORKFLOW}" from ${monthTitle(prev).split(' ')[0]}'s goals and results${row.growth !== null ? ` (${pctTxt(row.growth)})` : ''}${row.confidence ? `, confidence ${row.confidence}` : ''}.`,
+      text: `Set${setOn ? ` ${setOn}` : ''} by the n8n workflow "${GOALS_WORKFLOW_LABEL}" from ${monthTitle(prev).split(' ')[0]}'s goals and results${row.growth !== null ? ` (${pctTxt(row.growth)})` : ''}${row.confidence ? `, confidence ${row.confidence}` : ''}.`,
     };
   } else if (last && (last.callsGoal || last.dealsGoal || last.revenueGoal || last.cashGoal)) {
     const s = n8nGoals(inputsFromRow(last));
@@ -195,7 +197,7 @@ export function goalsView(rows: GoalRow[], deals: Deal[], today: string, canSeeM
       text: `The n8n workflow has not written ${monthTitle(month)} yet. HQ worked it out with the same rules from ${monthTitle(prev).split(' ')[0]}'s Sales Goals row (${pctTxt(s.growthRate)}, confidence ${s.confidence}; without the workflow's AI review).`,
     };
   } else {
-    source = { kind: 'none', reasoning: '', confidence: '', growth: null, text: `No Sales Goals row for ${monthTitle(month)} or ${monthTitle(prev)} in Airtable: the goals are UNKNOWN.` };
+    source = { kind: 'none', reasoning: '', confidence: '', growth: null, text: `No Sales Goals row for ${monthTitle(month)} or ${monthTitle(prev)} on record: the goals are UNKNOWN.` };
   }
   const lines = goalLines(goals ? { callsGoal: goals.calls, dealsGoal: goals.deals, revenueGoal: goals.revenue, cashGoal: goals.cash } : null, act, dayOfMonth, monthDays);
   // Next month at this pace: this month's results stretched to the whole month, through the same rules.
@@ -210,7 +212,7 @@ export function goalsView(rows: GoalRow[], deals: Deal[], today: string, canSeeM
     next = { month: nm, title: monthTitle(nm), calls: s.callsGoal, deals: s.dealsGoal, revenue: s.revenueGoal, cash: s.cashGoal, growth: s.growthRate, reason: s.reason };
   }
   const warning = row && row.rollup.dealsClosed !== act.dealsClosed
-    ? `Airtable's Sales Goals counts ${row.rollup.dealsClosed} deal${row.rollup.dealsClosed === 1 ? '' : 's'} closed in ${monthTitle(month).split(' ')[0]}; HQ counts ${act.dealsClosed} signed. On the 1st the workflow reads Airtable's count, so next month's goals can come out too low until Sales Data rows are marked Won.`
+    ? `The Sales Goals record counts ${row.rollup.dealsClosed} deal${row.rollup.dealsClosed === 1 ? '' : 's'} closed in ${monthTitle(month).split(' ')[0]}; HQ counts ${act.dealsClosed} signed. On the 1st the workflow reads that record's count, so next month's goals can come out too low until Sales Data rows are marked Won.`
     : '';
   const view: GoalsView = { month, title: monthTitle(month), today, dayOfMonth, daysInMonth: monthDays, goals, lines, source, next, warning, actuals: act };
   if (canSeeMoney) return view;
@@ -313,7 +315,7 @@ export function coleChatAsk(v: Pick<GoalsView, 'title' | 'today' | 'lines' | 'ne
 /** GET /sales/goals: this month's goals vs actuals, how they were set, next month at this pace, Cole's take and the chat question. */
 export async function salesGoalsView(db: Db, model: TakeModel | null, rows: GoalRow[] | null, deals: Deal[], today: string, canSeeMoney: boolean) {
   const v = goalsView(rows ?? [], deals, today, canSeeMoney);
-  if (!rows) v.source = { kind: 'none', reasoning: '', confidence: '', growth: null, text: 'The Sales Goals table in Airtable could not be read just now: the goals are UNKNOWN.' };
+  if (!rows) v.source = { kind: 'none', reasoning: '', confidence: '', growth: null, text: 'The Sales Goals table could not be read just now: the goals are UNKNOWN.' };
   const top = topNumbers(deals, today, canSeeMoney);
   const input: TakeInput = {
     monthLabel: v.title, nextLabel: monthTitle(nextMonth(v.month)), dayOfMonth: v.dayOfMonth, daysInMonth: v.daysInMonth, lines: v.lines,

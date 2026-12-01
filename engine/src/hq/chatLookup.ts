@@ -231,7 +231,7 @@ export async function airtableLookup(at: LookupAirtable, knowledgeDir: string, u
 
   if (input.list_fields) {
     return {
-      source: `Airtable ${t.name}`, note: `${t.fields.filter(ok).length} fields`,
+      source: `${t.name}`, note: `${t.fields.filter(ok).length} fields`,
       data: { table: reg.key, airtable_table: t.name, schema: source, primary: t.fields.find((f) => f.id === t.primaryFieldId)?.name ?? '', fields: t.fields.filter(ok).map((f) => ({ name: f.name, type: f.type })), hidden_fields: hiddenNames.length },
     };
   }
@@ -316,7 +316,7 @@ export async function airtableLookup(at: LookupAirtable, knowledgeDir: string, u
   let cut = false;
   while (out.length > 1 && JSON.stringify(out).length > ANSWER_CAP) { out.pop(); cut = true; }
   return {
-    source: `Airtable ${t.name}`, note: `${out.length} row${out.length === 1 ? '' : 's'}${more || cut ? ' (more exist)' : ''}`,
+    source: `${t.name}`, note: `${out.length} row${out.length === 1 ? '' : 's'}${more || cut ? ' (more exist)' : ''}`,
     data: {
       table: reg.key, airtable_table: t.name, rows: out, count: out.length, more: more || cut,
       ...(unknown.length ? { unknown_fields: unknown, hint: 'use list_fields: true for the field names' } : {}),

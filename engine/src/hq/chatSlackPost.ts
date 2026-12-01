@@ -36,7 +36,7 @@ function pick(all: PostTarget[], want: string): PostTarget {
 export async function draftSlackPost(db: Db, at: Pick<HqAirtable, 'list'> | undefined, ctx: { agent: string; threadId: number; userId: number; owner: boolean; asked: boolean }, input: any) {
   if (!ctx.owner || ctx.asked) throw new Error('Slack posts to clients are drafted in Alex\'s own chat only');
   if (!SLACK_POST_AGENTS.includes(ctx.agent)) throw new Error('client Slack posts are Ada\'s, Atlas\'s and Echo\'s');
-  if (!at) throw new Error('Airtable is not connected on this server (the client channels are in Workspace IDs → Slack Channel)');
+  if (!at) throw new Error('The database is not connected on this server (the client channels are on the client records → Slack Channel)');
   const text = String(input?.text ?? '').replace(/\r/g, '').trim().slice(0, 4000);
   if (text.length < 2) throw new Error('text is needed');
   const { DULCY_WS } = await import('./salesInsights.js');

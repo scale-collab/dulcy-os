@@ -208,7 +208,7 @@ test("Cole's won tasks: the Won row there now = closed; still missing = ONE card
     const title = `${WON_TASK_PREFIX}${lead}`;
     const key = fixItKey('Cole', title, '');
     await upsertAgentTask(db, { agent: 'Cole', key, title, status: 'open', note: 'Asked in HQ by Alex: fix it', details: 'Close opportunity x' });
-    await db.query(`UPDATE hq_agent_tasks SET created_at = now() - interval '27 hours', updated_at = now() - interval '27 hours' WHERE source_key=$1`, [key]);
+    await db.query(`UPDATE hq_agent_tasks SET created_at = $2, updated_at = $2 WHERE source_key=$1`, [key, new Date(clock - 27 * 3_600_000)]);
     return Number((await db.query(`SELECT id FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0].id);
   };
   const jordan = await mk('Jordan Tew'), peter = await mk('Peter Michaud'), zach = await mk('Zach Keahey');

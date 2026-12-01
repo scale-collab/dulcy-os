@@ -120,9 +120,9 @@ function ThreadBody({ chatId, agent, messageId, user, onClose, onChanged, header
 function ThreadMessage({ m, mine, owner, onReact }: { m: ChatMessage; mine: boolean; owner: boolean; onReact?: (emoji: string) => void }) {
   if (mine) {
     return (
-      <MessageActions align="right" place="inside" onReact={m.id > 0 ? onReact : undefined} label="your message" className="w-full">
+      <MessageActions align="right" place="inside" onReact={m.id > 0 ? onReact : undefined} copy={m.text || undefined} label="your message" className="w-full">
         <div className="relative flex flex-col items-end anim-fade hover:z-30 focus-within:z-30">
-          {m.text && <div className="max-w-[88%] rounded-2xl rounded-br-md bg-ink px-3.5 py-2 text-ink-fg shadow-card"><div className="whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div></div>}
+          {m.text && <div className="max-w-[88%] rounded-2xl rounded-br-md bg-ink px-3.5 py-2 text-ink-fg shadow-card"><div data-copy-text className="select-text whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div></div>}
           <div className="max-w-[88%]"><MessageFiles files={m.files} mine /></div>
           <ReactionPills items={m.reactions} onToggle={onReact} align="right" />
         </div>
@@ -135,9 +135,9 @@ function ThreadMessage({ m, mine, owner, onReact }: { m: ChatMessage; mine: bool
     <div className="relative flex items-start gap-2 anim-fade hover:z-30 focus-within:z-30">
       <Avatar name={m.author} size="xs" className="mt-0.5" />
       <div className="min-w-0 flex-1">
-        <MessageActions place="inside" onReact={onReact} label={`${m.author}'s message`}
+        <MessageActions place="inside" onReact={onReact} copy={m.text || undefined} label={`${m.author}'s message`}
           head={<div className="mb-0.5 flex items-center gap-2 text-xs"><span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span></div>}>
-          <div className="rounded-2xl rounded-tl-md border border-line bg-surface px-3.5 py-2.5 shadow-card"><Markdown text={m.text} small /></div>
+          <div className="rounded-2xl rounded-tl-md border border-line bg-surface px-3.5 py-2.5 shadow-card"><div data-copy-text className="select-text"><Markdown text={m.text} small /></div></div>
         </MessageActions>
         <MessageFiles files={m.files} />
         {cards.map((rec) => <ChatCard key={rec} rec={rec} />)}

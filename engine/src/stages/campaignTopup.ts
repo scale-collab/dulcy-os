@@ -64,7 +64,7 @@ export const campaignTopupStage: Stage = async (ctx) => {
   const plan = await ctx.step('check-leads', async () => {
     const p = prepareLeads(await sheets().tab(sheetIdFrom(input.source.sheetId), tab), { campaignId: 0, outputType: input.outputType, tags: input.copyTags ?? [] });
     if (input.expectedLeads !== undefined && p.rows.length !== Number(input.expectedLeads)) {
-      throw new PermanentError(`the "${tab}" tab has ${p.rows.length} uploadable leads but Airtable expects ${input.expectedLeads}; fix the list before topping up`);
+      throw new PermanentError(`the "${tab}" tab has ${p.rows.length} uploadable leads but the list record expects ${input.expectedLeads}; fix the list before topping up`);
     }
     return { leads: p.rows.length, droppedDuplicate: p.droppedDuplicate, droppedNoEmail: p.droppedNoEmail, droppedInvalid: p.droppedInvalid, imports: Math.ceil(p.rows.length / 5000) };
   }, { timeoutMs: 15 * 60_000 });

@@ -43,7 +43,7 @@ export async function findClient(at: HqAirtable, db: Db, name: string): Promise<
 /** The start_plan tool. Throws (shown to the agent as an error) when it may not run. */
 export async function runStartPlan(x: { db: Db; cfg: Config; at?: HqAirtable; owner: boolean; asked: boolean; agent: string }, input: any): Promise<{ source: string; data: unknown; note: string }> {
   if (!x.owner || x.asked || !PLAN_AGENTS.includes(x.agent)) throw new Error('start_plan is for Ada and Atlas in Alex\'s own chat only');
-  if (!x.at) throw new Error('Airtable is not connected on this server (AIRTABLE_API_KEY)');
+  if (!x.at) throw new Error('The database is not connected on this server (no API key)');
   const brief = String(input?.brief ?? '').trim();
   if (brief.length < 3) throw new Error('write a one-line brief: what should this campaign be about?');
   const found = await findClient(x.at, x.db, String(input?.client ?? ''));

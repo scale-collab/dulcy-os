@@ -37,13 +37,13 @@ export function planKeys(rows: Pick<AirtableRecord, 'id' | 'fields'>[]): KeyPlan
     const key = str(r.fields[WSF.key]);
     if (!(Number.isSafeInteger(teamId) && teamId > 0)) { missing.push({ teamId: null, name, why: 'no workspace ID (the "ID" field is empty)' }); continue; }
     if (!key) { missing.push({ teamId, name, why: 'no key in "EmailBison API"' }); continue; }
-    if (!KEY_OK.test(key)) { missing.push({ teamId, name, why: 'the "EmailBison API" value does not look like a key (spaces or other characters a key never has): left out, check it in Airtable' }); continue; }
+    if (!KEY_OK.test(key)) { missing.push({ teamId, name, why: 'the "EmailBison API" value does not look like a key (spaces or other characters a key never has): left out, check it on the client record' }); continue; }
     const g = byTeam.get(teamId) ?? { names: [], keys: new Set<string>() };
     g.names.push(name); g.keys.add(key); byTeam.set(teamId, g);
   }
   const ready: WsKey[] = [];
   for (const [teamId, g] of [...byTeam].sort((a, b) => a[0] - b[0])) {
-    if (g.keys.size > 1) { missing.push({ teamId, name: g.names.join(' / '), why: `${g.names.length} Active records have this workspace ID with different keys: left out, fix it in Airtable` }); continue; }
+    if (g.keys.size > 1) { missing.push({ teamId, name: g.names.join(' / '), why: `${g.names.length} Active records have this workspace ID with different keys: left out, fix it on the client records` }); continue; }
     ready.push({ teamId, name: g.names.join(' / '), key: [...g.keys][0] });
   }
   return { ready, missing };

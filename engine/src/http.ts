@@ -78,7 +78,7 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
         let p: { kind?: string; recordId?: string; clientId?: string; input?: Record<string, unknown>; requestId?: string };
         try { p = JSON.parse(body); } catch { return send(res, 400, { error: 'invalid JSON' }); }
         if (!p.kind || !STAGES[p.kind]) return send(res, 400, { error: `unknown kind; known: ${Object.keys(STAGES).join(', ')}` });
-        if (!p.recordId || !/^rec[A-Za-z0-9]{14}$/.test(p.recordId)) return send(res, 400, { error: 'recordId must be an Airtable record id' });
+        if (!p.recordId || !/^rec[A-Za-z0-9]{14}$/.test(p.recordId)) return send(res, 400, { error: 'recordId must be a record id (rec…)' });
         const def = STAGES[p.kind];
         const r = await enqueue(db, {
           kind: p.kind, recordId: p.recordId, clientId: p.clientId, input: p.input ?? {}, requestId: p.requestId,

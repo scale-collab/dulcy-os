@@ -141,7 +141,7 @@ const report = (checks: LaunchCheck[]) => [
 export const campaignLaunchStage: Stage = async (ctx) => {
   const input = readControl(ctx.job.input);
   const facts = ctx.job.input.facts as LaunchFacts | undefined;
-  if (!facts) throw new PermanentError('input.facts (the Airtable launch facts) is required');
+  if (!facts) throw new PermanentError('input.facts (the launch facts) is required');
   const bison = clientFor(ctx, input);
 
   // 1. Every check, once per job (saved, so a later wait does not re-judge a campaign we launched).

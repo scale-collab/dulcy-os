@@ -98,7 +98,7 @@ const look = (u: { owner: boolean }, input: any) => airtableLookup(fakeAt, REPO,
 // ---------- Coverage: the 607-style lookups across tables ----------
 test('airtable_lookup: campaign by EmailBison id 607 (number field), with the client name instead of a record id', async () => {
   const r = await look(member, { table: 'campaigns', field_equals: { ID: 607 } });
-  assert.equal(r.source, 'Airtable Campaigns');
+  assert.equal(r.source, 'Campaigns');
   assert.equal(r.data.rows!.length, 1);
   const row = r.data.rows![0] as any;
   assert.equal(row.ID, 607);
@@ -309,7 +309,7 @@ test('chat: Riley answers "which campaign is 607?" with airtable_lookup; the ins
   assert.deepEqual(r.reply.tools.map((t) => t.name), ['airtable_lookup', 'emailbison_campaign']);
   assert.match(results[0], /Smaller-Scale Beauty/);
   assert.match(results[1], /"max_emails_per_day":400/);
-  assert.deepEqual(r.reply.sources, ['Airtable Campaigns', 'EmailBison (live)']);
+  assert.deepEqual(r.reply.sources, ['Campaigns', 'EmailBison (live)']);
   for (const t of ['airtable_lookup', 'emailbison_campaign', 'emailbison_find']) assert.ok(seen[0].tools.includes(t), t);
   assert.match(seen[0].stable[0], /use airtable_lookup \/ emailbison_\* before saying you can't find it\. Never tell Alex to look it up himself/);
 });

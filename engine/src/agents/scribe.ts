@@ -319,7 +319,7 @@ export const scribeCopyStage: Stage = async (ctx) => {
   const user = [
     `Client: ${row.client}. Campaign: ${plan.campaign_name}.`,
     `# The approved plan (approval 1, Alex)\nMove: ${plan.move}: ${plan.why_move}\nICP: ${plan.icp}\nWho: ${plan.persona}\nPain: ${plan.pain}\nDream outcome: ${plan.dream_outcome}\nProof: ${plan.proof}\nStructure: ${plan.structure}\nAngles:\n${plan.angles.map((a, n) => `${n + 1}. ${a.name} (tests ${a.tests}): ${a.hypothesis}`).join('\n')}\nObjections to answer early: ${plan.objections_to_preempt.join('; ') || 'none'}`,
-    `# Offer (Airtable)\n${offer || 'UNKNOWN'}`,
+    `# Offer (client record)\n${offer || 'UNKNOWN'}`,
     `# What this client's prospects actually said (last 180 days)\nInterested:\n${said(/interested|meeting|info/i, 20) || 'none'}\nObjections / not interested:\n${said(/objection|not interested/i, 15) || 'none'}`,
     // Talk about a card in chat (Alex 2026-11-30): what Alex agreed with Atlas in HQ chat when he approved the plan.
     row.chat_agreed ? `# Agreed with Alex in HQ chat when he approved the plan (follow the Agreed line; it wins over the plan where they differ, but never invent facts or proof)\n${row.chat_agreed}` : '',
@@ -335,7 +335,7 @@ export const scribeCopyStage: Stage = async (ctx) => {
   // The client's website (its URL from the AI replier settings), read now so proof on the site can be used.
   const siteUrl = (await loadSettings(at, row.ws_rec)).companyUrl;
   const site = siteUrl ? await clientSiteText(siteUrl) : '';
-  const clientBlock = [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer and the plan.',
+  const clientBlock = [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the offer on the client record and the plan.',
     ...(docs ? [`# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}`] : []),
     site ? `# The client's own website, read just now (client facts; cite the page as the source)\n${site}` : `# The client's website: ${siteUrl ? `could not be read (${siteUrl})` : 'no website on file (AI replier settings → Company website)'}`,
     ran ? `# Every script we already ran for THIS client, with results (build on what worked, don't repeat what failed; re-sent copy fatigues)\n${ran}` : '# No past scripts for this client.'].join('\n\n');

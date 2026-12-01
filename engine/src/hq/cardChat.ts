@@ -165,7 +165,7 @@ const brief = (c: DecisionCard, linked: Set<string>, agreed: Map<string, Agreed>
 /** One card tool. Throws (shown to the agent as an error) when it may not run. */
 export async function runCardTool(x: CardToolCtx, name: string, input: any): Promise<CardToolOut> {
   if (!x.owner) throw new Error('Decision cards in chat are for the owner only');
-  if (!x.at) throw new Error('Airtable is not connected on this server (AIRTABLE_API_KEY)');
+  if (!x.at) throw new Error('The database is not connected on this server (no API key)');
   const cards = await ownOpenCards(x.at, x.agent);
   const linked = new Set(await linkedCards(x.db, x.threadId));
   const own = (id: unknown) => {
@@ -176,18 +176,18 @@ export async function runCardTool(x: CardToolCtx, name: string, input: any): Pro
   switch (name) {
     case 'my_cards': {
       const agreed = await agreedFor(x.db, cards.map((c) => c.id));
-      return { source: 'Airtable Decisions', data: cards.slice(0, 40).map((c) => brief(c, linked, agreed)), note: `${cards.length} open` };
+      return { source: 'Decisions', data: cards.slice(0, 40).map((c) => brief(c, linked, agreed)), note: `${cards.length} open` };
     }
     case 'link_card': {
       const hasCard = String(input?.card ?? '').trim();
       const pool = hasCard ? [own(hasCard)] : matchCards(cards, String(input?.match ?? ''));
       if (!pool.length) {
         const agreed = await agreedFor(x.db, cards.map((c) => c.id));
-        return { source: 'Airtable Decisions', data: { linked: false, why: 'No open card of yours fits those words.', your_open_cards: cards.slice(0, 20).map((c) => brief(c, linked, agreed)) }, note: 'no match' };
+        return { source: 'Decisions', data: { linked: false, why: 'No open card of yours fits those words.', your_open_cards: cards.slice(0, 20).map((c) => brief(c, linked, agreed)) }, note: 'no match' };
       }
       if (pool.length > 1) {
         const agreed = await agreedFor(x.db, pool.map((c) => c.id));
-        return { source: 'Airtable Decisions', data: { linked: false, ask_alex: 'Two or more cards could match. Nothing was linked. Ask Alex which one (title and client of each), then link the one he picks by its card id.', candidates: pool.slice(0, 10).map((c) => brief(c, linked, agreed)) }, note: `${pool.length} could match: asked which one` };
+        return { source: 'Decisions', data: { linked: false, ask_alex: 'Two or more cards could match. Nothing was linked. Ask Alex which one (title and client of each), then link the one he picks by its card id.', candidates: pool.slice(0, 10).map((c) => brief(c, linked, agreed)) }, note: `${pool.length} could match: asked which one` };
       }
       const c = pool[0];
       await linkCard(x.db, { rec: c.id, threadId: x.threadId, agent: x.agent, by: x.by });
@@ -204,7 +204,7 @@ export async function runCardTool(x: CardToolCtx, name: string, input: any): Pro
     case 'show_card': {
       const c = own(input?.card);
       await linkCard(x.db, { rec: c.id, threadId: x.threadId, agent: x.agent, by: x.by });
-      return { source: 'Airtable Decisions', data: { shown: true, card: c.id, title: c.title, client: c.client, note: 'The card is shown under your answer with Approve, Request changes and Reject. It is NOT approved until Alex taps Approve.' }, note: `shown ${c.title}`.slice(0, 120), card: c.id };
+      return { source: 'Decisions', data: { shown: true, card: c.id, title: c.title, client: c.client, note: 'The card is shown under your answer with Approve, Request changes and Reject. It is NOT approved until Alex taps Approve.' }, note: `shown ${c.title}`.slice(0, 120), card: c.id };
     }
   }
   throw new Error(`unknown tool ${name}`);

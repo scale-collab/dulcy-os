@@ -86,7 +86,7 @@ export function NewCampaignSheet({ clients, client, atlasOn, dryRun, onClose, on
   return (
     <Sheet label="New campaign" onClose={onClose}>
       <h2 className="text-[20px] font-bold leading-tight text-fg">New campaign</h2>
-      <p className="mt-1 text-sm text-muted">Atlas plans it from the client's offer, past campaigns and real replies (Alex's SOP), then builds it step by step. You approve twice; the client approves the copy.</p>
+      <p className="mt-1 text-sm text-muted">Atlas plans it from the client's offer, past campaigns and real replies (the agency's SOP), then builds it step by step. You approve twice; the client approves the copy.</p>
       <label className="mt-5 block">
         <span className="text-xs font-semibold uppercase tracking-wide text-muted">Client</span>
         <select value={pick} onChange={(e) => setPick(e.target.value)} className="mt-1.5 min-h-11 w-full rounded-xl border border-line bg-surface px-3 text-[15px] text-fg focus:outline-none focus:ring-2 focus:ring-accent">
@@ -112,7 +112,7 @@ export function NewCampaignSheet({ clients, client, atlasOn, dryRun, onClose, on
         ].map((t, i) => <li key={i} className="flex gap-2.5"><span className="tabular mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-sunken text-xs font-bold text-muted">{i + 1}</span><span>{t}</span></li>)}
       </ol>
       <div className="mt-5 rounded-xl bg-sunken px-3.5 py-2.5 text-sm text-fg-2"><span className="font-semibold">Spends before approval 1:</span> 1 AI call for the plan, about $1 of DiscoLike for the filters and $1 for the first 100 companies. Nothing more until you approve.</div>
-      {!atlasOn && <div className="mt-3 rounded-xl bg-warn-soft px-3.5 py-2.5 text-sm text-warn">Atlas campaign planning is off on the server (ATLAS_CAMPAIGNS). Alex switches it on; until then this button cannot start a plan.</div>}
+      {!atlasOn && <div className="mt-3 rounded-xl bg-warn-soft px-3.5 py-2.5 text-sm text-warn">Atlas campaign planning is off on the server (ATLAS_CAMPAIGNS). The owner switches it on; until then this button cannot start a plan.</div>}
       {atlasOn && dryRun && <div className="mt-3 rounded-xl bg-info-soft px-3.5 py-2.5 text-sm text-info">Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what he would do.</div>}
       {error && <div role="alert" className="mt-3 rounded-xl bg-bad-soft px-3.5 py-2.5 text-sm text-bad">{error}</div>}
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

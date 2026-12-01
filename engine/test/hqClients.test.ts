@@ -37,7 +37,7 @@ test('deal types: retainer, pay per call, both; source order P/L sheet > contrac
   const sheet = dealFor({ key: 'twentywestmedia', sheetLines: [{ label: 'Monthly', monthly: 1700, perCall: 0 }], airtableFee: 2500 });
   assert.deepEqual([sheet.retainer, sheet.source], [1700, 'Dulcy Media P/L sheet'], 'the live sheet wins');
   const other = dealFor({ key: 'someoneelse', airtableFee: 900 });
-  assert.deepEqual([other.type, other.retainer, other.source], ['retainer', 900, 'Airtable (Monthly Fee, Billing Rate)']);
+  assert.deepEqual([other.type, other.retainer, other.source], ['retainer', 900, 'client record (Monthly Fee, Billing Rate)']);
   assert.equal(dealFor({ key: 'nobody' }).type, 'unknown');
   // MRR with today's five active clients (contract terms on file): about $7.7K, not $6,900.
   const mrr = ['twentywestmedia', 'themarketingcartel', 'humanmarketing', 'brilliantjewelersmjjinc', 'globalmediagroupltd'].map((k) => dealFor({ key: k }).retainer).reduce((a, b) => a + b, 0);
@@ -134,7 +134,7 @@ test('KPI: the client field, then the onboarding answer, then internal; first nu
   assert.equal(kpiNumber(['10–20 qualified appointments per month']), 10);
   assert.equal(kpiNumber('abc'), null);
   assert.deepEqual(kpiOf([{ id: 'a', fields: { 'Calls Booked KPI (from Onboarding)': ['15'], 'Calls Booked KPI (Internal)': 8 } }]), { kpi: 15, source: 'onboarding form' });
-  assert.deepEqual(kpiOf([{ id: 'a', fields: { 'Calls Booked KPI (Client)': 40, 'Calls Booked KPI (from Onboarding)': ['15'] } }]), { kpi: 40, source: 'client KPI (Airtable)' });
+  assert.deepEqual(kpiOf([{ id: 'a', fields: { 'Calls Booked KPI (Client)': 40, 'Calls Booked KPI (from Onboarding)': ['15'] } }]), { kpi: 40, source: 'client KPI (client record)' });
   assert.deepEqual(kpiOf([{ id: 'a', fields: {} }]), { kpi: null, source: 'UNKNOWN' });
 });
 

@@ -314,7 +314,7 @@ test('never auto-linked: free mail, two clients, an inactive client, an unknown 
   // To-do: one item per held request, owner only; no push at all.
   const items = (await loadNeeds(db, at as any, ownerUser())).items.filter((i) => i.key.startsWith('portal:request:'));
   assert.equal(items.length, held.length);
-  assert.ok(items.some((i) => i.title === 'Pat Smith from hats.com asked for a portal account — no match in Airtable Portal Users: check who they are'), items.map((i) => i.title).join('\n'));
+  assert.ok(items.some((i) => i.title === 'Pat Smith from hats.com asked for a portal account — no match in the portal users: check who they are'), items.map((i) => i.title).join('\n'));
   assert.ok(items.every((i) => i.action?.href === 'users'));
   assert.equal((await pushes()).length, 0, 'no phone push');
   await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');

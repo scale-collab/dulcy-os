@@ -93,10 +93,10 @@ export function planLimitChange(inboxes: (Pick<InboxRow, 'id' | 'email' | 'clien
   const picked = req.accounts.length ? req.accounts.map((id) => byId.get(id)).filter((i): i is (typeof pool)[number] => !!i)
     : f ? pool.filter(matches) : pool.filter((i) => i.clientKey === req.client);
   const missing = req.accounts.length - (req.accounts.length ? picked.length : 0);
-  const skipped: LimitPlan['skipped'] = missing > 0 ? [{ email: `${missing} inbox${missing === 1 ? '' : 'es'}`, why: 'not an active client\'s inbox in Airtable' }] : [];
+  const skipped: LimitPlan['skipped'] = missing > 0 ? [{ email: `${missing} inbox${missing === 1 ? '' : 'es'}`, why: 'not an active client\'s inbox' }] : [];
   const changes: LimitChange[] = [];
   for (const i of picked) {
-    if (!i.emailId || !i.teamId) { skipped.push({ email: i.email, why: 'no EmailBison Email ID / Workspace ID in Airtable' }); continue; }
+    if (!i.emailId || !i.teamId) { skipped.push({ email: i.email, why: 'no EmailBison Email ID / Workspace ID on the inbox record' }); continue; }
     if (/^Replace/.test(i.stage)) { skipped.push({ email: i.email, why: 'waiting for its replacement: stays at 0' }); continue; }
     const resting = i.stage === 'Resting 7 Days';
     const c: LimitChange = { rec: i.id, email: i.email, clientKey: i.clientKey, client: i.client, senderId: i.emailId, teamId: i.teamId };

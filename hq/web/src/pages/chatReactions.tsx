@@ -49,23 +49,61 @@ export function ReactionPills({ items, onToggle, align = 'left' }: { items?: Cha
   );
 }
 
-/** Long-press on a phone (no context menu, a small buzz). A move cancels it, so scrolling never opens the bar. */
-function useLongPress(onLong: () => void, ms = 420) {
+/**
+ * Copy (Alex 2026-12-01: "I can't copy my own message or the agents' on my phone"): the plain text of a message to the
+ * clipboard. navigator.clipboard first; an old Safari or a page without it uses a hidden box + execCommand. True = copied.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; } } catch { /* fall back */ }
+  try {
+    const box = document.createElement('textarea');
+    box.value = text; box.setAttribute('readonly', ''); box.style.position = 'fixed'; box.style.top = '-1000px'; box.style.opacity = '0';
+    document.body.appendChild(box); box.select(); box.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy'); box.remove(); return ok;
+  } catch { return false; }
+}
+
+/** The text a person sees in a message (the element marked data-copy-text), else the raw text given. */
+export function messageText(box: HTMLElement | null, fallback = ''): string {
+  const el = box?.querySelector<HTMLElement>('[data-copy-text]');
+  const seen = (el?.innerText ?? el?.textContent ?? '').trim();
+  return seen || fallback.trim();
+}
+
+/** Select a message's text (phone: "Select text" in the sheet), so the phone's own handles and Copy show. */
+function selectText(box: HTMLElement | null) {
+  const el = box?.querySelector<HTMLElement>('[data-copy-text]'); const sel = window.getSelection();
+  if (!el || !sel) return;
+  const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r);
+}
+
+/**
+ * Long-press on a phone (a small buzz). A move cancels it, so scrolling never opens the bar. The text stays selectable
+ * (2026-12-01): no touch-callout block, and a long-press on text that is already selected (the phone's own handles) is
+ * left to the phone, so a selection is never swallowed.
+ */
+function useLongPress(onLong: () => void, box: { current: HTMLElement | null }, ms = 420) {
   const timer = useRef<number | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
+  const fired = useRef(false);
   const clear = () => { if (timer.current !== null) window.clearTimeout(timer.current); timer.current = null; start.current = null; };
   useEffect(() => clear, []);
   return {
     onTouchStart: (e: TouchEvent) => {
       if ((e.target as HTMLElement).closest('button, a, input, textarea, [data-no-longpress]')) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.anchorNode && box.current?.contains(sel.anchorNode)) return;
       start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-      timer.current = window.setTimeout(() => { timer.current = null; try { navigator.vibrate?.(10); } catch { /* no vibration */ } onLong(); }, ms);
+      fired.current = false;
+      timer.current = window.setTimeout(() => { timer.current = null; fired.current = true; try { navigator.vibrate?.(10); } catch { /* no vibration */ } onLong(); }, ms);
     },
     onTouchMove: (e: TouchEvent) => {
       const s = start.current; if (!s) return;
       if (Math.abs(e.touches[0].clientX - s.x) > 10 || Math.abs(e.touches[0].clientY - s.y) > 10) clear();
     },
-    onTouchEnd: clear, onTouchCancel: clear,
+    // The finger lifting after the sheet opened must not count as a tap on the sheet's backdrop (it closed it at once).
+    onTouchEnd: (e: TouchEvent) => { if (fired.current) { fired.current = false; if (e.cancelable) e.preventDefault(); } clear(); },
+    onTouchCancel: clear,
   };
 }
 
@@ -73,7 +111,7 @@ function useLongPress(onLong: () => void, ms = 420) {
  * A message with its action bar: on a computer it shows on hover (or keyboard focus), on a phone on a long-press.
  * onReact: an emoji was picked; onReply: open the thread (left out inside a thread).
  */
-export function MessageActions({ children, head, align = 'left', place = 'beside', onReact, onReply, label, className }: {
+export function MessageActions({ children, head, align = 'left', place = 'beside', onReact, onReply, copy, label, className }: {
   children: ReactNode;
   /** Shown above the bubble (author · time). Part of the hover area, but the buttons center on the bubble, not on it. */
   head?: ReactNode;
@@ -81,6 +119,8 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
   /** beside = next to the message (the chat); inside = on its edge, for a narrow panel with no room beside it (a thread). */
   place?: 'beside' | 'inside';
   onReact?: (emoji: string) => void; onReply?: () => void; label: string; className?: string;
+  /** The message's raw text: Copy is on every message (2026-12-01). It copies what is on screen (data-copy-text), else this. */
+  copy?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [picker, setPicker] = useState(false);
@@ -97,7 +137,19 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
   const enter = (e: ReactPointerEvent) => { if (e.pointerType === 'touch') return; clearHide(); setHot(true); };
   const leave = (e: ReactPointerEvent) => { if (e.pointerType === 'touch') return; clearHide(); hideTimer.current = window.setTimeout(() => { hideTimer.current = null; setHot(false); }, HIDE_DELAY_MS); };
   // A long-press (phone) opens a sheet from the bottom: big reactions, more, and Reply in thread.
-  const lp = useLongPress(() => { setPicker(false); setOpen(true); });
+  const lp = useLongPress(() => { setPicker(false); setCopied(false); setOpen(true); }, box);
+  // Copy: the button says "Copied" for a moment; in the phone sheet, the sheet then closes.
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current); }, []);
+  const doCopy = async (closeAfter = false) => {
+    const ok = await copyText(messageText(box.current, copy));
+    if (!ok) return;
+    setCopied(true);
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => { copiedTimer.current = null; setCopied(false); if (closeAfter) setOpen(false); }, closeAfter ? 700 : 1500);
+  };
+  const canCopy = copy !== undefined;
   useEffect(() => {
     if (!open && !picker && !row) return;
     const away = (e: Event) => { const t = e.target as Node; if (!box.current?.contains(t) && !sheet.current?.contains(t)) { setOpen(false); setPicker(false); setRow(false); } };
@@ -105,13 +157,13 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
     document.addEventListener('pointerdown', away); window.addEventListener('keydown', key);
     return () => { document.removeEventListener('pointerdown', away); window.removeEventListener('keydown', key); };
   }, [open, picker, row]);
-  if (!onReact && !onReply) return <div className={className}>{head}{children}</div>;
+  if (!onReact && !onReply && !canCopy) return <div className={className}>{head}{children}</div>;
   const pick = (e: string) => { setOpen(false); setPicker(false); setRow(false); onReact?.(e); };
   // The row opens toward the room: beside an agent's message to the right, beside yours to the left; inside, the other way.
   const anchor = (align === 'right') === (place === 'inside') ? 'left-0' : 'right-0';
   const shown = picker;
   return (
-    <div ref={box} className={cx('group/msg relative rounded-2xl transition [-webkit-touch-callout:none]', open && 'ring-2 ring-accent-soft', className)} {...lp}
+    <div ref={box} className={cx('group/msg relative rounded-2xl transition', open && 'ring-2 ring-accent-soft', className)} {...lp}
       onPointerEnter={enter} onPointerLeave={leave} data-hot={hot ? 'true' : undefined} onContextMenu={open ? (e) => e.preventDefault() : undefined}>
       {head}
       {/* The buttons center on the bubble itself (2026-11-30: they sat too high, centered on author line + bubble). */}
@@ -123,7 +175,7 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
         left of it). The smiley opens the emoji row (❤️ 👍 👎 ‼️ 😂 ✅) and + opens more. The toolbar's padding touches the
         bubble (a bridge: no gap where the pointer leaves the hover area).
       */}
-      <div role="toolbar" aria-label={`React or reply to ${label}`} data-testid="msg-actions" data-open={shown || row ? 'true' : undefined}
+      <div role="toolbar" aria-label={`${onReact || onReply ? 'React, reply or copy' : 'Copy'} ${label}`} data-testid="msg-actions" data-open={shown || row ? 'true' : undefined}
         className={cx('absolute top-1/2 z-20 hidden -translate-y-1/2 items-center gap-0.5 transition-opacity duration-150 sm:flex',
           place === 'inside' ? (align === 'right' ? 'left-1 rounded-full border border-line bg-surface p-0.5 shadow-pop' : 'right-1 rounded-full border border-line bg-surface p-0.5 shadow-pop')
             : align === 'right' ? 'right-full flex-row-reverse py-2 pl-2 pr-1.5' : 'left-full py-2 pl-1.5 pr-2',
@@ -138,6 +190,12 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
           <button type="button" onClick={() => { setOpen(false); setPicker(false); setRow(false); onReply(); }} aria-label="Reply in thread" title="Reply in thread"
             className="grid h-8 w-8 place-items-center rounded-full text-muted transition hover:bg-hover hover:text-fg">
             <Icon name="reply" size={16} />
+          </button>
+        )}
+        {canCopy && (
+          <button type="button" onClick={() => void doCopy()} aria-label={copied ? 'Copied' : 'Copy text'} title={copied ? 'Copied' : 'Copy'} data-testid="msg-copy"
+            className={cx('inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-full text-muted transition hover:bg-hover hover:text-fg', copied && 'bg-hover px-2 text-xs font-semibold text-fg')}>
+            <Icon name={copied ? 'check' : 'copy'} size={15} />{copied && <span>Copied</span>}
           </button>
         )}
         {row && onReact && (
@@ -166,7 +224,7 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
       {open && createPortal(
         <div className="fixed inset-0 z-50" data-testid="msg-sheet">
           <button type="button" aria-label="Close" tabIndex={-1} onClick={() => setOpen(false)} className="absolute inset-0 h-full w-full cursor-default bg-black/30 anim-fade" />
-          <div ref={sheet} role="dialog" aria-modal="true" aria-label={`React or reply to ${label}`}
+          <div ref={sheet} role="dialog" aria-modal="true" aria-label={`Actions for ${label}`}
             className="sheet-panel safe-bottom absolute inset-x-0 bottom-0 rounded-t-3xl border border-line bg-bg px-3 pb-4 pt-2 shadow-pop">
             <div aria-hidden="true" className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-line-strong" />
             {onReact && (
@@ -185,14 +243,26 @@ export function MessageActions({ children, head, align = 'left', place = 'beside
                 </div>
               </>
             )}
-            {onReply && (
-              <div className={cx(onReact && 'mt-3 border-t border-line pt-2')}>
+            <div className={cx(onReact && 'mt-3 border-t border-line pt-2')}>
+              {canCopy && (
+                <button type="button" onClick={() => void doCopy(true)} data-testid="sheet-copy"
+                  className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left text-[16px] font-medium text-fg transition active:bg-hover">
+                  <Icon name={copied ? 'check' : 'copy'} size={19} className={copied ? 'text-good' : 'text-muted'} />{copied ? 'Copied' : 'Copy'}
+                </button>
+              )}
+              {canCopy && (
+                <button type="button" onClick={() => { setOpen(false); window.setTimeout(() => selectText(box.current), 50); }}
+                  className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left text-[16px] font-medium text-fg transition active:bg-hover">
+                  <Icon name="pen" size={18} className="text-muted" />Select text
+                </button>
+              )}
+              {onReply && (
                 <button type="button" onClick={() => { setOpen(false); onReply(); }}
                   className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left text-[16px] font-medium text-fg transition active:bg-hover">
                   <Icon name="reply" size={19} className="text-muted" />Reply in thread
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>,
         document.body,
