@@ -1,5 +1,12 @@
 # Where we are (update this at the end of every session)
 
+## Portal live review fixes (2026-11-30 night)
+- Built: cross-client leak fix (+ guard on every portal table, + reply check guard), each lead once, client's own people out, all-time pipeline, Softr-style lead cards and lead page with the conversation, drag and drop stages, Interested → meeting, emails per meeting, Book / Book another, notifications X + gear. See engine/GUIDE.md "Live review changes".
+- **Alex runs:** `docker compose exec engine node dist/src/cli.js portal-leads-cleanup` (list), then `--apply` (marks PORTAL-HIDDEN, never deletes). Alex decides on the Emails row `rec83By7Z5F8fFB2f` (Joseph LaPointe, says Human Marketing / workspace 72 but is Twenty West's: Echo could reply to it from the wrong workspace).
+
+## Later
+- Lead detail: attach LinkedIn data and AI caller call feedback when available
+
 ## System complete for now (2026-11-30 night, Alex)
 - All 11-29/11-30 review items built, tested (1,420 pass, 0 fail) and merged to main (PRs #311, #312, #313).
 - Open on Alex: Dulcy Sign agreement expiry 14 → 30 days (his own app, sign.dulcy.io; he's changing it). Slack app cleanup (audit running). Content review next.

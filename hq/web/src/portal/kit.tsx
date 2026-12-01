@@ -12,6 +12,13 @@ export function niceDate(iso: string, opts: { weekday?: boolean } = {}): string 
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(opts.weekday ? { weekday: 'short' } : {}), ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
 }
+/** "Nov 29, 3:00 PM" (the date only when the value has no time). */
+export function niceDateTime(iso: string): string {
+  if (!iso || /^\d{4}-\d{2}-\d{2}$/.test(iso)) return niceDate(iso);
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${niceDate(iso)}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+}
 export const num = (x: number) => (Number.isFinite(x) ? x : 0).toLocaleString('en-US');
 export const money = (x: number, currency = 'USD') => { try { return x.toLocaleString('en-US', { style: 'currency', currency, maximumFractionDigits: 0 }); } catch { return `$${num(Math.round(x))}`; } };
 /** A rate in plain words, or "–" when there is nothing to divide by. */

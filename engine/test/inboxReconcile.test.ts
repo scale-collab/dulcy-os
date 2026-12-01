@@ -261,6 +261,19 @@ test('one workspace (webhook run): only that workspace is read', { skip }, async
   assert.equal(bison.team, 9);
 });
 
+test('2026-11-30 leak: a reply whose campaign is another workspace\'s client (the shared key was switched mid-read) is never written', { skip }, async () => {
+  // Campaign 501's Client link is not a Workspace IDs record of workspace 2.
+  (tables[CAMPAIGNS][CAMP_REC] as Record<string, unknown>).fldl5bZ644djPsBmN = ['recWSOTHER0000099'];
+  const r = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
+  assert.equal(Object.values(tables[EMAILS]).filter((f) => (f as Record<string, unknown>)[XE.campaignId] === '501' && ['1001', '1011'].includes(String((f as Record<string, unknown>)[EF.replyId]))).length, 0, 'nothing written for the wrong client');
+  assert.ok(r.unmatchedList.some((u) => /belongs to another workspace's client/.test(u.why)));
+  // Linked to this workspace's own record: written as before.
+  (tables[CAMPAIGNS][CAMP_REC] as Record<string, unknown>).fldl5bZ644djPsBmN = [WS_REC];
+  await db.query('TRUNCATE inbox_reconcile_items RESTART IDENTITY CASCADE');
+  const ok = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
+  assert.ok(ok.created > 0);
+});
+
 function cfg(atUrl: string, over: Partial<Config> = {}): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
     emailBisonKeys: { dulcy: KEY }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, reconcilePaceMs: 0, dryRun: true, liveStages: [], ...over };

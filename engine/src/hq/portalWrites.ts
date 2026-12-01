@@ -141,7 +141,7 @@ export async function portalWrite(at: HqAirtable, db: Db, user: HqUser, sub: str
   if (user.role !== 'client' || !user.clientRec) return bad('The portal is for client logins.', 403);
   const [, word = '', key = '', action = ''] = sub.split('/');
   const route = `${word}${action ? `/${action}` : ''}`;
-  const keyed = ['campaign/review', 'lead/feedback', 'lead/deal', 'lead/stage', 'task/done'].includes(route);
+  const keyed = ['campaign/review', 'lead/feedback', 'lead/deal', 'lead/stage', 'task/done', 'notification/dismiss'].includes(route);
   if (!keyed && !['onboarding', 'notifications/dismiss'].includes(`${word}${key ? `/${key}` : ''}`)) return bad('not found', 404);
   if (keyed && !KEY_RE.test(key)) return bad('not found', 404);
   if (await tooMany(db, user)) return bad('Too many changes in an hour. Try again later.', 429);
@@ -188,6 +188,13 @@ export async function portalWrite(at: HqAirtable, db: Db, user: HqUser, sub: str
     if (val(t.fields[TASK.stage]) === 'Done') return bad('Already done.', 409);
     await at.update(T.tasks, t.id, { [TASK.stage]: 'Done' });
     return done('task_done', T.tasks, t.id, [TASK.stage]);
+  }
+  if (route === 'notification/dismiss') {
+    // 2026-11-30 (Alex): each notification has its own X (the same Dismissed = true as "Dismiss all").
+    const x = findMine(mine.notifications, key);
+    if (!x) return bad('That notification is not in your portal (any more).', 404);
+    await at.update(T.notifications, x.id, { [NOTE.dismissed]: true });
+    return done('notification_dismiss', T.notifications, x.id, [NOTE.dismissed]);
   }
   if (word === 'onboarding') {
     const r = await onboardingRecord(at, mine);
