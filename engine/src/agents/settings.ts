@@ -30,6 +30,14 @@ export interface ClientSettings {
   /** Calendar Settings JSON: who meetings are booked for, and how times are written (Airtable "Meeting time format"). */
   onBehalf: string;
   timeFormat: string;
+  /** The custom meeting-time format itself (Calendar Settings JSON), so the offered times are written that way (2026-12-01). */
+  timePrefs: { customFormat: boolean; day?: string; date?: string; joiner?: string; ampm?: string; timezoneStyle?: string; omitZero?: boolean };
+  /** Delegated replies (Response Settings JSON delegatedEnabled, default on): Echo emails the referred person (CC on the reply). */
+  delegated: { enabled: boolean; noOOO: boolean };
+  /** Same-day call alerts (Routing Settings JSON sameDayAlerts / alertOwner): owner '' or "Client" = the client (2026-12-01). */
+  sameDay: { alerts: boolean; owner: string };
+  /** The client's Google Sheet stop-response list (Objective Settings JSON dncEnabled / dncSource / dncColumn). */
+  stopList: { enabled: boolean; url: string; column: string };
   plan: FollowupPlan;
   /** Default Mode: Approval Required (default) / Auto High Confidence / Autopilot. */
   mode: string;
@@ -84,6 +92,10 @@ export function parseSettings(f: Record<string, unknown> | null): ClientSettings
     calendarLink: val(g('Calendar Link')), disableTimes: cal.disableTimes === true, disableLinks: cal.disableLinks === true,
     onBehalf: [String(cal.bookingOnBehalfName ?? '').trim(), String(cal.bookingOnBehalfTitle ?? '').trim()].filter(Boolean).join(', '),
     timeFormat: cal.customFormat === true ? formatMeetingTime(cal, val(g('Timezone')) || 'America/New_York') : '',
+    timePrefs: cal.customFormat === true ? { customFormat: true, day: cal.day, date: cal.date, joiner: cal.joiner, ampm: cal.ampm, timezoneStyle: cal.timezoneStyle, omitZero: cal.omitZero !== false } : { customFormat: false },
+    delegated: { enabled: resp.delegatedEnabled !== false, noOOO: resp.disableDelegatedOOO !== false },
+    sameDay: { alerts: routing.sameDayAlerts !== false, owner: typeof routing.alertOwner === 'string' ? routing.alertOwner : '' },
+    stopList: { enabled: obj.dncEnabled === true && typeof obj.dncSource === 'string' && !!obj.dncSource.trim(), url: String(obj.dncSource ?? '').trim(), column: String(obj.dncColumn ?? '').trim() || 'STOP_RESPONSE' },
     plan: parsePlanJson(val(g('Follow-up Plan JSON'))),
     mode: val(g('Default Mode')) || 'Approval Required',
     oooAuto: val(g('OOO Mode')) === 'Auto Send',
@@ -144,6 +156,8 @@ export function settingsBlock(s: ClientSettings, kind: 'reply' | 'followup'): st
 /** A reply type switched off in the settings → the draft becomes a skip. */
 export function typeAllowed(s: ClientSettings, intent: string): boolean {
   if (s.routes[intent] === 'Do Not Reply') return false;
+  if (intent === 'Out of Office' || intent === 'Check Back Later') return false; // never answered: a follow-up is scheduled (2026-12-01)
+  if (intent === 'Referred' && s.found && !s.delegated.enabled) return false;
   if (intent === 'Not Interested') return s.notInterested.enabled && (!s.replyTypes.length || s.replyTypes.includes('Not Interested'));
   return !s.replyTypes.length || s.replyTypes.includes(intent) || !REPLY_TYPES.includes(intent);
 }
@@ -159,7 +173,7 @@ const AUTO_MODES = ['Autopilot', 'Auto Send', 'Auto High Confidence'];
 export function autoSendDecision(s: ClientSettings, d: { action: string; intent: string; confidence?: number; draft: string }, autoSentBefore: number, engineOn = true):
   { auto: boolean; why: string } {
   const no = (why: string) => ({ auto: false, why });
-  if (!engineOn) return no('automatic sending is switched off on the engine (SEAN_AUTO_SEND)');
+  if (!engineOn) return no('automatic sending is switched off on the engine');
   if (!s.found || !s.enabled) return no('no Reply Agent settings for this client');
   if (d.action !== 'reply') return no('not a plain reply');
   if (!d.draft.trim() || /\[GAP|\{\{/.test(d.draft)) return no('the draft has a gap or placeholder');
@@ -207,8 +221,12 @@ export function inOfficeHours(o: ClientSettings['office'], now = new Date()): bo
 }
 
 /** Echo drafts a first reply to an out-of-office / not-interested message only when this client turns it on. */
-export function extraTypeOn(s: ClientSettings, type: 'Out of Office' | 'Not Interested'): boolean {
+export function extraTypeOn(s: ClientSettings, type: 'Out of Office' | 'Not Interested' | 'Check Back Later' | 'Referred'): boolean {
   if (!s.found || s.routes[type] === 'Do Not Reply') return false;
+  // Delegated replies (2026-12-01): the ON/OFF switch "Email the referred person"; the send mode is the Delegated class's.
+  if (type === 'Referred') return s.delegated.enabled;
+  // Out of office / check back later are never answered (a follow-up is scheduled instead): laterFollowup.ts.
+  if (type === 'Check Back Later') return false;
   if (type === 'Not Interested') return s.notInterested.enabled && (!s.replyTypes.length || s.replyTypes.includes('Not Interested'));
   return s.replyTypes.includes('Out of Office') || s.oooAuto;
 }

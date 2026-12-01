@@ -17,7 +17,12 @@ import { createClaude } from '../providers/claude.js';
 import { recordEchoUsage } from '../hq/replyCost.js';
 import { EMAILS, EF, RA, INTENTS, SETTINGS, REPLY_LEARNING, waitingFormula, extraTypeOf, val, wsRecordOf } from './emailsFields.js';
 import { clientFileFor, readKnowledge } from './knowledge.js';
-import { openTimes, pickTwo, fmtSlot, fmtOffer, freeSlots, rememberOffered, offeredTo } from './calendar.js';
+import { openTimes, pickTwo, fmtSlot, fmtOffer, freeSlots, rememberOffered, offeredTo, safeTz } from './calendar.js';
+import { formatMeetingTime } from '../hq/replierMore.js';
+import { clientDocsFor } from '../hq/clientDocsAgent.js';
+import { alertClient, sameDayToClient, wantsSameDay } from './sameDayAlert.js';
+import { onStopList } from './stopList.js';
+import { laterPlan, scheduleLaterFields, isLater, type LaterType } from './laterFollowup.js';
 import { prospectTimeZone, type ProspectZone } from './prospectTz.js';
 import { bisonFor } from '../providers/emailbison.js';
 import { pickSlot, planBooking, confirmationText, manualText, fallbackText, bookingKey, askReconnect, utcToZoned, fmtBooked, type Plan, type BookingPolicy } from './booking.js';
@@ -26,7 +31,7 @@ import { loadSettings, parseSettings, settingsBlock, blockedBy, typeAllowed, aut
 import { loadOnboardingKnowledge, onboardingBlock } from './onboardingKnowledge.js';
 import { logActivity } from '../activity.js';
 import { findPlaceholders } from './placeholders.js';
-import { redoOf, redoKey, redoProblem, redoInstruction, redoTitle, pendingDecisionFor, askOf, askTag, redoDone } from './redo.js';
+import { redoOf, redoKey, redoProblem, redoInstruction, redoTitle, pendingDecisionFor, askOf, askTag, redoDone, askWantsTimes, NO_TIMES_NOTE, sameDraft, UNCHANGED_NOTE } from './redo.js';
 import { recordDraftEvent } from '../hq/draftHistory.js';
 import { trackTask } from '../hq/agentTasks.js';
 import { queueUrgent, readyToSign } from '../hq/urgentQueue.js';
@@ -50,6 +55,10 @@ export const DraftSchema = z.object({
   chosen_time: z.string().default(''),
   /** Urgent call (Alex 2026-11-29): the prospect says they're ready to sign / start / onboard, or asks for the contract. Conservative. */
   ready_to_sign: z.boolean().default(false),
+  /** Delegated replies (2026-12-01): the email address of the person the prospect pointed us to, when the message gives it. */
+  referred_email: z.string().default(''),
+  /** Same-day call (2026-12-01): the latest message plainly asks to talk TODAY. The client is told at once. Conservative. */
+  same_day_call: z.boolean().default(false),
 });
 export type Draft = z.infer<typeof DraftSchema>;
 
@@ -57,14 +66,16 @@ export const SEAN_BRIEF = `You are Echo, Dulcy's inbox manager. Dulcy is a cold 
 
 Decide one action:
 - "reply": the thread needs an answer from us now. Write the full email body in "draft".
-- "skip": no answer is needed (auto-reply, bounce, unsubscribe or stop, already booked, wrong person with no referral, or the latest message is from our side; out of office and "not interested" too, unless this client's settings below turn on a reply for that type). Leave "draft" empty.
-- Out of office, when this client answers those: one or two short lines, no pitch (e.g. no rush, we'll pick this up when you're back). Put their return date in "follow_up_on" (YYYY-MM-DD) when the message gives one.
+- "skip": no answer is needed (auto-reply, bounce, unsubscribe or stop, already booked, wrong person with no referral, or the latest message is from our side; "not interested" too, unless this client's settings below turn on a reply for that type). Leave "draft" empty.
+- Out of office (Alex 2026-12-01): ALWAYS "skip", never a reply, never a "no rush" note. Put their return date in "follow_up_on" (YYYY-MM-DD) when the message gives one ("out until January 1" = the first of January); the engine schedules one follow-up for the day after.
+- "Check back later" / "not now, try me in 3 months" (intent "Check Back Later"): "skip", and put the date they named in "follow_up_on" (YYYY-MM-DD), worked out from "Now" ("in 3 months", "after the new year", "Q2"); the engine schedules the follow-up then so the lead is never lost.
+- Referred (they point us to someone else): when this client's settings below say delegated replies are on, "reply": thank them in one line and say we'll reach out to that person (the engine copies them on the reply); put that person's email address in "referred_email" when the message gives it. When delegated replies are off, "skip".
 - "ask_alex": an answer is needed but you are missing a fact, link or file you must not invent (a price that is not in the client file, a guarantee, a custom term, a video or case-study link you were not given, something only the client can confirm). Put the exact question in "question_for_alex" and write your best draft without that fact (a person adds it before sending).
 Also classify the latest prospect message as one "intent".
 
 How Alex writes (follow it exactly):
-- Plain, direct, warm, human. Short: usually under 60 words, never a wall of text. No corporate filler, no "I hope this finds you well", no "circling back", no "just bumping this", no exclamation-mark enthusiasm.
-- Answer what they asked first, in one or two sentences, then one clear next step.
+- Plain, direct, warm, human. Short, never a wall of text, but never vague. No corporate filler, no "I hope this finds you well", no "circling back", no "just bumping this", no exclamation-mark enthusiasm.
+- Answer what they actually asked first, with specifics, then one clear next step. Alex's biggest worry with AI replies is that they are bland and don't really answer the question: never answer with a generic line ("we help businesses like yours grow", "it depends on your needs", "happy to explain on a call"). Use the concrete facts this client shared (client file, the replier's instructions and FAQ, the onboarding form answers, the client's documents and case studies, the approved links): what exactly they do, how it works, who it is for, how long it takes, a real result from their case studies when it fits. If they asked two things, answer both. If the client's knowledge truly does not have the answer, do not pad: use "ask_alex" with the exact question.
 - The next step is a call. Offer the two specific dated times when times are given below (never a booking link then, unless the prospect asked for a link). Only when no times are given, use the client's booking link if one is given below; if neither, ask what their week looks like. Never invent times or links.
 - Objections are handled, never accepted at face value: "I need to think about it" gets a genuine "what's the part you're weighing?"-style question, never "sure, take your time". Price questions: answer only with prices the client file approves; otherwise ask_alex. Never promise results, guarantees, case studies or numbers that are not in the client file. Never reuse one client's facts for another.
 - Greet by first name when you know it. No signature block or sign-off name (the inbox adds it). Plain text, no markdown, no links unless it is the approved booking link.
@@ -78,6 +89,8 @@ When the prospect agrees a time (Dulcy books it for them):
 - For accepts_offered and proposes_time, put that exact time in "chosen_time" as YYYY-MM-DDTHH:MM in the prospect's time zone (given below), working the date out from "Now" and the times we offered before. If they name another time zone, convert it to the prospect's. If you cannot tell the exact day and hour, use "vague".
 - For accepts_offered and proposes_time, write "draft" as if that time has just been taken: one short "that time just got taken" line and the two "Times to offer" below. The engine checks the client's calendar live; if the time is open it books it and sends its own short confirmation instead of your draft.
 - For "vague", offer the two "Times to offer" (never book a time they did not name).
+
+Same day: "same_day_call" is true ONLY when the latest prospect message plainly asks to talk today ("can you call me today", "free this afternoon?", "call me ASAP"). A call some other day, or no call, is false.
 
 Ready to sign (Alex gets a phone call, so be strict): "ready_to_sign" is true ONLY when the latest prospect message plainly says they want to buy now: they are ready to sign, want to start or be onboarded, ask for the contract, agreement, invoice or payment link, or ask where to sign or how to pay. Interest, a call request, a time pick, a question (price included), "sounds good", "let's talk" or "send more info" are false. When unsure, false.
 
@@ -127,9 +140,12 @@ export interface Booking { slots: string[]; tz: string; link: string }
  * Alex: a California prospect gets Pacific times) = the prospect's zone: the slots still come from the client's
  * calendar; only how they are written changes ("Tue 12/2 at 11am PT"). Without it, the client's zone as before.
  */
-export async function bookingForDraft(db: Parameters<typeof freeSlots>[0], b: Booking, wsRec: string, emailRecord: string, showTz?: string): Promise<{ slots: string[]; times: string[]; text: string }> {
+export async function bookingForDraft(db: Parameters<typeof freeSlots>[0], b: Booking, wsRec: string, emailRecord: string, showTz?: string, prefs?: ClientSettings['timePrefs']): Promise<{ slots: string[]; times: string[]; text: string }> {
   const slots = b.slots.length ? pickTwo(await freeSlots(db, wsRec, b.slots, emailRecord), b.tz) : [];
-  const times = slots.map((s) => (showTz && showTz !== b.tz ? fmtOffer(s, showTz) : fmtSlot(s, b.tz)));
+  // The client's own meeting-time format (Calendar Settings, 2026-12-01: "Wed, 12/2 @ 2:30pm est") when it is on, so the
+  // times Echo is given and the style it is told to use are the same (they disagreed before, and the times got lost).
+  const custom = (s: string) => (prefs?.customFormat ? formatMeetingTime(prefs, safeTz(showTz || b.tz), s) : '');
+  const times = slots.map((s) => custom(s) || (showTz && showTz !== b.tz ? fmtOffer(s, showTz) : fmtSlot(s, b.tz)));
   const text = times.length ? `Times to offer (from the client's own calendar, free and not offered to anyone else${showTz && showTz !== b.tz ? ', written in the prospect\'s time zone' : ''}): ${times.join(' or ')}.`
     : b.link ? `No open calendar time to offer: use this booking link: ${b.link}` : 'No calendar and no booking link for this client: ask what their week looks like.';
   return { slots, times, text };
@@ -150,7 +166,14 @@ export async function prospectZone(cfg: Parameters<typeof bisonFor>[0] & { bounc
 /** Booking options for a workspace from its settings: live slots from the client's connected calendar, else the saved booking link. */
 export async function bookingFor(cfg: Parameters<typeof openTimes>[0], st: ClientSettings, wsRec: string): Promise<Booking> {
   const open = st.disableTimes ? null : await openTimes(cfg, wsRec);
-  return { slots: open?.slots ?? [], tz: open?.timezone ?? (st.found ? st.office.tz : 'America/New_York'), link: st.disableLinks ? '' : st.calendarLink };
+  // The calendar's own zone; when it gives none (Calendly, 2026-12-01 "tz ?"), the client's office time zone from the
+  // replier settings, else New York.
+  return { slots: open?.slots ?? [], tz: safeTz(open?.timezone, st.found ? st.office.tz : 'America/New_York'), link: st.disableLinks ? '' : st.calendarLink };
+}
+
+/** The client's own documents (portal uploads and the Documents table: case studies, proof, scripts) for Echo. Pure. */
+export function docsBlock(text: string): string {
+  return text.trim() ? `# Documents and case studies this client shared (their own facts: use the specifics that answer the prospect's question; never stretch them)\n${text.trim().slice(0, 16_000)}` : '';
 }
 
 /** Only the named sections (## / ### headings) of a markdown file, in file order. */
@@ -226,7 +249,16 @@ export const seanDraftStage: Stage = async (ctx) => {
   // Echo's AI cost per reply (Alex 2026-11-29): the tokens of every draft call are kept (hq/replyCost.ts).
   const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(ctx.db, redo ? 'redo' : 'reply', ctx.job.id, u) });
   const perClient = new Map<string, { block: string; booking: Booking; settings: ClientSettings }>();
-  const counts = { reply: 0, skip: 0, ask_alex: 0, auto: 0, noClientFile: 0, clientOff: 0, typeOff: 0, failed: 0, gaveUp: 0 };
+  const counts = { reply: 0, skip: 0, ask_alex: 0, auto: 0, noClientFile: 0, clientOff: 0, typeOff: 0, failed: 0, gaveUp: 0, scheduled: 0 };
+  // Out of office / check back later (Alex 2026-12-01): no reply, ONE follow-up on the right day (laterFollowup.ts).
+  const scheduleLater = async (r: (typeof todo)[number], type: LaterType, logKey: string, o: { followUpOn?: string; intent?: string; reason?: string; theySaid?: string } = {}) => {
+    const f = r.fields;
+    const plan = laterPlan({ type, text: val(f[EF.latestReply]), followUpOn: o.followUpOn });
+    if (!ctx.dryRun) await at.update(EMAILS, r.id, { ...scheduleLaterFields(type, plan, { ...o, replyAt: val(f[EF.latestReplyAt]) }), ...(wsRecordOf(f) ? { [RA.wsRecord]: wsRecordOf(f) } : {}) });
+    await ctx.db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason) VALUES ($1,$2,$3,$4) ON CONFLICT (email_record, reply_at) DO UPDATE SET action = EXCLUDED.action, reason = EXCLUDED.reason WHERE sean_drafts.action = 'dry_run'`,
+      [r.id, logKey, ctx.dryRun ? 'dry_run' : 'scheduled', plan.label]);
+    counts.scheduled++;
+  };
 
   // One reply at a time; in a normal run one failing reply never stops the others (Echo catch-up, Alex 2026-11-28).
   const draftOne = async (r: (typeof todo)[number]): Promise<void> => {
@@ -245,7 +277,7 @@ export const seanDraftStage: Stage = async (ctx) => {
     if (!perClient.has(String(ws))) {
       const settings = ctx.dryRun ? parseSettings(null) : await loadSettings(at, wsRec);
       perClient.set(String(ws), {
-        block: [`# Client file: ${client.name}\n${client.text}`, settingsBlock(settings, 'reply'), ctx.dryRun ? '' : onboardingBlock(await loadOnboardingKnowledge(at, wsRec)), ctx.dryRun ? '' : await realExamples(at, ws, wsRec, ctx.db)].filter(Boolean).join('\n\n'),
+        block: [`# Client file: ${client.name}\n${client.text}`, settingsBlock(settings, 'reply'), ctx.dryRun ? '' : onboardingBlock(await loadOnboardingKnowledge(at, wsRec)), ctx.dryRun ? '' : docsBlock(await clientDocsFor(ctx.db, cfg, at, wsRec)), ctx.dryRun ? '' : await realExamples(at, ws, wsRec, ctx.db)].filter(Boolean).join('\n\n'),
         booking: ctx.dryRun ? { slots: [], tz: 'America/New_York', link: '' } : await bookingFor(cfg, settings, wsRec),
         settings,
       });
@@ -253,21 +285,41 @@ export const seanDraftStage: Stage = async (ctx) => {
     const { block, booking, settings } = perClient.get(String(ws))!;
     // The client's own controls in the Inbox Manager: switched off, or the client answers its own replies.
     const extra = extraTypeOf(f);
+    const later: LaterType | '' = extra === 'Out of Office' || extra === 'Check Back Later' ? extra : '';
     const blocked = blockedBy(settings, { weReplied: !!val(f[RA.sentAt]) })
-      || (extra && !extraTypeOn(settings, extra) ? `${extra} replies are not answered for this client (Inbox Manager settings)` : '');
+      || (extra && !later && !extraTypeOn(settings, extra) ? `${extra} replies are not answered for this client (Inbox Manager settings)` : '');
     if (blocked) {
       await ctx.db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [r.id, logKey, ctx.dryRun ? 'dry_run' : 'client_off', blocked]);
       if (redo) await redoDone(ctx.db, redo, `Not redone: ${blocked}`, { ask, jobId });
       if (extra && !blockedBy(settings, { weReplied: !!val(f[RA.sentAt]) })) counts.typeOff++; else counts.clientOff++;
       return;
     }
+    // The client's Google Sheet stop-response list (AI replier → Stop-response list, 2026-12-01): no reply, no follow-up.
+    if (!ctx.dryRun && settings.stopList.enabled) {
+      const stop = await onStopList(cfg, settings.stopList, val(f[EF.leadEmail]));
+      if (stop) {
+        await at.update(EMAILS, r.id, { [RA.state]: 'Skipped', [RA.draft]: '', [RA.humanAction]: 'None', [RA.seanReason]: stop, [RA.updatedAt]: new Date().toISOString() });
+        await ctx.db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason) VALUES ($1,$2,'skip',$3) ON CONFLICT DO NOTHING`, [r.id, logKey, stop]);
+        if (redo) await redoDone(ctx.db, redo, `Not rewritten: ${stop}`, { ask, jobId });
+        counts.skip++;
+        return;
+      }
+    }
+    // Out of office / check back later: never a reply; the follow-up is scheduled from the message's own date (no Claude call).
+    if (later && !redo) { await scheduleLater(r, later, logKey, { intent: later }); return; }
     const now = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' });
     // What "Wednesday at 5 works" refers to: the times already offered to this prospect.
     const tz = booking.tz;
     // The prospect's own time zone (2026-11-30): the times are written in it; unknown = the client's, as before.
     const pz = ctx.dryRun ? null : await prospectZone(cfg, ws, val(f[EF.leadEmail]), val(f[EF.phone]));
     const showTz = pz?.tz ?? tz;
-    const offer = await bookingForDraft(ctx.db, booking, wsRec, r.id, showTz);
+    const offer = await bookingForDraft(ctx.db, booking, wsRec, r.id, showTz, settings.timePrefs);
+    // A rewrite that asks for times when the calendar gives none (2026-12-01): said plainly, never a silent same draft.
+    if (redo && ask && !ctx.dryRun && askWantsTimes(ask) && offer.times.length < 2) {
+      await redoDone(ctx.db, redo, NO_TIMES_NOTE, { ask, jobId });
+      counts.skip++;
+      return;
+    }
     const earlier = await offeredTo(ctx.db, wsRec, r.id);
     const varying = [
       `Now: ${now} ET. The client's time zone is ${tz}; there it is ${utcToZoned(new Date().toISOString(), tz)} (${new Date().toLocaleDateString('en-US', { timeZone: tz, weekday: 'long' })}).`,
@@ -289,8 +341,18 @@ export const seanDraftStage: Stage = async (ctx) => {
     const d: Draft = await ctx.paid({
       callKey: redo ? `redo:${r.id}:${replyAt}:${val(f[RA.updatedAt])}${askTag(ask)}` : `draft:${r.id}:${replyAt}`, provider: 'anthropic', units: 1,
       run: () => claude!.structured(DraftSchema, [shared, SEAN_BRIEF, block], varying, user),
-      dryRunResult: () => ({ action: 'skip', intent: 'Other', reason: 'dry run (sean.draft not in LIVE_STAGES): Claude not called', they_said: '', draft: '', question_for_alex: '', confidence: 0, follow_up_on: '', time_choice: 'none', chosen_time: '', ready_to_sign: false }),
+      dryRunResult: () => ({ action: 'skip', intent: 'Other', reason: 'dry run (Echo drafting is not switched live): Claude not called', they_said: '', draft: '', question_for_alex: '', confidence: 0, follow_up_on: '', time_choice: 'none', chosen_time: '', ready_to_sign: false, referred_email: '', same_day_call: false }),
     });
+
+    // Echo read it as out of office / check back later: no reply, the one follow-up is scheduled (2026-12-01).
+    if (!redo && isLater(d.intent)) { await scheduleLater(r, d.intent, logKey, { followUpOn: d.follow_up_on, intent: d.intent, reason: d.reason, theySaid: d.they_said }); return; }
+    // Delegated replies (2026-12-01): off = no reply; on = the referred person is copied on the reply, sent in the
+    // Delegated class's own mode (auto-send or approval), like any other reply type.
+    let referredCc = '';
+    if (d.intent === 'Referred' && d.action !== 'skip') {
+      if (settings.found && !settings.delegated.enabled) { d.action = 'skip'; d.reason = `Delegated replies are off for this client (AI replier: Email the referred person). ${d.reason}`; }
+      else if (/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(d.referred_email.trim()) && d.referred_email.trim().toLowerCase() !== val(f[EF.leadEmail]).toLowerCase()) referredCc = d.referred_email.trim().toLowerCase();
+    }
 
     // Placeholder guard (Alex 2026-11-27): a draft with "[link]" / "{{first_name}}" is never a plain
     // reply (so never auto-sent): it becomes "Need your input" with the question to fill it.
@@ -332,7 +394,7 @@ export const seanDraftStage: Stage = async (ctx) => {
 
     // A redo that Echo now thinks needs no reply leaves the old draft as it was (a person decides).
     if (redo && d.action === 'skip') {
-      if (ctx.dryRun) { if (ask) await redoDone(ctx.db, redo, 'Not rewritten: dry run (sean.draft is not in LIVE_STAGES), Echo is not switched live', { ask, jobId }); else await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (sean.draft is not in LIVE_STAGES): nothing redrafted' }); }
+      if (ctx.dryRun) { if (ask) await redoDone(ctx.db, redo, 'Not rewritten: dry run (Echo drafting is not switched live), Echo is not switched live', { ask, jobId }); else await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (Echo drafting is not switched live): nothing redrafted' }); }
       else await redoDone(ctx.db, redo, `Not redone: Echo now thinks no reply is needed (${d.reason.slice(0, 160)}); the old draft is unchanged`, { ask, jobId });
       counts.skip++;
       return;
@@ -351,6 +413,12 @@ export const seanDraftStage: Stage = async (ctx) => {
       const fallbackDraft = d.draft.trim() || fallbackText(name, offer.times, booking.link);
       const live = action === 'reply' ? plan : { kind: 'none' as const };
       const draftText = live.kind === 'book' ? confirmationText(name, live.long, live.provider) : live.kind === 'manual' ? manualText(name, live.long) : live.kind === 'retime' ? fallbackDraft : d.draft;
+      // A rewrite that changed nothing (2026-12-01, "offer two times" came back word for word the same): not "Rewritten".
+      if (redo && ask && !ctx.dryRun && action !== 'skip' && sameDraft(draftText, val(f[RA.draft]))) {
+        await redoDone(ctx.db, redo, `Echo couldn't make that change: ${UNCHANGED_NOTE}`, { ask, jobId });
+        counts.skip++;
+        return { decisionId: '' };
+      }
       if (live.kind === 'retime') d.reason = `They picked ${live.label || 'a time'}, but ${live.why}: offering two other times. ${d.reason}`;
       if (live.kind === 'manual') d.reason = `They picked ${live.label}; Echo can't book it (${live.why}): a person sends the invite. ${d.reason}`;
       if (live.kind === 'book') d.reason = `They picked ${live.label}; it is open on the client's calendar (checked live). Approve = book it, then send the confirmation. ${d.reason}`;
@@ -373,7 +441,7 @@ export const seanDraftStage: Stage = async (ctx) => {
           [RA.seanReason]: d.reason, [RA.seanInput]: question, [RA.updatedAt]: new Date().toISOString(),
           ...(wsRec ? { [RA.wsRecord]: wsRec } : {}),
           ...(eventId ? { [RA.eventId]: eventId, [RA.lastInboundEventId]: eventId } : {}),
-          [RA.policy]: JSON.stringify({ agent: 'sean', action, reason: d.reason, they_said: d.they_said, question_for_alex: question, latestReplyAt: replyAt, confidence: d.confidence, ...(/^\d{4}-\d{2}-\d{2}$/.test(d.follow_up_on) ? { followUpOn: d.follow_up_on } : {}), autoSent: autoBefore + (auto.auto ? 1 : 0), ...(auto.auto ? { auto: true, autoWhy: auto.why } : { reviewWhy: auto.why }), calendarEvidence: { times: offersTimes ? offer.times : [], slots: offersTimes ? offer.slots : [], link: booking.link }, ...(bookingPolicy ? { booking: bookingPolicy } : {}), ...(live.kind === 'manual' ? { inviteByHand: { start: live.start, label: live.label, why: live.why } } : {}) }),
+          [RA.policy]: JSON.stringify({ agent: 'sean', action, reason: d.reason, they_said: d.they_said, question_for_alex: question, latestReplyAt: replyAt, confidence: d.confidence, ...(/^\d{4}-\d{2}-\d{2}$/.test(d.follow_up_on) ? { followUpOn: d.follow_up_on } : {}), autoSent: autoBefore + (auto.auto ? 1 : 0), ...(auto.auto ? { auto: true, autoWhy: auto.why } : { reviewWhy: auto.why }), calendarEvidence: { times: offersTimes ? offer.times : [], slots: offersTimes ? offer.slots : [], link: booking.link }, ...(referredCc && action !== 'skip' ? { extraCc: [referredCc], referred: referredCc } : {}), ...(bookingPolicy ? { booking: bookingPolicy } : {}), ...(live.kind === 'manual' ? { inviteByHand: { start: live.start, label: live.label, why: live.why } } : {}) }),
         });
         // Draft history (HQ thread page): every version Echo wrote, and whether it was set to send by itself.
         if (!redo && action !== 'skip') await recordDraftEvent(ctx.db, { rec: r.id, kind: 'echo_draft', by: 'Echo', text: draftText, auto: auto.auto, jobId });
@@ -400,6 +468,11 @@ export const seanDraftStage: Stage = async (ctx) => {
           // A redo updates the thread's pending card (one card per thread); otherwise a new card.
           const pending = redo ? await pendingDecisionFor(at, r.id) : '';
           if (pending) { await at.update(DECISIONS, pending, card); decisionId = pending; } else decisionId = await at.create(DECISIONS, card);
+        }
+        // Same-day call request (Alex 2026-12-01): the client is told now (portal notification + their Slack channel).
+        if (!redo && wantsSameDay(d.same_day_call, val(f[EF.latestReply])) && sameDayToClient(settings.sameDay)) {
+          const told = await alertClient(cfg, at, wsRec, { prospect: val(f[EF.leadName]), company: val(f[EF.company]), email: val(f[EF.leadEmail]), phone: val(f[EF.phone]), latest: val(f[EF.latestReply]) });
+          await logActivity(cfg, { event: `Same-day call request sent to ${client.name}: ${val(f[EF.leadName]) || 'prospect'}`, type: 'Info', agent: 'Echo', details: `Portal: ${told.portal ? 'yes' : 'no'} · Slack: ${told.slack ? 'yes' : 'no'}${told.why ? ` (${told.why})` : ''}`, jobId: ctx.job.id });
         }
         // "Ready to sign / start / send the contract" (Alex 2026-11-29): Alex gets a phone call (hq/urgentCalls.ts; only his number,
         // quiet hours, 3 an hour). Conservative: Echo's flag, buying words in the prospect's own message, no stop / "not yet".
@@ -428,7 +501,7 @@ export const seanDraftStage: Stage = async (ctx) => {
       await ctx.db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason, decision_id) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (email_record, reply_at) DO UPDATE SET action = EXCLUDED.action, reason = EXCLUDED.reason, decision_id = EXCLUDED.decision_id WHERE sean_drafts.action = 'dry_run'`,
         [r.id, logKey, ctx.dryRun ? 'dry_run' : action, d.reason.slice(0, 500), decisionId || null]);
       if (redo) {
-        if (ctx.dryRun) { if (ask) await redoDone(ctx.db, redo, 'Not rewritten: dry run (sean.draft is not in LIVE_STAGES), Echo is not switched live', { ask, jobId }); else await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (sean.draft is not in LIVE_STAGES): nothing redrafted' }); }
+        if (ctx.dryRun) { if (ask) await redoDone(ctx.db, redo, 'Not rewritten: dry run (Echo drafting is not switched live), Echo is not switched live', { ask, jobId }); else await trackTask(ctx.db, { agent: 'Echo', key: redoKey(redo), title: redoTitle(val(f[EF.leadName]) || val(f[EF.leadEmail]), val(f[EF.company])), status: 'open', note: 'Dry run (Echo drafting is not switched live): nothing redrafted' }); }
         else await redoDone(ctx.db, redo, ask ? (action === 'skip' ? 'Not rewritten: this reply type is switched off for the client' : 'Rewritten. Waiting for approval.') : offersTimes && offer.times.length >= 2 ? `Redrafted with two times: ${offer.times.slice(0, 2).join(' or ')}. Waiting for approval.` : `Redrafted, but ${client.name}'s calendar gave no two open times: check the new draft. Waiting for approval.`, { ask, jobId, done: action !== 'skip', text: draftText });
       }
       counts[action as 'reply' | 'skip' | 'ask_alex']++;
@@ -471,7 +544,7 @@ export const seanDraftStage: Stage = async (ctx) => {
   }
   if (outage && unknown.length) throw new RetryableError(`Echo could not draft ${unknown.length} of ${todo.length} replies (${unknown[0].reason}); not counted against them, the next run tries again`);
   return {
-    message: `${recs.length} waiting replies; ${todo.length} new: ${counts.reply} drafted (Reply Queue + Slack ✅)${counts.auto ? ` of which ${counts.auto} auto-send (client settings)` : ''}, ${counts.ask_alex} need your input, ${counts.skip} no reply needed${counts.clientOff ? `, ${counts.clientOff} left to the client (Inbox Manager settings)` : ''}${counts.typeOff ? `, ${counts.typeOff} out-of-office / not-interested not answered for that client (setting off)` : ''}${counts.noClientFile ? `, ${counts.noClientFile} skipped (no client file for the workspace)` : ''}${counts.failed ? `, ${counts.failed} could not be drafted (tried again next run)` : ''}${counts.gaveUp ? `, ${counts.gaveUp} given up after ${ECHO_MAX_TRIES} tries (Inbox + Riley)` : ''}${already}${ctx.dryRun ? ' (dry run: Claude not called, nothing written)' : ''}`,
+    message: `${recs.length} waiting replies; ${todo.length} new: ${counts.reply} drafted (Reply Queue + Slack ✅)${counts.auto ? ` of which ${counts.auto} auto-send (client settings)` : ''}, ${counts.ask_alex} need your input, ${counts.skip} no reply needed${counts.clientOff ? `, ${counts.clientOff} left to the client (Inbox Manager settings)` : ''}${counts.typeOff ? `, ${counts.typeOff} not-interested / delegated not answered for that client (setting off)` : ''}${counts.scheduled ? `, ${counts.scheduled} out of office / check back later: no reply, one follow-up scheduled` : ''}${counts.noClientFile ? `, ${counts.noClientFile} skipped (no client file for the workspace)` : ''}${counts.failed ? `, ${counts.failed} could not be drafted (tried again next run)` : ''}${counts.gaveUp ? `, ${counts.gaveUp} given up after ${ECHO_MAX_TRIES} tries (Inbox + Riley)` : ''}${already}${ctx.dryRun ? ' (dry run: Claude not called, nothing written)' : ''}`,
     waiting: recs.length, ...counts, existing, gaveUpTotal: gaveUpCount + counts.gaveUp, dryRun: ctx.dryRun,
   };
 };

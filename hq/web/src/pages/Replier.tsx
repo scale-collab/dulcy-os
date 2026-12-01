@@ -21,7 +21,7 @@ const MODE: Record<string, string> = { 'Approval Required': 'Wait for an OK', 'A
 const TYPE_HELP: Record<string, string> = {
   Interested: 'They want to hear more.', 'Info Request': 'They ask a question or for details.', 'Meeting Request': 'They ask for a call or a time.',
   'Cost Objection': 'They push back on price.', 'Process Objection': 'They push back on how it works or the timing.', 'Not Interested': 'They say no. Echo sends one polite courtesy reply.',
-  'Out of Office': 'An away message. Echo sends a short "no rush" note.', 'Check Back Later': 'Not now, maybe later.', Referred: 'They point you to someone else.', 'Wrong Person': 'They are not the right contact.',
+  'Out of Office': 'An away message. Never answered: one follow-up the day after they are back.', 'Check Back Later': 'Not now. Never answered: one follow-up on the date they named.', Referred: 'They point you to someone else. Echo copies that person on the reply.', 'Wrong Person': 'They are not the right contact.',
 };
 const CATS: { key: ReplyCategory; label: string; short: string }[] = [
   { key: 'auto', label: 'Auto-send', short: 'Auto' }, { key: 'draft', label: 'Draft for approval', short: 'Draft' }, { key: 'skip', label: 'Skip', short: 'Skip' },
@@ -143,25 +143,29 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
             <div className="grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
               <Num label="Auto-send only when Echo is this sure (%)" help="Under this, an auto-send reply waits for an OK." value={v.minConfidence} min={0} max={100} step={1} set={(n) => set('minConfidence', n)} ro={ro} note={checks.filter((c) => c.setting === 'Minimum confidence')} />
             </div>
-            {autoTypes > 0 && d.mode && d.mode.mode !== 'auto' && <p className="text-xs text-muted">Note: {d.mode.lines.find((l) => /SEAN_AUTO_SEND/.test(l)) ? 'automatic sending is off on the engine, so these wait for an OK for now.' : 'replies send by themselves only once the reply sender is live.'}</p>}
+            {autoTypes > 0 && d.mode && d.mode.mode !== 'auto' && <p className="text-xs text-muted">Note: {d.mode.lines.find((l) => /automatic sending is off on the engine/i.test(l)) ? 'automatic sending is off on the engine, so these wait for an OK for now.' : 'replies send by themselves only once the reply sender is live.'}</p>}
           </Section>
 
-          <Section id="same-day" title="Same-day call instructions" help="Same-day call requests are flagged from the latest reply and sent to the inbox manager's Slack channel. This never calls the prospect or sends an email.">
-            <Toggle label="Notify the inbox manager about urgent call requests" help="One alert per verified urgent request." on={x.sameDay.sameDayAlerts} set={(b) => setIn('sameDay', { sameDayAlerts: b })} ro={ro} />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Text label="Default owner" help={fx?.alertOwnerResolved ? `Resolved owner: ${fx.alertOwnerResolved}.` : 'No verified person is linked to this label: alerts go to the channel without a mention.'} value={x.sameDay.alertOwner} max={120} set={(s) => setIn('sameDay', { alertOwner: s })} ro={ro} />
-              <Fixed label="Round robin" on={!!fx?.roundRobin} why="Not connected (not set from HQ)." />
-            </div>
+          <Section id="same-day" title="Same-day call instructions" help="When a prospect asks to talk today, the client is told at once so they can call. This never calls the prospect or sends an email.">
+            <Toggle label="Alert about same-day call requests" help="One alert per prospect message that asks for a call today." on={x.sameDay.sameDayAlerts} set={(b) => setIn('sameDay', { sameDayAlerts: b })} ro={ro} />
+            <SameDayOwner owner={x.sameDay.alertOwner} resolved={fx?.alertOwnerResolved ?? ''} set={(s) => setIn('sameDay', { alertOwner: s })} ro={ro} />
+            <p className="text-xs text-muted">Round robin (rotating alerts between several people) is not used: each alert goes to the one owner above.</p>
           </Section>
 
           <Section id="limits" title="Automatic reply limits" help="Where Echo stops by itself on one conversation.">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Num label="Stop generating after N agent replies" help="Counts our replies in the conversation, follow-ups included. At the limit, drafting pauses for review. 0 = no limit." value={x.limits.autoDeactivateGeneration} min={0} max={50} step={1} set={(n) => setIn('limits', { autoDeactivateGeneration: n })} ro={ro} />
-              <Num label="Most automatic replies per conversation" help="After this, a person answers. 0 = never by itself." value={v.maxAuto} min={0} max={20} step={1} set={(n) => set('maxAuto', n)} ro={ro} note={checks.filter((c) => c.setting === 'Max automatic replies')} />
+            <div className="space-y-3">
+              <Num label="Stop drafting after this many of our replies" help="Our replies in the conversation, follow-ups included. Then a person takes over. 0 = no limit." value={x.limits.autoDeactivateGeneration} min={0} max={50} step={1} set={(n) => setIn('limits', { autoDeactivateGeneration: n })} ro={ro} />
+              <Num label="Most replies sent by themselves per conversation" help="After this, every reply waits for a person. 0 = never by itself." value={v.maxAuto} min={0} max={20} step={1} set={(n) => set('maxAuto', n)} ro={ro} note={checks.filter((c) => c.setting === 'Max automatic replies')} />
             </div>
           </Section>
 
           <Section id="company" title="Company and agent" help="Who the replies come from, and what every reply is for.">
+            {!ro && d.fill && (!v.firstName || !v.companyName || !v.companyUrl) && (d.fill.firstName || d.fill.companyName || d.fill.companyUrl) && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-sunken px-3.5 py-2.5 text-sm" data-testid="fill-from-record">
+                <span className="min-w-0 flex-1 text-fg-2">Some fields are empty. Fill them from {d.fill.from.join(' and ') || 'the client record'} (change them before saving if needed).</span>
+                <Button icon="sparkles" onClick={() => { const fl = d.fill!; setV((o) => (o ? { ...o, firstName: o.firstName || fl.firstName, lastName: o.firstName ? o.lastName : (o.lastName || fl.lastName), companyName: o.companyName || fl.companyName, companyUrl: o.companyUrl || fl.companyUrl } : o)); setSaved(null); }}>Fill from client record</Button>
+              </div>
+            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <Text label="Agent first name" value={v.firstName} max={60} set={(s) => set('firstName', s)} ro={ro} />
               <Text label="Agent last name (optional)" value={v.lastName} max={60} set={(s) => set('lastName', s)} ro={ro} />
@@ -171,7 +175,15 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
               <Select label="Language" value={x.objective.language} options={[...new Set([...(o?.language ?? ['English']), x.objective.language])]} set={(s) => setIn('objective', { language: s })} ro={ro} />
             </div>
             {x.objective.goal === 'Other' && <Area label="Define the custom objective" help="For example: signup, free trial, application, assessment." value={x.objective.customGoal} max={2000} set={(s) => setIn('objective', { customGoal: s })} ro={ro} />}
-            {fx && <Fixed label="Google Sheet stop-response list" on={fx.dnc.enabled} why={`Not connected in HQ (the do-not-contact list and unsubscribes still apply)${fx.dnc.source ? `: ${fx.dnc.source}` : ''}.`} />}
+            <div className="space-y-3 rounded-xl border border-line p-3.5" data-testid="stop-list">
+              <Toggle label="Stop-response list (Google Sheet)" help="Addresses or domains in this sheet never get a reply or a follow-up. Share the sheet with the engine's Google account. The do-not-contact list and unsubscribes always apply too." on={x.stopList.enabled} set={(b) => setIn('stopList', { enabled: b })} ro={ro} />
+              {x.stopList.enabled && (
+                <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+                  <Text label="Google Sheet link" help="Paste the sheet's link (docs.google.com/spreadsheets/…)." value={x.stopList.url} max={500} type="url" set={(s) => setIn('stopList', { url: s })} ro={ro} />
+                  <Text label="Column name" help="The column with the addresses." value={x.stopList.column} max={80} set={(s) => setIn('stopList', { column: s })} ro={ro} />
+                </div>
+              )}
+            </div>
           </Section>
 
           <CalendarGroup d={d} v={v} set={(s) => set('calendarLink', s)} ro={ro} note={checks.filter((c) => c.setting === 'Booking link')}>
@@ -181,19 +193,19 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
 
           <Section id="followups" title="Follow-ups" help="Follow-ups Echo prepares after a reply when the prospect goes quiet. Booked meetings, opt-outs, handed-off and closed threads are left out; a new reply cancels the old follow-up.">
             <Toggle label="Follow-up plan" help={fx && !fx.planSaved ? 'No plan saved yet: Echo uses the default steps shown below.' : undefined} on={x.followups.enabled} set={(b) => setIn('followups', { enabled: b })} ro={ro} />
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2">
               <Toggle label="Keep follow-ups within weekdays" on={x.followups.skipWeekends} set={(b) => setIn('followups', { skipWeekends: b })} ro={ro} />
               <Toggle label="Exclude US holidays" on={x.followups.skipHolidays} set={(b) => setIn('followups', { skipHolidays: b })} ro={ro} />
-              <Fixed label="Skip calendar check" on={!!fx?.ignoreCalendar} why="Not supported." />
             </div>
+            <p className="text-xs text-muted">The client's calendar is always checked before a follow-up offers times.</p>
             <Steps steps={x.followups.steps} set={(steps) => setIn('followups', { steps })} ro={ro} />
             <Area label="Follow-up instructions" help="Extra rules for every follow-up email." value={v.followupInstructions} max={4000} set={(s) => set('followupInstructions', s)} ro={ro} />
           </Section>
 
           <Section id="response-style" title="Response style" help="How the replies sound, and when automatic replies may go out.">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Select label="Response tone" value={v.tone} options={['', ...d.options.tone]} names={{ '': 'Echo\'s usual' }} set={(s) => set('tone', s)} ro={ro} />
-              <Select label="Response length" value={v.length} options={['', ...d.options.length]} names={{ '': 'Echo\'s usual', 'Very Brief': 'Very brief (1-2 lines)', Brief: 'Brief (under 60 words)', Standard: 'Standard (under 120 words)' }} set={(s) => set('length', s)} ro={ro} />
+              <Select label="Response tone" help="Default: plain, warm and direct, like a person who knows the business." value={v.tone} options={['', ...d.options.tone]} names={{ '': 'Default: friendly and direct' }} set={(s) => set('tone', s)} ro={ro} />
+              <Select label="Response length" help="Default: short, a few lines that still answer their question with specifics." value={v.length} options={['', ...d.options.length]} names={{ '': 'Default: short', 'Very Brief': 'Very brief (1-2 lines)', Brief: 'Brief (under 60 words)', Standard: 'Standard (under 120 words)' }} set={(s) => set('length', s)} ro={ro} />
             </div>
             <div>
               <Label>Office hours for automatic replies</Label>
@@ -219,7 +231,7 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
           </Section>
 
           <Section id="copies" title="CC, BCC and delegated replies" help="Copies are added when a reply is sent. They do not notify anyone when an email arrives.">
-            <CopyControls c={x.copies} set={(p) => setIn('copies', p)} ro={ro} types={o?.copyTypes ?? d.options.replyTypes} newDelegated={fx?.newDelegatedEmail ?? true} />
+            <CopyControls c={x.copies} set={(p) => setIn('copies', p)} ro={ro} types={o?.copyTypes ?? d.options.replyTypes} />
           </Section>
 
           <Section id="knowledge" title="Knowledge" help="What Echo knows about this client. It follows these over its usual style and never invents facts.">
@@ -272,13 +284,17 @@ function ClassControls({ classes, types, value, set, ro }: { classes: { name: st
     <ul className="space-y-3" data-testid="reply-types">
       {groups.map((g) => {
         const vals = [...new Set(g.types.map((t) => value[t] ?? 'draft'))];
+        // Out of office / check back later (2026-12-01): no reply, one scheduled follow-up; nothing to choose.
+        const later = g.types.every((t) => t === 'Out of Office' || t === 'Check Back Later');
         return (
           <li key={g.name} className="rounded-xl border border-line p-3" data-testid="reply-class">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div className="min-w-0"><div className="text-[15px] font-semibold text-fg">{g.name}</div><div className="text-xs text-muted">{g.types.join(', ')}</div></div>
-              <Segmented label={g.name} value={vals.length === 1 ? vals[0] : null} set={(c) => set({ ...value, ...Object.fromEntries(g.types.map((t) => [t, c])) })} ro={ro} />
+              {later ? <span className="text-sm font-medium text-fg-2">No reply · one follow-up</span>
+                : <Segmented label={g.name} value={vals.length === 1 ? vals[0] : null} set={(c) => set({ ...value, ...Object.fromEntries(g.types.map((t) => [t, c])) })} ro={ro} />}
             </div>
-            {(g.types.length > 1) && (
+            {later && <p className="mt-1.5 text-xs text-muted">Never answered. Echo schedules one follow-up: the day after they are back (out of office), or the date they asked for (check back later).</p>}
+            {(g.types.length > 1) && !later && (
               <details className="mt-2">
                 <summary className="cursor-pointer text-xs font-semibold text-accent-ink">{vals.length > 1 ? 'Mixed: set each reply type' : 'Set each reply type'}</summary>
                 <ul className="mt-2 divide-y divide-line">
@@ -363,7 +379,7 @@ function Steps({ steps, set, ro }: { steps: ReplierFollowupStep[]; set: (s: Repl
   );
 }
 
-function CopyControls({ c, set, ro, types, newDelegated }: { c: ReplierExtras['copies']; set: (p: Partial<ReplierExtras['copies']>) => void; ro: boolean; types: string[]; newDelegated: boolean }) {
+function CopyControls({ c, set, ro, types }: { c: ReplierExtras['copies']; set: (p: Partial<ReplierExtras['copies']>) => void; ro: boolean; types: string[] }) {
   const [text, setText] = useState({ cc: c.cc.join(', '), bcc: c.bcc.join(', ') });
   const list = (s: string) => s.split(/[;,\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean);
   return (
@@ -391,9 +407,8 @@ function CopyControls({ c, set, ro, types, newDelegated }: { c: ReplierExtras['c
         ))}
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
-        <Toggle label="Respond to delegated emails" help="When a prospect points to someone else." on={c.delegatedEnabled} set={(b) => set({ delegatedEnabled: b })} ro={ro} />
-        <Toggle label="Do not delegate out-of-office replies" on={c.disableDelegatedOOO} set={(b) => set({ disableDelegatedOOO: b })} ro={ro} />
-        <Fixed label="New email to a referred contact" on={newDelegated} why="Always needs a person (not set from HQ)." />
+        <Toggle label={c.delegatedEnabled ? 'Email the referred person: ON' : 'Email the referred person: OFF'} help="When a prospect points us to someone else, Echo's reply thanks them and copies that person in. It sends by itself or waits for approval, like the Delegated reply type above." on={c.delegatedEnabled} set={(b) => set({ delegatedEnabled: b })} ro={ro} />
+        <Toggle label="Do not delegate out-of-office replies" help="A contact named in an away message is not treated as a referral." on={c.disableDelegatedOOO} set={(b) => set({ disableDelegatedOOO: b })} ro={ro} />
       </div>
     </div>
   );
@@ -420,13 +435,13 @@ function OnboardingSource({ k }: { k?: OnboardingKnowledge }) {
   );
 }
 
-/** A switch Airtable marks "not connected": shown, never changed here. */
-function Fixed({ label, on, why }: { label: string; on: boolean; why: string }) {
+/** Who gets a same-day call alert: the client by default (2026-12-01); an older saved owner label is kept until changed. */
+function SameDayOwner({ owner, resolved, set, ro }: { owner: string; resolved: string; set: (s: string) => void; ro: boolean }) {
+  const toClient = !owner.trim() || /\bclient\b/i.test(owner);
+  const other = toClient ? '' : owner;
   return (
-    <div className="min-w-0 rounded-xl px-1 py-1 text-sm">
-      <div className="flex items-center gap-2"><Icon name="lock" size={13} className="text-muted" /><span className="font-semibold text-fg">{label}</span><Pill>{on ? 'On' : 'Off'}</Pill></div>
-      <div className="mt-0.5 text-xs text-muted">{why}</div>
-    </div>
+    <Select label="Who gets the alert" value={toClient ? 'Client' : other} options={['Client', ...(other ? [other] : [])]} names={{ Client: 'The client (their Slack channel + portal)' }} set={set} ro={ro}
+      help={toClient ? "The client's Slack channel and a notification in their portal." : `Kept as saved ("${other}"): the internal inbox channel${resolved ? `, mentioning ${resolved}` : ''}. Choose the client to alert them directly.`} />
   );
 }
 
@@ -434,7 +449,7 @@ function Fixed({ label, on, why }: { label: string; on: boolean; why: string }) 
 function formatMeetingTime(p: ReplierCalendarPrefs, timezone: string, at = '2026-10-12T17:00:00Z'): string {
   try {
     const date = new Date(at);
-    if (!p.customFormat) return 'Echo\'s usual format';
+    if (!p.customFormat) return 'Default format, for example Mon, Oct 12, 1:00 PM EDT';
     // Weekday, month name and time read separately (HQ lint: no weekday option next to a month option).
     const parts = [
       ...new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: p.day === 'Full' ? 'long' : 'short' }).formatToParts(date),

@@ -41,10 +41,15 @@ import type { DeployView } from './deployNeeded.js';
 import { inboxSoon, type InboxRow } from './inbox.js';
 
 /** A member's inbox work from the Inbox's own (60-second) copy: replies to answer, follow-up drafts, the oldest wait. Pure. */
-export function memberInbox(rows: Pick<InboxRow, 'tab' | 'pressed' | 'kind' | 'at'>[]): { waiting: number; followups: number; oldest: string } {
+export function memberInbox(rows: (Pick<InboxRow, 'tab' | 'pressed' | 'kind' | 'at'> & Partial<Pick<InboxRow, 'scheduledLine' | 'nextFollowUp' | 'prospect' | 'client'>>)[], now = Date.now()): { waiting: number; followups: number; oldest: string; later: string[] } {
   const open = rows.filter((r) => (r.tab === 'approve' && !r.pressed) || r.tab === 'nodraft');
   const replies = open.filter((r) => r.kind !== 'followup');
-  return { waiting: replies.length, followups: open.length - replies.length, oldest: replies.map((r) => r.at).filter(Boolean).sort()[0] ?? '' };
+  // Out of office / check back later follow-ups due today (2026-12-01: "a To-do line on the day").
+  const today = new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const later = rows.filter((r) => r.tab === 'waiting' && r.scheduledLine && r.nextFollowUp && Number.isFinite(Date.parse(r.nextFollowUp))
+    && new Date(r.nextFollowUp).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) <= today)
+    .map((r) => `${r.prospect || 'A prospect'}${r.client ? ` (${r.client})` : ''}: ${/OOO/.test(String(r.scheduledLine)) ? 'back from out of office' : 'asked us to check back'}`);
+  return { waiting: replies.length, followups: open.length - replies.length, oldest: replies.map((r) => r.at).filter(Boolean).sort()[0] ?? '', later };
 }
 
 export type NeedGroup = 'now' | 'later';
@@ -164,7 +169,7 @@ export interface NeedSources {
   /** Deploy needed (owner only): GitHub main has merged code the server is not running. */
   deploy?: DeployView | null;
   /** A member's inbox work (Josh 2026-12-01): replies waiting for an answer, follow-up drafts waiting, the oldest wait. */
-  inbox?: { waiting: number; followups: number; oldest: string } | null;
+  inbox?: { waiting: number; followups: number; oldest: string; later?: string[] } | null;
   now?: number;
 }
 
@@ -245,6 +250,16 @@ export function aggregateNeeds(s: NeedSources): NeedItem[] {
       todo: 'Open the Inbox: send, edit or skip each one.',
       why: ib && ib.followups ? `${plural(ib.waiting, 'prospect is', 'prospects are')} waiting on an answer; ${plural(ib.followups, 'follow-up is', 'follow-ups are')} due.` : 'Prospects are waiting on an answer (we answer within 1 hour).',
       action: { label: 'Open Inbox', href: 'inbox' }, at: oldestReply, rank: RANK.decisions, clientFacing: true,
+    });
+  }
+  // Follow-ups a prospect asked for, due today (out of office / check back later, 2026-12-01): one line, so no lead is lost.
+  if (ib?.later?.length) {
+    out.push({
+      ...base, key: 'inbox-later', kind: 'inbox', group: 'now', agent: 'Echo', count: ib.later.length,
+      title: `${plural(ib.later.length, 'follow-up', 'follow-ups')} due today that the prospect asked for`,
+      todo: 'Open the Inbox → Follow-ups: send Echo\'s follow-up (it drafts it this morning), or write one.',
+      why: ib.later.slice(0, 4).join(' · ') + (ib.later.length > 4 ? ` · and ${ib.later.length - 4} more` : ''),
+      action: { label: 'Open Follow-ups', href: 'inbox/followups' }, at: '', rank: RANK.decisions, clientFacing: true,
     });
   }
   // A member sees only Ada's cards here (Echo's are the Inbox line): Josh 2026-12-01.

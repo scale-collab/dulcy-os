@@ -184,7 +184,11 @@ export function categoriesOf(f: Record<string, unknown>): Record<string, Categor
   const s = echoSettingsOf(f);
   const out: Record<string, Category> = {};
   for (const t of REPLY_TYPES) {
-    const on = t === 'Not Interested' || t === 'Out of Office' ? extraTypeOn(s, t) : typeAllowed(s, t);
+    // Out of office / check back later are never answered now (a follow-up is scheduled, 2026-12-01) and delegated replies
+    // have their own ON/OFF: the saved choice is still shown as it is, so a save of other types never changes these.
+    const on = t === 'Not Interested' || t === 'Out of Office' ? extraTypeOn(s, t)
+      : t === 'Check Back Later' ? s.routes[t] !== 'Do Not Reply' && (!s.replyTypes.length || s.replyTypes.includes(t))
+        : typeAllowed({ ...s, delegated: { ...s.delegated, enabled: true } }, t);
     if (!on) { out[t] = 'skip'; continue; }
     // Would a sure, clean draft of this type go out by itself (engine switch on, no earlier auto replies)?
     out[t] = autoSendDecision(s, { action: 'reply', intent: t, confidence: 100, draft: 'ok' }, 0, true).auto ? 'auto' : 'draft';
@@ -371,7 +375,7 @@ export function replierModeOf(found: boolean, v: ReplierValues | null, sum: Retu
   lines.push(c.timesOff ? 'Calendar times are off: drafts fall back to the booking link.' : connected ? 'Calendar connected: Echo offers two real times.' : 'Calendar not connected: drafts fall back to the booking link.');
   if (!engine.senderLive) return { mode: 'draft-only', label: 'Draft only', found, why: 'Echo drafts, but the engine\'s reply sender is not live (REPLY_SENDER / reply.send): pressing Send does not send yet.', lines };
   if (autoParts.length && engine.autoOn) return { mode: 'auto', label: 'Approval + some auto', found, why: `Sends by itself inside office hours (max ${v.maxAuto} a thread): ${autoParts.join('; ')}. Everything else waits for a team member.`, lines };
-  if (autoParts.length) lines.push('The client is set to send some replies by itself, but automatic sending is off on the engine (SEAN_AUTO_SEND).');
+  if (autoParts.length) lines.push('The client is set to send some replies by itself, but automatic sending is off on the engine.');
   return { mode: 'approval', label: 'Approval', found, why: 'Every draft waits for a team member. Send sends it; nothing goes out by itself.', lines };
 }
 
@@ -429,6 +433,8 @@ export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
     // Shown read only (Airtable marks them not connected), the five classifications, and the onboarding answers Echo reads.
     fixed: f ? moreOf(rawOf(f)).fixed : null, moreOptions: MORE_OPTIONS, classes: REPLY_CLASSES,
     onboarding: await loadOnboardingKnowledge(c.at, wsRec),
+    // "Fill from client record" (2026-12-01): suggestions for empty agent / company fields (the page fills, a person saves).
+    fill: f && (!values?.firstName || !values?.companyName || !values?.companyUrl) ? await (await import('../agents/replierSetup.js')).recordFill(c.at, wsRec, l.name).catch(() => null) : null,
     // Josh (member) edits these too (Alex 2026-11-30); only the calendar link stays the owner's.
     canEdit: !!f,
     mode: replierModeOf(!!f, values, sum, engine),

@@ -15,6 +15,7 @@ import type { HqAirtable } from './decisions.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { val } from '../agents/emailsFields.js';
 import { draftEvents, draftVersions, recentAsks, type DraftEvent } from './draftHistory.js';
+import { sameDraft, UNCHANGED_NOTE } from '../agents/redo.js';
 import { replierDetail, replierModeOf, type ReplierMode } from './replier.js';
 import { REWRITE_LIMITS, REWRITE_HOUR_MS, QUICK_ASKS } from './inboxRewrite.js';
 import type { ThreadMsg } from './thread.js';
@@ -56,7 +57,11 @@ export async function decisionTrail(at: Pick<HqAirtable, 'list'>, rec: string) {
 /** The decision trail and the HQ presses in one list, oldest first, in plain words. Pure. */
 export function trailOf(decisions: Awaited<ReturnType<typeof decisionTrail>>, events: DraftEvent[], sentAt = ''): TrailItem[] {
   const out: TrailItem[] = [];
+  let asked = '';
   for (const e of events) {
+    if (e.kind === 'rewrite_ask') asked = e.text;
+    // A "rewrite" that came back word for word the same (2026-12-01) is not a rewrite.
+    if (e.kind === 'rewrite_done' && asked && sameDraft(e.text, asked)) { out.push({ at: e.at, who: 'Echo', what: `Echo couldn't make that change: ${UNCHANGED_NOTE}`, tone: 'fail' }); continue; }
     if (e.kind === 'echo_draft') out.push({ at: e.at, who: 'Echo', what: e.auto ? 'Wrote a draft set to send by itself (client settings)' : 'Wrote a draft', tone: 'echo' });
     else if (e.kind === 'rewrite_ask') out.push({ at: e.at, who: e.who, what: `Asked Echo to rewrite it: "${e.ask}"`, tone: 'person' });
     else if (e.kind === 'rewrite_done') out.push({ at: e.at, who: 'Echo', what: 'Rewrote the draft', tone: 'echo' });
@@ -126,6 +131,8 @@ export async function threadExtras(c: { at: HqAirtable; db: Db; cfg: Config }, t
   const stage = t.row.kind === 'followup' ? 'sean.followup' : 'sean.draft';
   const lastAsk = [...events].reverse().find((e) => e.kind === 'rewrite_ask') ?? null;
   const lastOutcome = lastAsk ? events.find((e) => e.id > lastAsk.id && (e.kind === 'rewrite_done' || e.kind === 'rewrite_failed')) ?? null : null;
+  // 2026-12-01: a "done" whose text equals the draft the person asked about changed nothing: shown as "couldn't make that change".
+  const unchanged = !!lastAsk && lastOutcome?.kind === 'rewrite_done' && !!lastAsk.text && sameDraft(lastOutcome.text, lastAsk.text);
   const timeline = whoSent(t.timeline, events);
   // Our inbox for this thread: the sender of our latest reply, else of our cold email.
   const ours = [...timeline].reverse().find((m) => m.who === 'us' && m.email && m.kind !== 'sequence') ?? [...timeline].reverse().find((m) => m.who === 'us' && m.email);
@@ -142,7 +149,7 @@ export async function threadExtras(c: { at: HqAirtable; db: Db; cfg: Config }, t
       left: Math.max(0, REWRITE_LIMITS.perThreadPerDay - asksToday),
       // Alex 2026-11-28: 5 per conversation per day and 30 per person per hour.
       leftThisHour: Math.max(0, REWRITE_LIMITS.perPersonPerHour - asksHour), perDay: REWRITE_LIMITS.perThreadPerDay, perHour: REWRITE_LIMITS.perPersonPerHour,
-      last: lastAsk ? { ask: lastAsk.ask, by: lastAsk.who, at: lastAsk.at, outcome: lastOutcome ? (lastOutcome.kind === 'rewrite_done' ? 'done' : 'failed') : (active.rows.length ? 'working' : 'unknown'), note: lastOutcome?.kind === 'rewrite_failed' ? lastOutcome.text : '' } : null,
+      last: lastAsk ? { ask: lastAsk.ask, by: lastAsk.who, at: lastAsk.at, outcome: lastOutcome ? (lastOutcome.kind === 'rewrite_done' && !unchanged ? 'done' : 'failed') : (active.rows.length ? 'working' : 'unknown'), note: unchanged ? UNCHANGED_NOTE : lastOutcome?.kind === 'rewrite_failed' ? lastOutcome.text : '' } : null,
       quick: Object.entries(QUICK_ASKS).map(([key, q]) => ({ key, label: q.label })),
     },
   };

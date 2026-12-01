@@ -47,7 +47,7 @@ export const wsRecordOf = (f: Record<string, unknown>): string => {
 export function waitingFormula(days: number, extra = false): string {
   const any = (field: string, vals: string[]) => `OR(${vals.map((v) => `{${field}}='${v}'`).join(',')})`;
   const types = extra
-    ? `OR(${any('Lead Status', ['Out Of Office', 'Not Interested'])},${any('Dulcy Reply Agent Intent', ['Out of Office', 'Not Interested'])})`
+    ? `OR(${any('Lead Status', ['Out Of Office', 'Not Interested'])},${any('Dulcy Reply Agent Intent', ['Out of Office', 'Not Interested', 'Check Back Later', 'Referred'])})`
     : `OR(${any('Lead Status', ['Interested', 'Meeting Request', 'Info Request', 'Information Request'])},${any('Dulcy Reply Agent Intent', ['Interested', 'Info Request', 'Meeting Request', 'Cost Objection', 'Process Objection'])})`;
   return `AND({Last Email Sent}='Last Email Sent By Prospect',NOT({Client Handling}),NOT({DNC}),{Reply Ownership}!='Handoff',`
     + `IS_AFTER({Latest Reply Time},DATEADD(NOW(),-${Math.max(1, Math.floor(days))},'days')),`
@@ -55,12 +55,18 @@ export function waitingFormula(days: number, extra = false): string {
     + `NOT(${any('Pipeline Stage', ['Booked Meeting', 'Completed Meeting', 'Closed Deal', 'Closed -- Not Moving Forward', 'Lost'])}))`;
 }
 
-/** Out-of-office / not-interested type of a thread ('' = an interested-type thread). */
-export function extraTypeOf(f: Record<string, unknown>): '' | 'Out of Office' | 'Not Interested' {
+/**
+ * Out-of-office / not-interested / check-back-later / referred type of a thread ('' = an interested-type thread).
+ * Out of office and check back later are never answered: they schedule one follow-up (laterFollowup.ts, 2026-12-01).
+ */
+export type ExtraType = '' | 'Out of Office' | 'Not Interested' | 'Check Back Later' | 'Referred';
+export function extraTypeOf(f: Record<string, unknown>): ExtraType {
   const intent = val(f[RA.intent]), status = val(f[EF.leadStatus]);
   if (['Interested', 'Info Request', 'Meeting Request', 'Cost Objection', 'Process Objection'].includes(intent)) return '';
   if (['Interested', 'Meeting Request', 'Info Request', 'Information Request'].includes(status) && !intent) return '';
   if (intent === 'Out of Office' || status === 'Out Of Office') return 'Out of Office';
   if (intent === 'Not Interested' || status === 'Not Interested') return 'Not Interested';
+  if (intent === 'Check Back Later') return 'Check Back Later';
+  if (intent === 'Referred') return 'Referred';
   return '';
 }

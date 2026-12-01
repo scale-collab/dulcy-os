@@ -503,13 +503,14 @@ async function main() {
       console.log('Status:', st ? `${st.status} · provider ${st.provider ?? '?'} · can book: ${st.canBook ? 'yes' : 'NO (reconnect)'} · tz ${st.timezone ?? '?'}` : 'no calendar connected (or CALENDAR_READER_TOKEN missing)');
       const open = await openTimes(cfg, ws);
       console.log('Open times:', open?.slots.length ? open.slots.slice(0, 4).join(' | ') : 'none found');
+      if (open && !open.timezone) console.log('The calendar gives no time zone: Echo writes times in the replier office time zone (else America/New_York).');
       const email = flag(args, '--book');
       if (email) {
         if (!st?.canBook) throw new Error('this calendar cannot book yet: reconnect it from HQ (AI replier → Get calendar link)');
         if (!cfg.calendarBookerToken) throw new Error('CALENDAR_BOOKER_TOKEN is not set in the engine .env');
         const start = open?.slots[0];
         if (!start) throw new Error('no open slot to book');
-        const r = await bookSlot(cfg, { workspace: ws, start, tz: open!.timezone, prospect: { name: flag(args, '--name') ?? 'Test Prospect', email, phone: flag(args, '--phone') }, title: 'Dulcy booking test', description: 'Test booking made from the engine (calendar-test).', idempotencyKey: `test:${ws}:${start.slice(0, 16)}` });
+        const r = await bookSlot(cfg, { workspace: ws, start, tz: open!.timezone || 'America/New_York', prospect: { name: flag(args, '--name') ?? 'Test Prospect', email, phone: flag(args, '--phone') }, title: 'Dulcy booking test', description: 'Test booking made from the engine (calendar-test).', idempotencyKey: `test:${ws}:${start.slice(0, 16)}` });
         console.log('Booking:', JSON.stringify(r, null, 2));
       }
     } else if (cmd === 'discord-check') {

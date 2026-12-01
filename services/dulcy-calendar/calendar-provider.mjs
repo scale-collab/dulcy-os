@@ -239,7 +239,7 @@ export class CalendarProvider {
     if(!latest||latest.status!=='Connected'||latest.providerUserId!==c.providerUserId||selectionKey(latest)!==selectionKey(c))throw Error('Calendar changed during availability check');
     const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0,16);
     const eventType=c.provider==='calendly'?c.eventType:c.provider==='google'?'google:'+workspace+':'+hash([c.providerUserId,c.calendarIds,c.rules]):c.provider+':'+workspace+':'+hash([c.providerUserId,selectionKey(c)]);
-    return {...result,eventType,connection:{workspaceId:workspace,eventType,timezone:c.rules?.timezone||c.timezone||'America/New_York',provider:c.provider,status:'Connected',canBook:canBook(c),eventMinutes}};
+    return {...result,eventType,connection:{workspaceId:workspace,eventType,timezone:c.rules?.timezone||c.timezone||null,provider:c.provider,status:'Connected',canBook:canBook(c),eventMinutes}};
   }
 
   /** Is this exact slot free right now (live provider read)? {free, reason: '' | taken | outside_hours | notice}. */

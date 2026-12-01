@@ -77,7 +77,7 @@ export async function redoLinkDrafts(at: HqAirtable, db: Db, cfg: Pick<Config, '
       agent: 'Echo', key: redoKey(id), client: r.client, priority: 'high', link: `thread/${id}`, status: 'in_progress',
       title: redoTitle(r.prospect, r.company),
       details: `Asked in HQ by ${user.name} (Inbox → Old drafts with a link). The pending draft offers ${r.linkDraft!.links[0]} instead of two specific times. Redraft with two open times from ${r.client}'s calendar. Nothing is sent: the new draft waits for approval.`,
-      note: dryRun ? `Queued as a dry run (${kind} is not in LIVE_STAGES): nothing changes yet` : 'Queued: Echo redrafts it with two times from the calendar',
+      note: dryRun ? `Queued as a dry run (Echo drafting is not switched live): nothing changes yet` : 'Queued: Echo redrafts it with two times from the calendar',
       job: { kind, recordId: id, input: { redo: id } },
     });
     if ('error' in task) { skipped.push({ id, why: task.error }); continue; }
