@@ -38,3 +38,9 @@ Snapshots are historical and unverified against live n8n. Lead List Center stage
 - **Cause (inferred from the pattern):** the engine re-activates after a fix (deactivate → activate); n8n switches "Available in MCP" off on deactivate.
 - **Fix:** branch `claude/riley-n8n-mcp-after-reactivate` (System Issue `recmfzwIt8NyeFNoV`): switch it back on after re-activation. Already hidden ones: `n8n-mcp-all --yes` on the server.
 - **Until deployed:** don't treat "not found" after a fix as a broken workflow; verify from the engine result and the next run.
+
+## Engine: Xero rate limit fails Ledger's daily check (Riley, 2026-12-01)
+- **Error:** `ledger.prep: failed` with `Xero Accounts: HTTP 429`, 2 of 2 attempts (job 8301).
+- **Meaning:** Xero said "too many requests". The Xero client threw the retry error without Xero's `Retry-After`, so the worker's rate-limit wait (built for Airtable 429s, 11/29) never applied and the 30 s backoff spent both attempts.
+- **Fix:** branch `claude/riley-xero-retry-after` (System Issue `recyNVDlWSV9V047S`): 429 passes `Retry-After` (60 s if absent, max 2 h) and names the limit (`X-Rate-Limit-Problem`).
+- **Rule:** every provider client must pass `Retry-After` on a 429, so the job waits instead of failing. What used up the Xero limit: UNKNOWN.
