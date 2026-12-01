@@ -1,5 +1,9 @@
 # Where we are (update this at the end of every session)
 
+## System complete for now (2026-11-30 night, Alex)
+- All 11-29/11-30 review items built, tested (1,420 pass, 0 fail) and merged to main (PRs #311, #312, #313).
+- Open on Alex: Dulcy Sign agreement expiry 14 → 30 days (his own app, sign.dulcy.io; he's changing it). Slack app cleanup (audit running). Content review next.
+
 ## 2026-11-30 evening review (Alex)
 - Building now: plan view on Campaigns simplified like Decisions; Atlas's take = WHY + expected success; list goals by industry + 2-week math; signed agreements → Cole; 165 rest tasks → 1; voice mode writes on; to-do mini calendar; PM tasks section back; reaction buttons stay + centered; LinkedIn search before phone finder (needs SERPER_API_KEY).
 - **Saved for later:** Wise payroll ($200 every 2 weeks, one-tap card). Not building today (Alex 11-30).

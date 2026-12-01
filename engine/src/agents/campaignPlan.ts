@@ -437,7 +437,7 @@ const firstSentence = (s: string) => { const why = dropOldRate(s ?? '').replace(
  */
 export function learnedBullets(p: PlanT): string[] {
   if (p.move === 'first_campaign') return [];
-  if (p.learned?.length) return p.learned.map((b) => clip(b, 160)).filter(Boolean).slice(0, 3);
+  if (p.learned?.length) return p.learned.map((b) => clip(b, 320)).filter(Boolean).slice(0, 3);
   const vs = (s: string) => s.replace(/\s*\(agency: 1 per ([\d,]+)\)/, ' vs agency 1 per $1');
   const n = (p.numbers ?? []).filter((x) => !/UNKNOWN/.test(x));
   if (n.length) return [clip(`Past campaigns: ${n.slice(0, 2).map(vs).join('; ')}`, 160), ...(p.why_market?.[0] ? [clip(p.why_market[0], 160)] : [])].slice(0, 2);
@@ -543,6 +543,18 @@ export interface ThesisSection { label: string; text: string; more?: string[] }
  * Market opportunity · Offer (why this offer, the proof as one clause; the market size under it) · What success looks
  * like. A missing field shows what exists (an older plan's pain, ICP, proof), never an UNKNOWN wall. Pure.
  */
+/** Card text never shows UNKNOWN walls (Alex 2026-11-30: use what exists, say what's thin in one line): sentences that
+ * say UNKNOWN / NONE FOUND are dropped from the section. Pure. */
+export function noUnknown(t: string): string {
+  return String(t ?? '').split(/(?<=[.!?])\s+/).filter((x) => !/\bUNKNOWN\b|NONE FOUND/.test(x)).join(' ').trim();
+}
+/** "Who we're going after" in plain words: employee and revenue ranges (a filter dump) are cut out. Pure. */
+export function noFilterDump(t: string): string {
+  return String(t ?? '')
+    .replace(/,?\s*(?:about|roughly|around)?\s*\d[\d,]*\s*[-–]\s*\d[\d,]*\+?\s*(?:people|employees|empl|staff)\b/gi, '')
+    .replace(/,?\s*(?:and\s+)?(?:about|roughly|around)?\s*\$\d[\d.,]*[KMB]?\s*[-–]\s*\$?\d[\d.,]*[KMB]?\+?(?:\s*(?:in\s+)?revenue)?/gi, '')
+    .replace(/\s+,/g, ',').replace(/,\s*,/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*\./g, '.').trim();
+}
 export function thesisSections(p: PlanT, o: PlanFacts = {}): ThesisSection[] {
   const who = o.client?.trim() || /^\s*\[([^\]]+)\]/.exec(p.campaign_name ?? '')?.[1]?.trim() || 'this client';
   const out: ThesisSection[] = [];
@@ -556,14 +568,18 @@ export function thesisSections(p: PlanT, o: PlanFacts = {}): ThesisSection[] {
   // "Top up: top up: …" never: a why that starts with the move's own words loses them.
   const why2 = why.replace(new RegExp(`^(?:${head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|top[ -]?up|new campaign(?: from scratch)?|new offer)\\s*[:,.-]\\s*`, 'i'), '');
   out.push({ label: 'Campaign thesis', text: `${head}${why2 ? `: ${why2}` : ''}` });
-  out.push({ label: "Who we're going after", text: p.who_plain?.trim() || [p.icp, p.persona && `talking to ${p.persona}`].filter(Boolean).join(', ') });
+  out.push({ label: "Who we're going after", text: noFilterDump(p.who_plain?.trim() || [p.icp, p.persona && `talking to ${p.persona}`].filter(Boolean).join(', ')) });
   const opp = p.opportunity?.trim() || [p.pain, p.dream_outcome && `they want ${p.dream_outcome.charAt(0).toLowerCase()}${p.dream_outcome.slice(1)}`].filter(Boolean).join('; ');
   if (opp) out.push({ label: 'Market opportunity', text: opp });
   const offer = !isUnknown(p.offer) ? p.offer! : o.offer ? o.offer.text : '';
   const proof = !isUnknown(p.proof) ? noSource(p.proof) : o.proof ? o.proof.text : '';
-  const offerWhy = p.offer_why?.trim() || (proof ? `proof: ${proof}` : '');
+  const offerWhy = noUnknown(p.offer_why?.trim() || (proof ? `proof: ${proof}` : ''));
   const market = o.tam && o.tam > 0 ? `Market: ~${n0(o.tam)} companies` : '';
-  if (offer || offerWhy) out.push({ label: 'Offer', text: [offer, offerWhy].filter(Boolean).join('. Why: ').replace(/\.\s*Why: proof:/, '. Proof:'), more: market ? [market] : [] });
+  // When the thesis says there is no approved offer, the stored offer line (e.g. Twenty West's old workspace "Cold
+  // Traffic Offer" for home renovation) is not shown as the offer; the thesis's hook is (Alex 2026-11-30 live check).
+  const noApprovedOffer = /\bUNKNOWN\b|no approved offer|offer is unknown/i.test(p.offer_why ?? '');
+  const offerText = noApprovedOffer ? offerWhy : [offer, offerWhy].filter(Boolean).join('. Why: ').replace(/\.\s*Why: proof:/, '. Proof:');
+  if (offerText) out.push({ label: 'Offer', text: offerText, more: market ? [market] : [] });
   else out.push({ label: 'Offer', text: 'none found yet (where Atlas looked is in the details)', more: market ? [market] : [] });
   out.push({ label: 'What success looks like', text: p.success?.trim() || expectedLine(p) || 'no history yet: the first ~1,000 emails set the baseline' });
   // Tests replace "Angles A/B" (Alex 2026-11-30): 2-10 real tests; an older plan shows its two angles as the tests.
@@ -1178,6 +1194,7 @@ export async function thesisInput(at: Pick<AirtableClient, 'list'>, r: Pick<Plan
   const bisonId = num((await at.list(WORKSPACES, `RECORD_ID()='${r.ws_rec}'`, ['ID'], 1, { byName: true }).catch(() => []))[0]?.fields.ID);
   const replies = bisonId ? await clientReplies(at, bisonId) : [];
   return [`Client: ${r.client}. Write the campaign thesis fields for this plan (already approved in shape; do not change the plan, only explain it).`,
+    'Rules: never write "UNKNOWN". offer_why = precisely what they get (the hook this plan actually uses for THIS audience) and why it is relevant, different and credible; ignore an old offer line written for a different vertical, and never use unverified claims (e.g. "4-17 new deals in 30 days"). who_plain = the buyer in plain words with NO employee or revenue numbers. learned bullets: max 25 words each. If something is missing (approved offer, proof, price), say it once in "thin" as "ask Alex: …".',
     `The plan:\n${thesisText(r.plan!)}`, `Why this move: ${dropOldRate(r.plan!.why_move)}`, `Client's past results: ${(r.plan!.numbers ?? []).join('; ') || 'none with 500+ emails sent'}`,
     `Offer: ${r.plan!.offer ?? 'UNKNOWN'}`, replyDigest(replies)].join('\n\n');
 }
@@ -1186,11 +1203,11 @@ export async function thesisInput(at: Pick<AirtableClient, 'list'>, r: Pick<Plan
  * true when the plan changed. Never re-posts a card: cards-refresh then rewrites the same card in place.
  */
 export async function ensureThesis(db: Db, at: Pick<AirtableClient, 'list'>, cfg: { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir?: string }, r: PlanRow,
-  write?: (input: string) => Promise<Partial<ThesisFillT>>): Promise<boolean> {
-  if (!r.plan || hasThesis(r.plan)) return false;
+  write?: (input: string) => Promise<Partial<ThesisFillT>>, redo = false): Promise<boolean> {
+  if (!r.plan || (hasThesis(r.plan) && !redo)) return false;
   const run = write ?? (cfg.anthropicApiKey ? async (input: string) => {
     const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl } as any);
-    return claude.structured(ThesisFill, [plannerSystem(cfg.knowledgeDir ?? '.')], '', input, 'low' as any) as Promise<Partial<ThesisFillT>>;
+    return claude.structured(ThesisFill, [plannerSystem(cfg.knowledgeDir ?? '.')], '', input, 'high' as any) as Promise<Partial<ThesisFillT>>;
   } : null);
   if (!run) return false;
   const out = await run(await thesisInput(at, r)).catch(() => null);
@@ -1254,7 +1271,7 @@ export interface RefreshRow { plan: number; rec: string; kind: 'approval 1' | 'a
  * (campaign cards come from Atlas, org chart 2026-11-30); never Status, Decided By / At, Result, Fix or Action. Dry run
  * by default: write = true only with `cards-refresh --yes`. `o.site` = false: no website read (tests).
  */
-export async function refreshCards(db: Db, at: Pick<AirtableClient, 'get' | 'list' | 'update'>, cfg: CardCfg & { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir?: string }, o: { write: boolean; site?: boolean; fetchImpl?: typeof fetch; takeWriter?: (p: PlanT, c: CopyT | null, l?: ListFacts) => Promise<string>; thesisWriter?: (input: string) => Promise<Partial<ThesisFillT>> }): Promise<RefreshRow[]> {
+export async function refreshCards(db: Db, at: Pick<AirtableClient, 'get' | 'list' | 'update'>, cfg: CardCfg & { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir?: string }, o: { write: boolean; site?: boolean; fetchImpl?: typeof fetch; takeWriter?: (p: PlanT, c: CopyT | null, l?: ListFacts) => Promise<string>; thesisWriter?: (input: string) => Promise<Partial<ThesisFillT>>; rethesis?: boolean }): Promise<RefreshRow[]> {
   const rows = (await db.query(`SELECT * FROM campaign_plans WHERE plan IS NOT NULL AND (decision_rec IS NOT NULL OR decision2_rec IS NOT NULL) ORDER BY id`)).rows as PlanRowX[];
   const out: RefreshRow[] = [];
   for (const r of rows) {
@@ -1271,7 +1288,7 @@ export async function refreshCards(db: Db, at: Pick<AirtableClient, 'get' | 'lis
       // Every open approval 2 card gets Atlas's take, older ones too (Alex 2026-11-30: the GMG Mobile Apps card had none).
       if (kind === 'approval 2' && o.write) await ensureTake(db, at, cfg, r, undefined, o.takeWriter).catch(() => '');
       // Every open plan card becomes the campaign thesis (Alex 2026-11-30): an older plan gets its thesis fields first.
-      if (kind === 'approval 1' && o.write) await ensureThesis(db, at, cfg, r, o.thesisWriter).catch(() => false);
+      if (kind === 'approval 1' && o.write) await ensureThesis(db, at, cfg, r, o.thesisWriter, Boolean(o.rethesis)).catch(() => false);
       const a = kind === 'approval 1' ? await approval1Card(db, at, cfg, r, undefined, { site: o.site, fetchImpl: o.fetchImpl }) : await approval2Card(db, at, r, undefined, cfg);
       const now = { issue: val(d.fields[DF.issue]), checked: val(d.fields[DF.checked]), details: val(d.fields[DF.details]) };
       const agent = val(d.fields[DF.agent]) === 'Scribe' ? { [DF.agent]: 'Atlas' } : {};
