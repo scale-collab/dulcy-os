@@ -7,6 +7,12 @@
 ## Later
 - Lead detail: attach LinkedIn data and AI caller call feedback when available
 
+## Open after 12-01 (all builds live, commit 27e155c)
+- Friday: content review with Sienna.
+- Alex: rotate the old EmailBison admin token (server EMAILBISON_KEY_DULCY, n8n Onboarding Pt1 create-bison steps).
+- 12/19: set Twenty West Inactive.
+- Check runs of the 2 scheduled own-key Airtable automations (Daily Total Campaign Data 6 am, Fetch Campaign Data Auto 9 pm) and the WON webhook on its next use.
+
 ## Pick up here (2026-12-01 ET morning)
 - Alex: deploy, then `portal-leads-cleanup --unhide`, then the dry-run list → Claude checks it before any `--apply`. Portal not announced to clients until then.
 - Emails row rec83By7Z5F8fFB2f (Joseph LaPointe copy under Human Marketing): ask Alex before deleting.
