@@ -555,7 +555,10 @@ export function noteActions(n: Pick<Note, 'problem' | 'data' | 'fix' | 'why' | '
       "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing Close, Airtable or Dulcy Sign. Nothing is sent to anyone."].join('\n').slice(0, 2000),
   }));
 }
-/** Real data problems (Problem → Data → Fix → Why). Read only: HQ never fixes them. Pure. */
+/**
+ * Real data problems (Problem → Data → Fix → Why). Read only: HQ never fixes them. Each agent has one job (Alex
+ * 2026-11-30): agreements, deals, Close won/lost and contracts are Cole's, never Atlas's (Atlas = client success). Pure.
+ */
 export function salesNotes(deals: Deal[], src: Pick<SalesSource, 'sales' | 'feedback'>, today: string): Note[] {
   const out: Note[] = [];
   const L = SALES_LIMITS;
@@ -568,9 +571,9 @@ export function salesNotes(deals: Deal[], src: Pick<SalesSource, 'sales' | 'feed
   const ticked = deals.filter((d) => NOT_HELD_STAGES.has(d.airtableStage) && (d.heldDate || src.sales.some((r) => r.id === d.salesRec && yes(r.fields[SF.held]))) && !d.stages.sent);
   if (ticked.length) out.push({ problem: `Sales Data says ${ticked.length === 1 ? 'No Show / Canceled but the call is' : 'No Show / Canceled but the calls are'} ticked as held`, data: few(ticked.map((d) => `${label(d)}: "${d.airtableStage}" · Call Held? ticked`)), fix: 'Cole: check the recording; untick Call Held? or fix the stage in Close.', why: 'HQ trusts the stage (not shown); Sales Goals counts it as held.', owner: 'Cole' });
   const noClient = deals.filter((d) => d.stages.signed && !d.client);
-  if (noClient.length) out.push({ problem: `Signed ${noClient.length === 1 ? 'deal' : 'deals'} with no client record`, data: few(noClient.map((d) => `${label(d)}, signed ${shortDay(d.signedDay)}`)), fix: 'Atlas: link the agreement to its Workspace IDs record (or create the client).', why: 'Payment and onboarding are read from the client record, so they show as UNKNOWN.', owner: 'Atlas' });
+  if (noClient.length) out.push({ problem: `Signed ${noClient.length === 1 ? 'deal' : 'deals'} with no client record`, data: few(noClient.map((d) => `${label(d)}, signed ${shortDay(d.signedDay)}`)), fix: 'Cole: link the agreement to its Workspace IDs record (or create the client).', why: 'Payment and onboarding are read from the client record, so they show as UNKNOWN.', owner: 'Cole' });
   const byName = deals.filter((d) => d.stages.signed && d.clientMatch === 'name');
-  if (byName.length) out.push({ problem: 'Signed agreements not linked to their client', data: few(byName.map((d) => `${label(d)} → "${d.client?.name}" (matched by name)`)), fix: 'Atlas: set Workspace IDs on the agreement in New Client Intake.', why: 'HQ found the client by name; a link makes payment and onboarding certain.', owner: 'Atlas' });
+  if (byName.length) out.push({ problem: 'Signed agreements not linked to their client', data: few(byName.map((d) => `${label(d)} → "${d.client?.name}" (matched by name)`)), fix: 'Cole: set Workspace IDs on the agreement in New Client Intake.', why: 'HQ found the client by name; a link makes payment and onboarding certain.', owner: 'Cole' });
   const stale = deals.filter((d) => d.salesRec && d.callDate && daysBetween(d.callDate, today) > L.callDays && !d.stages.showed && ['Audit Call Scheduled', ''].includes(d.airtableStage));
   if (stale.length) out.push({ problem: `Old calls still "Audit Call Scheduled"`, data: few(stale.map((d) => `${label(d)} · ${shortDay(d.callDate)}`)), fix: 'Cole: set the real outcome in Close (the stage syncs to Sales Data).', why: `They are older than ${L.callDays} days, so they are left out of Needs action but still count as booked.`, owner: 'Cole' });
   const behind = deals.filter((d) => d.salesRec && d.stages.sent && !['Contract Sent', 'Won'].includes(d.airtableStage) && !d.inactiveClient);
@@ -589,7 +592,7 @@ export function salesNotes(deals: Deal[], src: Pick<SalesSource, 'sales' | 'feed
   const formBox = deals.filter((d) => d.stages.signed && d.client && d.client.onboardingLinked && !d.client.formDone);
   if (formBox.length) out.push({ problem: 'Onboarding form submitted, checkbox unticked', data: few(formBox.map((d) => `${label(d)} → "${d.client!.name}": Onboarding record linked, Onboarding_form_submitted unticked`)), fix: 'Riley: add "Onboarding_form_submitted = true" to the n8n "2.3 POSTCALL Onboarding Form Complete" update (the old Make scenario that ticked it is off). Atlas: tick it for these clients.', why: 'Screens that read the checkbox show the form as not done. HQ Sales counts the linked record.', owner: 'Riley' });
   const dupes = deals.filter((d) => d.agreementRoles.filter((r) => !r.primary).length >= 2);
-  if (dupes.length) out.push({ problem: 'One deal, several agreement records', data: few(dupes.map((d) => `${label(d)}: ${d.agreements.length} records (${[...new Set(d.agreementRoles.filter((r) => !r.primary).map((r) => r.why))].join('; ')})`)), fix: 'Atlas: void the old ones or mark them Test Only in Dulcy Sign / New Client Intake (nothing goes to the client).', why: 'HQ shows the current agreement and folds the others with the reason.', owner: 'Atlas' });
+  if (dupes.length) out.push({ problem: 'One deal, several agreement records', data: few(dupes.map((d) => `${label(d)}: ${d.agreements.length} records (${[...new Set(d.agreementRoles.filter((r) => !r.primary).map((r) => r.why))].join('; ')})`)), fix: 'Cole: void the old ones or mark them Test Only in Dulcy Sign / New Client Intake (nothing goes to the client).', why: 'HQ shows the current agreement and folds the others with the reason.', owner: 'Cole' });
   const signedDeals = deals.filter((d) => d.salesRec && d.stages.signed);
   const won = src.sales.filter((r) => s(r.fields[SF.stage]) === 'Won' || yes(r.fields[SF.closed]) || s(r.fields[SF.closedDate]));
   if (signedDeals.length && !won.length) out.push({ problem: 'No Sales Data row is marked Won', data: `${signedDeals.length} signed · 0 of ${src.sales.length} Sales Data rows have Won, Deal Closed? or Deal Closed Date`, fix: 'Cole: move signed deals to Won in Close; the Close → Airtable Won sync then marks their Sales Data rows Won.', why: 'Sales Goals (close rate, revenue to goal) read those fields, so they show 0 closed. HQ counts signed agreements instead.', owner: 'Cole' });

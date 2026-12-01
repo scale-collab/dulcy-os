@@ -8,7 +8,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { enqueue, getJob } from '../src/queue.js';
 import { upsertAgentTask } from '../src/hq/agentTasks.js';
 import { runOnce } from '../src/worker.js';
-import { decide, failureLines, failureReason, PLACEMENT, PT, ACCOUNTS, EA, DOMAINS, DM, QUEUE, SQ } from '../src/stages/accountHealth.js';
+import { decide, failureLines, failureReason, restSummary, REST_ALL_KEY, PLACEMENT, PT, ACCOUNTS, EA, DOMAINS, DM, QUEUE, SQ } from '../src/stages/accountHealth.js';
 import { ACTIVITY, AF } from '../src/activity.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { startFakeBison, type FakeBison } from './fakes/bison.js';
@@ -43,6 +43,7 @@ before(async () => {
       if (table === PLACEMENT) list = list.filter(([, r]) => !r.fields[PT.processed] && (r.createdTime ?? '') > '2026-11-26T12:00:00.000Z');
       const eid = /\{Email ID\}=(\d+)/.exec(f)?.[1];
       if (table === ACCOUNTS && eid) list = list.filter(([, r]) => String(r.fields[EA.emailId]) === eid);
+      if (table === ACCOUNTS && /Spam Protocol Stage\}='Resting 7 Days'/.test(f)) list = list.filter(([, r]) => r.fields[EA.stage] === 'Resting 7 Days');
       const key = /\{Automation Key\}='([^']+)'/.exec(f)?.[1];
       if (table === QUEUE && key) list = list.filter(([, r]) => r.fields[SQ.key] === key);
       return res.end(JSON.stringify({ records: list.map(([id, r]) => ({ id, fields: r.fields, createdTime: r.createdTime })) }));
@@ -96,10 +97,25 @@ test('Friday: an account under 60% is rested at 0/day, its old limit saved; olde
   assert.equal(tables[PLACEMENT].T130.fields[PT.processed], undefined, 'last week\'s test (before the start date) is not acted on');
   const log = Object.values(tables[ACTIVITY]).map((r) => r.fields);
   assert.ok(log.some((l) => /Account rested 7 days: a11@/.test(String(l[AF.event])) && (l[AF.campaign] as string[])?.[0] === 'recCampaign000001'), 'the rest is in the campaign\'s activity log');
-  // HQ: Riley's task until the retest (a planned wait, so it is not "stalled" before then).
-  const t = (await db.query(`SELECT agent, title, status, to_char(due_date,'YYYY-MM-DD') AS due, waiting_until, job_kind FROM hq_agent_tasks WHERE source_key='rest:recAccount0000001'`)).rows[0];
-  assert.deepEqual([t.agent, t.title, t.status, t.due, t.job_kind], ['Atlas', 'Rest a11@dulcyx.info until its retest', 'in_progress', '2026-12-03', 'account.health']);
+  // HQ: ONE task for all resting inboxes (Alex 2026-11-30), a planned wait until the next retest; no task per inbox.
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_agent_tasks WHERE source_key='rest:recAccount0000001'`)).rows[0].n, 0);
+  const t = (await db.query(`SELECT agent, title, status, to_char(due_date,'YYYY-MM-DD') AS due, waiting_until, job_kind, notes FROM hq_agent_tasks WHERE source_key=$1`, [REST_ALL_KEY])).rows[0];
+  assert.deepEqual([t.agent, t.title, t.status, t.due, t.job_kind], ['Atlas', '1 inbox resting · next test Thu', 'in_progress', '2026-12-03', 'account.health']);
   assert.equal(new Date(t.waiting_until).toISOString(), '2026-12-03T22:00:00.000Z');
+  assert.match(t.notes, /- a11@dulcyx\.info · 0\/day · retest Thu 12\/03/);
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_agent_tasks WHERE status <> 'done'`)).rows[0].n, 1, 'one task, not one per inbox');
+});
+
+test('resting inboxes: one title with the count and the next test day, the inboxes in the details', () => {
+  const now = new Date('2026-12-01T15:00:00Z');
+  const rows = Array.from({ length: 165 }, (_, i) => ({ email: `a${i}@x.io`, retestDue: i % 2 ? '2026-12-04T05:00:00.000Z' : '2026-12-11T05:00:00.000Z', limit: 0 }));
+  const s = restSummary(rows, now)!;
+  assert.equal(s.title, '165 inboxes resting · next test Fri');
+  assert.equal(s.count, 165);
+  assert.ok(s.details.length <= 4000, 'fits the task details');
+  assert.match(s.details.split('\n').at(-1)!, /^…and \d+ more/);
+  assert.match(s.details, /^- a1@x\.io · 0\/day · retest Fri 12\/04$/m);
+  assert.equal(restSummary([], now), null);
 });
 
 test('a test that cannot be processed: the report says what failed and that Riley fixes it', { skip }, async () => {
@@ -152,7 +168,7 @@ test('retest: better → limit restored; still bad → blacklist read, replaceme
   assert.equal(q[0][1].fields[SQ.approve], false, 'nothing bought without Alex');
   const d = Object.values(tables[DECISIONS])[0].fields;
   assert.equal(d[DF.action], 'Approve Purchase');
-  // HQ: the recovered account's task is done; the failed one waits on Alex's ✅ (linked to its Decision).
+  // HQ: the recovered account's (older, per-inbox) task is done; the failed one waits on Alex's ✅ (linked to its Decision).
   const task = async (acc: string) => (await db.query(`SELECT status, progress_note, decision_rec FROM hq_agent_tasks WHERE source_key=$1`, [`rest:${acc}`])).rows[0];
   assert.equal((await task('recAccount0000001')).status, 'done');
   assert.match((await task('recAccount0000001')).progress_note, /Recovered: retest 88%/);

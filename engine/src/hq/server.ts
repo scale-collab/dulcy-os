@@ -697,7 +697,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
 
       if (p === '/hq/api/decisions' && req.method === 'GET') {
-        const cards = await withFeedback(db, await pendingDecisions(needAt()));
+        // Open plan cards (approval 1 / 2) rebuilt from the stored plan, older ones too (Alex 2026-11-30: "tighten it up").
+        const { livePlanCards } = await import('../agents/campaignPlan.js');
+        const cards = await withFeedback(db, await livePlanCards(db, await pendingDecisions(needAt()), cfg));
         // Talk about a card in chat (2026-11-30): "Agreed in chat: …" on the card, owner only.
         const piles = groupByPile(owner ? await withAgreed(db, cards) : cards, owner);
         json(res, 200, { piles, order: pilesFor(owner) });
@@ -1519,7 +1521,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         return true;
       }
 
-      // ---- Voice mode (Alex 2026-11-28): HQ Chat by voice. Read only like every chat. ----
+      // ---- Voice mode (Alex 2026-11-28): HQ Chat by voice, the same as typed chat. ----
       if (p.startsWith('/hq/api/voice/')) {
         const vs = voiceState(cfg, Boolean(deps.chatModel || cfg.anthropicApiKey), Boolean(deps.voice || cfg.openAiApiKey));
         // Dictation (Alex 2026-11-30): the mic between Talk and Send. Only speech to text, so it needs only

@@ -125,3 +125,32 @@ export async function listHistory(db: Db, wsRec: string, audience: string, limit
   const same = (await db.query(`SELECT * FROM list_actuals WHERE ws_rec<>$1 AND audience=$2 ORDER BY recorded_at DESC LIMIT $3`, [wsRec, audience, limit])).rows as ListActual[];
   return { client: own.map(actualLine), industry: same.map(actualLine) };
 }
+
+// ---------- The 2-week math (Alex 2026-11-30, RULES.md "Campaign list goals") ----------
+const CAMPAIGNS_T = 'tblAVAA6uBPaMj28P';
+const CAMP = { client: 'fldl5bZ644djPsBmN', status: 'fldZABZwE9SmnwMv3', progress: 'fldGM1f8fNNu6ODo2' } as const;
+const ACCOUNTS_T = 'tblMSOBJ0wMgxSg4l';
+const ACC = { client: 'flduDcGap2GSsqUia', status: 'fldzPjNciWil86nkI', emailStatus: 'fldvyAN2hm6gmfG86', dailyLimit: 'fldBP1gljUUM44JMk' } as const;
+/** Cold emails a day per inbox when no daily limit is set (Alex's GMG example: 15/day). */
+export const DEFAULT_PER_DAY = 15;
+const recIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeof v === 'string' ? v : String((v as { id?: string })?.id ?? ''))).filter(Boolean) : []);
+/**
+ * The client's sending for the 2-week list math: its connected, non-resting inboxes and their daily limits, and the
+ * campaigns sharing them (its Active campaigns under 60% sent, which keep sending, plus this one; one past 60% is being
+ * replaced by it). `steps` = the sequence's emails (3 until the copy is written). null = could not be read.
+ */
+export async function sendCapacity(at: Pick<AirtableClient, 'list'>, wsRec: string, steps = 3): Promise<{ campaigns: number; inboxes: number; perDay: number; steps: number } | null> {
+  try {
+    const [acc, camps] = await Promise.all([
+      at.list(ACCOUNTS_T, `AND(OR({Status}='Healthy',{Status}=''),LOWER({email_status})='connected')`, [ACC.client, ACC.status, ACC.emailStatus, ACC.dailyLimit], 5000),
+      at.list(CAMPAIGNS_T, `{Campaign Status}='Active'`, [CAMP.client, CAMP.status, CAMP.progress], 2000),
+    ]);
+    const mine = acc.filter((r) => recIds(r.fields[ACC.client]).includes(wsRec));
+    if (!mine.length) return null;
+    const limits = mine.map((r) => Number(val(r.fields[ACC.dailyLimit]))).filter((x) => x > 0);
+    const perDay = limits.length ? Math.round((limits.reduce((a, b) => a + b, 0) / limits.length) * 10) / 10 : DEFAULT_PER_DAY;
+    const prog = (x: unknown) => { const p = Number(val(x)); return !Number.isFinite(p) ? 0 : p > 1 ? p / 100 : p; };
+    const running = camps.filter((r) => recIds(r.fields[CAMP.client]).includes(wsRec) && prog(r.fields[CAMP.progress]) < 0.6).length;
+    return { campaigns: running + 1, inboxes: mine.length, perDay, steps: Math.max(1, steps) };
+  } catch { return null; }
+}

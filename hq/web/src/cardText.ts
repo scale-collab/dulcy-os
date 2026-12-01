@@ -210,6 +210,8 @@ export function approval2View(issue: string, checked: string, details = ''): App
 // keep only the plan's facts on the card; the brief echo, past results and the SOP reasoning go to the team details. ----------
 
 export interface Approval1View {
+  /** Atlas's take: why it will work (2026-11-30 thesis cards; '' on older cards). */
+  take: string;
   /** The plan, one labelled fact per line (shown as sections, never collapsed). */
   plan: string;
   /** The first 100 companies and Atlas's questions. */
@@ -223,14 +225,17 @@ export function isApproval1(d: { action?: string; title?: string }): boolean {
 }
 
 /** The plan lines an older card keeps on its face. */
-const A1_KEEP = /^(?:What we learned|Where we're going|Who|Market|Offer|Proof|Why this market|List goal|Signals checked|Angle [A-J](?: \([^)]*\))?):/;
+const A1_KEEP = /^(?:What we learned|Where we're going|Campaign thesis|Who we're going after|Market opportunity|What success looks like|List|Who|Market|Offer|Proof|Why this market|List goal|Signals checked|Angle [A-J](?: \([^)]*\))?):/;
 const linesOf = (t: string) => String(t ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
 
 /** Approval 1 as plan / checked / team details. Pure. */
 export function approval1View(issue: string, checked: string, details = ''): Approval1View {
-  const iss = linesOf(issue);
+  const all = linesOf(issue);
+  // The campaign thesis (Alex 2026-11-30): Atlas's take on top, then the thesis sections.
+  const take = (all.find((l) => /^Atlas's take:/.test(l)) ?? '').replace(/^Atlas's take:\s*/, '');
+  const iss = all.filter((l) => !/^Atlas's take:/.test(l));
   const extra = linesOf(details);
-  if (/^(?:What we learned|Where we're going):/.test(iss[0] ?? '')) return { plan: iss.join('\n'), checked: linesOf(checked).join('\n'), team: extra };
+  if (/^(?:What we learned|Where we're going):/.test(iss[0] ?? '')) return { take, plan: iss.join('\n'), checked: linesOf(checked).join('\n'), team: extra };
   const plan: string[] = [], team: string[] = [];
   // "Angle B (tests pain point): Empty seats" → "Angle B: Empty seats (tests pain point)": a short label, one row per angle.
   for (const l of iss) (A1_KEEP.test(l) ? plan : team).push(l.replace(/^(Angle [A-J]) \((tests [^)]*)\):\s*(.*)$/, '$1: $3 ($2)'));
@@ -244,7 +249,7 @@ export function approval1View(issue: string, checked: string, details = ''): App
     inQuestions = false;
     team.push(l);
   }
-  return { plan: plan.join('\n'), checked: keep.join('\n'), team: [...team, ...extra] };
+  return { take, plan: plan.join('\n'), checked: keep.join('\n'), team: [...team, ...extra] };
 }
 
 // ---------- Any card's Issue / Checked text (Alex 2026-11-30: "any time it creates one of these issues and

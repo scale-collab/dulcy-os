@@ -32,9 +32,9 @@ type Tab = 'overview' | 'copy' | 'sequence' | 'settings' | 'list' | 'senders' | 
 // remaining tabs; Copy, Senders and Plan get the screen's edits and buttons below what they showed.
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Overview' }, { key: 'copy', label: 'Copy' }, { key: 'sequence', label: 'Sequence' }, { key: 'settings', label: 'Settings' }, { key: 'list', label: 'Lead list' },
-  { key: 'senders', label: 'Senders' }, { key: 'variants', label: 'Variants' }, { key: 'plan', label: 'Plan' }, { key: 'history', label: 'History' }, { key: 'more', label: 'More' },
+  { key: 'senders', label: 'Senders' }, { key: 'variants', label: 'Variants' }, { key: 'plan', label: 'Thesis' }, { key: 'history', label: 'History' }, { key: 'more', label: 'More' },
 ];
-/** Old links (#/campaigns/<id>/strategy) open the Plan tab, where the strategy now lives. */
+/** Old links (#/campaigns/<id>/strategy) open the Thesis tab, where the strategy now lives. */
 const tabOf = (t?: string): Tab => (t === 'strategy' ? 'plan' : TABS.some((x) => x.key === t) ? (t as Tab) : 'overview');
 const ACC: Record<string, { label: string; tone: 'good' | 'warn' | 'bad' | 'idle' }> = { healthy: { label: 'Healthy', tone: 'good' }, risk: { label: 'At risk', tone: 'warn' }, spam: { label: 'Spam', tone: 'bad' }, resting: { label: 'Resting', tone: 'idle' } };
 
@@ -128,7 +128,7 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
 
       {t === 'list' && (
         <div className="mt-3 space-y-2">
-          {!d.lists.length && <Card className="p-4"><div className="text-sm text-muted">No lead list linked to this campaign yet. Atlas links one when he plans a campaign; for a hand-made campaign link it on the Plan tab (Lead list).</div></Card>}
+          {!d.lists.length && <Card className="p-4"><div className="text-sm text-muted">No lead list linked to this campaign yet. Atlas links one when he plans a campaign; for a hand-made campaign link it on the Thesis tab (Lead list).</div></Card>}
           {d.lists.map((l) => (
             <Card key={l.id} className="p-4">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

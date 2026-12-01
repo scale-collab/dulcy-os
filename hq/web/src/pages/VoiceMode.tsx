@@ -2,7 +2,7 @@
 // button opens a full-screen voice screen for one agent: an orb that shows listening / thinking /
 // speaking, the live transcript, and End. It talks into the SAME chat as HQ Chat (what you say is a
 // normal message there; the answers stay in the chat). Hands-free: it hears when you stop talking,
-// and talking while the agent speaks interrupts it. Read only like every chat: voice never approves
+// and talking while the agent speaks interrupts it. Same as typed chat: voice never approves
 // a decision or sends anything.
 // Speaker / Phone (round 7, 2026-11-28): Alex picks loudspeaker or earpiece (held to the ear like a call).
 // Remembered on this device; how it works and why these values: voiceSession.ts, "Where the sound plays".
@@ -271,7 +271,7 @@ export default function VoiceMode({ agent, threadId, latest, ctx, onClose }: { a
         <Avatar name={agent} size="sm" round />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-fg">{agent}</div>
-          <div className="truncate text-xs text-muted">Voice · same chat as HQ Chat · read only</div>
+          <div className="truncate text-xs text-muted">Voice · same chat as HQ Chat</div>
         </div>
         <button type="button" onClick={end} aria-label="Close voice" className="grid h-11 w-11 place-items-center rounded-full text-fg-2 transition hover:bg-hover"><Icon name="x" size={20} /></button>
       </div>

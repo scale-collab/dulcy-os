@@ -46,6 +46,10 @@ test('what kind of task: money (Ledger) and the agent that obviously owns it', (
   assert.equal(agentFor('Review custom reply spacing'), 'Echo');
   assert.equal(agentFor('Repair mailbox sync/counts'), 'Riley');
   assert.equal(agentFor("Prepare Youssef's slide presentation"), '');
+  // Sales items are Cole's (Alex 2026-11-30): agreements, contracts, deals; a campaign alert stays Atlas's.
+  assert.equal(agentFor('Link signed agreement to client - Brilliant'), 'Cole');
+  assert.equal(agentFor('Contract follow-up: MJJ'), 'Cole');
+  assert.equal(agentFor("Won't launch: campaign failed - [Acme] Roofers"), 'Atlas');
   // A money task stays the person's own (Ledger only reminds); an alert is the agent's.
   assert.equal(isOwnTask({ agent: 'Ledger', money: true }), true);
   assert.equal(isOwnTask({ agent: 'Atlas', money: false }), false);

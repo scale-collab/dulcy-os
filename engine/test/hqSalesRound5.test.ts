@@ -199,9 +199,10 @@ test('data to fix: each note gets the right agent task(s); Alex gets no button; 
   const two = noteActions({ problem: 'Paid in Xero, "not paid" in Airtable', data: 'MJJ', fix: "Ledger: tick Initial Payment Received on the client record. Riley: make the n8n flow match this payer.", why: 'w', owner: 'Ledger' });
   assert.deepEqual(two.map((a) => [a.agent, a.title]), [['Ledger', 'Sales data: Paid in Xero, "not paid" in Airtable (Ledger\'s part)'], ['Riley', 'Sales data: Paid in Xero, "not paid" in Airtable (Riley\'s part)']]);
   assert.match(two[0].detail, /^Data: MJJ\nYour part: tick Initial Payment Received on the client record\.\nWhy: w\nApproval rules apply/);
-  const atlas = noteActions({ problem: 'One deal, several agreement records', data: 'Ann: 3 records', fix: 'Atlas: void the old ones or mark them Test Only in Dulcy Sign / New Client Intake (nothing goes to the client).', why: 'w', owner: 'Atlas' });
-  assert.deepEqual(atlas.map((a) => a.agent), ['Atlas']);
-  assert.match(atlas[0].detail, /wait for Alex's ✅/);
+  // Agreements are Cole's, never Atlas's (Alex 2026-11-30, "Each agent has one job").
+  const agr = noteActions({ problem: 'One deal, several agreement records', data: 'Ann: 3 records', fix: 'Cole: void the old ones or mark them Test Only in Dulcy Sign / New Client Intake (nothing goes to the client).', why: 'w', owner: 'Cole' });
+  assert.deepEqual(agr.map((a) => a.agent), ['Cole']);
+  assert.match(agr[0].detail, /wait for Alex's ✅/);
   const cole = noteActions({ problem: 'Contracts sent 90+ days ago, still open', data: 'x', fix: 'Cole: mark the deal Lost in Close, or Alex voids the agreement.', why: 'w', owner: 'Cole' });
   assert.deepEqual(cole.map((a) => [a.agent, a.title]), [['Cole', 'Sales data: Contracts sent 90+ days ago, still open']]);
   assert.deepEqual(noteActions({ problem: 'p', data: 'd', fix: 'Alex: sign it.', why: 'w', owner: 'Alex' }), []);
