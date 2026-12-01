@@ -11,6 +11,7 @@
 //              held only the rare chat asks and re-queues: empty.
 // Who sees what: the owner sees all; a member sees only the asks from their own chats, and never an
 // exchange that involves an owner-only agent (Ledger, Sienna) on either side. Nothing is written here.
+import { createHash } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import type { HqUser } from './auth.js';
 import { agentByName, type AgentName } from './agents.js';
@@ -19,6 +20,8 @@ import { canTalkTo, readThread } from './chat.js';
 export interface Exchange {
   id: string; kind: 'ask' | 'handoff'; from: string; to: string; title: string; preview: string; at: string; messages: number;
   threadId?: number; parentId?: number | null; taskId?: number; status?: string;
+  /** A hand-off thread: every agent in it (2026-12-01). */
+  agents?: string[];
 }
 const visible = (u: HqUser, ...names: string[]) => names.every((x) => { const a = agentByName(x); return !!a && canTalkTo(u, a); });
 const short = (x: unknown, k = 220) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, k);
@@ -39,14 +42,10 @@ export async function agentConversations(db: Db, user: HqUser, opts: { agent?: A
   const handoffs = (await db.query(
     `SELECT id, agent, title, status, progress_note, requeues, COALESCE(requeued_at, updated_at) AS at FROM hq_agent_tasks
      WHERE requeues > 0 AND ($1::text IS NULL OR agent = $1 OR $1 = 'Ada') ORDER BY COALESCE(requeued_at, updated_at) DESC, id DESC LIMIT $2`, [opts.agent ?? null, limit])).rows;
-  const passes = (await db.query(
-    `SELECT id, from_agent, to_agent, title, detail, dry_run, created_at FROM hq_agent_handoffs
-     WHERE ($1::text IS NULL OR from_agent = $1 OR to_agent = $1) ORDER BY created_at DESC, id DESC LIMIT $2`, [opts.agent ?? null, limit])).rows;
+  // Alex 2026-12-01: hand-offs as threads, one conversation per pair of agents and topic (like HQ chat), not one row each.
+  const threads = handoffThreads(await passRows(db, opts.agent ?? null), user);
   const out: Exchange[] = [
-    ...passes.filter((r) => [r.from_agent, r.to_agent].every((x: string) => x === 'Engine' || visible(user, x))).map((r): Exchange => ({
-      id: `pass-${r.id}`, kind: 'handoff', from: r.from_agent, to: r.to_agent, title: `${short(r.title, 160)}${r.dry_run ? ' (dry run)' : ''}`, preview: short(r.detail),
-      at: new Date(r.created_at).toISOString(), messages: 1,
-    })),
+    ...threads.map((t) => t.exchange),
     ...asks.filter((r) => visible(user, r.agent, r.asked_by, ...(r.parent_agent ? [r.parent_agent] : []))).map((r): Exchange => ({
       id: `ask-${r.id}`, kind: 'ask', from: r.asked_by, to: r.agent, title: short(r.q || r.title, 160) || 'Question', preview: short(r.a), at: new Date(r.updated_at).toISOString(),
       messages: r.n, threadId: Number(r.id), parentId: r.parent_id ? Number(r.parent_id) : null,
@@ -59,9 +58,71 @@ export async function agentConversations(db: Db, user: HqUser, opts: { agent?: A
   return out.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, limit);
 }
 
+
+// ---------- hand-off threads (Alex 2026-12-01) ----------
+/**
+ * The topic of a hand-off: what it is about, so every step on one campaign or one issue is one conversation. "Run Company
+ * Sample: Acme Q1" / "Expand companies to 2,000: Acme Q1" / "Write the copy for Acme Q1 (round 2)" → "Acme Q1"; a title with
+ * no subject → its job kind, else the title without numbers. Pure.
+ */
+export function topicOf(title: string, jobKind?: string | null): string {
+  const t = String(title ?? '').replace(/\s+/g, ' ').trim();
+  // A job's hand-offs (a failed job to Riley, Riley's re-run back) are one conversation per job kind.
+  const job = /^(?:Re-run\s+)?([a-z]+\.[\w.-]+)\b/i.exec(t)?.[1];
+  if (job) return job.slice(0, 80);
+  const after = /:\s+(.+)$/.exec(t)?.[1];
+  const forX = /\b(?:for|on)\s+(.+)$/i.exec(t)?.[1];
+  const raw = (after ?? forX ?? '').replace(/\s*\((?:round \d+|dry run)\)\s*$/i, '').trim();
+  if (raw) return raw.slice(0, 120);
+  if (jobKind) return String(jobKind).slice(0, 80);
+  return t.replace(/\b(job|plan|campaign plan)?\s*#?\d[\d,]*\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Hand-off';
+}
+/** The thread a hand-off belongs to: the two agents (either direction) and the topic. Pure. */
+export function threadKeyOf(from: string, to: string, topic: string): string {
+  return `${[from, to].sort().join('|')}|${topic.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`;
+}
+export const threadIdOf = (key: string) => `thread-${createHash('sha1').update(key).digest('hex').slice(0, 12)}`;
+interface PassRow { id: number; from_agent: string; to_agent: string; title: string; detail: string; job_kind: string | null; job_id: number | null; dry_run: boolean; created_at: Date | string }
+async function passRows(db: Db, agent: string | null): Promise<PassRow[]> {
+  return (await db.query(
+    `SELECT id, from_agent, to_agent, title, detail, job_kind, job_id, dry_run, created_at FROM hq_agent_handoffs
+     WHERE ($1::text IS NULL OR from_agent = $1 OR to_agent = $1) ORDER BY created_at DESC, id DESC LIMIT 1000`, [agent])).rows as PassRow[];
+}
+export interface HandoffThread { exchange: Exchange; rows: PassRow[] }
+/** Hand-offs grouped into threads (newest thread first; each thread's rows oldest first). Pure but for who may see them. */
+export function handoffThreads(rows: PassRow[], user: HqUser): HandoffThread[] {
+  const groups = new Map<string, PassRow[]>();
+  for (const r of rows) {
+    if (![r.from_agent, r.to_agent].every((x) => x === 'Engine' || visible(user, x))) continue;
+    const k = threadKeyOf(r.from_agent, r.to_agent, topicOf(r.title, r.job_kind));
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  return [...groups.entries()].map(([k, rs]) => {
+    const list = [...rs].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id - b.id);
+    const last = list[list.length - 1];
+    const pair = [...new Set(list.flatMap((r) => [r.from_agent, r.to_agent]))];
+    return {
+      rows: list,
+      exchange: {
+        id: threadIdOf(k), kind: 'handoff' as const, from: last.from_agent, to: last.to_agent, title: topicOf(last.title, last.job_kind),
+        preview: `${short(last.title, 160)}${last.dry_run ? ' (dry run)' : ''}`, at: new Date(last.created_at).toISOString(), messages: list.length, agents: pair,
+      },
+    };
+  }).sort((a, b) => b.exchange.at.localeCompare(a.exchange.at));
+}
+
 export interface ExchangeMessage { author: string; role: 'question' | 'answer' | 'note'; text: string; at: string }
 /** GET /team/conversations/<ask-N|handoff-N>: the exchange read only. null = not found or not visible. */
 export async function agentConversation(db: Db, user: HqUser, id: string): Promise<{ exchange: Exchange; messages: ExchangeMessage[]; parent: { id: number; agent: string; title: string } | null } | null> {
+  if (/^thread-[0-9a-f]{12}$/.test(id)) {
+    const t = handoffThreads(await passRows(db, null), user).find((x) => x.exchange.id === id);
+    if (!t) return null;
+    return {
+      exchange: t.exchange,
+      messages: t.rows.map((r) => ({ author: r.from_agent, role: 'question' as const, text: `${r.to_agent}, over to you: ${r.title}${r.detail ? `\n\n${String(r.detail).slice(0, 1500)}` : ''}${r.job_kind ? `\n\nJob: ${r.job_kind}${r.job_id ? ` (${r.job_id})` : ''}${r.dry_run ? ', dry run' : ''}` : ''}`, at: new Date(r.created_at).toISOString() })),
+      parent: null,
+    };
+  }
   const m = /^(ask|handoff|pass)-(\d{1,12})$/.exec(id);
   if (!m) return null;
   if (m[1] === 'pass') {

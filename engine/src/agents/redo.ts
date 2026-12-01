@@ -22,8 +22,8 @@ export function redoProblem(f: Record<string, unknown>, stage: 'reply' | 'follow
   if (!['', 'None'].includes(val(f[RA.humanAction]))) return `someone already pressed ${val(f[RA.humanAction])}`;
   if (f[EF.clientHandling] === true || val(f[RA.ownership]) === 'Handoff') return 'the client handles this thread';
   const followup = policyOf(f).kind === 'followup';
-  if (stage === 'reply' && followup) return 'it is a follow-up (sean.followup redoes those)';
-  if (stage === 'followup' && !followup) return 'it is a reply, not a follow-up (sean.draft redoes those)';
+  if (stage === 'reply' && followup) return 'it is a follow-up (Echo follow-up drafting redoes those)';
+  if (stage === 'followup' && !followup) return 'it is a reply, not a follow-up (Echo reply drafting redoes those)';
   if (stage === 'reply' && val(f[EF.lastSent]) === 'Last Email Sent By Dulcy') return 'someone already answered this thread from our side; skip the draft instead';
   return '';
 }
@@ -52,6 +52,20 @@ export function redoInstruction(oldDraft: string, ask = ''): string {
   }
   return `\nRedo (asked in HQ): Echo's earlier draft for this thread offered a booking link instead of two specific times. Write it again following Alex's rule: offer the two specific times listed above from the client's calendar; use the booking link only if no times are listed or the prospect asked for a link. Keep what was right in the earlier draft, never add a [GAP] or placeholder, and invent nothing.${earlier}`;
 }
+
+/**
+ * Does this rewrite ask need times from the calendar? ("Offer two times", "offer two specific times from the calendar",
+ * "suggest Tuesday availability"). Pure.
+ */
+export const askWantsTimes = (ask: string): boolean => /\b(?:times?|slots?|calendar|availability|available)\b/i.test(String(ask ?? ''));
+/** 2026-12-01 (Josh asked for two times; the draft came back word for word the same): said instead of a silent no-op. */
+export const NO_TIMES_NOTE = 'No open times found on the client\'s calendar (or the calendar could not be read). Type two times, or check the calendar connection.';
+export const UNCHANGED_NOTE = 'the new draft came back word for word the same as the old one. Edit it by hand, or ask again in other words.';
+/** Same draft, ignoring spacing and case (a rewrite that changed nothing). Pure. */
+export const sameDraft = (a: string, b: string): boolean => {
+  const n = (x: string) => String(x ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return n(a) === n(b);
+};
 
 /** A short stable tag of the ask, so two different asks on the same draft are two Claude calls (not one cached answer). Pure. */
 export function askTag(ask: string): string {

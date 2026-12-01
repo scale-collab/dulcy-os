@@ -11,7 +11,7 @@ import { runOnce } from '../src/worker.js';
 import { decide, failureLines, failureReason, restSummary, REST_ALL_KEY, PLACEMENT, PT, ACCOUNTS, EA, DOMAINS, DM, QUEUE, SQ } from '../src/stages/accountHealth.js';
 import { ACTIVITY, AF } from '../src/activity.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -20,7 +20,7 @@ let tables: Record<string, Record<string, { fields: Record<string, unknown>; cre
 
 function cfg(over: Partial<Config> = {}): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
-    emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl,
+    emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl,
     dryRun: false, liveStages: ['account.health', 'account.approve_purchase'], accountHealthFrom: '2026-11-26T12:00:00.000Z', ...over };
 }
 async function run(conf: Config, kind = 'account.health', input: Record<string, unknown> = {}) {
@@ -126,7 +126,7 @@ test('a test that cannot be processed: the report says what failed and that Rile
   const r = (await db.query(`SELECT title, body, urgent FROM hq_reports WHERE kind='account_health' ORDER BY id DESC LIMIT 1`)).rows[0];
   assert.equal(r.title, 'Account health: 0 rested, 0 recovered, 0 to replace, 1 could not be processed (Riley)');
   assert.match(r.body, /Could not process 1 test\. Riley fixes this/);
-  assert.match(r.body, /No Email Accounts row in Airtable for this inbox.*: 1 \(a99@dulcyx\.info\)/);
+  assert.match(r.body, /No Email Accounts record for this inbox.*: 1 \(a99@dulcyx\.info\)/);
   assert.equal(r.urgent, true);
 });
 
@@ -136,7 +136,7 @@ test('failure reasons in plain words, grouped', () => {
   assert.equal(failureReason('EmailBison 429 too many requests').key, 'emailbison');
   const lines = failureLines(['a@x.io: Airtable 422 INVALID_VALUE_FOR_COLUMN', 'b@x.io: Airtable 422 INVALID_VALUE_FOR_COLUMN', 'c@x.io: no Email Accounts record with Email ID 5']);
   assert.equal(lines.length, 4);
-  assert.match(lines[1], /Airtable refused the update.*: 2 \(a@x\.io, b@x\.io\)\. The daily limit may already be 0/);
+  assert.match(lines[1], /The database refused the update.*: 2 \(a@x\.io, b@x\.io\)\. The daily limit may already be 0/);
   assert.deepEqual(failureLines([]), []);
 });
 

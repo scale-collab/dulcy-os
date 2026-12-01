@@ -22,21 +22,31 @@ export const STATUS_LABEL: Record<string, string> = {
  *   you  = Needs you (amber, bold, outlined): someone must do something before it can go.
  *   wait = Waiting (blue): time is passing, or Echo / the sender is working on it.
  *   good = Good news (green): a meeting is booked or will be.
- *   info = Info (grey): who, which client, what kind of reply.
+ *   info = Info (grey): what kind of reply (the reply type: Interested, Info request, … 2026-12-01) and other facts.
+ *   client = Client (purple, 2026-12-01): which client, so it never blends in with the grey category tag.
  */
-export type TagKind = 'you' | 'wait' | 'good' | 'info';
+export type TagKind = 'you' | 'wait' | 'good' | 'info' | 'client';
 const TAG_STYLE: Record<TagKind, string> = {
   you: 'bg-warn-soft text-warn ring-1 ring-inset ring-warn/45 font-semibold',
   wait: 'bg-info-soft text-info',
   good: 'bg-good-soft text-good',
   info: 'bg-sunken text-fg-2 border border-line',
+  client: 'bg-accent-soft text-accent-ink',
 };
+/** Which client (purple, not the grey category tag). */
+export function ClientTag({ name }: { name: string }) {
+  return <Tag kind="client" icon="briefcase">{name}</Tag>;
+}
 export function Tag({ kind, icon, children, className }: { kind: TagKind; icon?: string; children: ReactNode; className?: string }) {
   const body = typeof children === 'string' || typeof children === 'number' ? <span className="max-sm:min-w-0 max-sm:truncate">{children}</span> : children;
   return <span data-tag={kind} className={cx('inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium', TAG_STYLE[kind], className)}>{icon && <Icon name={icon} size={12} strokeWidth={2.2} />}{body}</span>;
 }
 
-/** What the prospect wants (biggest first). The 4th group names itself ("Follow-up 2 due", "Out of office", "New reply"). */
+/**
+ * The reply-type tag (grey, 2026-12-01): Interested, Info request, Meeting request, Cost objection, Process objection,
+ * Not interested, Out of office, Follow up later, Referred, Unsubscribe. The five classifications stay in the AI replier
+ * settings only. Our own follow-up says "Follow-up 2 due". Sorting stays biggest first.
+ */
 export function PriorityPill({ r }: { r: Pick<InboxRow, 'priority' | 'priorityLabel'> }) {
   return <Tag kind="info" icon={r.priority === 1 ? 'star' : undefined}>{r.priorityLabel}</Tag>;
 }
@@ -73,6 +83,7 @@ export function FlagTags({ r }: { r: InboxRow }) {
       {r.booksAt && <Tag kind="good" icon="calendar">Send books {r.booksAt}</Tag>}
       {r.bookedLine && <Tag kind="good" icon="calendar">{r.bookedLine}</Tag>}
       {r.untracked && <Tag kind="info">From outside the campaign</Tag>}
+      {r.scheduledLine && <Tag kind="wait" icon="clock">{r.scheduledLine}</Tag>}
     </>
   );
 }
@@ -81,23 +92,35 @@ const LEGEND: { kind: TagKind; title: string; line: string; tags: [string, strin
   { kind: 'you', title: 'Amber = needs you', line: 'Do something before it can go.', tags: [
     ['Waiting 2 h', 'The prospect wrote over 1 hour ago. Answer it now (we answer within 1 hour).'],
     ['Draft has link (not 2 times)', "Echo's draft sends a calendar link instead of two specific times. Put two times in, or tap Rewrite → Offer two times."],
-    ['Draft needs a fact', 'Echo left a gap it could not fill (for example a price). Fill it in, or ask Alex.'],
+    ['Draft needs a fact', 'Echo left a gap it could not fill (for example a price). Fill it in, or ask the owner.'],
     ['Not sent: send failed', 'The draft was not sent: the last try to send it failed. Check it and press Send again.'],
     ["Echo couldn't draft", 'Echo tried 3 times and stopped. Write the answer yourself in EmailBison.'],
-    ['Client unknown', 'The reply matched no client. Answer it if you can and tell Alex which client it is.'],
+    ['Client unknown', 'The reply matched no client. Answer it if you can and tell the owner which client it is.'],
+  ] },
+  { kind: 'good', title: 'Green = good news', line: 'A meeting is booked, or Send will book it.', tags: [
+    ['Send books Wed 5:00 PM', 'They agreed a time: Send books it on the client\'s calendar.'],
+  ] },
+  { kind: 'client', title: 'Purple = client', line: 'Which client the reply is for.', tags: [
+    ['Acme Roofing', 'The client. Tap the thread to see that client\'s AI replier rules.'],
   ] },
   { kind: 'wait', title: 'Blue = waiting', line: 'Time is passing, or something is working on it.', tags: [
     ['Waiting 25 min', 'Time since the prospect\'s last message (under 1 hour).'],
     ['No draft yet', 'The prospect wrote and Echo is still writing the draft.'],
     ['Sending…', 'Someone pressed Send (or Skip). It finishes within a minute.'],
+    ['Follow-up scheduled Fri, Jan 2 (back from OOO)', 'Out of office or "check back later": no reply was sent. Echo writes one follow-up that day.'],
   ] },
-  { kind: 'good', title: 'Green = good news', line: 'A meeting is booked, or Send will book it.', tags: [
-    ['Send books Wed 5:00 PM', 'They agreed a time: Send books it on the client\'s calendar.'],
-  ] },
-  { kind: 'info', title: 'Grey = info', line: 'Who and what. Nothing to do because of it.', tags: [
-    ['Wants to talk', 'What they want. Biggest first: Wants to talk, Has a question, Has a concern.'],
+  { kind: 'info', title: 'Grey = kind of reply', line: 'What the prospect wrote. Nothing to do because of it.', tags: [
+    ['Interested', 'They want to hear more.'],
+    ['Info request', 'They ask a question or for details.'],
+    ['Meeting request', 'They ask for a call or agreed a time.'],
+    ['Cost objection', 'They push back on price.'],
+    ['Process objection', 'They push back on how it works or the timing.'],
+    ['Not interested', 'They say no.'],
+    ['Out of office', 'An away message. No reply; one follow-up after they are back.'],
+    ['Follow up later', 'Not now: they asked us to check back. No reply; one follow-up on that date.'],
+    ['Referred', 'They point you to someone else.'],
+    ['Unsubscribe', 'They asked us to stop. Never answered.'],
     ['Follow-up 2 due', 'Our next follow-up email. The prospect has not answered yet.'],
-    ['Out of office', 'Other replies say what they are: Out of office, Check back later, Wrong person, New reply.'],
     ['From outside the campaign', 'Someone who is not in the campaign wrote to the client.'],
   ] },
 ];
@@ -112,12 +135,12 @@ export function TagLegend({ className }: { className?: string }) {
       </button>
       {open && (
         <Card className="mt-2 p-4 sm:p-5 anim-in">
-          <div className="grid gap-5 md:grid-cols-2">
+          <div className="space-y-4">
             {LEGEND.map((g) => (
               <section key={g.kind} aria-label={g.title}>
                 <h3 className="text-sm font-semibold text-fg">{g.title}</h3>
                 <p className="text-sm text-muted">{g.line}</p>
-                <ul className="mt-2 space-y-2.5">
+                <ul className="mt-1.5 space-y-2">
                   {g.tags.map(([t, line]) => <li key={t} className="text-sm leading-snug text-fg-2"><Tag kind={g.kind}>{t}</Tag><div className="mt-1">{line}</div></li>)}
                 </ul>
               </section>
@@ -252,7 +275,7 @@ export function DetailsCard({ t }: { t: InboxThread }) {
     <Card className="p-4 sm:p-5">
       <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><Icon name="list" size={16} className="text-muted" />Details</h2>
       <dl className="divide-y divide-line">
-        <Row label="Client">{r.client}{!r.clientActive && <span className="text-muted"> (not active)</span>}{r.home === 'no-client' && <span className="text-warn"> · no client matched: tell Alex where it belongs</span>}</Row>
+        <Row label="Client">{r.client}{!r.clientActive && <span className="text-muted"> (not active)</span>}{r.home === 'no-client' && <span className="text-warn"> · no client matched: tell the owner where it belongs</span>}</Row>
         <Row label="From our inbox">{t.ourInbox ? <>{t.ourInbox.name && t.ourInbox.name !== t.ourInbox.email ? `${t.ourInbox.name} · ` : ''}{t.ourInbox.email}</> : <span className="text-muted">Not in the saved history</span>}</Row>
         <Row label="Campaign">{t.campaign || <span className="text-warn">No campaign (needs a home)</span>}</Row>
         <Row label="Prospect">{r.prospect}{r.email && <span className="text-muted"> · {r.email}</span>}</Row>

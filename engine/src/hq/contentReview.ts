@@ -151,7 +151,7 @@ export interface ReviewResult { status: number; error?: string; message?: string
 async function log(db: Db, by: string, action: string, id: string, title: string, changes: { field: string; from: unknown; to: unknown }[]) {
   await db.query(`INSERT INTO hq_content_log (actor, action, record_id, title, changes) VALUES ($1,$2,$3,$4,$5)`, [by, action, id, title.slice(0, 200), JSON.stringify(changes)]);
 }
-const BLOCKED = 'HQ can\'t approve clips yet: n8n only accepts a review written by your own Airtable login, and HQ\'s Airtable key writes as another user. The n8n change is waiting for your OK in Decisions. Nothing was approved.';
+const BLOCKED = 'HQ can\'t approve clips yet: n8n only accepts a review written by your own login, and HQ\'s database key writes as another user. The n8n change is waiting for your OK in Decisions. Nothing was approved.';
 
 /**
  * One final clip: "Get the current copy" (refresh-current), Approve (approve-current) or Request changes

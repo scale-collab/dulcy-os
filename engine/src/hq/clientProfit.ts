@@ -9,10 +9,11 @@
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AirtableRecord } from '../providers/airtable.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { bisonForTeam } from '../providers/emailbison.js';
 import { bookedAt } from '../agents/atlas.js';
 import { EMAILS, val } from '../agents/emailsFields.js';
 import { INBOX_MONTHLY_DEFAULT, buildDeliverability, cachedDeliv } from './deliverability.js';
+import { domainYearly, type CiIndex } from '../providers/cheapInboxes.js';
 import { MONTH_DAYS, customRanges, periodRanges, resultsOf, type DealType, type Period, type Range, type Results } from './clientDeals.js';
 import { buildAll, cachedSource } from './clients.js';
 import { readFinance, type FinanceDeps } from './finance.js';
@@ -63,14 +64,14 @@ export function readMeetingRows(at: HqAirtable, r: Pick<Range, 'from' | 'to'>): 
 export interface BisonTotals { sent: number; contacted: number; replies: number; interested: number; bounced: number }
 /** EmailBison workspace totals for [from, to] (both days included). Tests pass a fake. */
 export type BisonStatsFn = (teamId: number, from: string, to: string) => Promise<BisonTotals>;
-export function bisonStatsFrom(cfg: Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'bounceCheckKey'>, fetchImpl?: typeof fetch): BisonStatsFn {
-  // The shared key, switched to each workspace right before its call. The switch is the key's state on EmailBison's
-  // side, so two calls at once (HQ Today, Clients custom range, the client portal's period picker) could read each
-  // other's workspace: every call in this process goes through one queue, one after another (2026-11-30).
-  return (teamId, from, to) => oneAtATime(() => createBisonClient({ apiKey: cfg.emailBisonKeys[cfg.bounceCheckKey], baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl, timeoutMs: 20_000 }).workspaceStats(from, to));
+export function bisonStatsFrom(cfg: Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'bounceCheckKey'> & Partial<Pick<Config, 'airtableApiKey' | 'airtableBaseId' | 'airtableBaseUrl'>>, fetchImpl?: typeof fetch): BisonStatsFn {
+  // Each workspace with its own key (EMAILBISON_KEY_WS<ID>, or Airtable's "EmailBison API" at runtime); never switched
+  // (Alex 2026-12-01). No own key: that workspace's read fails with "no own EmailBison key ... run bison-keys-sync" and
+  // the row says "not read". Calls still go one after another (oneAtATime) to keep EmailBison's load low.
+  return (teamId, from, to) => oneAtATime(() => bisonForTeam(cfg, cfg.bounceCheckKey, teamId, { fetchImpl, timeoutMs: 20_000 }).workspaceStats(from, to));
 }
 let statsQueue: Promise<unknown> = Promise.resolve();
-/** Run f after every earlier shared-key stats call has ended (failed or not). */
+/** Run f after every earlier EmailBison stats call has ended (failed or not). */
 export function oneAtATime<T>(f: () => Promise<T>): Promise<T> {
   const run = statsQueue.then(f, f);
   statsQueue = run.catch(() => undefined);
@@ -98,7 +99,7 @@ export function customResults(at: HqAirtable, db: Db, stats: BisonStatsFn, from:
       if (!row.active) continue;
       const ids = row.workspaces.map((w) => w.bisonId).filter(Boolean);
       const t = { sent: 0, replies: 0, interested: 0, contacted: 0, meetings: 0 }; let got = 0; const failed: string[] = [];
-      for (const id of ids) { // one after another: the shared key is switched per workspace
+      for (const id of ids) { // one after another (each with its own key)
         try { const s = await stats(Number(id), from, to); t.sent += s.sent; t.replies += s.replies; t.interested += s.interested; t.contacted += s.contacted; got++; } catch (e) { failed.push(id); errors.push(`${row.name} (EmailBison ${id}): not read: ${why(e)}`); }
         if (meet) t.meetings += meet.get(id) ?? 0;
       }
@@ -113,17 +114,29 @@ export function customResults(at: HqAirtable, db: Db, stats: BisonStatsFn, from:
 }
 
 /* ---------- Profit per client ---------- */
-/** RULES 2026-11-25: a replacement domain is "1 .com domain at $9.99" (Cheap Inboxes), bought for a year. */
+// Alex 2026-12-01: "I don't understand 'Inboxes $23, Domains unknown, revenue…'". Every number now has a plain label and
+// one line saying how it was worked out ("Inboxes: $23 this month = 46 inboxes × $2.50 a month × 0.2 of a month").
+// Domains are priced from Cheap Inboxes itself (each domain's own yearly price, else Cheap Inboxes' price for its ending),
+// spread per month; "not tracked yet" only for the domains Cheap Inboxes has no price for, with how many.
+/** RULES 2026-11-25: a replacement domain is "1 .com domain at $9.99" (Cheap Inboxes): the .com price when Cheap Inboxes is not connected. */
 export const DOMAIN_COM_YEARLY = 9.99;
+export interface ProfitDomain { name: string; /** Yearly price from Cheap Inboxes; null = it has none. */ yearly: number | null }
 export interface ProfitInput {
   id: string; key: string; name: string;
   /** Monthly retainer; null when the deal is UNKNOWN. */ retainer: number | null; perCall: number; dealType: DealType;
   start: string; end: string;
   /** Meetings booked in the range; null when they could not be read. */ meetings: number | null;
-  /** Today's inboxes and domains (Deliverability); null when it could not be read. */ inboxes: number | null; domains: { com: number; other: number } | null;
+  /** Today's inboxes (Deliverability); null when it could not be read. */ inboxes: number | null;
+  /** Today's domains with their Cheap Inboxes yearly price; null when the domain list could not be read. */ domains: ProfitDomain[] | null;
+  /** Where domain prices came from: Cheap Inboxes, or (not connected) the .com rule. */ domainPrices?: 'cheapinboxes' | 'com-rule';
 }
-export interface CostPart { label: string; amount: number | null; note: string }
-export interface ClientProfit { id: string; key: string; name: string; months: number; revenue: number | null; revenueNote: string; costs: CostPart[]; knownCosts: number; profit: number | null; unknown: string[] }
+/** One line of the breakdown: a plain label, the amount (null = not tracked yet) and one line on how it was worked out. */
+export interface CostPart { label: string; amount: number | null; note: string; explain: string }
+export interface ClientProfit {
+  id: string; key: string; name: string; months: number; periodWords: string;
+  revenue: number | null; revenueNote: string; revenueExplain: string;
+  costs: CostPart[]; knownCosts: number; profit: number | null; profitExplain: string; unknown: string[];
+}
 
 /** Days of [from, to) the client was a client (start to end, or today). Pure. */
 export function activeDays(r: Pick<Range, 'from' | 'to'>, start: string, end: string): number {
@@ -131,48 +144,68 @@ export function activeDays(r: Pick<Range, 'from' | 'to'>, start: string, end: st
   const b = Math.min(day(r.to), end ? day(end) + DAY : Infinity);
   return Number.isFinite(a) && Number.isFinite(b) && b > a ? Math.round((b - a) / DAY) : 0;
 }
+/** "0.2 of a month" / "1 month" / "2.97 months". Pure. */
+export const monthWords = (m: number) => (m === 1 ? '1 month' : m < 1 ? `${m} of a month` : `${m} months`);
+const money2 = (x: number) => `$${x.toLocaleString('en-US', { minimumFractionDigits: x % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 /**
- * One client's profit for a range: revenue from the deal (retainer x months in the range + per-call
- * price x meetings booked in it) minus the known costs. Costs HQ has no number for stay UNKNOWN and
- * are listed in `unknown`; profit = revenue - known costs ("before" the unknown ones). Pure.
+ * One client's profit for a range: revenue from the deal (retainer x months in the range + per-call price x meetings booked
+ * in it) minus the costs HQ tracks. A cost HQ has no number for is "not tracked yet" (amount null, with the reason) and is
+ * listed in `unknown`; profit = revenue - tracked costs. Pure.
  */
 export function clientProfit(p: ProfitInput, r: Pick<Range, 'from' | 'to'>): ClientProfit {
   const months = r2(activeDays(r, p.start, p.end) / MONTH_DAYS);
+  const mw = monthWords(months);
   const unknown: string[] = [];
-  let revenue: number | null = null; let revenueNote = '';
-  if (p.retainer === null || p.dealType === 'unknown') { revenueNote = 'Deal UNKNOWN'; unknown.push('revenue (deal UNKNOWN)'); }
-  else if (p.perCall > 0 && p.meetings === null) { revenueNote = 'Meetings UNKNOWN (not read)'; unknown.push('revenue (meetings not read)'); }
+  let revenue: number | null = null; let revenueNote = ''; let revenueExplain = '';
+  if (p.retainer === null || p.dealType === 'unknown') { revenueNote = 'Deal UNKNOWN'; revenueExplain = 'Not tracked yet: no deal on record for this client (monthly fee or price per call).'; unknown.push('revenue (deal UNKNOWN)'); }
+  else if (p.perCall > 0 && p.meetings === null) { revenueNote = 'Meetings UNKNOWN (not read)'; revenueExplain = 'Not tracked yet: the meetings booked in this period could not be read, and the deal pays per call.'; unknown.push('revenue (meetings not read)'); }
   else {
     const fromRetainer = p.retainer * months; const fromCalls = p.perCall * (p.meetings ?? 0);
     revenue = r2(fromRetainer + fromCalls);
     revenueNote = [p.retainer ? `${usd(p.retainer)}/mo x ${months} mo` : '', p.perCall ? `${p.meetings ?? 0} meetings x ${usd(p.perCall)}` : ''].filter(Boolean).join(' + ') || 'no fee';
+    revenueExplain = `${money2(revenue)} = ${[p.retainer ? `${money2(p.retainer)} a month × ${mw}` : '', p.perCall ? `${p.meetings ?? 0} meeting${p.meetings === 1 ? '' : 's'} × ${money2(p.perCall)} per call` : ''].filter(Boolean).join(' + ') || 'no fee in the deal'}.`;
   }
   const costs: CostPart[] = [];
-  if (p.inboxes === null) { costs.push({ label: 'Inboxes', amount: null, note: 'UNKNOWN: inbox count not read' }); unknown.push('inboxes'); }
-  else costs.push({ label: 'Inboxes', amount: r2(p.inboxes * INBOX_MONTHLY_DEFAULT * months), note: `${p.inboxes} inboxes x $${INBOX_MONTHLY_DEFAULT.toFixed(2)}/mo (today's count)` });
-  if (p.domains === null) { costs.push({ label: 'Domains', amount: null, note: 'UNKNOWN: domain list not read' }); unknown.push('domains'); }
+  if (p.inboxes === null) { costs.push({ label: 'Inboxes', amount: null, note: 'not tracked yet: inbox count not read', explain: 'Not tracked yet: the inbox count could not be read just now.' }); unknown.push('inboxes'); }
   else {
-    const { com, other } = p.domains;
-    const comCost = r2((com * DOMAIN_COM_YEARLY / 12) * months);
-    if (other) unknown.push(`${other} non-.com domain${other === 1 ? '' : 's'} (price UNKNOWN)`);
+    const amount = r2(p.inboxes * INBOX_MONTHLY_DEFAULT * months);
+    costs.push({ label: 'Inboxes', amount, note: `${p.inboxes} inboxes x $${INBOX_MONTHLY_DEFAULT.toFixed(2)}/mo (today's count)`,
+      explain: `${money2(amount)} = ${p.inboxes} inbox${p.inboxes === 1 ? '' : 'es'} × $${INBOX_MONTHLY_DEFAULT.toFixed(2)} a month × ${mw} (today's inbox count).` });
+  }
+  if (p.domains === null) { costs.push({ label: 'Domains', amount: null, note: 'not tracked yet: domain list not read', explain: 'Not tracked yet: the domain list could not be read just now.' }); unknown.push('domains'); }
+  else {
+    const fallback = p.domainPrices === 'com-rule';
+    const priced = p.domains.map((d) => ({ ...d, yearly: d.yearly ?? (fallback && /\.com$/i.test(d.name.trim()) ? DOMAIN_COM_YEARLY : null) })).filter((d) => d.yearly !== null);
+    const unpriced = p.domains.length - priced.length;
+    const yearly = r2(priced.reduce((a, d) => a + (d.yearly ?? 0), 0));
+    const amount = r2((yearly / 12) * months);
+    const where = fallback ? 'the .com price ($9.99 a year; Cheap Inboxes is not connected on the server)' : 'Cheap Inboxes prices';
+    if (unpriced) unknown.push(`${unpriced} domain${unpriced === 1 ? '' : 's'} with no price in Cheap Inboxes`);
+    const noneLine = `${unpriced} domain${unpriced === 1 ? '' : 's'} not tracked yet: ${fallback ? 'not .com, and Cheap Inboxes is not connected' : 'Cheap Inboxes has no price for'} ${unpriced === 1 ? 'it' : 'them'}`;
     costs.push({
-      label: 'Domains', amount: com || !other ? comCost : null,
-      note: [com ? `${com} .com x $${DOMAIN_COM_YEARLY}/yr` : '', other ? `${other} other: price UNKNOWN` : '', !com && !other ? 'no domains on record' : ''].filter(Boolean).join(' · '),
+      label: 'Domains', amount: priced.length || !unpriced ? amount : null,
+      note: [priced.length ? `${priced.length} domains, ${money2(yearly)}/yr` : '', unpriced ? `${unpriced} with no price` : '', !p.domains.length ? 'no domains on record' : ''].filter(Boolean).join(' · '),
+      explain: !p.domains.length ? 'No domains on record for this client: $0.'
+        : priced.length ? `${money2(amount)} = ${priced.length} domain${priced.length === 1 ? '' : 's'} costing ${money2(yearly)} a year ÷ 12 × ${mw} (${where}).${unpriced ? ` ${noneLine}.` : ''}`
+          : `Not tracked yet: ${noneLine}.`,
     });
   }
-  costs.push({ label: 'Leads and verification', amount: null, note: 'UNKNOWN: HQ has no per-client lead or MillionVerifier cost yet' });
+  costs.push({ label: 'Leads and verification', amount: null, note: 'not tracked yet: no per-client lead or verification cost', explain: 'Not tracked yet: lead and email-check spend (DiscoLike, LeadMagic, MillionVerifier) is not recorded per client.' });
   unknown.push('leads and verification');
   const knownCosts = r2(costs.reduce((a, c) => a + (c.amount ?? 0), 0));
-  return { id: p.id, key: p.key, name: p.name, months, revenue, revenueNote, costs, knownCosts, profit: revenue === null ? null : r2(revenue - knownCosts), unknown };
+  const profit = revenue === null ? null : r2(revenue - knownCosts);
+  const profitExplain = profit === null ? 'Not tracked yet: revenue is not known.' : `${money2(profit)} = revenue ${money2(revenue!)} − tracked costs ${money2(knownCosts)}${costs.some((c) => c.amount === null) ? ' (costs not tracked yet are not in it)' : ''}.`;
+  return { id: p.id, key: p.key, name: p.name, months, periodWords: mw, revenue, revenueNote, revenueExplain, costs, knownCosts, profit, profitExplain, unknown };
 }
 /** Domains and inboxes per client key from Deliverability's domain rows. Pure. */
-export function domainCounts(domains: { clientKey: string; name: string; inboxes: number }[]): Map<string, { inboxes: number; com: number; other: number }> {
-  const out = new Map<string, { inboxes: number; com: number; other: number }>();
+export function domainCounts(domains: { clientKey: string; name: string; inboxes: number }[]): Map<string, { inboxes: number; com: number; other: number; names: string[] }> {
+  const out = new Map<string, { inboxes: number; com: number; other: number; names: string[] }>();
   for (const d of domains) {
     if (!d.clientKey || d.clientKey === 'none') continue;
-    const x = out.get(d.clientKey) ?? { inboxes: 0, com: 0, other: 0 };
+    const x = out.get(d.clientKey) ?? { inboxes: 0, com: 0, other: 0, names: [] };
     x.inboxes += d.inboxes || 0;
     if (/\.com$/i.test(d.name.trim())) x.com++; else x.other++;
+    x.names.push(d.name.trim().toLowerCase());
     out.set(d.clientKey, x);
   }
   return out;
@@ -190,19 +223,24 @@ export async function profitView(at: HqAirtable, db: Db, cfg: DelivCfg, finance:
   if (!rg) throw Object.assign(new Error('pick a from and a to date (to on or after from, 3 years at most)'), { status: 400 });
   const errors: string[] = [];
   const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 140);
+  let cheap: CiIndex | null = null;
   const [src, fin, mrows, deliv] = await Promise.all([
     cachedSource(at, db), readFinance(finance, now),
     readMeetingRows(at, rg.cur).catch((e) => { errors.push(`Meetings not read: ${why(e)}`); return null; }),
-    cachedDeliv(at, db).then((s) => buildDeliverability(s, cfg)).catch((e) => { errors.push(`Inboxes and domains not read: ${why(e)}`); return null; }),
+    cachedDeliv(at, db).then((s) => { cheap = s.cheap ?? null; return buildDeliverability(s, cfg); }).catch((e) => { errors.push(`Inboxes and domains not read: ${why(e)}`); return null; }),
   ]);
+  const ci = cheap as CiIndex | null;
+  if (ci?.error) errors.push(`Cheap Inboxes not read (domain prices): ${ci.error}`);
+  const domainPrices: ProfitInput['domainPrices'] = ci && !ci.error ? 'cheapinboxes' : 'com-rule';
   const meet = mrows ? meetingsByWorkspace(mrows, rg.cur) : null;
   const counts = deliv ? domainCounts(deliv.domains) : null;
   const clients = buildAll(src, true, now, { finance: fin }).map((b) => b.row).filter((r) => r.active && !r.internal && r.money).map((r) => {
     const ids = r.workspaces.map((w) => w.bisonId).filter(Boolean);
-    const c = counts ? counts.get(r.key) ?? { inboxes: 0, com: 0, other: 0 } : null;
+    const c = counts ? counts.get(r.key) ?? { inboxes: 0, com: 0, other: 0, names: [] as string[] } : null;
     return clientProfit({
       id: r.id, key: r.key, name: r.name, retainer: r.money!.fee, perCall: r.money!.perCall ?? 0, dealType: r.money!.dealType, start: r.startDate, end: r.endDate,
-      meetings: meet ? ids.reduce((a, id) => a + (meet.get(id) ?? 0), 0) : null, inboxes: c ? c.inboxes : null, domains: c ? { com: c.com, other: c.other } : null,
+      meetings: meet ? ids.reduce((a, id) => a + (meet.get(id) ?? 0), 0) : null, inboxes: c ? c.inboxes : null,
+      domains: c ? c.names.map((name) => ({ name, yearly: domainYearly(ci, name) })) : null, domainPrices,
     }, rg.cur);
   }).sort((a, b) => (b.profit ?? -Infinity) - (a.profit ?? -Infinity) || a.name.localeCompare(b.name));
   const known = clients.filter((c) => c.revenue !== null);
@@ -210,10 +248,11 @@ export async function profitView(at: HqAirtable, db: Db, cfg: DelivCfg, finance:
     period, range: rg.cur, clients,
     totals: { revenue: r2(known.reduce((a, c) => a + (c.revenue ?? 0), 0)), knownCosts: r2(known.reduce((a, c) => a + c.knownCosts, 0)), profit: r2(known.reduce((a, c) => a + (c.profit ?? 0), 0)), clientsWithRevenue: known.length },
     rules: [
-      'Revenue = the deal (monthly fee x months in the period + per-call price x meetings booked in it), not Xero payments.',
-      `Inboxes = today's inbox count x $${INBOX_MONTHLY_DEFAULT.toFixed(2)} a month.`,
-      `Domains = .com domains x $${DOMAIN_COM_YEARLY} a year; other domain endings: price UNKNOWN.`,
-      'Leads and verification: UNKNOWN (not counted).',
+      'Revenue: what the deal pays in the period (monthly fee × the part of the period they were a client, plus the price per call × meetings booked in it). Not Xero payments.',
+      `Inboxes: today's inbox count × $${INBOX_MONTHLY_DEFAULT.toFixed(2)} a month, for the part of the period.`,
+      domainPrices === 'cheapinboxes' ? "Domains: each domain's yearly price in Cheap Inboxes (its own, else the price for its ending), ÷ 12 per month." : `Domains: Cheap Inboxes is not connected on the server, so .com domains count at $${DOMAIN_COM_YEARLY} a year and other endings are not tracked yet.`,
+      'Leads and verification: not tracked yet (no per-client spend recorded).',
+      'Profit: revenue minus the costs tracked; costs not tracked yet are not in it.',
     ],
     errors: [...errors, ...fin.errors.filter((e) => /sheet/i.test(e))], readAt: src.readAt,
   };

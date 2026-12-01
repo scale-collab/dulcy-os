@@ -26,7 +26,11 @@ const skip = !url ? 'TEST_DATABASE_URL not set' : false;
 const SNAP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../automations/n8n-live-2026-11-17/workflows');
 const SHARED_ERR = 'NtpwlzuP2tuJM6OC5U_m9';
 const CLOSE_SIG = 'c0ffee'.repeat(10) + 'abcd';
-const KEYS = { bisonDulcy: 'bison-key-dulcy-0123456789', bisonAcme: 'bison-key-acme-0123456789', close: 'close-api-key-0123456789', n8n: 'n8n-api-key-0123456789', airtable: 'pat-airtable-0123456789' };
+const KEYS = { bisonDulcy: 'bison-key-dulcy-0123456789', bisonAcme: 'bison-key-acme-0123456789', close: 'close-api-key-0123456789', n8n: 'n8n-api-key-0123456789', airtable: 'pat-airtable-0123456789',
+  ws1: 'own-key-ws1-0123456789', ws2: 'own-key-ws2-0123456789', ws3: 'own-key-ws3-0123456789' };
+/** Each workspace's own key (2026-12-01: the engine never switches; the shared keys only list workspaces). */
+const OWN: Record<string, number> = { [KEYS.ws1]: 1, [KEYS.ws2]: 2, [KEYS.ws3]: 3 };
+let switchCalls = 0;
 
 function snapshot(id: string) {
   const f = fs.readdirSync(SNAP).find((n) => n.endsWith(`--${id}.json`));
@@ -41,7 +45,7 @@ let wfs: Record<string, any> = {};
 let creds: { id: string; name: string; type: string; data: any }[] = [];
 let calls: { method: string; url: string; body?: any }[] = [];
 let n8nNoCredList = false;
-let team = 0; let nextId = 100;
+let nextId = 100;
 let bisonWorkspaces: { id: number; name: string }[] | null = null;
 
 const fakeFetch: typeof fetch = async (input, init) => {
@@ -52,10 +56,11 @@ const fakeFetch: typeof fetch = async (input, init) => {
   const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
   if (u.host === 'bison.test') {
     const key = String(h.authorization ?? '').replace('Bearer ', '');
-    if (![KEYS.bisonDulcy, KEYS.bisonAcme].includes(key)) return json(401, { message: 'bad key' });
-    if (u.pathname === '/api/workspaces/switch-workspace') { team = body.team_id; return json(200, { data: { ok: true } }); }
+    if (![KEYS.bisonDulcy, KEYS.bisonAcme].includes(key) && !(key in OWN)) return json(401, { message: 'bad key' });
+    // The engine must never switch workspaces: any switch call fails and is counted.
+    if (u.pathname.includes('switch-workspace')) { switchCalls++; return json(500, { message: 'TEST FAKE: switch-workspace must never be called' }); }
     if (u.pathname === '/api/workspaces' && method === 'GET') return bisonWorkspaces ? json(200, { data: bisonWorkspaces }) : json(404, {});
-    const list = (hooks[team] ??= []);
+    const list = (hooks[OWN[key] ?? 0] ??= []);
     if (u.pathname === '/api/webhook-url' && method === 'GET') return json(200, { data: list, meta: { last_page: 1 } });
     if (u.pathname === '/api/webhook-url' && method === 'POST') { const w = { id: nextId++, name: body.name, url: body.url, events: body.events }; list.push(w); return json(201, { data: w }); }
     const m = /^\/api\/webhook-url\/(\d+)$/.exec(u.pathname);
@@ -96,6 +101,7 @@ const fakeAirtable = {
 const ENV = {
   ENGINE_SECRET: 'e'.repeat(40), DATABASE_URL: url ?? 'postgres://x', ENGINE_PUBLIC_URL: 'https://engine.example.test',
   EMAILBISON_BASE_URL: 'http://bison.test', EMAILBISON_KEY_DULCY: KEYS.bisonDulcy, EMAILBISON_TEAM_DULCY: '1', EMAILBISON_KEY_ACME: KEYS.bisonAcme, EMAILBISON_TEAM_ACME: '2',
+  EMAILBISON_KEY_WS1: KEYS.ws1, EMAILBISON_KEY_WS2: KEYS.ws2, EMAILBISON_KEY_WS3: KEYS.ws3,
   CLOSE_API_KEY: KEYS.close, N8N_API_KEY: KEYS.n8n, N8N_BASE_URL: 'http://n8n.test', AIRTABLE_API_KEY: KEYS.airtable, HQ_HOST: 'hq.example.test', PORTAL_HOST: 'portal.example.test',
   SEAN: 'on', BOUNCE_CHECK: 'on', BOUNCE_CHECK_WORKSPACES: 'all', RILEY: 'on', ACCOUNT_HEALTH: 'on',
 };
@@ -113,7 +119,7 @@ beforeEach(async () => {
   wfs.wfNoErr1 = { id: 'wfNoErr1', name: 'Daily sync', active: true, settings: { executionOrder: 'v1' }, connections: {}, nodes: [{ id: 'a', name: 'Schedule', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1, position: [0, 0], parameters: {} }] };
   wfs.wfGone1 = { id: 'wfGone1', name: 'Old intake', active: true, settings: { errorWorkflow: 'goneWf123' }, connections: {}, nodes: [{ id: 'a', name: 'Webhook', type: 'n8n-nodes-base.webhook', typeVersion: 2, position: [0, 0], parameters: {} }] };
   wfs.wfOff1 = { id: 'wfOff1', name: 'Switched off', active: false, settings: {}, connections: {}, nodes: [] };
-  creds = []; calls = []; tables = {}; atWrites = 0; team = 0; nextId = 100; n8nNoCredList = false;
+  creds = []; calls = []; tables = {}; atWrites = 0; switchCalls = 0; nextId = 100; n8nNoCredList = false;
   _resetHookLookups();
   if (!skip) await db.query('TRUNCATE hook_secrets, hook_events, jobs, steps, receipts, events, job_reruns RESTART IDENTITY CASCADE');
 });
@@ -194,6 +200,7 @@ test('dry run: prints the plan, changes nothing (no provider write, no secret ma
   assert.match(r.text, /Riley: send n8n errors to Riley at once: 3 workflows/, 'the shared error workflow forwards; one with none set; one pointing at a workflow that is gone');
   assert.match(r.text, /Alex’s 2 steps:[\s\S]*hooks secret slack[\s\S]*hooks secret fathom/);
   for (const s of await allSecrets()) { assert.ok(!r.text.includes(s), 'no secret in the output'); assert.ok(!logs.includes(s), 'no secret in the logs'); }
+  assert.equal(switchCalls, 0, 'no switch-workspace call');
 });
 
 test('--yes: one webhook per EmailBison workspace, the Close subscription (key sealed), the n8n credential + error workflow, valid cards; a second run adds nothing', { skip }, async () => {
@@ -314,6 +321,19 @@ test('Riley’s credential rule: a new node may use the engine’s own "Dulcy en
   assert.match(planN8nPatch(wf, add('n8n-nodes-base.slack', 'credE').patch, eng).refused[0], /never adds new credentials/, 'not an HTTP Request node: refused');
 });
 
+test('2026-12-01: the engine login on a new node gets its Authentication even when the workflow already uses it (Riley recmTdnSgweO18yVL)', () => {
+  const eng = { engineCredential: { id: 'credE', name: ENGINE_CREDENTIAL_NAME } };
+  const wf = { id: 'w1', name: 'W', nodes: [
+    { id: '1', name: 'Start', type: 'n8n-nodes-base.manualTrigger', parameters: {} },
+    { id: '2', name: 'Tell engine: reply', type: 'n8n-nodes-base.httpRequest', parameters: { authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth' }, credentials: { httpHeaderAuth: { id: 'credE', name: ENGINE_CREDENTIAL_NAME } } },
+  ], connections: {} };
+  const v = validateN8nPatch({ workflowId: 'w1', changes: [{ addNode: { name: 'Check client prefs', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2, position: [0, 0], parameters: { method: 'GET', url: 'https://e/hooks/client-prefs/x' }, credentials: { httpHeaderAuth: { id: 'credE', name: ENGINE_CREDENTIAL_NAME } } } }] }) as { patch: N8nPatch };
+  const plan = planN8nPatch(wf, v.patch, eng);
+  assert.deepEqual(plan.refused, []);
+  const node = plan.next.nodes.find((n: any) => n.name === 'Check client prefs');
+  assert.deepEqual([node.parameters.authentication, node.parameters.genericAuthType], ['genericCredentialType', 'httpHeaderAuth']);
+});
+
 test('Error Workflow where none is set: allowed, and the rollback unsets it', () => {
   const wf = { id: 'w1', name: 'W', active: true, settings: { executionOrder: 'v1' }, nodes: [], connections: {} };
   const v = validateN8nPatch({ workflowId: 'w1', changes: [{ workflowSetting: { key: 'errorWorkflow', old: null, new: 'engErr1' } }] }) as { patch: N8nPatch };
@@ -325,10 +345,22 @@ test('Error Workflow where none is set: allowed, and the rollback unsets it', ()
   assert.equal(patchState({ ...wf, settings: back }, v.patch), 'not_applied', 'after the rollback the fix is gone (and could be applied again)');
 });
 
-test('one EmailBison key that switches workspaces: the webhook goes into every workspace it reaches, once each', { skip }, async () => {
+test('the admin key lists every workspace; the webhook goes into each one with ITS OWN key, once each, never a switch', { skip }, async () => {
   bisonWorkspaces = [{ id: 1, name: 'Dulcy' }, { id: 2, name: 'Acme' }, { id: 3, name: 'MJJ' }];
   const c = conf();
   await capture(() => hooksConnect(db, c, { yes: true, fetch: fakeFetch, airtable: fakeAirtable }));
   for (const t of [1, 2, 3]) assert.equal((hooks[t] ?? []).filter((w) => w.name === 'Dulcy engine').length, 1, `workspace ${t}`);
   assert.equal((await hookRow(db, 'emailbison'))?.state, 'connected');
+  assert.equal(switchCalls, 0, 'no switch-workspace call');
+});
+
+test('2026-12-01: a listed workspace with no own key is skipped with the clear message, and said once; no switch', { skip }, async () => {
+  bisonWorkspaces = [{ id: 1, name: 'Dulcy' }, { id: 2, name: 'Acme' }, { id: 3, name: 'MJJ' }, { id: 44, name: 'Old inactive' }];
+  const c = conf({ AIRTABLE_API_KEY: '' });
+  const { value: r } = await capture(() => hooksConnect(db, c, { yes: true, fetch: fakeFetch, airtable: null }));
+  assert.match(r.text, /Old inactive \(44\): skipped: no own EmailBison key for workspace 44 on the server: run bison-keys-sync/);
+  assert.equal(r.text.match(/skipped 1 workspace with no own key/g)?.length, 1);
+  assert.equal(hooks[44], undefined, 'nothing read or written there');
+  for (const t of [1, 2, 3]) assert.equal((hooks[t] ?? []).filter((w) => w.name === 'Dulcy engine').length, 1);
+  assert.equal(switchCalls, 0);
 });

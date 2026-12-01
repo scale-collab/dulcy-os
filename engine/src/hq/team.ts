@@ -87,6 +87,32 @@ export async function finishAgentTask(db: Db, id: number, note = 'Done in HQ'): 
 export { AGENTS };
 
 // ---------- Batch 4b: "What everyone is working on" (Team board) ----------
+
+// ---------- the client filter (Alex 2026-12-01) ----------
+// "What everyone is working on" listed old clients (Fivenson, InLight Insight, LuckyDiem, Visionaire) and a merged name
+// ("Brilliant Jewelers Marketing Cartel"). The filter now lists the same Active clients as the Clients page, and each
+// task's client text is matched to them (a task naming two clients counts for both); an old client is not offered.
+export interface BoardClient { name: string; keys: string[]; words: string[] }
+const keyOf = (x: string) => String(x ?? '').toLowerCase().replace(/^client:\s*/, '').replace(/\([^)]*\)/g, ' ').replace(/\b(internal|trial)\s*$/g, ' ').replace(/[^a-z0-9]+/g, '');
+const STOP = new Set(['marketing', 'media', 'group', 'agency', 'company', 'consulting', 'solutions', 'services', 'partners', 'digital', 'studio', 'the', 'internal', 'trial', 'client', 'clients']);
+/** The active clients as the filter matches them: every name key (the client's and its workspaces'), "the" dropped, and the distinctive words only one client has. Pure. */
+export function boardClients(list: { name: string; names: string[] }[]): BoardClient[] {
+  const wordsOf = (n: string) => n.toLowerCase().replace(/\([^)]*\)/g, ' ').split(/[^a-z0-9]+/).filter((w) => w.length >= 5 && !STOP.has(w));
+  const count = new Map<string, number>();
+  for (const c of list) for (const w of new Set([c.name, ...c.names].flatMap(wordsOf))) count.set(w, (count.get(w) ?? 0) + 1);
+  return list.map((c) => {
+    const keys = [...new Set([c.name, ...c.names].map(keyOf).flatMap((k) => [k, k.replace(/^the/, '')]).filter((k) => k.length >= 4))];
+    const words = [...new Set([c.name, ...c.names].flatMap(wordsOf))].filter((w) => count.get(w) === 1);
+    return { name: c.name, keys, words };
+  });
+}
+/** Which active clients a task's client text names (none = an old client or none). Pure. */
+export function clientsOfTask(raw: string, clients: BoardClient[]): string[] {
+  const k = keyOf(raw); if (!k) return [];
+  const words = new Set(String(raw).toLowerCase().split(/[^a-z0-9]+/));
+  return clients.filter((c) => c.keys.some((x) => k === x || k.includes(x)) || c.words.some((w) => words.has(w))).map((c) => c.name);
+}
+
 // Alex, 2026-11-27: "what is everyone working on, upcoming deadlines, recent activity, with
 // filters (project board, team-wise)". Built from the agents' own task lists and their engine runs;
 // reads only. Members never get the owner-only agents (Ledger, Sienna) or their runs.
@@ -125,9 +151,9 @@ export const isBoardDue = (x: unknown): x is BoardDue => (BOARD_DUES as readonly
 const BOARD_DAY = 86_400_000;
 
 /** Does a task pass the status and due filters? Pure. */
-export function taskMatches(t: AgentTask, f: BoardFilters, today: string): boolean {
+export function taskMatches(t: AgentTask, f: BoardFilters, today: string, clients?: BoardClient[]): boolean {
   if (f.agent && t.agent !== f.agent) return false;
-  if (f.client && t.client.toLowerCase() !== f.client.toLowerCase()) return false;
+  if (f.client && !clientIs(t.client, f.client, clients)) return false;
   const st = f.status ?? 'all';
   if (st === 'late' ? !t.overdue : st === 'stuck' ? !t.stalled : st !== 'all' && t.status !== st) return false;
   const due = f.due ?? 'any';
@@ -137,14 +163,21 @@ export function taskMatches(t: AgentTask, f: BoardFilters, today: string): boole
   if (due === 'none' && t.due) return false;
   return true;
 }
+/** Does the task's client text name this client? With the active list: by matching; without: the same text. Pure. */
+const clientIs = (raw: string, pick: string, clients?: BoardClient[]) => (clients?.some((c) => c.name.toLowerCase() === pick.toLowerCase()) ? clientsOfTask(raw, clients).some((n) => n.toLowerCase() === pick.toLowerCase()) : raw.toLowerCase() === pick.toLowerCase());
 const addDaysYmd = (ymd: string, n: number) => { const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const nyYmd = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const ORDER: Record<string, number> = { in_progress: 0, waiting_alex: 1, open: 2, done: 3 };
 
 /** The board. Pure: from the tasks and runs that were read. */
-export function teamBoard(tasks: AgentTask[], runs: BoardRun[], f: BoardFilters, now = new Date(), agents: readonly AgentName[] = AGENT_NAMES): Board {
+export function teamBoard(tasks: AgentTask[], runs: BoardRun[], f: BoardFilters, now = new Date(), agents: readonly AgentName[] = AGENT_NAMES, active?: BoardClient[]): Board {
   const today = nyYmd(now);
-  const mine = tasks.filter((t) => (agents as readonly string[]).includes(t.agent));
+  // With the active clients: each task shows the client name as the Clients page writes it (several: joined).
+  const mine = tasks.filter((t) => (agents as readonly string[]).includes(t.agent)).map((t) => {
+    if (!active || !t.client) return t;
+    const names = clientsOfTask(t.client, active);
+    return names.length ? { ...t, client: names.join(' · '), clientRaw: t.client } : t;
+  });
   const open = (t: AgentTask) => t.status !== 'done';
   const byUpdated = (a: AgentTask, b: AgentTask) => b.updated.localeCompare(a.updated) || b.id - a.id;
   const byDue = (a: AgentTask, b: AgentTask) => String(a.due).localeCompare(String(b.due)) || a.id - b.id;
@@ -159,14 +192,14 @@ export function teamBoard(tasks: AgentTask[], runs: BoardRun[], f: BoardFilters,
       lastRun: last ? { at: last.at, ok: last.status === 'succeeded', kind: last.kind } : null,
     };
   });
-  const filtered = mine.filter((t) => taskMatches(t, f, today))
+  const filtered = mine.filter((t) => taskMatches({ ...t, client: (t as { clientRaw?: string }).clientRaw ?? t.client }, f, today, active))
     .sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || Number(b.overdue) - Number(a.overdue) || (a.due ? 0 : 1) - (b.due ? 0 : 1) || byDue(a, b));
   const horizon = addDaysYmd(today, 14);
   const deadlines = filtered.filter((t) => open(t) && t.due && t.due <= horizon).sort(byDue).slice(0, 30);
 
   const since = now.getTime() - 3 * BOARD_DAY;
   const events: BoardEvent[] = [];
-  const scoped = mine.filter((t) => (!f.agent || t.agent === f.agent) && (!f.client || t.client.toLowerCase() === f.client.toLowerCase()));
+  const scoped = mine.filter((t) => (!f.agent || t.agent === f.agent) && (!f.client || clientIs((t as { clientRaw?: string }).clientRaw ?? t.client, f.client, active)));
   for (const t of scoped) {
     const a = t.agent as AgentName;
     if (t.status === 'done' && t.done && Date.parse(t.done) >= since) events.push({ at: t.done, agent: a, kind: 'task_done', text: `Closed "${t.title}"${t.note ? `: ${short(t.note, 120)}` : ''}`, taskId: t.id });
@@ -186,7 +219,7 @@ export function teamBoard(tasks: AgentTask[], runs: BoardRun[], f: BoardFilters,
     }
   }
   events.sort((a, b) => b.at.localeCompare(a.at));
-  const clients = [...new Set(mine.map((t) => t.client).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const clients = active ? active.map((c) => c.name).sort((a, b) => a.localeCompare(b)) : [...new Set(mine.map((t) => t.client).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   return {
     filters: { agent: f.agent ?? null, client: f.client ?? '', status: f.status ?? 'all', due: f.due ?? 'any' },
     agents: agentRows, tasks: filtered.slice(0, 200), deadlines, activity: events.slice(0, 40), clients,
@@ -194,12 +227,12 @@ export function teamBoard(tasks: AgentTask[], runs: BoardRun[], f: BoardFilters,
 }
 
 /** Read and build the board for this person. Members never get Ledger or Sienna (their tasks or runs). */
-export async function loadTeamBoard(db: Db, owner: boolean, agents: readonly AgentName[], f: BoardFilters, now = new Date()): Promise<Board> {
+export async function loadTeamBoard(db: Db, owner: boolean, agents: readonly AgentName[], f: BoardFilters, now = new Date(), active?: BoardClient[]): Promise<Board> {
   const [tasks, runs] = await Promise.all([
     listAgentTasks(db, { doneDays: 7, owner, limit: 500 }, now),
     db.query(`SELECT kind, status, updated_at, left(COALESCE(result->>'message', error, progress, ''), 200) AS message FROM jobs
       WHERE updated_at > now() - interval '3 days' AND status IN ('succeeded','failed','needs_review') ORDER BY updated_at DESC LIMIT 1000`)
       .then((r) => r.rows.map((x) => ({ kind: String(x.kind), status: String(x.status), at: new Date(x.updated_at).toISOString(), message: String(x.message ?? '') }))),
   ]);
-  return teamBoard(tasks, runs.filter((r) => { const a = agentForJob(r.kind); return !!a && agents.includes(a); }), f, now, agents);
+  return teamBoard(tasks, runs.filter((r) => { const a = agentForJob(r.kind); return !!a && agents.includes(a); }), f, now, agents, active);
 }

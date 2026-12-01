@@ -10,8 +10,11 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import { SETTINGS, val } from '../agents/emailsFields.js';
 import { autoSendDecision, extraTypeOn, parseSettings, typeAllowed } from '../agents/settings.js';
 import { allSteps } from '../agents/followupPlan.js';
+import { loadOnboardingKnowledge } from '../agents/onboardingKnowledge.js';
 import { groupWorkspaces } from './clients.js';
 import { WORKSPACES, type Note } from './inbox.js';
+import { NEVER_REPLY, REPLY_CLASSES, classOf } from '../agents/replyClasses.js';
+import { CAL_OPTIONS, COPY_TYPES, GOALS, LANGUAGES, NI_MODES, MORE_KEYS, LABEL as MORE_LABEL, TARGET, checkMore, jsonKeysOf, mergeJson, moreOf, type MoreFixed, type MoreKey, type MoreRaw, type ReplierMore } from './replierMore.js';
 import type { HqAirtable } from './decisions.js';
 
 /** Field IDs of the settings row (checked 2026-11-25 with the Airtable schema). */
@@ -163,7 +166,7 @@ export const echoSettingsOf = (f: Record<string, unknown>) => parseSettings(byNa
 // type's choice by asking Echo's own functions what they would do, so the page never says one thing while Echo
 // does another.
 export type Category = 'auto' | 'draft' | 'skip';
-export interface ReplierExtras {
+export interface ReplierExtras extends ReplierMore {
   /** Each reply type: auto-send / draft for approval / skip. */
   categories: Record<string, Category>;
   /** Example replies Echo starts from, by reply type (Response Settings JSON "templates"). */
@@ -173,13 +176,19 @@ export interface ReplierExtras {
 }
 /** The mode the "Auto-send" groups get: Echo sends by itself only at or above the client's minimum confidence. */
 export const AUTO_GROUP_MODE = 'Auto High Confidence';
+/** The choices of the extra blocks (the page's dropdowns). */
+export const MORE_OPTIONS = { ...CAL_OPTIONS, goal: GOALS, language: LANGUAGES, notInterestedMode: NI_MODES, copyTypes: COPY_TYPES };
 
 /** Each reply type's choice, from what Echo's own functions do with this row. Pure. */
 export function categoriesOf(f: Record<string, unknown>): Record<string, Category> {
   const s = echoSettingsOf(f);
   const out: Record<string, Category> = {};
   for (const t of REPLY_TYPES) {
-    const on = t === 'Not Interested' || t === 'Out of Office' ? extraTypeOn(s, t) : typeAllowed(s, t);
+    // Out of office / check back later are never answered now (a follow-up is scheduled, 2026-12-01) and delegated replies
+    // have their own ON/OFF: the saved choice is still shown as it is, so a save of other types never changes these.
+    const on = t === 'Not Interested' || t === 'Out of Office' ? extraTypeOn(s, t)
+      : t === 'Check Back Later' ? s.routes[t] !== 'Do Not Reply' && (!s.replyTypes.length || s.replyTypes.includes(t))
+        : typeAllowed({ ...s, delegated: { ...s.delegated, enabled: true } }, t);
     if (!on) { out[t] = 'skip'; continue; }
     // Would a sure, clean draft of this type go out by itself (engine switch on, no earlier auto replies)?
     out[t] = autoSendDecision(s, { action: 'reply', intent: t, confidence: 100, draft: 'ok' }, 0, true).auto ? 'auto' : 'draft';
@@ -189,37 +198,75 @@ export function categoriesOf(f: Record<string, unknown>): Record<string, Categor
 /** The extras as the page edits them. Pure. */
 export function extrasOf(f: Record<string, unknown>): ReplierExtras {
   const s = echoSettingsOf(f);
-  return { categories: categoriesOf(f), templates: s.templates, assets: s.assets };
+  // The approved links as saved (Echo drops them all when sharing is off; the page still shows them).
+  const kb = json(val(f[SF.knowledge])) ?? {};
+  const assets = (Array.isArray(kb.assets) ? kb.assets : []).map((a: any) => ({ description: String(a?.description ?? '').trim(), url: String(a?.url ?? '').trim() })).filter((a: any) => a.url);
+  return { categories: categoriesOf(f), templates: s.templates, assets, ...moreOf(rawOf(f)).more };
 }
+/** The JSON texts the extra blocks live in (replierMore.ts). Pure. */
+export const rawOf = (f: Record<string, unknown>): MoreRaw => ({
+  calendar: val(f[SF.calJson]), routing: val(f[SF.routing]), ccBcc: val(f[SF.ccBcc]), plan: val(f[SF.plan]), response: val(f[SF.response]),
+  objective: val(f[SF.objective]), knowledge: val(f[SF.knowledge]), noHolidays: f[SF.noHolidays] === true,
+});
+const RAW_FIELD: Record<keyof MoreRaw, string> = { calendar: SF.calJson, routing: SF.routing, ccBcc: SF.ccBcc, plan: SF.plan, response: SF.response, objective: SF.objective, knowledge: SF.knowledge, noHolidays: SF.noHolidays };
 
 /**
  * Per-type choices → the old fields (values) plus the Routing Settings JSON. Pure.
- *   skip  = not in Enabled Reply Types + a "Do Not Reply" group (so "none ticked = all" can never undo it)
- *   draft = in Enabled Reply Types + Always Require Human Review
- *   auto  = in Enabled Reply Types + an "Auto High Confidence" group (Out of Office: OOO Mode = Auto Send)
+ *   skip  = not in Enabled Reply Types + its group's mode "Do Not Reply" (so "none ticked = all" can never undo it)
+ *   draft = in Enabled Reply Types + Always Require Human Review + group mode "Approval Required"
+ *   auto  = in Enabled Reply Types + group mode "Auto High Confidence" (Out of Office: OOO Mode = Auto Send)
+ * The groups keep Alex's five named classifications (Airtable reply controls, agents/replyClasses.ts; 2026-12-01):
+ * a group whose types all share a choice is written as one group under its own name; a group split by per-type
+ * choices keeps its name on the biggest part and the other part is named "<group> (<choice>)". "Never reply" and
+ * every other key of the JSON are kept as they were.
  */
 export function categoryWrite(cats: Record<string, Category>, routingRaw: string): { values: Partial<ReplierValues>; routing: string } {
   const t = (c: Category) => REPLY_TYPES.filter((x) => cats[x] === c);
   const on = REPLY_TYPES.filter((x) => cats[x] !== 'skip');
   const old = json(routingRaw) ?? {};
-  const keep = (Array.isArray(old.groups) ? old.groups : []).filter((g: any) => g && g.mode !== 'Do Not Reply' && !AUTO_MODES_ALL.includes(String(g.mode)))
-    .map((g: any) => ({ ...g, intents: (Array.isArray(g.intents) ? g.intents : []).filter((i: unknown) => !REPLY_TYPES.includes(String(i))) }))
-    .filter((g: any) => g.intents.length);
-  const groups = [...keep, ...(t('auto').length ? [{ mode: AUTO_GROUP_MODE, intents: t('auto') }] : []), ...(t('skip').length ? [{ mode: 'Do Not Reply', intents: t('skip') }] : [])];
+  const oldGroups: any[] = (Array.isArray(old.groups) ? old.groups : []).filter((g: any) => g && Array.isArray(g.intents));
+  const named = oldGroups.filter((g) => typeof g.name === 'string' && g.name.trim() && !/ \((Auto-send|Draft for approval|Skip)\)$/.test(g.name));
+  // The structure: the row's own named groups (Alex may have renamed or moved types in Airtable), else Airtable's five + Never reply.
+  const base: { name: string; intents: string[]; mode?: string; extra: Record<string, unknown> }[] = named.length
+    ? named.map((g) => { const { name, intents, mode, ...extra } = g; return { name: String(name), intents: intents.map(String), mode: String(mode ?? ''), extra }; })
+    : [...REPLY_CLASSES, NEVER_REPLY].map((g) => ({ name: g.name, intents: [...g.intents], mode: g === NEVER_REPLY ? 'Do Not Reply' : undefined, extra: {} }));
+  // A reply type no named group holds goes back to its Airtable classification.
+  for (const type of REPLY_TYPES) {
+    if (base.some((g) => g.intents.includes(type))) continue;
+    const home = classOf(type);
+    const g = base.find((x) => x.name === home);
+    if (g) g.intents.push(type); else base.push({ name: home || type, intents: [type], extra: {} });
+  }
+  const MODE_OF: Record<Category, string> = { auto: AUTO_GROUP_MODE, draft: 'Approval Required', skip: 'Do Not Reply' };
+  const groups: Record<string, unknown>[] = [];
+  for (const g of base) {
+    const types = g.intents.filter((i) => REPLY_TYPES.includes(i));
+    const others = g.intents.filter((i) => !REPLY_TYPES.includes(i));
+    if (!types.length) { groups.push({ ...g.extra, name: g.name, intents: g.intents, mode: g.mode || 'Do Not Reply' }); continue; }
+    const parts = (['draft', 'auto', 'skip'] as Category[]).map((c) => ({ c, types: types.filter((x) => cats[x] === c) })).filter((p) => p.types.length)
+      .sort((a, b) => b.types.length - a.types.length);
+    parts.forEach((p, i) => groups.push({ ...(i === 0 ? g.extra : {}), name: i === 0 ? g.name : `${g.name} (${CATEGORY_NAME[p.c]})`, intents: i === 0 ? [...p.types, ...others] : p.types, mode: MODE_OF[p.c] }));
+  }
   return {
     values: { replyTypes: on, alwaysReview: t('draft'), nudge: cats['Not Interested'] !== 'skip', oooMode: cats['Out of Office'] === 'auto' ? 'Auto Send' : 'Approval Required' },
     routing: JSON.stringify({ ...old, groups }, null, 2),
   };
 }
-const AUTO_MODES_ALL = ['Autopilot', 'Auto Send', 'Auto High Confidence', 'Approval Required'];
 
 /** Checks the extras a save sends (partial). The first problem in plain words, or the parsed extras. Pure. */
-export function checkExtras(input: unknown): { extras: Partial<ReplierExtras> } | { error: string } {
+export function checkExtras(input: unknown, current?: ReplierMore): { extras: Partial<ReplierExtras> } | { error: string } {
   if (input === undefined || input === null) return { extras: {} };
   if (typeof input !== 'object' || Array.isArray(input)) return { error: 'send the extras as an object' };
   const b = input as Record<string, unknown>;
   const out: Partial<ReplierExtras> = {};
-  for (const k of Object.keys(b)) if (!['categories', 'templates', 'assets'].includes(k)) return { error: `unknown setting: ${k.slice(0, 40)}` };
+  for (const k of Object.keys(b)) if (!['categories', 'templates', 'assets', ...MORE_KEYS].includes(k)) return { error: `unknown setting: ${k.slice(0, 40)}` };
+  for (const k of MORE_KEYS) {
+    if (b[k] === undefined) continue;
+    if (!current) return { error: 'no settings row to change' };
+    const r = checkMore(k, b[k], current[k]);
+    if ('error' in r) return r;
+    (out as any)[k] = r.value;
+  }
   if (b.categories !== undefined) {
     const c = b.categories as Record<string, unknown>;
     if (!c || typeof c !== 'object' || Array.isArray(c)) return { error: 'reply types: send each type\'s choice' };
@@ -283,9 +330,9 @@ export function summaries(f: Record<string, unknown>) {
 
 /** What is off with this client's AI replier, Problem → Data → Fix (most important first). Pure. */
 export function replierNotes(found: boolean, rows: number, v: ReplierValues | null, sum: ReturnType<typeof summaries> | null): Note[] {
-  if (!found || !v || !sum) return [{ problem: 'No AI replier settings for this client', data: 'No Dulcy Reply Agent Settings row has this workspace\'s record ID', fix: 'Add the row in Airtable (Inbox Manager → Dulcy Reply Agent); until then Echo drafts with the default rules.' }];
+  if (!found || !v || !sum) return [{ problem: 'No AI replier settings for this client', data: 'No Dulcy Reply Agent Settings row has this workspace\'s record ID', fix: 'Add Reply Agent settings for this client; until then Echo drafts with the default rules.' }];
   const out: Note[] = [];
-  if (rows > 1) out.push({ problem: 'Two settings rows for one workspace', data: `${rows} rows match`, fix: 'Keep one in Airtable: the sender refuses to send while there are two.' });
+  if (rows > 1) out.push({ problem: 'Two settings rows for one workspace', data: `${rows} rows match`, fix: 'Keep one: the sender refuses to send while there are two.' });
   if (!v.enabled) out.push({ problem: 'The AI replier is off', data: 'Enabled is unticked', fix: 'Switch it on below if Echo should draft for this client.' });
   if (v.handoff === 'All Replies') out.push({ problem: 'The client answers its own replies', data: 'Client reply handoff = All replies', fix: 'Set it to Disabled if Dulcy should reply.' });
   const c = sum.calendar;
@@ -313,7 +360,7 @@ export function replierModeOf(found: boolean, v: ReplierValues | null, sum: Retu
   const lines: string[] = [];
   if (!found || !v || !sum) {
     return { mode: engine.senderLive ? 'approval' : 'draft-only', label: engine.senderLive ? 'Approval' : 'Draft only', found: false,
-      why: 'No AI replier settings for this client: Echo drafts with the default rules and every draft waits for Josh or Alex.', lines: [] };
+      why: 'No AI replier settings for this client: Echo drafts with the default rules and every draft waits for a team member.', lines: [] };
   }
   if (!v.enabled) return { mode: 'off', label: 'Off', found, why: 'The AI replier is switched off for this client (Enabled is off): Echo does not draft here.', lines };
   if (v.handoff === 'All Replies') return { mode: 'off', label: 'Off', found, why: 'The client answers its own replies (Client reply handoff: All replies): Echo does not draft here.', lines };
@@ -327,9 +374,9 @@ export function replierModeOf(found: boolean, v: ReplierValues | null, sum: Retu
   const connected = c.status === 'Connected' || c.jsonStatus === 'connected';
   lines.push(c.timesOff ? 'Calendar times are off: drafts fall back to the booking link.' : connected ? 'Calendar connected: Echo offers two real times.' : 'Calendar not connected: drafts fall back to the booking link.');
   if (!engine.senderLive) return { mode: 'draft-only', label: 'Draft only', found, why: 'Echo drafts, but the engine\'s reply sender is not live (REPLY_SENDER / reply.send): pressing Send does not send yet.', lines };
-  if (autoParts.length && engine.autoOn) return { mode: 'auto', label: 'Approval + some auto', found, why: `Sends by itself inside office hours (max ${v.maxAuto} a thread): ${autoParts.join('; ')}. Everything else waits for Josh or Alex.`, lines };
-  if (autoParts.length) lines.push('The client is set to send some replies by itself, but automatic sending is off on the engine (SEAN_AUTO_SEND).');
-  return { mode: 'approval', label: 'Approval', found, why: 'Every draft waits for Josh or Alex. Send sends it; nothing goes out by itself.', lines };
+  if (autoParts.length && engine.autoOn) return { mode: 'auto', label: 'Approval + some auto', found, why: `Sends by itself inside office hours (max ${v.maxAuto} a thread): ${autoParts.join('; ')}. Everything else waits for a team member.`, lines };
+  if (autoParts.length) lines.push('The client is set to send some replies by itself, but automatic sending is off on the engine.');
+  return { mode: 'approval', label: 'Approval', found, why: 'Every draft waits for a team member. Send sends it; nothing goes out by itself.', lines };
 }
 
 /** The mode for the client of one workspace record (null = no such client). */
@@ -383,6 +430,11 @@ export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
   return {
     client: { id: l.group[0].id, name: l.name }, found: !!f, rowId: l.row?.id ?? '', workspaceRecordId: wsRec, workspaceName: f ? val(f[SF.wsName]) : '',
     lastUpdated: f ? val(f[SF.lastUpdated]) : '', values, extras: f ? extrasOf(f) : null, summaries: sum, options: OPTIONS,
+    // Shown read only (Airtable marks them not connected), the five classifications, and the onboarding answers Echo reads.
+    fixed: f ? moreOf(rawOf(f)).fixed : null, moreOptions: MORE_OPTIONS, classes: REPLY_CLASSES,
+    onboarding: await loadOnboardingKnowledge(c.at, wsRec),
+    // "Fill from client record" (2026-12-01): suggestions for empty agent / company fields (the page fills, a person saves).
+    fill: f && (!values?.firstName || !values?.companyName || !values?.companyUrl) ? await (await import('../agents/replierSetup.js')).recordFill(c.at, wsRec, l.name).catch(() => null) : null,
     // Josh (member) edits these too (Alex 2026-11-30); only the calendar link stays the owner's.
     canEdit: !!f,
     mode: replierModeOf(!!f, values, sum, engine),
@@ -402,6 +454,11 @@ export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
 export function withNudgeSync(fields: Record<string, unknown>, row: Record<string, unknown>): Record<string, unknown> {
   // The JSON this save already writes (new example replies) wins over the row's.
   const cur = fields[SF.response] !== undefined ? { ...row, [SF.response]: fields[SF.response] } : row;
+  // Switching it ON writes the JSON copy too when a Response Settings JSON exists (the Airtable page reads that copy).
+  if (fields[SF.nudge] === true && !nudgeInJson(cur) && val(cur[SF.response]).trim()) {
+    const m = mergeJson(val(cur[SF.response]), { notInterestedEnabled: true });
+    return m === null ? fields : { ...fields, [SF.response]: m };
+  }
   if (fields[SF.nudge] !== false || !nudgeInJson(cur)) return fields;
   const j = JSON.parse(val(cur[SF.response]));
   return { ...fields, [SF.response]: JSON.stringify({ ...j, notInterestedEnabled: false }) };
@@ -412,36 +469,61 @@ export function withNudgeSync(fields: Record<string, unknown>, row: Record<strin
  * links) turned into the old Airtable fields. Returns the fields to write (by field ID) and the log lines. Pure.
  */
 export function planSave(input: unknown, extrasIn: unknown, row: Record<string, unknown>): { fields: Record<string, unknown>; changes: Change[] } | { error: string } {
-  const ex = checkExtras(extrasIn);
-  if ('error' in ex) return ex;
   const before = extrasOf(row);
+  const ex = checkExtras(extrasIn, before);
+  if ('error' in ex) return ex;
   let values = (input && typeof input === 'object' && !Array.isArray(input) ? { ...(input as Record<string, unknown>) } : input ?? {}) as Record<string, unknown>;
   const extraFields: Record<string, unknown> = {}; const extraChanges: Change[] = [];
+  // Several blocks write into one JSON field (Response Settings: example replies, not-interested, delegated): each
+  // merges onto the copy the earlier ones left, every other key kept.
+  const work: Record<string, string> = {};
+  const cur = (fid: string) => (fid in work ? work[fid] : val(row[fid]));
+  const patch = (fid: string, keys: Record<string, unknown>): string | null => { const m = mergeJson(cur(fid), keys); if (m === null) return null; work[fid] = m; extraFields[fid] = m; return m; };
   if (ex.extras.categories) {
     const cats = { ...before.categories, ...ex.extras.categories };
     const diff = REPLY_TYPES.filter((t) => cats[t] !== before.categories[t]);
     if (diff.length) {
-      const w = categoryWrite(cats, val(row[SF.routing]));
+      const w = categoryWrite(cats, cur(SF.routing));
       values = { ...values, ...w.values };
-      extraFields[SF.routing] = w.routing;
+      work[SF.routing] = w.routing; extraFields[SF.routing] = w.routing;
       for (const t of diff) extraChanges.push({ field: `Reply type: ${t}`, from: CATEGORY_NAME[before.categories[t]], to: CATEGORY_NAME[cats[t]] });
     }
   }
   if (ex.extras.templates && JSON.stringify(ex.extras.templates) !== JSON.stringify(before.templates)) {
-    const j = json(val(row[SF.response])) ?? {};
-    extraFields[SF.response] = JSON.stringify({ ...j, templates: ex.extras.templates }, null, 2);
+    if (patch(SF.response, { templates: ex.extras.templates }) === null) return { error: 'Response Settings JSON is not valid JSON on the record: repair it first' };
     for (const t of REPLY_TYPES) if ((ex.extras.templates[t] ?? '') !== (before.templates[t] ?? '')) extraChanges.push({ field: `Example reply: ${t}`, from: before.templates[t] ?? '', to: ex.extras.templates[t] ?? '' });
   }
   if (ex.extras.assets && JSON.stringify(ex.extras.assets) !== JSON.stringify(before.assets)) {
-    const j = json(val(row[SF.knowledge])) ?? {};
-    extraFields[SF.knowledge] = JSON.stringify({ ...j, enabled: true, assets: ex.extras.assets }, null, 2);
+    // Adding links switches sharing on unless this save also sets the switch.
+    if (patch(SF.knowledge, { enabled: ex.extras.shareAssets ?? true, assets: ex.extras.assets }) === null) return { error: 'Knowledge Base JSON is not valid JSON on the record: repair it first' };
     extraChanges.push({ field: 'Approved links', from: before.assets.map((a) => a.url), to: ex.extras.assets.map((a) => a.url) });
+  }
+  for (const k of MORE_KEYS) {
+    const v = ex.extras[k];
+    if (v === undefined || JSON.stringify(v) === JSON.stringify(before[k])) continue;
+    for (const [target, keys] of Object.entries(jsonKeysOf(k, v as ReplierMore[MoreKey])) as [keyof MoreRaw, Record<string, unknown>][]) {
+      if (patch(RAW_FIELD[target], keys) === null) return { error: `${NAMES[(Object.keys(SF) as (keyof typeof SF)[]).find((x) => SF[x] === RAW_FIELD[target])!]} is not valid JSON on the record: repair it first` };
+    }
+    // As in Airtable: the follow-up weekday / holiday switches also set Exclude Weekends / Exclude US Holidays.
+    if (k === 'followups') {
+      const f = v as ReplierMore['followups'];
+      if (f.skipWeekends !== before.followups.skipWeekends) values = { ...values, noWeekends: f.skipWeekends };
+      if (f.skipHolidays !== before.followups.skipHolidays) values = { ...values, noHolidays: f.skipHolidays };
+    }
+    extraChanges.push({ field: MORE_LABEL[k], from: moreLine(k, before[k]), to: moreLine(k, v as ReplierMore[MoreKey]) });
   }
   const r = validateSave(values, valuesOf(row));
   if ('error' in r) return r;
   // The per-type choices already say which types changed: the derived list fields are not logged twice.
   const derived = ex.extras.categories ? new Set(['Enabled Reply Types', 'Always Require Human Review', 'Not Interested Nudge', 'OOO Mode']) : new Set<string>();
-  return { fields: withNudgeSync({ ...extraFields, ...r.fields }, row), changes: [...r.changes.filter((c) => !derived.has(c.field)), ...extraChanges] };
+  return { fields: withNudgeSync({ ...extraFields, ...r.fields }, { ...row, ...work }), changes: [...r.changes.filter((c) => !derived.has(c.field)), ...extraChanges] };
+}
+/** One block in a short log line. Pure. */
+function moreLine(k: MoreKey, v: ReplierMore[MoreKey]): string {
+  const x = v as any;
+  if (k === 'shareAssets') return x ? 'on' : 'off';
+  if (k === 'followups') return x.enabled ? `${x.steps.length} step${x.steps.length === 1 ? '' : 's'} (${x.steps.map((s: any) => `${s.delay} ${s.unit}`).join(', ')})` : 'off';
+  return Object.entries(x).map(([key, val]) => `${key}: ${Array.isArray(val) ? val.join(', ') || 'none' : typeof val === 'string' && val.length > 40 ? `${val.slice(0, 39)}…` : String(val)}`).join('; ');
 }
 export const CATEGORY_NAME: Record<Category, string> = { auto: 'Auto-send', draft: 'Draft for approval', skip: 'Skip' };
 
@@ -449,8 +531,8 @@ export const CATEGORY_NAME: Record<Category, string> = { auto: 'Auto-send', draf
 export async function saveReplier(c: ReplierCtx, id: string, by: string, input: unknown, extras?: unknown): Promise<{ status: number; error?: string; changes?: Change[] }> {
   const l = await load(c.at, id);
   if (!l) return { status: 404, error: 'no such client' };
-  if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings row in Airtable yet' };
-  if (l.sameWs > 1) return { status: 409, error: 'this client has two Reply Agent settings rows; keep one in Airtable first' };
+  if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings yet' };
+  if (l.sameWs > 1) return { status: 409, error: 'this client has two Reply Agent settings rows; keep one first' };
   const fresh = await c.at.get(SETTINGS, l.row.id, Object.values(SF));
   if (!fresh) return { status: 404, error: 'the settings row is gone' };
   const r = planSave(input, extras, fresh.fields);
@@ -487,7 +569,7 @@ export async function calendarInvite(c: ReplierCtx, id: string, by: string, inpu
   if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) || email.length > 200) return { status: 400, error: 'the client\'s calendar email, please' };
   const l = await load(c.at, id);
   if (!l) return { status: 404, error: 'no such client' };
-  if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings row in Airtable yet' };
+  if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings yet' };
   const wsRec = val(l.row.fields[SF.wsRec]);
   if (!/^rec[A-Za-z0-9]{14}$/.test(wsRec)) return { status: 409, error: 'the settings row has no Workspace Record ID' };
   const requestId = randomBytes(18).toString('base64url');

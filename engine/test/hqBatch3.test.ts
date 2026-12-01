@@ -22,7 +22,7 @@ import {
 } from '../src/hq/bounceStats.js';
 import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF, LLF, WORKSPACES_T, _resetCampaignsCache, clientIndex, leadListRow } from '../src/hq/campaigns.js';
 import { EMAILS } from '../src/agents/emailsFields.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -65,7 +65,7 @@ test('limit edit: the plan skips resting, replaced, unknown and unchanged inboxe
   assert.equal(describePlan(p), '2 inboxes of Twenty West → cold 10/day, warm-up 20/day');
   const one = planLimitChange(rows, { accounts: ['recACC00000000006', 'recNOTTHERE000001'], client: '', cold: 15, warmup: null, reason: '' });
   assert.deepEqual(one.changes.map((c) => c.email), ['f@other.com']);
-  assert.deepEqual(one.skipped, [{ email: '1 inbox', why: 'not an active client\'s inbox in Airtable' }]);
+  assert.deepEqual(one.skipped, [{ email: '1 inbox', why: 'not an active client\'s inbox' }]);
 });
 
 /* ---------- the ramp (pure) ---------- */
@@ -337,7 +337,7 @@ test('limits job: dry run calls nothing; live sets EmailBison (one bulk call per
     { rec: 'recACCA000000001A', email: 'a@twm-mail.com', clientKey: 'twentywestmedia', client: 'Twenty West', senderId: 101, teamId: 7, cold: { from: 5, to: 10 }, warmup: { from: 10, to: 20 } },
     { rec: 'recACCB000000001A', email: 'b@twm-mail.com', clientKey: 'twentywestmedia', client: 'Twenty West', senderId: 102, teamId: 7, cold: { from: 5, to: 10 } },
   ];
-  const conf = (live: boolean) => ({ ...cfg(), emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, dryRun: true, liveStages: live ? [LIMITS_STAGE] : [] }) as Config;
+  const conf = (live: boolean) => ({ ...cfg(), emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, dryRun: true, liveStages: live ? [LIMITS_STAGE] : [] }) as Config;
   const run = async (c: Config, requestId: string) => {
     const q = await enqueue(db, { kind: LIMITS_STAGE, recordId: 'limits:twentywestmedia', requestId, input: { changes, by: 'Alex', client: 'Twenty West', clientKey: 'twentywestmedia', rampKey: 'ramp:twentywestmedia:10' }, dryRun: !c.liveStages.includes(LIMITS_STAGE), maxAttempts: 3, deadlineMs: 60_000 });
     for (let i = 0; i < 10; i++) { await runOnce(db, c); const j = await getJob(db, q.job.id); if (['succeeded', 'failed', 'needs_review'].includes(j!.job.status)) return j!.job; }

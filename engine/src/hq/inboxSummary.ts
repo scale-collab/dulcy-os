@@ -7,19 +7,28 @@
 //     ("Asked for pricing; wants a call next week" · "Echo's draft offers Tue 12/1 2:00 PM or Wed 12/2 10:00 AM").
 // No model call: the words come from Echo's own one-line "they said" and the draft's facts.
 
+
 export type Priority = 1 | 2 | 3 | 4;
 export const PRIORITY_LABEL: Record<Priority, string> = { 1: 'Wants to talk', 2: 'Has a question', 3: 'Has a concern', 4: 'Follow-up or other reply' };
 
-/** Round 9 (Alex 2026-11-29: "explain or rename 'other'"): the 4th group says what it is. */
-const LOW_LABEL: Record<string, string> = {
-  'Out of Office': 'Out of office', 'Out Of Office': 'Out of office', 'Check Back Later': 'Check back later', Referred: 'Pointed to someone else',
-  'Wrong Person': 'Wrong person', 'Not Interested': 'Not interested', 'Do Not Contact': 'Asked us to stop', 'Automatic Reply': 'Automatic reply',
+/**
+ * The reply-type tag a VA reads (grey). Alex 2026-12-01 (walkthrough): the five classifications (Interested replies,
+ * Meeting requests, …) stay in the AI replier settings only; the Inbox tag is the reply type the classifier gave, as
+ * before: Interested, Info request, Meeting request, Cost objection, Process objection, Not interested, Out of office,
+ * Follow up later, Referred, Unsubscribe. Our own follow-up says "Follow-up 2 due". Pure.
+ */
+export const REPLY_TYPE_TAG: Record<string, string> = {
+  Interested: 'Interested', 'Info Request': 'Info request', 'Information Request': 'Info request', 'Meeting Request': 'Meeting request',
+  'Cost Objection': 'Cost objection', 'Process Objection': 'Process objection', 'Not Interested': 'Not interested',
+  'Out of Office': 'Out of office', 'Out Of Office': 'Out of office', 'Check Back Later': 'Follow up later', Referred: 'Referred',
+  'Do Not Contact': 'Unsubscribe', Unsubscribe: 'Unsubscribe', Unsubscribed: 'Unsubscribe', 'Wrong Person': 'Wrong person', 'Automatic Reply': 'Automatic reply',
 };
-/** The tag a VA reads: the group (1-3), or for the 4th what it really is ("Follow-up 2 due", "Out of office", "New reply"). Pure. */
 export function priorityLabelOf(o: { priority: Priority; intent: string; kind: 'reply' | 'followup'; followup?: number }): string {
-  if (o.priority !== 4) return PRIORITY_LABEL[o.priority];
   if (o.kind === 'followup') return `Follow-up ${o.followup || 1} due`;
-  return LOW_LABEL[o.intent] ?? 'New reply';
+  const t = REPLY_TYPE_TAG[o.intent];
+  if (t) return t;
+  if (o.priority === 1) return 'Meeting request'; // they agreed a time: Send books it
+  return 'New reply';
 }
 
 const WANTS = ['Meeting Request', 'Interested'];

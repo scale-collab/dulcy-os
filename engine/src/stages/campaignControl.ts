@@ -38,7 +38,8 @@ function readControl(raw: Record<string, unknown>, needSenders = false): Control
 }
 
 function clientFor(ctx: JobContext, input: ControlInput): BisonClient {
-  if (!ctx.cfg.emailBisonKeys[input.workspace.toLowerCase()]) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}"`);
+  // The workspace's own key (env, or Airtable on the first call); no own key = noOwnKeyError. Never switched (2026-12-01).
+  if (!(Number(input.workspaceId) || ctx.cfg.emailBisonTeams[input.workspace.toLowerCase()]) && !ctx.cfg.emailBisonKeys[input.workspace.toLowerCase()]) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}"`);
   return bisonFor(ctx.cfg, input.workspace, Number(input.workspaceId) || undefined);
 }
 
@@ -140,7 +141,7 @@ const report = (checks: LaunchCheck[]) => [
 export const campaignLaunchStage: Stage = async (ctx) => {
   const input = readControl(ctx.job.input);
   const facts = ctx.job.input.facts as LaunchFacts | undefined;
-  if (!facts) throw new PermanentError('input.facts (the Airtable launch facts) is required');
+  if (!facts) throw new PermanentError('input.facts (the launch facts) is required');
   const bison = clientFor(ctx, input);
 
   // 1. Every check, once per job (saved, so a later wait does not re-judge a campaign we launched).

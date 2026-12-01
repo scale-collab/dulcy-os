@@ -6,13 +6,25 @@
 //    receipt stays 'pending' and the stage reconciles before trying again.
 //  - Reads: timeouts, 429 and 5xx are retryable.
 // Emails inside EmailBison messages are masked before they reach logs or Airtable.
-// Workspaces: with `teamId`, the client switches the key to that workspace before EVERY call
-// (the same switch the existing flows use). Other tools (n8n, Airtable) switch the same key
-// too, so a "wrong workspace" refusal is retried after switching back; nothing is written
-// while the key points elsewhere, and new campaigns are checked to be in the right workspace.
+// Workspaces: the engine NEVER calls EmailBison's switch-workspace endpoint (Alex 2026-12-01). A switch moves the admin
+// user's current workspace, so Alex was kicked out of the workspace he was viewing in send.dulcy.io. Every workspace is
+// read and written with its OWN key (EMAILBISON_KEY_WS<ID>, written by `cli.js bison-keys-sync`), which can only answer
+// for its own workspace. A workspace with no own key is not reached at all: bisonForTeam / bisonFor throw a clear
+// PermanentError (noOwnKeyError). Listing workspaces (GET /api/workspaces) with the admin key is fine: it does not switch.
+// Keys never appear in errors or logs: EmailBison's answer text is cleaned of the key before it is quoted.
 import { NeedsReviewError, PermanentError, RetryableError } from '../errors.js';
+import { createAirtableClient } from './airtable.js';
 
-export interface BisonOptions { apiKey?: string; baseUrl: string; timeoutMs?: number; fetchImpl?: typeof fetch; teamId?: number }
+export interface BisonOptions {
+  apiKey?: string; baseUrl: string; timeoutMs?: number; fetchImpl?: typeof fetch; teamId?: number;
+  /** With no apiKey: fetch the workspace's own key on the first call (the Airtable fallback, cached in memory). */
+  keyLoader?: () => Promise<string | undefined>;
+  /** The key is the workspace's own key (EMAILBISON_KEY_WS<teamId>); teamId only names the workspace. Required with teamId. */
+  ownKey?: boolean;
+}
+/** The one error for a workspace the engine cannot reach without switching (2026-12-01: no switching, ever). */
+export const noOwnKeyError = (teamId: number | string | undefined) =>
+  new PermanentError(`no own EmailBison key for workspace ${teamId ?? '(unknown)'} on the server: run bison-keys-sync`);
 const WRONG_WORKSPACE = /switch to the workspace|this action is unauthorized/i;
 
 export interface BisonCampaign { id: number; name: string; status?: string; created_at?: string }
@@ -27,30 +39,19 @@ export function createBisonClient(o: BisonOptions) {
   const f = o.fetchImpl ?? fetch;
   const timeoutMs = o.timeoutMs ?? 60_000;
   const base = o.baseUrl.replace(/\/+$/, '');
-  const auth = () => {
-    if (!o.apiKey) throw new PermanentError('no EmailBison API key on the server for this workspace');
-    return { authorization: `Bearer ${o.apiKey}`, accept: 'application/json' };
-  };
-
-  async function switchWorkspace() {
-    let res: Response;
-    try {
-      res = await f(`${base}/api/workspaces/switch-workspace`, {
-        method: 'POST', headers: { ...auth(), 'content-type': 'application/json' }, body: JSON.stringify({ team_id: o.teamId }), signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (e) {
-      if (e instanceof PermanentError) throw e;
-      throw new RetryableError('EmailBison workspace switch: network error or timeout');
-    }
-    const text = await res.text();
-    if (res.status === 429 || res.status >= 500) throw new RetryableError(`EmailBison workspace switch: HTTP ${res.status}`);
-    if (!res.ok) throw new PermanentError(`EmailBison refused to switch to workspace ${o.teamId}: HTTP ${res.status} ${short(text)}`);
+  let key = o.apiKey;
+  async function auth() {
+    if (!key && o.keyLoader) key = await o.keyLoader();
+    if (!key) throw o.teamId ? noOwnKeyError(o.teamId) : new PermanentError('no EmailBison API key on the server for this workspace');
+    return { authorization: `Bearer ${key}`, accept: 'application/json' };
   }
+  // EmailBison's answer is quoted in errors: never with the key in it.
+  const clip = (text: string) => short(key && key.length >= 6 ? text.split(key).join('[key]') : text);
+  // No switch-workspace call exists in this client (2026-12-01). A workspace ID without its own key cannot be reached.
+  if (o.teamId && !o.ownKey) throw noOwnKeyError(o.teamId);
 
   async function call(method: string, path: string, body?: unknown, opts: { write: boolean; form?: FormData; timeoutMs?: number } = { write: false }) {
-    // Point the key at our workspace right before the call (other tools may have moved it).
-    if (o.teamId) await switchWorkspace();
-    const headers: Record<string, string> = auth();
+    const headers: Record<string, string> = await auth();
     let payload: BodyInit | undefined;
     if (opts.form) payload = opts.form;
     else if (body !== undefined) { headers['content-type'] = 'application/json'; payload = JSON.stringify(body); }
@@ -68,9 +69,11 @@ export function createBisonClient(o: BisonOptions) {
       if (opts.write) throw new Error(`EmailBison ${method} ${path}: HTTP ${res.status}; outcome unknown`);
       throw new RetryableError(`EmailBison ${method} ${path}: HTTP ${res.status}`);
     }
-    // Another tool switched the key away between our switch and our call: not accepted, retry.
-    if (res.status === 403 && WRONG_WORKSPACE.test(text)) throw new RetryableError(`EmailBison ${method} ${path}: the key was on another workspace (another tool switched it); retrying`);
-    if (!res.ok) throw new PermanentError(`EmailBison ${method} ${path} refused: HTTP ${res.status} ${short(text)}`);
+    // The workspace's own key cannot be moved by anyone: "switch to the workspace" means the record is in another workspace.
+    if (res.status === 403 && o.ownKey && WRONG_WORKSPACE.test(text)) throw new PermanentError(`EmailBison ${method} ${path}: not in workspace ${o.teamId} (refused for that workspace's own key)`);
+    // A key with no workspace set (only used for GET /api/workspaces) answering "wrong workspace": refused, never switched.
+    if (res.status === 403 && WRONG_WORKSPACE.test(text)) throw new PermanentError(`EmailBison ${method} ${path}: refused for this key's workspace (the engine never switches workspaces)`);
+    if (!res.ok) throw new PermanentError(`EmailBison ${method} ${path} refused: HTTP ${res.status} ${clip(text)}`);
     try { return text ? JSON.parse(text) : {}; } catch {
       if (opts.write) throw new Error(`EmailBison ${method} ${path}: answer was not JSON; outcome unknown`);
       throw new RetryableError(`EmailBison ${method} ${path}: answer was not JSON`);
@@ -91,6 +94,8 @@ export function createBisonClient(o: BisonOptions) {
   }
 
   return {
+    /** How this client reaches its workspace: 'own' (the workspace's own key) or 'key' (a key with no workspace set, e.g. for listing workspaces). Never the key itself. There is no switching mode. */
+    keyMode: (o.ownKey ? 'own' : 'key') as 'own' | 'key',
     /**
      * Confirm a campaign is in our workspace. Uses the workspace's own campaign list: some single
      * reads answer for campaigns in other workspaces, the list does not.
@@ -306,26 +311,124 @@ export function createBisonClient(o: BisonOptions) {
 
 export type BisonClient = ReturnType<typeof createBisonClient>;
 
-/** Which of these workspaces holds the campaign (by each workspace's own campaign list). */
-export async function findCampaignWorkspace(apiKey: string, baseUrl: string, campaignId: number, teamIds: number[]): Promise<{ teamId: number; name: string; status: string }[]> {
+/** EMAILBISON_KEY_WS<ID> (a workspace's own key) is parsed into cfg.emailBisonKeys under this name. */
+export const ownKeyName = (teamId: number) => `ws${teamId}`;
+/** "ws72" → true: a workspace's own key, not a shared (switching) key name. */
+export const isOwnKeyName = (name: string) => /^ws\d+$/.test(name);
+type AtCfg = { airtableApiKey?: string; airtableBaseId?: string; airtableBaseUrl?: string };
+type KeyCfg = { emailBisonKeys: Record<string, string>; emailBisonBaseUrl: string } & AtCfg;
+
+// ---- The Airtable fallback for a workspace's own key (Alex 2026-12-01) ----
+// A workspace with no EMAILBISON_KEY_WS<ID> on the server is read with the key in Airtable (Workspace IDs → "EmailBison
+// API" of the Active record with that ID), read by airtable.ts workspaceBisonKey only, kept in memory for 1 hour (a miss
+// for 5 minutes), never logged, written, put in job input/output, error text or chat. The env key always wins.
+export const AIRTABLE_KEY_TTL_MS = 60 * 60_000;
+export const AIRTABLE_KEY_MISS_TTL_MS = 5 * 60_000;
+const atKeys = new Map<string, { key?: string; until: number }>();
+const atLoading = new Map<string, Promise<string | undefined>>();
+const cacheId = (cfg: AtCfg, teamId: number) => `${cfg.airtableBaseUrl ?? ''}|${cfg.airtableBaseId ?? ''}|${teamId}`;
+/** Tests: forget every key read from Airtable. */
+export function clearBisonKeyCache(): void { atKeys.clear(); atLoading.clear(); }
+const validTeam = (teamId?: number) => { const id = Number(teamId); return Number.isSafeInteger(id) && id > 0 ? id : 0; };
+const cachedAtKey = (cfg: AtCfg, id: number): { key?: string } | undefined => {
+  const c = atKeys.get(cacheId(cfg, id));
+  return c && c.until > Date.now() ? c : undefined;
+};
+
+/** The workspace's own key: EMAILBISON_KEY_WS<ID> first, else one already read from Airtable (in memory). Sync. */
+export function ownKeyOf(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg, teamId?: number): string | undefined {
+  const id = validTeam(teamId);
+  if (!id) return undefined;
+  return cfg.emailBisonKeys?.[ownKeyName(id)] || cachedAtKey(cfg, id)?.key || undefined;
+}
+
+/**
+ * Make sure the workspace's own key is known: the env key, else the Airtable value (read once, cached). true = it has
+ * one. An Airtable failure is reported without the key and is not cached (the next call tries again).
+ */
+export async function loadOwnKey(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg, teamId?: number, opts: { rethrow?: boolean } = {}): Promise<boolean> {
+  const id = validTeam(teamId);
+  if (!id) return false;
+  if (cfg.emailBisonKeys?.[ownKeyName(id)]) return true;
+  const hit = cachedAtKey(cfg, id);
+  if (hit) return !!hit.key;
+  if (!cfg.airtableApiKey || !cfg.airtableBaseId) return false;
+  const cid = cacheId(cfg, id);
+  let p = atLoading.get(cid);
+  if (!p) {
+    const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+    p = at.workspaceBisonKey(id).finally(() => atLoading.delete(cid));
+    atLoading.set(cid, p);
+  }
+  try {
+    const key = await p;
+    atKeys.set(cid, { key, until: Date.now() + (key ? AIRTABLE_KEY_TTL_MS : AIRTABLE_KEY_MISS_TTL_MS) });
+    return !!key;
+  } catch (e) {
+    const why = `workspace ${id}: its EmailBison key could not be read from the client records (${String((e as Error)?.message ?? e).slice(0, 120)})`;
+    // A job about to use the key retries later (Airtable down is not "no key"); a sweep just skips the workspace.
+    if (opts.rethrow) throw new RetryableError(why);
+    console.error(why);
+    return false;
+  }
+}
+
+/** Which of these workspaces have an own key (env or Airtable); the rest are skipped, never switched to. */
+export async function ownKeysFor(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg, teamIds: number[]): Promise<{ ready: number[]; skipped: number[] }> {
+  const ready: number[] = [], skipped: number[] = [];
+  for (const t of teamIds) (await loadOwnKey(cfg, t) ? ready : skipped).push(t);
+  return { ready, skipped };
+}
+/** The one line a run's report carries for skipped workspaces. */
+export const skippedNoKeyLine = (n: number) => `skipped ${n} workspace${n === 1 ? '' : 's'} with no own key`;
+
+/** Can this workspace be reached: only with its own key, env or Airtable (2026-12-01: the shared key is never switched). */
+export async function canReach(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg, _sharedKeyName: string, teamId?: number): Promise<boolean> {
+  return loadOwnKey(cfg, teamId);
+}
+/**
+ * The client for ONE workspace ID, with that workspace's own key (EMAILBISON_KEY_WS<ID>). No own key: throws
+ * noOwnKeyError. There is no shared-key fallback: switching moved Alex out of the workspace he was viewing (2026-12-01).
+ */
+export function bisonForTeam(cfg: KeyCfg, _sharedKeyName: string, teamId: number, extra: Pick<BisonOptions, 'fetchImpl' | 'timeoutMs'> = {}): BisonClient {
+  return ownClient(cfg, teamId, extra);
+}
+/** The own-key client: the env (or cached) key now, else the Airtable key on the first call, else noOwnKeyError. */
+function ownClient(cfg: KeyCfg, teamId: number, extra: Pick<BisonOptions, 'fetchImpl' | 'timeoutMs'> = {}): BisonClient {
+  const own = ownKeyOf(cfg, teamId);
+  if (own) return createBisonClient({ ...extra, apiKey: own, baseUrl: cfg.emailBisonBaseUrl, teamId, ownKey: true });
+  if (!cfg.airtableApiKey || !cfg.airtableBaseId) throw noOwnKeyError(teamId);
+  return createBisonClient({ ...extra, baseUrl: cfg.emailBisonBaseUrl, teamId, ownKey: true, keyLoader: async () => ((await loadOwnKey(cfg, teamId, { rethrow: true })) ? ownKeyOf(cfg, teamId) : undefined) });
+}
+
+/** Which of these workspaces holds the campaign (by each workspace's own campaign list, with its own key). Workspaces with no own key are skipped. */
+export async function findCampaignWorkspace(cfg: KeyCfg, sharedKeyName: string, campaignId: number, teamIds: number[]): Promise<{ teamId: number; name: string; status: string }[]> {
   const found: { teamId: number; name: string; status: string }[] = [];
-  for (const teamId of teamIds) {
-    const c = createBisonClient({ apiKey, baseUrl, teamId });
-    let list: any[];
-    // A workspace that no longer exists (EmailBison refuses the switch) is skipped, not fatal.
-    try { list = await c.listCampaigns(); } catch (e) {
-      if (/refused to switch/i.test(String((e as Error).message))) { console.error(`workspace ${teamId}: no longer exists in EmailBison, skipped`); continue; }
-      throw e;
-    }
+  const { ready, skipped } = await ownKeysFor(cfg, teamIds);
+  if (skipped.length) console.error(`${skippedNoKeyLine(skipped.length)}: ${skipped.join(', ')} (run bison-keys-sync)`);
+  for (const teamId of ready) {
+    const list = await bisonForTeam(cfg, sharedKeyName, teamId).listCampaigns();
     const hit = list.find((x) => Number(x.id) === campaignId);
     if (hit) found.push({ teamId, name: String(hit.name ?? ''), status: String(hit.status ?? '') });
   }
   return found;
 }
 
-/** The client for one workspace: its key, and its workspace ID (from the job or the server .env). */
-export function bisonFor(cfg: { emailBisonKeys: Record<string, string>; emailBisonTeams: Record<string, number>; emailBisonBaseUrl: string }, workspace: string, workspaceId?: number) {
+/**
+ * The client for one workspace: its workspace ID (from the job or the server .env, EMAILBISON_TEAM_<WORKSPACE>), read with
+ * that workspace's own key. A workspace ID with no own key throws noOwnKeyError (never switched). With no workspace ID at
+ * all, the named key (EMAILBISON_KEY_<WORKSPACE>) is used as is, unswitched (e.g. to list workspaces).
+ */
+export function bisonFor(cfg: KeyCfg & { emailBisonTeams: Record<string, number> }, workspace: string, workspaceId?: number) {
   const ws = workspace.toLowerCase();
   const teamId = Number(workspaceId ?? cfg.emailBisonTeams[ws]) || undefined;
-  return createBisonClient({ apiKey: cfg.emailBisonKeys[ws], baseUrl: cfg.emailBisonBaseUrl, teamId });
+  if (!teamId) return createBisonClient({ apiKey: cfg.emailBisonKeys[ws], baseUrl: cfg.emailBisonBaseUrl });
+  return ownClient(cfg, teamId);
+}
+
+/** bisonFor can reach this workspace: its own key, env or Airtable (or, with no workspace ID, the named key). */
+export async function bisonKeyFor(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg & { emailBisonTeams: Record<string, number> }, workspace: string, workspaceId?: number): Promise<boolean> {
+  const ws = workspace.toLowerCase();
+  const teamId = Number(workspaceId ?? cfg.emailBisonTeams[ws]) || undefined;
+  return teamId ? loadOwnKey(cfg, teamId) : !!cfg.emailBisonKeys[ws];
 }

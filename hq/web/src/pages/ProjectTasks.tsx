@@ -30,7 +30,7 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
       const step = what === 'tomorrow' || what === 'monday' ? 'snooze' : what;
       for (const id of r.ids) await api(`/my-tasks/${id}/${step}`, { body: what === 'monday' ? { until: 'monday' } : {} });
       const copies = r.ids.length > 1 ? ` (${r.ids.length} copies)` : '';
-      showToast({ text: what === 'done' ? `Done in Airtable${copies}` : what === 'notmine' ? `Closed in Airtable as not yours${copies}` : `Moved to ${what === 'monday' ? 'Monday' : 'tomorrow'} in Airtable` });
+      showToast({ text: what === 'done' ? `Marked done${copies}` : what === 'notmine' ? `Closed as not yours${copies}` : `Moved to ${what === 'monday' ? 'Monday' : 'tomorrow'}` });
     } catch (e) { setGone((g) => g.filter((x) => !r.ids.includes(x))); setError((e as Error).message); }
   };
 
@@ -38,7 +38,7 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
   const isToday = !d || date === today;
   const dayWord = isToday ? 'today' : slashDate(date);
   if (!d && !error) return <section aria-label="Project tasks" className={className}><Head count={null} day={dayWord} /><SkeletonCard lines={3} /></section>;
-  if (!d) return <section aria-label="Project tasks" className={className}><Head count={null} day={dayWord} /><p className="rounded-2xl border border-line bg-surface px-4 py-3.5 text-sm text-muted shadow-card">Couldn't read your Airtable tasks: {error}</p></section>;
+  if (!d) return <section aria-label="Project tasks" className={className}><Head count={null} day={dayWord} /><p className="rounded-2xl border border-line bg-surface px-4 py-3.5 text-sm text-muted shadow-card">Couldn't read your project tasks: {error}</p></section>;
 
   const skipKeys = new Set(skip.map(titleKey));
   const live = (r: ProjectTaskRow) => !r.ids.some((id) => gone.includes(id)) && !skipKeys.has(titleKey(r.name));
@@ -57,7 +57,7 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
       <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
         {error && <div className="border-b border-line bg-bad-soft px-4 py-2 text-sm text-bad">{error}</div>}
         {!d.matched ? (
-          <p className="px-4 py-3.5 text-sm text-muted">Your HQ login does not match anyone in Airtable's Portal Users (Assignee), so no project tasks can be shown.</p>
+          <p className="px-4 py-3.5 text-sm text-muted">Your HQ login does not match anyone in the team list (Portal Users), so no project tasks can be shown.</p>
         ) : count ? groups.filter((g) => g.rows.length).map((g) => (
           <div key={g.key} className="border-b border-line last:border-b-0">
             <div className="flex items-center gap-2 bg-sunken/50 px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.06em]">
@@ -87,8 +87,8 @@ export function ProjectTasks({ date, skip = [], className }: { date: string; ski
           </div>
         )}
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-xs text-muted">
-          <span>{d.hidden ? `${d.hidden} later, undated or old task${d.hidden === 1 ? '' : 's'} not shown` : 'From the Airtable Tasks table'}</span>
-          <ExtLink href={d.airtableUrl}>All tasks in Airtable ↗</ExtLink>
+          <span>{d.hidden ? `${d.hidden} later, undated or old task${d.hidden === 1 ? '' : 's'} not shown` : 'From the project tasks'}</span>
+
         </div>
       </div>
     </section>
@@ -101,7 +101,7 @@ function Head({ count, day }: { count: number | null; day: string }) {
       <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-warn-soft text-warn"><Icon name="check" size={18} strokeWidth={2} /></span>
       <div className="min-w-0 flex-1">
         <h2 className="text-[17px] font-semibold leading-tight tracking-tight text-fg">Project tasks{count ? <span className="tabular ml-2 rounded-full bg-accent px-2 py-0.5 align-middle text-xs font-semibold text-accent-fg">{count}</span> : null}</h2>
-        <div className="text-xs text-muted">Your Airtable tasks: overdue, due {day} and the week after</div>
+        <div className="text-xs text-muted">Your project tasks: overdue, due {day} and the week after</div>
       </div>
     </div>
   );
@@ -123,7 +123,7 @@ function Row({ r, late, onAct }: { r: ProjectTaskRow; late: boolean; onAct: (wha
         </div>
         <button onClick={() => setLater((x) => !x)} aria-label={`Not now: ${r.name}`} aria-expanded={later} title="Not now"
           className={cx(btn, 'text-muted hover:bg-hover hover:text-fg', later && 'bg-hover text-fg')}><Icon name="clock" size={18} /></button>
-        <button onClick={() => onAct('notmine')} aria-label={`Not mine: ${r.name}`} title="Not mine (closes it in Airtable with a note)"
+        <button onClick={() => onAct('notmine')} aria-label={`Not mine: ${r.name}`} title="Not mine (closes it with a note)"
           className={cx(btn, 'text-muted hover:bg-hover hover:text-fg')}><Icon name="x" size={18} /></button>
         <button onClick={() => onAct('done')} aria-label={`Done: ${r.name}`} title="Done"
           className={cx(btn, 'border border-line text-good hover:bg-good-soft')}><Icon name="check" size={18} strokeWidth={2.2} /></button>

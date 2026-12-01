@@ -28,7 +28,7 @@ export const emailDomain = (email: string) => String(email ?? '').split('@')[1]?
 export function portalAskText(a: Pick<PortalAsk, 'kind' | 'name' | 'email' | 'client'>): string {
   const name = pushText(a.name, 60) || firstName(a.email);
   if (a.kind === 'reset') return `${name}${a.client ? ` (${pushText(a.client, 60)})` : ''} asked for a new portal password — send a link`;
-  return `${name} from ${emailDomain(a.email)} asked for a portal account — ${a.client ? `link to ${pushText(a.client, 60)}` : 'no match in Airtable Portal Users: check who they are'}`;
+  return `${name} from ${emailDomain(a.email)} asked for a portal account — ${a.client ? `link to ${pushText(a.client, 60)}` : 'no match in the portal users: check who they are'}`;
 }
 
 const at0 = (x: unknown) => (x ? new Date(x as string).toISOString() : '');

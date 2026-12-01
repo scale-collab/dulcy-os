@@ -44,12 +44,15 @@ export interface AgentMessageOpts {
   card?: string;
   /** Who gets it: the owner(s) (default) or one person's HQ user id. */
   to?: 'owner' | number;
-  /** The agent's inbox chat with that person (default) or a new chat. */
+  /**
+   * Kept for old callers and ignored (Alex 2026-12-01: "proactive agent messages go into ONE ongoing conversation per agent,
+   * like Riley's"; Cole had about 7 chats, one per email). Every message goes into the agent's main chat with the person.
+   * The one-time merge of the old per-item chats: cli.js merge-agent-threads (agentThreadsMerge.ts).
+   */
   thread?: 'inbox' | 'new';
-  /** With thread 'new': one chat per outside conversation (e.g. "gmail:<thread id>"): a later message with the same key goes
-   *  into that chat (brought back if archived), not a new one. */
+  /** Ignored (see thread). */
   threadKey?: string;
-  /** A new chat's title (default: the first line of the message). */
+  /** Ignored for the chat's title (the main chat is "Messages from <agent>"); kept for old callers. */
   title?: string;
   /** The Notifications switch: agent (default), client (a client / prospect needs you), error (Riley). */
   push?: AgentPushKind;
@@ -82,16 +85,6 @@ async function inboxThread(db: Db, userId: number, agent: AgentName, title: stri
   return Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title, inbox) VALUES ($1,$2,'user',$3,true) RETURNING id`, [userId, agent, title])).rows[0].id);
 }
 
-/** A new chat, or (threadKey) the chat this outside conversation already has with this person and agent. */
-async function newThread(db: Db, userId: number, agent: AgentName, title: string, threadKey?: string): Promise<number> {
-  const key = threadKey ? String(threadKey).slice(0, 200) : null;
-  if (key) {
-    const r = await db.query(`SELECT id FROM hq_chat_threads WHERE user_id=$1 AND agent=$2 AND watch_key=$3 ORDER BY id DESC LIMIT 1`, [userId, agent, key]);
-    if (r.rows[0]) return Number(r.rows[0].id);
-  }
-  return Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title, watch_key) VALUES ($1,$2,'user',$3,$4) RETURNING id`, [userId, agent, title, key])).rows[0].id);
-}
-
 /**
  * An agent tells a person something in chat. Returns one row per person it went to (none: the same dedupeKey was
  * posted before, the agent is unknown, the text is empty, or nobody may get it). Never sends anything outside HQ.
@@ -103,13 +96,14 @@ export async function agentMessage(db: Db, agentName: string, text: string, opts
   const link = cleanRoute(opts.link);
   const card = isRec(opts.card) ? opts.card : '';
   const pushKind: AgentPushKind = opts.push === 'client' || opts.push === 'error' ? opts.push : 'agent';
-  const title = pushText(opts.title || (opts.thread === 'new' ? body.split('\n')[0].replace(/[*_`#>]/g, '') : `Messages from ${agent}`), 80) || `Messages from ${agent}`;
+  const title = `Messages from ${agent}`;
   const out: PostedMessage[] = [];
   for (const u of await recipients(db, agent, opts.to ?? 'owner')) {
     // One dedupe key per person (a key posted to the owner is not posted to them again).
     const key = opts.dedupeKey ? `${String(opts.dedupeKey).slice(0, 180)}:u${u.id}` : null;
     if (key && (await db.query(`SELECT 1 FROM hq_chat_messages WHERE dedupe_key=$1`, [key])).rowCount) continue;
-    const threadId = opts.thread === 'new' ? await newThread(db, u.id, agent, title, opts.threadKey) : await inboxThread(db, u.id, agent, title);
+    // One ongoing conversation per agent and person (2026-12-01): never a new chat per item.
+    const threadId = await inboxThread(db, u.id, agent, title);
     const tools: { name: string; input: unknown; note: string; card: string }[] = card && u.role === 'owner' ? [{ name: 'show_card', input: {}, note: 'card shown', card }] : [];
     let draftId = 0;
     if (opts.send && u.role === 'owner' && ['gmail', 'close', 'slack', 'wise'].includes(opts.send.channel)) {

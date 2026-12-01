@@ -113,6 +113,27 @@ export function draftValues(d: DraftInput): Draft {
   return { values: forceSafe(v).values, sources, unknown, kept };
 }
 
+/**
+ * "Fill from client record" on the AI replier page (2026-12-01): who signs and which company, from the client record
+ * and its onboarding form (who takes the sales calls, company name, website), else the client's own name. Only
+ * suggestions: the page puts them in the empty fields and a person saves. Never throws ('' = not found).
+ */
+export async function recordFill(at: Pick<HqAirtable, 'get'>, wsRec: string, clientName: string): Promise<{ firstName: string; lastName: string; companyName: string; companyUrl: string; from: string[] }> {
+  const out = { firstName: '', lastName: '', companyName: '', companyUrl: '', from: [] as string[] };
+  try {
+    const ws = /^rec[A-Za-z0-9]{14}$/.test(wsRec) ? await at.get(WORKSPACES, wsRec, [WSF.onboarding, WSF.name]) : null;
+    const link = ws?.fields[WSF.onboarding];
+    const onb = Array.isArray(link) ? link.map((x) => (typeof x === 'string' ? x : (x as any)?.id)).find((x) => /^rec[A-Za-z0-9]{14}$/.test(String(x))) : '';
+    const o = onb ? (await at.get(ONB.table, onb, [ONB.company, ONB.website, ONB.salesPerson]))?.fields ?? {} : {};
+    const person = personName(val(o[ONB.salesPerson]));
+    out.firstName = person.first; out.lastName = person.last;
+    out.companyName = val(o[ONB.company]); out.companyUrl = urlOf(val(o[ONB.website]));
+    if (out.firstName || out.companyName || out.companyUrl) out.from.push('the onboarding form');
+  } catch { /* suggestions only */ }
+  if (!out.companyName && clientName) { out.companyName = clientName; out.from.push('the client record'); }
+  return out;
+}
+
 /** Automatic sending stays off: Approval Required for every reply and out-of-office reply. Pure. */
 export function forceSafe(v: ReplierValues): { values: ReplierValues; notes: string[] } {
   const notes: string[] = [];
@@ -202,7 +223,7 @@ export function applyChanges(values: ReplierValues, text: string, structured?: u
 export function settingsLines(v: ReplierValues): string[] {
   const all = (t: string[]) => (t.length === REPLY_TYPES.length ? 'all reply types' : t.length ? t.join(', ') : 'none');
   return [
-    `Send mode: ${v.defaultMode} (every reply waits for Josh or Alex)`,
+    `Send mode: ${v.defaultMode} (every reply waits for a team member)`,
     `Automatic replies: off (max ${v.maxAuto} a thread; confidence bar ${v.minConfidence}% kept for later)`,
     `Always reviewed by a person: ${all(v.alwaysReview)}`,
     `Reply types answered: ${all(v.replyTypes)}`,
@@ -264,7 +285,7 @@ export const replierDraftStage: Stage = async (ctx) => {
   const target = c.row ? val(c.row.fields[SF.wsRec]) : c.main;
   const open = (await ctx.db.query(`SELECT id, decision_rec FROM replier_drafts WHERE ws_rec=$1 AND state='posted' ORDER BY id DESC LIMIT 1`, [target])).rows[0];
   if (open) return { message: `A settings card for ${c.l.name} is already waiting (draft ${open.id}); nothing new posted`, draftId: Number(open.id), skipped: true };
-  if (c.sameWs > 1) throw new PermanentError(`${c.l.name} has ${c.sameWs} Reply Agent settings rows; keep one in Airtable first`);
+  if (c.sameWs > 1) throw new PermanentError(`${c.l.name} has ${c.sameWs} Reply Agent settings rows; keep one first`);
   const d = draftValues({ client: c.l.name, onboarding: c.onboarding, clientFile: c.file, existing: c.row?.fields ?? null, today: etDay() });
   const lines = settingsLines(d.values);
   if (ctx.dryRun) return { dryRun: true, message: `Dry run: would post "Approve AI reply settings for ${c.l.name}" (atlas.replier_draft is not in LIVE_STAGES)`, lines, unknown: d.unknown };
@@ -288,7 +309,7 @@ export const replierApplyStage: Stage = async (ctx) => {
   const values = safe.values; // never automatic sending, even if the stored draft was edited
   const l = await load(at, String(d.ws_rec));
   if (!l) throw new PermanentError(`no client for workspace record ${d.ws_rec}`);
-  if (l.sameWs > 1) throw new PermanentError(`${l.name} has ${l.sameWs} Reply Agent settings rows; keep one in Airtable first`);
+  if (l.sameWs > 1) throw new PermanentError(`${l.name} has ${l.sameWs} Reply Agent settings rows; keep one first`);
   const now = new Date().toISOString();
   let fields: Record<string, unknown>; let changes: Change[]; const keptNewer: string[] = [];
   let rowId = l.row?.id ?? '';

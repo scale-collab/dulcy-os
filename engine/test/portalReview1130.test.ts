@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { WORKSPACES, XF } from '../src/hq/inbox.js';
 import { CAMPAIGNS_T, KF } from '../src/hq/campaigns.js';
 import { EMAILS, EF, RA } from '../src/agents/emailsFields.js';
-import { _resetPortalCache, clientSource, emailsFormula, opaque, PORTAL_HIDDEN, portalRoute, slice } from '../src/hq/portal.js';
+import { _resetPortalCache, clientSource, dedupeLeads, emailsFormula, homeVerdict, LEAD_ID, opaque, periodPhrase, PORTAL_HIDDEN, portalRoute, slice } from '../src/hq/portal.js';
 import { portalWrite } from '../src/hq/portalWrites.js';
 import { cleanupRowsFor, portalLeadsCleanup } from '../src/hq/portalCleanup.js';
 import { EAO, EX, NOTE, PU, T, TASK } from '../src/hq/portalFields.js';
@@ -36,7 +36,7 @@ beforeEach(() => {
   _resetPortalCache(); writes.length = 0;
   tables = {
     [WORKSPACES]: {
-      [HM]: { Name: 'Human Marketing', Status: 'Active', ID: '72', 'Cold Email': true, 'Booked Meeting Exclusion Domains': 'human.marketing' },
+      [HM]: { Name: 'Human Marketing', Status: 'Active', ID: '72', 'Cold Email': true, 'Billing Email': 'billing@human.marketing', 'Booked Meeting Exclusion Domains': 'kiddangerous.test' },
       [TW]: { Name: 'Twenty West Media (Internal)', Status: 'Active', ID: '66', 'Cold Email': true },
       [TWX]: { Name: 'Twenty West Media', Status: 'Inactive', ID: '65', Client: [TW] },
     },
@@ -173,4 +173,47 @@ test('portal-leads-cleanup: lists the wrong-client row and the duplicate; --appl
   assert.deepEqual(writes.map((w) => w.id).sort(), [rec('AnneOld'), rec('Both'), rec('Joseph')].sort());
   assert.ok(writes.every((w) => Object.keys(w.fields).join() === EX.archive && String(w.fields[EX.archive]).startsWith(PORTAL_HIDDEN)));
   assert.equal(r.marked.length, 3);
+});
+
+// 2026-12-01: "Ann Brown" still twice in Human Marketing's pipeline: an "Untracked Reply" row with no EmailBison lead id
+// and a campaign row with one, same email. Rows sharing a lead id OR a (non-inbox) email are one lead.
+test('each lead once: an "Untracked Reply" row without a lead id and a campaign row with a lead id, same email, are one lead', async () => {
+  tables[EMAILS][rec('AnnUntrack')] = hmRow({ [EF.leadName]: 'Ann Brown', [EF.leadEmail]: 'ann@brownco.test', [EF.campaign]: 'Untracked Reply', [EF.latestReplyAt]: ago(2), [EF.latestReply]: 'Newest from Ann' });
+  tables[EMAILS][rec('AnnCamp')] = hmRow({ [EF.leadName]: 'Ann Brown', [EF.leadEmail]: 'Ann@BrownCo.test', [LEAD_ID]: 98765, [EF.latestReplyAt]: ago(8), [EF.stage]: 'Booked Meeting', [XF.meetingBookedAt]: ago(7) });
+  // Another row of the same lead id (a third copy, email lost) joins through the lead id.
+  tables[EMAILS][rec('AnnNoMail')] = hmRow({ [EF.leadName]: 'Ann Brown', [EF.leadEmail]: '', [LEAD_ID]: '98765', [EF.latestReplyAt]: ago(30) });
+  const anns = allLeads((await get('/pipeline')).body).filter((l: any) => l.name === 'Ann Brown');
+  assert.equal(anns.length, 1, 'one Ann Brown');
+  assert.equal(anns[0].key, opaque(rec('AnnUntrack')), 'the newest reply is kept');
+  assert.ok(anns[0].bookedOn, 'the booking on the older campaign row still shows');
+  // portal-leads-cleanup uses the same grouping.
+  const dup = cleanupRowsFor((await clientSource(at, HM))!, HM).filter((r) => r.kind === 'duplicate' && r.keep === rec('AnnUntrack')).map((r) => r.id).sort();
+  assert.deepEqual(dup, [rec('AnnCamp'), rec('AnnNoMail')].sort());
+});
+
+test('dedupeLeads: with no email, same full name + company is one lead (both non-empty); our own inbox never joins leads', () => {
+  const r = (id: string, f: Record<string, unknown>) => ({ id, fields: f });
+  const d = dedupeLeads([
+    r('a', { [EF.leadName]: 'Ann Brown', [EF.company]: 'Brown Co', [EF.latestReplyAt]: '2026-11-20T00:00:00Z' }),
+    r('b', { [EF.leadName]: ' ann  brown', [EF.company]: 'brown co', [EF.latestReplyAt]: '2026-11-25T00:00:00Z' }),
+    r('c', { [EF.leadName]: 'Ann Brown', [EF.company]: '', [EF.latestReplyAt]: '2026-11-26T00:00:00Z' }),
+    r('d', { [EF.leadName]: 'Ann Brown', [EF.company]: 'Brown Co', [EF.leadEmail]: 'ann@other.test' }),
+    r('e', { [EF.leadName]: 'X', [EF.leadEmail]: 'me@inbox.test', [EX.inbox]: 'me@inbox.test' }),
+    r('f', { [EF.leadName]: 'Y', [EF.leadEmail]: 'me@inbox.test', [EX.inbox]: 'me@inbox.test' }),
+  ]);
+  assert.deepEqual(d.rows.map((x) => x.id).sort(), ['b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(d.ids.get('b')!.sort(), ['a', 'b']);
+});
+
+test('Home headline: the same period and numbers as the tiles (Last 30 days), never the calendar month', async () => {
+  const h = (await get('/home')).body;
+  assert.equal(h.results.email.label, 'Last 30 days');
+  assert.equal(h.verdict, 'Yes. 10 meetings booked for you in the last 30 days.');
+  tables[T.emailOverview][rec('Eao30')][EAO.booked] = 0; tables[T.emailOverview][rec('Eao30')][EAO.interested] = 17; _resetPortalCache();
+  const h2 = (await get('/home')).body;
+  assert.equal(h2.verdict, '17 interested replies in the last 30 days. Meetings come next.');
+  assert.equal(h2.results.email.now.interested, 17, 'the tile and the headline say the same number');
+  assert.equal(homeVerdict({ interested: 1, booked: 0, label: 'November so far' }, 2), '1 interested reply in November so far. Meetings come next.');
+  assert.equal(periodPhrase('This month'), 'this month');
+  assert.equal(periodPhrase('All time'), 'so far');
 });

@@ -218,12 +218,12 @@ export function CampaignCenterSection({ id, section, onDone }: { id: string; sec
             </div>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            <DoButton label="Clone" path={doPath} body={{ action: 'clone' }} disabled={ro} why="Only Alex can press this." onDone={reload}
+            <DoButton label="Clone" path={doPath} body={{ action: 'clone' }} disabled={ro} why="Only the owner can press this." onDone={reload}
               does="Creates a Draft copy of this campaign with the reusable build only (client, strategy, copy, sequence, schedule, bounce settings). Never the lead list, inboxes, EmailBison identity or results: link those before building." />
             <DoButton label="Clear saved status" path={doPath} body={{ action: 'clear-status' }} disabled={ro || d.locked || !(d.saved.processing || d.saved.message || d.saved.error)} why={d.locked ? 'A step is running.' : 'Nothing saved to clear.'} onDone={reload}
               does="Clears Processing Status, Workflow Message and Workflow Error on this campaign. Engine fields are not changed and nothing is stopped." />
-            {DELETE_IN_HQ && <DoButton label="Delete" tone="danger" typed="DELETE" path={doPath} body={{ action: 'delete' }} disabled={ro || d.locked} why={d.locked ? 'A step is running.' : 'Only Alex can press this.'} onDone={() => go('campaigns')}
-              does="Sends Delete to the Airtable automation (Bison Action = Delete): it deletes the EmailBison campaign first when there is one, then this Airtable record. This cannot be undone." />}
+            {DELETE_IN_HQ && <DoButton label="Delete" tone="danger" typed="DELETE" path={doPath} body={{ action: 'delete' }} disabled={ro || d.locked} why={d.locked ? 'A step is running.' : 'Only the owner can press this.'} onDone={() => go('campaigns')}
+              does="Sends Delete to the automation (Bison Action = Delete): it deletes the EmailBison campaign first when there is one, then this record. This cannot be undone." />}
           </div>
         </Card>
       </>}
@@ -355,13 +355,13 @@ function ReviewCopy({ d, path, doPath, onDone }: { d: CampaignFieldsP; path: str
       })}
       <div className="flex flex-col gap-3 rounded-2xl border border-accent/25 bg-accent-soft p-4 sm:flex-row sm:items-center sm:justify-between">
         <div><div className="font-semibold text-fg">Ready for client review?</div><div className="text-sm text-fg-2">Moves the campaign to Client Review: the client approves it in the portal (it approves by itself after 48 weekday hours unless they answer).</div></div>
-        <DoButton label="Send for client approval" tone="primary" path={doPath} body={{ action: 'send-review' }} disabled={!d.canAct} why="Only Alex can press this." onDone={onDone}
+        <DoButton label="Send for client approval" tone="primary" path={doPath} body={{ action: 'send-review' }} disabled={!d.canAct} why="Only the owner can press this." onDone={onDone}
           does="Moves the campaign to Client Review (the client approves it in the portal). It approves by itself after 48 weekday hours unless the client answers." />
       </div>
       <div className="rounded-2xl border border-warn/30 bg-warn-soft p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div><div className="font-semibold text-fg">Client approval exception</div><div className="mt-1 text-sm text-fg-2">Only when the agreement does not need client approval: records "Approved by Dulcy" and prepares the sequence without Client Review.</div></div>
-          <DoButton label="Skip client approval" path={doPath} body={{ action: 'approve-prepare', exception: true }} disabled={!d.canAct || !skipOk} why={!d.canAct ? 'Only Alex can press this.' : 'Tick the box first.'} onDone={onDone}
+          <DoButton label="Skip client approval" path={doPath} body={{ action: 'approve-prepare', exception: true }} disabled={!d.canAct || !skipOk} why={!d.canAct ? 'Only the owner can press this.' : 'Tick the box first.'} onDone={onDone}
             ack="Client approval is not required by this client's agreement." does="Records Approved by Dulcy (exception) and copies the review copy into the sequence (Version 1 of each email); Workflow Stage becomes Approved. Dulcy's own campaigns (not Dulcy Free Campaigns): the engine then presses Generate spintax for you right away (split tests written as Variant 1, Variant 2 in the copy above are refreshed into the sequence first), and after the spintax picks the inboxes, builds and launches by itself (only when every launch check passes). Other workspaces: press Generate spintax yourself on the Sequence tab." />
         </div>
         <label className="mt-3 flex items-start gap-2 rounded-xl border border-warn/20 bg-surface p-3 text-sm font-medium text-fg">
@@ -404,11 +404,11 @@ function SequenceEditor({ d, path, doPath, onDone }: { d: CampaignFieldsP; path:
       </div>
       {d.saved.spintax && <div className="rounded-xl bg-info-soft px-3 py-2 text-sm text-info">Spintax is being generated (status {d.status || 'unknown'}).</div>}
       <div className="flex flex-wrap gap-2">
-        {retry && <DoButton label="Retry prepare sequence" tone="primary" path={doPath} body={{ action: 'retry-prepare' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
+        {retry && <DoButton label="Retry prepare sequence" tone="primary" path={doPath} body={{ action: 'retry-prepare' }} disabled={ro} why="Only the owner can press this." onDone={onDone}
           does="The step the engine does by itself after the client approves: the approved review copy into the sequence (every variant), Client approved recorded, then the spintax requested (Workflow Stage = Spintax in Progress). Uses AI credits in the spintax automation." />}
-        <DoButton label="Refresh from approved copy" path={doPath} body={{ action: 'refresh-sequence' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
+        <DoButton label="Refresh from approved copy" path={doPath} body={{ action: 'refresh-sequence' }} disabled={ro} why="Only the owner can press this." onDone={onDone}
           does="Reads the review copy's Variant 1 / Variant 2 labels and writes each variant into the sequence fields (and the variant counts). Variants above the detected ones stay unchanged." />
-        <DoButton label="Generate + validate spintax" tone={retry ? 'quiet' : 'primary'} path={doPath} body={{ action: 'spintax' }} disabled={ro} why="Only Alex can press this." onDone={onDone}
+        <DoButton label="Generate + validate spintax" tone={retry ? 'quiet' : 'primary'} path={doPath} body={{ action: 'spintax' }} disabled={ro} why="Only the owner can press this." onDone={onDone}
           does="Sends this final sequence to the spintax generation and validation automation (create_spintax + the automation request; Workflow Stage = Spintax in Progress). Uses AI credits in that automation." />
       </div>
       {Array.from({ length: steps }, (_, i) => i + 1).map((st) => {
@@ -457,7 +457,7 @@ function SequenceEditor({ d, path, doPath, onDone }: { d: CampaignFieldsP; path:
                       <div className="mb-3 flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold text-fg">Variant {name}</span>
                         {v === 1 ? <span className="text-xs font-medium text-good">Primary approved version</span>
-                          : v === count && filled(st, v) && <DoButton label={`Delete ${name}`} tone="danger" path={doPath} body={{ action: 'delete-variant', step: st, variant: v }} disabled={ro} why="Only Alex can press this." onDone={onDone} does="Clears this variant's saved subject and email copy." />}
+                          : v === count && filled(st, v) && <DoButton label={`Delete ${name}`} tone="danger" path={doPath} body={{ action: 'delete-variant', step: st, variant: v }} disabled={ro} why="Only the owner can press this." onDone={onDone} does="Clears this variant's saved subject and email copy." />}
                       </div>
                       {d.defs[sk] && (
                         <label className="block"><span className={edLabel}>Subject line</span>
@@ -628,7 +628,7 @@ function TopUpList({ d, doPath, onDone }: { d: CampaignFieldsP; doPath: string; 
       {t.list && <div className="mt-2 text-sm text-fg-2">Linked: <button onClick={() => go(`campaigns/list/${t.list!.id}`)} className="font-semibold text-accent-ink hover:underline max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">{t.list.name}</button> · {t.list.stage || 'no stage'}{t.list.qa ? ` · QA ${t.list.qa}` : ''} · {num(t.list.leads)} leads</div>}
       {t.status && <div className="mt-1 text-sm text-fg-2">Last top-up: {t.status} · {num(t.added)} added · {num(t.skipped)} skipped · {num(t.failed)} failed{t.lastRun ? ` · ${slashTime(t.lastRun)}` : ''}{t.message ? ` · ${t.message}` : ''}</div>}
       <div className="mt-3">
-        <DoButton label="Top up · Create lead list" tone="primary" path={doPath} body={{ action: 'create-topup' }} disabled={!d.canAct} why="Only Alex can press this." onDone={onDone}
+        <DoButton label="Top up · Create lead list" tone="primary" path={doPath} body={{ action: 'create-topup' }} disabled={!d.canAct} why="Only the owner can press this." onDone={onDone}
           ack={t.ruleMet ? undefined : `This campaign has not met the top-up rule (interested ${t.interestedRate ?? 0}% of replies, the rule is 15%+). I want to proceed anyway.`}
           does="Creates the top-up lead list (Source & ICP, nothing runs or spends yet) and links it as this campaign's Top-up Lead List. An unfinished top-up for this campaign is reused instead." />
       </div>
@@ -651,7 +651,7 @@ export function NewCampaignByHand({ clients, client, onClose }: { clients: { key
   return (
     <Sheet label="New campaign (by hand)" onClose={onClose}>
       <h2 className="text-[20px] font-bold tracking-tight text-fg">New campaign by hand</h2>
-      <p className="mt-2 text-sm text-fg-2">Creates a Draft campaign (Strategy Draft) and, if you want, its lead list, as the Airtable Campaign Center does. Nothing runs or spends: Generate filters on the list is the next press.</p>
+      <p className="mt-2 text-sm text-fg-2">Creates a Draft campaign (Strategy Draft) and, if you want, its lead list, as the Campaign Center does. Nothing runs or spends: Generate filters on the list is the next press.</p>
       <div className="mt-4 space-y-3">
         <label className="block"><span className={lab}>Client</span><select value={c} onChange={(e) => setC(e.target.value)} className={input}><option value="">Pick an active client…</option>{clients.map((x) => <option key={x.key} value={x.key}>{x.name}</option>)}</select></label>
         <label className="block"><span className={lab}>Campaign name</span><input value={title} onChange={(e) => setTitle(e.target.value)} className={input} placeholder="Roofers Oklahoma" /><span className="mt-1 block text-xs text-muted">Saved as: [{name || 'Client'}] {title || '…'}</span></label>
@@ -685,7 +685,7 @@ export function ListCenterSection({ id, tab, onDone }: { id: string; tab: ListTa
   if (!d) return loadingBox;
   const path = `/campaigns/lists/${id}/edit`; const doPath = `/campaigns/lists/${id}/do`;
   const ro = !d.canAct || d.locked;
-  const why = d.locked ? 'A step is running on this list.' : 'Only Alex can press this.';
+  const why = d.locked ? 'A step is running on this list.' : 'Only the owner can press this.';
   return (
     <div className="mt-3 space-y-3">
       {tab === 'overview' && <>
@@ -696,7 +696,7 @@ export function ListCenterSection({ id, tab, onDone }: { id: string; tab: ListTa
           {d.bisonListId && <p className="mt-2 text-sm text-muted">EmailBison list {d.bisonListId}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
             <DoButton label="Delete lead list" tone="danger" typed="DELETE" path={doPath} body={{ action: 'delete' }} disabled={ro || d.locked} why={why} onDone={() => go('campaigns/lists')}
-              does="Removes this lead list from the Airtable Lead Lists table, the same as the Lead List Center's Delete. External lists, campaigns and files are not deleted. This cannot be undone." />
+              does="Removes this lead list from the Lead Lists table, the same as the Lead List Center's Delete. External lists, campaigns and files are not deleted. This cannot be undone." />
           </div>
           {(d.saved.processing || d.saved.message || d.saved.error) && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -728,7 +728,7 @@ export function ListCenterSection({ id, tab, onDone }: { id: string; tab: ListTa
         {d.linked[0] && <div className="px-1"><DoButton label="Use campaign thesis as targeting sentence" path={doPath} body={{ action: 'use-thesis' }} disabled={ro} why={why} onDone={reload} does="Copies the linked campaign's thesis into the targeting sentence (replacing it). Review it, then Generate filters." /></div>}
         {/* Round 7: the readable rows are above (Company filters); the exact JSON is behind a toggle. */}
         <div className="px-1"><JsonToggle label={d.canAct ? 'Edit filters (JSON)' : 'Show filters (JSON)'}>
-          <FieldGroup title="DiscoLike search plan" keys={['filters']} d={d} path={path} onSaved={reload} note="The exact filters JSON Generate filters wrote (every key the Airtable editor sets: industries, countries, states, employee range, keywords, lookalikes, tech, social, language). Up to 20 homepage keywords each side." />
+          <FieldGroup title="DiscoLike search plan" keys={['filters']} d={d} path={path} onSaved={reload} note="The exact filters JSON Generate filters wrote (every key the editor sets: industries, countries, states, employee range, keywords, lookalikes, tech, social, language). Up to 20 homepage keywords each side." />
         </JsonToggle></div>
       </>}
       {tab === 'companies' && <>
@@ -783,7 +783,7 @@ function ManualQa({ d, doPath, onDone }: { d: ListFieldsP; doPath: string; onDon
         <label className="block min-w-0 flex-1"><span className={lab}>QA status (manual approval)</span>
           <select value={pick} disabled={!d.canAct} onChange={(e) => setPick(e.target.value)} className={input}><option value="">Not set</option>{['Not Checked', 'Passed', 'Needs Review', 'Failed'].map((x) => <option key={x}>{x}</option>)}</select>
         </label>
-        <DoButton label="Save QA status" tone="primary" path={doPath} body={{ action: 'manual-qa', status: pick }} disabled={!d.canAct || (pick === d.qa.status && pick !== 'Passed')} why="Only Alex can press this." onDone={onDone}
+        <DoButton label="Save QA status" tone="primary" path={doPath} body={{ action: 'manual-qa', status: pick }} disabled={!d.canAct || (pick === d.qa.status && pick !== 'Passed')} why="Only the owner can press this." onDone={onDone}
           does={pick === 'Passed' ? 'Manual QA approval: the list must have reached QA and its workflow finished. Passed moves the list to Ready (an uploaded list stays Uploaded).' : 'Saves the QA status. Withdrawing approval moves a Ready list back to QA.'} />
       </div>
     </Card>

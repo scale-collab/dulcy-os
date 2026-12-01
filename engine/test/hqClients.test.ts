@@ -37,7 +37,7 @@ test('deal types: retainer, pay per call, both; source order P/L sheet > contrac
   const sheet = dealFor({ key: 'twentywestmedia', sheetLines: [{ label: 'Monthly', monthly: 1700, perCall: 0 }], airtableFee: 2500 });
   assert.deepEqual([sheet.retainer, sheet.source], [1700, 'Dulcy Media P/L sheet'], 'the live sheet wins');
   const other = dealFor({ key: 'someoneelse', airtableFee: 900 });
-  assert.deepEqual([other.type, other.retainer, other.source], ['retainer', 900, 'Airtable (Monthly Fee, Billing Rate)']);
+  assert.deepEqual([other.type, other.retainer, other.source], ['retainer', 900, 'client record (Monthly Fee, Billing Rate)']);
   assert.equal(dealFor({ key: 'nobody' }).type, 'unknown');
   // MRR with today's five active clients (contract terms on file): about $7.7K, not $6,900.
   const mrr = ['twentywestmedia', 'themarketingcartel', 'humanmarketing', 'brilliantjewelersmjjinc', 'globalmediagroupltd'].map((k) => dealFor({ key: k }).retainer).reduce((a, b) => a + b, 0);
@@ -134,7 +134,7 @@ test('KPI: the client field, then the onboarding answer, then internal; first nu
   assert.equal(kpiNumber(['10–20 qualified appointments per month']), 10);
   assert.equal(kpiNumber('abc'), null);
   assert.deepEqual(kpiOf([{ id: 'a', fields: { 'Calls Booked KPI (from Onboarding)': ['15'], 'Calls Booked KPI (Internal)': 8 } }]), { kpi: 15, source: 'onboarding form' });
-  assert.deepEqual(kpiOf([{ id: 'a', fields: { 'Calls Booked KPI (Client)': 40, 'Calls Booked KPI (from Onboarding)': ['15'] } }]), { kpi: 40, source: 'client KPI (Airtable)' });
+  assert.deepEqual(kpiOf([{ id: 'a', fields: { 'Calls Booked KPI (Client)': 40, 'Calls Booked KPI (from Onboarding)': ['15'] } }]), { kpi: 40, source: 'client KPI (client record)' });
   assert.deepEqual(kpiOf([{ id: 'a', fields: {} }]), { kpi: null, source: 'UNKNOWN' });
 });
 
@@ -178,8 +178,8 @@ test('call feedback and onboarding: per client; secrets never; members miss the 
   const f = feedbackFor(rows, ['66']);
   assert.deepEqual([f.calls, f.qualified, f.unqualified, f.noShow, f.rated, f.avgStars, f.recent[0].status], [2, 1, 1, 0, 2, 3.5, 'Unqualified']);
   const fields = { fld1AjmO7gSRAZTnw: 'Jewelry', fldKCtXxGgpSdXb2D: '$90k', fld30MCMI88q4c3VE: 'pw', fldRvFwsA7NtTwG1e: 'totp', fldVSYmIVrxbJrEIo: 'ci' };
-  assert.deepEqual(onboardingOut(fields, true), [{ label: 'What they sell', text: 'Jewelry' }, { label: 'Their monthly revenue now', text: '$90k' }]);
-  assert.deepEqual(onboardingOut(fields, false), [{ label: 'What they sell', text: 'Jewelry' }]);
+  assert.deepEqual(onboardingOut(fields, true), [{ label: 'What they sell', question: 'What do they sell?', section: 'Their business', text: 'Jewelry' }, { label: 'Their monthly revenue now', question: 'What is their monthly revenue now?', section: 'Money', text: '$90k' }]);
+  assert.deepEqual(onboardingOut(fields, false), [{ label: 'What they sell', question: 'What do they sell?', section: 'Their business', text: 'Jewelry' }]);
   assert.deepEqual(onboardingOut(null, true), []);
 });
 
@@ -197,12 +197,18 @@ const at = {
 };
 const sheetCalls: string[] = [];
 const sheets = { async tab(id: string, tab: string) { sheetCalls.push(`${id}/${tab}`); return SHEET; } };
+// Dates are relative to the day the test runs (2026-12-01: a fixed '2026-11-01' stopped being "this month" at the
+// month rollover and the fake answered this month's P/L with last month's number). This month starts on the 1st in
+// New York time, as finance.ts readXeroMoney does; invoices are due 30 days ahead (coming up) and 30 days ago (late).
+const etToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+const etMonthStart = () => `${etToday().slice(0, 8)}01`;
+const ymdIn = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 const xero = {
   async get(path: string, params: Record<string, string | number> = {}) {
-    if (path === 'Reports/ProfitAndLoss') return { Reports: [{ Rows: [{ RowType: 'Section', Title: 'Income', Rows: [{ RowType: 'SummaryRow', Cells: [{ Value: 'Total' }, { Value: String(params.fromDate) === '2026-11-01' ? '7100' : '6900' }] }] }, { RowType: 'Section', Title: 'Operating Expenses', Rows: [{ RowType: 'SummaryRow', Cells: [{ Value: 'Total' }, { Value: '3100' }] }] }] }] };
+    if (path === 'Reports/ProfitAndLoss') return { Reports: [{ Rows: [{ RowType: 'Section', Title: 'Income', Rows: [{ RowType: 'SummaryRow', Cells: [{ Value: 'Total' }, { Value: String(params.fromDate) === etMonthStart() ? '7100' : '6900' }] }] }, { RowType: 'Section', Title: 'Operating Expenses', Rows: [{ RowType: 'SummaryRow', Cells: [{ Value: 'Total' }, { Value: '3100' }] }] }] }] };
     throw new Error(`unexpected ${path}`);
   },
-  async pages() { return [{ Type: 'ACCREC', Contact: { Name: 'Acme Co LLC' }, AmountDue: 1500, DueDateString: '2026-12-01T00:00:00' }, { Type: 'ACCREC', Contact: { Name: 'Acme Co' }, AmountDue: 500, DueDateString: '2026-11-01T00:00:00' }, { Type: 'ACCPAY', Contact: { Name: 'Tool' }, AmountDue: 99 }]; },
+  async pages() { return [{ Type: 'ACCREC', Contact: { Name: 'Acme Co LLC' }, AmountDue: 1500, DueDateString: `${ymdIn(30)}T00:00:00` }, { Type: 'ACCREC', Contact: { Name: 'Acme Co' }, AmountDue: 500, DueDateString: `${ymdIn(-30)}T00:00:00` }, { Type: 'ACCPAY', Contact: { Name: 'Tool' }, AmountDue: 99 }]; },
 };
 function cfg(): Config { return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST: 'hq.test.local' } as NodeJS.ProcessEnv), airtableApiKey: undefined }; }
 function call(method: string, p: string, cookie?: string, extra: Record<string, string> = {}): Promise<{ status: number; body: any; text: string; headers: http.IncomingHttpHeaders }> {

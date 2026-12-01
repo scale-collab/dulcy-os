@@ -113,7 +113,7 @@ export const Plan = z.object({
   objections_to_preempt: z.array(z.string()).describe('Recurring objections from the replies to answer earlier in the sequence'),
   lead_goal: z.number().int().describe('What THIS market can give in final (verified) leads, only when the industry guide, the TAM history below or a very targeted list (past interested leads, a narrow niche) says it is small, e.g. 2500 for vocational schools. 0 when not known. The engine aims for 2 weeks of sending and caps it at this (Alex 2026-11-30, RULES.md "Campaign list goals"); never a fixed number, never a minimum.'),
   goal_why: z.string().optional().describe('With lead_goal: a few words on why the market is that size, e.g. "vocational schools: a 2K-3K market", "past interested leads only". Empty when lead_goal is 0.'),
-  questions_for_alex: z.array(z.string()).describe('Only what blocks the plan. Name exactly what is missing and where you looked (e.g. "A result for manufacturers: none in the client file or the Airtable offer"); never a vague "it is not in the client file"'),
+  questions_for_alex: z.array(z.string()).describe('Only what blocks the plan. Name exactly what is missing and where you looked (e.g. "A result for manufacturers: none in the client file or the offer on the client record"); never a vague "it is not in the client file"'),
   exclude_mail_systems: z.array(z.enum(SEG_PROVIDERS)).optional().describe('Only when Alex\'s brief or changes ask to leave out leads on some mail systems (e.g. "exclude custom mail servers" → ["Custom Mail Server"]; "no Mimecast" → ["Mimecast"]); the Lead List gets SEG Rule = Exclude Selected with these SEG Providers. Otherwise leave it empty.'),
   // Approval 1 (Alex 2026-11-30, round 3: "what did we learn" instead of the wordy "where we're going").
   // The campaign thesis (Alex 2026-11-30: "your plan tells me nothing"): a short go-to-market case, plain words.
@@ -369,7 +369,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
     ...(fromAlex ? [fromAlex] : []),
     ...(siblings.length ? [`Other campaign plans for this client in progress right now (their companies are kept out of this list automatically): ${siblings.map((p) => p.name || `plan #${p.id} (not planned yet)`).join('; ')}. Give this campaign its own name and a different audience or angle, unless Alex's brief says otherwise.`] : []),
     `Recommended move (Alex's SOP, computed): ${rec.move}. ${rec.why}`,
-    `Offer (Airtable):\n${offer || 'UNKNOWN'}`,
+    `Offer (client record):\n${offer || 'UNKNOWN'}`,
     `Last approved campaign's offer: ${lastOffer || 'none'}`,
     `Proof in past approved copy (claims with their sources):\n${proofs.map((p) => `- ${p.text} (${p.source})`).join('\n') || 'none'}`,
     `List goal: ${sizing ? `2 weeks of sending = ${sizing.inboxes} inboxes x ${sizing.perDay}/day x ${TWO_WEEK_DAYS} days / ${sizing.steps} steps / ${sizing.campaigns} campaigns = ~${(twoWeeks ?? 0).toLocaleString('en-US')} leads per campaign (the ideal).` : 'the client\'s inboxes could not be read (2-week math UNKNOWN).'} ${leadMax ? 'This client is LEAD-MAXING (Alex): on its proven offer the engine builds as many as the market gives; a new offer is never maxed.' : ''} Set lead_goal only when the market is smaller (see the list goal rules).`,
@@ -386,7 +386,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
     run: async (): Promise<PlanT> => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md'),
         // The experts Alex follows (Nick Abraham, Mitchell Keller): offers and what replies, from the repo knowledge.
         k('skills/forge-offers/references/offer-strategy.md').slice(0, 20_000), k('skills/forge-offers/references/offer-design-nick-abraham.md').slice(0, 15_000), k('skills/scribe-cold-email-copywriter/references/creator-learnings.md').slice(0, 12_000)].join('\n\n---\n\n')],
-      [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer.', docs ? `# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}` : '',
+      [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the offer on the client record.', docs ? `# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}` : '',
         site ? `# The client's own website, read just now (client facts; cite the page as the source)\n${site}` : `# The client's website: ${siteUrl ? `could not be read (${siteUrl})` : 'no website on file (AI replier settings → Company website)'}`].filter(Boolean).join('\n\n'), user, 'high'),
     dryRunResult: () => ({}) as PlanT,
   });

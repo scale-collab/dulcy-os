@@ -247,10 +247,11 @@ test('decisions: piles, approve a reply (Emails first, then the decision), rejec
   const list = await call('GET', '/hq/api/decisions', { cookie });
   assert.equal(list.status, 200);
   assert.deepEqual(Object.fromEntries(Object.entries(list.body.piles).map(([k, v]) => [k, (v as any[]).map((x) => x.id)])), {
-    Replies: ['recREPLY000000001'], Campaigns: ['recBOUNCE00000001'], Fixes: ['recFIX00000000001'], Money: ['recMONEY000000001'], Sales: ['recCOLE0000000001'], Content: [], Orchestrator: [],
+    // 2026-12-01: reply cards are answered in the Inbox; Decisions shows one Inbox line instead of them.
+    Replies: [], Campaigns: ['recBOUNCE00000001'], Fixes: ['recFIX00000000001'], Money: ['recMONEY000000001'], Sales: ['recCOLE0000000001'], Content: [], Orchestrator: [],
   });
-  assert.deepEqual(list.body.order, ['Orchestrator', 'Campaigns', 'Replies', 'Fixes', 'Sales', 'Money', 'Content'], 'no "Other" pile');
-  assert.equal(list.body.piles.Replies[0].isReply, true);
+  assert.deepEqual(list.body.order, ['Orchestrator', 'Campaigns', 'Fixes', 'Sales', 'Money', 'Content'], 'no "Other" pile, no Replies pile');
+  assert.ok(list.body.inbox && typeof list.body.inbox.waiting === 'number', 'the Inbox line');
 
   const ok = await call('POST', '/hq/api/decisions/recREPLY000000001', { body: { verdict: 'approve' }, cookie });
   assert.equal(ok.status, 200);
@@ -276,7 +277,7 @@ test('reply cards: thread link + latest message from Details; Send edited writes
   tables[DECISIONS] = { recREPLY000000001: decision({ [DF.details]: details }), recREPLY000000002: decision({ [DF.emailsRecord]: 'recEMAIL000000002' }), recREPLY000000003: decision({ [DF.emailsRecord]: 'recEMAIL000000003' }) };
   tables[EMAILS] = { recEMAIL000000001: {}, recEMAIL000000002: {}, recEMAIL000000003: {} };
   const { cookie } = await login();
-  const card = (await call('GET', '/hq/api/decisions', { cookie })).body.piles.Replies.find((c: any) => c.id === 'recREPLY000000001');
+  const card = (await call('GET', '/hq/api/decisions?replies=1', { cookie })).body.piles.Replies.find((c: any) => c.id === 'recREPLY000000001');
   assert.equal(card.threadUrl, 'https://send.dulcy.io/inbox?reply_uuid=abc');
   assert.equal(card.latestMessage, 'Can you do Tuesday?\nThanks');
   assert.equal(card.canEdit, true);
@@ -336,7 +337,7 @@ test('placeholder guard: a reply with "[link]" or "{{first_name}}" cannot be app
   };
   tables[EMAILS] = { recEMAIL000000001: { [RA.draft]: 'Hi Jane, here it is: [video link for Artisan Luxe Beauty]' }, recEMAIL000000002: { [RA.draft]: 'Hi Jane,\n\nTue 2pm?' } };
   const { cookie } = await login();
-  const cards = (await call('GET', '/hq/api/decisions', { cookie })).body.piles;
+  const cards = (await call('GET', '/hq/api/decisions?replies=1', { cookie })).body.piles;
   assert.deepEqual(cards.Replies.find((c: any) => c.id === 'recREPLY000000001').placeholders, ['[video link for Artisan Luxe Beauty]']);
   assert.deepEqual(cards.Replies.find((c: any) => c.id === 'recREPLY000000002').placeholders, []);
 
@@ -419,7 +420,7 @@ test('Fix it: an agent suggestion becomes one task on that agent\'s list; twice 
   assert.equal((await call('POST', '/hq/api/fix-it', { body: { agent: 'Riley', title: '  ' }, cookie })).status, 400);
   await upsertUser(db, 'josh@dulcy.io', 'member', 'josh long password 1', 'Josh');
   const josh = (await login('josh@dulcy.io', 'josh long password 1')).cookie;
-  assert.equal((await call('POST', '/hq/api/fix-it', { body: { agent: 'Ledger', title: 'Check the invoice' }, cookie: josh })).status, 400, 'Ledger is owner-only');
+  assert.equal((await call('POST', '/hq/api/fix-it', { body: { agent: 'Ledger', title: 'Check the invoice' }, cookie: josh })).status, 403, 'Ledger is owner-only');
   assert.equal((await call('POST', '/hq/api/fix-it', { body: { agent: 'Atlas', title: 'Top up the list' }, cookie: josh })).status, 200);
 });
 
@@ -494,7 +495,7 @@ test('agent mapping: job kinds → agents, agents → piles', () => {
   assert.equal(pileFor('Sienna'), 'Content');
   for (const a of ['Ada', '', 'Someone']) assert.equal(pileFor(a), 'Orchestrator', 'no "Other" pile: Ada routes the rest');
   assert.deepEqual(pilesFor(true), ['Orchestrator', 'Campaigns', 'Replies', 'Fixes', 'Sales', 'Money', 'Content']);
-  assert.deepEqual(pilesFor(false), ['Orchestrator', 'Campaigns', 'Replies', 'Fixes', 'Sales'], 'money and content are owner-only');
+  assert.deepEqual(pilesFor(false), ['Orchestrator', 'Replies'], 'a member: Ada and Echo only (2026-12-01)');
 });
 
 test('team check: failed > waiting > ran fine > no runs', () => {
@@ -575,7 +576,7 @@ test('chat: read-only tool, sources saved, history per agent', { skip }, async (
   const r = await call('POST', '/hq/api/chat', { body: { message: 'What is waiting on me?' }, cookie });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.reply.author, 'Ada', 'Ada by default');
-  assert.deepEqual(r.body.reply.sources, ['Airtable Decisions']);
+  assert.deepEqual(r.body.reply.sources, ['Decisions']);
   assert.ok(modelCalls[0].tools.includes('ask_agent'), 'Ada can ask other agents');
   // Safe writes (2026-11-30): only the routine internal ones (chatWrites.ts); nothing that sends, creates or deletes.
   assert.ok(!modelCalls[0].tools.filter((t) => !WRITE_TOOL_NAMES.includes(t)).some((t) => /send|update|create|write|delete/.test(t)), 'no write tools beyond the safe ones');
@@ -762,8 +763,8 @@ test('clients API: active by default, the Twenty West pair counted once, health 
   assert.equal(twm.results.sent, 71893, 'the stale old workspace row (stopped syncing) counts as nothing sent');
   assert.deepEqual([twm.dealType, twm.type], ['retainer', 'Paying Client']);
   assert.equal(twm.money.fee, 2995, 'Twenty West: $1,500 + $1,495 assets (contract on file), not $2,500 from the inactive record');
-  assert.equal(twm.money.invoicesSource, 'Airtable (Xero sync): open invoices, coming up', 'not "owes"');
-  assert.match(twm.money.feeNote, /Airtable Monthly Fee says \$2,500; the deal is \$2,995\/mo/);
+  assert.equal(twm.money.invoicesSource, 'Xero sync: open invoices, coming up', 'not "owes"');
+  assert.match(twm.money.feeNote, /The client record's Monthly Fee says \$2,500; the deal is \$2,995\/mo/);
   assert.equal(r.body.summary.mrr, 2995 + 2000, 'MRR = Twenty West + MJJ (from the signed agreement)');
   const mjj = r.body.clients.find((c: any) => /MJJ/.test(c.name));
   assert.equal(mjj.waitingApproval, 1, 'matched by Bison workspace id');
@@ -1016,14 +1017,17 @@ test("needs = today's to-do (Batch 4b): ONE decisions line, campaigns to start, 
   const now = Date.parse('2026-11-25T15:00:00.000Z');
   const items = aggregateNeeds({ owner: true, decisions, issues, signups: 1, asks, tasks, failed, now });
   assert.deepEqual(items.map((i) => i.key), [
-    'decisions', 'campaigns', 'ask:2', 'money', 'issue:recISSUE000000001', 'checkin:failed:Ledger', 'checkin:failed:Riley',
+    'decisions', 'inbox', 'campaigns', 'ask:2', 'money', 'issue:recISSUE000000001', 'checkin:failed:Ledger', 'checkin:failed:Riley',
     'checkin:late:Ledger', 'checkin:late:Echo', 'checkin:late:Riley', 'ask:1', 'ask:5', 'ask:6', 'signups',
   ], "Ada's order: importance, then Do now, then money / client-facing, then the oldest");
   const d = items[0];
-  assert.deepEqual([d.agent, d.title, d.count, d.group, d.action], ['Ada', '108 decisions waiting (oldest 10 h old)', 108, 'now', { label: 'Open Decisions', href: 'decisions/Replies' }],
-    'ONE line for every pile (never per decision or pile); the manual fix is on its issue card; money is on the Ledger item');
-  assert.equal(d.todo, 'Open Decisions and clear them, replies first.');
-  assert.match(d.why, /^105 prospects are waiting on an answer/);
+  // 2026-12-01: reply cards are the Inbox line, not decisions.
+  assert.deepEqual([d.agent, d.title, d.count, d.group, d.action], ['Ada', '3 decisions waiting (oldest 10 h old)', 3, 'now', { label: 'Open Decisions', href: 'decisions' }],
+    'ONE line for every other pile (never per decision or pile); the manual fix is on its issue card; money is on the Ledger item');
+  assert.equal(d.todo, 'Open Decisions and clear them.');
+  assert.match(d.why, /^Only you can decide these/);
+  const inboxLine = items.find((i) => i.key === 'inbox')!;
+  assert.deepEqual([inboxLine.agent, inboxLine.title, inboxLine.count, inboxLine.action], ['Echo', '105 replies waiting in the Inbox (oldest waiting 9 h)', 105, { label: 'Open Inbox', href: 'inbox' }]);
   const c = items.find((i) => i.key === 'campaigns')!;
   assert.deepEqual([c.agent, c.title, c.count, c.group, c.clientFacing], ['Atlas', 'Check with Atlas: 2 campaigns past 60% have no next campaign', 2, 'now', true]);
   assert.match(c.todo!, /GMG and Twenty West/);
@@ -1061,8 +1065,9 @@ test("needs: a member (Josh) gets their own to-do: their decisions, their asks, 
   ];
   const failed = [{ agent: 'Echo', fails: [{ kind: 'sean.reply', at: '2026-11-25T12:00:00.000Z', error: 'Model timed out.' }] }, { agent: 'Ledger', fails: [{ kind: 'ledger.check', at: '2026-11-25T12:00:00.000Z', error: 'x' }] }];
   const items = aggregateNeeds({ owner: false, decisions, issues, signups: 3, asks, tasks, failed, now: Date.parse('2026-11-25T15:00:00.000Z') });
-  assert.deepEqual(items.map((i) => i.key), ['decisions', 'checkin:failed:Echo', 'checkin:late:Echo', 'ask:2']);
-  assert.equal(items[0].count, 1, 'only the pile Josh can act on');
+  // 2026-12-01: Josh's to-do is his Inbox line and his asks: no agent check-ins, no other piles.
+  assert.deepEqual(items.map((i) => i.key), ['inbox', 'ask:2']);
+  assert.equal(items[0].count, 1, 'only the replies Josh answers');
   assert.ok(!JSON.stringify(items).match(/Ledger|Sienna|Money|money decision|Key expired|sign-up/), 'nothing owner-only in a member to-do');
 });
 
@@ -1085,12 +1090,11 @@ test('needs API: owner and member views, Riley issues from System Issues, Today 
   const r = await call('GET', '/hq/api/needs', { cookie });
   assert.equal(r.status, 200);
   const keys = r.body.items.map((i: any) => i.key);
-  assert.deepEqual(keys, ['decisions', 'ask:2', 'money', 'issue:recISSUE000000001', 'ask:1', 'signups']);
-  assert.match(r.body.items[0].title, /^2 decisions waiting/);
-  assert.equal(r.body.items[0].todo, 'Open Decisions and clear them, replies first.');
+  // 2026-12-01: reply cards are not decisions any more; the Inbox line counts what the Inbox shows (none here).
+  assert.deepEqual(keys, ['ask:2', 'money', 'issue:recISSUE000000001', 'ask:1', 'signups']);
   assert.equal(r.body.items.find((i: any) => i.key === 'ask:1').action.href, 'clients', 'stored as a relative HQ route');
   assert.equal(r.body.items.find((i: any) => i.key === 'ask:1').agent, 'Atlas');
-  assert.deepEqual(r.body.counts, { total: 6, now: 4, later: 2 });
+  assert.deepEqual(r.body.counts, { total: 5, now: 3, later: 2 });
   assert.deepEqual(r.body.errors, []);
   const t = await call('GET', '/hq/api/today', { cookie });
   assert.equal(t.body.needs.top.length, 5);
@@ -1098,14 +1102,15 @@ test('needs API: owner and member views, Riley issues from System Issues, Today 
   assert.ok(t.body.week && t.body.week.thisWeek && t.body.week.lastWeek, 'the weekly scorecard');
   assert.equal(t.body.campaigns.groups.length, 4, 'campaigns grouped by how they are doing');
   assert.ok(t.body.team.every((x: any) => !/waiting on you/.test(x.line)), 'no decisions count in the team check');
-  assert.equal(t.body.needs.top[0].key, 'decisions');
-  assert.equal(t.body.needs.counts.total, 6);
+  assert.equal(t.body.needs.top[0].key, 'ask:2');
+  assert.equal(t.body.needs.counts.total, 5);
   assert.equal(t.body.tasks, undefined, 'Today no longer reads the Airtable to-do');
 
   await upsertUser(db, 'josh@dulcy.io', 'member', 'josh long password 1', 'Josh');
   const j = await login('josh@dulcy.io', 'josh long password 1');
   const mr = await call('GET', '/hq/api/needs', { cookie: j.cookie });
-  assert.deepEqual(mr.body.items.map((i: any) => i.key), ['decisions', 'ask:2']);
+  // 2026-12-01: reply cards are the Inbox line (none in the Inbox here), never a decisions line for a member.
+  assert.deepEqual(mr.body.items.map((i: any) => i.key), ['ask:2']);
   assert.ok(!JSON.stringify(mr.body).includes('Xero'), 'nothing of the owner-only items in the answer');
   assert.ok(!JSON.stringify(mr.body).includes('Ledger'), 'no Ledger in a member answer');
   assert.equal((await call('POST', '/hq/api/asks/1/done', { body: {}, cookie: j.cookie })).status, 404, "a member cannot touch the owner's ask");
@@ -1292,22 +1297,21 @@ test('inbox round: thread timeline (Email 1 from the campaign copy), replier mod
 
 test('inbox round: old drafts with a link (read only) and Have Echo redo it (task + job, nothing sent)', { skip }, async () => {
   inboxTables();
-  // A reply someone already answered by hand: listed, but not redone.
+  // A reply someone already answered by hand (in EmailBison): not a pending draft any more (2026-12-01), so not listed.
   tables[EMAILS].recEMAIL000000008 = thread({ [EF.leadName]: 'Cara', [RA.draft]: 'Pick a time: https://cal.com/x/y', [EF.lastSent]: 'Last Email Sent By Dulcy', [EF.latestReplyAt]: H(3) });
   const { cookie } = await login();
   const before = writes.length;
   const r = (await call('GET', '/hq/api/inbox/link-drafts', { cookie })).body;
-  assert.deepEqual([r.total, r.pending], [2, 3]);
+  assert.deepEqual([r.total, r.pending], [1, 2]);
   assert.deepEqual(r.rows.map((x: any) => [x.id, x.kind, x.blocked ? 'blocked' : 'ok', x.links[0]]), [
-    ['recEMAIL000000002', 'followup', 'ok', 'https://calendly.com/ryan/x'], ['recEMAIL000000008', 'reply', 'blocked', 'https://cal.com/x/y'],
+    ['recEMAIL000000002', 'followup', 'ok', 'https://calendly.com/ryan/x'],
   ]);
-  assert.match(r.rows[1].blocked, /already answered/);
   assert.equal(writes.length, before, 'the report writes nothing');
   assert.equal((await call('POST', '/hq/api/inbox/redo', { body: {}, cookie })).status, 400);
   const q = await call('POST', '/hq/api/inbox/redo', { body: { ids: 'all' }, cookie });
   assert.equal(q.status, 200, JSON.stringify(q.body));
   assert.deepEqual(q.body.queued.map((x: any) => [x.id, x.dryRun]), [['recEMAIL000000002', true]]);
-  assert.deepEqual(q.body.skipped.map((x: any) => x.id), ['recEMAIL000000008']);
+  assert.deepEqual(q.body.skipped.map((x: any) => x.id), []);
   const job = (await db.query(`SELECT kind, record_id, input, dry_run FROM jobs`)).rows;
   assert.deepEqual(job, [{ kind: 'sean.followup', record_id: 'recEMAIL000000002', input: { redo: 'recEMAIL000000002' }, dry_run: true }], 'one Echo job, dry run unless live');
   const task = (await db.query(`SELECT agent, status, source_key, job_kind, link FROM hq_agent_tasks`)).rows;

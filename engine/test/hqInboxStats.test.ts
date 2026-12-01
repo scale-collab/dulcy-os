@@ -116,7 +116,7 @@ test('sendWho: auto-send, an HQ press, Slack and Airtable buttons', () => {
   assert.deepEqual(sendWho({ via: 'Airtable', requestId: 'send:rec:Approve Draft:x:y' }, { kind: 'sent', by: 'Josh', role: 'member' }), { who: 'approved', by: 'Josh' });
   assert.deepEqual(sendWho({ via: 'Airtable', requestId: 'send:rec:Send Edited Reply:x:y' }, { kind: 'edit_sent', by: 'Alex', role: 'owner' }), { who: 'person', by: 'Alex' });
   assert.deepEqual(sendWho({ via: 'Slack', requestId: 'send:rec:Approve Draft:x:y' }), { who: 'approved', by: 'Slack' });
-  assert.deepEqual(sendWho({ via: 'Airtable', requestId: 'send:rec:Send Edited Reply:x:y' }), { who: 'person', by: 'Airtable' });
+  assert.deepEqual(sendWho({ via: 'Airtable', requestId: 'send:rec:Send Edited Reply:x:y' }), { who: 'person', by: 'outside HQ' });
 });
 
 test('toConv: positive, needs an answer, booked without a date', () => {

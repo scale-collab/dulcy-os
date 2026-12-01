@@ -109,7 +109,7 @@ test('a disconnected sender stops the top-up before uploading', { skip }, async 
 test('count mismatch with Airtable stops before uploading; dry-run reports the plan only', { skip }, async () => {
   const j = await settle(cfg(), (await queue({ expectedLeads: 9 })).job.id);
   assert.equal(j.job.status, 'failed');
-  assert.match(j.job.error, /has 3 uploadable leads but Airtable expects 9/);
+  assert.match(j.job.error, /has 3 uploadable leads but the list record expects 9/);
   await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
   const d = await settle(cfg({ liveStages: [] }), (await queue({}, true)).job.id);
   assert.equal(d.job.status, 'succeeded');

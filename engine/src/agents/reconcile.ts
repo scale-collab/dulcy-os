@@ -2,8 +2,8 @@
 // lands in EmailBison; the n8n "[INBOX MANAGER] Receive Replies from EmailBison" workflow writes it to the
 // Airtable Emails table (one row per conversation: workspace + lead + campaign). When that webhook or run is
 // lost, Echo and HQ Inbox never see the reply. This job lists each workspace's recent replies from EmailBison
-// (one key + switch-workspace, like the bounce check; last 7 days, bounded pages, paced) and checks each
-// conversation has its Emails row:
+// (each with its own key, EMAILBISON_KEY_WS<ID> or Airtable's "EmailBison API"; a workspace with no own key is skipped and
+// counted, never switched to (Alex 2026-12-01); last 7 days, bounded pages, paced) and checks each conversation has its Emails row:
 //   • captured  the row exists and holds this reply (same reply id, or updated after it arrived);
 //   • missing   no row: created the way the n8n intake creates it (same fields), so Echo and the Inbox treat
 //               it normally. Interested (EmailBison's own flag) → Lead Status Interested + Pipeline New
@@ -25,7 +25,7 @@ import type { Db } from '../db/pool.js';
 import type { Stage } from '../stages/index.js';
 import type { AirtableClient } from '../providers/airtable.js';
 import { createAirtableClient } from '../providers/airtable.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { bisonForTeam, createBisonClient, loadOwnKey, skippedNoKeyLine } from '../providers/emailbison.js';
 import { createClaude } from '../providers/claude.js';
 import { PermanentError, RetryableError } from '../errors.js';
 import { EMAILS, EF, val } from './emailsFields.js';
@@ -55,7 +55,7 @@ export interface ReconcileOpts {
   graceMin?: number;
   /** At most this many rows created (and this many updated) per run; the rest next run. */
   maxWrites?: number;
-  /** Pause between EmailBison page reads (each read is a workspace switch + the read). */
+  /** Pause between EmailBison page reads. */
   paceMs?: number;
   /** Wait after a 429 before the one retry of that page. */
   backoffMs?: number;
@@ -65,6 +65,8 @@ export interface ReconcileDeps {
   at: Pick<AirtableClient, 'list' | 'create' | 'update'>;
   workspaces: () => Promise<{ id: number; name: string }[]>;
   bison: (teamId: number) => { repliesPage(page: number, folder?: string): Promise<{ rows: any[]; last: boolean }> };
+  /** Does this workspace have its own key (env or Airtable)? Those without are skipped, never switched to. Missing = all do. */
+  hasOwnKey?: (teamId: number) => Promise<boolean>;
   /** The untracked-reply filter (the n8n untracked intake's classifier, untrackedFilter.ts). Missing = untracked replies are only listed. */
   classify?: (r: any, teamId: number) => Promise<UntrackedCategory>;
   sleep?: (ms: number) => Promise<void>;
@@ -73,7 +75,7 @@ export interface ReconcileDeps {
 export interface Unmatched { teamId: number; workspace: string; replyId: number; from: string; company: string; campaignId: number | null; at: string; why: string; link: string }
 export interface ReconcileResult {
   live: boolean; workspaces: number; checked: number; conversations: number; captured: number;
-  missing: number; created: number; behind: number; updated: number; unmatched: number; skipped: number; tooNew: number; capped: number;
+  missing: number; created: number; behind: number; updated: number; unmatched: number; skipped: number; noKeySkipped: number; tooNew: number; capped: number;
   failed: string[]; unmatchedList: Unmatched[]; createdIds: string[]; message: string;
 }
 
@@ -201,9 +203,12 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
   const now = (deps.now ?? Date.now)();
   const o = { days: opts.days ?? 7, maxPages: opts.maxPages ?? 20, paceMs: opts.paceMs ?? 300, backoffMs: opts.backoffMs ?? 15_000 };
   const grace = (opts.graceMin ?? 10) * 60_000, maxWrites = opts.maxWrites ?? 50;
-  const res: ReconcileResult = { live: opts.live, workspaces: 0, checked: 0, conversations: 0, captured: 0, missing: 0, created: 0, behind: 0, updated: 0, unmatched: 0, skipped: 0, tooNew: 0, capped: 0, failed: [], unmatchedList: [], createdIds: [], message: '' };
+  const res: ReconcileResult = { live: opts.live, workspaces: 0, checked: 0, conversations: 0, captured: 0, missing: 0, created: 0, behind: 0, updated: 0, unmatched: 0, skipped: 0, noKeySkipped: 0, tooNew: 0, capped: 0, failed: [], unmatchedList: [], createdIds: [], message: '' };
 
-  const teams = (await deps.workspaces()).filter((t) => !opts.onlyTeamId || t.id === opts.onlyTeamId);
+  const listed = (await deps.workspaces()).filter((t) => !opts.onlyTeamId || t.id === opts.onlyTeamId);
+  // Only workspaces with their own key are read (2026-12-01: the engine never switches workspaces); the rest are counted.
+  const teams: typeof listed = [];
+  for (const t of listed) if (!deps.hasOwnKey || await deps.hasOwnKey(t.id)) teams.push(t); else res.noKeySkipped++;
   res.workspaces = teams.length;
   // Workspace IDs: EmailBison workspace id → client record (the n8n intake's "Get client"; an Active record wins).
   const wsRows = await deps.at.list(WORKSPACES, `{Name}!=''`, ['ID', 'Name', 'Status'], 300, { byName: true });
@@ -301,7 +306,7 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
         continue;
       }
       // No row for this conversation.
-      if (!ws) { await unmatched(`workspace ${t.id} (${t.name}) is not in Airtable Workspace IDs`); continue; }
+      if (!ws) { await unmatched(`workspace ${t.id} (${t.name}) is not in the client records (Workspaces)`); continue; }
       if (!campaignId) {
         // Alex 2026-11-28: an untracked reply to a known client goes to the Inbox (New replies), never Unsorted. The
         // existing filter applies first: automatic replies and bulk mail here, then the n8n intake's own classifier
@@ -332,10 +337,11 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
         continue;
       }
       const camp = await campaignOf(campaignId);
-      if (!camp) { await unmatched(`campaign ${campaignId} is not in Airtable Campaigns`); continue; }
+      if (!camp) { await unmatched(`campaign ${campaignId} is not in the campaign records`); continue; }
       // 2026-11-30 (a Twenty West reply written as Human Marketing's, shown in Human Marketing's portal): the shared key can
-      // be switched to another workspace by another tool between our switch and the read, and the replies list answers for
-      // THAT workspace without an error. A campaign whose client is not this workspace's client = that happened: never written.
+      // be switched to another workspace by another tool mid-read, and the replies list answered for THAT workspace without
+      // an error. Since 2026-12-01 every workspace is read with its own key and never switched (that cannot happen); the
+      // check stays on as the backstop (a wrong key pasted into Airtable, a mislinked campaign).
       if (camp.clients.length && !camp.clients.some((c) => recsByTeam.get(t.id)?.has(c))) { await unmatched(`campaign ${campaignId} belongs to another workspace's client (the EmailBison key was on another workspace during the read): not written`); continue; }
       if (r.automated_reply === true || r.automated_reply === 1) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'automatic reply (out of office): not recreated' }); continue; }
       if (looksBulk(r)) { res.skipped++; await note(db, key, 'skipped', replyId, { ...item, why: 'bulk mail / newsletter: not recreated' }); continue; }
@@ -358,7 +364,7 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
   const verb = opts.live ? 'recovered' : 'would be recovered (dry run)';
   res.message = `${res.checked} replies checked in ${res.workspaces} workspace${res.workspaces === 1 ? '' : 's'} (${res.conversations} conversations): `
     + `${res.missing} missing → ${opts.live ? res.created : res.missing} ${verb}; ${res.behind} row${res.behind === 1 ? '' : 's'} behind${opts.live ? ` → ${res.updated} updated` : ''}; ${res.unmatched} unmatched`
-    + `${res.skipped ? `; ${res.skipped} skipped (automatic / bulk / DNC)` : ''}${res.capped ? `; ${res.capped} left for the next run (limit ${maxWrites})` : ''}${res.failed.length ? `; ${res.failed.length} problem(s)` : ''}`;
+    + `${res.skipped ? `; ${res.skipped} skipped (automatic / bulk / DNC)` : ''}${res.noKeySkipped ? `; ${skippedNoKeyLine(res.noKeySkipped)}` : ''}${res.capped ? `; ${res.capped} left for the next run (limit ${maxWrites})` : ''}${res.failed.length ? `; ${res.failed.length} problem(s)` : ''}`;
   return res;
 }
 
@@ -385,6 +391,20 @@ export async function reconcileView(db: Db, cfg: { dryRun: boolean; liveStages: 
   };
 }
 
+/**
+ * The EmailBison side of the job: the admin (shared) key only lists the workspaces (GET /api/workspaces, no switch); each
+ * workspace is read with its own key (EMAILBISON_KEY_WS<ID>, or Airtable's "EmailBison API" at runtime). A workspace with
+ * no own key is skipped: the engine never calls switch-workspace (Alex 2026-12-01).
+ */
+export function reconcileBison(cfg: { emailBisonKeys: Record<string, string>; emailBisonBaseUrl: string; bounceCheckKey: string; airtableApiKey?: string; airtableBaseId?: string; airtableBaseUrl?: string }): Pick<ReconcileDeps, 'workspaces' | 'bison' | 'hasOwnKey'> {
+  const apiKey = cfg.emailBisonKeys[cfg.bounceCheckKey];
+  return {
+    workspaces: () => createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl }).listWorkspaces(),
+    bison: (teamId) => bisonForTeam(cfg, cfg.bounceCheckKey, teamId),
+    hasOwnKey: (teamId) => loadOwnKey(cfg, teamId),
+  };
+}
+
 export const reconcileStage: Stage = async (ctx) => {
   const cfg = ctx.cfg;
   if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
@@ -403,8 +423,7 @@ export const reconcileStage: Stage = async (ctx) => {
   }) : (!live ? async () => 'Not Sure' as UntrackedCategory : undefined); // a dry run never calls it (it only lists)
   const r = await reconcileReplies(ctx.db, {
     at, classify,
-    workspaces: () => createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl }).listWorkspaces(),
-    bison: (teamId) => createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, teamId }),
+    ...reconcileBison(cfg),
     ...(cfg.reconcilePaceMs === 0 ? { sleep: async () => undefined } : {}),
   }, { live, onlyTeamId, days: cfg.reconcileDays, maxPages: cfg.reconcileMaxPages, graceMin: cfg.reconcileGraceMin, maxWrites: cfg.reconcileMaxWrites, paceMs: cfg.reconcilePaceMs, jobId: ctx.job.id });
   await ctx.db.query(`INSERT INTO inbox_reconcile_runs (job_id, scope, dry_run, workspaces, checked, conversations, missing, created, behind, updated, unmatched, skipped, failed)

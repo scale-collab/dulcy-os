@@ -1,11 +1,33 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, type AgencyNumbers, type Client, type ClientCustomResults, type ClientHealth, type ClientInsight, type ClientPeriod, type ClientProfit, type ClientProfitView, type ClientsSummary, type CustomRange, type ResultsWindow, type User } from '../api';
-import { Card, cx, Empty, ErrorBox, go, Icon, IconButton, PageSkeleton, PageTitle, Pill, SectionHeader, setCount, StatusDot, timeAgo, usd, useCounts, type Tone } from '../ui';
+import { Card, clientKey, cx, Empty, ErrorBox, go, Icon, IconButton, PageSkeleton, PageTitle, Pill, SectionHeader, setCount, StatusDot, timeAgo, usd, useCounts, type Tone } from '../ui';
 import { slashDate } from '../dates';
 import { MoneyGoogleCard } from './MoneyGoogle';
 import { useLive } from '../live';
 
 interface ClientsData { clients: Client[]; summary: ClientsSummary; window: ResultsWindow }
+/** GET /inbox/by-client (2026-12-01): per client key, replies waiting for an answer, the oldest one's time, follow-ups due. */
+interface ClientInbox { waiting: number; oldest: string; followupsDue: number }
+type InboxByClient = Record<string, ClientInbox>;
+/** One client's replies across its name and its workspaces' names (the Inbox keys a reply by either). Pure. */
+export function inboxOf(c: Pick<Client, 'key' | 'workspaces'>, by: InboxByClient): (ClientInbox & { key: string }) | null {
+  const keys = [...new Set([c.key, ...c.workspaces.map((w) => clientKey(w.name))].filter(Boolean))];
+  let out: (ClientInbox & { key: string }) | null = null;
+  for (const k of keys) {
+    const x = by[k]; if (!x) continue;
+    if (!out) { out = { ...x, key: k }; continue; }
+    out.waiting += x.waiting; out.followupsDue += x.followupsDue;
+    if (x.oldest && (!out.oldest || x.oldest < out.oldest)) out.oldest = x.oldest;
+    if (x.waiting > 0 && !by[out.key]?.waiting) out.key = k;
+  }
+  return out;
+}
+/** How long the oldest reply has waited: "45m", "3h", "2d". Pure. */
+export function waitLabel(at: string, now = Date.now()): string {
+  const t = Date.parse(at); if (!Number.isFinite(t)) return '';
+  const m = Math.max(1, Math.round((now - t) / 60_000));
+  return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+}
 
 export const healthTone: Record<ClientHealth, Tone> = { safe: 'good', at_risk: 'warn', attention: 'bad', unknown: 'idle', inactive: 'idle' };
 const pillTone = (h: ClientHealth) => (h === 'safe' ? 'good' : h === 'at_risk' ? 'warn' : h === 'attention' ? 'bad' : 'plain');
@@ -49,6 +71,11 @@ export default function Clients({ user }: { user: User }) {
   }, [all, listWin]);
   useEffect(() => load(), [load]);
   useLive(['clients'], load, { delayMs: 3_000 });
+  // Which clients have replies waiting (owner and members): from the Inbox's own copy; tap opens the Inbox for that client.
+  const [inbox, setInbox] = useState<InboxByClient | null>(null);
+  const loadInbox = useCallback(() => { api<{ clients: InboxByClient }>('/inbox/by-client').then((x) => setInbox(x.clients)).catch(() => setInbox((v) => v ?? {})); }, []);
+  useEffect(loadInbox, [loadInbox]);
+  useLive(['inbox'], loadInbox, { delayMs: 3_000 });
   useEffect(() => {
     setCustom(null); setCustomError('');
     if (win !== 'custom' || !rangeOk(winRange)) return;
@@ -81,9 +108,9 @@ export default function Clients({ user }: { user: User }) {
       {owner && (user.moneyLock ? <MoneyGoogleCard lock={user.moneyLock} /> : <AgencyBlock />)}
 
       <SectionHeader title="Client health" icon="target" right={<span className="text-xs text-muted">Safe · At risk · Needs attention, on the promised KPI</span>} />
-      {!shown.length && <Card><Empty icon="briefcase" title="No clients" sub="No active Workspace IDs records in Airtable." /></Card>}
+      {!shown.length && <Card><Empty icon="briefcase" title="No clients" sub="No active client records." /></Card>}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {shown.map((c) => <ClientCard key={c.id} c={c} owner={owner} />)}
+        {shown.map((c) => <ClientCard key={c.id} c={c} owner={owner} inbox={inbox && c.active ? inboxOf(c, inbox) ?? { waiting: 0, oldest: '', followupsDue: 0, key: c.key } : null} />)}
       </div>
 
       <section className="mt-8">
@@ -96,12 +123,12 @@ export default function Clients({ user }: { user: User }) {
         {win === 'custom' && rangeOk(winRange) && !custom && !customError ? <Card className="text-sm text-muted">Reading EmailBison for {slashRange(winRange)}…</Card> : <ResultsTable clients={resultsRows} notes={win === 'custom' ? byId : undefined} />}
         {custom?.errors.map((e) => <Line key={e} warn>{e}</Line>)}
         <p className="mt-2 text-xs text-muted">{win === 'custom'
-          ? 'EmailBison totals for the chosen days; meetings = bookings in those days (Airtable Emails). People contacted = unique leads emailed.'
-          : 'EmailBison numbers (Airtable "Email Analytics Overview", synced nightly). People contacted = unique leads emailed (Total Leads Contacted). Emails per meeting = emails sent ÷ meetings booked.'}</p>
+          ? 'EmailBison totals for the chosen days; meetings = bookings in those days (reply records). People contacted = unique leads emailed.'
+          : 'EmailBison numbers (email analytics, synced nightly). People contacted = unique leads emailed (Total Leads Contacted). Emails per meeting = emails sent ÷ meetings booked.'}</p>
       </section>
 
       {owner && !user.moneyLock && <ProfitBlock />}
-      <p className="mt-6 text-xs text-muted">From Airtable, read {timeAgo(d.summary.readAt) || 'just now'}; kept for 5 minutes.</p>
+      <p className="mt-6 text-xs text-muted">Read {timeAgo(d.summary.readAt) || 'just now'}; kept for 5 minutes.</p>
     </div>
   );
 }
@@ -164,11 +191,13 @@ export function HealthPill({ c }: { c: Client }) {
   return <Pill tone={pillTone(c.health)}><StatusDot tone={healthTone[c.health]} />{c.healthLabel}</Pill>;
 }
 
-function ClientCard({ c, owner }: { c: Client; owner: boolean }) {
+function ClientCard({ c, owner, inbox }: { c: Client; owner: boolean; inbox: (ClientInbox & { key: string }) | null }) {
   const r = c.results;
   return (
-    <Card onClick={() => go(`clients/${c.id}`)} label={`${c.name}: ${c.healthLabel}. ${c.insight?.problem ?? ''}`} className={cx('group flex flex-col p-5', !c.active && 'opacity-80')}>
-      <div className="flex items-start justify-between gap-2">
+    // The card opens the client; the replies line inside it opens the Inbox (a covering button, so no button sits in a button).
+    <Card className={cx('group relative flex flex-col p-5 transition duration-150 hover:border-line-strong hover:shadow-pop', !c.active && 'opacity-80')}>
+      <button type="button" onClick={() => go(`clients/${c.id}`)} aria-label={`${c.name}: ${c.healthLabel}. ${c.insight?.problem ?? ''}`} className="absolute inset-0 rounded-2xl" />
+      <div className="pointer-events-none flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="truncate text-[17px] font-semibold tracking-tight text-fg">{c.name}</div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
@@ -179,16 +208,21 @@ function ClientCard({ c, owner }: { c: Client; owner: boolean }) {
         </div>
         <Icon name="chevronRight" size={18} className="mt-1 text-faint transition group-hover:translate-x-0.5 group-hover:text-muted" />
       </div>
-      {c.insight && <InsightLines i={c.insight} className="mt-4 rounded-xl bg-sunken px-3 py-2.5" />}
+      {c.insight && <InsightLines i={c.insight} className="pointer-events-none mt-4 rounded-xl bg-sunken px-3 py-2.5" />}
+      {inbox && <InboxLine x={inbox} />}
       {c.active && (
-        <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-          <Num label={"Meetings · 30\u00a0d"} sub={c.kpi ? `KPI ${c.kpi}/mo` : 'KPI UNKNOWN'} v={num(c.meetings30)} tone={c.health === 'attention' ? 'bad' : c.health === 'at_risk' ? 'warn' : undefined} />
-          <Num label="Emails / meeting" sub={r ? WINDOW_LABEL[r.window].toLowerCase() : 'no data'} v={num(r?.emailsPerMeeting)} />
-          <Num label="Interested → booked" sub={r ? `${num(r.interested)} interested` : 'no data'} v={pct1(r?.interestedToBooked)} />
+        <div className="pointer-events-none mt-4 grid grid-cols-3 gap-2 text-center">
+          {c.kpiMode === 'interested'
+            ? <Num label={"Interested · 30\u00a0d"} sub={c.interestedTarget ? `of ${c.interestedTarget} target` : 'target UNKNOWN'} v={num(c.interested30)} tone={c.health === 'attention' ? 'bad' : c.health === 'at_risk' ? 'warn' : undefined} />
+            : <Num label={"Meetings · 30\u00a0d"} sub={c.kpiMode === 'dulcy' || c.kpiMode === 'none' ? c.kpiLine ?? '' : c.kpi ? `KPI ${c.kpi}/mo` : 'KPI UNKNOWN'} v={num(c.meetings30)} tone={c.kpiMode === 'none' ? undefined : c.health === 'attention' ? 'bad' : c.health === 'at_risk' ? 'warn' : undefined} />}
+          {/* 2026-12-01: one window for every number on the card, the last 30 days (never the Results period). */}
+          <Num label={"Emails / meeting · 30\u00a0d"} sub={c.card ? (c.card.sent === null ? 'emails not read' : `${num(c.card.sent)} sent ÷ ${c.card.meetings} meetings`) : 'no data'} v={num(c.card?.emailsPerMeeting)} />
+          <Num label={"Interested → booked · 30\u00a0d"} sub={c.card ? c.card.bookRateNote : 'no data'} title={c.card?.bookRateNote} v={bookRateText(c.card)} />
         </div>
       )}
+      {c.active && <div className="pointer-events-none mt-1.5 text-center text-[11px] text-muted">All three: the last 30 days</div>}
       {owner && c.money && (
-        <div className="mt-auto pt-4">
+        <div className="pointer-events-none mt-auto pt-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-muted">
             <span className="tabular font-semibold text-fg-2">{dealLine(c)}</span>
             {c.money.ltv !== null && <span>LTV <span className="tabular font-semibold text-fg-2">{usd(c.money.ltv)}</span></span>}
@@ -200,9 +234,33 @@ function ClientCard({ c, owner }: { c: Client; owner: boolean }) {
   );
 }
 
-function Num({ label, sub, v, tone }: { label: string; sub: string; v: string; tone?: 'warn' | 'bad' }) {
+/** "Replies waiting: 3 · Oldest wait: 2d · Follow-ups due: 1": opens the Inbox filtered to this client. */
+function InboxLine({ x }: { x: ClientInbox & { key: string } }) {
+  const tab = x.waiting ? 'needs' : x.followupsDue ? 'followups' : 'all';
+  const wait = x.waiting && x.oldest ? waitLabel(x.oldest) : '';
   return (
-    <div className="min-w-0 rounded-xl bg-sunken px-1 py-2">
+    <button type="button" data-testid="client-inbox" onClick={(e) => { e.stopPropagation(); go(`inbox/${tab}/${encodeURIComponent(x.key)}`); }}
+      aria-label={`Replies waiting: ${x.waiting}${wait ? `. Oldest wait: ${wait}` : ''}${x.followupsDue ? `. Follow-ups due: ${x.followupsDue}` : ''}. Open the Inbox for this client`}
+      className={cx('relative z-10 mt-3 flex min-h-11 w-full flex-wrap items-center gap-x-3 gap-y-0.5 rounded-xl border px-3 py-2 text-left text-sm transition hover:bg-hover',
+        x.waiting ? 'border-accent-soft bg-accent-soft/40' : 'border-line')}>
+      <Icon name="inbox" size={15} className={x.waiting ? 'text-accent-ink' : 'text-muted'} />
+      <span className={x.waiting ? 'font-semibold text-fg' : 'text-muted'}>Replies waiting: <span className="tabular">{x.waiting}</span></span>
+      {wait && <span className="text-fg-2">Oldest wait: <span className="tabular font-semibold">{wait}</span></span>}
+      {x.followupsDue > 0 && <span className="text-fg-2">Follow-ups due: <span className="tabular font-semibold">{x.followupsDue}</span></span>}
+      <Icon name="chevronRight" size={15} className="ml-auto text-faint" />
+    </button>
+  );
+}
+
+/** Meetings ÷ interested over the same 30 days; over 100% when meetings came from older interested leads (shown as it is, with the note). */
+export function bookRateText(k: Client['card'] | undefined): string {
+  if (!k || k.bookRate === null) return '–';
+  return pct1(k.bookRate);
+}
+
+function Num({ label, sub, v, tone, title }: { label: string; sub: string; v: string; tone?: 'warn' | 'bad'; title?: string }) {
+  return (
+    <div title={title} className="min-w-0 rounded-xl bg-sunken px-1 py-2">
       <div className={cx('tabular text-xl font-bold leading-tight', tone === 'bad' ? 'text-bad' : tone === 'warn' ? 'text-warn' : 'text-fg')}>{v}</div>
       <div className="text-[11px] font-medium text-fg-2 max-sm:text-xs max-sm:leading-tight sm:truncate">{label}</div>
       <div className="text-[10px] text-muted max-sm:mt-0.5 max-sm:text-[11px] max-sm:leading-tight sm:truncate">{sub}</div>
@@ -276,7 +334,7 @@ function AgencyBlock() {
             <Tile label="Average client LTV" v={usd(n.avgLtv)} sub={`all ${n.counted} paying clients`} />
             <Tile label="Average retention" v={n.avgRetentionMonths === null ? '–' : `${n.avgRetentionMonths} mo`} sub="start to end (or today)" />
           </div>
-          {n.noEndDate.length > 0 && <p className="mt-2 text-xs text-muted">No end date in Airtable for {n.noEndDate.length} past client{n.noEndDate.length === 1 ? '' : 's'}: left out of lost and churn.</p>}
+          {n.noEndDate.length > 0 && <p className="mt-2 text-xs text-muted">No end date on record for {n.noEndDate.length} past client{n.noEndDate.length === 1 ? '' : 's'}: left out of lost and churn.</p>}
         </>
       )}
     </section>
@@ -303,10 +361,8 @@ function ProfitBlock() {
   const [p, setP] = useState<ClientProfitView | null>(null);
   const [error, setError] = useState('');
   useEffect(() => { setError(''); setP(null); if (query) api<ClientProfitView>(`/clients/profit?${query}`).then(setP).catch((e) => setError(e.message)); }, [query]);
-  const th = 'px-3 py-2.5 text-right font-medium';
-  const cost = (c: ClientProfit, label: string) => c.costs.find((x) => x.label === label);
-  const unknown = 'text-xs font-semibold text-warn';
-  const amount = (x?: { amount: number | null; note: string }) => <td className={cx('tabular px-3 py-3 text-right', !x || x.amount === null ? unknown : 'text-fg-2')} title={x?.note}>{!x || x.amount === null ? 'UNKNOWN' : usd(x.amount)}</td>;
+  // Alex 2026-12-01: every number with a plain label and one line on how it was worked out; "not tracked yet" says why.
+  const words = PERIOD_WORDS[period] ?? 'in this period';
   return (
     <section className="mt-8">
       <SectionHeader title="Profit per client" icon="dollar" right={<RangeSelect label="Period for profit" value={period} options={PERIOD_LABEL} range={range} onChange={setPeriod} />} />
@@ -314,42 +370,51 @@ function ProfitBlock() {
       {!query && <Card className="text-sm text-muted">Pick a from and a to date, then Show.</Card>}
       {!p && !error && query && <Card className="text-sm text-muted">Loading…</Card>}
       {p && (
-        <div className="space-y-2">
-          {!p.clients.length ? <Card className="text-sm text-muted">No active paying clients.</Card> : (
-            <Card className="overflow-x-auto p-0">
-              <table className="sticky-first w-full min-w-[720px] text-left text-sm">
-                <thead className="border-b border-line bg-sunken text-xs text-muted">
-                  <tr><th className="px-5 py-2.5 font-medium">Client</th><th className={th}>Revenue</th><th className={th}>Inboxes</th><th className={th}>Domains</th><th className={th}>Leads + verification</th><th className={cx(th, 'pr-5')}>Profit</th></tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {p.clients.map((c) => (
-                    <tr key={c.id} className="cursor-pointer hover:bg-hover" onClick={() => go(`clients/${c.id}`)}>
-                      <td className="px-5 py-3"><div className="font-medium text-fg">{c.name}</div><div className="text-xs text-muted">{c.revenueNote}</div></td>
-                      <td className={cx('tabular px-3 py-3 text-right', c.revenue === null ? unknown : 'text-fg-2')}>{c.revenue === null ? 'UNKNOWN' : usd(c.revenue)}</td>
-                      {amount(cost(c, 'Inboxes'))}{amount(cost(c, 'Domains'))}{amount(cost(c, 'Leads and verification'))}
-                      <td className={cx('tabular py-3 pl-3 pr-5 text-right font-semibold', c.profit === null ? unknown : c.profit < 0 ? 'text-bad' : 'text-fg')}>{c.profit === null ? 'UNKNOWN' : usd(c.profit)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                {p.totals.clientsWithRevenue > 0 && (
-                  <tfoot className="border-t border-line bg-sunken text-sm">
-                    <tr>
-                      <td className="px-5 py-2.5 font-semibold text-fg">Total{p.totals.clientsWithRevenue < p.clients.length ? ` (${p.totals.clientsWithRevenue} with revenue)` : ''}</td>
-                      <td className="tabular px-3 py-2.5 text-right font-semibold text-fg">{usd(p.totals.revenue)}</td>
-                      <td colSpan={3} className="tabular px-3 py-2.5 text-right text-fg-2">known costs {usd(p.totals.knownCosts)}</td>
-                      <td className="tabular py-2.5 pl-3 pr-5 text-right font-bold text-fg">{usd(p.totals.profit)}</td>
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </Card>
+        <div className="space-y-3">
+          {p.totals.clientsWithRevenue > 0 && (
+            <div className="grid grid-cols-3 gap-3">
+              <Tile label={`Revenue ${words}`} v={usd(p.totals.revenue)} sub={`${p.totals.clientsWithRevenue} client${p.totals.clientsWithRevenue === 1 ? '' : 's'} with a known deal`} />
+              <Tile label="Costs tracked" v={usd(p.totals.knownCosts)} sub="inboxes and domains" />
+              <Tile label={`Profit ${words}`} v={usd(p.totals.profit)} sub="revenue − costs tracked" tone={p.totals.profit < 0 ? 'bad' : undefined} />
+            </div>
           )}
-          <Line>{p.range.label} ({slashDate(p.range.from)} to {slashDate(lastDay(p.range.to))}). Profit = revenue minus the known costs; UNKNOWN costs are not in it.</Line>
+          {!p.clients.length ? <Card className="text-sm text-muted">No active paying clients.</Card> : (
+            <div className="grid gap-3 lg:grid-cols-2">
+              {p.clients.map((c) => <ProfitCard key={c.id} c={c} words={words} />)}
+            </div>
+          )}
+          <Line>{p.range.label} ({slashDate(p.range.from)} to {slashDate(lastDay(p.range.to))}).</Line>
           <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted">{p.rules.map((r) => <li key={r}>{r}</li>)}</ul>
           {p.errors.map((e) => <Line key={e} warn>{e}</Line>)}
         </div>
       )}
     </section>
+  );
+}
+const PERIOD_WORDS: Partial<Record<ClientPeriod | 'custom', string>> = { 'this-month': 'this month', 'last-month': 'last month', '3m': 'in the last 3 months', '6m': 'in the last 6 months', '12m': 'in the last 12 months', 'this-year': 'this year', custom: 'in these days' };
+/** One client: revenue, each cost and profit, each with its amount and one line on how it was worked out. */
+function ProfitCard({ c, words }: { c: ClientProfit; words: string }) {
+  const row = (label: string, amount: number | null, explain: string | undefined, strong = false, bad = false) => (
+    <li className="py-2">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className={cx('text-sm', strong ? 'font-semibold text-fg' : 'text-fg-2')}>{label}</span>
+        <span className={cx('tabular shrink-0 text-sm', amount === null ? 'text-xs font-semibold text-warn' : bad ? 'font-semibold text-bad' : strong ? 'font-bold text-fg' : 'font-semibold text-fg')}>{amount === null ? 'not tracked yet' : usd(amount)}</span>
+      </div>
+      {explain && <div className="mt-0.5 text-xs leading-snug text-muted">{explain}</div>}
+    </li>
+  );
+  return (
+    <Card className="p-4">
+      <button onClick={() => go(`clients/${c.id}`)} className="flex w-full items-center justify-between gap-2 text-left">
+        <span className="text-[15px] font-semibold text-fg">{c.name}</span>
+        <Icon name="chevronRight" size={16} className="text-faint" />
+      </button>
+      <ul className="mt-1 divide-y divide-line">
+        {row(`Revenue ${words}`, c.revenue, c.revenueExplain ?? c.revenueNote)}
+        {c.costs.map((x) => <div key={x.label}>{row(`${x.label} ${words}`, x.amount, x.explain ?? x.note)}</div>)}
+        {row(`Profit ${words}`, c.profit, c.profitExplain, true, c.profit !== null && c.profit < 0)}
+      </ul>
+    </Card>
   );
 }
 /** A range end is the day after (exclusive): the last day shown. */

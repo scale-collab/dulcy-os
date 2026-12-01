@@ -423,7 +423,11 @@ export function planN8nPatch(wf: any, patch: N8nPatch, opts: PlanOptions = {}): 
             const engine = !!eng && type === 'httpHeaderAuth' && ref.id === eng.id && ref.name === eng.name && n.type === 'n8n-nodes-base.httpRequest';
             if (!used && !engine) { refused.push(`"${n.name}" would use a "${type}" login (${ref.name}) that no node in this workflow uses; the engine never adds new credentials`); bad = true; break; }
             creds[type] = { id: ref.id, name: ref.name };
-            if (engine && !used) { node.parameters.authentication = 'genericCredentialType'; node.parameters.genericAuthType = 'httpHeaderAuth'; }
+            // Always set the two auth selectors for the engine login (2026-12-01, Riley recmTdnSgweO18yVL): when the workflow
+            // already used it the new node was saved with the login but no Authentication, so n8n called the engine unsigned.
+            if (engine) { node.parameters.authentication = 'genericCredentialType'; node.parameters.genericAuthType = 'httpHeaderAuth'; }
+            else { const srcNode = next.nodes.find((x: any) => x?.credentials?.[type]?.id === ref.id && x?.credentials?.[type]?.name === ref.name && x.type === n.type);
+              if (srcNode) for (const a of AUTH_SELECTORS) if (typeof srcNode.parameters?.[a] === 'string' && node.parameters[a] === undefined) node.parameters[a] = srcNode.parameters[a]; }
           }
         }
         if (bad) continue;
@@ -785,7 +789,7 @@ export async function rollbackN8nFix(db: Db, cfg: Pick<Config, 'n8nApiKey' | 'n8
   try {
     const at = opts.at ?? (cfg.airtableApiKey ? (await import('../providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : undefined);
     if (at) await at.update(ISSUES, issueId, { [F.status]: 'Fix failed', [F.result]: note });
-    else airtable = ' (no Airtable key: issue not updated)';
+    else airtable = ' (no database key: issue not updated)';
   } catch (e) { airtable = ` (System Issue not updated: ${(e as Error).message})`; }
   return `Done: ${plan}.${airtable}`;
 }

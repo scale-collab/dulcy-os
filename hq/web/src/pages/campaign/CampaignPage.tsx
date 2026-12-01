@@ -165,7 +165,7 @@ export function CampaignPage({ id, tab }: { id: string; tab?: string }) {
       {t === 'senders' && <CampaignCenterSection id={id} section="senders" onDone={load} />}
       {t === 'plan' && <CampaignCenterSection id={id} section="strategy" onDone={load} />}
       {(t === 'sequence' || t === 'settings' || t === 'variants' || t === 'more') && <CampaignCenterSection id={id} section={t} onDone={load} />}
-      <p className="mt-4 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'} from Airtable and the engine; kept 1 minute. Buttons press the same engine steps as the Airtable Campaign Center.</p>
+      <p className="mt-4 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'} from the database and the engine; kept 1 minute. Buttons press the same engine steps as the Campaign Center.</p>
     </div>
   );
 }

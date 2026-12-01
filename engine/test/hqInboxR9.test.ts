@@ -107,18 +107,19 @@ function seed() {
 
 // ---------- pure ----------
 test('the 4th group says what it is: follow-up N due, out of office, new reply (never a bare "Other")', () => {
-  assert.equal(priorityLabelOf({ priority: 1, intent: 'Interested', kind: 'reply' }), 'Wants to talk');
-  assert.equal(priorityLabelOf({ priority: 3, intent: 'Cost Objection', kind: 'reply' }), 'Has a concern');
+  // Alex 2026-12-01 (final walkthrough): the tag is the reply type again; the five classifications stay in the replier settings.
+  assert.equal(priorityLabelOf({ priority: 1, intent: 'Interested', kind: 'reply' }), 'Interested');
+  assert.equal(priorityLabelOf({ priority: 3, intent: 'Cost Objection', kind: 'reply' }), 'Cost objection');
   assert.equal(priorityLabelOf({ priority: 4, intent: 'Interested', kind: 'followup', followup: 2 }), 'Follow-up 2 due');
   assert.equal(priorityLabelOf({ priority: 4, intent: 'Out of Office', kind: 'reply' }), 'Out of office');
-  assert.equal(priorityLabelOf({ priority: 4, intent: 'Check Back Later', kind: 'reply' }), 'Check back later');
+  assert.equal(priorityLabelOf({ priority: 4, intent: 'Check Back Later', kind: 'reply' }), 'Follow up later');
   assert.equal(priorityLabelOf({ priority: 4, intent: 'Other', kind: 'reply' }), 'New reply');
   assert.equal(priorityLabelOf({ priority: 4, intent: '', kind: 'reply' }), 'New reply');
   const names = { rec: new Map([[WS, 'Acme Roofing']]), bison: new Map<string, string>(), active: new Set(['acmeroofing']) };
   const fu = toRow({ id: 'recTHREADL0000009', fields: thread({ [RA.policy]: JSON.stringify({ kind: 'followup', followupNumber: 3, followupType: 'No Response' }), [EF.lastSent]: 'Last Email Sent By Dulcy' }) } as any, names)!;
   assert.deepEqual([fu.priority, fu.priorityLabel], [4, 'Follow-up 3 due']);
   const ooo = toRow({ id: 'recTHREADL0000008', fields: thread({ [RA.intent]: 'Out of Office' }) } as any, names)!;
-  assert.equal(ooo.priorityLabel, 'Out of office');
+  assert.equal(ooo.priorityLabel, 'Out of office', 'the reply type (Alex 2026-12-01: the five classifications stay in the replier settings)');
 });
 
 test('lessons block: newest first as given, edits and rewrite notes, Reply Learning threads not repeated', () => {

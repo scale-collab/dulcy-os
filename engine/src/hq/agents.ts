@@ -85,7 +85,12 @@ export const PILES = ['Orchestrator', 'Campaigns', 'Replies', 'Fixes', 'Sales', 
 export type Pile = (typeof PILES)[number];
 export const OWNER_PILES: readonly Pile[] = ['Money', 'Content'];
 /** The piles this person sees, in order. */
-export const pilesFor = (owner: boolean): Pile[] => PILES.filter((p) => owner || !OWNER_PILES.includes(p));
+/**
+ * A member's piles (Josh 2026-12-01: "only Ada's and Echo's cards"): Ada's (Orchestrator) and Echo's (Replies, which
+ * HQ shows as one "replies waiting in the Inbox" line). Campaigns, Fixes and Sales are Alex's.
+ */
+export const MEMBER_PILES: readonly Pile[] = ['Orchestrator', 'Replies'];
+export const pilesFor = (owner: boolean): Pile[] => PILES.filter((p) => (owner ? true : MEMBER_PILES.includes(p)));
 
 /**
  * Echo → Replies; Atlas, Scribe, Scout → Campaigns; Riley → Fixes; Ledger → Money; Cole → Sales;

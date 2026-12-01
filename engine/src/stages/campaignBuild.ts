@@ -20,7 +20,7 @@ import { NeedsReviewError, PermanentError, WaitError } from '../errors.js';
 
 const MAX_GROWTH_CHECKS = 20;
 import { uploadAndAttach, waitOrReview } from '../campaign/upload.js';
-import { bisonFor, type BisonClient, type BisonStep } from '../providers/emailbison.js';
+import { bisonFor, bisonKeyFor, type BisonClient, type BisonStep } from '../providers/emailbison.js';
 import { createSheetsClient } from '../providers/google.js';
 import { sheetIdFrom } from '../sources/sheet.js';
 import {
@@ -33,7 +33,7 @@ interface BuildInput {
   name: string;
   /** Workspace key name: the server has EMAILBISON_KEY_<WORKSPACE>. Keys never travel in jobs. */
   workspace: string;
-  /** EmailBison workspace (team) ID to switch to before every call, e.g. 2 for Dulcy. */
+  /** EmailBison workspace (team) ID, e.g. 2 for Dulcy: read and written with that workspace's own key (never switched). */
   workspaceId?: number;
   outputType: OutputType;
   steps: CopyStep[];
@@ -73,7 +73,8 @@ function readInput(raw: Record<string, unknown>): BuildInput {
 
 export const campaignBuildStage: Stage = async (ctx) => {
   const input = readInput(ctx.job.input);
-  const apiKey = ctx.cfg.emailBisonKeys[input.workspace.toLowerCase()];
+  // The inboxes' workspace's own key (env, or Airtable at runtime); never switched (2026-12-01).
+  const haveKey = await bisonKeyFor(ctx.cfg, input.workspace, input.workspaceId);
   const bison: BisonClient = bisonFor(ctx.cfg, input.workspace, input.workspaceId);
 
   // 1. Copy: checked before anything is created.
@@ -87,7 +88,7 @@ export const campaignBuildStage: Stage = async (ctx) => {
   const plan = await ctx.step('check-leads', async () => {
     const p = prepareLeads(await sheets().tab(sheetIdFrom(input.source.sheetId), tab), { campaignId: 0, outputType: input.outputType, tags });
     if (input.expectedLeads !== undefined && p.rows.length !== Number(input.expectedLeads)) {
-      throw new PermanentError(`the "${tab}" tab has ${p.rows.length} uploadable leads but Airtable expects ${input.expectedLeads}; fix the list before building`);
+      throw new PermanentError(`the "${tab}" tab has ${p.rows.length} uploadable leads but the list record expects ${input.expectedLeads}; fix the list before building`);
     }
     const cap = senderCap(p.rows.length, input.daysBetween!, input.senderDailyLimit);
     const senderCount = input.senderEmails?.length ?? input.senderEmailIds.length;
@@ -97,7 +98,7 @@ export const campaignBuildStage: Stage = async (ctx) => {
 
   // Dry-run: report the plan; create nothing in EmailBison.
   if (ctx.dryRun) return { dryRun: true, note: 'dry run: nothing was created in EmailBison', plan };
-  if (!apiKey) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}" (EMAILBISON_KEY_${input.workspace.toUpperCase()})`);
+  if (!haveKey) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}" (EMAILBISON_KEY_${input.workspace.toUpperCase()})`);
 
   // 2. Campaign: find-or-create, ID saved at once.
   const campaign = input.existingCampaignId
@@ -117,7 +118,7 @@ export const campaignBuildStage: Stage = async (ctx) => {
       },
       dryRunResult: () => ({ id: 0, name: input.name }),
     }));
-  // Others switch the same key between workspaces: make sure the campaign is in ours.
+  // Backstop (own key, never switched since 2026-12-01): make sure the campaign is in our workspace.
   await ctx.step('confirm-workspace', async () => { await bison.confirmCampaignHere(campaign.id); return { ok: true }; });
   await ctx.log('campaign ready', { campaignId: campaign.id });
 

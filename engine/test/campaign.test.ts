@@ -9,7 +9,7 @@ import { PermanentError } from '../src/errors.js';
 import { mergeTags, validateCopy, prepareLeads, senderCap, inboxTarget, defaultSchedule, cleanCompany } from '../src/campaign/rules.js';
 import { splitSenders } from '../src/airtable/campaignBuild.js';
 import { startFakeGoogle, type FakeGoogle } from './fakes/google.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -31,7 +31,7 @@ function cfg(over: Partial<Config> = {}): Config {
   return {
     ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
     googleKeyFile: google.keyFile, googleImpersonateUser: 'scale@dulcy.io', googleSheetsBaseUrl: google.url,
-    emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, bisonPollMs: 5, dryRun: true, liveStages: ['campaign.build'], ...over,
+    emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, bisonPollMs: 5, dryRun: true, liveStages: ['campaign.build'], ...over,
   };
 }
 const input = (over: Record<string, unknown> = {}) => ({
@@ -216,7 +216,7 @@ test('lead count differs from Airtable: stops before creating anything', { skip 
   const q = await queue({ expectedLeads: 5 });
   const j = await settle(cfg(), q.job.id);
   assert.equal(j.job.status, 'failed');
-  assert.match(j.job.error, /has 3 uploadable leads but Airtable expects 5/);
+  assert.match(j.job.error, /has 3 uploadable leads but the list record expects 5/);
   assert.equal(bison.campaigns.length, 0);
 });
 
@@ -304,13 +304,22 @@ test('stale sender IDs: EmailBison refuses and the job fails cleanly with its re
   assert.match(j.job.error, /sender_email_ids.0 is invalid/);
 });
 
-test('workspace switching: the engine points the key at its workspace before every call, even while another tool keeps switching it', { skip }, async () => {
-  bison.otherToolSwitches = true;
+test('2026-12-01 no switching: the build uses workspace 2\'s own key, never a switch call, even while another tool keeps moving the shared key', { skip }, async () => {
+  bison.otherToolSwitches = true; bison.keyed = [];
   const j = await settle(cfg(), (await queue({ workspaceId: 2 })).job.id);
   assert.equal(j.job.status, 'succeeded', j.job.error);
   assert.equal((bison.campaigns[0] as any).team, 2, 'the campaign was created in workspace 2');
   assert.equal(bison.campaigns[0].leads.size, 3);
-  assert.ok(bison.switches >= bison.calls.length, 'one switch before each call');
+  assert.equal(bison.switches, 0, 'no switch-workspace call');
+  assert.deepEqual(bison.keyed.filter((k) => !k.startsWith('own:2 ')), [], 'every call with the own key');
+});
+
+test('2026-12-01 no own key for the job\'s workspace: refused with the clear message, nothing created, no switch', { skip }, async () => {
+  const j = await settle(cfg({ emailBisonKeys: { dulcy: bison.key } }), (await queue({ workspaceId: 2 })).job.id);
+  assert.notEqual(j.job.status, 'succeeded');
+  assert.match(String(j.job.error), /no own EmailBison key for workspace 2 on the server: run bison-keys-sync/);
+  assert.equal(bison.campaigns.length, 0);
+  assert.equal(bison.switches, 0);
 });
 
 test('without a workspace ID, a key left on another workspace is refused and nothing is written there', { skip }, async () => {
@@ -336,7 +345,7 @@ test('a campaign created while the key pointed at another workspace is caught ri
   assert.equal(k.job.status, 'needs_review');
   assert.match(k.job.error, /campaign 700 is not in workspace 2/);
   const { findCampaignWorkspace } = await import('../src/providers/emailbison.js');
-  assert.deepEqual((await findCampaignWorkspace(bison.key, bison.url, 700, [2, 41])).map((f) => f.teamId), [41]);
+  assert.deepEqual((await findCampaignWorkspace({ emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url }, 'dulcy', 700, [2, 41])).map((f) => f.teamId), [41]);
 });
 
 test('Build Campaign queued message: one line per campaign, warns when many leads share few inboxes (Alex, 2026-11-24)', async () => {

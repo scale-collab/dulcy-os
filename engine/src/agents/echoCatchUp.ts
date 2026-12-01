@@ -110,7 +110,7 @@ export function failureNote(f: EchoFailure): string {
 export async function echoProblems(db: Db, since: Date) {
   const r = await db.query(`SELECT email_record, reply_at, attempts, last_error, last_job, gave_up_at FROM echo_draft_failures WHERE gave_up_at > $1 ORDER BY gave_up_at`, [since]);
   return r.rows.map((x: any) => ({
-    source: 'Engine' as const, where: 'sean.draft', title: `sean.draft: Echo could not draft a reply (${x.attempts} tries)`, error: `Echo could not draft: ${String(x.last_error)}`,
+    source: 'Engine' as const, where: 'sean.draft', title: `Echo could not draft a reply (${x.attempts} tries)`, error: `Echo could not draft: ${String(x.last_error)}`,
     details: { emailsRecords: [String(x.email_record)], replyAt: String(x.reply_at), attempts: Number(x.attempts), jobIds: x.last_job ? [Number(x.last_job)] : [] },
     key: `echo:${x.email_record}:${x.reply_at}`, at: new Date(x.gave_up_at).toISOString(),
   }));

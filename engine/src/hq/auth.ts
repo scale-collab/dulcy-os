@@ -45,11 +45,15 @@ export function toUser(u: any): HqUser | null {
  * (any value) changes nothing. The server also refuses every write while viewing (read only).
  */
 export const VIEW_HEADER = 'x-hq-view';
-export function viewAs(user: HqUser, header: string | string[] | undefined): { user: HqUser; viewing: boolean } {
+export function viewAs(user: HqUser, header: string | string[] | undefined, as?: Pick<HqUser, 'email' | 'name'> | null): { user: HqUser; viewing: boolean } {
   const want = String(Array.isArray(header) ? header[0] : header ?? '').trim().toLowerCase();
-  if (user.role === 'owner' && want === 'member') return { user: { ...user, role: 'member' }, viewing: true };
+  // "member:<id>" (Josh 2026-12-01): the owner sees that member's own things (their PM tasks by Assignee), not his own.
+  // The session stays the owner's (id unchanged); only the email and name the screens match on are the member's.
+  if (user.role === 'owner' && (want === 'member' || /^member:\d{1,9}$/.test(want))) return { user: { ...user, role: 'member', ...(as ? { email: as.email, name: as.name } : {}) }, viewing: true };
   return { user, viewing: false };
 }
+/** The member id in a "member:<id>" view header (0 = none). Pure. */
+export const viewAsId = (header: string | string[] | undefined): number => Number(/^member:(\d{1,9})$/i.exec(String(Array.isArray(header) ? header[0] : header ?? '').trim())?.[1] ?? 0);
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);

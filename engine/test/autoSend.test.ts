@@ -96,3 +96,11 @@ test('out-of-office and not-interested first replies: only where the client turn
   assert.match(waitingFormula(14, true), /'Out Of Office'/);
   assert.doesNotMatch(waitingFormula(14), /'Out Of Office'/);
 });
+
+test('sign-up sheet only counts when the goal is Other (Alex 2026-12-01)', () => {
+  const sheet = 'https://docs.google.com/spreadsheets/d/abcdefghijklmnopqrstuvwxyz123456/edit';
+  const other = parseSettings(row({ 'Objective Settings JSON': JSON.stringify({ goal: 'Other', customGoal: 'Platform sign-ups', dncEnabled: true, dncSource: sheet, dncColumn: 'Email' }) }));
+  assert.deepEqual(other.stopList, { enabled: true, url: sheet, column: 'Email' });
+  const meeting = parseSettings(row({ 'Objective Settings JSON': JSON.stringify({ goal: 'Schedule a Meeting', dncEnabled: true, dncSource: sheet }) }));
+  assert.equal(meeting.stopList.enabled, false, 'a booked-meeting goal ignores the sheet');
+});

@@ -7,17 +7,20 @@ import { api } from '../api';
 import { Button, cx, ErrorBox, Icon, Pill, showToast, timeAgo } from '../ui';
 
 interface SendView {
-  id: number; agent: string; via: 'close' | 'gmail' | 'slack' | 'wise'; status: 'draft' | 'sending' | 'sent' | 'failed' | 'cancelled'; result: string; created: string; decidedBy: string | null; decidedAt: string | null;
+  id: number; agent: string; via: 'close' | 'gmail' | 'slack' | 'slack_post' | 'wise'; status: 'draft' | 'sending' | 'sent' | 'failed' | 'cancelled'; result: string; created: string; decidedBy: string | null; decidedAt: string | null;
   email: { to: string; cc?: string; subject: string; body: string; from?: string; leadName?: string; client?: string;
     /** Payroll via Wise (2026-11-30): the run on the card. */
-    amount?: number; currency?: string; runDate?: string; taskName?: string; missing?: string[] };
+    amount?: number; currency?: string; runDate?: string; taskName?: string; missing?: string[];
+    /** New post to client channels (2026-12-01): the channels, who was left out, the Drive reminder, each result. */
+    targets?: { client: string; channel: string }[]; excluded?: string[]; note?: string;
+    results?: { client: string; channel: string; ok: boolean; error?: string }[] };
 }
 
 /** The drafts an answer shows (and Ledger's payroll card). */
 export function sendsOf(tools: { name: string; card?: string; note: string }[]): number[] {
   const out: number[] = [];
   for (const t of tools) {
-    const m = (t.name === 'draft_email' || t.name === 'draft_slack' || t.name === 'payroll_wise') && !t.note.startsWith('error') ? /^send:(\d+)$/.exec(t.card ?? '') : null;
+    const m = (t.name === 'draft_email' || t.name === 'draft_slack' || t.name === 'draft_slack_post' || t.name === 'payroll_wise') && !t.note.startsWith('error') ? /^send:(\d+)$/.exec(t.card ?? '') : null;
     if (m && !out.includes(Number(m[1]))) out.push(Number(m[1]));
   }
   return out;
@@ -41,12 +44,13 @@ export function SendCard({ id }: { id: number }) {
     try {
       const r = await api<SendView>(`/chat/sends/${id}/${what}`, { body: what === 'send' && !pay ? { subject, body } : {} });
       setV(r);
-      showToast({ text: what === 'send' ? (r.status === 'sent' ? (pay ? 'Paid through Wise' : 'Email sent') : pay ? 'Not paid' : 'The email did not go out') : pay ? 'Payroll card cancelled' : 'Draft cancelled', tone: r.status === 'sent' ? 'good' : 'plain' });
+      showToast({ text: what === 'send' ? (r.status === 'sent' ? (pay ? 'Paid through Wise' : v?.via === 'slack_post' ? r.result : 'Email sent') : pay ? 'Not paid' : 'The email did not go out') : pay ? 'Payroll card cancelled' : 'Draft cancelled', tone: r.status === 'sent' ? 'good' : 'plain' });
     } catch (e) { setError((e as Error).message); if (pay) load(); } finally { setBusy(false); }
   };
 
   if (!v) return error ? <div className="mt-2"><ErrorBox error={error} /></div> : <div className="mt-2 h-24 rounded-2xl border border-line bg-sunken skeleton" aria-label="Loading the email" />;
   if (v.via === 'wise') return <PayrollCard v={v} busy={busy} error={error} act={act} />;
+  if (v.via === 'slack_post') return <SlackPostCard v={v} body={body} setBody={setBody} busy={busy} error={error} act={act} />;
   const open = v.status === 'draft';
   const slack = v.via === 'slack';
   const copy = () => { void navigator.clipboard?.writeText(body).then(() => showToast({ text: 'Copied', tone: 'plain' })).catch(() => undefined); };
@@ -78,7 +82,7 @@ export function SendCard({ id }: { id: number }) {
           <>
             {!slack && <div className="text-[15px] font-semibold text-fg">{v.email.subject}</div>}
             <div className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-2">{v.email.body}</div>
-            <div className="mt-2 text-xs text-muted">{v.status === 'failed' ? `Not ${slack ? 'posted' : 'sent'}: ${v.result}` : `${v.status === 'sent' ? (slack ? 'Posted' : 'Sent') : 'Cancelled'} by ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}`}</div>
+            <div className="mt-2 text-xs text-muted">{v.status === 'failed' ? `Not ${slack ? 'posted' : 'sent'}: ${v.result}` : `${v.status === 'sent' ? (slack ? 'Posted' : 'Sent') : 'Cancelled'} by ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}`}</div>
           </>
         )}
         {error && <p role="alert" className="mt-2 text-sm font-medium text-bad">{error}</p>}
@@ -88,6 +92,61 @@ export function SendCard({ id }: { id: number }) {
           <Button compact icon="x" disabled={busy} onClick={() => void act('cancel')}>Cancel</Button>
           {slack && <Button compact icon="file" disabled={busy} onClick={copy}>Copy</Button>}
           <Button tone="accent" compact icon="send" disabled={busy || (!slack && !subject.trim()) || body.trim().length < 2} onClick={() => void act('send')}>{busy ? 'Sending…' : 'Send'}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A new post to client Slack channels (2026-12-01): the exact message, every channel with its client, Send / Edit /
+ * Cancel. Only Send posts it, once per channel, by the Dulcy bot; afterwards each channel says Posted or why it failed.
+ */
+function SlackPostCard({ v, body, setBody, busy, error, act }: { v: SendView; body: string; setBody: (s: string) => void; busy: boolean; error: string; act: (what: 'send' | 'cancel') => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const p = v.email;
+  const open = v.status === 'draft';
+  const targets = p.targets ?? [];
+  const res = new Map((p.results ?? []).map((r) => [r.channel, r]));
+  const tone = v.status === 'sent' ? 'good' : v.status === 'failed' ? 'bad' : v.status === 'cancelled' ? 'plain' : 'info';
+  return (
+    <div className="mt-2 overflow-hidden rounded-2xl border-2 border-accent/40 bg-surface shadow-card anim-fade" data-testid="slack-post-card">
+      <div className="flex items-center gap-2 border-b border-line bg-sunken px-4 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted">
+        <Icon name="message" size={14} />Slack post · {targets.length} client channel{targets.length === 1 ? '' : 's'} · Dulcy bot
+        <Pill tone={tone} className="ml-auto normal-case tracking-normal">{open ? 'Not posted: waiting on you' : v.status === 'sent' ? 'Posted' : v.status === 'failed' ? 'Failed' : v.status === 'cancelled' ? 'Cancelled' : 'Posting…'}</Pill>
+      </div>
+      <div className="px-4 pt-3">
+        {open && editing ? (
+          <>
+            <label className="block text-xs font-semibold text-muted" htmlFor={`post-body-${v.id}`}>Message</label>
+            <textarea id={`post-body-${v.id}`} value={body} onChange={(e) => setBody(e.target.value)} rows={6} maxLength={4000}
+              className="mt-1 w-full resize-y rounded-xl border border-line-strong bg-surface px-3 py-2.5 text-base leading-relaxed text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" />
+          </>
+        ) : <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-fg">{open ? body : p.body}</div>}
+        {p.note && <p className="mt-2 rounded-xl bg-sunken px-3 py-2 text-sm font-medium text-fg-2">{p.note}</p>}
+      </div>
+      <ul className="mt-3 divide-y divide-line border-t border-line px-4 text-sm">
+        {targets.map((t) => {
+          const r = res.get(t.channel);
+          return (
+            <li key={t.channel} className="flex items-center gap-2 py-1.5">
+              <span className="min-w-0 flex-1 truncate text-fg">{t.client}</span>
+              <span className="font-mono text-xs text-muted">{t.channel}</span>
+              {r && <Pill tone={r.ok ? 'good' : 'bad'} className="normal-case">{r.ok ? 'Posted' : `Failed: ${r.error ?? 'error'}`}</Pill>}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="px-4 py-2 text-xs text-muted">
+        {p.excluded?.length ? <div>Left out: {p.excluded.join(', ')}</div> : null}
+        {!open && <div>{v.status === 'cancelled' ? `Cancelled by ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}` : `${v.result}${v.decidedAt ? ` · ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}` : ''}`}</div>}
+        {error && <p role="alert" className="mt-1 text-sm font-medium text-bad">{error}</p>}
+      </div>
+      {open && (
+        <div className="grid grid-cols-3 gap-2 border-t border-line px-3 py-3">
+          <Button compact icon="x" disabled={busy} onClick={() => void act('cancel')}>Cancel</Button>
+          <Button compact icon="file" disabled={busy} onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Edit'}</Button>
+          <Button tone="accent" compact icon="send" disabled={busy || body.trim().length < 2} onClick={() => void act('send')}>{busy ? 'Posting…' : `Send to ${targets.length}`}</Button>
         </div>
       )}
     </div>
@@ -119,7 +178,7 @@ function PayrollCard({ v, busy, error, act }: { v: SendView; busy: boolean; erro
       <div className="px-4 py-3 text-sm">
         {open && missing.length > 0 && <p className="font-medium text-bad">Can't pay yet: set {missing.join(' and ')} on the server (read -s, never in chat).</p>}
         {open && v.result && <p className="mt-1 text-muted">{v.result}</p>}
-        {!open && <p className="text-muted">{v.status === 'sent' ? `${v.result} · ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}` : v.status === 'failed' ? v.result : v.status === 'cancelled' ? `Cancelled by ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}` : 'Paying through Wise…'}</p>}
+        {!open && <p className="text-muted">{v.status === 'sent' ? `${v.result} · ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}` : v.status === 'failed' ? v.result : v.status === 'cancelled' ? `Cancelled by ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}` : 'Paying through Wise…'}</p>}
         {error && <p role="alert" className="mt-2 font-medium text-bad">{error}</p>}
       </div>
       {open && (

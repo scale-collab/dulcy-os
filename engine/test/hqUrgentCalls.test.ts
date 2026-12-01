@@ -158,9 +158,10 @@ test('words: the call, the text and the TwiML', () => {
   const t = callText('Echo', 'Jane at Acme says they are ready to sign', 'They need the contract next');
   assert.equal(t, "Hey Alexander, it's Echo. Jane at Acme says they are ready to sign. They need the contract next. I've put the details in HQ.");
   assert.match(callText('nobody', 'x happened', 'y'), /^Hey Alexander, it's Ada\./);
-  const s = smsText('Echo', 'Jane at Acme says they are ready to sign.', 'https://hq.dulcy.io/#/thread/recEMAIL000000001');
-  assert.equal(s, 'Echo: Jane at Acme says they are ready to sign — https://hq.dulcy.io/#/thread/recEMAIL000000001');
-  assert.ok(smsText('Echo', 'x'.repeat(1000), 'https://hq.dulcy.io/#/today').length <= 330);
+  // Every text reads cleanly on a phone (Alex 2026-12-01): who / what, a blank line, "• " items, a blank line, the link.
+  const s = smsText('Echo', 'Jane at Acme says they are ready to sign.', 'https://hq.dulcy.io/#/thread/recEMAIL000000001', { head: 'Ready to sign', need: 'They need the contract next.' });
+  assert.equal(s, 'Echo: Ready to sign\n\n• Jane at Acme says they are ready to sign\n• They need the contract next\n\nDetails in HQ: https://hq.dulcy.io/#/thread/recEMAIL000000001');
+  assert.ok(smsText('Echo', 'x'.repeat(1000), 'https://hq.dulcy.io/#/today').length <= 480);
   const play = callTwiml({ audioUrl: 'https://engine.dulcy.io/twilio/audio/abc.mp3?e=1&s=x', text: 'hi' });
   assert.match(play, /<Play>https:\/\/engine\.dulcy\.io\/twilio\/audio\/abc\.mp3\?e=1&amp;s=x<\/Play>/, 'the & is escaped');
   assert.doesNotMatch(play, /<Say/);
@@ -262,7 +263,7 @@ test('an urgent item: one call to Alex in the agent\'s voice (signed audio link)
   assert.ok(m, calls[0].twiml);
   assert.ok(Number(m![3]) - NOON.getTime() / 1000 <= 15 * 60, 'expires within 15 minutes');
   assert.equal(calls[0].status, 'https://engine.dulcy.io/twilio/status');
-  assert.equal(texts[0].body, 'Echo: Jane Doe at Acme says they are ready to sign and want to get started — https://hq.test.local/#/thread/recEMAIL000000001');
+  assert.equal(texts[0].body, 'Echo: Ready to sign\n\n• Jane Doe at Acme says they are ready to sign and want to get started\n• They need the contract and onboarding next\n\nDetails in HQ: https://hq.test.local/#/thread/recEMAIL000000001');
   const [row] = await rows();
   assert.equal(row.status, 'called'); assert.equal(row.audio, 'agent'); assert.equal(row.sms_status, 'sent'); assert.match(row.call_sid, /^CA/);
   // Nothing is retried: the next minutes place no new call.

@@ -165,7 +165,7 @@ export async function signedWonSync(x: SignedWonDeps): Promise<SignedWonResult> 
         if (!x.live) { salesState = 'planned'; notes.push(`Sales Data: would mark Won "${sp.row.label}" (${line})`); }
         else {
           try { await x.writeSales(sp.row.id, sp.fields, `signed-won:sales:${it.agreementId}:${sp.row.id}`); salesState = 'done'; notes.push(`Sales Data: marked Won "${sp.row.label}" (${line})`); }
-          catch (e) { salesState = 'failed'; notes.push(`Airtable did not take the change: ${String((e as Error).message ?? e).slice(0, 200)}`); }
+          catch (e) { salesState = 'failed'; notes.push(`The record did not take the change: ${String((e as Error).message ?? e).slice(0, 200)}`); }
         }
       }
     }

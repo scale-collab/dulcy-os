@@ -16,7 +16,7 @@
 import type { Db } from '../db/pool.js';
 import type { Config, HookSource } from '../config.js';
 import type { AirtableClient } from '../providers/airtable.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { createBisonClient, isOwnKeyName, loadOwnKey, noOwnKeyError, ownKeyOf, skippedNoKeyLine } from '../providers/emailbison.js';
 import { closeWebhooks } from '../providers/close.js';
 import { ENGINE_CREDENTIAL_NAME, planN8nPatch, validateN8nPatch, type N8nChange, type N8nPatch } from '../agents/rileyN8n.js';
 import { ISSUES, IF } from '../agents/riley.js';
@@ -78,7 +78,7 @@ const tableOf = (n: any) => { const t = n?.parameters?.table; return String((t &
 export function fromNodes(wf: any, t: HookTarget): { found: string[]; missing: string[] } {
   if ('names' in t.from) { const have = new Set(nodesOf(wf).map((n) => n.name)); return { found: t.from.names.filter((x) => have.has(x)), missing: t.from.names.filter((x) => !have.has(x)) }; }
   const found = nodesOf(wf).filter((n) => /\.airtable$/.test(String(n.type)) && n.parameters?.operation === 'create' && tableOf(n).includes(EMAILS_TABLE)).map((n) => String(n.name));
-  return { found, missing: found.length ? [] : ['an Airtable node that creates the Emails row'] };
+  return { found, missing: found.length ? [] : ['a node that creates the reply record'] };
 }
 function placeAfter(wf: any, names: string[]): [number, number] {
   const ps = nodesOf(wf).filter((n) => names.includes(n.name)).map((n) => (Array.isArray(n.position) ? n.position : [0, 0]) as [number, number]);
@@ -176,7 +176,7 @@ export async function hooksConnect(db: Db, cfg: Config, opts: { yes?: boolean } 
   await safe('emailbison', () => connectBison(db, cfg, yes, f, base, secrets, known));
   await safe('close', () => connectClose(db, cfg, yes, f, base, secrets, known));
   await safe('n8n', () => connectN8n(db, cfg, yes, f, base, secrets, known, opts.airtable));
-  add({ source: 'airtable', status: 'left', lines: ['left as is: HQ does the buttons now; the Airtable bridge keeps its 30-second check'] });
+  add({ source: 'airtable', status: 'left', lines: ['left as is: HQ does the buttons now; the records bridge keeps its 30-second check'] });
   add({ source: 'make', status: 'left', lines: ['left to Riley: Make has no account-wide error webhook; Riley’s sweep reads Make runs'] });
   for (const s of ['slack', 'fathom'] as const) {
     const on = !!(cfg.hookSecretsEnv?.[s]) || (await hookRow(db, s))?.state === 'connected';
@@ -188,14 +188,17 @@ export async function hooksConnect(db: Db, cfg: Config, opts: { yes?: boolean } 
 type Known = (s: HookSource) => Promise<string>;
 
 async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, base: string, secrets: string[], known: Known): Promise<SourceResult> {
-  const names = Object.keys(cfg.emailBisonKeys);
-  if (!names.length) return { source: 'emailbison', status: 'off', lines: ['no EmailBison key on the server (EMAILBISON_KEY_<WORKSPACE>)'] };
+  // Workspaces' own keys (EMAILBISON_KEY_WS<ID>, 2026-12-01) are not shared keys: they are used below for their own workspace.
+  const names = Object.keys(cfg.emailBisonKeys).filter((n) => !isOwnKeyName(n));
+  const ownTeams = Object.keys(cfg.emailBisonKeys).filter(isOwnKeyName).map((n) => Number(n.slice(2)));
+  if (!names.length && !ownTeams.length) return { source: 'emailbison', status: 'off', lines: ['no EmailBison key on the server (EMAILBISON_KEY_<WORKSPACE>)'] };
   const secret = yes ? (await ensureSharedSecret(db, cfg, 'emailbison')).secret : await known('emailbison');
   secrets.push(secret);
   const want = secret ? `${base}/hooks/emailbison?key=${encodeURIComponent(secret)}` : '';
   const ours = (w: { name: string; url: string }) => w.name === BISON_WEBHOOK_NAME || w.url.startsWith(`${base}/hooks/emailbison`);
-  const lines: string[] = []; let ok = 0, failed = 0;
-  // One key can switch into every workspace (Alex 2026-11-28: "you can switch workspaces"): add the webhook in each one.
+  const lines: string[] = []; let ok = 0, failed = 0, noKey = 0;
+  // The admin key lists every workspace (no switch); the webhook is added in each one WITH THAT WORKSPACE'S OWN KEY.
+  // The engine never switches workspaces (Alex 2026-12-01): a workspace with no own key is skipped and said so.
   const targets: { ws: string; apiKey: string; teamId?: number }[] = [];
   const seenTeams = new Set<number>();
   for (const name of names) {
@@ -211,8 +214,12 @@ async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, 
       targets.push({ ws: name, apiKey, teamId: teamId || undefined });
     }
   }
+  for (const teamId of ownTeams) if (!seenTeams.has(teamId)) { seenTeams.add(teamId); targets.push({ ws: `workspace ${teamId}`, apiKey: ownKeyOf(cfg, teamId)!, teamId }); }
   for (const { ws, apiKey, teamId } of targets) {
-    const c = createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f });
+    // A workspace ID is reached only with its own key (env, or Airtable at runtime); never switched. No workspace ID = the
+    // named key as it is (its own workspace).
+    if (teamId && !await loadOwnKey(cfg, teamId)) { noKey++; lines.push(`${ws}: skipped: ${noOwnKeyError(teamId).message}`); continue; }
+    const c = teamId ? createBisonClient({ apiKey: ownKeyOf(cfg, teamId), baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f, ownKey: true }) : createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, fetchImpl: f });
     try {
       const hooks = await c.listWebhooks();
       const mine = hooks.filter(ours);
@@ -227,7 +234,8 @@ async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, 
     } catch (e) { failed++; lines.push(`${ws}: not done: ${String((e as Error).message).slice(0, 200)}`); }
   }
   if (yes && ok) { await markConnected(db, 'emailbison'); await setHookMeta(db, 'emailbison', { workspaces: targets.map((t) => t.ws), connectedWorkspaces: ok, failedWorkspaces: failed, checkedAt: new Date().toISOString() }); }
-  const status: SourceStatus = failed ? 'error' : ok === targets.length ? 'connected' : yes ? 'waiting' : 'planned';
+  if (noKey) lines.push(skippedNoKeyLine(noKey));
+  const status: SourceStatus = failed ? 'error' : ok === targets.length - noKey && ok > 0 ? 'connected' : yes ? 'waiting' : 'planned';
   return { source: 'emailbison', status, lines };
 }
 

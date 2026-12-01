@@ -31,6 +31,14 @@
 //       List the workspace's sender inboxes in EmailBison (id, email, status), optionally filtered.
 //   bounce <workspace>
 //       Run the bounce check for one workspace now (report-only unless bounce.check is live).
+//   bison-keys-sync [--yes] [--env-file=<path>] [--script]
+//       One-time (2026-12-01): copy each Active client's own EmailBison key (Airtable Workspace IDs → "EmailBison API")
+//       into the server .env as EMAILBISON_KEY_WS<ID>, so the engine reads each workspace with its own key (no switch).
+//       Without --yes: which workspaces have a key and which do not (names and IDs only; values are never shown).
+//       --yes writes the .env (path: --env-file, else BISON_KEYS_ENV_FILE, else /opt/dulcy-os/engine/deploy/.env). In
+//       Docker the .env is not mounted, so it prints a script for the host instead, only into a pipe:
+//         cd /opt/dulcy-os/engine/deploy && docker compose exec -T engine node dist/src/cli.js bison-keys-sync --yes | sh -s -- .env
+//       then bash deploy.sh so the engine reads them.
 //   whereis <campaignId> <workspaceId> [workspaceId...] [--key=<workspace>]
 //       Which of these EmailBison workspaces holds the campaign (read-only).
 //   cleanup-test <campaignId> <workspaceId> [--yes] [--key=<workspace>]
@@ -92,11 +100,15 @@
 //       One-time, read only (2026-11-30): per client, the files the old Softr portal showed (Documents, Client Tasks
 //       and Onboarding attachments in Airtable) vs the files the new portal shows that client, and every file whose
 //       client cannot be matched (listed for Alex). Exit code 2 when a client is missing a file.
-//   portal-leads-cleanup [--client <name>] [--apply]
+//   portal-leads-cleanup [--client <name>] [--apply | --unhide]
 //       Lists the Emails rows a client's portal Leads should not show (another client's row, duplicates of one lead,
 //       the client's own people). --apply marks the first two PORTAL-HIDDEN in Duplicate Cleanup Archive (never deletes).
 //   phones-preview <Lead List record id>
 //       Free: how many final contacts "Get phone numbers" would look up and the most it can cost (LeadMagic).
+//   merge-agent-threads [--apply] [--archive-only] [--agent Cole]
+//       One conversation per agent (2026-12-01): moves the chats an agent started for one item (an email, a meeting) into
+//       that agent's main chat with the person and archives the emptied ones. Without --apply: a dry run (what would move).
+//       --archive-only archives them without moving messages. Chats the person started are never touched.
 //   mv-compare <recordId> <millionVerifierJobId>
 //       Free: download a MillionVerifier job and compare its verdicts with DiscoLike's own email
 //       check on the list's DiscoLike Contacts-run contacts (counts; emails masked).
@@ -134,6 +146,11 @@ async function main() {
       const how = r.via === 'smtp' ? `SMTP ${cfg.smtpHost}:${cfg.smtpPort} as ${cfg.smtpUser}` : r.via === 'close' ? `Close (lead ${cfg.portalCodeLeadId})` : 'nothing';
       if (r.ok) console.log(`OK: test email sent to ${args[0]} via ${how}, from ${r.from}. Check the inbox (and spam).${r.via === 'close' ? ' Close only accepted it: check in Close that it shows sent, not error.' : ''}`);
       else { console.log(`FAILED via ${how}, from ${r.from}: ${r.error}`); process.exitCode = 1; }
+    } else if (cmd === 'merge-agent-threads') {
+      // One conversation per agent (Alex 2026-12-01): the old per-item agent chats moved into each agent's main chat.
+      const { mergeAgentThreads, mergeReport } = await import('./hq/agentThreadsMerge.js');
+      const agent = flag(args, '--agent');
+      console.log(mergeReport(await mergeAgentThreads(db, { apply: args.includes('--apply'), archiveOnly: args.includes('--archive-only'), agent })));
     } else if (cmd === 'hq-user') {
       const email = args[0] ?? '';
       const opt = (n: string) => args.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
@@ -337,22 +354,32 @@ async function main() {
         }
         await new Promise((ok) => setTimeout(ok, 2_000));
       }
+    } else if (cmd === 'bison-keys-sync') {
+      if (!cfg.airtableApiKey) throw new Error('no AIRTABLE_API_KEY on the server');
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      const { bisonKeysSync, DEFAULT_ENV_FILE, ENV_FILE_VAR } = await import('./bisonKeysSync.js');
+      const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+      const envFile = args.find((a) => a.startsWith('--env-file='))?.slice('--env-file='.length) || process.env[ENV_FILE_VAR] || DEFAULT_ENV_FILE;
+      process.exitCode = await bisonKeysSync(
+        { at: { list: (_t, f, fields, max) => at.bisonKeysForSync(f, fields, max) }, engineKeys: cfg.emailBisonKeys, out: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), stdoutIsTTY: !!process.stdout.isTTY },
+        { yes: args.includes('--yes'), envFile, forceScript: args.includes('--script') },
+      );
     } else if (cmd === 'whereis') {
       const campaignId = Number(args[0]);
       const teams = args.slice(1).filter((a) => /^\d+$/.test(a)).map(Number);
       const keyName = (args.find((a) => a.startsWith('--key='))?.split('=')[1] ?? 'dulcy').toLowerCase();
       if (!campaignId || teams.length === 0) throw new Error('usage: whereis <campaignId> <workspaceId> [workspaceId...]');
       const { findCampaignWorkspace } = await import('./providers/emailbison.js');
-      const found = await findCampaignWorkspace(cfg.emailBisonKeys[keyName], cfg.emailBisonBaseUrl, campaignId, teams);
+      const found = await findCampaignWorkspace(cfg, keyName, campaignId, teams);
       console.log(found.length ? found.map((f) => `campaign ${campaignId} is in workspace ${f.teamId}: "${f.name}" (${f.status})`).join('\n') : `campaign ${campaignId} is in none of workspaces ${teams.join(', ')}`);
     } else if (cmd === 'cleanup-test') {
       const campaignId = Number(args[0]);
       const teamId = Number(args[1]);
       const keyName = (args.find((a) => a.startsWith('--key='))?.split('=')[1] ?? 'dulcy').toLowerCase();
       if (!campaignId || !teamId) throw new Error('usage: cleanup-test <campaignId> <workspaceId> [--yes]');
-      const { createBisonClient } = await import('./providers/emailbison.js');
+      const { bisonForTeam } = await import('./providers/emailbison.js');
       const { readCleanupPlan, runCleanup } = await import('./campaign/cleanup.js');
-      const bison = createBisonClient({ apiKey: cfg.emailBisonKeys[keyName], baseUrl: cfg.emailBisonBaseUrl, teamId });
+      const bison = bisonForTeam(cfg, keyName, teamId);
       // Custom variables our test builds created, from the engine's own step records.
       const rows = await db.query(
         `SELECT s.output FROM steps s JOIN jobs j ON j.id = s.job_id
@@ -498,13 +525,14 @@ async function main() {
       console.log('Status:', st ? `${st.status} · provider ${st.provider ?? '?'} · can book: ${st.canBook ? 'yes' : 'NO (reconnect)'} · tz ${st.timezone ?? '?'}` : 'no calendar connected (or CALENDAR_READER_TOKEN missing)');
       const open = await openTimes(cfg, ws);
       console.log('Open times:', open?.slots.length ? open.slots.slice(0, 4).join(' | ') : 'none found');
+      if (open && !open.timezone) console.log('The calendar gives no time zone: Echo writes times in the replier office time zone (else America/New_York).');
       const email = flag(args, '--book');
       if (email) {
         if (!st?.canBook) throw new Error('this calendar cannot book yet: reconnect it from HQ (AI replier → Get calendar link)');
         if (!cfg.calendarBookerToken) throw new Error('CALENDAR_BOOKER_TOKEN is not set in the engine .env');
         const start = open?.slots[0];
         if (!start) throw new Error('no open slot to book');
-        const r = await bookSlot(cfg, { workspace: ws, start, tz: open!.timezone, prospect: { name: flag(args, '--name') ?? 'Test Prospect', email, phone: flag(args, '--phone') }, title: 'Dulcy booking test', description: 'Test booking made from the engine (calendar-test).', idempotencyKey: `test:${ws}:${start.slice(0, 16)}` });
+        const r = await bookSlot(cfg, { workspace: ws, start, tz: open!.timezone || 'America/New_York', prospect: { name: flag(args, '--name') ?? 'Test Prospect', email, phone: flag(args, '--phone') }, title: 'Dulcy booking test', description: 'Test booking made from the engine (calendar-test).', idempotencyKey: `test:${ws}:${start.slice(0, 16)}` });
         console.log('Booking:', JSON.stringify(r, null, 2));
       }
     } else if (cmd === 'discord-check') {
@@ -583,6 +611,7 @@ async function main() {
       if (!cfg.airtableApiKey) throw new Error('no AIRTABLE_API_KEY on the server');
       const at = (await import('./providers/airtable.js')).createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
       const C = await import('./hq/portalCleanup.js');
+      if (args.includes('--unhide')) { const ids = await C.portalLeadsUnhide(at); console.log(`Unhid ${ids.length} rows (PORTAL-HIDDEN lines removed). Run again without flags to see the new list.`); return; }
       const apply = args.includes('--apply');
       const r = await C.portalLeadsCleanup(at, { client: flag(args, '--client'), apply });
       for (const l of C.cleanupText(r, apply)) console.log(l);
@@ -737,7 +766,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

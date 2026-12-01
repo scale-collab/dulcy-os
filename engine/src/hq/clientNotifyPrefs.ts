@@ -17,6 +17,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import { WORKSPACES } from './inbox.js';
 import { verifyShared } from '../instant/hooks.js';
 import { hookSecretNow } from '../instant/secrets.js';
+import { slackWanted } from './portalNotify.js';
 
 export const NOTIFY_TYPES = [
   { key: 'interested', label: 'Interested lead', sub: 'A prospect replied and is interested.' },
@@ -140,8 +141,9 @@ function send(res: http.ServerResponse, status: number, body: unknown) {
 
 /**
  * GET /hooks/client-prefs/<Workspace IDs record>[?type=<key | Airtable Type>]. Authenticated like the other engine
- * hooks: X-Hook-Secret = the n8n (or Make) hook secret. Answers { client, prefs, saved, send? } — `send` only with
- * ?type=: true when that type may be posted. Read only. Returns false for any other path.
+ * hooks: X-Hook-Secret = the n8n (or Make) hook secret. Answers { client, prefs, slack, saved, send? } — `send` only with
+ * ?type=: true when that type may be posted to the client's Slack channel (2026-12-01: when any login of the client wants
+ * it in Slack). Read only. Returns false for any other path.
  */
 export async function handleClientPrefsHook(db: Db, cfg: Config, req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
   const m = url.pathname.match(/^\/hooks\/client-prefs\/([^/]*)\/?$/);
@@ -155,8 +157,11 @@ export async function handleClientPrefsHook(db: Db, cfg: Config, req: http.Incom
   if (!REC.test(rec)) { send(res, 400, { error: 'give a Workspace IDs record id (rec…)' }); return true; }
   const v = await getPrefs(db, [rec]);
   const type = (url.searchParams.get('type') ?? '').trim();
-  const body: Record<string, unknown> = { client: rec, prefs: v.prefs, saved: v.saved, updatedAt: v.updatedAt };
-  if (type) { const k = noteKeyOf(type); body.type = k ?? type; body.send = k === null ? true : v.prefs[k]; }
+  // 2026-12-01 (portalNotify.ts): the choices are per login now. `slack` = per type, whether the client's shared Slack
+  // channel gets it (any login of the client wants it there; a login that never chose follows `prefs`, the client's setting).
+  const slack = Object.fromEntries(await Promise.all(NOTIFY_KEYS.map(async (k) => [k, await slackWanted(db, [rec], k)] as const)));
+  const body: Record<string, unknown> = { client: rec, prefs: v.prefs, slack, saved: v.saved, updatedAt: v.updatedAt };
+  if (type) { const k = noteKeyOf(type); body.type = k ?? type; body.send = k === null ? true : slack[k]; }
   send(res, 200, body);
   return true;
 }

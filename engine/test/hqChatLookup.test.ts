@@ -98,7 +98,7 @@ const look = (u: { owner: boolean }, input: any) => airtableLookup(fakeAt, REPO,
 // ---------- Coverage: the 607-style lookups across tables ----------
 test('airtable_lookup: campaign by EmailBison id 607 (number field), with the client name instead of a record id', async () => {
   const r = await look(member, { table: 'campaigns', field_equals: { ID: 607 } });
-  assert.equal(r.source, 'Airtable Campaigns');
+  assert.equal(r.source, 'Campaigns');
   assert.equal(r.data.rows!.length, 1);
   const row = r.data.rows![0] as any;
   assert.equal(row.ID, 607);
@@ -217,9 +217,10 @@ test('schema: Airtable\'s live schema read is used first (options), the snapshot
 });
 
 // ---------- EmailBison (fake HTTP) ----------
-const bisonCfg = { emailBisonKeys: { dulcy: 'eb-key' }, emailBisonBaseUrl: 'https://bison.test', bounceCheckKey: 'dulcy' };
+// 2026-12-01: each workspace is read with its own key (ws12, ws7); the engine never switches workspaces.
+const OWN_KEYS: Record<string, number> = { 'eb-own-ws12': 12, 'eb-own-ws7': 7 };
+const bisonCfg = { emailBisonKeys: { dulcy: 'eb-key', ws12: 'eb-own-ws12', ws7: 'eb-own-ws7' }, emailBisonBaseUrl: 'https://bison.test', bounceCheckKey: 'dulcy' };
 let bisonCalls: string[] = [];
-let team = 0;
 const CAMPS: Record<number, any[]> = {
   12: [{ id: 607, name: '[Twenty West Media (Internal)] Smaller-Scale Beauty Product Brands - Generic Emails', status: 'paused', emails_sent: 5272, total_leads: 3000, total_leads_contacted: 2600, unique_replies: 31, interested: 4, bounced: 120, completion_percentage: 86.67 }],
   7: [{ id: 700, name: '[Acme] Roofers TX', status: 'active', emails_sent: 100, bounced: 1 }],
@@ -229,7 +230,8 @@ function fakeBison(): typeof fetch {
     const u = new URL(url); const method = init?.method ?? 'GET';
     bisonCalls.push(`${method} ${u.pathname}`);
     const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
-    if (u.pathname === '/api/workspaces/switch-workspace') { team = JSON.parse(init.body).team_id; return ok({ data: { ok: true } }); }
+    if (u.pathname.includes('switch-workspace')) return new Response(JSON.stringify({ message: 'TEST FAKE: never switch' }), { status: 500 });
+    const team = OWN_KEYS[String(init?.headers?.authorization ?? '').replace('Bearer ', '')] ?? 0;
     if (method !== 'GET') throw new Error(`write call ${method} ${u.pathname}`);
     if (u.pathname === '/api/campaigns') return ok({ data: CAMPS[team] ?? [], meta: { last_page: 1 } });
     const m = /^\/api\/campaigns\/(\d+)(\/sender-emails)?$/.exec(u.pathname);
@@ -253,9 +255,8 @@ test('emailbison_campaign: 607 read live in its client\'s workspace (from Airtab
   assert.equal(r.data.settings.max_new_leads_per_day, 120);
   assert.ok(!('secret_thing' in r.data.settings), 'settings are an allowlist');
   assert.equal(r.data.senders, 3);
-  assert.ok(bisonCalls.every((c) => c.startsWith('GET ') || c === 'POST /api/workspaces/switch-workspace'), bisonCalls.join(', '));
-  // Every call is preceded by a switch to workspace 12.
-  assert.equal(bisonCalls.filter((c) => c.includes('switch')).length, bisonCalls.filter((c) => !c.includes('switch')).length);
+  assert.ok(bisonCalls.every((c) => c.startsWith('GET ')), bisonCalls.join(', '));
+  assert.equal(bisonCalls.filter((c) => c.includes('switch')).length, 0, 'never a switch-workspace call');
   await assert.rejects(bisonCampaign(fakeAt, bisonCfg, { campaign_id: 999 }), /not found in 2 EmailBison workspace/);
   await assert.rejects(bisonCampaign(fakeAt, { ...bisonCfg, emailBisonKeys: {} }, { campaign_id: 607 }), /not connected/);
 });
@@ -266,6 +267,16 @@ test('emailbison_find: by name words across the known workspaces, or in one clie
   const one = await bisonFind(fakeAt, bisonCfg, { search: 'beauty', workspace: 'twenty west' });
   assert.deepEqual(one.data.campaigns.map((c: any) => c.campaign_id), [607]);
   assert.equal(one.data.workspaces_searched, 1);
+});
+
+test('2026-12-01: a workspace with no own key is skipped (said once), never switched to', async () => {
+  bisonCalls = [];
+  const noAcme = { ...bisonCfg, emailBisonKeys: { dulcy: 'eb-key', ws12: 'eb-own-ws12' } };
+  const r = await bisonFind(fakeAt, noAcme, { search: 'roofers' });
+  assert.deepEqual(r.data.campaigns, []);
+  assert.match(r.note, /skipped 1 workspace with no own key/);
+  await assert.rejects(bisonCampaign(fakeAt, noAcme, { campaign_id: 700 }), /not found in 1 EmailBison workspace.*skipped 1 workspace with no own key \(run bison-keys-sync\)/);
+  assert.equal(bisonCalls.filter((c) => c.includes('switch')).length, 0);
 });
 
 // ---------- Through the chat: every agent has the tools and is told to use them ----------
@@ -298,7 +309,7 @@ test('chat: Riley answers "which campaign is 607?" with airtable_lookup; the ins
   assert.deepEqual(r.reply.tools.map((t) => t.name), ['airtable_lookup', 'emailbison_campaign']);
   assert.match(results[0], /Smaller-Scale Beauty/);
   assert.match(results[1], /"max_emails_per_day":400/);
-  assert.deepEqual(r.reply.sources, ['Airtable Campaigns', 'EmailBison (live)']);
+  assert.deepEqual(r.reply.sources, ['Campaigns', 'EmailBison (live)']);
   for (const t of ['airtable_lookup', 'emailbison_campaign', 'emailbison_find']) assert.ok(seen[0].tools.includes(t), t);
   assert.match(seen[0].stable[0], /use airtable_lookup \/ emailbison_\* before saying you can't find it\. Never tell Alex to look it up himself/);
 });

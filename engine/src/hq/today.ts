@@ -135,7 +135,7 @@ export function scorecard(replies: ReplyFact[], sent: WeekSent | null, now: numb
 /**
  * Emails sent Monday→today (New York) and the same days last week: EmailBison's own workspace totals
  * (GET /api/workspaces/v1.1/stats, both days included, today so far counts), summed over the given
- * workspaces, one after another (the shared key is switched per workspace). A workspace that fails is
+ * workspaces, one after another (each with its own key; never switched). A workspace that fails is
  * left out and named in the note; all failing = null (shown as ?), never 0. Pure apart from `stats`.
  */
 export async function weekSent(workspaces: number[], stats: BisonStatsFn, now: number): Promise<WeekSent> {

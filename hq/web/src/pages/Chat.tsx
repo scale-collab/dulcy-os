@@ -23,6 +23,7 @@ import { useLive } from '../live';
 // Reactions and reply threads (Alex 2026-11-30: "react to chats with emojis and reply in threads ... yes, no, maybe so").
 import { MessageActions, ReactionPills, toggleReaction, toggledLocally } from './chatReactions';
 import { RepliesLink, ThreadPanel, ThreadSheet, useWide } from './chatThread';
+import { useStickToBottom } from './chatScroll';
 
 const AGENTS = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
 const ROLE: Record<string, string> = { Ada: 'COO', Atlas: 'Clients + campaigns', Scribe: 'Copy and offers', Scout: 'Lead lists', Echo: 'Inbox', Riley: 'Automation', Cole: 'Sales', Ledger: 'Money', Sienna: 'Content' };
@@ -62,7 +63,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const [pendingFiles, setPendingFiles] = useState<ChatFile[]>([]);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const msgs = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const viewRef = useRef<ChatView | null>(null);
   viewRef.current = view;
@@ -132,7 +133,9 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   useChatPresence(view ? { agent: view.agent, conversationId: view.threadId } : null);
 
   const typing = view ? typingIn(view, pending) : null;
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [thread?.messages.length, typing]);
+  // Phone (Alex 2026-12-01): a chat opens at the newest message (the bottom), like iMessage, and stays there as messages,
+  // cards and images arrive, unless you scrolled up to read; then "↓ New messages" brings you back (chatScroll.ts).
+  const stick = useStickToBottom(msgs, `${view?.agent ?? ''}/${view?.threadId ?? 'new'}/${thread ? thread.id : '-'}`);
   useLayoutEffect(() => { const el = input.current; if (!el) return; el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 200)}px`; }, [text]);
 
   const send = async (e?: FormEvent) => {
@@ -143,6 +146,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
     // The question remembers who was asked and in which chat (the bug: it used whatever was on screen).
     const asked: PendingAsk = { agent: view.agent, threadId: view.threadId, text: msg };
     setPending(asked); setPendingFiles(files); setError(''); setText(''); att.clear();
+    stick.toBottom(); // your own message: always back to the newest
     try {
       const r = await api<{ threadId: number; agent: string }>('/chat', { body: { agent: asked.agent, message: msg, threadId: asked.threadId ?? undefined, ...(files.length ? { files: files.map((f) => f.id) } : {}) } });
       const now = viewRef.current;
@@ -332,7 +336,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
           )}
         </div>
 
-        <div className="flex-1 space-y-5" aria-live="polite">
+        <div ref={msgs} className="flex-1 space-y-5" aria-live="polite" data-testid="chat-messages">
           {!view && <div className="space-y-3 py-6" aria-label="Opening your last chat"><div className="skeleton h-4 w-1/3" /><div className="skeleton h-16 w-2/3" /><div className="skeleton ml-auto h-10 w-1/2" /></div>}
           {view && empty && (
             <div className="flex flex-col items-center py-10 text-center anim-in">
@@ -371,11 +375,12 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
             </div>
           )}
           {error && <ErrorBox error={error} />}
-          <div ref={end} />
         </div>
+        {stick.unseen && (readOnly || !view) && <NewMessagesButton onClick={() => stick.toBottom(true)} className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 md:bottom-8" />}
 
         {!readOnly && view && (
-          <form onSubmit={send} className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
+          <form onSubmit={send} data-testid="chat-composer" className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
+            {stick.unseen && <NewMessagesButton onClick={() => stick.toBottom(true)} className="absolute bottom-full left-1/2 -translate-x-1/2" />}
             <div className={cx('rounded-2xl border border-line-strong bg-surface p-1.5 shadow-pop transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft', owner ? 'pl-1.5' : 'pl-4', dragging && 'border-accent ring-4 ring-accent-soft')}>
               {owner && <AttachmentChips items={att.items} onRemove={att.remove} />}
               {dragging && <div className="px-2 pb-1 text-xs font-medium text-accent-ink">Drop to attach (up to {att.limits.perMessage} files)</div>}
@@ -457,10 +462,10 @@ function Bubble({ m, mine, owner = false, onReact, onReply, onOpenReplies, reply
   if (mine) {
     return (
       <div className={cx('relative flex flex-col items-end rounded-2xl anim-fade hover:z-30 focus-within:z-30', replyActive && 'bg-accent-soft/40 ring-1 ring-accent-soft')}>
-        <MessageActions align="right" onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} label="your message" className="max-w-[85%] sm:max-w-[75%]">
+        <MessageActions align="right" onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} copy={m.text || undefined} label="your message" className="max-w-[85%] sm:max-w-[75%]">
           {m.text && (
             <div className="rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-ink-fg shadow-card">
-              <div className="whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div>
+              <div data-copy-text className="select-text whitespace-pre-wrap break-words text-[15px] leading-6">{m.text}</div>
             </div>
           )}
         </MessageActions>
@@ -474,7 +479,7 @@ function Bubble({ m, mine, owner = false, onReact, onReply, onOpenReplies, reply
     <div className={cx('relative flex items-start gap-2.5 rounded-2xl anim-fade hover:z-30 focus-within:z-30', replyActive && 'bg-accent-soft/40 ring-1 ring-accent-soft')}>
       <Avatar name={m.author} size="sm" className="mt-0.5" />
       <div className="min-w-0 max-w-[92%] sm:max-w-[85%]">
-        <MessageActions onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} label={`${m.author}'s message`} head={(
+        <MessageActions onReact={live ? onReact : undefined} onReply={live ? onReply : undefined} copy={m.text || undefined} label={`${m.author}'s message`} head={(
         <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold text-fg">{m.author}</span><span className="text-muted">{timeAgo(m.created)}</span>
           {/* 2026-11-30: the "Update" label on every agent-started message said nothing (and sat under the old hover bar): only Needs you / Question are labelled. */}
@@ -483,7 +488,7 @@ function Bubble({ m, mine, owner = false, onReact, onReply, onOpenReplies, reply
         </div>
         )}>
         <div className={cx('rounded-2xl rounded-tl-md border bg-surface px-4 py-3 shadow-card', m.unread ? 'border-accent' : 'border-line')} data-proactive={m.proactive ? 'true' : undefined}>
-          <Markdown text={m.text} />
+          <div data-copy-text className="select-text"><Markdown text={m.text} /></div>
           {m.proactive && m.link && <button onClick={() => go(m.link!)} className="mt-2 inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-accent-ink">Open in HQ<Icon name="arrowRight" size={14} /></button>}
         </div>
         </MessageActions>
@@ -534,6 +539,16 @@ function AskThread({ agent, threadId }: { agent: string; threadId: number }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Scrolled up and something new came in: one tap back to the newest message. */
+function NewMessagesButton({ onClick, className }: { onClick: () => void; className?: string }) {
+  return (
+    <button type="button" onClick={onClick} data-testid="new-messages"
+      className={cx('inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface px-3.5 text-sm font-semibold text-fg shadow-pop transition anim-fade hover:bg-hover active:scale-95', className)}>
+      <Icon name="arrowDown" size={15} />New messages
+    </button>
   );
 }
 

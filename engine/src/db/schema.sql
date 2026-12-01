@@ -1217,6 +1217,9 @@ CREATE INDEX IF NOT EXISTS hq_urgent_audio_expires ON hq_urgent_audio (expires_a
 -- call's fixed phrases in the agent's voice (audio ids + their link expiry); talk_thread: the HQ chat "Phone call <date>"
 -- that keeps the whole call; talk_turns: questions answered (at most 6); talk_started_at: the first question (5 minutes).
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_clips JSONB;
+-- The text's full list (2026-12-01, Alex: "which campaigns?"): first line = the heading, then one line per item.
+-- The call says only the first 2; the text lists every one (up to ~1,500 characters, then "+N more in HQ").
+ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS sms_text TEXT;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_thread BIGINT;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_turns INT NOT NULL DEFAULT 0;
 ALTER TABLE hq_urgent_calls ADD COLUMN IF NOT EXISTS talk_started_at TIMESTAMPTZ;
@@ -1463,6 +1466,43 @@ CREATE TABLE IF NOT EXISTS client_notify_prefs (
   airtable_state TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS client_notify_prefs_recs ON client_notify_prefs USING GIN (recs);
+-- Where each client LOGIN gets each notification type (Alex 2026-12-01: "for each notification type, let the client pick
+-- where to get it: Text, Email, Slack, plus in the portal always"). prefs = {"<type key>": {"sms":bool,"email":bool,
+-- "slack":bool}}; a missing value = the default (Slack = the client's setting above, email and text off). recs = every
+-- Workspace IDs record of the login's client when saved (so the n8n check finds the row from any of them).
+CREATE TABLE IF NOT EXISTS client_user_notify_prefs (
+  user_id     INT PRIMARY KEY REFERENCES hq_users(id) ON DELETE CASCADE,
+  client_rec  TEXT NOT NULL,
+  recs        TEXT[] NOT NULL DEFAULT '{}',
+  prefs       JSONB NOT NULL DEFAULT '{}',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS client_user_notify_prefs_recs ON client_user_notify_prefs USING GIN (recs);
+-- Each notification sent to a client login outside the portal (portalNotify.ts): once per row, login and channel.
+-- note_id = the Client Notifications record, or "summary:<day>:<hour>" for the daily summary. Never the text.
+CREATE TABLE IF NOT EXISTS client_note_sends (
+  note_id   TEXT NOT NULL,
+  user_id   INT NOT NULL REFERENCES hq_users(id) ON DELETE CASCADE,
+  channel   TEXT NOT NULL,
+  ok        BOOLEAN NOT NULL DEFAULT false,
+  attempts  INT NOT NULL DEFAULT 1,
+  sent_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (note_id, user_id, channel)
+);
+-- Client notification texts (Alex 2026-12-01, portalSms.ts): each client login's own mobile number (+1XXXXXXXXXX,
+-- validated), the only number a client text ever goes to. Never logged, never in another client's API answer.
+ALTER TABLE hq_users ADD COLUMN IF NOT EXISTS mobile TEXT;
+ALTER TABLE hq_users DROP CONSTRAINT IF EXISTS hq_users_mobile_us;
+ALTER TABLE hq_users ADD CONSTRAINT hq_users_mobile_us CHECK (mobile IS NULL OR mobile ~ '^\+1[2-9][0-9]{2}[2-9][0-9]{6}$');
+CREATE INDEX IF NOT EXISTS hq_users_mobile ON hq_users (mobile) WHERE mobile IS NOT NULL;
+-- The numbers already texted once (keyed by a keyed hash, not the number): the first text carries "Reply STOP to opt out".
+CREATE TABLE IF NOT EXISTS client_sms_numbers (
+  num_hash  TEXT PRIMARY KEY,
+  first_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The daily cap on texts per login reads this.
+CREATE INDEX IF NOT EXISTS client_note_sends_user_channel ON client_note_sends (user_id, channel, sent_at);
 
 -- Sends from chat (Alex 2026-11-30: "Cole should be able to send emails for me ... read my email"). An agent only
 -- DRAFTS: one row per email shown as a card in the owner's chat with the exact To / Subject / Body. Only Alex's tap on
@@ -1497,7 +1537,7 @@ ALTER TABLE hq_push_settings ADD COLUMN IF NOT EXISTS desktop_seen_at TIMESTAMPT
 -- employees"). Cole watches Alex's Gmail, Atlas the Slack client channels; a draft is still only sent by Alex's tap
 -- (hq_chat_sends; 'slack' = a reply posted in the client's channel by the Dulcy bot, only on that tap).
 ALTER TABLE hq_chat_sends DROP CONSTRAINT IF EXISTS hq_chat_sends_channel_check;
-ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack'));
+ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack','wise','slack_post'));
 -- A watch keeps one HQ chat per outside conversation (a Gmail thread, a Slack thread): its key, e.g. gmail:<thread id>.
 ALTER TABLE hq_chat_threads ADD COLUMN IF NOT EXISTS watch_key TEXT;
 CREATE INDEX IF NOT EXISTS hq_chat_threads_watch_key ON hq_chat_threads (user_id, agent, watch_key) WHERE watch_key IS NOT NULL;
@@ -1627,7 +1667,7 @@ CREATE TABLE IF NOT EXISTS hq_payroll_runs (
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE hq_chat_sends DROP CONSTRAINT IF EXISTS hq_chat_sends_channel_check;
-ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack','wise'));
+ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack','wise','slack_post'));
 -- Inbox stats are real and instant (Alex 2026-11-30: "that's so not true… is this real or not filtered in properly?").
 -- hq/statsWarm.ts precomputes every 5 minutes; the page reads the snapshot (no Airtable or EmailBison call per load).
 --   hq_stats_convs: the Emails fields the stats need, one row per conversation of the last 120 days (a small mirror
@@ -1743,3 +1783,63 @@ CREATE INDEX IF NOT EXISTS hq_autoapproved_at ON hq_autoapproved (approved_at DE
 -- One re-ask of a Claude call whose earlier outcome is unknown (2026-11-30: "Atlas plan 19 stopped after a deploy cut
 -- off Claude"; Scribe plans 5 and 11 too). context.ts paid(): provider 'anthropic' only; counted so it never happens twice.
 ALTER TABLE receipts ADD COLUMN IF NOT EXISTS reasks INT NOT NULL DEFAULT 0;
+
+-- HQ final walkthrough (Alex 2026-12-01). Client page: "Atlas's notes on this client" (what to know: "very particular
+-- about X"). Atlas's newest read (atlas_text, at most once a day) is shown unless the owner edited the box (source
+-- 'owner'); the owner's text then stays. Keyed by HQ's client key. No money in Atlas's text (members read the box).
+CREATE TABLE IF NOT EXISTS hq_client_notes (
+  client_key  TEXT PRIMARY KEY,
+  text        TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT 'atlas' CHECK (source IN ('atlas','owner')),
+  atlas_text  TEXT NOT NULL DEFAULT '',
+  atlas_at    TIMESTAMPTZ,
+  edited_by   TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- The interested-leads target the owner set by hand for a client that answers its own replies (else HQ computes it:
+-- meetings KPI / book rate). The meetings KPI itself is the client record's own field (Airtable).
+CREATE TABLE IF NOT EXISTS hq_client_kpi (
+  client_key         TEXT PRIMARY KEY,
+  interested_target  INT,
+  set_by             TEXT NOT NULL DEFAULT '',
+  set_at             TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Finances: a note on each expense line (Alex types "$600 a year, renews 3/1"), keyed by the list and the line's name
+-- without marks, lower case (line_key "company:framer"). Owner only (money). by_name 'Ledger' = Ledger's own note.
+CREATE TABLE IF NOT EXISTS hq_expense_notes (
+  line_key    TEXT PRIMARY KEY,
+  block       TEXT NOT NULL CHECK (block IN ('company','personal')),
+  name        TEXT NOT NULL,
+  note        TEXT NOT NULL DEFAULT '',
+  by_name     TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Ledger keeps the estimates current (Alex 2026-12-01): each client's last known share of the inbox bill (its inboxes
+-- x the monthly inbox price) and whether it was active. When a client goes Inactive, Ledger takes its share off the
+-- inbox estimate line once (applied_at) and notes it on that line. Owner only (money), internal.
+CREATE TABLE IF NOT EXISTS hq_client_cost_shares (
+  client_key    TEXT PRIMARY KEY,
+  name          TEXT NOT NULL DEFAULT '',
+  active        BOOLEAN NOT NULL DEFAULT true,
+  inboxes       INT NOT NULL DEFAULT 0,
+  monthly       NUMERIC NOT NULL DEFAULT 0,
+  seen_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  applied_at    TIMESTAMPTZ,
+  applied_note  TEXT NOT NULL DEFAULT ''
+);
+-- "Campaign ready for your review" sent by the engine (2026-12-01, hq/reviewNotice.ts). engine_switch_on: when a switch
+-- (REVIEW_NOTICE_BY_ENGINE) was first seen on, so nothing older is ever sent (no backfill); removed when it is off.
+CREATE TABLE IF NOT EXISTS engine_switch_on (
+  key       TEXT PRIMARY KEY,
+  on_since  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- One row per Client Review submission the engine handled (key = the Airtable ledger key "<campaignRec>:<ISO submittedAt>").
+CREATE TABLE IF NOT EXISTS review_notices (
+  key           TEXT PRIMARY KEY,
+  campaign_rec  TEXT NOT NULL,
+  submitted_at  TIMESTAMPTZ NOT NULL,
+  state         TEXT NOT NULL DEFAULT 'claimed',
+  detail        JSONB NOT NULL DEFAULT '{}',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

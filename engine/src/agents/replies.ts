@@ -105,7 +105,9 @@ export const replySendStage: Stage = async (ctx) => {
 
   const ws = Number(val(f[EF.workspace])), replyId = Number(val(f[EF.replyId]));
   if (!(ws > 0) || !(replyId > 0)) throw await fail('this row has no EmailBison workspace or reply ID');
-  const bison = bisonFor(cfg, cfg.bounceCheckKey, ws);
+  // The workspace's own key (env or Airtable); never switched (2026-12-01). No key: the row says so.
+  let bison: ReturnType<typeof bisonFor>;
+  try { bison = bisonFor(cfg, cfg.bounceCheckKey, ws); } catch (e) { throw await fail(String((e as Error).message)); }
 
   const thread = await bison.conversationThread(replyId);
   const cur = thread.current_reply;
@@ -128,8 +130,10 @@ export const replySendStage: Stage = async (ctx) => {
   const replyType = eventMatches && val(f[RA.intent]) ? val(f[RA.intent]) : val(f[EF.leadStatus]);
   let copies: { cc: string[]; bcc: string[] };
   try { copies = workspaceCopies(val(settings[0]?.fields['CC BCC Settings JSON']), replyType); } catch (e) { throw await fail((e as Error).message); }
-  const cc = [...new Set([...emails(f[RA.ccOptional]), ...copies.cc])].filter((e) => e !== to && e !== sender.email);
-  const bcc = [...new Set(copies.bcc)].filter((e) => e !== to && e !== sender.email && !cc.includes(e));
+  // Plus the CC / BCC typed on this one reply in HQ (policy extraCc / extraBcc, Alex 2026-12-01).
+  const extra = (k: 'extraCc' | 'extraBcc') => emails((Array.isArray(policy[k]) ? policy[k] : []).join(','));
+  const cc = [...new Set([...emails(f[RA.ccOptional]), ...copies.cc, ...extra('extraCc')])].filter((e) => e !== to && e !== sender.email);
+  const bcc = [...new Set([...copies.bcc, ...extra('extraBcc')])].filter((e) => e !== to && e !== sender.email && !cc.includes(e));
 
   if (ctx.dryRun) return { message: `Dry run: would send to ${to.replace(/^(.).*@/, '$1***@')}${cc.length ? ` (cc ${cc.length})` : ''}${bcc.length ? ` (bcc ${bcc.length})` : ''}; reply.send is not in LIVE_STAGES`, dryRun: true };
 
@@ -149,7 +153,7 @@ export const replySendStage: Stage = async (ctx) => {
   const back = Date.parse(`${String(policy.followUpOn ?? '')}T14:00:00Z`);
   if (!isFollowup && arm[RA.state] === 'Scheduled' && Number.isFinite(back) && back + 86_400_000 > Date.parse(String(arm[RA.dueAt]))) arm[RA.dueAt] = new Date(back + 86_400_000).toISOString();
   await at.update(EMAILS, recId, {
-    ...arm, [RA.sentAt]: now, [RA.policy]: JSON.stringify({ ...policy, seanFollowupsSent: sentFollowups }), [RA.humanAction]: 'None', [RA.draft]: '', [RA.customReply]: '', [RA.lastError]: '', [RA.updatedAt]: now,
+    ...arm, [RA.sentAt]: now, [RA.policy]: JSON.stringify({ ...policy, seanFollowupsSent: sentFollowups, extraCc: undefined, extraBcc: undefined }), [RA.humanAction]: 'None', [RA.draft]: '', [RA.customReply]: '', [RA.lastError]: '', [RA.updatedAt]: now,
     [EF.lastSent]: 'Last Email Sent By Dulcy',
     ...(['', 'New Interested'].includes(val(f[EF.stage])) ? { [EF.stage]: 'In Conversation' } : {}),
   });
@@ -202,7 +206,7 @@ export async function repliesTick(db: Db, cfg: Config, at: Pick<AirtableClient, 
   // Skip pressed in Airtable (or ❌ in Slack): mark the row skipped and close the Slack decision.
   for (const r of await at.list(EMAILS, `{Dulcy Reply Agent Human Action}='Skip'`, [RA.humanAction], 20)) {
     await at.update(EMAILS, r.id, { [RA.state]: 'Skipped', [RA.humanAction]: 'None', [RA.updatedAt]: new Date().toISOString() });
-    await mirrorToSlack(at, slack, r.id, 'Rejected', ':no_entry_sign: Skipped in Airtable. Nothing sent.');
+    await mirrorToSlack(at, slack, r.id, 'Rejected', ':no_entry_sign: Skipped. Nothing sent.');
     skipped++;
   }
   // Answered some other way (the old Send Email button, EmailBison by hand): close the Slack decision.
@@ -214,7 +218,7 @@ export async function repliesTick(db: Db, cfg: Config, at: Pick<AirtableClient, 
       // A follow-up waiting for approval always has "Last Email Sent By Dulcy": that is not an answer.
       const pendingFollowup = policyOf(row.fields).kind === 'followup' && val(row.fields[RA.state]) === 'Needs Approval';
       if (!pendingFollowup && (val(row.fields[EF.lastSent]) === 'Last Email Sent By Dulcy' || val(row.fields[RA.state]) === 'Sent')) {
-        await mirrorToSlack(at, slack, row.id, 'Done', ':white_check_mark: Answered in Airtable / EmailBison. Nothing more to do here.');
+        await mirrorToSlack(at, slack, row.id, 'Done', ':white_check_mark: Answered already (EmailBison). Nothing more to do here.');
         closed++;
       }
     }

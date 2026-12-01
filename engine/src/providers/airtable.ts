@@ -3,6 +3,10 @@
 // (returnFieldsByFieldId), so renaming a field in Airtable never breaks the engine.
 // Every read names its fields: the engine never pulls a whole record, so key fields in
 // other tables (EmailBison API, passwords) are never read.
+// One exception (Alex 2026-12-01): Workspace IDs → "EmailBison API" (a workspace's own EmailBison key) is read by
+// exactly one runtime function, workspaceBisonKey(teamId): that one field of that one workspace, when the server has
+// no EMAILBISON_KEY_WS<ID> (new clients from onboarding work without bison-keys-sync). The hand-run bison-keys-sync
+// command reads it through bisonKeysForSync(). Every other read refuses that field and strips it from any answer.
 import { PermanentError, RetryableError } from '../errors.js';
 
 export interface AirtableOptions { apiKey?: string; baseId: string; baseUrl?: string; timeoutMs?: number; fetchImpl?: typeof fetch; minGapMs?: number }
@@ -25,6 +29,16 @@ async function paced(key: string, gapMs: number): Promise<void> {
   nextSlot.set(key, at + gapMs);
   if (at > now) await new Promise((r) => setTimeout(r, at - now));
 }
+/** Workspace IDs table and its "EmailBison API" field (a secret: a workspace's own EmailBison key). */
+export const BISON_KEY_TABLE = 'tblcjRBGJEWh5KgOt';
+export const BISON_KEY_FIELD = 'fld6bFQolVFg4Ub3N';
+const BISON_KEY_NAME = /^\s*emailbison\s*api\s*$/i;
+const isBisonKeyField = (f: string) => f === BISON_KEY_FIELD || BISON_KEY_NAME.test(f);
+/** Remove the key field from an answer (by ID and by name): a read with no field list returns every field. */
+function stripBisonKey(fields: Record<string, unknown>): Record<string, unknown> {
+  for (const k of Object.keys(fields)) if (isBisonKeyField(k)) delete fields[k];
+  return fields;
+}
 export interface AirtableRecord { id: string; fields: Record<string, unknown>; createdTime?: string }
 
 export function createAirtableClient(o: AirtableOptions) {
@@ -35,7 +49,7 @@ export function createAirtableClient(o: AirtableOptions) {
   const gapMs = o.minGapMs ?? (realAirtable ? AIRTABLE_GAP_MS : 0);
 
   async function call(method: string, path: string, body?: unknown, root = base): Promise<any> {
-    if (!o.apiKey) throw new PermanentError('no Airtable token on the server (AIRTABLE_API_KEY)');
+    if (!o.apiKey) throw new PermanentError('the database is not connected on this server (no API key)');
     let res: Response;
     await paced(base, gapMs);
     try {
@@ -45,31 +59,55 @@ export function createAirtableClient(o: AirtableOptions) {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch { throw new RetryableError('Airtable: network error or timeout'); }
+    } catch { throw new RetryableError('Database: network error or timeout'); }
     const text = await res.text();
-    if (res.status === 429) throw new RetryableError('Airtable: HTTP 429 (too many requests)', AIRTABLE_429_WAIT_MS);
-    if (res.status >= 500) throw new RetryableError(`Airtable: HTTP ${res.status}`);
-    if (res.status === 401 || res.status === 403) throw new PermanentError(`Airtable refused the token (HTTP ${res.status})`);
-    if (!res.ok) throw new PermanentError(`Airtable refused the request: HTTP ${res.status} ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
-    try { return text ? JSON.parse(text) : {}; } catch { throw new RetryableError('Airtable: answer was not JSON'); }
+    if (res.status === 429) throw new RetryableError('Database: HTTP 429 (too many requests)', AIRTABLE_429_WAIT_MS);
+    if (res.status >= 500) throw new RetryableError(`Database: HTTP ${res.status}`);
+    if (res.status === 401 || res.status === 403) throw new PermanentError(`The database refused the token (HTTP ${res.status})`);
+    if (!res.ok) throw new PermanentError(`The database refused the request: HTTP ${res.status} ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
+    try { return text ? JSON.parse(text) : {}; } catch { throw new RetryableError('Database: answer was not JSON'); }
+  }
+
+  async function rawList(tableId: string, formula: string, fieldIds: string[], maxRecords: number, opts: { byName?: boolean; sortField?: string; sortDesc?: boolean }): Promise<AirtableRecord[]> {
+    const out: AirtableRecord[] = [];
+    let offset: string | undefined;
+    do {
+      // byName: fields come back keyed by name (for tables whose field IDs we do not keep).
+      const q = new URLSearchParams({ filterByFormula: formula, returnFieldsByFieldId: opts.byName ? 'false' : 'true', pageSize: '100', maxRecords: String(maxRecords) });
+      for (const id of fieldIds) q.append('fields[]', id);
+      if (opts.sortField) { q.set('sort[0][field]', opts.sortField); q.set('sort[0][direction]', opts.sortDesc ? 'desc' : 'asc'); }
+      if (offset) q.set('offset', offset);
+      const r = await call('GET', `/${tableId}?${q}`);
+      out.push(...(r.records ?? []).map((x: any) => ({ id: String(x.id), fields: x.fields ?? {}, ...(x.createdTime ? { createdTime: String(x.createdTime) } : {}) })));
+      offset = r.offset;
+    } while (offset && out.length < maxRecords);
+    return out;
   }
 
   return {
-    /** Records matching a formula, only the named fields (all pages). */
+    /** Records matching a formula, only the named fields (all pages). Never the "EmailBison API" key field (refused, and stripped). */
     async list(tableId: string, formula: string, fieldIds: string[], maxRecords = 100, opts: { byName?: boolean; sortField?: string; sortDesc?: boolean } = {}): Promise<AirtableRecord[]> {
-      const out: AirtableRecord[] = [];
-      let offset: string | undefined;
-      do {
-        // byName: fields come back keyed by name (for tables whose field IDs we do not keep).
-        const q = new URLSearchParams({ filterByFormula: formula, returnFieldsByFieldId: opts.byName ? 'false' : 'true', pageSize: '100', maxRecords: String(maxRecords) });
-        for (const id of fieldIds) q.append('fields[]', id);
-        if (opts.sortField) { q.set('sort[0][field]', opts.sortField); q.set('sort[0][direction]', opts.sortDesc ? 'desc' : 'asc'); }
-        if (offset) q.set('offset', offset);
-        const r = await call('GET', `/${tableId}?${q}`);
-        out.push(...(r.records ?? []).map((x: any) => ({ id: String(x.id), fields: x.fields ?? {}, ...(x.createdTime ? { createdTime: String(x.createdTime) } : {}) })));
-        offset = r.offset;
-      } while (offset && out.length < maxRecords);
-      return out;
+      if (fieldIds.some(isBisonKeyField) || formula.includes(BISON_KEY_FIELD) || /\{\s*emailbison\s*api\s*\}/i.test(formula)) {
+        throw new PermanentError('Database: the "EmailBison API" field is never read here (a workspace key)');
+      }
+      const rows = await rawList(tableId, formula, fieldIds, maxRecords, opts);
+      for (const r of rows) stripBisonKey(r.fields);
+      return rows;
+    },
+    /**
+     * THE one runtime read of a workspace's own EmailBison key (Alex 2026-12-01): only the "EmailBison API" field, only
+     * of the Active Workspace IDs record whose ID is this workspace. undefined when there is none, or when two records
+     * disagree. The value is returned to the caller only: never logged, quoted in an error or stored.
+     */
+    async workspaceBisonKey(teamId: number): Promise<string | undefined> {
+      if (!(Number.isSafeInteger(teamId) && teamId > 0)) return undefined;
+      const rows = await rawList(BISON_KEY_TABLE, `AND({ID}=${teamId},{Status}='Active')`, [BISON_KEY_FIELD], 2, {});
+      const keys = [...new Set(rows.map((r) => String(r.fields[BISON_KEY_FIELD] ?? '').trim()).filter(Boolean))];
+      return keys.length === 1 ? keys[0] : undefined;
+    },
+    /** For the hand-run `cli.js bison-keys-sync` command only: Workspace IDs rows with these fields, the key field included. */
+    async bisonKeysForSync(formula: string, fieldIds: string[], maxRecords = 300): Promise<AirtableRecord[]> {
+      return rawList(BISON_KEY_TABLE, formula, fieldIds, maxRecords, {});
     },
     /** One record, only the named fields (a list call by RECORD_ID, so no other field is read). */
     async get(tableId: string, recordId: string, fieldIds: string[]): Promise<AirtableRecord | null> {
@@ -89,7 +127,7 @@ export function createAirtableClient(o: AirtableOptions) {
     async create(tableId: string, fields: Record<string, unknown>): Promise<string> {
       const r = await call('POST', `/${tableId}`, { records: [{ fields }], typecast: true });
       const id = String(r.records?.[0]?.id ?? '');
-      if (!id) throw new RetryableError('Airtable: no record ID returned for the new record');
+      if (!id) throw new RetryableError('Database: no record ID returned for the new record');
       return id;
     },
     /** Update fields by ID. Select options are given by name (typecast). */
@@ -101,7 +139,7 @@ export function createAirtableClient(o: AirtableOptions) {
      * Center's trash button, 2026-11-28 parity): Alex presses Delete and confirms, for that one record.
      */
     async remove(tableId: string, recordId: string): Promise<void> {
-      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Airtable: not a record id');
+      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Database: not a record id');
       await call('DELETE', `/${tableId}/${recordId}`);
     },
     /**
@@ -109,20 +147,20 @@ export function createAirtableClient(o: AirtableOptions) {
      * comment id, kept so the note can be removed again (deleteComment).
      */
     async comment(tableId: string, recordId: string, text: string): Promise<string> {
-      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Airtable: not a record id');
+      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Database: not a record id');
       const r = await call('POST', `/${tableId}/${recordId}/comments`, { text: String(text).slice(0, 10_000) });
       const id = String(r?.id ?? '');
-      if (!id) throw new RetryableError('Airtable: no comment id returned');
+      if (!id) throw new RetryableError('Database: no comment id returned');
       return id;
     },
     /** Remove one comment (undo of add_note). */
     async deleteComment(tableId: string, recordId: string, commentId: string): Promise<void> {
-      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId) || !/^com[A-Za-z0-9]{14}$/.test(commentId)) throw new PermanentError('Airtable: not a record or comment id');
+      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId) || !/^com[A-Za-z0-9]{14}$/.test(commentId)) throw new PermanentError('Database: not a record or comment id');
       await call('DELETE', `/${tableId}/${recordId}/comments/${commentId}`);
     },
     /** Update up to 10 records in one call (Airtable's limit). HQ round 2: bulk inbox limits mirror. */
     async updateMany(tableId: string, records: { id: string; fields: Record<string, unknown> }[]): Promise<void> {
-      if (records.length > 10) throw new PermanentError('Airtable: at most 10 records per update');
+      if (records.length > 10) throw new PermanentError('Database: at most 10 records per update');
       if (records.length) await call('PATCH', `/${tableId}`, { records, typecast: true });
     },
   };

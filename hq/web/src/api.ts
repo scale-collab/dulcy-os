@@ -8,15 +8,17 @@ export class ApiError extends Error { constructor(public status: number, message
  */
 const VIEW_KEY = 'hq.viewAs';
 const WHO_KEY = 'hq.viewAsWho';
-export interface ViewAsWho { name: string; role: string }
+export interface ViewAsWho { name: string; role: string; id?: number }
 export function viewingAsMember(): boolean { try { return sessionStorage.getItem(VIEW_KEY) === 'member'; } catch { return false; } }
-export function viewingAsWho(): ViewAsWho { try { const w = JSON.parse(sessionStorage.getItem(WHO_KEY) ?? 'null'); if (w && typeof w.name === 'string') return { name: w.name.slice(0, 80), role: String(w.role ?? 'member') }; } catch { /* none */ } return { name: 'a member', role: 'member' }; }
+export function viewingAsWho(): ViewAsWho { try { const w = JSON.parse(sessionStorage.getItem(WHO_KEY) ?? 'null'); if (w && typeof w.name === 'string') return { name: w.name.slice(0, 80), role: String(w.role ?? 'member'), ...(Number.isInteger(w.id) && w.id > 0 ? { id: w.id } : {}) }; } catch { /* none */ } return { name: 'a member', role: 'member' }; }
 export function setViewAsMember(on: boolean, who?: ViewAsWho) {
   try {
     if (on) { sessionStorage.setItem(VIEW_KEY, 'member'); if (who) sessionStorage.setItem(WHO_KEY, JSON.stringify(who)); }
     else { sessionStorage.removeItem(VIEW_KEY); sessionStorage.removeItem(WHO_KEY); }
   } catch { /* private window */ }
 }
+/** The view header: "member:<id>" when the person is known (their own tasks show), else "member". */
+export const viewHeader = () => { const id = viewingAsWho().id; return id ? `member:${id}` : 'member'; };
 /** Start or stop it, then reload so every screen reads as that role. */
 export function switchViewAsMember(on: boolean, who?: ViewAsWho) { setViewAsMember(on, who); window.location.hash = on ? '#/today' : '#/users'; window.location.reload(); }
 
@@ -57,7 +59,7 @@ async function apiCall<T>(path: string, opts: { method?: string; body?: unknown 
   const res = await fetch(`/hq/api${path}`, {
     method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
     credentials: 'same-origin',
-    headers: { ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }), ...(viewingAsMember() ? { 'x-hq-view': 'member' } : {}), ...(path.startsWith('/portal/') && portalViewClient() ? { 'x-portal-client': portalViewClient() } : {}) },
+    headers: { ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }), ...(viewingAsMember() ? { 'x-hq-view': viewHeader() } : {}), ...(path.startsWith('/portal/') && portalViewClient() ? { 'x-portal-client': portalViewClient() } : {}) },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
   let data: any = null;
@@ -110,7 +112,7 @@ export interface DeployView {
   items: DeployChange[]; more: number; command: string; compareUrl: string; since: string; checkedAt: string;
 }
 export interface Need {
-  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy'; group: 'now' | 'later';
+  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'inbox'; group: 'now' | 'later';
   agent: string; icon?: string; title: string; why: string; steps: string;
   action: NeedLink | null; link: NeedLink | null; canDone: boolean; canSnooze: boolean; count?: number; at: string;
   /** Today's order: money and client-facing first. */
@@ -193,7 +195,7 @@ export const chatFileUrl = (id: number, inline = false) => `/hq/api/chat/files/$
 export async function uploadChatFile(file: Blob, name: string): Promise<ChatFile> {
   const res = await fetch(`/hq/api/chat/files?name=${encodeURIComponent(name)}`, {
     method: 'POST', credentials: 'same-origin', body: file,
-    headers: { 'content-type': 'application/octet-stream', ...(viewingAsMember() ? { 'x-hq-view': 'member' } : {}) },
+    headers: { 'content-type': 'application/octet-stream', ...(viewingAsMember() ? { 'x-hq-view': viewHeader() } : {}) },
   });
   let data: any = null;
   try { data = await res.json(); } catch { /* not JSON */ }
@@ -218,6 +220,12 @@ export interface Client {
   active: boolean; internal: boolean; type: string; typeSource: string; startDate: string; endDate: string; inactiveReason: string;
   health: ClientHealth; healthLabel: string; light: Light; insight: ClientInsight | null; pace: number | null;
   kpi: number | null; kpiSource: string; meetings30: number; results: ClientResults | null; dealType: DealType; dealLabel: string;
+  /** 2026-12-01: what the client is judged on, and the one line to show ("Interested leads: 12 of 50 target", "Target 30–40"). */
+  kpiMode?: 'meetings' | 'interested' | 'dulcy' | 'none'; kpiLine?: string; interestedTarget?: number | null; selfReply?: boolean;
+  /** How the target is worked out, set by hand or computed (2026-12-01). */
+  kpiCalc?: KpiCalc;
+  /** The card's numbers, every one over the last 30 days (2026-12-01). */
+  card?: CardKpis;
   interested7: number; interestedPrev7: number; interested30: number; booked7: number; bookedPrev7: number; booked30: number;
   waitingApproval: number; seanWaiting: number; campaigns: ClientCampaign[]; note: string[]; money?: ClientMoney;
 }
@@ -243,6 +251,8 @@ export interface Note { problem: string; data: string; fix: string }
 export interface InboxRow {
   id: string; tab: InboxTab | null; prospect: string; email: string; company: string; client: string; clientKey: string; wsRec: string;
   intent: string; at: string; theySaid: string; followup: number; followupType: string; nextFollowUp: string | null; bookedAt: string;
+  /** "Follow-up scheduled Tue, Jan 2 (back from OOO)" ('' = none). */
+  scheduledLine?: string;
   state: string; pressed: string; error: string; bookingLink: boolean; gap: boolean;
   /** "Booked: Wed Dec 3, 5:00 PM ET (Google Meet)" + its link, when Echo booked it. */
   bookedLine: string; bookedUrl: string;
@@ -258,6 +268,8 @@ export interface InboxRow {
   category: InboxCategory; noDraft: boolean; untracked: boolean; echoDrafts: boolean; echoFailed: boolean;
 }
 export interface InboxList {
+  /** When a reply was last sent by hand from EmailBison (null = none in 7 days). */
+  lastManualSend?: string | null;
   tab: InboxFilter; nodraft: boolean; when: InboxWhen; client: string; rows: InboxRow[]; total: number; page: number; pages: number; counts: Record<InboxTab, number>;
   /** Per category (they add up to the total) and "No draft yet" inside each. */
   categories: Record<InboxCategory, number>; noDraftBy: Record<InboxCategory, number>;
@@ -295,11 +307,15 @@ export interface RewriteState {
   quick: { key: string; label: string }[];
 }
 export interface InboxQueue {
+  /** When a reply was last sent by hand from EmailBison (null = none in 7 days). */
+  lastManualSend?: string | null;
   client: string; items: InboxRow[]; noDraft: InboxRow[]; sending: number; byPriority: Record<1 | 2 | 3 | 4, number>;
   caughtUp: boolean; clients: { key: string; name: string; count: number; active: boolean }[]; unsorted: number; truncated: boolean; readAt: string;
 }
 export interface ReplierMode { mode: 'off' | 'draft-only' | 'approval' | 'auto'; label: string; why: string; lines: string[]; clientId: string; clientName: string; found: boolean }
 export interface InboxThread {
+  /** The client's default CC / BCC for this reply (replier settings) and a settings problem ('' = none). */
+  copies?: { cc: string[]; bcc: string[]; problem: string };
   row: InboxRow; subject: string; campaign: string; latest: string; messages: InboxMsg[]; timeline: ThreadMsg[]; stepsFromCopy: boolean; draft: string; reason: string; question: string;
   offeredTimes: string[]; bookingLinks: string[]; threadUrl: string; decisionId: string; canAct: boolean; canEdit: boolean; sentAt: string; dueAt: string; notes: Note[];
   replier: ReplierMode | null;
@@ -336,13 +352,40 @@ export interface ReplierSummaries {
 export interface ReplierChange { field: string; from: unknown; to: unknown }
 /** Auto-send / Draft for approval / Skip, per reply type (engine replier.ts categoriesOf: what Echo really does). */
 export type ReplyCategory = 'auto' | 'draft' | 'skip';
-export interface ReplierExtras { categories: Record<string, ReplyCategory>; templates: Record<string, string>; assets: { description: string; url: string }[] }
+/** The rest of Alex's Airtable Dulcy Reply Agent controls (engine/src/hq/replierMore.ts; JSON keys of the settings row). */
+export interface ReplierCalendarPrefs {
+  disableTimes: boolean; disableLinks: boolean; autoBookProspectLink: boolean; bookingOnBehalfName: string; bookingOnBehalfTitle: string;
+  customFormat: boolean; day: string; date: string; joiner: string; ampm: string; timezoneStyle: string; omitZero: boolean;
+}
+export interface ReplierFollowupStep { delay: number; unit: 'hours' | 'days'; calendar: boolean; slots: boolean; message: string }
+export interface ReplierMore {
+  calendar: ReplierCalendarPrefs;
+  sameDay: { sameDayAlerts: boolean; alertOwner: string };
+  limits: { autoDeactivateGeneration: number };
+  followups: { enabled: boolean; skipWeekends: boolean; skipHolidays: boolean; steps: ReplierFollowupStep[] };
+  notInterested: { mode: string; instructions: string; aggressiveness: number; finalCourtesyNudge: boolean };
+  copies: { ccEnabled: boolean; cc: string[]; ccScope: 'all' | 'selected'; ccTypes: string[]; bccEnabled: boolean; bcc: string[]; bccScope: 'all' | 'selected'; bccTypes: string[]; delegatedEnabled: boolean; disableDelegatedOOO: boolean };
+  objective: { goal: string; customGoal: string; language: string };
+  shareAssets: boolean;
+  /** The client's Google Sheet stop-response list (Echo never answers an address on it). */
+  stopList: { enabled: boolean; url: string; column: string };
+}
+export interface ReplierExtras extends ReplierMore { categories: Record<string, ReplyCategory>; templates: Record<string, string>; assets: { description: string; url: string }[] }
+export interface ReplierFixed { roundRobin: boolean; alertOwnerResolved: string; requiredFields: string[]; planSaved: boolean }
+export interface OnboardingKnowledge { found: boolean; recordId: string; sections: { heading: string; rows: { q: string; a: string }[] }[]; text: string }
 export interface ReplierDetail {
   client: { id: string; name: string }; found: boolean; rowId: string; workspaceRecordId: string; workspaceName: string; lastUpdated: string;
   values: ReplierValues | null; extras?: ReplierExtras | null; summaries: ReplierSummaries | null; canEdit: boolean; notes: Note[];
   /** 2026-11-29: what happens right now (the Inbox panel's line) and the settings check, one item per setting. */
   mode?: Omit<ReplierMode, 'clientId' | 'clientName'>; check?: { setting: string; level: 'missing' | 'invalid' | 'warning'; text: string }[];
   options: { handoff: string[]; defaultMode: string[]; oooMode: string[]; tone: string[]; length: string[]; replyTypes: string[] };
+  /** 2026-12-01: read-only switches, the extra blocks' choices, Alex's five classifications, the onboarding answers Echo reads. */
+  fixed?: ReplierFixed | null;
+  /** "Fill from client record": suggestions for the empty agent / company fields (null = all filled). */
+  fill?: { firstName: string; lastName: string; companyName: string; companyUrl: string; from: string[] } | null;
+  moreOptions?: { day: string[]; date: string[]; joiner: string[]; ampm: string[]; timezoneStyle: string[]; goal: string[]; language: string[]; notInterestedMode: string[]; copyTypes: string[] };
+  classes?: { name: string; intents: string[] }[];
+  onboarding?: OnboardingKnowledge;
   history: { by: string; action: string; at: string; changes: ReplierChange[] | { provider: string; email: string; expiresAt: string } }[];
   invite: { ready: boolean; why: string; provider: CalendarProvider; email: string };
 }
@@ -489,11 +532,17 @@ export interface ClientResults {
   emailsPerMeeting: number | null; emailsPerPositive: number | null; interestedToBooked: number | null; stale: boolean;
 }
 export interface ClientFeedback { calls: number; qualified: number; unqualified: number; noShow: number; rated: number; avgStars: number | null; recent: { status: string; stars: number | null; notes: string; when: string }[] }
+export interface KpiCalc {
+  mode: 'meetings' | 'interested' | 'dulcy' | 'none'; meetings: number | null; meetingsFrom: 'hand' | 'onboarding' | 'internal' | 'target' | 'none';
+  interested: number | null; interestedFrom: 'computed' | 'hand' | 'none'; computedInterested: number | null; bookRate: number; line: string;
+}
+export interface CardKpis { window: '30'; sent: number | null; interested: number; meetings: number; emailsPerMeeting: number | null; bookRate: number | null; bookRateNote: string }
+export interface ClientNotes { key: string; text: string; source: 'atlas' | 'owner'; atlasText: string; atlasAt: string | null; editedBy: string; updatedAt: string | null }
 export interface ClientDetailResults {
   windows: ClientResults[]; feedback: ClientFeedback;
   /** total and roi only for the owner. */
   deals: { count: number; total?: number; roi?: number | null; list: { lead: string; value?: number | null; date: string; type: string; why: string }[] };
-  onboarding: { linked: boolean; answers: { label: string; text: string }[] };
+  onboarding: { linked: boolean; answers: { label: string; question?: string; section?: string; text: string }[] };
 }
 export type ClientPeriod = 'this-month' | 'last-month' | '3m' | '6m' | '12m' | 'this-year';
 export interface ClientRangeNumbers { label: string; from: string; to: string; newClients: number; lost: number; net: number; activeAtStart: number; churnRate: number | null; newNames: string[]; lostNames: string[] }
@@ -510,8 +559,8 @@ export interface ClientFinance {
 /* ---------- Round 4 (2026-11-28): custom range results, profit per client, Finances ---------- */
 export interface CustomRange { from: string; to: string }
 export interface ClientCustomResults { from: string; to: string; label: string; rows: { id: string; key: string; name: string; results: ClientResults | null; note: string }[]; errors: string[]; readAt: string }
-export interface ProfitCost { label: string; amount: number | null; note: string }
-export interface ClientProfit { id: string; key: string; name: string; months: number; revenue: number | null; revenueNote: string; costs: ProfitCost[]; knownCosts: number; profit: number | null; unknown: string[] }
+export interface ProfitCost { label: string; amount: number | null; note: string; explain?: string }
+export interface ClientProfit { id: string; key: string; name: string; months: number; periodWords?: string; revenue: number | null; revenueNote: string; revenueExplain?: string; costs: ProfitCost[]; knownCosts: number; profit: number | null; profitExplain?: string; unknown: string[] }
 /** Owner only (members get 403). */
 export interface ClientProfitView {
   period: ClientPeriod | 'custom'; range: { from: string; to: string; label: string }; clients: ClientProfit[];
@@ -532,7 +581,7 @@ export interface FinanceInvoiceDetail {
 }
 /** One expense line; row = where it is kept (Round 6: edited in place from HQ). Round 9: the name has no M / C / P mark; group = which part of the month it counts in. */
 export type CostGroup = 'client' | 'business' | 'personal';
-export interface ExpenseLine { name: string; amount: number | null; note: string; aside: number | null; row?: number; group?: CostGroup }
+export interface ExpenseLine { name: string; amount: number | null; note: string; aside: number | null; row?: number; group?: CostGroup; noteText?: string; noteBy?: string }
 export interface PersonalExpenses {
   lines: ExpenseLine[];
   total: number; totalFrom: 'sheet' | 'sum'; asideTotal: number; paidWith: { name: string; amount: number }[]; totalRow?: number | null;
@@ -577,7 +626,7 @@ export interface PersonalData {
 // ---------- Batch 4b: Needs you (to-do), Team board, Chat threads and suggestions ----------
 /** One to-do on "Needs you": the problem (title), what to do (todo), why (why), one action. */
 export interface TodoItem extends Omit<Need, 'kind'> {
-  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy';
+  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'inbox';
   todo?: string; rank?: number;
 }
 /** A chat in the list (GET /chat/threads): `mine` = your own; archived chats only with ?archived=1. */
@@ -898,7 +947,7 @@ export interface PricingModel {
 }
 export interface CloseFieldChange { field: 'confidence' | 'value' | 'value_period'; from: string; to: string }
 export interface CloseUpdateRow { id: number; recordingId: string; leadId: string; oppId: string; prospect: string; status: 'updated' | 'planned' | 'unchanged' | 'no_lead' | 'no_opportunity' | 'failed'; changes: CloseFieldChange[]; note: string; applied: boolean; created: string; closeUrl: string }
-export interface AgentExchange { id: string; kind: 'ask' | 'handoff'; from: string; to: string; title: string; preview: string; at: string; messages: number; threadId?: number; parentId?: number | null; taskId?: number; status?: string }
+export interface AgentExchange { id: string; kind: 'ask' | 'handoff'; from: string; to: string; title: string; preview: string; at: string; messages: number; threadId?: number; parentId?: number | null; taskId?: number; status?: string; agents?: string[] }
 export interface AgentExchangeDetail { exchange: AgentExchange; messages: { author: string; role: 'question' | 'answer' | 'note'; text: string; at: string }[]; parent: { id: number; agent: string; title: string } | null }
 
 /** Team → Connections (GET /team/connections): each webhook source and whether its events reach the agents. No secrets. */

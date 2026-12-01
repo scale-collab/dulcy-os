@@ -56,7 +56,7 @@ export function payrollCardText(p: Pick<PayrollPayload, 'amount' | 'currency' | 
   const lines = [
     `Payroll is due today (${dayLabel(p.runDate)}): **${money(p.amount, p.currency)} to ${p.to}** via Wise.`,
     `- Tap **Pay** in the card and I send it through Wise, once. Nothing goes out before your tap.`,
-    p.taskName ? `- After it's paid I mark "${p.taskName}" done in Airtable${copies > 1 ? ` (all ${copies} copies)` : ''}.` : '',
+    p.taskName ? `- After it's paid I mark "${p.taskName}" done in the PM tasks${copies > 1 ? ` (all ${copies} copies)` : ''}.` : '',
     p.missing.length ? `- Can't pay from here yet: set ${p.missing.join(' and ')} on the server (\`read -s\`, never in chat). Then tap Pay.` : '',
     '- Already paid it yourself? Tap Cancel and tell me; I\'ll mark the task done.',
   ];
@@ -231,7 +231,7 @@ async function afterPaid(db: Db, cfg: PayrollCfg, p: PayrollPayload, receipt: Wi
   if (done.length) dropTaskCache();
   await db.query(`UPDATE hq_payroll_runs SET tasks_done=$2 WHERE run_date=$1`, [p.runDate, done]);
   const line = `Paid: ${money(receipt.sourceAmount, receipt.sourceCurrency)} to ${p.to} via Wise (transfer #${receipt.transferId}${receipt.targetAmount !== null && receipt.targetCurrency !== receipt.sourceCurrency ? `, they get ${money(receipt.targetAmount, receipt.targetCurrency)}` : ''}).`;
-  const tasks = p.taskIds?.length ? (done.length === p.taskIds.length ? `- Marked "${p.taskName}" done in Airtable${done.length > 1 ? ` (${done.length} copies)` : ''}.` : `- Couldn't mark "${p.taskName}" done in Airtable (${p.taskIds.length - done.length} left): tick it there.`) : '';
+  const tasks = p.taskIds?.length ? (done.length === p.taskIds.length ? `- Marked "${p.taskName}" done in the PM tasks${done.length > 1 ? ` (${done.length} copies)` : ''}.` : `- Couldn't mark "${p.taskName}" done (${p.taskIds.length - done.length} left): tick it in HQ.`) : '';
   const next = cfg.payrollFirstDate ? `- Next payroll: ${dayLabel(addDays(p.runDate, cfg.payrollEveryDays))}.` : '';
   await (deps.post ?? agentMessageSafe)(db, 'Ledger', [line, tasks, next].filter(Boolean).join('\n'), { kind: 'update', link: 'needs', dedupeKey: `payroll-paid:${p.runDate}` }).catch(() => []);
 }

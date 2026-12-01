@@ -20,7 +20,7 @@ import type { Config } from '../config.js';
 import type { Stage } from '../stages/index.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import { createAirtableClient } from '../providers/airtable.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { bisonForTeam, ownKeysFor } from '../providers/emailbison.js';
 import { PermanentError } from '../errors.js';
 import { enqueue } from '../queue.js';
 import { STAGES } from '../stages/index.js';
@@ -93,10 +93,10 @@ export function planLimitChange(inboxes: (Pick<InboxRow, 'id' | 'email' | 'clien
   const picked = req.accounts.length ? req.accounts.map((id) => byId.get(id)).filter((i): i is (typeof pool)[number] => !!i)
     : f ? pool.filter(matches) : pool.filter((i) => i.clientKey === req.client);
   const missing = req.accounts.length - (req.accounts.length ? picked.length : 0);
-  const skipped: LimitPlan['skipped'] = missing > 0 ? [{ email: `${missing} inbox${missing === 1 ? '' : 'es'}`, why: 'not an active client\'s inbox in Airtable' }] : [];
+  const skipped: LimitPlan['skipped'] = missing > 0 ? [{ email: `${missing} inbox${missing === 1 ? '' : 'es'}`, why: 'not an active client\'s inbox' }] : [];
   const changes: LimitChange[] = [];
   for (const i of picked) {
-    if (!i.emailId || !i.teamId) { skipped.push({ email: i.email, why: 'no EmailBison Email ID / Workspace ID in Airtable' }); continue; }
+    if (!i.emailId || !i.teamId) { skipped.push({ email: i.email, why: 'no EmailBison Email ID / Workspace ID on the inbox record' }); continue; }
     if (/^Replace/.test(i.stage)) { skipped.push({ email: i.email, why: 'waiting for its replacement: stays at 0' }); continue; }
     const resting = i.stage === 'Resting 7 Days';
     const c: LimitChange = { rec: i.id, email: i.email, clientKey: i.clientKey, client: i.client, senderId: i.emailId, teamId: i.teamId };
@@ -138,8 +138,9 @@ export const inboxLimitsStage: Stage = async (ctx) => {
   const i = ctx.job.input as { changes?: LimitChange[]; by?: string; reason?: string; source?: string; rampKey?: string; client?: string };
   const changes = (Array.isArray(i.changes) ? i.changes : []).filter((c) => Number(c?.senderId) > 0 && Number(c?.teamId) > 0);
   if (!changes.length) throw new PermanentError('no inboxes to change (input.changes is empty)');
-  const apiKey = ctx.cfg.emailBisonKeys[ctx.cfg.bounceCheckKey];
-  if (!apiKey && !ctx.dryRun) throw new PermanentError(`no EmailBison key on the server named EMAILBISON_KEY_${ctx.cfg.bounceCheckKey.toUpperCase()} (BOUNCE_CHECK_KEY)`);
+  // Each workspace's own key (env, or Airtable at runtime); never switched (2026-12-01).
+  const { skipped: missing } = await ownKeysFor(ctx.cfg, [...new Set(changes.map((c) => Number(c.teamId)))]);
+  if (missing.length && !ctx.dryRun) throw new PermanentError(`no own EmailBison key for workspace ${missing.join(', ')} on the server: run bison-keys-sync`);
   const groups = new Map<string, { team: number; kind: 'cold' | 'warmup'; to: number; ids: number[] }>();
   for (const c of changes) {
     for (const kind of ['cold', 'warmup'] as const) {
@@ -154,7 +155,7 @@ export const inboxLimitsStage: Stage = async (ctx) => {
   const calls: string[] = [];
   for (const g of groups.values()) {
     const all = [...new Set(g.ids)].sort((a, b) => a - b);
-    const b = createBisonClient({ apiKey, baseUrl: ctx.cfg.emailBisonBaseUrl, teamId: g.team });
+    const b = bisonForTeam(ctx.cfg, ctx.cfg.bounceCheckKey, g.team);
     // Round 2: the same bulk call n8n Bulk Controls makes, at most BULK_CHUNK ids each; a receipt per call (never twice).
     for (let i = 0; i < all.length; i += BULK_CHUNK) {
       const ids = all.slice(i, i + BULK_CHUNK);
