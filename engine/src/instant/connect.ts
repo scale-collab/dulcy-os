@@ -16,7 +16,7 @@
 import type { Db } from '../db/pool.js';
 import type { Config, HookSource } from '../config.js';
 import type { AirtableClient } from '../providers/airtable.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { createBisonClient, isOwnKeyName, ownKeyOf } from '../providers/emailbison.js';
 import { closeWebhooks } from '../providers/close.js';
 import { ENGINE_CREDENTIAL_NAME, planN8nPatch, validateN8nPatch, type N8nChange, type N8nPatch } from '../agents/rileyN8n.js';
 import { ISSUES, IF } from '../agents/riley.js';
@@ -188,8 +188,10 @@ export async function hooksConnect(db: Db, cfg: Config, opts: { yes?: boolean } 
 type Known = (s: HookSource) => Promise<string>;
 
 async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, base: string, secrets: string[], known: Known): Promise<SourceResult> {
-  const names = Object.keys(cfg.emailBisonKeys);
-  if (!names.length) return { source: 'emailbison', status: 'off', lines: ['no EmailBison key on the server (EMAILBISON_KEY_<WORKSPACE>)'] };
+  // Workspaces' own keys (EMAILBISON_KEY_WS<ID>, 2026-12-01) are not shared keys: they are used below for their own workspace.
+  const names = Object.keys(cfg.emailBisonKeys).filter((n) => !isOwnKeyName(n));
+  const ownTeams = Object.keys(cfg.emailBisonKeys).filter(isOwnKeyName).map((n) => Number(n.slice(2)));
+  if (!names.length && !ownTeams.length) return { source: 'emailbison', status: 'off', lines: ['no EmailBison key on the server (EMAILBISON_KEY_<WORKSPACE>)'] };
   const secret = yes ? (await ensureSharedSecret(db, cfg, 'emailbison')).secret : await known('emailbison');
   secrets.push(secret);
   const want = secret ? `${base}/hooks/emailbison?key=${encodeURIComponent(secret)}` : '';
@@ -211,8 +213,11 @@ async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, 
       targets.push({ ws: name, apiKey, teamId: teamId || undefined });
     }
   }
+  for (const teamId of ownTeams) if (!seenTeams.has(teamId)) { seenTeams.add(teamId); targets.push({ ws: `workspace ${teamId}`, apiKey: ownKeyOf(cfg, teamId)!, teamId }); }
   for (const { ws, apiKey, teamId } of targets) {
-    const c = createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f });
+    // A workspace with its own key on the server is reached with it (no switch); the rest with the shared key, switched.
+    const own = ownKeyOf(cfg, teamId);
+    const c = own ? createBisonClient({ apiKey: own, baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f, ownKey: true }) : createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f });
     try {
       const hooks = await c.listWebhooks();
       const mine = hooks.filter(ours);

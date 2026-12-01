@@ -9,7 +9,7 @@
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AirtableRecord } from '../providers/airtable.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { bisonForTeam } from '../providers/emailbison.js';
 import { bookedAt } from '../agents/atlas.js';
 import { EMAILS, val } from '../agents/emailsFields.js';
 import { INBOX_MONTHLY_DEFAULT, buildDeliverability, cachedDeliv } from './deliverability.js';
@@ -67,7 +67,8 @@ export function bisonStatsFrom(cfg: Pick<Config, 'emailBisonKeys' | 'emailBisonB
   // The shared key, switched to each workspace right before its call. The switch is the key's state on EmailBison's
   // side, so two calls at once (HQ Today, Clients custom range, the client portal's period picker) could read each
   // other's workspace: every call in this process goes through one queue, one after another (2026-11-30).
-  return (teamId, from, to) => oneAtATime(() => createBisonClient({ apiKey: cfg.emailBisonKeys[cfg.bounceCheckKey], baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl, timeoutMs: 20_000 }).workspaceStats(from, to));
+  // A workspace with its own key on the server (EMAILBISON_KEY_WS<ID>) is read with it and never switched (2026-12-01).
+  return (teamId, from, to) => oneAtATime(() => bisonForTeam(cfg, cfg.bounceCheckKey, teamId, { fetchImpl, timeoutMs: 20_000 }).workspaceStats(from, to));
 }
 let statsQueue: Promise<unknown> = Promise.resolve();
 /** Run f after every earlier shared-key stats call has ended (failed or not). */

@@ -2,11 +2,12 @@
 // I'm slightly concerned about complex projects"). emailbison_campaign({campaign_id, workspace?}) and
 // emailbison_find({search, workspace?}): name, workspace/client, status, stats, settings (limits), sender count.
 // Only GET calls (getCampaign, listCampaigns, campaignSenders); nothing is written, paused or launched.
-// The shared key is switched to the campaign's workspace right before each call, and every chat look-up goes
+// A workspace with its own key on the server (EMAILBISON_KEY_WS<ID>, 2026-12-01) is read with it, no switch. Otherwise
+// the shared key is switched to the campaign's workspace right before each call, and every chat look-up goes
 // through the same one-at-a-time queue as HQ's other shared-key reads (clientProfit.oneAtATime), so two
 // look-ups never read each other's workspace.
 import type { Config } from '../config.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { bisonForTeam, isOwnKeyName } from '../providers/emailbison.js';
 import { oneAtATime } from './clientProfit.js';
 import type { HqAirtable } from './decisions.js';
 
@@ -25,12 +26,11 @@ type BisonCfg = Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'bounceChe
 const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : String(v)).trim();
 
-function keyOf(cfg: BisonCfg): string {
-  const k = cfg.emailBisonKeys[cfg.bounceCheckKey];
-  if (!k) throw new Error('EmailBison is not connected on this server (no shared EmailBison key)');
-  return k;
+function keyOf(cfg: BisonCfg): void {
+  if (!cfg.emailBisonKeys[cfg.bounceCheckKey] && !Object.keys(cfg.emailBisonKeys).some(isOwnKeyName)) throw new Error('EmailBison is not connected on this server (no EmailBison key)');
 }
-const clientFor = (cfg: BisonCfg, teamId: number) => createBisonClient({ apiKey: keyOf(cfg), baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: bisonFetch, timeoutMs: 20_000 });
+/** The workspace's own key when the server has it (no switch), else the shared key switched to it. */
+const clientFor = (cfg: BisonCfg, teamId: number) => bisonForTeam(cfg, cfg.bounceCheckKey, teamId, { fetchImpl: bisonFetch, timeoutMs: 20_000 });
 
 interface Ws { teamId: number; client: string }
 

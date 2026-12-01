@@ -8,7 +8,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { runOnce } from '../src/worker.js';
 import { getJob } from '../src/queue.js';
 import { createBisonClient } from '../src/providers/emailbison.js';
-import { emailsRowFor, isBounce, looksBulk, maskEmail, reconcileReplies, reconcileView, XE } from '../src/agents/reconcile.js';
+import { emailsRowFor, isBounce, looksBulk, maskEmail, reconcileBison, reconcileReplies, reconcileView, XE } from '../src/agents/reconcile.js';
 import { EF, EMAILS } from '../src/agents/emailsFields.js';
 import { routeEvent } from '../src/instant/hooks.js';
 import { trigger } from '../src/instant/trigger.js';
@@ -22,7 +22,9 @@ const KEY = 'bison-test-key';
 const WS = 'tblcjRBGJEWh5KgOt', CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const WS_REC = 'recWSACME00000002', CAMP_REC = 'recCAMP0000000501';
 let db: Db;
-let bison: { url: string; close: () => void; calls: string[]; replies: Record<number, any[]>; rateLimit: Record<number, number>; team: number };
+let bison: { url: string; close: () => void; calls: string[]; replies: Record<number, any[]>; rateLimit: Record<number, number>; team: number;
+  /** 2026-12-01: workspaces' own keys (key → workspace; never switched), who made each call, and another tool moving the shared key. */
+  own: Record<string, number>; keyed: string[]; hijack: number };
 let tables: Tables; let at: MemAirtable;
 
 const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
@@ -66,19 +68,27 @@ function seed() {
 }
 
 before(async () => {
-  bison = { url: '', close: () => undefined, calls: [], replies: {}, rateLimit: {}, team: 0 };
+  bison = { url: '', close: () => undefined, calls: [], replies: {}, rateLimit: {}, team: 0, own: {}, keyed: [], hijack: 0 };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const send = (s: number, b: unknown) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
-    if (req.headers.authorization !== `Bearer ${KEY}`) return send(401, { message: 'no' });
+    const token = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    const ownTeam = Object.prototype.hasOwnProperty.call(bison.own, token) ? bison.own[token] : undefined;
+    if (token !== KEY && ownTeam === undefined) return send(401, { message: 'no' });
     let body = ''; req.on('data', (c) => (body += c));
     req.on('end', () => {
       bison.calls.push(`${req.method} ${u.pathname}${u.search}`);
+      bison.keyed.push(`${ownTeam !== undefined ? `own:${ownTeam}` : 'shared'} ${req.method} ${u.pathname}`);
       if (u.pathname === '/api/workspaces' && req.method === 'GET') return send(200, { data: [{ id: 2, name: 'Acme Test' }, { id: 9, name: 'Unknown WS' }] });
-      if (u.pathname === '/api/workspaces/switch-workspace') { bison.team = Number(JSON.parse(body).team_id); return send(200, { data: { success: true } }); }
+      if (u.pathname === '/api/workspaces/switch-workspace') {
+        if (ownTeam !== undefined) return send(403, { message: 'This action is unauthorized.' }); // a workspace key cannot switch
+        bison.team = Number(JSON.parse(body).team_id); return send(200, { data: { success: true } });
+      }
       if (u.pathname === '/api/replies' && req.method === 'GET') {
-        if ((bison.rateLimit[bison.team] ?? 0) > 0) { bison.rateLimit[bison.team]--; return send(429, { message: 'Too Many Attempts.' }); }
-        const all = (bison.replies[bison.team] ?? []).filter((r) => u.searchParams.get('folder') !== 'inbox' || r.folder === 'Inbox');
+        // hijack: another tool (n8n, Make) moves the shared key right after our switch: the read answers from that workspace, no error.
+        const team = ownTeam ?? (bison.hijack || bison.team);
+        if ((bison.rateLimit[team] ?? 0) > 0) { bison.rateLimit[team]--; return send(429, { message: 'Too Many Attempts.' }); }
+        const all = (bison.replies[team] ?? []).filter((r) => u.searchParams.get('folder') !== 'inbox' || r.folder === 'Inbox');
         const page = Number(u.searchParams.get('page') ?? 1), per = 15, last = Math.max(1, Math.ceil(all.length / per));
         return send(200, { data: all.slice((page - 1) * per, page * per), meta: { current_page: page, last_page: last, per_page: per, total: all.length } });
       }
@@ -92,7 +102,7 @@ before(async () => {
 });
 after(async () => { bison.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
-  seed(); bison.calls = []; bison.rateLimit = {};
+  seed(); bison.calls = []; bison.rateLimit = {}; bison.own = {}; bison.keyed = []; bison.hijack = 0;
   if (!skip) await db.query('TRUNCATE inbox_reconcile_items, inbox_reconcile_runs, jobs, steps, receipts, events RESTART IDENTITY CASCADE');
 });
 
@@ -272,6 +282,30 @@ test('2026-11-30 leak: a reply whose campaign is another workspace\'s client (th
   await db.query('TRUNCATE inbox_reconcile_items RESTART IDENTITY CASCADE');
   const ok = await reconcileReplies(db, deps(), { live: true, paceMs: 0 });
   assert.ok(ok.created > 0);
+});
+
+test('2026-12-01 own key: a workspace with its own key is read with it (no switch), even while another tool moves the shared key', { skip }, async () => {
+  const OWN = 'own-key-ws2-abcdef';
+  bison.own = { [OWN]: 2 };
+  bison.hijack = 9; // every shared-key read answers from workspace 9 (n8n moved the key after our switch)
+  const keys = { emailBisonKeys: { dulcy: KEY, ws2: OWN }, emailBisonBaseUrl: bison.url, bounceCheckKey: 'dulcy' };
+  const r = await reconcileReplies(db, deps(reconcileBison(keys)), { live: true, paceMs: 0 });
+  assert.equal(bison.keyed.filter((k) => k.startsWith('own:2') && k.includes('switch-workspace')).length, 0, 'the own key is never switched');
+  assert.ok(bison.keyed.filter((k) => k === 'own:2 GET /api/replies').length >= 1, 'workspace 2 read with its own key');
+  assert.equal(bison.keyed.filter((k) => k === 'shared POST /api/workspaces/switch-workspace').length, 1, 'only workspace 9 (no own key) is switched to, once per page');
+  assert.equal(r.created, 3, 'workspace 2\'s own replies recovered (2 missing + 1 untracked)');
+  const rows = Object.values(tables[EMAILS]) as Record<string, unknown>[];
+  assert.ok(rows.some((f) => f[EF.replyId] === '1001' && f[EF.workspace] === '2'));
+  assert.equal(rows.filter((f) => f[EF.replyId] === '5001').length, 0, 'workspace 9\'s reply is never filed under workspace 2');
+  assert.ok(!JSON.stringify(r).includes(OWN), 'the key is in no result, message or problem line');
+});
+
+test('2026-12-01 fallback: no own key on the server = the shared key, switched to the workspace before each page (as before)', { skip }, async () => {
+  const keys = { emailBisonKeys: { dulcy: KEY, ws77: 'own-key-of-another-ws' }, emailBisonBaseUrl: bison.url, bounceCheckKey: 'dulcy' };
+  const r = await reconcileReplies(db, deps(reconcileBison(keys)), { live: false, paceMs: 0 });
+  assert.equal(bison.keyed.filter((k) => k.startsWith('own:')).length, 0);
+  assert.ok(bison.keyed.filter((k) => k === 'shared POST /api/workspaces/switch-workspace').length >= 2, 'both workspaces switched to');
+  assert.equal(r.missing, 3);
 });
 
 function cfg(atUrl: string, over: Partial<Config> = {}): Config {
