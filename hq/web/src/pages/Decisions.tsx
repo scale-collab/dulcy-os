@@ -378,7 +378,14 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
             <div className="mt-5 space-y-4">
               {a2 ? <CopyAndList v={a2} /> : a1 ? (
                 <div className="space-y-4" data-testid="plan-card">
-                  <Block label="The plan" text={a1.plan} sections />
+                  {/* The campaign thesis (Alex 2026-11-30: "your plan tells me nothing"): Atlas's WHY on top, then the case. */}
+                  {a1.take && (
+                    <div className="rounded-xl border border-accent/30 bg-accent-soft/40 px-4 py-3" data-testid="atlas-take">
+                      <Label>Atlas's take</Label>
+                      <p className="mt-1 break-words text-[15px] leading-relaxed text-fg">{a1.take}</p>
+                    </div>
+                  )}
+                  <Block label={a1.take ? 'Campaign thesis' : 'The plan'} text={a1.plan} sections />
                   <Block label="Checked" text={a1.checked} />
                 </div>
               ) : (
@@ -427,7 +434,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
           {team ? (!!team.length && (
             <>
               <button onClick={() => setMore((v) => !v)} aria-expanded={more} className="mt-4 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-ink">
-                {more ? 'Hide details for the team' : `Details for the team${a2?.questions ? ` (${a2.questions} copy ${a2.questions === 1 ? 'question' : 'questions'})` : ''}`}<Icon name="chevronDown" size={15} className={cx('transition', more && 'rotate-180')} />
+                {a1 ? (more ? 'Hide full plan' : 'Show full plan') : more ? 'Hide details for the team' : `Details for the team${a2?.questions ? ` (${a2.questions} copy ${a2.questions === 1 ? 'question' : 'questions'})` : ''}`}<Icon name="chevronDown" size={15} className={cx('transition', more && 'rotate-180')} />
               </button>
               {more && <div className="mt-1 rounded-xl border border-line bg-sunken px-4 py-3 anim-fade" data-testid="team-details"><Readable text={team.join('\n')} className="text-sm leading-relaxed text-fg-2" /></div>}
             </>

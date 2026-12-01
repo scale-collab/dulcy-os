@@ -219,6 +219,11 @@ test('sales: a signed deal with no client record, and the No Show / held clash, 
   assert.deepEqual(ann.needs.map((x) => x.text), ['Signed Nov 21: no client record, so payment is UNKNOWN.']);
   const notes = salesNotes(deals, src, TODAY);
   assert.match(notes.find((x) => x.problem === 'Signed deal with no client record')!.data, /^Ann Lee, signed Nov 21$/);
+  // Signed agreements are sales work: Cole's, never Atlas's (Alex 2026-11-30, "Each agent has one job").
+  const signedNote = notes.find((x) => x.problem === 'Signed deal with no client record')!;
+  assert.equal(signedNote.owner, 'Cole');
+  assert.deepEqual(signedNote.actions!.map((a) => a.agent), ['Cole']);
+  assert.ok(notes.every((x) => !/agreement/i.test(`${x.problem} ${x.fix}`) || x.owner !== 'Atlas'), 'no agreement note goes to Atlas');
   assert.match(notes.find((x) => /Call Feedback says No Show/.test(x.problem))!.data, /Ann Lee: feedback "No Show" · Sales Data "Contract Sent", held Nov 14/);
 });
 

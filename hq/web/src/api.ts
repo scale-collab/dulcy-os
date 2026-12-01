@@ -786,6 +786,8 @@ export interface PlanR2 {
   /** A free campaign's email to the prospect, once Atlas drafted it (the engine never sends it). */
   prospectEmail?: { to: string; subject: string; body: string; status: string } | null;
   move: string; why: string; thesis: string; questions: string[]; actions: ActionR2[];
+  /** The campaign thesis as on approval 1 (Alex 2026-11-30): Atlas's take, the thesis sections, the list size; full = "Show full plan". */
+  summary?: string; full?: string;
   /** SOP list ladder (2026-11-28): "Goal: as many as possible (proven audience)" / "Goal: 2,000+ (new industry test)". */
   goal?: string; ladder?: LadderR2 | null;
   /** Round 6: Alex's New campaign brief and his latest Request changes note on the plan. */

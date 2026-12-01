@@ -30,7 +30,7 @@ import type { Move } from '../agents/campaignPlan.js';
 export const LADDER_MAX_COMPANIES = 100_000;
 /** The expand stage's minimum target. */
 export const MIN_PULL = 100;
-/** Minimum leads for any campaign, unless the TAM can't supply them (Alex, 2026-11-28). */
+/** Only a last resort now (Alex 2026-11-30, corrected): the goal when neither the inboxes nor the market are known. Never a default. */
 export const MIN_LEADS = 2_000;
 /** A test campaign goes past this many companies only with Alex's OK (a Decision card). */
 export const TEST_APPROVED_COMPANIES = 4_000;
@@ -110,12 +110,50 @@ export function yieldNow(m: { usable: number; leads: number }, est: number): { y
 
 export type GoalType = 'max' | 'test';
 /**
- * Campaign list goals (Alex, 2026-11-30, RULES.md "Campaign list goals"): 2,000+ final leads per campaign by default
- * (never the client's inbox capacity); a lead-maxing client (a flag per client, Twenty West) goes as big as the market
- * allows ('max'); a very targeted list (past interested leads, a narrow niche) may be smaller when the plan says why.
- * No hard "new industry test" minimum. 'test' = a set number of leads (the name is kept for stored ladders).
+ * Campaign list goals (Alex, 2026-11-30, corrected the same evening; RULES.md "Campaign list goals"): NO fixed number.
+ * The ideal is enough leads for 2 weeks of this client's sending (twoWeekLeads), split per campaign; when the market is
+ * smaller, the goal is what the market has, with a one-line note. Two weeks is the ideal, never a minimum: a plan under
+ * it is never blocked or flagged. A lead-maxing client (Twenty West) goes as big as the market allows ('max'), but only
+ * on its proven, defined offer: a NEW offer is never maxed. 'test' = a set number of leads (name kept for stored ladders).
  */
 export const goalTypeOf = (leadMax: boolean | undefined): GoalType => (leadMax ? 'max' : 'test');
+
+/** The client's sending, for the 2-week math (engine-filled on the plan as plan.sizing; agents/planFacts.ts sendCapacity). */
+export interface SendCapacity {
+  /** Campaigns that share the inboxes, this one included. */
+  campaigns: number;
+  /** The client's sending inboxes (connected, not resting). */
+  inboxes: number;
+  /** Cold emails a day per inbox (their daily limits; 15 when none is set). */
+  perDay: number;
+  /** Emails in the sequence (3 until the copy is written). */
+  steps: number;
+}
+export const TWO_WEEK_DAYS = 14;
+/** Leads per campaign so the list lasts 2 weeks: inboxes x per day x 14 / steps / campaigns (up to the next 100); null = unknown. Pure. */
+export function twoWeekLeads(c: SendCapacity | null | undefined): number | null {
+  if (!c || !(c.inboxes > 0) || !(c.perDay > 0)) return null;
+  return up100((c.inboxes * c.perDay * TWO_WEEK_DAYS) / Math.max(1, c.steps || 3) / Math.max(1, c.campaigns || 1));
+}
+
+/** Alex's industry guide (RULES.md "Campaign list goals"): the market prior in leads when the TAM is not known. */
+export interface MarketPrior { key: string; label: string; low: number; high: number }
+const PRIORS: (MarketPrior & { match: RegExp })[] = [
+  { key: 'vocational', label: 'vocational schools', low: 2_000, high: 3_000, match: /\b(vocational|career (?:schools?|colleges?)|trade schools?|technical schools?|cosmetology schools?|beauty schools?)\b/i },
+  { key: 'med_spa', label: 'med spas', low: 3_000, high: 5_000, match: /\b(med ?spas?|medical spas?|aesthetics? clinics?)\b/i },
+  { key: 'roofing', label: 'roofers', low: 20_000, high: 20_000, match: /\broof(?:er|ers|ing)\b/i },
+  { key: 'hvac', label: 'HVAC', low: 20_000, high: 20_000, match: /\bhvac\b|\bheating (?:and|&) (?:air|cooling)\b/i },
+  { key: 'agency', label: 'agencies', low: 30_000, high: 30_000, match: /\bagenc(?:y|ies)\b/i },
+  { key: 'home_services', label: 'home services', low: 20_000, high: 80_000, match: /\b(home services?|plumb\w*|landscap\w*|electricians?|pest control|cleaning (?:services?|companies)|remodel\w*)\b/i },
+];
+/** The industry guide's row for a plan's words (roofers / HVAC before broad home services); null = not in the guide. Pure. */
+export function marketPrior(text: string): MarketPrior | null {
+  const row = PRIORS.find((r) => r.match.test(String(text ?? '')));
+  return row ? { key: row.key, label: row.label, low: row.low, high: row.high } : null;
+}
+const kx = (x: number) => (x >= 1000 ? `${Math.round(x / 100) / 10}K` : fmt(x));
+/** The guide's range in words: "vocational schools: a 2K-3K market". Pure. */
+export const priorText = (p: MarketPrior) => `${p.label}: a ${p.low === p.high ? `~${kx(p.high)}` : `${kx(p.low)}-${kx(p.high)}`} market`;
 
 export interface LadderGoal {
   type: GoalType;
@@ -123,32 +161,58 @@ export interface LadderGoal {
   leads: number | null;
   /** Kept for ladders stored before 2026-11-30 (the inbox-capacity goal); always null now. */
   capacity: number | null;
-  /** Where the number comes from, in a few words ("the default per campaign", the plan's own reason). */
+  /** Where the number comes from, in a few words ("enough for 2 weeks across 5 campaigns", "what this market has"). */
   why: string;
   label: string;
   /** A top up (lookalikes of an audience that already worked): approval 1 covers the market, no 4,000-company card. */
   proven?: boolean;
+  /** two_week = the 2-week math; market = what the market has (smaller); plan = the plan's own size; max = lead-maxing. */
+  source?: 'two_week' | 'market' | 'plan' | 'max';
 }
 
 /** The smallest goal a very targeted list may set (one expand pull). */
 export const MIN_TARGETED = 100;
-/** "Goal: as many as possible (lead-maxing client)" / "Goal: 2,000+ leads". Pure. */
+/** "Goal: as many as possible (lead-maxing client)" / "Goal: 1,400 leads". Pure. */
 export function goalLabel(type: GoalType, leads: number | null): string {
   if (type === 'max') return 'Goal: as many as possible (lead-maxing client)';
-  return `Goal: ${fmt(leads ?? MIN_LEADS)}+ leads`;
+  return `Goal: ${fmt(leads ?? MIN_LEADS)} leads`;
 }
+/** A NEW offer is never maxed (Alex, 2026-11-30): only a top up or a new vertical on the client's proven offer. */
+export const provenOffer = (move?: string) => move === 'top_off' || move === 'new_vertical';
 
+/** What the market can give: Check TAM's count x the expected yield, else the industry guide. */
+export interface GoalMarket { tam?: number | null; yield?: number | null; text?: string }
 /**
- * The plan's goal. `leadMax` = the client is lead-maxing (agents/campaignPlan.ts leadMaxClient); else the plan's
- * lead_goal with its goal_why (Atlas sets it from the industry and the TAM), 2,000+ when it gives no reason. A plan
- * from before 2026-11-30 (no goal_why) keeps 2,000+ at least; its top-off "10,000" (= the inboxes) is now 2,000+. Pure.
+ * The plan's goal (Alex, 2026-11-30, corrected): aim for 2 weeks of sending (plan.sizing); when the market is smaller
+ * (TAM x yield, else the plan's own targeted size with its reason, else Alex's industry guide) the goal is what the market
+ * has, with a one-line note. Never a fixed 2,000: MIN_LEADS is only the last resort when neither the inboxes nor the
+ * market are known (it says so). `leadMax` = the client is lead-maxing and only counts on a proven offer. Pure.
  */
-export function ladderGoal(plan: { move?: Move | string; lead_goal?: number; goal_why?: string; lead_max?: boolean }, leadMax: boolean = plan.lead_max === true): LadderGoal {
-  if (leadMax) return { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: goalLabel('max', null) };
-  const why = String(plan.goal_why ?? '').trim();
+export function ladderGoal(plan: { move?: Move | string; lead_goal?: number; goal_why?: string; lead_max?: boolean; sizing?: SendCapacity | null; timing?: string; targeting?: string; icp?: string; campaign_name?: string },
+  leadMax: boolean = plan.lead_max === true, m: GoalMarket = {}): LadderGoal {
+  const proven = plan.move === 'top_off' ? { proven: true } : {};
+  if (leadMax && provenOffer(plan.move)) return { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: goalLabel('max', null), source: 'max', ...proven };
+  const two = twoWeekLeads(plan.sizing);
   const asked = Math.round(Number(plan.lead_goal) || 0);
-  const leads = why ? (asked >= MIN_TARGETED ? asked : MIN_LEADS) : plan.move === 'top_off' ? MIN_LEADS : Math.max(MIN_LEADS, asked);
-  return { type: 'test', leads, capacity: null, why: why || (leads === MIN_LEADS ? 'the default per campaign' : 'the size in the plan'), label: goalLabel('test', leads), ...(plan.move === 'top_off' ? { proven: true } : {}) };
+  // A deliberate small, timing-driven campaign (rare: Black Friday / Cyber Monday, spring apparel): its own size, said so.
+  const timing = String(plan.timing ?? '').trim();
+  if (timing && asked >= MIN_TARGETED) return { type: 'test', leads: asked, capacity: null, why: `a timing campaign (${timing}): small on purpose`, label: goalLabel('test', asked), source: 'plan', ...proven };
+  const why = String(plan.goal_why ?? '').trim();
+  const prior = marketPrior(m.text ?? planAudienceText(plan));
+  const market = m.tam && m.tam > 0 && m.yield && m.yield > 0 ? { leads: up100(m.tam * m.yield), note: `~${fmt(m.tam)} companies x ${y1(m.yield)} leads each` }
+    : why && asked >= MIN_TARGETED ? { leads: asked, note: why }
+      : prior ? { leads: prior.high, note: priorText(prior) } : null;
+  const c = plan.sizing;
+  const across = c ? `across ${c.campaigns} campaign${c.campaigns === 1 ? '' : 's'}` : '';
+  const newOffer = leadMax ? ' (new offer: not maxed)' : '';
+  // The ideal (2 weeks of sending); unknown inboxes = the plan's own number, else 2,000, said so. The market caps it.
+  const base = two !== null ? { leads: two, src: 'two_week' as const, why: `enough for 2 weeks ${across}` }
+    : asked >= MIN_TARGETED && !why ? { leads: asked, src: 'plan' as const, why: 'the plan\'s size (inboxes UNKNOWN)' }
+      : { leads: MIN_LEADS, src: 'plan' as const, why: `inboxes UNKNOWN, ${fmt(MIN_LEADS)} until they are read` };
+  let leads = base.leads; let src: LadderGoal['source'] = base.src; let w = base.why;
+  if (market && market.leads < base.leads) { leads = market.leads; src = 'market'; w = `what this market has (${market.note})`; }
+  w += newOffer;
+  return { type: 'test', leads, capacity: null, why: w.replace(/\s+/g, ' ').trim(), label: goalLabel('test', leads), source: src, ...proven };
 }
 
 /** One measured pull: its target, what it gave, and the yield. */
@@ -290,7 +354,7 @@ export interface LadderView {
   rungs: RungResult[]; note: string; flag: string; ended: string; asked: number | null; status: string;
 }
 /** The ladder for HQ. Without a saved ladder (before approval 1) it shows the plan's goal and the planned first pull. Pure. */
-export function ladderView(state: LadderState | null, plan: { move?: string; lead_goal?: number; goal_why?: string; lead_max?: boolean; targeting?: string; icp?: string; campaign_name?: string } | null, now: { companies: number; usable: number; leads: number }): LadderView | null {
+export function ladderView(state: LadderState | null, plan: { move?: string; lead_goal?: number; goal_why?: string; lead_max?: boolean; sizing?: SendCapacity | null; targeting?: string; icp?: string; campaign_name?: string } | null, now: { companies: number; usable: number; leads: number }): LadderView | null {
   if (!state && !plan) return null;
   const s = state ?? startLadder(ladderGoal(plan ?? {}), null, expectedYield(planAudienceText(plan)));
   const pulls = [...new Set([...s.rungs.map((g) => g.companies), s.target])].sort((a, b) => a - b);

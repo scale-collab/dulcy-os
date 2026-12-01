@@ -141,8 +141,10 @@ test('safe writes vs card: asked agents and phone calls get no write tools; memb
   const model: ChatModel = async (_s, _v, _m, t) => { tools.push(t.map((x) => x.name)); return { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }; };
   await chatTurn({ db, cfg: cfg(), at: at as any, model, user: OWNER() }, { agent: 'Atlas', message: 'q', askedBy: 'Ada' });
   await chatTurn({ db, cfg: cfg(), at: at as any, model, user: OWNER() }, { agent: 'Atlas', message: 'q', phone: 'PHONE CALL' });
+  assert.ok(tools.every((t) => !t.some((n) => WRITE_TOOL_NAMES.includes(n))), 'no writes for an asked agent or on the phone');
+  // Voice works like typed chat: the same safe write tools.
   await chatTurn({ db, cfg: cfg(), at: at as any, model, user: OWNER() }, { agent: 'Ledger', message: 'mark payroll done', voice: true });
-  assert.ok(tools.every((t) => !t.some((n) => WRITE_TOOL_NAMES.includes(n))), 'no writes for an asked agent, on the phone or by voice (RULES 2026-11-28)');
+  assert.ok(WRITE_TOOL_NAMES.every((n) => tools.at(-1)!.includes(n)), 'voice gets the safe write tools');
 
   const josh: WriteCtx = { db, at: at as any, cfg: cfg(), user: MEMBER(), agent: 'Echo', threadId: 1, now: NOW };
   const r = await runWriteTool(josh, 'update_pm_task', { action: 'snooze', task_ids: ['recT0000000000002'] });

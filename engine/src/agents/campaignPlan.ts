@@ -45,9 +45,9 @@ import { STAGES } from '../stages/index.js';
 import { CC, copyBlocks, copyNote, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
 import { AP, approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ, spintaxPress } from '../campaign/approvedPrepare.js';
 import { DULCY_WS, reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
-import { MIN_LEADS, expectedYield, ladderGoal, nextRung, planAudienceText, startLadder, yieldTable, TEST_APPROVED_COMPANIES, type LadderState, type YieldEstimate } from '../leadlist/ladder.js';
+import { MIN_LEADS, expectedYield, ladderGoal, nextRung, planAudienceText, startLadder, twoWeekLeads, yieldTable, TEST_APPROVED_COMPANIES, TWO_WEEK_DAYS, type LadderState, type SendCapacity, type YieldEstimate } from '../leadlist/ladder.js';
 import { mergeSignals, signalsFromText, signalsLine, type SignalResult, type SignalSpec } from '../leadlist/signals.js';
-import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, proofFor, recordListActuals, type Found } from './planFacts.js';
+import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, proofFor, recordListActuals, sendCapacity, type Found } from './planFacts.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -111,23 +111,38 @@ export const Plan = z.object({
   structure: z.enum(['Question → Proof → CTA', 'Offer → Proof → CTA']),
   angles: z.array(z.object({ name: z.string(), tests: z.enum(['USP', 'pain point', 'solution angle', 'proof', 'offer']), hypothesis: z.string() })).describe('Exactly 2 Email-1 angles in the same direction that test something meaningful'),
   objections_to_preempt: z.array(z.string()).describe('Recurring objections from the replies to answer earlier in the sequence'),
-  lead_goal: z.number().int().describe('Final (verified) leads to build (Alex 2026-11-30, RULES.md "Campaign list goals"): 2000 by default for every campaign. More when the industry and the market size (TAM history below) support it, e.g. vocational schools 2,000-4,000. Smaller only for a very targeted list (past interested leads, a narrow niche). Never the client\'s inbox capacity. A lead-maxing client: the engine builds as many as the market gives (write 2000).'),
-  goal_why: z.string().optional().describe('Only when lead_goal is not 2000: a few words on why, from the industry or the list history, e.g. "vocational schools are a 2,000-4,000 market", "past interested leads only". Empty for the 2000 default.'),
+  lead_goal: z.number().int().describe('What THIS market can give in final (verified) leads, only when the industry guide, the TAM history below or a very targeted list (past interested leads, a narrow niche) says it is small, e.g. 2500 for vocational schools. 0 when not known. The engine aims for 2 weeks of sending and caps it at this (Alex 2026-11-30, RULES.md "Campaign list goals"); never a fixed number, never a minimum.'),
+  goal_why: z.string().optional().describe('With lead_goal: a few words on why the market is that size, e.g. "vocational schools: a 2K-3K market", "past interested leads only". Empty when lead_goal is 0.'),
   questions_for_alex: z.array(z.string()).describe('Only what blocks the plan. Name exactly what is missing and where you looked (e.g. "A result for manufacturers: none in the client file or the Airtable offer"); never a vague "it is not in the client file"'),
   exclude_mail_systems: z.array(z.enum(SEG_PROVIDERS)).optional().describe('Only when Alex\'s brief or changes ask to leave out leads on some mail systems (e.g. "exclude custom mail servers" → ["Custom Mail Server"]; "no Mimecast" → ["Mimecast"]); the Lead List gets SEG Rule = Exclude Selected with these SEG Providers. Otherwise leave it empty.'),
   // Approval 1 (Alex 2026-11-30, round 3: "what did we learn" instead of the wordy "where we're going").
-  learned: z.array(z.string()).optional().describe('What we learned: 1-2 bullets from the client\'s last campaign(s), one sentence each with the key numbers, e.g. "Vocational schools: 1 interested per 393 emails vs agency 1 per 601, the only campaign with a meeting". Results given only, never invented. Empty for a first campaign.'),
+  // The campaign thesis (Alex 2026-11-30: "your plan tells me nothing"): a short go-to-market case, plain words.
+  learned: z.array(z.string()).optional().describe('What we learned, 1-3 short bullets built from ALL the replies given below (not "1 interested, 1 meeting"): what interested people said; what not-interested people said (objections, timing, "already have someone"); which industries and titles answered best. Quote the pattern, with a count when the replies show one (e.g. "6 of 10 interested replies came from app studios"). Never invented. Empty for a first campaign.'),
   move_why: z.string().optional().describe('ONE line: why this move (top up / new campaign / new offer), e.g. "vocational schools still reply best and ~2,400 lookalikes are left". Plain words, no brackets.'),
+  thesis_why: z.string().optional().describe('Campaign thesis, 1-2 short sentences: top up the audience that worked, or a new campaign from scratch, and WHY (from what we learned).'),
+  who_plain: z.string().optional().describe('ICP, precisely, in plain words: the buyer and why (e.g. "founders of small DTC skincare brands who already run paid ads"), the buying group, the decision maker and the likely blocker. NOT a filter dump (no employee or revenue ranges).'),
+  opportunity: z.string().optional().describe('Market opportunity, 1-2 sentences: the problem they have, the trend or timing, and why it is worth pursuing now.'),
+  offer_why: z.string().optional().describe('Positioning and packaging, 1-2 sentences: precisely what they get, and why it is relevant, different and credible for this buyer, with the proof as one clause (e.g. "...; we did this for My Singing Monsters: 2.39M views").'),
+  success: z.string().optional().describe('The measurement plan: leading indicators (reply rate, 1 interested per N emails) and the lagging one (meetings), with the expected numbers and the reason, from the real past results or comparable campaigns given. Never invented: when there is no history, the agency average and that ~1,000 emails will tell.'),
+  tests: z.array(z.object({ what: z.string().describe('offer / pain / job titles / segment'), a: z.string(), b: z.string().optional() })).optional().describe('What we\'ll test: 2-10 REAL tests (the offer, the pain, the job titles, the segment), e.g. {what: "pain", a: "not showing up in AI search (AEO/GEO)", b: "not in the top Google spot"}. Never trivial tests (CTA wording, send times). Empty only for a revival campaign to old interested leads (say so in thesis_why).'),
+  comparables: z.array(z.object({ campaign: z.string(), why: z.string().describe('industry + offer + buyer type in common'), match: z.enum(['strong', 'weak']) })).optional().describe('The past campaigns you learned from (this client\'s and SIMILAR clients\'), apples to apples: same or close industry, offer and buyer type. A weak match (e.g. med spa → roofers: both local businesses) says so; a non-comparable one (e.g. vocational schools → rehabs) is never used.'),
+  thin: z.string().optional().describe('ONE line on what data was thin (e.g. "no replies yet for this client; learned from Juice Digital only"). Empty when nothing was.'),
+  timing: z.string().optional().describe('ONLY for a deliberate small, timing-driven campaign (rare), e.g. "Black Friday / Cyber Monday for e-commerce clients", "spring apparel": the timing. Then set lead_goal to the small size it needs. Empty otherwise.'),
+  // Atlas's take (Alex 2026-11-30: WHY he thinks it will work, not a repeat of the numbers).
+  take: z.string().optional().describe('Atlas\'s take, 1-2 short sentences in Alex\'s voice: WHY this campaign will work, from the real replies, the proof and the list history given (e.g. "Mobile apps is where their interest is (6 of 10 interested replies); this copy keeps the MSM proof Pocket Worlds asked about."). Not a repeat of the other fields; never invented.'),
 });
 /**
  * Engine-filled (never Claude): numbers = the client's results in Alex's three numbers (perfText.ts, from recommendMove);
- * lead_max = the client is lead-maxing (LEAD_MAX_CLIENTS); proof_looked = where Atlas searched for proof.
+ * lead_max = the client is lead-maxing (LEAD_MAX_CLIENTS); proof_looked = where Atlas searched for proof; sizing = the
+ * client's sending for the 2-week list math (agents/planFacts.ts sendCapacity; null = not read).
  * destination / why_market = approval 1 lines of plans made before round 3 (2026-11-30), read for old plans only.
  */
-export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[] };
+export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null };
 
 export function thesisText(p: PlanT): string {
-  return [`Move: ${p.move.replace(/_/g, ' ')}: ${dropOldRate(p.why_move)}`, `ICP: ${p.icp}`, `Pain: ${p.pain}`, `Dream outcome: ${p.dream_outcome}`, `Proof: ${p.proof}`, `Structure: ${p.structure}`,
+  // The campaign thesis first (Alex 2026-11-30), then what the list and copy work from (pain, proof, angles, who to contact).
+  return [...thesisSections(p).map((x) => `${x.label}: ${x.text}`),
+    `ICP: ${p.icp}`, `Pain: ${p.pain}`, `Dream outcome: ${p.dream_outcome}`, `Proof: ${p.proof}`, `Structure: ${p.structure}`,
     `Angles to test in Email 1:\n${p.angles.map((a, i) => `${i + 1}. ${a.name} (tests ${a.tests}): ${a.hypothesis}`).join('\n')}`,
     p.objections_to_preempt.length ? `Objections to answer early: ${p.objections_to_preempt.join('; ')}` : '', `Who to contact: ${p.persona}`].filter(Boolean).join('\n');
 }
@@ -137,11 +152,10 @@ export function thesisText(p: PlanT): string {
  * per-client and per-industry history (list_actuals: TAM, final leads, yield) is added to each plan's input and wins
  * over these notes when they differ.
  */
-export const INDUSTRY_NOTES = `List goal (lead_goal), Alex's rules:
-- Default 2,000+ final leads per campaign (e.g. 5 campaigns x 20 inboxes x 15/day x 21 days / 3 steps ~ 2,000 per campaign a month). Never size a list by the client's inbox capacity.
-- Judge the size by the industry and the market (TAM): B2B manufacturers ~2,000 is good; vocational / career schools are a 2,000-4,000 market; agencies, SaaS and e-commerce (e.g. Shopify DTC) markets are big, so 2,000-3,000+ is normal; a very specific niche (one product type, one region) may top out near its TAM.
-- Very targeted lists (past interested leads, a narrow niche) can be far smaller and still good: set lead_goal to what the market really has and say why in goal_why.
-- Lead-maxing clients go as big as the market allows (the engine handles it). No hard minimum for a new industry.
+export const INDUSTRY_NOTES = `List goal, Alex's rules (corrected 2026-11-30): NO fixed number.
+- The engine aims for 2 weeks of this client's sending: inboxes x daily sends x ${TWO_WEEK_DAYS} days / sequence steps, split across the client's campaigns (given below). Two weeks is the ideal, never a minimum: a good small market that lasts less is fine.
+- When the market is smaller, the goal is what the market has. Industry guide when the TAM is not known: vocational schools 2-3K; med spas 3-5K; home services broad up to ~80K; roofers / HVAC ~20K each; agencies ~30K. Set lead_goal (with goal_why) only when the market is small: the industry guide, the list history below or a very targeted list (past interested leads, a narrow niche). Otherwise 0.
+- Lead-maxing clients go as big as the market allows, but only on their proven, defined offer: a NEW offer is never maxed (the engine handles it).
 - Verified-good emails: 60%+ is the target, the 50s are acceptable.`;
 
 const PLANNER = `You are Atlas, Dulcy's head of client success, planning a client's NEXT cold email campaign.
@@ -154,7 +168,14 @@ Follow Alex's rules exactly (next-campaign rules and campaign SOP below; RULES.m
 - Results in why_move (Alex 2026-11-30): use emails per interested reply ("1 interested per 526 emails, agency 1 per 588"), emails per meeting booked, and interested % of replies (target 15%), as given below. Never write a "% interested per email" rate.
 - Proof: search the client file, the portal documents, the client's own website text and past approved copy (all given below) before saying none; quote the exact result line and its source. A question for Alex names exactly what is missing and where you looked; never a vague "it is not in the client file".
 - Offer: Alex's brief, else the client's offer fields, else the last approved campaign's offer (given below). Never "not written".
-- What we learned (learned): 1-2 one-sentence bullets from the last campaign(s) with the key numbers. move_why: one line on why this move. Talk like Alex: direct, simple, no filler.
+- The plan card is a CAMPAIGN THESIS, a short go-to-market case in plain words (Alex 2026-11-30: "your plan tells me nothing"): learned (from ALL the replies below: what interested and not-interested people said, which industries and titles answered best), thesis_why (top up vs new campaign from scratch, and why), who_plain (the buyer in plain words, the decision maker and the likely blocker; never a filter dump), opportunity (their problem, the trend or timing, why now), offer_why (why this offer is relevant, different and credible, the proof as one clause), success (leading indicators and meetings, with expected numbers and the reason). 1-3 short lines each. Talk like Alex: direct, simple, no filler.
+- take: 1-2 sentences on WHY this campaign will work. Not a repeat of the other fields.
+- The thesis is the most important thing (Alex): it dictates everything. Build it as a GTM strategy (skip channels; always email / LinkedIn): market opportunity, ICP (buying group, decision maker, blockers), positioning / value prop (relevant, different, credible), offer and packaging, the measurement plan (leading / lagging). Copy is not written yet: be precise on who, the offer and the market size.
+- Sources, in this order: (1) this client's past campaigns and replies; (2) this client's own data (onboarding offer fields, documents, case studies, website); (3) SIMILAR clients' campaigns and replies (e.g. Human Marketing started from Juice Digital's strategy: same offer, similar industry); (4) the experts Alex follows (Mitchell Keller, Nick Abraham) in the knowledge given.
+- Comparables are apples to apples: reuse results only from a comparable industry + offer + buyer type; a weak match says so (med spa → roofers: both local businesses); a non-comparable one is never used (vocational schools → rehabs). List them in comparables.
+- tests: 2-10 real tests (offer, pain, job titles, segment); never CTA wording or send times. A revival of old interested leads may have none: say so.
+- Imperfect data never blocks a plan: use what exists, say what is thin in one line (thin), move on.
+- Small, short campaigns are rare and deliberate: only a timing-driven idea (e.g. Black Friday / Cyber Monday for e-commerce clients, spring apparel). Then fill timing and say it is timing-driven.
 ${INDUSTRY_NOTES}`;
 /** Atlas's plan-card instructions with Alex's voice profile (Talk like Alex, 2026-11-30): the cards read like Alex. */
 export const plannerSystem = (dir: string) => `${PLANNER}\n\n${alexVoice(dir)}`;
@@ -209,7 +230,7 @@ export async function continueFailedQa(db: Db, at: Pick<AirtableClient, 'get' | 
   await recordHandoff(db, { from: 'Atlas', to: 'Scout', title: `Run Automated QA again: campaign plan ${planId}`, detail: `Plan ${planId} was stuck on a failed QA (${lastJob.status === 'succeeded' ? `QA Status ${val(ll.fields[LL.qa]) || 'empty'}` : `QA job ${lastJob.status}`}). Pressed Run Automated QA on Lead List ${listRec}; the plan waits for it.`, jobKind: null, key: `plan:${planId}:qa-again:${Date.now()}` });
   return `back at "qa": ${pressed ? 'Run Automated QA was already pressed' : 'pressed Run Automated QA again'} on the Lead List (last QA: ${lastJob.status === 'succeeded' ? `QA Status ${val(ll.fields[LL.qa]) || 'empty'}` : `job ${lastJob.status}`})`;
 }
-interface PlanRowX extends PlanRow { decision2_rec: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
+interface PlanRowX extends PlanRow { decision2_rec: string | null; atlas_take?: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
 
 /**
  * Lead list record fields for a plan (the same fields Alex fills on the Lead List Center screen). `alexText` = Alex's
@@ -232,6 +253,68 @@ async function campaignStats(at: Pick<AirtableClient, 'list'>): Promise<Campaign
     replies: numOrNull(r.fields[CP.replies]), meetings: numOrNull(r.fields[CP.meetings]), progress: prog(r.fields[CP.progress]), status: val(r.fields[CP.status]), canNewOffer: r.fields[CP.canNewOffer] === true }));
 }
 
+// ---------- Similar clients (Alex 2026-11-30: comparables are apples to apples) ----------
+/** Industry families: same family = a weak match (e.g. med spa → roofers, both local businesses); different = not comparable. */
+const FAMILIES: [string, RegExp][] = [
+  ['local services', /\b(med ?spas?|medical spas?|aesthetic|roof\w*|hvac|plumb\w*|landscap\w*|electrician\w*|pest|clean\w*|home services?|dental|dentists?|chiropract\w*|salons?|contractors?|remodel\w*|solar)\b/i],
+  ['education', /\b(vocational|career|trade schools?|schools?|colleges?|universit\w*|academ\w*|training|courses?|edtech)\b/i],
+  ['healthcare', /\b(rehabs?|addiction|treatment cent\w*|clinics?|hospitals?|healthcare|behavioral|therap\w*|senior living)\b/i],
+  ['agencies', /\b(agenc\w*|marketing|advertising|ppc|seo|creative|branding|lead gen\w*|consult\w*)\b/i],
+  ['ecommerce', /\b(e-?commerce|dtc|d2c|shopify|brands?|retail|apparel|skincare|beauty|cpg)\b/i],
+  ['apps & games', /\b(apps?|games?|gaming|studios?|mobile)\b/i],
+  ['software', /\b(saas|software|tech|it services|msp|platforms?)\b/i],
+  ['industrial', /\b(manufactur\w*|industrial|factor\w*|logistics|trucking|wholesale|distribut\w*|b2b manufacturers?)\b/i],
+  ['finance', /\b(accounting|bookkeep\w*|cpa|financ\w*|insurance|wealth|lend\w*|mortgage)\b/i],
+];
+const STOP = new Set(['the', 'and', 'for', 'with', 'from', 'usa', 'us', 'uk', 'emp', 'empl', 'employees', 'discolike', 'apollo', 'lookalikes', 'lookalike', 'of', 'interested', 'companies', 'company', 'owners', 'founders', 'new', 'test', 'campaign', 'top', 'up']);
+const tokens = (t: string) => new Set(String(t ?? '').toLowerCase().replace(/\[[^\]]*\]/g, ' ').split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w) && !/^\d/.test(w)));
+/** The industry families a text names. Pure. */
+export const familiesOf = (t: string) => FAMILIES.filter(([, re]) => re.test(t)).map(([k]) => k);
+/**
+ * How comparable another campaign is to this plan (industry + offer + buyer type, read from the words): 'strong' = shared
+ * industry words in the same family; 'weak' = the same family only (say so); null = not comparable (never used). Pure.
+ */
+export function similarity(mine: string, theirs: string): { match: 'strong' | 'weak'; why: string } | null {
+  const fa = familiesOf(mine), fb = familiesOf(theirs);
+  const fam = fa.filter((f) => fb.includes(f));
+  if (!fam.length) return null;
+  const a = tokens(mine), b = tokens(theirs);
+  const shared = [...a].filter((w) => b.has(w));
+  return shared.length ? { match: 'strong', why: `same ${fam[0]} words: ${shared.slice(0, 4).join(', ')}` } : { match: 'weak', why: `both ${fam[0]}, a different industry` };
+}
+/** Other clients' campaigns comparable to this plan, strongest first (at most `n`). Pure. */
+export function similarCampaigns(mine: string, all: CampaignStat[], wsRec: string, n = 25): (CampaignStat & { match: 'strong' | 'weak'; why: string })[] {
+  return all.filter((c) => c.client !== wsRec && c.sent >= 500).map((c) => ({ c, s: similarity(mine, c.name) })).filter((x) => x.s)
+    .sort((x, y) => (x.s!.match === y.s!.match ? 0 : x.s!.match === 'strong' ? -1 : 1) || y.c.sent - x.c.sent).slice(0, n).map((x) => ({ ...x.c, ...x.s! }));
+}
+
+/** One reply on the client's past campaigns (Airtable Emails, synced from EmailBison). */
+export interface ReplyRow { status: string; company: string; campaign: string; text: string }
+/** Every reply on record for a client (newest first, up to 1,000). */
+export async function clientReplies(at: Pick<AirtableClient, 'list'>, bisonId: number): Promise<ReplyRow[]> {
+  const rows = await at.list(EMAILS, `AND({Workspace ID (Bison)}='${bisonId}',{Latest Reply}!='')`, [EF.leadStatus, EF.latestReply, EF.company, EF.campaign, EF.latestReplyAt], 1000, { sortField: 'Latest Reply Time', sortDesc: true }).catch(() => []);
+  return rows.map((r) => ({ status: val(r.fields[EF.leadStatus]), company: val(r.fields[EF.company]), campaign: val(r.fields[EF.campaign]), text: val(r.fields[EF.latestReply]).replace(/\s+/g, ' ').trim() }));
+}
+const isInterested = (st: string) => /interested|meeting|info|booked|won/i.test(st) && !/not interested/i.test(st);
+const isNo = (st: string) => /not interested|objection|do not contact|unsubscribe|wrong person|not now|timing/i.test(st);
+/**
+ * The replies, for the planner's "What we learned" (Alex 2026-11-30): the counts by kind and by campaign, then what
+ * interested people said and what not-interested people said (their words). Pure.
+ */
+export function replyDigest(rs: ReplyRow[], perKind = 40): string {
+  if (!rs.length) return 'Replies on record: none yet.';
+  const yes = rs.filter((r) => isInterested(r.status)); const no = rs.filter((r) => isNo(r.status));
+  const camps = new Map<string, { n: number; yes: number }>();
+  for (const r of rs) { const c = camps.get(r.campaign || 'UNKNOWN campaign') ?? { n: 0, yes: 0 }; c.n++; if (isInterested(r.status)) c.yes++; camps.set(r.campaign || 'UNKNOWN campaign', c); }
+  const line = (r: ReplyRow) => `- [${r.status || 'no status'}] ${r.company || 'UNKNOWN company'} (${r.campaign || 'UNKNOWN campaign'}): ${r.text.slice(0, 300)}`;
+  return [
+    `Replies on record: ${rs.length} (interested ${yes.length}, not interested / objections ${no.length}, other ${rs.length - yes.length - no.length}).`,
+    `By campaign (interested of replies):\n${[...camps].sort((a, b) => b[1].yes - a[1].yes || b[1].n - a[1].n).slice(0, 15).map(([k, v]) => `- ${k}: ${v.yes} of ${v.n}`).join('\n')}`,
+    `What interested people said:\n${yes.slice(0, perKind).map(line).join('\n') || 'none'}`,
+    `What not-interested people said (objections, timing, "already have someone"):\n${no.slice(0, perKind).map(line).join('\n') || 'none'}`,
+  ].join('\n\n');
+}
+
 export const atlasPlanStage: Stage = async (ctx) => {
   const cfg = ctx.cfg; const i = ctx.job.input as { planId: number };
   if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
@@ -246,8 +329,17 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const own = all.filter((c) => c.client === row.ws_rec);
   const rec = recommendMove(own, all, own.length > 0 && own.every((c) => c.canNewOffer === false) && /locked/i.test(row.trigger_key));
   const agency = agencyPerf(all);
-  const replies = bisonId ? await at.list(EMAILS, `AND({Workspace ID (Bison)}='${bisonId}',IS_AFTER({Latest Reply Time},DATEADD(NOW(),-120,'days')),{Latest Reply}!='')`, [EF.leadStatus, EF.latestReply, EF.company, EF.campaign], 300) : [];
-  const pick = (re: RegExp, n: number) => replies.filter((r) => re.test(val(r.fields[EF.leadStatus]))).slice(0, n).map((r) => `- [${val(r.fields[EF.leadStatus])}] ${val(r.fields[EF.company])} (${val(r.fields[EF.campaign])}): ${val(r.fields[EF.latestReply]).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n');
+  // ALL the replies on this client's past campaigns (Alex 2026-11-30: "what we learned" comes from what people said).
+  const replies = bisonId ? await clientReplies(at, bisonId) : [];
+  // Similar clients' campaigns and replies (source 3), apples to apples by industry words; never a gate.
+  const mineText = [row.brief, row.plan_feedback, wsName, ...own.map((c) => c.name)].filter(Boolean).join(' ');
+  const similar = similarCampaigns(mineText, all, row.ws_rec);
+  const simClients = [...new Set(similar.filter((c) => c.match === 'strong').map((c) => c.client))].slice(0, 2);
+  const simReplies: string[] = [];
+  for (const ws of simClients) {
+    const id = num((await at.list(WORKSPACES, `RECORD_ID()='${ws}'`, ['ID'], 1, { byName: true }).catch(() => []))[0]?.fields.ID);
+    if (id) simReplies.push(`${similar.find((c) => c.client === ws)?.name.replace(/\]\s.*$/, ']') ?? ws}:\n${replyDigest(await clientReplies(at, id), 12)}`);
+  }
   const offer = Object.entries(FILTER_CLIENT_FIELDS).map(([id, label]) => (val(ws?.fields[id]) ? `${label}: ${val(ws?.fields[id])}` : '')).filter(Boolean).join('\n');
   const file = bisonId ? clientFileFor(cfg.knowledgeDir, bisonId) : null;
   const docs = await clientDocsFor(ctx.db, cfg, at, row.ws_rec);
@@ -263,6 +355,9 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const lastOffer = (await offerFor(ctx.db, { get: async () => null }, { id: row.id, ws_rec: row.ws_rec, plan: null }))?.text ?? '';
   const proofs = await pastProof(ctx.db, row.ws_rec, row.id);
   const history = await listHistory(ctx.db, row.ws_rec, expectedYield(`${row.brief ?? ''} ${wsName}`).key);
+  // The 2-week list math (Alex 2026-11-30): the client's inboxes, their daily limits and the campaigns sharing them.
+  const sizing = await sendCapacity(at, row.ws_rec);
+  const twoWeeks = twoWeekLeads(sizing);
   const proofLooked = ['client file', `portal documents (${docs ? 'given' : 'none'})`, `website (${siteUrl ? (site ? siteUrl : `${siteUrl}, could not be read`) : 'none on file'})`, `past approved copy (${proofs.length ? 'given' : 'none'})`];
   const user = [
     `Client: ${wsName}. Trigger: ${row.trigger_key.startsWith('new:') ? 'new client, first campaign' : row.trigger_key.startsWith('hq:') ? 'Alex pressed New campaign in HQ' : `campaign past 60% sent (${row.trigger_key})`}.`,
@@ -272,17 +367,20 @@ export const atlasPlanStage: Stage = async (ctx) => {
     `Offer (Airtable):\n${offer || 'UNKNOWN'}`,
     `Last approved campaign's offer: ${lastOffer || 'none'}`,
     `Proof in past approved copy (claims with their sources):\n${proofs.map((p) => `- ${p.text} (${p.source})`).join('\n') || 'none'}`,
-    `List goal: ${leadMax ? 'this client is LEAD-MAXING (Alex): the engine builds as many leads as the market gives; write lead_goal 2000.' : 'see the list goal rules; 2,000+ unless the industry or the history below says otherwise.'}`,
+    `List goal: ${sizing ? `2 weeks of sending = ${sizing.inboxes} inboxes x ${sizing.perDay}/day x ${TWO_WEEK_DAYS} days / ${sizing.steps} steps / ${sizing.campaigns} campaigns = ~${(twoWeeks ?? 0).toLocaleString('en-US')} leads per campaign (the ideal).` : 'the client\'s inboxes could not be read (2-week math UNKNOWN).'} ${leadMax ? 'This client is LEAD-MAXING (Alex): on its proven offer the engine builds as many as the market gives; a new offer is never maxed.' : ''} Set lead_goal only when the market is smaller (see the list goal rules).`,
     `Real lists so far (TAM, final leads; use these over the notes):\nThis client:\n${history.client.map((l) => `- ${l}`).join('\n') || '- none yet'}\nOther clients, same kind of audience:\n${history.industry.map((l) => `- ${l}`).join('\n') || '- none yet'}`,
     `Past campaigns (sent / interested / meetings / progress):\n${own.map((c) => `- ${c.name}: ${c.sent} sent, ${c.interested} interested, ${c.meetings ?? 'UNKNOWN'} meetings (${perfText(pool([c]), agency)}), ${Math.round(c.progress * 100)}%, ${c.status}`).join('\n') || 'none'}`,
-    `Interested replies:\n${pick(/interested|meeting|info/i, 25) || 'none'}`,
-    `Objections and not-interested replies:\n${pick(/objection|not interested/i, 20) || 'none'}`,
+    `This client's replies:\n${replyDigest(replies)}`,
+    `Similar clients' campaigns (engine similarity check by industry words; strong = same industry, weak = same family only, say so if used; anything else is not comparable and left out):\n${similar.map((c) => `- ${c.name} [${c.match}: ${c.why}]: ${c.sent} sent, ${c.interested} interested (${perfText(pool([c]), agency)})`).join('\n') || '- none comparable'}`,
+    ...(simReplies.length ? [`Similar clients' replies:\n${simReplies.join('\n\n')}`] : []),
   ].join('\n\n');
   if (ctx.dryRun) return { message: `Would plan ${wsName}'s next campaign (dry run: Claude not called). Recommended move: ${rec.move}${row.brief ? '. With your brief.' : ''}${row.plan_feedback ? ' Revising with your changes.' : ''}`, recommended: rec };
   const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const plan: PlanT = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Plan, [plannerSystem(cfg.knowledgeDir), [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md')].join('\n\n---\n\n')],
+    run: () => claude.structured(Plan, [plannerSystem(cfg.knowledgeDir), [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md'),
+        // The experts Alex follows (Nick Abraham, Mitchell Keller): offers and what replies, from the repo knowledge.
+        k('skills/forge-offers/references/offer-strategy.md').slice(0, 20_000), k('skills/forge-offers/references/offer-design-nick-abraham.md').slice(0, 15_000), k('skills/scribe-cold-email-copywriter/references/creator-learnings.md').slice(0, 12_000)].join('\n\n---\n\n')],
       [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the Airtable offer.', docs ? `# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}` : '',
         site ? `# The client's own website, read just now (client facts; cite the page as the source)\n${site}` : `# The client's website: ${siteUrl ? `could not be read (${siteUrl})` : 'no website on file (AI replier settings → Company website)'}`].filter(Boolean).join('\n\n'), user, 'high'),
     dryRunResult: () => ({}) as PlanT,
@@ -291,6 +389,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   if (rec.numbers) plan.numbers = rec.numbers;
   plan.lead_max = leadMax;
   plan.proof_looked = proofLooked;
+  plan.sizing = sizing;
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).
   const campaignRec = await ctx.step('campaign', async () => {
     if (row.campaign_rec) return row.campaign_rec;
@@ -338,7 +437,7 @@ const firstSentence = (s: string) => { const why = dropOldRate(s ?? '').replace(
  */
 export function learnedBullets(p: PlanT): string[] {
   if (p.move === 'first_campaign') return [];
-  if (p.learned?.length) return p.learned.map((b) => clip(b, 160)).filter(Boolean).slice(0, 2);
+  if (p.learned?.length) return p.learned.map((b) => clip(b, 160)).filter(Boolean).slice(0, 3);
   const vs = (s: string) => s.replace(/\s*\(agency: 1 per ([\d,]+)\)/, ' vs agency 1 per $1');
   const n = (p.numbers ?? []).filter((x) => !/UNKNOWN/.test(x));
   if (n.length) return [clip(`Past campaigns: ${n.slice(0, 2).map(vs).join('; ')}`, 160), ...(p.why_market?.[0] ? [clip(p.why_market[0], 160)] : [])].slice(0, 2);
@@ -351,13 +450,14 @@ export function moveLine(p: PlanT): string {
 }
 const n0 = (x: number) => Math.round(x).toLocaleString('en-US');
 /**
- * Where the list goal comes from, in one line (Alex 2026-11-30: "where did you get a 7,000 goal from?"; round 3: the
- * default is 2,000+ per campaign, never the inboxes; a lead-maxing client goes as big as the market). Pure.
+ * Where the list goal comes from, in one line (Alex 2026-11-30: "where did you get a 7,000 goal from?"; corrected: no
+ * fixed default, 2 weeks of sending when the market has it, else what the market has; lead-maxing = the market). Pure.
  */
 export function goalSource(g: { type: 'max' | 'test'; leads: number | null; why?: string }): string {
   if (g.type === 'max') return 'as many as possible = lead-maxing client (the market size decides)';
   const n = g.leads ?? MIN_LEADS;
-  return `${n0(n)}+ = ${g.why?.trim() || (n === MIN_LEADS ? 'the default per campaign' : 'the size in the plan')}`;
+  // Alex 2026-11-30 (corrected): no fixed default; "Goal N = enough for 2 weeks across K campaigns" or "= what this market has".
+  return `${n0(n)} = ${g.why?.trim() || 'the size in the plan'}`;
 }
 /** "Market: ~31,854 matching companies (Check TAM)"; '' when not counted. Pure. */
 export const marketLine = (tam: number | null | undefined, how = 'Check TAM') => (tam && tam > 0 ? `Market: ~${n0(tam)} matching companies (${how})` : '');
@@ -377,33 +477,138 @@ export function proofLine(p: PlanT, found?: Found | null, looked?: string[]): st
 
 /** What a card found for the offer, the proof and the signals (agents/planFacts.ts; empty = not searched). */
 export interface CardFound { offer?: Found | null; proof?: Found | null; proofLooked?: string[]; signals?: SignalResult[] | null }
+
+// ---------- The tight plan (Alex 2026-11-30, live review: "it's not bad, just tighten it up") ----------
+/** At most `n` words (numbers kept whole), "…" when cut. Pure. */
+export function words(t: string, n = 15): string {
+  const w = String(t ?? '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (w.length <= n) return w.join(' ');
+  return `${w.slice(0, n).join(' ').replace(/[\s,;:.(–-]+$/, '')}…`;
+}
+/** "Proof: 781 interested leads in 5 months (client website: …)" → the result without its source. Pure. */
+const noSource = (t: string) => String(t ?? '').replace(/\s*\([^()]*\)\s*$/, '').trim();
+/** The client's own and the agency's emails per interested reply and per meeting from the plan's numbers. Pure. */
+function rates(p: PlanT): { own: number | null; agency: number | null; meeting: number | null; agencyMeeting: number | null } {
+  const t = (p.numbers ?? []).join(' ');
+  const num = (x?: string) => (x ? Number(x.replace(/,/g, '')) : null);
+  return { own: num(/1 interested per ([\d,]+) emails/.exec(t)?.[1]), agency: num(/interested per [\d,]+ emails \(agency: 1 per ([\d,]+)\)/.exec(t)?.[1]),
+    meeting: num(/1 meeting per ([\d,]+) emails/.exec(t)?.[1]), agencyMeeting: num(/meeting per [\d,]+ emails \(agency: 1 per ([\d,]+)\)/.exec(t)?.[1]) };
+}
+/** "Top up" / "New campaign from scratch" / "New offer" / "First campaign" / "Timing campaign". Pure. */
+export const THESIS_MOVE: Record<Move, string> = { top_off: 'Top up', new_vertical: 'New campaign from scratch', new_offer_or_copy_test: 'New offer', first_campaign: 'First campaign' };
+/** The expected numbers, from the real history only (the client's own rate, else the agency's). Pure. */
+export function expectedLine(p: PlanT): string {
+  const r = rates(p);
+  const lead = r.own && r.agency ? (p.move === 'top_off' ? `~1 interested per ${n0(r.own)} emails again (agency 1 per ${n0(r.agency)})` : `near the agency's 1 interested per ${n0(r.agency)} emails (this client so far: 1 per ${n0(r.own)})`)
+    : r.agency ? `near the agency's 1 interested per ${n0(r.agency)} emails` : '';
+  const lag = r.meeting ? `1 meeting per ~${n0(r.meeting)} emails` : r.agencyMeeting ? `1 meeting per ~${n0(r.agencyMeeting)} emails (agency)` : '';
+  if (!lead) return '';
+  return `${lead}${lag ? `, then ${lag}` : ''}`;
+}
 /**
- * Approval 1 (Alex 2026-11-30, round 3: "what did we learn"; 1-2 sentences per bullet). Issue = What we learned (1-2
- * bullets with the numbers; a first campaign says so) · Move (Top up / New campaign / New offer + why) · who · market
- * (TAM) · offer · proof (searched first) · list goal (with its source) · signals checked · the 2 angles. Checked = the
- * first 100 companies and Atlas's questions. Everything else (brief echo, the move's SOP reasoning, the full thesis,
- * the sizing math) is "Details for the team". `leadMax` = a lead-maxing client. Pure.
+ * Atlas's take when the model wrote none (Alex 2026-11-30: WHY it will work, with the reason; never a repeat of the
+ * counts below it). From the real history only. `expect` adds the expected numbers (approval 2, where no success line is). Pure.
+ */
+export function takeFallback(p: PlanT, o: { listScore?: string; expect?: boolean } = {}): string {
+  const market = marketName(p);
+  const proof = isUnknown(p.proof) ? '' : words(noSource(p.proof), 10);
+  const why = p.timing ? `timed for ${p.timing}` : p.move === 'top_off' ? `lookalikes of the companies that already replied in ${market}`
+    : p.move === 'new_vertical' ? `the same offer that worked, taken to ${market}`
+      : p.move === 'new_offer_or_copy_test' ? `a new offer for ${market}, so the first 1,000 emails tell us`
+        : `the first campaign for this client, so the first 1,000 emails tell us`;
+  const list = o.listScore === 'Good' ? ' The list is a good size for this market.' : o.listScore === 'Low' ? ' The list is thin, so it runs out sooner.' : '';
+  const exp = expectedLine(p);
+  return `It should work because it is ${why}${proof ? `, with proof "${proof}"` : ''}.${o.expect === false ? '' : exp ? ` I expect ${exp}.` : ' No history yet: the first ~1,000 emails set the baseline.'}${list}`;
+}
+/** The take as one short paragraph: max 3 sentences, ~60 words. Pure. */
+export const takeText = (t: string) => { const x = String(t ?? '').replace(/^Atlas's take:\s*/i, '').trim(); return words((x.match(/.+?[.!?](?=\s|$)/gs) ?? [x]).map((y) => y.trim()).slice(0, 3).join(' ') || x, 60); };
+
+/** What the thesis reads besides the plan (the card's facts). */
+export interface PlanFacts extends CardFound {
+  client?: string | null;
+  /** Check TAM's free count of the filters (null = not counted). */
+  tam?: number | null;
+  /** The list goal (ladderGoal) with its source. */
+  goal?: { type: 'max' | 'test'; leads: number | null; why?: string } | null;
+  /** Atlas's take (the model's, else takeFallback). */
+  take?: string;
+  /** A "Signals checked: …" line already worked out (a stored card read back). */
+  signalsText?: string;
+}
+/** One thesis section: a label and 1-3 short lines (the first may be a sentence; more are bullets). */
+export interface ThesisSection { label: string; text: string; more?: string[] }
+/**
+ * The campaign thesis (Alex 2026-11-30: "your plan tells me nothing"): a short go-to-market case in plain words, in
+ * this order: What we learned (from the replies) · Campaign thesis (top up vs new, and why) · Who we're going after ·
+ * Market opportunity · Offer (why this offer, the proof as one clause; the market size under it) · What success looks
+ * like. A missing field shows what exists (an older plan's pain, ICP, proof), never an UNKNOWN wall. Pure.
+ */
+export function thesisSections(p: PlanT, o: PlanFacts = {}): ThesisSection[] {
+  const who = o.client?.trim() || /^\s*\[([^\]]+)\]/.exec(p.campaign_name ?? '')?.[1]?.trim() || 'this client';
+  const out: ThesisSection[] = [];
+  const learned = learnedBullets(p);
+  if (learned.length > 1) out.push({ label: 'What we learned', text: '', more: learned.slice(0, 3) });
+  else out.push({ label: 'What we learned', text: learned[0] ?? (p.move === 'first_campaign' ? `first campaign for ${who}, nothing to learn from yet` : `no ${who} campaign has 500+ emails sent yet`) });
+  // Which past campaigns it learned from and why they are comparable (apples to apples; a weak match says so).
+  if (p.comparables?.length) out.push({ label: 'Learned from', text: p.comparables.slice(0, 3).map((c) => `${c.campaign} (${c.match === 'weak' ? `weak match: ${c.why}` : c.why})`).join('; ') });
+  const why = p.thesis_why?.trim() || p.move_why?.trim() || firstSentence(p.why_move) || p.destination?.trim() || '';
+  const head = p.timing ? `Timing campaign (${p.timing})` : THESIS_MOVE[p.move] ?? p.move;
+  // "Top up: top up: …" never: a why that starts with the move's own words loses them.
+  const why2 = why.replace(new RegExp(`^(?:${head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|top[ -]?up|new campaign(?: from scratch)?|new offer)\\s*[:,.-]\\s*`, 'i'), '');
+  out.push({ label: 'Campaign thesis', text: `${head}${why2 ? `: ${why2}` : ''}` });
+  out.push({ label: "Who we're going after", text: p.who_plain?.trim() || [p.icp, p.persona && `talking to ${p.persona}`].filter(Boolean).join(', ') });
+  const opp = p.opportunity?.trim() || [p.pain, p.dream_outcome && `they want ${p.dream_outcome.charAt(0).toLowerCase()}${p.dream_outcome.slice(1)}`].filter(Boolean).join('; ');
+  if (opp) out.push({ label: 'Market opportunity', text: opp });
+  const offer = !isUnknown(p.offer) ? p.offer! : o.offer ? o.offer.text : '';
+  const proof = !isUnknown(p.proof) ? noSource(p.proof) : o.proof ? o.proof.text : '';
+  const offerWhy = p.offer_why?.trim() || (proof ? `proof: ${proof}` : '');
+  const market = o.tam && o.tam > 0 ? `Market: ~${n0(o.tam)} companies` : '';
+  if (offer || offerWhy) out.push({ label: 'Offer', text: [offer, offerWhy].filter(Boolean).join('. Why: ').replace(/\.\s*Why: proof:/, '. Proof:'), more: market ? [market] : [] });
+  else out.push({ label: 'Offer', text: 'none found yet (where Atlas looked is in the details)', more: market ? [market] : [] });
+  out.push({ label: 'What success looks like', text: p.success?.trim() || expectedLine(p) || 'no history yet: the first ~1,000 emails set the baseline' });
+  // Tests replace "Angles A/B" (Alex 2026-11-30): 2-10 real tests; an older plan shows its two angles as the tests.
+  const tests = p.tests?.length ? p.tests.slice(0, 10).map((t) => `${t.what}: ${t.a}${t.b ? ` vs ${t.b}` : ''}`)
+    : (p.angles ?? []).slice(0, 2).map((a) => `${a.tests}: ${a.name}`);
+  out.push(tests.length ? { label: "What we'll test", text: '', more: tests } : { label: "What we'll test", text: 'nothing: a revival of old interested leads' });
+  return out;
+}
+/** The thesis as card lines: "Label: text" and its extra lines as "- …" bullets. Pure. */
+const sectionLines = (xs: ThesisSection[]) => xs.flatMap((x) => [x.text ? `${x.label}: ${x.text}` : `${x.label}:`, ...(x.more ?? []).map((m) => (/^Market:/.test(m) ? m : `- ${m}`))]);
+/**
+ * Approval 1 and every other place a plan is shown (the Decisions card, the campaign's Thesis tab): Atlas's take on
+ * top (the 1-2 sentence WHY), the campaign thesis sections, the list size at the bottom. Pure.
+ */
+export function planLines(p: PlanT, o: PlanFacts = {}): string[] {
+  const take = takeText(o.take || p.take || takeFallback(p, { expect: false }));
+  const g = o.goal ?? ladderGoal(p);
+  return [`Atlas's take: ${take}`, ...sectionLines(thesisSections(p, o)), `List: ${g.type === 'max' ? 'as many leads as the market gives (lead-maxing client)' : `${n0(g.leads ?? MIN_LEADS)} leads = ${g.why ?? 'the size in the plan'}`}`,
+    p.thin?.trim() ? `Thin data: ${p.thin.trim()}` : ''].filter(Boolean);
+}
+/** The long version for "Show full plan": the move's reasoning, the filters, offer and proof with their sources, the angles. Pure. */
+export function planFull(p: PlanT, o: PlanFacts = {}): string[] {
+  const c = p.sizing;
+  return [
+    `Move: ${p.move.replace(/_/g, ' ')}. Why: ${dropOldRate(p.why_move)}${p.move_why ? ` (${p.move_why})` : ''}`,
+    ...(p.numbers?.length ? [`Client results: ${p.numbers.join(' · ')}`] : []),
+    `ICP (the filters): ${p.icp}`, `Who to contact: ${p.persona}`, marketLine(o.tam),
+    offerLine(p, o.offer), proofLine(p, o.proof, o.proofLooked),
+    o.signalsText ?? signalsLine(o.signals),
+    ...p.angles.slice(0, 2).map((a, i) => `Angle ${String.fromCharCode(65 + i)}: ${a.name} (tests ${a.tests}): ${a.hypothesis}`),
+    c ? `2 weeks of sending: ${c.inboxes} inboxes x ${c.perDay}/day x ${TWO_WEEK_DAYS} days / ${c.steps} steps / ${c.campaigns} campaigns = ${n0(twoWeekLeads(c) ?? 0)} leads per campaign (the ideal, not a minimum)` : '',
+  ].filter(Boolean);
+}
+
+/**
+ * Approval 1 (Alex 2026-11-30: tightened). Issue = planLines (the take on top, one short line per section). Checked =
+ * the first 100 companies and Atlas's questions. Details ("Show full plan") = planFull, the brief echo, the first 100's
+ * summary and how the list is sized. `leadMax` = a lead-maxing client. Pure.
  */
 export function approvalText(p: PlanT, sample: { good: number; bad: number; fitRate: string; summary: string; sheet: string; tam?: number | null }, alex: { brief?: string | null; changes?: string | null; client?: string | null } & CardFound = {}, est: YieldEstimate = expectedYield(planAudienceText(p)), leadMax: boolean = p.lead_max === true): { title: string; issue: string; checked: string; fix: string; details: string } {
-  const goal = ladderGoal(p, leadMax);
+  const goal = ladderGoal(p, leadMax, { tam: sample.tam ?? null, yield: est.yield });
   // Yield math (Alex 2026-11-30): the first pull is goal ÷ expected yield × 1.2, never fixed rungs or goal ÷ 4.
   const first = startLadder(goal, sample.tam ?? null, est);
   const climb = `Companies: ${(first.note ?? "").replace(/^Plan: /, '')}. Yield: ${est.why}. Then the real yield is measured and only the shortfall is pulled, in one go${goal.type === 'max' ? ' (stops when the market is used up)' : goal.proven ? ' (stops at the goal or when the market is used up)' : `; past ${TEST_APPROVED_COMPANIES.toLocaleString('en-US')} companies only with your OK`}.`;
-  const learned = learnedBullets(p);
-  const who = alex.client?.trim() || /^\s*\[([^\]]+)\]/.exec(p.campaign_name ?? '')?.[1]?.trim() || 'this client';
-  const facts = [
-    ...(learned.length ? ['What we learned:', ...learned.map((b) => `- ${b}`)]
-      : [p.move === 'first_campaign' ? `What we learned: first campaign for ${who}, no results yet.` : `What we learned: no ${who} campaign has 500+ emails sent yet, so no results to learn from.`]),
-    `Move: ${moveLine(p)}`,
-    `Who: ${p.icp}`,
-    marketLine(sample.tam),
-    offerLine(p, alex.offer),
-    proofLine(p, alex.proof, alex.proofLooked),
-    `List goal: ${goalSource(goal)}`,
-    signalsLine(alex.signals),
-    // "Angle A: <name> (tests <what>)": a short label, so HQ shows each angle as its own row.
-    ...p.angles.slice(0, 2).map((a, i) => `Angle ${String.fromCharCode(65 + i)}: ${a.name} (tests ${a.tests})`),
-  ].filter(Boolean);
+  const facts: PlanFacts = { client: alex.client, tam: sample.tam ?? null, offer: alex.offer, proof: alex.proof, proofLooked: alex.proofLooked, signals: alex.signals, goal };
   const fit = pctNum(sample.fitRate ?? '');
   // The Lead List's fit rate is an Airtable percent (a fraction, 0.81) or text ("81%"): shown as a percent either way.
   const sampleLine = `${sample.good} fit, ${sample.bad} not (${fit !== undefined ? `${fit}%, ${score(fit, NORMS.companyUsable)}` : 'fit rate UNKNOWN'})${sample.sheet ? ` · Sheet: ${sample.sheet}` : ''}`;
@@ -413,17 +618,15 @@ export function approvalText(p: PlanT, sample: { good: number; bad: number; fitR
   ].filter(Boolean);
   const team = [
     [alex.brief?.trim() && `Your brief: ${alex.brief.trim()}`, alex.changes?.trim() && `Your changes: ${alex.changes.trim()}`].filter(Boolean).join('\n'),
-    [`Move: ${p.move.replace(/_/g, ' ')}`, `Why: ${dropOldRate(p.why_move)}`, ...(p.numbers?.length ? [`Client results: ${p.numbers.join(' · ')}`] : [])].join('\n'),
-    `Who to contact: ${p.persona}`,
-    `The full plan:\n${thesisText(p)}`,
+    planFull(p, facts).join('\n'),
     sample.summary ? `What the first 100 look like: ${sample.summary.slice(0, 600)}` : '',
     `How the list is sized: ${climb}`,
   ].filter(Boolean);
   return {
     title: `Approve campaign plan: ${p.campaign_name}`,
-    issue: facts.join('\n'),
+    issue: planLines(p, facts).join('\n'),
     checked: checked.join('\n\n'),
-    fix: `✅ = build the list (${goal.type === 'max' ? 'as many leads as the market gives' : `${goal.leads!.toLocaleString('en-US')}+ leads`}, first pull ${first.target.toLocaleString('en-US')} companies) and Scribe writes the copy.\n❌ = stop here, nothing more is spent.`,
+    fix: `✅ = build the list (${goal.type === 'max' ? 'as many leads as the market gives' : `${goal.leads!.toLocaleString('en-US')} leads`}, first pull ${first.target.toLocaleString('en-US')} companies) and Scribe writes the copy.\n❌ = stop here, nothing more is spent.`,
     details: team.join('\n\n'),
   };
 }
@@ -766,7 +969,7 @@ export function funnelLines(x: ListFacts | undefined): string[] {
   const per = known(x.usable) && x.usable > 0 ? Math.round((x.leads / x.usable) * 100) / 100 : null;
   const g = listGoal(x);
   const f = finalLeadsScore(x);
-  const vs = g.type === 'max' ? 'goal: as many as possible' : `goal ${n0(g.leads ?? MIN_LEADS)}+`;
+  const vs = g.type === 'max' ? 'goal: as many as possible' : `goal ${n0(g.leads ?? MIN_LEADS)}`;
   const market = f.against === 'market' ? ` · the market gives ~${n0(f.vs)}` : '';
   out.push(`Final leads: ${n0(x.leads)} (${n0(x.direct)} direct · ${n0(x.generic)} generic) · ${vs}${market}${per !== null ? ` · ${per} per company` : ''} · ${f.score}${x.sheet ? ` · Sheet: ${x.sheet}` : ''}`);
   return out;
@@ -800,36 +1003,48 @@ export function shortfallLine(l: LadderState | null | undefined, leads: number, 
   if (goal === null || leads >= goal) return '';
   const short = `⚠️ Short of goal by ${n0(goal - leads)}`;
   const of = market?.pulled ? `${n0(market.pulled)}${market.matching ? ` of ~${n0(market.matching)}` : ''} matching companies pulled` : '';
-  if (market?.exhausted === true) return `${short}: the market is used up${of ? ` (${of})` : ''}.`;
+  // A market smaller than 2 weeks of sending is fine (Alex 2026-11-30): a one-line note, never a warning.
+  if (market?.exhausted === true) return `Market used up: ${n0(leads)} leads is what it has${of ? ` (${of})` : ''}.`;
   if (l.ended === 'declined') return `${short}: you said no to a bigger list.`;
   if (!l.ended) return `List still growing: ${n0(leads)} of ${n0(goal)} so far.`;
   return `${short}.${market?.pulled && market.matching && market.matching > market.pulled ? ` ${of}; more can be pulled.` : ''}`;
 }
 /**
- * Atlas's take, above the leads (Alex 2026-11-30, round 3: "This is the copy I went with, this is the lead quality, and
- * here's what I think of both"): 1-3 short sentences from the real copy and list numbers. Never invented. Pure.
+ * Atlas's take on approval 2 (Alex 2026-11-30, live review: "WHY Atlas thinks this campaign will work and what success
+ * he expects, with the reason"; never "3 emails… final leads… answer the copy questions first", which repeats the
+ * numbers below it). The model's take (campaign_plans.atlas_take, writeTake) when there is one, else takeFallback from
+ * the real history. 1-3 sentences, Alex's voice. Pure.
  */
-export function atlasTake(p: PlanT, copy: CopyT, list: ListFacts | undefined, issues: { left?: string[] } | null): string {
-  const tests = copy.email1.map((v, i) => p.angles?.[i]?.tests || /\(tests ([^()]+)\)\s*$/i.exec(v.angle)?.[1] || '').filter(Boolean);
-  const proof = isUnknown(p.proof) ? '' : clip(p.proof.replace(/\s*\([^()]*\)\s*$/, ''), 70);
-  const steps = 1 + copy.followups.length;
-  const c = `Copy: ${steps} emails; Email 1 tests ${tests.length ? tests.join(' vs ') : 'two angles'}${proof ? `, proof "${proof}"` : ', no proof in it'}.`;
-  let l = 'List: UNKNOWN (the lead list could not be read).';
-  let s: ReturnType<typeof finalLeadsScore> | null = null;
-  if (list) {
-    s = finalLeadsScore(list);
-    const checked = list.good + list.risky + (list.bad ?? 0);
-    const good = checked > 0 ? pctOf(list.good, checked) : null;
-    l = `List: ${n0(list.leads)} final leads, ${s.score} against ${s.against === 'market' ? `what this market gives (~${n0(s.vs)})` : `the ${n0(s.vs)} goal`}${good !== null ? `, ${good}% verified good` : ''}.`;
-  }
-  const flagged = issues?.left?.length ?? 0; const qs = copy.questions_for_alex.length;
-  const take = flagged ? `My take: fix the ${flagged} flagged copy ${flagged === 1 ? 'line' : 'lines'} first (in the details).`
-    : qs ? `My take: answer the copy ${qs === 1 ? 'question' : 'questions'} in the details first, then it is ready.`
-    : !s ? 'My take: the copy is ready; check the list before you approve.'
-    : s.score === 'Good' ? 'My take: both are ready for the client.'
-    : s.score === 'OK' ? 'My take: good to go; the list is a bit under goal.'
-    : 'My take: the copy is ready, the list is short; I would grow it before launch.';
-  return `Atlas's take: ${c} ${l} ${take}`;
+export function atlasTake(p: PlanT, _copy: CopyT, list: ListFacts | undefined, _issues: { left?: string[] } | null, stored?: string | null): string {
+  const s = list ? finalLeadsScore(list).score : undefined;
+  return `Atlas's take: ${takeText(stored?.trim() || takeFallback(p, { listScore: s }))}`;
+}
+/** What the take model is given: the real history, the proof, the copy's angles and the list quality (no new facts). Pure. */
+export function takeInput(p: PlanT, copy: CopyT | null, list?: ListFacts): string {
+  const s = list ? finalLeadsScore(list) : null;
+  const checked = list ? list.good + list.risky + (list.bad ?? 0) : 0;
+  return [
+    `Campaign: ${p.campaign_name}. Move: ${MOVE_LABEL[p.move] ?? p.move}. Why: ${dropOldRate(p.why_move)}`,
+    `Client's past results: ${(p.numbers ?? []).join('; ') || 'none with 500+ emails sent'}`,
+    `What we learned: ${learnedBullets(p).join(' | ') || 'nothing yet'}`,
+    `Who: ${p.icp}. Offer: ${p.offer ?? 'UNKNOWN'}. Proof: ${p.proof}`,
+    copy ? `Email 1 angles: ${copy.email1.map((v, i) => `${p.angles?.[i]?.name ?? v.angle} (tests ${p.angles?.[i]?.tests ?? '?'})`).join(' vs ')}` : '',
+    list && s ? `List: ${s.score} against ${s.against === 'market' ? 'what this market gives' : 'its goal'}${checked ? `, ${pctOf(list.good, checked)}% of checked emails verified good` : ''}` : 'List: UNKNOWN',
+  ].filter(Boolean).join('\n');
+}
+export const TAKE_SYSTEM = `You are Atlas, Dulcy's head of client success. Write YOUR TAKE on this campaign for Alex: 1-3 short sentences in his voice (direct, simple, no filler).
+Say WHY you think this campaign will work and what success you expect, with the reason, from the real history given (past results, the proof, the audience, the list quality).
+Example: "Mobile apps is where GMG's interest is (6 of 10 interested replies came from apps); this copy keeps the MSM proof Pocket Worlds asked about; I expect ~1 interested per 400 emails, better than the 1 per 601 agency average."
+Never restate the card's counts (emails in the sequence, final leads, verified counts, open questions). Never invent a result or a number that is not given; if there is no history, say the expectation is UNKNOWN until ~1,000 emails are sent.`;
+const TakeOut = z.object({ take: z.string().describe('1-3 sentences') });
+/** The model's take (one small AI call); '' on any failure (the card then uses takeFallback). */
+export async function writeTake(cfg: { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir: string }, p: PlanT, copy: CopyT | null, list?: ListFacts): Promise<string> {
+  if (!cfg.anthropicApiKey) return '';
+  try {
+    const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl } as any);
+    const r = await claude.structured(TakeOut, [`${TAKE_SYSTEM}\n\n${alexVoice(cfg.knowledgeDir)}`], '', takeInput(p, copy, list), 'low' as any);
+    return takeText(String(r?.take ?? ''));
+  } catch { return ''; }
 }
 /**
  * Approval 2 (Alex 2026-11-30: "I want to see what the scripts are and how many leads we have"; evening: the funnel with
@@ -839,7 +1054,7 @@ export function atlasTake(p: PlanT, copy: CopyT, list: ListFacts | undefined, is
  * Signals checked. Checked = the copy. Everything else (Scribe's note, follow-up purposes, variable specs, rule flags,
  * the copy questions, the score ranges) goes to `details`, shown collapsed as "Details for the team". Pure.
  */
-export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string[]; left?: string[] } | null, list?: ListFacts, path: ReviewPath = 'portal'): { title: string; issue: string; checked: string; fix: string; details: string } {
+export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string[]; left?: string[] } | null, list?: ListFacts, path: ReviewPath = 'portal', take?: string | null): { title: string; issue: string; checked: string; fix: string; details: string } {
   const lad = list?.ladder;
   const g = list ? listGoal(list) : null;
   const team = [
@@ -853,7 +1068,7 @@ export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string
   ].filter(Boolean);
   return {
     title: `Approve copy + list: ${p.campaign_name}`,
-    issue: [atlasTake(p, copy, list, issues), list ? (marketLine(list.tam ?? null) || marketLine(list.market?.matching ?? null, 'DiscoLike filter count') || 'Market: UNKNOWN (Check TAM did not count it)') : '',
+    issue: [atlasTake(p, copy, list, issues, take), list ? (marketLine(list.tam ?? null) || marketLine(list.market?.matching ?? null, 'DiscoLike filter count') || 'Market: UNKNOWN (Check TAM did not count it)') : '',
       ...funnelLines(list), goalLine(g), list ? shortfallLine(lad, list.leads, list.market, g?.type === 'max' ? null : g?.leads) : '', signalsLine(list?.signals)].filter(Boolean).join('\n'),
     checked: copyBlocks(copy, copy.email1.map((_, i) => p.angles?.[i]?.tests)),
     fix: APPROVAL2_FIX[path],
@@ -902,7 +1117,7 @@ export type CardCfg = { listYieldEstimates?: Record<string, number> | null; lead
  */
 export async function approval1Card(db: Db, at: Pick<AirtableClient, 'get' | 'list'>, cfg: CardCfg, r: PlanRow, fields?: Record<string, unknown>, o: { site?: boolean; fetchImpl?: typeof fetch } = {}): Promise<CardText> {
   const f = fields ?? (r.lead_list_rec ? (await at.get(LEAD_LISTS, r.lead_list_rec, [F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.tamCheck]))?.fields : undefined) ?? {};
-  const plan = r.plan!;
+  const plan: PlanT = r.plan!.sizing === undefined ? { ...r.plan!, sizing: await sendCapacity(at, r.ws_rec) } : r.plan!;
   const offer = isUnknown(plan.offer) ? await offerFor(db, at, r) : null;
   const proof = isUnknown(plan.proof) ? await proofFor(db, at, r, o) : null;
   const specs = planSignals(r);
@@ -917,15 +1132,31 @@ export async function approval2Card(db: Db, at: Pick<AirtableClient, 'get'>, r: 
   if (!list && r.lead_list_rec) { const ll = await at.get(LEAD_LISTS, r.lead_list_rec, LIST_FACT_FIELDS); if (ll) list = listFacts(ll.fields, r.ladder); }
   if (list && list.market == null) list = { ...list, market: await marketFacts(db, r.lead_list_rec) };
   if (list) {
-    // Round 3: judged against today's goal rules (2,000+ default, the plan's own, lead-maxing), not an old inbox-capacity goal.
-    const g = ladderGoal(r.plan ?? {}, planLeadMax(cfg, r));
+    // Judged against today's goal rules (2 weeks of sending when the market has it, else what it has; lead-maxing), never an old inbox-capacity goal.
+    const g = ladderGoal(r.plan ?? {}, planLeadMax(cfg, r), { tam: list.tam ?? null, yield: r.ladder?.est?.yield ?? expectedYield(planAudienceText(r.plan)).yield });
     const specs = planSignals(r);
     list = { ...list, goal: { type: g.type, leads: g.leads, why: g.why }, signals: specs.length ? mergeSignals(specs, list.signals, await listCompanyData(db, r.lead_list_rec)) : null };
   }
-  const a = approval2Text(r.plan!, r.copy!, r.copy_issues, list, reviewPath(r.ws_rec));
+  const a = approval2Text(r.plan!, r.copy!, r.copy_issues, list, reviewPath(r.ws_rec), r.atlas_take);
   return { ...a, details: `${a.details ? `${a.details}\n` : ''}Campaign ${r.campaign_rec}, Lead List ${r.lead_list_rec}. Plan ${r.id}, copy round ${r.copy_round}.` };
 }
+/**
+ * Atlas's take for approval 2, written by the model once per copy round and kept on the plan (campaign_plans.atlas_take);
+ * '' = not written (the card uses the rule-based takeFallback). Never blocks the card.
+ */
+export async function ensureTake(db: Db, at: Pick<AirtableClient, 'get'>, cfg: CardCfg & { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir?: string }, r: PlanRowX, list?: ListFacts, write: (p: PlanT, c: CopyT | null, l?: ListFacts) => Promise<string> = (p, c, l) => writeTake({ ...cfg, knowledgeDir: cfg.knowledgeDir ?? '.' }, p, c, l)): Promise<string> {
+  if (r.atlas_take?.trim() || !r.plan || !r.copy) return r.atlas_take ?? '';
+  if (!list && r.lead_list_rec) { const ll = await at.get(LEAD_LISTS, r.lead_list_rec, LIST_FACT_FIELDS).catch(() => null); if (ll) list = listFacts(ll.fields, r.ladder); }
+  const t = await write(r.plan, r.copy, list).catch(() => '');
+  if (t) { await db.query(`UPDATE campaign_plans SET atlas_take=$2 WHERE id=$1`, [r.id, t]); r.atlas_take = t; }
+  return t;
+}
 async function postApproval2(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, list?: ListFacts) {
+  // Atlas's take (Alex 2026-11-30): why it will work + the success he expects, by the model, once per copy round.
+  if (!ctx.dryRun && r.copy) {
+    await ctx.db.query(`UPDATE campaign_plans SET atlas_take=NULL WHERE id=$1 AND atlas_take IS NOT NULL`, [r.id]); r.atlas_take = null;
+    await ensureTake(ctx.db, at, ctx.cfg, r, list, (p, c, l) => ctx.paid({ callKey: `atlas-take:${r.id}:${r.copy_round}`, provider: 'anthropic', units: 1, scope: 'record', run: () => writeTake(ctx.cfg, p, c, l), dryRunResult: () => '' })).catch(() => '');
+  }
   const a = await approval2Card(ctx.db, at, r, list, ctx.cfg);
   // Campaign cards come to Alex from Atlas (org chart, Alex 2026-11-30): Scribe writes the copy and Scout builds the list for him.
   const dec = await at.create(DECISIONS, { [DF.title]: a.title, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: r.client, [DF.issue]: a.issue, [DF.checked]: a.checked, [DF.fix]: a.fix,
@@ -935,6 +1166,82 @@ async function postApproval2(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
   if (list && r.plan) await recordListActuals(ctx.db, { plan_id: r.id, ws_rec: r.ws_rec, client: r.client, market: marketName(r.plan), audience: expectedYield(planAudienceText(r.plan)).key,
     tam: list.tam ?? null, companies: list.companies ?? null, usable: list.usable ?? null, leads: list.leads, goal: ladderGoal(r.plan, planLeadMax(ctx.cfg, r)).leads, lead_max: planLeadMax(ctx.cfg, r) })
     .catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'list actuals not saved', plan: r.id, err: String(e).slice(0, 200) })));
+}
+
+// ---------- The thesis for plans made before it (Alex 2026-11-30: cards already posted show it too) ----------
+const ThesisFill = Plan.pick({ learned: true, thesis_why: true, who_plain: true, opportunity: true, offer_why: true, success: true, take: true });
+export type ThesisFillT = z.infer<typeof ThesisFill>;
+/** Does the plan already have the campaign thesis fields? Pure. */
+export const hasThesis = (p: PlanT | null | undefined) => Boolean(p && (p.who_plain || p.thesis_why || p.opportunity || p.success));
+/** What the thesis model reads for an older plan: the plan as it is, the client's results and ALL its replies. */
+export async function thesisInput(at: Pick<AirtableClient, 'list'>, r: Pick<PlanRow, 'ws_rec' | 'client' | 'plan'>): Promise<string> {
+  const bisonId = num((await at.list(WORKSPACES, `RECORD_ID()='${r.ws_rec}'`, ['ID'], 1, { byName: true }).catch(() => []))[0]?.fields.ID);
+  const replies = bisonId ? await clientReplies(at, bisonId) : [];
+  return [`Client: ${r.client}. Write the campaign thesis fields for this plan (already approved in shape; do not change the plan, only explain it).`,
+    `The plan:\n${thesisText(r.plan!)}`, `Why this move: ${dropOldRate(r.plan!.why_move)}`, `Client's past results: ${(r.plan!.numbers ?? []).join('; ') || 'none with 500+ emails sent'}`,
+    `Offer: ${r.plan!.offer ?? 'UNKNOWN'}`, replyDigest(replies)].join('\n\n');
+}
+/**
+ * Fill the thesis fields of an older plan with the planner's model (one AI call), keep them on the plan, and return
+ * true when the plan changed. Never re-posts a card: cards-refresh then rewrites the same card in place.
+ */
+export async function ensureThesis(db: Db, at: Pick<AirtableClient, 'list'>, cfg: { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir?: string }, r: PlanRow,
+  write?: (input: string) => Promise<Partial<ThesisFillT>>): Promise<boolean> {
+  if (!r.plan || hasThesis(r.plan)) return false;
+  const run = write ?? (cfg.anthropicApiKey ? async (input: string) => {
+    const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl } as any);
+    return claude.structured(ThesisFill, [plannerSystem(cfg.knowledgeDir ?? '.')], '', input, 'low' as any) as Promise<Partial<ThesisFillT>>;
+  } : null);
+  if (!run) return false;
+  const out = await run(await thesisInput(at, r)).catch(() => null);
+  if (!out) return false;
+  const add = Object.fromEntries(Object.entries(out).filter(([, v]) => (Array.isArray(v) ? v.length : String(v ?? '').trim())));
+  if (!Object.keys(add).length) return false;
+  r.plan = { ...r.plan, ...add } as PlanT;
+  await db.query(`UPDATE campaign_plans SET plan=$2 WHERE id=$1`, [r.id, JSON.stringify(r.plan)]);
+  return true;
+}
+
+// ---------- Open plan cards re-rendered when HQ reads them (Alex 2026-11-30, live review: "looks exactly the same"
+// on the Twenty West plan cards already posted) ----------
+/** A Decision card as HQ reads it (decisions.ts DecisionCard). */
+export interface LiveCard { id: string; action: string; issue: string; details: string }
+const lineOf = (t: string, label: string) => String(t ?? '').split('\n').map((l) => l.trim()).find((l) => l.startsWith(`${label}:`))?.slice(label.length + 1).trim() ?? '';
+/** The facts a stored approval 1 card already holds (the TAM, the offer and proof it found, the signals). Pure. */
+export function storedFacts(issue: string): PlanFacts {
+  const tam = Number((/~([\d,]+) (?:matching )?companies/.exec(issue)?.[1] ?? '').replace(/,/g, '')) || null;
+  const found = (t: string): Found | null => (!t || /^NONE FOUND/i.test(t) || isUnknown(t) ? null : { text: noSource(t), source: /\(([^()]*)\)\s*$/.exec(t)?.[1] ?? 'the card' } as Found);
+  const sig = String(issue ?? '').split('\n').map((l) => l.trim()).find((l) => /^Signals checked:/.test(l));
+  return { tam, offer: found(lineOf(issue, 'Offer')), proof: found(lineOf(issue, 'Proof')), ...(sig ? { signalsText: sig } : {}) };
+}
+/**
+ * Approval 1 and 2 cards rebuilt from the stored plan at read time, so every open card shows today's format (the tight
+ * plan with Atlas's take on top; approval 2 with Atlas's take), older ones too. Display only: Airtable is not written
+ * (cards-refresh --yes does that). A card with no plan behind it is returned as it is.
+ */
+export async function livePlanCards<T extends LiveCard>(db: Db, cards: T[], cfg: CardCfg = {}): Promise<T[]> {
+  const ids = cards.filter((c) => c.action === 'Approve Campaign Plan' || c.action === 'Approve Campaign Copy').map((c) => c.id);
+  if (!ids.length) return cards;
+  const rows = (await db.query(`SELECT * FROM campaign_plans WHERE plan IS NOT NULL AND (decision_rec = ANY($1) OR decision2_rec = ANY($1))`, [ids]).catch(() => ({ rows: [] }))).rows as PlanRowX[];
+  return cards.map((c) => {
+    try {
+      if (c.action === 'Approve Campaign Plan') {
+        const r = rows.find((x) => x.decision_rec === c.id); if (!r?.plan) return c;
+        const f = storedFacts(c.issue);
+        const goal = ladderGoal(r.plan, planLeadMax(cfg, r), { tam: f.tam, yield: r.ladder?.est?.yield ?? expectedYield(planAudienceText(r.plan)).yield });
+        const facts: PlanFacts = { ...f, client: r.client, goal };
+        const details = /The full plan:/.test(c.details) ? c.details : [planFull(r.plan, facts).join('\n'), c.details].filter(Boolean).join('\n\n');
+        return { ...c, issue: planLines(r.plan, facts).join('\n'), details };
+      }
+      const r = rows.find((x) => x.decision2_rec === c.id); if (!r?.plan) return c;
+      const score = /^Final leads:.*·\s*(Good|OK|Low)\b/m.exec(c.issue)?.[1];
+      const take = `Atlas's take: ${takeText(r.atlas_take?.trim() || takeFallback(r.plan, { listScore: score }))}`;
+      const lines = c.issue.split('\n');
+      const at = lines.findIndex((l) => /^Atlas's take:/.test(l.trim()));
+      const issue = (at >= 0 ? [...lines.slice(0, at), take, ...lines.slice(at + 1)] : [take, ...lines.filter((l) => l.trim() !== 'x')]).join('\n');
+      return { ...c, issue };
+    } catch { return c; }
+  });
 }
 
 // ---------- cards-refresh (Alex 2026-11-30 evening: "existing open cards must show the new format now") ----------
@@ -947,7 +1254,7 @@ export interface RefreshRow { plan: number; rec: string; kind: 'approval 1' | 'a
  * (campaign cards come from Atlas, org chart 2026-11-30); never Status, Decided By / At, Result, Fix or Action. Dry run
  * by default: write = true only with `cards-refresh --yes`. `o.site` = false: no website read (tests).
  */
-export async function refreshCards(db: Db, at: Pick<AirtableClient, 'get' | 'list' | 'update'>, cfg: CardCfg, o: { write: boolean; site?: boolean; fetchImpl?: typeof fetch }): Promise<RefreshRow[]> {
+export async function refreshCards(db: Db, at: Pick<AirtableClient, 'get' | 'list' | 'update'>, cfg: CardCfg & { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir?: string }, o: { write: boolean; site?: boolean; fetchImpl?: typeof fetch; takeWriter?: (p: PlanT, c: CopyT | null, l?: ListFacts) => Promise<string>; thesisWriter?: (input: string) => Promise<Partial<ThesisFillT>> }): Promise<RefreshRow[]> {
   const rows = (await db.query(`SELECT * FROM campaign_plans WHERE plan IS NOT NULL AND (decision_rec IS NOT NULL OR decision2_rec IS NOT NULL) ORDER BY id`)).rows as PlanRowX[];
   const out: RefreshRow[] = [];
   for (const r of rows) {
@@ -961,6 +1268,10 @@ export async function refreshCards(db: Db, at: Pick<AirtableClient, 'get' | 'lis
       if (val(d.fields[DF.action]) !== action) continue;
       if (!OPEN_CARD.has(status) || val(d.fields[DF.decidedAt])) { out.push({ ...row, result: 'skipped', why: `decided (${status || 'no status'})` }); continue; }
       if (kind === 'approval 2' && !r.copy) { out.push({ ...row, result: 'skipped', why: 'the plan has no copy' }); continue; }
+      // Every open approval 2 card gets Atlas's take, older ones too (Alex 2026-11-30: the GMG Mobile Apps card had none).
+      if (kind === 'approval 2' && o.write) await ensureTake(db, at, cfg, r, undefined, o.takeWriter).catch(() => '');
+      // Every open plan card becomes the campaign thesis (Alex 2026-11-30): an older plan gets its thesis fields first.
+      if (kind === 'approval 1' && o.write) await ensureThesis(db, at, cfg, r, o.thesisWriter).catch(() => false);
       const a = kind === 'approval 1' ? await approval1Card(db, at, cfg, r, undefined, { site: o.site, fetchImpl: o.fetchImpl }) : await approval2Card(db, at, r, undefined, cfg);
       const now = { issue: val(d.fields[DF.issue]), checked: val(d.fields[DF.checked]), details: val(d.fields[DF.details]) };
       const agent = val(d.fields[DF.agent]) === 'Scribe' ? { [DF.agent]: 'Atlas' } : {};
@@ -996,12 +1307,12 @@ export function tamCount(raw: string): number | null {
 }
 /**
  * The ladder a plan has (an older plan gets one now, from its current expansion target). The goal follows today's rules
- * (Alex 2026-11-30: 2,000+ per campaign, the plan's own goal, or as many as possible for a lead-maxing client; never the
- * client's inbox capacity) and the TAM; the pulls measured so far stay.
+ * (Alex 2026-11-30, corrected: 2 weeks of sending when the market has it, else what the market has; lead-maxing on a
+ * proven offer = as many as possible) and the TAM; the pulls measured so far stay.
  */
 function currentLadder(cfg: CardCfg, r: PlanRowX, fields: Record<string, unknown>): LadderState {
   const tam = tamCount(val(fields[F.tamCheck]));
-  const goal = ladderGoal(r.plan!, planLeadMax(cfg, r));
+  const goal = ladderGoal(r.plan!, planLeadMax(cfg, r), { tam, yield: r.ladder?.est?.yield ?? expectedYield(planAudienceText(r.plan)).yield });
   const base = r.ladder ?? startLadder(goal, tam, expectedYield(planAudienceText(r.plan)));
   return { ...base, type: goal.type, est: base.est ?? expectedYield(planAudienceText(r.plan)), goalLeads: goal.leads, capacity: null, why: goal.why, label: goal.label, tam: tam ?? base.tam, target: num(fields[F.expansionTarget]) || base.target };
 }
@@ -1085,7 +1396,8 @@ export const planApprovedStage: Stage = async (ctx) => {
   // The first pull is sized by yield math (Alex 2026-11-30): goal ÷ expected yield × 1.2, capped by the TAM.
   const lad = await ctx.step('ladder', async () => {
     const ll = await at.get(LEAD_LISTS, r.lead_list_rec!, [F.tamCheck]);
-    return startLadder(ladderGoal(r.plan ?? {}, planLeadMax(cfg, r)), tamCount(val(ll?.fields[F.tamCheck])), await planYield(ctx.db, r, cfg));
+    const tam = tamCount(val(ll?.fields[F.tamCheck])); const est = await planYield(ctx.db, r, cfg);
+    return startLadder(ladderGoal(r.plan ?? {}, planLeadMax(cfg, r), { tam, yield: est.yield }), tam, est);
   });
   if (ctx.dryRun) return { message: `Would approve the sample and press Expand Companies to ${lad.target.toLocaleString('en-US')} on ${r.plan?.campaign_name ?? r.lead_list_rec} (dry run). ${lad.label}` };
   await ctx.step('expand', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.sampleApproved]: true, [F.expansionTarget]: lad.target, [F.engineAction]: 'Expand Companies' }));

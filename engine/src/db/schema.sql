@@ -315,6 +315,7 @@ ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS decision2_rec TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy JSONB;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_state TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_issues JSONB;
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS atlas_take TEXT; -- approval 2: why Atlas thinks it will work + the success he expects (Alex 2026-11-30)
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_round INT NOT NULL DEFAULT 1;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS copy_feedback TEXT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS plan_round INT NOT NULL DEFAULT 1;

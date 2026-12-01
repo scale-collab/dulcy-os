@@ -35,15 +35,17 @@ export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void
           )}
           {p.brief && <div className="mt-2 rounded-lg border border-accent/30 bg-accent-soft/40 px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-fg">Your brief: </span><span className="whitespace-pre-wrap break-words">{p.brief}</span></div>}
           {p.changes && <div className="mt-2 rounded-lg border border-info/30 bg-info-soft px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-info">Your changes: </span><span className="whitespace-pre-wrap break-words">{p.changes}</span></div>}
-          {p.move && <div className="mt-2 text-sm text-fg-2"><div className="font-semibold text-fg">Move: {p.move}</div><Readable text={p.why} className="mt-0.5" /></div>}
+          {/* The campaign thesis (Alex 2026-11-30): the same sections as the approval card; the old Move + why when a plan has none. */}
+          {!compact && p.summary ? <div className="mt-3 rounded-xl bg-sunken p-4" data-testid="plan-thesis"><ThesisView text={p.summary} /></div>
+            : p.move && <div className="mt-2 text-sm text-fg-2"><div className="font-semibold text-fg">Move: {p.move}</div><Readable text={p.why} className="mt-0.5" /></div>}
           {p.goal && <div className="mt-2 text-sm font-semibold text-fg">{p.goal}</div>}
           {p.ladder?.note && <div className="mt-0.5 text-sm text-fg-2">{p.ladder.note}</div>}
           {p.ladder?.flag && <div className="mt-1 text-sm text-warn">⚠️ {p.ladder.flag}</div>}
           {p.questions.length > 0 && <div className="mt-2 text-sm text-warn">Questions for you: {p.questions.join(' · ')}</div>}
-          {!compact && p.thesis && (
+          {!compact && (p.full || p.thesis) && (
             <>
-              <button onClick={() => setMore(!more)} className="mt-1.5 min-h-8 text-sm font-semibold text-accent-ink hover:underline">{more ? 'Hide the plan' : 'Read the plan'}</button>
-              {more && <div className="mt-1 rounded-xl bg-sunken p-4"><ThesisView text={p.thesis} /></div>}
+              <button onClick={() => setMore(!more)} className="mt-1.5 min-h-8 text-sm font-semibold text-accent-ink hover:underline">{more ? 'Hide full plan' : p.summary ? 'Show full plan' : 'Read the plan'}</button>
+              {more && <div className="mt-1 rounded-xl bg-sunken p-4"><ThesisView text={p.full || p.thesis} /></div>}
             </>
           )}
           <div className="mt-2 flex flex-wrap gap-2 text-sm">

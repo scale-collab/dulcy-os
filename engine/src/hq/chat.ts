@@ -366,7 +366,7 @@ export const VOICE_GUIDE = [
   "- Plain spoken sentences only: no lists, tables, headings, markdown, emojis, symbols or IDs. If a link helps, put it in the text and just say \"I've put the link in the chat\".",
   '- If you need to look something up first, you may start with one very short lead-in (for example "Let me check the campaigns."), then look it up. No other filler, no "Great question".',
   '- Still end with the line "Sources: ..." (it is shown on screen, not spoken).',
-  '- Voice never approves, sends, launches, pauses, spends or changes anything. If asked to, say it is waiting as a card in Decisions (or the right screen) for the owner to press, and do nothing else.',
+  '- Voice never approves, sends, launches, pauses or spends. If asked to, say it is waiting as a card in Decisions (or the right screen) for the owner to press, and do nothing else.',
   '- If the question needs a long answer, give the one-line headline and offer to put the detail in the chat.',
 ].join('\n');
 
@@ -425,9 +425,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const canAttach = user.role === 'owner' && !asked && !phone;
   const cardsOn = user.role === 'owner' && !asked && !phone;
   const plansOn = cardsOn && PLAN_AGENTS.includes(t.agent);
-  // Safe writes (2026-11-30): the person's own typed chat; not an asked agent, not a phone call, not voice mode (RULES 2026-11-28:
-  // voice changes nothing; the agent says it and Alex types "do it").
-  const writesOn = !asked && !phone && !t.voice;
+  // Safe writes (2026-11-30): the person's own chat, typed or by voice (voice works like typed chat). Not an asked agent;
+  // a phone call stays read only.
+  const writesOn = !asked && !phone;
   stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}\n${writesGuide(writesOn, user.role === 'owner')}`;
   const owner = user.role === 'owner';
   const extraTools = [

@@ -65,6 +65,8 @@ export const isOwnTask = (t: Pick<MyTask, 'agent' | 'money'>): boolean => !t.age
 const ROUTES: [AgentName, RegExp][] = [
   // The campaign alerts Airtable makes (bounce, reply rate, failed, new campaign, 60% review): Atlas (and his bounce agent).
   ['Atlas', /\b(bounce|paused campaign|campaign failed|reply rate|new campaign|60% review|replenish\w*|top-?up)\b/i],
+  // Sales items are Cole's, never Atlas's (Alex 2026-11-30, "Each agent has one job"): agreements, contracts, deals, Close won/lost.
+  ['Cole', /\b(agreements?|contracts?|signed|deals?|dulcy sign|closed? won|marked won|won in close|closed? lost)\b/i],
   ['Echo', /\b(repl(y|ies)|replier|inbox manager|ooo|out of office|booked meeting)\b/i],
   ['Riley', /\b(n8n|make\.com|automations?|integrations?|webhooks?|sync|workflow|script|bug|broken|error|repair)\b/i],
   ['Atlas', /\b(warm ?up|inbox placement|deliverability|campaigns?)\b/i],

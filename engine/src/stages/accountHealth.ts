@@ -19,8 +19,43 @@ import { alert, alertUrl } from '../log.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { trackClose, trackTask } from '../hq/agentTasks.js';
 
-/** HQ: one Riley task per rested account (rest → retest → recovered or replaced). */
+/** HQ: the per-account key (a replacement waiting for Alex's ✅ keeps one; a plain rest no longer makes one). */
 export const restTaskKey = (accountRecordId: string) => `rest:${accountRecordId}`;
+/**
+ * ONE task for all resting inboxes (Alex 2026-11-30: 165 "Rest <inbox>" tasks on Atlas's list → one task per run,
+ * "165 inboxes resting · next test Fri", with the inboxes in its details). Kind "rest" (calendar time).
+ */
+export const REST_ALL_KEY = 'rest:all';
+export interface RestingInbox { email: string; retestDue: string; limit: number | null }
+const WEEKDAY = (iso: string) => new Date(iso).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'America/New_York' });
+const MD = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', timeZone: 'America/New_York' });
+/** The one rest task's title, details and next retest; null = nothing resting. Pure. */
+export function restSummary(rows: RestingInbox[], now = new Date()): { title: string; details: string; next: string | null; count: number } | null {
+  if (!rows.length) return null;
+  const due = rows.map((r) => r.retestDue).filter((d) => Number.isFinite(Date.parse(d))).sort();
+  const next = due.find((d) => Date.parse(d) >= now.getTime() - DAY) ?? due[0] ?? null;
+  const title = `${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'inbox' : 'inboxes'} resting${next ? ` · next test ${WEEKDAY(next)}` : ''}`;
+  const lines = [...rows].sort((a, b) => (a.retestDue || '9').localeCompare(b.retestDue || '9') || a.email.localeCompare(b.email))
+    .map((r) => `- ${r.email || 'UNKNOWN inbox'} · ${r.limit === null ? 'limit UNKNOWN' : `${r.limit}/day`} · retest ${r.retestDue && Number.isFinite(Date.parse(r.retestDue)) ? `${WEEKDAY(r.retestDue)} ${MD(r.retestDue)}` : 'UNKNOWN'}`);
+  const head = `Resting at 0/day until their next weekly placement test (under ${PASS_SCORE}% = rest; better on the retest = the old limit comes back).`;
+  const kept: string[] = []; let len = head.length;
+  for (const l of lines) { if (len + l.length + 40 > 4000) break; kept.push(l); len += l.length + 1; }
+  const more = lines.length - kept.length;
+  return { title, count: rows.length, next, details: [head, ...kept, ...(more ? [`…and ${more} more (Deliverability shows them all)`] : [])].join('\n') };
+}
+/** Refresh the one rest task from Airtable (every account at "Resting 7 Days"); closes it when none rest. Returns the count. */
+export async function syncRestSummary(db: JobContext['db'], at: Pick<AirtableClient, 'list'>, now = new Date()): Promise<number> {
+  const rows = await at.list(ACCOUNTS, `{Spam Protocol Stage}='Resting 7 Days'`, [EA.email, EA.retestDue, EA.dailyLimit], 5000);
+  const sum = restSummary(rows.map((r) => ({ email: v(r.fields[EA.email]), retestDue: v(r.fields[EA.retestDue]), limit: v(r.fields[EA.dailyLimit]) === '' ? null : n(r.fields[EA.dailyLimit]) })), now);
+  if (!sum) { await trackClose(db, REST_ALL_KEY, 'No inbox is resting'); return 0; }
+  await trackTask(db, {
+    agent: 'Atlas', key: REST_ALL_KEY, title: sum.title, status: 'in_progress', priority: 'normal', details: sum.details,
+    note: `${sum.count} at 0/day until their retest${sum.next ? ` (next ${WEEKDAY(sum.next)} ${MD(sum.next)})` : ''}`,
+    due: sum.next ? new Date(sum.next) : null, waitingUntil: sum.next ? new Date(sum.next) : null, link: 'deliverability', decision: null,
+    job: { kind: 'account.health', recordId: 'account-health', input: {} },
+  });
+  return sum.count;
+}
 
 export const PLACEMENT = 'tblGjv6A5r7md3kxX';
 export const PT = {
@@ -107,8 +142,11 @@ async function restLimit(ctx: JobContext, b: ReturnType<typeof createBisonClient
 
 export interface RestInput { accountRecordId: string; senderId: number; teamId: number; email: string; reason: string; score?: number; testId?: string; restAt?: string; clientIds?: string[]; campaignIds?: string[] }
 
-/** Rest one account for a week (shared by the weekly tests and the bounce agent). */
-export async function restAccount(ctx: JobContext, at: Pick<AirtableClient, 'update' | 'get' | 'create' | 'list'>, i: RestInput): Promise<{ limit: number; previous: number }> {
+/**
+ * Rest one account for a week (shared by the weekly tests and the bounce agent). `summary` = false: the caller
+ * refreshes the one "inboxes resting" task itself once at the end of its run (the weekly tests).
+ */
+export async function restAccount(ctx: JobContext, at: Pick<AirtableClient, 'update' | 'get' | 'create' | 'list'>, i: RestInput, o: { summary?: boolean } = {}): Promise<{ limit: number; previous: number }> {
   const b = bisonFor(ctx, i.teamId);
   const acct = await at.get(ACCOUNTS, i.accountRecordId, Object.values(EA));
   const f = acct?.fields ?? {};
@@ -129,13 +167,8 @@ export async function restAccount(ctx: JobContext, at: Pick<AirtableClient, 'upd
     ...(i.score !== undefined ? { [EA.lastScore]: i.score } : {}), ...(i.testId ? { [EA.lastTestId]: i.testId } : {}),
   });
   await logActivity(ctx.cfg, { event: `Account rested 7 days: ${i.email}`, type: 'Fixed', agent: 'Atlas', details: `${i.reason}\nDaily limit ${previous} → ${limit} until the next weekly placement test.`, emailAccountRecordIds: [i.accountRecordId], clientRecordIds: i.clientIds ?? links(f[EA.client]), campaignRecordIds: i.campaignIds ?? links(f[EA.campaigns]), jobId: ctx.job.id });
-  // HQ: Riley's task until the retest (a planned wait: not "stalled" before the retest is due).
-  const retest = new Date(due);
-  await trackTask(ctx.db, {
-    agent: 'Atlas', key: restTaskKey(i.accountRecordId), title: `Rest ${i.email} until its retest`, status: 'in_progress', priority: 'normal',
-    note: `Resting: daily limit ${previous} → ${limit}. ${i.reason}`, due: retest, waitingUntil: retest, link: null, decision: null,
-    job: { kind: 'account.health', recordId: 'account-health', input: {} },
-  });
+  // HQ: ONE task for all resting inboxes (Alex 2026-11-30), not one per inbox; a planned wait until the next retest.
+  if (o.summary !== false) await syncRestSummary(ctx.db, at).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'rest task not refreshed', err: String((e as Error).message ?? e).slice(0, 200) })));
   return { limit, previous };
 }
 
@@ -190,7 +223,7 @@ export const accountHealthStage: Stage = async (ctx) => {
       if (ctx.dryRun) { (action === 'rest' ? out.rested : action === 'recover' ? out.recovered : action === 'replace' ? out.replace : []).push(email); continue; }
 
       if (action === 'rest') {
-        await restAccount(ctx, at, { accountRecordId: acct.id, senderId: emailId, teamId: ws, email, reason: `Inbox placement ${score}% (under ${PASS_SCORE}%)`, score, testId: v(tf[PT.testId]) || t.id, restAt: testAt, clientIds: clients, campaignIds: camps });
+        await restAccount(ctx, at, { accountRecordId: acct.id, senderId: emailId, teamId: ws, email, reason: `Inbox placement ${score}% (under ${PASS_SCORE}%)`, score, testId: v(tf[PT.testId]) || t.id, restAt: testAt, clientIds: clients, campaignIds: camps }, { summary: false });
         await mark('Rest Started'); out.rested.push(`${email} (${score}%)`);
       } else if (action === 'recover') {
         const back = n(af[EA.previousLimit], 15) || 15;
@@ -228,7 +261,7 @@ export const accountHealthStage: Stage = async (ctx) => {
         await at.update(ACCOUNTS, acct.id, { [EA.stage]: 'Replace Domain', [EA.status]: 'Spam', [EA.lastScore]: score, [EA.failedTests]: n(af[EA.failedTests]) + 1, [EA.lastAction]: new Date().toISOString() });
         await logActivity(cfg, { event: `Replacement waiting for approval: ${dom}`, type: 'Waiting for approval', agent: 'Atlas', details: `${reason}\n${spec}`, emailAccountRecordIds: [acct.id], clientRecordIds: clients, campaignRecordIds: camps, jobId: ctx.job.id });
         await trackTask(ctx.db, {
-          agent: 'Atlas', key: restTaskKey(acct.id), title: `Rest ${email} until its retest`, status: 'waiting_alex',
+          agent: 'Atlas', key: restTaskKey(acct.id), title: `Replace ${dom}? (${email} failed its retest)`, status: 'waiting_alex',
           note: `Failed the retest at ${score}%: replace ${dom} (1 .com + 2 Google accounts)? Waiting for your OK`, link: 'decisions/Campaigns',
           job: null, waitingUntil: null, ...(decisionId ? { decision: decisionId } : {}),
         });
@@ -244,6 +277,8 @@ export const accountHealthStage: Stage = async (ctx) => {
     }
   }
 
+  // The one "N inboxes resting · next test <day>" task, refreshed once per run (Alex 2026-11-30).
+  if (!ctx.dryRun) await syncRestSummary(ctx.db, at).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'rest task not refreshed', err: String((e as Error).message ?? e).slice(0, 200) })));
   if (!ctx.dryRun && (out.rested.length || out.recovered.length || out.replace.length || out.failed.length)) {
     const list = (xs: string[]) => xs.slice(0, 15).map((x) => `• ${x}`).join('\n') + (xs.length > 15 ? `\n…and ${xs.length - 15} more` : '');
     const lines = [

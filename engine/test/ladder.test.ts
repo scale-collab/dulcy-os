@@ -4,7 +4,7 @@
 // Pure: no database.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { audienceOf, companiesFor, expectedYield, firstPull, goalLabel, goalTypeOf, ladderGoal, ladderView, lowYieldNote, nextRung, startLadder, yieldNow, yieldTable, MIN_LEADS, type LadderState, type LadderStep } from '../src/leadlist/ladder.js';
+import { audienceOf, companiesFor, expectedYield, firstPull, goalLabel, goalTypeOf, ladderGoal, marketPrior, twoWeekLeads, ladderView, lowYieldNote, nextRung, startLadder, yieldNow, yieldTable, MIN_LEADS, type LadderState, type LadderStep } from '../src/leadlist/ladder.js';
 import { stepLabel } from '../src/activity.js';
 import { stepBody, stepOf } from '../src/hq/pushWatch.js';
 
@@ -29,19 +29,40 @@ test('goal types (Alex 2026-11-30): only a lead-maxing client goes "as many as p
   assert.equal(goalTypeOf(true), 'max');
   for (const m of [false, undefined]) assert.equal(goalTypeOf(m), 'test');
   assert.equal(goalLabel('max', null), 'Goal: as many as possible (lead-maxing client)');
-  assert.equal(goalLabel('test', 2000), 'Goal: 2,000+ leads');
+  assert.equal(goalLabel('test', 1400), 'Goal: 1,400 leads');
 });
 
-test('list goals (Alex 2026-11-30): 2,000+ by default, never the inboxes; the plan\'s own goal with its reason (bigger or a small targeted list); lead-maxing = as many as possible', () => {
-  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 500 }).leads, MIN_LEADS, 'no reason given: never under 2,000');
-  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 0 }).leads, 2000);
-  assert.deepEqual([ladderGoal({ move: 'new_vertical' }).why, ladderGoal({ move: 'new_vertical', lead_goal: 3000 }).why], ['the default per campaign', 'the size in the plan']);
-  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 3000 }).leads, 3000, 'the plan\'s higher goal is kept');
-  assert.deepEqual(ladderGoal({ move: 'new_vertical', lead_goal: 3500, goal_why: 'vocational schools are a 2,000-4,000 market' }), { type: 'test', leads: 3500, capacity: null, why: 'vocational schools are a 2,000-4,000 market', label: 'Goal: 3,500+ leads' });
-  assert.equal(ladderGoal({ move: 'top_off', lead_goal: 600, goal_why: 'past interested leads only' }).leads, 600, 'a very targeted list may be smaller, with its reason');
-  assert.equal(ladderGoal({ move: 'top_off', lead_goal: 10000 }).leads, 2000, 'an older top-off\'s 10,000 (= the inboxes) is now the 2,000+ default');
-  assert.deepEqual(ladderGoal({ move: 'new_vertical', lead_goal: 3000 }, true), { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: 'Goal: as many as possible (lead-maxing client)' });
+test('list goals (Alex 2026-11-30, corrected): no fixed default; aim for 2 weeks of sending, else what the market has; maxing only on a proven offer', () => {
+  // GMG: 5 campaigns sharing 100 inboxes at 15/day, 3 steps → 100 × 15 × 14 ÷ 3 ÷ 5 = 1,400 per campaign.
+  const sizing = { campaigns: 5, inboxes: 100, perDay: 15, steps: 3 };
+  assert.equal(twoWeekLeads(sizing), 1400);
+  assert.equal(twoWeekLeads(null), null);
+  assert.equal(twoWeekLeads({ ...sizing, inboxes: 0 }), null, 'no inboxes read: unknown, never a made-up number');
+  const g = ladderGoal({ move: 'new_vertical', sizing, targeting: 'US/UK mobile app studios' });
+  assert.deepEqual([g.leads, g.why, g.source], [1400, 'enough for 2 weeks across 5 campaigns', 'two_week']);
+  // The market is smaller: the goal is what it has (TAM × yield), with a note. Never flagged for being under 2 weeks.
+  const small = ladderGoal({ move: 'new_vertical', sizing: { ...sizing, campaigns: 1 } }, false, { tam: 1100, yield: 0.5 });
+  assert.deepEqual([small.leads, small.source], [600, 'market']);
+  assert.equal(small.why, 'what this market has (~1,100 companies x 0.5 leads each)');
+  // The industry guide when the TAM is not known: vocational 2-3K, med spas 3-5K, roofers / HVAC ~20K, agencies ~30K, home services up to 80K.
+  assert.deepEqual([marketPrior('US vocational and career schools')?.high, marketPrior('med spas in Texas')?.high, marketPrior('residential roofing contractors')?.high, marketPrior('HVAC companies')?.high, marketPrior('B2B marketing agencies')?.high, marketPrior('plumbing and landscaping, home services')?.high],
+    [3000, 5000, 20000, 20000, 30000, 80000]);
+  const voc = ladderGoal({ move: 'top_off', sizing: { campaigns: 1, inboxes: 60, perDay: 15, steps: 3 }, icp: 'US vocational schools' });
+  assert.deepEqual([voc.leads, voc.why], [3000, 'what this market has (vocational schools: a 2K-3K market)']);
+  // A very targeted list with its reason caps the goal too.
+  assert.equal(ladderGoal({ move: 'top_off', sizing, lead_goal: 600, goal_why: 'past interested leads only' }).leads, 600);
+  // Nothing known: the plan's own number, else 2,000 with the reason said (never a silent default).
+  assert.match(ladderGoal({ move: 'new_vertical' }).why, /^inboxes UNKNOWN, 2,000 until they are read$/);
+  assert.equal(ladderGoal({ move: 'new_vertical', icp: 'roofing contractors' }).leads, 2000, 'the market guide caps, it never sets a bigger goal');
+  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 500 }).leads, 500);
+  // Lead-maxing: only on the client's proven offer; a NEW offer is never maxed.
+  assert.deepEqual(ladderGoal({ move: 'new_vertical', sizing }, true), { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: 'Goal: as many as possible (lead-maxing client)', source: 'max' });
   assert.equal(ladderGoal({ move: 'top_off', lead_max: true }).type, 'max', 'the plan\'s own lead-max flag');
+  const fresh = ladderGoal({ move: 'new_offer_or_copy_test', sizing }, true);
+  assert.deepEqual([fresh.type, fresh.leads, fresh.why], ['test', 1400, 'enough for 2 weeks across 5 campaigns (new offer: not maxed)']);
+  assert.equal(ladderGoal({ move: 'first_campaign', sizing }, true).type, 'test', 'a first campaign\'s offer is not proven yet');
+  // Small, short campaigns are rare and deliberate: a timing-driven idea keeps its own size and says why.
+  assert.deepEqual([ladderGoal({ move: 'new_vertical', sizing, timing: 'Black Friday / Cyber Monday', lead_goal: 600 }).leads, ladderGoal({ move: 'new_vertical', sizing, timing: 'Black Friday / Cyber Monday', lead_goal: 600 }).why], [600, 'a timing campaign (Black Friday / Cyber Monday): small on purpose']);
 });
 
 test('expected yield by audience: agency / marketing / tech 0.9 (measured on the Dulcy list), other B2B 0.5 (estimate); earlier lists in the audience win; the table is configurable', () => {
@@ -167,7 +188,7 @@ test('lead-maxing client: as many as possible = the TAM in one pull; anyone else
 test('HQ view and step names: goal, yield, planned companies; "Expand companies to 4,000"', () => {
   const s: LadderState = { ...startLadder(ladderGoal({ move: 'new_vertical' }), 18_400, ROOFING), target: 7200, planned: 7200, yieldUsed: 0.3, yieldHow: 'measured', rungs: [{ companies: 4000, usable: 4000, leads: 1200, yield: 0.3, at: '' }], note: 'x' };
   const v = ladderView(s, null, { companies: 7400, usable: 7200, leads: 2100 })!;
-  assert.equal(v.goal, 'Goal: 2,000+ leads');
+  assert.equal(v.goal, 'Goal: 2,000 leads');
   assert.deepEqual([v.rung, v.rungNo, v.rungsPlanned], [7200, 2, [4000, 7200]]);
   assert.deepEqual([v.leads, v.goalLeads, v.yieldPerCompany, v.status], [2100, 2000, 0.29, 'Pulling 7,200 companies']);
   assert.deepEqual([v.planned, v.yieldUsed, v.yieldHow], [7200, 0.3, 'measured']);
