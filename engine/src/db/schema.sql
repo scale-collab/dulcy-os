@@ -1707,3 +1707,35 @@ CREATE TABLE IF NOT EXISTS cole_noshows (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Auto-approve per agent (Alex 2026-11-30: "if I go on vacation for 2 days, I trust Riley to go ahead and fix
+-- everything, I toggle on auto approve"). One row per agent: on/off and an optional end (until). Owner only
+-- (HQ Team → the agent). hq/autoApprove.ts. Every change (and an expiry) is a row in hq_agent_autoapprove_log.
+CREATE TABLE IF NOT EXISTS hq_agent_autoapprove (
+  agent    TEXT PRIMARY KEY,
+  is_on    BOOLEAN NOT NULL DEFAULT false,
+  until    TIMESTAMPTZ,
+  set_by   TEXT NOT NULL DEFAULT '',
+  set_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS hq_agent_autoapprove_log (
+  id       BIGSERIAL PRIMARY KEY,
+  agent    TEXT NOT NULL,
+  is_on    BOOLEAN NOT NULL,
+  until    TIMESTAMPTZ,
+  set_by   TEXT NOT NULL DEFAULT '',
+  note     TEXT NOT NULL DEFAULT '',
+  at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_agent_autoapprove_log_agent ON hq_agent_autoapprove_log (agent, at DESC);
+-- The Decision cards the toggle approved (decided by "Auto-approve (Alex)"): the "Auto-approved" list on Decisions
+-- and the line in Ada's morning brief.
+CREATE TABLE IF NOT EXISTS hq_autoapproved (
+  decision_rec TEXT PRIMARY KEY,
+  agent        TEXT NOT NULL,
+  title        TEXT NOT NULL DEFAULT '',
+  client       TEXT NOT NULL DEFAULT '',
+  action       TEXT NOT NULL DEFAULT '',
+  task_id      BIGINT,
+  approved_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_autoapproved_at ON hq_autoapproved (approved_at DESC);

@@ -61,6 +61,9 @@ export interface BriefData {
   agentWork?: string[];
   /** Team check (RULES 2026-11-25): one line per agent, whether its runs went fine (HQ teamCheck). */
   team?: { agent: string; ok: boolean | null; line: string }[];
+  /** Auto-approve (2026-11-30): cards the per-agent toggle approved in the last 24 h, and the toggles on now. */
+  autoApproved?: { agent: string; title: string; client: string }[];
+  autoOn?: { agent: string; label: string }[];
 }
 
 /** "Account rested 7 days: a@b.io" → "Account rested 7 days"; a status ending ("Launch: done") stays. Pure. */
@@ -92,6 +95,15 @@ export function writeBrief(d: BriefData): string {
   if (d.decisions.length) {
     lines.push(`• By agent: ${byAgentWaiting.map(([a, n]) => `${a} ${n}`).join(', ')}`);
     for (const x of oldestFirst.slice(0, 5)) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(x.title, 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
+  }
+
+  // Auto-approve (Alex 2026-11-30): what the toggle approved for Alex in the last 24 h, and which toggles are on.
+  if (d.autoApproved?.length || d.autoOn?.length) {
+    const n = d.autoApproved?.length ?? 0;
+    const on = (d.autoOn ?? []).map((a) => `${a.agent} ${a.label}`).join(', ');
+    lines.push(`*Auto-approved (last 24 h):* ${n ? `${n} card${n === 1 ? '' : 's'} (${tally((d.autoApproved ?? []).map((x) => x.agent)).map(([a, k]) => `${a} ${k}`).join(', ')})` : 'nothing'}${on ? ` · on: ${on}` : ''}`);
+    for (const x of (d.autoApproved ?? []).slice(0, 5)) lines.push(`• ${x.agent}: ${short(x.title, 90)}${x.client ? ` (${shortClient(x.client)})` : ''}`);
+    if (n > 5) lines.push(`• +${n - 5} more on Decisions`);
   }
 
   // Overnight.
@@ -226,7 +238,12 @@ export const adaBriefStage: Stage = async (ctx) => {
   const stale = await checkStaleTasks(ctx.db, cfg, { now, apply: !ctx.dryRun }).catch(() => null);
   const health = await jobHealth(ctx.db).catch(() => null);
   const team = health ? teamCheck(health, [], now.getTime(), AGENT_NAMES).map((t) => ({ agent: t.agent, ok: t.ok, line: t.line })) : undefined;
-  const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale) : undefined, team });
+  const auto = await import('../hq/autoApprove.js');
+  const [autoApproved, autoOn] = await Promise.all([
+    auto.autoApprovedSince(ctx.db, new Date(now.getTime() - 86_400_000)).catch(() => []),
+    auto.activeAutoApprove(ctx.db, now).catch(() => []),
+  ]);
+  const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale) : undefined, team, autoApproved, autoOn });
   // HQ keeps every brief (Today shows the latest); Slack only while SLACK_REPORTS=on.
   const lines = text.split('\n');
   await saveReport(ctx.db, {

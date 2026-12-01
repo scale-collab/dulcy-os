@@ -38,11 +38,11 @@ export default function SalesContract({ id }: { id: string }) {
   const ro = created;
   const o = form.options;
   const scopeFor = (t: SalesDealType) => o.scope.filter((s) => s.type === t);
-  const termFor = (t: SalesDealType) => o.terms.find((s) => s.type === t)?.key ?? '';
   const pickType = (t: SalesDealType) => {
     if (t === x.dealType) return;
     // The other template's scope and term: reset to its standard (an old draft's own text is kept until a choice is made).
-    set({ dealType: t, ...(t === 'retainer' ? { perCall: null } : {}), scopeKeys: scopeFor(t).map((s) => s.key), scope: '', ...(x.termKey ? { termKey: termFor(t), term: '' } : {}) });
+    // The term choices are the same for both (2026-11-30): the picked term stays. A retainer has no initial fee.
+    set({ dealType: t, ...(t === 'retainer' ? { perCall: null, initialFee: null } : {}), scopeKeys: scopeFor(t).map((s) => s.key), scope: '' });
   };
   const save = () => {
     setBusy(true); setMsg(null);
@@ -97,7 +97,8 @@ export default function SalesContract({ id }: { id: string }) {
         <Card className="grid gap-4 sm:grid-cols-2">
           <Money label={feeLabel} help={x.dealType === 'retainer' ? 'Billed monthly, USD' : 'Monthly, covers running the system (USD)'} value={x.monthly} set={(v) => set({ monthly: v })} ro={ro} />
           {x.dealType === 'per_call' && <Money label="Per qualified call" help="USD per call" value={x.perCall} set={(v) => set({ perCall: v })} ro={ro} />}
-          <Money label="Initial fee" help="Optional, one time" value={x.initialFee} set={(v) => set({ initialFee: v })} ro={ro} />
+          {/* Alex 2026-11-30: a retainer is the monthly fee only; pay per call keeps the optional initial fee. */}
+          {x.dealType === 'per_call' && <Money label="Initial fee" help="Optional, one time" value={x.initialFee} set={(v) => set({ initialFee: v })} ro={ro} />}
           <Field label="Start date"><input type="date" value={x.startDate} disabled={ro} onChange={(e) => set({ startDate: e.target.value })} className={inputCls} /></Field>
         </Card>
       </section>
@@ -111,11 +112,11 @@ export default function SalesContract({ id }: { id: string }) {
         )} />
         {pull && <PullResult r={pull} />}
         <Card className="grid gap-4 sm:grid-cols-2">
-          <Text label="Signer name" value={x.signerName} set={(v) => set({ signerName: v })} ro={ro} max={120} />
-          <Text label="Signer email" type="email" value={x.signerEmail} set={(v) => set({ signerEmail: v })} ro={ro} max={200} />
+          {/* Alex 2026-11-30: no phone on agreements; the two names say what they are. */}
+          <Text label="Company legal name (on the contract)" help="The company that signs, e.g. Acme Growth LLC" value={x.legalName} set={(v) => set({ legalName: v })} ro={ro} max={200} />
           <Text label="Company / brand" value={x.company} set={(v) => set({ company: v })} ro={ro} max={200} />
-          <Text label="Legal name" help="As on the contract" value={x.legalName} set={(v) => set({ legalName: v })} ro={ro} max={200} />
-          <Text label="Phone" type="tel" value={x.signerPhone} set={(v) => set({ signerPhone: v })} ro={ro} max={40} />
+          <Text label="Person signing" help="The person who signs for the company" value={x.signerName} set={(v) => set({ signerName: v })} ro={ro} max={120} />
+          <Text label="Signer email" type="email" value={x.signerEmail} set={(v) => set({ signerEmail: v })} ro={ro} max={200} />
           <Text label="Address" value={x.address} set={(v) => set({ address: v })} ro={ro} max={500} />
         </Card>
       </section>
@@ -135,7 +136,7 @@ export default function SalesContract({ id }: { id: string }) {
               <select value={x.termKey} disabled={ro} onChange={(e) => set({ termKey: e.target.value, ...(e.target.value ? { term: '' } : {}) })} className={inputCls}>
                 {legacyTerm && <option value="">Saved earlier: {x.term.slice(0, 60)}</option>}
                 {!x.termKey && !legacyTerm && <option value="">Pick a term</option>}
-                {o.terms.map((t) => <option key={t.key} value={t.key}>{t.label}{t.type !== x.dealType ? ` (${t.type === 'retainer' ? 'retainer' : 'pay per call'} wording)` : ''}</option>)}
+                {o.terms.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
               </select>
             </Field>
           </div>

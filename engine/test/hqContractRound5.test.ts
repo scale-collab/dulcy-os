@@ -34,8 +34,8 @@ test('pricing: retainer and pay per call only; old "both" drafts open as pay per
 
 test('pricing: an old saved draft is still readable (normalizeDraft)', () => {
   const n = normalizeDraft({ dealType: 'both', monthly: 1500, perCall: 250, startDate: '2026-12-01', signerName: 'R', signerEmail: 'r@x.com', company: 'Human', legalName: '', address: '', service: 'Cold email', scope: 'Lists and copy', term: '', specialTerms: 'Net 7', channels: { linkedin: true } });
-  assert.deepEqual([n.dealType, n.monthly, n.perCall, n.serviceKey, n.termKey, n.scopeKeys, n.scope, n.specialTerms, n.channels.linkedin, n.clientRespondsToLeads, n.signerPhone],
-    ['per_call', 1500, 250, '', '', [], 'Lists and copy', 'Net 7', true, false, '']);
+  assert.deepEqual([n.dealType, n.monthly, n.perCall, n.serviceKey, n.termKey, n.scopeKeys, n.scope, n.specialTerms, n.channels.linkedin, n.clientRespondsToLeads, 'signerPhone' in n],
+    ['per_call', 1500, 250, '', '', [], 'Lists and copy', 'Net 7', true, false, false]);
   assert.deepEqual(normalizeDraft({ dealType: 'retainer', perCall: 99, scope: '' }).scopeKeys, defaultScope('retainer'), 'no scope text: the template scope is ticked');
   assert.equal(normalizeDraft({ dealType: 'retainer', perCall: 99 }).perCall, null);
 });
@@ -43,7 +43,7 @@ test('pricing: an old saved draft is still readable (normalizeDraft)', () => {
 // ---------- choices, no typing ----------
 test('choices: service, term and scope come from the templates; unknown keys are ignored', () => {
   assert.deepEqual(SERVICE_OPTIONS.map((o) => o.key), ['cold_email', 'omnichannel']);
-  assert.deepEqual(TERM_OPTIONS.map((o) => [o.key, o.type]), [['month_to_month', 'retainer'], ['until_cancelled', 'per_call']]);
+  assert.deepEqual(TERM_OPTIONS.map((o) => [o.key, o.label]), [['month_to_month', 'Month to month, 14-day notice'], ['min_3', '3-month minimum, 14-day notice'], ['min_6', '6-month minimum, 14-day notice']]);
   assert.equal(defaultScope('retainer').length, 7, 'the retainer template lists 7 scope items');
   assert.equal(defaultScope('per_call').length, 3, 'the PPL template lists 3 services');
   const ch = { linkedin: true, aiCaller: false, directMail: true };
@@ -55,7 +55,7 @@ test('choices: service, term and scope come from the templates; unknown keys are
   assert.equal(v.draft.scope, '- Cold email\n- Weekly updates via Slack');
   assert.equal(v.draft.service, serviceText('cold_email', v.draft.channels), 'a picked choice writes its own text');
   assert.match(v.draft.term, /^Month to month, no minimum commitment\. Either party may cancel with 14 days' written notice/);
-  assert.deepEqual(v.missing, ['Client legal name', 'Client address']);
+  assert.deepEqual(v.missing, ['Company legal name', 'Client address']);
   const bogus = validateDraft({ ...base, dealType: 'retainer', serviceKey: 'hack', termKey: 'forever', scopeKeys: 'cold_email' }, TODAY);
   assert.deepEqual([bogus.draft.serviceKey, bogus.draft.termKey, bogus.draft.scopeKeys], ['', '', []]);
   assert.deepEqual(validateDraft({ ...base, dealType: 'retainer', serviceKey: 'omnichannel' }, TODAY).errors, ['Omnichannel: tick at least one extra channel, or pick cold email.']);
@@ -70,7 +70,7 @@ test('choices: a new draft starts on the template standard (nothing typed)', () 
   assert.deepEqual([p.dealType, p.serviceKey, p.termKey, p.scopeKeys, p.clientRespondsToLeads, p.company], ['retainer', 'cold_email', 'month_to_month', defaultScope('retainer'), false, 'acme.com']);
   const v = validateDraft({ ...p, monthly: 2000, startDate: '2026-12-01' }, TODAY);
   assert.deepEqual(v.errors, []);
-  assert.deepEqual(v.missing, ['Client legal name', 'Client address'], 'service, scope and term are filled by the choices');
+  assert.deepEqual(v.missing, ['Company legal name', 'Client address'], 'service, scope and term are filled by the choices');
 });
 
 // ---------- the "Client responds to leads" clause ----------
@@ -101,10 +101,10 @@ const lead = (o: Partial<CloseLeadDetail> = {}): CloseLeadDetail => ({
   opportunities: [opp({ id: 'oppo_old', statusType: 'won', value: 999, updated: '2026-01-01T00:00:00Z' }), opp({})], ...o,
 });
 
-test('close prefill: fills company, legal name, the deal\'s contact, phone, address and a monthly value; lists the rest', () => {
+test('close prefill: fills company, legal name, the deal\'s contact (no phone), address and a monthly value; lists the rest', () => {
   const r = closePrefill(lead(), 'Yusuf@Acme.com', 'retainer');
-  assert.deepEqual(r.patch, { company: 'Acme Growth', legalName: 'Acme Growth LLC', signerName: 'Yusuf Ali', signerEmail: 'yusuf@acme.com', signerPhone: '+1 555-0100', address: '1 Main St, Suite 2, Newark, NJ 07102, US', monthly: 2000 });
-  assert.deepEqual(r.filled.map((f) => f.label), ['Company', 'Legal name', 'Signer name', 'Signer email', 'Phone', 'Address', 'Monthly fee']);
+  assert.deepEqual(r.patch, { company: 'Acme Growth', legalName: 'Acme Growth LLC', signerName: 'Yusuf Ali', signerEmail: 'yusuf@acme.com', address: '1 Main St, Suite 2, Newark, NJ 07102, US', monthly: 2000 });
+  assert.deepEqual(r.filled.map((f) => f.label), ['Company', 'Company legal name', 'Person signing', 'Signer email', 'Address', 'Monthly fee']);
   assert.deepEqual(r.missing, []);
   // Pay per call: the monthly value is the tech fee; Close has no per-call fee.
   const ppc = closePrefill(lead(), 'yusuf@acme.com', 'per_call');
@@ -117,11 +117,11 @@ test('close prefill: never guesses: no legal-name field, no address, a one-time 
   assert.equal(r.patch.signerName, 'Sam Other', 'no contact with the deal email: the first contact with an email');
   assert.equal(r.patch.signerEmail, 'sam@acme.com');
   assert.ok(!('legalName' in r.patch) && !('address' in r.patch) && !('monthly' in r.patch) && !('signerPhone' in r.patch));
-  assert.deepEqual(r.missing, ['Legal name', 'Phone', 'Address', 'Monthly fee']);
+  assert.deepEqual(r.missing, ['Company legal name', 'Address', 'Monthly fee']);
   assert.deepEqual(r.notes, ['Close deal value $6,000 a year (Proposal): not a monthly fee, so not filled.', 'Close deal note: Wants a 3-month pilot']);
   const empty = closePrefill(lead({ opportunities: [opp({ statusType: 'lost' })], contacts: [] }), 'yusuf@acme.com', 'retainer');
   assert.ok(empty.missing.includes('Deal value (no open or won opportunity in Close)'));
-  assert.ok(empty.missing.includes('Signer name') && empty.missing.includes('Signer email'));
+  assert.ok(empty.missing.includes('Person signing') && empty.missing.includes('Signer email'));
 });
 
 test('close prefill: the Close lead JSON is read into the detail (contacts, phones, address, custom fields, opportunities)', () => {
@@ -152,4 +152,45 @@ test('pull from Close: the contract\'s lead id first, else exactly one lead with
   assert.match((await pullFromClose(close, { closeLead: '', email: 'none@x.com' }, 'retainer')).body.error, /^No lead in Close has none@x\.com/);
   const broken = await pullFromClose({ ...close, async leadDetail() { throw new Error('HTTP 500'); } }, { closeLead: 'lead_acme1', email: '' }, 'retainer');
   assert.deepEqual([broken.status, broken.body.found, broken.body.error], [200, false, 'Close did not answer: HTTP 500']);
+});
+
+// ---------- 2026-11-30 form fixes (Alex) ----------
+test('2026-11-30: a retainer is the monthly fee only (no initial fee); pay per call keeps its initial fee', () => {
+  const r = validateDraft({ ...base, dealType: 'retainer', initialFee: 500 }, TODAY);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.draft.initialFee, null);
+  const f = contractFields({ ...r.draft, initialFee: 500 }, { deal, by: 'Alex', today: TODAY, missing: [] });
+  assert.ok(!(DRAFT_F.initialFee in f), 'a retainer never writes Initial Fee');
+  assert.equal(f[DRAFT_F.fee], 1500);
+  const p = validateDraft({ ...base, dealType: 'per_call', initialFee: 500 }, TODAY);
+  assert.equal(p.draft.initialFee, 500);
+  assert.equal(contractFields(p.draft, { deal, by: 'Alex', today: TODAY, missing: [] })[DRAFT_F.initialFee], 500);
+  assert.equal(normalizeDraft({ dealType: 'retainer', initialFee: 300 }).initialFee, null, 'an old retainer draft drops it too');
+});
+
+test('2026-11-30: no phone on the agreement; the Contracts row still has what Dulcy Sign needs', () => {
+  const v = validateDraft({ ...base, dealType: 'retainer', signerPhone: '+1 555', legalName: 'Acme LLC', address: '1 Main St', serviceKey: 'cold_email', termKey: 'month_to_month', scopeKeys: defaultScope('retainer') }, TODAY);
+  assert.ok(!('signerPhone' in v.draft));
+  assert.deepEqual(v.missing, []);
+  const f = contractFields(v.draft, { deal, by: 'Alex', today: TODAY, missing: v.missing });
+  assert.doesNotMatch(String(f[DRAFT_F.notes]), /phone/i);
+  assert.deepEqual([f[DRAFT_F.signer], f[DRAFT_F.signerEmail], f[DRAFT_F.legalName], f[DRAFT_F.company], f[DRAFT_F.type], f[DRAFT_F.closeLead]], ['Yusuf Ali', 'yusuf@acme.com', 'Acme LLC', 'Acme', 'Monthly / Retainer', 'lead_acme1']);
+  assert.deepEqual(validateDraft({ ...base, dealType: 'retainer', signerName: '' }, TODAY).errors, ['Person signing: who signs for the client.']);
+});
+
+test('2026-11-30: three terms for both deal types, month to month by default; old "until cancelled" = month to month', () => {
+  for (const t of ['retainer', 'per_call'] as const) {
+    for (const o of TERM_OPTIONS) {
+      const v = validateDraft({ ...base, dealType: t, termKey: o.key }, TODAY);
+      assert.deepEqual([v.errors, v.draft.termKey, v.draft.term], [[], o.key, o.text]);
+    }
+    const p = prefill({ name: 'Y', email: 'y@acme.com', company: 'acme.com', agreement: t === 'per_call' ? { type: 'PPC / PPL' } as any : null, money: undefined, client: null });
+    assert.equal(p.termKey, 'month_to_month');
+    // Scope: every item of the template ticked by default (Alex: "no harm").
+    assert.deepEqual(p.scopeKeys, defaultScope(t));
+  }
+  assert.match(TERM_OPTIONS[1].text, /^3-month minimum commitment from the start date, then month to month\. Either party may cancel with 14 days' written notice/);
+  assert.match(TERM_OPTIONS[2].text, /6-month minimum/);
+  assert.equal(validateDraft({ ...base, dealType: 'per_call', termKey: 'until_cancelled' }, TODAY).draft.termKey, 'month_to_month');
+  assert.equal(normalizeDraft({ dealType: 'per_call', termKey: 'until_cancelled' }).termKey, 'month_to_month');
 });
