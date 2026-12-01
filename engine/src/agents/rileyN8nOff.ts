@@ -1,4 +1,5 @@
-// Riley: switch off old n8n workflows the engine replaces, one card per list, on Alex's ✅ (2026-11-29).
+// Riley: switch off old n8n workflows the engine replaces, one card per list, on Alex's ✅ (2026-11-29), or by Riley's
+// auto-approve toggle while it is on (Alex 2026-11-30: switching off may be auto-approved; hq/autoApprove.ts).
 //   duplicates  the rows of automations/n8n-map-2026-11-29.md marked "Duplicate" (the engine already does their work),
 //               except "N8N Email Error": it is the Error Workflow of 144 workflows and n8n runs an error workflow
 //               whether it is on or not, so switching it off would change nothing (the map's fix is re-pointing them).

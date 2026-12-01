@@ -14,8 +14,13 @@ mkdir -p secrets
 if [ -f google-sa.json ]; then mv google-sa.json secrets/google-sa.json; fi
 chown -R 1000:1000 secrets && chmod 700 secrets && find secrets -type f -exec chmod 600 {} +
 # The image build also builds Dulcy HQ's web app (hq/web) inside Docker; no Node needed on the server.
-docker compose up -d --build
-sleep 5
+# Build first, while the old engine keeps working; then swap. The old engine takes no new job and finishes the one it
+# is running (at most 2.5 min, then it stops anyway; docker-compose.yml stop_grace_period 3m is the backstop).
+docker compose build
+echo "Restarting the engine: a running job may finish first (at most 2.5 minutes)."
+docker compose up -d
+# Up when /health answers (it migrates first): look every 2 s, for at most 60 s.
+for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8090/health 2>/dev/null && break; sleep 2; done
 curl -fsS http://127.0.0.1:8090/health && echo && echo "Engine is up."
 HQ_HOST="$(grep -E '^HQ_HOST=' .env | tail -1 | cut -d= -f2- || true)"
 # HQ answers on its host name too (the app page; the API needs a login).

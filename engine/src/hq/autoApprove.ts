@@ -4,13 +4,16 @@
 //
 //   • The toggle (owner only, HQ Team → the agent): Off, On until Alex turns it off, or On until <date/time>. One row per
 //     agent in hq_agent_autoapprove; every change, and an end date passing, is a row in hq_agent_autoapprove_log.
-//   • While it is on, the decisions loop approves that agent's new Waiting cards (made after it was switched on)
-//     through the same path as Alex's Approve in HQ (approveCard: decide() + the "go do it" task), decided by
-//     "Auto-approve (Alex)". The agent then does the work exactly as after a manual approve.
+//   • Default is OFF (Alex 2026-11-30): an agent with no row (a new agent, or one never switched on) is off.
+//   • While it is on, the decisions loop approves that agent's Waiting cards through the same path as Alex's Approve
+//     in HQ (approveCard: decide() + the "go do it" task), decided by "Auto-approve (Alex)". That includes the cards
+//     ALREADY waiting when he switched it on (Alex 2026-11-30: "include them"), except the kinds below. The agent then
+//     does the work exactly as after a manual approve.
 //   • Never auto-approved, even when on (holdReason): real purchases and payments (domains, inboxes, Wise / payroll,
 //     anything that charges a card or moves money) and deleting (a safety default). Those stay Waiting with a line on
 //     the card saying why. Sends to clients / prospects, launches and credit spend ARE approved (Alex's correction,
-//     2026-11-30). Riley's fix cards (a patch, not money) are approved.
+//     2026-11-30). Riley's fix cards (a patch, not money) are approved, and so is "Switch Off n8n Workflows" (Alex
+//     2026-11-30: it may be auto-approved while the toggle is on; it only deactivates, never deletes).
 //   • Visible: a banner on Decisions ("Auto-approve on for Riley until Tue 6 pm"), each approved card listed as
 //     "Auto-approved", and Ada's morning brief lists what was auto-approved.
 import type { Db } from '../db/pool.js';
@@ -174,9 +177,9 @@ export const AUTO_USER: HqUser = { id: 0, email: '', name: AUTO_BY, role: 'owner
 
 let running = false;
 /**
- * The decisions loop calls this every tick. Agents with auto-approve on: their Waiting cards made after it was switched
- * on are approved (approveCard, decided by AUTO_BY), unless holdReason says they wait for Alex. No agent on = one
- * Postgres read, no Airtable call.
+ * The decisions loop calls this every tick. Agents with auto-approve on: their Waiting cards (also the ones already
+ * waiting when it was switched on) are approved (approveCard, decided by AUTO_BY), unless holdReason says they wait for
+ * Alex. No agent on = one Postgres read, no Airtable call.
  */
 export async function autoApproveTick(db: Db, cfg: Config, at: Pick<HqAirtable, 'list' | 'get' | 'update'>, now = new Date()): Promise<{ approved: number; held: number }> {
   if (running) return { approved: 0, held: 0 };
@@ -187,7 +190,7 @@ export async function autoApproveTick(db: Db, cfg: Config, at: Pick<HqAirtable, 
     let approved = 0, held = 0;
     for (const c of await pendingDecisions(at)) {
       const a = on.find((x) => x.agent === c.agent);
-      if (!a || c.status !== 'Waiting' || !c.created || Date.parse(c.created) < Date.parse(a.setAt)) continue;
+      if (!a || c.status !== 'Waiting') continue;
       if (holdReason(c)) { held++; continue; }
       const r = await approveCard({ db, cfg, at }, c.id, 'approve', AUTO_USER, { canSeeMoney: true }, now);
       if (r.error) continue; // decided elsewhere meanwhile: nothing to do
@@ -200,13 +203,12 @@ export async function autoApproveTick(db: Db, cfg: Config, at: Pick<HqAirtable, 
 }
 
 /** Why a waiting card of an agent with auto-approve on still waits (the line on the card); null = not that agent's / will be approved. */
-export function waitLine(card: Pick<DecisionCard, 'agent' | 'created' | 'action' | 'pile' | 'title' | 'fix' | 'isReply'> & { placeholders?: string[] }, on: AutoApprove[]): string | null {
+export function waitLine(card: Pick<DecisionCard, 'agent' | 'action' | 'pile' | 'title' | 'fix' | 'isReply'> & { placeholders?: string[] }, on: AutoApprove[]): string | null {
   const a = on.find((x) => x.agent === card.agent);
   if (!a) return null;
   const why = holdReason(card);
   if (why) return `Auto-approve is on for ${a.agent}, but this one waits for you: ${why}.`;
   if (card.placeholders?.length) return `Auto-approve is on for ${a.agent}, but this reply has blanks to fill (${card.placeholders.join(', ')}): it waits for you.`;
-  if (card.created && Date.parse(card.created) < Date.parse(a.setAt)) return `Auto-approve is on for ${a.agent}, but this card was made before it was switched on: it waits for you.`;
   return null;
 }
 

@@ -23,10 +23,20 @@ export interface PaidCall<T> {
   /**
    * Called when an earlier attempt left this call 'pending' (outcome unknown). It looks at
    * the provider: return the existing result to adopt it, or null if the call never took
-   * effect (then it is safe to make it). Throw if it can't tell. Without it: needs review.
+   * effect (then it is safe to make it). Throw if it can't tell. Without it: needs review
+   * (except a Claude call: see REASK_ONCE).
    */
   reconcile?: () => Promise<T | null>;
 }
+
+/**
+ * Providers whose call, when an earlier attempt's outcome is unknown (a deploy or crash cut it off), is asked ONCE more
+ * instead of going to review, as if reconcile() had said "never took effect" (Alex 2026-11-30: "Atlas plan 19 stopped
+ * after a deploy cut off Claude"; Scribe plans 5 and 11 too). An AI answer is cheap and asking again changes nothing
+ * outside. The receipt counts it (receipts.reasks), so a second unclear outcome on the same call goes to review.
+ * List and data purchases (DiscoLike, LeadMagic, MillionVerifier, ...) are never repeated: not in this list.
+ */
+export const REASK_ONCE: readonly string[] = ['anthropic'];
 
 /**
  * Everything a stage handler gets. Stages are written as a list of `step()` calls;
@@ -87,7 +97,8 @@ export class JobContext {
   /**
    * A paid provider call with a receipt written first:
    *  - a finished receipt  → the saved answer is returned; never pay twice;
-   *  - a pending receipt   → the last attempt's outcome is unknown → needs review, never auto-retried;
+   *  - a pending receipt   → the last attempt's outcome is unknown → reconcile() if given, else needs review, never
+   *                          auto-retried; a Claude call (REASK_ONCE) is asked once more, never twice;
    *  - over a credit cap   → needs review before anything is spent;
    *  - dry-run             → nothing is called; a dry_run receipt is recorded.
    */
@@ -95,12 +106,19 @@ export class JobContext {
     const key = c.scope === 'record'
       ? `rec:${this.job.kind}:${this.job.record_id}:${c.provider}:${c.callKey}`
       : `${this.job.id}:${c.provider}:${c.callKey}`;
-    const prior = await this.db.query('SELECT status, response FROM receipts WHERE receipt_key = $1', [key]);
+    const prior = await this.db.query('SELECT status, response, reasks FROM receipts WHERE receipt_key = $1', [key]);
     const p = prior.rows[0];
     if (p?.status === 'done') return p.response as T;
     // A dry-run answer is only reused in dry-run; a live run makes the real call.
     if (p?.status === 'dry_run' && this.dryRun) return p.response as T;
-    if (p?.status === 'pending') {
+    let reask = false;
+    if (p?.status === 'pending' && !c.reconcile && !this.dryRun && REASK_ONCE.includes(c.provider)) {
+      if (Number(p.reasks ?? 0) >= 1) {
+        throw new NeedsReviewError(`paid call ${key} has an unclear outcome from an earlier attempt, and it was already asked again once; check ${c.provider} before retrying`);
+      }
+      reask = true;
+      await this.log('paid call re-asked once: the earlier attempt\'s outcome is unknown (an AI call is safe to ask again once)', { provider: c.provider, call: c.callKey });
+    } else if (p?.status === 'pending') {
       if (!c.reconcile || this.dryRun) {
         throw new NeedsReviewError(`paid call ${key} has an unclear outcome from an earlier attempt; check ${c.provider} before retrying`);
       }
@@ -126,11 +144,13 @@ export class JobContext {
       return result;
     }
 
-    // Receipt first. If the process dies after this line, the next attempt sees 'pending'.
+    // Receipt first. If the process dies after this line, the next attempt sees 'pending'. A re-ask is counted on it
+    // (kept across later retries of the same receipt), so it never happens twice.
     await this.db.query(
       `INSERT INTO receipts (receipt_key, job_id, provider, units, status) VALUES ($1,$2,$3,$4,'pending')
-       ON CONFLICT (receipt_key) DO UPDATE SET status='pending', error=NULL, job_id=EXCLUDED.job_id, units=EXCLUDED.units, response=NULL, created_at=now()`,
-      [key, this.job.id, c.provider, c.units],
+       ON CONFLICT (receipt_key) DO UPDATE SET status='pending', error=NULL, job_id=EXCLUDED.job_id, units=EXCLUDED.units, response=NULL, created_at=now(),
+         reasks = receipts.reasks + (CASE WHEN $5 THEN 1 ELSE 0 END)`,
+      [key, this.job.id, c.provider, c.units, reask],
     );
     try {
       const result = await c.run();

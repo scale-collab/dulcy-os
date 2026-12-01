@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createPool, migrate, type Db } from '../src/db/pool.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { enqueue, claim, getJob } from '../src/queue.js';
-import { runOnce } from '../src/worker.js';
+import { drain, runOnce, SHUTDOWN_WAIT_MS } from '../src/worker.js';
 import { JobContext } from '../src/context.js';
 import { NeedsReviewError, RetryableError, WaitError } from '../src/errors.js';
 import { sign, verifySignature, createServer } from '../src/http.js';
@@ -96,6 +96,58 @@ test('paid call: never pays twice, and an unclear outcome goes to review', { ski
   await assert.rejects(ctx.paid(crash));
   await assert.rejects(ctx.paid({ ...crash, run: async () => { calls++; return { id: 'x' }; } }), NeedsReviewError);
   assert.equal(calls, 1);
+});
+
+test('paid call: a Claude call cut off (unclear outcome) is asked again ONCE, never twice; list purchases never', { skip }, async () => {
+  // Atlas plan 19 / Scribe plans 5 and 11 (2026-11-30): a deploy cut off Claude and the plan stopped in review.
+  const q = await enqueue(db, { kind: 'engine.selftest', recordId: REC, dryRun: false });
+  const ctx = new JobContext(db, cfg({ dryRun: false }), { ...q.job, dry_run: false });
+  let calls = 0;
+  const cut = async (): Promise<string> => { calls++; throw new Error('socket hang up'); };
+  const ok = async () => { calls++; return { plan: 'v2' }; };
+  const ai = (key: string, run: () => Promise<unknown>) => ctx.paid({ callKey: key, provider: 'anthropic', units: 1, scope: 'record', run, dryRunResult: () => ({}) });
+  // Cut off, then re-asked once: the answer is used and saved.
+  await assert.rejects(ai('atlas-plan:19', cut));
+  assert.deepEqual(await ai('atlas-plan:19', ok), { plan: 'v2' });
+  assert.deepEqual(await ai('atlas-plan:19', ok), { plan: 'v2' }, 'saved: not asked a third time');
+  assert.equal(calls, 2);
+  // Cut off twice: the second unclear outcome goes to review (never re-asked twice), also from a NEW job (record scope).
+  calls = 0;
+  await assert.rejects(ai('scribe-draft:11:1', cut));
+  await assert.rejects(ai('scribe-draft:11:1', cut));
+  await assert.rejects(ai('scribe-draft:11:1', ok), (e: unknown) => e instanceof NeedsReviewError && /already asked again once/.test(e.message));
+  await db.query(`UPDATE jobs SET status='needs_review' WHERE id=$1`, [q.job.id]); // the plan's job ended in review
+  const q2 = await enqueue(db, { kind: 'engine.selftest', recordId: REC, dryRun: false });
+  assert.notEqual(q2.job.id, q.job.id);
+  const ctx2 = new JobContext(db, cfg({ dryRun: false }), { ...q2.job, dry_run: false });
+  await assert.rejects(ctx2.paid({ callKey: 'scribe-draft:11:1', provider: 'anthropic', units: 1, scope: 'record', run: ok, dryRunResult: () => ({}) }), NeedsReviewError);
+  assert.equal(calls, 2);
+  // The re-ask failed cleanly (nothing charged), a normal retry ran and was cut off again: still counted, review.
+  calls = 0;
+  await assert.rejects(ai('atlas-take:5:1', cut));
+  await assert.rejects(ai('atlas-take:5:1', async () => { calls++; throw new RetryableError('Claude 529 overloaded'); }));
+  await assert.rejects(ai('atlas-take:5:1', cut));
+  await assert.rejects(ai('atlas-take:5:1', ok), NeedsReviewError);
+  assert.equal(calls, 3);
+  // A list / data purchase with an unclear outcome is never repeated.
+  calls = 0;
+  const buy = (run: () => Promise<unknown>) => ctx.paid({ callKey: 'contacts-run', provider: 'discolike', units: 1, run, dryRunResult: () => ({}) });
+  await assert.rejects(buy(cut));
+  await assert.rejects(buy(ok), NeedsReviewError);
+  assert.equal(calls, 1);
+  // Dry run never re-asks.
+  await assert.rejects(ctx.paid({ callKey: 'cole-review:1', provider: 'anthropic', units: 1, run: cut, dryRunResult: () => ({}) }));
+  await assert.rejects(new JobContext(db, cfg({ dryRun: false }), { ...q.job, dry_run: true }).paid({ callKey: 'cole-review:1', provider: 'anthropic', units: 1, run: ok, dryRunResult: () => ({}) }), NeedsReviewError);
+});
+
+test('deploy stop: the running job may finish first, at most the cap (2.5 min, under the 3 min stop_grace_period)', async () => {
+  assert.equal(SHUTDOWN_WAIT_MS, 150_000);
+  const compose = (await import('node:fs')).readFileSync(new URL('../../deploy/docker-compose.yml', import.meta.url), 'utf8');
+  const grace = /stop_grace_period:\s*(\d+)m/.exec(compose);
+  assert.ok(grace && Number(grace[1]) * 60_000 > SHUTDOWN_WAIT_MS, 'Docker waits longer than the engine');
+  assert.equal(await drain(new Promise((r) => setTimeout(r, 20)), 1_000), true, 'the job finished in time');
+  assert.equal(await drain(new Promise(() => undefined), 30), false, 'a job still running after the cap: stop anyway');
+  assert.equal(await drain(Promise.reject(new Error('loop error')), 1_000), true);
 });
 
 test('credit cap stops a job before it spends', { skip }, async () => {
