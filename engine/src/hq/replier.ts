@@ -326,9 +326,9 @@ export function summaries(f: Record<string, unknown>) {
 
 /** What is off with this client's AI replier, Problem → Data → Fix (most important first). Pure. */
 export function replierNotes(found: boolean, rows: number, v: ReplierValues | null, sum: ReturnType<typeof summaries> | null): Note[] {
-  if (!found || !v || !sum) return [{ problem: 'No AI replier settings for this client', data: 'No Dulcy Reply Agent Settings row has this workspace\'s record ID', fix: 'Add the row in Airtable (Inbox Manager → Dulcy Reply Agent); until then Echo drafts with the default rules.' }];
+  if (!found || !v || !sum) return [{ problem: 'No AI replier settings for this client', data: 'No Dulcy Reply Agent Settings row has this workspace\'s record ID', fix: 'Add Reply Agent settings for this client; until then Echo drafts with the default rules.' }];
   const out: Note[] = [];
-  if (rows > 1) out.push({ problem: 'Two settings rows for one workspace', data: `${rows} rows match`, fix: 'Keep one in Airtable: the sender refuses to send while there are two.' });
+  if (rows > 1) out.push({ problem: 'Two settings rows for one workspace', data: `${rows} rows match`, fix: 'Keep one: the sender refuses to send while there are two.' });
   if (!v.enabled) out.push({ problem: 'The AI replier is off', data: 'Enabled is unticked', fix: 'Switch it on below if Echo should draft for this client.' });
   if (v.handoff === 'All Replies') out.push({ problem: 'The client answers its own replies', data: 'Client reply handoff = All replies', fix: 'Set it to Disabled if Dulcy should reply.' });
   const c = sum.calendar;
@@ -356,7 +356,7 @@ export function replierModeOf(found: boolean, v: ReplierValues | null, sum: Retu
   const lines: string[] = [];
   if (!found || !v || !sum) {
     return { mode: engine.senderLive ? 'approval' : 'draft-only', label: engine.senderLive ? 'Approval' : 'Draft only', found: false,
-      why: 'No AI replier settings for this client: Echo drafts with the default rules and every draft waits for Josh or Alex.', lines: [] };
+      why: 'No AI replier settings for this client: Echo drafts with the default rules and every draft waits for a team member.', lines: [] };
   }
   if (!v.enabled) return { mode: 'off', label: 'Off', found, why: 'The AI replier is switched off for this client (Enabled is off): Echo does not draft here.', lines };
   if (v.handoff === 'All Replies') return { mode: 'off', label: 'Off', found, why: 'The client answers its own replies (Client reply handoff: All replies): Echo does not draft here.', lines };
@@ -370,9 +370,9 @@ export function replierModeOf(found: boolean, v: ReplierValues | null, sum: Retu
   const connected = c.status === 'Connected' || c.jsonStatus === 'connected';
   lines.push(c.timesOff ? 'Calendar times are off: drafts fall back to the booking link.' : connected ? 'Calendar connected: Echo offers two real times.' : 'Calendar not connected: drafts fall back to the booking link.');
   if (!engine.senderLive) return { mode: 'draft-only', label: 'Draft only', found, why: 'Echo drafts, but the engine\'s reply sender is not live (REPLY_SENDER / reply.send): pressing Send does not send yet.', lines };
-  if (autoParts.length && engine.autoOn) return { mode: 'auto', label: 'Approval + some auto', found, why: `Sends by itself inside office hours (max ${v.maxAuto} a thread): ${autoParts.join('; ')}. Everything else waits for Josh or Alex.`, lines };
+  if (autoParts.length && engine.autoOn) return { mode: 'auto', label: 'Approval + some auto', found, why: `Sends by itself inside office hours (max ${v.maxAuto} a thread): ${autoParts.join('; ')}. Everything else waits for a team member.`, lines };
   if (autoParts.length) lines.push('The client is set to send some replies by itself, but automatic sending is off on the engine (SEAN_AUTO_SEND).');
-  return { mode: 'approval', label: 'Approval', found, why: 'Every draft waits for Josh or Alex. Send sends it; nothing goes out by itself.', lines };
+  return { mode: 'approval', label: 'Approval', found, why: 'Every draft waits for a team member. Send sends it; nothing goes out by itself.', lines };
 }
 
 /** The mode for the client of one workspace record (null = no such client). */
@@ -484,19 +484,19 @@ export function planSave(input: unknown, extrasIn: unknown, row: Record<string, 
     }
   }
   if (ex.extras.templates && JSON.stringify(ex.extras.templates) !== JSON.stringify(before.templates)) {
-    if (patch(SF.response, { templates: ex.extras.templates }) === null) return { error: 'Response Settings JSON is not valid JSON in Airtable: repair it there first' };
+    if (patch(SF.response, { templates: ex.extras.templates }) === null) return { error: 'Response Settings JSON is not valid JSON on the record: repair it first' };
     for (const t of REPLY_TYPES) if ((ex.extras.templates[t] ?? '') !== (before.templates[t] ?? '')) extraChanges.push({ field: `Example reply: ${t}`, from: before.templates[t] ?? '', to: ex.extras.templates[t] ?? '' });
   }
   if (ex.extras.assets && JSON.stringify(ex.extras.assets) !== JSON.stringify(before.assets)) {
     // Adding links switches sharing on unless this save also sets the switch.
-    if (patch(SF.knowledge, { enabled: ex.extras.shareAssets ?? true, assets: ex.extras.assets }) === null) return { error: 'Knowledge Base JSON is not valid JSON in Airtable: repair it there first' };
+    if (patch(SF.knowledge, { enabled: ex.extras.shareAssets ?? true, assets: ex.extras.assets }) === null) return { error: 'Knowledge Base JSON is not valid JSON on the record: repair it first' };
     extraChanges.push({ field: 'Approved links', from: before.assets.map((a) => a.url), to: ex.extras.assets.map((a) => a.url) });
   }
   for (const k of MORE_KEYS) {
     const v = ex.extras[k];
     if (v === undefined || JSON.stringify(v) === JSON.stringify(before[k])) continue;
     for (const [target, keys] of Object.entries(jsonKeysOf(k, v as ReplierMore[MoreKey])) as [keyof MoreRaw, Record<string, unknown>][]) {
-      if (patch(RAW_FIELD[target], keys) === null) return { error: `${NAMES[(Object.keys(SF) as (keyof typeof SF)[]).find((x) => SF[x] === RAW_FIELD[target])!]} is not valid JSON in Airtable: repair it there first` };
+      if (patch(RAW_FIELD[target], keys) === null) return { error: `${NAMES[(Object.keys(SF) as (keyof typeof SF)[]).find((x) => SF[x] === RAW_FIELD[target])!]} is not valid JSON on the record: repair it first` };
     }
     // As in Airtable: the follow-up weekday / holiday switches also set Exclude Weekends / Exclude US Holidays.
     if (k === 'followups') {
@@ -525,8 +525,8 @@ export const CATEGORY_NAME: Record<Category, string> = { auto: 'Auto-send', draf
 export async function saveReplier(c: ReplierCtx, id: string, by: string, input: unknown, extras?: unknown): Promise<{ status: number; error?: string; changes?: Change[] }> {
   const l = await load(c.at, id);
   if (!l) return { status: 404, error: 'no such client' };
-  if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings row in Airtable yet' };
-  if (l.sameWs > 1) return { status: 409, error: 'this client has two Reply Agent settings rows; keep one in Airtable first' };
+  if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings yet' };
+  if (l.sameWs > 1) return { status: 409, error: 'this client has two Reply Agent settings rows; keep one first' };
   const fresh = await c.at.get(SETTINGS, l.row.id, Object.values(SF));
   if (!fresh) return { status: 404, error: 'the settings row is gone' };
   const r = planSave(input, extras, fresh.fields);
@@ -563,7 +563,7 @@ export async function calendarInvite(c: ReplierCtx, id: string, by: string, inpu
   if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) || email.length > 200) return { status: 400, error: 'the client\'s calendar email, please' };
   const l = await load(c.at, id);
   if (!l) return { status: 404, error: 'no such client' };
-  if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings row in Airtable yet' };
+  if (!l.row) return { status: 409, error: 'this client has no Reply Agent settings yet' };
   const wsRec = val(l.row.fields[SF.wsRec]);
   if (!/^rec[A-Za-z0-9]{14}$/.test(wsRec)) return { status: 409, error: 'the settings row has no Workspace Record ID' };
   const requestId = randomBytes(18).toString('base64url');

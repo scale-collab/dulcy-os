@@ -317,7 +317,7 @@ export function stageOf(v: Video, clips: Clip[]): StageKey | null {
 export type How = 'hq' | 'engine' | 'field' | 'button' | 'manual';
 export interface NextStep { title: string; who: AgentName | 'Alex'; how: How; automation: string; detail: string }
 // Round 5: these are HQ buttons now (contentActions.ts), done the Content Center's way.
-const FIELD = (action: string, wf: string) => ({ how: 'field' as How, automation: `HQ button → Content Automation Action "${action}" → Airtable automation "Content OS Action Script" → n8n [Content OS] ${wf}` });
+const FIELD = (action: string, wf: string) => ({ how: 'field' as How, automation: `HQ button → Content Automation Action "${action}" → automation "Content OS Action Script" → n8n [Content OS] ${wf}` });
 const BUTTON = (button: string, wf: string) => ({ how: 'button' as How, automation: `HQ button "${button}" → n8n [Content OS] ${wf} (the Content Center's webhook)` });
 /**
  * The Content Center's nextStep (source.tsx), the same order, with who does it and how it runs. The

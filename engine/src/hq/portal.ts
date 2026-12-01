@@ -92,7 +92,7 @@ export interface PortalSource {
 
 /** One retry on a busy Airtable (HTTP 429 / 5xx). */
 async function retry<T>(f: () => Promise<T>): Promise<T> {
-  try { return await f(); } catch (e) { if ((e as Error)?.name !== 'RetryableError' && !/Airtable: (HTTP|network)/.test(String((e as Error)?.message))) throw e; await new Promise((r) => setTimeout(r, 1100)); return f(); }
+  try { return await f(); } catch (e) { if ((e as Error)?.name !== 'RetryableError' && !/(?:Airtable|Database): (HTTP|network)/.test(String((e as Error)?.message))) throw e; await new Promise((r) => setTimeout(r, 1100)); return f(); }
 }
 
 // ---------- Reading (2026-11-30, Alex's walkthrough round 1: "Onboarding answers took 10+ s") ----------

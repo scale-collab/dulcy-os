@@ -306,7 +306,7 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
         continue;
       }
       // No row for this conversation.
-      if (!ws) { await unmatched(`workspace ${t.id} (${t.name}) is not in Airtable Workspace IDs`); continue; }
+      if (!ws) { await unmatched(`workspace ${t.id} (${t.name}) is not in the client records (Workspaces)`); continue; }
       if (!campaignId) {
         // Alex 2026-11-28: an untracked reply to a known client goes to the Inbox (New replies), never Unsorted. The
         // existing filter applies first: automatic replies and bulk mail here, then the n8n intake's own classifier
@@ -337,7 +337,7 @@ export async function reconcileReplies(db: Db, deps: ReconcileDeps, opts: Reconc
         continue;
       }
       const camp = await campaignOf(campaignId);
-      if (!camp) { await unmatched(`campaign ${campaignId} is not in Airtable Campaigns`); continue; }
+      if (!camp) { await unmatched(`campaign ${campaignId} is not in the campaign records`); continue; }
       // 2026-11-30 (a Twenty West reply written as Human Marketing's, shown in Human Marketing's portal): the shared key can
       // be switched to another workspace by another tool mid-read, and the replies list answered for THAT workspace without
       // an error. Since 2026-12-01 every workspace is read with its own key and never switched (that cannot happen); the

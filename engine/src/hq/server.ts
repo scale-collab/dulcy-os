@@ -311,7 +311,7 @@ export async function lastOutsideSend(db: Db): Promise<string | null> {
 export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const at: HqAirtable | undefined = deps.at ?? (cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : undefined);
   const webDir = deps.webDir ?? cfg.hqWebDir;
-  const needAt = () => { if (!at) throw Object.assign(new Error('Airtable is not connected on this server (AIRTABLE_API_KEY)'), { status: 503 }); return at; };
+  const needAt = () => { if (!at) throw Object.assign(new Error('The database is not connected on this server (no API key)'), { status: 503 }); return at; };
   const home = (req: http.IncomingMessage) => (hostOf(req) === cfg.hqHost ? '/' : '/hq/');
   // Batch 4a: read-only Close / Xero / calendar readers for Sales (tests pass fakes).
   const sales: SalesDeps = deps.sales ?? salesDeps(db, cfg, deps.fetchImpl);

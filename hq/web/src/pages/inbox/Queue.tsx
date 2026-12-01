@@ -244,7 +244,7 @@ function QueueItem({ r, remaining, pos, nav, onSent, onSkip, onLater, onGone }: 
           <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-5"><SummaryBox r={r} /></div>
         </Card>
 
-        {r.home === 'no-client' && <p className="rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">This reply matched no client. Answer it if you can, and tell Alex which client it belongs to.</p>}
+        {r.home === 'no-client' && <p className="rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">This reply matched no client. Answer it if you can, and tell the owner which client it belongs to.</p>}
         {error && <ErrorBox error={error} retry={load} />}
         {!t && !error && <PageSkeleton kind="deck" />}
 

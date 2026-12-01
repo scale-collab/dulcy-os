@@ -220,7 +220,7 @@ test('❌ in Slack and Skip in Airtable: nothing sent, both sides show it', { sk
   tables[DECISIONS].recE = { [DF.emailsRecord]: 'recBBBBBBBBBBBBBB', [DF.status]: 'Waiting', [DF.action]: 'Approve Reply', [DF.slackChannel]: 'C1', [DF.slackTs]: 'ts8' };
   await repliesTick(db, conf, at(), slack);
   assert.equal(tables[DECISIONS].recE[DF.status], 'Rejected');
-  assert.match(posts.at(-1)!.text, /Skipped in Airtable/);
+  assert.match(posts.at(-1)!.text, /Skipped\. Nothing sent/);
   await settle(conf);
   assert.equal((bison as any).repliesSent.length, 0);
 });

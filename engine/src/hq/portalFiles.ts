@@ -142,7 +142,7 @@ export function filesCheckText(r: FilesCheck): string[] {
     for (const m of c.missing) out.push(`       not shown: ${m}`);
   }
   if (r.unmatched.length) {
-    out.push('', 'No client matched (fix the client link in Airtable, then run this again):');
+    out.push('', 'No client matched (fix the client link on the record, then run this again):');
     for (const u of r.unmatched) out.push(`  ${u.source} ${u.rec} "${u.title}": ${u.why} · ${u.files.join(', ')}`);
   }
   return out;

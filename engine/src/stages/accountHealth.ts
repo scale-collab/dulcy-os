@@ -174,8 +174,8 @@ export async function restAccount(ctx: JobContext, at: Pick<AirtableClient, 'upd
 /** Why a placement test could not be processed, in plain words, and who fixes it. Pure. */
 export function failureReason(msg: string): { key: string; text: string } {
   const m = String(msg ?? '');
-  if (/no Email Accounts record/i.test(m)) return { key: 'no-account', text: 'No Email Accounts row in Airtable for this inbox (the Email Accounts sync has not added it, or the test has no Email ID)' };
-  if (/INVALID_VALUE_FOR_COLUMN|INVALID_MULTIPLE_CHOICE|cannot (parse|accept)|422/i.test(m)) return { key: 'airtable-refused', text: 'Airtable refused the update (a field got the wrong kind of value: a code bug)' };
+  if (/no Email Accounts record/i.test(m)) return { key: 'no-account', text: 'No Email Accounts record for this inbox (the Email Accounts sync has not added it, or the test has no Email ID)' };
+  if (/INVALID_VALUE_FOR_COLUMN|INVALID_MULTIPLE_CHOICE|cannot (parse|accept)|422/i.test(m)) return { key: 'airtable-refused', text: 'The database refused the update (a field got the wrong kind of value: a code bug)' };
   if (/EMAILBISON_KEY|BOUNCE_CHECK_KEY|emailbison|sender|daily.?limit|\b40[134]\b|\b429\b|\b5\d\d\b/i.test(m)) return { key: 'emailbison', text: 'EmailBison refused the daily-limit change (key, workspace or rate limit)' };
   return { key: 'other', text: 'Another error' };
 }
@@ -192,7 +192,7 @@ export function failureLines(failed: string[]): string[] {
   }
   const out = [`:grey_question: Could not process ${failed.length} test${failed.length === 1 ? '' : 's'}. Riley fixes this; these inboxes were not moved on in the spam protocol.`];
   for (const g of groups.values()) {
-    const note = g.text.startsWith('Airtable refused') ? '. The daily limit may already be 0 in EmailBison for these: Riley checks them' : '';
+    const note = g.text.startsWith('The database refused') ? '. The daily limit may already be 0 in EmailBison for these: Riley checks them' : '';
     out.push(`• ${g.text}: ${g.items.length} (${g.items.slice(0, 5).join(', ')}${g.items.length > 5 ? `, +${g.items.length - 5} more` : ''})${note}${g.sample ? `. Error: ${g.sample.slice(0, 160)}` : ''}`);
   }
   out.push('The tests are marked Failed in Inbox Placement Testing; the next weekly test is read again.');

@@ -78,7 +78,7 @@ const tableOf = (n: any) => { const t = n?.parameters?.table; return String((t &
 export function fromNodes(wf: any, t: HookTarget): { found: string[]; missing: string[] } {
   if ('names' in t.from) { const have = new Set(nodesOf(wf).map((n) => n.name)); return { found: t.from.names.filter((x) => have.has(x)), missing: t.from.names.filter((x) => !have.has(x)) }; }
   const found = nodesOf(wf).filter((n) => /\.airtable$/.test(String(n.type)) && n.parameters?.operation === 'create' && tableOf(n).includes(EMAILS_TABLE)).map((n) => String(n.name));
-  return { found, missing: found.length ? [] : ['an Airtable node that creates the Emails row'] };
+  return { found, missing: found.length ? [] : ['a node that creates the reply record'] };
 }
 function placeAfter(wf: any, names: string[]): [number, number] {
   const ps = nodesOf(wf).filter((n) => names.includes(n.name)).map((n) => (Array.isArray(n.position) ? n.position : [0, 0]) as [number, number]);
@@ -176,7 +176,7 @@ export async function hooksConnect(db: Db, cfg: Config, opts: { yes?: boolean } 
   await safe('emailbison', () => connectBison(db, cfg, yes, f, base, secrets, known));
   await safe('close', () => connectClose(db, cfg, yes, f, base, secrets, known));
   await safe('n8n', () => connectN8n(db, cfg, yes, f, base, secrets, known, opts.airtable));
-  add({ source: 'airtable', status: 'left', lines: ['left as is: HQ does the buttons now; the Airtable bridge keeps its 30-second check'] });
+  add({ source: 'airtable', status: 'left', lines: ['left as is: HQ does the buttons now; the records bridge keeps its 30-second check'] });
   add({ source: 'make', status: 'left', lines: ['left to Riley: Make has no account-wide error webhook; Riley’s sweep reads Make runs'] });
   for (const s of ['slack', 'fathom'] as const) {
     const on = !!(cfg.hookSecretsEnv?.[s]) || (await hookRow(db, s))?.state === 'connected';

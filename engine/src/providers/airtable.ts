@@ -49,7 +49,7 @@ export function createAirtableClient(o: AirtableOptions) {
   const gapMs = o.minGapMs ?? (realAirtable ? AIRTABLE_GAP_MS : 0);
 
   async function call(method: string, path: string, body?: unknown, root = base): Promise<any> {
-    if (!o.apiKey) throw new PermanentError('no Airtable token on the server (AIRTABLE_API_KEY)');
+    if (!o.apiKey) throw new PermanentError('the database is not connected on this server (no API key)');
     let res: Response;
     await paced(base, gapMs);
     try {
@@ -59,13 +59,13 @@ export function createAirtableClient(o: AirtableOptions) {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch { throw new RetryableError('Airtable: network error or timeout'); }
+    } catch { throw new RetryableError('Database: network error or timeout'); }
     const text = await res.text();
-    if (res.status === 429) throw new RetryableError('Airtable: HTTP 429 (too many requests)', AIRTABLE_429_WAIT_MS);
-    if (res.status >= 500) throw new RetryableError(`Airtable: HTTP ${res.status}`);
-    if (res.status === 401 || res.status === 403) throw new PermanentError(`Airtable refused the token (HTTP ${res.status})`);
-    if (!res.ok) throw new PermanentError(`Airtable refused the request: HTTP ${res.status} ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
-    try { return text ? JSON.parse(text) : {}; } catch { throw new RetryableError('Airtable: answer was not JSON'); }
+    if (res.status === 429) throw new RetryableError('Database: HTTP 429 (too many requests)', AIRTABLE_429_WAIT_MS);
+    if (res.status >= 500) throw new RetryableError(`Database: HTTP ${res.status}`);
+    if (res.status === 401 || res.status === 403) throw new PermanentError(`The database refused the token (HTTP ${res.status})`);
+    if (!res.ok) throw new PermanentError(`The database refused the request: HTTP ${res.status} ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
+    try { return text ? JSON.parse(text) : {}; } catch { throw new RetryableError('Database: answer was not JSON'); }
   }
 
   async function rawList(tableId: string, formula: string, fieldIds: string[], maxRecords: number, opts: { byName?: boolean; sortField?: string; sortDesc?: boolean }): Promise<AirtableRecord[]> {
@@ -88,7 +88,7 @@ export function createAirtableClient(o: AirtableOptions) {
     /** Records matching a formula, only the named fields (all pages). Never the "EmailBison API" key field (refused, and stripped). */
     async list(tableId: string, formula: string, fieldIds: string[], maxRecords = 100, opts: { byName?: boolean; sortField?: string; sortDesc?: boolean } = {}): Promise<AirtableRecord[]> {
       if (fieldIds.some(isBisonKeyField) || formula.includes(BISON_KEY_FIELD) || /\{\s*emailbison\s*api\s*\}/i.test(formula)) {
-        throw new PermanentError('Airtable: the "EmailBison API" field is never read here (a workspace key)');
+        throw new PermanentError('Database: the "EmailBison API" field is never read here (a workspace key)');
       }
       const rows = await rawList(tableId, formula, fieldIds, maxRecords, opts);
       for (const r of rows) stripBisonKey(r.fields);
@@ -127,7 +127,7 @@ export function createAirtableClient(o: AirtableOptions) {
     async create(tableId: string, fields: Record<string, unknown>): Promise<string> {
       const r = await call('POST', `/${tableId}`, { records: [{ fields }], typecast: true });
       const id = String(r.records?.[0]?.id ?? '');
-      if (!id) throw new RetryableError('Airtable: no record ID returned for the new record');
+      if (!id) throw new RetryableError('Database: no record ID returned for the new record');
       return id;
     },
     /** Update fields by ID. Select options are given by name (typecast). */
@@ -139,7 +139,7 @@ export function createAirtableClient(o: AirtableOptions) {
      * Center's trash button, 2026-11-28 parity): Alex presses Delete and confirms, for that one record.
      */
     async remove(tableId: string, recordId: string): Promise<void> {
-      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Airtable: not a record id');
+      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Database: not a record id');
       await call('DELETE', `/${tableId}/${recordId}`);
     },
     /**
@@ -147,20 +147,20 @@ export function createAirtableClient(o: AirtableOptions) {
      * comment id, kept so the note can be removed again (deleteComment).
      */
     async comment(tableId: string, recordId: string, text: string): Promise<string> {
-      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Airtable: not a record id');
+      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId)) throw new PermanentError('Database: not a record id');
       const r = await call('POST', `/${tableId}/${recordId}/comments`, { text: String(text).slice(0, 10_000) });
       const id = String(r?.id ?? '');
-      if (!id) throw new RetryableError('Airtable: no comment id returned');
+      if (!id) throw new RetryableError('Database: no comment id returned');
       return id;
     },
     /** Remove one comment (undo of add_note). */
     async deleteComment(tableId: string, recordId: string, commentId: string): Promise<void> {
-      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId) || !/^com[A-Za-z0-9]{14}$/.test(commentId)) throw new PermanentError('Airtable: not a record or comment id');
+      if (!/^rec[A-Za-z0-9]{14}$/.test(recordId) || !/^com[A-Za-z0-9]{14}$/.test(commentId)) throw new PermanentError('Database: not a record or comment id');
       await call('DELETE', `/${tableId}/${recordId}/comments/${commentId}`);
     },
     /** Update up to 10 records in one call (Airtable's limit). HQ round 2: bulk inbox limits mirror. */
     async updateMany(tableId: string, records: { id: string; fields: Record<string, unknown> }[]): Promise<void> {
-      if (records.length > 10) throw new PermanentError('Airtable: at most 10 records per update');
+      if (records.length > 10) throw new PermanentError('Database: at most 10 records per update');
       if (records.length) await call('PATCH', `/${tableId}`, { records, typecast: true });
     },
   };

@@ -15,7 +15,7 @@ const NAMES: Record<HookSource, { name: string; feeds: string }> = {
   close: { name: 'Close', feeds: 'the Won sync' },
   slack: { name: 'Slack', feeds: 'Atlas’s client-channel watch, Decisions (✅/❌), Ledger’s check channel' },
   fathom: { name: 'Fathom', feeds: 'Cole (call reviews)' },
-  airtable: { name: 'Airtable', feeds: 'Airtable buttons (HQ does most of them now)' },
+  airtable: { name: 'Records database', feeds: 'Old record buttons (HQ does most of them now)' },
   make: { name: 'Make', feeds: 'Riley (Make errors)' },
 };
 
@@ -30,7 +30,7 @@ export async function connectionsView(db: Db, cfg: Config): Promise<{ connection
     let status: ConnectionStatus; let note: string;
     if (on) { status = 'connected'; note = 'Events start the agent at once.'; }
     else if (s === 'slack' || s === 'fathom') { status = 'needs_alex'; note = s === 'slack' ? 'Slack app → Signing Secret and Event Subscriptions (Engine guide, 2 steps).' : 'Fathom → Settings → API Access → Add webhook (Engine guide).'; }
-    else if (s === 'airtable') { status = 'kept'; note = 'Left as is: the Airtable bridge keeps its 30-second check.'; }
+    else if (s === 'airtable') { status = 'kept'; note = 'Left as is: the records bridge keeps its 30-second check.'; }
     else if (s === 'make') { status = 'kept'; note = 'Left to Riley’s sweep (Make has no account-wide error webhook).'; }
     else if (s === 'n8n' && cards.length) { status = 'waiting'; note = 'Approve the Riley cards; n8n then tells the engine.'; }
     else if (row) { status = 'waiting'; note = 'Set up; waiting for the first event.'; }

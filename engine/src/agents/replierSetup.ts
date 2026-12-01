@@ -202,7 +202,7 @@ export function applyChanges(values: ReplierValues, text: string, structured?: u
 export function settingsLines(v: ReplierValues): string[] {
   const all = (t: string[]) => (t.length === REPLY_TYPES.length ? 'all reply types' : t.length ? t.join(', ') : 'none');
   return [
-    `Send mode: ${v.defaultMode} (every reply waits for Josh or Alex)`,
+    `Send mode: ${v.defaultMode} (every reply waits for a team member)`,
     `Automatic replies: off (max ${v.maxAuto} a thread; confidence bar ${v.minConfidence}% kept for later)`,
     `Always reviewed by a person: ${all(v.alwaysReview)}`,
     `Reply types answered: ${all(v.replyTypes)}`,
@@ -264,7 +264,7 @@ export const replierDraftStage: Stage = async (ctx) => {
   const target = c.row ? val(c.row.fields[SF.wsRec]) : c.main;
   const open = (await ctx.db.query(`SELECT id, decision_rec FROM replier_drafts WHERE ws_rec=$1 AND state='posted' ORDER BY id DESC LIMIT 1`, [target])).rows[0];
   if (open) return { message: `A settings card for ${c.l.name} is already waiting (draft ${open.id}); nothing new posted`, draftId: Number(open.id), skipped: true };
-  if (c.sameWs > 1) throw new PermanentError(`${c.l.name} has ${c.sameWs} Reply Agent settings rows; keep one in Airtable first`);
+  if (c.sameWs > 1) throw new PermanentError(`${c.l.name} has ${c.sameWs} Reply Agent settings rows; keep one first`);
   const d = draftValues({ client: c.l.name, onboarding: c.onboarding, clientFile: c.file, existing: c.row?.fields ?? null, today: etDay() });
   const lines = settingsLines(d.values);
   if (ctx.dryRun) return { dryRun: true, message: `Dry run: would post "Approve AI reply settings for ${c.l.name}" (atlas.replier_draft is not in LIVE_STAGES)`, lines, unknown: d.unknown };
@@ -288,7 +288,7 @@ export const replierApplyStage: Stage = async (ctx) => {
   const values = safe.values; // never automatic sending, even if the stored draft was edited
   const l = await load(at, String(d.ws_rec));
   if (!l) throw new PermanentError(`no client for workspace record ${d.ws_rec}`);
-  if (l.sameWs > 1) throw new PermanentError(`${l.name} has ${l.sameWs} Reply Agent settings rows; keep one in Airtable first`);
+  if (l.sameWs > 1) throw new PermanentError(`${l.name} has ${l.sameWs} Reply Agent settings rows; keep one first`);
   const now = new Date().toISOString();
   let fields: Record<string, unknown>; let changes: Change[]; const keptNewer: string[] = [];
   let rowId = l.row?.id ?? '';

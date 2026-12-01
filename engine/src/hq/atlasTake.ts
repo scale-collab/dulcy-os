@@ -102,6 +102,6 @@ export function atlasTake(r: Row, ctx: TakeCtx): AtlasTake {
   lines.push(...more.slice(0, Math.max(0, 3 - lines.length)));
   const used = lines.slice(0, 3);
   const basis: AtlasTake['basis'] = plan && used.includes(planLine) ? 'plan' : note && used.includes(noteLine) ? 'note' : 'numbers';
-  const source = basis === 'plan' ? `From the campaign's numbers and Atlas's plan #${plan!.id}.` : basis === 'note' ? "From the campaign's numbers and Atlas's Activity Log note." : "From the campaign's numbers (Airtable, synced from EmailBison) and the agency average.";
+  const source = basis === 'plan' ? `From the campaign's numbers and Atlas's plan #${plan!.id}.` : basis === 'note' ? "From the campaign's numbers and Atlas's Activity Log note." : "From the campaign's numbers (synced from EmailBison) and the agency average.";
   return { lines: used, text: used.join(' '), basis, source };
 }

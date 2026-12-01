@@ -96,7 +96,7 @@ export async function bridgeLoopTick(db: Db, cfg: Config, at: AirtableClient, st
   let pipeline: string | undefined;
   try {
     const now = await externalWaitPrint(db, at);
-    if (state.waits !== null && waitsChanged(state.waits, now)) pipeline = await trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: 'a waiting plan\'s campaign changed in Airtable' });
+    if (state.waits !== null && waitsChanged(state.waits, now)) pipeline = await trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: 'a waiting plan\'s campaign record changed' });
     state.waits = now;
   } catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'plan waits not read', err: String(e).slice(0, 200) })); }
   return pipeline ? { ...r, pipeline } : r;

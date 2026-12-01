@@ -158,7 +158,7 @@ export function LeadListPage({ id }: { id: string }) {
             <Row k="Expansion target">{l.target ? num(l.target) : 'Not set (Lead List Center)'}</Row>
             <Row k="Deep review (DiscoGen)">{l.useDeepReview ? 'On: runs by itself after the sample and each expand' : 'Off'}</Row>
             {l.company.summary && <Row k="Summary"><span className="whitespace-pre-wrap">{l.company.summary}</span></Row>}
-            <p className="mt-2 text-xs text-muted">Fit target 80% usable (85%+ preferred): a warning, never a lock (Alex 2026-11-23).</p>
+            <p className="mt-2 text-xs text-muted">Fit target 80% usable (85%+ preferred): a warning, never a lock.</p>
           </Card>
           {bar('companies')}
         </div>

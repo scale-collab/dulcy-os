@@ -365,7 +365,7 @@ export async function loadOwnKey(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg, te
     atKeys.set(cid, { key, until: Date.now() + (key ? AIRTABLE_KEY_TTL_MS : AIRTABLE_KEY_MISS_TTL_MS) });
     return !!key;
   } catch (e) {
-    const why = `workspace ${id}: its EmailBison key could not be read from Airtable (${String((e as Error)?.message ?? e).slice(0, 120)})`;
+    const why = `workspace ${id}: its EmailBison key could not be read from the client records (${String((e as Error)?.message ?? e).slice(0, 120)})`;
     // A job about to use the key retries later (Airtable down is not "no key"); a sweep just skips the workspace.
     if (opts.rethrow) throw new RetryableError(why);
     console.error(why);

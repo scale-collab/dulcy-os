@@ -61,6 +61,6 @@ export function draftHints(text: string, o: { length?: string } = {}): Hint[] {
   if (BOOKING.test(t)) out.push({ tone: 'warn', text: 'Has a booking link: two specific times book far more calls.' });
   else if (times.size >= 2) out.push({ tone: 'good', text: 'Offers two specific times.' });
   for (const [re, what] of FILLER) if (re.test(t)) { out.push({ tone: 'warn', text: `Sounds like a template: ${what}.` }); break; }
-  if ((t.match(/!/g) ?? []).length >= 2) out.push({ tone: 'warn', text: 'More than one "!": Alex writes calm, plain replies.' });
+  if ((t.match(/!/g) ?? []).length >= 2) out.push({ tone: 'warn', text: 'More than one "!": our replies are calm and plain.' });
   return out;
 }

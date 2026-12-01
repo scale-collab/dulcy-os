@@ -56,7 +56,7 @@ export function dealFor(o: {
   };
   if (o.sheetLines?.length) return make(o.sheetLines, 'Dulcy Media P/L sheet');
   if (known) return make(known.lines, known.source);
-  if ((o.airtableFee ?? 0) > 0 || (o.airtableRate ?? 0) > 0) return make([{ label: 'Monthly', monthly: o.airtableFee ?? 0, perCall: o.airtableRate ?? 0 }], 'Airtable (Monthly Fee, Billing Rate)');
+  if ((o.airtableFee ?? 0) > 0 || (o.airtableRate ?? 0) > 0) return make([{ label: 'Monthly', monthly: o.airtableFee ?? 0, perCall: o.airtableRate ?? 0 }], 'client record (Monthly Fee, Billing Rate)');
   return make([], 'UNKNOWN');
 }
 
@@ -82,7 +82,7 @@ export function ltvOf(deal: Deal, months: number | null, meetings: number | null
     return { value: Math.round(fromRetainer + fromCalls), source: 'deal', note: `${parts}${recorded ? `; Xero has $${Math.round(recorded).toLocaleString('en-US')} recorded` : ''}` };
   }
   const best = Math.max(recorded ?? 0, airtableEstimate ?? 0);
-  return best > 0 ? { value: Math.round(best), source: 'recorded', note: recorded ? 'Xero recorded revenue' : 'Airtable estimate' } : { value: null, source: null, note: 'UNKNOWN' };
+  return best > 0 ? { value: Math.round(best), source: 'recorded', note: recorded ? 'Xero recorded revenue' : 'client record estimate' } : { value: null, source: null, note: 'UNKNOWN' };
 }
 
 // ---------- Periods ----------

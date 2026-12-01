@@ -90,10 +90,10 @@ const LEGEND: { kind: TagKind; title: string; line: string; tags: [string, strin
   { kind: 'you', title: 'Amber = needs you', line: 'Do something before it can go.', tags: [
     ['Waiting 2 h', 'The prospect wrote over 1 hour ago. Answer it now (we answer within 1 hour).'],
     ['Draft has link (not 2 times)', "Echo's draft sends a calendar link instead of two specific times. Put two times in, or tap Rewrite → Offer two times."],
-    ['Draft needs a fact', 'Echo left a gap it could not fill (for example a price). Fill it in, or ask Alex.'],
+    ['Draft needs a fact', 'Echo left a gap it could not fill (for example a price). Fill it in, or ask the owner.'],
     ['Not sent: send failed', 'The draft was not sent: the last try to send it failed. Check it and press Send again.'],
     ["Echo couldn't draft", 'Echo tried 3 times and stopped. Write the answer yourself in EmailBison.'],
-    ['Client unknown', 'The reply matched no client. Answer it if you can and tell Alex which client it is.'],
+    ['Client unknown', 'The reply matched no client. Answer it if you can and tell the owner which client it is.'],
   ] },
   { kind: 'wait', title: 'Blue = waiting', line: 'Time is passing, or something is working on it.', tags: [
     ['Waiting 25 min', 'Time since the prospect\'s last message (under 1 hour).'],
@@ -103,7 +103,7 @@ const LEGEND: { kind: TagKind; title: string; line: string; tags: [string, strin
   { kind: 'good', title: 'Green = good news', line: 'A meeting is booked, or Send will book it.', tags: [
     ['Send books Wed 5:00 PM', 'They agreed a time: Send books it on the client\'s calendar.'],
   ] },
-  { kind: 'info', title: 'Grey = kind of reply', line: 'The same five classifications as the Airtable reply controls. Nothing to do because of it.', tags: [
+  { kind: 'info', title: 'Grey = kind of reply', line: 'The same five classifications as the reply controls. Nothing to do because of it.', tags: [
     ['Interested replies', 'Interested, a question, or a price / process concern.'],
     ['Meeting requests', 'They ask for a call or agreed a time.'],
     ['Follow-up later', 'Out of office, or check back later.'],
@@ -267,7 +267,7 @@ export function DetailsCard({ t }: { t: InboxThread }) {
     <Card className="p-4 sm:p-5">
       <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><Icon name="list" size={16} className="text-muted" />Details</h2>
       <dl className="divide-y divide-line">
-        <Row label="Client">{r.client}{!r.clientActive && <span className="text-muted"> (not active)</span>}{r.home === 'no-client' && <span className="text-warn"> · no client matched: tell Alex where it belongs</span>}</Row>
+        <Row label="Client">{r.client}{!r.clientActive && <span className="text-muted"> (not active)</span>}{r.home === 'no-client' && <span className="text-warn"> · no client matched: tell the owner where it belongs</span>}</Row>
         <Row label="From our inbox">{t.ourInbox ? <>{t.ourInbox.name && t.ourInbox.name !== t.ourInbox.email ? `${t.ourInbox.name} · ` : ''}{t.ourInbox.email}</> : <span className="text-muted">Not in the saved history</span>}</Row>
         <Row label="Campaign">{t.campaign || <span className="text-warn">No campaign (needs a home)</span>}</Row>
         <Row label="Prospect">{r.prospect}{r.email && <span className="text-muted"> · {r.email}</span>}</Row>

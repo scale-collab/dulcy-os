@@ -78,7 +78,7 @@ export function RampCard({ limits, onApplied }: { limits: LimitsB3; onApplied: (
             <div className="mt-0.5 text-sm text-fg-2">{p.why}</div>
             <details className="mt-1 text-xs text-muted"><summary className="min-h-8 cursor-pointer">Which inboxes</summary><div className="break-all">{p.emails.join(', ')}</div></details>
             {limits.canEdit && open !== p.key && <Button tone="accent" onClick={() => setOpen(p.key)} className="mt-2 min-h-10 px-3 text-sm">Apply {p.to.cold}/{p.to.warmup}</Button>}
-            {!limits.canEdit && <p className="mt-1 text-xs text-muted">Alex applies it.</p>}
+            {!limits.canEdit && <p className="mt-1 text-xs text-muted">The owner applies it.</p>}
             {open === p.key && <div className="mt-2"><LimitEditor label={`${p.client} → ${p.to.cold}/${p.to.warmup}`} accounts={p.accounts} cold={p.to.cold} warmup={p.to.warmup} live={limits.live} rampKey={p.key} onDone={() => { setOpen(null); onApplied(); }} onCancel={() => setOpen(null)} /></div>}
           </li>
         ))}
@@ -102,7 +102,7 @@ export function LimitHistory({ limits }: { limits: LimitsB3 }) {
           </li>
         ))}
       </ul>
-      {!limits.live && <p className="mt-2 text-xs text-muted">Limit changes are dry runs until Alex adds <code>inbox.limits</code> to LIVE_STAGES on the server.</p>}
+      {!limits.live && <p className="mt-2 text-xs text-muted">Limit changes are dry runs until the owner adds <code>inbox.limits</code> to LIVE_STAGES on the server.</p>}
     </details>
   );
 }

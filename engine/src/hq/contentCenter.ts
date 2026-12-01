@@ -164,7 +164,7 @@ export async function saveContentSettings(d: CcDeps, body: Record<string, unknow
   await log(d.db, d.by, 'settings_save', rid['Alex Woung'], 'Content Automation Settings',
     CHANNELS.flatMap((ch) => keys.filter((k) => settings[ch][k] !== next[ch][k]).map((k) => ({ field: `${ch} · ${k}`, from: settings[ch][k], to: next[ch][k] }))));
   _resetContentCache();
-  return { status: 200, message: 'Settings saved to Airtable; Sienna and n8n use them from now on.' };
+  return { status: 200, message: 'Settings saved; Sienna and n8n use them from now on.' };
 }
 
 // ---------- + Add content idea ----------
@@ -265,7 +265,7 @@ export async function deleteItem(d: CcDeps, id: string, body: Record<string, unk
   await d.at.remove(CONTENT, id);
   await log(d.db, d.by, 'delete', id, r.title, [{ field: 'Record', from: [r.title, r.channel, r.decision, r.recording && `record ${r.recording}`, r.publish && `publish ${r.publish}`, r.youtubeUrl].filter(Boolean).join(' · '), to: 'deleted' }]);
   _resetContentCache();
-  return { status: 200, message: `${r.title} was deleted from Airtable. External videos, clips and published posts were not deleted.` };
+  return { status: 200, message: `${r.title} was deleted. External videos, clips and published posts were not deleted.` };
 }
 
 // ---------- the video page: everything the Content Center's panel shows ----------

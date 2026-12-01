@@ -138,7 +138,7 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
             <Select label="Who answers" help="Who writes back to this client's prospects." value={v.handoff} options={d.options.handoff} names={HANDOFF} set={(s) => set('handoff', s)} ro={ro} />
           </Section>
 
-          <Section id="reply-controls" title="Reply controls" help="Alex's five classifications. Auto-send goes out by itself. Draft waits for Josh or Alex. Skip gets no reply. Unsubscribe and hostile replies always stop.">
+          <Section id="reply-controls" title="Reply controls" help="The five reply classifications. Auto-send goes out by itself. Draft waits for a team member to send it. Skip gets no reply. Unsubscribe and hostile replies always stop.">
             <ClassControls classes={d.classes ?? []} types={d.options.replyTypes} value={x.categories} set={(c) => setExtra('categories', c)} ro={ro} />
             <div className="grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
               <Num label="Auto-send only when Echo is this sure (%)" help="Under this, an auto-send reply waits for an OK." value={v.minConfidence} min={0} max={100} step={1} set={(n) => set('minConfidence', n)} ro={ro} note={checks.filter((c) => c.setting === 'Minimum confidence')} />
@@ -150,7 +150,7 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
             <Toggle label="Notify the inbox manager about urgent call requests" help="One alert per verified urgent request." on={x.sameDay.sameDayAlerts} set={(b) => setIn('sameDay', { sameDayAlerts: b })} ro={ro} />
             <div className="grid gap-3 sm:grid-cols-2">
               <Text label="Default owner" help={fx?.alertOwnerResolved ? `Resolved owner: ${fx.alertOwnerResolved}.` : 'No verified person is linked to this label: alerts go to the channel without a mention.'} value={x.sameDay.alertOwner} max={120} set={(s) => setIn('sameDay', { alertOwner: s })} ro={ro} />
-              <Fixed label="Round robin" on={!!fx?.roundRobin} why="Not connected (set in Airtable only)." />
+              <Fixed label="Round robin" on={!!fx?.roundRobin} why="Not connected (not set from HQ)." />
             </div>
           </Section>
 
@@ -171,7 +171,7 @@ function ReplierForm({ d, reload }: { d: ReplierDetail; reload: () => void }) {
               <Select label="Language" value={x.objective.language} options={[...new Set([...(o?.language ?? ['English']), x.objective.language])]} set={(s) => setIn('objective', { language: s })} ro={ro} />
             </div>
             {x.objective.goal === 'Other' && <Area label="Define the custom objective" help="For example: signup, free trial, application, assessment." value={x.objective.customGoal} max={2000} set={(s) => setIn('objective', { customGoal: s })} ro={ro} />}
-            {fx && <Fixed label="Google Sheet stop-response list" on={fx.dnc.enabled} why={`Not connected in HQ (Airtable DNC and unsubscribes still apply)${fx.dnc.source ? `: ${fx.dnc.source}` : ''}.`} />}
+            {fx && <Fixed label="Google Sheet stop-response list" on={fx.dnc.enabled} why={`Not connected in HQ (the do-not-contact list and unsubscribes still apply)${fx.dnc.source ? `: ${fx.dnc.source}` : ''}.`} />}
           </Section>
 
           <CalendarGroup d={d} v={v} set={(s) => set('calendarLink', s)} ro={ro} note={checks.filter((c) => c.setting === 'Booking link')}>
@@ -393,7 +393,7 @@ function CopyControls({ c, set, ro, types, newDelegated }: { c: ReplierExtras['c
       <div className="grid gap-2 sm:grid-cols-2">
         <Toggle label="Respond to delegated emails" help="When a prospect points to someone else." on={c.delegatedEnabled} set={(b) => set({ delegatedEnabled: b })} ro={ro} />
         <Toggle label="Do not delegate out-of-office replies" on={c.disableDelegatedOOO} set={(b) => set({ disableDelegatedOOO: b })} ro={ro} />
-        <Fixed label="New email to a referred contact" on={newDelegated} why="Always needs a person (set in Airtable only)." />
+        <Fixed label="New email to a referred contact" on={newDelegated} why="Always needs a person (not set from HQ)." />
       </div>
     </div>
   );
@@ -405,7 +405,7 @@ function OnboardingSource({ k }: { k?: OnboardingKnowledge }) {
   return (
     <div className="rounded-xl bg-sunken px-3.5 py-3" data-testid="onboarding-source">
       <Label>From the onboarding form (read only)</Label>
-      {!k.found ? <p className="mt-1 text-sm text-muted">No onboarding form is linked to this client's workspace in Airtable, so Echo has only the instructions above.</p> : (
+      {!k.found ? <p className="mt-1 text-sm text-muted">No onboarding form is linked to this client's workspace, so Echo has only the instructions above.</p> : (
         <details className="mt-1">
           <summary className="cursor-pointer text-sm text-fg-2">Echo reads these answers with every draft ({k.sections.reduce((a, s) => a + s.rows.length, 0)} answers). Pricing is left out. Show them</summary>
           <div className="mt-2 space-y-3">
@@ -531,7 +531,7 @@ function History({ d }: { d: ReplierDetail }) {
             </li>
           ))}
         </ul>
-      ) : <p className="mt-1 text-sm text-muted">No changes from HQ yet.{d.lastUpdated ? ` Last updated in Airtable ${timeAgo(d.lastUpdated)}.` : ''}</p>}
+      ) : <p className="mt-1 text-sm text-muted">No changes from HQ yet.{d.lastUpdated ? ` Last updated outside HQ ${timeAgo(d.lastUpdated)}.` : ''}</p>}
     </div>
   );
 }
@@ -550,7 +550,7 @@ function CalendarGroup({ d, v, set, ro, note, children }: { d: ReplierDetail; v:
     try { setLink(await api<{ url: string; expiresAt: string; email: string }>(`/clients/${encodeURIComponent(d.client.id)}/calendar-invite`, { body: { provider, email } })); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  const mail = link ? `mailto:${encodeURIComponent(link.email)}?subject=${encodeURIComponent('Connect your calendar')}&body=${encodeURIComponent(`Hi,\n\nConnect your calendar so we can offer your prospects two real times: ${link.url}\n\nIt reads your free times and books only the meetings your prospects agree to; it never changes other events. The link works once and expires ${new Date(link.expiresAt).toLocaleDateString()}.\n\nAlex`)}` : '';
+  const mail = link ? `mailto:${encodeURIComponent(link.email)}?subject=${encodeURIComponent('Connect your calendar')}&body=${encodeURIComponent(`Hi,\n\nConnect your calendar so we can offer your prospects two real times: ${link.url}\n\nIt reads your free times and books only the meetings your prospects agree to; it never changes other events. The link works once and expires ${new Date(link.expiresAt).toLocaleDateString()}.`)}` : '';
   return (
     <Section id="calendar" title="Calendar" help="How prospects book a call: two real times from the client's calendar, else the booking link.">
       {c && (
@@ -564,7 +564,7 @@ function CalendarGroup({ d, v, set, ro, note, children }: { d: ReplierDetail; v:
       <Text label="Booking link" help="Used when no open time can be read from the calendar, or they ask for a link." value={v.calendarLink} max={500} type="url" set={set} ro={ro} note={note} />
       <div className="rounded-xl border border-line bg-sunken p-3.5">
         <Label>Connect the client's calendar</Label>
-        {!d.invite.ready && d.invite.why === 'Only the owner can ask for a calendar link' && <p className="mt-1 text-xs text-muted">Alex sends the connect link.</p>}
+        {!d.invite.ready && d.invite.why === 'Only the owner can ask for a calendar link' && <p className="mt-1 text-xs text-muted">The owner sends the connect link.</p>}
         <div className="mt-2 grid gap-2 sm:grid-cols-[auto_1fr]">
           <select aria-label="Calendar provider" value={provider} onChange={(e) => setProvider(e.target.value as CalendarProvider)} disabled={!d.invite.ready}
             className="min-h-11 rounded-xl border border-line bg-surface px-3 text-[15px] text-fg disabled:opacity-60">
@@ -588,7 +588,7 @@ function CalendarGroup({ d, v, set, ro, note, children }: { d: ReplierDetail; v:
           </div>
         )}
       </div>
-      {c && !connected && <p className="text-xs text-muted">Status from Airtable: {c.status}{c.jsonStatus ? ` (${c.jsonStatus})` : ''}.</p>}
+      {c && !connected && <p className="text-xs text-muted">Status on record: {c.status}{c.jsonStatus ? ` (${c.jsonStatus})` : ''}.</p>}
       {children}
     </Section>
   );

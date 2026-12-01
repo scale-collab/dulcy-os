@@ -250,7 +250,7 @@ test('payroll: one card on the due date; without the token it says what is missi
   const msg = (await db.query(`SELECT text, tools, kind FROM hq_chat_messages WHERE author='Ledger'`)).rows[0];
   assert.match(msg.text, /^Payroll is due today \(Mon, Nov 30\): \*\*\$200 to Joshua Soriano\*\* via Wise\./);
   assert.match(msg.text, /Can't pay from here yet: set WISE_API_TOKEN on the server \(`read -s`, never in chat\)/);
-  assert.match(msg.text, /mark "Submit Payroll" done in Airtable \(all 2 copies\)/);
+  assert.match(msg.text, /mark "Submit Payroll" done in the PM tasks \(all 2 copies\)/);
   assert.deepEqual(msg.tools.map((t: any) => [t.name, t.card]), [['payroll_wise', `send:${cards[0].id}`]]);
   assert.equal(fluffHits(msg.text).length, 0, 'no fluff');
   const id = Number(cards[0].id);
@@ -278,7 +278,7 @@ test('payroll: one card on the due date; without the token it says what is missi
   assert.equal((await sendView(db, id))!.result, 'paid: Wise transfer #T1');
   assert.deepEqual(at.writes.map((w) => [w.id, w.fields[TF.status]]), [['recT0000000000001', 'Done'], ['recT0000000000002', 'Done']], 'Ledger marks the PM task done');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_agent_writes WHERE agent='Ledger' AND action='pm_task_done'`)).rows[0].n, 2, 'logged');
-  assert.match(post[0], /^Paid: \$200 to Joshua Soriano via Wise \(transfer #T1, they get 11,500 PHP\)\.\n- Marked "Submit Payroll" done in Airtable \(2 copies\)\./);
+  assert.match(post[0], /^Paid: \$200 to Joshua Soriano via Wise \(transfer #T1, they get 11,500 PHP\)\.\n- Marked "Submit Payroll" done in the PM tasks \(2 copies\)\./);
   // Tapping again: never a second payment.
   const again = await sendDraft(db, PAYCFG(), id, 'Alex', {}, deps);
   assert.equal(again.status, 409);

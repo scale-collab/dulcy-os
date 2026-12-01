@@ -659,14 +659,14 @@ async function prepareClaimed(d: OnboardDeps, f: Facts, row: OnboardRow, key: st
  * signature; later clients only count up).
  */
 export async function proposeFormPasswordFix(d: Pick<OnboardDeps, 'at'>, client: string, now: Date): Promise<void> {
-  const r = await upsertIssues(d.at, [{ source: 'Engine', where: 'Airtable automation "Onboarding Form" (wflQouMYwOAwz5zPo)', title: 'Onboarding Form automation writes a predictable mailbox password',
+  const r = await upsertIssues(d.at, [{ source: 'Engine', where: 'Automation "Onboarding Form" (wflQouMYwOAwz5zPo)', title: 'Onboarding Form automation writes a predictable mailbox password',
     error: 'The "Onboarding Form" automation (script step wacutPz4UbtQn0AC3) sets Onboarding.ci_password from the company name plus a fixed suffix on every form submit. RULES 2026-11-29 (5): one random strong password per client.',
     details: { latestClient: client, note: 'Atlas now overwrites ci_password with a random password before it asks for the quote. The value is never read or shown.' }, key: 'onboard-password-proposal', at: now.toISOString() }]);
   if (r.openedIds[0]) {
     await d.at.update(ISSUES, r.openedIds[0], {
       [IF.why]: 'A predictable mailbox password lets anyone who knows the company name guess all 100-400 inbox logins of a client.',
-      [IF.fix]: 'Proposed patch (Airtable automation "Onboarding Form" wflQouMYwOAwz5zPo, script step wacutPz4UbtQn0AC3, field ci_password fldVSYmIVrxbJrEIo): replace the line that builds `password` from `companyName` with a random strong password, e.g. `const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%*-_+"; let password = ""; for (let i = 0; i < 20; i++) password += chars[Math.floor(Math.random() * chars.length)];` and only write ci_password when it is empty (so a top-up purchase keeps the client\'s one password). Until then Atlas overwrites it per new client (engine atlas.onboard_prepare). Alex makes the change in Airtable (Automations → Onboarding Form → step 2).',
-      [IF.rollback]: 'Put the old script line back (Airtable automation history).',
+      [IF.fix]: 'Proposed patch (automation "Onboarding Form" wflQouMYwOAwz5zPo, script step wacutPz4UbtQn0AC3, field ci_password fldVSYmIVrxbJrEIo): replace the line that builds `password` from `companyName` with a random strong password, e.g. `const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%*-_+"; let password = ""; for (let i = 0; i < 20; i++) password += chars[Math.floor(Math.random() * chars.length)];` and only write ci_password when it is empty (so a top-up purchase keeps the client\'s one password). Until then Atlas overwrites it per new client (engine atlas.onboard_prepare). Alex makes the change in Airtable (Automations → Onboarding Form → step 2).',
+      [IF.rollback]: 'Put the old script line back (the automation history).',
     });
   }
 }
@@ -707,7 +707,7 @@ export async function onboardSweep(d: OnboardDeps, input: { wsRec?: string; star
   const results: PrepareResult[] = [];
   for (const g of todo.slice(0, 20)) results.push(await prepareClient(d, g, ws, { startedBy: input.startedBy }));
   const line = results.map((r) => `${r.client}: ${r.step}/${r.total}${r.card !== 'none' && r.card !== 'unchanged' ? `, card ${r.card}` : ''}${r.actions.length ? ` (${r.actions.join('; ')})` : ''}`).join(' · ');
-  return { message: results.length ? `${results.length} onboarding${results.length === 1 ? '' : 's'}: ${line}${d.dryRun ? ' (dry run: nothing written to Airtable)' : ''}` : 'No new client to onboard', results };
+  return { message: results.length ? `${results.length} onboarding${results.length === 1 ? '' : 's'}: ${line}${d.dryRun ? ' (dry run: nothing written to the records)' : ''}` : 'No new client to onboard', results };
 }
 
 export const onboardPrepareStage: Stage = async (ctx) => {

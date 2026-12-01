@@ -106,7 +106,7 @@ export function ClosePipeline({ fallback }: { fallback: ReactNode }) {
                 ))}
               </ol>
             </Card>
-            <p className="text-xs text-muted">Steps in {f.order === 'close' ? "Close's own pipeline order" : 'the order Alex listed (Close pipelines could not be read)'}. A deal that skipped a step still counts as reaching it. Close rate = won of all opportunities booked in the period ({pct(f.decidedRate)} of those decided). Days = average from the step before. "This period" and "Previous period" are the dates in the picker above.</p>
+            <p className="text-xs text-muted">Steps in {f.order === 'close' ? "Close's own pipeline order" : 'the order the owner set (Close pipelines could not be read)'}. A deal that skipped a step still counts as reaching it. Close rate = won of all opportunities booked in the period ({pct(f.decidedRate)} of those decided). Days = average from the step before. "This period" and "Previous period" are the dates in the picker above.</p>
           </>
         );
       }}</Frame>

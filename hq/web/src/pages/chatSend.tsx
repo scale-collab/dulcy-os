@@ -82,7 +82,7 @@ export function SendCard({ id }: { id: number }) {
           <>
             {!slack && <div className="text-[15px] font-semibold text-fg">{v.email.subject}</div>}
             <div className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-2">{v.email.body}</div>
-            <div className="mt-2 text-xs text-muted">{v.status === 'failed' ? `Not ${slack ? 'posted' : 'sent'}: ${v.result}` : `${v.status === 'sent' ? (slack ? 'Posted' : 'Sent') : 'Cancelled'} by ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}`}</div>
+            <div className="mt-2 text-xs text-muted">{v.status === 'failed' ? `Not ${slack ? 'posted' : 'sent'}: ${v.result}` : `${v.status === 'sent' ? (slack ? 'Posted' : 'Sent') : 'Cancelled'} by ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}`}</div>
           </>
         )}
         {error && <p role="alert" className="mt-2 text-sm font-medium text-bad">{error}</p>}
@@ -139,7 +139,7 @@ function SlackPostCard({ v, body, setBody, busy, error, act }: { v: SendView; bo
       </ul>
       <div className="px-4 py-2 text-xs text-muted">
         {p.excluded?.length ? <div>Left out: {p.excluded.join(', ')}</div> : null}
-        {!open && <div>{v.status === 'cancelled' ? `Cancelled by ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}` : `${v.result}${v.decidedAt ? ` · ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}` : ''}`}</div>}
+        {!open && <div>{v.status === 'cancelled' ? `Cancelled by ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}` : `${v.result}${v.decidedAt ? ` · ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}` : ''}`}</div>}
         {error && <p role="alert" className="mt-1 text-sm font-medium text-bad">{error}</p>}
       </div>
       {open && (
@@ -178,7 +178,7 @@ function PayrollCard({ v, busy, error, act }: { v: SendView; busy: boolean; erro
       <div className="px-4 py-3 text-sm">
         {open && missing.length > 0 && <p className="font-medium text-bad">Can't pay yet: set {missing.join(' and ')} on the server (read -s, never in chat).</p>}
         {open && v.result && <p className="mt-1 text-muted">{v.result}</p>}
-        {!open && <p className="text-muted">{v.status === 'sent' ? `${v.result} · ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}` : v.status === 'failed' ? v.result : v.status === 'cancelled' ? `Cancelled by ${v.decidedBy ?? 'Alex'} ${timeAgo(v.decidedAt)}` : 'Paying through Wise…'}</p>}
+        {!open && <p className="text-muted">{v.status === 'sent' ? `${v.result} · ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}` : v.status === 'failed' ? v.result : v.status === 'cancelled' ? `Cancelled by ${v.decidedBy ?? 'the owner'} ${timeAgo(v.decidedAt)}` : 'Paying through Wise…'}</p>}
         {error && <p role="alert" className="mt-2 font-medium text-bad">{error}</p>}
       </div>
       {open && (

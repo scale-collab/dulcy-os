@@ -310,7 +310,7 @@ const dayLabel = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateStrin
 /** Ledger's heads-up text. Pure. */
 export function headsUpText(name: string, due: string, step: HeadsUpStep, copies: number, today: string): string {
   const when = step === 'due' ? `is due today (${dayLabel(due)})` : due === addDays(today, 1) ? `is due tomorrow (${dayLabel(due)})` : `is due in 2 days (${dayLabel(due)})`;
-  const dup = copies > 1 ? ` It is in Airtable ${copies} times; tick one done and the others too.` : '';
+  const dup = copies > 1 ? ` It is in the PM tasks ${copies} times; tick one done and the others too.` : '';
   // Payroll (2026-11-30): Ledger posts a Wise Pay card on the day; nothing is paid before Alex's tap.
   const tail = /\bpayroll\b/i.test(name)
     ? 'On the day I put a Wise Pay card in this chat; nothing is paid before your tap. Already done? Tell me and I\'ll mark it done.'

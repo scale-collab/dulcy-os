@@ -218,9 +218,9 @@ const replyWs = (r: AirtableRecord): { rec: string; bison: string } => {
 /** The client's promised meetings KPI: the client's own field, then its onboarding answer, then the internal one. Pure. */
 export function kpiOf(group: AirtableRecord[]): { kpi: number | null; source: string } {
   const pick = (k: string) => group.map((w) => kpiNumber(w.fields[k])).find((x) => x !== null) ?? null;
-  const c = pick('Calls Booked KPI (Client)'); if (c) return { kpi: c, source: 'client KPI (Airtable)' };
+  const c = pick('Calls Booked KPI (Client)'); if (c) return { kpi: c, source: 'client KPI (client record)' };
   const o = pick('Calls Booked KPI (from Onboarding)'); if (o) return { kpi: o, source: 'onboarding form' };
-  const i = pick('Calls Booked KPI (Internal)'); if (i) return { kpi: i, source: 'internal KPI (Airtable)' };
+  const i = pick('Calls Booked KPI (Internal)'); if (i) return { kpi: i, source: 'internal KPI (client record)' };
   return { kpi: null, source: 'UNKNOWN' };
 }
 
@@ -283,7 +283,7 @@ export function buildAll(src: ClientsSource, canSeeMoney: boolean, now = new Dat
     });
     const paying = !internal && (/paying/i.test(airtableType) || deal.type !== 'unknown');
     const type = airtableType || (paying ? 'Paying Client' : '');
-    const typeSource = airtableType ? 'Airtable' : type ? `filled from the ${deal.source}` : 'UNKNOWN';
+    const typeSource = airtableType ? 'client record' : type ? `filled from the ${deal.source}` : 'UNKNOWN';
     const start = deal.startDate || startDate;
     const interested30 = r30?.interested ?? c.interested30;
     const base = { active, kpi, meetings30, interested30, sent30: r30 ? r30.sent : null, activeCampaigns: campaigns.length, startDate: start, maxMode, prevMeetings30 };
@@ -316,8 +316,8 @@ export function buildAll(src: ClientsSource, canSeeMoney: boolean, now = new Dat
     const book: BookClient | null = paying ? { key, name, active, start, end: active ? '' : deal.endDate, retainer: active ? deal.retainer : 0, ltv: ltv.value } : null;
     if (canSeeMoney && !internal) {
       const airtableFee = fees.reduce((a, b) => a + b, 0);
-      const feeNote = deal.source !== 'UNKNOWN' && !deal.source.startsWith('Airtable') && active && Math.round(airtableFee) !== Math.round(deal.retainer)
-        ? `Airtable Monthly Fee says ${airtableFee ? usd(airtableFee) : 'nothing'}; the deal is ${deal.retainer ? `${usd(deal.retainer)}/mo` : 'pay per call only'} (${deal.source}).` : '';
+      const feeNote = deal.source !== 'UNKNOWN' && !deal.source.startsWith('client record') && active && Math.round(airtableFee) !== Math.round(deal.retainer)
+        ? `The client record's Monthly Fee says ${airtableFee ? usd(airtableFee) : 'nothing'}; the deal is ${deal.retainer ? `${usd(deal.retainer)}/mo` : 'pay per call only'} (${deal.source}).` : '';
       const fin = opts.finance?.xero;
       const allNames = [name, ...group.map((x) => s(x.fields.Name))];
       const inv = fin ? fin.invoices.filter((i) => allNames.some((nm) => sameName(i.contact, nm))).map(({ amount, due, late }) => ({ amount, due, late })) : [];
@@ -326,7 +326,7 @@ export function buildAll(src: ClientsSource, canSeeMoney: boolean, now = new Dat
         fee: deal.type === 'unknown' ? null : deal.retainer, perCall: deal.perCall || null, dealType: deal.type, dealLines: deal.lines, dealSource: deal.source,
         ltv: ltv.value, ltvSource: ltv.source, ltvNote: ltv.note, recorded,
         receivables: fin ? (inv.length ? inv.reduce((a, i) => a + i.amount, 0) : null) : airtableOpen || null,
-        invoices: inv, invoicesSource: fin ? 'Xero open invoices' : airtableOpen ? 'Airtable (Xero sync): open invoices, coming up' : '',
+        invoices: inv, invoicesSource: fin ? 'Xero open invoices' : airtableOpen ? 'Xero sync: open invoices, coming up' : '',
         months, feeNote,
       };
     }
