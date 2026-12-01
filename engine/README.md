@@ -68,7 +68,7 @@ Builds one EmailBison campaign (one output: direct **or** generic) and **never l
 - Sequence: 1-4 steps, up to 10 variants per step, wait on the step before (default 2 days). Generic copy drops the "Hi {FIRST_NAME}," line and refuses any other {FIRST_NAME}. Every merge tag must have a column in the Final tab.
 - Schedule Mon-Fri, 08:xx-18:xx America/New_York (stable per campaign); settings as the old builder (can_unsubscribe false: Alex decision 2026-11-23).
 
-Keys: `EMAILBISON_KEY_<WORKSPACE>` in the server `.env` only. Live switch per stage: `LIVE_STAGES=campaign.build` keeps MillionVerifier in dry-run.
+Keys: `EMAILBISON_KEY_<WORKSPACE>` in the server `.env` only; a workspace's own key `EMAILBISON_KEY_WS<ID>` (from `cli.js bison-keys-sync`) is preferred and never switched. Live switch per stage: `LIVE_STAGES=campaign.build` keeps MillionVerifier in dry-run.
 
 Run on the server (dry-run shows the plan; live builds):
 ```bash

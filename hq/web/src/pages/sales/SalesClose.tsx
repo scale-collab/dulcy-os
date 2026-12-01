@@ -54,8 +54,8 @@ function Frame({ c, fallback, children }: { c: ReturnType<typeof useClose>; fall
   return (
     <div className="space-y-3">
       {c.error && !d ? <ErrorBox error={c.error} retry={c.load} /> : !d ? <PageSkeleton kind="list" />
-        : !d.connected ? off(<><span className="font-semibold text-fg">Close is not connected</span> (CLOSE_API_KEY on the server), so this is from HQ's Sales data (Airtable).</>)
-          : !d.ok ? off(<><span className="font-semibold text-fg">Close did not answer</span> ({d.error}), so this is from HQ's Sales data (Airtable).</>)
+        : !d.connected ? off(<><span className="font-semibold text-fg">Close is not connected</span> (CLOSE_API_KEY on the server), so this is from HQ's Sales data.</>)
+          : !d.ok ? off(<><span className="font-semibold text-fg">Close did not answer</span> ({d.error}), so this is from HQ's Sales data.</>)
             : <><PeriodPicker value={c.period} onChange={c.setPeriod} pick={d.period} />{children(d)}</>}
       {d?.ok && <p className="text-xs text-muted">From Close: opportunities booked {d.period.now.label.toLowerCase()} (this period) vs {d.period.prev.label.toLowerCase()} (previous period), read {timeAgo(d.readAt) || 'just now'} (kept 5 minutes).{d.truncated ? ' Only the first 1,000 were read.' : ''}</p>}
     </div>
@@ -106,7 +106,7 @@ export function ClosePipeline({ fallback }: { fallback: ReactNode }) {
                 ))}
               </ol>
             </Card>
-            <p className="text-xs text-muted">Steps in {f.order === 'close' ? "Close's own pipeline order" : 'the order Alex listed (Close pipelines could not be read)'}. A deal that skipped a step still counts as reaching it. Close rate = won of all opportunities booked in the period ({pct(f.decidedRate)} of those decided). Days = average from the step before. "This period" and "Previous period" are the dates in the picker above.</p>
+            <p className="text-xs text-muted">Steps in {f.order === 'close' ? "Close's own pipeline order" : 'the order the owner set (Close pipelines could not be read)'}. A deal that skipped a step still counts as reaching it. Close rate = won of all opportunities booked in the period ({pct(f.decidedRate)} of those decided). Days = average from the step before. "This period" and "Previous period" are the dates in the picker above.</p>
           </>
         );
       }}</Frame>

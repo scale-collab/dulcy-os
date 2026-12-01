@@ -26,7 +26,7 @@ export default function Login({ onIn }: { onIn: (u: User) => void }) {
   const go = (m: Mode) => { setMode(m); window.history.replaceState(null, '', `#/login${m === 'signup' ? '?mode=signup' : ''}`); };
 
   const heading = mode === 'signin' ? 'Sign in to Dulcy HQ' : mode === 'signup' ? 'Ask for a login' : 'Request sent';
-  const sub = mode === 'signin' ? 'Decisions, to-dos and the team, in one place.' : mode === 'signup' ? 'Alex approves every new login.' : 'You can sign in once Alex approves it.';
+  const sub = mode === 'signin' ? 'Decisions, to-dos and the team, in one place.' : mode === 'signup' ? 'The owner approves every new login.' : 'You can sign in once the owner approves it.';
   return (
     <div className="flex min-h-dvh items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm anim-in">
@@ -41,7 +41,7 @@ export default function Login({ onIn }: { onIn: (u: User) => void }) {
           {mode === 'sent' && (
             <div role="status" className="flex flex-col items-center py-2 text-center">
               <span className="grid h-14 w-14 place-items-center rounded-full bg-accent-soft text-accent-ink"><Icon name="check" size={28} strokeWidth={2.4} /></span>
-              <p className="mt-4 text-[15px] font-medium text-fg">{notice || 'Request sent. Alex will approve it.'}</p>
+              <p className="mt-4 text-[15px] font-medium text-fg">{notice || 'Request sent. The owner will approve it.'}</p>
               <p className="mt-1 text-sm text-muted">There is nothing else to do for now.</p>
             </div>
           )}

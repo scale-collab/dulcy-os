@@ -1,6 +1,6 @@
-// Client notification settings (Alex 2026-11-30): per client, all on by default; the portal list hides what the
-// client switched off; HQ shows the same settings (owner changes, members read); n8n asks GET /hooks/client-prefs/<rec>
-// with the n8n hook secret. A fake Airtable (every field back, formulas ignored) and the real server.
+// Client notification settings (Alex 2026-11-30; per login and per channel since 2026-12-01): the portal list always shows
+// every type; each login picks Text / Email / Slack per type; HQ shows the client's Slack setting (owner changes, members
+// read); n8n asks GET /hooks/client-prefs/<rec> with the n8n hook secret; the engine emails the logins that chose Email. A fake Airtable (every field back, formulas ignored) and the real server.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -19,6 +19,7 @@ import { _resetPortalUsersCache } from '../src/hq/portalAccounts.js';
 import { NOTE, T } from '../src/hq/portalFields.js';
 import { CLIENT_API_ALLOW, portalHostMayCall } from '../src/hq/server.js';
 import { DEFAULT_PREFS, noteKeyOf, normalizePrefs, parsePrefsChange } from '../src/hq/clientNotifyPrefs.js';
+import { deliverClientEmails, etSlot } from '../src/hq/portalNotify.js';
 import { _resetHookLookups } from '../src/instant/secrets.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -117,7 +118,7 @@ after(async () => { if (!skip) { server.close(); await db.end(); } fs.rmSync(web
 beforeEach(async () => {
   seed(); updates = []; fieldExists = true; _resetPortalCache(); _resetClientsCache(); _resetInboxCache(); _resetPortalUsersCache(); _resetHookLookups();
   if (skip) return;
-  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_portal_writes, client_notify_prefs RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_portal_writes, client_notify_prefs, client_user_notify_prefs, client_note_sends RESTART IDENTITY CASCADE');
   await upsertUser(db, 'alex@dulcy.io', 'owner', PW, 'Alex');
   owner = await login('alex@dulcy.io', PW);
 });
@@ -145,72 +146,62 @@ test('types: all on by default; Airtable Types map to the five settings; System 
   assert.ok(portalHostMayCall('/hq/api/portal/notify-prefs'));
 });
 
-// ---------- portal ----------
-test('portal: all on by default; a change is saved per client, every login of that client sees it, other clients are untouched', { skip }, async () => {
+// ---------- portal (2026-12-01: per login, where each type goes: Text · Email · Slack; the portal always) ----------
+const chOf = (b: any) => Object.fromEntries(b.types.map((t: any) => [t.key, t.channels]));
+const ALL_SLACK = Object.fromEntries(Object.keys(DEFAULT_PREFS).map((k) => [k, { sms: false, email: false, slack: true }]));
+
+test('portal: per login; defaults Slack on (the client setting), Email and Text off; Text "not set up yet" without Twilio; another login is untouched', { skip }, async () => {
   const pat = await clientCookie('pat@twentywest.com', A1);
   const gina = await clientCookie('gina@twentywest.com', A2);
   const ben = await clientCookie('ben@boltlegal.com', B1);
   let r = await call('GET', '/hq/api/portal/notify-prefs', { cookie: pat });
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(onOf(r.body), DEFAULT_PREFS);
+  assert.deepEqual(chOf(r.body), ALL_SLACK);
   assert.equal(r.body.saved, false);
   assert.equal(r.body.types.length, 8);
-  assert.ok(!/\brec[A-Za-z0-9]{14}\b/.test(r.text), 'no Airtable record ID');
-  // "Some only want booked meetings": everything else off.
-  r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: false, campaignReview: false, campaignStatus: false, summary: false } } });
+  assert.equal(r.body.email, 'pat@twentywest.com', 'emails go to the login\'s own address');
+  assert.deepEqual(r.body.channels.map((c: any) => [c.key, c.available]), [['sms', false], ['email', false], ['slack', false]], 'no SMTP, no Slack channel in this test');
+  assert.equal(r.body.channels[0].note, 'Text not set up yet', 'no Twilio values in this test');
+  assert.equal(r.body.mobile, '', 'no mobile number saved');
+  assert.ok(!/\brec[A-Za-z0-9]{14}\b/.test(r.text) && !/airtable/i.test(r.text), 'no record ID, no internal names');
+  r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: { slack: false, email: true }, meetings: { email: true } } } });
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(onOf(r.body), { ...DEFAULT_PREFS, interested: false, campaignReview: false, campaignStatus: false, summary: false });
-  assert.equal(r.body.airtable, undefined, 'the client is not shown internal sync details');
-  // The other login of the same client (its Internal record) sees the same; Bolt still has all on.
-  assert.deepEqual(onOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: gina })).body), { ...DEFAULT_PREFS, interested: false, campaignReview: false, campaignStatus: false, summary: false });
-  assert.deepEqual(onOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: ben })).body), DEFAULT_PREFS);
-  // One row for the client, keyed by its main record, holding both records.
-  const rows = (await db.query(`SELECT client_rec, recs, airtable_state FROM client_notify_prefs`)).rows;
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].client_rec, A1);
-  assert.deepEqual([...rows[0].recs].sort(), [A1, A2].sort());
-  assert.equal(rows[0].airtable_state, 'saved');
-  // Copied to Airtable as JSON on both Workspace IDs records of the client, never on Bolt's.
-  const written = updates.filter((u) => u.table === WORKSPACES);
-  assert.deepEqual(written.map((u) => u.id).sort(), [A1, A2].sort());
-  const json = JSON.parse(String(tables[WORKSPACES][A2][FIELD]));
-  assert.equal(json.meetings, true); assert.equal(json.interested, false); assert.ok(json.updatedAt);
-  assert.equal(tables[WORKSPACES][B1][FIELD], undefined);
-  // Logged without values.
-  const log = (await db.query(`SELECT action, fields FROM hq_portal_writes`)).rows;
-  assert.deepEqual(log.map((x) => x.action), ['notify_prefs']);
-  // Bad input is refused and changes nothing.
-  r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: ben, body: { prefs: { meetings: 'off' } } });
-  assert.equal(r.status, 400);
-  r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: ben, body: { prefs: { client: false } } });
-  assert.equal(r.status, 400);
-  assert.equal(Number((await db.query(`SELECT COUNT(*)::int AS n FROM client_notify_prefs`)).rows[0].n), 1);
+  assert.deepEqual(chOf(r.body).interested, { sms: false, email: true, slack: false });
+  assert.deepEqual(chOf(r.body).meetings, { sms: false, email: true, slack: true });
+  // Per login: the other login of the same client and the other client keep the defaults.
+  assert.deepEqual(chOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: gina })).body), ALL_SLACK);
+  assert.deepEqual(chOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: ben })).body), ALL_SLACK);
+  const row = (await db.query(`SELECT client_rec, recs FROM client_user_notify_prefs`)).rows;
+  assert.equal(row.length, 1);
+  assert.equal(row[0].client_rec, A1);
+  assert.deepEqual([...row[0].recs].sort(), [A1, A2].sort());
+  assert.deepEqual((await db.query(`SELECT action FROM hq_portal_writes`)).rows.map((x) => x.action), ['notify_channels']);
+  // Text cannot be turned on; bad input changes nothing.
+  for (const prefs of [{ meetings: { sms: true } }, { meetings: { email: 'yes' } }, { meetings: { fax: true } }, { client: { email: true } }, { meetings: true }]) {
+    r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: ben, body: { prefs } });
+    assert.equal(r.status, 400, JSON.stringify(prefs));
+  }
+  assert.equal(Number((await db.query(`SELECT COUNT(*)::int AS n FROM client_user_notify_prefs`)).rows[0].n), 1);
 });
 
-test('portal: the notification list and its "N new" badge hide the types the client switched off (System always shows)', { skip }, async () => {
+test('portal: every notification type is always in the list and its badge, whatever the channels', { skip }, async () => {
   const pat = await clientCookie('pat@twentywest.com', A1);
   const ben = await clientCookie('ben@boltlegal.com', B1);
-  let r = await call('GET', '/hq/api/portal/notifications', { cookie: pat });
+  await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: { slack: false }, campaignStatus: { slack: false } } } });
+  const r = await call('GET', '/hq/api/portal/notifications', { cookie: pat });
   assert.equal(r.status, 200, r.text);
-  assert.equal(r.body.items.length, 6, 'all on: everything of this client');
-  await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: false, campaignStatus: false } } });
-  r = await call('GET', '/hq/api/portal/notifications', { cookie: pat });
-  assert.deepEqual(titles(r.body).sort(), ['Feedback Form Reminder', 'Investment Failed', 'Meeting booked with Bo', 'New campaign ready for your review'].sort());
-  const s = await call('GET', '/hq/api/portal/session', { cookie: pat });
-  assert.equal(s.body.badges.unread, 4);
-  const h = await call('GET', '/hq/api/portal/home', { cookie: pat });
-  assert.equal(h.body.todo.unread, 4);
-  // "Only booked meetings": the meeting and its feedback reminder, plus System.
-  await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { campaignReview: false } } });
-  assert.deepEqual(titles((await call('GET', '/hq/api/portal/notifications', { cookie: pat })).body).sort(), ['Feedback Form Reminder', 'Investment Failed', 'Meeting booked with Bo']);
-  // Bolt is not affected.
+  assert.equal(r.body.items.length, 6, 'everything of this client');
+  assert.equal((await call('GET', '/hq/api/portal/session', { cookie: pat })).body.badges.unread, 6);
+  // Each item says what it opens (no lead or campaign rows here: the list it belongs to).
+  const lead = r.body.items.find((x: any) => x.kind === 'Lead');
+  assert.deepEqual(lead.open, { path: 'leads', label: 'View leads' });
+  assert.equal(r.body.items.find((x: any) => x.kind === 'System').open, null);
   assert.deepEqual(titles((await call('GET', '/hq/api/portal/notifications', { cookie: ben })).body), ['New Interested Lead - Bea']);
 });
 
-test('the Airtable field missing: the setting is still saved (Postgres), HQ says which field to create', { skip }, async () => {
+test('the Airtable field missing: the client setting is still saved (Postgres), HQ says which field to create', { skip }, async () => {
   fieldExists = false;
-  const pat = await clientCookie('pat@twentywest.com', A1);
-  const r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { summary: false } } });
+  const r = await call('POST', `/hq/api/clients/${A1}/notify-prefs`, { cookie: owner, body: { prefs: { summary: false } } });
   assert.equal(r.status, 200, r.text);
   assert.equal(onOf(r.body).summary, false);
   const h = await call('GET', `/hq/api/clients/${A1}/notify-prefs`, { cookie: owner });
@@ -219,32 +210,77 @@ test('the Airtable field missing: the setting is still saved (Postgres), HQ says
 });
 
 // ---------- HQ ----------
-test('HQ client page: owner and members read the same settings; only the owner changes them; clients cannot call it', { skip }, async () => {
+test('HQ client page: the client\'s Slack setting (owner changes, members read); a login that never chose follows it', { skip }, async () => {
   await upsertUser(db, 'josh@dulcy.io', 'member', PW, 'Josh');
   const josh = await login('josh@dulcy.io', PW);
   const pat = await clientCookie('pat@twentywest.com', A1);
-  await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: false } } });
-  // Any record of the client finds its settings (here the Internal one).
   let r = await call('GET', `/hq/api/clients/${A2}/notify-prefs`, { cookie: josh });
   assert.equal(r.status, 200, r.text);
-  assert.equal(onOf(r.body).interested, false);
+  assert.deepEqual(onOf(r.body), DEFAULT_PREFS);
   assert.equal(r.body.canChange, false);
-  assert.match(r.body.updatedBy, /pat \(portal\)/);
   r = await call('POST', `/hq/api/clients/${A1}/notify-prefs`, { cookie: josh, body: { prefs: { interested: true } } });
   assert.equal(r.status, 403);
-  r = await call('GET', `/hq/api/clients/${A1}/notify-prefs`, { cookie: owner });
-  assert.equal(r.body.canChange, true);
-  r = await call('POST', `/hq/api/clients/${A1}/notify-prefs`, { cookie: owner, body: { prefs: { interested: true, summary: false } } });
+  r = await call('POST', `/hq/api/clients/${A1}/notify-prefs`, { cookie: owner, body: { prefs: { summary: false } } });
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(onOf(r.body), { ...DEFAULT_PREFS, summary: false });
   assert.match(r.body.updatedBy, /Alex \(HQ\)/);
-  assert.deepEqual(onOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: pat })).body), { ...DEFAULT_PREFS, summary: false }, 'the client sees the owner\'s change');
-  // A client login cannot reach the HQ route, even for its own client.
+  assert.deepEqual(chOf((await call('GET', '/hq/api/portal/notify-prefs', { cookie: pat })).body).summary, { sms: false, email: false, slack: false }, 'the login follows the client setting until it chooses');
   r = await call('GET', `/hq/api/clients/${A1}/notify-prefs`, { cookie: pat });
   assert.equal(r.status, 403);
-  // Round 2: the owner on the portal route acts only as the Dulcy account (none in this data: 404), never as this client.
-  r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: owner, body: { prefs: { summary: true } } });
+  // The owner on the portal route acts only as the Dulcy account (none in this data: 404), never as this client.
+  r = await call('POST', '/hq/api/portal/notify-prefs', { cookie: owner, body: { prefs: { summary: { slack: true } } } });
   assert.equal(r.status, 404);
+});
+
+// ---------- email delivery ----------
+test('email: each new notification goes once to the logins of ITS client that chose Email for its type (never older rows)', { skip }, async () => {
+  const pat = await clientCookie('pat@twentywest.com', A1);
+  await clientCookie('gina@twentywest.com', A2);
+  const ben = await clientCookie('ben@boltlegal.com', B1);
+  const sent: { to: string; subject: string; text: string }[] = [];
+  const mail = async (m: { to: string; subject: string; text: string }) => { sent.push(m); };
+  const run = () => deliverClientEmails({ db, cfg: cfg(), at: at as any, mail: mail as any, now: new Date('2026-12-01T17:00:00Z') });
+  // Nobody chose Email: nothing is read or sent.
+  assert.deepEqual(await run(), { sent: 0, failed: 0 });
+  await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: { email: true }, meetings: { email: true } } } });
+  await call('POST', '/hq/api/portal/notify-prefs', { cookie: ben, body: { prefs: { campaignReview: { email: true } } } });
+  assert.deepEqual(await run(), { sent: 0, failed: 0 }, 'rows from before the login chose Email are not sent');
+  const soon = new Date(Date.now() + 5_000).toISOString();
+  tables[T.notifications][rec('NtLeadNew')] = { [NOTE.title]: 'New Interested Lead - Anne Brown (Email)', [NOTE.message]: 'Good news.', [NOTE.client]: [A1], [NOTE.type]: 'Lead', [NOTE.created]: soon };
+  tables[T.notifications][rec('NtTaskNew')] = { [NOTE.title]: 'Record a video', [NOTE.client]: [A1], [NOTE.type]: 'Task', [NOTE.created]: soon };
+  tables[T.notifications][rec('NtTwoNew')] = { [NOTE.title]: 'New Interested Lead - Two (Email)', [NOTE.client]: [A1, B1], [NOTE.type]: 'Lead', [NOTE.created]: soon };
+  tables[T.notifications][rec('NtBoltRev')] = { [NOTE.title]: 'New campaign ready for your review', [NOTE.client]: [B1], [NOTE.type]: 'Campaign', [NOTE.created]: soon };
+  _resetPortalCache();
+  assert.deepEqual(await run(), { sent: 2, failed: 0 });
+  assert.deepEqual(sent.map((m) => [m.to, m.subject]).sort(), [['ben@boltlegal.com', 'New campaign ready for your review'], ['pat@twentywest.com', 'New Interested Lead - Anne Brown (Email)']]);
+  const p = sent.find((m) => m.to === 'pat@twentywest.com')!;
+  assert.match(p.text, /Open it in your portal: https:\/\/portal\.test\.local\/#\/leads/);
+  assert.match(p.text, /chose Email for "Interested lead"/);
+  assert.ok(!/rec[A-Za-z0-9]{14}/.test(JSON.stringify(sent)), 'no record IDs in an email');
+  // Once only; a task (not chosen) and a row naming two clients are never sent.
+  assert.deepEqual(await run(), { sent: 0, failed: 0 });
+  // A failed send is tried again (at most 3 times), then left.
+  tables[T.notifications][rec('NtMeetNew')] = { [NOTE.title]: 'Meeting booked with Bo', [NOTE.client]: [A1], [NOTE.type]: 'Booked Meeting', [NOTE.created]: soon };
+  const failing = async () => { throw new Error('SMTP down'); };
+  const r1 = await deliverClientEmails({ db, cfg: cfg(), at: at as any, mail: failing as any });
+  assert.deepEqual(r1, { sent: 0, failed: 1 });
+  await deliverClientEmails({ db, cfg: cfg(), at: at as any, mail: failing as any });
+  await deliverClientEmails({ db, cfg: cfg(), at: at as any, mail: failing as any });
+  assert.deepEqual(await deliverClientEmails({ db, cfg: cfg(), at: at as any, mail: failing as any }), { sent: 0, failed: 0 }, 'three tries, then no more');
+});
+
+test('email: the daily summary at 9 AM / 3 PM Eastern, once per slot, only with something new', { skip }, async () => {
+  const pat = await clientCookie('pat@twentywest.com', A1);
+  await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { summary: { email: true } } } });
+  const sent: { to: string; subject: string }[] = [];
+  const mail = async (m: { to: string; subject: string }) => { sent.push(m); };
+  const at9 = new Date('2026-12-01T14:05:00Z'); // 9:05 AM EST
+  await deliverClientEmails({ db, cfg: cfg(), at: at as any, mail: mail as any, now: new Date('2026-12-01T16:05:00Z') });
+  assert.equal(sent.length, 0, '11 AM: no summary');
+  await deliverClientEmails({ db, cfg: cfg(), at: at as any, mail: mail as any, now: at9 });
+  await deliverClientEmails({ db, cfg: cfg(), at: at as any, mail: mail as any, now: at9 });
+  assert.deepEqual(sent.map((m) => [m.to, m.subject]), [['pat@twentywest.com', 'You have 6 new updates in your client portal']]);
+  assert.deepEqual(etSlot(at9), { day: '2026-12-01', hour: 9, minute: 5 });
 });
 
 // ---------- n8n hook ----------
@@ -267,15 +303,19 @@ test('n8n hook: GET /hooks/client-prefs/<rec> needs the n8n secret; answers the 
   assert.equal(r.status, 405);
 
   const pat = await clientCookie('pat@twentywest.com', A1);
-  await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: false, summary: false } } });
-  // Asked with the client's other record (as an n8n flow may hold it): the same answer.
+  await call('POST', '/hq/api/portal/notify-prefs', { cookie: pat, body: { prefs: { interested: { slack: false }, summary: { slack: false } } } });
+  // Asked with the client's other record (as an n8n flow may hold it): the same answer. Pat is the only login.
   r = await hook(`/hooks/client-prefs/${A2}`, N8N);
-  assert.deepEqual(r.body.prefs, { ...DEFAULT_PREFS, interested: false, summary: false });
-  assert.equal(r.body.saved, true);
-  assert.equal((await hook(`/hooks/client-prefs/${A1}?type=Lead`, N8N)).body.send, false, 'Airtable Type "Lead" = interested: off');
+  assert.deepEqual(r.body.prefs, DEFAULT_PREFS, 'the client setting is unchanged');
+  assert.equal(r.body.slack.interested, false);
+  assert.equal(r.body.slack.meetings, true);
+  assert.equal((await hook(`/hooks/client-prefs/${A1}?type=Lead`, N8N)).body.send, false, 'Airtable Type "Lead" = interested: nobody wants it in Slack');
   assert.equal((await hook(`/hooks/client-prefs/${A1}?type=Booked%20Meeting`, N8N)).body.send, true);
   assert.equal((await hook(`/hooks/client-prefs/${A1}?type=summary`, N8N)).body.send, false);
   assert.equal((await hook(`/hooks/client-prefs/${A1}?type=System`, N8N)).body.send, true, 'a type outside the settings is always sent');
+  // A second login that never chose follows the client setting (on): the shared channel gets it again.
+  await clientCookie('gina@twentywest.com', A2);
+  assert.equal((await hook(`/hooks/client-prefs/${A1}?type=Lead`, N8N)).body.send, true);
   // Another client is unaffected.
   assert.deepEqual((await hook(`/hooks/client-prefs/${B1}`, N8N)).body.prefs, DEFAULT_PREFS);
   // Not on the HQ or portal host.

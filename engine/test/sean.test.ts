@@ -136,7 +136,9 @@ test('reply → Send Reply decision; ask_alex → no action; skip → nothing; e
   assert.equal(emails.recA[RA.eventId], 'bison:recynyHPighsOPpjd:555');
   assert.equal(emails.recA[RA.seanReason], 'asked about fit');
   assert.equal(emails.recB[RA.seanInput], 'What price can we quote?');
-  assert.equal(emails.recC[RA.state], 'Skipped');
+  // Out of office (Alex 2026-12-01): no reply; one follow-up is scheduled for after they are back.
+  assert.equal(emails.recC[RA.state], 'Scheduled');
+  assert.equal(emails.recC[RA.followupType], 'Out of Office');
   assert.equal(emails.recC[RA.draft], '');
   // ... and in Slack: ✅ presses the same Approve.
   const ds = Object.values(decisions);
@@ -337,22 +339,28 @@ test('client set to Autopilot: the draft is approved for the engine sender (no �
   assert.equal(Object.values(decisions).filter((d) => d[DF.action] === 'Approve Reply').length, 1);
 });
 
-test('out of office: drafted only for a client that answers them; the return date is kept for the follow-up', { skip }, async () => {
+test('out of office: never answered (even when the client answered them before); one follow-up the day after the return date', { skip }, async () => {
+  // Alex 2026-12-01: "reply with nothing", no "no rush" note; the return date schedules ONE follow-up.
   emails.recO = thread({ [EF.leadStatus]: 'Out Of Office', [EF.latestReply]: 'I am out of office until Dec 3.' });
-  // Setting off (no reply types ticked): no Claude call, nothing drafted.
   const j = await run(cfg());
   assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
-  assert.equal(claudeCalls.length, 0);
-  assert.match(String(j.job.result?.message ?? JSON.stringify(j.job)), /not answered for that client/);
+  assert.equal(claudeCalls.length, 0, 'no model call');
+  assert.match(String(j.job.result?.message ?? JSON.stringify(j.job)), /out of office \/ check back later: no reply, one follow-up scheduled/);
+  assert.equal(emails.recO[RA.state], 'Scheduled');
+  assert.equal(emails.recO[RA.draft], '');
+  const p = JSON.parse(String(emails.recO[RA.policy]));
+  assert.match(p.followUpOn, /^\d{4}-12-0[4-7]$/, 'the day after Dec 3 (a weekend moves to Monday)');
+  assert.match(p.scheduledLabel, /\(back from OOO\)$/);
 
+  // Turned on in the old settings: still no reply.
   await db.query('TRUNCATE sean_drafts');
-  settings = [{ Enabled: true, 'Enabled Reply Types': ['Interested', 'Out of Office'], 'Calendar Link': 'https://calendly.com/client/intro', 'Calendar Settings JSON': '{}' }];
-  claudeAnswers = [{ action: 'reply', intent: 'Out of Office', reason: 'away until Dec 3', they_said: 'OOO', draft: 'Hi Jane, no rush. We will pick this up when you are back.', question_for_alex: '', confidence: 90, follow_up_on: '2026-12-03' }];
+  emails.recO = thread({ [EF.leadStatus]: 'Out Of Office', [EF.latestReply]: 'I am out of office until Dec 3.' });
+  settings = [{ Enabled: true, 'Enabled Reply Types': ['Interested', 'Out of Office'], 'OOO Mode': 'Auto Send', 'Calendar Link': 'https://calendly.com/client/intro', 'Calendar Settings JSON': '{}' }];
   const j2 = await run(cfg());
   assert.equal(j2.job.status, 'succeeded', j2.job.error ?? '');
-  assert.equal(claudeCalls.length, 1);
-  assert.equal(emails.recO[RA.state], 'Needs Approval');
-  assert.equal(JSON.parse(String(emails.recO[RA.policy])).followUpOn, '2026-12-03');
+  assert.equal(claudeCalls.length, 0);
+  assert.equal(emails.recO[RA.state], 'Scheduled');
+  assert.equal(emails.recO[RA.humanAction], 'None', 'nothing is sent');
 });
 
 test('Echo offers on-the-hour or half-hour times when a calendar returns 5-minute steps (Outlook)', () => {

@@ -92,7 +92,7 @@ export function LeadLists({ client, refresh }: { client: string; refresh: number
           {rows.length > limit && <button onClick={() => setLimit(limit + 100)} className="mt-2 min-h-11 w-full rounded-xl border border-line text-sm font-semibold text-fg-2 hover:bg-hover">Show {Math.min(100, rows.length - limit)} more</button>}
         </>
       )}
-      <p className="mt-4 text-xs text-muted">From Airtable (Lead Lists), read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Stages: {d.stages.join(' → ')}. Hidden and archived lists are left out.</p>
+      <p className="mt-4 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Stages: {d.stages.join(' → ')}. Hidden and archived lists are left out.</p>
     </div>
   );
 }

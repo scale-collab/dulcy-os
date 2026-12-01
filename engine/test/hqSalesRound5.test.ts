@@ -102,7 +102,7 @@ test('goals: this month from the n8n row, goals vs actuals with the pace line, n
   assert.deepEqual([act.callsBooked, act.dealsClosed, act.revenue, act.cash], [16, 2, 5500, 3000]);
   const v = goalsView(rows, novDeals(), TODAY, true);
   assert.equal(v.source.kind, 'airtable');
-  assert.equal(v.source.text, 'Set 11/1 by the n8n workflow "Airtable Monthly Goals Auto" from October\'s goals and results (+5%), confidence low.');
+  assert.equal(v.source.text, 'Set 11/1 by the n8n workflow "Monthly Goals Auto" from October\'s goals and results (+5%), confidence low.');
   assert.ok(!/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*day\b|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/.test(v.source.text), 'no weekday');
   assert.deepEqual(v.lines.map((l) => [l.key, l.text, l.status]), [
     ['calls', '16 of 15 (107%)', 'hit'], ['deals', '2 of 2 (100%)', 'hit'], ['revenue', '$5,500 of $6,000 (92%)', 'on_pace'], ['cash', '$3,000 of $4,000 (75%)', 'behind'],

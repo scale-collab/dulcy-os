@@ -358,8 +358,8 @@ test('Needs API: ?day=yesterday|today|tomorrow (default today), 400 otherwise; d
   assert.equal((await call('GET', '/hq/api/needs?day=someday', { cookie })).status, 400);
   const t = await call('GET', '/hq/api/needs', { cookie });
   assert.equal(t.body.day, 'today');
-  assert.deepEqual(t.body.items.map((i: any) => i.key), ['decisions', 'ask:2'], 'the ask due tomorrow is not on Today');
-  assert.equal(t.body.items[0].clientFacing, true);
+  // 2026-12-01: Echo's reply card is the Inbox line (the Inbox is empty here), not a decisions line.
+  assert.deepEqual(t.body.items.map((i: any) => i.key), ['ask:2'], 'the ask due tomorrow is not on Today');
   const y = await call('GET', '/hq/api/needs?day=yesterday', { cookie });
   assert.equal(y.body.date, new Date(Date.now() - 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }));
   assert.deepEqual(y.body.items.map((i: any) => i.key).sort(), ['handled:issue:recISSUE000000001', 'handled:pile:Replies', 'handled:tasks:Riley']);

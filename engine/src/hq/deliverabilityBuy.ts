@@ -136,7 +136,7 @@ export async function approvePurchaseRequest(at: HqAirtable, cfg: BuyCfg, id: st
   if (!val(f[DPR.quoteToday]) || !Number.isFinite(quote)) return { status: 409, body: { error: 'no quote on this request yet' } };
   if (total === null || !Number.isFinite(total) || Math.abs(quote - total) > 0.005) return { status: 409, body: { error: `the quote is now ${money(quote)}, not ${money(total ?? 0)}: look again before approving` } };
   await at.update(PURCHASES, id, { [DPR.approve]: true });
-  await logActivity(cfg, { event: `Purchase approved${who.agent === 'Atlas' ? ' (onboarding card)' : ' in HQ'}: ${name} (${money(quote)} today)`.slice(0, 250), type: 'Approved', agent: who.agent, details: `By ${who.by}. n8n places the Cheap Inboxes order in batches and adds the domains and inboxes to Airtable.` }, at);
+  await logActivity(cfg, { event: `Purchase approved${who.agent === 'Atlas' ? ' (onboarding card)' : ' in HQ'}: ${name} (${money(quote)} today)`.slice(0, 250), type: 'Approved', agent: who.agent, details: `By ${who.by}. n8n places the Cheap Inboxes order in batches and adds the domains and inboxes to the records.` }, at);
   _resetDelivCache();
   return { status: 200, body: { ok: true, id, status: 'Approved', summary: `Approved: ${money(quote)} today. n8n places the order.` } };
 }

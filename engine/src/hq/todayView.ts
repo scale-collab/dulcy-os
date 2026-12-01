@@ -16,7 +16,7 @@
 // Deploy needed is never cached: it is read from Postgres on every request (hq/deployNeeded.ts).
 import type { Db } from '../db/pool.js';
 import { publish, registerLiveCache } from '../instant/live.js';
-import { AGENT_NAMES, pilesFor } from './agents.js';
+import { AGENT_NAMES, pilesFor, type AgentName } from './agents.js';
 import { canTalkTo } from './chat.js';
 import { cachedPendingDecisions, groupByPile, type DecisionCard, type HqAirtable } from './decisions.js';
 import { manualIssues, loadNeeds, needCounts, rankNeeds, type NeedExtras, type NeedItem, type RileyIssue } from './needs.js';
@@ -27,6 +27,10 @@ import type { BisonStatsFn } from './clientProfit.js';
 import { pendingCount } from './users.js';
 import type { HqUser } from './auth.js';
 import { setPagesWarm } from './warm.js';
+import { cachedInbox, replyBrief } from './inbox.js';
+
+/** Josh's Today (2026-12-01): a member's team panel shows only the agents that work for him (Riley is systems). */
+export const MEMBER_TEAM: readonly AgentName[] = ['Ada', 'Echo'];
 
 export const TODAY_VIEW = {
   /** GET /today waits at most this long for the reads; the rest comes from the last copy or shows as pending. */
@@ -67,13 +71,13 @@ export interface TodayDeps {
 interface Settled<T> { ok: boolean; v?: T }
 interface Build {
   role: Role; started: number;
-  parts: { core?: Settled<Core>; decisions?: Settled<DecisionCard[]>; needsQuick?: Settled<NeedsOut>; needs?: Settled<NeedsOut>; campaigns?: Settled<unknown>; week?: Settled<unknown>; activity?: Settled<unknown> };
+  parts: { replyBrief?: Settled<Brief | null>; core?: Settled<Core>; decisions?: Settled<DecisionCard[]>; needsQuick?: Settled<NeedsOut>; needs?: Settled<NeedsOut>; campaigns?: Settled<unknown>; week?: Settled<unknown>; activity?: Settled<unknown> };
   core: Promise<Core>;
   done: Promise<TodayPayload>;
   blockErrors: string[];
 }
 interface Core { brief: Brief | null; team: unknown[]; reports: unknown[]; signups?: number }
-interface Brief { title: string; body: string; created: string; dryRun: boolean }
+interface Brief { title: string; body: string; created: string; dryRun: boolean; /** Who wrote it (a member's reply brief: Atlas); absent = Ada. */ agent?: string }
 interface NeedsOut { items: NeedItem[]; errors: string[] }
 export interface TodayPayload {
   signups?: number; brief: Brief | null; team: unknown[]; activity: unknown | null;
@@ -96,12 +100,12 @@ const settle = <T>(p: Promise<T>, put: (s: Settled<T>) => void): Promise<T> => {
 function startBuild(d: TodayDeps, role: Role): Build {
   const owner = role === 'owner';
   const user = { id: 0, email: '', name: '', role } as HqUser;
-  const visible = AGENT_NAMES.filter((a) => canTalkTo(user, a));
+  const visible = owner ? AGENT_NAMES.filter((a) => canTalkTo(user, a)) : AGENT_NAMES.filter((a) => MEMBER_TEAM.includes(a) && canTalkTo(user, a));
   const now = Date.now();
   const b = { role, started: now, parts: {} } as Build;
   const { db, at } = d;
   // Airtable first (the pacer is first come, first served): the small, important reads queue before the big ones.
-  const decisions = at ? cachedPendingDecisions(at) : Promise.reject(new Error('no Airtable'));
+  const decisions = at ? cachedPendingDecisions(at) : Promise.reject(new Error('no database connection'));
   const issues: Promise<RileyIssue[]> = owner && at ? manualIssues(at).catch(() => []) : Promise.resolve([]);
   settle(decisions, (s) => { b.parts.decisions = s; });
   decisions.catch(() => undefined);
@@ -119,34 +123,40 @@ function startBuild(d: TodayDeps, role: Role): Build {
       const t = String(j?.result?.text ?? '');
       if (t) { const [first, ...rest] = t.split('\n'); briefOut = { title: first.replace(/\*/g, ''), body: slackToMarkdown(rest.join('\n')), created: new Date(j.updated_at).toISOString(), dryRun: j.dry_run }; }
     }
+    // A member's brief is Atlas's brief about replies only (Alex 2026-12-01): its own part below, never Ada's.
+    if (!owner) briefOut = null;
     // The team check says whether each agent ran; decisions waiting are in the to-do line, not here.
     return { brief: briefOut, team: teamCheck(health, [], Date.now(), visible), reports: recent, ...(owner ? { signups: signups as number } : {}) };
   })();
   settle(core, (s) => { b.parts.core = s; });
+  // A member's brief: Atlas's about replies, from the Inbox's copy (its own part: a cold Emails read never holds Today up).
+  const memberBrief: Promise<Brief | null> = owner || !at ? Promise.resolve(null)
+    : cachedInbox(at).then((x) => ({ ...replyBrief(x.rows), created: x.readAt, dryRun: false })).catch(() => null);
+  if (!owner) settle(memberBrief, (s) => { b.parts.replyBrief = s; });
   b.core = core;
   const decided = decisions.catch(() => null);
   // The to-do twice: first without the slow founder items (sales calls, client health), then complete.
   const quick = (async (): Promise<NeedsOut> => {
     const cards = await decided;
-    const n = await loadNeeds(db, at, user, { decisions: cards ?? [], issues: await issues, extras: { deploy: d.extras.deploy }, pm: false });
-    return cards ? n : { ...n, errors: ['Decisions (Airtable)', ...n.errors] };
+    const n = await loadNeeds(db, at, user, { decisions: cards ?? [], issues: await issues, extras: { deploy: d.extras.deploy }, pm: false, inboxWaitMs: 0 });
+    return cards ? n : { ...n, errors: ['Decisions', ...n.errors] };
   })();
   settle(quick, (s) => { b.parts.needsQuick = s; });
   const full = (async (): Promise<NeedsOut> => {
     const cards = await decided;
     const n = await loadNeeds(db, at, user, { decisions: cards ?? [], issues: await issues, extras: d.extras });
-    return cards ? n : { ...n, errors: ['Decisions (Airtable)', ...n.errors] };
+    return cards ? n : { ...n, errors: ['Decisions', ...n.errors] };
   })();
   settle(full, (s) => { b.parts.needs = s; });
   const blockErrors: string[] = b.blockErrors = [];
-  const block = <T>(name: string, p: () => Promise<T>) => (at ? p() : Promise.reject(new Error('no Airtable'))).catch(() => { blockErrors.push(name); return null; });
-  const campaigns = block('Campaigns (Airtable)', () => todayCampaigns(at!, db, now));
-  const week = block('Replies and emails sent (Airtable)', () => todayWeek(at!, db, now, d.stats, TODAY_VIEW.sentWaitMs));
-  const activity = block('Activity Log (Airtable)', () => todayActivity(at!, visible, now));
+  const block = <T>(name: string, p: () => Promise<T>) => (at ? p() : Promise.reject(new Error('no database connection'))).catch(() => { blockErrors.push(name); return null; });
+  const campaigns = block('Campaigns', () => todayCampaigns(at!, db, now));
+  const week = block('Replies and emails sent', () => todayWeek(at!, db, now, d.stats, TODAY_VIEW.sentWaitMs));
+  const activity = block('Activity Log', () => todayActivity(at!, visible, now));
   settle(campaigns, (s) => { b.parts.campaigns = s; });
   settle(week, (s) => { b.parts.week = s; });
   settle(activity, (s) => { b.parts.activity = s; });
-  b.done = Promise.all([core, decided, full.catch(() => null), campaigns, week, activity]).then(() => assemble(b, null));
+  b.done = Promise.all([core, memberBrief, decided, full.catch(() => null), campaigns, week, activity]).then(() => assemble(b, null));
   return b;
 }
 
@@ -168,7 +178,8 @@ export function assemble(b: Build, last: TodayPayload | null): TodayPayload {
   const core = p.core?.ok ? p.core.v! : { brief: last?.brief ?? null, team: last?.team ?? [], reports: last?.reports ?? [], ...(owner ? { signups: last?.signups ?? 0 } : {}) };
   const cards = p.decisions ? (p.decisions.ok ? p.decisions.v! : []) : null;
   let decisions: Record<string, number>;
-  if (cards) { const piles = groupByPile(cards, owner); decisions = Object.fromEntries(pilesFor(owner).map((k) => [k, piles[k]?.length ?? 0])); }
+  // Replies are the Inbox line in Do now, not a Decisions pile (2026-12-01).
+  if (cards) { const piles = groupByPile(cards, owner); decisions = Object.fromEntries(pilesFor(owner).filter((k) => k !== 'Replies').map((k) => [k, piles[k]?.length ?? 0])); }
   else if (last) { decisions = last.decisions; stale = true; }
   else { decisions = {}; pending.push('decisions'); }
   // The to-do: complete if ready; else the last complete copy; else the quick one (without sales calls / client health).
@@ -192,7 +203,7 @@ export function assemble(b: Build, last: TodayPayload | null): TodayPayload {
   const activity = pick('activity', p.activity, () => last!.activity);
   return {
     ...(owner ? { signups: (core as Core).signups ?? 0 } : {}),
-    brief: core.brief, team: core.team, activity, decisions, needs, campaigns, week,
+    brief: owner ? core.brief : p.replyBrief?.ok ? p.replyBrief.v ?? null : last?.brief ?? null, team: core.team, activity, decisions, needs, campaigns, week,
     blockErrors: [...b.blockErrors], reports: core.reports,
     pending: [...new Set(pending)], asOf: new Date(b.started).toISOString(), ...(stale ? { stale: true } : {}),
   };

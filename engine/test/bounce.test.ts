@@ -7,7 +7,7 @@ import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { bounceAction, bounceRate } from '../src/campaign/bounce.js';
 import { scheduleTick } from '../src/scheduler.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -15,7 +15,7 @@ let db: Db;
 let bison: FakeBison;
 
 function cfg(over: Partial<Config> = {}): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, dryRun: true, liveStages: [], ...over };
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, dryRun: true, liveStages: [], ...over };
 }
 const c = (id: number, bounced: number, contacted: number, progress: number, status = 'active') => ({ id, name: `C${id}`, status, bounced, contacted, progress, leads: new Set<string>(), senders: [], steps: [] });
 async function run(conf: Config, dryRun: boolean) {

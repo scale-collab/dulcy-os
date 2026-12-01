@@ -20,12 +20,24 @@ export interface DraftState {
   base: string; edited: boolean; holes: string[];
   /** A new Echo version that arrived while the box was edited ('' = none). */
   incoming: string; takeIncoming: () => void; keepMine: () => void; reset: () => void;
+  /** CC / BCC typed for this one reply (Alex 2026-12-01), added to the client's own defaults. Comma separated. */
+  cc: string; setCc: (s: string) => void; bcc: string; setBcc: (s: string) => void;
 }
+/** The send body: the verdict, the edited text and this reply's CC / BCC (both views). */
+export function sendBody(s: DraftState): Record<string, unknown> {
+  const copies = { ...(s.cc.trim() ? { cc: s.cc } : {}), ...(s.bcc.trim() ? { bcc: s.bcc } : {}) };
+  return s.edited ? { verdict: 'edited', text: s.draft, ...copies } : { verdict: 'approve', ...copies };
+}
+const EMAIL = /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/;
+/** '' = fine, else what is wrong with a typed CC / BCC list. */
+export const copiesProblem = (x: string) => { const p = x.split(/[;,\s]+/).map((e) => e.trim()).filter(Boolean); return p.some((e) => !EMAIL.test(e)) ? 'Not a valid email address' : p.length > 5 ? 'At most 5 addresses' : ''; };
 
 export function useDraft(serverDraft: string): DraftState {
   const [draft, setDraft] = useState(serverDraft);
   const [base, setBase] = useState(serverDraft);
   const [incoming, setIncoming] = useState('');
+  const [cc, setCc] = useState('');
+  const [bcc, setBcc] = useState('');
   const latest = useRef({ draft, base }); latest.current = { draft, base };
   useEffect(() => {
     const { draft: d, base: b } = latest.current;
@@ -39,6 +51,7 @@ export function useDraft(serverDraft: string): DraftState {
     takeIncoming: () => { setBase(incoming); setDraft(incoming); setIncoming(''); },
     keepMine: () => { setBase(incoming); setIncoming(''); },
     reset: () => setDraft(base),
+    cc, setCc, bcc, setBcc,
   };
 }
 
@@ -90,7 +103,9 @@ export const DraftEditor = forwardRef<DraftEditorHandle, {
     } finally { setAsking(''); }
   };
   const last = rw?.last;
-  const lastLine = !last ? '' : last.outcome === 'working' ? `Echo is rewriting it (“${last.ask}”, asked by ${last.by})…` : last.outcome === 'failed' ? `Last rewrite (“${last.ask}”) did not happen: ${last.note.replace(/^Not (?:redone|rewritten):\s*/i, '')}` : last.outcome === 'done' ? `Rewritten (“${last.ask}”, asked by ${last.by}).` : '';
+  // 2026-12-01: a rewrite that changed nothing (or could not be made) says why, never "Rewritten".
+  const why = (n: string) => n.replace(/^Not (?:redone|rewritten):\s*/i, '').replace(/^Echo couldn't make that change:\s*/i, '');
+  const lastLine = !last ? '' : last.outcome === 'working' ? `Echo is rewriting it (“${last.ask}”, asked by ${last.by})…` : last.outcome === 'failed' ? `Echo couldn't make that change (“${last.ask}”): ${why(last.note)}` : last.outcome === 'done' ? `Rewritten (“${last.ask}”, asked by ${last.by}).` : '';
 
   return (
     <section aria-label="Echo's draft" className="rounded-2xl border-2 border-dashed border-accent/50 bg-surface p-4 shadow-card sm:p-5">
@@ -122,12 +137,13 @@ export const DraftEditor = forwardRef<DraftEditorHandle, {
       {act ? (
         <div className="relative">
           <Backdrop text={s.draft} holes={s.holes} />
-          <textarea ref={box} value={s.draft} onChange={(e) => s.setDraft(e.target.value)} aria-label="Reply" rows={Math.min(16, Math.max(5, s.draft.split('\n').length + 1))}
+          <textarea ref={box} value={s.draft} onChange={(e) => s.setDraft(e.target.value)} aria-label="Reply" data-unsaved={s.edited ? 'true' : undefined} rows={Math.min(16, Math.max(5, s.draft.split('\n').length + 1))}
             onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && onSend) { e.preventDefault(); onSend(); } }}
             className={cx('relative w-full resize-y rounded-xl border px-4 py-3.5 text-base leading-relaxed text-fg outline-none transition focus:border-accent focus:ring-4 focus:ring-accent-soft', s.holes.length ? 'border-warn/60 bg-transparent' : 'border-accent/40 bg-accent-soft/40 focus:bg-surface')} />
         </div>
       ) : <div className="whitespace-pre-wrap break-words rounded-xl border-l-2 border-accent bg-accent-soft/40 px-4 py-3.5 text-base leading-relaxed text-fg">{s.draft || '(no draft)'}</div>}
 
+      {act && <Copies t={t} s={s} />}
       {act && s.holes.length > 0 && <p role="alert" className="mt-2 flex items-start gap-1.5 text-sm font-medium text-warn"><Icon name="alert" size={15} className="mt-0.5" />Replace the highlighted part before sending: {s.holes.slice(0, 3).join(', ')}. Send stays off until then.</p>}
       {act && showDiff && s.edited && <div className="mt-3 rounded-xl border border-line bg-sunken/60 p-3"><div className="mb-1 text-xs font-semibold text-muted">Your changes vs Echo's draft</div><Diff before={s.base} after={s.draft} /></div>}
       {act && hints.length > 0 && (
@@ -168,6 +184,37 @@ export const DraftEditor = forwardRef<DraftEditorHandle, {
     </section>
   );
 });
+
+/** CC / BCC on this reply: the client's defaults (its replier settings) and what you add here. */
+function Copies({ t, s }: { t: InboxThread; s: DraftState }) {
+  const [open, setOpen] = useState(!!(s.cc || s.bcc));
+  const d = t.copies;
+  const defaults = [d?.cc.length ? `CC ${d.cc.join(', ')}` : '', d?.bcc.length ? `BCC ${d.bcc.join(', ')}` : ''].filter(Boolean).join(' · ');
+  const input = 'min-h-10 w-full rounded-xl border bg-surface px-3 text-sm text-fg outline-none placeholder:text-faint focus:border-accent focus:ring-4 focus:ring-accent-soft';
+  return (
+    <div className="mt-2 text-sm" data-testid="copies">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-muted">CC / BCC: <span className="text-fg-2">{defaults || (s.cc || s.bcc ? '' : 'none')}{defaults && (s.cc || s.bcc) ? ' · ' : ''}{[s.cc && `CC ${s.cc}`, s.bcc && `BCC ${s.bcc}`].filter(Boolean).join(' · ')}</span>{defaults ? <span className="text-faint"> (client default)</span> : null}</span>
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="inline-flex min-h-9 items-center rounded-lg px-1.5 font-medium text-accent-ink hover:underline">{open ? 'Hide' : 'Add CC / BCC'}</button>
+      </div>
+      {d?.problem && <p className="mt-1 text-warn">{d.problem}</p>}
+      {open && (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {([['CC', s.cc, s.setCc], ['BCC', s.bcc, s.setBcc]] as const).map(([label, v, set]) => {
+            const bad = v.trim() ? copiesProblem(v) : '';
+            return (
+              <label key={label} className="block"><span className="text-xs font-medium text-muted">{label} (this reply only)</span>
+                <input type="text" inputMode="email" value={v} onChange={(e) => set(e.target.value)} placeholder="name@company.com, other@company.com" maxLength={600}
+                  className={cx(input, bad ? 'border-bad' : 'border-line')} aria-invalid={!!bad} />
+                {bad && <span className="text-xs text-bad">{bad}</span>}
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Toast after a press (the same words in both views). */
 export function toastSent(prospect: string, edited: boolean) {

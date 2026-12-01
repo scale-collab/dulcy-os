@@ -36,6 +36,7 @@ import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSea
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
 import { GMAIL_TOOLS, gmailSearch, gmailThread } from './gmail.js';
+import { DRAFT_SLACK_POST_TOOL, SLACK_POST_AGENTS, SLACK_POST_GUIDE, draftSlackPost } from './chatSlackPost.js';
 import { DRAFT_EMAIL_TOOL, DRAFT_SLACK_TOOL, SEND_AGENTS, SEND_GUIDE, SLACK_SEND_GUIDE, draftEmail, draftSlack } from './chatSend.js';
 // Reactions and reply threads (Alex 2026-11-30): reactions are feedback for the agent, never approval.
 import { REACTION_RULE, reactionContext, reactionsFor, replyCounts, threadPreface, threadRoot, type Reaction } from './chatReact.js';
@@ -82,14 +83,14 @@ function guide(agent: AgentName, asked: boolean): string {
     'How to answer:',
     '- Result first, exact numbers, a short list at most. No walls of text, no invented numbers or percentages.',
     '- Look facts up with the read-only tools before stating anything about clients, campaigns, replies, decisions, tasks, jobs or reports. Never guess; unknown = say UNKNOWN.',
-    '- End with one line "Sources: ..." naming what you read (the tool and table, e.g. "Airtable Campaigns, engine jobs").',
+    '- End with one line "Sources: ..." naming what you read (the tool and table, e.g. "Campaigns, engine jobs"). Never write the word "Airtable" to the user: name the table (Campaigns, Tasks…) or say "the records"; HQ is the interface.',
     '- "Where is X?" / "what is <agent> doing?": read agent_todo first and answer from the task: its status, its progress note, when it last moved, and its due date. Cite it as "HQ task #<id>". If it is stalled or overdue, say so plainly and what moves it next.',
     '- If the data does not answer the question or you are not sure, start with "Here\'s what I found:", give what you found, and say who should handle it (one agent from the roster, or Alex / Josh).',
     '- Routine internal work you DO yourself, at once, with the safe write tools (see "Safe writes"): mark a PM task done / snoozed / reassigned, update your own HQ task, add a note to a client or lead list, close a duplicate alert. Never answer "I can only read" or "I can\'t do that from chat" for these.',
     '- You never send, launch, pause, spend money or credits, delete, or change a client-facing record. For those, say in one line exactly what would be done and that it is waiting on Alex\'s one-tap card (Decisions, or the card in this chat). Never both refuse and do nothing: either do the safe write or name the card.',
     '- Never reveal keys, tokens or passwords. Money, finance and content only for the owner.',
-    '- If a narrow tool doesn\'t have it, use airtable_lookup / emailbison_* before saying you can\'t find it. Never tell Alex to look it up himself if the data is in Airtable or EmailBison.',
-    '- Use every read tool you have (Airtable, EmailBison, Close, the engine, n8n, chat history) before you ever say "I can\'t" or "I don\'t have access". Say "I can\'t" only for what no tool reads, and say which tool would be needed.',
+    '- If a narrow tool doesn\'t have it, use airtable_lookup / emailbison_* before saying you can\'t find it. Never tell Alex to look it up himself if the data is in the records or EmailBison.',
+    '- Use every read tool you have (the records, EmailBison, Close, the engine, n8n, chat history) before you ever say "I can\'t" or "I don\'t have access". Say "I can\'t" only for what no tool reads, and say which tool would be needed.',
     '- Only Alex\'s own tap on Approve approves a Decision card. You never approve, reject or change a card, and never say one is approved unless he tapped it.',
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
@@ -112,7 +113,7 @@ const ASK_TOOL: Tool = { name: 'ask_agent', description: 'Ask another agent a qu
 
 const s = (v: unknown) => val(v);
 const num = (v: unknown) => { const n = Number(val(v)); return Number.isFinite(n) ? n : 0; };
-const needAt = (at?: HqAirtable): HqAirtable => { if (!at) throw new Error('Airtable is not connected on this server (AIRTABLE_API_KEY)'); return at; };
+const needAt = (at?: HqAirtable): HqAirtable => { if (!at) throw new Error('The database is not connected on this server (no API key)'); return at; };
 
 interface ToolOut { source: string; data: unknown; note: string; threadId?: number; card?: string }
 
@@ -124,7 +125,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
   switch (name) {
     case 'list_clients': {
       const rows = await needAt(deps.at).list('tblcjRBGJEWh5KgOt', `{Status}='Active'`, ['Name', 'Status', 'Client Type'], 100, { byName: true });
-      return { source: 'Airtable Workspace IDs', data: rows.map((r) => ({ name: s(r.fields.Name), status: s(r.fields.Status), type: s(r.fields['Client Type']) })), note: `${rows.length} active` };
+      return { source: 'Client records (Workspaces)', data: rows.map((r) => ({ name: s(r.fields.Name), status: s(r.fields.Status), type: s(r.fields['Client Type']) })), note: `${rows.length} active` };
     }
     case 'list_campaigns': {
       const at = needAt(deps.at);
@@ -138,22 +139,22 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       const out = rows.map((r) => { const p = num(r.fields[CP.progress]); const eb = num(r.fields[CAMPAIGN_EB_ID]); return { campaign_id: eb || null, name: s(r.fields[CP.name]), client: names.get(s(r.fields[CP.client])) ?? '', status: s(r.fields[CP.status]), progress_pct: Math.round((p > 1 ? p / 100 : p) * 100), sent: num(r.fields[CP.sent]), replies: num(r.fields[CP.replies]), interested: num(r.fields[CP.interested]), bounce_pct: num(r.fields[CP.bounced]) }; })
         .filter((c) => (idWant === null || c.campaign_id === idWant) && (!want || c.client.toLowerCase().includes(want)) && (!words || words.split(/\s+/).every((w) => c.name.toLowerCase().includes(w))))
         .sort((a, b) => b.progress_pct - a.progress_pct).slice(0, 60);
-      return { source: 'Airtable Campaigns', data: out, note: `${out.length} campaigns` };
+      return { source: 'Campaigns', data: out, note: `${out.length} campaigns` };
     }
     case 'pending_decisions': {
       const all = (await pendingDecisions(needAt(deps.at))).filter((d) => canSeeMoney(user) || (d.pile !== 'Money' && !OWNER_ONLY.includes(d.agent))).filter((d) => !agentArg || d.agent === agentArg);
-      return { source: 'Airtable Decisions', data: all.slice(0, 40).map((d) => ({ title: d.title, agent: d.agent, client: d.client, pile: d.pile, issue: d.issue.slice(0, 200), created: d.created })), note: `${all.length} waiting` };
+      return { source: 'Decisions', data: all.slice(0, 40).map((d) => ({ title: d.title, agent: d.agent, client: d.client, pile: d.pile, issue: d.issue.slice(0, 200), created: d.created })), note: `${all.length} waiting` };
     }
     case 'open_tasks': {
       const t = await listTasks(needAt(deps.at), db);
       const pick = (b: keyof typeof t.boxes) => t.boxes[b].slice(0, 25).map((x) => ({ name: x.name, client: x.client, due: x.due, priority: x.priority, stage: x.stage, overdue: x.overdue }));
       const data = input?.box ? { [input.box]: pick(input.box) } : { doNow: pick('doNow'), schedule: pick('schedule'), delegate: pick('delegate'), later_count: t.boxes.later.length };
-      return { source: 'Airtable Tasks', data, note: `${t.total} open` };
+      return { source: 'Tasks', data, note: `${t.total} open` };
     }
     case 'recent_activity': {
       const days = Math.min(14, Math.max(1, Number(input?.days) || 2));
       const rows = await needAt(deps.at).list(ACTIVITY, agentArg ? `AND(${agentFormula('Agent', agentArg)},IS_AFTER({When},DATEADD(NOW(),-${days},'days')))` : `IS_AFTER({When},DATEADD(NOW(),-${days},'days'))`, [AF.event, AF.when, AF.agent, AF.type], 60, { sortField: AF.when, sortDesc: true });
-      return { source: 'Airtable Activity Log', data: rows.map((r) => ({ when: s(r.fields[AF.when]), agent: s(r.fields[AF.agent]), type: s(r.fields[AF.type]), event: s(r.fields[AF.event]) })), note: `${rows.length} rows` };
+      return { source: 'Activity log', data: rows.map((r) => ({ when: s(r.fields[AF.when]), agent: s(r.fields[AF.agent]), type: s(r.fields[AF.type]), event: s(r.fields[AF.event]) })), note: `${rows.length} rows` };
     }
     case 'reply_counts': {
       const at = needAt(deps.at);
@@ -172,7 +173,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
         e.replies++; const st = s(r.fields['Lead Status']) || 'No status'; e[st] = (e[st] ?? 0) + 1;
         if (s(r.fields['Meeting Booked At']) || s(r.fields['Date of Call Booked'])) e.booked++;
       }
-      return { source: 'Airtable Emails', data: { days, by_client: per }, note: `${rows.length} replies in ${days} days` };
+      return { source: 'Reply records', data: { days, by_client: per }, note: `${rows.length} replies in ${days} days` };
     }
     case 'engine_jobs': {
       const limit = Math.min(20, Math.max(1, Number(input?.limit) || 10));
@@ -221,6 +222,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (user.role !== 'owner' || ctx.asked) throw new Error('Alex\'s Gmail is read in his own chats only');
       return name === 'gmail_search' ? gmailSearch(db, deps.cfg, input ?? {}) : gmailThread(db, deps.cfg, input ?? {});
     }
+    case 'draft_slack_post': return draftSlackPost(db, deps.at, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'draft_slack': return draftSlack(db, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'draft_email': return draftEmail(db, deps.cfg, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'chat_search': return chatSearch(db, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
@@ -300,7 +302,7 @@ async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tool
   for (const r of rows) {
     if (r.proactive !== true || !Array.isArray(r.tools)) continue;
     const ids = (r.tools as { name?: string; card?: string }[])
-      .filter((t) => t.name === 'draft_email' || t.name === 'draft_slack' || t.name === 'payroll_wise')
+      .filter((t) => t.name === 'draft_email' || t.name === 'draft_slack' || t.name === 'draft_slack_post' || t.name === 'payroll_wise')
       .map((t) => Number(/^send:(\d+)$/.exec(String(t.card ?? ''))?.[1]))
       .filter((n) => n > 0);
     if (ids.length) want.set(Number(r.id), ids);
@@ -313,7 +315,7 @@ async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tool
     const notes = ids.map((i) => sends.get(i)).filter(Boolean).map((x: any) => {
       const p = x.payload ?? {};
       if (x.channel === 'wise') return `(Your payroll card #${x.id} under this message, ${x.status === 'draft' ? 'waiting on Alex\'s Pay tap' : x.status}: ${p.currency === 'USD' ? '$' : ''}${p.amount} ${p.currency === 'USD' ? '' : p.currency} to ${p.to} via Wise for ${p.runDate}.${Array.isArray(p.missing) && p.missing.length ? ` Not set on the server yet: ${p.missing.join(', ')}.` : ''})`;
-      const head = x.channel === 'slack' ? `Slack reply in ${p.to ?? 'the client channel'}` : `email via ${x.channel} to ${p.to ?? '?'}${p.subject ? `, subject "${p.subject}"` : ''}`;
+      const head = x.channel === 'slack_post' ? `Slack post to ${(p.targets ?? []).map((t: any) => t.client).join(', ')}` : x.channel === 'slack' ? `Slack reply in ${p.to ?? 'the client channel'}` : `email via ${x.channel} to ${p.to ?? '?'}${p.subject ? `, subject "${p.subject}"` : ''}`;
       return `(Your draft #${x.id} in the card under this message, ${x.status}: ${head}:\n${String(p.body ?? '').slice(0, 3000)})`;
     });
     if (notes.length) out.set(mid, `\n\n${notes.join('\n\n')}`);
@@ -437,8 +439,10 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     ...(owner && !asked ? GMAIL_TOOLS : []),
     ...(owner && !asked && SEND_AGENTS.includes(t.agent) ? [DRAFT_EMAIL_TOOL] : []),
     ...(owner && !asked && t.agent === 'Atlas' ? [DRAFT_SLACK_TOOL] : []),
+    ...(owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent) ? [DRAFT_SLACK_POST_TOOL] : []),
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
+  if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
   const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];

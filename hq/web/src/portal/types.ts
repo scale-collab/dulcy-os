@@ -79,8 +79,9 @@ export interface Pipeline { columns: PipeColumn[]; total: number; shown: number;
 export interface FeedbackGiven { key: string; status: string; rating: number; comments: string; recording: string; newDate: string; date: string }
 export interface LeadDetail {
   key: string; name: string; company: string; email: string; campaign: string; message: string; date: string; stage: string; bookedOn: string;
-  /** 2026-11-30 (like the Softr lead page): '' = not known (hidden). The conversation is oldest first. */
-  linkedin: string; phone: string; address: string;
+  /** 2026-11-30 (like the Softr lead page): '' = not known (hidden). The conversation is oldest first.
+   *  2026-12-01: job title and company address too (from the lead's sending-tool record when it has them). */
+  linkedin: string; phone: string; address: string; title?: string;
   conversation: { who: 'us' | 'them'; at: string; body: string }[];
   feedback: FeedbackGiven[]; deal: { value: number; day: string; type: string; why: string } | null;
   canFeedback: boolean; feedbackDue: boolean; canCloseDeal: boolean; choices: { status: readonly string[]; deal: readonly string[]; stage?: readonly string[] };
@@ -96,6 +97,15 @@ export interface Doc { key: string; title: string; details: string; by: 'you' | 
 export interface OurMeeting { key: string; title: string; summary: string; day: string; recording: string }
 /** view = 'invoice': the receipt opens (GET /portal/invoice/<key>); '' = not available. */
 export interface Bill { key: string; number: string; amount: number; currency: string; day: string; state: string; from: string; to: string; view?: 'invoice' | '' }
-export interface Note { key: string; title: string; message: string; kind: string; date: string }
+/** open (2026-12-01): what "View" opens (a portal path like "lead/<key>"), null = nothing to open. */
+export interface Note { key: string; title: string; message: string; kind: string; date: string; open?: { path: string; label: string } | null }
+/** Notification settings (2026-12-01): per login, per type, where it goes; the portal always. */
+export type NotifyChannel = 'sms' | 'email' | 'slack';
+export interface NotifyChannels {
+  types: { key: string; label: string; sub: string; channels: Record<NotifyChannel, boolean> }[];
+  channels: { key: NotifyChannel; label: string; available: boolean; note: string }[];
+  /** This login's own mobile number for texts, "(555) 123-4567", or "" (2026-12-01). */
+  email: string; mobile: string; saved: boolean; updatedAt: string | null; canChange: boolean;
+}
 export interface OnbField { key: string; label: string; kind: 'text' | 'long' | 'url' | 'email' | 'select' | 'multi' | 'files'; group: string; choices: string[]; value: string; files?: FileRef[] }
 export interface Calendar { events: { key: string; name: string; what: 'launch' | 'started' | 'finished'; day: string; label: string }[]; readAt: string }

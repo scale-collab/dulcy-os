@@ -13,7 +13,7 @@ import { upsertUser, type HqUser } from '../src/hq/auth.js';
 import { checkExpense, money, parseCompanyExpenses, parsePnlSheet, writeExpense, _resetFinanceCache, type SheetsWriter } from '../src/hq/finance.js';
 import { _resetClientsCache } from '../src/hq/clients.js';
 import { recordHandoff } from '../src/hq/handoffs.js';
-import { agentConversation, agentConversations } from '../src/hq/agentTalk.js';
+import { agentConversation, agentConversations, topicOf } from '../src/hq/agentTalk.js';
 import { afterJob } from '../src/instant/afterJob.js';
 
 // ---------- the P/L sheet: the real tab's shape (made-up figures) ----------
@@ -226,7 +226,8 @@ test('agent conversations: a failed job hands to Riley, Atlas hands to Scribe an
   const member: HqUser = { id: ids[1], email: 'josh@dulcy.io', name: 'Josh', role: 'member' };
   const all = await agentConversations(db, owner);
   assert.deepEqual(all.map((x) => [x.from, x.to]), [['Ledger', 'Riley'], ['Atlas', 'Scribe'], ['Scout', 'Riley']], 'newest first');
-  assert.match(all[2].title, /^leadlist\.verify failed \(job 9001\): find the cause/);
+  assert.equal(all[2].title, 'leadlist.verify', 'a job hand-off: one conversation per job kind');
+  assert.match(all[2].preview, /^leadlist\.verify failed \(job 9001\): find the cause/);
   assert.deepEqual((await agentConversations(db, member)).map((x) => x.to), ['Scribe', 'Riley'], 'a member never sees Ledger');
   assert.deepEqual((await agentConversations(db, owner, { agent: 'Scribe' })).map((x) => x.id), [all[1].id]);
   const open = await agentConversation(db, owner, all[1].id);
@@ -238,4 +239,19 @@ test('agent conversations: a failed job hands to Riley, Atlas hands to Scribe an
   const r = await call('GET', '/hq/api/team/conversations', alex);
   assert.deepEqual(r.body.conversations.slice(0, 3).map((x: any) => x.id), all.map((x) => x.id));
   assert.equal((await call('GET', `/hq/api/team/conversations/${all[1].id}`, alex)).status, 200);
+  // 2026-12-01: one conversation per pair of agents and topic: three steps on one campaign are one thread, in order.
+  await recordHandoff(db, { from: 'Atlas', to: 'Scout', title: 'Run Company Sample: Roofers Q1' });
+  await recordHandoff(db, { from: 'Atlas', to: 'Scout', title: 'Expand companies to 2,000: Roofers Q1' });
+  await recordHandoff(db, { from: 'Atlas', to: 'Scout', title: 'Check TAM: Dentists' });
+  const scout = await agentConversations(db, owner, { agent: 'Scout' });
+  const roofers = scout.find((x) => x.title === 'Roofers Q1')!;
+  assert.equal(roofers.messages, 2, 'two hand-offs, one thread');
+  assert.match(roofers.id, /^thread-[0-9a-f]{12}$/);
+  assert.ok(scout.some((x) => x.title === 'Dentists' && x.messages === 1), 'another topic: its own thread');
+  const thread = await agentConversation(db, owner, roofers.id);
+  assert.deepEqual(thread!.messages.map((m) => m.text.split('\n')[0]), ['Scout, over to you: Run Company Sample: Roofers Q1', 'Scout, over to you: Expand companies to 2,000: Roofers Q1'], 'oldest first');
+  assert.equal((await call('GET', `/hq/api/team/conversations/${roofers.id}`, alex)).status, 200);
+  assert.equal(topicOf('Write the copy for Roofers (round 2)'), 'Roofers');
+  assert.equal(topicOf('Re-run leadlist.verify (job 7) after Alex\'s ✅: x', 'leadlist.verify'), 'leadlist.verify');
+  assert.equal(topicOf('Check the list', 'leadlist.qa'), 'leadlist.qa', 'no subject in the title: the job kind');
 });

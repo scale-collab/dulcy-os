@@ -304,19 +304,20 @@ export function LeadPage({ id, open }: { id: string; open?: 'feedback' | 'deal' 
   return (
     <div>
       <BackTo tab="leads" />
-      <Page title={s.d?.name ?? 'Lead'} state={s} loading="Loading the conversation…">
+      <Page title={s.d?.name ?? 'Lead'} sub={s.d ? [s.d.title, s.d.company].filter(Boolean).join(' · ') || undefined : undefined} state={s} loading="Loading the conversation…">
         {(d) => (
           <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_380px]">
             <div className="min-w-0 space-y-4">
               <Card>
-                {/* The lead's details (2026-11-30, like the Softr lead page): whatever exists, empty ones hidden. */}
-                <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[7rem_1fr]">
+                {/* The lead's details (2026-11-30, like the Softr lead page; job title and company address 2026-12-01): whatever exists, empty ones hidden. */}
+                <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[8.5rem_1fr]">
+                  {d.title && <><dt className="text-muted">Job title</dt><dd className="font-medium text-fg [overflow-wrap:anywhere]">{d.title}</dd></>}
                   {d.company && <><dt className="text-muted">Company</dt><dd className="font-medium text-fg [overflow-wrap:anywhere]">{d.company}</dd></>}
+                  {d.address && <><dt className="text-muted">Company address</dt><dd className="font-medium text-fg [overflow-wrap:anywhere]">{d.address}</dd></>}
                   {d.campaign && <><dt className="text-muted">Campaign</dt><dd className="font-medium text-fg [overflow-wrap:anywhere]">{d.campaign}</dd></>}
                   {d.email && <><dt className="text-muted">Email</dt><dd><a className="inline-flex items-center gap-1.5 font-medium text-accent-ink hover:underline [overflow-wrap:anywhere]" href={`mailto:${d.email}`}><Icon name="mail" size={15} />{d.email}</a></dd></>}
                   {d.linkedin && <><dt className="text-muted">LinkedIn</dt><dd><a className="inline-flex items-center gap-1.5 font-medium text-accent-ink hover:underline [overflow-wrap:anywhere]" href={d.linkedin} target="_blank" rel="noopener noreferrer"><Icon name="link" size={15} />{d.linkedin.replace(/^https?:\/\/(www\.)?/, '')}</a></dd></>}
                   {d.phone && <><dt className="text-muted">Phone</dt><dd><a className="inline-flex items-center gap-1.5 font-medium text-accent-ink hover:underline" href={`tel:${d.phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={15} />{d.phone}</a></dd></>}
-                  {d.address && <><dt className="text-muted">Address</dt><dd className="font-medium text-fg">{d.address}</dd></>}
                 </dl>
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   {d.date && <span className="text-sm font-medium text-fg-2">Replied {niceDateTime(d.date)}</span>}

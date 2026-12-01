@@ -295,7 +295,7 @@ export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord
       };
     }
   }
-  throw new InputError(`"${kind}" cannot be started from Airtable yet`);
+  throw new InputError(`"${kind}" cannot be started from the old screens yet`);
 }
 
 /** Step 1-3: queue a job for every pressed button. Returns how many were queued. */

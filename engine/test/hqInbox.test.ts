@@ -162,7 +162,7 @@ test('Echo redo: who can be redone, by which stage, and the extra instruction', 
   assert.match(redoProblem(f({ [RA.state]: 'Sent' }), 'reply'), /not waiting/);
   assert.match(redoProblem(f({ [RA.humanAction]: 'Skip' }), 'reply'), /already pressed Skip/);
   assert.match(redoProblem(f({ [EF.clientHandling]: true }), 'reply'), /client handles/);
-  assert.match(redoProblem(f({ [RA.policy]: JSON.stringify({ kind: 'followup' }) }), 'reply'), /sean.followup/);
+  assert.match(redoProblem(f({ [RA.policy]: JSON.stringify({ kind: 'followup' }) }), 'reply'), /follow-up drafting redoes those/, 'no stage names in what people read (2026-12-01)');
   assert.equal(redoProblem(f({ [RA.policy]: JSON.stringify({ kind: 'followup' }), [EF.lastSent]: 'Last Email Sent By Dulcy' }), 'followup'), '');
   assert.match(redoProblem(f(), 'followup'), /not a follow-up/);
   assert.match(redoProblem(f({ [EF.lastSent]: 'Last Email Sent By Dulcy' }), 'reply'), /already answered/);
@@ -187,7 +187,7 @@ test('AI replier mode: off, draft only, approval, auto (from the client settings
   assert.equal(mode({ [SF.oooMode]: 'Auto Send' }).mode, 'auto');
   const noAuto = mode({ [SF.defaultMode]: 'Autopilot' }, { senderLive: true, autoOn: false });
   assert.equal(noAuto.mode, 'approval');
-  assert.match(noAuto.lines.join(' '), /SEAN_AUTO_SEND/);
+  assert.match(noAuto.lines.join(' '), /automatic sending is off on the engine/);
   assert.match(mode({ [SF.calStatus]: 'Not Connected' }).lines.join(' '), /not connected: drafts fall back to the booking link/);
   assert.equal(replierModeOf(false, null, null, { senderLive: true, autoOn: true }).mode, 'approval', 'no settings row: default rules, every draft waits');
 });

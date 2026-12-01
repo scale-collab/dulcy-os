@@ -57,7 +57,7 @@ export default function Agents() {
 const CONN: Record<Connection['status'], { label: string; tone: Tone }> = {
   connected: { label: 'Connected', tone: 'good' },
   waiting: { label: 'Waiting for a card', tone: 'warn' },
-  needs_alex: { label: 'Needs Alex', tone: 'bad' },
+  needs_alex: { label: 'Needs the owner', tone: 'bad' },
   not_set_up: { label: 'Not set up', tone: 'idle' },
   kept: { label: 'Kept on its check', tone: 'idle' },
 };

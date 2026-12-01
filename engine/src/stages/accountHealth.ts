@@ -11,7 +11,7 @@
 import type { Stage } from './index.js';
 import type { JobContext } from '../context.js';
 import { PermanentError } from '../errors.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { bisonForTeam, type BisonClient } from '../providers/emailbison.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { logActivity } from '../activity.js';
@@ -123,14 +123,13 @@ export function decide(a: { stage: string; retestDue: string }, test: { score: n
   return poor ? 'replace' : 'recover';
 }
 
+/** The workspace's own key (env, or Airtable on the first call); none = noOwnKeyError. Never switched (2026-12-01). */
 function bisonFor(ctx: JobContext, teamId: number) {
-  const apiKey = ctx.cfg.emailBisonKeys[ctx.cfg.bounceCheckKey];
-  if (!apiKey) throw new PermanentError(`no EmailBison key on the server named EMAILBISON_KEY_${ctx.cfg.bounceCheckKey.toUpperCase()} (BOUNCE_CHECK_KEY)`);
-  return createBisonClient({ apiKey, baseUrl: ctx.cfg.emailBisonBaseUrl, teamId });
+  return bisonForTeam(ctx.cfg, ctx.cfg.bounceCheckKey, teamId);
 }
 
 /** Set the daily limit to 0 (or 1 when EmailBison will not take 0). Returns the limit that was set. */
-async function restLimit(ctx: JobContext, b: ReturnType<typeof createBisonClient>, senderId: number, key: string): Promise<number> {
+async function restLimit(ctx: JobContext, b: BisonClient, senderId: number, key: string): Promise<number> {
   return ctx.paid({
     callKey: `rest:${senderId}:${key}`, provider: 'emailbison', units: 0, scope: 'record',
     run: async () => {
@@ -175,8 +174,8 @@ export async function restAccount(ctx: JobContext, at: Pick<AirtableClient, 'upd
 /** Why a placement test could not be processed, in plain words, and who fixes it. Pure. */
 export function failureReason(msg: string): { key: string; text: string } {
   const m = String(msg ?? '');
-  if (/no Email Accounts record/i.test(m)) return { key: 'no-account', text: 'No Email Accounts row in Airtable for this inbox (the Email Accounts sync has not added it, or the test has no Email ID)' };
-  if (/INVALID_VALUE_FOR_COLUMN|INVALID_MULTIPLE_CHOICE|cannot (parse|accept)|422/i.test(m)) return { key: 'airtable-refused', text: 'Airtable refused the update (a field got the wrong kind of value: a code bug)' };
+  if (/no Email Accounts record/i.test(m)) return { key: 'no-account', text: 'No Email Accounts record for this inbox (the Email Accounts sync has not added it, or the test has no Email ID)' };
+  if (/INVALID_VALUE_FOR_COLUMN|INVALID_MULTIPLE_CHOICE|cannot (parse|accept)|422/i.test(m)) return { key: 'airtable-refused', text: 'The database refused the update (a field got the wrong kind of value: a code bug)' };
   if (/EMAILBISON_KEY|BOUNCE_CHECK_KEY|emailbison|sender|daily.?limit|\b40[134]\b|\b429\b|\b5\d\d\b/i.test(m)) return { key: 'emailbison', text: 'EmailBison refused the daily-limit change (key, workspace or rate limit)' };
   return { key: 'other', text: 'Another error' };
 }
@@ -193,7 +192,7 @@ export function failureLines(failed: string[]): string[] {
   }
   const out = [`:grey_question: Could not process ${failed.length} test${failed.length === 1 ? '' : 's'}. Riley fixes this; these inboxes were not moved on in the spam protocol.`];
   for (const g of groups.values()) {
-    const note = g.text.startsWith('Airtable refused') ? '. The daily limit may already be 0 in EmailBison for these: Riley checks them' : '';
+    const note = g.text.startsWith('The database refused') ? '. The daily limit may already be 0 in EmailBison for these: Riley checks them' : '';
     out.push(`• ${g.text}: ${g.items.length} (${g.items.slice(0, 5).join(', ')}${g.items.length > 5 ? `, +${g.items.length - 5} more` : ''})${note}${g.sample ? `. Error: ${g.sample.slice(0, 160)}` : ''}`);
   }
   out.push('The tests are marked Failed in Inbox Placement Testing; the next weekly test is read again.');

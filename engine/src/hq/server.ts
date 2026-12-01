@@ -10,13 +10,15 @@ import type { Config } from '../config.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { AGENTS, AGENT_NAMES, OWNER_ONLY, agentByName, pilesFor, type AgentName } from './agents.js';
 import {
-  MONEY_GOOGLE_ERROR, OAUTH_COOKIE, PORTAL_WAITING, SESSION_COOKIE, VIEW_HEADER, cookie, normEmail, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, type HqUser,
+  MONEY_GOOGLE_ERROR, OAUTH_COOKIE, PORTAL_WAITING, SESSION_COOKIE, VIEW_HEADER, cookie, normEmail, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, viewAsId, type HqUser,
 } from './auth.js';
 import { fixIt } from './fixIt.js';
 import { taskWaitsSoon, tasksForDecision } from './taskWaits.js';
 import { recentFires } from '../agents/fire.js';
-import { hqNotifyPrefs, portalNotifyPrefs } from './clientNotifyRoutes.js';
-import { getPrefs } from './clientNotifyPrefs.js';
+import { hqNotifyPrefs } from './clientNotifyRoutes.js';
+import { portalChannelPrefs, startClientEmails } from './portalNotify.js';
+import { startReviewNotices } from './reviewNotice.js';
+import { startClientTexts } from './portalSms.js';
 import { cachedPendingDecisions, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { activeAutoApprove, approveCard, autoApproveLog, autoApproveStates, autoApprovedSince, bannerText, setAutoApprove, waitLine } from './autoApprove.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
@@ -29,12 +31,12 @@ import { actOnMyTask, agentAlerts, myTasks, openTaskRows, TASKS_URL } from './my
 import { inboxEmailsPer, inboxStats, parseClient, parsePeriod, type EmailsPer, type InboxStats } from './inboxStats.js';
 import { readSnapshot, snapKey, startStatsWarm, threadFetchFrom, warmStats, type WarmDeps } from './statsWarm.js';
 import type { ThreadFetch } from './replyThreads.js';
-import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard } from './team.js';
+import { agentActivity, agentRuns, agentTasks, finishAgentTask, jobHealth, teamCheck, isBoardDue, isBoardStatus, loadTeamBoard, boardClients } from './team.js';
 import { archiveThread, canTalkTo, chatTurn, latestThread, listThreads, readReplies, readThread, suggestQuestions, type ChatModel } from './chat.js';
 import { toggleReaction } from './chatReact.js';
 // Chat files (Alex 2026-11-29): attach files both ways in HQ chat; owner only, files stay in HQ.
 import { ALLOWED_EXTENSIONS, claimable, removePending, serveFile, uploadFile } from './chatFiles.js';
-import { clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow, primeClients } from './clients.js';
+import { buildClients, cachedSource, clientDetail, clientFinance, clientNumbers, companyFinances, listClients, parseWindow, primeClients } from './clients.js';
 // Round 4 (2026-11-28): custom range results, profit per client, Finances (company + personal).
 import { bisonStatsFrom, customResults, profitView, type BisonStatsFn } from './clientProfit.js';
 // Batch 2: owner money on Clients (Xero via Ledger's client, the P/L sheet via the Google provider).
@@ -50,10 +52,10 @@ import { autoLinkPortalRequest, identifyClient } from './portalAutoLink.js';
 import { accessAllowed, checkCode, markVerified, portalCodeMailer, resetWithCode, sendCode, type SmtpSend } from './portalVerify.js';
 import { listClientDocs, serveClientDoc, uploadClientDoc } from './clientDocs.js';
 import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk } from './asks.js';
-import { DAY_RANGE, isNeedDay, isYmd, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
+import { DAY_RANGE, isNeedDay, isYmd, loadNeeds, loadNeedsDay, memberInbox, needCounts, type NeedExtras } from './needs.js';
 import { createTodayView } from './todayView.js';
 import { workSummary } from './agentTasks.js';
-import { actOnThread, echoLive, listInbox, threadDetail, withEchoNotes } from './inbox.js';
+import { actOnThread, cachedInbox, defaultCopies, echoLive, inboxSoon, inboxByClient, listInbox, threadDetail, withEchoNotes } from './inbox.js';
 import { linkDraftsReport, redoLinkDrafts } from './inboxRedo.js';
 import { SF as REPLIER_FIELDS, calendarInvite, load as loadReplier, replierDetail, replierModeFor, saveReplier } from './replier.js';
 // Inbox engine (Alex 2026-11-28): the reply check's numbers, the AI replier settings check, Atlas's new-client setup.
@@ -78,6 +80,8 @@ import { bouncesView, verificationView } from './bounceStats.js';
 import { portalRoute, portalSeen, resolvePortalClient, startPortalWarm } from './portal.js';
 import { ownerPortalView, PORTAL_CLIENT_HEADER, VIEW_READ_ONLY, type OwnerView } from './portalOwner.js';
 import { portalPeriod } from './portalPeriods.js';
+import type { BisonLeadRead } from './portalLeadInfo.js';
+import { bisonForTeam } from '../providers/emailbison.js';
 import { contentSummary, contentView, decideIdea } from './content.js';
 import { decideDraft, isRunKey, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
@@ -139,6 +143,8 @@ export interface HqDeps {
   urgent?: UrgentDeps;
   /** Portal code emails by SMTP (tests pass a fake; nothing goes out from tests). Default: nodemailer when SMTP_USER + SMTP_PASS are set. */
   smtpSend?: SmtpSend;
+  /** The portal lead page's job title / phone / address: one EmailBison lead by email, the workspace's own key (fake in tests). */
+  bisonLead?: BisonLeadRead;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -284,11 +290,34 @@ export function portalAssets(webDir: string): Set<string> {
 }
 const PORTAL_LINKS = { esp: 'https://send.dulcy.io/', partnership: 'https://www.fanbasis.com/portal/user/my-purchase' } as const;
 
+/**
+ * The built app's entry script ("assets/index-<hash>.js") from dist/index.html: it changes with every web build, so an
+ * open page that loaded another one is out of date (Josh 2026-12-01 saw an old version until he reopened HQ). Read
+ * again when index.html changes (its mtime); null when not built.
+ */
+let entryCache: { file: string; mtime: number; entry: string | null } | null = null;
+export function webEntry(webDir: string): string | null {
+  const file = path.join(path.resolve(webDir), 'index.html');
+  try {
+    const mtime = fs.statSync(file).mtimeMs;
+    if (entryCache && entryCache.file === file && entryCache.mtime === mtime) return entryCache.entry;
+    const m = /<script[^>]+src="[^"]*?(assets\/index-[A-Za-z0-9_-]+\.js)"/.exec(fs.readFileSync(file, 'utf8'));
+    entryCache = { file, mtime, entry: m ? m[1] : null };
+    return entryCache.entry;
+  } catch { return null; }
+}
+
+/** When a reply was last sent by hand from EmailBison (its manual_email_sent webhook, or n8n's "sent"): null = none seen in 7 days. */
+export async function lastOutsideSend(db: Db): Promise<string | null> {
+  const r = await db.query(`SELECT max(received_at) AS at FROM hook_events WHERE ((source='emailbison' AND event='manual_email_sent') OR (source='n8n' AND event='sent')) AND received_at > now() - interval '7 days'`).catch(() => ({ rows: [] as any[] }));
+  return r.rows[0]?.at ? new Date(r.rows[0].at).toISOString() : null;
+}
+
 /** Handle an HQ request. Returns false when the path is not HQ's (the engine API handles it). */
 export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const at: HqAirtable | undefined = deps.at ?? (cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : undefined);
   const webDir = deps.webDir ?? cfg.hqWebDir;
-  const needAt = () => { if (!at) throw Object.assign(new Error('Airtable is not connected on this server (AIRTABLE_API_KEY)'), { status: 503 }); return at; };
+  const needAt = () => { if (!at) throw Object.assign(new Error('The database is not connected on this server (no API key)'), { status: 503 }); return at; };
   const home = (req: http.IncomingMessage) => (hostOf(req) === cfg.hqHost ? '/' : '/hq/');
   // Batch 4a: read-only Close / Xero / calendar readers for Sales (tests pass fakes).
   const sales: SalesDeps = deps.sales ?? salesDeps(db, cfg, deps.fetchImpl);
@@ -305,6 +334,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   });
   // Round 2: the client portal's "View receipt" asks Xero (read only) for an invoice's public page.
   const portalXero = deps.xero ?? (cfg.xeroClientId && cfg.xeroClientSecret ? createXeroClient(db, cfg, deps.fetchImpl) : undefined);
+  // 2026-12-01: the lead page's job title, phone and company address (portalLeadInfo.ts): the lead's own workspace, its own key.
+  const portalBisonLead: BisonLeadRead = deps.bisonLead ?? ((ws, email) => bisonForTeam(cfg, '', ws).leadByEmail(email));
   // Campaigns and Clients never wait on Airtable (2026-11-30, warm.ts): their sources are read again in the same
   // refresh cycle as Today's (one after another, so the Airtable calls stay bounded; Today then finds them cached).
   const alsoWarm = at ? async () => {
@@ -318,6 +349,12 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   if (at && (deps.todayRefresh ?? !deps.at)) todayView.startRefresher(cfg.todayRefreshMin * 60_000);
   // The portal never waits long on Airtable (2026-11-30): an active client's tables are re-read in the background.
   if (at && (deps.todayRefresh ?? !deps.at)) startPortalWarm(at, cfg.portalWarmMin * 60_000);
+  // Client notification emails (2026-12-01, portalNotify.ts): to the client logins that chose Email (SMTP; never in tests).
+  if (at && (deps.todayRefresh ?? !deps.at)) startClientEmails(db, cfg, at, deps.smtpSend);
+  // "Campaign ready for your review" by the engine (2026-12-01, reviewNotice.ts): REVIEW_NOTICE_BY_ENGINE=on only.
+  if (at && (deps.todayRefresh ?? !deps.at)) startReviewNotices(db, cfg, at, { mail: deps.smtpSend, fetchImpl: deps.fetchImpl });
+  // Client notification texts (2026-12-01, portalSms.ts): to the client logins that chose Text and saved a mobile (Twilio; never in tests).
+  if (at && (deps.todayRefresh ?? !deps.at)) startClientTexts(db, cfg, at, deps.urgent?.twilioFetch);
   // Inbox → Stats (2026-11-30): computed every 5 minutes into Postgres; the page reads the copy (statsWarm.ts).
   const statsDeps = (): WarmDeps => ({ db, at: needAt(), bisonStats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), thread: deps.bisonThread ?? (cfg.emailBisonKeys[cfg.bounceCheckKey] ? threadFetchFrom(cfg) : undefined) });
   if (at && (deps.todayRefresh ?? !deps.at)) startStatsWarm(statsDeps());
@@ -516,7 +553,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (!signedIn) { json(res, 401, { error: 'sign in first' }); return true; }
       // "View as member" (Batch 1, 2026-11-27): the owner's request handled as a member's. Downgrade
       // only (auth.ts viewAs) and read only: every write is refused while viewing.
-      const { user, viewing } = viewAs(signedIn, req.headers[VIEW_HEADER]);
+      const viewId = signedIn.role === 'owner' ? viewAsId(req.headers[VIEW_HEADER]) : 0;
+      const viewed = viewId ? (await db.query(`SELECT email, name FROM hq_users WHERE id=$1 AND role='member'`, [viewId])).rows[0] ?? null : null;
+      const { user, viewing } = viewAs(signedIn, req.headers[VIEW_HEADER], viewed);
       if (viewing && write) { json(res, 403, { error: 'Read only while you view as someone else. Press Exit in the top bar to make changes.', viewing: true }); return true; }
       if (!clientMayCall(user, p)) { json(res, 403, { error: CLIENT_REFUSED, portal: true }); return true; }
       // Round 2: the owner may use the portal host (Dulcy's own account, "View as client"); members never.
@@ -535,7 +574,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // ---- Live updates: one Server-Sent Events stream per open tab (hq/live.ts). EventSource cannot send
       // the view-as header, so "view as member" comes as ?view=member (a downgrade only, as viewAs). ----
       if (p === '/hq/api/events' && req.method === 'GET') {
-        const as = viewAs(signedIn, url.searchParams.get('view') === 'member' ? 'member' : req.headers[VIEW_HEADER]).user;
+        const as = viewAs(signedIn, url.searchParams.get('view') === 'member' ? 'member' : req.headers[VIEW_HEADER], viewed).user;
         eventsRoute(db, cfg, req, res, as, SECURITY_HEADERS);
         return true;
       }
@@ -566,7 +605,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         // Access & logins (credentials): only for a login whose email is proven; every view is logged (portalVerify.ts).
         if (req.method === 'GET' && sub === '/access' && !ov && !(await accessAllowed(db, pu, clientIp(req)))) { json(res, 403, { error: 'To see your logins, confirm your email first: sign out, tap "Forgot your password?" and use the code we email you.', verify: true }); return true; }
         // Notification settings (2026-11-30, clientNotifyRoutes.ts): per client, all on by default.
-        if (sub === '/notify-prefs') { const r = await portalNotifyPrefs(db, cfg, needAt(), pu, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}); json(res, r.status, ov?.readOnly && r.status === 200 ? { ...(r.body as object), canChange: false } : r.body); return true; }
+        // 2026-12-01 (portalNotify.ts): per login, where each type goes (Text · Email · Slack; the portal always).
+        if (sub === '/notify-prefs') { const r = await portalChannelPrefs(db, cfg, needAt(), pu, req.method ?? 'GET', req.method === 'POST' ? await readJson(req, 5_000) : {}, !!ov?.readOnly); json(res, r.status, r.body); return true; }
         // The period picker (2026-11-30, portalPeriods.ts): Home and the channel pages, the session's client only.
         if (req.method === 'GET' && sub === '/period') {
           if (pu.clientRec) portalSeen(pu.clientRec);
@@ -575,10 +615,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           json(res, r.status, r.body); return true;
         }
         if (req.method === 'GET') {
-          const prefs = (await getPrefs(db, pu.clientRec ? [pu.clientRec] : [])).prefs;
+          // Every notification type is in the portal's list (Alex 2026-12-01: "plus in the portal always"): no prefs filter.
           if (pu.clientRec) portalSeen(pu.clientRec);
           // Round 2: the query (Leads filters and pages) and Xero (an invoice's public page, "View receipt") go with the read.
-          const r = await portalRoute(needAt(), pu, sub, { meeting: cfg.portalMeetingUrl, training: cfg.portalTrainingUrl, contact: cfg.portalContactEmail, ...PORTAL_LINKS }, prefs, { query: url.searchParams, xero: portalXero });
+          const r = await portalRoute(needAt(), pu, sub, { meeting: cfg.portalMeetingUrl, training: cfg.portalTrainingUrl, contact: cfg.portalContactEmail, ...PORTAL_LINKS }, undefined, { query: url.searchParams, xero: portalXero, bisonLead: portalBisonLead });
           // The owner's session also carries the "View as client" picker (owner only; never in a client's answer).
           const body = ov && sub === '/session' && r.status === 200 ? { ...(r.body as object), viewer: { current: ov.current, own: ov.own, readOnly: ov.readOnly, clients: ov.clients } } : r.body;
           json(res, r.status, body); return true;
@@ -606,9 +646,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const piles = groupByPile(decisions, owner);
         const [needs, inbox] = await Promise.all([loadNeeds(db, a, user, { decisions, extras: needExtras(db, a, cfg) }), listInbox(a, {}).catch(() => null)]);
         const chat = await unreadCounts(db, user).catch(() => null);
-        json(res, 200, { decisions: pilesFor(owner).reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}), ...(chat ? { chat: chat.total, chatByAgent: chat.byAgent } : {}) });
+        json(res, 200, { decisions: pilesFor(owner).filter((k) => k !== 'Replies').reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}), ...(chat ? { chat: chat.total, chatByAgent: chat.byAgent } : {}) });
         return true;
       }
+      // Stale page (Josh 2026-12-01): the open app asks which build the server serves now; a different one = "New version".
+      if (p === '/hq/api/version' && req.method === 'GET') { json(res, 200, { commit: cfg.engineCommit ? cfg.engineCommit.slice(0, 7) : null, entry: webEntry(webDir) }); return true; }
       if (p === '/hq/api/me' && req.method === 'GET') { json(res, 200, { user: publicUser(user), google: googleOn(cfg), ...(owner ? { signups: await pendingCount(db) } : {}), ...(viewing ? { viewing: 'member' } : {}), ...(lock ? { moneyLock: lock } : {}) }); return true; }
 
       // ---- Phone notifications (2026-11-27): key, settings, devices, test, presence (push.ts pushRoute) ----
@@ -707,8 +749,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const auto = owner ? await activeAutoApprove(db).catch(() => []) : [];
         const shown = owner ? (await withAgreed(db, cards)).map((c) => { const w = waitLine(c, auto); return w ? { ...c, autoHold: w } : c; }) : cards;
         const piles = groupByPile(shown, owner);
+        // Reply cards are answered in the Inbox (Alex 2026-12-01: "redundant" in Decisions): one line instead.
+        // The cards stay in Airtable: the Inbox's Send / Skip decides them (actOnThread → decide()).
+        // ?replies=1 keeps them (a tool or check that needs the cards themselves).
+        const replyCards = piles.Replies?.length ?? 0;
+        const keepReplies = url.searchParams.get('replies') === '1';
+        if (piles.Replies && !keepReplies) piles.Replies = [];
+        const inboxWork = await inboxSoon(needAt(), 1_500).then((x) => (x ? memberInbox(x.rows) : null));
         const autoApproved = owner ? await autoApprovedSince(db, new Date(Date.now() - 86_400_000)).catch(() => []) : [];
-        json(res, 200, { piles, order: pilesFor(owner), ...(owner ? { autoApprove: auto.map((a) => ({ ...a, banner: bannerText(a) })), autoApproved } : {}) });
+        json(res, 200, { piles, order: pilesFor(owner).filter((x) => keepReplies || x !== 'Replies'), inbox: inboxWork ? { ...inboxWork, cards: replyCards } : { waiting: replyCards, followups: 0, oldest: '', cards: replyCards }, ...(owner ? { autoApprove: auto.map((a) => ({ ...a, banner: bannerText(a) })), autoApproved } : {}) });
         return true;
       }
       // Request changes (round 6): Alex's notes go back to the agent that made the card (decisionFeedback.ts).
@@ -847,6 +896,17 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, status, rest);
         return true;
       }
+      // A note on one expense line (2026-12-01, expenseNotes.ts): kept in HQ, never in the sheet or Xero. Owner only (money).
+      if (p === '/hq/api/finances/expense-note' && req.method === 'POST') {
+        if (!owner) { json(res, 403, { error: 'only the owner sees money' }); return true; }
+        const { checkExpenseNote, saveExpenseNote } = await import('./expenseNotes.js');
+        const c = checkExpenseNote(await readJson(req, 5_000));
+        if ('error' in c) { json(res, 400, { error: c.error }); return true; }
+        const saved = await saveExpenseNote(db, c.block, c.name, c.note, user.name);
+        _resetFinanceCache();
+        json(res, 200, { ok: true, note: saved.note });
+        return true;
+      }
       // Round 5: one open client invoice in detail (Xero, read only: one GET). Owner only.
       if (p.startsWith('/hq/api/finances/invoices/') && req.method === 'GET') {
         if (!owner) { json(res, 403, { error: 'only the owner sees money' }); return true; }
@@ -887,6 +947,35 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (!docs) json(res, 404, { error: 'no such client' }); else json(res, 200, { docs });
         return true;
       }
+      // Atlas's notes on this client (2026-12-01, clientNotes.ts): everyone reads (no money in Atlas's text); only the owner
+      // edits. GET ?refresh=1 has Atlas re-read now (else at most once a day).
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/notes$/);
+      if (m) {
+        const { clientNotes, editClientNotes } = await import('./clientNotes.js');
+        if (req.method === 'GET') { const v = await clientNotes(needAt(), db, cfg.knowledgeDir, m[1], { refresh: url.searchParams.get('refresh') === '1' }); if (!v) json(res, 404, { error: 'no such client' }); else json(res, 200, { notes: v }); return true; }
+        if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return true; }
+        if (!owner) { json(res, 403, { error: 'only the owner edits the notes' }); return true; }
+        const body = await readJson(req, 20_000);
+        const v = await editClientNotes(needAt(), db, m[1], body?.text, user.name);
+        if (!v) json(res, 404, { error: 'no such client' }); else { publish(['clients']); json(res, 200, { notes: v }); }
+        return true;
+      }
+      // The client's KPI (2026-12-01): only the owner sets the promised meetings (the client record's own field) or a
+      // hand-set interested-leads target (a client that answers its own replies).
+      m = p.match(/^\/hq\/api\/clients\/(rec[A-Za-z0-9]{14})\/kpi$/);
+      if (m && req.method === 'POST') {
+        if (!owner) { json(res, 403, { error: 'only the owner changes the KPI' }); return true; }
+        const { setClientKpi } = await import('./clientNotes.js');
+        const body = await readJson(req, 5_000);
+        const r = await setClientKpi(needAt(), db, m[1], body, user.name);
+        if (r.ok) {
+          await logActivity(cfg, { event: 'Client KPI changed in HQ', type: 'Step done', agent: 'Alex', details: `By ${user.name} on the client page: ${body?.meetings !== undefined ? `meetings KPI ${body.meetings === null || body.meetings === '' ? 'cleared' : body.meetings}` : ''}${body?.interestedTarget !== undefined ? ` interested target ${body.interestedTarget === null || body.interestedTarget === '' ? 'back to computed' : body.interestedTarget}` : ''}.`, clientRecordIds: [m[1]] }, at).catch(() => undefined);
+          publish(['clients']);
+        }
+        const { status, ...rest } = r;
+        json(res, status, rest);
+        return true;
+      }
       // New-client onboarding (Atlas, 2026-11-29): everyone reads the checklist (price: owner only); only the owner
       // starts it, sets the package or marks the call done. Nothing is bought here: buying is the Onboard card's ✅.
       // A client's notification settings (2026-11-30): owner and members read, only the owner changes.
@@ -912,7 +1001,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Inbox (Step 3): every reply thread; Send / Send edited / Skip press the same buttons as the Decisions reply card.
       if (p === '/hq/api/inbox' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined, nodraft: sp.get('nodraft') === '1' }, db));
+        const [list, lastManualSend] = await Promise.all([listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined, nodraft: sp.get('nodraft') === '1' }, db), lastOutsideSend(db)]);
+        json(res, 200, { ...list, lastManualSend });
+        return true;
+      }
+      // What a member can act on per client (2026-12-01, Josh's view of Clients): replies waiting, oldest wait, follow-ups due.
+      if (p === '/hq/api/inbox/by-client' && req.method === 'GET') {
+        const src = await cachedInbox(needAt(), url.searchParams.get('refresh') === '1');
+        json(res, 200, { clients: inboxByClient(await withEchoNotes(db, src.rows)), readAt: src.readAt });
         return true;
       }
       // Inbox → Stats (Alex 2026-11-30): reply numbers for 7 / 30 / 90 days, all clients or one. Read only; owner and members.
@@ -939,7 +1035,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
       // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.
       if (p === '/hq/api/inbox/queue' && req.method === 'GET') {
-        json(res, 200, await inboxQueue(needAt(), db, { client: url.searchParams.get('client') ?? undefined, refresh: url.searchParams.get('refresh') === '1' }));
+        const [queue, lastManualSend] = await Promise.all([inboxQueue(needAt(), db, { client: url.searchParams.get('client') ?? undefined, refresh: url.searchParams.get('refresh') === '1' }), lastOutsideSend(db)]);
+        json(res, 200, { ...queue, lastManualSend });
         return true;
       }
       // Inbox round (2026-11-28): old drafts with a booking link (read only) + "Have Echo redo it", and Echo live.
@@ -969,14 +1066,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         // Echo's run log and failed tries on this reply ("Echo couldn't draft: …").
         [t.row] = await withEchoNotes(db, [t.row]);
         // Inbox redevelopment: who sent what, every draft version, the approval trail, the settings that applied.
-        const extra = await threadExtras({ at: needAt(), db, cfg }, t, user);
-        json(res, 200, { ...t, ...extra });
+        const [extra, copies] = await Promise.all([threadExtras({ at: needAt(), db, cfg }, t, user), defaultCopies(needAt(), t.row.wsRec, t.row.intent)]);
+        json(res, 200, { ...t, ...extra, copies });
         return true;
       }
       if (m && req.method === 'POST') {
         const b = await readJson(req, 50_000);
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
-        const r = await actOnThread(needAt(), m[1], b.verdict, user.name, owner, typeof b.text === 'string' ? b.text : undefined);
+        const r = await actOnThread(needAt(), m[1], b.verdict, user.name, owner, typeof b.text === 'string' ? b.text : undefined, { cc: b.cc, bcc: b.bcc });
         // Who pressed what goes in the draft history before the answer (the thread page reads it next).
         if (!r.error) await recordDraftEvent(db, { rec: m[1], kind: b.verdict === 'reject' ? 'skipped' : r.result === 'Approved (edited)' ? 'edit_sent' : 'sent', by: user.name, role: user.role, text: r.sent ?? '' });
         // Echo learns from the edit (round 9): its draft as it stood → what went out, for this client's next drafts.
@@ -1245,6 +1342,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         json(res, 200, { conversations: await agentConversations(db, user, { agent: a, limit: limitParam(url.searchParams.get('limit'), 80, 200) }) });
         return true;
       }
+      // A hand-off thread (2026-12-01: one conversation per pair of agents and topic).
+      m = p.match(/^\/hq\/api\/team\/conversations\/thread-([A-Za-z0-9_-]{12})$/);
+      if (m && req.method === 'GET') {
+        const x = await agentConversation(db, user, `thread-${m[1]}`);
+        if (!x) json(res, 404, { error: 'not found' }); else json(res, 200, x);
+        return true;
+      }
       m = p.match(/^\/hq\/api\/team\/conversations\/(ask|handoff|pass)-(\d{1,12})$/);
       if (m && req.method === 'GET') {
         const x = await agentConversation(db, user, `${m[1]}-${m[2]}`);
@@ -1404,7 +1508,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (q('agent') && (!agent || !visible.includes(agent))) { json(res, 404, { error: 'no such agent' }); return true; }
         const status = q('status') || 'all', due = q('due') || 'any';
         if (!isBoardStatus(status) || !isBoardDue(due)) { json(res, 400, { error: 'status or due filter not known' }); return true; }
-        json(res, 200, await loadTeamBoard(db, owner, visible, { agent, client: q('client').slice(0, 120), status, due }));
+        // The client filter: the same Active clients as the Clients page (2026-12-01); without the database read, the tasks' own names.
+        const active = at ? await cachedSource(at, db).then((src) => boardClients(buildClients(src, false).filter((r) => r.active).map((r) => ({ name: r.name, names: r.workspaces.map((w) => w.name) })))).then((l) => (l.length ? l : undefined)).catch(() => undefined) : undefined;
+        json(res, 200, await loadTeamBoard(db, owner, visible, { agent, client: q('client').slice(0, 120), status, due }, new Date(), active));
         return true;
       }
       if (p === '/hq/api/chat/latest' && req.method === 'GET') {
@@ -1617,9 +1723,11 @@ function reportOut(r: any, full = false) {
   };
 }
 
+/** A member's reports (Josh 2026-12-01): replies only (Echo's), never agent runs, campaigns or inbox health. */
+const MEMBER_REPORT_AGENTS = ['Echo'];
 async function reports(db: Db, owner: boolean, agent: AgentName | null, limit: number) {
   const r = await db.query(`SELECT id, agent, kind, title, summary, link, urgent, dry_run, created_at, data FROM hq_reports
-    WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR NOT (agent = ANY($4))) ORDER BY id DESC LIMIT $3`, [agent, owner, limit, OWNER_ONLY]);
+    WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR (NOT (agent = ANY($4)) AND agent = ANY($5))) ORDER BY id DESC LIMIT $3`, [agent, owner, limit, OWNER_ONLY, MEMBER_REPORT_AGENTS]);
   return r.rows.map((x) => reportOut(x));
 }
 

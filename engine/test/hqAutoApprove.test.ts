@@ -259,5 +259,6 @@ test('route: only the owner sets it or sees it; members get 403 and no toggle', 
   assert.match(d.body.autoApprove[0].banner, /^Auto-approve on for Riley until .+ \(purchases, payments and deletes still wait for you\)$/);
   assert.match(d.body.piles.Fixes[0].autoHold, /waits for you: it buys something/);
   const dm = await call('GET', '/hq/api/decisions', { cookie: josh });
-  assert.ok(!('autoApprove' in dm.body) && !('autoHold' in dm.body.piles.Fixes[0]));
+  // A member sees only Ada's and Echo's cards (2026-12-01): no Fixes pile, no auto-approve.
+  assert.ok(!('autoApprove' in dm.body) && dm.body.piles.Fixes === undefined);
 });

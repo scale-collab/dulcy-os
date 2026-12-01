@@ -31,8 +31,8 @@ export async function activeClients(at: HqAirtable, db: Db): Promise<ActiveClien
     .map((r) => ({ key: r.key, name: r.name, ws: r.workspaces.map((w) => w.bisonId).filter(Boolean) }));
 }
 
-/** The thread reader with the server's EmailBison key (switched per workspace, through the shared-key queue). */
-export function threadFetchFrom(cfg: Pick<Config, 'emailBisonKeys' | 'emailBisonTeams' | 'emailBisonBaseUrl' | 'bounceCheckKey'>): ThreadFetch {
+/** The thread reader with each workspace's own EmailBison key (env or Airtable; never switched, 2026-12-01), one call at a time. */
+export function threadFetchFrom(cfg: Pick<Config, 'emailBisonKeys' | 'emailBisonTeams' | 'emailBisonBaseUrl' | 'bounceCheckKey'> & Partial<Pick<Config, 'airtableApiKey' | 'airtableBaseId' | 'airtableBaseUrl'>>): ThreadFetch {
   return (ws, replyId) => oneAtATime(() => bisonFor(cfg, cfg.bounceCheckKey, ws).conversationThread(replyId));
 }
 

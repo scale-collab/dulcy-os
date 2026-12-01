@@ -194,8 +194,8 @@ export async function wonSync(x: WonSyncDeps): Promise<WonSyncResult> {
     try {
       await (x.write ?? ((id, fields) => x.at.update(SALES_T, id, fields)))(m.row.id, p.fields, o.id);
     } catch (e) {
-      res.failed++; res.lines.push(`${name}: Airtable did not take the change`);
-      await save(o, name, 'failed', { row: m.row, by: m.by, changes: p.changes, note: `Airtable did not take the change: ${String((e as Error).message ?? e).slice(0, 200)}` });
+      res.failed++; res.lines.push(`${name}: the record did not take the change`);
+      await save(o, name, 'failed', { row: m.row, by: m.by, changes: p.changes, note: `The record did not take the change: ${String((e as Error).message ?? e).slice(0, 200)}` });
       continue;
     }
     res.marked++; res.lines.push(`${name}: marked Won "${m.row.label}" (${line})`);
@@ -253,7 +253,7 @@ export async function wonSyncView(db: Db, cfg: Pick<Config, 'dryRun' | 'liveStag
         title: fixTitle(r),
         detail: [`Close opportunity ${r.oppId} (${r.closeUrl || r.leadId}), won ${r.wonDate || 'date unknown'}.`, `Why it was skipped: ${r.note}`,
           'Your part: find the right Sales Data row (or say none exists) so the sync can mark it Won: fix the contact email or company on the row, or remove the duplicate row.',
-          "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing Airtable. Close changes only through Sales → Mark past deals Won (Alex confirms); nothing is sent to anyone."].join('\n').slice(0, 2000),
+          "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing the records. Close changes only through Sales → Mark past deals Won (Alex confirms); nothing is sent to anyone."].join('\n').slice(0, 2000),
       },
     })),
   };

@@ -158,7 +158,7 @@ export function LeadListPage({ id }: { id: string }) {
             <Row k="Expansion target">{l.target ? num(l.target) : 'Not set (Lead List Center)'}</Row>
             <Row k="Deep review (DiscoGen)">{l.useDeepReview ? 'On: runs by itself after the sample and each expand' : 'Off'}</Row>
             {l.company.summary && <Row k="Summary"><span className="whitespace-pre-wrap">{l.company.summary}</span></Row>}
-            <p className="mt-2 text-xs text-muted">Fit target 80% usable (85%+ preferred): a warning, never a lock (Alex 2026-11-23).</p>
+            <p className="mt-2 text-xs text-muted">Fit target 80% usable (85%+ preferred): a warning, never a lock.</p>
           </Card>
           {bar('companies')}
         </div>
@@ -216,7 +216,7 @@ export function LeadListPage({ id }: { id: string }) {
       )}
       {/* Center parity (2026-11-28): the Lead List Center's field edits and non-engine buttons for this tab. */}
       <ListCenterSection id={id} tab={tab} onDone={load} />
-      <p className="mt-6 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'} from Airtable and the engine. Buttons press the same engine steps as the Airtable Lead List Center.</p>
+      <p className="mt-6 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'} from the database and the engine. Buttons press the same engine steps as the Lead List Center.</p>
     </div>
   );
 }

@@ -25,7 +25,7 @@ import { statsRow, _resetBounceCache, BF, type ActivityRow, type CampaignTotals 
 import { parseBuy } from '../src/hq/deliverabilityBuy.js';
 import { cheapInboxesConfig, parseDomain, parseMailbox, readCheapInboxes } from '../src/providers/cheapInboxes.js';
 import { EMAILS } from '../src/agents/emailsFields.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -325,7 +325,7 @@ test('API + job: bulk limits preview then ONE job for the inboxes shown; chunked
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs WHERE kind=$1`, [LIMITS_STAGE])).rows[0].n, 1, 'one job');
   // The job itself, live, with more inboxes than one EmailBison call takes.
   const changes = Array.from({ length: BULK_CHUNK + 5 }, (_, k) => ({ rec: `recACC${String(k).padStart(11, '0')}`, email: `i${k}@twm-mail.com`, clientKey: 'twentywestmedia', client: 'Twenty West', senderId: 1000 + k, teamId: 7, cold: { from: 5, to: 10 } }));
-  const c = { ...cfg(), emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, dryRun: true, liveStages: [LIMITS_STAGE] } as Config;
+  const c = { ...cfg(), emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, dryRun: true, liveStages: [LIMITS_STAGE] } as Config;
   const q = await enqueue(db, { kind: LIMITS_STAGE, recordId: 'limits:bulk', requestId: 'bulk1', input: { changes, by: 'Alex', client: 'Twenty West', clientKey: 'twentywestmedia' }, dryRun: false, maxAttempts: 3, deadlineMs: 60_000 });
   let job: any;
   for (let k = 0; k < 10; k++) { await runOnce(db, c); job = (await getJob(db, q.job.id))!.job; if (['succeeded', 'failed', 'needs_review'].includes(job.status)) break; }

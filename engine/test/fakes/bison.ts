@@ -42,30 +42,45 @@ export interface FakeBison {
   inSequenceElsewhere: Set<string>;
   /** Set when an attach asked to force parallel sending (the engine never should). */
   forcedParallel: boolean;
+  /** Workspaces' own keys (2026-12-01): key → workspace. Such a key always answers for its own workspace and cannot switch. */
+  ownKeys: Record<string, number>;
+  /** Every call: "own:<team>" or "shared:<team>" + method + path (switch calls too). */
+  keyed: string[];
   /** GET /api/leads/<email> (Echo reads the lead's custom variables for its time zone, 2026-11-30). */
   leads: Record<string, Record<string, unknown>>;
   close(): void;
 }
 
+/** A workspace's own key the fake always accepts for that workspace (EMAILBISON_KEY_WS<ID> in tests). */
+export const fakeOwnKey = (team: number) => `fake-own-key-ws${team}`;
+const FAKE_OWN = /^fake-own-key-ws(\d+)$/;
+/** cfg.emailBisonKeys entries (ws<ID> → own key) for the workspaces tests use. */
+export const fakeOwnKeys = (teams: number[] = [2, 7, 9, 16, 34, 41, 66, 72, 78]) => Object.fromEntries(teams.map((t) => [`ws${t}`, fakeOwnKey(t)]));
+
 export async function startFakeBison(): Promise<FakeBison> {
   const s: FakeBison = {
     url: '', key: 'bison-key', campaigns: [], leadLists: [], customVariables: new Set(['domain']), calls: [],
     createThen500: false, uploadThen500: false, processAfterChecks: 0, failRowsOnImport: 0, skipRowsOnImport: 0, underReportOnImport: 0, resetLimitsOnSenderAttach: false,
-    senderStatus: () => 'connected', senderEmail: (id) => `sender${id}@dulcy-mail.com`, workspaceSenders: ['11', '12', '13'], pauseIgnored: false, resumeDelayReads: 0, resumeIgnored: false, resumeThen500: false, currentTeam: 2, otherToolSwitches: false, switches: 0, inSequenceElsewhere: new Set(), forcedParallel: false, leads: {}, close: () => undefined,
+    senderStatus: () => 'connected', senderEmail: (id) => `sender${id}@dulcy-mail.com`, workspaceSenders: ['11', '12', '13'], pauseIgnored: false, resumeDelayReads: 0, resumeIgnored: false, resumeThen500: false, currentTeam: 2, otherToolSwitches: false, switches: 0, inSequenceElsewhere: new Set(), forcedParallel: false, leads: {}, ownKeys: {}, keyed: [], close: () => undefined,
   };
   const json = (res: http.ServerResponse, code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   const page = (list: unknown[], u: URL) => ({ data: list, meta: { current_page: Number(u.searchParams.get('page') ?? 1), last_page: 1, total: list.length } });
   const server = http.createServer(async (req, res) => {
-    if (req.headers.authorization !== `Bearer ${s.key}`) return json(res, 401, { message: 'Unauthenticated.' });
+    const token = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    const ownTeam = Object.prototype.hasOwnProperty.call(s.ownKeys, token) ? s.ownKeys[token] : FAKE_OWN.test(token) ? Number(FAKE_OWN.exec(token)![1]) : undefined;
+    if (token !== s.key && ownTeam === undefined) return json(res, 401, { message: 'Unauthenticated.' });
     const u = new URL(req.url ?? '/', 'http://x');
+    s.keyed.push(`${ownTeam !== undefined ? `own:${ownTeam}` : `shared:${s.currentTeam}`} ${req.method} ${u.pathname}`);
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks);
     const body = () => JSON.parse(raw.toString() || '{}');
     const m = (re: RegExp) => u.pathname.match(re);
-    if (u.pathname === '/api/workspaces/switch-workspace') { s.currentTeam = Number(body().team_id); s.switches++; return json(res, 200, { data: { success: true } }); }
+    // The engine must NEVER switch workspaces (Alex 2026-12-01: a switch moved Alex out of the workspace he was viewing).
+    // Any switch call fails here, loudly, and is counted (tests assert switches === 0).
+    if (u.pathname.includes('switch-workspace')) { s.switches++; return json(res, 500, { message: 'TEST FAKE: switch-workspace must never be called by the engine' }); }
     s.calls.push(`${req.method} ${u.pathname}`);
-    const team = s.currentTeam;
+    const team = ownTeam ?? s.currentTeam;
     const lm = req.method === 'GET' ? decodeURIComponent(u.pathname).match(/^\/api\/leads\/([^/]+@[^/]+)$/) : null;
     if (lm) { const lead = s.leads[lm[1].toLowerCase()]; return lead ? json(res, 200, { data: lead }) : json(res, 404, { message: 'Lead not found.' }); }
     if (s.otherToolSwitches) s.currentTeam = 9; // the next call finds the key moved, unless the engine switches back
@@ -88,7 +103,7 @@ export async function startFakeBison(): Promise<FakeBison> {
     if ((x = m(/^\/api\/replies\/(\d+)\/reply$/)) && req.method === 'POST') { ((s as any).repliesSent ??= []).push({ replyId: Number(x[1]), team, ...body() }); return json(res, 200, { data: { success: true, reply: { id: 9000 + ((s as any).repliesSent.length) } } }); }
     if (req.method === 'GET' && u.pathname === '/api/workspaces') return json(res, 200, { data: (s as any).workspaces ?? [{ id: 2, name: 'Dulcy' }] });
     // listRace: { [team]: otherTeam } = the next list of `team` comes back from `otherTeam` (another tool moved the key mid-call), once.
-    const raced = (s as any).listRace?.[team];
+    const raced = ownTeam === undefined ? (s as any).listRace?.[team] : undefined;
     if (req.method === 'GET' && u.pathname === '/api/campaigns' && raced) { delete (s as any).listRace[team]; return json(res, 200, page(s.campaigns.filter((c: any) => (c.team ?? 2) === raced).map((c: any) => ({ id: c.id, name: c.name, status: c.status ?? 'draft', bounced: c.bounced ?? 0, total_leads_contacted: c.contacted ?? 0, completion_percentage: c.progress ?? 0 })), u)); }
     if (req.method === 'GET' && u.pathname === '/api/campaigns') return json(res, 200, page(s.campaigns.filter((c: any) => (c.team ?? 2) === team).map((c: any) => ({ id: c.id, name: c.name, status: c.status ?? 'draft', bounced: c.bounced ?? 0, total_leads_contacted: c.contacted ?? 0, completion_percentage: c.progress ?? 0 })), u));
     if ((x = m(/^\/api\/campaigns\/(\d+)\/resume$/)) && req.method === 'PATCH') {

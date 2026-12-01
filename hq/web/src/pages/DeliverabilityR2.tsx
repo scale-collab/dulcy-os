@@ -154,7 +154,7 @@ export function RenewalCard({ gap, task, cheap }: { gap: RenewalGapR2; task: { s
         {open ? (
           <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs font-medium text-fg-2"><Avatar name="Atlas" size="xs" />Atlas task: {task!.title} <Pill tone={task!.status === 'in_progress' ? 'info' : 'plain'}>{task!.status.replace('_', ' ')}</Pill><span className="text-muted">updated {timeAgo(task!.updated)}</span>
             <button onClick={() => go('agents/Atlas')} className="min-h-9 font-semibold text-accent-ink hover:underline">See Atlas's tasks</button></div>
-        ) : gap.missing > 0 && <FixItButton agent="Atlas" title={`Fill the renewal date on ${gap.missing} domains`} detail="Domains with no Renewal Date in Airtable and none from Cheap Inboxes. Fill it from the domain provider." className="pt-1" />}
+        ) : gap.missing > 0 && <FixItButton agent="Atlas" title={`Fill the renewal date on ${gap.missing} domains`} detail="Domains with no Renewal Date and none from Cheap Inboxes. Fill it from the domain provider." className="pt-1" />}
       </div>
     </div>
   );
@@ -196,7 +196,7 @@ export function BuyPanel({ purchases, clients, canBuy, client, onDone }: { purch
       {purchases.length ? (
         <ul className="divide-y divide-line">{purchases.map((p) => <PurchaseRow key={p.id} p={p} canBuy={canBuy} onDone={onDone} />)}</ul>
       ) : !open && <p className="px-4 py-3 text-sm text-muted sm:px-5">No open purchase requests.{canBuy ? ' Buy makes one (a draft: nothing is bought until you approve the quote).' : ''}</p>}
-      <p className="border-t border-line px-4 py-2 text-xs text-muted sm:px-5">Same request as the Airtable Buy Domains & Inboxes screen: Draft → quote (n8n asks Cheap Inboxes, no charge) → your OK on the exact price → n8n buys. 2 inboxes per domain.</p>
+      <p className="border-t border-line px-4 py-2 text-xs text-muted sm:px-5">Same request as the Buy Domains & Inboxes screen: Draft → quote (n8n asks Cheap Inboxes, no charge) → your OK on the exact price → n8n buys. 2 inboxes per domain.</p>
     </Card>
   );
 }

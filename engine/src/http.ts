@@ -8,6 +8,7 @@ import { createHqHandler, type HqDeps } from './hq/server.js';
 import { handleClientPrefsHook } from './hq/clientNotifyPrefs.js';
 import { handleHook } from './instant/hooks.js';
 import { handleTwilio } from './hq/urgentCalls.js';
+import { handleTextInbound } from './hq/portalSms.js';
 import { handleTaskLink } from './hq/taskLink.js';
 
 /**
@@ -63,6 +64,8 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
       if (url.pathname.startsWith('/hooks/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleHook(db, cfg, req, res, url)) return;
       // Urgent phone calls (2026-11-29): the signed 15-minute audio link Twilio plays and Twilio's status callback (signature checked).
       // Talk back on those calls (2026-11-30): POST /twilio/talk/<id> answers with the HQ chat model (read-only) and Airtable.
+      // Client texts (2026-12-01): POST /twilio/sms, Twilio's "a message comes in" webhook (signature checked): STOP turns Text off.
+      if (url.pathname === '/twilio/sms' && host !== cfg.hqHost && host !== cfg.portalHost && await handleTextInbound(db, cfg, req, res, url)) return;
       if (url.pathname.startsWith('/twilio/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTwilio(db, cfg, req, res, url, Date.now(), { ...hqDeps.urgent, chatModel: hqDeps.urgent?.chatModel ?? hqDeps.chatModel, chatAt: hqDeps.urgent?.chatAt ?? hqDeps.at })) return;
       // Agent routines move their own HQ tasks (2026-11-29): the signed 72-hour link in each start (src/hq/taskLink.ts).
       if (url.pathname.startsWith('/agent-task/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTaskLink(db, cfg, req, res, url)) return;
@@ -78,7 +81,7 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
         let p: { kind?: string; recordId?: string; clientId?: string; input?: Record<string, unknown>; requestId?: string };
         try { p = JSON.parse(body); } catch { return send(res, 400, { error: 'invalid JSON' }); }
         if (!p.kind || !STAGES[p.kind]) return send(res, 400, { error: `unknown kind; known: ${Object.keys(STAGES).join(', ')}` });
-        if (!p.recordId || !/^rec[A-Za-z0-9]{14}$/.test(p.recordId)) return send(res, 400, { error: 'recordId must be an Airtable record id' });
+        if (!p.recordId || !/^rec[A-Za-z0-9]{14}$/.test(p.recordId)) return send(res, 400, { error: 'recordId must be a record id (rec…)' });
         const def = STAGES[p.kind];
         const r = await enqueue(db, {
           kind: p.kind, recordId: p.recordId, clientId: p.clientId, input: p.input ?? {}, requestId: p.requestId,

@@ -1,12 +1,11 @@
 // v3 (2026-11-26): pages under Home (our past calls, Book a call, all tasks) and the Account sheets
 // (onboarding answers, documents, access & logins, billing, notifications, getting started, profile).
 // Booked meetings and call feedback moved to the Leads tab (Leads.tsx, the "Meetings" chip).
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { api } from '../api';
 import { Button, Card, cx, Empty, ErrorBox, go, Icon, Markdown, Pill, Progress, SectionHeader, Skeleton } from '../ui';
 import { BackTo, Done, Field, Files, inputCls, money, niceDate, Page, TextArea, Updated, useLoad, useReadOnly } from './kit';
-import type { Bill, Doc, Note, OnbField, OurMeeting, Session, Task } from './types';
-import { NotifyPrefsList } from '../notifyPrefs';
+import type { Bill, Doc, Note, NotifyChannel, NotifyChannels, OnbField, OurMeeting, Session, Task } from './types';
 
 /* ---------- Under Home: our calls with you, booking, all tasks ---------- */
 export function OurMeetings() {
@@ -50,8 +49,8 @@ function MeetingCard({ m }: { m: OurMeeting }) {
 /** Round 2: the two kinds of call clients book with Alex (Talk with Alexander, Sales training), each its own page. */
 export function Schedule({ session }: { session: Session }) {
   const links = [
-    { title: 'Call with Alexander', sub: 'Strategy, results and anything about your campaigns.', href: session.go.meeting },
-    { title: 'Sales training', sub: 'Sales training with Alexander for you and your team.', href: session.go.training ?? '' },
+    { title: 'Strategy call', sub: 'Strategy, results and anything about your campaigns.', href: session.go.meeting },
+    { title: 'Sales training', sub: 'Sales training for you and your team.', href: session.go.training ?? '' },
   ].filter((x) => x.href);
   return (
     <div>
@@ -137,7 +136,7 @@ export function Onboarding() {
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Page title="Onboarding answers" sub="Your company, offer and ideal clients: what we build your campaigns from. Keep it up to date." state={s} loading="Loading your answers…"
+    <Page title="Onboarding answers" sub="The questions from your onboarding form and your answers: what we build your campaigns from. Keep them up to date." state={s} loading="Loading your answers…"
       right={s.d?.ready && !edit && !ro ? <Button icon="pen" onClick={() => { setSaved(false); setEdit(Object.fromEntries(s.d!.fields.map((f) => [f.key, f.value]))); }}>Edit answers</Button> : undefined}>
       {(d) => !d.ready ? <Card><Empty icon="file" title="Your onboarding form is not set up yet" sub="Your Dulcy team will add it. Then your answers show up here and you can update them." /></Card> : (
         <form onSubmit={save} className="space-y-6">
@@ -145,9 +144,12 @@ export function Onboarding() {
           {groups.map(([g, fields]) => (
             <Card key={g}>
               <SectionHeader title={g} />
-              <div className="space-y-4">
+              <QaList editing={!!edit}>
                 {fields.map((f) => f.kind === 'files' ? (
-                  <div key={f.key}><div className="text-sm font-medium text-muted">{f.label}</div>{f.files?.length ? <Files files={f.files} /> : <div className="mt-0.5 text-[15px] text-faint">No file yet. Share one in Documents.</div>}</div>
+                  <div key={f.key} data-qa="">
+                    <dt className="text-[13px] leading-snug text-muted">{f.label}</dt>
+                    <dd className="mt-1.5 rounded-xl bg-sunken px-3.5 py-2.5 text-[15px]">{f.files?.length ? <Files files={f.files} /> : <span className="italic text-faint">No file yet. Share one in Documents.</span>}</dd>
+                  </div>
                 ) : edit && f.kind === 'multi' ? (
                   <Multi key={f.key} f={f} value={edit[f.key] ?? ''} onChange={(v) => setEdit({ ...edit, [f.key]: v })} />
                 ) : edit ? (
@@ -160,9 +162,13 @@ export function Onboarding() {
                       ) : <input className={inputCls} type={f.kind === 'url' ? 'url' : f.kind === 'email' ? 'email' : 'text'} value={edit[f.key] ?? ''} onChange={(e) => setEdit({ ...edit, [f.key]: e.target.value })} />}
                   </Field>
                 ) : (
-                  <div key={f.key}><div className="text-sm font-medium text-muted">{f.label}</div><div className={cx('mt-0.5 whitespace-pre-wrap text-[15px] [overflow-wrap:anywhere]', f.value ? 'text-fg' : 'text-faint')}>{f.value || 'Not answered yet'}</div></div>
+                  // 2026-12-01 (Alex): the question in small muted text, the answer below it in its own block, normal weight.
+                  <div key={f.key} data-qa="">
+                    <dt className="text-[13px] leading-snug text-muted">{f.label}</dt>
+                    <dd className={cx('mt-1.5 whitespace-pre-wrap rounded-xl bg-sunken px-3.5 py-2.5 text-[15px] font-normal leading-relaxed [overflow-wrap:anywhere]', f.value ? 'text-fg' : 'italic text-faint')}>{f.value || 'Not answered yet'}</dd>
+                  </div>
                 ))}
-              </div>
+              </QaList>
             </Card>
           ))}
           {edit && (
@@ -176,6 +182,11 @@ export function Onboarding() {
       )}
     </Page>
   );
+}
+
+/** The answers as a definition list (question = dt, answer = dd); a plain stack while editing (form fields). */
+function QaList({ editing, children }: { editing: boolean; children: ReactNode }) {
+  return editing ? <div className="space-y-4">{children}</div> : <dl className="space-y-6">{children}</dl>;
 }
 
 /** Several choices (an Airtable multiple select), sent as "a, b". */
@@ -373,8 +384,10 @@ export function Billing() {
 }
 
 /* ---------- Notifications ---------- */
-// 2026-11-30 (Alex): the bell shows only the notifications, newest first; each has its own X, plus Dismiss all; the
-// settings ("what we tell you about") open from the gear left of Dismiss all, in a small view of their own.
+// 2026-11-30 (Alex): the bell shows only the notifications, newest first, plus Dismiss all; the settings open from the gear.
+// 2026-12-01 (Alex: "I can't find the X"): every row has a visible Dismiss (X) button and a View button (a tap on the row
+// opens it too): an interested lead opens that lead, a meeting the meeting, a campaign its review page. Nothing is
+// hover-only, on the phone or on a computer.
 export function Notifications({ onChange }: { onChange: () => void }) {
   const s = useLoad<{ items: Note[]; readAt: string }>('/portal/notifications');
   const ro = useReadOnly();
@@ -392,7 +405,7 @@ export function Notifications({ onChange }: { onChange: () => void }) {
   };
   const gear = (
     <button onClick={() => setSettings((v) => !v)} aria-pressed={settings} aria-label="Notification settings" title="Notification settings"
-      className={cx('grid h-10 w-10 shrink-0 place-items-center rounded-xl border transition', settings ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line-strong bg-surface text-fg-2 hover:bg-hover')}>
+      className={cx('grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition', settings ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line-strong bg-surface text-fg-2 hover:bg-hover')}>
       <Icon name="settings" size={18} />
     </button>
   );
@@ -403,24 +416,144 @@ export function Notifications({ onChange }: { onChange: () => void }) {
         <div className="space-y-3">
           {error && <ErrorBox error={error} />}
           {settings ? (
-            // Notification settings (Alex 2026-11-30): per client, all on by default; a type switched off leaves this list and Slack.
             <Card>
-              <SectionHeader title="What we tell you about" icon="settings" right={<button className="min-h-10 px-2 text-sm text-muted hover:text-fg" onClick={() => setSettings(false)}>Done</button>} />
-              <NotifyPrefsList path="/portal/notify-prefs" onSaved={() => { s.load(); onChange(); }} />
+              <SectionHeader title="Where you get each notification" icon="settings" right={<button className="min-h-11 px-2 text-sm font-semibold text-accent-ink hover:underline" onClick={() => setSettings(false)}>Done</button>} />
+              <ChannelSettings />
             </Card>
           ) : !d.items.length ? <Card><Empty icon="bell" tone="good" title="You're all caught up" /></Card> : [...d.items].sort((a, b) => b.date.localeCompare(a.date)).map((n) => (
-            <Card key={n.key} className="flex items-start gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name={NOTE_ICON[n.kind] ?? 'bell'} size={18} /></span>
-              <div className="min-w-0 flex-1"><div className="font-semibold text-fg">{n.title}</div>{n.message && <div className="mt-0.5 whitespace-pre-wrap text-[15px] text-fg-2">{n.message}</div>}<div className="mt-1 text-xs text-muted">{niceDate(n.date)}</div></div>
-              {!ro && (
-                <button onClick={() => void dismissOne(n.key)} disabled={!!busy} aria-label={`Dismiss: ${n.title}`} title="Dismiss"
-                  className="-mr-1 -mt-1 grid h-10 w-10 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-fg disabled:opacity-50"><Icon name="x" size={16} /></button>
+            <Card key={n.key} className="p-0" >
+              <div className="flex items-start gap-3 p-4">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name={NOTE_ICON[n.kind] ?? 'bell'} size={18} /></span>
+                {/* The text is a button too when there is something to open (a tap on the row opens it). */}
+                {n.open ? (
+                  <button type="button" onClick={() => go(n.open!.path)} className="min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-4 focus-visible:ring-accent-soft" aria-label={`${n.open.label}: ${n.title}`}>
+                    <NoteText n={n} />
+                  </button>
+                ) : <div className="min-w-0 flex-1"><NoteText n={n} /></div>}
+                {!ro && (
+                  <button onClick={() => void dismissOne(n.key)} disabled={!!busy} aria-label={`Dismiss: ${n.title}`} title="Dismiss"
+                    className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line-strong bg-surface text-fg-2 transition hover:border-bad-line hover:bg-bad-soft hover:text-bad disabled:opacity-50">
+                    <Icon name="x" size={18} strokeWidth={2.2} />
+                  </button>
+                )}
+              </div>
+              {n.open && (
+                <div className="flex justify-end border-t border-line px-4 py-2.5">
+                  <Button tone="accent" icon="external" onClick={() => go(n.open!.path)}>{n.open.label}</Button>
+                </div>
               )}
             </Card>
           ))}
         </div>
       )}
     </Page>
+  );
+}
+function NoteText({ n }: { n: Note }) {
+  return (
+    <>
+      <div className="font-semibold text-fg [overflow-wrap:anywhere]">{n.title}</div>
+      {n.message && <div className="mt-0.5 whitespace-pre-wrap text-[15px] text-fg-2">{n.message}</div>}
+      <div className="mt-1 text-xs text-muted">{niceDate(n.date)}</div>
+    </>
+  );
+}
+
+/**
+ * Where each notification goes (Alex 2026-12-01): per login, per type: Text, Email, Slack, and the portal always.
+ * Text goes to this login's own mobile number (asked for once any type has Text on), when texting is set up on the
+ * server ("Text not set up yet" otherwise); Email goes to this login's own address; Slack is the team's shared channel.
+ */
+export function ChannelSettings() {
+  const [d, setD] = useState<NotifyChannels | null>(null);
+  const [error, setError] = useState(''); const [busy, setBusy] = useState('');
+  const [mobile, setMobile] = useState(''); const [mobileMsg, setMobileMsg] = useState('');
+  const load = () => { setError(''); api<NotifyChannels>('/portal/notify-prefs').then((x) => { setD(x); setMobile(x.mobile ?? ''); }).catch((e) => setError((e as Error).message)); };
+  useEffect(load, []);
+  const saveMobile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!d?.canChange || busy) return;
+    setBusy('mobile'); setError(''); setMobileMsg('');
+    try { const x = await api<NotifyChannels>('/portal/notify-prefs', { body: { mobile: mobile.trim() } }); setD(x); setMobile(x.mobile ?? ''); setMobileMsg(x.mobile ? 'Saved.' : 'Removed.'); }
+    catch (er) { setError((er as Error).message); }
+    finally { setBusy(''); }
+  };
+  const flip = async (type: string, ch: NotifyChannel, on: boolean) => {
+    if (!d?.canChange || busy) return;
+    const id = `${type}:${ch}`;
+    setBusy(id); setError('');
+    setD({ ...d, types: d.types.map((t) => (t.key === type ? { ...t, channels: { ...t.channels, [ch]: on } } : t)) });
+    try { setD(await api<NotifyChannels>('/portal/notify-prefs', { body: { prefs: { [type]: { [ch]: on } } } })); }
+    catch (e) { setError((e as Error).message); load(); }
+    finally { setBusy(''); }
+  };
+  if (error && !d) return <ErrorBox error={error} retry={load} />;
+  if (!d) return <Skeleton className="h-64 w-full" />;
+  const cols = d.channels;
+  const smsCol = cols.find((c) => c.key === 'sms');
+  const textOn = !!smsCol?.available && d.types.some((t) => t.channels.sms);
+  return (
+    <div>
+      {error && <div className="mb-3"><ErrorBox error={error} /></div>}
+      <table className="w-full table-fixed border-collapse text-left">
+        <caption className="sr-only">For each notification, where you get it</caption>
+        <thead>
+          <tr className="border-b border-line">
+            <th scope="col" className="pb-2 text-xs font-medium text-muted">Notification</th>
+            {cols.map((c) => (
+              <th key={c.key} scope="col" className="w-14 pb-2 text-center align-bottom text-xs font-semibold text-fg-2 sm:w-20">
+                {c.label}{!c.available && <span className="block text-[10px] font-medium leading-tight text-faint">{c.note || 'Not available'}</span>}
+              </th>
+            ))}
+            <th scope="col" className="w-14 pb-2 text-center align-bottom text-xs font-semibold text-fg-2 sm:w-20">Portal<span className="block text-[10px] font-medium leading-tight text-faint">Always</span></th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {d.types.map((t) => (
+            <tr key={t.key}>
+              <th scope="row" className="py-3 pr-2 align-middle font-normal">
+                <div className="text-[15px] font-medium text-fg">{t.label}</div>
+                <div className="hidden text-sm text-muted sm:block">{t.sub}</div>
+              </th>
+              {cols.map((c) => {
+                const on = !!t.channels[c.key] && c.available;
+                const off = !c.available || !d.canChange;
+                return (
+                  <td key={c.key} className="py-2 text-center align-middle">
+                    <button type="button" role="checkbox" aria-checked={on} disabled={off || busy === `${t.key}:${c.key}`} onClick={() => void flip(t.key, c.key, !on)}
+                      aria-label={`${t.label} by ${c.label}${c.available ? '' : ` (${(c.note || 'not available').toLowerCase()})`}`}
+                      className={cx('mx-auto grid h-11 w-11 place-items-center rounded-xl border-2 transition disabled:cursor-not-allowed', on ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong bg-surface text-transparent hover:bg-hover', !c.available && 'border-dashed opacity-45')}>
+                      <Icon name="check" size={18} strokeWidth={2.6} />
+                    </button>
+                  </td>
+                );
+              })}
+              <td className="py-2 text-center align-middle"><span className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-sunken text-muted" aria-label={`${t.label} in the portal: always`} role="img"><Icon name="check" size={18} /></span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {textOn && (
+        <form onSubmit={(e) => void saveMobile(e)} className="mt-4 rounded-xl border border-line p-3">
+          <Field label="Mobile number">
+            <div className="flex gap-2">
+              <input className={inputCls} type="tel" inputMode="tel" autoComplete="tel" placeholder="(555) 123-4567" maxLength={30} value={mobile} disabled={!d.canChange || busy === 'mobile'}
+                onChange={(e) => { setMobile(e.target.value); setMobileMsg(''); }} aria-describedby="mobile-help" />
+              <Button type="submit" tone="accent" disabled={!d.canChange || busy === 'mobile' || mobile.trim() === (d.mobile ?? '')}>Save</Button>
+            </div>
+          </Field>
+          <p id="mobile-help" className="mt-1.5 text-xs text-muted">
+            {d.mobile ? `Texts go to ${d.mobile}.` : 'Add your US mobile number to get texts. No number, no texts.'} Reply STOP to any text to stop them.
+            {mobileMsg && <span className="ml-1 font-medium text-fg-2">{mobileMsg}</span>}
+          </p>
+        </form>
+      )}
+      <ul className="mt-3 space-y-1 text-xs text-muted">
+        <li>Email goes to {d.email}{cols.find((c) => c.key === 'email')?.available ? '' : ' (not available yet)'}.</li>
+        <li>Slack posts go to your team's shared channel with us: they are on when anyone on your team keeps them on.</li>
+        <li>{smsCol?.available ? 'Texts go only to your own mobile number, once per notification.' : 'Text not set up yet.'} Everything always shows here in the portal.</li>
+      </ul>
+    </div>
   );
 }
 const NOTE_ICON: Record<string, string> = { Task: 'list', Lead: 'reply', Campaign: 'megaphone', 'Booked Meeting': 'calendar', Document: 'file', 'Call Feedback': 'star', System: 'bell' };

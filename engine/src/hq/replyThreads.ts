@@ -5,7 +5,7 @@
 //   • One read per conversation, kept in Postgres (hq_reply_threads) and read again only when its Emails row changes
 //     (sig = reply id + Latest Reply Time + who wrote last). The history is backfilled a bounded batch per run
 //     (THREAD_LIMITS.perRun), newest conversations first, so the first runs cover the last 7 / 30 days first.
-//   • Every call goes through the shared-key queue (clientProfit.oneAtATime): the key is switched per workspace.
+//   • Every call goes through one queue (clientProfit.oneAtATime), each with the workspace's own key (never switched).
 //   • A thread that cannot be read is kept with its error and tried again after THREAD_LIMITS.retryMs.
 // Pure helpers (threadTimes, needsRead) are tested with fixtures; the reads and writes are small.
 import type { Db } from '../db/pool.js';

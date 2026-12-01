@@ -16,7 +16,7 @@ import { airtableLaunchChecks } from '../src/stages/campaignControl.js';
 import { CAMPAIGN_FIELDS as C } from '../src/campaign/campaignFields.js';
 import { scheduleTick } from '../src/scheduler.js';
 import { enqueue } from '../src/queue.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 import { startFakeGoogle, type FakeGoogle } from './fakes/google.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -41,7 +41,7 @@ const fake = { url: '', tables: {} as Record<string, Record<string, Record<strin
 
 const cfg = (over: Partial<Config> = {}): Config => ({
   ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
-  emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, bisonPollMs: 5,
+  emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, bisonPollMs: 5,
   googleKeyFile: google.keyFile, googleSheetsBaseUrl: google.url, dryRun: true, liveStages: KINDS, ...over,
 });
 const at = () => createAirtableClient({ apiKey: 'pat-test', baseId: 'appTest', baseUrl: fake.url });

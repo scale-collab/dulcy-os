@@ -109,12 +109,12 @@ function SalesHome({ view, days }: { view: View; days: 30 | 90 }) {
       {d.notes.length > 0 && (view === 'action' || view === 'pipeline') && (
         <div className="mt-6">
           <SectionHeader title="Data to fix" icon="alert" right={<span className="text-xs text-muted">{d.notes.length}</span>} />
-          <p className="-mt-1 mb-2 text-xs text-muted">Records in Airtable or Close that disagree. Fixing them at the source makes these numbers right; each says who fixes it.</p>
+          <p className="-mt-1 mb-2 text-xs text-muted">Records in HQ or Close that disagree. Fixing them at the source makes these numbers right; each says who fixes it.</p>
           <Notes notes={d.notes} fold={view === 'action' ? 0 : 2} />
         </div>
       )}
       {(view === "action" || view === "numbers") && <p className="mt-5 text-xs text-muted">
-        From Airtable sales records{d.xeroConnected ? ', Xero' : ''} and Cole's call reviews, read {timeAgo(d.readAt) || 'just now'}. Qualified = scheduled calls minus canceled / unqualified; show rate = past qualified calls that showed (Cole's no-shows count); pitched = shows with Offer Made? (or a contract sent); close rate = shows that signed.
+        From the sales records{d.xeroConnected ? ', Xero' : ''} and Cole's call reviews, read {timeAgo(d.readAt) || 'just now'}. Qualified = scheduled calls minus canceled / unqualified; show rate = past qualified calls that showed (Cole's no-shows count); pitched = shows with Offer Made? (or a contract sent); close rate = shows that signed.
         Not signed = sent {d.limits.unsignedDays}+ days ago.
       </p>}
     </div>
@@ -513,7 +513,7 @@ function DealPage({ id }: { id: string }) {
       <DealCloseUpdates rows={(d as SalesDetail4a & { closeUpdates?: CloseUpdateRow[] }).closeUpdates} />
       {x.notes && <section className="mt-6"><SectionHeader title="Notes (Sales Data)" icon="pen" /><Card><div className="whitespace-pre-wrap break-words text-sm text-fg-2">{x.notes}</div></Card></section>}
       {d.notes.length > 0 && <section className="mt-6"><SectionHeader title="Data to fix" icon="alert" /><p className="-mt-1 mb-2 text-xs text-muted">Records that disagree for this deal; each says who fixes it at the source.</p><Notes notes={d.notes} /></section>}
-      <p className="mt-6 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'} from Airtable, Xero (when connected) and Cole's reviews; kept for 1 minute. Sending, signing and charging stay in Dulcy Sign, Close and Commas.</p>
+      <p className="mt-6 text-xs text-muted">Read {timeAgo(d.readAt) || 'just now'} from the sales records, Xero (when connected) and Cole's reviews; kept for 1 minute. Sending, signing and charging stay in Dulcy Sign, Close and Commas.</p>
     </div>
   );
 }

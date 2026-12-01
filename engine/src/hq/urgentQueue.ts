@@ -58,6 +58,8 @@ export interface UrgentItem {
   link: string;
   ref?: string;
   meetingAt?: Date | null;
+  /** The text's full list (optional): first line = the heading, then one line per item ("• …"). The call stays short. */
+  text?: string;
 }
 
 /**
@@ -77,9 +79,10 @@ export async function insertUrgent(db: Db, it: UrgentItem, now = new Date()): Pr
     if (!key || !what) return null;
     const link = /^[A-Za-z0-9_\-./%?=&]{1,200}$/.test(String(it.link ?? '')) ? String(it.link) : 'today';
     const r = await db.query(
-      `INSERT INTO hq_urgent_calls (type, agent, dedupe_key, what, need, link, ref, meeting_at, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)
+      `INSERT INTO hq_urgent_calls (type, agent, dedupe_key, what, need, link, ref, meeting_at, created_at, updated_at, sms_text) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10)
        ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
-      [it.type, String(it.agent || URGENT_INFO[it.type].agent).slice(0, 20), key, what, need, link, it.ref ? String(it.ref).slice(0, 100) : null, it.meetingAt ?? null, now]);
+      [it.type, String(it.agent || URGENT_INFO[it.type].agent).slice(0, 20), key, what, need, link, it.ref ? String(it.ref).slice(0, 100) : null, it.meetingAt ?? null, now,
+        it.text ? String(it.text).replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').slice(0, 8000) : null]);
     return r.rows[0] ? Number(r.rows[0].id) : null;
   } catch (e) {
     console.error(JSON.stringify({ level: 'warn', message: 'urgent item not queued', type: it?.type, err: String((e as Error).message ?? e).slice(0, 200) }));

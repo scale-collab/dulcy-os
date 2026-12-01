@@ -574,7 +574,7 @@ export async function markWonBulk(x: {
       const fields = { ...c.fields };
       for (const k of Object.keys(fields)) if (!(Object.values(WON_FIELDS) as string[]).includes(k)) throw new Error(`mark won may not write ${k}`);
       try { await x.at.update(SALES_T, c.recordId, fields); }
-      catch (e) { res.failed.push({ recordId: id, why: `${lines.length ? `${lines.join(' ')} But ` : ''}Airtable did not take the change: ${String((e as Error).message ?? e).slice(0, 200)}` }); continue; }
+      catch (e) { res.failed.push({ recordId: id, why: `${lines.length ? `${lines.join(' ')} But ` : ''}the record did not take the change: ${String((e as Error).message ?? e).slice(0, 200)}` }); continue; }
       lines.push(`Sales Data: ${c.changes.map((ch) => `${ch.field} ${ch.from || 'empty'} → ${ch.to}`).join(', ')}`);
       await x.db.query(`INSERT INTO hq_sales_won_marks (record_id, opp_id, won_day, source, label, changes, marked_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
         ON CONFLICT (record_id) DO UPDATE SET opp_id=EXCLUDED.opp_id, won_day=EXCLUDED.won_day, source=EXCLUDED.source, label=EXCLUDED.label, changes=EXCLUDED.changes, marked_by=EXCLUDED.marked_by, marked_at=now()`,

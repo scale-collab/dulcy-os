@@ -405,15 +405,15 @@ export function campaignNotes(rows: CampaignRow[]): Note[] {
   const current = rows.filter((r) => r.group !== 'done' && !r.old);
   const live = rows.filter((r) => r.group === 'live');
   const draftNamed = live.filter((r) => /\bdraft\b/i.test(r.name));
-  if (draftNamed.length) out.push({ problem: `Active campaign${draftNamed.length === 1 ? '' : 's'} named "DRAFT"`, data: few(draftNamed.map((r) => r.name)), fix: 'Atlas: rename it or set the right Campaign Status in Airtable.' });
+  if (draftNamed.length) out.push({ problem: `Active campaign${draftNamed.length === 1 ? '' : 's'} named "DRAFT"`, data: few(draftNamed.map((r) => r.name)), fix: 'Atlas: rename it or set the right Campaign Status on the campaign.' });
   const noClient = current.filter((r) => !r.clientRec || r.clientActive === null);
-  if (noClient.length) out.push({ problem: `Campaign${noClient.length === 1 ? '' : 's'} with no client link`, data: few(noClient.map((r) => r.name)), fix: 'Atlas: link the client in Airtable so it counts for the right client.' });
+  if (noClient.length) out.push({ problem: `Campaign${noClient.length === 1 ? '' : 's'} with no client link`, data: few(noClient.map((r) => r.name)), fix: 'Atlas: link the client on the campaign so it counts for the right client.' });
   const inactiveClient = live.filter((r) => r.clientActive === false);
   if (inactiveClient.length) out.push({ problem: 'Active campaigns for an inactive client', data: few(inactiveClient.map((r) => `${r.name} (${r.client})`)), fix: 'Atlas: check whether they should still send; pause in Campaign Center if not.' });
   const disagree = rows.filter((r) => (r.group === 'live' && r.stage && !APPROVED_STAGES.has(r.stage)) || (r.group === 'building' && !r.old && r.stage === 'Live'));
   if (disagree.length) out.push({ problem: 'Stage and status disagree', data: few(disagree.map((r) => `${r.name} (${r.status || 'no status'} / ${r.stage})`)), fix: 'Atlas: set Workflow Stage or Campaign Status to what is true.' });
   const old = rows.filter((r) => r.old);
-  if (old.length) out.push({ problem: `Draft${old.length === 1 ? '' : 's'} untouched for ${CAMPAIGN_LIMITS.oldDays}+ days`, data: few(old.map((r) => r.name)), fix: 'Atlas: finish them or set them Inactive in Airtable. They are left out of Building.' });
+  if (old.length) out.push({ problem: `Draft${old.length === 1 ? '' : 's'} untouched for ${CAMPAIGN_LIMITS.oldDays}+ days`, data: few(old.map((r) => r.name)), fix: 'Atlas: finish them or set them Inactive. They are left out of Building.' });
   return out;
 }
 

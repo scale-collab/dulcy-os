@@ -56,7 +56,7 @@ export function dealFor(o: {
   };
   if (o.sheetLines?.length) return make(o.sheetLines, 'Dulcy Media P/L sheet');
   if (known) return make(known.lines, known.source);
-  if ((o.airtableFee ?? 0) > 0 || (o.airtableRate ?? 0) > 0) return make([{ label: 'Monthly', monthly: o.airtableFee ?? 0, perCall: o.airtableRate ?? 0 }], 'Airtable (Monthly Fee, Billing Rate)');
+  if ((o.airtableFee ?? 0) > 0 || (o.airtableRate ?? 0) > 0) return make([{ label: 'Monthly', monthly: o.airtableFee ?? 0, perCall: o.airtableRate ?? 0 }], 'client record (Monthly Fee, Billing Rate)');
   return make([], 'UNKNOWN');
 }
 
@@ -82,7 +82,7 @@ export function ltvOf(deal: Deal, months: number | null, meetings: number | null
     return { value: Math.round(fromRetainer + fromCalls), source: 'deal', note: `${parts}${recorded ? `; Xero has $${Math.round(recorded).toLocaleString('en-US')} recorded` : ''}` };
   }
   const best = Math.max(recorded ?? 0, airtableEstimate ?? 0);
-  return best > 0 ? { value: Math.round(best), source: 'recorded', note: recorded ? 'Xero recorded revenue' : 'Airtable estimate' } : { value: null, source: null, note: 'UNKNOWN' };
+  return best > 0 ? { value: Math.round(best), source: 'recorded', note: recorded ? 'Xero recorded revenue' : 'client record estimate' } : { value: null, source: null, note: 'UNKNOWN' };
 }
 
 // ---------- Periods ----------
@@ -208,6 +208,24 @@ export function resultsOf(w: Window | 'custom', t: { sent: number; replies: numb
   };
 }
 
+/**
+ * The Clients card's numbers, all over ONE window: the last 30 days (Alex 2026-12-01: "emails per meeting (last 10 days)"
+ * sat beside "meetings 30 days", and "0% interested to booking" showed with 4 interested and 6 meetings). Meetings are the
+ * card's own meetings30 (the larger of EmailBison's count and the bookings on the reply records), interested the card's
+ * interested30, emails sent EmailBison's 30-day count. Book rate = meetings / interested over the same 30 days: it can pass
+ * 100% when some meetings come from leads marked interested before these 30 days (the note says so). Pure.
+ */
+export interface CardKpis { window: '30'; sent: number | null; interested: number; meetings: number; emailsPerMeeting: number | null; bookRate: number | null; bookRateNote: string }
+export function cardKpis(r30: Pick<Results, 'sent'> | null, meetings30: number, interested30: number): CardKpis {
+  const sent = r30 ? r30.sent : null;
+  const meetings = Math.max(0, meetings30 || 0), interested = Math.max(0, interested30 || 0);
+  const bookRate = interested > 0 ? Math.round((meetings / interested) * 1000) / 1000 : null;
+  const bookRateNote = interested === 0
+    ? (meetings ? `${meetings} meeting${meetings === 1 ? '' : 's'}, no interested lead in 30 days` : 'no interested lead in 30 days')
+    : `${meetings} meeting${meetings === 1 ? '' : 's'} ÷ ${interested} interested${meetings > interested ? ' (some meetings came from older interested leads)' : ''}`;
+  return { window: '30', sent, interested, meetings, emailsPerMeeting: sent === null ? null : ratio(sent, meetings), bookRate, bookRateNote };
+}
+
 // ---------- Health against the promised KPI ----------
 export type Health = 'safe' | 'at_risk' | 'attention' | 'unknown' | 'inactive';
 export const HEALTH_LABEL: Record<Health, string> = { safe: 'Safe', at_risk: 'At risk', attention: 'Needs attention', unknown: 'KPI UNKNOWN', inactive: 'Inactive' };
@@ -256,4 +274,32 @@ function support(c: { meetings30: number; interested30: number; sent30: number |
   if (c.interested30) parts.push(`${Math.round((c.meetings30 / c.interested30) * 100)}% booked`);
   if (c.sent30 && c.meetings30) parts.push(`1 meeting per ${Math.round(c.sent30 / c.meetings30).toLocaleString('en-US')} emails`);
   return `30 days: ${parts.join(', ')}.`;
+}
+
+// ---------- KPI shown and edited on the client page (Alex 2026-12-01) ----------
+export type KpiMode = 'meetings' | 'interested' | 'dulcy' | 'none';
+export interface KpiCalc {
+  mode: KpiMode;
+  /** The promised meetings a month, and where it comes from: 'hand' = typed on the client record (or here), 'onboarding' = the form. */
+  meetings: number | null; meetingsFrom: 'hand' | 'onboarding' | 'internal' | 'target' | 'none';
+  /** Self-reply clients: the interested-leads target, computed or set by hand. */
+  interested: number | null; interestedFrom: 'computed' | 'hand' | 'none'; computedInterested: number | null; bookRate: number;
+  /** One line: "10 meetings ÷ 20% book rate = 50 interested (computed)". */
+  line: string;
+}
+/** How the card's target is worked out. Pure. */
+export function kpiCalc(c: { kpiMode: KpiMode; kpi: number | null; kpiSource: string }, bookRate: number, handInterested: number | null): KpiCalc {
+  const meetingsFrom: KpiCalc['meetingsFrom'] = c.kpiMode === 'dulcy' ? 'target' : /client record/.test(c.kpiSource) && /client KPI/.test(c.kpiSource) ? 'hand' : /onboarding/.test(c.kpiSource) ? 'onboarding' : /internal/.test(c.kpiSource) ? 'internal' : 'none';
+  const rate = `${Math.round(bookRate * 100)}% book rate`;
+  const computed = c.kpi ? Math.ceil(c.kpi / bookRate) : null;
+  const from = meetingsFrom === 'hand' ? 'set by hand on the client record' : meetingsFrom === 'onboarding' ? 'from the onboarding form' : meetingsFrom === 'internal' ? 'the internal KPI on the client record' : meetingsFrom === 'target' ? "Dulcy's own target" : 'not set';
+  if (c.kpiMode === 'interested') {
+    const interested = handInterested ?? computed;
+    const line = handInterested !== null
+      ? `${handInterested} interested a month, set by hand${computed !== null ? ` (computed would be ${c.kpi} meetings ÷ ${rate} = ${computed})` : ''}`
+      : computed !== null ? `${c.kpi} meetings ÷ ${rate} = ${computed} interested a month (computed; meetings KPI ${from})` : 'No meetings KPI on record, so no interested target: set one';
+    return { mode: c.kpiMode, meetings: c.kpi, meetingsFrom, interested, interestedFrom: handInterested !== null ? 'hand' : computed !== null ? 'computed' : 'none', computedInterested: computed, bookRate, line };
+  }
+  const line = c.kpiMode === 'none' ? 'No KPI (free campaigns)' : c.kpi ? `${c.kpi} meetings a month (${from})` : 'No meetings KPI on record: set one';
+  return { mode: c.kpiMode, meetings: c.kpi, meetingsFrom, interested: null, interestedFrom: 'none', computedInterested: null, bookRate, line };
 }

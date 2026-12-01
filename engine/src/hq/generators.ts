@@ -338,13 +338,13 @@ export async function syncPmAlerts(db: Db, at: Pick<AirtableClient, 'list' | 'up
   for (const t of mine) {
     known.add(t.source_key);
     const a = byKey.get(t.source_key);
-    if (t.status === 'done' && a && !String(t.done_note).startsWith('Closed in Airtable')) {
+    if (t.status === 'done' && a && !/^Closed (in Airtable|in the PM tasks)/.test(String(t.done_note))) {
       const note = `[${nyDate(now)}] Done by ${t.agent} in HQ: ${String(t.done_note || 'handled').slice(0, 300)}`;
       for (const id of a.ids) { await at.update(TASKS, id, { [TF.status]: 'Done', [TF.notes]: note }); out.closedAirtable++; }
       dropTaskCache();
     } else if (t.status !== 'done' && !a) {
       // Not in today's fresh list: closed in Airtable (or old). Close the HQ task.
-      if (await closeAgentTask(db, t.source_key, 'Closed in Airtable (the alert is no longer open)')) out.closedHq++;
+      if (await closeAgentTask(db, t.source_key, 'Closed in the PM tasks (the alert is no longer open)')) out.closedHq++;
     }
   }
   // 2. A new alert → one open HQ task for its agent (the worker picks it up).
@@ -352,10 +352,10 @@ export async function syncPmAlerts(db: Db, at: Pick<AirtableClient, 'list' | 'up
     if (known.has(key) || out.mirrored >= PM_ALERT_LIMITS.newPerRun) continue;
     const r = await trackTask(db, {
       agent: a.agent, key, title: a.name, client: a.client, status: 'open', due: a.due || addDays(nyDate(now), 1), link: TASKS_LINK,
-      note: `Alert from the Airtable Tasks table${a.copies > 1 ? ` (${a.copies} copies)` : ''}: check it and act.`,
-      details: [`This alert was made by the old automations in the Airtable Tasks table (${a.ids.join(', ')}).`,
+      note: `Alert from the PM tasks${a.copies > 1 ? ` (${a.copies} copies)` : ''}: check it and act.`,
+      details: [`This alert was made by the old automations in the PM tasks (${a.ids.join(', ')}).`,
         'Work it as the agent it belongs to: read the campaign / inbox / client it names, say what you found, and do the next step (or ONE Decision card for Alex when it sends, spends or changes something client-facing).',
-        'When you finish the HQ task, the engine marks the Airtable alert Done with your note.'].join('\n'),
+        'When you finish the HQ task, the engine marks the alert Done with your note.'].join('\n'),
     });
     if (r !== null) out.mirrored++;
   }
@@ -380,7 +380,7 @@ export const atlasTasksStage: Stage = async (ctx) => {
   const pm = await syncPmAlerts(ctx.db, at).catch((e) => ({ error: String((e as Error).message ?? e).slice(0, 160) }));
   const { live: _live, stats: _stats, names: _names, ...rest } = r;
   return {
-    message: `${r.created.length} new Atlas task${r.created.length === 1 ? '' : 's'}${r.created.length ? ` (${r.created.join('; ')})` : ''}, ${r.closed} closed (plan started), ${cleaned} closed (duplicate or campaign ended); ${plans.changed} campaign task${plans.changed === 1 ? '' : 's'} moved; ${decided} decided; alerts: ${alerts.opened.length} opened, ${alerts.closed} cleared, ${alerts.open} open; warm-up task: ${warm}; PM alerts: ${'error' in pm ? pm.error : `${pm.mirrored} to agents, ${pm.closedAirtable} closed in Airtable, ${pm.closedHq} closed in HQ`}`,
+    message: `${r.created.length} new Atlas task${r.created.length === 1 ? '' : 's'}${r.created.length ? ` (${r.created.join('; ')})` : ''}, ${r.closed} closed (plan started), ${cleaned} closed (duplicate or campaign ended); ${plans.changed} campaign task${plans.changed === 1 ? '' : 's'} moved; ${decided} decided; alerts: ${alerts.opened.length} opened, ${alerts.closed} cleared, ${alerts.open} open; warm-up task: ${warm}; PM alerts: ${'error' in pm ? pm.error : `${pm.mirrored} to agents, ${pm.closedAirtable} closed in the PM tasks, ${pm.closedHq} closed in HQ`}`,
     ...rest, cleaned, plansChanged: plans.changed, decided, alerts, warmupTask: warm, pmAlerts: pm,
   };
 };

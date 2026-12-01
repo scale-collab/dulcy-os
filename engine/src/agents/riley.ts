@@ -142,6 +142,23 @@ export function executionFailure(x: any): { errorText: string; failedNodeInput: 
   return { errorText, failedNodeInput: flatLines(item) };
 }
 
+const wfNames = new Map<string, string>();
+export function _resetWorkflowNames() { wfNames.clear(); }
+/**
+ * An n8n workflow's name (Alex 2026-12-01: chat showed "n8n y1_4M…" instead of the automation's name). The executions list
+ * has only the workflow id: the run's own workflowData, else GET /workflows/<id> (read only, cached). '' when unreadable.
+ */
+export async function n8nWorkflowName(base: string, key: string, id: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+  if (!id) return '';
+  if (wfNames.has(id)) return wfNames.get(id)!;
+  try {
+    const r = await fetchImpl(`${base.replace(/\/+$/, '')}/api/v1/workflows/${encodeURIComponent(id)}`, { headers: { 'X-N8N-API-KEY': key, accept: 'application/json' }, signal: AbortSignal.timeout(15_000) });
+    const name = r.ok ? String(((await r.json()) as any)?.name ?? '').trim() : '';
+    if (name) wfNames.set(id, name);
+    return name;
+  } catch { return ''; }
+}
+
 /** n8n executions that errored since `since` (n8n public API; needs N8N_API_KEY). */
 export async function n8nProblems(base: string, key: string, since: Date, fetchImpl: typeof fetch = fetch): Promise<Found[]> {
   const out: Found[] = [];
@@ -150,13 +167,14 @@ export async function n8nProblems(base: string, key: string, since: Date, fetchI
   if (!r.ok) throw new Error(`n8n executions: HTTP ${r.status}`);
   const list = ((await r.json()) as { data?: any[] }).data ?? [];
   for (const e of list.filter((x) => new Date(x.stoppedAt ?? x.startedAt ?? 0) > since).slice(0, 20)) {
-    let msg = 'error (no message)'; let node = ''; let input: string[] = []; let fail = { errorText: '', failedNodeInput: [] as string[] };
+    let msg = 'error (no message)'; let node = ''; let input: string[] = []; let fail = { errorText: '', failedNodeInput: [] as string[] }; let runName = '';
     try {
       const d = await fetchImpl(`${base.replace(/\/+$/, '')}/api/v1/executions/${e.id}?includeData=true`, { headers: h, signal: AbortSignal.timeout(30_000) });
       const x = (await d.json()) as any; const err = x?.data?.resultData?.error;
-      msg = String(err?.message ?? msg).slice(0, 1500); node = String(x?.data?.resultData?.lastNodeExecuted ?? err?.node?.name ?? ''); input = executionInput(x); fail = executionFailure(x);
+      msg = String(err?.message ?? msg).slice(0, 1500); node = String(x?.data?.resultData?.lastNodeExecuted ?? err?.node?.name ?? ''); input = executionInput(x); fail = executionFailure(x); runName = String(x?.workflowData?.name ?? '').trim();
     } catch { /* keep the short form */ }
-    const wf = String(e.workflowData?.name ?? e.workflowId);
+    // The workflow's NAME, never its id (the id stays in details.workflowId).
+    const wf = String(e.workflowData?.name || runName || (await n8nWorkflowName(base, key, String(e.workflowId ?? ''), fetchImpl)) || `n8n automation (name not read; id ${e.workflowId})`);
     out.push({ source: 'n8n', where: `${wf}${node ? ` › ${node}` : ''}`, title: `n8n: ${wf} failed${node ? ` at ${node}` : ''}`, error: msg,
       details: { workflowId: e.workflowId, executionIds: [String(e.id)], node, ...(input.length ? { input } : {}), ...(fail.errorText ? { errorText: fail.errorText } : {}), ...(fail.failedNodeInput.length ? { failedNodeInput: fail.failedNodeInput } : {}) }, key: `n8n:${e.id}`, at: new Date(e.stoppedAt ?? e.startedAt).toISOString() });
   }

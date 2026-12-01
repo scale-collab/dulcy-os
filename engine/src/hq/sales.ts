@@ -430,7 +430,7 @@ export function needsFor(d: Pick<Deal, 'callDate' | 'heldDate' | 'airtableStage'
     }
   }
   if (d.stages.signed && !d.stages.paid && d.signedDay && daysBetween(d.signedDay, today) <= L.contractDays) {
-    out.push({ kind: 'unpaid', owner: 'Ledger', text: d.paidKnown ? `Signed ${shortDay(d.signedDay)}: no payment recorded in Airtable.` : `Signed ${shortDay(d.signedDay)}: no client record, so payment is UNKNOWN.` });
+    out.push({ kind: 'unpaid', owner: 'Ledger', text: d.paidKnown ? `Signed ${shortDay(d.signedDay)}: no payment recorded on the client record.` : `Signed ${shortDay(d.signedDay)}: no client record, so payment is UNKNOWN.` });
   }
   if (d.stages.paid && !d.stages.onboarded && !d.onboardingStarted) out.push({ kind: 'onboard', owner: 'Atlas', text: 'Paid: onboarding not started (no onboarding form, no client tasks).' });
   return out.sort((x, y) => ACTION_ORDER.indexOf(x.kind) - ACTION_ORDER.indexOf(y.kind));
@@ -574,7 +574,7 @@ export function noteActions(n: Pick<Note, 'problem' | 'data' | 'fix' | 'why' | '
     agent: p.agent,
     title: `Sales data: ${n.problem}${many ? ` (${p.agent}'s part)` : ''}`.slice(0, 200),
     detail: [`Data: ${n.data}`, `Your part: ${p.text}`, `Why: ${n.why}`,
-      "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing Close, Airtable or Dulcy Sign. Nothing is sent to anyone."].join('\n').slice(0, 2000),
+      "Approval rules apply: prepare the change and wait for Alex's ✅ in HQ before changing Close, the records or Dulcy Sign. Nothing is sent to anyone."].join('\n').slice(0, 2000),
   }));
 }
 /**
@@ -608,7 +608,7 @@ export function salesNotes(deals: Deal[], src: Pick<SalesSource, 'sales' | 'feed
   // ("Fanbasis Transaction Successful") matches the client by the buyer's name / email; when the
   // name on the payment is not the Workspace IDs name, nothing is ticked and no invoice row is written.
   const xeroOnly = deals.filter((d) => d.stages.signed && d.client && !d.client.paid && /^Xero:/.test(d.paidVia));
-  if (xeroOnly.length) out.push({ problem: `Paid in Xero, "not paid" in Airtable`, data: few(xeroOnly.map((d) => `${label(d)} → "${d.client!.name}": ${d.paidVia}; Initial Payment Received unticked, no Client Invoices row`)), fix: 'Ledger: tick Initial Payment Received on the client record. Riley: make the n8n "Fanbasis Transaction Successful" flow match this payer (its name or email is not the client\'s name), so the next payment lands.', why: 'Clients, To-do and the old Sales Center read the Airtable tick, so they say "not paid". HQ Sales now also checks Xero.', owner: 'Ledger' });
+  if (xeroOnly.length) out.push({ problem: `Paid in Xero, "not paid" on the client record`, data: few(xeroOnly.map((d) => `${label(d)} → "${d.client!.name}": ${d.paidVia}; Initial Payment Received unticked, no Client Invoices row`)), fix: 'Ledger: tick Initial Payment Received on the client record. Riley: make the n8n "Fanbasis Transaction Successful" flow match this payer (its name or email is not the client\'s name), so the next payment lands.', why: 'Clients, To-do and the old Sales Center read the record tick, so they say "not paid". HQ Sales now also checks Xero.', owner: 'Ledger' });
   // Onboarding form in, checkbox unticked: nothing live ticks Onboarding_form_submitted (Make 2.3 is off,
   // the n8n 2.3 flow does not map it). HQ counts the linked Onboarding record instead.
   const formBox = deals.filter((d) => d.stages.signed && d.client && d.client.onboardingLinked && !d.client.formDone);
@@ -617,7 +617,7 @@ export function salesNotes(deals: Deal[], src: Pick<SalesSource, 'sales' | 'feed
   if (dupes.length) out.push({ problem: 'One deal, several agreement records', data: few(dupes.map((d) => `${label(d)}: ${d.agreements.length} records (${[...new Set(d.agreementRoles.filter((r) => !r.primary).map((r) => r.why))].join('; ')})`)), fix: 'Cole: void the old ones or mark them Test Only in Dulcy Sign / New Client Intake (nothing goes to the client).', why: 'HQ shows the current agreement and folds the others with the reason.', owner: 'Cole' });
   const signedDeals = deals.filter((d) => d.salesRec && d.stages.signed);
   const won = src.sales.filter((r) => s(r.fields[SF.stage]) === 'Won' || yes(r.fields[SF.closed]) || s(r.fields[SF.closedDate]));
-  if (signedDeals.length && !won.length) out.push({ problem: 'No Sales Data row is marked Won', data: `${signedDeals.length} signed · 0 of ${src.sales.length} Sales Data rows have Won, Deal Closed? or Deal Closed Date`, fix: 'Cole: move signed deals to Won in Close; the Close → Airtable Won sync then marks their Sales Data rows Won.', why: 'Sales Goals (close rate, revenue to goal) read those fields, so they show 0 closed. HQ counts signed agreements instead.', owner: 'Cole' });
+  if (signedDeals.length && !won.length) out.push({ problem: 'No Sales Data row is marked Won', data: `${signedDeals.length} signed · 0 of ${src.sales.length} Sales Data rows have Won, Deal Closed? or Deal Closed Date`, fix: 'Cole: move signed deals to Won in Close; the Close → Won sync then marks their Sales Data rows Won.', why: 'Sales Goals (close rate, revenue to goal) read those fields, so they show 0 closed. HQ counts signed agreements instead.', owner: 'Cole' });
   return out.map((x) => ({ ...x, actions: noteActions(x) }));
 }
 

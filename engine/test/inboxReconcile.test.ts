@@ -8,7 +8,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { runOnce } from '../src/worker.js';
 import { getJob } from '../src/queue.js';
 import { createBisonClient } from '../src/providers/emailbison.js';
-import { emailsRowFor, isBounce, looksBulk, maskEmail, reconcileReplies, reconcileView, XE } from '../src/agents/reconcile.js';
+import { emailsRowFor, isBounce, looksBulk, maskEmail, reconcileBison, reconcileReplies, reconcileView, XE } from '../src/agents/reconcile.js';
 import { EF, EMAILS } from '../src/agents/emailsFields.js';
 import { routeEvent } from '../src/instant/hooks.js';
 import { trigger } from '../src/instant/trigger.js';
@@ -19,10 +19,15 @@ import { memAirtable, serveAirtable, type MemAirtable, type Tables } from './fak
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
 const KEY = 'bison-test-key';
+/** 2026-12-01: each workspace's own key (the engine never switches workspaces). */
+const ownKey = (team: number) => `own-key-ws${team}-test`;
+const AT_KEY_WS2 = 'own-key-ws2-from-airtable-SECRET';
 const WS = 'tblcjRBGJEWh5KgOt', CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const WS_REC = 'recWSACME00000002', CAMP_REC = 'recCAMP0000000501';
 let db: Db;
-let bison: { url: string; close: () => void; calls: string[]; replies: Record<number, any[]>; rateLimit: Record<number, number>; team: number };
+let bison: { url: string; close: () => void; calls: string[]; replies: Record<number, any[]>; rateLimit: Record<number, number>; team: number;
+  /** 2026-12-01: workspaces' own keys (key → workspace; never switched), who made each call, and another tool moving the shared key. */
+  own: Record<string, number>; keyed: string[]; hijack: number };
 let tables: Tables; let at: MemAirtable;
 
 const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
@@ -66,19 +71,26 @@ function seed() {
 }
 
 before(async () => {
-  bison = { url: '', close: () => undefined, calls: [], replies: {}, rateLimit: {}, team: 0 };
+  bison = { url: '', close: () => undefined, calls: [], replies: {}, rateLimit: {}, team: 0, own: {}, keyed: [], hijack: 0 };
   const server = http.createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const send = (s: number, b: unknown) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
-    if (req.headers.authorization !== `Bearer ${KEY}`) return send(401, { message: 'no' });
+    const token = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    const ownTeam = Object.prototype.hasOwnProperty.call(bison.own, token) ? bison.own[token] : undefined;
+    if (token !== KEY && ownTeam === undefined) return send(401, { message: 'no' });
     let body = ''; req.on('data', (c) => (body += c));
     req.on('end', () => {
       bison.calls.push(`${req.method} ${u.pathname}${u.search}`);
+      bison.keyed.push(`${ownTeam !== undefined ? `own:${ownTeam}` : 'shared'} ${req.method} ${u.pathname}`);
       if (u.pathname === '/api/workspaces' && req.method === 'GET') return send(200, { data: [{ id: 2, name: 'Acme Test' }, { id: 9, name: 'Unknown WS' }] });
-      if (u.pathname === '/api/workspaces/switch-workspace') { bison.team = Number(JSON.parse(body).team_id); return send(200, { data: { success: true } }); }
+      // The engine must never switch workspaces: a switch call fails here and is counted in bison.calls.
+      if (u.pathname.includes('switch-workspace')) return send(500, { message: 'TEST FAKE: switch-workspace must never be called' });
+      void body;
       if (u.pathname === '/api/replies' && req.method === 'GET') {
-        if ((bison.rateLimit[bison.team] ?? 0) > 0) { bison.rateLimit[bison.team]--; return send(429, { message: 'Too Many Attempts.' }); }
-        const all = (bison.replies[bison.team] ?? []).filter((r) => u.searchParams.get('folder') !== 'inbox' || r.folder === 'Inbox');
+        // hijack: another tool (n8n, Make) moves the shared key right after our switch: the read answers from that workspace, no error.
+        const team = ownTeam ?? (bison.hijack || bison.team);
+        if ((bison.rateLimit[team] ?? 0) > 0) { bison.rateLimit[team]--; return send(429, { message: 'Too Many Attempts.' }); }
+        const all = (bison.replies[team] ?? []).filter((r) => u.searchParams.get('folder') !== 'inbox' || r.folder === 'Inbox');
         const page = Number(u.searchParams.get('page') ?? 1), per = 15, last = Math.max(1, Math.ceil(all.length / per));
         return send(200, { data: all.slice((page - 1) * per, page * per), meta: { current_page: page, last_page: last, per_page: per, total: all.length } });
       }
@@ -92,7 +104,7 @@ before(async () => {
 });
 after(async () => { bison.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
-  seed(); bison.calls = []; bison.rateLimit = {};
+  seed(); bison.calls = []; bison.rateLimit = {}; bison.own = { [ownKey(2)]: 2, [ownKey(9)]: 9, [AT_KEY_WS2]: 2 }; bison.keyed = []; bison.hijack = 0;
   if (!skip) await db.query('TRUNCATE inbox_reconcile_items, inbox_reconcile_runs, jobs, steps, receipts, events RESTART IDENTITY CASCADE');
 });
 
@@ -108,7 +120,7 @@ function deps(over: Partial<Parameters<typeof reconcileReplies>[1]> = {}) {
   return {
     at,
     workspaces: () => createBisonClient({ apiKey: KEY, baseUrl: bison.url }).listWorkspaces(),
-    bison: (teamId: number) => createBisonClient({ apiKey: KEY, baseUrl: bison.url, teamId }),
+    bison: (teamId: number) => createBisonClient({ apiKey: ownKey(teamId), baseUrl: bison.url, teamId, ownKey: true }),
     sleep: async (ms: number) => { sleeps.push(ms); },
     classify: fakeClassify,
     ...over,
@@ -150,7 +162,7 @@ test('dry run: counts captured / missing / behind / unmatched / skipped; writes 
     { ws: 2, checked: 15, conv: 14, captured: 6, missing: 3, behind: 1, unmatched: 2, skipped: 2, tooNew: 1, created: 0, updated: 0 });
   assert.ok(!at.calls.some((c) => c.startsWith('create') || c.startsWith('update')), 'nothing written');
   // Alex 2026-11-28: the untracked reply to a known client is not Unsorted any more (it would be written after the filter).
-  assert.deepEqual(r.unmatchedList.map((u) => u.why).sort(), ['campaign 777 is not in Airtable Campaigns', 'workspace 9 (Unknown WS) is not in Airtable Workspace IDs']);
+  assert.deepEqual(r.unmatchedList.map((u) => u.why).sort(), ['campaign 777 is not in the campaign records', 'workspace 9 (Unknown WS) is not in the client records (Workspaces)']);
   assert.equal(classified.length, 0, 'a dry run never calls the filter (no Claude)');
   assert.ok(r.unmatchedList.every((u) => !/pat\d+@example/.test(u.from)), 'emails are masked in the list');
   // Bounded pages: the window ends on page 2, page 3 is never read.
@@ -258,7 +270,8 @@ test('one workspace (webhook run): only that workspace is read', { skip }, async
   const r = await reconcileReplies(db, deps(), { live: false, paceMs: 0, onlyTeamId: 9 });
   assert.equal(r.workspaces, 1); assert.equal(r.unmatched, 1); assert.equal(r.missing, 0);
   assert.equal(bison.calls.filter((c) => c.startsWith('GET /api/replies')).length, 1, 'one page of workspace 9 only');
-  assert.equal(bison.team, 9);
+  assert.ok(bison.keyed.includes('own:9 GET /api/replies'), 'read with workspace 9\'s own key');
+  assert.equal(bison.calls.filter((c) => c.includes('switch')).length, 0);
 });
 
 test('2026-11-30 leak: a reply whose campaign is another workspace\'s client (the shared key was switched mid-read) is never written', { skip }, async () => {
@@ -274,16 +287,44 @@ test('2026-11-30 leak: a reply whose campaign is another workspace\'s client (th
   assert.ok(ok.created > 0);
 });
 
+test('2026-12-01 own key: workspace 2 read with its own key; workspace 9 (no own key) skipped and said once; never a switch', { skip }, async () => {
+  const OWN = 'own-key-ws2-abcdef';
+  bison.own = { [OWN]: 2 };
+  bison.hijack = 9; // a shared-key read would answer from workspace 9 (n8n moving the key): never used any more
+  const keys = { emailBisonKeys: { dulcy: KEY, ws2: OWN }, emailBisonBaseUrl: bison.url, bounceCheckKey: 'dulcy' };
+  const r = await reconcileReplies(db, deps(reconcileBison(keys)), { live: true, paceMs: 0 });
+  assert.equal(bison.calls.filter((c) => c.includes('switch')).length, 0, 'no switch-workspace call');
+  assert.ok(bison.keyed.filter((k) => k === 'own:2 GET /api/replies').length >= 1, 'workspace 2 read with its own key');
+  assert.deepEqual(bison.keyed.filter((k) => k.startsWith('shared')), ['shared GET /api/workspaces'], 'the shared key only lists workspaces');
+  assert.equal(r.workspaces, 1); assert.equal(r.noKeySkipped, 1);
+  assert.equal(r.message.match(/skipped 1 workspace with no own key/g)?.length, 1);
+  assert.equal(r.created, 3, 'workspace 2\'s own replies recovered (2 missing + 1 untracked)');
+  const rows = Object.values(tables[EMAILS]) as Record<string, unknown>[];
+  assert.ok(rows.some((f) => f[EF.replyId] === '1001' && f[EF.workspace] === '2'));
+  assert.equal(rows.filter((f) => f[EF.replyId] === '5001').length, 0, 'workspace 9\'s reply is never filed under workspace 2');
+  assert.ok(!JSON.stringify(r).includes(OWN), 'the key is in no result, message or problem line');
+});
+
+test('2026-12-01 no own key anywhere (and no Airtable): every workspace skipped, nothing read, no switch', { skip }, async () => {
+  const keys = { emailBisonKeys: { dulcy: KEY, ws77: 'own-key-of-another-ws' }, emailBisonBaseUrl: bison.url, bounceCheckKey: 'dulcy' };
+  const r = await reconcileReplies(db, deps(reconcileBison(keys)), { live: false, paceMs: 0 });
+  assert.equal(r.workspaces, 0); assert.equal(r.noKeySkipped, 2);
+  assert.match(r.message, /skipped 2 workspaces with no own key/);
+  assert.equal(bison.calls.filter((c) => c.startsWith('GET /api/replies') || c.includes('switch')).length, 0);
+});
+
 function cfg(atUrl: string, over: Partial<Config> = {}): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
-    emailBisonKeys: { dulcy: KEY }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, reconcilePaceMs: 0, dryRun: true, liveStages: [], ...over };
+    // Workspace 9: its env key. Workspace 2: no env key, so its key comes from Airtable (Workspace IDs → "EmailBison API").
+    emailBisonKeys: { dulcy: KEY, ws9: ownKey(9) }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl, reconcilePaceMs: 0, dryRun: true, liveStages: [], ...over };
 }
 async function settle(conf: Config, id: number) {
   for (let i = 0; i < 10; i++) { await runOnce(db, conf); const j = await getJob(db, id); if (['succeeded', 'failed', 'needs_review'].includes(j!.job.status)) return j!.job; }
   throw new Error('job did not settle');
 }
 
-test('stage: dry run until inbox.reconcile is in LIVE_STAGES; runs + Activity Log + HQ numbers', { skip }, async () => {
+test('stage: dry run until inbox.reconcile is in LIVE_STAGES; runs + Activity Log + HQ numbers (workspace 2 via its Airtable key)', { skip }, async () => {
+  (tables[WS][WS_REC] as Record<string, unknown>).fld6bFQolVFg4Ub3N = AT_KEY_WS2;
   const srv = await serveAirtable(at);
   try {
     const { enqueue } = await import('../src/queue.js');
@@ -304,6 +345,11 @@ test('stage: dry run until inbox.reconcile is in LIVE_STAGES; runs + Activity Lo
     assert.equal(view.recovered.length, 3); assert.ok(view.recovered.every((x) => /\*\*\*@/.test(x.from)));
     const runs = (await db.query(`SELECT dry_run, created FROM inbox_reconcile_runs ORDER BY id`)).rows;
     assert.deepEqual(runs.map((x) => [x.dry_run, x.created]), [[true, 0], [false, 2]]);
+    // The Airtable key was used for workspace 2, never a switch, and it is nowhere in jobs, steps, events or Airtable writes.
+    assert.ok(bison.keyed.includes('own:2 GET /api/replies'));
+    assert.equal(bison.calls.filter((c) => c.includes('switch')).length, 0);
+    const stored = JSON.stringify([(await db.query('SELECT * FROM jobs')).rows, (await db.query('SELECT * FROM steps')).rows, (await db.query('SELECT * FROM events')).rows, (await db.query('SELECT * FROM inbox_reconcile_runs')).rows, (await db.query('SELECT * FROM inbox_reconcile_items')).rows, tables[EMAILS], tables[ACTIVITY]]);
+    assert.ok(!stored.includes(AT_KEY_WS2), 'the Airtable key is stored nowhere');
   } finally { srv.close(); }
 });
 

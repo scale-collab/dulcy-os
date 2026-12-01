@@ -99,7 +99,7 @@ const TEXT: Record<'owner' | 'member', Record<PushKind, { label: string; sub: st
     error: { label: 'System errors', sub: 'Riley tells you about a new n8n error in chat, and a failed engine run.', icon: 'alert' },
     urgent: { label: 'Urgent problems', sub: 'Bounce over 4% or a campaign paused, an inbox in spam, warm-up off.', icon: 'alert' },
     deploy: { label: 'Deploy needed', sub: 'New code is merged and waiting for the server command.', icon: 'layers' },
-    reply: { label: 'New replies', sub: 'Each reply draft waiting in the Inbox. Off by default for you: Josh handles the Inbox.', icon: 'reply' },
+    reply: { label: 'New replies', sub: 'Each reply draft waiting in the Inbox. Off by default for you: the inbox manager handles the Inbox.', icon: 'reply' },
     good: { label: 'Good news', sub: 'A meeting booked, a client signed or paid.', icon: 'star' },
     step: { label: 'Step-by-step updates', sub: 'Each lead list and Campaign Center step that finishes ("Step 5/11 done: Expand companies · next: Find contacts"). Steps of one list within a minute come as one.', icon: 'layers' },
   },
@@ -228,7 +228,7 @@ export default function Notifications({ user }: { user: User }) {
               <Switch on={data.settings[k]} label={text[k].label} onChange={() => flip(k)} disabled={readOnly} />
             </li>
           ))}
-          {role === 'member' && <li className="px-5 py-3.5 text-sm text-muted">Client messages, system errors, urgent problems, deploys, step-by-step updates, money and Alex's own work go to Alex.</li>}
+          {role === 'member' && <li className="px-5 py-3.5 text-sm text-muted">Client messages, system errors, urgent problems, deploys, step-by-step updates, money and the owner's own work go to the owner.</li>}
         </ul>
         <p className="border-t border-line px-5 py-3 text-xs text-muted">At most one ping a minute (more are grouped into one) and {data.limits.perDay} a day. Tapping a ping opens that item in HQ. An agent's own messages in chat: at most one ping per agent every {data.limits.agentMinutes ?? 10} minutes ("Cole: 3 new"), none while you are in HQ (the Chat badge shows them), and none in quiet hours{role === 'owner' ? ' (set under Urgent phone calls below)' : ''}: they wait until quiet hours end.</p>
       </Card>
@@ -355,7 +355,7 @@ function UrgentCalls({ readOnly }: { readOnly: boolean }) {
     <Card className="mb-5 p-0">
       <div className="px-5 pt-5">
         <SectionHeader title="Urgent phone calls" icon="phone" right={off ? <Pill tone="warn">Not set up</Pill> : d.settings.on ? <Pill tone="good" icon="check">On</Pill> : <Pill>Off</Pill>} />
-        <p className="text-sm text-muted">For something urgent the agent phones your mobile from the Dulcy Twilio number and says it in its own voice ("Hey Alexander, it's Echo. … I've put the details in HQ."), then texts you the HQ link. Only your number is ever called.</p>
+        <p className="text-sm text-muted">For something urgent the agent phones your mobile from the Dulcy Twilio number and says it in its own voice ("Hey, it's Echo. … I've put the details in HQ."), then texts you the HQ link. Only your number is ever called.</p>
         {off && <p className="mt-3 rounded-xl border border-warn/40 bg-warn-soft p-3 text-sm text-fg">{d.state.reason}</p>}
         {error && <div className="mt-3"><ErrorBox error={error} /></div>}
       </div>

@@ -27,7 +27,7 @@ export default function Users({ user }: { user: User }) {
     try {
       const r = await api<{ portalUsers?: string }>(`/users/${u.id}/link`, { body: { clientRec } });
       load();
-      if (r.portalUsers === 'failed' || r.portalUsers === 'off') setError(`${u.name || u.email} is linked, but could not be added to Airtable Portal Users: add them there so campaign-review emails reach them.`);
+      if (r.portalUsers === 'failed' || r.portalUsers === 'off') setError(`${u.name || u.email} is linked, but could not be added to the Portal Users list: add them there so campaign-review emails reach them.`);
       return true;
     } catch (e) { setError((e as Error).message); return false; }
   };
@@ -159,8 +159,8 @@ function PortalRequest({ u, act, link }: { u: HqUserRow; act: (u: HqUserRow, a: 
         </div>
         <Pill tone="info">client portal</Pill>
       </div>
-      {u.suggest && !pick && <p className="mt-3 text-sm text-fg-2">Airtable Portal Users links this email to <strong className="font-semibold text-fg">{u.suggest.name}</strong>. <button className="min-h-8 font-medium text-accent-ink underline-offset-2 hover:underline" onClick={() => setPick(true)}>Pick another</button></p>}
-      {!u.suggest && <p className="mt-3 text-xs text-muted">No match in Airtable Portal Users. Check who they are before you link them.</p>}
+      {u.suggest && !pick && <p className="mt-3 text-sm text-fg-2">the Portal Users list links this email to <strong className="font-semibold text-fg">{u.suggest.name}</strong>. <button className="min-h-8 font-medium text-accent-ink underline-offset-2 hover:underline" onClick={() => setPick(true)}>Pick another</button></p>}
+      {!u.suggest && <p className="mt-3 text-xs text-muted">No match in the Portal Users list. Check who they are before you link them.</p>}
       {pick && (
         <label className="mt-3 block text-sm font-medium text-fg-2">Company
           <select className={cx(field, 'mt-1')} value={rec} onChange={(e) => setRec(e.target.value)} disabled={!clients}>
@@ -203,7 +203,7 @@ function UserLine({ u, self, lastOwner, act }: { u: HqUserRow; self: boolean; la
   const locked = self || lastOwner;
   // "View as <role>" (Alex, 2026-11-27): on the person's row, members only (an owner already sees everything).
   const canView = !self && u.role === 'member' && u.status === 'active';
-  const viewAs = () => switchViewAsMember(true, { name: u.name || u.email, role: u.role });
+  const viewAs = () => switchViewAsMember(true, { name: u.name || u.email, role: u.role, id: u.id });
   const run = async (a: string, b?: Record<string, unknown>) => { setBusy(true); const ok = await act(u, a, b); setBusy(false); return ok; };
   const reset = async (e: FormEvent) => { e.preventDefault(); if (await run('password', { password: pw })) { setPw(''); setOpen(false); } };
   return (
