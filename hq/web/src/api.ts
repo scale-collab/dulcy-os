@@ -435,7 +435,11 @@ export interface SalesDealLite {
 }
 export interface SalesRate { n: number; of: number; text: string; pct?: number | null }
 export interface SalesConversion { from: string; to: string; n: number; of: number; pct: number | null }
-export interface SalesMonth { month: string; label: string; booked: number; showed: number; closed: number; showRate?: SalesRate; closeRate?: SalesRate; mrr?: number; mrrUnknown?: number }
+export interface SalesMonth {
+  month: string; label: string; booked: number; showed: number; closed: number; showRate?: SalesRate; closeRate?: SalesRate; mrr?: number; mrrUnknown?: number;
+  /** 2026-12-01 (Alex's funnel): scheduled minus canceled / unqualified; showed and pitched (Offer Made?); null = no data ("—"). */
+  qualifiedRate?: SalesRate; pitchRate?: SalesRate | null; noShows?: number;
+}
 export interface SalesNote { problem: string; data: string; fix: string; why: string; owner: string }
 export interface SalesView {
   today: string; top: { thisMonth: SalesMonth; lastMonth: SalesMonth }; action: SalesDealLite[];

@@ -126,8 +126,11 @@ export interface AgentWatchDeps extends InboundDeps {
   ledger?: { reader?: MoneyReader | null };
   payroll?: import('./payroll.js').PayrollWatchDeps;
   at?: HqAirtable | null;
+  /** Cole's no-show watch fakes (tests). */
+  noShow?: Partial<Omit<import('./noShowWatch.js').NoShowDeps, 'at'>>;
 }
 export const LEDGER_TASKS_EVERY_MS = 60 * 60_000;
+export const NOSHOW_EVERY_MS = 15 * 60_000;
 
 const warn = (message: string, e: unknown) => console.error(JSON.stringify({ level: 'warn', message, err: String((e as Error)?.message ?? e).slice(0, 200) }));
 
@@ -167,6 +170,14 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   if (at && (await watchDue(db, 'ledger-task-watch', LEDGER_TASKS_EVERY_MS, now))) {
     try { const { ledgerTaskWatch } = await import('./myTasks.js'); ran.push(`ledger-tasks:${await ledgerTaskWatch(db, at, now)}`); }
     catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'ledger task watch failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
+  }
+  // Cole: no-show watch (2026-12-01), every 15 minutes, from HQ Sales' own cached read (hq/noShowWatch.ts).
+  if (at && cfg.coleNoShowOn && (await watchDue(db, 'cole-noshow-watch', NOSHOW_EVERY_MS, now))) {
+    try {
+      const { noShowWatch } = await import('./noShowWatch.js');
+      const r = await noShowWatch(db, cfg, { at, ...(deps.noShow ?? {}) }, now);
+      if (r.candidates) ran.push(`cole-noshow:${r.cards} cards/${r.held} held/${r.candidates}`);
+    } catch (e) { warn('cole no-show watch failed', e); }
   }
   // Ledger: payroll via Wise (2026-11-30): on the pay date, one Pay card; only Alex's tap pays.
   if (cfg.payrollOn && (at || cfg.payrollFirstDate) && (await watchDue(db, 'ledger-payroll-watch', LEDGER_TASKS_EVERY_MS, now))) {

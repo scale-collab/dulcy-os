@@ -175,6 +175,22 @@ function told(agent: string): void {
   try { publish(['team', 'needs'], { ownerOnly: OWNER_ONLY.includes(agent) }); } catch { /* a page that could not be told never fails the task */ }
 }
 
+/** The prefix of the done note an alert task gets when its condition cleared by itself (it may open again later). */
+export const CLEARED = 'Cleared:';
+/**
+ * One alert task's state (2026-12-01, Atlas's alert tasks): null = none yet; done = closed, by the worker
+ * (cleared=false: leave it closed while the same condition holds) or because the condition cleared (cleared=true).
+ */
+export async function alertTaskState(db: Db, key: string): Promise<{ status: TaskStatus; doneAt: string | null; cleared: boolean } | null> {
+  const r = (await db.query(`SELECT status, done_at, done_note FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0];
+  if (!r) return null;
+  return { status: r.status, doneAt: r.done_at ? new Date(r.done_at).toISOString() : null, cleared: String(r.done_note ?? '').startsWith(CLEARED) };
+}
+/** A done alert task whose condition is no longer true is marked cleared (no status change, no bump), so it can open again. */
+export async function markCleared(db: Db, key: string, why: string): Promise<void> {
+  await db.query(`UPDATE hq_agent_tasks SET done_note=$2 WHERE source_key=$1 AND status='done' AND COALESCE(done_note,'') NOT LIKE 'Cleared:%'`, [key, `${CLEARED} ${why}`.slice(0, 300)]);
+}
+
 /** Close the task with this key (done + a note). False when there is no such open task. */
 export async function closeAgentTask(db: Db, key: string, note: string): Promise<boolean> {
   const old = (await db.query(`SELECT agent, title, status FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0];
