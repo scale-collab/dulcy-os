@@ -20,7 +20,16 @@ export async function runOnce(db: Db, cfg: Config): Promise<boolean> {
   return true;
 }
 
+/** Jobs running in this process now (a deploy waits for them: drain()). */
+let running = 0;
+export const jobsRunning = () => running;
+
 async function runJob(db: Db, cfg: Config, job: Job): Promise<void> {
+  running++;
+  try { await runJobInner(db, cfg, job); } finally { running--; }
+}
+
+async function runJobInner(db: Db, cfg: Config, job: Job): Promise<void> {
   const def = STAGES[job.kind];
   const ctx = new JobContext(db, cfg, job);
   if (!def) {
@@ -97,6 +106,23 @@ export function idle(ms: number, signal?: AbortSignal): Promise<void> {
     const t = setTimeout(done, ms);
     off = onEnqueued(done);
     signal?.addEventListener('abort', done);
+  });
+}
+
+/**
+ * A deploy stops the engine (SIGTERM): the work loops take no new job, and the job running now may finish first, for
+ * at most SHUTDOWN_WAIT_MS (2.5 minutes; docker compose's stop_grace_period is 3 minutes, so Docker never has to kill
+ * it). A job still running after that is stopped anyway: its lease runs out and it is picked up again after the
+ * restart (a cut-off Claude call is asked once more: context.ts REASK_ONCE). Alex 2026-11-30: "Atlas plan 19 stopped
+ * after a deploy cut off Claude"; a deploy must not hang for the length of a long job either.
+ */
+export const SHUTDOWN_WAIT_MS = 150_000;
+/** Wait for the (already stopped) work loops to finish their current job, at most capMs. true = they finished. */
+export function drain(loops: Promise<unknown>, capMs = SHUTDOWN_WAIT_MS): Promise<boolean> {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), capMs);
+    const done = () => { clearTimeout(t); resolve(true); };
+    loops.then(done, done);
   });
 }
 

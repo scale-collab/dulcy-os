@@ -9,6 +9,9 @@ services:
       context: ../..
       dockerfile: engine/Dockerfile
     restart: unless-stopped
+    # A deploy lets the running job finish first (Alex 2026-11-30: "Atlas plan 19 stopped after a deploy cut off
+    # Claude"): the engine waits up to 2.5 min for it (worker.ts SHUTDOWN_WAIT_MS), Docker kills it after 3 min.
+    stop_grace_period: 3m
     env_file: .env
     volumes:
       # Key files (e.g. google-sa.json) live here on the server only; never in git.

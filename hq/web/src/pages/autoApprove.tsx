@@ -1,5 +1,5 @@
 // Auto-approve per agent (Alex 2026-11-30): the owner's toggle on the agent's page (Team → the agent), and the
-// Decisions banner / "Auto-approved" list. While it is on, the agent's new cards are approved for Alex, except
+// Decisions banner / "Auto-approved" list. While it is on, the agent's cards (also those already waiting) are approved for Alex, except
 // purchases, payments and deletes (those still wait). The server only sends any of this to the owner.
 import { useState } from 'react';
 import { api, type AutoApproveChange, type AutoApprovedCard, type AutoApproveState } from '../api';
@@ -52,7 +52,7 @@ export function AutoApproveToggle({ agent, state, log, onChange }: { agent: stri
       </div>
       {asking && !state.on && (
         <div className="mt-2 rounded-xl border border-line bg-sunken px-3 py-3 text-sm sm:w-80">
-          <div className="font-semibold text-fg">Approve {agent}'s new cards for you</div>
+          <div className="font-semibold text-fg">Approve {agent}'s cards for you (also the ones waiting now)</div>
           <div className="mt-0.5 text-xs text-muted">{STILL_WAITS}</div>
           <div className="mt-2 space-y-1.5">
             <label className="flex min-h-9 items-center gap-2"><input type="radio" name={`aa-${agent}`} checked={mode === 'until'} onChange={() => setMode('until')} />Until

@@ -17,6 +17,8 @@ import {
   AUTO_BY, autoApproveLog, autoApproveStates, autoApproveTick, autoApprovedSince, bannerText, holdReason, setAutoApprove, untilText, validateChange, waitLine,
 } from '../src/hq/autoApprove.js';
 import { writeBrief } from '../src/agents/ada.js';
+import { AGENT_NAMES } from '../src/hq/agents.js';
+import { OFF_LISTS, offCardFields } from '../src/agents/rileyN8nOff.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -67,7 +69,11 @@ before(async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   port = (server.address() as AddressInfo).port;
 });
-after(async () => { if (!skip) { server.close(); await db.end(); } fs.rmSync(webDir, { recursive: true, force: true }); });
+after(async () => {
+  // Leave every toggle off: the test DB is shared, and an agent left on would approve other test files' waiting cards.
+  if (!skip) { await db.query('TRUNCATE hq_agent_autoapprove, hq_agent_autoapprove_log, hq_autoapproved'); server.close(); await db.end(); }
+  fs.rmSync(webDir, { recursive: true, force: true });
+});
 beforeEach(async () => {
   tables = {};
   if (skip) return;
@@ -93,6 +99,32 @@ test('holdReason: only purchases, payments and deletes wait; sends, launches, cr
   assert.match(String(holdReason(card({ title: 'Payroll for Josh', fix: 'Pay $200 through Wise' }))), /moves money/);
   assert.match(String(holdReason(card({ title: 'Clean up', fix: 'Delete the 3 duplicate campaigns' }))), /deletes something/);
   assert.match(String(holdReason(card({ pile: 'Money', title: 'Invoice yes or no' }))), /money card/);
+});
+
+test('holdReason: the real "Switch Off n8n Workflows" cards are auto-approvable (Alex 2026-11-30)', () => {
+  // The cards exactly as Riley posts them (both lists): they only deactivate, never delete or buy.
+  for (const l of Object.values(OFF_LISTS)) {
+    const f = offCardFields(l, true);
+    assert.equal(holdReason(card({ action: String(f[DF.action]), pile: 'Fixes', title: String(f[DF.title]), fix: String(f[DF.fix]) })), null, l.key);
+  }
+});
+
+test('default is off: no row, a new agent or every agent before any change', { skip }, async () => {
+  const states = await autoApproveStates(db, T0);
+  assert.deepEqual(states.map((a) => a.agent), [...AGENT_NAMES]);
+  assert.ok(states.every((a) => !a.on && a.until === null && a.label === ''), 'every agent starts off');
+  // One agent switched on leaves every other agent (no row) off.
+  await setAutoApprove(db, 'Riley', { on: true }, 'Alex', T0);
+  const after = await autoApproveStates(db, min(1));
+  assert.deepEqual(after.filter((a) => a.on).map((a) => a.agent), ['Riley']);
+  // A row for an agent HQ does not know (e.g. one added later and removed) never switches anyone on.
+  await db.query(`INSERT INTO hq_agent_autoapprove (agent, is_on, until, set_by, set_at) VALUES ('Newbie', true, NULL, 'Alex', $1)`, [T0]);
+  assert.ok(!(await autoApproveStates(db, min(1))).some((a) => (a.agent as string) === 'Newbie'));
+  // Nothing on at all: the tick approves nothing and reads no Airtable.
+  await setAutoApprove(db, 'Riley', { on: false }, 'Alex', min(2));
+  seed();
+  assert.deepEqual(await autoApproveTick(db, cfg(), { ...at, async list() { throw new Error('Airtable read with nothing on'); } } as any, min(3)), { approved: 0, held: 0 });
+  assert.equal(status('recFIX00000000001'), 'Waiting');
 });
 
 test('label: "Tue 6 pm" in Eastern time; the banner says what still waits', () => {
@@ -141,32 +173,42 @@ function seed() {
     recDEL00000000004: d('Riley', 'Delete the 3 stuck test campaigns', 'None', min(4)),
     recOLD00000000005: d('Riley', 'An older fix', 'Apply Riley Fix', min(-30)),
     recATL00000000006: d('Atlas', 'Approve the copy for Acme', 'Approve Campaign Copy', min(5)),
+    recN8N00000000007: d('Riley', 'Switch off the 35 Apify scraper workflows in n8n', 'Switch Off n8n Workflows', min(-60), { [DF.actionInput]: '{"list":"apify","count":35}' }),
+    recPAY00000000008: d('Riley', 'Renew the n8n plan', 'None', min(-45), { [DF.fix]: 'Pay the n8n invoice by card' }),
+    recMNY00000000009: d('Ledger', 'Approve this cost', 'None', min(-40)),
   };
 }
 const status = (id: string) => tables[DECISIONS][id][DF.status];
 
-test('tick: with Riley on, her new fix cards are approved like Approve in HQ; purchases, deletes and older cards wait', { skip }, async () => {
+test('tick: with Riley on, her cards (also the ones already waiting) are approved like Approve in HQ; purchases, payments, money and deletes wait', { skip }, async () => {
   seed();
   await setAutoApprove(db, 'Riley', { on: true, until: '2026-12-01T23:00:00Z' }, 'Alex', T0);
+  await setAutoApprove(db, 'Ledger', { on: true }, 'Alex', T0); // Ledger's money cards still wait
   const r = await autoApproveTick(db, cfg(), at as any, min(10));
-  assert.deepEqual(r, { approved: 2, held: 2 });
+  assert.deepEqual(r, { approved: 4, held: 4 });
   assert.equal(status('recFIX00000000001'), 'Approved');
   assert.equal(tables[DECISIONS].recFIX00000000001[DF.decidedBy], AUTO_BY);
   assert.equal(status('recMAN00000000002'), 'Approved');
-  for (const id of ['recBUY00000000003', 'recDEL00000000004', 'recOLD00000000005', 'recATL00000000006']) assert.equal(status(id), 'Waiting', id);
+  // Made before the toggle went on (Alex 2026-11-30: "include them"): approved too.
+  assert.equal(status('recOLD00000000005'), 'Approved');
+  assert.equal(tables[DECISIONS].recOLD00000000005[DF.decidedBy], AUTO_BY);
+  // Switching off n8n workflows may be auto-approved (Alex 2026-11-30), also an older card.
+  assert.equal(status('recN8N00000000007'), 'Approved');
+  // Still waiting: a purchase, a delete, a payment, a money card (all older than the toggle too), and another agent's card.
+  for (const id of ['recBUY00000000003', 'recDEL00000000004', 'recPAY00000000008', 'recMNY00000000009', 'recATL00000000006']) assert.equal(status(id), 'Waiting', id);
   // The card that runs nothing became Riley's task, linked to the card (the same as an HQ approve).
   const t = (await db.query(`SELECT agent, title, decision_rec FROM hq_agent_tasks`)).rows;
   assert.deepEqual(t.map((x) => [x.agent, x.title, x.decision_rec]), [['Riley', 'Re-run the reply sync', 'recMAN00000000002']]);
   const list = await autoApprovedSince(db, T0);
-  assert.deepEqual(list.map((x) => x.id).sort(), ['recFIX00000000001', 'recMAN00000000002']);
+  assert.deepEqual(list.map((x) => x.id).sort(), ['recFIX00000000001', 'recMAN00000000002', 'recN8N00000000007', 'recOLD00000000005']);
   // The lines on the waiting cards.
   const on = (await autoApproveStates(db, min(10))).filter((a) => a.on);
   const asCard = (id: string) => ({ agent: String(tables[DECISIONS][id][DF.agent]), created: String(tables[DECISIONS][id]._created), action: String(tables[DECISIONS][id][DF.action]), pile: 'Fixes', title: String(tables[DECISIONS][id][DF.title]), fix: String(tables[DECISIONS][id][DF.fix]), isReply: false }) as any;
   assert.match(String(waitLine(asCard('recBUY00000000003'), on)), /^Auto-approve is on for Riley, but this one waits for you: it buys something/);
-  assert.match(String(waitLine(asCard('recOLD00000000005'), on)), /made before it was switched on/);
+  assert.match(String(waitLine({ ...asCard('recMNY00000000009'), pile: 'Money' }, on)), /^Auto-approve is on for Ledger, but this one waits for you: it is a money card/);
   assert.equal(waitLine(asCard('recATL00000000006'), on), null, 'Atlas has no toggle on');
   // A second tick does nothing more.
-  assert.deepEqual(await autoApproveTick(db, cfg(), at as any, min(11)), { approved: 0, held: 2 });
+  assert.deepEqual(await autoApproveTick(db, cfg(), at as any, min(11)), { approved: 0, held: 4 });
 });
 
 test('tick: off or past the end date approves nothing', { skip }, async () => {

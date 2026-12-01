@@ -1739,3 +1739,7 @@ CREATE TABLE IF NOT EXISTS hq_autoapproved (
   approved_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_autoapproved_at ON hq_autoapproved (approved_at DESC);
+
+-- One re-ask of a Claude call whose earlier outcome is unknown (2026-11-30: "Atlas plan 19 stopped after a deploy cut
+-- off Claude"; Scribe plans 5 and 11 too). context.ts paid(): provider 'anthropic' only; counted so it never happens twice.
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS reasks INT NOT NULL DEFAULT 0;

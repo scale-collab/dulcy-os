@@ -1,7 +1,7 @@
 import { loadConfig } from './config.js';
 import { createPool, migrate } from './db/pool.js';
 import { createServer } from './http.js';
-import { workLoop } from './worker.js';
+import { drain, jobsRunning, SHUTDOWN_WAIT_MS, workLoop } from './worker.js';
 import { startAirtableBridge, startDecisions, startScheduler } from './scheduler.js';
 import { startPushLoop } from './hq/pushWatch.js';
 import { startUrgentLoop } from './hq/urgentCalls.js';
@@ -50,12 +50,21 @@ startDeployWatch(db, cfg, stop.signal);
 // checked against the facts: live card, decided card, deploy, no worker (hq/taskWaits.ts).
 startTaskWaits(db, cfg, stop.signal, cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null);
 
+// A deploy (SIGTERM): take no new job, let the running one finish (at most SHUTDOWN_WAIT_MS, 2.5 min; worker.ts drain),
+// keep HQ answering meanwhile, then stop. docker-compose.yml stop_grace_period (3 min) is the backstop.
+let stopping = false;
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, async () => {
+    if (stopping) return;
+    stopping = true;
     stop.abort();
+    const capMs = Number(process.env.SHUTDOWN_WAIT_MS) > 0 ? Number(process.env.SHUTDOWN_WAIT_MS) : SHUTDOWN_WAIT_MS;
+    const n = jobsRunning();
+    if (n) console.log(JSON.stringify({ level: 'info', message: 'stopping: letting the running job finish first', jobs: n, capMs }));
+    const finished = await drain(loop, capMs);
+    if (!finished) console.warn(JSON.stringify({ level: 'warn', message: 'stopping anyway: a job is still running after the wait; it is picked up again after the restart', jobs: jobsRunning(), capMs }));
     server.close();
-    await loop.catch(() => undefined);
-    await db.end();
+    if (finished) await db.end().catch(() => undefined);
     process.exit(0);
   });
 }

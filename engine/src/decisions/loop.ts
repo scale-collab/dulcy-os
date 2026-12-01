@@ -84,7 +84,7 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
     posted++;
   }
 
-  // 1b. Auto-approve (Alex 2026-11-30): an agent with its HQ toggle on gets its new Waiting cards approved, the same
+  // 1b. Auto-approve (Alex 2026-11-30): an agent with its HQ toggle on gets its Waiting cards (also older ones) approved, the same
   // path as Approve in HQ (decided by "Auto-approve (Alex)"); purchases, payments and deletes still wait. Step 3 below
   // then starts the approved actions in this same tick. A failure here never stops the loop.
   if (at.get) {
