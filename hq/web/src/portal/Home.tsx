@@ -71,6 +71,22 @@ function GettingStarted({ p }: { p: PathwayT }) {
 }
 
 /* ---------- Is it working? + the numbers ---------- */
+// The same sentence as the server's homeVerdict()/periodPhrase() (engine portal.ts), for a period picked here.
+const plural = (k: number, one: string, many: string) => `${num(k)} ${k === 1 ? one : many}`;
+function periodPhrase(label: string) {
+  const l = label.trim();
+  if (/^all time$/i.test(l)) return 'so far';
+  if (/^this /i.test(l)) return l.toLowerCase();
+  if (/^last /i.test(l)) return `in the ${l.toLowerCase()}`;
+  return / to /.test(l) ? `from ${l}` : `in ${l}`;
+}
+function homeVerdict(t: { interested: number; booked: number; label: string }, live: number) {
+  const when = periodPhrase(t.label);
+  if (t.booked > 0) return `Yes. ${plural(t.booked, 'meeting', 'meetings')} booked for you ${when}.`;
+  if (t.interested > 0) return `${plural(t.interested, 'interested reply', 'interested replies')} ${when}. Meetings come next.`;
+  if (live > 0) return `Your ${live === 1 ? 'campaign is' : `${live} campaigns are`} live. New replies show up here as soon as they come in.`;
+  return 'Your first campaign is being prepared.';
+}
 function Results({ d }: { d: HomeT }) {
   const r = d.results;
   const on = ([['email', r.email], ['linkedin', r.linkedin], ['ai', r.aiCaller], ['mail', r.directMail || null]] as const).filter(([, x]) => x).map(([k]) => k as Ch);
@@ -81,10 +97,14 @@ function Results({ d }: { d: HomeT }) {
   const ps = usePeriod(period, cur === 'linkedin' ? 'linkedin' : cur === 'ai' ? 'ai' : 'email');
   const custom = period.p !== 'last30' && cur !== 'mail' && !!cur;
   const showPeriod = on.length > 0 && cur !== 'mail';
+  // 2026-12-01: the headline follows the tiles. The server's verdict is for the default tiles (Last 30 days); when
+  // another period's email numbers show, the headline is said from those same numbers.
+  const pn = custom && cur === 'email' && ps.d?.available ? ps.d : null;
+  const verdict = pn && pn.now?.interested != null && pn.now?.booked != null ? homeVerdict({ interested: pn.now.interested, booked: pn.now.booked, label: pn.cur.label }, d.month.live) : d.verdict;
   return (
     <Card className="relative overflow-hidden border-accent/30 bg-gradient-to-br from-accent-soft via-surface to-surface p-5 sm:p-7">
       <div className="text-xs font-semibold uppercase tracking-[0.08em] text-accent-ink">Is it working?</div>
-      <p className="mt-2 text-xl font-bold leading-snug tracking-tight text-fg sm:text-2xl">{d.verdict}</p>
+      <p className="mt-2 text-xl font-bold leading-snug tracking-tight text-fg sm:text-2xl">{verdict}</p>
       {(on.length > 1 || showPeriod) && (
         // Round 2: one compact row: channel pills sized to their text (only when there are two or more), the period pill.
         <div className="mt-5 flex items-center gap-2">
