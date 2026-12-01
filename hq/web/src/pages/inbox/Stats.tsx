@@ -132,7 +132,7 @@ export function StatsView({ client, onClient }: { client?: string; onClient: (ke
             </section>
           )}
           <p className="text-xs text-muted">
-            The last {d.period} days. Replies and meetings: Airtable Emails. Reply times: EmailBison. Who pressed send: HQ's send log. Emails: EmailBison.
+            The last {d.period} days. Replies and meetings: HQ's reply records. Reply times: EmailBison. Who pressed send: HQ's send log. Emails: EmailBison.
             {d.computedAt ? ` Computed ${timeAgo(d.computedAt) || 'just now'} (every 5 minutes).` : ` Read ${timeAgo(d.readAt) || 'just now'}.`} Times in New York (ET).
           </p>
         </div>

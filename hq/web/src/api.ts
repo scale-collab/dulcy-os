@@ -8,15 +8,17 @@ export class ApiError extends Error { constructor(public status: number, message
  */
 const VIEW_KEY = 'hq.viewAs';
 const WHO_KEY = 'hq.viewAsWho';
-export interface ViewAsWho { name: string; role: string }
+export interface ViewAsWho { name: string; role: string; id?: number }
 export function viewingAsMember(): boolean { try { return sessionStorage.getItem(VIEW_KEY) === 'member'; } catch { return false; } }
-export function viewingAsWho(): ViewAsWho { try { const w = JSON.parse(sessionStorage.getItem(WHO_KEY) ?? 'null'); if (w && typeof w.name === 'string') return { name: w.name.slice(0, 80), role: String(w.role ?? 'member') }; } catch { /* none */ } return { name: 'a member', role: 'member' }; }
+export function viewingAsWho(): ViewAsWho { try { const w = JSON.parse(sessionStorage.getItem(WHO_KEY) ?? 'null'); if (w && typeof w.name === 'string') return { name: w.name.slice(0, 80), role: String(w.role ?? 'member'), ...(Number.isInteger(w.id) && w.id > 0 ? { id: w.id } : {}) }; } catch { /* none */ } return { name: 'a member', role: 'member' }; }
 export function setViewAsMember(on: boolean, who?: ViewAsWho) {
   try {
     if (on) { sessionStorage.setItem(VIEW_KEY, 'member'); if (who) sessionStorage.setItem(WHO_KEY, JSON.stringify(who)); }
     else { sessionStorage.removeItem(VIEW_KEY); sessionStorage.removeItem(WHO_KEY); }
   } catch { /* private window */ }
 }
+/** The view header: "member:<id>" when the person is known (their own tasks show), else "member". */
+export const viewHeader = () => { const id = viewingAsWho().id; return id ? `member:${id}` : 'member'; };
 /** Start or stop it, then reload so every screen reads as that role. */
 export function switchViewAsMember(on: boolean, who?: ViewAsWho) { setViewAsMember(on, who); window.location.hash = on ? '#/today' : '#/users'; window.location.reload(); }
 
@@ -57,7 +59,7 @@ async function apiCall<T>(path: string, opts: { method?: string; body?: unknown 
   const res = await fetch(`/hq/api${path}`, {
     method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
     credentials: 'same-origin',
-    headers: { ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }), ...(viewingAsMember() ? { 'x-hq-view': 'member' } : {}), ...(path.startsWith('/portal/') && portalViewClient() ? { 'x-portal-client': portalViewClient() } : {}) },
+    headers: { ...(opts.body === undefined ? {} : { 'content-type': 'application/json' }), ...(viewingAsMember() ? { 'x-hq-view': viewHeader() } : {}), ...(path.startsWith('/portal/') && portalViewClient() ? { 'x-portal-client': portalViewClient() } : {}) },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
   });
   let data: any = null;
@@ -110,7 +112,7 @@ export interface DeployView {
   items: DeployChange[]; more: number; command: string; compareUrl: string; since: string; checkedAt: string;
 }
 export interface Need {
-  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy'; group: 'now' | 'later';
+  key: string; kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'inbox'; group: 'now' | 'later';
   agent: string; icon?: string; title: string; why: string; steps: string;
   action: NeedLink | null; link: NeedLink | null; canDone: boolean; canSnooze: boolean; count?: number; at: string;
   /** Today's order: money and client-facing first. */
@@ -193,7 +195,7 @@ export const chatFileUrl = (id: number, inline = false) => `/hq/api/chat/files/$
 export async function uploadChatFile(file: Blob, name: string): Promise<ChatFile> {
   const res = await fetch(`/hq/api/chat/files?name=${encodeURIComponent(name)}`, {
     method: 'POST', credentials: 'same-origin', body: file,
-    headers: { 'content-type': 'application/octet-stream', ...(viewingAsMember() ? { 'x-hq-view': 'member' } : {}) },
+    headers: { 'content-type': 'application/octet-stream', ...(viewingAsMember() ? { 'x-hq-view': viewHeader() } : {}) },
   });
   let data: any = null;
   try { data = await res.json(); } catch { /* not JSON */ }
@@ -260,6 +262,8 @@ export interface InboxRow {
   category: InboxCategory; noDraft: boolean; untracked: boolean; echoDrafts: boolean; echoFailed: boolean;
 }
 export interface InboxList {
+  /** When a reply was last sent by hand from EmailBison (null = none in 7 days). */
+  lastManualSend?: string | null;
   tab: InboxFilter; nodraft: boolean; when: InboxWhen; client: string; rows: InboxRow[]; total: number; page: number; pages: number; counts: Record<InboxTab, number>;
   /** Per category (they add up to the total) and "No draft yet" inside each. */
   categories: Record<InboxCategory, number>; noDraftBy: Record<InboxCategory, number>;
@@ -297,11 +301,15 @@ export interface RewriteState {
   quick: { key: string; label: string }[];
 }
 export interface InboxQueue {
+  /** When a reply was last sent by hand from EmailBison (null = none in 7 days). */
+  lastManualSend?: string | null;
   client: string; items: InboxRow[]; noDraft: InboxRow[]; sending: number; byPriority: Record<1 | 2 | 3 | 4, number>;
   caughtUp: boolean; clients: { key: string; name: string; count: number; active: boolean }[]; unsorted: number; truncated: boolean; readAt: string;
 }
 export interface ReplierMode { mode: 'off' | 'draft-only' | 'approval' | 'auto'; label: string; why: string; lines: string[]; clientId: string; clientName: string; found: boolean }
 export interface InboxThread {
+  /** The client's default CC / BCC for this reply (replier settings) and a settings problem ('' = none). */
+  copies?: { cc: string[]; bcc: string[]; problem: string };
   row: InboxRow; subject: string; campaign: string; latest: string; messages: InboxMsg[]; timeline: ThreadMsg[]; stepsFromCopy: boolean; draft: string; reason: string; question: string;
   offeredTimes: string[]; bookingLinks: string[]; threadUrl: string; decisionId: string; canAct: boolean; canEdit: boolean; sentAt: string; dueAt: string; notes: Note[];
   replier: ReplierMode | null;
@@ -602,7 +610,7 @@ export interface PersonalData {
 // ---------- Batch 4b: Needs you (to-do), Team board, Chat threads and suggestions ----------
 /** One to-do on "Needs you": the problem (title), what to do (todo), why (why), one action. */
 export interface TodoItem extends Omit<Need, 'kind'> {
-  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy';
+  kind: 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'inbox';
   todo?: string; rank?: number;
 }
 /** A chat in the list (GET /chat/threads): `mine` = your own; archived chats only with ?archived=1. */

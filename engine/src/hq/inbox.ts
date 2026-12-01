@@ -15,7 +15,7 @@
 // client can be determined; a known client with no campaign is in its normal category). "No draft yet" is a flag
 // inside them. An EmailBison untracked reply to a known client is a New reply.
 import type { AirtableRecord } from '../providers/airtable.js';
-import { EMAILS, EF, RA, val, wsRecordOf } from '../agents/emailsFields.js';
+import { EMAILS, EF, RA, SETTINGS, val, wsRecordOf } from '../agents/emailsFields.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { shortClient } from '../agents/ada.js';
 import { clientKey } from './clients.js';
@@ -26,6 +26,7 @@ import { buildTimeline, stepCopies, type StepCopy, type ThreadMsg } from './thre
 import type { Db } from '../db/pool.js';
 import { priorityOf, priorityLabelOf, summaryOf, type Priority, type Summary } from './inboxSummary.js';
 import { failureNote, failuresFor, type EchoFailure } from '../agents/echoCatchUp.js';
+import { bookingLinks, timesInDraft } from '../agents/draftRules.js';
 
 export const WORKSPACES = 'tblcjRBGJEWh5KgOt';
 /** Emails fields only the Inbox reads (kept here so Echo's own read lists stay as they are). */
@@ -118,7 +119,10 @@ export function draftedType(f: Record<string, unknown>): boolean {
  */
 export function tabOf(f: Record<string, unknown>): InboxTab | null {
   const state = val(f[RA.state]);
-  if (state === 'Needs Approval') return 'approve';
+  // Answered by hand in EmailBison (Josh 2026-12-01): we wrote last, so Echo's reply draft is out of date. The thread
+  // waits on the prospect now (booked / handed / lost still win); nobody has to Skip the old draft (the sender refuses it).
+  const byHand = answeredOutside(f);
+  if (state === 'Needs Approval' && !byHand) return 'approve';
   if (BOOKED.includes(val(f[EF.stage])) || val(f[XF.meetingBookedAt])) return 'booked';
   if (f[EF.clientHandling] === true || val(f[RA.ownership]) === 'Handoff') return 'handed';
   if (LOST.includes(val(f[EF.stage]))) return 'closed';
@@ -128,7 +132,18 @@ export function tabOf(f: Record<string, unknown>): InboxTab | null {
   if (theyWroteLast && f[EF.dnc] !== true && (draftedType(f) || newUntracked(f)) && (state !== 'Skipped' || newerThanSkip)) return 'nodraft';
   if (state === 'Skipped') return 'closed';
   if (state === 'Scheduled' && val(f[EF.lastSent]) === 'Last Email Sent By Dulcy') return 'waiting';
+  if (byHand) return 'waiting';
   return null;
+}
+
+/**
+ * Someone answered this thread by hand from our side (EmailBison master inbox, Josh 2026-12-01: "if I reply by email,
+ * does HQ update by itself?"): Echo's REPLY draft still waits for approval, but the n8n "Manual Emails Sent" workflow
+ * has written "Last Email Sent By Dulcy" (and "Last Sent From: Outside Airtable") from EmailBison's manual_email_sent
+ * webhook. A pending FOLLOW-UP draft always has "Last Email Sent By Dulcy" (we wrote last): not an answer. Pure.
+ */
+export function answeredOutside(f: Record<string, unknown>): boolean {
+  return val(f[RA.state]) === 'Needs Approval' && val(f[EF.lastSent]) === 'Last Email Sent By Dulcy' && policyOf(f).kind !== 'followup';
 }
 
 export function policyOf(f: Record<string, unknown>): Record<string, any> {
@@ -142,30 +157,8 @@ export function oneLine(text: string, max = 160): string {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
-/** Booking links in a draft (a calendar link instead of two times, RULES 2026-11-25). Pure. */
-const BOOKING_RE = /https?:\/\/[^\s)>\]"']*(?:calendly\.com|cal\.com|hubspot\.com\/meetings|meetings[^\s/]*\.hubspot\.com|leadconnectorhq\.com\/widget\/booking|savvycal\.com|zcal\.co|tidycal\.com|acuityscheduling\.com|youcanbook\.me|calendar\.app\.google|calendar\.google\.com\/calendar\/appointments)[^\s)>\]"']*/gi;
-export function bookingLinks(draft: string, savedLink = ''): string[] {
-  const found = new Set((String(draft ?? '').match(BOOKING_RE) ?? []).map((u) => u.replace(/[.,;:!?]+$/, '')));
-  const link = savedLink.trim().replace(/\/+$/, '');
-  if (link && /^https?:\/\//.test(link) && String(draft ?? '').includes(link)) found.add(link);
-  return [...found];
-}
-
-/** Specific times written in a draft: "Tue, Dec 1 at 2:00 PM", "Wed 10am", "Thursday at 3:30pm ET". */
-const TIME_RE = /\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+(?:[a-z]{3,9}\.?\s+\d{1,2},?\s+)?(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)/gi;
-
-/** How many distinct specific times a draft offers (the calendar's own times count first). Pure. */
-export function timesInDraft(draft: string, offered: string[] = []): number {
-  const text = String(draft ?? '');
-  const lower = text.toLowerCase().replace(/\s+/g, ' ');
-  const hits = new Set<string>();
-  for (const t of offered) {
-    const core = String(t).toLowerCase().replace(/\s+(?:e[sd]t|c[sd]t|m[sd]t|p[sd]t|et|ct|mt|pt|utc|gmt)$/, '').replace(/\s+/g, ' ').trim();
-    if (core && lower.includes(core)) hits.add(core);
-  }
-  for (const m of text.match(TIME_RE) ?? []) hits.add(m.toLowerCase().replace(/\s+/g, ' '));
-  return hits.size;
-}
+// Booking links and specific times in a draft: one definition for the Inbox and Echo's own check (agents/draftRules.ts).
+export { bookingLinks, timesInDraft };
 
 export interface LinkDraft {
   /** The booking link(s) in the draft. */
@@ -204,6 +197,8 @@ export interface InboxRow {
   kind: 'reply' | 'followup';
   /** The last email in the thread is ours (Last Email Sent By Dulcy). */
   lastSentByUs: boolean;
+  /** Answered by hand in EmailBison while Echo's reply draft waited (answeredOutside): nothing to send or skip. */
+  answeredOutside: boolean;
   /** A pending draft that offers a booking link instead of two specific times (null = fine). */
   linkDraft: LinkDraft | null;
   /** Inbox redevelopment: the campaign the reply came from ('' = none). */
@@ -264,6 +259,8 @@ export function toRow(r: AirtableRecord, names: WorkspaceName, any = false): Inb
   const summary = summaryOf({ intent, theySaid, kind: kind ? 'followup' : 'reply', followup: followupN, followupType, status: tab, booksAt, bookedLine: bookedLine(booking), gap, question: val(f[RA.seanInput]), offered, bookingLink, nextFollowUp, pressed, hasDraft: !!draft });
   // A new untracked reply Echo does not draft (not an interested type): a person reads it.
   if (tab === 'nodraft' && !echoDrafts) summary.next = 'A new reply from outside the campaign: Echo drafts interested replies only. Read it and answer in EmailBison if it needs one.';
+  const byHand = answeredOutside(f);
+  if (byHand && tab === 'waiting') summary.next = 'Answered in EmailBison by hand: nothing to do here. Echo\'s draft was not sent.';
   return {
     campaign: val(f[EF.campaign]), home, clientActive: !key || !names.active || names.active.has(key),
     category: categoryOf({ tab, home, intent, kind: kind ? 'followup' : 'reply', booksAt, untracked }), noDraft: tab === 'nodraft', untracked, echoDrafts, echoFailed: false,
@@ -276,7 +273,7 @@ export function toRow(r: AirtableRecord, names: WorkspaceName, any = false): Inb
     state: val(f[RA.state]), pressed, error: val(f[RA.lastError]), bookingLink, gap,
     bookedLine: bookedLine(booking), bookedUrl: booking?.status === 'booked' ? String(booking.meetLink || booking.htmlLink || '') : '',
     booksAt,
-    kind: kind ? 'followup' : 'reply', lastSentByUs: val(f[EF.lastSent]) === 'Last Email Sent By Dulcy',
+    kind: kind ? 'followup' : 'reply', lastSentByUs: val(f[EF.lastSent]) === 'Last Email Sent By Dulcy', answeredOutside: byHand,
     linkDraft: tab === 'approve' ? linkDraftOf(draft, p, val(f[EF.latestReply])) : null,
   };
 }
@@ -304,6 +301,17 @@ export function cachedInbox(at: HqAirtable, refresh = false, now = Date.now()): 
   cache = { at: now, data };
   data.catch(() => { if (cache?.data === data) cache = null; });
   return data;
+}
+
+/**
+ * The Inbox copy when it is (nearly) ready: a page that must paint fast (Today, To-do) never waits for a cold
+ * Emails read. The read goes on in the background (the next look has it); null = not within waitMs.
+ */
+export function inboxSoon(at: HqAirtable, waitMs = 800): Promise<Source | null> {
+  const read = cachedInbox(at).catch(() => null);
+  let t: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((res) => { t = setTimeout(() => res(null), waitMs); t.unref?.(); });
+  return Promise.race([read, late]).finally(() => clearTimeout(t));
 }
 
 /** The notes above a tab, Problem → Data → Fix. Pure. */
@@ -396,6 +404,52 @@ export function clientCounts(rows: InboxRow[]): { key: string; name: string; cou
   return [...m.values()].sort((a, b) => Number(a.key === '_none') - Number(b.key === '_none') || Number(b.active) - Number(a.active) || b.count - a.count || a.name.localeCompare(b.name));
 }
 
+/**
+ * What a member (Josh) can act on per client (2026-12-01): replies waiting for an answer (a draft to send or no draft
+ * yet), how long the oldest has waited, and follow-ups due (a follow-up draft waiting for an OK, or a planned follow-up
+ * due by the end of today, New York). Keyed by client key. Pure.
+ */
+export interface ClientInbox { waiting: number; oldest: string; followupsDue: number }
+export function inboxByClient(rows: InboxRow[], now = Date.now()): Record<string, ClientInbox> {
+  const out: Record<string, ClientInbox> = {};
+  const today = nyDay(now);
+  for (const r of rows) {
+    if (!r.clientKey) continue;
+    const c = out[r.clientKey] ??= { waiting: 0, oldest: '', followupsDue: 0 };
+    const needs = (r.tab === 'approve' && !r.pressed) || r.tab === 'nodraft';
+    if (needs && r.kind === 'followup') c.followupsDue++;
+    else if (needs) { c.waiting++; if (r.at && (!c.oldest || r.at < c.oldest)) c.oldest = r.at; }
+    else if (r.tab === 'waiting' && r.nextFollowUp && Number.isFinite(Date.parse(r.nextFollowUp)) && nyDay(r.nextFollowUp) <= today) c.followupsDue++;
+  }
+  return out;
+}
+
+/**
+ * A member's brief on Today (Alex 2026-12-01): Atlas's brief about replies only, from the Inbox's own copy: replies
+ * waiting, follow-ups due, the oldest waits, meetings booked from replies. Never Ada's brief, agents or inboxes.
+ * Written as "**Heading:** text" lines (the Today page's brief format). Pure.
+ */
+export function replyBrief(rows: InboxRow[], now = Date.now()): { title: string; body: string; agent: 'Atlas' } {
+  const open = rows.filter((r) => (r.tab === 'approve' && !r.pressed) || r.tab === 'nodraft');
+  const replies = open.filter((r) => r.kind !== 'followup');
+  const ready = replies.filter((r) => r.tab === 'approve').length;
+  const followDrafts = open.length - replies.length;
+  const today = nyDay(now);
+  const planned = rows.filter((r) => r.tab === 'waiting' && r.nextFollowUp && Number.isFinite(Date.parse(r.nextFollowUp)) && nyDay(r.nextFollowUp) <= today).length;
+  const wait = (at: string) => { const m = Math.round((now - Date.parse(at)) / 60_000); return m < 60 ? `${Math.max(1, m)} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
+  const oldest = [...replies].filter((r) => r.at).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 3);
+  const booked = rows.filter((r) => r.tab === 'booked' && r.bookedAt);
+  const bookedToday = booked.filter((r) => nyDay(r.bookedAt) === today).length;
+  const booked7 = booked.filter((r) => Date.parse(r.bookedAt) >= now - 7 * 86_400_000).length;
+  const lines = [
+    `**Replies waiting:** ${replies.length ? `${replies.length} (${ready} with Echo's draft ready, ${replies.length - ready} waiting for a draft)` : 'none. All caught up.'}`,
+    `**Follow-ups due:** ${followDrafts + planned ? `${followDrafts + planned} (${followDrafts} draft${followDrafts === 1 ? '' : 's'} to send, ${planned} planned for today)` : 'none today.'}`,
+    `**Oldest waits:** ${oldest.length ? oldest.map((r) => `${r.prospect} (${r.client}) ${wait(r.at)}`).join(' · ') : 'nobody is waiting.'}`,
+    `**Meetings booked from replies:** ${bookedToday} today · ${booked7} in the last 7 days.`,
+  ];
+  return { title: 'Atlas: your replies today', body: lines.join('\n'), agent: 'Atlas' };
+}
+
 const ALL_CATEGORIES = [...CATEGORIES, 'unsorted'] as const;
 /** Inside a category: what needs a reply first (the longest waiting first), then the newest. */
 const needsFirst = (a: InboxRow, b: InboxRow) => {
@@ -447,7 +501,7 @@ export async function listInbox(at: HqAirtable, q: { tab?: string; client?: stri
   const notes = inboxNotes('approve', rows.filter((r) => r.tab === 'approve'));
   const gaveUp = forClient.filter((r) => r.echoFailed);
   if (gaveUp.length) notes.unshift({ problem: `Echo couldn't draft ${gaveUp.length} repl${gaveUp.length === 1 ? 'y' : 'ies'} (3 tries)`, data: `${gaveUp[0].prospect}, ${gaveUp[0].client}: ${gaveUp[0].echoNote.replace(/^Echo couldn't draft:\s*/, '').slice(0, 120)}`, fix: 'Answer it in EmailBison yourself; Riley has the error.' });
-  if (src.truncated) notes.unshift({ problem: 'The list may be incomplete', data: `Airtable returned ${INBOX_READ_LIMIT} threads, the most one read takes`, fix: 'Narrow it with the client or date filter; Riley should raise the limit.' });
+  if (src.truncated) notes.unshift({ problem: 'The list may be incomplete', data: `The database returned ${INBOX_READ_LIMIT} threads, the most one read takes`, fix: 'Narrow it with the client or date filter; Riley should raise the limit.' });
   return {
     tab: filter, nodraft: onlyNoDraft, when, client, rows: rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE), total: rows.length, page, pages,
     counts, categories: cat.categories, noDraftBy: cat.noDraft, check, unsorted, clients, replierClients, linkDrafts,
@@ -571,16 +625,18 @@ export async function threadDetail(at: HqAirtable, id: string) {
   const decision = await linkedDecision(at, id).catch(() => null);
   const times: string[] = Array.isArray(p.calendarEvidence?.times) ? p.calendarEvidence.times.map(String).filter(Boolean) : [];
   const links = bookingLinks(draft, String(p.calendarEvidence?.link ?? ''));
-  const canAct = val(f[RA.state]) === 'Needs Approval' && ['', 'None'].includes(val(f[RA.humanAction]));
+  const byHand = answeredOutside(f);
+  const canAct = val(f[RA.state]) === 'Needs Approval' && ['', 'None'].includes(val(f[RA.humanAction])) && !byHand;
   const uuid = val(f[EF.replyUuid]);
   const notes: Note[] = [];
+  if (byHand) notes.push({ problem: 'Answered in EmailBison', data: 'Someone replied to this thread from our inbox in EmailBison after Echo drafted, so Echo\'s draft is out of date.', fix: 'Nothing to do: HQ updated by itself. The draft is not sent.' });
   if (val(f[RA.lastError]) && canAct) notes.push({ problem: 'Not sent last time', data: val(f[RA.lastError]).slice(0, 300), fix: 'Fix the draft below, then Send edited.' });
   if (links.length && canAct) notes.push({ problem: 'Booking link instead of two times', data: `${links[0].replace(/^https?:\/\//, '').slice(0, 60)}${times.length ? '' : ' · no open times were read from the client\'s calendar'}`, fix: 'Replace it with two specific times (RULES 2026-11-25), or send as is if the prospect asked for a link.' });
   if (/\[GAP|\{\{/.test(draft) && canAct) notes.push({ problem: 'The draft has a gap', data: (/\[GAP[^\]]*\]/.exec(draft)?.[0] ?? 'a {{placeholder}}').slice(0, 200), fix: 'Fill it in and press Send edited (the sender refuses a [GAP]).' });
   const booking = bookingOf(p);
   if (booking?.status === 'pending' && canAct) notes.push({ problem: `Send = book ${booking.label}, then send this`, data: 'The time was open on the client\'s calendar when Echo drafted it; it is checked again right before booking.', fix: 'If it is gone by then, nothing is booked or sent and a draft with two other times comes back.' });
   if (['taken', 'failed'].includes(String(booking?.status)) && booking?.error && canAct && !val(f[RA.lastError])) notes.push({ problem: `${booking.label} was not booked`, data: booking.error.slice(0, 300), fix: 'The draft below replaces the confirmation; send it or edit it.' });
-  if (!canAct && val(f[RA.state]) === 'Needs Approval') notes.push({ problem: 'Already pressed', data: `Human Action is "${val(f[RA.humanAction])}"`, fix: 'The engine sender picks it up within a minute; nothing to do.' });
+  if (!canAct && !byHand && val(f[RA.state]) === 'Needs Approval') notes.push({ problem: 'Already pressed', data: `Human Action is "${val(f[RA.humanAction])}"`, fix: 'The engine sender picks it up within a minute; nothing to do.' });
   return {
     row, subject: val(f[EF.subject]), campaign: val(f[EF.campaign]), latest, messages, timeline, stepsFromCopy: copies.length > 0, draft, reason: val(f[RA.seanReason]) || String(p.reason ?? ''),
     question: val(f[RA.seanInput]) || String(p.question_for_alex ?? ''), offeredTimes: times, bookingLinks: links,
@@ -599,24 +655,49 @@ export async function threadDetail(at: HqAirtable, id: string) {
  * Emails buttons (what the Airtable Reply Queue presses). A "need your input" decision (no Approve
  * Reply action) gets the Emails buttons and is then marked the same way decide() marks any decision.
  */
-export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, by: string, owner: boolean, text?: string): Promise<{ status: number; error?: string; result?: string; sent?: string; placeholders?: string[]; wsRec?: string; draft?: string }> {
+/** The client's default CC / BCC for this reply type (its replier settings), shown under the draft. Never throws. */
+export async function defaultCopies(at: Pick<HqAirtable, 'list'>, wsRec: string, replyType: string): Promise<{ cc: string[]; bcc: string[]; problem: string }> {
+  if (!/^rec[A-Za-z0-9]{14}$/.test(wsRec)) return { cc: [], bcc: [], problem: '' };
+  try {
+    // Imported here: agents/replies.js imports the stages, which import the Inbox (a load-order cycle otherwise).
+    const { workspaceCopies } = await import('../agents/replies.js');
+    const rows = await at.list(SETTINGS, `{Workspace Record ID}='${wsRec}'`, ['CC BCC Settings JSON'], 1, { byName: true });
+    return { ...workspaceCopies(val(rows[0]?.fields['CC BCC Settings JSON']), replyType), problem: '' };
+  } catch (e) { return { cc: [], bcc: [], problem: (e as Error).message }; }
+}
+
+/** Addresses typed for CC / BCC on one reply: valid emails only, lower case, at most 5 each. Pure. */
+export function copyList(x: unknown): string[] | null {
+  const parts = (Array.isArray(x) ? x : String(x ?? '').split(/[;,\s]+/)).map((e) => String(e ?? '').trim().toLowerCase()).filter(Boolean);
+  if (parts.some((e) => !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(e) || e.length > 200)) return null;
+  const u = [...new Set(parts)];
+  return u.length > 5 ? null : u;
+}
+
+export async function actOnThread(at: HqAirtable, id: string, verdict: Verdict, by: string, owner: boolean, text?: string, copies?: { cc?: unknown; bcc?: unknown }): Promise<{ status: number; error?: string; result?: string; sent?: string; placeholders?: string[]; wsRec?: string; draft?: string }> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a thread id' };
-  const r = await at.get(EMAILS, id, [RA.state, RA.humanAction, RA.draft, RA.clients, RA.wsRecord]);
+  const r = await at.get(EMAILS, id, [RA.state, RA.humanAction, RA.draft, RA.clients, RA.wsRecord, EF.lastSent, RA.policy]);
   if (!r) return { status: 404, error: 'thread not found' };
   const state = val(r.fields[RA.state]), pressed = val(r.fields[RA.humanAction]);
   if (state !== 'Needs Approval') return { status: 409, error: `already ${state || 'handled'}` };
+  // Answered by hand in EmailBison: sending Echo's old draft now would answer twice (the sender refuses it too).
+  if (answeredOutside(r.fields) && verdict !== 'reject') return { status: 409, error: 'already answered in EmailBison: nothing to send' };
   if (!['', 'None'].includes(pressed)) return { status: 409, error: `already pressed: ${pressed}` };
   let edited = verdict === 'edited' ? String(text ?? '').replace(/\r\n/g, '\n').trim() : '';
   if (verdict === 'edited') {
     if (!edited || edited.length > 20_000) return { status: 400, error: 'the edited reply is empty or too long' };
     if (edited === val(r.fields[RA.draft]).trim()) { verdict = 'approve'; edited = ''; }
   }
+  // CC / BCC on this one reply (Alex 2026-12-01): the sender adds them to the client's own default CC / BCC.
+  const cc = copyList(copies?.cc), bcc = copyList(copies?.bcc);
+  if (cc === null || bcc === null) return { status: 400, error: 'CC / BCC: up to 5 valid email addresses each, separated by commas' };
   const outgoing = verdict === 'reject' ? '' : verdict === 'edited' ? edited : val(r.fields[RA.draft]);
   // Placeholder guard (Alex 2026-11-27) on every Inbox send, with or without a Decisions card.
   if (verdict !== 'reject') {
     const problem = placeholderProblem(outgoing);
     if (problem) return { status: 422, error: problem[0].toUpperCase() + problem.slice(1) + '.', placeholders: findPlaceholders(outgoing) };
   }
+  if (verdict !== 'reject' && (cc.length || bcc.length)) await at.update(EMAILS, id, { [RA.policy]: JSON.stringify({ ...policyOf(r.fields), extraCc: cc, extraBcc: bcc }) });
   const d = await linkedDecision(at, id);
   let out: { status: number; error?: string; result?: string; sent?: string; placeholders?: string[] };
   if (d?.isReply) out = await decide(at, d.id, verdict, by, { canSeeMoney: owner, editedText: verdict === 'edited' ? edited : undefined });

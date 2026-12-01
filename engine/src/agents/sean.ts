@@ -33,6 +33,7 @@ import { queueUrgent, readyToSign } from '../hq/urgentQueue.js';
 import { lessonsBlock, recentLessons } from './echoLessons.js';
 import type { Db } from '../db/pool.js';
 import { alexVoice } from './alexVoice.js';
+import { draftProblems, rulesFixInstruction } from './draftRules.js';
 
 export const DraftSchema = z.object({
   action: z.enum(['reply', 'skip', 'ask_alex']),
@@ -64,7 +65,7 @@ Also classify the latest prospect message as one "intent".
 How Alex writes (follow it exactly):
 - Plain, direct, warm, human. Short: usually under 60 words, never a wall of text. No corporate filler, no "I hope this finds you well", no "circling back", no "just bumping this", no exclamation-mark enthusiasm.
 - Answer what they asked first, in one or two sentences, then one clear next step.
-- The next step is a call. Offer two specific dated times when times are given below; otherwise use the client's booking link when one is given below; if neither, ask what their week looks like. Never invent times or links.
+- The next step is a call. Offer the two specific dated times when times are given below (never a booking link then, unless the prospect asked for a link). Only when no times are given, use the client's booking link if one is given below; if neither, ask what their week looks like. Never invent times or links.
 - Objections are handled, never accepted at face value: "I need to think about it" gets a genuine "what's the part you're weighing?"-style question, never "sure, take your time". Price questions: answer only with prices the client file approves; otherwise ask_alex. Never promise results, guarantees, case studies or numbers that are not in the client file. Never reuse one client's facts for another.
 - Greet by first name when you know it. No signature block or sign-off name (the inbox adds it). Plain text, no markdown, no links unless it is the approved booking link.
 - Never write a placeholder of any kind: no [link], [video link for …], [Your name], [GAP: …], {{first_name}}, {FIRST_NAME} or <insert …>. Every draft must be ready to send exactly as written. If something you need is missing, use "ask_alex" and ask for it in "question_for_alex" instead.
@@ -300,6 +301,25 @@ export const seanDraftStage: Stage = async (ctx) => {
       d.reason = `The draft has a placeholder (${unfilled[0]}): replace it before sending. ${d.reason}`;
     }
 
+    // Echo's reply rules, checked in code (Josh 2026-12-01: a draft with a booking link instead of two times): two
+    // specific times when the client's calendar gave two, no booking link unless this client's settings allow one and
+    // it is the last resort (draftRules.ts). One more Claude call with the problems; what is still wrong waits for a person.
+    let ruleProblems: string[] = [];
+    if (!ctx.dryRun && d.action !== 'skip' && d.draft.trim()) {
+      const rules = { intent: d.intent, times: offer.times, link: booking.link, prospect: val(f[EF.latestReply]) };
+      ruleProblems = draftProblems({ ...rules, draft: d.draft });
+      if (ruleProblems.length) {
+        const fixed: Draft = await ctx.paid({
+          callKey: `${redo ? `redo:${r.id}:${replyAt}:${val(f[RA.updatedAt])}${askTag(ask)}` : `draft:${r.id}:${replyAt}`}:rules`, provider: 'anthropic', units: 1,
+          run: () => claude!.structured(DraftSchema, [shared, SEAN_BRIEF, block], varying, `${user}\n${rulesFixInstruction(d.draft, ruleProblems, rules)}`),
+          dryRunResult: () => ({ ...d }),
+        });
+        const again = fixed.action === d.action && fixed.draft.trim() && !findPlaceholders(fixed.draft).length ? draftProblems({ ...rules, draft: fixed.draft }) : null;
+        if (again && again.length < ruleProblems.length) { d.draft = fixed.draft; d.confidence = Math.min(d.confidence, fixed.confidence); ruleProblems = again; }
+      }
+      if (ruleProblems.length) d.reason = `Check before sending: ${ruleProblems.join('; ')}. ${d.reason}`;
+    }
+
     // The prospect picked one specific time: check it and the client's calendar live (Alex 2026-11-27).
     let plan: Plan = { kind: 'none' };
     if (!ctx.dryRun && d.action === 'reply' && (d.time_choice === 'accepts_offered' || d.time_choice === 'proposes_time')) {
@@ -340,7 +360,8 @@ export const seanDraftStage: Stage = async (ctx) => {
       } : null;
       // The client's own send mode (Default Mode / OOO Mode / routing / confidence / max automatic).
       const autoBefore = (() => { try { return Number(JSON.parse(val(f[RA.policy]) || '{}').autoSent ?? 0) || 0; } catch { return 0; } })();
-      const auto = redo ? { auto: false, why: 'a redo always waits for a person' } : live.kind === 'manual' ? { auto: false, why: 'a person has to send the calendar invite' } : autoSendDecision(settings, { ...d, action, draft: draftText }, autoBefore, cfg.seanAutoSendOn);
+      const auto = redo ? { auto: false, why: 'a redo always waits for a person' } : live.kind === 'manual' ? { auto: false, why: 'a person has to send the calendar invite' }
+        : ruleProblems.length && live.kind !== 'book' ? { auto: false, why: `the draft breaks a reply rule (${ruleProblems[0]})` } : autoSendDecision(settings, { ...d, action, draft: draftText }, autoBefore, cfg.seanAutoSendOn);
       if (live.kind === 'manual' && live.reconnect && !ctx.dryRun) await askReconnect(ctx.db, client.name, wsRec, live.why);
       const offersTimes = live.kind !== 'book' && live.kind !== 'manual';
       if (!ctx.dryRun) {

@@ -269,7 +269,7 @@ test('set_agreed: saved (newest wins, history kept), shown on the card in Decisi
   assert.equal(d.body.piles.Fixes.find((c: any) => c.id === R2).agreed, null);
   const dj = await call('GET', '/hq/api/decisions', { cookie: josh });
   assert.equal(dj.status, 200);
-  assert.equal(dj.body.piles.Fixes.find((c: any) => c.id === R1).agreed, undefined, 'a member does not see the Agreed line');
+  assert.equal(dj.body.piles.Fixes, undefined, 'a member does not see the Fixes pile (Ada and Echo only, 2026-12-01), so no Agreed line');
   // The chat card: owner only.
   const cv = await call('GET', `/hq/api/chat/cards/${R1}`, { cookie: alex });
   assert.equal(cv.status, 200);

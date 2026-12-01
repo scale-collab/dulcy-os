@@ -38,6 +38,14 @@ import { DECISIONS, DF } from '../decisions/fields.js';
 import { ISSUES, IF } from '../agents/riley.js';
 import { val } from '../agents/emailsFields.js';
 import type { DeployView } from './deployNeeded.js';
+import { inboxSoon, type InboxRow } from './inbox.js';
+
+/** A member's inbox work from the Inbox's own (60-second) copy: replies to answer, follow-up drafts, the oldest wait. Pure. */
+export function memberInbox(rows: Pick<InboxRow, 'tab' | 'pressed' | 'kind' | 'at'>[]): { waiting: number; followups: number; oldest: string } {
+  const open = rows.filter((r) => (r.tab === 'approve' && !r.pressed) || r.tab === 'nodraft');
+  const replies = open.filter((r) => r.kind !== 'followup');
+  return { waiting: replies.length, followups: open.length - replies.length, oldest: replies.map((r) => r.at).filter(Boolean).sort()[0] ?? '' };
+}
 
 export type NeedGroup = 'now' | 'later';
 /**
@@ -45,7 +53,7 @@ export type NeedGroup = 'now' | 'later';
  * checkin = talk to an agent (failed runs, late or stuck tasks); task = an agent's task waiting on
  * Alex with no Decision behind it; handled = done or decided (Yesterday).
  */
-export type NeedKind = 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy';
+export type NeedKind = 'decisions' | 'campaigns' | 'money' | 'checkin' | 'issue' | 'signups' | 'ask' | 'task' | 'handled' | 'calls' | 'clients' | 'deploy' | 'inbox';
 export type NeedDay = 'yesterday' | 'today' | 'tomorrow';
 export const isNeedDay = (x: unknown): x is NeedDay => x === 'yesterday' || x === 'today' || x === 'tomorrow';
 export interface NeedLink { label: string; href: string }
@@ -155,6 +163,8 @@ export interface NeedSources {
   moneyReports?: MoneyReport[];
   /** Deploy needed (owner only): GitHub main has merged code the server is not running. */
   deploy?: DeployView | null;
+  /** A member's inbox work (Josh 2026-12-01): replies waiting for an answer, follow-up drafts waiting, the oldest wait. */
+  inbox?: { waiting: number; followups: number; oldest: string } | null;
   now?: number;
 }
 
@@ -217,21 +227,36 @@ export function aggregateNeeds(s: NeedSources): NeedItem[] {
     }
   }
 
-  // 1. Decisions only he (or the member) can make: ONE line. Money goes to Ledger's item.
+  // 1. Decisions only he (or the member) can make: ONE line. Money goes to Ledger's item. Reply cards are not
+  // decisions any more (Alex 2026-12-01: "redundant"): they are answered in the Inbox, its own line below.
   const piles = groupByPile(s.decisions.filter((d) => !issueDecisions.has(d.id)), s.owner);
   const money = piles.Money ?? [];
-  const others = PILES.filter((p) => p !== 'Money' && (piles[p] ?? []).length);
+  const others = PILES.filter((p) => p !== 'Money' && p !== 'Replies' && (piles[p] ?? []).length);
   const rest = others.flatMap((p) => piles[p]);
+  // The Inbox line (owner and member): replies waiting for an answer and follow-ups due, opening the Inbox.
+  const replies = piles.Replies ?? [];
+  const ib = s.inbox;
+  const n = ib ? ib.waiting + ib.followups : replies.length;
+  const oldestReply = ib ? ib.oldest : replies.map((d) => d.created).filter(Boolean).sort()[0] ?? '';
+  if (n > 0) {
+    out.push({
+      ...base, key: 'inbox', kind: 'inbox', group: 'now', agent: 'Echo', count: n,
+      title: `${plural(n, 'reply', 'replies')} waiting in the Inbox${oldestReply ? ` (oldest waiting ${ago(oldestReply, now).replace(/ ago$/, '')})` : ''}`,
+      todo: 'Open the Inbox: send, edit or skip each one.',
+      why: ib && ib.followups ? `${plural(ib.waiting, 'prospect is', 'prospects are')} waiting on an answer; ${plural(ib.followups, 'follow-up is', 'follow-ups are')} due.` : 'Prospects are waiting on an answer (we answer within 1 hour).',
+      action: { label: 'Open Inbox', href: 'inbox' }, at: oldestReply, rank: RANK.decisions, clientFacing: true,
+    });
+  }
+  // A member sees only Ada's cards here (Echo's are the Inbox line): Josh 2026-12-01.
   if (rest.length) {
     const oldest = rest.map((d) => d.created).filter(Boolean).sort()[0] ?? '';
-    const replies = (piles.Replies ?? []).length;
     const counts = others.map((p) => `${p} ${piles[p].length}`).join(' · ');
     out.push({
       ...base, key: 'decisions', kind: 'decisions', group: 'now', agent: 'Ada', count: rest.length,
       title: `${plural(rest.length, 'decision', 'decisions')} waiting${oldest ? ` (oldest ${old(oldest, now)})` : ''}`,
-      todo: replies ? 'Open Decisions and clear them, replies first.' : 'Open Decisions and clear them.',
-      why: replies ? `${plural(replies, 'prospect is', 'prospects are')} waiting on an answer, and the agents wait on the rest (${counts}).` : `Only you can decide these, and the agents wait on them (${counts}).`,
-      action: { label: 'Open Decisions', href: replies ? 'decisions/Replies' : 'decisions' },
+      todo: 'Open Decisions and clear them.',
+      why: s.owner ? `Only you can decide these, and the agents wait on them (${counts}).` : 'Ada needs your answer on these.',
+      action: { label: 'Open Decisions', href: 'decisions' },
       at: oldest, rank: RANK.decisions, clientFacing: rest.some((d) => CLIENT_PILES.has(d.pile)),
     });
   }
@@ -351,7 +376,8 @@ export function aggregateNeeds(s: NeedSources): NeedItem[] {
   }
 
   // 7. Check-ins: failed runs, then late or stuck tasks, one line per agent.
-  const canCheck = (agent: string) => (s.owner ? true : MEMBER_CHECKINS.includes(agent) && !OWNER_ONLY.includes(agent));
+  // Members get no agent check-ins (Josh 2026-12-01: "no owner or agent clutter"); Echo's state shows on Today's team panel.
+  const canCheck = (_agent: string) => s.owner;
   for (const f of s.failed ?? []) {
     if (!f.fails.length || !canCheck(f.agent)) continue;
     const latest = [...f.fails].sort((a, b) => b.at.localeCompare(a.at))[0];
@@ -531,7 +557,7 @@ export async function manualIssues(at: Pick<HqAirtable, 'list'>): Promise<RileyI
 /** Read every source and build the list. A source that fails is named in `errors`; the rest still shows. */
 /** Optional readers for the founder items (the server passes them; tests leave them out). */
 export interface NeedExtras { calls?: () => Promise<CallToday[]>; clients?: () => Promise<ClientRisk[]>; deploy?: () => Promise<DeployView | null> }
-export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; issues?: RileyIssue[]; extras?: NeedExtras; /** Ignored (2026-11-30: the PM tasks are their own section, /project-tasks). */ pm?: boolean } = {}): Promise<{ items: NeedItem[]; errors: string[] }> {
+export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser, pre: { decisions?: DecisionCard[]; issues?: RileyIssue[]; extras?: NeedExtras; /** How long the Inbox count may wait for a cold read (0 = only a ready copy). */ inboxWaitMs?: number; /** Ignored (2026-11-30: the PM tasks are their own section, /project-tasks). */ pm?: boolean } = {}): Promise<{ items: NeedItem[]; errors: string[] }> {
   const owner = user.role === 'owner';
   const errors: string[] = [];
   const soft = <T>(what: string, p: Promise<T>, fallback: T) => p.catch(() => { errors.push(what); return fallback; });
@@ -541,14 +567,14 @@ export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser
   if (noAt) errors.push('Airtable is not connected on this server, so decisions and Riley\'s fixes are not shown');
   // The founder items start with the rest (2026-11-29: they waited for the first reads to finish, one after the other).
   const extras = Promise.all([
-    owner && pre.extras?.calls ? soft('Sales calls (Airtable)', pre.extras.calls(), [] as CallToday[]) : Promise.resolve([] as CallToday[]),
-    owner && pre.extras?.clients ? soft('Client health (Airtable)', pre.extras.clients(), [] as ClientRisk[]) : Promise.resolve([] as ClientRisk[]),
+    owner && pre.extras?.calls ? soft('Sales calls', pre.extras.calls(), [] as CallToday[]) : Promise.resolve([] as CallToday[]),
+    owner && pre.extras?.clients ? soft('Client health', pre.extras.clients(), [] as ClientRisk[]) : Promise.resolve([] as ClientRisk[]),
     // A deploy-state read problem never shows an error line: nothing is shown instead (never a false alarm).
     owner && pre.extras?.deploy ? pre.extras.deploy().catch(() => null) : Promise.resolve(null),
   ]);
   const [decisions, issues, signups, asks, quiet, tasks, health, moneyReports] = await Promise.all([
-    pre.decisions ? Promise.resolve(pre.decisions) : at ? soft('Decisions (Airtable)', pendingDecisions(at), []) : Promise.resolve([]),
-    pre.issues ? Promise.resolve(owner ? pre.issues : []) : owner && at ? soft("Riley's issues (Airtable)", manualIssues(at), []) : Promise.resolve([]),
+    pre.decisions ? Promise.resolve(pre.decisions) : at ? soft('Decisions', pendingDecisions(at), []) : Promise.resolve([]),
+    pre.issues ? Promise.resolve(owner ? pre.issues : []) : owner && at ? soft("Riley's issues", manualIssues(at), []) : Promise.resolve([]),
     owner ? staffPendingCount(db) : Promise.resolve(0),
     listAsks(db, { limit: 200 }),
     quietKeys(db),
@@ -559,8 +585,11 @@ export async function loadNeeds(db: Db, at: HqAirtable | undefined, user: HqUser
   ]);
   const [calls, clients, deploy] = await extras;
   const portalAsks = owner ? await soft('Client portal requests', openPortalAsks(db, at), [] as PortalAsk[]) : [];
+  // The Inbox line counts what the Inbox shows (not Decisions cards): replies waiting, follow-ups due.
+  // A cold Emails read never holds the to-do up: until it is in, the line counts Echo's reply cards.
+  const inbox = at ? await inboxSoon(at, pre.inboxWaitMs ?? 800).then((x) => (x ? memberInbox(x.rows) : null)) : null;
   const failed: FailedRuns[] = [...health].map(([agent, h]) => ({ agent, fails: h.openFails }));
-  const items = aggregateNeeds({ owner, decisions, issues, signups, portalAsks, asks, quiet, tasks, failed, moneyReports, calls, clients, deploy });
+  const items = aggregateNeeds({ owner, decisions, issues, signups, portalAsks, asks, quiet, tasks, failed, moneyReports, calls, clients, deploy, inbox });
   return { items, errors };
 }
 
@@ -609,9 +638,9 @@ export async function loadNeedsDay(db: Db, at: HqAirtable | undefined, user: HqU
   // Days back from today the reads must cover (3 at least, as before).
   const back = y ? Math.max(3, Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86_400_000) + 1) : 3;
   const [decided, fixed, issues, asks, tasks, events, quiet] = await Promise.all([
-    y && at ? soft('Decisions (Airtable)', decidedDecisions(at, back), []) : Promise.resolve([] as DecidedCard[]),
-    y && owner && at ? soft("Riley's fixes (Airtable)", fixedIssues(at, back), []) : Promise.resolve([] as FixedIssue[]),
-    !y && owner && at ? soft("Riley's issues (Airtable)", manualIssues(at), []) : Promise.resolve([] as RileyIssue[]),
+    y && at ? soft('Decisions', decidedDecisions(at, back), []) : Promise.resolve([] as DecidedCard[]),
+    y && owner && at ? soft("Riley's fixes", fixedIssues(at, back), []) : Promise.resolve([] as FixedIssue[]),
+    !y && owner && at ? soft("Riley's issues", manualIssues(at), []) : Promise.resolve([] as RileyIssue[]),
     y && back > 3 ? listAsks(db, { all: true, limit: 500 }) : asksAroundToday(db),
     listAgentTasks(db, { doneDays: back, owner, limit: 500 }, now),
     y && owner ? db.query(`SELECT created_at FROM hq_user_events WHERE action IN ('approve','deny') AND created_at > now() - ($1::int * interval '1 day')`, [back]).then((r) => r.rows.map((x) => new Date(x.created_at).toISOString())) : Promise.resolve([] as string[]),

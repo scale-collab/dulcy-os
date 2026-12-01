@@ -51,7 +51,7 @@ export function NotifyPrefsList({ path, staff = false, onSaved }: { path: string
       <p className="mt-2 text-xs text-muted">
         {staff
           ? [d.saved ? `Changed by ${d.updatedBy || 'someone'}${d.updatedAt ? ` on ${new Date(d.updatedAt).toLocaleDateString()}` : ''}` : 'Never changed: everything on (the default)',
-            d.airtable && d.airtable !== 'saved' && d.airtable !== 'off' ? `Airtable: ${d.airtable}` : '',
+            d.airtable && d.airtable !== 'saved' && d.airtable !== 'off' ? `Client record: ${d.airtable}` : '',
             !d.canChange ? 'Only the owner changes these' : ''].filter(Boolean).join(' · ')
           : 'These apply to everyone on your team: your Slack channel and this portal.'}
       </p>

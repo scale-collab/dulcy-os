@@ -21,7 +21,7 @@ import { LiveDeployBanner } from '../deploy';
 
 interface TodayData {
   signups?: number;
-  brief: { title: string; body: string; created: string; dryRun: boolean } | null;
+  brief: { title: string; body: string; created: string; dryRun: boolean; agent?: string } | null;
   team: TeamLine[];
   activity?: TodayAgentDay[] | null;
   decisions: Record<string, number>;
@@ -126,7 +126,8 @@ export default function Today({ user }: { user: User }) {
           <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label})` : 'This week vs last week'}>
             {pending.has('week') ? <SectionLoading what="this week's numbers" lines={2} /> : <WeekBlock w={d.week ?? null} />}
           </Block>
-          <Block icon="sparkles" tone="accent" title="Ada's morning brief" sub="Each area, what the agents did, and what needs you">
+          {/* A member's brief is Atlas's, about replies only (Alex 2026-12-01). */}
+          <Block icon="sparkles" tone="accent" title={owner ? "Ada's morning brief" : "Atlas's brief: replies"} sub={owner ? 'Each area, what the agents did, and what needs you' : 'Replies waiting, follow-ups due, the oldest waits, meetings booked'}>
             <Brief brief={d.brief} />
           </Block>
           {suggestions.length > 0 && (
@@ -381,7 +382,7 @@ function Brief({ brief }: { brief: TodayData['brief'] }) {
   if (!brief) {
     return (
       <Card>
-        <div className="flex items-start gap-3"><Avatar name="Ada" /><div><div className="font-semibold">Ada's brief</div><div className="mt-0.5 text-sm text-muted">No brief yet. Ada writes it on weekday mornings (ADA_BRIEF=on).</div></div></div>
+        <div className="flex items-start gap-3"><Avatar name="Ada" /><div><div className="font-semibold">No brief yet</div><div className="mt-0.5 text-sm text-muted">It shows here as soon as it is written.</div></div></div>
       </Card>
     );
   }
@@ -390,10 +391,10 @@ function Brief({ brief }: { brief: TodayData['brief'] }) {
   return (
     <Card className="p-0">
       <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-        <Avatar name="Ada" />
+        <Avatar name={brief.agent || 'Ada'} />
         <div className="min-w-0 flex-1">
-          <div className="line-clamp-2 font-semibold leading-snug">{brief.title || "Ada's brief"}</div>
-          <div className="text-xs text-muted">Ada's brief · {timeAgo(brief.created)}{brief.dryRun ? ' · dry run' : ''}</div>
+          <div className="line-clamp-2 font-semibold leading-snug">{brief.title || `${brief.agent || 'Ada'}'s brief`}</div>
+          <div className="text-xs text-muted">{brief.agent || 'Ada'}'s brief · {timeAgo(brief.created)}{brief.dryRun ? ' · dry run' : ''}</div>
         </div>
         <Icon name="sparkles" size={18} className="text-muted" />
       </div>

@@ -13,6 +13,22 @@ import { kick } from './kick.js';
 import { accountHealthIsOn, bounceIsOn, campaignsAreOn, atlasTasksOn, coleIsOn, ledgerCheckIsOn, onboardingIsOn, reconcileIsOn, seanIsOn, wonSyncIsOn } from './jobs.js';
 import { wantReactions } from '../decisions/loop.js';
 import { hookSecretNow, promoteOnEvent } from './secrets.js';
+import { publish } from './live.js';
+
+/**
+ * Inbox sync (Josh 2026-12-01: "if I reply by email, does HQ update by itself?"). A reply sent by hand in EmailBison
+ * (manual_email_sent; n8n's "sent") and a new prospect reply reach Airtable through the n8n intake a few seconds
+ * later. HQ's Inbox drops its 60-second copy and tells the open pages twice after the event, so the thread leaves
+ * "needs reply" within about a minute and a half, with no button to press. Nothing is written here.
+ */
+export const INBOX_SYNC_DELAYS_MS = [20_000, 90_000];
+export function inboxSyncEvent(source: string, event: string): boolean {
+  return (source === 'emailbison' && ['manual_email_sent', 'lead_replied', 'lead_interested', 'untracked_reply_received'].includes(event))
+    || (source === 'n8n' && (event === 'sent' || event === 'reply'));
+}
+export function inboxSyncSoon(delays: readonly number[] = INBOX_SYNC_DELAYS_MS): void {
+  for (const ms of delays) { const t = setTimeout(() => publish(['inbox', 'today']), ms); t.unref?.(); }
+}
 
 const MAX_AGE_S = 5 * 60; // signed timestamps older than 5 minutes are refused (replay)
 
@@ -229,6 +245,7 @@ export async function handleHook(db: Db, cfg: Config, req: http.IncomingMessage,
   send(res, 200, { ok: true, event: r.event, jobs: started, kicks: r.kicks, ...(r.ignored ? { ignored: r.ignored } : {}) });
   // In-process loops run after the answer (never inside the request).
   for (const k of r.kicks) void kick(k);
+  if (inboxSyncEvent(source, r.event)) inboxSyncSoon();
   if (started.length || r.kicks.length) console.log(JSON.stringify({ level: 'info', message: 'hook', source, event: r.event, jobs: started, kicks: r.kicks }));
   return true;
 }
