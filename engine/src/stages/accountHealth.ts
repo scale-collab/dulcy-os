@@ -11,7 +11,7 @@
 import type { Stage } from './index.js';
 import type { JobContext } from '../context.js';
 import { PermanentError } from '../errors.js';
-import { createBisonClient } from '../providers/emailbison.js';
+import { bisonForTeam, canReach, type BisonClient } from '../providers/emailbison.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { logActivity } from '../activity.js';
@@ -123,14 +123,14 @@ export function decide(a: { stage: string; retestDue: string }, test: { score: n
   return poor ? 'replace' : 'recover';
 }
 
+/** The workspace's own key when the server has it (no switch), else the shared key switched to it (2026-12-01). */
 function bisonFor(ctx: JobContext, teamId: number) {
-  const apiKey = ctx.cfg.emailBisonKeys[ctx.cfg.bounceCheckKey];
-  if (!apiKey) throw new PermanentError(`no EmailBison key on the server named EMAILBISON_KEY_${ctx.cfg.bounceCheckKey.toUpperCase()} (BOUNCE_CHECK_KEY)`);
-  return createBisonClient({ apiKey, baseUrl: ctx.cfg.emailBisonBaseUrl, teamId });
+  if (!canReach(ctx.cfg, ctx.cfg.bounceCheckKey, teamId)) throw new PermanentError(`no EmailBison key on the server for workspace ${teamId} (EMAILBISON_KEY_WS${teamId}, or the shared EMAILBISON_KEY_${ctx.cfg.bounceCheckKey.toUpperCase()})`);
+  return bisonForTeam(ctx.cfg, ctx.cfg.bounceCheckKey, teamId);
 }
 
 /** Set the daily limit to 0 (or 1 when EmailBison will not take 0). Returns the limit that was set. */
-async function restLimit(ctx: JobContext, b: ReturnType<typeof createBisonClient>, senderId: number, key: string): Promise<number> {
+async function restLimit(ctx: JobContext, b: BisonClient, senderId: number, key: string): Promise<number> {
   return ctx.paid({
     callKey: `rest:${senderId}:${key}`, provider: 'emailbison', units: 0, scope: 'record',
     run: async () => {

@@ -7,7 +7,7 @@
 // never paused here; they still show under watch, with a note.
 import type { Stage } from './index.js';
 import { NeedsReviewError, PermanentError } from '../errors.js';
-import { bisonFor, createBisonClient } from '../providers/emailbison.js';
+import { bisonFor, bisonForTeam, bisonKeyFor, createBisonClient } from '../providers/emailbison.js';
 import { bounceAction, bounceRate, statsFrom } from '../campaign/bounce.js';
 import { syncCampaignStats } from '../campaign/statsSync.js';
 import { createAirtableClient } from '../providers/airtable.js';
@@ -80,10 +80,11 @@ export const bounceCheckStage: Stage = async (ctx) => {
     // A bounce webhook names its workspace: only that one is checked (input.onlyTeamId), right away.
     const only = Number(ctx.job.input.onlyTeamId) || 0;
     const teams = only ? listed.filter((t) => Number(t.id) === only) : listed;
-    targets = teams.map((t) => ({ label: `${t.name} (${t.id})`, teamId: t.id, name: t.name, bison: createBisonClient({ apiKey, baseUrl: ctx.cfg.emailBisonBaseUrl, teamId: t.id }) as ReturnType<typeof bisonFor> }));
+    // Each workspace with its own key on the server (EMAILBISON_KEY_WS<ID>) is read with it and never switched (2026-12-01:
+    // campaign 607 was filed under 34 and 16 when another tool moved the shared key mid-read); the rest keep the shared key.
+    targets = teams.map((t) => ({ label: `${t.name} (${t.id})`, teamId: t.id, name: t.name, bison: bisonForTeam(ctx.cfg, keyName, t.id) }));
   } else {
-    const apiKey = ctx.cfg.emailBisonKeys[workspace];
-    if (!apiKey) throw new PermanentError(`no EmailBison key on the server for workspace "${workspace}"`);
+    if (!bisonKeyFor(ctx.cfg, workspace, Number(ctx.job.input.workspaceId) || undefined)) throw new PermanentError(`no EmailBison key on the server for workspace "${workspace}"`);
     targets = [{ label: workspace, teamId: Number(ctx.job.input.workspaceId) || undefined, name: workspace, bison: bisonFor(ctx.cfg, workspace, Number(ctx.job.input.workspaceId) || undefined) }];
   }
 

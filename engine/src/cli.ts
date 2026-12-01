@@ -31,6 +31,14 @@
 //       List the workspace's sender inboxes in EmailBison (id, email, status), optionally filtered.
 //   bounce <workspace>
 //       Run the bounce check for one workspace now (report-only unless bounce.check is live).
+//   bison-keys-sync [--yes] [--env-file=<path>] [--script]
+//       One-time (2026-12-01): copy each Active client's own EmailBison key (Airtable Workspace IDs → "EmailBison API")
+//       into the server .env as EMAILBISON_KEY_WS<ID>, so the engine reads each workspace with its own key (no switch).
+//       Without --yes: which workspaces have a key and which do not (names and IDs only; values are never shown).
+//       --yes writes the .env (path: --env-file, else BISON_KEYS_ENV_FILE, else /opt/dulcy-os/engine/deploy/.env). In
+//       Docker the .env is not mounted, so it prints a script for the host instead, only into a pipe:
+//         cd /opt/dulcy-os/engine/deploy && docker compose exec -T engine node dist/src/cli.js bison-keys-sync --yes | sh -s -- .env
+//       then bash deploy.sh so the engine reads them.
 //   whereis <campaignId> <workspaceId> [workspaceId...] [--key=<workspace>]
 //       Which of these EmailBison workspaces holds the campaign (read-only).
 //   cleanup-test <campaignId> <workspaceId> [--yes] [--key=<workspace>]
@@ -335,22 +343,32 @@ async function main() {
         }
         await new Promise((ok) => setTimeout(ok, 2_000));
       }
+    } else if (cmd === 'bison-keys-sync') {
+      if (!cfg.airtableApiKey) throw new Error('no AIRTABLE_API_KEY on the server');
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      const { bisonKeysSync, DEFAULT_ENV_FILE, ENV_FILE_VAR } = await import('./bisonKeysSync.js');
+      const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+      const envFile = args.find((a) => a.startsWith('--env-file='))?.slice('--env-file='.length) || process.env[ENV_FILE_VAR] || DEFAULT_ENV_FILE;
+      process.exitCode = await bisonKeysSync(
+        { at, engineKeys: cfg.emailBisonKeys, out: (l) => process.stdout.write(`${l}\n`), err: (l) => process.stderr.write(`${l}\n`), stdoutIsTTY: !!process.stdout.isTTY },
+        { yes: args.includes('--yes'), envFile, forceScript: args.includes('--script') },
+      );
     } else if (cmd === 'whereis') {
       const campaignId = Number(args[0]);
       const teams = args.slice(1).filter((a) => /^\d+$/.test(a)).map(Number);
       const keyName = (args.find((a) => a.startsWith('--key='))?.split('=')[1] ?? 'dulcy').toLowerCase();
       if (!campaignId || teams.length === 0) throw new Error('usage: whereis <campaignId> <workspaceId> [workspaceId...]');
       const { findCampaignWorkspace } = await import('./providers/emailbison.js');
-      const found = await findCampaignWorkspace(cfg.emailBisonKeys[keyName], cfg.emailBisonBaseUrl, campaignId, teams);
+      const found = await findCampaignWorkspace(cfg, keyName, campaignId, teams);
       console.log(found.length ? found.map((f) => `campaign ${campaignId} is in workspace ${f.teamId}: "${f.name}" (${f.status})`).join('\n') : `campaign ${campaignId} is in none of workspaces ${teams.join(', ')}`);
     } else if (cmd === 'cleanup-test') {
       const campaignId = Number(args[0]);
       const teamId = Number(args[1]);
       const keyName = (args.find((a) => a.startsWith('--key='))?.split('=')[1] ?? 'dulcy').toLowerCase();
       if (!campaignId || !teamId) throw new Error('usage: cleanup-test <campaignId> <workspaceId> [--yes]');
-      const { createBisonClient } = await import('./providers/emailbison.js');
+      const { bisonForTeam } = await import('./providers/emailbison.js');
       const { readCleanupPlan, runCleanup } = await import('./campaign/cleanup.js');
-      const bison = createBisonClient({ apiKey: cfg.emailBisonKeys[keyName], baseUrl: cfg.emailBisonBaseUrl, teamId });
+      const bison = bisonForTeam(cfg, keyName, teamId);
       // Custom variables our test builds created, from the engine's own step records.
       const rows = await db.query(
         `SELECT s.output FROM steps s JOIN jobs j ON j.id = s.job_id
@@ -725,7 +743,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

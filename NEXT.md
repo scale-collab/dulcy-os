@@ -14,6 +14,7 @@
 - Fix date-dependent test hqClients "owner: deals from the P/L sheet…" (month order at the Dec 1 rollover).
 - Riley routine can't git commit (7 times): fix its permissions.
 - Content review with Alex (Sienna).
+- Per-workspace EmailBison keys: one-time server command copies each client's key from Workspace IDs "EmailBison API" into the server .env (EMAILBISON_KEY_<workspace>, never printed); switch inbox.reconcile + bounce check to the client's own key (ends the shared-key mix-ups: portal leak, bounce wrong workspace, Human tracker lock).
 
 ## System complete for now (2026-11-30 night, Alex)
 - All 11-29/11-30 review items built, tested (1,420 pass, 0 fail) and merged to main (PRs #311, #312, #313).

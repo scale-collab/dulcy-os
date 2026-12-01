@@ -10,7 +10,7 @@
 // Senders are not changed; they must all still be connected. It never launches or resumes.
 import type { Stage } from './index.js';
 import { NeedsReviewError, PermanentError, WaitError } from '../errors.js';
-import { bisonFor } from '../providers/emailbison.js';
+import { bisonFor, bisonKeyFor } from '../providers/emailbison.js';
 import { createSheetsClient } from '../providers/google.js';
 import { sheetIdFrom } from '../sources/sheet.js';
 import { prepareLeads, type OutputType } from '../campaign/rules.js';
@@ -70,8 +70,8 @@ export const campaignTopupStage: Stage = async (ctx) => {
   }, { timeoutMs: 15 * 60_000 });
   if (ctx.dryRun) return { dryRun: true, note: 'dry run: nothing was uploaded', plan, readiness, kpiException: Boolean(input.kpiException) };
 
-  const apiKey = ctx.cfg.emailBisonKeys[input.workspace.toLowerCase()];
-  if (!apiKey) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}"`);
+  // The workspace's own key when the server has it (EMAILBISON_KEY_WS<ID>, no switch); else the named key switched to it.
+  if (!bisonKeyFor(ctx.cfg, input.workspace, input.workspaceId)) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}"`);
   const bison = bisonFor(ctx.cfg, input.workspace, input.workspaceId);
 
   // 3. Senders stay as they are, but every one must still be connected.
