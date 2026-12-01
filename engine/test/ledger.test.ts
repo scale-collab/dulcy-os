@@ -6,7 +6,7 @@ import http from 'node:http';
 import { createPool, migrate, type Db } from '../src/db/pool.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { parseBankSummary, parsePnl, writeLedgerReport, parseAsk, isAsk, verdict, vendorHits, nextPayout, opex, pickAsks, xeroDate, type LedgerData } from '../src/agents/ledger.js';
-import { xeroAuthorizeUrl, xeroFinishLogin, createXeroClient } from '../src/providers/xero.js';
+import { xeroAuthorizeUrl, xeroFinishLogin, createXeroClient, xeroRetryable } from '../src/providers/xero.js';
 import { ledgerTick } from '../src/scheduler.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -166,4 +166,13 @@ test('one-time login picks Dulcy Media, then the token refreshes and the new ref
   // A second call within the token's life does not refresh again.
   await x.get('Reports/BankSummary');
   assert.deepEqual(seen.refresh, ['refresh1']);
+});
+
+test('Xero 429 carries Retry-After so the worker waits instead of spending an attempt', () => {
+  const r429 = (h: Record<string, string>) => ({ status: 429, headers: new Headers(h) });
+  const a = xeroRetryable('Accounts', r429({ 'retry-after': '45', 'x-rate-limit-problem': 'minute' }));
+  assert.equal(a.retryAfterMs, 45_000); assert.match(a.message, /Accounts: HTTP 429 \(minute limit\)/);
+  assert.equal(xeroRetryable('Accounts', r429({})).retryAfterMs, 60_000, 'no header: wait 60 s');
+  assert.equal(xeroRetryable('Accounts', r429({ 'retry-after': '86400', 'x-rate-limit-problem': 'day' })).retryAfterMs, 2 * 3_600_000, 'capped at 2 h');
+  assert.equal(xeroRetryable('Accounts', { status: 503, headers: new Headers() }).retryAfterMs, undefined, '5xx keeps the normal backoff');
 });
