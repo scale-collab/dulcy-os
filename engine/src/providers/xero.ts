@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { PermanentError, RetryableError } from '../errors.js';
+import { retryAfterMs } from './leadmagic.js';
 
 const PROVIDER = 'xero';
 type XeroCfg = Pick<Config, 'xeroClientId' | 'xeroClientSecret' | 'xeroRedirectUri' | 'xeroScopes' | 'xeroTenantName' | 'xeroLoginUrl' | 'xeroIdentityUrl' | 'xeroApiUrl'>;
@@ -81,6 +82,14 @@ async function session(db: Db, cfg: XeroCfg, f: typeof fetch): Promise<{ token: 
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
+/** Xero 429 (Riley 2026-12-01, ledger.prep failed twice on "Accounts: HTTP 429"): pass Xero's Retry-After
+ * on, so the worker waits the limit out without using an attempt. Capped at 2 hours; 60 s if absent. */
+export function xeroRetryable(path: string, res: Pick<Response, 'status' | 'headers'>): RetryableError {
+  if (res.status !== 429) return new RetryableError(`Xero ${path}: HTTP ${res.status}`);
+  const problem = res.headers.get('x-rate-limit-problem');
+  return new RetryableError(`Xero ${path}: HTTP 429${problem ? ` (${problem} limit)` : ''}`, Math.min(2 * 3_600_000, retryAfterMs(res.headers.get('retry-after'), 60_000)));
+}
+
 export function createXeroClient(db: Db, cfg: XeroCfg, f: typeof fetch = fetch) {
   const base = cfg.xeroApiUrl.replace(/\/+$/, '');
   /** GET an Accounting API path (e.g. "Reports/BankSummary"), read only. */
@@ -91,7 +100,7 @@ export function createXeroClient(db: Db, cfg: XeroCfg, f: typeof fetch = fetch) 
     try {
       res = await f(`${base}/api.xro/2.0/${path}${q.size ? `?${q}` : ''}`, { headers: { authorization: `Bearer ${s.token}`, 'xero-tenant-id': s.tenant, accept: 'application/json' }, signal: AbortSignal.timeout(60_000) });
     } catch { throw new RetryableError(`Xero ${path}: network error or timeout`); }
-    if (res.status === 429 || res.status >= 500) throw new RetryableError(`Xero ${path}: HTTP ${res.status}`);
+    if (res.status === 429 || res.status >= 500) throw xeroRetryable(path, res);
     if (res.status === 401 || res.status === 403) throw new PermanentError(`Xero ${path}: not allowed (HTTP ${res.status}; the app may need this permission, or run xero-connect again)`);
     if (!res.ok) throw new PermanentError(`Xero ${path}: HTTP ${res.status}`);
     return res.json();
@@ -104,7 +113,7 @@ export function createXeroClient(db: Db, cfg: XeroCfg, f: typeof fetch = fetch) 
       res = await f(`${base}/api.xro/2.0/${path}`, { method: 'PUT', headers: { authorization: `Bearer ${s.token}`, 'xero-tenant-id': s.tenant, accept: 'application/json', 'content-type': 'application/json', 'idempotency-key': idempotencyKey.slice(0, 128) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
     } catch { throw new RetryableError(`Xero ${path}: network error or timeout`); }
     const j: any = await res.json().catch(() => ({}));
-    if (res.status === 429 || res.status >= 500) throw new RetryableError(`Xero ${path}: HTTP ${res.status}`);
+    if (res.status === 429 || res.status >= 500) throw xeroRetryable(path, res);
     if (res.status === 401 || res.status === 403) throw new PermanentError(`Xero ${path}: not allowed (HTTP ${res.status}; run xero-connect again so Ledger gets the write permissions)`);
     if (!res.ok) {
       const errs = (j.Elements ?? []).flatMap((e: any) => (e.ValidationErrors ?? []).map((v: any) => v.Message)).filter(Boolean);
