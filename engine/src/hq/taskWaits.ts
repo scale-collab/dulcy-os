@@ -311,6 +311,14 @@ async function runSync(d: TaskWaitDeps): Promise<TaskWaitResult> {
     // An in-progress task we left running its approved card: only its end moves it.
     if (t.status !== 'waiting_alex') {
       if (!dec) { if (dec === null && t.waitingOn === 'other') await save(t, { status: t.status, note: t.note, decision: null, wait: null }); continue; }
+      // The agent marked its card Done (or Alex rejected it): the task is finished (Alex 2026-11-30: Riley's
+      // tasks stayed open after their cards were Done).
+      if (runsNothing(dec) && (dec.status === 'Done' || dec.status === 'Rejected')) {
+        await act(t, { do: 'done', note: dec.status === 'Done' ? `Done: the card is marked Done (Decision ${dec.id})${dec.result ? `: ${oneLine(dec.result, 160)}` : ''}.` : `${dec.decidedBy || 'You'} said no on the card (Decision ${dec.id}): stopped, nothing changed.` });
+        continue;
+      }
+      // Approved and the agent is already on it (the approval started it): keep the link, do not start it again.
+      if (runsNothing(dec) && dec.status !== 'Failed') continue;
       const s = decidedStep(t, dec);
       if (!s || s.do === 'running') continue;
       await act(t, s);
