@@ -49,7 +49,7 @@ export function cleanupRowsFor(src: Parameters<typeof slice>[0], clientRec: stri
   }
   const d = dedupeLeads(mine.emails.filter((e) => visibleLead(e.fields)));
   const byId = new Map(mine.emails.map((e) => [e.id, e]));
-  for (const [keep, ids] of d.ids) for (const id of ids) if (id !== keep) out.push({ client, id, kind: 'duplicate', lead: lead(byId.get(id)!), why: `same email as ${keep} (newest reply, kept)`, keep });
+  for (const [keep, ids] of d.ids) for (const id of ids) if (id !== keep) out.push({ client, id, kind: 'duplicate', lead: lead(byId.get(id)!), why: `same lead as ${keep} (lead id, email or name + company; newest reply, kept)`, keep });
   for (const r of src.emails) {
     if (!marks1(r)) continue;
     const em = val(r.fields[EF.leadEmail]).trim().toLowerCase();

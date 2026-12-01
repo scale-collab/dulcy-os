@@ -640,21 +640,34 @@ const stageOf = (f: Record<string, unknown>): string => {
 };
 
 /**
- * Each lead once (2026-11-30, Alex: "two Anne Brown rows"): rows with the same email are one lead, the row with the
- * newest reply kept; a row without an email stands alone. Returns the kept rows and, per kept row, every row id it
- * stands for (their feedback, deals and booking still count). Pure.
+ * Each lead once (2026-11-30, Alex: "two Anne Brown rows"): rows that are the same person are one lead, the row with
+ * the newest reply kept. Returns the kept rows and, per kept row, every row id it stands for (their feedback, deals and
+ * booking still count). Pure.
+ * 2026-12-01 (Ann Brown still twice: an "Untracked Reply" row with no EmailBison lead id and a campaign row with one):
+ * rows are grouped when they share ANY key (union-find): the EmailBison lead id, a lead email that is not our own
+ * sending inbox (rows holding the inbox are different leads, 2026-11-30 fix), or, only when the email is empty, the
+ * same full name + company (both non-empty). Callers pass one client's rows, so the grouping is within the client.
  */
 export function dedupeLeads(rows: AirtableRecord[]): { rows: AirtableRecord[]; ids: Map<string, string[]> } {
-  const by = new Map<string, AirtableRecord[]>();
-  // One lead = the EmailBison lead id, else a lead email that is not our own sending inbox (many rows hold the inbox
-  // when the last message was ours: those are different leads, 2026-11-30 fix), else the row alone.
-  for (const e of rows) {
+  const parent = rows.map((_, i) => i);
+  const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  const firstBy = new Map<string, number>();
+  const norm = (x: unknown) => val(x).trim().replace(/\s+/g, ' ').toLowerCase();
+  rows.forEach((e, i) => {
+    const keys: string[] = [];
     const lid = String(e.fields[LEAD_ID] ?? '').trim();
-    const em = val(e.fields[EF.leadEmail]).trim().toLowerCase();
-    const inbox = val(e.fields[EX.inbox]).trim().toLowerCase();
-    const k = lid ? `lead:${lid}` : em && em !== inbox ? em : `#${e.id}`;
-    by.set(k, [...(by.get(k) ?? []), e]);
-  }
+    if (lid) keys.push(`lead:${lid}`);
+    const em = norm(e.fields[EF.leadEmail]);
+    if (em && em !== norm(e.fields[EX.inbox])) keys.push(`email:${em}`);
+    const name = norm(e.fields[EF.leadName]), company = norm(e.fields[EF.company]);
+    if (!em && name && company) keys.push(`person:${name}|${company}`);
+    for (const k of keys) {
+      const j = firstBy.get(k);
+      if (j === undefined) firstBy.set(k, i); else parent[find(i)] = find(j);
+    }
+  });
+  const by = new Map<number, AirtableRecord[]>();
+  rows.forEach((e, i) => { const r = find(i); by.set(r, [...(by.get(r) ?? []), e]); });
   const out: AirtableRecord[] = []; const ids = new Map<string, string[]>();
   for (const g of by.values()) {
     const keep = [...g].sort((a, b) => val(b.fields[EF.latestReplyAt]).localeCompare(val(a.fields[EF.latestReplyAt])) || bookedAt(b.fields).localeCompare(bookedAt(a.fields)))[0];
@@ -980,6 +993,26 @@ export function nextMeetings(upcoming: ReturnType<typeof buildOurMeetings>['upco
   return { call: pick('call'), training: pick('training'), other: pick(null) };
 }
 
+/** "in the last 30 days" / "this month" / "so far" / "in Q4 2026": the period of the tiles, said in a sentence. Pure. */
+export function periodPhrase(label: string): string {
+  const l = label.trim();
+  if (/^all time$/i.test(l)) return 'so far';
+  if (/^this /i.test(l)) return l.toLowerCase();
+  if (/^last /i.test(l)) return `in the ${l.toLowerCase()}`;
+  return / to /.test(l) ? `from ${l}` : `in ${l}`;
+}
+/**
+ * The Home headline ("Is it working?") from the SAME numbers and period as the tiles under it, so it never contradicts
+ * them (2026-12-01). Meetings first, then interested replies, then live campaigns. Pure.
+ */
+export function homeVerdict(t: { interested: number; booked: number; label: string }, live: number): string {
+  const when = periodPhrase(t.label);
+  if (t.booked > 0) return `Yes. ${plural(t.booked, 'meeting', 'meetings')} booked for you ${when}.`;
+  if (t.interested > 0) return `${plural(t.interested, 'interested reply', 'interested replies')} ${when}. Meetings come next.`;
+  if (live > 0) return `Your ${live === 1 ? 'campaign is' : `${live} campaigns are`} live. New replies show up here as soon as they come in.`;
+  return 'Your first campaign is being prepared.';
+}
+
 /** Home: "is this working?" in five seconds. */
 export function buildHome(mine: Mine, user: HqUser, now = new Date()) {
   const month = mine.emails.filter((e) => e.fields[EF.dnc] !== true);
@@ -988,10 +1021,12 @@ export function buildHome(mine: Mine, user: HqUser, now = new Date()) {
   const live = mine.campaigns.length;
   const last30 = mine.emailOverview.find((r) => val(r.fields[EAO.period]) === 'Last 30 days');
   const sent30 = last30 ? n(last30.fields[EAO.sent]) : mine.campaigns.reduce((a, c) => a + n(c.fields[KF.sent]), 0);
-  const verdict = booked > 0 ? `Yes. ${plural(booked, 'meeting', 'meetings')} booked for you this month.`
-    : interested > 0 ? `${plural(interested, 'interested reply', 'interested replies')} this month. Meetings come next.`
-      : live > 0 ? `Your ${live === 1 ? 'campaign is' : `${live} campaigns are`} live. New replies show up here as soon as they come in.`
-        : 'Your first campaign is being prepared.';
+  // 2026-12-01 (the headline said "1 interested reply this month" over tiles showing 17 interested in the last 30
+  // days): the headline reads the same period and numbers as the tiles below it (results.email, "Last 30 days" by
+  // default). The calendar month is used only when no email tiles show.
+  const results = homeResults(mine);
+  const tile = results.email ? { interested: results.email.now.interested, booked: results.email.now.booked, label: results.email.label } : null;
+  const verdict = homeVerdict(tile ?? { interested, booked, label: 'This month' }, live);
   const our = buildOurMeetings(mine, now);
   const latestProspect = mine.emails.filter((e) => bookedAt(e.fields) && e.fields[EF.dnc] !== true).sort((a, b) => bookedAt(b.fields).localeCompare(bookedAt(a.fields)))[0];
   const tasks = buildTasks(mine).filter((t) => t.stage !== 'done');
@@ -1012,7 +1047,7 @@ export function buildHome(mine: Mine, user: HqUser, now = new Date()) {
     health: healthText(liveCampaigns(mine).map((x) => x.deliverability)),
     // v3 (2026-11-26): the one-scroll Home reads everything it shows from this one answer.
     needs: needsOf(mine, now),
-    results: homeResults(mine),
+    results,
     campaigns: buildCampaigns(mine).filter((c) => c.group !== 'done').map((c) => ({ key: c.key, name: c.name, state: c.state, label: c.label, group: c.group, sent: c.sent, replies: c.replies, interested: c.interested, booked: c.booked })),
     finishedCampaigns: buildCampaigns(mine).filter((c) => c.group === 'done').length,
   };
