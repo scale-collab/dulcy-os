@@ -16,7 +16,7 @@
 import type { Db } from '../db/pool.js';
 import type { Config, HookSource } from '../config.js';
 import type { AirtableClient } from '../providers/airtable.js';
-import { createBisonClient, isOwnKeyName, ownKeyOf } from '../providers/emailbison.js';
+import { createBisonClient, isOwnKeyName, loadOwnKey, noOwnKeyError, ownKeyOf, skippedNoKeyLine } from '../providers/emailbison.js';
 import { closeWebhooks } from '../providers/close.js';
 import { ENGINE_CREDENTIAL_NAME, planN8nPatch, validateN8nPatch, type N8nChange, type N8nPatch } from '../agents/rileyN8n.js';
 import { ISSUES, IF } from '../agents/riley.js';
@@ -196,8 +196,9 @@ async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, 
   secrets.push(secret);
   const want = secret ? `${base}/hooks/emailbison?key=${encodeURIComponent(secret)}` : '';
   const ours = (w: { name: string; url: string }) => w.name === BISON_WEBHOOK_NAME || w.url.startsWith(`${base}/hooks/emailbison`);
-  const lines: string[] = []; let ok = 0, failed = 0;
-  // One key can switch into every workspace (Alex 2026-11-28: "you can switch workspaces"): add the webhook in each one.
+  const lines: string[] = []; let ok = 0, failed = 0, noKey = 0;
+  // The admin key lists every workspace (no switch); the webhook is added in each one WITH THAT WORKSPACE'S OWN KEY.
+  // The engine never switches workspaces (Alex 2026-12-01): a workspace with no own key is skipped and said so.
   const targets: { ws: string; apiKey: string; teamId?: number }[] = [];
   const seenTeams = new Set<number>();
   for (const name of names) {
@@ -215,9 +216,10 @@ async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, 
   }
   for (const teamId of ownTeams) if (!seenTeams.has(teamId)) { seenTeams.add(teamId); targets.push({ ws: `workspace ${teamId}`, apiKey: ownKeyOf(cfg, teamId)!, teamId }); }
   for (const { ws, apiKey, teamId } of targets) {
-    // A workspace with its own key on the server is reached with it (no switch); the rest with the shared key, switched.
-    const own = ownKeyOf(cfg, teamId);
-    const c = own ? createBisonClient({ apiKey: own, baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f, ownKey: true }) : createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f });
+    // A workspace ID is reached only with its own key (env, or Airtable at runtime); never switched. No workspace ID = the
+    // named key as it is (its own workspace).
+    if (teamId && !await loadOwnKey(cfg, teamId)) { noKey++; lines.push(`${ws}: skipped: ${noOwnKeyError(teamId).message}`); continue; }
+    const c = teamId ? createBisonClient({ apiKey: ownKeyOf(cfg, teamId), baseUrl: cfg.emailBisonBaseUrl, teamId, fetchImpl: f, ownKey: true }) : createBisonClient({ apiKey, baseUrl: cfg.emailBisonBaseUrl, fetchImpl: f });
     try {
       const hooks = await c.listWebhooks();
       const mine = hooks.filter(ours);
@@ -232,7 +234,8 @@ async function connectBison(db: Db, cfg: Config, yes: boolean, f: typeof fetch, 
     } catch (e) { failed++; lines.push(`${ws}: not done: ${String((e as Error).message).slice(0, 200)}`); }
   }
   if (yes && ok) { await markConnected(db, 'emailbison'); await setHookMeta(db, 'emailbison', { workspaces: targets.map((t) => t.ws), connectedWorkspaces: ok, failedWorkspaces: failed, checkedAt: new Date().toISOString() }); }
-  const status: SourceStatus = failed ? 'error' : ok === targets.length ? 'connected' : yes ? 'waiting' : 'planned';
+  if (noKey) lines.push(skippedNoKeyLine(noKey));
+  const status: SourceStatus = failed ? 'error' : ok === targets.length - noKey && ok > 0 ? 'connected' : yes ? 'waiting' : 'planned';
   return { source: 'emailbison', status, lines };
 }
 

@@ -2,6 +2,8 @@
 // possible"; Back went to Clients → the numbers). One page: client name on top, on/off, each reply type as
 // Auto-send / Draft / Skip, voice, booking, knowledge, examples, Advanced collapsed. Josh (member) edits it; Back
 // returns to the Inbox; the page never asks for the client page (money). Desktop and iPhone 13, deviceScaleFactor 1.
+// 2026-12-01 (Alex: "make it match my Airtable setup exactly"): every Airtable Reply Agent section is on the page, the
+// availability and booking controls sit with the calendar (not under Advanced), the five classifications.
 //   (cd hq/web && npm run build && npx vite preview --port 5184 --strictPort) &
 //   HQ_PREVIEW_URL=http://localhost:5184 SHOTS=/tmp/shots node hq/web/scripts/replier-page-check.mjs
 import { createRequire } from 'node:module';
@@ -23,7 +25,17 @@ const detail = (role) => ({
   values: { enabled: true, handoff: 'Disabled', replyTypes: TYPES, defaultMode: 'Approval Required', oooMode: 'Approval Required', minConfidence: 90, maxAuto: 3, alwaysReview: TYPES, nudge: true,
     tone: 'Professional', length: 'Brief', firstName: 'Alex', lastName: 'Woung', companyName: 'Dulcy', companyUrl: 'https://dulcy.io', context: 'We build cold email campaigns for B2B service businesses.', followupInstructions: '',
     calendarLink: 'https://cal.com/dulcy/30', timezone: 'America/New_York', officeStart: '09:00', officeEnd: '17:00', noWeekends: true, noHolidays: true },
-  extras: { categories: Object.fromEntries(TYPES.map((t) => [t, 'draft'])), templates: { Interested: 'Hi {{first_name}}, glad to hear it.' }, assets: [{ description: 'Case study', url: 'https://dulcy.io/case' }] },
+  extras: { categories: Object.fromEntries(TYPES.map((t) => [t, 'draft'])), templates: { Interested: 'Hi {{first_name}}, glad to hear it.' }, assets: [{ description: 'Case study', url: 'https://dulcy.io/case' }],
+    calendar: { disableTimes: false, disableLinks: false, autoBookProspectLink: false, bookingOnBehalfName: '', bookingOnBehalfTitle: '', customFormat: true, day: 'Short', date: 'MM/DD', joiner: '@', ampm: 'Lowercase', timezoneStyle: 'Lowercase', omitZero: true },
+    sameDay: { sameDayAlerts: true, alertOwner: 'Inbox manager' }, limits: { autoDeactivateGeneration: 0 },
+    followups: { enabled: true, skipWeekends: true, skipHolidays: true, steps: [{ delay: 1, unit: 'days', calendar: false, slots: false, message: 'Answer the open question.' }] },
+    notInterested: { mode: 'Dynamic AI', instructions: 'One friendly reply.', aggressiveness: 1, finalCourtesyNudge: false },
+    copies: { ccEnabled: false, cc: [], ccScope: 'all', ccTypes: [], bccEnabled: false, bcc: [], bccScope: 'all', bccTypes: [], delegatedEnabled: true, disableDelegatedOOO: true },
+    objective: { goal: 'Schedule a Meeting', customGoal: '', language: 'English' }, shareAssets: true },
+  fixed: { roundRobin: false, newDelegatedEmail: true, ignoreCalendar: false, dnc: { enabled: false, source: '' }, alertOwnerResolved: 'Josh', requiredFields: [], planSaved: true },
+  moreOptions: { day: ['Short', 'Full', 'None'], date: ['MM/DD', 'Month D', 'None'], joiner: ['@', 'at', '-'], ampm: ['Lowercase', 'Uppercase'], timezoneStyle: ['Lowercase', 'Uppercase', 'None'], goal: ['Schedule a Meeting', 'Other'], language: ['English', 'Spanish', 'French', 'German'], notInterestedMode: ['Dynamic AI', 'Template'], copyTypes: TYPES },
+  classes: [{ name: 'Interested replies', intents: ['Interested', 'Info Request', 'Cost Objection', 'Process Objection'] }, { name: 'Meeting requests', intents: ['Meeting Request'] }, { name: 'Follow-up later', intents: ['Out of Office', 'Check Back Later'] }, { name: 'Soft no', intents: ['Not Interested', 'Wrong Person'] }, { name: 'Delegated', intents: ['Referred'] }],
+  onboarding: { found: true, recordId: 'recONB0000000001', sections: [{ heading: 'What the company sells', rows: [{ q: 'What EXACTLY do you sell?', a: 'Cold email campaigns' }] }], text: 'WHAT THE COMPANY SELLS' },
   summaries: { routing: [], copies: 'No CC or BCC', plan: '3 follow-ups at 1, 2, 3 business days, then a close-the-loop note', templates: ['Interested'], assets: 1, goal: 'Schedule a Meeting', language: 'English',
     calendar: { provider: 'Not Connected', status: 'Not Connected', jsonStatus: 'not_connected', timesOff: true, linksOff: false, lastRequest: null, lastResult: null } },
   canEdit: true, notes: [], mode: { mode: 'approval', label: 'Approval', found: true, why: 'Every draft waits for Josh or Alex. Send sends it; nothing goes out by itself.', lines: [] }, check: [],
@@ -64,13 +76,22 @@ for (const device of [null, 'iPhone 13']) {
     await page.goto(`${BASE}/hq/#/clients/${WS}/replier`);
     await page.getByTestId('replier-client').waitFor({ timeout: 10_000 });
     check((await page.getByTestId('replier-client').innerText()) === 'Dulcy', `${label}/${role}: the client name on top`);
-    check(await page.getByTestId('reply-types').getByRole('radiogroup').count() === 10, `${label}/${role}: each reply type has Auto / Draft / Skip`);
+    check(await page.getByTestId('reply-class').count() === 5, `${label}/${role}: the five Airtable classifications`);
+    const secs = await page.locator('[data-section]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')));
+    const want = ['overview', 'handoff', 'reply-controls', 'same-day', 'limits', 'company', 'calendar', 'followups', 'response-style', 'copies', 'knowledge', 'approved-links', 'examples'];
+    check(want.every((w) => secs.includes(w)), `${label}/${role}: every Airtable section (${secs.join(', ')})`);
+    for (const [id, text] of [['booking-controls', 'Disable suggested meeting times'], ['booking-controls', 'Disable booking links'], ['booking-controls', "Auto-book from the prospect's calendar link"], ['booking-controls', 'Book on behalf of'], ['booking-controls', 'Designation / role'], ['time-format', 'Meeting time and date format'], ['followup-steps', 'Allow two verified slots'], ['not-interested', 'Not interested response'], ['onboarding-source', 'From the onboarding form']]) {
+      check((await page.getByTestId(id).innerText()).toLowerCase().includes(text.toLowerCase()), `${label}/${role}: ${text}`);
+    }
+    check(await page.getByTestId('booking-controls').evaluate((e) => !e.closest('[data-testid="advanced"]') && !!e.closest('div.space-y-4')?.querySelector('[data-section="calendar"]')), `${label}/${role}: booking controls sit with the calendar, not under Advanced`);
+    check((await page.getByTestId('time-format').innerText()).includes('Mon, 10/12 @ 1pm edt'), `${label}/${role}: meeting time preview as in Airtable`);
+    for (const t of ['Same-day call instructions', 'Notify the inbox manager about urgent call requests', 'Stop generating after N agent replies', 'CC, BCC and delegated replies', 'Respond to delegated emails', 'Enable Auto CC', 'Enable Auto BCC']) check((await page.locator('body').innerText()).includes(t), `${label}/${role}: ${t}`);
     check(!(await page.getByTestId('advanced').evaluate((d) => d.open)), `${label}/${role}: Advanced starts collapsed`);
     check(seen.clientReads === 0, `${label}/${role}: the page never reads the client page (no money fetched)`);
     const body = await page.locator('body').innerText();
     check(!/\$\d|LTV|revenue|invoice|profit|fee\b/i.test(body), `${label}/${role}: no money on the page`);
     // Josh edits: one tap on Auto-send for Interested, then Save.
-    const row = page.getByTestId('reply-types').getByRole('radiogroup', { name: 'Interested: what Echo does' });
+    const row = page.getByTestId('reply-types').getByRole('radiogroup', { name: 'Interested replies: what Echo does' });
     await row.getByRole('radio').first().click();
     await page.getByRole('button', { name: 'Save' }).click();
     await wait(400);

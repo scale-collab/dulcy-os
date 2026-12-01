@@ -22,7 +22,7 @@ interface TopupInput {
   /** Campaign name, used to name the imports. */
   name: string;
   workspace: string;
-  /** EmailBison workspace (team) ID to switch to before every call. */
+  /** EmailBison workspace (team) ID: read and written with that workspace's own key (never switched). */
   workspaceId?: number;
   outputType: OutputType;
   /** The top-up lead list's sheet and Final tab. */
@@ -70,8 +70,8 @@ export const campaignTopupStage: Stage = async (ctx) => {
   }, { timeoutMs: 15 * 60_000 });
   if (ctx.dryRun) return { dryRun: true, note: 'dry run: nothing was uploaded', plan, readiness, kpiException: Boolean(input.kpiException) };
 
-  // The workspace's own key when the server has it (EMAILBISON_KEY_WS<ID>, no switch); else the named key switched to it.
-  if (!bisonKeyFor(ctx.cfg, input.workspace, input.workspaceId)) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}"`);
+  // The workspace's own key (env, or Airtable at runtime); never switched (2026-12-01).
+  if (!await bisonKeyFor(ctx.cfg, input.workspace, input.workspaceId)) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}"`);
   const bison = bisonFor(ctx.cfg, input.workspace, input.workspaceId);
 
   // 3. Senders stay as they are, but every one must still be connected.

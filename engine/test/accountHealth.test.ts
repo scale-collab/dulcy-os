@@ -11,7 +11,7 @@ import { runOnce } from '../src/worker.js';
 import { decide, failureLines, failureReason, restSummary, REST_ALL_KEY, PLACEMENT, PT, ACCOUNTS, EA, DOMAINS, DM, QUEUE, SQ } from '../src/stages/accountHealth.js';
 import { ACTIVITY, AF } from '../src/activity.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -20,7 +20,7 @@ let tables: Record<string, Record<string, { fields: Record<string, unknown>; cre
 
 function cfg(over: Partial<Config> = {}): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
-    emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl,
+    emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, airtableApiKey: 'at', airtableBaseUrl: atUrl,
     dryRun: false, liveStages: ['account.health', 'account.approve_purchase'], accountHealthFrom: '2026-11-26T12:00:00.000Z', ...over };
 }
 async function run(conf: Config, kind = 'account.health', input: Record<string, unknown> = {}) {

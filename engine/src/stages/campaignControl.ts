@@ -12,7 +12,7 @@
 import type { Stage } from './index.js';
 import type { JobContext } from '../context.js';
 import { NeedsReviewError, PermanentError, WaitError } from '../errors.js';
-import { bisonFor, bisonKeyFor, type BisonClient } from '../providers/emailbison.js';
+import { bisonFor, type BisonClient } from '../providers/emailbison.js';
 import { alert, alertUrl } from '../log.js';
 import { saveReport } from '../hq/reports.js';
 
@@ -38,8 +38,8 @@ function readControl(raw: Record<string, unknown>, needSenders = false): Control
 }
 
 function clientFor(ctx: JobContext, input: ControlInput): BisonClient {
-  // The workspace's own key when the server has it (EMAILBISON_KEY_WS<ID>, no switch); else the named key switched to it.
-  if (!bisonKeyFor(ctx.cfg, input.workspace, Number(input.workspaceId) || undefined)) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}"`);
+  // The workspace's own key (env, or Airtable on the first call); no own key = noOwnKeyError. Never switched (2026-12-01).
+  if (!(Number(input.workspaceId) || ctx.cfg.emailBisonTeams[input.workspace.toLowerCase()]) && !ctx.cfg.emailBisonKeys[input.workspace.toLowerCase()]) throw new PermanentError(`no EmailBison key on the server for workspace "${input.workspace}"`);
   return bisonFor(ctx.cfg, input.workspace, Number(input.workspaceId) || undefined);
 }
 

@@ -19,7 +19,13 @@ export function parsePlan(json: string): FollowupPlan {
   try { j = JSON.parse(json || 'null'); } catch { j = null; }
   if (!j || typeof j !== 'object') return DEFAULT_PLAN;
   const steps: FollowupStep[] = (Array.isArray(j.steps) ? j.steps : [])
-    .map((x: any) => ({ delayDays: Math.max(1, Number(x?.delay) * (String(x?.unit ?? 'days').startsWith('week') ? 7 : 1) || 1), guidance: String(x?.message ?? '').trim() }))
+    // Units (2026-12-01 fix): hours are hours (fraction of a day), not days; weeks are 7 days.
+    .map((x: any) => {
+      const unit = String(x?.unit ?? 'days').toLowerCase();
+      const n = Number(x?.delay);
+      const days = unit.startsWith('hour') ? (n > 0 ? n / 24 : 1) : Math.max(1, (n || 1) * (unit.startsWith('week') ? 7 : 1));
+      return { delayDays: days, guidance: String(x?.message ?? '').trim() };
+    })
     .filter((x: FollowupStep) => x.guidance);
   return { enabled: j.enabled !== false, skipWeekends: j.skipWeekends !== false, steps: steps.length ? steps : DEFAULT_PLAN.steps };
 }
@@ -29,6 +35,8 @@ export const allSteps = (p: FollowupPlan): FollowupStep[] => [...p.steps, CLOSE_
 
 /** Due time `days` business days (or calendar days) after `from`, at 15:00 UTC (morning in the Americas). */
 export function dueAfter(from: Date, days: number, skipWeekends: boolean): string {
+  // Under a day (a step set in hours): exactly that many hours later, no 15:00 rounding.
+  if (days > 0 && days < 1) return new Date(from.getTime() + Math.round(days * 24) * 3_600_000).toISOString();
   const d = new Date(from.getTime());
   let left = Math.max(1, Math.round(days));
   while (left > 0) {

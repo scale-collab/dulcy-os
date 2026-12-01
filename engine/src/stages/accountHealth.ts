@@ -11,7 +11,7 @@
 import type { Stage } from './index.js';
 import type { JobContext } from '../context.js';
 import { PermanentError } from '../errors.js';
-import { bisonForTeam, canReach, type BisonClient } from '../providers/emailbison.js';
+import { bisonForTeam, type BisonClient } from '../providers/emailbison.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { logActivity } from '../activity.js';
@@ -123,9 +123,8 @@ export function decide(a: { stage: string; retestDue: string }, test: { score: n
   return poor ? 'replace' : 'recover';
 }
 
-/** The workspace's own key when the server has it (no switch), else the shared key switched to it (2026-12-01). */
+/** The workspace's own key (env, or Airtable on the first call); none = noOwnKeyError. Never switched (2026-12-01). */
 function bisonFor(ctx: JobContext, teamId: number) {
-  if (!canReach(ctx.cfg, ctx.cfg.bounceCheckKey, teamId)) throw new PermanentError(`no EmailBison key on the server for workspace ${teamId} (EMAILBISON_KEY_WS${teamId}, or the shared EMAILBISON_KEY_${ctx.cfg.bounceCheckKey.toUpperCase()})`);
   return bisonForTeam(ctx.cfg, ctx.cfg.bounceCheckKey, teamId);
 }
 

@@ -7,7 +7,7 @@
 // never paused here; they still show under watch, with a note.
 import type { Stage } from './index.js';
 import { NeedsReviewError, PermanentError } from '../errors.js';
-import { bisonFor, bisonForTeam, bisonKeyFor, createBisonClient } from '../providers/emailbison.js';
+import { bisonFor, bisonForTeam, bisonKeyFor, createBisonClient, ownKeysFor, skippedNoKeyLine } from '../providers/emailbison.js';
 import { bounceAction, bounceRate, statsFrom } from '../campaign/bounce.js';
 import { syncCampaignStats } from '../campaign/statsSync.js';
 import { createAirtableClient } from '../providers/airtable.js';
@@ -72,6 +72,7 @@ export const bounceCheckStage: Stage = async (ctx) => {
 
   // "all" (Alex, 2026-11-24): one key reaches every client workspace; check each in turn.
   let targets: { label: string; bison: ReturnType<typeof bisonFor>; teamId?: number; name?: string }[];
+  let noKeySkipped = 0;
   if (workspace === 'all') {
     const keyName = ctx.cfg.bounceCheckKey;
     const apiKey = ctx.cfg.emailBisonKeys[keyName];
@@ -80,11 +81,14 @@ export const bounceCheckStage: Stage = async (ctx) => {
     // A bounce webhook names its workspace: only that one is checked (input.onlyTeamId), right away.
     const only = Number(ctx.job.input.onlyTeamId) || 0;
     const teams = only ? listed.filter((t) => Number(t.id) === only) : listed;
-    // Each workspace with its own key on the server (EMAILBISON_KEY_WS<ID>) is read with it and never switched (2026-12-01:
-    // campaign 607 was filed under 34 and 16 when another tool moved the shared key mid-read); the rest keep the shared key.
-    targets = teams.map((t) => ({ label: `${t.name} (${t.id})`, teamId: t.id, name: t.name, bison: bisonForTeam(ctx.cfg, keyName, t.id) }));
+    // Only workspaces with their own key (EMAILBISON_KEY_WS<ID>, or Airtable's "EmailBison API" at runtime) are checked,
+    // each with that key. The engine never switches workspaces (Alex 2026-12-01: a switch moved Alex out of the workspace
+    // he was viewing); the rest, old inactive ones included, are skipped and counted once in the report.
+    const { ready, skipped } = await ownKeysFor(ctx.cfg, teams.map((t) => Number(t.id)));
+    noKeySkipped = skipped.length;
+    targets = teams.filter((t) => ready.includes(Number(t.id))).map((t) => ({ label: `${t.name} (${t.id})`, teamId: t.id, name: t.name, bison: bisonForTeam(ctx.cfg, keyName, t.id) }));
   } else {
-    if (!bisonKeyFor(ctx.cfg, workspace, Number(ctx.job.input.workspaceId) || undefined)) throw new PermanentError(`no EmailBison key on the server for workspace "${workspace}"`);
+    if (!await bisonKeyFor(ctx.cfg, workspace, Number(ctx.job.input.workspaceId) || undefined)) throw new PermanentError(`no EmailBison key on the server for workspace "${workspace}"`);
     targets = [{ label: workspace, teamId: Number(ctx.job.input.workspaceId) || undefined, name: workspace, bison: bisonFor(ctx.cfg, workspace, Number(ctx.job.input.workspaceId) || undefined) }];
   }
 
@@ -102,7 +106,8 @@ export const bounceCheckStage: Stage = async (ctx) => {
       checked += r.checked; pausedHigh.push(...r.pausedHigh); paused.push(...r.paused); watch.push(...r.watch); skippedPause.push(...r.skippedPause); allRows.push(...r.all);
     } catch (e) {
       // One workspace that cannot be read must not stop the others (a pause that did not hold still goes to review).
-      if (e instanceof NeedsReviewError || targets.length === 1) throw e;
+      // A single named workspace (or a webhook's one workspace) fails the job so it is retried; a sweep of all goes on.
+      if (e instanceof NeedsReviewError || workspace !== 'all' || Number(ctx.job.input.onlyTeamId) > 0) throw e;
       failed.push(`${t.label}: ${String((e as Error).message ?? e).slice(0, 120)}`);
     }
   }
@@ -120,7 +125,7 @@ export const bounceCheckStage: Stage = async (ctx) => {
   const sent = new Set<number>(), unsure: string[] = [];
   for (const { r: r0, key } of toInvestigate) {
     if (!r0.teamId || sent.has(r0.id)) continue;
-    // Confirm the campaign's workspace before sending it to the bounce agent: a fresh switch + list of each
+    // Confirm the campaign's workspace before sending it to the bounce agent: a fresh list (own key) of each
     // workspace that showed it (ours first). First one whose own list has it wins; none = left out, said in the report.
     const candidates = [r0.teamId, ...(seenIn.get(r0.id) ?? []).filter((x) => x !== r0.teamId)];
     let home: number | undefined;
@@ -170,8 +175,8 @@ export const bounceCheckStage: Stage = async (ctx) => {
     if (urgent || failed.length || slackReports(ctx.cfg)) await alert(alertUrl(ctx.cfg), `${head}:\n${lines.join('\n')}`);
   }
   return {
-    dryRun: ctx.dryRun, workspace, workspaces: targets.length, checked,
+    dryRun: ctx.dryRun, workspace, workspaces: targets.length, noKeySkipped, checked,
     paused: ctx.dryRun ? [] : paused, wouldPause: ctx.dryRun ? paused : [], watch, skippedPause, failed, statsUpdated: stats.updated, statsMatched: stats.matched, statsError,
-    message: `${checked} active campaigns checked${targets.length > 1 ? ` in ${targets.length} workspaces` : ''}: ${paused.length} ${ctx.dryRun ? 'would be paused' : 'paused'}, ${watch.length} to watch${skippedPause.length ? ` (${skippedPause.length} not paused: Skip Bounce Pause ticked)` : ''}${failed.length ? `; ${failed.length} workspace(s) could not be checked` : ''}${stats.updated ? `; Airtable numbers updated on ${stats.updated} campaigns` : ''}${statsError ? `; Airtable numbers not written: ${statsError}` : ''}${investigating ? `; ${investigating} sent to the bounce agent` : ''}${unsure.length ? `; workspace not confirmed, not sent to the bounce agent: ${unsure.join(', ')}` : ''}`,
+    message: `${checked} active campaigns checked${targets.length > 1 ? ` in ${targets.length} workspaces` : ''}: ${paused.length} ${ctx.dryRun ? 'would be paused' : 'paused'}, ${watch.length} to watch${skippedPause.length ? ` (${skippedPause.length} not paused: Skip Bounce Pause ticked)` : ''}${failed.length ? `; ${failed.length} workspace(s) could not be checked` : ''}${stats.updated ? `; Airtable numbers updated on ${stats.updated} campaigns` : ''}${statsError ? `; Airtable numbers not written: ${statsError}` : ''}${investigating ? `; ${investigating} sent to the bounce agent` : ''}${unsure.length ? `; workspace not confirmed, not sent to the bounce agent: ${unsure.join(', ')}` : ''}${noKeySkipped ? `; ${skippedNoKeyLine(noKeySkipped)}` : ''}`,
   };
 };

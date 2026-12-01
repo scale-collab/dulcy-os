@@ -7,7 +7,7 @@ import { prospectTimeZone, zoneFromPhone, zoneFromPlace, zoneFromText } from '..
 import { fmtOffer } from '../src/agents/calendar.js';
 import { pickSlot, fmtBooked } from '../src/agents/booking.js';
 import { bookingForDraft, prospectZone } from '../src/agents/sean.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const NY = 'America/New_York', LA = 'America/Los_Angeles', CHI = 'America/Chicago';
 
@@ -62,7 +62,7 @@ let bison: FakeBison;
 before(async () => { bison = await startFakeBison(); });
 after(() => bison.close());
 test('prospectZone reads the EmailBison lead (custom variables); a missing lead or key falls back to the phone, else null', async () => {
-  const cfg = { emailBisonKeys: { dulcy: bison.key }, emailBisonTeams: {}, emailBisonBaseUrl: bison.url, bounceCheckKey: 'dulcy' };
+  const cfg = { emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonTeams: {}, emailBisonBaseUrl: bison.url, bounceCheckKey: 'dulcy' };
   bison.leads['jane@acme.com'] = { id: 9, email: 'jane@acme.com', first_name: 'Jane', custom_variables: [{ name: 'State', value: 'California' }] };
   assert.equal((await prospectZone(cfg, 2, 'Jane@Acme.com', ''))?.tz, LA);
   assert.equal((await prospectZone(cfg, 2, 'nobody@acme.com', '(312) 555-0199'))?.tz, CHI, 'no lead in EmailBison: the phone');

@@ -151,3 +151,12 @@ test('read-only on the page (set in Airtable): routing groups, CC / BCC, follow-
   assert.deepEqual(plan.steps.map((x) => x.delayDays), [2, 7]);
   assert.ok(allSteps(plan).length >= 2);
 });
+
+test('follow-up steps set in hours wait hours, not days (2026-12-01 fix)', async () => {
+  const { parsePlan, dueAfter } = await import('../src/agents/followupPlan.js');
+  const p = parsePlan(JSON.stringify({ enabled: true, skipWeekends: true, steps: [{ delay: 4, unit: 'hours', message: 'nudge' }, { delay: 2, unit: 'weeks', message: 'later' }] }));
+  assert.equal(p.steps[0].delayDays, 4 / 24);
+  assert.equal(p.steps[1].delayDays, 14);
+  const from = new Date('2026-12-01T10:00:00Z');
+  assert.equal(dueAfter(from, p.steps[0].delayDays, true), '2026-12-01T14:00:00.000Z');
+});

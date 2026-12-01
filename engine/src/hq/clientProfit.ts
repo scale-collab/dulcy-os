@@ -63,15 +63,14 @@ export function readMeetingRows(at: HqAirtable, r: Pick<Range, 'from' | 'to'>): 
 export interface BisonTotals { sent: number; contacted: number; replies: number; interested: number; bounced: number }
 /** EmailBison workspace totals for [from, to] (both days included). Tests pass a fake. */
 export type BisonStatsFn = (teamId: number, from: string, to: string) => Promise<BisonTotals>;
-export function bisonStatsFrom(cfg: Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'bounceCheckKey'>, fetchImpl?: typeof fetch): BisonStatsFn {
-  // The shared key, switched to each workspace right before its call. The switch is the key's state on EmailBison's
-  // side, so two calls at once (HQ Today, Clients custom range, the client portal's period picker) could read each
-  // other's workspace: every call in this process goes through one queue, one after another (2026-11-30).
-  // A workspace with its own key on the server (EMAILBISON_KEY_WS<ID>) is read with it and never switched (2026-12-01).
+export function bisonStatsFrom(cfg: Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'bounceCheckKey'> & Partial<Pick<Config, 'airtableApiKey' | 'airtableBaseId' | 'airtableBaseUrl'>>, fetchImpl?: typeof fetch): BisonStatsFn {
+  // Each workspace with its own key (EMAILBISON_KEY_WS<ID>, or Airtable's "EmailBison API" at runtime); never switched
+  // (Alex 2026-12-01). No own key: that workspace's read fails with "no own EmailBison key ... run bison-keys-sync" and
+  // the row says "not read". Calls still go one after another (oneAtATime) to keep EmailBison's load low.
   return (teamId, from, to) => oneAtATime(() => bisonForTeam(cfg, cfg.bounceCheckKey, teamId, { fetchImpl, timeoutMs: 20_000 }).workspaceStats(from, to));
 }
 let statsQueue: Promise<unknown> = Promise.resolve();
-/** Run f after every earlier shared-key stats call has ended (failed or not). */
+/** Run f after every earlier EmailBison stats call has ended (failed or not). */
 export function oneAtATime<T>(f: () => Promise<T>): Promise<T> {
   const run = statsQueue.then(f, f);
   statsQueue = run.catch(() => undefined);
@@ -99,7 +98,7 @@ export function customResults(at: HqAirtable, db: Db, stats: BisonStatsFn, from:
       if (!row.active) continue;
       const ids = row.workspaces.map((w) => w.bisonId).filter(Boolean);
       const t = { sent: 0, replies: 0, interested: 0, contacted: 0, meetings: 0 }; let got = 0; const failed: string[] = [];
-      for (const id of ids) { // one after another: the shared key is switched per workspace
+      for (const id of ids) { // one after another (each with its own key)
         try { const s = await stats(Number(id), from, to); t.sent += s.sent; t.replies += s.replies; t.interested += s.interested; t.contacted += s.contacted; got++; } catch (e) { failed.push(id); errors.push(`${row.name} (EmailBison ${id}): not read: ${why(e)}`); }
         if (meet) t.meetings += meet.get(id) ?? 0;
       }

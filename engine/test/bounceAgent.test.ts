@@ -7,14 +7,14 @@ import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { classifyBounce, gatewayOf, diagnose, readBounce, codeOf, providerOfMx, type Bounce } from '../src/campaign/bounceDiagnosis.js';
 import { bounceTaskQueued, setMxLookup } from '../src/stages/bounceAgent.js';
-import { startFakeBison, type FakeBison } from './fakes/bison.js';
+import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
 let db: Db, bison: FakeBison;
 
 function cfg(over: Partial<Config> = {}): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), emailBisonKeys: { dulcy: bison.key }, emailBisonBaseUrl: bison.url, dryRun: false, liveStages: ['bounce.check', 'bounce.investigate', 'bounce.fix'], ...over };
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url, dryRun: false, liveStages: ['bounce.check', 'bounce.investigate', 'bounce.fix'], ...over };
 }
 async function run(conf: Config, kind: string, input: Record<string, unknown>) {
   const q = await enqueue(db, { kind, recordId: kind, input, dryRun: conf.dryRun && !conf.liveStages.includes(kind), maxAttempts: 3, deadlineMs: 60_000 });
@@ -297,13 +297,14 @@ test('a campaign listed under the wrong workspace (key moved mid-list) is invest
   assert.ok(!(await db.query(`SELECT 1 FROM hq_agent_tasks WHERE source_key='bounce:2:604'`)).rows.length, 'no task under the wrong workspace');
 });
 
-test('a campaign whose workspace cannot be confirmed is not sent to the bounce agent, and the report says so', { skip }, async () => {
+test('2026-12-01 own keys: a shared-key race cannot file 66\'s campaign under Dulcy any more (no switch, own list only)', { skip }, async () => {
   bison.campaigns[0].status = 'active';
-  // Only Dulcy (2) is checked, and its list comes back from 66: 604 looks like Dulcy's but is not in Dulcy's own list.
+  // Before: Dulcy's list came back from 66 (another tool moved the shared key). Dulcy is now read with its own key.
   (bison as any).listRace = { 2: 66 };
   (bison as any).workspaces = [{ id: 2, name: 'Dulcy' }];
   const chk = await run(cfg(), 'bounce.check', { workspace: 'all', skipPauseCampaignIds: [604] });
   assert.equal(chk.job.status, 'succeeded', chk.job.error ?? '');
-  assert.match(chk.job.result.message, /workspace not confirmed, not sent to the bounce agent: .*\(604\)/);
+  assert.ok(!/\(604\)/.test(chk.job.result.message), chk.job.result.message);
+  assert.equal(bison.switches, 0, 'no switch-workspace call');
   assert.equal((await db.query(`SELECT 1 FROM jobs WHERE kind='bounce.investigate'`)).rows.length, 0);
 });

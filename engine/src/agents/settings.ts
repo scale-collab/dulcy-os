@@ -4,6 +4,7 @@
 import type { AirtableClient } from '../providers/airtable.js';
 import { SETTINGS, val } from './emailsFields.js';
 import { parsePlanJson, type FollowupPlan } from './followupPlan.js';
+import { formatMeetingTime } from '../hq/replierMore.js';
 
 export interface ClientSettings {
   found: boolean;
@@ -26,6 +27,9 @@ export interface ClientSettings {
   calendarLink: string;
   disableTimes: boolean;
   disableLinks: boolean;
+  /** Calendar Settings JSON: who meetings are booked for, and how times are written (Airtable "Meeting time format"). */
+  onBehalf: string;
+  timeFormat: string;
   plan: FollowupPlan;
   /** Default Mode: Approval Required (default) / Auto High Confidence / Autopilot. */
   mode: string;
@@ -78,6 +82,8 @@ export function parseSettings(f: Record<string, unknown> | null): ClientSettings
     templates: resp.templates && typeof resp.templates === 'object' ? Object.fromEntries(Object.entries(resp.templates).map(([k, v]) => [k, String(v ?? '').trim()]).filter(([, v]) => v)) : {},
     assets: kb.enabled === false ? [] : (Array.isArray(kb.assets) ? kb.assets : []).map((a: any) => ({ description: String(a?.description ?? '').trim(), url: String(a?.url ?? '').trim() })).filter((a: any) => a.url),
     calendarLink: val(g('Calendar Link')), disableTimes: cal.disableTimes === true, disableLinks: cal.disableLinks === true,
+    onBehalf: [String(cal.bookingOnBehalfName ?? '').trim(), String(cal.bookingOnBehalfTitle ?? '').trim()].filter(Boolean).join(', '),
+    timeFormat: cal.customFormat === true ? formatMeetingTime(cal, val(g('Timezone')) || 'America/New_York') : '',
     plan: parsePlanJson(val(g('Follow-up Plan JSON'))),
     mode: val(g('Default Mode')) || 'Approval Required',
     oooAuto: val(g('OOO Mode')) === 'Auto Send',
@@ -121,6 +127,8 @@ export function settingsBlock(s: ClientSettings, kind: 'reply' | 'followup'): st
   if (s.length) lines.push(`- Length: ${LENGTH[s.length] ?? s.length}.`);
   if (s.goal) lines.push(`- Goal of every reply: ${s.goal}.`);
   if (s.language && s.language !== 'English') lines.push(`- Write in ${s.language}.`);
+  if (s.onBehalf) lines.push(`- Meetings are booked on behalf of ${s.onBehalf}.`);
+  if (s.timeFormat) lines.push(`- Write meeting times in this exact style (example only, not a real open time): ${s.timeFormat}.`);
   if (s.replyTypes.length) lines.push(`- Only these reply types get an answer: ${s.replyTypes.join(', ')}. For any other type the action is "skip".`);
   lines.push(s.notInterested.enabled
     ? `- "Not Interested" replies: send one courtesy reply. ${s.notInterested.instructions}`
