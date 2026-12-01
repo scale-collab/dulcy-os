@@ -310,6 +310,25 @@ export function emailOwnerMarks(f: Record<string, unknown>, o: Pick<Owners, 'byR
   if (camp && o.byName.has(camp)) marks.push(o.byName.get(camp)!);
   return marks;
 }
+/**
+ * The one client an Emails row really belongs to, or null (2026-12-01): its EmailBison workspace ID decides when the
+ * campaign name and the Reply Agent record agree with it or are empty. Many September rows have Workspace ID 66 / 72
+ * (sent from Twenty West / Human inboxes) but a stale Clients Table link to Dulcy: they are Twenty West's / Human's.
+ * The leak row (ID 72, campaign "[Twenty West …]") disagrees, so it is nobody's. Without an ID: every mark must agree. Pure.
+ */
+export function trueOwner(f: Record<string, unknown>, o: Pick<Owners, 'byRec' | 'byBison' | 'byName'>): number | null {
+  const bisonId = val(f[EF.workspace]);
+  const bison = bisonId ? o.byBison.get(bisonId) : undefined;
+  const campName = campaignOwnerName(val(f[EF.campaign])).toLowerCase();
+  const camp = campName && o.byName.has(campName) ? o.byName.get(campName)! : undefined;
+  const raRec = val(f[RA.wsRecord]); const ra = raRec && REC.test(raRec) ? o.byRec.get(raRec) ?? -1 : undefined;
+  // A row linked to two different clients in the Clients Table stays nobody's (the strict rule); one stale link is fixable.
+  const linked = new Set(recIds(f[RA.clients]).map((id) => o.byRec.get(id) ?? -1));
+  if (linked.size > 1) return null;
+  if (bison !== undefined && (camp === undefined || camp === bison) && (ra === undefined || ra === bison)) return bison;
+  const m = emailOwnerMarks(f, o);
+  return m.length > 0 && m.every((x) => x === m[0] && x >= 0) ? m[0] : null;
+}
 /** Rows dropped by the ownership guard, logged once each (no names or emails in the log). */
 const guardLogged = new Set<string>();
 function logDropped(table: string, id: string, client: string, why: string) {
@@ -411,7 +430,7 @@ export function slice(src: PortalSource, clientRec: string): Mine | null {
   const byLink = (field: string) => (r: AirtableRecord) => { const ids = recIds(r.fields[field]); return ids.length > 0 && mineOnly(ids.map((id) => o.byRec.get(id) ?? -1)); };
   // Inactive campaigns are never shown to a client (Alex 2026-11-30).
   const allCampaigns = (src.allCampaigns ?? src.campaigns).filter(byLink(KF.client)).filter((c) => !hiddenCampaign(c.fields));
-  const owned = src.emails.filter(guard(EMAILS, (e) => mineOnly(emailOwnerMarks(e.fields, o))));
+  const owned = src.emails.filter(guard(EMAILS, (e) => trueOwner(e.fields, o) === me));
   const portalUsers = (src.portalUsers ?? []).filter(byLink(PU.client));
   const own = ownPeople(group, portalUsers, owned);
   // The client's own people are never leads (feedback and deals still match the rows they hang off).
