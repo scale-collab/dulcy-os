@@ -6,7 +6,7 @@
 import type { AirtableClient, AirtableRecord } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { EMAILS, RA } from '../agents/emailsFields.js';
-import { OWNER_ONLY, OWNER_PILES, PILES, pileFor, type Pile } from './agents.js';
+import { MEMBER_PILES, OWNER_ONLY, OWNER_PILES, PILES, pileFor, type Pile } from './agents.js';
 import { findPlaceholders, placeholderProblem } from '../agents/placeholders.js';
 import { canonAgent } from '../activity.js';
 
@@ -81,8 +81,8 @@ export function _resetDecisionsCache(): void { pendingCache = null; }
 
 export function groupByPile(cards: DecisionCard[], canSeeMoney: boolean): Record<Pile, DecisionCard[]> {
   const out = Object.fromEntries(PILES.map((p) => [p, [] as DecisionCard[]])) as Record<Pile, DecisionCard[]>;
-  for (const c of cards) if (canSeeMoney || (!OWNER_PILES.includes(c.pile) && !OWNER_ONLY.includes(c.agent) && c.action !== ONBOARD_PURCHASE_ACTION)) out[c.pile].push(c);
-  if (!canSeeMoney) for (const p of OWNER_PILES) delete (out as Partial<Record<Pile, DecisionCard[]>>)[p];
+  for (const c of cards) if (canSeeMoney || (MEMBER_PILES.includes(c.pile) && !OWNER_ONLY.includes(c.agent) && c.action !== ONBOARD_PURCHASE_ACTION)) out[c.pile].push(c);
+  if (!canSeeMoney) for (const p of PILES) if (!MEMBER_PILES.includes(p)) delete (out as Partial<Record<Pile, DecisionCard[]>>)[p];
   return out;
 }
 
@@ -113,6 +113,7 @@ export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, can
   if (!canSeeMoney && card.action === OWNER_EMAIL_ACTION) return { status: 403, error: 'only Alex approves an email to a prospect' };
   if (!canSeeMoney && card.action === ONBOARD_PURCHASE_ACTION) return { status: 403, error: 'only Alex approves a purchase' };
   if (!canSeeMoney && card.action === N8N_OFF_ACTION) return { status: 403, error: 'only Alex switches n8n workflows off' };
+  if (!canSeeMoney && !MEMBER_PILES.includes(card.pile)) return { status: 403, error: 'a member decides only Ada\'s and Echo\'s cards' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   return null;
 }
@@ -126,6 +127,7 @@ export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string,
   if (!opts.canSeeMoney && card.action === OWNER_EMAIL_ACTION) return { status: 403, error: 'only Alex approves an email to a prospect' };
   if (!opts.canSeeMoney && card.action === ONBOARD_PURCHASE_ACTION) return { status: 403, error: 'only Alex approves a purchase' };
   if (!opts.canSeeMoney && card.action === N8N_OFF_ACTION) return { status: 403, error: 'only Alex switches n8n workflows off' };
+  if (!opts.canSeeMoney && !MEMBER_PILES.includes(card.pile)) return { status: 403, error: 'a member decides only Ada\'s and Echo\'s cards' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   const emailRec = text(r.fields[DF.emailsRecord]);
   let edited = verdict === 'edited' ? String(opts.editedText ?? '').replace(/\r\n/g, '\n').trim() : '';

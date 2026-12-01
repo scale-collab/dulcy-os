@@ -94,7 +94,7 @@ export function ContentSettings() {
         ))}
       </div>
       <Card className="mt-3 p-4 sm:p-5">
-        {!cur.found && <p className="mb-3 text-sm text-warn">No settings record for {cur.channel} in Airtable: saving is refused until it exists.</p>}
+        {!cur.found && <p className="mb-3 text-sm text-warn">No settings record for {cur.channel}: saving is refused until it exists.</p>}
         <div className="grid gap-3 sm:grid-cols-2">
           {BOXES.map((b) => {
             const fixed = cur.fixed && (b.k === 'videosPerWeek' || b.k === 'minimumSpacingDays');
@@ -231,10 +231,10 @@ export function DeleteItem({ id, title }: { id: string; title: string }) {
   };
   return (
     <div className="rounded-xl border border-bad-line bg-bad-soft p-3">
-      <p className="text-sm text-fg"><strong>{title}</strong> will be removed from Airtable for good. Frame.io files, OpusClip projects, YouTube videos and published posts are not deleted.</p>
+      <p className="text-sm text-fg"><strong>{title}</strong> will be removed for good. Frame.io files, OpusClip projects, YouTube videos and published posts are not deleted.</p>
       {error && <p role="alert" className="mt-2 text-sm text-bad">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button tone="danger" icon="x" disabled={busy} onClick={() => void del()}>{busy ? 'Deleting…' : 'Delete from Airtable'}</Button>
+        <Button tone="danger" icon="x" disabled={busy} onClick={() => void del()}>{busy ? 'Deleting…' : 'Delete'}</Button>
         <Button tone="ghost" disabled={busy} onClick={() => setAsk(false)}>Cancel</Button>
       </div>
     </div>

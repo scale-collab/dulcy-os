@@ -37,13 +37,13 @@ function AlertsCard({ name, alerts, url, onRemoved }: { name: string; alerts: Ag
   const copies = live.reduce((a, x) => a + x.copies, 0);
   const remove = async (x: AgentAlert) => {
     setGone((g) => [...g, x.id]); setErr('');
-    try { for (const id of x.ids) await api(`/my-tasks/${id}/notmine`, { body: {} }); showToast({ text: x.copies > 1 ? `Closed in Airtable (${x.copies} copies)` : 'Closed in Airtable' }); onRemoved(); }
+    try { for (const id of x.ids) await api(`/my-tasks/${id}/notmine`, { body: {} }); showToast({ text: x.copies > 1 ? `Closed (${x.copies} copies)` : 'Closed' }); onRemoved(); }
     catch (e) { setGone((g) => g.filter((y) => y !== x.id)); setErr((e as Error).message); }
   };
   const cap = all ? live.length : 8;
   return (
     <section className="mt-6" data-testid="agent-alerts">
-      <SectionHeader title={`Airtable alerts · ${live.length}`} icon="bell" right={<span className="text-xs text-muted">{copies > live.length ? `${copies} rows, copies merged` : 'From the Tasks table'}</span>} />
+      <SectionHeader title={`Alerts · ${live.length}`} icon="bell" right={<span className="text-xs text-muted">{copies > live.length ? `${copies} rows, copies merged` : 'From the Tasks table'}</span>} />
       <Card className="p-0">
         {err && <div className="border-b border-line bg-bad-soft px-5 py-2 text-sm text-bad">{err}</div>}
         {live.length ? (
@@ -58,11 +58,11 @@ function AlertsCard({ name, alerts, url, onRemoved }: { name: string; alerts: Ag
               </li>
             ))}
           </ul>
-        ) : <div className="px-5 py-4 text-sm text-muted">No open Airtable alerts for {name}.</div>}
+        ) : <div className="px-5 py-4 text-sm text-muted">No open Alerts for {name}.</div>}
         {live.length > cap && <button onClick={() => setAll(true)} className="flex min-h-11 w-full items-center justify-center gap-1 border-t border-line text-sm font-medium text-accent-ink hover:bg-hover">Show {live.length - cap} more<Icon name="chevronDown" size={15} /></button>}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 text-xs text-muted">
-          <span>Not in your to-do any more. Remove = Done in Airtable, with a note that {name} handles it.</span>
-          {url && <ExtLink href={url}>Tasks in Airtable ↗</ExtLink>}
+          <span>Not in your to-do any more. Remove = Marked done, with a note that {name} handles it.</span>
+
         </div>
       </Card>
     </section>

@@ -128,8 +128,10 @@ export const replySendStage: Stage = async (ctx) => {
   const replyType = eventMatches && val(f[RA.intent]) ? val(f[RA.intent]) : val(f[EF.leadStatus]);
   let copies: { cc: string[]; bcc: string[] };
   try { copies = workspaceCopies(val(settings[0]?.fields['CC BCC Settings JSON']), replyType); } catch (e) { throw await fail((e as Error).message); }
-  const cc = [...new Set([...emails(f[RA.ccOptional]), ...copies.cc])].filter((e) => e !== to && e !== sender.email);
-  const bcc = [...new Set(copies.bcc)].filter((e) => e !== to && e !== sender.email && !cc.includes(e));
+  // Plus the CC / BCC typed on this one reply in HQ (policy extraCc / extraBcc, Alex 2026-12-01).
+  const extra = (k: 'extraCc' | 'extraBcc') => emails((Array.isArray(policy[k]) ? policy[k] : []).join(','));
+  const cc = [...new Set([...emails(f[RA.ccOptional]), ...copies.cc, ...extra('extraCc')])].filter((e) => e !== to && e !== sender.email);
+  const bcc = [...new Set([...copies.bcc, ...extra('extraBcc')])].filter((e) => e !== to && e !== sender.email && !cc.includes(e));
 
   if (ctx.dryRun) return { message: `Dry run: would send to ${to.replace(/^(.).*@/, '$1***@')}${cc.length ? ` (cc ${cc.length})` : ''}${bcc.length ? ` (bcc ${bcc.length})` : ''}; reply.send is not in LIVE_STAGES`, dryRun: true };
 
@@ -149,7 +151,7 @@ export const replySendStage: Stage = async (ctx) => {
   const back = Date.parse(`${String(policy.followUpOn ?? '')}T14:00:00Z`);
   if (!isFollowup && arm[RA.state] === 'Scheduled' && Number.isFinite(back) && back + 86_400_000 > Date.parse(String(arm[RA.dueAt]))) arm[RA.dueAt] = new Date(back + 86_400_000).toISOString();
   await at.update(EMAILS, recId, {
-    ...arm, [RA.sentAt]: now, [RA.policy]: JSON.stringify({ ...policy, seanFollowupsSent: sentFollowups }), [RA.humanAction]: 'None', [RA.draft]: '', [RA.customReply]: '', [RA.lastError]: '', [RA.updatedAt]: now,
+    ...arm, [RA.sentAt]: now, [RA.policy]: JSON.stringify({ ...policy, seanFollowupsSent: sentFollowups, extraCc: undefined, extraBcc: undefined }), [RA.humanAction]: 'None', [RA.draft]: '', [RA.customReply]: '', [RA.lastError]: '', [RA.updatedAt]: now,
     [EF.lastSent]: 'Last Email Sent By Dulcy',
     ...(['', 'New Interested'].includes(val(f[EF.stage])) ? { [EF.stage]: 'In Conversation' } : {}),
   });

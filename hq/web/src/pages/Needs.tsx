@@ -161,7 +161,7 @@ export default function Needs({ user }: { user: User }) {
           <div className="rounded-3xl border border-line bg-surface shadow-card">
             {day === 'yesterday'
               ? <Empty icon="history" title={`Nothing was handled ${d.day === 'yesterday' ? 'yesterday' : `on ${dateLabel(d.date)}`}`} sub="Decisions you made, asks you finished, Riley's fixes and the tasks the agents closed show up here." />
-              : <Empty icon="clock" tone="good" title={`Nothing lined up for ${d.day === 'tomorrow' ? 'tomorrow' : dateLabel(d.date)}`} sub={'What you put off with "Not now" and what is due that day (your Airtable tasks too) shows up here.'} />}
+              : <Empty icon="clock" tone="good" title={`Nothing lined up for ${d.day === 'tomorrow' ? 'tomorrow' : dateLabel(d.date)}`} sub={'What you put off with "Not now" and what is due that day (your table tasks too) shows up here.'} />}
           </div>
         ) : day === 'yesterday' ? (
           <ul className="grid items-start gap-3 lg:grid-cols-2">{items.map((n) => <li key={n.key} className="min-w-0"><HandledCard n={n} /></li>)}</ul>
@@ -193,7 +193,7 @@ export default function Needs({ user }: { user: User }) {
           {items.map((n, i) => <li key={n.key}><TodoCard n={n} pos={i + 1} onAct={act} owner={user.role === 'owner'} /></li>)}
         </ol>
       )}
-      {/* Project tasks (Alex 2026-11-30): the Airtable PM tasks, a section of their own under the to-do. */}
+      {/* Project tasks (Alex 2026-11-30): the PM tasks, a section of their own under the to-do. */}
       <ProjectTasks date={date} skip={items.map((i) => i.title)} className="mx-auto mt-8 max-w-3xl" />
     </div>
   );

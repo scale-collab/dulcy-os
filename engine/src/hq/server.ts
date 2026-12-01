@@ -10,7 +10,7 @@ import type { Config } from '../config.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { AGENTS, AGENT_NAMES, OWNER_ONLY, agentByName, pilesFor, type AgentName } from './agents.js';
 import {
-  MONEY_GOOGLE_ERROR, OAUTH_COOKIE, PORTAL_WAITING, SESSION_COOKIE, VIEW_HEADER, cookie, normEmail, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, type HqUser,
+  MONEY_GOOGLE_ERROR, OAUTH_COOKIE, PORTAL_WAITING, SESSION_COOKIE, VIEW_HEADER, cookie, normEmail, createSession, endSession, googleFinish, googleOn, googleRedirectUri, googleStart, moneyLock, passwordLogin, sessionUser, userByEmail, viewAs, viewAsId, type HqUser,
 } from './auth.js';
 import { fixIt } from './fixIt.js';
 import { taskWaitsSoon, tasksForDecision } from './taskWaits.js';
@@ -50,10 +50,10 @@ import { autoLinkPortalRequest, identifyClient } from './portalAutoLink.js';
 import { accessAllowed, checkCode, markVerified, portalCodeMailer, resetWithCode, sendCode, type SmtpSend } from './portalVerify.js';
 import { listClientDocs, serveClientDoc, uploadClientDoc } from './clientDocs.js';
 import { askVisible, finishAsk, getAsk, isSnooze, listAsks, quietItem, snoozeAsk } from './asks.js';
-import { DAY_RANGE, isNeedDay, isYmd, loadNeeds, loadNeedsDay, needCounts, type NeedExtras } from './needs.js';
+import { DAY_RANGE, isNeedDay, isYmd, loadNeeds, loadNeedsDay, memberInbox, needCounts, type NeedExtras } from './needs.js';
 import { createTodayView } from './todayView.js';
 import { workSummary } from './agentTasks.js';
-import { actOnThread, echoLive, listInbox, threadDetail, withEchoNotes } from './inbox.js';
+import { actOnThread, cachedInbox, defaultCopies, echoLive, inboxSoon, inboxByClient, listInbox, threadDetail, withEchoNotes } from './inbox.js';
 import { linkDraftsReport, redoLinkDrafts } from './inboxRedo.js';
 import { SF as REPLIER_FIELDS, calendarInvite, load as loadReplier, replierDetail, replierModeFor, saveReplier } from './replier.js';
 // Inbox engine (Alex 2026-11-28): the reply check's numbers, the AI replier settings check, Atlas's new-client setup.
@@ -283,6 +283,29 @@ export function portalAssets(webDir: string): Set<string> {
   return set;
 }
 const PORTAL_LINKS = { esp: 'https://send.dulcy.io/', partnership: 'https://www.fanbasis.com/portal/user/my-purchase' } as const;
+
+/**
+ * The built app's entry script ("assets/index-<hash>.js") from dist/index.html: it changes with every web build, so an
+ * open page that loaded another one is out of date (Josh 2026-12-01 saw an old version until he reopened HQ). Read
+ * again when index.html changes (its mtime); null when not built.
+ */
+let entryCache: { file: string; mtime: number; entry: string | null } | null = null;
+export function webEntry(webDir: string): string | null {
+  const file = path.join(path.resolve(webDir), 'index.html');
+  try {
+    const mtime = fs.statSync(file).mtimeMs;
+    if (entryCache && entryCache.file === file && entryCache.mtime === mtime) return entryCache.entry;
+    const m = /<script[^>]+src="[^"]*?(assets\/index-[A-Za-z0-9_-]+\.js)"/.exec(fs.readFileSync(file, 'utf8'));
+    entryCache = { file, mtime, entry: m ? m[1] : null };
+    return entryCache.entry;
+  } catch { return null; }
+}
+
+/** When a reply was last sent by hand from EmailBison (its manual_email_sent webhook, or n8n's "sent"): null = none seen in 7 days. */
+export async function lastOutsideSend(db: Db): Promise<string | null> {
+  const r = await db.query(`SELECT max(received_at) AS at FROM hook_events WHERE ((source='emailbison' AND event='manual_email_sent') OR (source='n8n' AND event='sent')) AND received_at > now() - interval '7 days'`).catch(() => ({ rows: [] as any[] }));
+  return r.rows[0]?.at ? new Date(r.rows[0].at).toISOString() : null;
+}
 
 /** Handle an HQ request. Returns false when the path is not HQ's (the engine API handles it). */
 export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
@@ -516,7 +539,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (!signedIn) { json(res, 401, { error: 'sign in first' }); return true; }
       // "View as member" (Batch 1, 2026-11-27): the owner's request handled as a member's. Downgrade
       // only (auth.ts viewAs) and read only: every write is refused while viewing.
-      const { user, viewing } = viewAs(signedIn, req.headers[VIEW_HEADER]);
+      const viewId = signedIn.role === 'owner' ? viewAsId(req.headers[VIEW_HEADER]) : 0;
+      const viewed = viewId ? (await db.query(`SELECT email, name FROM hq_users WHERE id=$1 AND role='member'`, [viewId])).rows[0] ?? null : null;
+      const { user, viewing } = viewAs(signedIn, req.headers[VIEW_HEADER], viewed);
       if (viewing && write) { json(res, 403, { error: 'Read only while you view as someone else. Press Exit in the top bar to make changes.', viewing: true }); return true; }
       if (!clientMayCall(user, p)) { json(res, 403, { error: CLIENT_REFUSED, portal: true }); return true; }
       // Round 2: the owner may use the portal host (Dulcy's own account, "View as client"); members never.
@@ -535,7 +560,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // ---- Live updates: one Server-Sent Events stream per open tab (hq/live.ts). EventSource cannot send
       // the view-as header, so "view as member" comes as ?view=member (a downgrade only, as viewAs). ----
       if (p === '/hq/api/events' && req.method === 'GET') {
-        const as = viewAs(signedIn, url.searchParams.get('view') === 'member' ? 'member' : req.headers[VIEW_HEADER]).user;
+        const as = viewAs(signedIn, url.searchParams.get('view') === 'member' ? 'member' : req.headers[VIEW_HEADER], viewed).user;
         eventsRoute(db, cfg, req, res, as, SECURITY_HEADERS);
         return true;
       }
@@ -606,9 +631,11 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const piles = groupByPile(decisions, owner);
         const [needs, inbox] = await Promise.all([loadNeeds(db, a, user, { decisions, extras: needExtras(db, a, cfg) }), listInbox(a, {}).catch(() => null)]);
         const chat = await unreadCounts(db, user).catch(() => null);
-        json(res, 200, { decisions: pilesFor(owner).reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}), ...(chat ? { chat: chat.total, chatByAgent: chat.byAgent } : {}) });
+        json(res, 200, { decisions: pilesFor(owner).filter((k) => k !== 'Replies').reduce((n, k) => n + (piles[k]?.length ?? 0), 0), needs: needCounts(needs.items).total, ...(inbox ? { inbox: inbox.counts.approve } : {}), ...(chat ? { chat: chat.total, chatByAgent: chat.byAgent } : {}) });
         return true;
       }
+      // Stale page (Josh 2026-12-01): the open app asks which build the server serves now; a different one = "New version".
+      if (p === '/hq/api/version' && req.method === 'GET') { json(res, 200, { commit: cfg.engineCommit ? cfg.engineCommit.slice(0, 7) : null, entry: webEntry(webDir) }); return true; }
       if (p === '/hq/api/me' && req.method === 'GET') { json(res, 200, { user: publicUser(user), google: googleOn(cfg), ...(owner ? { signups: await pendingCount(db) } : {}), ...(viewing ? { viewing: 'member' } : {}), ...(lock ? { moneyLock: lock } : {}) }); return true; }
 
       // ---- Phone notifications (2026-11-27): key, settings, devices, test, presence (push.ts pushRoute) ----
@@ -707,8 +734,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const auto = owner ? await activeAutoApprove(db).catch(() => []) : [];
         const shown = owner ? (await withAgreed(db, cards)).map((c) => { const w = waitLine(c, auto); return w ? { ...c, autoHold: w } : c; }) : cards;
         const piles = groupByPile(shown, owner);
+        // Reply cards are answered in the Inbox (Alex 2026-12-01: "redundant" in Decisions): one line instead.
+        // The cards stay in Airtable: the Inbox's Send / Skip decides them (actOnThread → decide()).
+        // ?replies=1 keeps them (a tool or check that needs the cards themselves).
+        const replyCards = piles.Replies?.length ?? 0;
+        const keepReplies = url.searchParams.get('replies') === '1';
+        if (piles.Replies && !keepReplies) piles.Replies = [];
+        const inboxWork = await inboxSoon(needAt(), 1_500).then((x) => (x ? memberInbox(x.rows) : null));
         const autoApproved = owner ? await autoApprovedSince(db, new Date(Date.now() - 86_400_000)).catch(() => []) : [];
-        json(res, 200, { piles, order: pilesFor(owner), ...(owner ? { autoApprove: auto.map((a) => ({ ...a, banner: bannerText(a) })), autoApproved } : {}) });
+        json(res, 200, { piles, order: pilesFor(owner).filter((x) => keepReplies || x !== 'Replies'), inbox: inboxWork ? { ...inboxWork, cards: replyCards } : { waiting: replyCards, followups: 0, oldest: '', cards: replyCards }, ...(owner ? { autoApprove: auto.map((a) => ({ ...a, banner: bannerText(a) })), autoApproved } : {}) });
         return true;
       }
       // Request changes (round 6): Alex's notes go back to the agent that made the card (decisionFeedback.ts).
@@ -912,7 +946,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       // Inbox (Step 3): every reply thread; Send / Send edited / Skip press the same buttons as the Decisions reply card.
       if (p === '/hq/api/inbox' && req.method === 'GET') {
         const sp = url.searchParams;
-        json(res, 200, await listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined, nodraft: sp.get('nodraft') === '1' }, db));
+        const [list, lastManualSend] = await Promise.all([listInbox(needAt(), { tab: sp.get('tab') ?? undefined, client: sp.get('client') ?? undefined, page: Number(sp.get('page')) || 1, q: sp.get('q') ?? undefined, refresh: sp.get('refresh') === '1', when: sp.get('when') ?? undefined, nodraft: sp.get('nodraft') === '1' }, db), lastOutsideSend(db)]);
+        json(res, 200, { ...list, lastManualSend });
+        return true;
+      }
+      // What a member can act on per client (2026-12-01, Josh's view of Clients): replies waiting, oldest wait, follow-ups due.
+      if (p === '/hq/api/inbox/by-client' && req.method === 'GET') {
+        const src = await cachedInbox(needAt(), url.searchParams.get('refresh') === '1');
+        json(res, 200, { clients: inboxByClient(await withEchoNotes(db, src.rows)), readAt: src.readAt });
         return true;
       }
       // Inbox → Stats (Alex 2026-11-30): reply numbers for 7 / 30 / 90 days, all clients or one. Read only; owner and members.
@@ -939,7 +980,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       }
       // Inbox redevelopment (2026-11-28): the VA queue, one conversation at a time, biggest first. Read only.
       if (p === '/hq/api/inbox/queue' && req.method === 'GET') {
-        json(res, 200, await inboxQueue(needAt(), db, { client: url.searchParams.get('client') ?? undefined, refresh: url.searchParams.get('refresh') === '1' }));
+        const [queue, lastManualSend] = await Promise.all([inboxQueue(needAt(), db, { client: url.searchParams.get('client') ?? undefined, refresh: url.searchParams.get('refresh') === '1' }), lastOutsideSend(db)]);
+        json(res, 200, { ...queue, lastManualSend });
         return true;
       }
       // Inbox round (2026-11-28): old drafts with a booking link (read only) + "Have Echo redo it", and Echo live.
@@ -969,14 +1011,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         // Echo's run log and failed tries on this reply ("Echo couldn't draft: …").
         [t.row] = await withEchoNotes(db, [t.row]);
         // Inbox redevelopment: who sent what, every draft version, the approval trail, the settings that applied.
-        const extra = await threadExtras({ at: needAt(), db, cfg }, t, user);
-        json(res, 200, { ...t, ...extra });
+        const [extra, copies] = await Promise.all([threadExtras({ at: needAt(), db, cfg }, t, user), defaultCopies(needAt(), t.row.wsRec, t.row.intent)]);
+        json(res, 200, { ...t, ...extra, copies });
         return true;
       }
       if (m && req.method === 'POST') {
         const b = await readJson(req, 50_000);
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
-        const r = await actOnThread(needAt(), m[1], b.verdict, user.name, owner, typeof b.text === 'string' ? b.text : undefined);
+        const r = await actOnThread(needAt(), m[1], b.verdict, user.name, owner, typeof b.text === 'string' ? b.text : undefined, { cc: b.cc, bcc: b.bcc });
         // Who pressed what goes in the draft history before the answer (the thread page reads it next).
         if (!r.error) await recordDraftEvent(db, { rec: m[1], kind: b.verdict === 'reject' ? 'skipped' : r.result === 'Approved (edited)' ? 'edit_sent' : 'sent', by: user.name, role: user.role, text: r.sent ?? '' });
         // Echo learns from the edit (round 9): its draft as it stood → what went out, for this client's next drafts.
@@ -1617,9 +1659,11 @@ function reportOut(r: any, full = false) {
   };
 }
 
+/** A member's reports (Josh 2026-12-01): replies only (Echo's), never agent runs, campaigns or inbox health. */
+const MEMBER_REPORT_AGENTS = ['Echo'];
 async function reports(db: Db, owner: boolean, agent: AgentName | null, limit: number) {
   const r = await db.query(`SELECT id, agent, kind, title, summary, link, urgent, dry_run, created_at, data FROM hq_reports
-    WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR NOT (agent = ANY($4))) ORDER BY id DESC LIMIT $3`, [agent, owner, limit, OWNER_ONLY]);
+    WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR (NOT (agent = ANY($4)) AND agent = ANY($5))) ORDER BY id DESC LIMIT $3`, [agent, owner, limit, OWNER_ONLY, MEMBER_REPORT_AGENTS]);
   return r.rows.map((x) => reportOut(x));
 }
 

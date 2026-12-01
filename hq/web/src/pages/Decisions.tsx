@@ -43,7 +43,7 @@ function changesExample(agent?: string): string {
 }
 
 export default function Decisions({ user: _user, pile, client }: { user: User; pile?: string; client?: string }) {
-  const [data, setData] = useState<{ piles: Record<string, Decision[]>; order: Pile[]; autoApprove?: AutoApproveState[]; autoApproved?: AutoApprovedCard[] } | null>(null);
+  const [data, setData] = useState<{ piles: Record<string, Decision[]>; order: Pile[]; autoApprove?: AutoApproveState[]; autoApproved?: AutoApprovedCard[]; inbox?: { waiting: number; followups: number; oldest: string } } | null>(null);
   const [error, setError] = useState('');
   // handled = decided in this deck (for the progress bar); later = put off, in the order they went to the back.
   const [handled, setHandled] = useState<string[]>([]);
@@ -53,7 +53,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const [stats, setStats] = useState({ approved: 0, rejected: 0, skipped: 0, changes: 0 });
   const [clients, setClients] = useState<ClientOption[]>([]);
   const [pick, setPick] = useState(() => rememberedClient('decisions', client));
-  const load = useCallback(() => { setError(''); api<{ piles: Record<string, Decision[]>; order: Pile[]; autoApprove?: AutoApproveState[]; autoApproved?: AutoApprovedCard[] }>('/decisions').then((x) => { setData(x); setDecided([]); }).catch((e) => setError(e.message)); }, []);
+  const load = useCallback(() => { setError(''); api<{ piles: Record<string, Decision[]>; order: Pile[]; autoApprove?: AutoApproveState[]; autoApproved?: AutoApprovedCard[]; inbox?: { waiting: number; followups: number; oldest: string } }>('/decisions').then((x) => { setData(x); setDecided([]); }).catch((e) => setError(e.message)); }, []);
   useEffect(load, [load]);
   useEffect(() => { setHandled([]); setLater([]); setCursor(0); setStats({ approved: 0, rejected: 0, skipped: 0, changes: 0 }); }, [pile, client]);
   // The client dropdown: active clients only (the Clients API answers active ones).
@@ -95,6 +95,14 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
         <PageTitle title="Decisions" kicker={shown.length ? `${shown.length} waiting on you` : 'Nothing waiting'}
           right={shown.length > 0 && <Button tone="accent" icon="play" onClick={() => go(`decisions/all${pick ? `/${pick}` : ''}`)}>Go through all {shown.length}</Button>} />
         <AutoApproveBanner on={data.autoApprove ?? []} />
+        {/* Replies are answered in the Inbox, not here (Alex 2026-12-01: reply cards in Decisions were redundant). */}
+        {data.inbox && data.inbox.waiting + data.inbox.followups > 0 && (
+          <Card onClick={() => go('inbox')} label="Open Inbox" className="mb-4 flex items-center gap-3 px-4 py-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink"><Icon name="inbox" size={19} /></span>
+            <span className="min-w-0 flex-1 text-[15px] font-semibold text-fg" data-testid="inbox-line">{data.inbox.waiting + data.inbox.followups} {data.inbox.waiting + data.inbox.followups === 1 ? 'reply' : 'replies'} waiting in the Inbox</span>
+            <span className="shrink-0 text-sm font-medium text-accent-ink">Open Inbox</span><Icon name="chevronRight" size={18} className="text-faint" />
+          </Card>
+        )}
         {clients.length > 0 && <div className="mb-4">{picker(setPick, pick)}</div>}
         {focus === null && <Card className="mb-4"><p className="text-sm text-muted">That decision is not waiting any more: it was decided or removed.</p></Card>}
         {!shown.length && <Card className="mb-6"><Empty icon="check" tone="good" title="All clear" sub={pick ? 'No decisions waiting for this client.' : 'No decisions waiting on you. New cards land here when an agent needs your OK.'} /></Card>}

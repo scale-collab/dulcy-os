@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { VersionBar } from './version';
 import { createPortal } from 'react-dom';
 import { api, ApiError, setViewAsMember, switchViewAsMember, viewingAsMember, viewingAsWho, type PortalMe, type User } from './api';
 import { cx, go, Icon, IconButton, Loading, Logo, setCount, Toaster, useCounts, useRoute, useTheme, type ThemeMode } from './ui';
@@ -131,6 +132,8 @@ export default function App() {
       {/* Phone pass (2026-11-28): Sales and Finances are not in the bottom bar, so nothing is highlighted there (it used to light up Clients). */}
       <TabBar active={active} />
       <Toaster />
+      {/* A new deploy while this page is open: "New version: tap to refresh" (Josh 2026-12-01). */}
+      <VersionBar />
       {/* The voice call screen (one per tab): outside the pages, so loading or leaving a page never ends a call. */}
       <VoiceHost />
     </div>

@@ -71,7 +71,7 @@ function Quadrant({ box, tasks, onDone }: { box: (typeof BOXES)[number]; tasks: 
       </ul>
       {!tasks.length && <div className="px-4 pb-4 text-sm text-muted">Nothing here.</div>}
       {tasks.length > cap && !all && <button onClick={() => setAll(true)} className="flex min-h-11 w-full items-center justify-center gap-1 border-t border-line text-sm font-medium text-accent-ink hover:bg-hover">Show {Math.min(30, tasks.length) - cap} more<Icon name="chevronDown" size={15} /></button>}
-      {all && tasks.length > 30 && <div className="border-t border-line px-4 py-2.5 text-xs text-muted">+{tasks.length - 30} more in Airtable</div>}
+      {all && tasks.length > 30 && <div className="border-t border-line px-4 py-2.5 text-xs text-muted">+{tasks.length - 30} more</div>}
     </section>
   );
 }
