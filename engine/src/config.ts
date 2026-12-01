@@ -581,6 +581,18 @@ export interface Config {
   payrollFirstDate?: string;
   payrollEveryDays: number;
   payrollOn: boolean;
+  /**
+   * Pay-per-qualified-call billing (Ledger, Alex 2026-12-01; replaces the unfinished n8n DulcyPPCInvoice01). PPC_BILLING=on:
+   * Ledger makes each pay-per-call client's Xero DRAFT invoice + one card on its billing day, and `ppc-billing --yes` works.
+   * Off (default): only the dry run. Sending / charging on ✅ is a separate switch: ledger.ppc_send in LIVE_STAGES.
+   */
+  ppcBillingOn: boolean;
+  /** Xero sales account code for the call lines (PPC_XERO_ACCOUNT_CODE); empty = the client's last invoice's code. */
+  ppcXeroAccountCode: string;
+  /** Xero account code Commas payments are recorded to (PPC_COMMAS_ACCOUNT_CODE); empty = the Commas / Fanbasis account by name. */
+  ppcCommasAccountCode: string;
+  /** At most this many Cole recording reviews per client per run (PPC_MAX_REVIEWS, default 10). */
+  ppcMaxReviews: number;
 }
 
 /** ENGINE_COMMIT → a lowercase 40-character sha, or '' (unknown: anything else). */
@@ -666,8 +678,9 @@ export function loadConfig(env = process.env): Config {
     xeroClientId: env.XERO_CLIENT_ID || undefined,
     xeroClientSecret: env.XERO_CLIENT_SECRET || undefined,
     xeroRedirectUri: env.XERO_REDIRECT_URI || 'http://localhost:8765/callback',
-    // New Xero apps (after 2026-03-02) only take granular scopes. Writes: bank transactions/transfers, payments, contacts (Alex 2026-11-25: Ledger prepares reconciliation; never deletes).
-    xeroScopes: env.XERO_SCOPES || 'offline_access accounting.invoices.read accounting.banktransactions accounting.payments accounting.contacts accounting.reports.banksummary.read accounting.reports.profitandloss.read accounting.reports.aged.read accounting.settings.read',
+    // New Xero apps (after 2026-03-02) only take granular scopes. Writes: bank transactions/transfers, payments, contacts (Alex 2026-11-25: Ledger prepares reconciliation; never deletes);
+    // invoices (2026-12-01: pay-per-call billing makes DRAFT sales invoices and, on Alex's ✅ only, approves them). Needs one xero-connect again.
+    xeroScopes: env.XERO_SCOPES || 'offline_access accounting.invoices accounting.banktransactions accounting.payments accounting.contacts accounting.reports.banksummary.read accounting.reports.profitandloss.read accounting.reports.aged.read accounting.settings.read',
     xeroTenantName: env.XERO_TENANT_NAME || 'Dulcy Media',
     xeroLoginUrl: env.XERO_LOGIN_URL || 'https://login.xero.com/identity/connect/authorize',
     xeroIdentityUrl: env.XERO_IDENTITY_URL || 'https://identity.xero.com',
@@ -897,6 +910,10 @@ export function loadConfig(env = process.env): Config {
     payrollFirstDate: /^\d{4}-\d{2}-\d{2}$/.test((env.PAYROLL_FIRST_DATE ?? '').trim()) ? (env.PAYROLL_FIRST_DATE ?? '').trim() : undefined,
     payrollEveryDays: Math.max(1, Math.round(num('PAYROLL_EVERY_DAYS', 14, env))),
     payrollOn: (env.PAYROLL || 'on').trim().toLowerCase() !== 'off',
+    ppcBillingOn: (env.PPC_BILLING || 'off').trim().toLowerCase() === 'on',
+    ppcXeroAccountCode: (env.PPC_XERO_ACCOUNT_CODE || '').trim(),
+    ppcCommasAccountCode: (env.PPC_COMMAS_ACCOUNT_CODE || '').trim(),
+    ppcMaxReviews: Math.max(0, Math.round(num('PPC_MAX_REVIEWS', 10, env))),
   };
 }
 
