@@ -107,7 +107,7 @@ export function askEvent(a: AskFacts): PushEvent {
 // and build → Launch ready → Live (6). Pause, Update senders and Top up are not stages: "Done: Pause".
 /** The Lead List Stage each step leaves the list in (airtable/bridge.ts STAGE_AFTER, plus the steps that write the stage themselves or leave it as it is). */
 export const LIST_STAGE_AFTER: Record<string, (typeof LIST_ORDER)[number]> = {
-  'leadlist.restart': 'Source & ICP', 'leadlist.filters': 'Targeting', 'leadlist.sample': 'Searching',
+  'leadlist.restart': 'Source & ICP', 'leadlist.restartcontacts': 'Source Imported', 'leadlist.filters': 'Targeting', 'leadlist.sample': 'Searching',
   'leadlist.expand': 'Source Imported', 'leadlist.refit': 'Source Imported', 'leadlist.deepreview': 'Source Imported',
   'leadlist.contacts': 'Contacts Ready', 'leadlist.deepcontacts': 'Contacts Ready',
   'leadlist.verify': 'Verification', 'leadlist.enrichprompt': 'Verification',
@@ -146,7 +146,7 @@ export function stepOf(j: StepFacts): StepDone | null {
       switch (j.kind) {
         case 'leadlist.restart': case 'leadlist.filters': return { text: 'Company sample' };
         case 'leadlist.sample': return { text: 'Approve the company sample', alex: true };
-        case 'leadlist.expand': case 'leadlist.refit': case 'leadlist.deepreview': return { text: 'Find contacts' };
+        case 'leadlist.expand': case 'leadlist.refit': case 'leadlist.deepreview': case 'leadlist.restartcontacts': return { text: 'Find contacts' };
         case 'leadlist.contacts': return j.sample ? { text: 'Approve the contact sample', alex: true } : { text: 'Verify' };
         case 'leadlist.deepcontacts': return { text: 'Verify' };
         case 'leadlist.verify': return { text: 'Enrichment (or skip it)' };

@@ -80,6 +80,77 @@ export const restartStage: Stage = async (ctx) => {
   };
 };
 
+// leadlist.restartcontacts ("Restart Contacts", HQ task #372): start ONLY the contacts over. The
+// companies, their deep reviews, the list profile and the company approval stay as they are. The
+// contact rows (contacts, searched domains, persona reviews, contact profile) are backed up under
+// "<listId>~backup~<job>" and removed, so the next Find Contacts searches every company again
+// (it skips domains already in lead_contact_domains). Contact, verify, final and QA fields on the
+// record are reset and the stage goes back to Source Imported. Paid-result caches are kept.
+export const CONTACT_TABLES = ['lead_contacts', 'lead_contact_domains', 'lead_contact_reviews', 'lead_contact_profiles'] as const;
+
+/** Company-side fields a contact restart must leave alone (taken out of RESTART_FIELDS). */
+const COMPANY_FIELDS = new Set([
+  'fldqGx4RU4zDYxitK', // Company Sample Approved
+  'fldRLtvugIxH9qun1', 'fldAWCY4Tl9jpQtYc', 'fldqaiJodYBS3GpRu', 'fldDD7HGFq0j3Iwfp', 'fldY1i1787UwZFOr6', 'fld6BhZSLdGOkCJCZ', // company counts, rate, status, summary
+  'fldiedxTwtn6TikJi', 'fldmyD4PJ9mXdCJZ8', 'fld0KlQqxFEG6wgfU', // company sample size, needs-review count, deep review results link
+  'fld8nrebRFL0O8kgj', 'fldaUFUWOLtKIovQE', // stage (set below) and Processing Progress (left as it is)
+]);
+
+/** Lead Lists fields reset by a contact restart: the contact, verify, final and QA part of RESTART_FIELDS. */
+export const RESTART_CONTACT_FIELDS: Record<string, unknown> = {
+  ...Object.fromEntries(Object.entries(RESTART_FIELDS).filter(([k]) => !COMPANY_FIELDS.has(k))),
+  fld8nrebRFL0O8kgj: 'Source Imported', // Lead List Stage: next step is Find Contacts
+};
+
+export const restartContactsStage: Stage = async (ctx) => {
+  const listId = ctx.job.record_id;
+  if (!listId) throw new PermanentError('restart contacts needs a lead list record');
+  const counts = await ctx.step('count', async () => {
+    const out: Record<string, number> = {};
+    for (const t of ['lead_companies', ...CONTACT_TABLES]) out[t] = Number((await ctx.db.query(`SELECT COUNT(*)::int AS n FROM ${t} WHERE list_id=$1`, [listId])).rows[0].n);
+    return out;
+  });
+  if (!counts.lead_companies) throw new PermanentError('this list has no companies: nothing to restart contacts for (use Restart Companies or run the company sample)');
+  const backupId = `${listId}~backup~${ctx.job.id}`;
+  if (ctx.dryRun) return { dryRun: true, wouldBackUp: counts, backupId, message: `dry run: would back up and clear ${counts.lead_contacts} contacts and ${counts.lead_contact_domains} searched companies; ${counts.lead_companies} companies kept` };
+
+  // Backup and clear in ONE transaction: a crash leaves either the old contacts or a full backup.
+  await ctx.step('backup-and-clear', async () => {
+    const c = await ctx.db.connect();
+    try {
+      await c.query('BEGIN');
+      for (const t of CONTACT_TABLES) {
+        // Column-agnostic copy: the same row with list_id replaced.
+        await c.query(`INSERT INTO ${t} SELECT (jsonb_populate_record(NULL::${t}, to_jsonb(x) || jsonb_build_object('list_id', $2::text))).* FROM ${t} x WHERE x.list_id=$1 ON CONFLICT DO NOTHING`, [listId, backupId]);
+        await c.query(`DELETE FROM ${t} WHERE list_id=$1`, [listId]);
+      }
+      await c.query(`UPDATE lead_list_sheets SET mirrored_batches='{}' WHERE list_id=$1 AND kind='contacts'`, [listId]);
+      await c.query('COMMIT');
+    } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+    return { backupId };
+  });
+
+  // Same sheet, empty contact tabs (headers kept); the companies tab is not touched.
+  const sheet = await ctx.step('clear-sheet', async () => {
+    const s = (await ctx.db.query(`SELECT sheet_id FROM lead_list_sheets WHERE list_id=$1 AND kind IN ('contacts','companies') ORDER BY kind='contacts' DESC LIMIT 1`, [listId])).rows[0];
+    if (!s) return { cleared: [] as string[] };
+    const sheets = createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl });
+    const cleared: string[] = [];
+    for (const [tab, header] of SHEET_TABS) {
+      try { await sheets.clearTab(s.sheet_id, tab); } catch { continue; } // tab not made yet
+      if (header) await sheets.writeRows(s.sheet_id, tab, 1, [header]);
+      cleared.push(tab);
+    }
+    return { cleared };
+  });
+
+  return {
+    dryRun: false, backupId, backedUp: counts, sheetTabsCleared: sheet.cleared,
+    airtableFields: RESTART_CONTACT_FIELDS,
+    message: `contacts restarted: ${counts.lead_contacts} contacts and ${counts.lead_contact_domains} searched companies backed up (${backupId}) and cleared; ${counts.lead_companies} companies and the company approval kept; contact, verify and QA results reset. Next: Find Contacts (every company is searched again).`,
+  };
+};
+
 interface SkipInput { finalDirect?: number; finalGeneric?: number }
 
 export const skipEnrichStage: Stage = async (ctx) => {
