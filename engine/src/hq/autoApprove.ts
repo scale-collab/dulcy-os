@@ -45,6 +45,8 @@ export const HOLD_ACTIONS: Record<string, string> = {
   'Approve Onboarding Purchase': 'it buys domains and inboxes',
   'Pay': 'it pays money out',
   'Buy': 'it buys something',
+  'Send PPC Invoice': 'it bills a client (invoice approved and sent)',
+  'Mark PPC Invoice Paid': 'it records a client payment and sends the invoice',
 };
 /** The card's own words (title + proposed fix) that mean a purchase, a payment or deleting. */
 const WORDS: [RegExp, string][] = [

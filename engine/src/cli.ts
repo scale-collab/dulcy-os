@@ -62,6 +62,10 @@
 //   ledger-prep [--live]
 //       Reconciliation prep from Mercury into Xero. Without --live it only shows what it would create
 //       (nothing is written). --live creates the entries (only when ledger.prep is in LIVE_STAGES).
+//   ppc-billing [--client <name>] [--period YYYY-MM | --week YYYY-MM-DD] [--yes] [--redo] | ppc-billing --send <run id>
+//       Ledger's pay-per-qualified-call billing (2026-12-01; only clients whose current agreement is Pay Per Qualified Call).
+//       Without --yes: prints each client's calls, what is not billed and why, and the total (nothing written). --yes (needs
+//       PPC_BILLING=on): Xero DRAFT + one card. --redo: replace an unsent run of that period. --send: run the ✅ step again.
 //   ledger-ask "<question>"
 //       Print the yes/no Ledger would give, e.g. ledger-ask "Should I buy Clay $349/mo?" (posts nothing).
 //   atlas-health [--post]
@@ -486,6 +490,46 @@ async function main() {
         const r = await x.xeroFinishLogin(db, cfg, args.join(' '));
         console.log(`Connected to Xero: ${r.tenant}${r.others.length ? ` (also allowed, not used: ${r.others.join(', ')})` : ''}. Ledger can read the books now.`);
       }
+    } else if (cmd === 'ppc-billing') {
+      // Ledger's pay-per-qualified-call billing (Alex 2026-12-01). Dry run by default; --yes = Xero DRAFT + one card.
+      const P = await import('./agents/ppcBilling.js');
+      const { clientFileFor } = await import('./agents/knowledge.js');
+      const flag = (n: string) => { const i = args.indexOf(n); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : undefined; };
+      const d = await P.realDeps(db, cfg);
+      const sendRun = flag('--send');
+      if (sendRun) {
+        const def = STAGES['ledger.ppc_send'];
+        const live = !(cfg.dryRun && !cfg.liveStages.includes('ledger.ppc_send'));
+        const r = await enqueue(db, { kind: 'ledger.ppc_send', recordId: `ppc-run-${sendRun}`, input: { runId: Number(sendRun), by: 'Alex (CLI)' }, dryRun: !live, maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
+        console.log(`Job ${r.job.id}: ${live ? 'sending' : 'dry run (ledger.ppc_send is not in LIVE_STAGES)'} for billing run #${sendRun}…`);
+        for (let t = 0; t < 150; t++) {
+          const j = (await db.query(`SELECT status, result, error FROM jobs WHERE id=$1`, [r.job.id])).rows[0];
+          if (['succeeded', 'failed', 'needs_review'].includes(j?.status)) { console.log(j.status === 'succeeded' ? j.result?.message : `${j.status}: ${j.error}`); break; }
+          await new Promise((ok) => setTimeout(ok, 2_000));
+        }
+      } else {
+        const yes = args.includes('--yes'); const redo = args.includes('--redo');
+        const want = (flag('--client') ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        await P.syncRejected(db, d.at).catch(() => 0);
+        const all = await P.readClients(d.at);
+        const names = (c: (typeof all)[number]) => [c.name, c.brand, c.wsId !== null ? clientFileFor(cfg.knowledgeDir, c.wsId)?.name ?? '' : ''].map((x) => x.toLowerCase().replace(/[^a-z0-9]/g, ''));
+        const chosen = want ? all.filter((c) => names(c).some((x) => x && x.includes(want))) : all;
+        if (!chosen.length) console.log(want ? `No client matches "${flag('--client')}".` : 'No clients with billing terms.');
+        for (const c of chosen) {
+          const e = P.engagementOf(c);
+          if (e.kind !== 'ppc') { console.log(`${c.name}: skipped: ${e.why}.`); continue; }
+          const cad = P.cadenceOf(c);
+          const p = flag('--period') || flag('--week') ? P.namedPeriod(cad.cadence, { period: flag('--period'), week: flag('--week') }) : (P.lastClosed(cad.cadence, new Date(), c) ?? { error: cad.source });
+          if ('error' in p) { console.log(`${c.name}: ${p.error}. Nothing done.`); continue; }
+          const plan = await P.planRun(d, c, p);
+          console.log(`\n${P.dryRunText(plan.view)}\n`);
+          if (!yes) { console.log('(Dry run: nothing drafted, nothing posted. Add --yes to make the Xero draft and the card.)'); continue; }
+          if (!cfg.ppcBillingOn) { console.log('PPC_BILLING is off: nothing drafted. Set PPC_BILLING=on in .env and deploy, then run this again with --yes.'); continue; }
+          if (redo) { const note = await P.setAsideForRedo(db, d.at, c.rec, p); if (note) console.log(`Redo: ${note}.`); }
+          const r = await P.makeRun(d, plan);
+          console.log(r.message);
+        }
+      }
     } else if (cmd === 'ledger-prep') {
       const def = STAGES['ledger.prep'];
       const liveRun = args.includes('--live') && !(cfg.dryRun && !cfg.liveStages.includes('ledger.prep'));
@@ -766,7 +810,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume <id>, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
+      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume <id>, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, ppc-billing, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();
