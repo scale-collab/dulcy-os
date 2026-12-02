@@ -10,6 +10,7 @@ import { api, type ChatFile, type ChatMessage, type ChatSuggestions, type ChatTh
 // Chat files (Alex 2026-11-29): 📎 / paste / drop to attach (owner only); files on messages with Open + Download.
 import { AttachmentChips, CHAT_FILE_ACCEPT, MessageFiles, useAttachments } from './chatFiles';
 import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, timeAgo, useCounts, useRoute } from '../ui';
+import { useKeyboardDock } from '../keyboardDock';
 import { afterReply, parseChatHash, pendingFor, threadOfHash, typingIn, type ChatView, type PendingAsk } from './chatState';
 import { TalkButton } from './VoiceMode';
 import { DictateButton } from './dictate';
@@ -68,6 +69,8 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const input = useRef<HTMLTextAreaElement>(null);
   const viewRef = useRef<ChatView | null>(null);
   const pendingsRef = useRef<PendingAsk[]>([]);
+  // Phone: the reply box stays on top of the keyboard while typing (Alex 2026-12-02).
+  const composerRef = useRef<HTMLFormElement>(null);
   pendingsRef.current = pendings;
   viewRef.current = view;
   const threadRef = useRef<ChatThreadFull | null>(null);
@@ -212,6 +215,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const mine = threads.filter((t) => t.askedBy === 'user' && t.mine !== false);
   const adaAsks = threads.filter((t) => t.askedBy !== 'user');
   const readOnly = !!thread && (thread.askedBy !== 'user' || thread.mine === false);
+  useKeyboardDock(composerRef, !readOnly && !!view);
   const shownAgent = readOnly ? thread!.agent : name;
   const empty = !thread?.messages.length && !typing;
   const current = view?.threadId ? mine.find((t) => t.id === view.threadId) ?? null : null;
@@ -383,7 +387,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
         {stick.unseen && (readOnly || !view) && <NewMessagesButton onClick={() => stick.toBottom(true)} className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 md:bottom-8" />}
 
         {!readOnly && view && (
-          <form onSubmit={send} data-testid="chat-composer" className="vv-shift vv-kb sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
+          <form ref={composerRef} onSubmit={send} data-testid="chat-composer" className="vv-shift vv-kb sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
             {stick.unseen && <NewMessagesButton onClick={() => stick.toBottom(true)} className="absolute bottom-full left-1/2 -translate-x-1/2" />}
             <div className={cx('rounded-2xl border border-line-strong bg-surface p-1.5 shadow-pop transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft', owner ? 'pl-1.5' : 'pl-4', dragging && 'border-accent ring-4 ring-accent-soft')}>
               {owner && <AttachmentChips items={att.items} onRemove={att.remove} />}
