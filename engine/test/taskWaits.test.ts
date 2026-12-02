@@ -127,6 +127,23 @@ test('The generic worker works a task AS that agent, with its skill file and the
 });
 
 // ---------- the sync on a database ----------
+test('a routine task (not Fix-it) waiting on you follows the card in its note: Done → done, Failed → back to the agent', { skip }, async () => {
+  tables[DECISIONS] = {
+    recDONEAAAAAAAAAA: { [DF.status]: 'Done', [DF.action]: 'Apply Riley Fix', [DF.result]: 'Approved: built' },
+    recFAILAAAAAAAAAA: { [DF.status]: 'Failed', [DF.action]: 'Apply Riley Fix', [DF.result]: 'Failed: n8n fix not applied' },
+  };
+  const mk = async (key: string, title: string, note: string) => {
+    await upsertAgentTask(db, { agent: 'Riley', key, title, status: 'waiting_alex', note });
+    return Number((await db.query(`SELECT id FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0].id);
+  };
+  const done = await mk('routine:restart-contacts', 'Repair contact sample restart', 'Built Restart Contacts, tests 39/39. Decision recDONEAAAAAAAAAA');
+  const failed = await mk('routine:mjj-sync', 'Repair mailbox sync/counts', '1-line patch ready. Decision recFAILAAAAAAAAAA');
+  await syncTaskWaits({ db, cfg: cfg(), at, apply: true, now: new Date(clock) });
+  await settleFires();
+  assert.equal((await task(done)).status, 'done');
+  assert.deepEqual([(await task(failed)).status, (await task(failed)).waiting_label], ['open', 'Waiting on Riley']);
+});
+
 test("Alex's Riley list: nothing says Waiting on you without a card; dry run changes nothing; apply moves each the right way, one card, deduped", { skip }, async () => {
   tables[DECISIONS] = {
     receSVV2c2EwelouH: { [DF.status]: 'Done', [DF.action]: 'None', [DF.decidedBy]: 'Alex' },

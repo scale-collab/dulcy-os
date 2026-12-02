@@ -848,7 +848,7 @@ export interface PhonePreviewR {
 }
 export interface PressR2 { ok: true; message: string; dryRun?: boolean; planId?: number }
 /** Round 4: the Airtable Campaign Center's sender states (Available · Sending · Releasing Soon · Reserved Next · Disconnected · Warming). */
-export type BucketR2 = 'available' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';
+export type BucketR2 = 'available' | 'resting' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';
 export interface PlacementR4 { text: string; why: string; /** Round 9: the test date ("11/27") and whether it is not from the newest weekly run. */ tested?: string; stale?: boolean }
 export interface AccountLineR2 {
   id: string; email: string; bucket: BucketR2; warming: boolean; status: InboxHealthB3; dailyLimit: number | null; warmupLimit: number | null; warmup: number | null; score: number | null; scoreAt: string; placement: PlacementR4;

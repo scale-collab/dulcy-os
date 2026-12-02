@@ -11,9 +11,9 @@ import { num } from './shared';
 
 /** Airtable's chip colors: emerald, amber, blue, purple, red, orange. */
 const TONE: Record<BucketR2, string> = {
-  available: 'text-good', sending: 'text-warn', releasing: 'text-info', reserved: 'text-accent-ink', disconnected: 'text-bad', warming: 'text-warn',
+  available: 'text-good', resting: 'text-faint', sending: 'text-warn', releasing: 'text-info', reserved: 'text-accent-ink', disconnected: 'text-bad', warming: 'text-warn',
 };
-const ORDER: BucketR2[] = ['available', 'sending', 'releasing', 'reserved', 'disconnected', 'warming'];
+const ORDER: BucketR2[] = ['available', 'resting', 'sending', 'releasing', 'reserved', 'disconnected', 'warming'];
 
 export function SendingBox({ client, refresh, onPick }: { client: string; refresh: number; onPick: (key: string) => void }) {
   const [d, setD] = useState<SendingBoxR2 | null>(null);
@@ -39,7 +39,7 @@ export function SendingBox({ client, refresh, onPick }: { client: string; refres
         <button onClick={() => toggle('all')} className="min-h-8 text-sm font-semibold text-accent-ink hover:underline">{open === 'all' ? 'Hide inboxes' : `Show all ${d.total}`}</button>
       </div>
       {d.alert && <div role="status" className="mx-4 mt-2 flex items-start gap-2 rounded-xl bg-warn-soft px-3 py-2 text-sm font-medium text-warn sm:mx-5"><Icon name="alert" size={16} className="mt-0.5 shrink-0" />{d.alert}</div>}
-      <div className="mt-2 grid grid-cols-3 border-y border-line sm:grid-cols-7">
+      <div className="mt-2 grid grid-cols-3 border-y border-line sm:grid-cols-8">
         {ORDER.map((k) => <Tile key={k} label={label(k)} n={d.counts[k]} tone={TONE[k]} active={open === k} onClick={() => toggle(k)} help={help(k)} />)}
         <Tile label="Total senders" n={d.total} active={open === 'all'} onClick={() => toggle('all')} help="Every unique sender account of these clients. Warming overlaps the others, so the counts can add up to more." />
       </div>
