@@ -10,6 +10,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import { SETTINGS, val } from '../agents/emailsFields.js';
 import { autoSendDecision, extraTypeOn, parseSettings, typeAllowed } from '../agents/settings.js';
 import { allSteps } from '../agents/followupPlan.js';
+import { isLater, laterChoice } from '../agents/laterFollowup.js';
 import { loadOnboardingKnowledge } from '../agents/onboardingKnowledge.js';
 import { groupWorkspaces } from './clients.js';
 import { WORKSPACES, type Note } from './inbox.js';
@@ -184,11 +185,11 @@ export function categoriesOf(f: Record<string, unknown>): Record<string, Categor
   const s = echoSettingsOf(f);
   const out: Record<string, Category> = {};
   for (const t of REPLY_TYPES) {
-    // Out of office / check back later are never answered now (a follow-up is scheduled, 2026-12-01) and delegated replies
-    // have their own ON/OFF: the saved choice is still shown as it is, so a save of other types never changes these.
-    const on = t === 'Not Interested' || t === 'Out of Office' ? extraTypeOn(s, t)
-      : t === 'Check Back Later' ? s.routes[t] !== 'Do Not Reply' && (!s.replyTypes.length || s.replyTypes.includes(t))
-        : typeAllowed({ ...s, delegated: { ...s.delegated, enabled: true } }, t);
+    // Out of office / check back later are never answered; the choice is for the ONE later message (Alex 2026-12-02):
+    // read with the engine's own laterChoice (Skip = "Do Not Reply" group, else Auto-send / Draft, Draft by default).
+    if (isLater(t)) { out[t] = laterChoice(s, t); continue; }
+    // Delegated replies have their own ON/OFF: the saved choice is still shown as it is, so a save of other types never changes it.
+    const on = t === 'Not Interested' ? extraTypeOn(s, t) : typeAllowed({ ...s, delegated: { ...s.delegated, enabled: true } }, t);
     if (!on) { out[t] = 'skip'; continue; }
     // Would a sure, clean draft of this type go out by itself (engine switch on, no earlier auto replies)?
     out[t] = autoSendDecision(s, { action: 'reply', intent: t, confidence: 100, draft: 'ok' }, 0, true).auto ? 'auto' : 'draft';

@@ -26,6 +26,9 @@ import { formatMeetingTime } from '../src/hq/replierMore.js';
 import { stopEntries, sheetOf } from '../src/agents/stopList.js';
 import { wantsSameDay, sameDayToClient } from '../src/agents/sameDayAlert.js';
 import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
+import { laterChoice, laterSendDecision } from '../src/agents/laterFollowup.js';
+import { parseSettings } from '../src/agents/settings.js';
+import { categoriesOf, categoryWrite } from '../src/hq/replier.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -350,4 +353,98 @@ test('5c: not interested follows the replier "Not interested" switch', { skip },
   await run('sean.draft', {});
   assert.equal(tables[EMAILS][ROW][RA.state], 'Needs Approval');
   assert.match(String(tables[EMAILS][ROW][RA.draft]), /what made it a no/);
+});
+
+// ---------- Follow-up later: Auto-send / Draft / Skip again (Alex 2026-12-02: "I'd rather it go back to auto-send, draft or skip") ----------
+/** The settings row fields HQ writes for a set of choices (categoryWrite: the old fields + Routing Settings JSON). */
+function laterRow(choice: 'auto' | 'draft' | 'skip', over: Record<string, unknown> = {}) {
+  const cats = { Interested: 'draft', 'Info Request': 'draft', 'Meeting Request': 'draft', 'Cost Objection': 'draft', 'Process Objection': 'draft', 'Not Interested': 'skip', 'Out of Office': choice, 'Check Back Later': choice, Referred: 'draft', 'Wrong Person': 'skip' } as const;
+  const w = categoryWrite(cats, '');
+  return { 'Workspace Record ID': WS, Enabled: true, 'Calendar Settings JSON': JSON.stringify(CUSTOM), 'Office Start': '09:00', 'Office End': '18:00',
+    'Enabled Reply Types': w.values.replyTypes, 'Always Require Human Review': w.values.alwaysReview, 'OOO Mode': w.values.oooMode, 'Routing Settings JSON': w.routing,
+    'Minimum Auto Confidence': 0.9, ...over };
+}
+
+test('Follow-up later choice: Draft by default; Skip and Auto-send read back as saved; auto only at or above the threshold', () => {
+  assert.equal(laterChoice(parseSettings(null), 'Out of Office'), 'draft', 'no settings row = Draft');
+  const plain = parseSettings({ 'Workspace Record ID': WS, Enabled: true });
+  assert.equal(laterChoice(plain, 'Out of Office'), 'draft', 'an existing client with nothing set stays Draft');
+  assert.equal(laterChoice(plain, 'Check Back Later'), 'draft');
+  assert.equal(laterChoice(parseSettings({ Enabled: true, 'Enabled Reply Types': ['Interested'] }), 'Out of Office'), 'draft', 'OOO not ticked as a reply type is still Draft (never answered anyway)');
+  assert.deepEqual([categoriesOf({})['Out of Office'], categoriesOf({})['Check Back Later']], ['draft', 'draft'], 'the HQ page shows Draft for an empty row');
+  for (const c of ['auto', 'draft', 'skip'] as const) {
+    const s = parseSettings(laterRow(c));
+    assert.equal(laterChoice(s, 'Out of Office'), c, `Out of Office ${c} round-trips through the stored settings`);
+    assert.equal(laterChoice(s, 'Check Back Later'), c, `Check Back Later ${c} round-trips`);
+  }
+  const auto = parseSettings(laterRow('auto'));
+  const d = (confidence: number) => ({ action: 'reply', confidence, draft: 'Hi Jane, welcome back.' });
+  assert.equal(laterSendDecision(auto, 'Out of Office', d(95), 0).auto, true);
+  assert.equal(laterSendDecision(auto, 'Out of Office', d(80), 0).auto, false, 'OOO Mode = Auto Send no longer skips the confidence check');
+  assert.match(laterSendDecision(auto, 'Check Back Later', d(80), 0).why, /confidence 80% is under the client's 90%/);
+  assert.equal(laterSendDecision(auto, 'Out of Office', d(95), 0, false).auto, false, 'engine auto-send switch off');
+  assert.equal(laterSendDecision(parseSettings(laterRow('draft')), 'Out of Office', d(100), 0).auto, false, 'Draft always waits for a person');
+  assert.equal(laterSendDecision(parseSettings(laterRow('skip')), 'Out of Office', d(100), 0).auto, false);
+});
+
+test('Follow-up later = Draft (default): armed, and on the day it waits for a person even when Echo is sure', { skip }, async () => {
+  tables[SETTINGS].recSetDulcy = laterRow('draft');
+  tables[EMAILS][ROW] = thread({ [RA.intent]: 'Out of Office', [EF.leadStatus]: 'Out Of Office', [EF.latestReply]: "I'm out of the office until January 5, 2027." });
+  await run('sean.draft', {});
+  const row = tables[EMAILS][ROW];
+  assert.equal(row[RA.state], 'Scheduled'); assert.equal(row[RA.followupType], 'Out of Office'); assert.equal(row[RA.draft], '', 'nothing right away');
+  row[RA.dueAt] = new Date(Date.now() - 60_000).toISOString();
+  claude.answer = () => reply('Hi Jane, welcome back. Still keen to see how it works?', { intent: 'Out of Office', confidence: 99 });
+  await run('sean.followup', {});
+  assert.equal(row[RA.state], 'Needs Approval');
+  assert.equal(row[RA.humanAction], 'None', 'Draft: waits for a person');
+  assert.equal(Object.keys(tables[DECISIONS]).length, 1, 'one card for a person');
+});
+
+test('Follow-up later = Skip: no later message is scheduled; one scheduled before the switch is closed with no model call', { skip }, async () => {
+  tables[SETTINGS].recSetDulcy = laterRow('skip');
+  tables[EMAILS][ROW] = thread({ [RA.intent]: 'Out of Office', [EF.leadStatus]: 'Out Of Office', [EF.latestReply]: "I'm out of the office until January 5, 2027." });
+  claude.answer = () => { throw new Error('no model call'); };
+  const j = await run('sean.draft', {});
+  assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+  let row = tables[EMAILS][ROW];
+  assert.equal(row[RA.state], 'Skipped', 'not armed');
+  assert.equal(row[RA.dueAt], null); assert.equal(row[RA.followupType], 'None'); assert.equal(row[RA.draft], '');
+  assert.match(String(row[RA.seanReason]), /Follow-up later: Skip/);
+  // Check back later that the model classified: not armed either.
+  tables[EMAILS][ROW] = thread({ [EF.latestReply]: 'Not now. Check back in 3 months.', [EF.latestReplyAt]: new Date(Date.now() - 1_800_000).toISOString() });
+  claude.answer = () => reply('', { action: 'skip', intent: 'Check Back Later', follow_up_on: '' });
+  await run('sean.draft', {});
+  assert.equal(tables[EMAILS][ROW][RA.state], 'Skipped');
+  // Armed while it was Draft, then switched to Skip: on the day nothing is drafted and the thread is closed.
+  claude.calls = 0; claude.answer = () => { throw new Error('no model call'); };
+  tables[EMAILS][ROW] = thread({ [RA.state]: 'Scheduled', [RA.followupType]: 'Out of Office', [RA.dueAt]: new Date(Date.now() - 60_000).toISOString(), [RA.policy]: '{}' });
+  await run('sean.followup', {});
+  row = tables[EMAILS][ROW];
+  assert.equal(claude.calls, 0);
+  assert.equal(row[RA.state], 'Thread Complete');
+  assert.equal(Object.keys(tables[DECISIONS]).length, 0, 'no card');
+});
+
+test('Follow-up later = Auto-send: armed (nothing right away); on the day it sends by itself only at or above the threshold', { skip }, async () => {
+  tables[SETTINGS].recSetDulcy = laterRow('auto', { 'Follow-up Plan JSON': JSON.stringify({ enabled: false }) });
+  tables[EMAILS][ROW] = thread({ [RA.intent]: 'Out of Office', [EF.leadStatus]: 'Out Of Office', [EF.latestReply]: "I'm out of the office until January 5, 2027." });
+  await run('sean.draft', {});
+  const row = tables[EMAILS][ROW];
+  assert.equal(row[RA.state], 'Scheduled', 'armed'); assert.equal(row[RA.draft], ''); assert.equal(row[RA.humanAction], 'None', 'nothing sent right away');
+  // The day comes and Echo is sure (95% at or above 90%): set to send by itself (plan off: the asked-for message still goes).
+  row[RA.dueAt] = new Date(Date.now() - 60_000).toISOString();
+  claude.answer = () => reply('Hi Jane, welcome back. Still keen to see how it works?', { intent: 'Out of Office', confidence: 95 });
+  await run('sean.followup', {});
+  assert.equal(row[RA.humanAction], 'Approve Draft', 'auto-send on the day');
+  assert.equal(JSON.parse(String(row[RA.policy])).auto, true);
+  assert.equal(Object.keys(tables[DECISIONS]).length, 0, 'no card when it sends by itself');
+  // Under the threshold (80% under 90%): it waits for a person.
+  tables[EMAILS][ROW] = thread({ [RA.state]: 'Scheduled', [RA.followupType]: 'Check Back Later', [RA.dueAt]: new Date(Date.now() - 120_000).toISOString(), [RA.policy]: '{}' });
+  claude.answer = () => reply('Hi Jane, you asked me to check back. Is now a better time?', { intent: 'Check Back Later', confidence: 80 });
+  await run('sean.followup', {});
+  const low = tables[EMAILS][ROW];
+  assert.equal(low[RA.state], 'Needs Approval');
+  assert.equal(low[RA.humanAction], 'None', 'under the threshold: a person decides');
+  assert.match(JSON.parse(String(low[RA.policy])).reviewWhy, /confidence 80% is under the client's 90%/);
 });
