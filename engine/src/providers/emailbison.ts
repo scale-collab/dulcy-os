@@ -94,6 +94,18 @@ export function createBisonClient(o: BisonOptions) {
   }
 
   return {
+    /**
+     * Any EmailBison API call in THIS workspace (Alex 2026-12-02: agents work like employees with full access). GET is a
+     * read (the chat's emailbison_get); anything else is a write and only runs from an approved "Run Change" card
+     * (agents/runChange.ts). Never the switch-workspace endpoint. The path must start with /api/.
+     */
+    async raw(method: string, path: string, body?: unknown): Promise<any> {
+      const m = String(method).toUpperCase();
+      if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(m)) throw new PermanentError(`EmailBison: method ${method} is not allowed`);
+      if (!/^\/api\/[A-Za-z0-9_\-./?=&%,:]+$/.test(path) || path.includes('..')) throw new PermanentError(`EmailBison: path must start with /api/ and be a plain API path (got ${String(path).slice(0, 80)})`);
+      if (/switch-workspace|\/api\/users\/|api-tokens|\/tokens?\b/i.test(path)) throw new PermanentError('EmailBison: workspace switching, users and API tokens are never called');
+      return call(m, path, m === 'GET' ? undefined : body, { write: m !== 'GET' });
+    },
     /** How this client reaches its workspace: 'own' (the workspace's own key) or 'key' (a key with no workspace set, e.g. for listing workspaces). Never the key itself. There is no switching mode. */
     keyMode: (o.ownKey ? 'own' : 'key') as 'own' | 'key',
     /**

@@ -7,7 +7,8 @@ import type { Config } from '../config.js';
 import { createCloseClient, type CloseClient, type CloseOpportunity } from '../providers/close.js';
 import { redactText } from './chatEngine.js';
 
-export const CLOSE_AGENTS = ['Ada', 'Cole', 'Echo', 'Atlas'];
+/** Every agent reads Close (Alex 2026-12-02: full access; members still never see deal values). */
+export const CLOSE_AGENTS: string[] = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
 
 let closeFetch: typeof fetch | undefined;
 export function _setChatCloseFetch(f: typeof fetch | undefined): void { closeFetch = f; }

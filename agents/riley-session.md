@@ -30,6 +30,7 @@ Read `CLAUDE.md`, `rules/RULES.md`, `skills/riley-systems-repair/SKILL.md` (and 
 Where things are:
 - **System Issues** table: `tblZvXQongRlV0vsl` in base `appxqINt5XKw7a76A`. The engine adds failed, stuck and needs-review engine jobs (and n8n errors when it has a key) every 15 minutes.
 - **Decisions** table: `tbldkqPZFBxeEVqg3`. A row with Status New is posted to Slack by the engine. ✅ runs its Action.
+  - **Changes run from ONE card type: Action `Run Change` (agents/run-change.md).** When Alex approved a card that had nothing to run (Action None, "Approved (no automatic action)"), post the Run Change card with `"follows": "<that card rec>"`: it runs on his approval, no second tap. Never leave an approved card with nothing done.
   - Field IDs: Title `fldxt2f4sQhBHje9E`, Agent `fld165gTuw6x42nUz`, Status `fldtrMYNj5kHZgtf2`, Client `fld56YtMn1GufxyOe`, Issue `fld0OlnGJ5FFEDCok`, Checked `fldxArl8q8r43fq6l`, Fix `fldNtMhO2GYWd7abK`, Details `fldqoWVHJsnDSCuZU`, Action `fldF1Mzz8TG8SKv82`, Action Input `fldoFEqnb3EOLrCr6`.
   - Write select values by name with typecast on.
 
@@ -94,7 +95,7 @@ A Decision can cover several issues (Action Input `{"issueIds": [...]}`, made by
    - Issue = Why in 1-2 lines. Checked = the evidence. Fix = the prepared fix.
    - **Short lines, never one big paragraph** (Alex 2026-11-28): one fact per line, a short label first where it helps ("Error: …", "Since: 11/27", "Runs lost: 14"), numbers as digits. HQ shows each line as a bullet.
    - Details = issue record ID, job/execution IDs, PR link.
-   - Action "Apply Riley Fix", Action Input `{"issueId":"<System Issues record ID>"}`. Manual fixes take Action "None".
+   - Action "Apply Riley Fix", Action Input `{"issueId":"<System Issues record ID>"}`. Any other change (Airtable record, EmailBison write such as resume / pause, an engine job such as verify) takes Action "Run Change" with the exact steps: see `agents/run-change.md` (2026-12-02). Action "None" only for something truly no system can do (a new login / OAuth, a new credential); say that on the card.
    - Then set the issue Status to **Waiting for Alex** and save the Decision record ID on it.
    - **One Decision per issue.** Never post the same issue twice; Occurrences counts repeats.
 

@@ -166,10 +166,10 @@ export function allowedField(f: SchemaField, u: LookupUser): 'ok' | 'secret' | '
   return 'ok';
 }
 
-const esc = (s: string) => String(s).replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+export const esc = (s: string) => String(s).replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 const ref = (f: SchemaField) => `{${f.name}}`;
 const NUMERIC = new Set(['number', 'autoNumber', 'count', 'currency', 'percent', 'rating', 'duration']);
-const isNumeric = (f: SchemaField) => NUMERIC.has(f.type) || (['formula', 'rollup'].includes(f.type) && f.resultType === 'number');
+export const isNumeric = (f: SchemaField) => NUMERIC.has(f.type) || (['formula', 'rollup'].includes(f.type) && f.resultType === 'number');
 const isMulti = (f: SchemaField) => ['multipleRecordLinks', 'multipleLookupValues', 'multipleSelects', 'multipleCollaborators', 'multipleAttachments'].includes(f.type);
 const SEARCHABLE = new Set(['singleLineText', 'multilineText', 'richText', 'email', 'url', 'phoneNumber', 'singleSelect', 'multipleSelects', 'multipleRecordLinks', 'multipleLookupValues', 'formula', 'rollup', 'autoNumber', 'number']);
 
@@ -199,7 +199,7 @@ export interface LookupInput {
   sort_field?: string; sort_desc?: boolean; limit?: number; list_fields?: boolean;
 }
 
-const fieldByName = (t: SchemaTable, name: string): SchemaField | undefined => {
+export const fieldByName = (t: SchemaTable, name: string): SchemaField | undefined => {
   const n = norm(name);
   return t.fields.find((f) => f.name === name) ?? t.fields.find((f) => norm(f.name) === n) ?? t.fields.find((f) => f.id === name);
 };
