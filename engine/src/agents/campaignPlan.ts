@@ -35,7 +35,7 @@ import { SEG_PROVIDERS } from '../campaign/mailSystem.js';
 import { segExcludeFields, segFromBrief } from '../leadlist/segFilter.js';
 // Kept here, not imported from airtable/campaignBuild (that module imports the stage list: import loop).
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
-const LL = { whichCampaign: 'fldepbn71awSjmZPV', qa: 'fldUB4WsLi5kq6rUy' } as const;
+const LL = { whichCampaign: 'fldepbn71awSjmZPV', qa: 'fldUB4WsLi5kq6rUy', fileName: 'fldlOo9lL9jvvhGo9' } as const;
 /** A plan stopped because its list failed Automated QA (the QA job itself finished, so Engine Status is Done). */
 export const QA_FAILED_PREFIX = 'QA failed';
 import { logActivity } from '../activity.js';
@@ -277,7 +277,8 @@ interface PlanRowX extends PlanRow { decision2_rec: string | null; atlas_take?: 
 export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, alexText = ''): Record<string, unknown> {
   const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText)])];
   return {
-    [F.name]: p.campaign_name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
+    // Airtable's main column is "File Name": the same name, or the list shows blank in links and views (2026-12-02).
+    [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
     [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: true,
     [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec], [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),
@@ -293,7 +294,7 @@ export function listOnlyFields(p: PlanT, wsRec: string, name: string, cap: numbe
   const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText)])];
   const thesis = [`List only (no campaign, nothing sent): up to ${cap.toLocaleString('en-US')} companies, verified work emails only.`, `ICP: ${p.icp}`, `Who to contact: ${p.persona}`, alexText ? `Alex's brief: ${alexText}` : ''].filter(Boolean).join('\n');
   return {
-    [F.name]: name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesis, [F.personaDna]: p.persona,
+    [F.name]: name, [LL.fileName]: name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesis, [F.personaDna]: p.persona,
     [F.sampleSize]: Math.min(100, cap), [F.expansionTarget]: cap, [F.includeDirect]: true, [F.includeGeneric]: false,
     [F.runsOnEngine]: true, [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),

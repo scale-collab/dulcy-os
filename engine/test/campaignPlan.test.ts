@@ -66,6 +66,7 @@ const PLAN: PlanT = {
 test('Lead List fields: same fields as the Lead List Center screen, first 100 sample, Generate Filters pressed', () => {
   const f = leadListFields(PLAN, 'recW', 'recC');
   assert.equal(f[F.name], PLAN.campaign_name);
+  assert.equal(f['fldlOo9lL9jvvhGo9'], PLAN.campaign_name, 'Airtable main column (File Name) gets the same name');
   assert.deepEqual(f[F.client], ['recW']); assert.deepEqual(f[LL.whichCampaign], ['recC']);
   assert.equal(f[F.icp], PLAN.targeting); assert.equal(f[F.sampleSize], 100); assert.equal(f[F.expansionTarget], 4800, 'yield math (Alex 2026-11-30): 2,000 leads ÷ est. 0.5 (roofers: other B2B) × 1.2; was lead goal ÷ 4, then a fixed 1,000');
   assert.equal(f[F.runsOnEngine], true); assert.equal(f[F.engineAction], 'Generate Filters');
