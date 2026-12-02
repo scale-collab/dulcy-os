@@ -78,19 +78,19 @@ test('sending accounts: counts as Airtable (warming overlaps), daily capacity vs
   const warmupStart = new Map([['recACC00000000005', '2026-11-25'], ['recACC00000000002', '2026-11-26'], ['recACC00000000003', '2026-10-01']]);
   const b = sendingBox(rows, camps, { clientKey: 'twentywestmedia', client: 'Twenty West', activeKeys: new Set(), warmupStart, now });
   assert.equal(b.total, 7);
-  assert.deepEqual(b.counts, { available: 2, sending: 1, releasing: 1, reserved: 1, disconnected: 1, warming: 2 }, 'the reserved inbox is warming too: counted in both, as in Airtable');
+  assert.deepEqual(b.counts, { available: 1, resting: 1, sending: 1, releasing: 1, reserved: 1, disconnected: 1, warming: 2 }, 'the reserved inbox is warming too: counted in both, as in Airtable; a rested inbox is Resting, not Available (Alex 2026-12-02)');
   assert.deepEqual(b.capacity, { total: 60, used: 30, free: 10, ready: 15 }, 'disconnected is not capacity; a completed campaign frees its inbox');
-  assert.deepEqual(b.accounts.map((a) => [a.email, a.bucket]), [['c@x.com', 'available'], ['d@x.com', 'available'], ['a@x.com', 'sending'], ['h@x.com', 'releasing'], ['b@x.com', 'reserved'], ['f@x.com', 'disconnected'], ['e@x.com', 'warming']]);
+  assert.deepEqual(b.accounts.map((a) => [a.email, a.bucket]), [['c@x.com', 'available'], ['d@x.com', 'resting'], ['a@x.com', 'sending'], ['h@x.com', 'releasing'], ['b@x.com', 'reserved'], ['f@x.com', 'disconnected'], ['e@x.com', 'warming']]);
   assert.deepEqual(b.accounts.find((a) => a.email === 'a@x.com')!.campaigns, ['TWM - Roofers']);
   assert.equal(b.accounts.find((a) => a.email === 'd@x.com')!.note, 'resting (spam protocol)');
   assert.equal(b.accounts.find((a) => a.email === 'b@x.com')!.warming, true);
   assert.equal(b.alert, '');
   const idle = sendingBox(rows, [], { clientKey: 'twentywestmedia', client: 'Twenty West', activeKeys: new Set(), now });
-  assert.equal(idle.alert, 'Nothing is sending for Twenty West: 6 available inboxes could be.');
+  assert.equal(idle.alert, 'Nothing is sending for Twenty West: 5 available inboxes could be.');
   const all = sendingBox(rows, camps, { clientKey: '', client: '', activeKeys: new Set(['twentywestmedia', 'dulcy']), now });
   assert.equal(all.total, 8);
   const lines = sendingByClient(rows, camps, [{ key: 'twentywestmedia', name: 'Twenty West' }, { key: 'dulcy', name: 'Dulcy' }, { key: 'empty', name: 'No inboxes' }], warmupStart, now);
-  assert.deepEqual(lines.map((l) => [l.name, l.counts.sending, l.counts.available]), [['Dulcy', 0, 1], ['Twenty West', 1, 2]], 'clients with nothing sending first; no inboxes = left out');
+  assert.deepEqual(lines.map((l) => [l.name, l.counts.sending, l.counts.available]), [['Dulcy', 0, 1], ['Twenty West', 1, 1]], 'clients with nothing sending first; no inboxes = left out');
 });
 
 test('placement cell: a score with its date, "not in the last test", or "Not tested" (never a blank)', () => {
@@ -275,15 +275,15 @@ test('API: the Sending accounts box per client and for all active clients', { sk
   const r = await call('GET', '/hq/api/campaigns/accounts?client=twentywestmedia', cookie);
   assert.equal(r.status, 200, r.text);
   assert.equal(r.body.total, 4);
-  assert.deepEqual(r.body.counts, { available: 2, sending: 1, releasing: 0, reserved: 0, disconnected: 0, warming: 1 }, 'the Airtable chips; resting is not part of the summary');
-  assert.deepEqual(r.body.buckets.map((b: any) => b.label), ['Available', 'Sending', 'Releasing Soon', 'Reserved Next', 'Disconnected', 'Warming'], 'Airtable\'s names and order');
+  assert.deepEqual(r.body.counts, { available: 1, resting: 1, sending: 1, releasing: 0, reserved: 0, disconnected: 0, warming: 1 }, 'a rested inbox is its own tile, not Available (Alex 2026-12-02)');
+  assert.deepEqual(r.body.buckets.map((b: any) => b.label), ['Available', 'Resting / 0 a day', 'Sending', 'Releasing Soon', 'Reserved Next', 'Disconnected', 'Warming'], 'Airtable\'s names and order');
   assert.deepEqual(r.body.capacity, { total: 45, used: 15, free: 15, ready: 0 });
-  assert.deepEqual(r.body.accounts.map((a: any) => [a.email, a.bucket]), [['b@twm-mail.com', 'available'], ['c@twm-mail.com', 'available'], ['a@twm-mail.com', 'sending'], ['d@twm-mail.com', 'warming']]);
+  assert.deepEqual(r.body.accounts.map((a: any) => [a.email, a.bucket]), [['b@twm-mail.com', 'available'], ['c@twm-mail.com', 'resting'], ['a@twm-mail.com', 'sending'], ['d@twm-mail.com', 'warming']]);
   assert.equal(r.body.accounts[2].campaigns[0], 'TWM - Roofers');
   assert.equal(r.body.accounts[1].note, 'resting (spam protocol)');
   assert.ok(r.body.accounts.every((a: any) => a.placement.text), 'every inbox has a placement cell');
   const all = await call('GET', '/hq/api/campaigns/accounts', cookie);
-  assert.deepEqual(all.body.byClient.map((c: any) => [c.name, c.counts.sending, c.counts.available]), [['Twenty West Media', 1, 2]]);
+  assert.deepEqual(all.body.byClient.map((c: any) => [c.name, c.counts.sending, c.counts.available]), [['Twenty West Media', 1, 1]]);
   assert.deepEqual(writes, [], 'reading writes nothing');
 });
 
