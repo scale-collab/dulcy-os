@@ -102,7 +102,7 @@ export const PLAN_STEPS: { label: string; states: string[] }[] = [
   { label: 'TAM check', states: ['tam'] },
   { label: 'First-100 sample', states: ['sample'] },
   { label: 'Approval 1', states: ['approval1'] },
-  { label: 'Expanding companies', states: ['expand', 'approval_ladder'] },
+  { label: 'Expanding companies', states: ['expand', 'requirements', 'approval_ladder'] },
   { label: 'Contact sample', states: ['contacts_sample', 'approval_contacts'] },
   { label: 'All contacts', states: ['contacts'] },
   { label: 'Verifying emails', states: ['verify'] },
@@ -121,7 +121,7 @@ export const LIST_ONLY_STEPS: { label: string; states: string[] }[] = [
   { label: 'List filters', states: ['filters'] },
   { label: 'TAM check', states: ['tam'] },
   { label: 'First companies', states: ['sample'] },
-  { label: 'Pulling the companies', states: ['expand'] },
+  { label: 'Pulling the companies', states: ['expand', 'requirements'] },
   { label: 'Finding the contacts', states: ['contacts'] },
   { label: 'Verifying emails', states: ['verify'] },
   // Only when the list card asked for phone numbers (Alex 2026-12-02): business (DiscoGen), then mobile (LeadMagic).
@@ -153,6 +153,7 @@ function listTaskStatus(p: PlanState): PlanTaskView {
     case 'tam': return go('Check TAM: counting the companies the filters match (free)');
     case 'sample': return go('Pulling the first companies');
     case 'expand': return go(`Pulling up to ${cap ? cap.toLocaleString('en-US') : 'the cap of'} companies`);
+    case 'requirements': return go('Checking the requirements per company before contacts');
     case 'contacts': return go('Finding the owner / decision maker at each company');
     case 'verify': return go('Verifying the emails (MillionVerifier)');
     case 'enrich_run': return go('Business numbers: DiscoGen reads each company\'s website');
@@ -173,6 +174,7 @@ function planTaskStatus(p: PlanState): PlanTaskView {
     case 'sample': return go('Running the first-100 company sample');
     case 'approval1': return ask('Plan + sample waiting for your OK (approval 1)');
     case 'expand': return go('Plan approved: expanding the companies');
+    case 'requirements': return go('Checking the requirements per company before contacts');
     case 'contacts_sample': return go('Finding a contact sample');
     case 'approval_contacts': return ask('Contact sample is low: waiting for your OK');
     case 'approval_ladder': return ask('List short of the goal: a bigger list (next rung) is waiting for your OK');

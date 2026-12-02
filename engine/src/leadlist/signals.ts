@@ -28,19 +28,19 @@ export interface SignalResult {
 }
 
 /** The signals Scout knows how to check, and the words that name them. */
-const TABLE: { spec: SignalSpec; re: RegExp }[] = [
+export const TECH_SIGNALS: { spec: SignalSpec; re: RegExp }[] = [
   { spec: { key: 'meta_pixel', label: 'Meta pixel', domains: ['facebook.com', 'connect.facebook.net'] }, re: /\b(?:meta|facebook|fb|instagram)\b[^.\n]{0,25}\b(?:ads?|advertis\w*|pixel|campaigns?)\b|\bpaid social\b/i },
   { spec: { key: 'google_ads', label: 'Google Ads tag', domains: ['googleadservices.com', 'googleads.g.doubleclick.net'] }, re: /\b(?:google|adwords)\b[^.\n]{0,15}\b(?:ads?|advertis\w*|ppc)\b|\bppc\b/i },
   { spec: { key: 'shopify', label: 'Shopify', domains: ['shopify.com', 'cdn.shopify.com'] }, re: /\bshopify\b/i },
   { spec: { key: 'tiktok_pixel', label: 'TikTok pixel', domains: ['analytics.tiktok.com'] }, re: /\btik ?tok\b[^.\n]{0,25}\b(?:ads?|pixel|advertis\w*)\b/i },
 ];
 /** "1,000+ reviews", "500 reviews": named in a brief, but no tech-stack check exists for it. */
-const REVIEWS = /\b(\d[\d,.]*\s*\+?|hundreds of|thousands of)\s*(?:google |amazon |trustpilot )?reviews\b/i;
+export const REVIEWS = /\b(\d[\d,.]*\s*\+?|hundreds of|thousands of)\s*(?:google |amazon |trustpilot )?reviews\b/i;
 
 /** The signals named in a brief / plan text, in table order (reviews last, unchecked). Pure. */
 export function signalsFromText(text: string): SignalSpec[] {
   const t = String(text ?? '');
-  const out = TABLE.filter((x) => x.re.test(t)).map((x) => x.spec);
+  const out = TECH_SIGNALS.filter((x) => x.re.test(t)).map((x) => x.spec);
   const r = REVIEWS.exec(t);
   if (r) out.push({ key: 'reviews', label: `${r[1].trim().replace(/\s+/g, ' ')} reviews`.replace(/^(\d[\d,.]*)\s*\+/, '$1+'), domains: [] });
   return out;
@@ -50,7 +50,7 @@ const lower = (v: unknown): string[] => (Array.isArray(v) ? v : String(v ?? '').
 /** The saved filters already require this signal (their tech_stack holds one of its vendor domains). Pure. */
 export function filtersRequire(filters: Record<string, unknown> | null | undefined, s: SignalSpec): boolean {
   if (!filters || !s.domains.length) return false;
-  const have = lower(filters.tech_stack);
+  const have = lower(filters.tech_stack).map((x) => x.replace(/^\+/, ""));
   return s.domains.some((d) => have.includes(d));
 }
 
@@ -111,10 +111,11 @@ export async function checkSignals(specs: SignalSpec[], filters: Record<string, 
     if (!s.domains.length) { out.push({ key: s.key, label: s.label, status: 'not_checked' }); continue; }
     if (filtersRequire(filters, s)) { out.push({ key: s.key, label: s.label, status: 'required' }); continue; }
     if (!filters || !(total && total > 0)) { out.push({ key: s.key, label: s.label, status: 'unknown', why: 'the market could not be counted' }); continue; }
-    // One vendor domain on its own: how DiscoLike joins several tech_stack values is not known here, so no guessing.
-    if (lower(filters.tech_stack).length) { out.push({ key: s.key, label: s.label, status: 'unknown', why: 'the filters already use another tech stack filter' }); continue; }
+    // "+<domain>" = required, plain values = any of (checked live 2026-12-02 with the free count), so with a tech_stack
+    // already in the filters the share is those filters with this vendor required on top.
+    const have = lower(filters.tech_stack);
     try {
-      const n = await count({ ...filters, tech_stack: [s.domains[0]] });
+      const n = await count({ ...filters, tech_stack: have.length ? [...have, `+${s.domains[0]}`] : [s.domains[0]] });
       out.push(n === null ? { key: s.key, label: s.label, status: 'unknown', why: 'DiscoLike could not count it' }
         : { key: s.key, label: s.label, status: 'found', pct: Math.min(100, Math.round((n / total) * 100)), of: 'market' });
     } catch (e) { out.push({ key: s.key, label: s.label, status: 'unknown', why: `count failed: ${String((e as Error).message ?? e).slice(0, 60)}` }); }

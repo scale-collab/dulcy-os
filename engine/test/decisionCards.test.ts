@@ -159,12 +159,12 @@ test('Approval 2: the copy is ONE block per email (Email 1 holds Variant A and B
 });
 
 test('HQ screen, new card: Atlas\'s take, market, the funnel (text + score) + sheet + goal + shortfall + signals; Email 1 with its variants inside; team details apart', () => {
-  const a = approval2Text(PLAN, COPY, null, { ...LIST, signals: [{ key: 'meta_pixel', label: 'Meta pixel', status: 'found', pct: 92, of: 'list' }, { key: 'reviews', label: '1,000+ reviews', status: 'not_checked' }] }, 'portal');
+  const a = approval2Text(PLAN, COPY, null, { ...LIST, requirements: [{ key: 'meta_pixel', label: 'Meta pixel', hard: false, status: 'checked', match: 1240, of: 7033, unknown: 193 }, { key: 'shopify', label: 'Shopify', hard: true, status: 'filter' }] }, 'portal');
   assert.equal(web.isApproval2({ action: 'Approve Campaign Copy', title: a.title }), true);
   const v = web.approval2View(a.issue, a.checked, a.details)!;
   assert.equal(v.take, TAKE.replace(/^Atlas's take: /, ''));
   assert.equal(v.market, 'Market: ~31,854 matching companies (Check TAM)');
-  assert.equal(v.signals, 'Signals checked: Meta pixel: found on 92% · 1,000+ reviews: not checked (no data source for it)');
+  assert.equal(v.signals, "Requirements: Meta pixel: 1,240 of 7,033 companies (193 can't be verified) · Shopify: Required (filter)");
   assert.deepEqual(v.funnel, [
     { label: 'Companies', text: '2,533 found → 2,493 usable (98%)', score: 'Good' },
     { label: 'Contacts', text: '1,900 found → 1,500 usable (79%)', score: 'OK' },
@@ -232,7 +232,7 @@ test('Approval 1 = the campaign thesis (Alex 2026-11-30: "your plan tells me not
     opportunity: 'paid installs keep getting dearer, so studios are testing creators before Q1 budgets lock',
     offer_why: 'a free shortlist is low risk and specific to their app; we did it for My Singing Monsters: 2.39M views',
     success: '~1 interested per 400 emails (this client: 1 per 393) and a meeting per ~2,900, because it is the same audience', take: 'App studios are where the interest is; this keeps the proof they asked about.' };
-  const a = approvalText(p, { good: 81, bad: 19, fitRate: '81%', summary: 'Mostly game studios', sheet: SHEET, tam: 31854 }, { client: 'Acme Media', brief: BRIEF, signals: [{ key: 'meta_pixel', label: 'Meta pixel', status: 'found', pct: 61, of: 'market' }] });
+  const a = approvalText(p, { good: 81, bad: 19, fitRate: '81%', summary: 'Mostly game studios', sheet: SHEET, tam: 31854 }, { client: 'Acme Media', brief: BRIEF, requirements: [{ key: 'meta_pixel', label: 'Meta pixel', hard: false, status: 'pending' }] });
   assert.deepEqual(a.issue.split('\n'), [
     "Atlas's take: App studios are where the interest is; this keeps the proof they asked about.",
     'What we learned:', '- 6 of 10 interested replies came from app studios; game studios asked for case studies', '- No\'s were timing ("budget is set for Q1") and "we already have an agency"', '- Heads of UA answered; founders mostly did not',
@@ -247,7 +247,7 @@ test('Approval 1 = the campaign thesis (Alex 2026-11-30: "your plan tells me not
   ]);
   assert.doesNotMatch(a.issue, /^(?:Move|Who|Proof|List goal|Angle [AB]|Signals checked):/m, 'no filter-dump labels on the card');
   assert.doesNotMatch(a.issue + a.checked, /÷|Yield:|leads\/company|Structure:|Dream outcome|Your brief|Client results|Where we're going|inboxes can/, 'brief echo, results, SOP reasoning: details only');
-  for (const x of [`Your brief: ${BRIEF}`, 'Move: top off', 'Client results: 1 interested per 393', 'Who to contact: Founders, heads of marketing and UA', 'ICP (the filters): US/UK mobile app', 'Signals checked: Meta pixel', 'Angle A: 2 creators for {COMPANY} (tests offer)', 'How the list is sized: '])
+  for (const x of [`Your brief: ${BRIEF}`, 'Move: top off', 'Client results: 1 interested per 393', 'Who to contact: Founders, heads of marketing and UA', 'ICP (the filters): US/UK mobile app', 'Requirements: Meta pixel: counted per company before contacts', 'Angle A: 2 creators for {COMPANY} (tests offer)', 'How the list is sized: '])
     assert.ok(a.details.includes(x), x);
   // An older plan (no thesis fields): what exists, never an UNKNOWN wall; a lead-maxing client; a first campaign says so.
   const old = approvalText({ ...PLAN, numbers: NUMBERS, why_move: 'The best performer so far (client 1 interested per 393 emails; agency 1 per 601). Lookalikes next.' }, { good: 81, bad: 19, fitRate: '0.81', summary: '', sheet: '' }, { client: 'Twenty West' }, undefined, true);
@@ -415,7 +415,7 @@ test('cards-refresh: dry run changes nothing; --yes rewrites Issue / Checked / D
   assert.ok(l1.includes('What success looks like: ~1 interested per 400 emails, a meeting per ~2,900'));
   // No inboxes on record for this client and no goal_why: the market estimate, said plainly; never the plan's own 2,000 (Alex 2026-12-02).
   assert.ok(l1.includes("List: 28,700 leads = what this market has (~31,854 companies x 0.9 leads each); the client's sending inboxes could not be read, so the market is the goal"));
-  assert.match(String(d1[DF.details]), /Signals checked: Meta pixel: found on 61% of the matching market/);
+  assert.match(String(d1[DF.details]), /Requirements: Meta pixel: counted per company before contacts \(not a filter; nobody is cut for it\)/, 'only real requirements (Alex 2026-12-02): a soft signal is counted, not a filter');
   assert.match(String(d1[DF.details]), /Offer: Two hand-picked creators, free shortlist \(client onboarding: Cold Traffic Offer\)/);
   assert.equal((await db.query('SELECT plan FROM campaign_plans WHERE id=1')).rows[0].plan.who_plain, 'heads of UA at app studios that already buy installs; the CFO is the blocker', 'kept on the plan: no card is posted twice');
   assert.match(String(d1[DF.checked]), /^First 100 companies: 81 fit, 19 not \(81%, Good\) · Sheet: /);

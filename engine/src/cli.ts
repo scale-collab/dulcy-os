@@ -20,6 +20,10 @@
 //       Queue a company sample from a JSON file on stdin: {"recordId": "rec<lead list>", "filters": {...}, "fit": {...}}.
 //   expand < expand.json
 //       Expand an approved sample: {"recordId": "rec<lead list>", "filters": {...}, "target": N, "sampleApproved": true, ...}.
+//   requirements-recheck <plan id> [--yes] [--no-spend]
+//       Requirements are filters (2026-12-02): check a built list against its plan's requirements (DiscoLike vendor data,
+//       DiscoGen for review counts). Without --yes: checks + the counts it would remove (before / after), nothing changed.
+//       --yes: the hard fails leave the Final tabs ("Removed (requirements)"), counts and approval 2 refreshed.
 //   leadlist-expand-more <rec> [target] [--yes] [--list-only] [--no-tune]
 //       Grow a list an earlier expand ended short (2026-11-30). Without --yes: the plan and its cost only. With --yes:
 //       tunes the saved filters (leadlist.tune), presses Expand Companies (Engine Action) and re-opens the campaign
@@ -679,6 +683,35 @@ async function main() {
       const { createSheetsClient } = await import('./providers/google.js');
       const r = await phonePreview(db, createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }), rec, cfg.leadMagicMobileCredits, { on: !!cfg.serperApiKey, costPerSearch: cfg.serperCostPerSearch });
       console.log('error' in r ? r.error : r.text);
+    } else if (cmd === 'requirements-recheck') {
+      // Requirements are filters (Alex 2026-12-02): an already-built list checked against its plan's requirements.
+      // Without --yes: the checks run (prepaid DiscoLike / DiscoGen credits, each company once, receipts) and the counts it
+      // would remove are printed with the before / after numbers; nothing on the list, the sheet or the card changes.
+      // --yes: the hard requirement's fails leave Final Direct / Final Generic (moved to "Removed (requirements)"), the
+      // list counts are updated and approval 2 is refreshed. Soft signals (Meta ads, reviews) are only counted, never cut.
+      // --no-spend: no new checks, only what is already stored is counted.
+      const planId = Number(args[0]);
+      if (!planId) throw new Error('usage: requirements-recheck <plan id> [--yes] [--no-spend]');
+      const p = (await db.query(`SELECT id, lead_list_rec, client, COALESCE(NULLIF(list_name,''), plan->>'campaign_name') AS name FROM campaign_plans WHERE id=$1`, [planId])).rows[0];
+      if (!p?.lead_list_rec) throw new Error(`plan ${planId} not found or has no lead list`);
+      const { planRequirements } = await import('./leadlist/requirements.js');
+      const full = (await db.query(`SELECT brief, plan_feedback, plan FROM campaign_plans WHERE id=$1`, [planId])).rows[0];
+      const reqs = planRequirements(full);
+      console.log(`Plan ${planId} · ${p.client} · ${p.name ?? ''} · Lead List ${p.lead_list_rec}`);
+      console.log(reqs.length ? `Requirements: ${reqs.map((r) => `${r.label} (${r.hard ? `hard${r.filterable ? ', filterable' : ', checked per company'}` : 'soft: counted only'})`).join(' · ')}` : 'Requirements: none found in the plan.');
+      if (!reqs.length) return;
+      const yes = args.includes('--yes');
+      const def = STAGES['leadlist.requirements'];
+      const r = await enqueue(db, { kind: 'leadlist.requirements', recordId: p.lead_list_rec, input: { planId, mode: 'recheck', apply: yes, spend: !args.includes('--no-spend') },
+        requestId: `requirements-recheck:${planId}:${yes ? 'apply' : 'dry'}:${Date.now()}`, dryRun: cfg.dryRun && !cfg.liveStages.includes('leadlist.requirements'), maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
+      console.log(`Job ${r.job.id} (${r.job.dry_run ? 'dry run: nothing paid, stored checks only' : yes ? 'live: checks, then the list is changed' : 'checks only (prepaid credits); the list is not changed'})…`);
+      for (let t = 0; t < 1800; t++) {
+        const j = (await db.query(`SELECT status, result, error, progress FROM jobs WHERE id=$1`, [r.job.id])).rows[0];
+        if (['succeeded', 'failed', 'needs_review'].includes(j?.status)) { console.log(j.status === 'succeeded' ? String(j.result?.message ?? '') : `${j.status}: ${j.error}`); break; }
+        await new Promise((ok) => setTimeout(ok, 2_000));
+        if (t === 1799) console.log(`Still running (DiscoGen research can take a while). Check later with: docker compose exec engine node dist/src/cli.js job ${r.job.id}`);
+      }
+      if (!yes) console.log('Nothing changed on the list. Run again with --yes to remove the companies that fail a hard requirement.');
     } else if (cmd === 'leadlist-expand-more') {
       // Grow a list an earlier expand ended short (2026-11-30, GMG Apps recrDyCWeW4DvP2tu): tune the filters, press
       // Expand Companies (Engine Action), re-open the campaign plan's ladder. Without --yes: plan and cost only.
@@ -811,7 +844,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume <id>, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, ppc-billing, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
+      throw new Error('commands: requirements-recheck, hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume <id>, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, ppc-billing, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

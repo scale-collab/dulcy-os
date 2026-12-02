@@ -26,8 +26,8 @@ test('how a campaign is doing: results first, bounce over 4% still needs a look'
   assert.equal(behind.how, 'pace'); assert.match(behind.signals.join(), /Meetings behind: 1 meeting from 20 interested/);
   assert.equal(campaignHow(row({ needs: [{ kind: 'failed', agent: 'Riley', text: 'Build or launch failed.' }] }), RATE).how, 'look');
   // Alex 2026-11-30: emails per interested, emails per meeting, interested % of replies (never "per 1,000" / "% per email").
-  assert.equal(campaignHow(row({ replies: 100, interested: 15, booked: 4 }), RATE, 3400).why, '1 interested per 333 emails (agency: 1 per 500) · 1 meeting per 1,250 emails (agency: 1 per 3,400) · 15% of replies interested (target 15%) · 4 meetings from 15 interested');
-  assert.match(campaignHow(row({ interested: 15, booked: 0, bookedKnown: false }), RATE).why, / · meetings: UNKNOWN · /, 'meetings that cannot be read are UNKNOWN, never 0');
+  assert.equal(campaignHow(row({ replies: 100, interested: 15, booked: 4 }), RATE, 3400).why, '1 interested per 333 emails (agency: 1 per 500) · 1 meeting per 1,250 emails (agency: 1 per 3,400) · 4 meetings from 15 interested');
+  assert.match(campaignHow(row({ interested: 15, booked: 0, bookedKnown: false }), RATE).why, / · meetings: UNKNOWN(?: · |$)/, 'meetings that cannot be read are UNKNOWN, never 0');
 });
 
 test('campaign groups: live campaigns of active clients only, four groups in a fixed order', () => {

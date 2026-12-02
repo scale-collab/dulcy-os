@@ -106,7 +106,7 @@ test('old "% per email" text is rewritten when shown (the stored plan is never c
     'Generic Emails sent 4,914 for 23 interested (1 interested per 214 emails)… agency average of 1 interested per 588 emails');
   assert.equal(rewriteOldRates('0.19% interested per email vs agency 0.17%'), '1 interested per 526 emails vs agency 1 interested per 588 emails');
   assert.equal(rewriteOldRates('2.1 interested per 1,000 sent'), '1 interested per 476 emails');
-  assert.equal(rewriteOldRates('Reply rate 3% and 15% of replies interested; agency 3% reply'), 'Reply rate 3% and 15% of replies interested; agency 3% reply', 'reply rates and interested % of replies are never touched');
+  assert.equal(rewriteOldRates('Reply rate 3% and 15% of replies interested; agency 3% reply'), 'Reply rate 3% and interested replies; agency 3% reply', 'reply rates are never touched; interested % of replies is not shown (Alex 2026-12-02: two numbers only)');
   assert.equal(dropOldRate('At or near the agency average (client 0.19% interested per email vs agency 0.17%): top off.'), 'At or near the agency average: top off.');
   const before = JSON.stringify(MJJ);
   const shown = [...planLines(MJJ), ...planFull(MJJ), ...thesisSections(MJJ).flatMap((x) => [x.text, ...(x.more ?? [])]), takeText('I expect 0.5% interested per email again.')].join('\n');
@@ -126,8 +126,8 @@ test('high reply rate (Alex 2026-12-02): low interested % of replies with good e
   assert.equal(r.text, 'Reply rate 9.5% (high), so 9% of replies interested is still 1 interested per 115 emails (agency: 1 per 588)');
   assert.equal(readInterest(c, 100).okByEmails, false, 'worse than the benchmark: still judged');
   assert.equal(readInterest({ sent: 3800, replies: 150, interested: 13 }, 588).okByEmails, false, 'a 3.9% reply rate is normal: the 15% line stands');
-  // The three numbers read it next to the reply rate.
-  assert.equal(perfLines(pool([{ ...camp, meetings: 3 }]), { perInterested: 588, perMeeting: 3400 })[2], r.text);
+  // Results are two numbers only (Alex 2026-12-02): no interested % of replies on the shown lines.
+  assert.deepEqual(perfLines(pool([{ ...camp, meetings: 3 }]), { perInterested: 588, perMeeting: 3400 }), ['1 interested per 115 emails (agency: 1 per 588)', '1 meeting per 1,267 emails (agency: 1 per 3,400)']);
   assert.equal(highReplyText({ replies: 150, repliesInterested: 13, repliesSent: 3800 }), '', 'not high: the normal line');
   // The top-up rule (engine and HQ).
   const t = topUpReadiness({ interestedRate: 9.1, replyRate: 9.5, bounceRate: 1, progress: 70, emailsPerInterested: 115, benchmarkPerInterested: 588 });
@@ -147,7 +147,8 @@ test('high reply rate (Alex 2026-12-02): low interested % of replies with good e
   const stat = (name: string, sent: number, interested: number, replies: number): CampaignStat => ({ id: name, name, client: name === 'A' ? 'recA' : 'recB', sent, interested, replies, meetings: 1, progress: 0.7, status: 'Active', canNewOffer: true });
   const mv = recommendMove([stat('A', 3800, 33, 361)], [stat('A', 3800, 33, 361), stat('B', 20_000, 34, 600)]);
   assert.equal(mv.move, 'top_off');
-  assert.match(mv.numbers?.[2] ?? '', /^Reply rate 9\.5% \(high\), so 9% of replies interested is still 1 interested per 115 emails/);
+  assert.equal(mv.numbers?.length, 2, "two numbers only (Alex 2026-12-02): the high reply rate is not a shown result");
+  assert.match(mv.numbers?.[0] ?? "", /^1 interested per 115 emails/);
   assert.doesNotMatch(mv.why, /bust|below the 15%|per email/);
 });
 

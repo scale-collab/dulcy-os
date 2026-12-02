@@ -44,7 +44,7 @@ test('several plans (pure): the in-progress states are the pipeline\'s own; the 
 // ---------- Fake world ----------
 let tables: Record<string, Record<string, Record<string, unknown>>> = {};
 // The planner asks with every field required (empty allowed; 'Schema is too complex' fix, 2026-11-30 ET).
-const ASK_EMPTY = { offer: '', goal_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
+const ASK_EMPTY = { requirements: [], offer: '', goal_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
 const askShape = (x: any) => (x && typeof x === 'object' && 'move' in x && 'campaign_name' in x ? { ...ASK_EMPTY, ...x } : x);
 let claudeAnswers: unknown[] = []; let claudeCalls: any[] = [];
 let db: Db, server: http.Server, base = '';

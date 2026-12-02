@@ -1925,3 +1925,27 @@ CREATE TABLE IF NOT EXISTS hq_card_revisions (
 CREATE UNIQUE INDEX IF NOT EXISTS hq_card_revisions_one_working ON hq_card_revisions (decision_rec) WHERE state = 'working';
 CREATE INDEX IF NOT EXISTS hq_card_revisions_rec ON hq_card_revisions (decision_rec, id);
 CREATE INDEX IF NOT EXISTS hq_card_revisions_to ON hq_card_revisions (revised_to);
+-- Requirements are filters (Alex, 2026-12-02; leadlist/requirements.ts): a requirement DiscoLike cannot filter (e.g.
+-- "1,000+ reviews"), or a softer signal (Meta pixel), is checked per company: one verdict per company per requirement,
+-- so a company is never checked (paid) twice. verdict: pass | fail | unknown (unknown = kept, never invented).
+-- checked_by: 'discogen' | 'discolike-vendors'.
+CREATE TABLE IF NOT EXISTS lead_requirement_checks (
+  list_id     TEXT NOT NULL,
+  domain      TEXT NOT NULL,
+  key         TEXT NOT NULL,
+  verdict     TEXT NOT NULL CHECK (verdict IN ('pass','fail','unknown')),
+  value       TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT '',
+  checked_by  TEXT NOT NULL DEFAULT '',
+  checked_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (list_id, domain, key)
+);
+-- The decision per requirement for the card: a soft signal's "nobody cut: cutting would leave ~1,900 leads, under the
+-- goal of 2,000"; '_error' = why the last check could not run.
+CREATE TABLE IF NOT EXISTS lead_requirement_notes (
+  list_id     TEXT NOT NULL,
+  key         TEXT NOT NULL,
+  note        TEXT NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (list_id, key)
+);
