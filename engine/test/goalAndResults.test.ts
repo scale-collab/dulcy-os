@@ -150,3 +150,16 @@ test('high reply rate (Alex 2026-12-02): low interested % of replies with good e
   assert.match(mv.numbers?.[2] ?? '', /^Reply rate 9\.5% \(high\), so 9% of replies interested is still 1 interested per 115 emails/);
   assert.doesNotMatch(mv.why, /bust|below the 15%|per email/);
 });
+
+test('2026-12-02: Atlas\'s older takes lose their "% per email" rates too', () => {
+  const a = rewriteOldRates('Industrial Robotics got 9 interested from 7,712 sent (0.12%) with a lead magnet');
+  assert.match(a, /9 interested from 7,712 sent \(1 interested per 857 emails\)/);
+  const b = rewriteOldRates('In-App Use A/B Direct ran 0.36% (4 of 1,124), and vs 0.17% average');
+  assert.match(b, /ran 1 interested per 281 emails \(4 of 1,124\)/);
+  assert.match(b, /vs agency average of 1 interested per 588 emails/);
+  const c = rewriteOldRates('the manufacturing offer: 0.28% interested on Direct (7 of 2,461) and 0.24% on Generic (13 of 5,517)');
+  assert.match(c, /1 interested per 352 emails on Direct \(7 of 2,461\)/);
+  assert.match(c, /1 interested per 424 emails on Generic \(13 of 5,517\)/);
+  // A bounce or reply rate is never touched.
+  assert.equal(rewriteOldRates('bounced 6.64-10.23%, reply rate 4.2% (12 of 286), reply rate 1.2% (3 of 250)'), 'bounced 6.64-10.23%, reply rate 4.2% (12 of 286), reply rate 1.2% (3 of 250)');
+});
