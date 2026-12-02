@@ -105,7 +105,7 @@ after(async () => { if (!skip) { server.close(); await db.end(); } fs.rmSync(web
 beforeEach(async () => {
   tables = {}; writes = []; modelCalls = []; script = []; _resetClientCache(); _resetClientsCache(); _resetInboxCache();
   if (skip) return;
-  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_reports, hq_chat_threads, hq_chat_messages, hq_agent_tasks, hq_task_checks, hq_asks, hq_needs_quiet, hq_settings_log, campaign_plans, jobs, steps, receipts, events RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_reports, hq_chat_threads, hq_chat_messages, hq_agent_tasks, hq_task_checks, hq_asks, hq_needs_quiet, hq_settings_log, hq_card_revisions, campaign_plans, jobs, steps, receipts, events RESTART IDENTITY CASCADE');
   await upsertUser(db, 'Alex@dulcy.io', 'owner', PW, 'Alex');
 });
 

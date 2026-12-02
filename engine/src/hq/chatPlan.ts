@@ -15,10 +15,11 @@ import type { HqAirtable } from './decisions.js';
 import { BRIEF_MAX, createPlan, planBrief, startListOnly } from './centerActions.js';
 import { cachedCampaigns, clientIndex } from './campaigns.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
-import { LIST_ONLY_DEFAULT, LIST_ONLY_MAX, listCap } from '../agents/campaignPlan.js';
+import { LIST_ONLY_MAX, listCap } from '../agents/campaignPlan.js';
 import { PermanentError } from '../errors.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { chatHandoff, linkCard } from './cardChat.js';
+import { LIST_LEADS_DEFAULT, LIST_LEADS_MAX, leadsGoal, listSize, type ListSize } from './listSize.js';
 
 export const PLAN_AGENTS = ['Ada', 'Atlas'];
 
@@ -40,16 +41,17 @@ export function planGuide(): string {
 const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 /** The active client a name points at: one, several (ask which), or none. */
-export async function findClient(at: HqAirtable, db: Db, name: string): Promise<{ key: string; name: string }[]> {
+export async function findClient(at: HqAirtable, db: Db, name: string): Promise<{ key: string; name: string; recs: string[] }[]> {
   const src = await cachedCampaigns(at, db, true);
   const idx = clientIndex(src.ws);
   const all = new Map<string, string>();
-  for (const ref of idx.values()) if (ref.active) all.set(ref.key, ref.name);
+  const recs = new Map<string, string[]>();
+  for (const [id, ref] of idx) { if (ref.active) all.set(ref.key, ref.name); recs.set(ref.key, [...(recs.get(ref.key) ?? []), id]); }
   const want = norm(name);
   if (!want) return [];
   const exact = [...all].filter(([, n]) => norm(n) === want);
   const pick = exact.length ? exact : [...all].filter(([, n]) => norm(n).includes(want) || want.includes(norm(n)));
-  return pick.map(([key, n]) => ({ key, name: n }));
+  return pick.map(([key, n]) => ({ key, name: n, recs: recs.get(key) ?? [] }));
 }
 
 /** The start_plan tool. Throws (shown to the agent as an error) when it may not run. */
@@ -80,31 +82,57 @@ export const PROSPECT_CLIENT = 'Dulcy';
 
 export const START_LIST_TOOL = {
   name: 'start_list',
-  description: `Ask Alex to approve a LIST-ONLY lead list (no campaign): Scout pulls up to N companies, finds the owner / decision maker, verifies the work emails with MillionVerifier, and stops. Emails only, no copy, no campaign, nothing sent. It does NOT start anything: it puts a Decision card in this chat (and on Decisions) and only Alex's Approve starts it. ONLY when Alex asked in this chat for a list only. For a prospect (not a client) the client is "${PROSPECT_CLIENT}". companies: default ${LIST_ONLY_DEFAULT}, at most ${LIST_ONLY_MAX.toLocaleString('en-US')}.`,
+  description: `Ask Alex to approve a LIST-ONLY lead list (no campaign): Scout pulls the companies, finds the owner / decision maker, verifies the work emails with MillionVerifier, and stops. Emails only, no copy, no campaign, nothing sent. It does NOT start anything: it puts a Decision card in this chat (and on Decisions) and only Alex's Approve starts it. ONLY when Alex asked in this chat for a list only. For a prospect (not a client) the client is "${PROSPECT_CLIENT}". leads = the FINAL VERIFIED leads wanted (Alex 2026-12-02: "100 leads" means 100 verified emails, not 100 companies; default ${LIST_LEADS_DEFAULT}); the engine works out the companies from real yield (at most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies per list).`,
   input_schema: { type: 'object', properties: {
     client: { type: 'string', description: `The client name (or part of it). A prospect's list: "${PROSPECT_CLIENT}"` },
     name: { type: 'string', description: 'A short list name, e.g. "XLR8 prospect: US plumbers $600k-$3M"' },
     brief: { type: 'string', description: 'Who / what in Alex\'s words: industry, size or revenue, location, titles, who it is for' },
-    companies: { type: 'integer', description: `How many companies at most (default ${LIST_ONLY_DEFAULT}, max ${LIST_ONLY_MAX})` },
+    leads: { type: 'integer', description: `Final verified leads wanted (default ${LIST_LEADS_DEFAULT}). Not companies: the engine back-engineers the companies.` },
   }, required: ['name', 'brief'], additionalProperties: false },
 };
 
 export function listGuide(): string {
   return ['Lead lists only (start_list):',
-    '- When Alex asks for a list only ("pull 100 plumbing companies … list only, no campaign"), call start_list ONCE with the client, a short list name, the brief in his words and the number of companies. Never on your own initiative.',
-    `- A list for a prospect (not a client) goes under the client "${PROSPECT_CLIENT}"; name the prospect in the list name and the brief. At most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies; above that, ask Alex to split it.`,
-    '- start_list starts NOTHING: it shows a Decision card under your answer. Tell Alex in one line what the card does (the cap, emails only, no campaign, nothing sent) and that it starts when he taps Approve; Ada messages him when the list is ready.',
+    '- When Alex asks for a list only ("pull 100 plumbing leads … list only, no campaign"), call start_list ONCE with the client, a short list name, the brief in his words and the number of leads. Never on your own initiative.',
+    '- Sizes are in FINAL VERIFIED leads (Alex 2026-12-02): "100 leads" / "a list of 1,000" = that many verified emails. Pass that number as leads; the engine works out the companies (about 100 companies → 20-25 verified leads unless the history says otherwise) and the card says it ("Goal: 100 verified leads ≈ 546 companies").',
+    `- A list for a prospect (not a client) goes under the client "${PROSPECT_CLIENT}"; name the prospect in the list name and the brief. One list pulls at most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies; when the goal needs more, the card says it is capped and how many leads to expect.`,
+    '- start_list starts NOTHING: it shows a Decision card under your answer. Tell Alex in one line what the card does (the goal in verified leads and the companies, emails only, no campaign, nothing sent) and that it starts when he taps Approve; Ada messages him when the list is ready.',
   ].join('\n');
 }
 
 const clip = (x: unknown, n: number) => { const t = String(x ?? '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : `${t.slice(0, n - 1)}…`; };
 
+/** The fields of a "Start List Only" card (pure): the goal in verified leads and the companies it takes. */
+export function listCardFields(x: { agent: string; clientName: string; name: string; brief: string; size: ListSize; revises?: { rec: string; notes: string } }): Record<string, unknown> {
+  const { size } = x; const n = (v: number) => v.toLocaleString('en-US');
+  return {
+    [DF.title]: `Start list only: ${clip(x.name, 120)}`, [DF.agent]: x.agent, [DF.status]: 'New', [DF.client]: x.clientName,
+    [DF.issue]: clip(x.brief, 400),
+    [DF.checked]: [`Client: ${x.clientName}.`, size.goal, x.revises ? `Revised with your notes: ${clip(x.revises.notes, 300)}` : `Asked by Alex in ${x.agent}'s chat.`].join('\n'),
+    [DF.fix]: `On ✅: Scout pulls up to ${n(size.companies)} companies → owner / decision maker → MillionVerifier (goal: ${n(size.capped ? size.expected : size.leads)} verified leads). Emails only, no campaign, nothing sent.`,
+    [DF.details]: [`List: ${x.name}`, `Client: ${x.clientName}`, size.goal, `Companies: up to ${n(size.companies)}`, `Brief: ${x.brief}`,
+      `Spends on ✅: DiscoLike companies + contacts and MillionVerifier for up to ${n(size.companies)} companies, and one AI call for Atlas's list plan. No LeadMagic, no phones, no copy, no EmailBison.`,
+      x.revises ? `Revises: ${x.revises.rec}` : ''].filter(Boolean).join('\n'),
+    [DF.action]: START_LIST_ACTION,
+  };
+}
+
+/** Make one "Start List Only" card (start_list and its Request changes reviser share it). Starts nothing. */
+export async function createListCard(x: { db: Db; cfg: Config; at: HqAirtable; agent: string; client: { key: string; name: string; recs: string[] }; name: string; brief: string; leads: number; threadId?: number | null; revises?: { rec: string; notes: string } }): Promise<{ rec: string; size: ListSize }> {
+  const size = await listSize(x.db, x.cfg, { wsRecs: x.client.recs, client: x.client.name, text: `${x.name} ${x.brief}`, leads: x.leads });
+  const rec = await x.at.create(DECISIONS, {
+    ...listCardFields({ agent: x.agent, clientName: x.client.name, name: x.name, brief: x.brief, size, revises: x.revises }),
+    [DF.actionInput]: JSON.stringify({ client: x.client.key, clientName: x.client.name, name: x.name, brief: x.brief, leads: x.leads, companies: size.companies, goal: size.goal, ...(x.threadId ? { threadId: x.threadId } : {}) }),
+  });
+  return { rec, size };
+}
+
 /** The start_list tool: a "Start List Only" Decision card for Alex (starts nothing). Throws (shown to the agent) when it may not run. */
 export async function runStartList(x: { db: Db; cfg: Config; at?: HqAirtable; owner: boolean; asked: boolean; agent: string; threadId: number; by?: string }, input: any): Promise<{ source: string; data: unknown; note: string; card?: string }> {
   if (!x.owner || x.asked || !PLAN_AGENTS.includes(x.agent)) throw new Error('start_list is for Ada and Atlas in Alex\'s own chat only');
   if (!x.at) throw new Error('The database is not connected on this server (no API key)');
-  const cap = listCap(input?.companies);
-  if (cap === null) throw new Error(`a list-only pull is 1 to ${LIST_ONLY_MAX.toLocaleString('en-US')} companies: no card was made. Ask Alex to split it or lower the number`);
+  const leads = leadsGoal(input?.leads);
+  if (leads === null) throw new Error(`leads is the number of final verified leads wanted (1 to ${LIST_LEADS_MAX.toLocaleString('en-US')}): no card was made`);
   const name = String(input?.name ?? '').replace(/\s+/g, ' ').trim();
   if (name.length < 2 || name.length > 200) throw new Error('give the list a short name (2 to 200 characters)');
   const brief = planBrief(input?.brief);
@@ -116,20 +144,14 @@ export async function runStartList(x: { db: Db; cfg: Config; at?: HqAirtable; ow
   if (!found.length) throw new Error(`no active client called "${want.slice(0, 60)}": ask Alex which client (a prospect's list goes under "${PROSPECT_CLIENT}")`);
   if (found.length > 1) return { source: 'HQ clients', data: { asked: false, ask_alex: 'Two or more active clients match. No card was made: ask Alex which one.', candidates: found.map((c) => c.name) }, note: `${found.length} clients match: asked which one` };
   const c = found[0];
-  const rec = await x.at.create(DECISIONS, {
-    [DF.title]: `Start list only: ${clip(name, 120)}`, [DF.agent]: x.agent, [DF.status]: 'New', [DF.client]: c.name,
-    [DF.issue]: clip(brief, 400), [DF.checked]: `Client: ${c.name}. Up to ${cap.toLocaleString('en-US')} companies. Asked by Alex in ${x.agent}'s chat.`,
-    [DF.fix]: `On ✅: Scout pulls up to ${cap.toLocaleString('en-US')} companies → owner / decision maker → MillionVerifier. Emails only, no campaign, nothing sent.`,
-    [DF.details]: `List: ${name}\nClient: ${c.name}\nCompanies: up to ${cap.toLocaleString('en-US')}\nBrief: ${brief}\nSpends on ✅: DiscoLike companies + contacts and MillionVerifier for up to ${cap.toLocaleString('en-US')} companies, and one AI call for Atlas's list plan. No LeadMagic, no phones, no copy, no EmailBison.`,
-    [DF.action]: START_LIST_ACTION,
-    [DF.actionInput]: JSON.stringify({ client: c.key, clientName: c.name, name, brief, companies: cap, threadId: x.threadId }),
-  });
+  const { rec, size } = await createListCard({ db: x.db, cfg: x.cfg, at: x.at, agent: x.agent, client: c, name, brief, leads, threadId: x.threadId });
   await linkCard(x.db, { rec, threadId: x.threadId, agent: x.agent, by: x.by ?? 'Alex' }).catch(() => undefined);
+  const co = size.companies.toLocaleString('en-US');
   return {
     source: 'Decisions',
-    data: { asked: true, started: false, card: rec, client: c.name, name, companies: cap,
-      tell_alex: `One line: the card for "${name}" (${c.name}, up to ${cap.toLocaleString('en-US')} companies, emails only, no campaign, nothing sent) is under this answer; it starts when Alex taps Approve, and Ada messages him when the list is ready.` },
-    note: `card: list only "${clip(name, 60)}" (${c.name}, up to ${cap.toLocaleString('en-US')})`,
+    data: { asked: true, started: false, card: rec, client: c.name, name, leads, companies: size.companies, capped: size.capped, goal: size.goal,
+      tell_alex: `One line: the card for "${name}" (${c.name}; ${size.goal.replace(/^Goal: /, '')} Emails only, no campaign, nothing sent) is under this answer; it starts when Alex taps Approve, and Ada messages him when the list is ready.` },
+    note: `card: list only "${clip(name, 60)}" (${c.name}, ${leads.toLocaleString('en-US')} verified leads ≈ ${co} companies${size.capped ? ', capped' : ''})`,
     card: rec,
   };
 }
@@ -139,13 +161,15 @@ export async function runStartList(x: { db: Db; cfg: Config; at?: HqAirtable; ow
  * Atlas's planning at once. The "Agreed in chat" line, when there is one, rides along in the brief.
  */
 export const listOnlyStartStage: Stage = async (ctx) => {
-  const cfg = ctx.cfg; const i = (ctx.job.input ?? {}) as { client?: string; name?: string; brief?: string; companies?: number };
+  // A card from before 2026-12-02 has only companies; a newer one has leads (the goal) and the companies worked out for it.
+  const cfg = ctx.cfg; const i = (ctx.job.input ?? {}) as { client?: string; name?: string; brief?: string; companies?: number; leads?: number; goal?: string };
   if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
   const card = /^rec[A-Za-z0-9]{14}$/.test(ctx.job.record_id) ? ctx.job.record_id : '';
   const cap = listCap(i.companies);
   if (cap === null) throw new PermanentError(`a list-only pull is 1 to ${LIST_ONLY_MAX.toLocaleString('en-US')} companies: nothing was started`);
   const agreed = card ? await chatHandoff(ctx.db, card).catch(() => null) : null;
-  const brief = [String(i.brief ?? '').trim(), agreed?.agreed ? `Agreed in chat: ${agreed.agreed}` : ''].filter(Boolean).join('\n');
+  const goal = typeof i.goal === 'string' && i.goal.trim() ? i.goal.trim().slice(0, 600) : '';
+  const brief = [String(i.brief ?? '').trim(), goal, agreed?.agreed ? `Agreed in chat: ${agreed.agreed}` : ''].filter(Boolean).join('\n');
   if (ctx.dryRun) return { message: `Would start the list-only "${String(i.name ?? '')}" (up to ${cap.toLocaleString('en-US')} companies). Dry run: campaign.list_only_start is not in LIVE_STAGES, nothing was started.` };
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
   const r = await startListOnly(at, ctx.db, cfg, { client: i.client, name: i.name, brief, companies: cap, ...(card ? { card } : {}) }, 'Alex (Start List Only card)');

@@ -88,7 +88,13 @@ export interface Decision {
   agreed?: DecisionAgreed | null;
   /** Auto-approve (2026-11-30, owner only): why this card still waits although its agent's auto-approve is on. */
   autoHold?: string;
+  /** Request changes (2026-12-02): locked while state is 'working' (no Approve / Reject / Later); 'timeout' / 'failed' = unlocked again with a note. */
+  revision?: CardRevision;
+  /** This card replaced one Alex sent back with notes. */
+  revisedFrom?: { id: string; notes: string };
 }
+/** A card's Request changes in progress (or just ended): the bar runs from startedAt over expectedMs (an estimate). */
+export interface CardRevision { id: number; kind: string; state: 'working' | 'done' | 'timeout' | 'failed' | string; agent: string; startedAt: string; expectedMs: number; note: string; notes: string }
 /** An agent's auto-approve toggle (owner only, 2026-11-30). label: "until Tue 6 pm" / "until you turn it off" / "" when off. */
 export interface AutoApproveState { agent: string; on: boolean; until: string | null; setBy: string; setAt: string; label: string; banner?: string }
 export interface AutoApproveChange { on: boolean; until: string | null; by: string; note: string; at: string }
@@ -100,6 +106,10 @@ export interface ChatCardView {
   card: { id: string; title: string; agent: string; client: string; pile: Pile; status: string; pending: boolean; action: string; isReply: boolean; issue: string; fix: string };
   agreed: DecisionAgreed | null;
   chats: { threadId: number; agent: string }[];
+  /** Request changes (2026-12-02): the card's revision in progress (locked) or its note after a timeout / failure. */
+  revision?: CardRevision | null;
+  /** The card shown replaced this one (the widget followed old → new). */
+  revisedFrom?: string | null;
 }
 export interface DecisionFeedback { text: string; by: string; at: string; routed: string; note: string }
 export interface Task { id: string; name: string; client: string; stage: string; due: string; priority: string; status: string; notes: string; clientFacing: boolean; overdue: boolean; box: Box; stale: boolean }

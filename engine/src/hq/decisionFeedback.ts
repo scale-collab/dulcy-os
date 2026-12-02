@@ -16,10 +16,15 @@
 //   - Atlas's free campaign email to the prospect (Alex 2026-11-29): Atlas redrafts it with the notes (an email
 //     address in them is the recipient; the rest rewrites the note and the ask). The old card is closed; the
 //     new draft comes back as a new card. Nothing is sent.
-//   - Every other card: a task on the owning agent's HQ list with the notes ("Have <agent> fix it"),
-//     which starts that agent's routine at once where it has one (Riley, Sienna). The card stays open
-//     (status unchanged) with the notes on it, until Alex approves or rejects the revised version.
+//   - "Start List Only" (Alex 2026-12-02): one small Claude call revises client / name / brief / leads from the notes
+//     and a new card is made the way start_list makes it (cardRevise.ts).
+//   - An agent with its own routine and a card whose action must be redone (Riley's n8n patch): a task on its HQ list
+//     with the notes, which starts the routine at once; the card stays locked until that agent posts the revised card.
+//   - Every other card: one Claude call rewrites the card's text; Action and Action Input are kept unchanged.
 //   - Echo's reply cards: not here; the reply is edited under "Your reply" and sent.
+// Every card works the same since 2026-12-02 (Alex: "they should all just work the same"): the card is LOCKED from the
+// moment the notes are sent (no Approve / Reject, server-side too: cardLock.ts) and shows "<agent> is making the
+// changes…" with a time left; the revised card then replaces it (old → new link, hq_card_revisions; cardRevise.ts).
 // Nothing is sent, launched or spent by pressing it, beyond the re-plan / rewrite AI calls.
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
@@ -30,19 +35,27 @@ import { OWNER_ONLY } from './agents.js';
 import { pressPlanAction } from './centerActions.js';
 import { fixIt } from './fixIt.js';
 import { SETUP_ACTION, replierChanges } from '../agents/replierSetup.js';
+import { fireConfigured } from '../agents/fire.js';
+import { lockedText } from './cardLock.js';
+import { DEFAULT_MS, defaultAsk, estimateMs, startRevision, viewOf, workingRevision, type RevKind, type RevisionView } from './cardRevise.js';
 
 export const FEEDBACK_MIN = 3;
 export const FEEDBACK_MAX = 4_000;
 const PENDING = ['New', 'Waiting'];
+/** The list-only card's action (hq/chatPlan.ts START_LIST_ACTION; literal to avoid an import loop). */
+const START_LIST_ACTION = 'Start List Only';
 const isRec = (x: unknown): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x);
 
-export type Routed = 'plan' | 'copy' | 'task' | 'settings' | 'email';
+export type Routed = 'plan' | 'copy' | 'task' | 'settings' | 'email' | 'revise';
 export interface ChangesResult {
   status: number; error?: string;
   /** Where the notes went, in plain words for the toast and the card. */
   routed?: Routed; note?: string;
-  /** true = the card is closed (a revised card comes back); false = it stays open with the notes. */
+  /** true = the card is closed in Airtable already (the plan's own path); false = it stays open (locked) until the revised card replaces it. */
   closed?: boolean;
+  /** Every card since 2026-12-02: locked (no Approve / Reject) until the revised card comes back. */
+  locked?: boolean;
+  revision?: RevisionView;
   feedback?: { text: string; by: string; at: string; routed: string; note: string };
 }
 
@@ -64,7 +77,7 @@ export function changesDetail(card: Pick<DecisionCard, 'id' | 'title' | 'issue' 
     card.checked && `Checked: ${cut(card.checked, 400)}`,
     card.fix && `Proposed: ${cut(card.fix, 400)}`,
     '',
-    'Revise the proposal so it does what he asked. Update that Decision\'s Issue / Checked / Fix in short lines (one fact per line, numbers as digits) and keep it open, or post a new card and set the old one to Rejected. Say in your report what you changed.',
+    `Revise the proposal so it does what he asked, then post it as a NEW Decision card (same client, short lines, one fact per line, numbers as digits) with the line "Revises: ${card.id}" in its Details. Do not change or close the old card: HQ keeps it locked, closes it and shows yours in its place. Say in your report what you changed.`,
   ].filter((l): l is string => typeof l === 'string').join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
@@ -87,8 +100,15 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
   if (!d.owner && (card.pile === 'Money' || OWNER_ONLY.includes(card.agent))) return { status: 403, error: 'only the owner decides money and content' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   if (card.isReply) return { status: 400, error: 'For a reply, change the text under "Your reply" and send it, or skip it.' };
+  if (await workingRevision(d.db, id)) return { status: 409, error: lockedText(card.agent) };
   const by = d.user.name || 'Alex';
   const result = (s: string) => `Changes requested by ${by}: ${s}`.slice(0, 2000);
+  /** Lock the card: one revision row (a second Request changes on it meanwhile is refused above). */
+  const lock = async (kind: RevKind, agent: string, ref: Record<string, unknown> = {}, done?: string | null): Promise<{ locked: boolean; revision?: RevisionView }> => {
+    const row = await startRevision(d.db, { rec: id, kind, agent, notes: text, by, card, ref, done: done ?? null });
+    if (!row || row.state !== 'working') return { locked: false };
+    return { locked: true, revision: viewOf(row, await estimateMs(d.db, kind).catch(() => DEFAULT_MS[kind])) };
+  };
 
   // Atlas's plan (approval 1) or Scribe's copy (approval 2): the plan's own way back.
   const plan = (await d.db.query(`SELECT id, state, decision_rec, decision2_rec FROM campaign_plans WHERE (decision_rec=$1 AND state='approval1') OR (decision2_rec=$1 AND state='approval2') ORDER BY id DESC LIMIT 1`, [id])).rows[0];
@@ -101,7 +121,7 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
       const note = `Atlas re-plans with your changes (plan #${plan.id}, round ${u.rows[0].plan_round}); the revised plan and a new first-100 sample come back as a new card.`;
       await d.at.update(DECISIONS, id, { [DF.status]: 'Rejected', [DF.decidedBy]: by, [DF.decidedAt]: now.toISOString(), [DF.result]: result(text) });
       const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'plan', note);
-      return { status: 200, routed: 'plan', note, closed: true, feedback: s.feedback };
+      return { status: 200, routed: 'plan', note, closed: true, ...(await lock('plan', card.agent || 'Atlas', { planId: Number(plan.id) })), feedback: s.feedback };
     }
     // approval 2: Scribe's rewrite with notes (it closes the old card itself).
     const p = await pressPlanAction(d.at, d.db, d.cfg, Number(plan.id), { action: 'rewrite', notes: text, confirm: true }, by, d.owner);
@@ -109,7 +129,7 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     await d.at.update(DECISIONS, id, { [DF.result]: result(text) }).catch(() => null);
     const note = String((p.body as any).message ?? 'Atlas has Scribe rewrite the copy with your notes; approval 2 comes back as a new card.');
     const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'copy', note);
-    return { status: 200, routed: 'copy', note, closed: true, feedback: s.feedback };
+    return { status: 200, routed: 'copy', note, closed: true, ...(await lock('copy', card.agent || 'Scribe', { planId: Number(plan.id) })), feedback: s.feedback };
   }
 
   // Atlas's free campaign email to the prospect (Alex 2026-11-29): redrafted with the notes, a new card comes back.
@@ -122,7 +142,7 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     const note = `Atlas redrafts the email with your changes (plan #${free.id}); it comes back as a new card. Nothing is sent.`;
     await d.at.update(DECISIONS, id, { [DF.status]: 'Rejected', [DF.decidedBy]: by, [DF.decidedAt]: now.toISOString(), [DF.result]: result(text) });
     const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'email', note);
-    return { status: 200, routed: 'email', note, closed: true, feedback: s.feedback };
+    return { status: 200, routed: 'email', note, closed: true, ...(await lock('email', card.agent || 'Atlas', { planId: Number(free.id) })), feedback: s.feedback };
   }
 
   // Atlas's new-client AI reply settings (2026-11-28): the notes (and the HQ form's values) make the next round at once;
@@ -136,7 +156,9 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     if (c.status !== 200) return { status: c.status, error: c.error };
     await d.at.update(DECISIONS, id, { [DF.status]: 'Rejected', [DF.decidedBy]: by, [DF.decidedAt]: now.toISOString(), [DF.result]: result(text) });
     const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'settings', c.note ?? '');
-    return { status: 200, routed: 'settings', note: c.note, closed: true, feedback: s.feedback };
+    // The new settings card exists already: the revision is done at once (old → new link).
+    await lock('settings', card.agent || 'Atlas', { draftId: Number(own.id) }, /^rec[A-Za-z0-9]{14}$/.test(String(c.decision ?? '')) ? String(c.decision) : null);
+    return { status: 200, routed: 'settings', note: c.note, closed: true, locked: false, feedback: s.feedback };
   }
 
   // Atlas's Onboard <client> card (2026-11-29): "Domains: 40" sets the package; Atlas re-quotes (free) and the SAME card
@@ -149,21 +171,40 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     if (n && row) {
       const a = await onboardingAction(d.db, d.cfg, String(row.ws_rec), { action: 'package', domains: n }, by);
       if (a.status !== 200) return { status: a.status, error: a.error };
-      const note = a.message ?? 'Package changed; Atlas re-quotes and this card updates.';
+      const note = `${a.message ?? 'Package changed; Atlas re-quotes and this card updates.'} The card is locked until the new quote is on it.`;
       const s = await save(d.db, id, card.agent || 'Atlas', text, by, 'task', note);
-      return { status: 200, routed: 'task', note, closed: false, feedback: s.feedback };
+      return { status: 200, routed: 'task', note, closed: false, ...(await lock('inplace', card.agent || 'Atlas', { onboardingId: oid })), feedback: s.feedback };
     }
   }
 
-  // Every other card: the owning agent's HQ task list (and its routine starts now, when it has one).
+  // "Start List Only" (Alex 2026-12-02): Atlas revises the card with one small Claude call; a new card replaces it.
   const agent = card.agent || 'Ada';
+  const ask = defaultAsk(d.cfg);
+  if (card.action === START_LIST_ACTION) {
+    if (!d.owner) return { status: 403, error: 'only Alex changes a list asked for in chat' };
+    if (ask) {
+      const note = `${agent} revises the list card with your notes; the revised card replaces this one. Nothing starts until you approve it.`;
+      const s = await save(d.db, id, agent, text, by, 'revise', note);
+      return { status: 200, routed: 'revise', note, closed: false, ...(await lock('list', agent)), feedback: s.feedback };
+    }
+  }
+  // An agent whose routine must redo the work (its card runs an action, e.g. Riley's n8n patch): the task and the routine
+  // as before; the card stays locked until that agent posts the revised card. Any other card: the text is revised here.
+  const runs = !!card.action && card.action !== 'None';
+  const routine = (runs && card.action !== START_LIST_ACTION && fireConfigured(d.cfg, agent)) || !ask;
+  if (!routine) {
+    const note = `${agent} revises the card with your notes; the revised card replaces this one.${runs ? ` Approving it still runs "${card.action}" as before.` : ''}`;
+    const s = await save(d.db, id, agent, text, by, 'revise', note);
+    return { status: 200, routed: 'revise', note, closed: false, ...(await lock('generic', agent)), feedback: s.feedback };
+  }
+  // The owning agent's HQ task list (and its routine starts now, when it has one).
   const prev = Number((await d.db.query(`SELECT count(*)::int AS n FROM hq_decision_feedback WHERE decision_rec=$1`, [id])).rows[0].n);
   const t = await fixIt(d.db, d.user, { agent, title: `Changes requested: ${card.title}`.slice(0, 200), detail: changesDetail(card, text), client: card.client, link: `decisions/${id}` },
     { cfg: d.cfg, how: 'changes', fireKey: `decision-changes:${id}:${prev + 1}` });
   if (t.status !== 200 || !t.task) return { status: t.status, error: t.error ?? 'not saved' };
-  const note = `Sent to ${t.task.agent} (HQ task #${t.task.id}). The card stays here until you approve or reject the revised version.`;
+  const note = `Sent to ${t.task.agent} (HQ task #${t.task.id}). The card is locked until ${t.task.agent} posts the revised card, which replaces it; if nothing comes back in 30 minutes it unlocks.`;
   const s = await save(d.db, id, t.task.agent, text, by, 'task', note);
-  return { status: 200, routed: 'task', note, closed: false, feedback: s.feedback };
+  return { status: 200, routed: 'task', note, closed: false, ...(await lock('routine', t.task.agent, { taskId: t.task.id })), feedback: s.feedback };
 }
 
 /** Put each card's Request changes notes on it (oldest first). */

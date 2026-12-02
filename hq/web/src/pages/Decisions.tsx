@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type AutoApprovedCard, type AutoApproveState, type Client, type Decision, type DecisionFeedback, type Pile, type User } from '../api';
+import { api, type AutoApprovedCard, type AutoApproveState, type CardRevision, type Client, type Decision, type DecisionFeedback, type Pile, type User } from '../api';
 import { AutoApproveBanner, AutoApprovedList } from './autoApprove';
 import { ClientPicker, rememberedClient, type ClientOption } from '../clientPicker';
 import { findPlaceholders } from '../placeholders';
@@ -8,6 +8,7 @@ import { CardText, EmailBlock, Readable, ThesisView } from '../readable';
 import { useLive } from '../live';
 import { DictateButton } from './dictate';
 import { approval1View, approval2View, isApproval1, isApproval2, type Approval2View } from '../cardText';
+import { isLocked, RevisionLock } from './revisionLock';
 
 // The piles (Alex, 2026-11-27): no "Other". Money and Content are owner-only (the server leaves them out for members).
 const PILES: { key: Pile; who: string; icon: string }[] = [
@@ -22,7 +23,7 @@ const PILES: { key: Pile; who: string; icon: string }[] = [
 ];
 type Outcome = 'approved' | 'rejected' | 'skipped' | 'changes';
 type Verdict = 'approve' | 'reject' | 'edited' | 'changes';
-interface ChangesAnswer { ok: true; routed: 'plan' | 'copy' | 'task'; note: string; closed: boolean; feedback: DecisionFeedback }
+interface ChangesAnswer { ok: true; routed: 'plan' | 'copy' | 'task' | 'settings' | 'email' | 'revise'; note: string; closed: boolean; locked?: boolean; revision?: CardRevision | null; feedback: DecisionFeedback }
 /** How long a Reject waits before it is saved, so Undo is free (nothing is sent by a reject). */
 const UNDO_MS = 6000;
 
@@ -67,7 +68,13 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   useEffect(() => { window.addEventListener('pagehide', flush); return () => { window.removeEventListener('pagehide', flush); flush(); }; }, [flush]);
   // Live (2026-11-28): a new card or one decided elsewhere shows at once on the overview; never mid-undo.
   const liveLoad = useCallback(() => { if (!pending.current) load(); }, [load]);
-  useLive(['decisions'], liveLoad, { enabled: !pile, delayMs: 1_000 });
+  // Request changes (2026-12-02): while a card is locked the screen follows it (also inside a deck) until the revised card
+  // replaces it; a slow poll covers a dropped live connection.
+  const anyLocked = !!data && Object.values(data.piles).some((l) => l.some((d) => isLocked(d.revision)));
+  useLive(['decisions'], liveLoad, { enabled: !pile || anyLocked, delayMs: 1_000 });
+  useEffect(() => { if (!anyLocked) return; const t = window.setInterval(liveLoad, 15_000); return () => window.clearInterval(t); }, [anyLocked, liveLoad]);
+  // The card on screen in a deck: when it is replaced by its revised card, the deck stays on the new one.
+  const shownId = useRef('');
 
   // Cards approved or rejected here leave every pile until the next load.
   const piles = useMemo(() => {
@@ -86,7 +93,9 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
 
   // #/decisions/<id> (a tapped phone notification, 2026-11-27): that card first, in its own pile.
   // undefined = not such a link; null = the card is not waiting any more.
-  const focus = pile && /^rec[A-Za-z0-9]{14}$/.test(pile) ? data.order.flatMap((p) => data.piles[p] ?? []).find((d) => d.id === pile) ?? null : undefined;
+  // A link to a card that was revised (Request changes) opens the card that replaced it.
+  const focusPool = data.order.flatMap((p) => data.piles[p] ?? []);
+  const focus = pile && /^rec[A-Za-z0-9]{14}$/.test(pile) ? focusPool.find((d) => d.id === pile) ?? focusPool.find((d) => d.revisedFrom?.id === pile) ?? null : undefined;
   const deck = focus === undefined ? pile : focus?.pile;
 
   if (!deck) {
@@ -141,8 +150,12 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const queue = [...open.filter((d) => !later.includes(d.id)), ...later.map((id) => open.find((d) => d.id === id)).filter((d): d is Decision => !!d)];
   const total = source.filter((d) => !decided.includes(d.id) || handled.includes(d.id)).length;
   const done = total - queue.length;
-  const at = queue.length ? Math.min(cursor, queue.length - 1) : 0;
+  let at = queue.length ? Math.min(cursor, queue.length - 1) : 0;
+  // The card on screen was replaced by its revised card (Request changes): stay on the new one.
+  const replaced = shownId.current && !queue.some((d) => d.id === shownId.current) ? queue.findIndex((d) => d.revisedFrom?.id === shownId.current) : -1;
+  if (replaced >= 0) { at = replaced; if (cursor !== replaced) setCursor(replaced); }
   const current = queue[at];
+  shownId.current = current?.id ?? '';
   // ← → move between cards without deciding (Alex, 2026-11-27).
   const move = (step: number) => setCursor(queue.length ? (at + step + queue.length) % queue.length : 0);
   const clientName = client ? options.find((o) => o.key === client)?.name || source[0]?.client || client : '';
@@ -202,11 +215,14 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   const decide = async (d: Decision, verdict: Verdict | 'skip', text?: string, wiseLink?: string): Promise<boolean> => {
     flush();
     if (verdict === 'changes') {
-      // Request changes (round 6): Alex's notes go back to the agent. A plan or copy card closes (a
-      // revised card comes back); any other card stays here with the notes on it.
+      // Request changes (round 6; every card the same since 2026-12-02): Alex's notes go back to the agent and the card
+      // stays here LOCKED ("<agent> is making the changes…") until the revised card replaces it.
       try {
         const r = await api<ChangesAnswer>(`/decisions/${d.id}/changes`, { body: { text } });
-        if (r.closed) leave(d.id, 'changes');
+        if (r.locked && r.revision) {
+          setData((x) => x && { ...x, piles: Object.fromEntries(Object.entries(x.piles).map(([k, v]) => [k, v.map((c) => (c.id === d.id ? { ...c, revision: r.revision!, feedback: [...(c.feedback ?? []), r.feedback] } : c))])) });
+          setStats((s) => ({ ...s, changes: s.changes + 1 }));
+        } else if (r.closed) leave(d.id, 'changes');
         else {
           setData((x) => x && { ...x, piles: Object.fromEntries(Object.entries(x.piles).map(([k, v]) => [k, v.map((c) => (c.id === d.id ? { ...c, feedback: [...(c.feedback ?? []), r.feedback] } : c))])) });
           setStats((s) => ({ ...s, changes: s.changes + 1 }));
@@ -265,8 +281,10 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
   const [more, setMore] = useState(false);
   const [draft, setDraft] = useState(d.fix);
   const box = useRef<HTMLTextAreaElement>(null);
+  // Request changes (2026-12-02): while the agent revises the card it is locked: no Approve / Reject / Later, no new notes.
+  const locked = isLocked(d.revision);
   // Request changes (round 6): a text box on every card except Echo's replies (those have "Your reply").
-  const canChange = !d.isReply;
+  const canChange = !d.isReply && !locked;
   const [changing, setChanging] = useState(false);
   const [notes, setNotes] = useState('');
   // Wise clients' invoice card (Alex 2026-12-02): this invoice's Wise payment link, sent with Approve.
@@ -291,6 +309,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
 
   const send = useCallback(async (verdict: Verdict | 'skip') => {
     if (busy) return;
+    if (locked) { setError(`${d.revision?.agent || d.agent || 'The agent'} is making the changes: the revised card replaces this one.`); return; }
     if (verdict === 'changes') {
       if (notes.trim().length < 3) { setError('Write what should change first.'); notesBox.current?.focus(); return; }
       setBusy(true); setError('');
@@ -305,7 +324,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
     setBusy(true); setError('');
     const ok = await decide(d, verdict, verdict === 'edited' ? draft : undefined, d.needsWiseLink ? wise.trim() : undefined);
     if (!ok) setBusy(false);
-  }, [busy, blocked, holes, draft, decide, d, notes, needWise, wise]);
+  }, [busy, locked, blocked, holes, draft, decide, d, notes, needWise, wise]);
 
   const editNow = useCallback((select?: string) => {
     const t = box.current;
@@ -352,6 +371,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
         </div>
 
         <div className="px-5 pb-6 pt-5 sm:px-6">
+          {d.revisedFrom && <div className="mb-2 flex items-start gap-2 rounded-xl bg-good-soft px-3 py-2 text-sm text-fg-2" data-testid="revised-from"><Icon name="check" size={15} className="mt-0.5 shrink-0 text-good" /><span className="min-w-0 break-words"><span className="font-semibold text-good">Revised with your notes: </span>{d.revisedFrom.notes}</span></div>}
           <h2 className="text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{d.title}</h2>
           {d.autoHold && <div className="mt-2 flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-fg-2" data-testid="auto-hold"><Icon name="alert" size={15} className="mt-0.5 shrink-0 text-warn" /><span className="min-w-0 break-words">{d.autoHold}</span></div>}
 
@@ -425,6 +445,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
 
           {d.agreed && <AgreedLine d={d} />}
           {!!d.feedback?.length && <FeedbackList items={d.feedback} agent={d.agent || 'Ada'} />}
+          {d.revision && <RevisionLock r={d.revision} />}
 
           {canChange && (
             <div className="mt-5">
@@ -484,10 +505,10 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
       <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
         {error && <p role="alert" className="mb-2 text-center text-sm font-medium text-bad">{error}</p>}
         <div className="grid grid-cols-[1fr_1fr_1.4fr] gap-2">
-          <Button tone="danger" disabled={busy} onClick={() => void send('reject')} icon="x" kbd="R" compact>{d.isReply ? 'Skip reply' : 'Reject'}</Button>
-          <Button disabled={busy} onClick={() => void send('skip')} icon="clock" kbd="S" compact title="Later: sends this card to the back of the queue. Nothing is decided.">Later</Button>
-          <Button tone="accent" disabled={busy || blocked || needWise} title={blocked ? 'Replace the placeholder first' : needWise ? 'Paste the Wise link first' : undefined} onClick={() => void send(edited ? 'edited' : 'approve')} icon={d.isReply ? 'send' : 'check'} kbd="A" compact>
-            {busy ? 'Saving…' : blocked ? 'Fill it in first' : needWise ? 'Paste Wise link' : d.isReply ? (edited ? 'Send edited' : 'Send') : 'Approve'}
+          <Button tone="danger" disabled={busy || locked} onClick={() => void send('reject')} icon="x" kbd="R" compact>{d.isReply ? 'Skip reply' : 'Reject'}</Button>
+          <Button disabled={busy || locked} onClick={() => void send('skip')} icon="clock" kbd="S" compact title="Later: sends this card to the back of the queue. Nothing is decided.">Later</Button>
+          <Button tone="accent" disabled={busy || locked || blocked || needWise} title={locked ? 'Locked while the changes are made' : blocked ? 'Replace the placeholder first' : needWise ? 'Paste the Wise link first' : undefined} onClick={() => void send(edited ? 'edited' : 'approve')} icon={d.isReply ? 'send' : 'check'} kbd="A" compact>
+            {busy ? 'Saving…' : locked ? 'Making changes…' : blocked ? 'Fill it in first' : needWise ? 'Paste Wise link' : d.isReply ? (edited ? 'Send edited' : 'Send') : 'Approve'}
           </Button>
         </div>
       </div>

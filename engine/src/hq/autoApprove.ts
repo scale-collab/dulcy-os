@@ -158,7 +158,7 @@ export interface ApproveDeps { db: Db; cfg: Config; at: Pick<HqAirtable, 'get' |
  * tasks already wait on that card (taskWaits). The HQ route and auto-approve both use this.
  */
 export async function approveCard(d: ApproveDeps, id: string, verdict: Verdict, user: HqUser, opts: { canSeeMoney: boolean; editedText?: string; wiseLink?: string }, now = new Date()) {
-  const r = await decide(d.at, id, verdict, user.name, opts, now);
+  const r = await decide(d.at, id, verdict, user.name, { ...opts, db: d.db }, now); // a locked card (Request changes) is refused
   let task: { id: number; agent: string; created: boolean; title: string } | undefined;
   if (!r.error && r.todo) {
     const { tasksForDecision } = await import('./taskWaits.js');
@@ -192,9 +192,13 @@ export async function autoApproveTick(db: Db, cfg: Config, at: Pick<HqAirtable, 
     const on = await activeAutoApprove(db, now);
     if (!on.length) return { approved: 0, held: 0 };
     let approved = 0, held = 0;
+    // A card Alex sent back with Request changes is locked until its revised card comes back: never approved (2026-12-02).
+    const { lockedRecs } = await import('./cardLock.js');
+    const locked = await lockedRecs(db);
     for (const c of await pendingDecisions(at)) {
       const a = on.find((x) => x.agent === c.agent);
       if (!a || c.status !== 'Waiting') continue;
+      if (locked.has(c.id)) { held++; continue; }
       if (holdReason(c)) { held++; continue; }
       const r = await approveCard({ db, cfg, at }, c.id, 'approve', AUTO_USER, { canSeeMoney: true }, now);
       if (r.error) continue; // decided elsewhere meanwhile: nothing to do

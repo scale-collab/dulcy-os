@@ -133,16 +133,23 @@ export function handoffText(h: Pick<Handoff, 'agreed' | 'agent' | 'threadId' | '
 /** A card as the chat card widget shows it (owner only): the card, its Agreed line and the chats it is linked to. */
 export async function chatCardView(db: Db, at: Pick<HqAirtable, 'get'>, rec: string): Promise<{ status: number; error?: string; body?: unknown }> {
   if (!isRec(rec)) return { status: 400, error: 'not a decision id' };
-  const r = await at.get(DECISIONS, rec, FIELDS);
+  // Request changes (2026-12-02): the widget follows a card that was revised to the card that replaced it.
+  const { followRevised, latestRevisions, estimateMs, viewOf, CLOSED_KINDS } = await import('./cardRevise.js');
+  const shown = await followRevised(db, rec).catch(() => rec);
+  const r = await at.get(DECISIONS, shown, FIELDS);
   if (!r) return { status: 404, error: 'decision not found' };
   const c = toCard(r);
-  const [agreed, links] = await Promise.all([agreedFor(db, [rec]), db.query(`SELECT thread_id, agent FROM hq_card_links WHERE decision_rec=$1 ORDER BY id`, [rec])]);
+  const [agreed, links, revs] = await Promise.all([agreedFor(db, [shown]), db.query(`SELECT thread_id, agent FROM hq_card_links WHERE decision_rec=$1 ORDER BY id`, [shown]), latestRevisions(db, [shown])]);
+  const rv = revs.get(shown);
+  const showRev = rv && (rv.state === 'working' || ((rv.state === 'timeout' || rv.state === 'failed') && !CLOSED_KINDS.includes(rv.kind) && PENDING.includes(c.status)));
   return {
     status: 200,
     body: {
       card: { id: c.id, title: c.title, agent: c.agent, client: c.client, pile: c.pile, status: c.status, pending: PENDING.includes(c.status), action: c.action, isReply: c.isReply, issue: c.issue.slice(0, 400), fix: c.fix.slice(0, 600) },
-      agreed: agreed.get(rec) ?? null,
+      agreed: agreed.get(shown) ?? null,
       chats: links.rows.map((x) => ({ threadId: Number(x.thread_id), agent: String(x.agent) })),
+      revision: showRev ? viewOf(rv!, await estimateMs(db, rv!.kind)) : null,
+      revisedFrom: shown !== rec ? rec : null,
     },
   };
 }

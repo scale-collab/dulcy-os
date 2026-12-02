@@ -22,6 +22,7 @@ import { startClientTexts } from './portalSms.js';
 import { cachedPendingDecisions, groupByPile, pendingDecisions, type HqAirtable } from './decisions.js';
 import { activeAutoApprove, approveCard, autoApproveLog, autoApproveStates, autoApprovedSince, bannerText, setAutoApprove, waitLine } from './autoApprove.js';
 import { requestChanges, withFeedback } from './decisionFeedback.js';
+import { reviseSoon, withRevisions } from './cardRevise.js';
 import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.js';
 // Email drafts from chat (only Alex's tap sends) and Alex's Gmail connection (2026-11-30).
 import { cancelDraft, sendDraft, sendView } from './chatSend.js';
@@ -742,7 +743,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       if (p === '/hq/api/decisions' && req.method === 'GET') {
         // Open plan cards (approval 1 / 2) rebuilt from the stored plan, older ones too (Alex 2026-11-30: "tighten it up").
         const { livePlanCards } = await import('../agents/campaignPlan.js');
-        const cards = await withFeedback(db, await livePlanCards(db, await pendingDecisions(needAt()), cfg));
+        // Request changes (2026-12-02): a card being revised is locked with its progress; one whose old card is closed
+        // already (plan / copy) shows from its snapshot until the revised card replaces it.
+        const cards = await withFeedback(db, await withRevisions(db, await livePlanCards(db, await pendingDecisions(needAt()), cfg)));
         // Talk about a card in chat (2026-11-30): "Agreed in chat: …" on the card, owner only.
         // Auto-approve (2026-11-30, owner only): the banner, the "Auto-approved" list (last 24 h) and, on a waiting card of an
         // agent with it on, the line saying why it still waits.
@@ -764,8 +767,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
       let m = p.match(/^\/hq\/api\/decisions\/(rec[A-Za-z0-9]{14})\/changes$/);
       if (m && req.method === 'POST') {
         const r = await requestChanges({ at: needAt(), db, cfg, user, owner }, m[1], await readJson(req, 20_000));
-        json(res, r.status, r.error ? { error: r.error } : { ok: true, routed: r.routed, note: r.note, closed: r.closed, feedback: r.feedback });
-        if (!r.error && r.routed !== 'task') await hqInstant(db, cfg, 'campaign'); // the re-plan / rewrite starts now
+        json(res, r.status, r.error ? { error: r.error } : { ok: true, routed: r.routed, note: r.note, closed: r.closed, locked: !!r.locked, revision: r.revision ?? null, feedback: r.feedback });
+        if (!r.error && ['plan', 'copy', 'email', 'settings'].includes(String(r.routed))) await hqInstant(db, cfg, 'campaign'); // the re-plan / rewrite starts now
+        if (!r.error && r.locked) reviseSoon({ db, cfg, at: needAt() }); // the card's reviser starts now (cardRevise.ts)
         return true;
       }
       m = p.match(/^\/hq\/api\/decisions\/(rec[A-Za-z0-9]{14})$/);
