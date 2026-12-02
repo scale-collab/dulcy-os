@@ -8,10 +8,12 @@ import { api, type ChatCardView } from '../api';
 import { Button, cx, ErrorBox, go, Icon, Pill, showToast, timeAgo } from '../ui';
 import { DictateButton } from './dictate';
 
+/** The tools whose card shows in the chat: show_card / set_agreed, and start_list's "Start List Only" card (Alex 2026-12-02). */
+const CARD_TOOLS = ['show_card', 'set_agreed', 'start_list'];
 /** The cards an answer shows: one widget per card, in the order the agent showed or agreed them. */
 export function cardsOf(tools: { name: string; card?: string; note: string }[]): string[] {
   const out: string[] = [];
-  for (const t of tools) if (t.card && (t.name === 'show_card' || t.name === 'set_agreed') && !t.note.startsWith('error') && !out.includes(t.card)) out.push(t.card);
+  for (const t of tools) if (t.card && CARD_TOOLS.includes(t.name) && !t.note.startsWith('error') && !out.includes(t.card)) out.push(t.card);
   return out;
 }
 

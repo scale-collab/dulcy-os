@@ -2,11 +2,23 @@
 // chats only) get start_plan(client, brief): exactly what HQ's "New campaign" does (createPlan: the same campaign_plans
 // row, the same ATLAS_CAMPAIGNS gate, the same brief limit, the same audit, actor "Alex via chat (<agent>)"). Only when
 // Alex asked for it in that chat; the plan then goes through its normal approval cards (Alex approves plan, list, copy).
+//
+// start_list (Alex, 2026-12-02: "build the list only one, emails only"): the same agents and guards. It starts NOTHING by
+// itself: anything an agent starts from chat goes through a Decision card Alex approves (shown in the chat and on the
+// Decisions screen). The card's Action "Start List Only" runs campaign.list_only_start on ✅, which makes the list-only
+// plan (centerActions.ts startListOnly): Atlas plans the audience, Scout pulls up to the cap, contacts, MillionVerifier,
+// and it stops (list_ready). Emails only, no campaign, nothing sent. Only Alex's own ✅ approves it (never auto-approve).
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
+import type { Stage } from '../stages/index.js';
 import type { HqAirtable } from './decisions.js';
-import { BRIEF_MAX, createPlan } from './centerActions.js';
+import { BRIEF_MAX, createPlan, planBrief, startListOnly } from './centerActions.js';
 import { cachedCampaigns, clientIndex } from './campaigns.js';
+import { DECISIONS, DF } from '../decisions/fields.js';
+import { LIST_ONLY_DEFAULT, LIST_ONLY_MAX, listCap } from '../agents/campaignPlan.js';
+import { PermanentError } from '../errors.js';
+import { createAirtableClient } from '../providers/airtable.js';
+import { chatHandoff, linkCard } from './cardChat.js';
 
 export const PLAN_AGENTS = ['Ada', 'Atlas'];
 
@@ -59,3 +71,87 @@ export async function runStartPlan(x: { db: Db; cfg: Config; at?: HqAirtable; ow
     note: `plan #${body.planId} started for ${c.name}`,
   };
 }
+
+// ---------- start_list: a list-only lead list, through a Decision card (Alex, 2026-12-02) ----------
+/** The Decisions Action of a list-only card (made by name with typecast, like the other new actions). */
+export const START_LIST_ACTION = 'Start List Only';
+/** The client a prospect's list goes under (Dulcy's own sales). */
+export const PROSPECT_CLIENT = 'Dulcy';
+
+export const START_LIST_TOOL = {
+  name: 'start_list',
+  description: `Ask Alex to approve a LIST-ONLY lead list (no campaign): Scout pulls up to N companies, finds the owner / decision maker, verifies the work emails with MillionVerifier, and stops. Emails only, no copy, no campaign, nothing sent. It does NOT start anything: it puts a Decision card in this chat (and on Decisions) and only Alex's Approve starts it. ONLY when Alex asked in this chat for a list only. For a prospect (not a client) the client is "${PROSPECT_CLIENT}". companies: default ${LIST_ONLY_DEFAULT}, at most ${LIST_ONLY_MAX.toLocaleString('en-US')}.`,
+  input_schema: { type: 'object', properties: {
+    client: { type: 'string', description: `The client name (or part of it). A prospect's list: "${PROSPECT_CLIENT}"` },
+    name: { type: 'string', description: 'A short list name, e.g. "XLR8 prospect: US plumbers $600k-$3M"' },
+    brief: { type: 'string', description: 'Who / what in Alex\'s words: industry, size or revenue, location, titles, who it is for' },
+    companies: { type: 'integer', description: `How many companies at most (default ${LIST_ONLY_DEFAULT}, max ${LIST_ONLY_MAX})` },
+  }, required: ['name', 'brief'], additionalProperties: false },
+};
+
+export function listGuide(): string {
+  return ['Lead lists only (start_list):',
+    '- When Alex asks for a list only ("pull 100 plumbing companies … list only, no campaign"), call start_list ONCE with the client, a short list name, the brief in his words and the number of companies. Never on your own initiative.',
+    `- A list for a prospect (not a client) goes under the client "${PROSPECT_CLIENT}"; name the prospect in the list name and the brief. At most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies; above that, ask Alex to split it.`,
+    '- start_list starts NOTHING: it shows a Decision card under your answer. Tell Alex in one line what the card does (the cap, emails only, no campaign, nothing sent) and that it starts when he taps Approve; Ada messages him when the list is ready.',
+  ].join('\n');
+}
+
+const clip = (x: unknown, n: number) => { const t = String(x ?? '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : `${t.slice(0, n - 1)}…`; };
+
+/** The start_list tool: a "Start List Only" Decision card for Alex (starts nothing). Throws (shown to the agent) when it may not run. */
+export async function runStartList(x: { db: Db; cfg: Config; at?: HqAirtable; owner: boolean; asked: boolean; agent: string; threadId: number; by?: string }, input: any): Promise<{ source: string; data: unknown; note: string; card?: string }> {
+  if (!x.owner || x.asked || !PLAN_AGENTS.includes(x.agent)) throw new Error('start_list is for Ada and Atlas in Alex\'s own chat only');
+  if (!x.at) throw new Error('The database is not connected on this server (no API key)');
+  const cap = listCap(input?.companies);
+  if (cap === null) throw new Error(`a list-only pull is 1 to ${LIST_ONLY_MAX.toLocaleString('en-US')} companies: no card was made. Ask Alex to split it or lower the number`);
+  const name = String(input?.name ?? '').replace(/\s+/g, ' ').trim();
+  if (name.length < 2 || name.length > 200) throw new Error('give the list a short name (2 to 200 characters)');
+  const brief = planBrief(input?.brief);
+  if (brief === null) throw new Error(`keep the brief under ${BRIEF_MAX.toLocaleString('en-US')} characters`);
+  if (brief.length < 3) throw new Error('write the brief: who / what to pull, in Alex\'s words');
+  if (!x.cfg.atlasCampaignsOn) throw new Error('Atlas campaign planning is off on the server (ATLAS_CAMPAIGNS=on is needed): no card was made');
+  const want = String(input?.client ?? '').trim() || PROSPECT_CLIENT;
+  const found = await findClient(x.at, x.db, want);
+  if (!found.length) throw new Error(`no active client called "${want.slice(0, 60)}": ask Alex which client (a prospect's list goes under "${PROSPECT_CLIENT}")`);
+  if (found.length > 1) return { source: 'HQ clients', data: { asked: false, ask_alex: 'Two or more active clients match. No card was made: ask Alex which one.', candidates: found.map((c) => c.name) }, note: `${found.length} clients match: asked which one` };
+  const c = found[0];
+  const rec = await x.at.create(DECISIONS, {
+    [DF.title]: `Start list only: ${clip(name, 120)}`, [DF.agent]: x.agent, [DF.status]: 'New', [DF.client]: c.name,
+    [DF.issue]: clip(brief, 400), [DF.checked]: `Client: ${c.name}. Up to ${cap.toLocaleString('en-US')} companies. Asked by Alex in ${x.agent}'s chat.`,
+    [DF.fix]: `On ✅: Scout pulls up to ${cap.toLocaleString('en-US')} companies → owner / decision maker → MillionVerifier. Emails only, no campaign, nothing sent.`,
+    [DF.details]: `List: ${name}\nClient: ${c.name}\nCompanies: up to ${cap.toLocaleString('en-US')}\nBrief: ${brief}\nSpends on ✅: DiscoLike companies + contacts and MillionVerifier for up to ${cap.toLocaleString('en-US')} companies, and one AI call for Atlas's list plan. No LeadMagic, no phones, no copy, no EmailBison.`,
+    [DF.action]: START_LIST_ACTION,
+    [DF.actionInput]: JSON.stringify({ client: c.key, clientName: c.name, name, brief, companies: cap, threadId: x.threadId }),
+  });
+  await linkCard(x.db, { rec, threadId: x.threadId, agent: x.agent, by: x.by ?? 'Alex' }).catch(() => undefined);
+  return {
+    source: 'Decisions',
+    data: { asked: true, started: false, card: rec, client: c.name, name, companies: cap,
+      tell_alex: `One line: the card for "${name}" (${c.name}, up to ${cap.toLocaleString('en-US')} companies, emails only, no campaign, nothing sent) is under this answer; it starts when Alex taps Approve, and Ada messages him when the list is ready.` },
+    note: `card: list only "${clip(name, 60)}" (${c.name}, up to ${cap.toLocaleString('en-US')})`,
+    card: rec,
+  };
+}
+
+/**
+ * campaign.list_only_start: Alex approved a "Start List Only" card. Makes the list-only plan (one per card) and starts
+ * Atlas's planning at once. The "Agreed in chat" line, when there is one, rides along in the brief.
+ */
+export const listOnlyStartStage: Stage = async (ctx) => {
+  const cfg = ctx.cfg; const i = (ctx.job.input ?? {}) as { client?: string; name?: string; brief?: string; companies?: number };
+  if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
+  const card = /^rec[A-Za-z0-9]{14}$/.test(ctx.job.record_id) ? ctx.job.record_id : '';
+  const cap = listCap(i.companies);
+  if (cap === null) throw new PermanentError(`a list-only pull is 1 to ${LIST_ONLY_MAX.toLocaleString('en-US')} companies: nothing was started`);
+  const agreed = card ? await chatHandoff(ctx.db, card).catch(() => null) : null;
+  const brief = [String(i.brief ?? '').trim(), agreed?.agreed ? `Agreed in chat: ${agreed.agreed}` : ''].filter(Boolean).join('\n');
+  if (ctx.dryRun) return { message: `Would start the list-only "${String(i.name ?? '')}" (up to ${cap.toLocaleString('en-US')} companies). Dry run: campaign.list_only_start is not in LIVE_STAGES, nothing was started.` };
+  const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  const r = await startListOnly(at, ctx.db, cfg, { client: i.client, name: i.name, brief, companies: cap, ...(card ? { card } : {}) }, 'Alex (Start List Only card)');
+  const body = r.body as { error?: string; planId?: number; message?: string };
+  if (r.status !== 200) throw new PermanentError(body.error ?? 'not started');
+  // Atlas starts now (planWork also runs after this job ends).
+  await (await import('../instant/afterJob.js')).planWork(ctx.db, cfg).catch(() => 0);
+  return { message: String(body.message ?? `List only started (plan #${body.planId})`), planId: body.planId };
+};

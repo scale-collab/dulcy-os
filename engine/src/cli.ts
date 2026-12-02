@@ -604,9 +604,9 @@ async function main() {
       // Rewrite a plan's copy with your notes (after ❌ on approval 2, or any time before the client sees it).
       const id = Number(args[0]); const notes = args.slice(1).filter((a) => !a.startsWith('--')).join(' ').trim();
       if (!id || !notes) throw new Error('usage: campaign-copy <plan id> "<what to change>"');
-      const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=$2, state=CASE WHEN state IN ('copy_rejected','approval2') THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 RETURNING state, copy_round`, [id, notes])).rows[0];
+      const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=$2, state=CASE WHEN state IN ('copy_rejected','approval2') THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 AND NOT list_only RETURNING state, copy_round`, [id, notes])).rows[0];
       if (r) await (await import('./instant/afterJob.js')).planWork(db, cfg); // Scribe starts now
-      console.log(r ? `Plan ${id}: Scribe rewrites (round ${r.copy_round}) now; approval 2 comes back to Slack.` : `No plan ${id}`);
+      console.log(r ? `Plan ${id}: Scribe rewrites (round ${r.copy_round}) now; approval 2 comes back to Slack.` : `No plan ${id} with copy (a list-only plan has none)`);
     } else if (cmd === 'jobs') {
       // What the engine is doing: running jobs, the queue, and the last 15 that finished.
       const age = (t: string) => { const m = Math.round((Date.now() - new Date(t).getTime()) / 60_000); return m < 60 ? `${m}m` : `${Math.round(m / 60)}h`; };
@@ -773,7 +773,7 @@ async function main() {
       const n = rows.filter((x) => x.result === 'updated' || x.result === 'would update').length;
       console.log(write ? `${n} open card(s) updated (Issue, Checked, Details only).` : `${n} open card(s) would change. Dry run: nothing written. Run again with --yes to write.`);
     } else if (cmd === 'campaign-plans') {
-      for (const p of (await db.query(`SELECT id, client, state, copy_state, copy_round, plan->>'campaign_name' AS name, plan_error, updated_at FROM campaign_plans ORDER BY id DESC LIMIT 20`)).rows) console.log(`${p.id} · ${p.client} · ${p.state}${p.copy_state ? ` · copy ${p.copy_state} (round ${p.copy_round})` : ''} · ${p.name ?? ''} · ${new Date(p.updated_at).toISOString().slice(0, 16)}${p.plan_error ? `\n    ${String(p.plan_error).slice(0, 200)}` : ''}`);
+      for (const p of (await db.query(`SELECT id, client, state, copy_state, copy_round, COALESCE(NULLIF(list_name,''), plan->>'campaign_name') AS name, plan_error, updated_at, list_only, list_cap FROM campaign_plans ORDER BY id DESC LIMIT 20`)).rows) console.log(`${p.id} · ${p.client} · ${p.state}${p.list_only ? ` [list only, cap ${p.list_cap ?? '?'}]` : ''}${p.copy_state ? ` · copy ${p.copy_state} (round ${p.copy_round})` : ''} · ${p.name ?? ''} · ${new Date(p.updated_at).toISOString().slice(0, 16)}${p.plan_error ? `\n    ${String(p.plan_error).slice(0, 200)}` : ''}`);
     } else if (cmd === 'agent') {
       const kind = String(args[0] ?? '');
       if (!['atlas.health', 'cole.review', 'sienna.ideas', 'sienna.prep'].includes(kind)) throw new Error('usage: agent <atlas.health|cole.review|sienna.ideas|sienna.prep> [--since=YYYY-MM-DD]');

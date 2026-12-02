@@ -455,7 +455,7 @@ export async function readFacts(d: OnboardDeps, group: AirtableRecord[], allWs: 
   try { domains = (await at.list(DOMAINS, `FIND('${nm}', ARRAYJOIN({Client / Workspace}))`, Object.values(DO), 1000)).filter((r) => linked(r.fields[DO.client])).length; } catch (e) { notes.push(`Domains not read: ${String((e as Error).message).slice(0, 100)}`); }
   // The engine's own records: the AI reply settings card and the first campaign plan.
   const rep = (await d.db.query(`SELECT state, updated_at FROM replier_drafts WHERE ws_rec = ANY($1) ORDER BY id DESC LIMIT 1`, [gids])).rows[0];
-  const pl = (await d.db.query(`SELECT id, state, to_char(launch_not_before,'YYYY-MM-DD') AS lnb FROM campaign_plans WHERE ws_rec = ANY($1) ORDER BY id DESC LIMIT 1`, [gids])).rows[0];
+  const pl = (await d.db.query(`SELECT id, state, to_char(launch_not_before,'YYYY-MM-DD') AS lnb FROM campaign_plans WHERE ws_rec = ANY($1) AND NOT list_only ORDER BY id DESC LIMIT 1`, [gids])).rows[0];
   // Duplicates: same name key, same onboarding domain, or two EmailBison workspaces with the name.
   const key = clientKey(val(main.fields.Name));
   const g = group.map((w) => ({ id: w.id, name: val(w.fields.Name), bisonId: num(w.fields.ID), created: val(w.fields.Created) || w.createdTime || '' }));

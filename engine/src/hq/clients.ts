@@ -170,7 +170,7 @@ export async function readClientsSource(at: HqAirtable, db: Db): Promise<Clients
     readHealthRows(at, { inactive: true, wsFields: WS_EXTRA }),
     at.list(EMAILS, `{Dulcy Reply Agent State}='Needs Approval'`, [RA.state, EF.workspace, RA.clients, RA.wsRecord], 3000),
     cachedPendingDecisions(at).catch(() => [] as DecisionCard[]),
-    db.query(`SELECT trigger_key, ws_rec, state, created_at FROM campaign_plans`).then((r) => r.rows.map((x) => ({ ...x, created_at: new Date(x.created_at).toISOString() })) as PlanRef[]),
+    db.query(`SELECT trigger_key, ws_rec, state, created_at FROM campaign_plans WHERE NOT list_only`).then((r) => r.rows.map((x) => ({ ...x, created_at: new Date(x.created_at).toISOString() })) as PlanRef[]),
     at.list(OVERVIEW, `{Client ID}!=''`, OVERVIEW_FIELDS, 1000, { byName: true }).catch(() => [] as AirtableRecord[]),
     // One Call Feedback read for Clients and Sales (callFeedback.ts, 2026-11-30): Clients takes the rows with a Call Status.
     cachedCallFeedback(at).then(clientsFeedback).catch(() => [] as AirtableRecord[]),

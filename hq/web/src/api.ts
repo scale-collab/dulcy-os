@@ -863,6 +863,8 @@ export interface PlanR2 {
   goal?: string; ladder?: LadderR2 | null;
   /** Round 6: Alex's New campaign brief and his latest Request changes note on the plan. */
   brief?: string; changes?: string;
+  /** A list-only plan (Alex 2026-12-02): list steps up to MillionVerifier, capped; no copy, no approvals, no campaign. */
+  listOnly?: boolean; listCap?: number | null;
 }
 /** The list size by yield math (engine leadlist/ladder.ts LadderView, Alex 2026-11-30): goal ÷ yield × 1.2, then only the shortfall. */
 export interface LadderR2 {

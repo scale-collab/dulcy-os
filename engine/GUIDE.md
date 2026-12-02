@@ -294,6 +294,16 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-02 (List only from chat: "build the list only one, emails only", Alex):**
+  - In Ada's or Atlas's chat, ask for a list only, e.g. "Pull 100 plumbing companies, US home services, $600k–$3M revenue, owner or decision maker, verified emails, for prospect David Crews at XLR8 — list only, no campaign." The agent does not start anything: it puts a **"Start list only: <name>" card** under its answer (also on Decisions). It says the client, the cap (default 100, at most 1,000 companies), "emails only, no campaign, nothing sent".
+  - **Only your own Approve starts it.** Josh cannot approve it, and auto-approve never approves it (it waits for you even with the toggle on). Request changes sends your notes to that agent's list; Reject = nothing happens.
+  - A prospect's list (not a client) goes under the client **Dulcy**.
+  - On Approve: Atlas plans the audience (who to pull, who to contact; one AI call), makes the Lead List (no campaign linked, so it shows under Lead lists → "List only (no campaign)"), then the usual list steps: filters → Check TAM (free) → first companies → pull up to the cap → every contact (owner / decision maker, direct emails only, no info@ inboxes) → MillionVerifier. Then it **stops** at "List ready".
+  - Never in a list only: approval cards 1/2, Scribe copy, enrichment, QA, phones, LeadMagic, a Campaign record, EmailBison, anything sent.
+  - When it is ready, **Ada messages you once**: list name, companies found, contacts, verified emails (good / risky / bad) and the Google Sheet link, with a link to the list in HQ. If a step fails, the plan is "Stuck" with the plain reason (as for campaign plans); `campaign-plan-continue <id>` carries on after the fix.
+  - HQ: Campaigns shows it with a "List only" tag and its own steps (no approvals). Server: `campaign-plans` marks it `[list only, cap 100]`.
+  - Switches: it needs `ATLAS_CAMPAIGNS=on` and these in `LIVE_STAGES`: `campaign.list_only_start`, `atlas.plan`, `campaign.pipeline` and the list stages. Otherwise the Approve runs as a dry run (says what it would do, starts nothing).
+  - Airtable: the Decisions Action option "Start List Only" is made by the engine on the first card (the same way earlier new actions were). If Airtable refuses to add it, add it by hand to the Decisions table's Action field.
 - **2026-12-02 (Ledger: Wise invoices carry this invoice's Wise link; To/Cc fix; Slack toast):**
   - Wise clients (Scroll Stop) pay from a Wise payment request made for each invoice. Their card in HQ Decisions shows a box "Wise payment link for this invoice"; Approve stays off until a `https://wise.com/pay/…` link is pasted. The email then says "Pay by Wise: <link>" and "View the invoice: <Xero link>".
   - No link → ✅ sends nothing ("Nothing sent: no Wise payment link"). A ✅ in Slack can't carry the link, so approve these in HQ, or from the server: `ppc-billing --send <run id> --wise <link>`.

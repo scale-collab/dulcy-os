@@ -76,6 +76,8 @@ export async function expandMoreInfo(db: Db, at: Pick<AirtableClient, 'get'>, li
   let rewind = false;
   if (p && !blocked) {
     if (REWIND_STATES.includes(p.state)) rewind = !o.listOnly;
+    // A list-only plan that is done (2026-12-02): the list grows on its own; the plan stays done.
+    else if (p.state === 'list_ready') rewind = false;
     else if (LIST_RUNNING.includes(p.state)) blocked = `campaign plan ${p.id} is still in its list steps ("${p.state}"); it grows the list by itself`;
     else if (!o.listOnly) blocked = `campaign plan ${p.id} is "${p.state}" (past approval 2 / with the client): not moved. Use --list-only to press Expand on the list alone`;
   }

@@ -1889,3 +1889,8 @@ CREATE TABLE IF NOT EXISTS ppc_call_reviews (
   reviewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (email_rec, link)
 );
+-- List-only plans (Alex 2026-12-02: "build the list only one, emails only"): Atlas plans the audience, Scout pulls up to
+-- list_cap companies, contacts and MillionVerifier, then the plan stops at 'list_ready'. No campaign, no copy, nothing sent.
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_only BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_cap INT;
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_name TEXT;

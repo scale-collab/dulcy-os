@@ -17,10 +17,11 @@ export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void
       <div className="flex items-start gap-3">
         <Avatar name={p.waiting === 'copy' ? 'Scribe' : 'Atlas'} size="sm" />
         <div className="min-w-0 flex-1">
-          <div className="break-words text-[15px] font-semibold leading-snug text-fg">{p.campaignName || `New campaign for ${p.client}`}</div>
+          <div className="break-words text-[15px] font-semibold leading-snug text-fg">{p.campaignName || (p.listOnly ? `Lead list for ${p.client}` : `New campaign for ${p.client}`)}</div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
             <span>{p.client}</span><span>· plan #{p.id}</span><span>· started {slash(p.created)}</span>
-            <Pill tone={p.ended ? (p.state === 'live' ? 'good' : 'bad') : p.waiting ? 'accent' : 'info'}>{p.label}</Pill>
+            <Pill tone={p.ended ? (p.state === 'live' || p.state === 'list_ready' ? 'good' : 'bad') : p.waiting ? 'accent' : 'info'}>{p.label}</Pill>
+            {p.listOnly && <Pill tone="accent">List only{p.listCap ? `, up to ${p.listCap.toLocaleString('en-US')}` : ''}</Pill>}
             {p.copyState === 'queued' && <Pill tone="info">Scribe writing (round {p.copyRound})</Pill>}
           </div>
           {p.waiting && <div className="mt-2 text-sm font-semibold text-accent-ink">{WAIT[p.waiting]}</div>}
@@ -64,7 +65,7 @@ export function PlansSection({ d, onDone }: { d: PlansR2 | null; onDone: () => v
   if (!open.length) return null;
   return (
     <section className="mt-6">
-      <h2 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">New campaigns being made<span className="tabular text-sm font-normal text-muted">{open.length}</span></h2>
+      <h2 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">New campaigns and lists being made<span className="tabular text-sm font-normal text-muted">{open.length}</span></h2>
       <ul className="grid gap-3 lg:grid-cols-2">{open.map((p) => <li key={p.id}><PlanCard p={p} onDone={onDone} /></li>)}</ul>
     </section>
   );
