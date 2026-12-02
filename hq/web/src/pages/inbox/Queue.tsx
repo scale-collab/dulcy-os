@@ -277,7 +277,7 @@ function QueueItem({ r, remaining, pos, nav, onSent, onSkip, onLater, onGone }: 
 
         {t && act && (
           <>
-            <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
+            <div className="vv-shift vv-kb sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
               {/* One clear action (Alex 2026-12-01): type in the draft above, then Send. Arrows on both sides, in reach on a phone. */}
               <div className="grid grid-cols-[auto_1fr_auto] gap-2 md:grid-cols-[auto_1.6fr_1fr_auto_auto]">
                 <NavArrows which="prev" onClick={nav.prev} />

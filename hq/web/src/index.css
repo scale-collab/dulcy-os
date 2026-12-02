@@ -228,6 +228,11 @@
 /* iPhone stale-viewport guard (viewportGuard.ts): bars at the bottom move down by the gap between the
    real screen and iOS's stale layout height, so they never sit mid-screen. 0 everywhere else. */
 .vv-shift { transform: translateY(var(--vv-gap, 0px)); }
+/* Keyboard open (viewportGuard.ts): a box stuck above the bottom menu moves up to sit on the keyboard, and the menu
+   (behind the keyboard anyway) is hidden. Alex 2026-12-02: the chat box went behind the keyboard on the phone. */
+.kb-open .vv-kb { transform: translateY(calc(4rem + env(safe-area-inset-bottom) - var(--kb, 0px))); }
+.kb-open .kb-hide { display: none; }
+@media (min-width: 768px) { .kb-open .vv-kb { transform: none; } }
 
 /* Chat bubbles on a touch screen (2026-12-01, iPhone): a long-press opens only HQ's own sheet. The bubble is not
    selectable and has no iOS callout, so iOS never highlights the page or shows its Copy / Look Up / Translate bar.

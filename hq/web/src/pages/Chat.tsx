@@ -383,7 +383,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
         {stick.unseen && (readOnly || !view) && <NewMessagesButton onClick={() => stick.toBottom(true)} className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 md:bottom-8" />}
 
         {!readOnly && view && (
-          <form onSubmit={send} data-testid="chat-composer" className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
+          <form onSubmit={send} data-testid="chat-composer" className="vv-shift vv-kb sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
             {stick.unseen && <NewMessagesButton onClick={() => stick.toBottom(true)} className="absolute bottom-full left-1/2 -translate-x-1/2" />}
             <div className={cx('rounded-2xl border border-line-strong bg-surface p-1.5 shadow-pop transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft', owner ? 'pl-1.5' : 'pl-4', dragging && 'border-accent ring-4 ring-accent-soft')}>
               {owner && <AttachmentChips items={att.items} onRemove={att.remove} />}

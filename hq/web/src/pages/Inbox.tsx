@@ -649,7 +649,7 @@ function ThreadBody({ t, reload, owner, nav }: { t: InboxThread; reload: () => v
         {(act || nav.prev || nav.next) && (
           <>
             {/* The arrows sit in the sticky bar with Send, so they stay in reach on a phone (Josh 2026-12-01). */}
-            <div className="vv-shift sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
+            <div className="vv-shift vv-kb sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-10 -mx-4 bg-bg/90 px-4 py-3 backdrop-blur-md sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:rounded-2xl md:px-0">
               {nav.total > 0 && <div className="mb-1.5 text-center text-xs font-medium text-muted tabular" data-testid="thread-pos">{nav.pos} of {nav.total}{nav.label ? ` · ${nav.label}` : ''}</div>}
               <div className={cx('grid gap-2', act ? 'grid-cols-[auto_1fr_1.4fr_auto]' : 'grid-cols-[auto_1fr_auto]')}>
                 <NavArrows which="prev" onClick={nav.prev} />
