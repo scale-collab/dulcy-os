@@ -367,3 +367,18 @@ test('agent watch tick runs the watches on their cadence (Gmail every 2 minutes)
   const atlas = await watchLines(db, cfg({ slackBotToken: undefined }), { agent: 'Atlas', owner: true });
   assert.equal(atlas.lines.find((l) => l.id === 'atlas-slack')!.why, 'no SLACK_BOT_TOKEN');
 });
+
+// 2026-12-02: Atlas answered "No answer." after reading the GMG tasks (it ended right after its look-ups with no words).
+test('an empty reply is asked for once more, with no tools, and that answer is saved', { skip }, async () => {
+  const c = cfg();
+  const calls: { tools: number; last: string }[] = [];
+  const model: ChatModel = async (_s, _v, messages, tools) => {
+    calls.push({ tools: tools.length, last: JSON.stringify(messages.at(-1)) });
+    return calls.length === 1 ? { content: [], stop_reason: 'end_turn' } : { content: [{ type: 'text', text: 'Held: nothing goes to GMG.' }], stop_reason: 'end_turn' };
+  };
+  const r = await chatTurn({ db, cfg: c, at: { list: async () => [] } as any, model, user: { id: ownerId, email: 'owner@example.test', name: 'Alex', role: 'owner' } as any }, { agent: 'Atlas', message: 'hold the GMG copy' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].tools, 0, 'the second ask has no tools');
+  assert.match(calls[1].last, /You wrote no answer/);
+  assert.equal(r.reply.text, 'Held: nothing goes to GMG.');
+});

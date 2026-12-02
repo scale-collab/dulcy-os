@@ -454,8 +454,10 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];
   const maxRounds = phone ? Math.min(2, Math.max(0, cfg.hqChatMaxRounds)) : Math.max(0, cfg.hqChatMaxRounds);
+  // An empty reply is asked for once more (Alex 2026-12-02: Atlas answered "No answer." after reading the GMG tasks).
+  let nudged = false;
   for (let round = 0; ; round++) {
-    const lastRound = round >= maxRounds;
+    const lastRound = round >= maxRounds || nudged;
     let streamed = false;
     const onText = live?.onText ? (d: string) => { streamed = true; live.onText!(d); } : undefined;
     const res = await model(stable, varying, messages, lastRound ? [] : tools, Math.max(256, cfg.hqChatMaxTokens), onText ? { onText } : undefined);
@@ -473,7 +475,17 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     live?.onRoundEnd?.();
     const calls = res.content.filter((b) => b.type === 'tool_use');
     if (res.stop_reason !== 'tool_use' || !calls.length || lastRound) {
-      finalText = textNow || (res.stop_reason === 'max_tokens' ? '' : 'No answer.');
+      if (!textNow && res.stop_reason !== 'max_tokens' && !nudged) {
+        // No words at the end (e.g. it ended right after its look-ups): ask once, with no tools, for the answer itself.
+        nudged = true;
+        const ask = { type: 'text' as const, text: 'You wrote no answer. Answer the person now, in plain words, from what you already found.' };
+        const tail = messages.at(-1);
+        if (tail?.role === 'user') { if (Array.isArray(tail.content)) (tail.content as any[]).push(ask); else tail.content = [{ type: 'text', text: String(tail.content) }, ask] as any; }
+        else messages.push({ role: 'user', content: [ask] as any });
+        continue;
+      }
+      // Still nothing: the last words it wrote next to a look-up are the answer, before "No answer.".
+      finalText = textNow || (res.stop_reason === 'max_tokens' ? '' : (!(t.voice && live?.onText) && saidBefore.at(-1)) || 'No answer.');
       if (res.stop_reason === 'max_tokens') finalText = `${finalText}\n\n(Answer cut short: the length limit was reached. Ask a narrower question.)`.trim();
       if (t.voice && live?.onText && saidBefore.length) finalText = [...saidBefore, finalText].join('\n\n');
       break;
