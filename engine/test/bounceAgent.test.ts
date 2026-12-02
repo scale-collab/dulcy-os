@@ -308,3 +308,15 @@ test('2026-12-01 own keys: a shared-key race cannot file 66\'s campaign under Du
   assert.equal(bison.switches, 0, 'no switch-workspace call');
   assert.equal((await db.query(`SELECT 1 FROM jobs WHERE kind='bounce.investigate'`)).rows.length, 0);
 });
+
+test('2026-12-02 (Riley): a bounce task under a workspace with no own key is closed with a note, not failed', { skip }, async () => {
+  await db.query(`DELETE FROM hq_agent_tasks`);
+  await bounceTaskQueued(db, { teamId: 999, campaignId: 604, name: '[TW] TW Contractors', bounce: 6 }, 'bounce-investigate:604');
+  const j = await run(cfg({ airtableApiKey: undefined }), 'bounce.investigate', { teamId: 999, campaignId: 604, name: 'TW Contractors', bounce: 6, contacted: 1000, bounced: 60, progress: 50 });
+  assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+  assert.match(j.job.result.message, /skipped \(no own key for workspace 999\); task closed/);
+  const t = (await db.query(`SELECT status, progress_note FROM hq_agent_tasks WHERE source_key='bounce:999:604'`)).rows[0];
+  assert.equal(t.status, 'done');
+  assert.match(t.progress_note, /no own EmailBison key for workspace 999/);
+  assert.equal(bison.calls.length, 0, 'nothing was read or changed in EmailBison');
+});
