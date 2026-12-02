@@ -302,7 +302,9 @@ async function runSync(d: TaskWaitDeps): Promise<TaskWaitResult> {
       if (deployedSince(t.waitSince, commit)) await toAgent(t, `Deployed (engine now on ${commit!.sha.slice(0, 7)}): check the fix and finish. Before: ${t.note}`.slice(0, 300), `deploy:${commit!.sha}`, 'Deployed: check your fix and finish');
       continue;
     }
-    const decId = t.decision ?? (isFixIt(t.key) ? decisionIn(t.note) : null);
+    // Any task waiting on Alex follows the card its note names (Alex 2026-12-02: Riley's "Repair contact sample restart"
+    // said "Waiting on you" 38 h after its card was Done; only Fix-it tasks read the "Decision rec…" in their note).
+    const decId = t.decision ?? (isFixIt(t.key) || t.status === 'waiting_alex' ? decisionIn(t.note) : null);
     let dec: DecisionState | null | undefined;
     if (decId) {
       dec = await readDecision(decId);

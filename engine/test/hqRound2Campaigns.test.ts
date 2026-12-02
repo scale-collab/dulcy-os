@@ -45,7 +45,9 @@ test('sending accounts: the Airtable Campaign Center states (disconnected, sendi
   assert.equal(bucketOf(inbox(), w({ queued: true, releasing: true })), 'reserved', 'reserved next beats releasing soon');
   assert.equal(bucketOf(inbox(), w({ releasing: true, warming: true })), 'releasing');
   assert.equal(bucketOf(inbox(), w({ warming: true })), 'warming');
-  assert.equal(bucketOf(inbox({ status: 'spam' }), w()), 'available', 'health is not part of this summary (Airtable shows it the same way)');
+  assert.equal(bucketOf(inbox({ status: 'spam' }), w()), 'resting', 'Alex 2026-12-02: a spam / rested inbox is not available');
+  assert.equal(bucketOf(inbox({ status: 'resting' }), w()), 'resting');
+  assert.equal(bucketOf(inbox({ dailyLimit: 0 }), w()), 'resting', 'a 0 daily limit sends nothing');
   assert.equal(bucketOf(inbox(), w()), 'available');
   // A campaign as the Airtable screen reads it.
   assert.deepEqual(campaignSenderState({ status: 'Active', stage: 'Live', progress: 0.3 }), { finished: false, sending: true, releasing: false, queued: false });

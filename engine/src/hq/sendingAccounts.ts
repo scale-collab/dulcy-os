@@ -26,9 +26,10 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import { buildDeliverability, cachedDeliv, EX, placementRun, TEST_WINDOW_DAYS, type InboxRow } from './deliverability.js';
 import { cachedCampaigns, clientIndex, factsOf, type InboxLite } from './campaigns.js';
 
-export type Bucket = 'available' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';
+export type Bucket = 'available' | 'resting' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';
 export const BUCKETS: { key: Bucket; label: string; help: string }[] = [
-  { key: 'available', label: 'Available', help: 'Warmed and free now: connected, in no live or queued campaign.' },
+  { key: 'available', label: 'Available', help: 'Warmed and free now: connected, healthy, sends 1+ a day, in no live or queued campaign.' },
+  { key: 'resting', label: 'Resting / 0 a day', help: 'Free but not usable now: rested for spam (spam protocol), marked spam, or its daily limit is 0. Not counted as available (Alex 2026-12-02).' },
   { key: 'sending', label: 'Sending', help: 'In a live campaign that is under 60% sent.' },
   { key: 'releasing', label: 'Releasing Soon', help: 'Only in live campaigns that are at least 60% sent: free again soon.' },
   { key: 'reserved', label: 'Reserved Next', help: 'Already given to an upcoming campaign (built or launch ready): not free for another one.' },
@@ -71,12 +72,16 @@ export function campaignSenderState(c: Pick<AccountCampaign, 'status' | 'stage' 
 
 const connected = (c: string) => /^connected$/i.test(c.trim());
 /** One inbox → its Airtable state (first match wins). Pure. */
-export function bucketOf(i: Pick<InboxRow, 'connection'>, w: { sending: boolean; queued: boolean; releasing: boolean; warming: boolean }): Bucket {
+export function bucketOf(i: Pick<InboxRow, 'connection'> & Partial<Pick<InboxRow, 'status' | 'dailyLimit'>>, w: { sending: boolean; queued: boolean; releasing: boolean; warming: boolean }): Bucket {
   if (!connected(i.connection)) return 'disconnected';
   if (w.sending) return 'sending';
   if (w.queued) return 'reserved';
   if (w.releasing) return 'releasing';
-  return w.warming ? 'warming' : 'available';
+  if (w.warming) return 'warming';
+  // Alex 2026-12-02: "if they are rested for spam they shouldn't be available, because obviously they are not" (86
+  // available inboxes added up to 105 a day). Resting, spam or a 0 daily limit = its own bucket, not capacity.
+  if (i.status === 'resting' || i.status === 'spam' || i.dailyLimit === 0) return 'resting';
+  return 'available';
 }
 
 /** Warming by the Warmup Start Date: under 14 days ago (a future date or no date = not warming). Pure. */
@@ -112,7 +117,7 @@ export function lastTestByClient(inboxes: Pick<InboxRow, 'clientKey' | 'scoreAt'
   return out;
 }
 
-const emptyCounts = (): Record<Bucket, number> => ({ available: 0, sending: 0, releasing: 0, reserved: 0, disconnected: 0, warming: 0 });
+const emptyCounts = (): Record<Bucket, number> => ({ available: 0, resting: 0, sending: 0, releasing: 0, reserved: 0, disconnected: 0, warming: 0 });
 const ORDER: Bucket[] = BUCKETS.map((b) => b.key);
 
 /** The box for one client's inboxes (or all active clients' when clientKey is ''). Pure. */
@@ -137,7 +142,7 @@ export function sendingBox(inboxes: InboxRow[], campaigns: AccountCampaign[], op
     if (bucket !== 'warming') counts[bucket]++;
     if (warming) counts.warming++;
     const limit = i.dailyLimit ?? 0;
-    if (bucket !== 'disconnected') cap.total += limit;
+    if (bucket !== 'disconnected' && bucket !== 'resting') cap.total += limit;
     if (bucket === 'sending' || bucket === 'releasing') cap.used += limit;
     if (bucket === 'available') cap.free += limit;
     if (bucket === 'reserved') cap.ready += limit;
