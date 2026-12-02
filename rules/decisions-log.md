@@ -403,3 +403,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-02: Human Marketing set up for Ledger pay-per-call billing: $250/call, weekly Friday, Ramp upload (not emailed); agreement rec6KobkA6VwS6rte linked. | Alex
 - 2026-12-02: Human Marketing calls are billed WEEKLY (Friday), per the signed agreement, as a separate invoice from the $1,500/month retainer (Xero repeating invoice). Unbilled: Nov 11 LUNAESCENT, Nov 17 Kid Dangerous. | Alex
 - 2026-12-02: Stopped (deleted) Twenty West's 4 Xero repeating invoices: Growth Partnership $1,500 (next Dec 21), Google Workspace $1,050, ESP $295, proxies $150 (next Dec 12). Already-issued invoices untouched. | Alex ("yes stop the Twenty West ones")
+- 2026-12-02: Twenty West open invoices INV-0047..0050 (\$2,995) on hold: no chasing for now. Human retainer moves to a Commas subscription. | Alex
