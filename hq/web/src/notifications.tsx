@@ -77,14 +77,51 @@ export function usePush(route: string | null) {
       try { const { publicKey } = await api<{ publicKey: string }>('/push/key'); await saveDevice(await subscribe(reg, publicKey)); } catch { /* next load tries again */ }
     })();
   }, [on]);
-  // A tapped notification while HQ is open: go to the item.
+  // A tapped notification: go to the item (2026-12-02: on any HQ page, signed in or still loading, not only
+  // once the route is known). Two ways in: the worker's message, and the "pending open" entry the worker
+  // writes before it does anything else (iOS can bring the app forward without the message): read on load,
+  // when the app comes back to the screen and on focus.
   useEffect(() => {
-    if (!on || !('serviceWorker' in navigator)) return;
-    const onMsg = (e: MessageEvent) => { const d = e.data; if (d && d.type === 'hq:open' && typeof d.url === 'string' && ROUTE.test(d.url)) window.location.hash = d.url; };
+    if (!('serviceWorker' in navigator)) return;
+    const onMsg = (e: MessageEvent) => { const d = e.data; if (d && d.type === 'hq:open') openRoute(d.url); };
     navigator.serviceWorker.addEventListener('message', onMsg);
     navigator.serviceWorker.startMessages?.();
-    return () => navigator.serviceWorker.removeEventListener('message', onMsg);
-  }, [on]);
+    void takePendingOpen();
+    const check = () => { if (document.visibilityState === 'visible') void takePendingOpen(); };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    window.addEventListener('pageshow', check);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onMsg);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+      window.removeEventListener('pageshow', check);
+    };
+  }, []);
+}
+
+/** Move HQ to a tapped notification's route (#/…; anything else is ignored). */
+function openRoute(url: unknown) {
+  if (typeof url !== 'string' || !ROUTE.test(url)) return;
+  if (window.location.hash !== url) window.location.hash = url;
+}
+// The worker's "pending open" entry (public/sw.js): { url, at } in a tiny Cache Storage entry. One use, 2 minutes.
+const PENDING_CACHE = 'hq-pending-open';
+const PENDING_TTL_MS = 2 * 60_000;
+let taking = false;
+/** Go to the route a notification tap left for this page, if it is fresh, and remove it. Never throws. */
+export async function takePendingOpen(now = Date.now()): Promise<void> {
+  if (taking || typeof caches === 'undefined') return;
+  taking = true;
+  try {
+    const c = await caches.open(PENDING_CACHE);
+    const key = new URL('/hq/__pending-open', window.location.origin).href;
+    const r = await c.match(key);
+    if (!r) return;
+    await c.delete(key);
+    const d = (await r.json().catch(() => null)) as { url?: unknown; at?: unknown } | null;
+    if (d && typeof d.at === 'number' && now - d.at >= 0 && now - d.at < PENDING_TTL_MS) openRoute(d.url);
+  } catch { /* no Cache Storage here (private window): the message still works */ } finally { taking = false; }
 }
 
 // ---------- the screen ----------

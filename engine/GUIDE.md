@@ -294,6 +294,15 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-02 (Tapping a phone notification opens the thing it is about, Alex on iPhone: "When I tap it, it just opens HQ"):**
+  - **The tap works on iPhone now.** When HQ is already open in the background, the tap moves it to the item three ways at once (iPhone often ignored the one way used before): it moves the HQ window itself, it sends HQ a message, and it leaves a note HQ reads the moment it comes back on screen (the note is used once and is ignored after 2 minutes). With HQ closed, it opens HQ on the item.
+  - **Every notification points at its own item:**
+    - "<Agent> is waiting on you: …" → that task on the agent's page, highlighted at the top of its task list (`#/agents/Riley/task/42`).
+    - "<Agent> needs you: …" (an ask) → its own HQ page when it has one (a decision, a campaign…); otherwise the ask itself on the To-do, shown first under "From your notification" with its steps open (`#/needs?focus=ask%3A12`).
+    - A failed or needs-review run → that agent's page with the engine runs opened and that kind highlighted (`#/agents/Atlas/runs/campaign.build`).
+    - Several notifications grouped into one: asks and tasks → the To-do with exactly those items first; failed runs of one agent → that agent's page; otherwise the list for that kind (as before). Decisions, reports, chats, bookings, campaigns and sales already opened their own item.
+  - If the item was already handled, HQ says so ("no longer on your to-do" / "no longer on Riley's list") instead of showing nothing.
+  - Needs a deploy (engine and HQ); after it, open HQ once so the phone picks up the new notification worker.
 - **2026-12-02 (List only from chat: "build the list only one, emails only", Alex):**
   - In Ada's or Atlas's chat, ask for a list only, e.g. "Pull 100 plumbing companies, US home services, $600k–$3M revenue, owner or decision maker, verified emails, for prospect David Crews at XLR8 — list only, no campaign." The agent does not start anything: it puts a **"Start list only: <name>" card** under its answer (also on Decisions). It says the client, the cap (default 100, at most 1,000 companies), "emails only, no campaign, nothing sent".
   - **Only your own Approve starts it.** Josh cannot approve it, and auto-approve never approves it (it waits for you even with the toggle on). Request changes sends your notes to that agent's list; Reject = nothing happens.
