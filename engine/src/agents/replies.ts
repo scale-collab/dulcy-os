@@ -26,7 +26,21 @@ const DONE_STATES = ['Sent', 'Sending', 'Suppressed', 'Thread Complete'];
 const READ = [...Object.values(EF), ...Object.values(RA)];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-export const toHtml = (text: string) => text.trim().split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+/**
+ * Paragraph spacing (Josh 2026-12-02: a reply went out with every line stuck together). A draft written with single line
+ * breaks only gets real paragraphs: the greeting, each body line and the sign-off block (Best, / name / title / site) each
+ * become a paragraph; a draft that already has blank lines is kept as written. Pure.
+ */
+export function withParagraphs(text: string): string {
+  const t = String(text ?? '').replace(/\r\n/g, '\n').trim();
+  if (/\n\s*\n/.test(t) || !t.includes('\n')) return t;
+  const lines = t.split('\n').map((l) => l.trimEnd());
+  const signAt = lines.findIndex((l) => /^(?:best|thanks|thank you|cheers|regards|kind regards|best regards|warm regards|talk soon|all the best)[,!.]?\s*$/i.test(l.trim()));
+  const body = signAt >= 0 ? lines.slice(0, signAt) : lines;
+  const sign = signAt >= 0 ? lines.slice(signAt).join('\n') : '';
+  return [...body.filter((l) => l.trim()), ...(sign ? [sign] : [])].join('\n\n');
+}
+export const toHtml = (text: string) => withParagraphs(text).split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
 const emails = (v: unknown) => String(v ?? '').split(/[;,\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(x));
 
 /** CC/BCC from the workspace's "CC BCC Settings JSON" (same rules as the Airtable button). */
