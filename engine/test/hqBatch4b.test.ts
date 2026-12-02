@@ -229,6 +229,14 @@ test('chat migration: history saved before Batch 4b becomes chats; the last one 
 });
 
 // ---------- The "… is looking it up" bug ----------
+test('two agents at once (Alex 2026-12-02): a question blocks only its own chat; others show as "answering elsewhere"', async () => {
+  const s = await import(new URL('../../../hq/web/src/pages/chatState.ts', import.meta.url).href);
+  const ada = { agent: 'Ada', threadId: 7, text: 'brief?' }, scout = { agent: 'Scout', threadId: null, text: 'lists?' };
+  assert.deepEqual(s.pendingFor({ agent: 'Scout', threadId: null }, [ada, scout]), { here: scout, elsewhere: [ada] });
+  assert.deepEqual(s.pendingFor({ agent: 'Riley', threadId: 3 }, [ada]), { here: null, elsewhere: [ada] }, 'Riley can be asked while Ada answers');
+  assert.deepEqual(s.pendingFor(null, []), { here: null, elsewhere: [] });
+});
+
 test('bug: "looking it up" shows the agent that was asked, only in its own chat (asked Ada, switched to Riley)', { skip }, async () => {
   // The screen logic (hq/web/src/pages/chatState.ts) is pure and import-free: load it as it ships.
   const s = await import(new URL('../../../hq/web/src/pages/chatState.ts', import.meta.url).href);
