@@ -1,0 +1,390 @@
+// Every card works the same on Request changes (Alex, 2026-12-02): "if you request changes, it takes away the ability
+// to approve or reject… they should all just work the same because they're the same type of thing, a card."
+//
+// Sending notes (decisionFeedback.ts requestChanges) starts ONE revision (hq_card_revisions) and locks the card:
+// Approve / Reject / Later are off on Decisions and in the chat card, and the server refuses them (cardLock.ts). The card
+// shows "<agent> is making the changes…" with a bar and a time left, estimated from how long that kind of revision took
+// before (DEFAULT_MS until there is history). When the revised card is ready, the old card closes (Rejected, Result
+// "Changes requested by Alex: …") and the new card replaces it: revised_to links old → new, Decisions shows the new one
+// and the chat card follows the link.
+//
+// The revisers, by kind:
+//   plan / copy / email   the existing paths (Atlas re-plans, Scribe rewrites, Atlas redrafts the prospect email); they
+//                         close the old card at once, so Decisions shows it from its snapshot until the new card is on
+//                         the plan (decision_rec / decision2_rec moves on). No timeout unlock: there is nothing to approve.
+//   settings              Atlas's AI reply settings: the new card is made at once (done immediately, linked).
+//   list                  "Start List Only": one small Claude call rewrites client / name / brief / leads from the notes
+//                         (same limits as start_list), then a new card exactly as start_list makes it.
+//   generic               every other card: one Claude call rewrites Title / Issue / Checked / Fix / Details from the
+//                         notes; Action and Action Input are copied UNCHANGED (approving does what the old card did).
+//   routine               an agent with its own routine and an action that must be redone (Riley's n8n patch): the task
+//                         + routine start as before; the card stays locked until that agent posts its next card for the
+//                         same issue ("Revises: rec…" in Details, or the same title), or edits this one in place.
+//   inplace               Atlas's onboarding package: the re-quote updates the same card; locked until it changes.
+// Open cards (list / generic / routine / inplace) unlock after WAIT_MS with "No revision came back — approve, reject or
+// ask again"; a reviser that fails MAX_ATTEMPTS times unlocks too, with the reason. Echo's reply cards are not here.
+import { z } from 'zod';
+import type { Db } from '../db/pool.js';
+import type { Config } from '../config.js';
+import { createAirtableClient } from '../providers/airtable.js';
+import { DECISIONS, DF } from '../decisions/fields.js';
+import { FIELDS, pendingDecisions, toCard, type DecisionCard, type HqAirtable } from './decisions.js';
+import { pileFor } from './agents.js';
+import { planBrief } from './centerActions.js';
+import { DEFAULT_LEADS_PER_COMPANY, LIST_LEADS_DEFAULT, LIST_LEADS_MAX, leadsFromCompanies, leadsGoal } from './listSize.js';
+
+export type RevKind = 'plan' | 'copy' | 'email' | 'settings' | 'list' | 'generic' | 'routine' | 'inplace';
+/** The estimate before a kind has any history (Alex: "the bar need not be exact"). */
+export const DEFAULT_MS: Record<RevKind, number> = { plan: 2 * 60_000, copy: 3 * 60_000, email: 60_000, settings: 60_000, list: 60_000, generic: 60_000, routine: 10 * 60_000, inplace: 60_000 };
+/** Kinds whose old card is closed at once (a new card comes from the plan's own pipeline). */
+export const CLOSED_KINDS: RevKind[] = ['plan', 'copy', 'email', 'settings'];
+/** Kinds the engine revises itself with one Claude call. */
+export const CLAUDE_KINDS: RevKind[] = ['list', 'generic'];
+/** An open card unlocks when nothing came back in this time. */
+export const WAIT_MS = 30 * 60_000;
+/** A closed card's revision stops showing after this (the plan's own screens say what went wrong). */
+export const CLOSED_GIVE_UP_MS = 6 * 3_600_000;
+export const MAX_ATTEMPTS = 3;
+/** A Claude reviser that started this long ago without finishing may be retried. */
+const RECLAIM_MS = 2 * 60_000;
+export const NO_REVISION = 'No revision came back — approve, reject or ask again.';
+
+export type CardSnap = Pick<DecisionCard, 'title' | 'agent' | 'client' | 'pile' | 'issue' | 'checked' | 'fix' | 'details' | 'action' | 'created'>;
+export interface RevisionRow {
+  id: number; decision_rec: string; kind: RevKind; agent: string; notes: string; by_name: string; state: 'working' | 'done' | 'timeout' | 'failed';
+  card: CardSnap | null; ref: Record<string, unknown> | null; revised_to: string | null; error: string | null; attempts: number; started_at: Date; finished_at: Date | null;
+}
+export interface RevisionView { id: number; kind: string; state: string; agent: string; startedAt: string; expectedMs: number; note: string; notes: string }
+
+const isRec = (x: unknown): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x);
+const PENDING = ['New', 'Waiting'];
+const clip = (x: unknown, n: number) => { const t = String(x ?? '').trim(); return t.length <= n ? t : `${t.slice(0, n - 1)}…`; };
+const oneLine = (x: unknown, n: number) => clip(String(x ?? '').replace(/\s+/g, ' '), n);
+const textOf = (v: unknown): string => (v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();
+
+// ---------- the estimate ----------
+/** The median of past durations (10 s to 3 h), or the kind's default. Pure. */
+export function estimateFrom(durationsMs: number[], kind: RevKind): number {
+  const xs = durationsMs.filter((x) => Number.isFinite(x) && x >= 0).sort((a, b) => a - b);
+  if (!xs.length) return DEFAULT_MS[kind] ?? 60_000;
+  const m = xs.length % 2 ? xs[(xs.length - 1) / 2] : (xs[xs.length / 2 - 1] + xs[xs.length / 2]) / 2;
+  return Math.min(3 * 3_600_000, Math.max(10_000, Math.round(m)));
+}
+/** How long this kind of revision took the last 10 times (median), or its default. */
+export async function estimateMs(db: Db, kind: RevKind): Promise<number> {
+  const r = await db.query(`SELECT EXTRACT(EPOCH FROM (finished_at - started_at)) * 1000 AS ms FROM hq_card_revisions WHERE kind=$1 AND state='done' AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 10`, [kind]);
+  return estimateFrom(r.rows.map((x) => Number(x.ms)), kind);
+}
+
+// ---------- start / read ----------
+export const snapOf = (c: DecisionCard): CardSnap => ({ title: c.title, agent: c.agent, client: c.client, pile: c.pile, issue: clip(c.issue, 1_500), checked: clip(c.checked, 1_500), fix: clip(c.fix, 2_000), details: clip(c.details, 2_000), action: c.action, created: c.created });
+
+/** Start one revision (the card is locked from now on). null = one is already working for this card. `done` = the new card exists already. */
+export async function startRevision(db: Db, x: { rec: string; kind: RevKind; agent: string; notes: string; by: string; card: DecisionCard; ref?: Record<string, unknown>; done?: string | null }): Promise<RevisionRow | null> {
+  const r = await db.query(`INSERT INTO hq_card_revisions (decision_rec, kind, agent, notes, by_name, state, card, ref, revised_to, finished_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (decision_rec) WHERE state='working' DO NOTHING RETURNING *`,
+  [x.rec, x.kind, x.agent || 'Ada', x.notes, x.by, x.done ? 'done' : 'working', JSON.stringify(snapOf(x.card)), JSON.stringify(x.ref ?? {}), x.done ?? null, x.done ? new Date() : null]);
+  return (r.rows[0] as RevisionRow) ?? null;
+}
+
+/** The working revision of a card, if any. */
+export async function workingRevision(db: Db, rec: string): Promise<RevisionRow | null> {
+  return ((await db.query(`SELECT * FROM hq_card_revisions WHERE decision_rec=$1 AND state='working' LIMIT 1`, [rec])).rows[0] as RevisionRow) ?? null;
+}
+
+/** The line under the bar. Pure. */
+export function revisionNote(r: Pick<RevisionRow, 'state' | 'agent' | 'error' | 'kind'>): string {
+  if (r.state === 'working') return `${r.agent || 'The agent'} is making the changes…`;
+  if (r.state === 'failed') return `The revision failed${r.error ? ` (${oneLine(r.error, 160)})` : ''} — approve, reject or ask again.`;
+  if (r.state === 'timeout') return NO_REVISION;
+  return 'Revised.';
+}
+export function viewOf(r: RevisionRow, expectedMs: number): RevisionView {
+  return { id: Number(r.id), kind: r.kind, state: r.state, agent: r.agent, startedAt: new Date(r.started_at).toISOString(), expectedMs, note: revisionNote(r), notes: r.notes };
+}
+
+/** The newest card a chain of revisions leads to (old → new → newer), at most 10 steps. */
+export async function followRevised(db: Db, rec: string): Promise<string> {
+  let cur = rec;
+  for (let i = 0; i < 10; i++) {
+    const n = (await db.query(`SELECT revised_to FROM hq_card_revisions WHERE decision_rec=$1 AND state='done' AND revised_to IS NOT NULL AND revised_to <> decision_rec ORDER BY id DESC LIMIT 1`, [cur])).rows[0]?.revised_to;
+    if (!isRec(n) || n === cur) break;
+    cur = n;
+  }
+  return cur;
+}
+
+/** The latest revision of each card (any state), by card. */
+export async function latestRevisions(db: Db, recs: string[]): Promise<Map<string, RevisionRow>> {
+  const ids = recs.filter(isRec);
+  if (!ids.length) return new Map();
+  const rows = (await db.query(`SELECT DISTINCT ON (decision_rec) * FROM hq_card_revisions WHERE decision_rec = ANY($1) ORDER BY decision_rec, id DESC`, [ids])).rows as RevisionRow[];
+  return new Map(rows.map((r) => [r.decision_rec, r]));
+}
+
+/**
+ * Decisions: each card's revision (locked while working; "No revision came back" / failed after), the "revised from"
+ * line on a card that replaced one, and the cards being revised whose old card is closed already (plan / copy / email),
+ * shown from their snapshot (status "Revising", locked) until the new card is there.
+ */
+export async function withRevisions<T extends DecisionCard>(db: Db, cards: T[]): Promise<(T | DecisionCard)[]> {
+  const ids = cards.map((c) => c.id).filter(isRec);
+  const est = new Map<string, number>();
+  const expected = async (k: RevKind) => { if (!est.has(k)) est.set(k, await estimateMs(db, k).catch(() => DEFAULT_MS[k] ?? 60_000)); return est.get(k)!; };
+  const latest = await latestRevisions(db, ids);
+  const out: (T | DecisionCard)[] = [];
+  for (const c of cards) {
+    const r = latest.get(c.id);
+    const open = r && (r.state === 'working' || ((r.state === 'timeout' || r.state === 'failed') && !CLOSED_KINDS.includes(r.kind)));
+    out.push(open ? { ...c, revision: viewOf(r!, await expected(r!.kind)) } : c);
+  }
+  if (ids.length) {
+    const from = (await db.query(`SELECT DISTINCT ON (revised_to) revised_to, decision_rec, notes FROM hq_card_revisions WHERE revised_to = ANY($1) AND revised_to <> decision_rec AND state='done' ORDER BY revised_to, id DESC`, [ids])).rows;
+    const by = new Map(from.map((x) => [String(x.revised_to), { id: String(x.decision_rec), notes: String(x.notes) }]));
+    for (let i = 0; i < out.length; i++) { const f = by.get(out[i].id); if (f) out[i] = { ...out[i], revisedFrom: f }; }
+  }
+  // The old card is closed (or about to be) but its revision is still working: shown from its snapshot, locked.
+  const gone = (await db.query(`SELECT * FROM hq_card_revisions WHERE state='working' AND card IS NOT NULL AND NOT (decision_rec = ANY($1)) ORDER BY id`, [ids])).rows as RevisionRow[];
+  for (const r of gone) {
+    const s = r.card!;
+    out.push({
+      id: r.decision_rec, title: s.title, agent: s.agent, client: s.client, pile: s.pile ?? pileFor(s.agent), status: 'Revising', isReply: false,
+      issue: s.issue, checked: s.checked, fix: s.fix, details: s.details, action: s.action, created: s.created, threadUrl: '', latestMessage: '', canEdit: false, placeholders: [],
+      revision: viewOf(r, await expected(r.kind)),
+    });
+  }
+  return out;
+}
+
+// ---------- the Claude revisers ----------
+export type ReviseAsk = <S extends z.ZodType>(schema: S, system: string, user: string) => Promise<z.infer<S>>;
+export interface ReviseDeps { db: Db; cfg: Config; at: HqAirtable; ask?: ReviseAsk | null; now?: () => Date }
+/** The chat model, one short structured answer. null = no ANTHROPIC_API_KEY on the server. */
+export function defaultAsk(cfg: Config): ReviseAsk | null {
+  if (!cfg.anthropicApiKey) return null;
+  return async (schema, system, user) => {
+    const { createClaude } = await import('../providers/claude.js');
+    const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+    return c.structured(schema, [system], `Today: ${new Date().toISOString().slice(0, 10)}.`, user, 'low');
+  };
+}
+const askOf = (d: ReviseDeps) => (d.ask !== undefined ? d.ask : defaultAsk(d.cfg));
+
+export const ListOut = z.object({
+  client: z.string().describe('The client name (a prospect\'s list stays under Dulcy)'),
+  name: z.string().describe('Short list name, 2 to 200 characters'),
+  brief: z.string().describe('Who / what to pull, in Alex\'s words'),
+  leads: z.number().int().describe('Final VERIFIED leads wanted (not companies)'),
+  changed: z.string().describe('One short line: what you changed'),
+});
+export const LIST_SYSTEM = `You revise a "Start List Only" card for Alex (Dulcy). The card asks to build a lead list only (no campaign): companies → owner / decision maker → verified work emails. Alex sent it back with notes. Return the card's fields with his notes applied and everything else kept as it was.
+Rules: sizes are FINAL VERIFIED leads (Alex 2026-12-02): "make it 500" or "500 leads" = leads 500; the engine works out the companies itself, so never put a company count in leads unless Alex says the number is leads. Keep the client unless the notes name another one (a prospect's list stays under Dulcy). Keep the list name unless the notes change who / what is pulled (then adjust it). The brief stays in Alex's words: add or change only what the notes say. Never invent facts.`;
+
+export const CardOut = z.object({
+  title: z.string(), issue: z.string(), checked: z.string(), fix: z.string(), details: z.string(),
+  changed: z.string().describe('One short line: what you changed'),
+});
+export const CARD_SYSTEM = `You revise a Decision card for Alex (Dulcy, a cold email growth agency). Alex sent the card back with notes. Rewrite the card's Title, Issue, Checked, Fix (what is proposed) and Details so the card does what his notes ask; keep everything else from the original card.
+Rules: short lines, one fact per line, numbers as digits. Never invent client results, prices, numbers, dates or promises; what you do not know is UNKNOWN. What approving the card RUNS cannot change: it runs the same action with the same input as before. If his notes ask for something approving cannot do, say so plainly in the first line of Fix ("Not possible by approving this card: …") and what to do instead.`;
+
+/** The card's Action Input as stored (a JSON object), or {}. Pure. */
+export function inputOf(fields: Record<string, unknown>): Record<string, unknown> {
+  try { const j = JSON.parse(textOf(fields[DF.actionInput]) || '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; }
+}
+
+async function reviseList(d: ReviseDeps, row: RevisionRow, card: DecisionCard, fields: Record<string, unknown>): Promise<string> {
+  const ask = askOf(d);
+  if (!ask) throw new Error('no ANTHROPIC_API_KEY on the server');
+  const i = inputOf(fields);
+  const oldCompanies = Number(i.companies) || 0;
+  const oldLeads = leadsGoal(i.leads) !== null && i.leads !== undefined ? Number(i.leads) : oldCompanies ? leadsFromCompanies(oldCompanies, DEFAULT_LEADS_PER_COMPANY) : LIST_LEADS_DEFAULT;
+  const user = [
+    'The card as it stands:',
+    `Client: ${String(i.clientName ?? card.client)}`,
+    `List name: ${String(i.name ?? '')}`,
+    `Brief: ${String(i.brief ?? card.issue)}`,
+    i.leads !== undefined ? `Leads (final verified): ${oldLeads}` : `Leads (final verified): about ${oldLeads} (this older card asked for ${oldCompanies || 'UNKNOWN'} companies)`,
+    '',
+    'Alex\'s notes:',
+    row.notes,
+  ].join('\n');
+  const out = await ask(ListOut, LIST_SYSTEM, user);
+  const { findClient, createListCard } = await import('./chatPlan.js');
+  let leads = Math.round(Number(out.leads));
+  if (!Number.isFinite(leads) || leads < 1) leads = oldLeads;
+  leads = Math.min(LIST_LEADS_MAX, leads);
+  const nm = String(out.name ?? '').replace(/\s+/g, ' ').trim();
+  const name = nm.length >= 2 && nm.length <= 200 ? nm : String(i.name ?? card.title.replace(/^Start list only:\s*/, ''));
+  const b = planBrief(out.brief);
+  const brief = b && b.length >= 3 ? b : String(i.brief ?? card.issue);
+  // The client: the one the notes name when exactly one active client matches; else the card's own.
+  const want = await findClient(d.at, d.db, String(out.client ?? '')).catch(() => []);
+  const own = await findClient(d.at, d.db, String(i.clientName ?? card.client)).catch(() => []);
+  const client = want.length === 1 ? want[0] : own.find((c) => c.key === i.client) ?? own[0];
+  if (!client) throw new Error(`no active client "${oneLine(out.client || i.clientName, 60)}"`);
+  const threadId = Number(i.threadId) || null;
+  const { rec } = await createListCard({ db: d.db, cfg: d.cfg, at: d.at, agent: card.agent || 'Atlas', client, name, brief, leads, threadId, revises: { rec: row.decision_rec, notes: row.notes } });
+  return rec;
+}
+
+async function reviseGeneric(d: ReviseDeps, row: RevisionRow, card: DecisionCard, fields: Record<string, unknown>): Promise<string> {
+  const ask = askOf(d);
+  if (!ask) throw new Error('no ANTHROPIC_API_KEY on the server');
+  const action = card.action && card.action !== 'None' ? card.action : '';
+  const user = [
+    `Agent: ${card.agent || 'Ada'}${card.client ? ` · Client: ${card.client}` : ''}`,
+    `On approve: ${action ? `runs "${action}" with the same input as now (cannot change)` : `${card.agent || 'Ada'} does what Fix says (it goes on their list)`}`,
+    '', 'The card as it stands:',
+    `Title: ${card.title}`, `Issue: ${clip(card.issue, 1_500)}`, `Checked: ${clip(card.checked, 1_500)}`, `Fix: ${clip(card.fix, 2_000)}`, `Details: ${clip(card.details, 2_000)}`,
+    '', 'Alex\'s notes:', row.notes,
+  ].join('\n');
+  const out = await ask(CardOut, CARD_SYSTEM, user);
+  const details = [clip(out.details, 4_000),
+    action ? `On approve: runs "${action}" with the same input as the card you sent back.` : '',
+    `Revises: ${row.decision_rec} (your notes: ${oneLine(row.notes, 300)})`].filter(Boolean).join('\n');
+  const f: Record<string, unknown> = {
+    [DF.title]: oneLine(out.title, 200) || card.title, [DF.agent]: textOf(fields[DF.agent]) || card.agent, [DF.status]: 'New',
+    [DF.issue]: clip(out.issue, 4_000) || card.issue, [DF.checked]: clip(out.checked, 4_000), [DF.fix]: clip(out.fix, 6_000) || card.fix, [DF.details]: details,
+  };
+  if (textOf(fields[DF.client])) f[DF.client] = textOf(fields[DF.client]);
+  if (textOf(fields[DF.action])) f[DF.action] = textOf(fields[DF.action]);
+  if (textOf(fields[DF.actionInput])) f[DF.actionInput] = textOf(fields[DF.actionInput]); // unchanged, byte for byte
+  return d.at.create(DECISIONS, f);
+}
+
+// ---------- finishing ----------
+async function publishSoon() {
+  try { (await import('../instant/live.js')).publish(['decisions', 'needs', 'today']); } catch { /* no live clients */ }
+}
+
+/**
+ * The revised card is `to`: the chats linked to the old card see the new one, tasks waiting on the old card wait on
+ * the new one, the old card closes (unless the revision was in place) and the revision is done.
+ */
+export async function finishRevision(d: Pick<ReviseDeps, 'db' | 'at' | 'now'>, row: RevisionRow, to: string): Promise<void> {
+  const now = d.now?.() ?? new Date();
+  await d.db.query(`UPDATE hq_card_revisions SET revised_to=$2 WHERE id=$1`, [row.id, to]);
+  if (to !== row.decision_rec) {
+    await d.db.query(`INSERT INTO hq_card_links (decision_rec, thread_id, agent, linked_by) SELECT $2, thread_id, agent, linked_by FROM hq_card_links WHERE decision_rec=$1 ON CONFLICT DO NOTHING`, [row.decision_rec, to]).catch(() => undefined);
+    await d.db.query(`UPDATE hq_agent_tasks SET decision_rec=$2 WHERE decision_rec=$1 AND status<>'done'`, [row.decision_rec, to]).catch(() => undefined);
+    await d.db.query(`UPDATE hq_task_cards SET decision_rec=$2 WHERE decision_rec=$1`, [row.decision_rec, to]).catch(() => undefined);
+    if (!CLOSED_KINDS.includes(row.kind)) {
+      const old = await d.at.get(DECISIONS, row.decision_rec, [DF.status]);
+      if (old && PENDING.includes(textOf(old.fields[DF.status]))) {
+        await d.at.update(DECISIONS, row.decision_rec, { [DF.status]: 'Rejected', [DF.decidedBy]: row.by_name || 'Alex', [DF.decidedAt]: now.toISOString(),
+          [DF.result]: `Changes requested by ${row.by_name || 'Alex'}: ${row.notes}`.slice(0, 1_900) + ` (revised card: ${to})` });
+      }
+    }
+  }
+  await d.db.query(`UPDATE hq_card_revisions SET state='done', finished_at=$2 WHERE id=$1 AND state='working'`, [row.id, now]);
+  await publishSoon();
+}
+async function endRevision(db: Db, id: number, state: 'timeout' | 'failed', error: string | null, now: Date) {
+  await db.query(`UPDATE hq_card_revisions SET state=$2, error=$3, finished_at=$4 WHERE id=$1 AND state='working'`, [id, state, error ? error.slice(0, 500) : null, now]);
+  await publishSoon();
+}
+
+/** One Claude revision (list / generic): claim it, make the new card, finish. Retried by the tick up to MAX_ATTEMPTS. */
+export async function runRevision(d: ReviseDeps, id: number): Promise<'done' | 'busy' | 'retry' | 'failed'> {
+  const now = d.now?.() ?? new Date();
+  const row = (await d.db.query(`UPDATE hq_card_revisions SET claimed_at=$2, attempts=attempts+1 WHERE id=$1 AND state='working' AND kind = ANY($3)
+    AND (claimed_at IS NULL OR claimed_at < $4) RETURNING *`, [id, now, CLAUDE_KINDS, new Date(now.getTime() - RECLAIM_MS)])).rows[0] as RevisionRow | undefined;
+  if (!row) return 'busy';
+  try {
+    if (isRec(row.revised_to)) { await finishRevision(d, row, row.revised_to); return 'done'; } // made earlier, not finished
+    const r = await d.at.get(DECISIONS, row.decision_rec, FIELDS);
+    if (!r) { await endRevision(d.db, row.id, 'failed', 'the card is gone', now); return 'failed'; }
+    const card = toCard(r);
+    if (!PENDING.includes(card.status)) { await endRevision(d.db, row.id, 'failed', `the card was ${card.status || 'decided'} meanwhile`, now); return 'failed'; }
+    const to = row.kind === 'list' ? await reviseList(d, row, card, r.fields) : await reviseGeneric(d, row, card, r.fields);
+    await finishRevision(d, row, to);
+    return 'done';
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e);
+    if (row.attempts >= MAX_ATTEMPTS) { await endRevision(d.db, row.id, 'failed', msg, now); return 'failed'; }
+    await d.db.query(`UPDATE hq_card_revisions SET error=$2 WHERE id=$1`, [row.id, msg.slice(0, 500)]);
+    return 'retry';
+  }
+}
+
+const normTitle = (t: string) => String(t ?? '').toLowerCase().replace(/^(revised|updated|v\d+)\s*[:\-–]\s*/i, '').replace(/[^a-z0-9]+/g, ' ').trim();
+/** The card an agent posted for the same issue after the notes ("Revises: rec…" in Details, else the same agent, client and title). Pure. */
+export function matchRevisedCard(row: Pick<RevisionRow, 'decision_rec' | 'agent' | 'card' | 'started_at'>, pending: DecisionCard[], locked: Set<string> = new Set()): DecisionCard | null {
+  const others = pending.filter((c) => c.id !== row.decision_rec && !locked.has(c.id) && !c.isReply);
+  const marked = others.find((c) => c.details.includes(`Revises: ${row.decision_rec}`));
+  if (marked) return marked;
+  const s = row.card; if (!s) return null;
+  const since = new Date(row.started_at).getTime() - 5 * 60_000;
+  return others.find((c) => c.agent === row.agent && c.client === s.client && normTitle(c.title) === normTitle(s.title) && Date.parse(c.created || '') >= since) ?? null;
+}
+/** Did the agent rewrite the card itself (Issue / Checked / Fix / Details differ from the snapshot)? Pure. */
+export function changedInPlace(snap: CardSnap | null, now: Pick<DecisionCard, 'issue' | 'checked' | 'fix' | 'details'>): boolean {
+  if (!snap) return false;
+  const n = (s: string) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  return n(snap.fix) !== n(clip(now.fix, 2_000)) || n(snap.issue) !== n(clip(now.issue, 1_500)) || n(snap.checked) !== n(clip(now.checked, 1_500));
+}
+
+let ticking = false;
+/**
+ * Every working revision moves on: the Claude revisers run (or retry), the plan / copy / email ones notice their new
+ * card on the plan, a routine's next card (or its in-place edit) is linked, and the waits that ran out unlock.
+ */
+export async function revisionTick(d: ReviseDeps): Promise<{ done: number; ended: number; waiting: number }> {
+  if (ticking) return { done: 0, ended: 0, waiting: 0 };
+  ticking = true;
+  const out = { done: 0, ended: 0, waiting: 0 };
+  try {
+    const rows = (await d.db.query(`SELECT * FROM hq_card_revisions WHERE state='working' ORDER BY id LIMIT 50`)).rows as RevisionRow[];
+    if (!rows.length) return out;
+    let pending: DecisionCard[] | null = null;
+    const pend = async () => (pending ??= await pendingDecisions(d.at));
+    const locked = new Set(rows.map((r) => r.decision_rec));
+    for (const row of rows) {
+      const now = d.now?.() ?? new Date();
+      const age = now.getTime() - new Date(row.started_at).getTime();
+      try {
+        if (CLAUDE_KINDS.includes(row.kind)) {
+          if (age > WAIT_MS) { await endRevision(d.db, row.id, 'timeout', row.error, now); out.ended++; continue; }
+          const r = await runRevision(d, Number(row.id));
+          if (r === 'done') out.done++; else if (r === 'failed') out.ended++; else out.waiting++;
+          continue;
+        }
+        if (row.kind === 'plan' || row.kind === 'copy' || row.kind === 'email' || row.kind === 'settings') {
+          const planId = Number(row.ref?.planId) || 0;
+          const p = planId ? (await d.db.query(`SELECT state, decision_rec, decision2_rec FROM campaign_plans WHERE id=$1`, [planId])).rows[0] : null;
+          const next = row.kind === 'plan' ? p?.decision_rec : p?.decision2_rec;
+          if (isRec(next) && next !== row.decision_rec) { await finishRevision(d, row, next); out.done++; continue; }
+          if (age > CLOSED_GIVE_UP_MS) { await endRevision(d.db, row.id, 'timeout', null, now); out.ended++; continue; }
+          out.waiting++; continue;
+        }
+        // routine / inplace: the agent's next card for the same issue, or the same card edited.
+        const list = await pend();
+        const cur = list.find((c) => c.id === row.decision_rec);
+        const next = row.kind === 'routine' ? matchRevisedCard(row, list, locked) : null;
+        if (next) { await finishRevision(d, row, next.id); out.done++; continue; }
+        if (cur && changedInPlace(row.card, cur)) { await finishRevision(d, row, row.decision_rec); out.done++; continue; }
+        if (!cur && age > 60_000) { await endRevision(d.db, row.id, 'failed', 'the card was decided or closed meanwhile', now); out.ended++; continue; }
+        if (age > WAIT_MS) { await endRevision(d.db, row.id, 'timeout', null, now); out.ended++; continue; }
+        out.waiting++;
+      } catch (e) {
+        console.error(JSON.stringify({ level: 'warn', message: 'card revision step failed', id: row.id, err: String((e as Error)?.message ?? e).slice(0, 300) }));
+      }
+    }
+    return out;
+  } finally { ticking = false; }
+}
+
+/** Right after Request changes: one tick now (the Claude reviser starts at once). Never throws. */
+export function reviseSoon(d: ReviseDeps): void {
+  void revisionTick(d).catch((e) => console.error(JSON.stringify({ level: 'error', message: 'card revisions failed', err: String((e as Error)?.message ?? e).slice(0, 300) })));
+}
+
+/** Every 20 s (with Airtable on): the revisions move on, also after a restart. */
+export function startCardRevisions(db: Db, cfg: Config, signal: AbortSignal): void {
+  if (!cfg.airtableApiKey) return;
+  const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  const tick = () => reviseSoon({ db, cfg, at });
+  const first = setTimeout(tick, 15_000);
+  const t = setInterval(tick, 20_000);
+  signal.addEventListener('abort', () => { clearTimeout(first); clearInterval(t); });
+}

@@ -3,10 +3,14 @@
 // "Agreed in chat" line, and Approve / Request changes / Reject. The buttons call the same routes as Decisions
 // (POST /decisions/<id>, /decisions/<id>/changes), as the person signed in: only this tap approves, never the agent.
 // Owner only (the server refuses everyone else). An Echo reply draft is sent from Decisions, not from here.
+// Request changes (2026-12-02): after "Send" the card is locked ("<agent> is making the changes…", a bar, time left) and
+// the widget follows to the revised card when it replaces this one (the server follows old → new).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ChatCardView } from '../api';
 import { Button, cx, ErrorBox, go, Icon, Pill, showToast, timeAgo } from '../ui';
 import { DictateButton } from './dictate';
+import { useLive } from '../live';
+import { isLocked, RevisionLock } from './revisionLock';
 
 /** The tools whose card shows in the chat: show_card / set_agreed, and start_list's "Start List Only" card (Alex 2026-12-02). */
 const CARD_TOOLS = ['show_card', 'set_agreed', 'start_list'];
@@ -27,6 +31,13 @@ export function ChatCard({ rec }: { rec: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const load = useCallback(() => { api<ChatCardView>(`/chat/cards/${rec}`).then((x) => { setV(x); setError(''); }).catch((e) => setError(e.message)); }, [rec]);
   useEffect(load, [load]);
+  // While locked: follow the card (live, and a slow poll) until the revised card replaces it.
+  const locked = isLocked(v?.revision);
+  useLive(['decisions'], load, { enabled: locked, delayMs: 1_000 });
+  useEffect(() => { if (!locked) return; const t = window.setInterval(load, 10_000); return () => window.clearInterval(t); }, [locked, load]);
+  // The card the buttons act on: the one shown (the revised card once the widget followed it).
+  const id = v?.card.id ?? rec;
+  useEffect(() => { setDone(''); }, [id]); // the revised card replaced this one: start clean
   useEffect(() => { if (mode === 'changes') window.setTimeout(() => box.current?.focus(), 30); }, [mode]);
 
   const act = async (what: 'approve' | 'reject' | 'changes') => {
@@ -35,11 +46,11 @@ export function ChatCard({ rec }: { rec: string }) {
     setBusy(true); setError('');
     try {
       if (what === 'changes') {
-        const r = await api<{ note: string }>(`/decisions/${rec}/changes`, { body: { text: notes.trim() } });
+        const r = await api<{ note: string }>(`/decisions/${id}/changes`, { body: { text: notes.trim() } });
         setDone(r.note || 'Sent back with your notes.'); setNotes('');
         showToast({ text: 'Sent back with your notes', tone: 'good' });
       } else {
-        const r = await api<{ status: string; task?: { agent: string; id: number } }>(`/decisions/${rec}`, { body: { verdict: what } });
+        const r = await api<{ status: string; task?: { agent: string; id: number } }>(`/decisions/${id}`, { body: { verdict: what } });
         setDone(what === 'approve' ? (r.task ? `Approved. On ${r.task.agent}'s list (HQ task #${r.task.id})${v?.agreed ? ' with the Agreed line as the instruction' : ''}.` : `Approved${v?.agreed ? ': the Agreed line goes with it' : ''}.`) : 'Rejected. Nothing is done.');
         showToast({ text: what === 'approve' ? 'Approved' : 'Rejected', tone: what === 'approve' ? 'good' : 'plain' });
       }
@@ -53,13 +64,13 @@ export function ChatCard({ rec }: { rec: string }) {
       : <div className="mt-2 h-24 rounded-2xl border border-line bg-sunken skeleton" aria-label="Loading the card" />;
   }
   const c = v.card;
-  const open = c.pending && !c.isReply;
+  const open = c.pending && !c.isReply && !locked;
   const statusTone = c.status === 'Approved' || c.status === 'Done' ? 'good' : c.status === 'Rejected' || c.status === 'Failed' ? 'bad' : 'info';
   return (
     <div className="mt-2 overflow-hidden rounded-2xl border-2 border-accent/40 bg-surface shadow-card anim-fade" data-testid="chat-card">
       <div className="flex items-center gap-2 border-b border-line bg-sunken px-4 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted">
         <Icon name="check" size={14} />Decision card
-        <Pill tone={statusTone} className="ml-auto normal-case tracking-normal">{c.pending ? 'Waiting on you' : c.status || 'Decided'}</Pill>
+        <Pill tone={locked ? 'info' : statusTone} className="ml-auto normal-case tracking-normal">{locked ? 'Making changes' : c.pending ? (v.revisedFrom ? 'Revised · waiting on you' : 'Waiting on you') : c.status || 'Decided'}</Pill>
       </div>
       <div className="px-4 py-3">
         <div className="break-words text-[15px] font-semibold leading-snug text-fg">{c.title}</div>
@@ -71,7 +82,8 @@ export function ChatCard({ rec }: { rec: string }) {
             <div className="mt-0.5 whitespace-pre-wrap break-words leading-relaxed text-fg">{v.agreed.text}</div>
           </div>
         ) : c.pending && !c.isReply ? <div className="mt-3 text-xs text-muted">Nothing agreed in chat yet: approving runs the card as it is.</div> : null}
-        {done && <div role="status" className="mt-3 flex gap-2 rounded-xl bg-info-soft px-3 py-2 text-sm text-fg-2"><Icon name="check" size={15} className="mt-0.5 text-info" />{done}</div>}
+        {v.revision && <RevisionLock r={v.revision} compact />}
+        {done && !locked && <div role="status" className="mt-3 flex gap-2 rounded-xl bg-info-soft px-3 py-2 text-sm text-fg-2"><Icon name="check" size={15} className="mt-0.5 text-info" />{done}</div>}
         {c.isReply && c.pending && <div className="mt-3 text-sm text-fg-2">A reply draft is edited and sent from Decisions.</div>}
         {error && <p role="alert" className="mt-2 text-sm font-medium text-bad">{error}</p>}
       </div>
@@ -104,7 +116,7 @@ export function ChatCard({ rec }: { rec: string }) {
           <Button tone="accent" compact icon="check" disabled={busy} onClick={() => void act('approve')}>{busy ? 'Saving…' : 'Approve'}</Button>
         </div>
       )}
-      <button onClick={() => go(`decisions/${rec}`)} className={cx('flex min-h-10 w-full items-center gap-1 border-t border-line px-4 text-xs font-semibold text-accent-ink transition hover:bg-hover')}>
+      <button onClick={() => go(`decisions/${id}`)} className={cx('flex min-h-10 w-full items-center gap-1 border-t border-line px-4 text-xs font-semibold text-accent-ink transition hover:bg-hover')}>
         Open in Decisions<Icon name="arrowRight" size={13} />
       </button>
     </div>

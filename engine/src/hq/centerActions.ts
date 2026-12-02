@@ -587,7 +587,7 @@ export async function pressPlanAction(at: HqAirtable, db: Db, cfg: Config, planI
   if (row.state !== d.state) return refuse(409, `The plan is at "${PLAN_LABEL[row.state] ?? row.state}", not waiting for this.`);
   const dec = String(row[d.col] ?? '');
   if (!isRec(dec)) return refuse(409, 'The approval card is missing: see Decisions.');
-  const r = await decide(at, dec, d.verdict, actor, { canSeeMoney: owner });
+  const r = await decide(at, dec, d.verdict, actor, { canSeeMoney: owner, db }); // a card locked by Request changes is refused
   if (r.error) return refuse(r.status, r.error);
   await audit(db, actor, key, String(row.campaign_rec ?? ''), { planId, decision: dec, verdict: d.verdict });
   return { status: 200, body: { ok: true, message: `${d.done} The engine picks it up within a minute.` } };

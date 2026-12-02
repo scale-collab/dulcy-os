@@ -9,6 +9,8 @@ import { EMAILS, RA } from '../agents/emailsFields.js';
 import { MEMBER_PILES, OWNER_ONLY, OWNER_PILES, PILES, pileFor, type Pile } from './agents.js';
 import { findPlaceholders, placeholderProblem } from '../agents/placeholders.js';
 import { canonAgent } from '../activity.js';
+import type { Db } from '../db/pool.js';
+import { lockRefusal } from './cardLock.js';
 
 export type HqAirtable = Pick<AirtableClient, 'list' | 'get' | 'create' | 'update'>;
 
@@ -23,6 +25,10 @@ export interface DecisionCard {
   placeholders: string[];
   /** Alex's "Request changes" notes on this card (HQ round 6), oldest first; filled by withFeedback. */
   feedback?: { text: string; by: string; at: string; routed: string; note: string }[];
+  /** Request changes in progress or just ended (Alex 2026-12-02; cardRevise.ts withRevisions): locked while state is 'working'. */
+  revision?: { id: number; kind: string; state: string; agent: string; startedAt: string; expectedMs: number; note: string; notes: string };
+  /** This card replaces one Alex sent back with notes (cardRevise.ts withRevisions). */
+  revisedFrom?: { id: string; notes: string };
 }
 
 /** "Thread: <url>" and "Latest message:" / "Their last message:" from a Echo decision's Details. Pure. */
@@ -119,7 +125,7 @@ export function replyButtons(verdict: Verdict, edited = ''): Record<string, stri
 /** The checks decide() makes before any write (who may decide, still pending), without writing.
  *  The Inbox runs it BEFORE pressing an Emails button, so a refused decision never leaves a pressed
  *  (sending) row behind. null = it may be decided. */
-export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, canSeeMoney: boolean): Promise<{ status: number; error: string } | null> {
+export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, canSeeMoney: boolean, db?: Db): Promise<{ status: number; error: string } | null> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a decision id' };
   const r = await at.get(DECISIONS, id, FIELDS);
   if (!r) return { status: 404, error: 'decision not found' };
@@ -131,10 +137,11 @@ export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, can
   if (!canSeeMoney && card.action === START_LIST_ACTION) return { status: 403, error: 'only Alex starts a list from chat' };
   if (!canSeeMoney && !MEMBER_PILES.includes(card.pile)) return { status: 403, error: 'a member decides only Ada\'s and Echo\'s cards' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
-  return null;
+  // Request changes locks the card until the revised one comes back (Alex 2026-12-02).
+  return lockRefusal(db, id);
 }
 
-export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string, verdict: Verdict, decidedBy: string, opts: { canSeeMoney: boolean; editedText?: string; wiseLink?: string }, now = new Date()): Promise<{ status: number; error?: string; result?: string; placeholders?: string[]; todo?: { agent: string; title: string; detail: string; client: string } }> {
+export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string, verdict: Verdict, decidedBy: string, opts: { canSeeMoney: boolean; editedText?: string; wiseLink?: string; db?: Db }, now = new Date()): Promise<{ status: number; error?: string; result?: string; placeholders?: string[]; todo?: { agent: string; title: string; detail: string; client: string } }> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a decision id' };
   const r = await at.get(DECISIONS, id, FIELDS);
   if (!r) return { status: 404, error: 'decision not found' };
@@ -146,6 +153,9 @@ export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string,
   if (!opts.canSeeMoney && card.action === START_LIST_ACTION) return { status: 403, error: 'only Alex starts a list from chat' };
   if (!opts.canSeeMoney && !MEMBER_PILES.includes(card.pile)) return { status: 403, error: 'a member decides only Ada\'s and Echo\'s cards' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
+  // Request changes locks the card until the revised one comes back (Alex 2026-12-02): neither Approve nor Reject.
+  const locked = await lockRefusal(opts.db, id);
+  if (locked) return locked;
   const emailRec = text(r.fields[DF.emailsRecord]);
   let edited = verdict === 'edited' ? String(opts.editedText ?? '').replace(/\r\n/g, '\n').trim() : '';
   if (verdict === 'edited') {

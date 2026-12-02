@@ -102,9 +102,12 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
   const isPri = (r: AirtableRecord) => pri.has(text(r.fields[DF.slackTs]));
   const due = waiting.filter((r) => isPri(r) || (opts.reactions !== 'priority' && reactionDue(r.id, tsAge(text(r.fields[DF.slackTs])))))
     .sort((a, b) => Number(isPri(b)) - Number(isPri(a)) || (lastRead.get(a.id) ?? 0) - (lastRead.get(b.id) ?? 0)).slice(0, REACTION_BUDGET);
+  // A card Alex sent back with Request changes is locked until its revised card comes back (2026-12-02): a ✅/❌ on it waits.
+  const locked = due.length ? await (await import('../hq/cardLock.js')).lockedRecs(db) : new Set<string>();
   for (const r of due) {
     const ch = text(r.fields[DF.slackChannel]), ts = text(r.fields[DF.slackTs]);
     if (!ch || !ts) continue;
+    if (locked.has(r.id)) continue;
     if (Date.now() < slackBackoffUntil) break;
     let reacts;
     try { reacts = await slack.reactions(ch, ts); } catch (e) {

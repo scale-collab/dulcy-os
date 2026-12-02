@@ -12,6 +12,7 @@ import { refreshHookSecrets, startHookSecretRefresh } from './instant/secrets.js
 import { moneyGoogleWarning } from './hq/auth.js';
 import { startDeployWatch } from './hq/deployNeeded.js';
 import { startTaskWaits } from './hq/taskWaits.js';
+import { startCardRevisions } from './hq/cardRevise.js';
 import { createAirtableClient } from './providers/airtable.js';
 
 const cfg = loadConfig();
@@ -49,6 +50,9 @@ startDeployWatch(db, cfg, stop.signal);
 // "Waiting on you" means a real card (2026-11-30): every 5 minutes (and after each decision) every agent's tasks are
 // checked against the facts: live card, decided card, deploy, no worker (hq/taskWaits.ts).
 startTaskWaits(db, cfg, stop.signal, cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : null);
+// Request changes (2026-12-02): every 20 s the locked cards' revisions move on (the revised card replaces the old one,
+// or the wait runs out and the card unlocks) (hq/cardRevise.ts).
+startCardRevisions(db, cfg, stop.signal);
 
 // A deploy (SIGTERM): take no new job, let the running one finish (at most SHUTDOWN_WAIT_MS, 2.5 min; worker.ts drain),
 // keep HQ answering meanwhile, then stop. docker-compose.yml stop_grace_period (3 min) is the backstop.
