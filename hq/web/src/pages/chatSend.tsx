@@ -44,7 +44,9 @@ export function SendCard({ id }: { id: number }) {
     try {
       const r = await api<SendView>(`/chat/sends/${id}/${what}`, { body: what === 'send' && !pay ? { subject, body } : {} });
       setV(r);
-      showToast({ text: what === 'send' ? (r.status === 'sent' ? (pay ? 'Paid through Wise' : v?.via === 'slack_post' ? r.result : 'Email sent') : pay ? 'Not paid' : 'The email did not go out') : pay ? 'Payroll card cancelled' : 'Draft cancelled', tone: r.status === 'sent' ? 'good' : 'plain' });
+      // Say what actually happened: a Slack reply is "Posted to Slack", never "Email sent" (Alex 2026-12-02).
+      const slackReply = v?.via === 'slack';
+      showToast({ text: what === 'send' ? (r.status === 'sent' ? (pay ? 'Paid through Wise' : v?.via === 'slack_post' ? r.result : slackReply ? 'Posted to Slack' : 'Email sent') : pay ? 'Not paid' : slackReply ? 'The Slack message did not go out' : 'The email did not go out') : pay ? 'Payroll card cancelled' : 'Draft cancelled', tone: r.status === 'sent' ? 'good' : 'plain' });
     } catch (e) { setError((e as Error).message); if (pay) load(); } finally { setBusy(false); }
   };
 
