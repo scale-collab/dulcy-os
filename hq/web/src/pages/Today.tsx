@@ -278,7 +278,7 @@ function CampaignsBlock({ c }: { c: TodayCampaigns | null }) {
           </ul>
         </Card>
       )}
-      <p className="text-xs text-muted">Judged on emails per interested reply, emails per meeting and interested % of replies (target 15%){c.agencyPerInterested ? ` (agency: 1 interested per ${c.agencyPerInterested.toLocaleString('en-US')} emails${c.agencyPerMeeting ? `, 1 meeting per ${c.agencyPerMeeting.toLocaleString('en-US')}` : ''})` : ''}. Bounce over 4% always needs a look; 2.5–4% shows as a signal.</p>
+      <p className="text-xs text-muted">Judged on two numbers: emails per interested reply and emails per meeting{c.agencyPerInterested ? ` (agency: 1 interested per ${c.agencyPerInterested.toLocaleString('en-US')} emails${c.agencyPerMeeting ? `, 1 meeting per ${c.agencyPerMeeting.toLocaleString('en-US')}` : ''})` : ''}. Bounce over 4% always needs a look; 2.5–4% shows as a signal.</p>
     </div>
   );
 }

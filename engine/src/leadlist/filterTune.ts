@@ -40,7 +40,7 @@ const has = (f: Filters, k: string) => list(f[k]).length > 0;
 const without = (f: Filters, ...keys: string[]) => { const o = { ...f }; for (const k of keys) delete o[k]; return o; };
 
 /** The variants to try, the plan first. At most TUNE_MAX_VARIANTS; never touches geography. Pure. */
-export function tuneVariants(base: Filters, o: { appIcp?: boolean; broaderCategories?: string[] } = {}): TuneVariant[] {
+export function tuneVariants(base: Filters, o: { appIcp?: boolean; broaderCategories?: string[]; locked?: string[] } = {}): TuneVariant[] {
   const out: TuneVariant[] = [{ key: 'plan', note: 'plan as generated', filters: base }];
   const kws = list(base.phrase_match);
   const required = kws.filter((k) => k.startsWith('+'));
@@ -48,8 +48,9 @@ export function tuneVariants(base: Filters, o: { appIcp?: boolean; broaderCatego
   const phrases = (xs: string[]) => [...new Set(xs)].slice(0, 20);
   if (plain.length >= 4) out.push({ key: 'keywords-half', note: `keywords: top ${Math.ceil(plain.length / 2)} of ${plain.length} (narrower)`, filters: { ...base, phrase_match: phrases([...required, ...plain.slice(0, Math.ceil(plain.length / 2))]) } });
   const wider = widerEmployeeRange(base.employee_range);
-  if (wider) out.push({ key: 'employees-wider', note: `employees ${wider.replace(',', '-')} (wider)`, filters: { ...base, employee_range: wider } });
-  if (base.revenue_range !== undefined && base.revenue_range !== null && base.revenue_range !== '') out.push({ key: 'no-revenue', note: 'no revenue band', filters: without(base, 'revenue_range') });
+  // The plan's own size / revenue (locked, 2026-12-02) is a requirement: never widened or dropped.
+  if (wider && !o.locked?.includes('employee_range')) out.push({ key: 'employees-wider', note: `employees ${wider.replace(',', '-')} (wider)`, filters: { ...base, employee_range: wider } });
+  if (!o.locked?.includes('revenue_range') && base.revenue_range !== undefined && base.revenue_range !== null && base.revenue_range !== '') out.push({ key: 'no-revenue', note: 'no revenue band', filters: without(base, 'revenue_range') });
   if (has(base, 'sub_industry')) {
     const cats = o.broaderCategories ?? [];
     out.push({ key: 'no-sub-industry', note: cats.length ? `whole industries instead of sub-industries (${cats.join(', ')})` : 'no sub-industry labels', filters: cats.length ? { ...without(base, 'sub_industry'), category: cats } : without(base, 'sub_industry') });
@@ -74,7 +75,7 @@ export interface TuneDeps {
 }
 export interface TuneOpts {
   companiesNeeded: number; countYield: number; criteria: FitCriteria;
-  minUsable?: number; maxSampled?: number; appIcp?: boolean; broaderCategories?: string[];
+  minUsable?: number; maxSampled?: number; appIcp?: boolean; broaderCategories?: string[]; locked?: string[];
 }
 
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
@@ -102,7 +103,7 @@ export function pickVariant(tried: Tried[], minUsable: number): { key: string; w
 export async function tunePlan(base: Filters, deps: TuneDeps, o: TuneOpts): Promise<{ chosen: TuneVariant; changed: boolean; tried: Tried[]; why: string; lines: string[]; sampledCompanies: number }> {
   const minUsable = o.minUsable ?? 0.8;
   const maxSampled = Math.max(1, o.maxSampled ?? 3);
-  const variants = tuneVariants(base, { appIcp: o.appIcp, broaderCategories: o.broaderCategories });
+  const variants = tuneVariants(base, { appIcp: o.appIcp, broaderCategories: o.broaderCategories, locked: o.locked });
   const tried: Tried[] = [];
   for (const v of variants) {
     let count: number | null = null; let verdict = '';

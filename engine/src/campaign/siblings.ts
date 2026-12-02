@@ -10,7 +10,7 @@
 import type { Db } from '../db/pool.js';
 
 /** Plan states the pipeline still moves on (= campaignPlan.ts ACTIVE; a test keeps them equal). */
-export const IN_PROGRESS = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
+export const IN_PROGRESS = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 /** Hand-built campaigns (hq_auto_launch) still on their way to live. */
 const AUTO_LAUNCH_ON_THE_WAY = ['spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 /** At most this many sibling domains go with one list step (the expansion's own limit is 100,000). */

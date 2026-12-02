@@ -15,7 +15,7 @@ function searchOf(f: Filters): Filters { const q = filterSearchOf(f); for (const
 
 export interface TuneOutcome { filters: Filters; key: string; note: string; changed: boolean; why: string; tried: Tried[]; lines: string[]; sampledCompanies: number }
 
-export async function runTune(ctx: JobContext, disco: DiscoLikeClient, base: Filters, o: { targeting?: string; companiesNeeded: number; countYield: number; appIcp: boolean; broaderCategories?: string[] }): Promise<TuneOutcome> {
+export async function runTune(ctx: JobContext, disco: DiscoLikeClient, base: Filters, o: { targeting?: string; companiesNeeded: number; countYield: number; appIcp: boolean; broaderCategories?: string[]; locked?: string[] }): Promise<TuneOutcome> {
   // One yardstick for every variant: the code-only fit rules from the targeting sentence and the plan as generated.
   const criteria = profileCriteria(codeProfile({ targeting: o.targeting, filters: base, sampleIndustries: {}, sampleSimilarities: [] }), base);
   const size = ctx.cfg.tuneSampleSize;
@@ -25,6 +25,6 @@ export async function runTune(ctx: JobContext, disco: DiscoLikeClient, base: Fil
       const q = searchOf(f);
       return ctx.paid({ scope: 'record', provider: 'discolike', callKey: `tune:${hash(q)}:${size}`, units: size, run: () => disco.discover(q, size), dryRunResult: () => [] });
     },
-  }, { companiesNeeded: o.companiesNeeded, countYield: o.countYield, criteria, minUsable: ctx.cfg.tuneMinUsable, maxSampled: ctx.cfg.tuneMaxSampled, appIcp: o.appIcp, broaderCategories: o.broaderCategories });
+  }, { companiesNeeded: o.companiesNeeded, countYield: o.countYield, criteria, minUsable: ctx.cfg.tuneMinUsable, maxSampled: ctx.cfg.tuneMaxSampled, appIcp: o.appIcp, broaderCategories: o.broaderCategories, locked: o.locked });
   return { filters: r.chosen.filters, key: r.chosen.key, note: r.chosen.note, changed: r.changed, why: r.why, tried: r.tried, lines: r.lines, sampledCompanies: r.sampledCompanies };
 }

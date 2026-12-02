@@ -56,8 +56,8 @@ test('campaigns: needs action rules (bounce, 60%, low interest, client review, s
   assert.deepEqual(kinds(facts({ sent: 1000, interested: 3 })), [], '3 per 1,000 = 60% of the average: fine');
   assert.deepEqual(kinds(facts({ sent: 400, interested: 0 })), [], 'under 500 sent: too early to judge');
   // Shown in Alex's three numbers (2026-11-30), never "% interested per email" / "per 1,000".
-  assert.equal(needsFor(facts({ interested: 2 }), [], ctx())[0].text, 'Low interest: 1 interested per 500 emails (agency: 1 per 200); 1 meeting per 1,000 emails; 10% of replies interested (target 15%). New vertical (Scout) or copy test (Scribe).');
-  assert.match(needsFor(facts({ interested: 2, booked: 0, bookedKnown: false }), [], ctx({ agencyPerMeeting: 3400 }))[0].text, /; meetings: UNKNOWN;/, 'an empty Meetings Booked is UNKNOWN, never 0');
+  assert.equal(needsFor(facts({ interested: 2 }), [], ctx())[0].text, 'Low interest: 1 interested per 500 emails (agency: 1 per 200); 1 meeting per 1,000 emails. New vertical (Scout) or copy test (Scribe).');
+  assert.match(needsFor(facts({ interested: 2, booked: 0, bookedKnown: false }), [], ctx({ agencyPerMeeting: 3400 }))[0].text, /; meetings: UNKNOWN\. /, 'an empty Meetings Booked is UNKNOWN, never 0');
   // Building.
   const review = facts({ status: 'Waiting for Approval', stage: 'Client Review', reviewSubmitted: D(1, NOW), autoApprove: new Date(NOW + 86_400_000).toISOString() });
   assert.deepEqual(kinds(review), ['review:Atlas'], 'copy waiting for client review');

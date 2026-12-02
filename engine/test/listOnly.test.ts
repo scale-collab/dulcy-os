@@ -59,7 +59,7 @@ test('list only (pure): the cap (default 100, 1 to 1,000); list_ready is an end,
 // ---------- Fake world ----------
 let tables: Record<string, Record<string, Record<string, unknown>>> = {};
 let patches: { table: string; id: string; fields: Record<string, unknown> }[] = [];
-const ASK_EMPTY = { offer: '', goal_why: '', inboxes_for_campaign: 0, inboxes_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
+const ASK_EMPTY = { requirements: [], offer: '', goal_why: '', inboxes_for_campaign: 0, inboxes_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
 const askShape = (x: any) => (x && typeof x === 'object' && 'move' in x && 'campaign_name' in x ? { ...ASK_EMPTY, ...x } : x);
 let claudeAnswers: unknown[] = []; let claudeCalls: any[] = [];
 let db: Db, server: http.Server, base = '';

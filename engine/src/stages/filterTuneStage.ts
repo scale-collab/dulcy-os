@@ -11,6 +11,7 @@ import { createDiscoLikeClient } from '../providers/discolike.js';
 import { F, LEAD_LISTS } from '../airtable/bridge.js';
 import { isAppIcp, tuneVariants } from '../leadlist/filterTune.js';
 import { runTune } from '../leadlist/tuneRun.js';
+import { lockedKeys, planSize } from '../leadlist/requirements.js';
 
 const EMPLOYEE_RANGE = 'fldG2MXz5lccu7KKU';
 const KEYWORDS = 'fldydpLzUzAJGLBBJ';
@@ -37,7 +38,12 @@ export const filterTuneStage: Stage = async (ctx) => {
     return { dryRun: true, variants: v.map((x) => x.note), wouldSpendCredits: { discolike: ctx.cfg.tuneMaxSampled * ctx.cfg.tuneSampleSize }, message: `dry run: would try ${v.length} filter variants (${v.map((x) => x.note).join('; ')}) with free counts and up to ${ctx.cfg.tuneMaxSampled} samples of ${ctx.cfg.tuneSampleSize}` };
   }
   const disco = createDiscoLikeClient({ apiKey: ctx.cfg.discoLikeApiKey, baseUrl: ctx.cfg.discoLikeBaseUrl });
-  const tuned = await ctx.step('tune', () => runTune(ctx, disco, base, { targeting: rec.targeting, companiesNeeded: target, countYield: ctx.cfg.countYield, appIcp }), { timeoutMs: 10 * 60_000 });
+  // The campaign plan's size and revenue are requirements (2026-12-02): the tune never widens or drops them.
+  const locked = await ctx.step('locked', async () => {
+    const p = (await ctx.db.query(`SELECT brief, plan_feedback, plan FROM campaign_plans WHERE lead_list_rec=$1 AND plan IS NOT NULL ORDER BY id DESC LIMIT 1`, [listId]).catch(() => ({ rows: [] as any[] }))).rows[0];
+    return p ? lockedKeys(planSize({ brief: p.brief, plan_feedback: p.plan_feedback, plan: p.plan })) : [];
+  });
+  const tuned = await ctx.step('tune', () => runTune(ctx, disco, base, { targeting: rec.targeting, companiesNeeded: target, countYield: ctx.cfg.countYield, appIcp, locked }), { timeoutMs: 10 * 60_000 });
   if (tuned.changed) {
     const f = tuned.filters;
     const kws = Array.isArray(f.phrase_match) ? f.phrase_match.map(String) : [];
