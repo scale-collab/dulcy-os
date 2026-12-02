@@ -294,6 +294,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-02 (Stop a plan; a stopped plan stays stopped):** `campaign-plan-stop <id> [more ids]` sets plans to `rejected` with a reason (nothing deleted; their Airtable lists and cards stay) and starts the next plan. A plan stopped while Atlas is still planning it is no longer switched back on when that planning finishes. Why: stale plans 20-23 ran ahead of XLR8 (plan 25) after the queue fix.
 - **2026-12-02 (Copy change requests stack):** asking for a second change on a copy card no longer undoes the first. Every note so far is kept on the plan ("Round 2: …", "Round 3: …", newest wins on a conflict) and Scribe gets the last version of the copy to edit, instead of writing again from the plan with only the newest note. Same for the client's change requests and `campaign-copy`.
 - **2026-12-02 (HQ chat: no more blank "No answer." replies):** an agent that ended its turn with no words (e.g. Atlas right after reading the GMG tasks) is now asked once more, with no tools, to answer from what it found; if it still writes nothing, the last words it wrote next to a look-up are used. "No answer." shows only when there were no words at all.
 - **2026-12-02 (A plan whose planning ended no longer blocks the plans after it):**
