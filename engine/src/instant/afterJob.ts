@@ -34,6 +34,14 @@ export async function planWork(db: Db, cfg: Config): Promise<number> {
   if (!campaignsAreOn(cfg)) return 0;
   const live = (k: string) => !(cfg.dryRun && !cfg.liveStages.includes(k));
   let n = 0;
+  // A plan whose planning job for this round already ended but left it at 'planning' (failed, needs review, cut off, a
+  // dry run) is set aside as stuck with the job's reason, so it can never hold up the plans after it. 2026-12-02: plans
+  // 19-24 sat at 'planning' and plan 25 (XLR8) never got a turn, even after campaign-plan-retry 25 (Alex).
+  // `campaign-plan-retry <id>` starts a set-aside plan again in a new round.
+  await db.query(`UPDATE campaign_plans p SET state='stuck', updated_at=now(),
+      plan_error = 'planning job ' || j.id || ' ended ' || j.status || COALESCE(': ' || left(COALESCE(j.error, j.result->>'message'), 300), '')
+    FROM jobs j WHERE p.state='planning' AND j.request_id = 'atlas-plan:' || p.id || ':' || p.plan_round
+      AND j.status IN ('succeeded','needs_review','failed','cancelled')`);
   for (const { id, plan_round: round } of (await db.query(`SELECT id, plan_round FROM campaign_plans WHERE state='planning' ORDER BY id LIMIT 1`)).rows as { id: number; plan_round: number }[]) {
     const d = STAGES['atlas.plan'];
     const r = await enqueue(db, { kind: 'atlas.plan', recordId: `atlas-plan-${id}`, input: { planId: Number(id) }, requestId: `atlas-plan:${id}:${round}`, dryRun: !live('atlas.plan'), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });

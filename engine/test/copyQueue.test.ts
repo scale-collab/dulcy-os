@@ -33,3 +33,25 @@ test('a plan whose copy job needs review does not block the next plan\'s copy', 
   await db.query(`DELETE FROM jobs WHERE record_id IN ($1,$2)`, [`scribe-copy-${a}`, `scribe-copy-${b}`]);
   await db.query(`DELETE FROM campaign_plans WHERE id IN ($1,$2)`, [a, b]);
 });
+
+// 2026-12-02: plans 19-24 sat at 'planning' after their planning jobs ended, and plan 25 (XLR8) never got a turn, even
+// after campaign-plan-retry 25. An ended planning job now sets its plan aside as stuck (with why) and the next plan runs.
+test('a plan whose planning job already ended is set aside as stuck; the next plan is planned', { skip }, async () => {
+  const cfg = { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url!, ATLAS_CAMPAIGNS: 'on' } as NodeJS.ProcessEnv), atlasCampaignsOn: true };
+  const tag = `pq-${Date.now()}`;
+  await db.query(`UPDATE campaign_plans SET state='rejected' WHERE state='planning'`); // only this test's plans plan
+  const a = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, state, plan_round) VALUES ($1,'recWSAAAAAAAAAAAA','planning',1) RETURNING id`, [`${tag}-a`])).rows[0].id;
+  const b = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, state, plan_round) VALUES ($1,'recWSAAAAAAAAAAAA','planning',2) RETURNING id`, [`${tag}-b`])).rows[0].id;
+  await db.query(`INSERT INTO jobs (kind, record_id, input, request_id, dry_run, status, error) VALUES ('atlas.plan',$1,'{}',$2,false,'failed','cut off by a deploy')`, [`atlas-plan-${a}`, `atlas-plan:${a}:1`]);
+  // plan B's round 1 job ended earlier; it was retried into round 2, so that old job must not set it aside
+  await db.query(`INSERT INTO jobs (kind, record_id, input, request_id, dry_run, status) VALUES ('atlas.plan',$1,'{}',$2,false,'failed')`, [`atlas-plan-${b}`, `atlas-plan:${b}:1`]);
+  await planWork(db, cfg);
+  const pa = (await db.query(`SELECT state, plan_error FROM campaign_plans WHERE id=$1`, [a])).rows[0];
+  assert.equal(pa.state, 'stuck');
+  assert.match(pa.plan_error, /ended failed: cut off by a deploy/);
+  assert.equal((await db.query(`SELECT state FROM campaign_plans WHERE id=$1`, [b])).rows[0].state, 'planning');
+  const queued = (await db.query(`SELECT request_id FROM jobs WHERE kind='atlas.plan' AND status='queued' AND record_id IN ($1,$2)`, [`atlas-plan-${a}`, `atlas-plan-${b}`])).rows.map((r) => r.request_id);
+  assert.deepEqual(queued, [`atlas-plan:${b}:2`], 'plan B gets its planning job; plan A is set aside');
+  await db.query(`DELETE FROM jobs WHERE record_id IN ($1,$2)`, [`atlas-plan-${a}`, `atlas-plan-${b}`]);
+  await db.query(`DELETE FROM campaign_plans WHERE id IN ($1,$2)`, [a, b]);
+});
