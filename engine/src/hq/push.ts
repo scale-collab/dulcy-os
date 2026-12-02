@@ -126,6 +126,21 @@ const GROUP_TITLE: Record<PushType, (n: number) => string> = {
 };
 const GROUP_URL: Record<PushType, string> = { decision: '#/decisions', agent: '#/needs', client: '#/chat', error: '#/agents/Riley', urgent: '#/today', deploy: '#/needs', good: '#/today', step: '#/campaigns', reply: '#/inbox' };
 
+/**
+ * Where a tap on a grouped push of one kind lands (2026-12-02: on the items, not the app's start): asks and
+ * tasks waiting on you → the To-do with exactly those items first ("#/needs?focus=ask%3A1%2Ctask%3A2");
+ * rows that all open one agent's page → that page; otherwise the kind's own list. Pure.
+ */
+export function groupUrl(type: PushType, rows: Pick<PushRow, 'url' | 'dedupeKey'>[]): string {
+  const focus = rows.map((r) => String(r.dedupeKey ?? ''));
+  if (focus.length && focus.every((k) => /^(ask|task):\d{1,15}$/.test(k))) {
+    return pushUrl(`needs?focus=${encodeURIComponent([...new Set(focus)].slice(0, 20).join(','))}`);
+  }
+  const agents = [...new Set(rows.map((r) => /^#\/agents\/([A-Za-z]+)(?:[/?]|$)/.exec(pushUrl(r.url))?.[1] ?? ''))];
+  if (agents.length === 1 && agents[0] && agents[0] !== 'work' && agents[0] !== 'talk') return `#/agents/${agents[0]}`;
+  return GROUP_URL[type];
+}
+
 /** One notification for the rows going out together: one row as it is; several as "4 new decisions". Pure. */
 export function buildPayload(rows: PushRow[], now = Date.now()): PushPayload {
   const list = [...rows].sort((a, b) => (ORDER[a.type] ?? 9) - (ORDER[b.type] ?? 9) || String(a.created ?? '').localeCompare(String(b.created ?? '')));
@@ -141,7 +156,7 @@ export function buildPayload(rows: PushRow[], now = Date.now()): PushPayload {
   return {
     title: one ? GROUP_TITLE[one](list.length) : `${list.length} new in HQ`,
     body: pushText(`${names.join(' · ')}${more}`, 300),
-    url: one === 'decision' ? GROUP_URL.decision : urls.length === 1 ? urls[0] : one ? GROUP_URL[one] : '#/today',
+    url: one === 'decision' ? GROUP_URL.decision : urls.length === 1 ? urls[0] : one ? groupUrl(one, list) : '#/today',
     tag: one ?? 'hq', count: list.length, type: one ?? 'mixed', ts: now,
   };
 }

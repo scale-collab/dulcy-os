@@ -7,7 +7,9 @@
 // 2026-11-30 (Alex's live test): the tabs are centered, with ‹ › to go back or ahead any number of days (#/needs/2026-11-28);
 // 2026-11-30 (Alex): the Airtable PM tasks are their own "Project tasks" section again, under the to-do items, for the
 // selected day (ProjectTasks.tsx; never twice). The date under the tabs opens a mini calendar to jump to any day.
-import { useCallback, useEffect, useState } from 'react';
+// 2026-12-02 (Alex: a tapped notification must open the item): #/needs?focus=ask%3A12%2Ctask%3A3 puts those
+// to-dos first under "From your notification", highlighted, the first one scrolled to with its steps open.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, viewingAsMember, viewingAsWho, type Need, type NeedCounts, type NeedDay, type NeedLink, type TodoItem, type User } from '../api';
 import { slashDate } from '../dates';
 import { FixItButton } from '../fixIt';
@@ -36,6 +38,11 @@ export function dayRoute(ymd: string, today = nyToday()): string {
   return `needs/${ymd}`;
 }
 const weekday = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+/** The to-do keys a notification asked for (#/needs?focus=ask%3A12%2Ctask%3A3). Pure on the hash. */
+export function focusKeys(hash = window.location.hash): string[] {
+  const q = new URLSearchParams(hash.split('?')[1] ?? '');
+  return [...new Set((q.get('focus') ?? '').split(',').map((k) => k.trim()).filter((k) => /^[a-z]+:[A-Za-z0-9:_-]{1,80}$/.test(k)))].slice(0, 20);
+}
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
 
 /** ‹ Yesterday · Today · Tomorrow ›, centered (Alex 2026-11-30). The arrows move one day at a time, as far as needed. */
@@ -118,6 +125,16 @@ export default function Needs({ user }: { user: User }) {
   const items = (d?.items ?? []).filter((i) => !gone.includes(i.key));
   useEffect(() => { if (d && day === 'today') setCount('needs', items.length); }, [d, day, items.length]);
   const pick = (ymd: string) => go(dayRoute(ymd));
+  // From a notification: those items first and in view (once per tap, not on every live reload).
+  const focus = day === 'today' ? focusKeys() : [];
+  const focusSig = focus.join(',');
+  const scrolled = useRef('');
+  useEffect(() => {
+    if (!focusSig || !d || d.asked !== date || scrolled.current === focusSig) return;
+    scrolled.current = focusSig;
+    const first = focusSig.split(',').find((k) => document.getElementById(`todo-${k}`));
+    if (first) window.requestAnimationFrame(() => document.getElementById(`todo-${first}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }, [focusSig, d, date]);
 
   const act = async (n: TodoItem, what: Act) => {
     setGone((g) => [...g, n.key]);
@@ -184,15 +201,36 @@ export default function Needs({ user }: { user: User }) {
       {error && <div className="mb-4"><ErrorBox error={error} /></div>}
       {warn}
 
+      {focus.length > 0 && <FocusNote focus={focus} items={items} />}
       {!items.length ? (
         <div className="rounded-3xl border border-line bg-surface shadow-card">
           <Empty icon="check" tone="good" title="Nothing on your list today" sub="The team is on it. When something needs your hands (a decision, a campaign to start, a check-in with an agent), it shows up here with what to do and why." />
         </div>
-      ) : (
-        <ol aria-label="Your to-do, most important first" className="mx-auto max-w-3xl space-y-3">
-          {items.map((n, i) => <li key={n.key}><TodoCard n={n} pos={i + 1} onAct={act} owner={user.role === 'owner'} /></li>)}
-        </ol>
-      )}
+      ) : (() => {
+        // The numbers stay Ada's order; the notification's items are shown first.
+        const pos = new Map(items.map((n, i) => [n.key, i + 1]));
+        const picked = items.filter((n) => focus.includes(n.key)).sort((a, b) => focus.indexOf(a.key) - focus.indexOf(b.key));
+        const rest = picked.length ? items.filter((n) => !focus.includes(n.key)) : items;
+        const card = (n: TodoItem, hot = false) => <li key={n.key} id={`todo-${n.key}`} className="scroll-mt-24"><TodoCard n={n} pos={pos.get(n.key)!} onAct={act} owner={user.role === 'owner'} focused={hot} /></li>;
+        return (
+          <>
+            {picked.length > 0 && (
+              <section aria-label="From your notification" className="mx-auto mb-6 max-w-3xl">
+                <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold text-fg"><Icon name="bell" size={15} className="text-accent-ink" />From your notification</h2>
+                  <button onClick={() => go('needs')} className="min-h-9 rounded-lg px-2 text-sm font-medium text-accent-ink hover:bg-hover">Show the list in order</button>
+                </div>
+                <ol className="space-y-3">{picked.map((n) => card(n, true))}</ol>
+              </section>
+            )}
+            {rest.length > 0 && (
+              <ol aria-label="Your to-do, most important first" className="mx-auto max-w-3xl space-y-3">
+                {rest.map((n) => card(n))}
+              </ol>
+            )}
+          </>
+        );
+      })()}
       {/* Project tasks (Alex 2026-11-30): the PM tasks, a section of their own under the to-do. */}
       <ProjectTasks date={date} skip={items.map((i) => i.title)} className="mx-auto mt-8 max-w-3xl" />
     </div>
@@ -216,12 +254,14 @@ function Line({ label, text, strong }: { label: string; text?: string; strong?: 
 }
 
 /** One to-do: Problem (the title) → Do → Why, one primary action, and Not now / Done where they apply. */
-function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (n: TodoItem, what: Act) => void; owner?: boolean }) {
+function TodoCard({ n, pos, onAct, owner, focused }: { n: TodoItem; pos: number; onAct: (n: TodoItem, what: Act) => void; owner?: boolean; focused?: boolean }) {
   // A failed run is a system problem: Riley can take it on his own list (owner only).
   const fixIt = owner && n.kind === 'checkin' && n.key.startsWith('checkin:failed:');
-  const [open, setOpen] = useState(false);
-  const [snoozing, setSnoozing] = useState(false);
   const hasSteps = !!n.steps.trim();
+  // Opened from a notification: its steps are shown straight away.
+  const [open, setOpen] = useState(!!focused && hasSteps);
+  useEffect(() => { if (focused && hasSteps) setOpen(true); }, [focused, hasSteps]);
+  const [snoozing, setSnoozing] = useState(false);
 
   // The one primary action: the link; else "See steps"; else (steps open) the second link or Done.
   let primary: { label: string; icon: string; run: () => void } | null = null;
@@ -235,7 +275,7 @@ function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (
   const second = n.link && !primaryIsLink ? n.link : null;
 
   return (
-    <article aria-label={`${pos}. ${whoLabel(n)}: ${n.title}`} className={cx('min-w-0 rounded-2xl border bg-surface p-4 shadow-card sm:p-5', pos === 1 ? 'border-line-strong' : 'border-line')}>
+    <article aria-label={`${pos}. ${whoLabel(n)}: ${n.title}`} aria-current={focused ? 'true' : undefined} className={cx('min-w-0 rounded-2xl border bg-surface p-4 shadow-card sm:p-5', focused ? 'border-accent ring-2 ring-accent/40' : pos === 1 ? 'border-line-strong' : 'border-line')}>
       <div className="flex items-start gap-3">
         <span className="relative shrink-0">
           <NeedFace n={n} />
@@ -298,6 +338,20 @@ function TodoCard({ n, pos, onAct, owner }: { n: TodoItem; pos: number; onAct: (
       )}
       </>}
     </article>
+  );
+}
+
+/** A notification's item that is not on today's list any more (done, put off, or handled elsewhere). */
+function FocusNote({ focus, items }: { focus: string[]; items: TodoItem[] }) {
+  const missing = focus.filter((k) => !items.some((n) => n.key === k)).length;
+  if (!missing) return null;
+  const all = missing === focus.length;
+  return (
+    <div role="status" className="mx-auto mb-4 flex max-w-3xl items-start gap-2.5 rounded-xl border border-line bg-sunken px-4 py-3 text-sm text-fg-2">
+      <Icon name="check" size={16} className="mt-0.5 text-good" />
+      <span className="min-w-0 flex-1">{all ? (focus.length === 1 ? 'What that notification was about is no longer on your to-do: it was done, put off, or handled.' : 'What that notification was about is no longer on your to-do: done, put off, or handled.') : `${missing} of the ${focus.length} items from that notification are no longer on your to-do (done, put off, or handled).`}</span>
+      {all && <button onClick={() => go('needs')} className="-my-1 min-h-9 shrink-0 rounded-lg px-2 font-medium text-accent-ink hover:bg-hover">OK</button>}
+    </div>
   );
 }
 

@@ -22,11 +22,11 @@ import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF } from '../src/hq/campaigns.js';
 import { EMAILS, EF, BK } from '../src/agents/emailsFields.js';
 import {
-  PUSH_LIMITS, buildPayload, deviceLabel, flushPush, mayReceive, notify, pushIdle, pushKeys, pushText, pushUrl, saveSubscription, validSubscription,
+  PUSH_LIMITS, buildPayload, groupUrl, deviceLabel, flushPush, mayReceive, notify, pushIdle, pushKeys, pushText, pushUrl, saveSubscription, validSubscription,
   _resetPushKeys, type PushSender,
 } from '../src/hq/push.js';
 import { PRESENCE_LIMITS, _resetPresence, parsePresence, reportPresence, watchingChat } from '../src/hq/presence.js';
-import { askEvent, decisionEvent, firstSeen, pushTick, stepBody, stepOf, LIST_STAGE_AFTER, CC_STEPS, type DealFacts, type InboxHealth } from '../src/hq/pushWatch.js';
+import { askEvent, decisionEvent, firstSeen, jobEvent, needsFocus, pushTick, stepBody, stepOf, taskEvent, LIST_STAGE_AFTER, CC_STEPS, type DealFacts, type InboxHealth } from '../src/hq/pushWatch.js';
 import { STAGE_AFTER } from '../src/airtable/bridge.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -159,6 +159,55 @@ test('pushUrl keeps HQ routes only; buildPayload groups several rows into one', 
   assert.match(mixed.body, /^Bounce 5% · Meeting booked/, 'urgent first');
   assert.equal(deviceLabel(IPHONE), 'iPhone');
   assert.equal(deviceLabel('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'), 'Mac · Chrome');
+});
+
+// 2026-12-02 (Alex on iPhone: "When I tap it, it just opens HQ"): every push opens its own item.
+test('a tap opens the exact item: waiting tasks, asks, failed runs (pure)', () => {
+  const task = taskEvent({ id: 42, agent: 'Riley', title: 'Fix the n8n key', progress_note: 'Needs the new key' });
+  assert.equal(task.url, 'agents/Riley/task/42');
+  assert.equal(pushUrl(task.url), '#/agents/Riley/task/42');
+  assert.deepEqual([task.type, task.audience, task.dedupeKey, task.title, task.body], ['agent', 'owner', 'task:42', 'Riley is waiting on you: Fix the n8n key', 'Needs the new key']);
+  assert.equal(taskEvent({ id: 7, agent: 'Ledger', title: 'Pay', progress_note: null }).money, true);
+
+  const ask = (action_url: string, id = 12) => askEvent({ id, agent: 'Riley', title: 'Reconnect Slack', why: 'The token expired.', action_url, audience: 'owner', money: false, priority: 'high' });
+  assert.equal(ask('').url, 'needs?focus=ask%3A12', 'no link: the ask itself on the To-do');
+  assert.equal(pushUrl(ask('').url), '#/needs?focus=ask%3A12');
+  assert.equal(ask('decisions/recABCDEFGHIJKLMN').url, 'decisions/recABCDEFGHIJKLMN', 'its own HQ page');
+  assert.equal(ask('#/campaigns/recABCDEFGHIJKLMN').url, 'campaigns/recABCDEFGHIJKLMN');
+  assert.equal(ask('needs').url, 'needs?focus=ask%3A12', 'a generic list link: the ask itself');
+  assert.equal(ask('today').url, 'needs?focus=ask%3A12');
+  assert.equal(ask('https://airtable.com/x').url, 'needs?focus=ask%3A12', 'an outside link never opens from a tap');
+  assert.equal(ask('javascript:alert(1)').url, 'needs?focus=ask%3A12');
+
+  const job = jobEvent({ kind: 'riley.apply', n: 2, review: false, error: 'n8n answered 500. Retry later.', key: 'riley.apply:2026-12-02' });
+  assert.deepEqual([job.url, job.title, job.body, job.dedupeKey], ['agents/Riley/runs/riley.apply', 'Riley: riley.apply failed (2 runs)', 'n8n answered 500.', 'job:riley.apply:2026-12-02']);
+  assert.equal(pushUrl(job.url), '#/agents/Riley/runs/riley.apply');
+  assert.equal(jobEvent({ kind: 'x.y', n: 1, review: true, error: null, key: 'x.y:d' }).body, 'A run did not finish.');
+
+  assert.equal(needsFocus(['ask:1', 'task:2', 'ask:1', 'decision:recX', 'ask:x']), 'needs?focus=ask%3A1%2Ctask%3A2');
+  assert.equal(needsFocus([]), 'needs');
+  assert.equal(needsFocus(Array.from({ length: 30 }, (_, i) => `ask:${i}`)).split('%2C').length, 20, 'at most 20 items');
+  // The service worker and the page accept every new route (the same check: #/[A-Za-z0-9_-./%?=&]*).
+  const ROUTE = /^#\/[A-Za-z0-9_\-./%?=&]*$/;
+  for (const u of [task.url, ask('').url, job.url, needsFocus(['ask:1', 'task:2'])]) assert.match(pushUrl(u), ROUTE);
+});
+
+test('a grouped push opens its items: asks and tasks on the To-do, one agent\'s runs on its page (pure)', () => {
+  const row = (type: string, url: string, dedupeKey: string) => ({ type, title: `T ${dedupeKey}`, body: '', url, dedupeKey });
+  const asks = buildPayload([row('agent', 'needs?focus=ask%3A1', 'ask:1'), row('agent', 'agents/Riley/task/5', 'task:5'), row('agent', 'decisions/recABCDEFGHIJKLMN', 'ask:3')]);
+  assert.equal(asks.title, '3 messages from your agents');
+  assert.equal(asks.url, '#/needs?focus=ask%3A1%2Ctask%3A5%2Cask%3A3');
+  const chats = buildPayload([row('agent', 'chat/Ada/1', 'chat:1'), row('agent', 'chat/Cole/2', 'chat:2')]);
+  assert.equal(chats.url, '#/needs', 'not all on the To-do: the kind\'s own list');
+  const errs = buildPayload([row('error', 'agents/Atlas/runs/campaign.build', 'job:campaign.build:d'), row('error', 'agents/Atlas/runs/campaign.launch', 'job:campaign.launch:d')]);
+  assert.equal(errs.url, '#/agents/Atlas', 'one agent\'s failed runs: that agent\'s page');
+  const two = buildPayload([row('error', 'agents/Atlas/runs/a', 'job:a'), row('error', 'agents/Riley/runs/b', 'job:b')]);
+  assert.equal(two.url, '#/agents/Riley', 'two agents: the errors list');
+  const same = buildPayload([row('agent', 'chat/Ada/1', 'chat:1'), row('agent', 'chat/Ada/1', 'chat:2')]);
+  assert.equal(same.url, '#/chat/Ada/1', 'one URL for all: that URL');
+  assert.equal(buildPayload([row('decision', 'decisions/recAAAAAAAAAAAAAA', 'decision:a'), row('decision', 'decisions/recBBBBBBBBBBBBBB', 'decision:b')]).url, '#/decisions');
+  assert.equal(groupUrl('agent', [{ url: 'agents/work', dedupeKey: 'x' }, { url: 'agents/work?agent=Ada', dedupeKey: 'y' }]), '#/needs', 'the Team board is not an agent');
+  assert.equal(buildPayload([row('urgent', 'campaigns/recAAAAAAAAAAAAAA', 'bounce:a'), row('good', 'thread/recBBBBBBBBBBBBBB', 'booked:b')]).url, '#/today', 'mixed kinds: Today');
 });
 
 test('validSubscription: only browser push services, real key sizes', () => {
@@ -410,6 +459,12 @@ test('watch loop detectors: asks, waiting tasks, urgent reports, failed runs, bo
   assert.equal(urlOf('bounce:recCAMPNEWAAAAAAA'), '#/campaigns/recCAMPNEWAAAAAAA');
   assert.equal(urlOf('signed:recDEALAAAAAAAAAA'), '#/sales/recDEALAAAAAAAAAA');
   assert.equal(urlOf('booked:recGHLBOOKAAAAAAA'), '#/thread/recGHLBOOKAAAAAAA');
+  // 2026-12-02: each push opens its own item.
+  assert.equal(urlOf('task:1'), '#/agents/Scribe/task/1', 'a waiting task: that task on its agent\'s page');
+  assert.equal(urlOf('ask:1'), '#/inbox', 'an ask with its own HQ link: that link');
+  assert.equal(urlOf('ask:2'), '#/needs?focus=ask%3A2', 'an ask without a link: the ask itself on the To-do');
+  assert.equal(urlOf('job:riley.apply:2026-11-27'), '#/agents/Riley/runs/riley.apply');
+  assert.equal(urlOf('report:1'), '#/report/1');
 });
 
 test('firstSeen: a key still there stays seen; a detector baselines once', { skip }, async () => {

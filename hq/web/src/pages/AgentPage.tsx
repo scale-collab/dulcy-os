@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type AgentTask, type AgentWork, type AutoApproveChange, type AutoApproveState, type Decision, type Report, type TeamLine } from '../api';
 import { AutoApproveToggle } from './autoApprove';
 import { Avatar, BackLink, Button, Card, cleanLine, cx, ErrorBox, ExtLink, go, Icon, PageSkeleton, Pill, SectionHeader, showToast, StatusDot, teamTone, timeAgo } from '../ui';
@@ -152,20 +152,33 @@ function StartsCard({ name, starts }: { name: string; starts?: Starts }) {
 }
 const runTone = (s: string) => (s === 'succeeded' ? 'good' : s === 'failed' || s === 'needs_review' ? 'bad' : 'plain') as 'good' | 'bad' | 'plain';
 
-/** #/agents/<name>; #/agents/work is the Team board ("What everyone is working on"). */
-export default function AgentPage({ name }: { name: string }) {
+/**
+ * #/agents/<name>; #/agents/work is the Team board ("What everyone is working on").
+ * From a notification (2026-12-02): #/agents/<name>/task/<id> scrolls to that task and highlights it;
+ * #/agents/<name>/runs/<kind> opens the engine runs with that kind highlighted.
+ */
+export default function AgentPage({ name, task, runs }: { name: string; task?: number; runs?: string }) {
   if (name.toLowerCase() === 'work') return <TeamBoardView />;
   // Round 3: agent-to-agent conversations (read only).
   if (name.toLowerCase() === 'talk') return <AgentTalk />;
-  return <AgentDetail name={name} />;
+  return <AgentDetail name={name} task={task} runs={runs} />;
 }
 
-function AgentDetail({ name }: { name: string }) {
+function AgentDetail({ name, task, runs }: { name: string; task?: number; runs?: string }) {
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState('');
-  const [showRuns, setShowRuns] = useState(false);
+  const [showRuns, setShowRuns] = useState(runs !== undefined);
   const load = useCallback(() => { setError(''); api<Detail>(`/agents/${encodeURIComponent(name)}`).then(setD).catch((e) => setError(e.message)); }, [name]);
   useEffect(load, [load]);
+  // From a notification: scroll to the task (or the runs) once per tap, not on every live reload.
+  const target = task !== undefined ? `agent-task-${task}` : runs !== undefined ? 'agent-runs' : '';
+  const scrolled = useRef('');
+  useEffect(() => { if (runs !== undefined) setShowRuns(true); }, [runs]);
+  useEffect(() => {
+    if (!target || !d || scrolled.current === target) return;
+    scrolled.current = target;
+    window.requestAnimationFrame(() => (document.getElementById(target) ?? document.getElementById('agent-tasks'))?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  }, [target, d]);
   useLive(['team', 'needs'], load, { delayMs: 2_000 });
   const finish = async (id: number) => { await api(`/agent-tasks/${id}/done`, { body: {} }).catch(() => undefined); load(); };
   const back = <BackLink label="Team" onClick={() => go('agents')} />;
@@ -205,7 +218,7 @@ function AgentDetail({ name }: { name: string }) {
       {d.alerts && (d.alerts.length > 0 || ['Atlas', 'Echo'].includes(a.name)) && <AlertsCard name={a.name} alerts={d.alerts} url={d.alertsUrl} onRemoved={load} />}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <section className="min-w-0">
+        <section id="agent-tasks" className="min-w-0 scroll-mt-24">
           <SectionHeader title={`Tasks · ${openTasks.length} open`} icon="grid"
             right={<button onClick={() => askForProgress(a.name)} className="-my-2 -mr-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-accent-ink hover:bg-hover"><Icon name="message" size={15} />Ask for an update</button>} />
           {d.work && (d.work.overdue > 0 || d.work.stalled > 0) && (
@@ -214,7 +227,10 @@ function AgentDetail({ name }: { name: string }) {
               {d.work.stalled > 0 && <Pill tone="warn">{d.work.stalled} stuck (no update for 2+ days)</Pill>}
             </div>
           )}
-          <TaskList tasks={d.tasks} agent={a.name} onDone={(id) => void finish(id)} />
+          {task !== undefined && !d.tasks.some((t) => t.id === task) && (
+            <div role="status" className="mb-3 rounded-xl border border-line bg-sunken px-4 py-3 text-sm text-fg-2">That task is no longer on {a.name}'s list: it was finished more than 7 days ago, or closed.</div>
+          )}
+          <TaskList tasks={d.tasks} agent={a.name} onDone={(id) => void finish(id)} focus={task} />
         </section>
 
         <section className="min-w-0">
@@ -262,14 +278,15 @@ function AgentDetail({ name }: { name: string }) {
         </Card>
       </section>
 
-      <section className="mt-6">
+      <section id="agent-runs" className="mt-6 scroll-mt-24">
         <button onClick={() => setShowRuns((v) => !v)} aria-expanded={showRuns} className="mb-3 flex min-h-11 items-center gap-2 text-sm font-semibold text-fg">
           <Icon name="terminal" size={16} className="text-muted" />Engine runs · {d.runs.length}<Icon name="chevronDown" size={16} className={cx('text-muted transition', showRuns && 'rotate-180')} />
         </button>
         {showRuns && (
           <Card className="divide-y divide-line p-0 anim-fade">
+            {runs && !d.runs.some((r) => r.kind === runs) && <div className="px-5 py-3 text-sm text-muted">No recent {runs} run in this list.</div>}
             {d.runs.map((r) => (
-              <div key={r.id} className="px-5 py-3">
+              <div key={r.id} className={cx('px-5 py-3', runs && r.kind === runs && (r.status === 'failed' || r.status === 'needs_review') && 'bg-accent-soft/40')}>
                 <div className="flex flex-wrap items-center gap-2 text-xs"><Pill tone={runTone(r.status)}>{r.status}</Pill><span className="font-mono text-fg-2">{r.kind}</span><span className="text-muted">{timeAgo(r.at)}</span>{r.dryRun && <Pill>dry run</Pill>}</div>
                 {r.message && <div className="mt-1 break-words text-sm text-fg-2">{r.message}</div>}
               </div>

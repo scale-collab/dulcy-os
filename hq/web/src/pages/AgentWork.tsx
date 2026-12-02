@@ -116,12 +116,12 @@ export function TaskProgress({ t, className }: { t: AgentTask; className?: strin
 }
 
 /** One task: status, title, progress note, due / last update, and Done. */
-export function TaskRow({ t, onDone, showAgent }: { t: AgentTask; onDone?: (id: number) => void; showAgent?: boolean }) {
+export function TaskRow({ t, onDone, showAgent, focused }: { t: AgentTask; onDone?: (id: number) => void; showAgent?: boolean; focused?: boolean }) {
   const done = t.status === 'done';
   const late = t.overdue ? `${t.daysLate} d overdue` : '';
   const stuck = t.stalled ? `no update for ${t.daysQuiet} d` : '';
   return (
-    <li className="flex items-start gap-1 pr-3 sm:pr-4">
+    <li id={`agent-task-${t.id}`} aria-current={focused ? 'true' : undefined} className={cx('flex scroll-mt-24 items-start gap-1 pr-3 sm:pr-4', focused && 'bg-accent-soft/40 shadow-[inset_3px_0_0_var(--color-accent)]')}>
       {onDone && !done ? (
         <button aria-label={`Mark "${t.title}" done`} onClick={() => onDone(t.id)} className="group grid h-12 w-12 shrink-0 place-items-center">
           <span className="grid h-[22px] w-[22px] place-items-center rounded-full border-2 border-line-strong text-transparent transition group-hover:border-accent group-hover:text-accent-ink"><Icon name="check" size={13} strokeWidth={3} /></span>
@@ -157,20 +157,24 @@ export function TaskRow({ t, onDone, showAgent }: { t: AgentTask; onDone?: (id: 
 }
 
 /** The agent page's list: open tasks, then (folded) the ones done in the last 7 days. */
-export function TaskList({ tasks, agent, onDone }: { tasks: AgentTask[]; agent: string; onDone: (id: number) => void }) {
-  const [showDone, setShowDone] = useState(false);
-  const open = tasks.filter((t) => t.status !== 'done');
+export function TaskList({ tasks, agent, onDone, focus }: { tasks: AgentTask[]; agent: string; onDone: (id: number) => void; focus?: number }) {
   const done = tasks.filter((t) => t.status === 'done');
+  // A notification about a task that is already done: the done list opens so the task is in view.
+  const focusDone = focus !== undefined && done.some((t) => t.id === focus);
+  const [showDone, setShowDone] = useState(focusDone);
+  useEffect(() => { if (focusDone) setShowDone(true); }, [focusDone]);
+  // The task from the notification comes first.
+  const open = tasks.filter((t) => t.status !== 'done').sort((a, b) => Number(b.id === focus) - Number(a.id === focus));
   return (
     <Card className="p-0">
-      {open.length ? <ul className="divide-y divide-line">{open.map((t) => <TaskRow key={t.id} t={t} onDone={onDone} />)}</ul>
+      {open.length ? <ul className="divide-y divide-line">{open.map((t) => <TaskRow key={t.id} t={t} onDone={onDone} focused={t.id === focus} />)}</ul>
         : <div className="px-5 py-4 text-sm text-muted">Nothing open on {agent}'s list.</div>}
       {done.length > 0 && (
         <div className="border-t border-line">
           <button onClick={() => setShowDone((v) => !v)} aria-expanded={showDone} className="flex min-h-12 w-full items-center justify-between gap-2 px-5 text-sm font-medium text-fg-2 transition hover:bg-hover">
             <span>Done in the last 7 days · {done.length}</span><Icon name="chevronDown" size={16} className={cx('text-muted transition', showDone && 'rotate-180')} />
           </button>
-          {showDone && <ul className="divide-y divide-line border-t border-line anim-fade">{done.map((t) => <TaskRow key={t.id} t={t} />)}</ul>}
+          {showDone && <ul className="divide-y divide-line border-t border-line anim-fade">{done.map((t) => <TaskRow key={t.id} t={t} focused={t.id === focus} />)}</ul>}
         </div>
       )}
     </Card>
