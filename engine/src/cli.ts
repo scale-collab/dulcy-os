@@ -629,6 +629,16 @@ async function main() {
       const r = (await db.query(`UPDATE campaign_plans SET state='planning', plan_round=plan_round+1, plan_error=NULL, updated_at=now() WHERE id=$1 AND state IN ('stuck','planning') RETURNING plan_round`, [id])).rows[0];
       if (r) await (await import('./instant/afterJob.js')).planWork(db, cfg); // Atlas starts now
       console.log(r ? `Plan ${id}: planning again (round ${r.plan_round}) now.` : `Plan ${id} is not stuck.`);
+    } else if (cmd === 'campaign-plan-stop') {
+      // Stop plans that should not run (Alex 2026-12-02: stale plans 20-23 started ahead of plan 25). Sets them to
+      // 'rejected' with a reason; nothing is deleted (their Airtable lists and cards stay). A plan mid-planning stays stopped.
+      const ids = args.filter((a) => /^\d+$/.test(a)).map(Number);
+      if (!ids.length) throw new Error('usage: campaign-plan-stop <plan id> [more ids]');
+      const r = await db.query(`UPDATE campaign_plans SET state='rejected', plan_error='Stopped by Alex (campaign-plan-stop)', updated_at=now() WHERE id = ANY($1) AND state NOT IN ('rejected','launched','done') RETURNING id, client`, [ids]);
+      for (const x of r.rows) console.log(`Plan ${x.id} (${x.client}): stopped.`);
+      const left = ids.filter((i) => !r.rows.some((x) => Number(x.id) === i));
+      if (left.length) console.log(`Not changed (not found, or already stopped / finished): ${left.join(', ')}`);
+      if (r.rowCount) await (await import('./instant/afterJob.js')).planWork(db, cfg); // the next plan starts now
     } else if (cmd === 'campaign-plan-continue') {
       // A plan stuck at a lead list step (a step needed review, then was fixed and pressed again) carries on from the list's
       // last finished step; a copy job that ended without copy (needs review / failed) is written again in a new round
@@ -846,7 +856,7 @@ async function main() {
         for (const e of d.errors) console.log(`(couldn't read ${e})`);
       }
     } else {
-      throw new Error('commands: requirements-recheck, hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume <id>, campaign-plans, campaign-plan-retry, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, ppc-billing, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
+      throw new Error('commands: requirements-recheck, hq-user, portal-files-check, portal-leads-cleanup [--client <name>] [--apply | --unhide], phones-preview, cards-refresh, portal-code-test, ask, hooks [connect [--yes] | secret <slack|fathom|close>], riley-n8n-rollback, n8n-mcp-all, calendar-test, discord-check, jobs, job, job-resume <id>, campaign-plans, campaign-plan-retry, campaign-plan-stop, campaign-plan-resume, hand-launch-resume, campaign-copy, atlas-health, agent, xero-connect, ledger-report, ledger-prep, ledger-ask, ppc-billing, verify, mv-compare, mv-file-peek, campaign, topup, senders, bounce, bison-keys-sync [--yes], whereis, cleanup-test, cancel');
     }
   } finally {
     await db.end();

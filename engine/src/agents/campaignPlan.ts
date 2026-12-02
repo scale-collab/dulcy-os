@@ -505,7 +505,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
     });
   }
   const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, leadListFields(plan, row.ws_rec, campaignRec, [row.brief, row.plan_feedback].filter(Boolean).join('\n'))));
-  await ctx.db.query(`UPDATE campaign_plans SET state='filters', plan=$2, campaign_rec=$3, lead_list_rec=$4, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), campaignRec, listRec]);
+  await ctx.db.query(`UPDATE campaign_plans SET state=CASE WHEN state='planning' THEN 'filters' ELSE state END, plan=$2, campaign_rec=$3, lead_list_rec=$4, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), campaignRec, listRec]);
   const revised = Boolean(row.plan_feedback && row.lead_list_rec);
   await logActivity(cfg, { event: `${revised ? 'Campaign plan revised with your changes' : 'Next campaign planned'}: ${plan.campaign_name}`, type: 'Step done', agent: 'Atlas', details: thesisText(plan), jobId: ctx.job.id }, at);
   return { message: `${revised ? 'Revised' : 'Planned'} ${plan.campaign_name} (${plan.move.replace(/_/g, ' ')}); Generate Filters pressed`, campaignRec, listRec };
@@ -538,7 +538,7 @@ async function planListOnly(ctx: Parameters<Stage>[0], at: AirtableClient, row: 
   plan.angles = (plan.angles ?? []).slice(0, 2);
   plan.lead_goal = 0;
   const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, listOnlyFields(plan, row.ws_rec, name, cap, String(row.brief ?? ''))));
-  await ctx.db.query(`UPDATE campaign_plans SET state='filters', plan=$2, lead_list_rec=$3, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), listRec]);
+  await ctx.db.query(`UPDATE campaign_plans SET state=CASE WHEN state='planning' THEN 'filters' ELSE state END, plan=$2, lead_list_rec=$3, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), listRec]);
   await logActivity(cfg, { event: `List only planned: ${name}`, type: 'Step done', agent: 'Atlas', details: `Up to ${cap.toLocaleString('en-US')} companies, emails only, no campaign.\nICP: ${plan.icp}\nWho to contact: ${plan.persona}`, leadListRecordIds: [listRec], jobId: ctx.job.id }, at);
   return { message: `Planned the list-only "${name}" (up to ${cap.toLocaleString('en-US')} companies); Generate Filters pressed. No campaign, nothing sent.`, listRec };
 }
