@@ -55,6 +55,11 @@ export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = tru
         }
       }
       keep(c, { position: 'fixed', left: '0', right: '0', margin: '0', 'padding-left': '16px', 'padding-right': '16px', 'padding-top': '0', 'padding-bottom': '0', 'min-height': '0', 'z-index': '45', display: 'flex', 'flex-direction': 'column', overflow: 'hidden', background: 'var(--bg, #f6f5f1)' });
+      // The agent row is "sticky below the top menu" (3.5 rem down); the menu is covered while typing, so the row would
+      // leave that empty band at the top (Alex 2026-12-02 17:52). It sits at the top, under the phone's status bar.
+      const head = c.firstElementChild as HTMLElement | null;
+      if (head && head !== content?.current && head !== el) keep(head, { position: 'relative', top: 'auto', 'flex': '0 0 auto' });
+      c.style.setProperty('padding-top', 'env(safe-area-inset-top)', 'important');
       keep(content?.current, { flex: '1 1 auto', 'min-height': '0', 'overflow-y': 'auto', 'overscroll-behavior': 'contain' });
       keep(el, { position: 'relative', bottom: 'auto', top: 'auto', transform: 'none', margin: '0', flex: '0 0 auto' });
       keep(document.body, { overflow: 'hidden' });
