@@ -670,7 +670,7 @@ test('Request changes on Scribe\'s copy card = Rewrite with notes; on any other 
   assert.equal(copy.status, 200, copy.error);
   assert.deepEqual([copy.routed, copy.closed], ['copy', true]);
   const p = (await db.query(`SELECT state, copy_state, copy_round, copy_feedback FROM campaign_plans WHERE decision2_rec='recD0000000000002'`)).rows[0];
-  assert.deepEqual(p, { state: 'approval2_wait', copy_state: 'queued', copy_round: 2, copy_feedback: 'Shorter Email 2, no question in the subject.' }, 'Scribe rewrites with the notes');
+  assert.deepEqual(p, { state: 'approval2_wait', copy_state: 'queued', copy_round: 2, copy_feedback: 'Round 2: Shorter Email 2, no question in the subject.' }, 'Scribe rewrites with the notes');
   assert.equal(tables[DECISIONS].recD0000000000002[DF.status], 'Rejected');
 
   const fired: { url: string; text: string }[] = [];

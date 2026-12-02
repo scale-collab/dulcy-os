@@ -571,7 +571,7 @@ export async function pressPlanAction(at: HqAirtable, db: Db, cfg: Config, planI
     if (notes.length < 3 || notes.length > 4000) return refuse(400, 'write what to change (3 to 4,000 characters)');
     const v = planActions(row, true, cfg).find((a) => a.key === 'rewrite')!;
     if (!v.enabled) return refuse(409, v.why);
-    const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=$2, state=CASE WHEN state = ANY($3) THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 RETURNING copy_round`, [planId, notes, REWRITE_BACK])).rows[0];
+    const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=right(concat_ws(E'\n\n', NULLIF(copy_feedback, ''), 'Round ' || (copy_round + 1) || ': ' || $2), 8000), state=CASE WHEN state = ANY($3) THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 RETURNING copy_round`, [planId, notes, REWRITE_BACK])).rows[0];
     // The old approval 2 (or prospect email) card is answered (the rewrite replaces it; a new card comes with the new copy).
     if ((row.state === 'approval2' || row.state === 'prospect_email') && isRec(row.decision2_rec)) await decide(at, row.decision2_rec, 'reject', actor, { canSeeMoney: owner }).catch(() => null);
     await audit(db, actor, 'plan-rewrite', String(row.campaign_rec ?? ''), { planId, round: r.copy_round, notes });

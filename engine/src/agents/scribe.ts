@@ -300,7 +300,8 @@ export const scribeCopyStage: Stage = async (ctx) => {
   if (!row?.plan || !row.campaign_rec) throw new PermanentError(`campaign plan ${i.planId} not found or not planned yet`);
   const plan = row.plan as PlanT;
   const feedback = i.feedback ?? row.copy_feedback ?? '';
-  const prevVars = ((row as { copy?: CopyT | null }).copy?.custom_variables ?? []);
+  const lastCopy = (row as { copy?: CopyT | null }).copy ?? null;
+  const prevVars = lastCopy?.custom_variables ?? [];
   const round = i.round ?? row.copy_round ?? 1;
   const ws = await at.get(WORKSPACES, row.ws_rec, ['fld48x6Yg3v6RP30W', ...Object.keys(FILTER_CLIENT_FIELDS)]);
   const bisonId = Number(val((await at.list(WORKSPACES, `RECORD_ID()='${row.ws_rec}'`, ['ID'], 1, { byName: true }))[0]?.fields.ID)) || 0;
@@ -323,7 +324,10 @@ export const scribeCopyStage: Stage = async (ctx) => {
     `# What this client's prospects actually said (last 180 days)\nInterested:\n${said(/interested|meeting|info/i, 20) || 'none'}\nObjections / not interested:\n${said(/objection|not interested/i, 15) || 'none'}`,
     // Talk about a card in chat (Alex 2026-11-30): what Alex agreed with Atlas in HQ chat when he approved the plan.
     row.chat_agreed ? `# Agreed with Alex in HQ chat when he approved the plan (follow the Agreed line; it wins over the plan where they differ, but never invent facts or proof)\n${row.chat_agreed}` : '',
-    feedback ? `# Feedback on the last version (client or Alex): fix all of it, keep what they did not mention\n${feedback}` : '',
+    // Every change request so far, and the last version itself (Alex 2026-12-02: a second change undid the first,
+    // because Scribe rewrote from the plan with only the newest notes). Scribe edits the last version, never starts over.
+    feedback ? `# Every change request so far (client or Alex), oldest first: all of them still apply; where two conflict, the newer wins\n${feedback}` : '',
+    feedback && lastCopy ? `# The last version (edit THIS: make the requested changes, keep everything else exactly as it is)\n${copyText(lastCopy)}` : '',
     prevVars.length
       ? `Variables you may use: {FIRST_NAME}, {COMPANY}${prevVars.map((v) => `, {${v.name}}`).join('')} (the list is already enriched with these; add no new ones). Write the full sequence now.`
       : 'Variables you may use: {FIRST_NAME}, {COMPANY}, plus at most 2 custom per-company variables you define in custom_variables (the list gets enriched with them; the strongest 2026 openers use one, e.g. their product category or search term). Write the full sequence now.',
