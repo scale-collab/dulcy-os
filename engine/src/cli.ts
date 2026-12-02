@@ -611,7 +611,7 @@ async function main() {
       // Rewrite a plan's copy with your notes (after ❌ on approval 2, or any time before the client sees it).
       const id = Number(args[0]); const notes = args.slice(1).filter((a) => !a.startsWith('--')).join(' ').trim();
       if (!id || !notes) throw new Error('usage: campaign-copy <plan id> "<what to change>"');
-      const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=$2, state=CASE WHEN state IN ('copy_rejected','approval2') THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 AND NOT list_only RETURNING state, copy_round`, [id, notes])).rows[0];
+      const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=right(concat_ws(E'\n\n', NULLIF(copy_feedback, ''), 'Round ' || (copy_round + 1) || ': ' || $2), 8000), state=CASE WHEN state IN ('copy_rejected','approval2') THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 AND NOT list_only RETURNING state, copy_round`, [id, notes])).rows[0];
       if (r) await (await import('./instant/afterJob.js')).planWork(db, cfg); // Scribe starts now
       console.log(r ? `Plan ${id}: Scribe rewrites (round ${r.copy_round}) now; approval 2 comes back to Slack.` : `No plan ${id} with copy (a list-only plan has none)`);
     } else if (cmd === 'jobs') {

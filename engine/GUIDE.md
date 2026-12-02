@@ -294,6 +294,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-02 (Copy change requests stack):** asking for a second change on a copy card no longer undoes the first. Every note so far is kept on the plan ("Round 2: …", "Round 3: …", newest wins on a conflict) and Scribe gets the last version of the copy to edit, instead of writing again from the plan with only the newest note. Same for the client's change requests and `campaign-copy`.
 - **2026-12-02 (HQ chat: no more blank "No answer." replies):** an agent that ended its turn with no words (e.g. Atlas right after reading the GMG tasks) is now asked once more, with no tools, to answer from what it found; if it still writes nothing, the last words it wrote next to a look-up are used. "No answer." shows only when there were no words at all.
 - **2026-12-02 (A plan whose planning ended no longer blocks the plans after it):**
   - **Why:** plans 19-24 sat at `planning` after their planning jobs had ended (cut off, failed or needs review), and Atlas only ever looks at the oldest planning plan, so plan 25 (XLR8 list-only) never got a turn, even after `campaign-plan-retry 25`.

@@ -412,8 +412,15 @@ test('API: New campaign = a campaign plan; approvals through its Decisions card;
   const rw = await call('POST', `/hq/api/campaigns/plans/${plan.id}/action`, cookie, { action: 'rewrite', confirm: true, notes: 'Shorter Email 1, lead with the missed-calls number' });
   assert.equal(rw.status, 200, rw.text);
   const after = (await db.query(`SELECT state, copy_state, copy_round, copy_feedback FROM campaign_plans WHERE id=$1`, [plan.id])).rows[0];
-  assert.deepEqual(after, { state: 'approval2_wait', copy_state: 'queued', copy_round: 2, copy_feedback: 'Shorter Email 1, lead with the missed-calls number' }, 'the CLI campaign-copy path');
+  assert.deepEqual(after, { state: 'approval2_wait', copy_state: 'queued', copy_round: 2, copy_feedback: 'Round 2: Shorter Email 1, lead with the missed-calls number' }, 'the CLI campaign-copy path');
   assert.equal(tables[DECISIONS].recDEC0000000002A[DF.status], 'Rejected', 'the old approval 2 card is answered');
+  // A second change keeps the first (Alex 2026-12-02: the second request undid the first): every note so far goes to Scribe.
+  tables[DECISIONS].recDEC0000000002B = { [DF.title]: 'Approve copy + list', [DF.agent]: 'Scribe', [DF.status]: 'Waiting', [DF.action]: 'Approve Campaign Copy' };
+  await db.query(`UPDATE campaign_plans SET state='approval2', decision2_rec='recDEC0000000002B', copy_state='ready' WHERE id=$1`, [plan.id]);
+  assert.equal((await call('POST', `/hq/api/campaigns/plans/${plan.id}/action`, cookie, { action: 'rewrite', confirm: true, notes: 'Swap jewelry for another manufacturer' })).status, 200);
+  assert.equal((await db.query(`SELECT copy_feedback FROM campaign_plans WHERE id=$1`, [plan.id])).rows[0].copy_feedback,
+    'Round 2: Shorter Email 1, lead with the missed-calls number\n\nRound 3: Swap jewelry for another manufacturer');
+  await db.query(`UPDATE campaign_plans SET copy_state='queued' WHERE id=$1`, [plan.id]);
   // The campaign page shows its plan.
   const center = await call('GET', '/hq/api/campaigns/recCAMPNEW000010A/center', cookie);
   assert.equal(center.body.plan.id, plan.id);

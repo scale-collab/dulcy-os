@@ -901,7 +901,7 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       else if (wf === 'Changes Requested' || /request changes/i.test(fb)) {
         const notes = [`Area: ${val(c?.fields[CC.selectChanges]) || 'Copy'}`, val(c?.fields[CC.reviewFeedback]), val(c?.fields[CC.additionalContext])].filter(Boolean).join('\n');
         if (!/copy|entire/i.test(val(c?.fields[CC.selectChanges]) || 'copy')) { await setState('stuck'); say(`client asked for list changes (${notes.replace(/\n/g, ' · ')}): over to you`); continue; }
-        if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='approval2_wait', copy_state='queued', copy_round=copy_round+1, copy_feedback=$2, updated_at=now() WHERE id=$1`, [r.id, notes.slice(0, 4000)]);
+        if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='approval2_wait', copy_state='queued', copy_round=copy_round+1, copy_feedback=right(concat_ws(E'\n\n', NULLIF(copy_feedback, ''), 'Round ' || (copy_round + 1) || ': ' || $2), 8000), updated_at=now() WHERE id=$1`, [r.id, notes.slice(0, 4000)]);
         say('client asked for copy changes → Scribe rewrites, then approval 2 again');
       }
       continue;
