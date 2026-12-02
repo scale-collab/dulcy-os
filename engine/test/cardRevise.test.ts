@@ -304,3 +304,55 @@ test('plan card: the existing re-plan path; Decisions shows the closed card as "
   const ms = Number((await db.query(`SELECT EXTRACT(EPOCH FROM (finished_at - started_at)) * 1000 AS ms FROM hq_card_revisions WHERE decision_rec='recD0000000000040'`)).rows[0].ms);
   assert.ok(ms >= 0 && ms < 60_000);
 });
+
+// ---------- revised cards say what changed (Alex 2026-12-02) ----------
+test('changedLine (pure): the reviser\'s line, plus what the engine sees changed and the line does not say; never empty', async () => {
+  const { changedLine } = await import('../src/hq/cardRevise.js');
+  const same = { leads: [100, 100] as [number, number], name: ['n', 'n'] as [string, string], client: ['Dulcy', 'Dulcy'] as [string, string] };
+  assert.equal(changedLine('', { ...same, phones: ['none', 'mobile'] }), '+ mobile numbers');
+  assert.equal(changedLine('+ mobile numbers', { ...same, phones: ['none', 'mobile'] }), '+ mobile numbers', 'said already: not repeated');
+  assert.equal(changedLine('', { ...same, phones: ['mobile', 'both'] }), '+ business numbers');
+  assert.equal(changedLine('shorter brief', { ...same, leads: [100, 500], phones: ['both', 'none'] }), 'shorter brief; - business numbers; - mobile numbers; leads 100 → 500');
+  assert.equal(changedLine('', { ...same, phones: ['none', 'none'] }), 'nothing (the card is the same)');
+});
+
+test('Request changes "also need phone numbers" on a list card: the reviser sets mobile numbers; the new card says "Changed: + mobile numbers" on top and runs them after Verify; a change it cannot make says "Can\'t do:"', { skip }, async () => {
+  const c = cfg();
+  await upsertUser(db, 'Alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex');
+  const out = await runStartList({ db, cfg: c, at: at() as any, owner: true, asked: false, agent: 'Ada', threadId: 1 }, { name: '[XLR8] US Plumbers - DiscoLike', brief: 'US plumbers, owners', leads: 100 });
+  const old = out.card!;
+  assert.match(String(dec(old)[DF.fix]), /Emails only, no campaign, nothing sent\.$/);
+  assert.equal((await requestChanges({ at: at(), db, cfg: c, user: ALEX, owner: true }, old, { text: 'also need phone numbers' })).routed, 'revise');
+  // The reviser forgot to say it in `changed`: the engine adds it.
+  const { ask, calls } = fakeAsk([{ client: 'Dulcy', name: '[XLR8] US Plumbers - DiscoLike', brief: 'US plumbers, owners', leads: 100, phones: 'mobile', changed: '', cant: '' }]);
+  assert.deepEqual(await revisionTick({ db, cfg: c, at: at(), ask }), { done: 1, ended: 0, waiting: 0 });
+  assert.match(calls[0].user, /\nPhones: none\n/); assert.match(calls[0].system, /"phone numbers", "phones", "mobiles", "cell numbers" with no kind = mobile/);
+  const neu = (await db.query(`SELECT revised_to FROM hq_card_revisions WHERE decision_rec=$1`, [old])).rows[0].revised_to as string;
+  assert.equal(dec(neu)[DF.issue], 'Changed: + mobile numbers\nUS plumbers, owners');
+  assert.match(String(dec(neu)[DF.fix]), /→ MillionVerifier → mobile numbers \(LeadMagic\) \(goal: 100 verified leads\)\. No campaign, nothing sent\.$/);
+  assert.equal(JSON.parse(String(dec(neu)[DF.actionInput])).phones, 'mobile');
+  // HQ shows it (the chat card carries the Issue; Decisions shows the Issue).
+  assert.match(String(((await chatCardView(db, at(), old)).body as any).card.issue), /^Changed: \+ mobile numbers\n/);
+
+  // "add business numbers too, and launch it": business added (both); a campaign launch is not something this card does.
+  assert.equal((await requestChanges({ at: at(), db, cfg: c, user: ALEX, owner: true }, neu, { text: 'add the business numbers too, and launch it to them' })).routed, 'revise');
+  const r2 = fakeAsk([{ client: 'Dulcy', name: '[XLR8] US Plumbers - DiscoLike', brief: 'US plumbers, owners', leads: 100, phones: 'both', changed: '+ business numbers', cant: 'launching a campaign (this card builds the list only; start a campaign from HQ)' }]);
+  await revisionTick({ db, cfg: c, at: at(), ask: r2.ask });
+  assert.match(r2.calls[0].user, /\nPhones: mobile\n/);
+  const third = (await db.query(`SELECT revised_to FROM hq_card_revisions WHERE decision_rec=$1`, [neu])).rows[0].revised_to as string;
+  assert.equal(dec(third)[DF.issue], 'Changed: + business numbers\nCan\'t do: launching a campaign (this card builds the list only; start a campaign from HQ)\nUS plumbers, owners');
+  assert.match(String(dec(third)[DF.fix]), /→ business numbers \(DiscoGen, from each company's website\) → mobile numbers \(LeadMagic\)/);
+  assert.equal(JSON.parse(String(dec(third)[DF.actionInput])).phones, 'both');
+});
+
+test('generic reviser: the new card\'s Issue starts with "Changed: …" and, when a change cannot be made by approving, "Can\'t do: …"', { skip }, async () => {
+  const c = cfg();
+  tables[DECISIONS] = { recD0000000000050: { [DF.title]: 'Cole: no-show follow-up for Sam', [DF.agent]: 'Cole', [DF.status]: 'Waiting', [DF.client]: 'Dulcy', [DF.issue]: 'Sam missed the call.', [DF.fix]: 'Send the 3-touch no-show sequence.', [DF.action]: 'Start No Show Sequence', [DF.actionInput]: '{"lead":"Sam"}' } };
+  await requestChanges({ at: at(), db, cfg: c, user: ALEX, owner: true }, 'recD0000000000050', { text: 'Offer Thursday 2 pm, and call him instead.' });
+  const { ask, calls } = fakeAsk([{ title: 'Cole: no-show follow-up for Sam (Thursday 2 pm)', issue: 'Sam missed the call.', checked: '', fix: 'Send the no-show sequence; it offers Thursday 2 pm.', details: '', changed: 'offers Thursday 2 pm', cant: 'a phone call (approving runs the email sequence only; call him yourself or ask Cole for a call card)' }]);
+  await revisionTick({ db, cfg: c, at: at(), ask });
+  assert.match(calls[0].system, /put it in cant \(one line: what, and why\)/);
+  const neu = (await db.query(`SELECT revised_to FROM hq_card_revisions WHERE decision_rec='recD0000000000050'`)).rows[0].revised_to as string;
+  assert.equal(dec(neu)[DF.issue], 'Changed: offers Thursday 2 pm\nCan\'t do: a phone call (approving runs the email sequence only; call him yourself or ask Cole for a call card)\nSam missed the call.');
+  assert.equal(dec(neu)[DF.actionInput], '{"lead":"Sam"}', 'what approving runs is unchanged');
+});

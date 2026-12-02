@@ -229,5 +229,5 @@ export const enrichRunStage: Stage = async (ctx) => {
     return toFieldIds(upd[0]?.body?.fields ?? {});
   });
   const baseMsg = String(fields[BY_NAME['Last Workflow Message']] ?? 'Enrichment complete.');
-  return { dryRun: false, enrichment: { endpoint, entities, matched: ensured.matchedResults, stillMissing: ensured.missing, wroteTabs: ensured.writeTabs, taskId: task, fallbacks: fallbackReport }, airtableFields: fields, message: fallbackLines.length ? `${baseMsg}\nFallbacks:\n${fallbackLines.join('\n')}` : baseMsg };
+  return { dryRun: false, enrichment: { endpoint, entities, rows: Number(built.rowCount) || 0, matched: ensured.matchedResults, stillMissing: ensured.missing, wroteTabs: ensured.writeTabs, taskId: task, fallbacks: fallbackReport }, airtableFields: fields, message: fallbackLines.length ? `${baseMsg}\nFallbacks:\n${fallbackLines.join('\n')}` : baseMsg };
 };

@@ -288,3 +288,60 @@ export function phonesLine(found: number, total: number): string {
   const pct = total ? Math.round((found / total) * 1000) / 10 : 0;
   return `Phones found: ${found.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} (${pct}%)`;
 }
+
+// ---------- phone numbers on a list-only list (Alex 2026-12-02) ----------
+// "phone numbers as well with the email": a list card can ask for mobile numbers (LeadMagic Mobile Finder, the step
+// above), business numbers (the company's main line from its own website: DiscoGen, the lead list's Run Enrichment
+// step), both, or none. All prepaid credits: the list card's ✅ is the go, no second card (Alex 2026-12-02).
+export type PhonesKind = 'mobile' | 'business' | 'both' | 'none';
+export const PHONES_KINDS: PhonesKind[] = ['mobile', 'business', 'both', 'none'];
+/** The kind as stored; an older card's `phones: true` = mobile; anything else = none. Pure. */
+export function phonesKind(x: unknown): PhonesKind {
+  if (x === true) return 'mobile';
+  const s = String(x ?? '').trim().toLowerCase();
+  if (s === 'mobiles' || s === 'cell' || s === 'cells') return 'mobile';
+  if (s === 'office') return 'business';
+  return (PHONES_KINDS as string[]).includes(s) ? (s as PhonesKind) : 'none';
+}
+export const wantsMobile = (k: PhonesKind) => k === 'mobile' || k === 'both';
+export const wantsBusiness = (k: PhonesKind) => k === 'business' || k === 'both';
+/** The words the card and the messages use for each kind (in the order the pipeline runs them). Pure. */
+export const MOBILE_WORDS = 'mobile numbers (LeadMagic)';
+export const BUSINESS_WORDS = 'business numbers (DiscoGen, from each company\'s website)';
+export function phonesWords(k: PhonesKind): string {
+  return k === 'both' ? `${BUSINESS_WORDS} + ${MOBILE_WORDS}` : k === 'mobile' ? MOBILE_WORDS : k === 'business' ? BUSINESS_WORDS : 'no phone numbers (emails only)';
+}
+
+/** The sheet column the business number goes in (both Final tabs). */
+export const BUSINESS_PHONE_COLUMN = 'Business Phone';
+/**
+ * The DiscoGen prompt for the business number, ready to run (the prompt compiler's format: INPUTS / VARIABLE / SCOPE /
+ * OBJECTIVE / RESEARCH INSTRUCTIONS / RESTRICTIONS / FALLBACK / OUTPUT). Written here, not by the "Prepare Enrichment
+ * Prompt" AI call: one fixed variable needs no compiling, and that step adds a copy fallback phrase ("your main line"),
+ * while a list wants an empty cell when the site has no number (never invented). The FALLBACK has no "return exactly"
+ * phrase on purpose: the run's fallback filler finds none and leaves the cell empty.
+ */
+export const BUSINESS_PHONE_PROMPT = `# ENRICHMENT PROMPT
+Find each company's main business phone number on the company's own website. One value per company, shared by everyone at it.
+
+# INPUTS
+- Company Name: the company's name
+- Website: the company's website (domain)
+
+# VARIABLE: ${BUSINESS_PHONE_COLUMN}
+## SCOPE
+company
+## OBJECTIVE
+The company's main business (office) phone number: the number a customer calls, as published on the company's own website.
+## RESEARCH INSTRUCTIONS
+1. Open the supplied website only. Check the header and the footer first, then the Contact / Contact Us page, then the About, Locations and Support pages.
+2. Take the main line: the number shown for general enquiries, sales or the office. With several locations, take the head office, else the first main number listed.
+3. Write it as shown on the site, with the country code when the site shows one (e.g. "(555) 010-1234" or "+1 555 010 1234"). Keep an extension only when it is part of the main line.
+## RESTRICTIONS
+- Only the company's own website: never a directory, a search result, a social profile or another company's site.
+- Never a person's mobile number, a fax number, or a number from an ad or a third-party widget.
+- Never invent, guess or complete a number. If it is not clearly on the site, there is no value.
+## FALLBACK
+No number clearly published on the company's own website: leave the value empty (an empty string). Never a placeholder or a phrase.
+## OUTPUT
+JSON only, one key: {"businessPhone": "<the number as shown on the site>"}. Not found: {"businessPhone": ""}`;

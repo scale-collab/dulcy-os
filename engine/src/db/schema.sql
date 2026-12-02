@@ -1894,6 +1894,13 @@ CREATE TABLE IF NOT EXISTS ppc_call_reviews (
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_only BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_cap INT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_name TEXT;
+-- Phone numbers on a list-only plan (Alex 2026-12-02): 'mobile' = LeadMagic Mobile Finder after Verify, 'business' = the
+-- company's main number from its own website (DiscoGen, the Run Enrichment step), 'both', or 'none' (emails only).
+-- Prepaid credits: no second card; the list card's ✅ is the go.
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_phones TEXT NOT NULL DEFAULT 'none';
+DO $$ BEGIN
+  ALTER TABLE campaign_plans ADD CONSTRAINT campaign_plans_list_phones_chk CHECK (list_phones IN ('mobile','business','both','none'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- Every card works the same on Request changes (Alex, 2026-12-02): sending notes locks the card (no Approve / Reject)
 -- until the revised card comes back and replaces it. One row per Request changes: the kind of reviser, the old card as
 -- it was (snapshot), the new card it was revised to (revised_to), and the start / finish times the progress estimate

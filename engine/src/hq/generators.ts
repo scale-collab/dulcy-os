@@ -124,6 +124,8 @@ export const LIST_ONLY_STEPS: { label: string; states: string[] }[] = [
   { label: 'Pulling the companies', states: ['expand'] },
   { label: 'Finding the contacts', states: ['contacts'] },
   { label: 'Verifying emails', states: ['verify'] },
+  // Only when the list card asked for phone numbers (Alex 2026-12-02): business (DiscoGen), then mobile (LeadMagic).
+  { label: 'Phone numbers', states: ['enrich_run', 'phones'] },
   { label: 'List ready', states: ['list_ready'] },
 ];
 /** The step for a plan state: {step (1-based), total, label}; undefined for a state with no step (stuck…). Pure. */
@@ -153,6 +155,8 @@ function listTaskStatus(p: PlanState): PlanTaskView {
     case 'expand': return go(`Pulling up to ${cap ? cap.toLocaleString('en-US') : 'the cap of'} companies`);
     case 'contacts': return go('Finding the owner / decision maker at each company');
     case 'verify': return go('Verifying the emails (MillionVerifier)');
+    case 'enrich_run': return go('Business numbers: DiscoGen reads each company\'s website');
+    case 'phones': return go('Mobile numbers: LeadMagic Mobile Finder for the verified people');
     case 'list_ready': return { status: 'done', note: 'List ready (list only): Ada sent you the counts and the sheet', link: null, job: null, waitingUntil: null };
     case 'stuck': return { status: 'waiting_alex', note: `Stuck: ${String(p.plan_error ?? '').replace(/\s+/g, ' ').slice(0, 140) || 'see campaign-plans'}. Retry: campaign-plan-retry ${p.id}`, link: null, job: null, waitingUntil: null };
     default: return go(`Step: ${p.state}`);
