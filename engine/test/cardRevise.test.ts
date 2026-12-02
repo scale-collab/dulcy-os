@@ -170,7 +170,7 @@ test('Request changes on a "Start List Only" card: Atlas revises it ("make it 50
   const c = cfg();
   await upsertUser(db, 'Alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex');
   const thread = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title) VALUES (1,'Atlas','user','x') RETURNING id`)).rows[0].id);
-  const out = await runStartList({ db, cfg: c, at: at() as any, owner: true, asked: false, agent: 'Atlas', threadId: thread }, { name: 'XLR8 prospect: US plumbers', brief: 'US plumbers, owners', leads: 100 });
+  const out = await runStartList({ db, cfg: c, at: at() as any, owner: true, asked: false, agent: 'Atlas', threadId: thread }, { name: '[XLR8] US Plumbers - DiscoLike', brief: 'US plumbers, owners', leads: 100 });
   const old = out.card!;
   assert.equal(JSON.parse(String(dec(old)[DF.actionInput])).companies, 546);
 
@@ -180,7 +180,7 @@ test('Request changes on a "Start List Only" card: Atlas revises it ("make it 50
   assert.deepEqual([r.status, r.routed, r.locked, r.closed], [200, 'revise', true, false]);
   assert.equal((await decide(at(), old, 'approve', 'Alex', { canSeeMoney: true, db })).status, 409, 'Approve would have pulled the old size: refused');
 
-  const { ask, calls } = fakeAsk([{ client: 'Dulcy', name: 'XLR8 prospect: US plumbers', brief: 'US plumbers, owners', leads: 500, changed: 'leads 100 → 500' }]);
+  const { ask, calls } = fakeAsk([{ client: 'Dulcy', name: '[XLR8] US Plumbers - DiscoLike', brief: 'US plumbers, owners', leads: 500, changed: 'leads 100 → 500' }]);
   const t = await revisionTick({ db, cfg: c, at: at(), ask });
   assert.deepEqual(t, { done: 1, ended: 0, waiting: 0 });
   assert.match(calls[0].user, /Leads \(final verified\): 100[\s\S]*Alex's notes:\nmake it 500 leads/);
@@ -191,7 +191,7 @@ test('Request changes on a "Start List Only" card: Atlas revises it ("make it 50
   const neu = rev.revised_to as string;
   assert.notEqual(neu, old);
   const ni = JSON.parse(String(dec(neu)[DF.actionInput]));
-  assert.deepEqual([ni.leads, ni.companies, ni.name, ni.clientName, ni.threadId], [500, 1000, 'XLR8 prospect: US plumbers', 'Dulcy', thread], 'the notes applied, capped at the max');
+  assert.deepEqual([ni.leads, ni.companies, ni.name, ni.clientName, ni.threadId], [500, 1000, '[XLR8] US Plumbers - DiscoLike', 'Dulcy', thread], 'the notes applied, capped at the max');
   assert.equal(dec(neu)[DF.action], START_LIST_ACTION); assert.equal(dec(neu)[DF.status], 'New'); assert.equal(dec(neu)[DF.agent], 'Atlas');
   assert.match(String(dec(neu)[DF.checked]), /Goal: 500 verified leads ≈ 2,728 companies, capped at 1,000 companies[\s\S]*Revised with your notes: make it 500 leads/);
   assert.match(String(dec(neu)[DF.details]), new RegExp(`Revises: ${old}`));

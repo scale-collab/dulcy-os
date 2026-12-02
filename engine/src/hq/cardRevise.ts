@@ -172,7 +172,7 @@ const askOf = (d: ReviseDeps) => (d.ask !== undefined ? d.ask : defaultAsk(d.cfg
 
 export const ListOut = z.object({
   client: z.string().describe('The client name (a prospect\'s list stays under Dulcy)'),
-  name: z.string().describe('Short list name, 2 to 200 characters'),
+  name: z.string().describe('The list name in the campaign format "[CLIENT] ICP, FILTERS - SOURCE" (a prospect\'s company in the brackets), 2 to 200 characters'),
   brief: z.string().describe('Who / what to pull, in Alex\'s words'),
   leads: z.number().int().describe('Final VERIFIED leads wanted (not companies)'),
   changed: z.string().describe('One short line: what you changed'),
