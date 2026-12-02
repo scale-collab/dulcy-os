@@ -24,6 +24,8 @@ import type { Stage } from '../stages/index.js';
 import { PermanentError } from '../errors.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { createClaude } from '../providers/claude.js';
+import type { Config } from '../config.js';
+import { bisonForTeam } from '../providers/emailbison.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { EMAILS, EF, val } from './emailsFields.js';
 import { readKnowledge, clientFileFor } from './knowledge.js';
@@ -45,14 +47,14 @@ import { STAGES } from '../stages/index.js';
 import { CC, copyBlocks, copyNote, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
 import { AP, approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ, spintaxPress } from '../campaign/approvedPrepare.js';
 import { DULCY_WS, reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
-import { MIN_LEADS, expectedYield, ladderGoal, nextRung, planAudienceText, startLadder, twoWeekLeads, yieldTable, TEST_APPROVED_COMPANIES, TWO_WEEK_DAYS, type LadderState, type SendCapacity, type YieldEstimate } from '../leadlist/ladder.js';
+import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung, planAudienceText, startLadder, twoWeekLeads, yieldTable, TEST_APPROVED_COMPANIES, TWO_WEEK_DAYS, type LadderState, type SendCapacity, type YieldEstimate } from '../leadlist/ladder.js';
 import { mergeSignals, signalsFromText, signalsLine, type SignalResult, type SignalSpec } from '../leadlist/signals.js';
 import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, proofFor, recordListActuals, sendCapacity, type Found } from './planFacts.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
 import { onboardingIsOn } from '../instant/jobs.js';
-import { agencyPerf, dropOldRate, perfLines, perfText, pool } from '../campaign/perfText.js';
+import { agencyPerf, dropOldRate, perfLines, perfText, pool, cleanOldRates, HIGH_REPLY_RATE } from '../campaign/perfText.js';
 import { alexVoice } from './alexVoice.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
@@ -145,6 +147,7 @@ export const PlanAsk = Plan.required({ offer: true, goal_why: true, learned: tru
 export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null };
 
 export function thesisText(p: PlanT): string {
+  p = shownPlan(p);
   // The campaign thesis first (Alex 2026-11-30), then what the list and copy work from (pain, proof, angles, who to contact).
   return [...thesisSections(p).map((x) => `${x.label}: ${x.text}`),
     `ICP: ${p.icp}`, `Pain: ${p.pain}`, `Dream outcome: ${p.dream_outcome}`, `Proof: ${p.proof}`, `Structure: ${p.structure}`,
@@ -157,6 +160,11 @@ export function thesisText(p: PlanT): string {
  * per-client and per-industry history (list_actuals: TAM, final leads, yield) is added to each plan's input and wins
  * over these notes when they differ.
  */
+/**
+ * Alex 2026-12-02 (RULES.md "Campaign results"): interested % of replies is not overweighted when the reply rate is high.
+ * In the planner's and the take's prompts.
+ */
+export const HIGH_REPLY_NOTE = `Judge a campaign FIRST by emails per interested reply and emails per meeting booked; read interested % of replies only next to the reply rate (Alex 2026-12-02). Cold email averages ~2% reply, Dulcy usually 4-6%. When the reply rate is above ${Math.round(HIGH_REPLY_RATE * 100)}% (e.g. 9-10%), a low interested % of replies (e.g. 9%) only means more people replied: never call that campaign weak, a bust or "below the 15% line" on interested % alone; say the reply rate is high and lead with emails per interested, e.g. "Reply rate 9.5% (high), so 9% of replies interested is still 1 interested per 380 emails (agency: 1 per 588)".`;
 export const INDUSTRY_NOTES = `List goal, Alex's rules (corrected 2026-11-30): NO fixed number.
 - The engine aims for 2 weeks of this client's sending: inboxes x daily sends x ${TWO_WEEK_DAYS} days / sequence steps, split across the client's campaigns (given below). Two weeks is the ideal, never a minimum: a good small market that lasts less is fine.
 - When the market is smaller, the goal is what the market has. Industry guide when the TAM is not known: vocational schools 2-3K; med spas 3-5K; home services broad up to ~80K; roofers / HVAC ~20K each; agencies ~30K. Set lead_goal (with goal_why) only when the market is small: the industry guide, the list history below or a very targeted list (past interested leads, a narrow niche). Otherwise 0.
@@ -171,6 +179,7 @@ Follow Alex's rules exactly (next-campaign rules and campaign SOP below; RULES.m
 - Never invent client results, proof, prices or promises; never reuse another client's facts. Unknown = UNKNOWN.
 - If Alex's brief or changes say to exclude a mail system (e.g. "exclude custom mail servers", "no Mimecast"), list it in exclude_mail_systems; never on your own guess.
 - Results in why_move (Alex 2026-11-30): use emails per interested reply ("1 interested per 526 emails, agency 1 per 588"), emails per meeting booked, and interested % of replies (target 15%), as given below. Never write a "% interested per email" rate.
+- ${HIGH_REPLY_NOTE}
 - Proof: search the client file, the portal documents, the client's own website text and past approved copy (all given below) before saying none; quote the exact result line and its source. A question for Alex names exactly what is missing and where you looked; never a vague "it is not in the client file".
 - Offer: Alex's brief, else the client's offer fields, else the last approved campaign's offer (given below). Never "not written".
 - The plan card is a CAMPAIGN THESIS, a short go-to-market case in plain words (Alex 2026-11-30: "your plan tells me nothing"): learned (from ALL the replies below: what interested and not-interested people said, which industries and titles answered best), thesis_why (top up vs new campaign from scratch, and why), who_plain (the buyer in plain words, the decision maker and the likely blocker; never a filter dump), opportunity (their problem, the trend or timing, why now), offer_why (why this offer is relevant, different and credible, the proof as one clause), success (leading indicators and meetings, with expected numbers and the reason). 1-3 short lines each. Talk like Alex: direct, simple, no filler.
@@ -297,6 +306,20 @@ async function campaignStats(at: Pick<AirtableClient, 'list'>): Promise<Campaign
     replies: numOrNull(r.fields[CP.replies]), meetings: numOrNull(r.fields[CP.meetings]), progress: prog(r.fields[CP.progress]), status: val(r.fields[CP.status]), canNewOffer: r.fields[CP.canNewOffer] === true }));
 }
 
+/**
+ * The client's sending read now (Alex 2026-12-02: "inboxes UNKNOWN should essentially never happen, just do the math"):
+ * its Email Accounts records, else the EmailBison sender inboxes of its workspace (when this server has EmailBison keys).
+ */
+export function readSending(cfg: unknown, at: Pick<AirtableClient, 'list'>, wsRec: string): Promise<SendCapacity | null> {
+  const c = (cfg ?? {}) as Partial<Config>;
+  const bison = c.emailBisonKeys ? (team: number) => bisonForTeam(c as Config, '', team).workspaceSenders() : undefined;
+  return sendCapacity(at, wsRec, 3, { bison });
+}
+/** The agency's emails per interested reply (campaigns with 500+ sent), the benchmark a high-reply campaign is read against (Alex 2026-12-02); undefined = unknown. */
+export async function agencyPerInterested(at: Pick<AirtableClient, 'list'>): Promise<number | undefined> {
+  return agencyPerf(await campaignStats(at)).perInterested;
+}
+
 // ---------- Similar clients (Alex 2026-11-30: comparables are apples to apples) ----------
 /** Industry families: same family = a weak match (e.g. med spa → roofers, both local businesses); different = not comparable. */
 const FAMILIES: [string, RegExp][] = [
@@ -401,7 +424,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const proofs = await pastProof(ctx.db, row.ws_rec, row.id);
   const history = await listHistory(ctx.db, row.ws_rec, expectedYield(`${row.brief ?? ''} ${wsName}`).key);
   // The 2-week list math (Alex 2026-11-30): the client's inboxes, their daily limits and the campaigns sharing them.
-  const sizing = await sendCapacity(at, row.ws_rec);
+  const sizing = await readSending(cfg, at, row.ws_rec);
   const twoWeeks = twoWeekLeads(sizing);
   const proofLooked = ['client file', `portal documents (${docs ? 'given' : 'none'})`, `website (${siteUrl ? (site ? siteUrl : `${siteUrl}, could not be read`) : 'none on file'})`, `past approved copy (${proofs.length ? 'given' : 'none'})`];
   const user = [
@@ -505,6 +528,21 @@ export function marketName(p: Pick<PlanT, 'campaign_name' | 'icp'>): string {
 }
 /** The move, in Alex's words (round 3, 2026-11-30): Top up / New campaign / New offer, or a first campaign. */
 export const MOVE_LABEL: Record<Move, string> = { top_off: 'Top up', new_vertical: 'New campaign', new_offer_or_copy_test: 'New offer', first_campaign: 'First campaign' };
+/**
+ * The plan as it is SHOWN (Alex 2026-11-30 / 2026-12-02): every text field Claude wrote is read through rewriteOldRates,
+ * so an older plan's "0.47% per email… agency average of 0.17%" shows as emails per interested reply. The engine-filled
+ * numbers are kept as they are. The stored plan is never changed. Pure.
+ */
+export function shownPlan(p: PlanT): PlanT {
+  if (!p) return p;
+  const t = (x: unknown) => (typeof x === 'string' ? cleanOldRates(x) : x);
+  const out: Record<string, unknown> = { ...p };
+  for (const k of ['why_move', 'move_why', 'thesis_why', 'who_plain', 'opportunity', 'offer', 'offer_why', 'success', 'take', 'thin', 'destination', 'pain', 'dream_outcome', 'proof'] as const) if (typeof out[k] === 'string') out[k] = t(out[k]);
+  for (const k of ['learned', 'why_market'] as const) if (Array.isArray(out[k])) out[k] = (out[k] as unknown[]).map(t);
+  if (Array.isArray(p.angles)) out.angles = p.angles.map((a) => ({ ...a, hypothesis: String(t(a?.hypothesis ?? '')) }));
+  if (Array.isArray(p.comparables)) out.comparables = p.comparables.map((c) => ({ ...c, why: String(t(c?.why ?? '')) }));
+  return out as PlanT;
+}
 /** The first sentence of the move's why, without its long brackets (the learned bullets carry the numbers). Pure. */
 const firstSentence = (s: string) => { const why = dropOldRate(s ?? '').replace(/\s*\([^()]{25,}\)/g, '').trim(); return (/^(.+?[.!?])(?:\s|$)/.exec(why)?.[1] ?? why).replace(/[.!?]$/, ''); };
 /**
@@ -598,7 +636,7 @@ export function takeFallback(p: PlanT, o: { listScore?: string; expect?: boolean
   return `It should work because it is ${why}${proof ? `, with proof "${proof}"` : ''}.${o.expect === false ? '' : exp ? ` I expect ${exp}.` : ' No history yet: the first ~1,000 emails set the baseline.'}${list}`;
 }
 /** The take as one short paragraph: max 3 sentences, ~60 words. Pure. */
-export const takeText = (t: string) => { const x = String(t ?? '').replace(/^Atlas's take:\s*/i, '').trim(); return words((x.match(/.+?[.!?](?=\s|$)/gs) ?? [x]).map((y) => y.trim()).slice(0, 3).join(' ') || x, 60); };
+export const takeText = (t: string) => { const x = cleanOldRates(String(t ?? '')).replace(/^Atlas's take:\s*/i, '').trim(); return words((x.match(/.+?[.!?](?=\s|$)/gs) ?? [x]).map((y) => y.trim()).slice(0, 3).join(' ') || x, 60); };
 
 /** What the thesis reads besides the plan (the card's facts). */
 export interface PlanFacts extends CardFound {
@@ -633,6 +671,7 @@ export function noFilterDump(t: string): string {
     .replace(/\s+,/g, ',').replace(/,\s*,/g, ',').replace(/\s{2,}/g, ' ').replace(/,\s*\./g, '.').trim();
 }
 export function thesisSections(p: PlanT, o: PlanFacts = {}): ThesisSection[] {
+  p = shownPlan(p);
   const who = o.client?.trim() || /^\s*\[([^\]]+)\]/.exec(p.campaign_name ?? '')?.[1]?.trim() || 'this client';
   const out: ThesisSection[] = [];
   const learned = learnedBullets(p);
@@ -672,6 +711,7 @@ const sectionLines = (xs: ThesisSection[]) => xs.flatMap((x) => [x.text ? `${x.l
  * top (the 1-2 sentence WHY), the campaign thesis sections, the list size at the bottom. Pure.
  */
 export function planLines(p: PlanT, o: PlanFacts = {}): string[] {
+  p = shownPlan(p);
   const take = takeText(o.take || p.take || takeFallback(p, { expect: false }));
   const g = o.goal ?? ladderGoal(p);
   return [`Atlas's take: ${take}`, ...sectionLines(thesisSections(p, o)), `List: ${g.type === 'max' ? 'as many leads as the market gives (lead-maxing client)' : `${n0(g.leads ?? MIN_LEADS)} leads = ${g.why ?? 'the size in the plan'}`}`,
@@ -679,6 +719,7 @@ export function planLines(p: PlanT, o: PlanFacts = {}): string[] {
 }
 /** The long version for "Show full plan": the move's reasoning, the filters, offer and proof with their sources, the angles. Pure. */
 export function planFull(p: PlanT, o: PlanFacts = {}): string[] {
+  p = shownPlan(p);
   const c = p.sizing;
   return [
     `Move: ${p.move.replace(/_/g, ' ')}. Why: ${dropOldRate(p.why_move)}${p.move_why ? ` (${p.move_why})` : ''}`,
@@ -1046,8 +1087,8 @@ export interface ListFacts {
   market?: MarketFacts | null;
   /** Check TAM's free count of the saved filters (round 3, 2026-11-30); null = not counted. */
   tam?: number | null;
-  /** The goal the final leads are judged against (round 3: 2,000+ default, the plan's own, or lead-maxing); absent = the ladder's. */
-  goal?: { type: 'max' | 'test'; leads: number | null; why?: string } | null;
+  /** The goal the final leads are judged against (ladderGoal: 2 weeks of sending capped by the market, or lead-maxing); absent = the ladder's. */
+  goal?: { type: 'max' | 'test'; leads: number | null; why?: string; source?: string } | null;
   /** What Check TAM and the list's own companies say about the signals the plan names (Scout, round 3). */
   signals?: SignalResult[] | null;
 }
@@ -1071,22 +1112,40 @@ export const score = (x: number, n: { good: number; ok: number }): Score => (x >
 const pctOf = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : null);
 const known = (x: number | null | undefined): x is number => typeof x === 'number' && Number.isFinite(x);
 /** The goal a list is judged against: its own, else the ladder's, else 2,000+. Pure. */
-export const listGoal = (x: Pick<ListFacts, 'goal' | 'ladder'>): { type: 'max' | 'test'; leads: number | null; why?: string } =>
+export const listGoal = (x: Pick<ListFacts, 'goal' | 'ladder'>): { type: 'max' | 'test'; leads: number | null; why?: string; source?: string } =>
   x.goal ?? (x.ladder ? { type: x.ladder.type, leads: x.ladder.goalLeads, why: x.ladder.why } : { type: 'test', leads: MIN_LEADS });
+/** The list's TAM: Check TAM's count, else the DiscoLike filter count of the last expand; null = not counted. Pure. */
+export const listTam = (x: Pick<ListFacts, 'tam' | 'market'>): number | null => (x.tam && x.tam > 0 ? x.tam : x.market?.matching && x.market.matching > 0 ? x.market.matching : null);
+/** The list's measured yield against the TAM: final leads per company pulled (else per usable company); null = nothing pulled yet. Pure. */
+export const listYield = (x: Pick<ListFacts, 'leads' | 'companies' | 'usable'>): number | null =>
+  (known(x.companies) && x.companies > 0 ? x.leads / x.companies : known(x.usable) && x.usable > 0 ? x.leads / x.usable : null);
 /**
- * Final leads judged against the goal and the market size, not a fixed number. `vs` = the number it was judged against:
- * the goal (2,000+ by default), or what this market can give (TAM × the list's own leads per company pulled) when that is
- * smaller, or everything there was when the market is used up. A lead-maxing list is judged against the market. Pure.
+ * The ONE goal approval 2 judges (Alex 2026-12-02): min(2 weeks of sending, what the market has). The score, the "goal"
+ * on the Final leads line, the "Goal … =" line and "Short of goal by" all use this number. A goal that already is the
+ * market (ladderGoal source 'market') is used as it is; otherwise, when TAM × the list's own yield is smaller, that is the
+ * goal (said so). Market used up = everything there was. Lead-maxing = the market. Pure.
+ */
+export function judgedGoal(x: ListFacts): { leads: number; against: 'goal' | 'market'; why: string; type: 'max' | 'test' } {
+  const g = listGoal(x);
+  const tam = listTam(x);
+  const y = listYield(x);
+  const can = x.market?.exhausted === true ? x.leads : tam && y !== null ? Math.round(tam * y) : null;
+  const canWhy = x.market?.exhausted === true ? 'what this market has (market used up)' : tam && y !== null ? `what this market has (~${n0(tam)} companies x ${Math.round(y * 100) / 100} leads each)` : '';
+  if (g.type === 'max') return { leads: Math.max(1, can ?? MIN_LEADS), against: can !== null ? 'market' : 'goal', why: g.why ?? 'lead-maxing client: as many as the market gives', type: 'max' };
+  const goal = g.leads ?? MIN_LEADS;
+  // The reason the market is the goal stays on the line: 2 weeks of sending is more, or the inboxes could not be read.
+  const two = g.source === 'two_week' ? `, less than 2 weeks of sending (${n0(goal)})` : /less than 2 weeks of sending \([\d,]+\)/.exec(g.why ?? '')?.[0];
+  const tail = two ? (two.startsWith(',') ? two : `, ${two}`) : /inboxes could not be read/.test(g.why ?? '') ? "; the client's sending inboxes could not be read, so the market is the goal" : '';
+  if (can !== null && can < goal) return { leads: Math.max(1, can), against: 'market', why: `${canWhy}${x.market?.exhausted === true ? '' : tail}`, type: 'test' };
+  return { leads: Math.max(1, goal), against: g.source === 'market' ? 'market' : 'goal', why: g.why ?? 'the size in the plan', type: 'test' };
+}
+/**
+ * Final leads judged against the goal and the market size, not a fixed number. `vs` = the number it was judged against
+ * (judgedGoal: min(2 weeks of sending, what the market has), or everything there was when the market is used up). Pure.
  */
 export function finalLeadsScore(x: ListFacts): { score: Score; vs: number; against: 'goal' | 'market' } {
-  const g = listGoal(x);
-  const tam = x.tam ?? x.market?.matching ?? null;
-  const perPulled = known(x.companies) && x.companies > 0 ? x.leads / x.companies : known(x.usable) && x.usable > 0 ? x.leads / x.usable : null;
-  const can = x.market?.exhausted === true ? x.leads : tam && perPulled !== null ? Math.round(tam * perPulled) : null;
-  const goal = g.type === 'max' ? (can ?? MIN_LEADS) : (g.leads ?? MIN_LEADS);
-  const against = can !== null && can < goal ? 'market' as const : 'goal' as const;
-  const vs = Math.max(1, against === 'market' ? can! : goal);
-  return { score: score((x.leads / vs) * 100, NORMS.finalLeads), vs, against };
+  const j = judgedGoal(x);
+  return { score: score((x.leads / j.leads) * 100, NORMS.finalLeads), vs: j.leads, against: j.against };
 }
 /**
  * The funnel, one line each: Companies found → usable (%) · Contacts found → usable (%) · Emails verified good (%) ·
@@ -1107,11 +1166,11 @@ export function funnelLines(x: ListFacts | undefined): string[] {
   const good = checked > 0 ? pctOf(x.good, checked) : null;
   out.push(`Emails verified: ${n0(x.good)} good${good !== null ? ` (${good}%)` : ''} · ${n0(x.risky)} risky · ${known(x.bad) ? n0(x.bad) : 'UNKNOWN'} bad${good !== null && known(x.bad) ? ` · ${score(good, NORMS.verifyGood)}` : ''}`);
   const per = known(x.usable) && x.usable > 0 ? Math.round((x.leads / x.usable) * 100) / 100 : null;
-  const g = listGoal(x);
+  const j = judgedGoal(x);
   const f = finalLeadsScore(x);
-  const vs = g.type === 'max' ? 'goal: as many as possible' : `goal ${n0(g.leads ?? MIN_LEADS)}`;
-  const market = f.against === 'market' ? ` · the market gives ~${n0(f.vs)}` : '';
-  out.push(`Final leads: ${n0(x.leads)} (${n0(x.direct)} direct · ${n0(x.generic)} generic) · ${vs}${market}${per !== null ? ` · ${per} per company` : ''} · ${f.score}${x.sheet ? ` · Sheet: ${x.sheet}` : ''}`);
+  // One goal on the whole card (judgedGoal): the score, this line, the "Goal … =" line and the shortfall agree.
+  const vs = j.type === 'max' ? `goal: as many as possible${j.against === 'market' ? ` · the market gives ~${n0(j.leads)}` : ''}` : `goal ${n0(j.leads)}${j.against === 'market' ? ' (what the market has)' : ''}`;
+  out.push(`Final leads: ${n0(x.leads)} (${n0(x.direct)} direct · ${n0(x.generic)} generic) · ${vs}${per !== null ? ` · ${per} per company` : ''} · ${f.score}${x.sheet ? ` · Sheet: ${x.sheet}` : ''}`);
   return out;
 }
 /** Where approval 2's goal comes from, in one line; '' with no goal. Pure. */
@@ -1161,6 +1220,7 @@ export function atlasTake(p: PlanT, _copy: CopyT, list: ListFacts | undefined, _
 }
 /** What the take model is given: the real history, the proof, the copy's angles and the list quality (no new facts). Pure. */
 export function takeInput(p: PlanT, copy: CopyT | null, list?: ListFacts): string {
+  p = shownPlan(p);
   const s = list ? finalLeadsScore(list) : null;
   const checked = list ? list.good + list.risky + (list.bad ?? 0) : 0;
   return [
@@ -1175,7 +1235,8 @@ export function takeInput(p: PlanT, copy: CopyT | null, list?: ListFacts): strin
 export const TAKE_SYSTEM = `You are Atlas, Dulcy's head of client success. Write YOUR TAKE on this campaign for Alex: 1-3 short sentences in his voice (direct, simple, no filler).
 Say WHY you think this campaign will work and what success you expect, with the reason, from the real history given (past results, the proof, the audience, the list quality).
 Example: "Mobile apps is where GMG's interest is (6 of 10 interested replies came from apps); this copy keeps the MSM proof Pocket Worlds asked about; I expect ~1 interested per 400 emails, better than the 1 per 601 agency average."
-Never restate the card's counts (emails in the sequence, final leads, verified counts, open questions). Never invent a result or a number that is not given; if there is no history, say the expectation is UNKNOWN until ~1,000 emails are sent.`;
+Never restate the card's counts (emails in the sequence, final leads, verified counts, open questions). Never invent a result or a number that is not given; if there is no history, say the expectation is UNKNOWN until ~1,000 emails are sent.
+Results: emails per interested reply and emails per meeting, never a "% interested per email" rate. ${HIGH_REPLY_NOTE}`;
 const TakeOut = z.object({ take: z.string().describe('1-3 sentences') });
 /** The model's take (one small AI call); '' on any failure (the card then uses takeFallback). */
 export async function writeTake(cfg: { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir: string }, p: PlanT, copy: CopyT | null, list?: ListFacts): Promise<string> {
@@ -1196,7 +1257,9 @@ export async function writeTake(cfg: { anthropicApiKey?: string; claudeModel?: s
  */
 export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string[]; left?: string[] } | null, list?: ListFacts, path: ReviewPath = 'portal', take?: string | null): { title: string; issue: string; checked: string; fix: string; details: string } {
   const lad = list?.ladder;
-  const g = list ? listGoal(list) : null;
+  // The one goal the card judges (judgedGoal), on every line.
+  const j = list ? judgedGoal(list) : null;
+  const g = j ? (j.type === 'max' ? { type: 'max' as const, leads: null, why: j.why } : { type: 'test' as const, leads: j.leads, why: j.why }) : null;
   const team = [
     // No yield math, provider tips or costs anywhere on the card (Alex 2026-11-30: "no garbage lines").
     copyNote(copy.notes) && `Copy note (Scribe): ${copyNote(copy.notes)}`,
@@ -1257,7 +1320,7 @@ export type CardCfg = { listYieldEstimates?: Record<string, number> | null; lead
  */
 export async function approval1Card(db: Db, at: Pick<AirtableClient, 'get' | 'list'>, cfg: CardCfg, r: PlanRow, fields?: Record<string, unknown>, o: { site?: boolean; fetchImpl?: typeof fetch } = {}): Promise<CardText> {
   const f = fields ?? (r.lead_list_rec ? (await at.get(LEAD_LISTS, r.lead_list_rec, [F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.tamCheck]))?.fields : undefined) ?? {};
-  const plan: PlanT = r.plan!.sizing === undefined ? { ...r.plan!, sizing: await sendCapacity(at, r.ws_rec) } : r.plan!;
+  const plan: PlanT = r.plan!.sizing == null ? { ...r.plan!, sizing: await readSending(cfg, at, r.ws_rec) } : r.plan!;
   const offer = isUnknown(plan.offer) ? await offerFor(db, at, r) : null;
   const proof = isUnknown(plan.proof) ? await proofFor(db, at, r, o) : null;
   const specs = planSignals(r);
@@ -1266,17 +1329,33 @@ export async function approval1Card(db: Db, at: Pick<AirtableClient, 'get' | 'li
     { brief: r.brief, changes: r.plan_feedback, client: r.client, offer, proof: proof?.found ?? null, proofLooked: proof?.looked, signals }, await planYield(db, r, cfg), planLeadMax(cfg, r));
   return { ...a, details: `${a.details}\nLead List ${r.lead_list_rec}, Campaign ${r.campaign_rec}. Plan ${r.id}.` };
 }
+/**
+ * Approval 2's goal (Alex 2026-12-02, RULES.md "A list goal never comes from a guessed number"): 2 weeks of the client's
+ * sending, capped by what the market has (TAM × the list's measured yield). The plan's sizing when it was read; else
+ * (an older plan with no sizing, or inboxes UNKNOWN when it was planned) `live`, the sending read now (sendCapacity);
+ * still unknown = the market estimate. The planner's lead_goal only with its goal_why. Pure.
+ */
+export function approval2Goal(plan: PlanT | null, list: ListFacts, leadMax: boolean, live?: SendCapacity | null, est?: number): { type: 'max' | 'test'; leads: number | null; why: string; source?: string } {
+  const p = plan ?? ({} as PlanT);
+  const sizing = p.sizing ?? live ?? null;
+  const y = listYield(list);
+  const g = ladderGoal({ ...p, sizing }, leadMax, { tam: listTam(list), yield: y !== null && y > 0 ? y : est ?? expectedYield(planAudienceText(p)).yield });
+  return { type: g.type, leads: g.leads, why: g.why, source: g.source };
+}
 /** Approval 2 for a plan (Atlas's take, the market, the list funnel, signals, the copy): what the pipeline posts and cards-refresh writes back. */
-export async function approval2Card(db: Db, at: Pick<AirtableClient, 'get'>, r: PlanRowX, list?: ListFacts, cfg: CardCfg = {}): Promise<CardText> {
+export async function approval2Card(db: Db, at: Pick<AirtableClient, 'get'> & Partial<Pick<AirtableClient, 'list'>>, r: PlanRowX, list?: ListFacts, cfg: CardCfg = {}, out?: { goal?: ReturnType<typeof judgedGoal> }): Promise<CardText> {
   // A rewrite (client or Alex feedback) posts approval 2 again: read the list so the card still shows the leads.
   if (!list && r.lead_list_rec) { const ll = await at.get(LEAD_LISTS, r.lead_list_rec, LIST_FACT_FIELDS); if (ll) list = listFacts(ll.fields, r.ladder); }
   if (list && list.market == null) list = { ...list, market: await marketFacts(db, r.lead_list_rec) };
   if (list) {
-    // Judged against today's goal rules (2 weeks of sending when the market has it, else what it has; lead-maxing), never an old inbox-capacity goal.
-    const g = ladderGoal(r.plan ?? {}, planLeadMax(cfg, r), { tam: list.tam ?? null, yield: r.ladder?.est?.yield ?? expectedYield(planAudienceText(r.plan)).yield });
+    // Judged against today's goal rules (2 weeks of sending capped by the market; lead-maxing), never an old inbox-capacity
+    // goal or the plan's own guessed number. A plan with no sizing read (older plans, inboxes UNKNOWN) reads it live now.
+    const live = r.plan && r.plan.sizing == null && at.list ? await readSending(cfg, { list: at.list.bind(at) }, r.ws_rec).catch(() => null) : null;
+    const g = approval2Goal(r.plan, list, planLeadMax(cfg, r), live, r.ladder?.est?.yield);
     const specs = planSignals(r);
-    list = { ...list, goal: { type: g.type, leads: g.leads, why: g.why }, signals: specs.length ? mergeSignals(specs, list.signals, await listCompanyData(db, r.lead_list_rec)) : null };
+    list = { ...list, goal: g, signals: specs.length ? mergeSignals(specs, list.signals, await listCompanyData(db, r.lead_list_rec)) : null };
   }
+  if (out && list) out.goal = judgedGoal(list);
   const a = approval2Text(r.plan!, r.copy!, r.copy_issues, list, reviewPath(r.ws_rec), r.atlas_take);
   return { ...a, details: `${a.details ? `${a.details}\n` : ''}Campaign ${r.campaign_rec}, Lead List ${r.lead_list_rec}. Plan ${r.id}, copy round ${r.copy_round}.` };
 }
@@ -1413,7 +1492,16 @@ export async function refreshCards(db: Db, at: Pick<AirtableClient, 'get' | 'lis
       if (kind === 'approval 2' && o.write) await ensureTake(db, at, cfg, r, undefined, o.takeWriter).catch(() => '');
       // Every open plan card becomes the campaign thesis (Alex 2026-11-30): an older plan gets its thesis fields first.
       if (kind === 'approval 1' && o.write) await ensureThesis(db, at, cfg, r, o.thesisWriter, Boolean(o.rethesis)).catch(() => false);
-      const a = kind === 'approval 1' ? await approval1Card(db, at, cfg, r, undefined, { site: o.site, fetchImpl: o.fetchImpl }) : await approval2Card(db, at, r, undefined, cfg);
+      const judged: { goal?: ReturnType<typeof judgedGoal> } = {};
+      const a = kind === 'approval 1' ? await approval1Card(db, at, cfg, r, undefined, { site: o.site, fetchImpl: o.fetchImpl }) : await approval2Card(db, at, r, undefined, cfg, judged);
+      // The list's goal follows the card (Alex 2026-12-02: MJJ's "goal 10,000 = the plan's size"): with --yes the plan's
+      // ladder takes the corrected goal too, so HQ's list view says the same number. Only the goal fields change.
+      const jg = judged.goal;
+      if (o.write && jg && r.ladder && (r.ladder.goalLeads !== (jg.type === 'max' ? null : jg.leads) || r.ladder.why !== jg.why)) {
+        const leads = jg.type === 'max' ? null : jg.leads;
+        r.ladder = { ...r.ladder, type: jg.type, goalLeads: leads, why: jg.why, label: goalLabel(jg.type, leads) };
+        await db.query(`UPDATE campaign_plans SET ladder=$2 WHERE id=$1`, [r.id, JSON.stringify(r.ladder)]);
+      }
       const now = { issue: val(d.fields[DF.issue]), checked: val(d.fields[DF.checked]), details: val(d.fields[DF.details]) };
       const agent = val(d.fields[DF.agent]) === 'Scribe' ? { [DF.agent]: 'Atlas' } : {};
       if (now.issue === a.issue && now.checked === a.checked && now.details === a.details && !Object.keys(agent).length) { out.push({ ...row, result: 'same' }); continue; }
@@ -1451,9 +1539,16 @@ export function tamCount(raw: string): number | null {
  * (Alex 2026-11-30, corrected: 2 weeks of sending when the market has it, else what the market has; lead-maxing on a
  * proven offer = as many as possible) and the TAM; the pulls measured so far stay.
  */
-function currentLadder(cfg: CardCfg, r: PlanRowX, fields: Record<string, unknown>): LadderState {
+function currentLadder(cfg: CardCfg, r: PlanRowX, fields: Record<string, unknown>, live?: SendCapacity | null): LadderState {
   const tam = tamCount(val(fields[F.tamCheck]));
-  const goal = ladderGoal(r.plan!, planLeadMax(cfg, r), { tam, yield: r.ladder?.est?.yield ?? expectedYield(planAudienceText(r.plan)).yield });
+  // A plan with no sizing read (older plans, inboxes UNKNOWN then) uses the sending read now (Alex 2026-12-02).
+  const plan = r.plan!.sizing == null && live ? { ...r.plan!, sizing: live } : r.plan!;
+  // The market = TAM × the MEASURED yield once the list has 20+ verified leads (the same yield approval 2 judges with,
+  // listYield), else the expected one (Alex 2026-12-02: one goal, the same number on the ladder and on the card).
+  const leadsNow = num(fields[F.leads]);
+  const measured = listYield({ leads: leadsNow, companies: numOrNull(fields[F.sourceCount]), usable: numOrNull(fields[F.companyGood]) });
+  const y = measured !== null && measured > 0 && leadsNow >= TRUST_LEADS ? measured : r.ladder?.est?.yield ?? expectedYield(planAudienceText(r.plan)).yield;
+  const goal = ladderGoal(plan, planLeadMax(cfg, r), { tam, yield: y });
   const base = r.ladder ?? startLadder(goal, tam, expectedYield(planAudienceText(r.plan)));
   return { ...base, type: goal.type, est: base.est ?? expectedYield(planAudienceText(r.plan)), goalLeads: goal.leads, capacity: null, why: goal.why, label: goal.label, tam: tam ?? base.tam, target: num(fields[F.expansionTarget]) || base.target };
 }
@@ -1466,7 +1561,8 @@ function currentLadder(cfg: CardCfg, r: PlanRowX, fields: Record<string, unknown
  */
 async function climbLadder(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, fields: Record<string, unknown>, press: (action: string, extra?: Record<string, unknown>) => Promise<void>, say: (s: string) => void): Promise<boolean> {
   if (r.ladder?.ended) return false;
-  const lad = currentLadder(ctx.cfg, r, fields);
+  const live = r.plan?.sizing == null ? await readSending(ctx.cfg, at, r.ws_rec).catch(() => null) : null;
+  const lad = currentLadder(ctx.cfg, r, fields, live);
   // "Exhausted" only when the expand says the filter search is used up too (2026-11-30: a similarity search
   // that ran out at 2,533 of ~31,854 matching companies was called "TAM used up"). marketExhausted is in every
   // expand result from 2026-11-30; an older result without it keeps its own stoppedBecause.
@@ -1538,7 +1634,9 @@ export const planApprovedStage: Stage = async (ctx) => {
   const lad = await ctx.step('ladder', async () => {
     const ll = await at.get(LEAD_LISTS, r.lead_list_rec!, [F.tamCheck]);
     const tam = tamCount(val(ll?.fields[F.tamCheck])); const est = await planYield(ctx.db, r, cfg);
-    return startLadder(ladderGoal(r.plan ?? {}, planLeadMax(cfg, r), { tam, yield: est.yield }), tam, est);
+    // A plan whose sending could not be read when it was made reads it now (Alex 2026-12-02: never a guessed goal).
+    const plan = r.plan && r.plan.sizing == null ? { ...r.plan, sizing: await readSending(cfg, at, r.ws_rec).catch(() => null) } : r.plan;
+    return startLadder(ladderGoal(plan ?? {}, planLeadMax(cfg, r), { tam, yield: est.yield }), tam, est);
   });
   if (ctx.dryRun) return { message: `Would approve the sample and press Expand Companies to ${lad.target.toLocaleString('en-US')} on ${r.plan?.campaign_name ?? r.lead_list_rec} (dry run). ${lad.label}` };
   await ctx.step('expand', () => at.update(LEAD_LISTS, r.lead_list_rec!, { [F.sampleApproved]: true, [F.expansionTarget]: lad.target, [F.engineAction]: 'Expand Companies' }));

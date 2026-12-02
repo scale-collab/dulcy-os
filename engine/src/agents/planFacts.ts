@@ -138,19 +138,30 @@ const recIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeo
  * The client's sending for the 2-week list math: its connected, non-resting inboxes and their daily limits, and the
  * campaigns sharing them (its Active campaigns under 60% sent, which keep sending, plus this one; one past 60% is being
  * replaced by it). `steps` = the sequence's emails (3 until the copy is written). null = could not be read.
+ *
+ * Alex 2026-12-02 ("inboxes UNKNOWN should essentially never happen, just do the math"): an inbox with a daily limit of 0
+ * sends nothing and is not counted (an empty limit = 15/day); the campaigns read failing never loses the inboxes (it
+ * counts as no other running campaign); and when the client's Email Accounts records give no inbox, `o.bison` (the
+ * EmailBison sender inboxes of the client's workspace, by its Workspace ID) is read instead at 15/day each.
  */
-export async function sendCapacity(at: Pick<AirtableClient, 'list'>, wsRec: string, steps = 3): Promise<{ campaigns: number; inboxes: number; perDay: number; steps: number } | null> {
+export async function sendCapacity(at: Pick<AirtableClient, 'list'>, wsRec: string, steps = 3, o: { bison?: (teamId: number) => Promise<{ status: string }[]> } = {}): Promise<{ campaigns: number; inboxes: number; perDay: number; steps: number; source?: string } | null> {
   try {
-    const [acc, camps] = await Promise.all([
-      at.list(ACCOUNTS_T, `AND(OR({Status}='Healthy',{Status}=''),LOWER({email_status})='connected')`, [ACC.client, ACC.status, ACC.emailStatus, ACC.dailyLimit], 5000),
-      at.list(CAMPAIGNS_T, `{Campaign Status}='Active'`, [CAMP.client, CAMP.status, CAMP.progress], 2000),
-    ]);
-    const mine = acc.filter((r) => recIds(r.fields[ACC.client]).includes(wsRec));
-    if (!mine.length) return null;
-    const limits = mine.map((r) => Number(val(r.fields[ACC.dailyLimit]))).filter((x) => x > 0);
-    const perDay = limits.length ? Math.round((limits.reduce((a, b) => a + b, 0) / limits.length) * 10) / 10 : DEFAULT_PER_DAY;
+    const acc = await at.list(ACCOUNTS_T, `AND(OR({Status}='Healthy',{Status}=''),LOWER({email_status})='connected')`, [ACC.client, ACC.status, ACC.emailStatus, ACC.dailyLimit], 5000);
+    const camps = await at.list(CAMPAIGNS_T, `{Campaign Status}='Active'`, [CAMP.client, CAMP.status, CAMP.progress], 2000).catch(() => []);
     const prog = (x: unknown) => { const p = Number(val(x)); return !Number.isFinite(p) ? 0 : p > 1 ? p / 100 : p; };
     const running = camps.filter((r) => recIds(r.fields[CAMP.client]).includes(wsRec) && prog(r.fields[CAMP.progress]) < 0.6).length;
-    return { campaigns: running + 1, inboxes: mine.length, perDay, steps: Math.max(1, steps) };
+    // Each inbox's daily limit: empty = the default 15; 0 = not sending (not counted).
+    const limits = acc.filter((r) => recIds(r.fields[ACC.client]).includes(wsRec))
+      .map((r) => { const t = val(r.fields[ACC.dailyLimit]).trim(); const n = Number(t); return t === '' || !Number.isFinite(n) ? DEFAULT_PER_DAY : n; })
+      .filter((x) => x > 0);
+    if (limits.length) {
+      const perDay = Math.round((limits.reduce((a, b) => a + b, 0) / limits.length) * 10) / 10;
+      return { campaigns: running + 1, inboxes: limits.length, perDay, steps: Math.max(1, steps), source: 'email accounts' };
+    }
+    if (!o.bison) return null;
+    const team = Number(val((await at.list(WORKSPACES, `RECORD_ID()='${wsRec}'`, ['ID'], 1, { byName: true }).catch(() => []))[0]?.fields.ID));
+    if (!(team > 0)) return null;
+    const senders = (await o.bison(team).catch(() => [])).filter((s) => /connected|active/i.test(s.status) && !/disconnect|inactive/i.test(s.status));
+    return senders.length ? { campaigns: running + 1, inboxes: senders.length, perDay: DEFAULT_PER_DAY, steps: Math.max(1, steps), source: 'EmailBison sender inboxes' } : null;
   } catch { return null; }
 }

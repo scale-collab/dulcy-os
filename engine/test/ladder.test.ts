@@ -39,27 +39,29 @@ test('list goals (Alex 2026-11-30, corrected): no fixed default; aim for 2 weeks
   assert.equal(twoWeekLeads(null), null);
   assert.equal(twoWeekLeads({ ...sizing, inboxes: 0 }), null, 'no inboxes read: unknown, never a made-up number');
   const g = ladderGoal({ move: 'new_vertical', sizing, targeting: 'US/UK mobile app studios' });
-  assert.deepEqual([g.leads, g.why, g.source], [1400, 'enough for 2 weeks across 5 campaigns', 'two_week']);
+  assert.deepEqual([g.leads, g.why, g.source], [1400, 'enough for 2 weeks across 5 campaigns (100 inboxes x 15/day x 14 days ÷ 3 steps)', 'two_week']);
   // The market is smaller: the goal is what it has (TAM × yield), with a note. Never flagged for being under 2 weeks.
   const small = ladderGoal({ move: 'new_vertical', sizing: { ...sizing, campaigns: 1 } }, false, { tam: 1100, yield: 0.5 });
   assert.deepEqual([small.leads, small.source], [600, 'market']);
-  assert.equal(small.why, 'what this market has (~1,100 companies x 0.5 leads each)');
+  assert.equal(small.why, 'what this market has (~1,100 companies x 0.5 leads each), less than 2 weeks of sending (7,000)');
   // The industry guide when the TAM is not known: vocational 2-3K, med spas 3-5K, roofers / HVAC ~20K, agencies ~30K, home services up to 80K.
   assert.deepEqual([marketPrior('US vocational and career schools')?.high, marketPrior('med spas in Texas')?.high, marketPrior('residential roofing contractors')?.high, marketPrior('HVAC companies')?.high, marketPrior('B2B marketing agencies')?.high, marketPrior('plumbing and landscaping, home services')?.high],
     [3000, 5000, 20000, 20000, 30000, 80000]);
   const voc = ladderGoal({ move: 'top_off', sizing: { campaigns: 1, inboxes: 60, perDay: 15, steps: 3 }, icp: 'US vocational schools' });
-  assert.deepEqual([voc.leads, voc.why], [3000, 'what this market has (vocational schools: a 2K-3K market)']);
+  assert.deepEqual([voc.leads, voc.why], [3000, 'what this market has (vocational schools: a 2K-3K market), less than 2 weeks of sending (4,200)']);
   // A very targeted list with its reason caps the goal too.
   assert.equal(ladderGoal({ move: 'top_off', sizing, lead_goal: 600, goal_why: 'past interested leads only' }).leads, 600);
   // Nothing known: the plan's own number, else 2,000 with the reason said (never a silent default).
   assert.match(ladderGoal({ move: 'new_vertical' }).why, /^inboxes UNKNOWN, 2,000 until they are read$/);
   assert.equal(ladderGoal({ move: 'new_vertical', icp: 'roofing contractors' }).leads, 2000, 'the market guide caps, it never sets a bigger goal');
-  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 500 }).leads, 500);
+  // Alex 2026-12-02: the planner's own number is never the goal without its reason (goal_why), big or small.
+  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 500 }).leads, 2000);
+  assert.equal(ladderGoal({ move: 'new_vertical', lead_goal: 500, goal_why: 'past interested leads only' }).leads, 500);
   // Lead-maxing: only on the client's proven offer; a NEW offer is never maxed.
   assert.deepEqual(ladderGoal({ move: 'new_vertical', sizing }, true), { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: 'Goal: as many as possible (lead-maxing client)', source: 'max' });
   assert.equal(ladderGoal({ move: 'top_off', lead_max: true }).type, 'max', 'the plan\'s own lead-max flag');
   const fresh = ladderGoal({ move: 'new_offer_or_copy_test', sizing }, true);
-  assert.deepEqual([fresh.type, fresh.leads, fresh.why], ['test', 1400, 'enough for 2 weeks across 5 campaigns (new offer: not maxed)']);
+  assert.deepEqual([fresh.type, fresh.leads, fresh.why], ['test', 1400, 'enough for 2 weeks across 5 campaigns (100 inboxes x 15/day x 14 days ÷ 3 steps) (new offer: not maxed)']);
   assert.equal(ladderGoal({ move: 'first_campaign', sizing }, true).type, 'test', 'a first campaign\'s offer is not proven yet');
   // Small, short campaigns are rare and deliberate: a timing-driven idea keeps its own size and says why.
   assert.deepEqual([ladderGoal({ move: 'new_vertical', sizing, timing: 'Black Friday / Cyber Monday', lead_goal: 600 }).leads, ladderGoal({ move: 'new_vertical', sizing, timing: 'Black Friday / Cyber Monday', lead_goal: 600 }).why], [600, 'a timing campaign (Black Friday / Cyber Monday): small on purpose']);
@@ -111,7 +113,7 @@ test('first pull from the expected yield (never goal ÷ 4, never a fixed 1,000),
 });
 
 test('REGRESSION (the 750-company Dulcy list): goal 3,000 in agency space → 4,000 companies in one pull, not 750 (3,000 ÷ 4) and not 1,000 → 4,000', () => {
-  const s = startLadder(ladderGoal({ move: 'new_vertical', lead_goal: 3000 }), 18_400, AGENCY);
+  const s = startLadder(ladderGoal({ move: 'new_vertical', lead_goal: 3000, goal_why: 'a set 3,000-lead list' }), 18_400, AGENCY);
   assert.equal(s.target, 4000);
   const r = climb(s, 0.9);
   assert.deepEqual(r.pulled, [4000], 'one pull reaches the goal');
@@ -193,7 +195,7 @@ test('HQ view and step names: goal, yield, planned companies; "Expand companies 
   assert.deepEqual([v.leads, v.goalLeads, v.yieldPerCompany, v.status], [2100, 2000, 0.29, 'Pulling 7,200 companies']);
   assert.deepEqual([v.planned, v.yieldUsed, v.yieldHow], [7200, 0.3, 'measured']);
   assert.match(v.estimate, /^est\. 0\.5 leads\/company/);
-  const before = ladderView(null, { move: 'new_vertical', lead_goal: 3000, targeting: 'US marketing agencies' }, { companies: 0, usable: 0, leads: 0 })!;
+  const before = ladderView(null, { move: 'new_vertical', lead_goal: 3000, goal_why: 'a set 3,000-lead list', targeting: 'US marketing agencies' }, { companies: 0, usable: 0, leads: 0 })!;
   assert.deepEqual([before.status, before.planned, before.yieldUsed, before.yieldHow], ['Starts after approval 1', 4000, 0.9, 'estimate']);
   assert.equal(stepLabel('leadlist.expand', { target: 4000 }), 'Expand companies to 4,000');
   assert.equal(stepLabel('leadlist.expand', {}), 'Expand companies');
@@ -202,7 +204,7 @@ test('HQ view and step names: goal, yield, planned companies; "Expand companies 
 });
 
 test('honest end (live GMG list, 2026-11-30): "market used up" only when the expand says so, with pulled of matching', () => {
-  const s = { ...startLadder(ladderGoal({ move: 'new_vertical', lead_goal: 7000 }), 31_854, AGENCY), approvedTo: 100_000 };
+  const s = { ...startLadder(ladderGoal({ move: 'new_vertical', lead_goal: 7000, goal_why: 'a set 7,000-lead list' }), 31_854, AGENCY), approvedTo: 100_000 };
   // The similarity search ran out at 2,533 of ~31,854 matching companies: NOT exhausted, the ladder keeps pulling.
   const go = nextRung({ ...s, target: 9400 }, { target: 9400, usable: 2493, leads: 545, exhausted: false, pulled: 2533, matching: 31_854 });
   assert.notEqual(go.action, 'done');

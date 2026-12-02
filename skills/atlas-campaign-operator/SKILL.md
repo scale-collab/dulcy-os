@@ -213,6 +213,7 @@ Read workflow sections 10–11.
 - Verify campaign timezone, dates, schedule, plain text, daily email/lead caps, and final sequence. Prepare/upload/import only within the current request's scope; inspect imported leads, variables, and spintax in EmailBison.
 - Launch only with all required client/user approvals and explicit authority for the actual audience and campaign. A request to build a skill, list, or draft does not authorize outreach, spending, sharing, or launch.
 - Use current synchronized data for ongoing decisions. At roughly 60% completion, inspect the next-campaign recommendation and evidence; assess bounce/provider data and sequence/variant performance with sample adequacy before declaring winners.
+- Judge a campaign first by emails per interested reply and emails per meeting booked; read interested % of replies only next to the reply rate (Alex 2026-12-02). Cold email averages ~2% reply, Dulcy usually 4-6%. Above 6% replies, never call a campaign weak, a bust or "below the 15% line" on interested % alone: say the reply rate is high and lead with emails per interested, e.g. "Reply rate 9.5% (high), so 9% of replies interested is still 1 interested per 380 emails (agency: 1 per 588)".
 
 ### Use defaults carefully
 

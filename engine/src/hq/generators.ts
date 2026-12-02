@@ -11,6 +11,7 @@ import type { Stage } from '../stages/index.js';
 import { PermanentError } from '../errors.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { CP } from '../agents/campaignPlan.js';
+import { agencyPerf, readInterest } from '../campaign/perfText.js';
 import { val } from '../agents/emailsFields.js';
 import { addDays, clientNames, nyDate } from './tasks.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
@@ -250,8 +251,12 @@ export const KEEP_EYE = 'What to do now: look into it and post ONE short note on
 const pct1 = (a: number, b: number) => Math.round((a / b) * 1000) / 10;
 const n0 = (x: number) => x.toLocaleString('en-US');
 
-/** The alert conditions one campaign meets now, each with what to check and the proposed next step. Pure. */
-export function campaignAlerts(c: CampaignStatsRow, clientName = ''): AlertTask[] {
+/**
+ * The alert conditions one campaign meets now, each with what to check and the proposed next step. `agencyPerInterested`
+ * = the agency's emails per interested reply: with a high reply rate (above 6%) and emails per interested at or better than
+ * it, interested under 10% of replies is NOT an alert (Alex 2026-12-02: never weak on interested % alone). Pure.
+ */
+export function campaignAlerts(c: CampaignStatsRow, clientName = '', agencyPerInterested?: number): AlertTask[] {
   const out: AlertTask[] = [];
   const L = ALERT_LIMITS;
   const who = clientName ? `${clientName}: ` : '';
@@ -287,11 +292,14 @@ export function campaignAlerts(c: CampaignStatsRow, clientName = ''): AlertTask[
   }
   if (c.replies !== null && c.replies > 0 && c.interested !== null && c.sent >= L.interestedMinSent) {
     const share = pct1(c.interested, c.replies);
-    if (share < L.interestedPct) out.push({
+    // Read next to the reply rate (Alex 2026-12-02): a high reply rate with good emails per interested is not weak.
+    const read = readInterest({ sent: c.sent, interested: c.interested, replies: c.replies }, agencyPerInterested);
+    const high = read.high ? ` ${read.text}.` : '';
+    if (share < L.interestedPct && !read.okByEmails) out.push({
       code: 'interested', key: `alert:interested:${c.id}`, title: `Interested under 10% of replies: ${who}${c.name}`,
-      note: `Interested ${share}% of replies (${n0(c.interested)} of ${n0(c.replies)}) after ${n0(c.sent)} emails.`,
+      note: `Interested ${share}% of replies (${n0(c.interested)} of ${n0(c.replies)}) after ${n0(c.sent)} emails.${high}`,
       details: [
-        `Problem: only ${share}% of replies are interested (under 10%) after ${n0(c.sent)} emails.`, `Data: ${n0(c.interested)} interested of ${n0(c.replies)} unique replies. ${sentLine}`,
+        `Problem: only ${share}% of replies are interested (under 10%) after ${n0(c.sent)} emails.${high}`, `Data: ${n0(c.interested)} interested of ${n0(c.replies)} unique replies. ${sentLine}`,
         'Check: what the replies say (Echo\'s categories: not interested, wrong person, price, timing), and whether the interested ones share a title or industry.',
         'What you might do later (not now): many "wrong person" = fix the titles at the next top-up; offer objections = a new offer angle; mostly "not now" = nothing.',
         KEEP_EYE,
@@ -313,10 +321,12 @@ const SKIP_BOUNCE_NOTE = 'fldWNVUvrpLLDXITC'; // Campaigns: Skip Bounce Notifica
 export async function syncAlertTasks(db: Db, rows: CampaignStatsRow[], names: Map<string, string>, now = new Date()): Promise<{ opened: string[]; closed: number; open: number }> {
   const out = { opened: [] as string[], closed: 0, open: 0 };
   const want = new Map<string, { t: AlertTask; c: CampaignStatsRow; client: string }>();
+  // The agency's emails per interested reply (500+ sent): the benchmark a high-reply campaign is read against.
+  const agency = agencyPerf(rows.map((c) => ({ sent: c.sent, interested: c.interested ?? 0 }))).perInterested;
   for (const c of rows) {
     if (!/active/i.test(c.status)) continue;
     const client = names.get(c.client) || '';
-    for (const t of campaignAlerts(c, shortClient(client) || client)) want.set(t.key, { t, c, client });
+    for (const t of campaignAlerts(c, shortClient(client) || client, agency)) want.set(t.key, { t, c, client });
   }
   for (const { t, client } of want.values()) {
     const st = await alertTaskState(db, t.key).catch(() => null);

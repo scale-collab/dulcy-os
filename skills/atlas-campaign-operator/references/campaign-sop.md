@@ -91,7 +91,7 @@ Rules in `rules/RULES.md` win where they differ. The conflicts are listed at the
 | CTA | no "book a call" | a meeting is OK as a clear next step |
 | Daily caps | 2,500–10,000 | inboxes × per-inbox limit |
 | Scaling | 100 → 1k → 4k → 10k | the size Alex authorised; default 3,000 |
-| Next-campaign metric | email-to-lead vs agency average | interested ≥15% of replies |
+| Next-campaign metric | email-to-lead vs agency average | interested ≥15% of replies, read next to the reply rate: above 6% replies, judge by emails per interested reply and per meeting first (Alex 2026-12-02) |
 
 ## How the client approves copy (Alex, 2026-11-25)
 
