@@ -1,86 +1,79 @@
 /**
- * Keep a bottom box attached to the top of the phone keyboard while typing (Alex 2026-12-02: "keep the bottom of the
- * page attached to the top of the keyboard so you can see the reply box"). On iPhone the keyboard does not shorten the
- * page: Safari slides the visible part (the visual viewport) up instead, so a box stuck to the page bottom ends up
- * under the keyboard. While a field inside the box has focus on a phone-size screen, the box is pinned with
- * position: fixed to the bottom of what is really visible (visualViewport.offsetTop + height), and follows every
- * keyboard move and pan; a same-height spacer holds its place in the page; the bottom menu hides (kb-open). When the
- * field loses focus, everything goes back as it was. Computers (wider than 767 px) are never touched.
+ * Typing on a phone (Alex 2026-12-02: "keep the bottom of the page attached to the top of the keyboard so you can see
+ * the reply box"). On iPhone the keyboard does not shorten the page: Safari slides the visible part (the visual
+ * viewport) around instead, so a box stuck to the page bottom ends up under the keyboard, and two attempts to move just
+ * the box (measuring the keyboard, then pinning the box) still left it hidden until he typed.
+ *
+ * So while a field in the reply box has focus on a phone-size screen, the whole chat column becomes ONE fixed screen
+ * exactly the size of what is visible above the keyboard (visualViewport.offsetTop / height): the messages scroll
+ * inside it and the reply box is its last row, so it is always on the keyboard, whatever iOS does with the page. It
+ * follows every keyboard move for as long as it is open; the bottom menu hides (kb-open). When the box loses focus,
+ * every style goes back exactly as it was. Computers (wider than 767 px) are never touched.
  */
 import { useEffect, type RefObject } from 'react';
 
 const PHONE = '(max-width: 767px)';
 
-export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = true, content?: RefObject<HTMLElement | null>): void {
+export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = true, content?: RefObject<HTMLElement | null>, column?: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const el = box.current;
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
     if (!el || !vv || !active) return;
-    let spacer: HTMLDivElement | null = null;
-    let docked = false;
     const root = document.documentElement;
-
-    const place = () => {
-      if (!docked) return;
-      const h = el.offsetHeight;
-      el.style.top = `${Math.max(0, Math.round(vv.offsetTop + vv.height - h))}px`;
-      if (spacer) spacer.style.height = `${h}px`;
+    const saved = new Map<HTMLElement, string | null>();
+    let on = false; let frame = 0; let until = 0;
+    const col = () => column?.current ?? el.parentElement;
+    const keep = (x: HTMLElement | null | undefined, style: Record<string, string>) => {
+      if (!x) return;
+      if (!saved.has(x)) saved.set(x, x.getAttribute('style'));
+      for (const [k, v] of Object.entries(style)) x.style.setProperty(k, v, 'important');
     };
-    const dock = () => {
-      if (docked || !window.matchMedia(PHONE).matches) return;
-      docked = true;
-      spacer = document.createElement('div');
-      spacer.setAttribute('aria-hidden', 'true');
-      spacer.style.height = `${el.offsetHeight}px`;
-      el.parentElement?.insertBefore(spacer, el);
-      Object.assign(el.style, { position: 'fixed', left: '0', right: '0', bottom: 'auto', margin: '0', zIndex: '40', transform: 'none' });
-      root.classList.add('kb-open');
-      settle();
+    const size = () => {
+      const c = col();
+      if (!on || !c) return;
+      c.style.setProperty('top', `${Math.round(vv.offsetTop)}px`, 'important');
+      c.style.setProperty('height', `${Math.round(vv.height)}px`, 'important');
     };
-    // iOS slides the keyboard up and pans the page for ~0.5-1 s after the tap (Alex 2026-12-02: the box only showed once
-    // he started typing). Re-place every frame for 1.2 s, then line the last messages up right above the box (no gap).
-    let until = 0; let frame = 0;
+    const toEnd = () => { const l = content?.current; if (l) l.scrollTop = l.scrollHeight; };
     const settle = () => {
-      until = Date.now() + 1200;
-      const tick = () => { place(); if (Date.now() < until && docked) frame = requestAnimationFrame(tick); else align(); };
+      until = Date.now() + 1500;
+      const tick = () => { size(); toEnd(); if (on && Date.now() < until) frame = requestAnimationFrame(tick); };
       cancelAnimationFrame(frame); frame = requestAnimationFrame(tick);
-      window.setTimeout(align, 450);
     };
-    const align = () => {
-      const list = content?.current;
-      if (!docked || !list) return;
-      const boxTop = vv.offsetTop + vv.height - el.offsetHeight;
-      // The last message (the list itself can be taller than its messages: it fills the screen).
-      const last = (list.lastElementChild as HTMLElement | null) ?? list;
-      const gap = boxTop - 12 - last.getBoundingClientRect().bottom;
-      // Content ends above the box (a blank gap) or under it: scroll by the difference so it ends right above the box.
-      if (Math.abs(gap) > 8) window.scrollBy(0, -gap);
-      place();
+    const enter = () => {
+      if (on || !window.matchMedia(PHONE).matches) return;
+      const c = col();
+      if (!c) return;
+      on = true;
+      keep(c, { position: 'fixed', left: '0', right: '0', margin: '0', 'padding-left': '16px', 'padding-right': '16px', 'padding-top': '0', 'padding-bottom': '0', 'min-height': '0', 'z-index': '45', display: 'flex', 'flex-direction': 'column', overflow: 'hidden', background: 'var(--bg, #f6f5f1)' });
+      keep(content?.current, { flex: '1 1 auto', 'min-height': '0', 'overflow-y': 'auto', 'overscroll-behavior': 'contain' });
+      keep(el, { position: 'relative', bottom: 'auto', top: 'auto', transform: 'none', margin: '0', flex: '0 0 auto' });
+      keep(document.body, { overflow: 'hidden' });
+      root.classList.add('kb-open');
+      size(); toEnd(); settle();
     };
-    const undock = () => {
-      if (!docked) return;
-      docked = false;
-      cancelAnimationFrame(frame);
-      for (const k of ['position', 'left', 'right', 'bottom', 'top', 'margin', 'zIndex', 'transform'] as const) el.style[k] = '';
-      spacer?.remove(); spacer = null;
+    const leave = () => {
+      if (!on) return;
+      on = false; cancelAnimationFrame(frame);
+      for (const [x, s] of saved) { if (s) x.setAttribute('style', s); else x.removeAttribute('style'); }
+      saved.clear();
       root.classList.remove('kb-open');
+      // Back to the page: the end of the conversation, as before typing.
+      window.scrollTo({ top: (document.scrollingElement ?? document.documentElement).scrollHeight });
     };
     const isField = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !['button', 'submit', 'checkbox', 'radio', 'file'].includes((t as HTMLInputElement).type)) || t.isContentEditable);
-    const onIn = (e: FocusEvent) => { if (isField(e.target)) dock(); };
-    // Focus moving to a button inside the box (Send, mic) keeps it docked; leaving the box undocks it.
-    const onOut = (e: FocusEvent) => { if (!el.contains(e.relatedTarget as Node | null)) window.setTimeout(() => { if (!el.contains(document.activeElement)) undock(); }, 50); };
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
-    ro?.observe(el);
+    const onIn = (e: FocusEvent) => { if (isField(e.target)) enter(); };
+    // Focus moving to a button inside the box (Send, mic) keeps it; leaving the box ends it.
+    const onOut = () => { window.setTimeout(() => { if (!el.contains(document.activeElement)) leave(); }, 80); };
+    const onResize = () => { if (on) settle(); };
     el.addEventListener('focusin', onIn);
     el.addEventListener('focusout', onOut);
-    const onResize = () => { if (docked) settle(); };
-    el.addEventListener('input', place);
     vv.addEventListener('resize', onResize);
-    vv.addEventListener('scroll', place);
+    vv.addEventListener('scroll', size);
     return () => {
-      undock(); ro?.disconnect();
+      leave();
       el.removeEventListener('focusin', onIn); el.removeEventListener('focusout', onOut);
-      el.removeEventListener('input', place); vv.removeEventListener('resize', onResize); vv.removeEventListener('scroll', place);
+      vv.removeEventListener('resize', onResize); vv.removeEventListener('scroll', size);
     };
-  }, [box, active, content]);
+  }, [box, active, content, column]);
 }
