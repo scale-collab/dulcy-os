@@ -18,6 +18,16 @@ export function typingIn(view: ChatView, pending: PendingAsk | null | undefined)
   return pending.agent === view.agent && pending.threadId === view.threadId ? pending.agent : null;
 }
 
+/**
+ * Several questions can be in flight at once (Alex 2026-12-02: "why can't I talk to two agents at the same time?"): one
+ * per chat. The one for this view (it blocks a second question in the same chat only), and the others (shown, never
+ * blocking). Pure.
+ */
+export function pendingFor(view: ChatView | null, all: PendingAsk[]): { here: PendingAsk | null; elsewhere: PendingAsk[] } {
+  const here = view ? all.find((p) => p.agent === view.agent && p.threadId === view.threadId) ?? null : null;
+  return { here, elsewhere: all.filter((p) => p !== here) };
+}
+
 /** When the answer comes back: a new chat still on screen becomes that chat; any other view stays. */
 export function afterReply(view: ChatView, pending: PendingAsk, threadId: number): ChatView {
   return view.agent === pending.agent && view.threadId === pending.threadId ? { agent: pending.agent, threadId } : view;

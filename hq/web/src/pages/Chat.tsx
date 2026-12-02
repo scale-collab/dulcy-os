@@ -10,7 +10,7 @@ import { api, type ChatFile, type ChatMessage, type ChatSuggestions, type ChatTh
 // Chat files (Alex 2026-11-29): 📎 / paste / drop to attach (owner only); files on messages with Open + Download.
 import { AttachmentChips, CHAT_FILE_ACCEPT, MessageFiles, useAttachments } from './chatFiles';
 import { AGENT_COLOR, Avatar, cx, ErrorBox, go, Icon, Label, Markdown, Pill, timeAgo, useCounts, useRoute } from '../ui';
-import { afterReply, parseChatHash, threadOfHash, typingIn, type ChatView, type PendingAsk } from './chatState';
+import { afterReply, parseChatHash, pendingFor, threadOfHash, typingIn, type ChatView, type PendingAsk } from './chatState';
 import { TalkButton } from './VoiceMode';
 import { DictateButton } from './dictate';
 import { useChatPresence } from '../presence';
@@ -38,7 +38,8 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const [thread, setThread] = useState<ChatThreadFull | null>(null);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [archived, setArchived] = useState<ChatThread[] | null>(null);
-  const [pending, setPending] = useState<PendingAsk | null>(null);
+  // One question in flight per chat; other agents can be asked meanwhile (Alex 2026-12-02).
+  const [pendings, setPendings] = useState<PendingAsk[]>([]);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [showList, setShowList] = useState(false);
@@ -66,6 +67,8 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const msgs = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const viewRef = useRef<ChatView | null>(null);
+  const pendingsRef = useRef<PendingAsk[]>([]);
+  pendingsRef.current = pendings;
   viewRef.current = view;
   const threadRef = useRef<ChatThreadFull | null>(null);
   threadRef.current = thread;
@@ -122,7 +125,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   useLive(['chat'], () => {
     loadThreads();
     const v = viewRef.current;
-    if (!v?.threadId || pending) return;
+    if (!v?.threadId || pendingFor(v, pendingsRef.current).here) return;
     api<{ thread: ChatThreadFull }>(`/chat/threads/${v.threadId}`).then((r) => {
       const now = viewRef.current;
       if (now?.threadId === r.thread.id && r.thread.messages.length !== threadRef.current?.messages.length) { setThread(r.thread); if (r.thread.messages.some((m) => m.unread)) void refreshChatUnread(); }
@@ -132,6 +135,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   // This chat is on screen: its answers are not pushed to the phone while you look at it (presence.ts).
   useChatPresence(view ? { agent: view.agent, conversationId: view.threadId } : null);
 
+  const { here: pending, elsewhere } = pendingFor(view, pendings);
   const typing = view ? typingIn(view, pending) : null;
   // Phone (Alex 2026-12-01): a chat opens at the newest message (the bottom), like iMessage, and stays there as messages,
   // cards and images arrive, unless you scrolled up to read; then "↓ New messages" brings you back (chatScroll.ts).
@@ -145,7 +149,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
     if ((!msg && !files.length) || pending || !view || att.busy) return;
     // The question remembers who was asked and in which chat (the bug: it used whatever was on screen).
     const asked: PendingAsk = { agent: view.agent, threadId: view.threadId, text: msg };
-    setPending(asked); setPendingFiles(files); setError(''); setText(''); att.clear();
+    setPendings((ps) => [...ps, asked]); setPendingFiles(files); setError(''); setText(''); att.clear();
     stick.toBottom(); // your own message: always back to the newest
     try {
       const r = await api<{ threadId: number; agent: string }>('/chat', { body: { agent: asked.agent, message: msg, threadId: asked.threadId ?? undefined, ...(files.length ? { files: files.map((f) => f.id) } : {}) } });
@@ -164,7 +168,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
       if (v && v.agent === asked.agent && v.threadId === asked.threadId) { setError((err as Error).message); setText(msg); }
       // Not sent: the files go back into the box (they are still waiting on the server).
       att.restore(files);
-    } finally { setPending(null); setPendingFiles([]); }
+    } finally { setPendings((ps) => ps.filter((p) => p !== asked)); setPendingFiles([]); }
   };
 
   // Voice mode talked into this chat (or started one): show what was said.
@@ -206,12 +210,12 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   };
 
   const mine = threads.filter((t) => t.askedBy === 'user' && t.mine !== false);
-  const adaAsks = threads.filter((t) => t.askedBy === 'Ada');
+  const adaAsks = threads.filter((t) => t.askedBy !== 'user');
   const readOnly = !!thread && (thread.askedBy !== 'user' || thread.mine === false);
   const shownAgent = readOnly ? thread!.agent : name;
   const empty = !thread?.messages.length && !typing;
   const current = view?.threadId ? mine.find((t) => t.id === view.threadId) ?? null : null;
-  const title = readOnly ? (thread!.askedBy === 'Ada' ? `Ada asked ${thread!.agent}` : thread!.title || 'Chat') : view?.threadId ? (thread?.title || current?.title || 'Chat') : 'New chat';
+  const title = readOnly ? (thread!.askedBy !== 'user' ? `${thread!.askedBy} asked ${thread!.agent}` : thread!.title || 'Chat') : view?.threadId ? (thread?.title || current?.title || 'Chat') : 'New chat';
   const pick = (t: ChatThread) => { setShowList(false); go(`chat/${t.agent}/${t.id}`); };
 
   const chatList = (
@@ -263,7 +267,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
                 className={cx('flex min-h-11 w-full items-center gap-3 rounded-xl px-2 text-left transition', a === name ? 'bg-hover' : 'hover:bg-hover')}>
                 <Avatar name={a} size="sm" />
                 <span className="min-w-0 flex-1"><span className={cx('block text-sm leading-tight', a === name ? 'font-semibold text-fg' : 'font-medium text-fg-2')}>{a}</span><span className="block truncate text-xs text-muted">{ROLE[a]}</span></span>
-                {pending?.agent === a && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: AGENT_COLOR[a] }} aria-label={`${a} is answering`} />}
+                {pendings.some((p) => p.agent === a) && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: AGENT_COLOR[a] }} aria-label={`${a} is answering`} />}
                 <UnreadBadge n={unreadOf(a)} agent={a} />
               </button>
             ))}
@@ -324,7 +328,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
                         className={cx('flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left transition', a === name ? 'bg-hover' : 'hover:bg-hover')}>
                         <Avatar name={a} size="sm" />
                         <span className="min-w-0 flex-1"><span className={cx('block text-[15px] leading-tight', a === name ? 'font-semibold text-fg' : 'font-medium text-fg-2')}>{a}</span><span className="block truncate text-xs text-muted">{ROLE[a]}</span></span>
-                        {pending?.agent === a && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: AGENT_COLOR[a] }} aria-label={`${a} is answering`} />}
+                        {pendings.some((p) => p.agent === a) && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: AGENT_COLOR[a] }} aria-label={`${a} is answering`} />}
                         <UnreadBadge n={unreadOf(a)} agent={a} />
                         {a === name && <Icon name="check" size={16} className="shrink-0 text-accent-ink" />}
                       </button>
@@ -368,12 +372,12 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
               </div>
             </div>
           )}
-          {pending && !typing && (
-            <div className="flex items-center gap-2 rounded-xl border border-line bg-sunken px-3 py-2 text-xs text-muted anim-fade">
-              <Avatar name={pending.agent} size="xs" />{pending.agent} is still answering your question in another chat.
-              <button onClick={() => go(pending.threadId ? `chat/${pending.agent}/${pending.threadId}` : `chat/${pending.agent}/new`)} className="ml-auto font-semibold text-accent-ink">Open</button>
+          {elsewhere.map((p) => (
+            <div key={`${p.agent}/${p.threadId ?? 'new'}/${p.text.slice(0, 20)}`} className="flex items-center gap-2 rounded-xl border border-line bg-sunken px-3 py-2 text-xs text-muted anim-fade">
+              <Avatar name={p.agent} size="xs" />{p.agent} is answering in another chat. You can keep talking here.
+              <button onClick={() => go(p.threadId ? `chat/${p.agent}/${p.threadId}` : `chat/${p.agent}/new`)} className="ml-auto font-semibold text-accent-ink">Open</button>
             </div>
-          )}
+          ))}
           {error && <ErrorBox error={error} />}
         </div>
         {stick.unseen && (readOnly || !view) && <NewMessagesButton onClick={() => stick.toBottom(true)} className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 md:bottom-8" />}
