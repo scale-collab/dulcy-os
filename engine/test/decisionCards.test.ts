@@ -105,7 +105,7 @@ test('Scores (Alex 2026-11-30): final leads judged against the goal and the mark
   // A small market: judged against what it can give (TAM × the list's own leads per company pulled), not the 2,000.
   const niche: ListFacts = { ...shopify, leads: 700, companies: 1000, usable: 900, tam: 1100 };
   assert.deepEqual(finalLeadsScore(niche), { score: 'Good', vs: 770, against: 'market' });
-  assert.match(funnelLines(niche)[3], / · goal 2,000 · the market gives ~770 · 0\.78 per company · Good$/);
+  assert.match(funnelLines(niche)[3], / · goal 770 \(what the market has\) · 0\.78 per company · Good$/, 'one goal on the card (Alex 2026-12-02): the market, not 2,000 next to it');
   assert.equal(finalLeadsScore({ ...niche, market: { exhausted: true, pulled: 1000, matching: 1000 } }).score, 'Good', 'the market used up: everything there was');
   // A targeted list with its own smaller goal (past interested leads).
   assert.equal(finalLeadsScore({ ...niche, tam: null, goal: { type: 'test', leads: 600, why: 'past interested leads only' } }).score, 'Good');
@@ -243,7 +243,7 @@ test('Approval 1 = the campaign thesis (Alex 2026-11-30: "your plan tells me not
     'Market: ~31,854 companies',
     'What success looks like: ~1 interested per 400 emails (this client: 1 per 393) and a meeting per ~2,900, because it is the same audience',
     "What we'll test:", '- offer: 2 creators for {COMPANY}', '- solution angle: The campaign breakdown',
-    "List: 2,000 leads = the plan's size (inboxes UNKNOWN)",
+    "List: 28,700 leads = what this market has (~31,854 companies x 0.9 leads each); the client's sending inboxes could not be read, so the market is the goal",
   ]);
   assert.doesNotMatch(a.issue, /^(?:Move|Who|Proof|List goal|Angle [AB]|Signals checked):/m, 'no filter-dump labels on the card');
   assert.doesNotMatch(a.issue + a.checked, /÷|Yield:|leads\/company|Structure:|Dream outcome|Your brief|Client results|Where we're going|inboxes can/, 'brief echo, results, SOP reasoning: details only');
@@ -413,7 +413,8 @@ test('cards-refresh: dry run changes nothing; --yes rewrites Issue / Checked / D
   assert.ok(l1.includes('Offer: Two hand-picked creators, free shortlist. Proof: 2.39M views from ten creators'), l1.find((l) => l.startsWith('Offer')));
   assert.ok(l1.includes('Market: ~31,854 companies'));
   assert.ok(l1.includes('What success looks like: ~1 interested per 400 emails, a meeting per ~2,900'));
-  assert.ok(l1.includes("List: 2,000 leads = the plan's size (inboxes UNKNOWN)"));
+  // No inboxes on record for this client and no goal_why: the market estimate, said plainly; never the plan's own 2,000 (Alex 2026-12-02).
+  assert.ok(l1.includes("List: 28,700 leads = what this market has (~31,854 companies x 0.9 leads each); the client's sending inboxes could not be read, so the market is the goal"));
   assert.match(String(d1[DF.details]), /Signals checked: Meta pixel: found on 61% of the matching market/);
   assert.match(String(d1[DF.details]), /Offer: Two hand-picked creators, free shortlist \(client onboarding: Cold Traffic Offer\)/);
   assert.equal((await db.query('SELECT plan FROM campaign_plans WHERE id=1')).rows[0].plan.who_plain, 'heads of UA at app studios that already buy installs; the CFO is the blocker', 'kept on the plan: no card is posted twice');
@@ -421,8 +422,12 @@ test('cards-refresh: dry run changes nothing; --yes rewrites Issue / Checked / D
   assert.match(String(d1[DF.details]), /Lead List recLL1Refresh0000, Campaign recCampRefresh001\. Plan 1\.$/);
   const l2 = String(d2[DF.issue]).split('\n');
   assert.match(l2[0], /^Atlas's take: It should work because/, 'every open approval 2 card has a take');
-  assert.deepEqual(l2.slice(1, 6), ['Market: ~31,854 matching companies (Check TAM)', ...FUNNEL]);
-  assert.equal(l2[6], "Goal 2,000 = the plan's size (inboxes UNKNOWN)", 'the old 7,000 inbox goal is judged against today\'s rules');
+  // The plan-11 case (Alex 2026-12-02): an old plan with no sizing and no inboxes on record is judged against the market
+  // estimate (TAM x the list's measured yield), the same number on every line; never the plan's own number.
+  assert.deepEqual(l2.slice(1, 6), ['Market: ~31,854 matching companies (Check TAM)', ...FUNNEL.slice(0, 3), `Final leads: 545 (106 direct · 439 generic) · goal 6,854 (what the market has) · 0.22 per company · Low · Sheet: ${SHEET}`]);
+  assert.equal(l2[6], "Goal 6,854 = what this market has (~31,854 companies x 0.22 leads each); the client's sending inboxes could not be read, so the market is the goal", 'the old 7,000 inbox goal is judged against today\'s rules');
+  assert.match(l2[7], /^⚠️ Short of goal by 6,309\. 2,533 of ~31,854 matching companies pulled; more can be pulled\.$/);
+  assert.equal((await db.query('SELECT ladder FROM campaign_plans WHERE id=2')).rows[0].ladder.goalLeads, 6854, 'cards-refresh --yes: the ladder takes the card\'s goal');
   assert.equal(d2[DF.checked], copyBlocks(COPY, ['offer', 'solution angle']));
   assert.match(String(d2[DF.details]), /Plan 2, copy round 1\.$/);
   assert.equal(d2[DF.agent], 'Atlas', 'campaign cards come from Atlas (org chart, 2026-11-30)');

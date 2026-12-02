@@ -28,7 +28,7 @@ export interface CampaignFieldsP {
   };
   saved: { processing: string; message: string; error: string; request: string; bisonAction: string; spintax: boolean };
   lists: { id: string; name: string; stage: string; qa: string }[]; listId: string; accounts: string[];
-  topup: { list: { id: string; name: string; stage: string; qa: string; leads: number } | null; ruleMet: boolean; interestedRate: number | null; status: string; added: number; skipped: number; failed: number; lastRun: string; message: string };
+  topup: { list: { id: string; name: string; stage: string; qa: string; leads: number } | null; ruleMet: boolean; /** The high reply rate reading (Alex 2026-12-02); '' when not high. */ note?: string; interestedRate: number | null; status: string; added: number; skipped: number; failed: number; lastRun: string; message: string };
   pivots: { vertical: boolean; offer: boolean } | null;
   analytics: { rows: { step: number; variant: string; subject: string; sent: number; replies: number; interested: number; bounces: number; replyRate: number; interestedRate: number; bounceRate: number; sample: string }[]; leader: string; /** Round 9: Atlas's one-line read with the sample size. */ read?: string };
   /** Round 9: the inbox cap (campaign/rules.ts inboxTarget); null = the list's leads are not known. */
@@ -626,6 +626,7 @@ function TopUpList({ d, doPath, onDone }: { d: CampaignFieldsP; doPath: string; 
       <h3 className="text-[15px] font-semibold text-fg">Top-up lead list</h3>
       <p className="mt-1 text-sm text-muted">Copies this campaign's targeting into a new list and excludes the contacts already in its lists. Build it in Lead lists, then press Top up (the engine button checks the top-up rule again).</p>
       {t.list && <div className="mt-2 text-sm text-fg-2">Linked: <button onClick={() => go(`campaigns/list/${t.list!.id}`)} className="font-semibold text-accent-ink hover:underline max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">{t.list.name}</button> · {t.list.stage || 'no stage'}{t.list.qa ? ` · QA ${t.list.qa}` : ''} · {num(t.list.leads)} leads</div>}
+      {t.note && <div className="mt-1 text-sm text-fg-2">{t.note}{t.ruleMet ? ': meets the top-up rule (judged by emails per interested reply).' : '.'}</div>}
       {t.status && <div className="mt-1 text-sm text-fg-2">Last top-up: {t.status} · {num(t.added)} added · {num(t.skipped)} skipped · {num(t.failed)} failed{t.lastRun ? ` · ${slashTime(t.lastRun)}` : ''}{t.message ? ` · ${t.message}` : ''}</div>}
       <div className="mt-3">
         <DoButton label="Top up · Create lead list" tone="primary" path={doPath} body={{ action: 'create-topup' }} disabled={!d.canAct} why="Only the owner can press this." onDone={onDone}

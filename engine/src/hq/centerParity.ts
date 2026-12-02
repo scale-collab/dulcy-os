@@ -26,7 +26,8 @@ import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
-import { CAMPAIGNS_T, LEAD_LISTS_T, WORKSPACES_T, cachedCampaigns, clientIndex, _resetCampaignsCache } from './campaigns.js';
+import { CAMPAIGNS_T, LEAD_LISTS_T, WORKSPACES_T, agencyPerfOf, cachedCampaigns, clientIndex, _resetCampaignsCache } from './campaigns.js';
+import { readInterest } from '../campaign/perfText.js';
 import { CX, LX, campaignLocked, campaignState, isRec, listLocked, listState } from './centerActions.js';
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { CC } from '../agents/scribe.js';
@@ -59,7 +60,21 @@ export const CF = {
   startDate: 'fldZGNVkmKEzcq4yj', endDate: 'fldaFRUpSPJB3IV8t', companyFeedback: 'fldvHy50OLfkmtdwp', geographyFeedback: 'fldy9BjxRZuyh6WLO', industryFeedback: 'fldZYgj2wmOH7CJKE', titleFeedback: 'fldAAxGIIe6E7g26Y',
   topUpAdded: 'fldj24jsClYDgjNyG', topUpSkipped: 'fldBz14RRsy2PDUhp', topUpFailed: 'fldEosJWzT7I73inC', topUpLastRun: 'fldFfVuUx0ZMCaJXX', replies: 'fldqSxElCOm0QN4kh', interested: 'fldSRXRCC0x2AhX9h',
   startedAt: 'fldqKPdzUqppbItvX', completedAt: 'fldzjGuki2WoS1LBY',
+  /** Emails Sent (for emails per interested reply in the top-up rule, Alex 2026-12-02). */
+  sent: 'fldDmaS8NZF3j0ZBY',
 } as const;
+
+/**
+ * HQ's top-up rule (Alex: interested 15%+ of replies). Alex 2026-12-02: never on interested % alone when the reply rate is
+ * high: above 6% replies, a campaign under 15% whose emails per interested reply is at or better than the agency's passes,
+ * and `note` says why ("Reply rate 9.5% (high), so 9% of replies interested is still 1 interested per 380 emails (agency:
+ * 1 per 588)"). Pure.
+ */
+export function topUpRule(c: { sent: number; replies: number; interested: number }, agencyPerInterested?: number): { ruleMet: boolean; note: string } {
+  const r = readInterest(c, agencyPerInterested);
+  const met = c.replies > 0 && c.interested / c.replies >= 0.15;
+  return { ruleMet: met || r.okByEmails, note: r.underTarget && r.high ? r.text : '' };
+}
 const APPROACHES = ['Offer Validation', 'Case Study', 'Risk Reversal', 'Lead Magnet', 'Direct Offer', 'Loom Video', 'Market Research', 'Education-Based', 'Likihood', 'Custom (Alexander Only)'];
 const one = (...names: string[]) => names.map((x) => CAMPAIGN_FIELDS[x]).find(Boolean) ?? '';
 /** The screen's sequenceVersionFields(): the sequence subject / body of one step and version, by its name order. */
@@ -323,7 +338,7 @@ export async function campaignFieldsView(at: HqAirtable, db: Db, id: string, can
     saved: { processing: s(f[CX.processing]), message: s(f[CF.message]).slice(0, 1500), error: s(f[CF.error]).slice(0, 1500), request: s(f[CF.automationRequest]).slice(0, 600), bisonAction: s(f[CF.bisonAction]), spintax: f[CF.createSpintax] === true },
     lists, listId: ids(f[CX.lists])[0] ?? '', accounts: ids(f[CX.accounts]),
     topup: { list: top ? { id: top.id, name: s(top.fields[LX.name]) || 'Top-up list', stage: s(top.fields[LX.stage]), qa: s(top.fields[LX.qa]), leads: n(top.fields[LX.finalDirect]) + n(top.fields[LX.finalGeneric]) } : null,
-      ruleMet: replies > 0 && interested / replies >= 0.15, interestedRate: replies ? Math.round((interested / replies) * 1000) / 10 : null,
+      ...topUpRule({ sent: n(f[CF.sent]), replies, interested }, agencyPerfOf(src).perInterested), interestedRate: replies ? Math.round((interested / replies) * 1000) / 10 : null,
       status: s(f[CX.topupStatus]), added: n(f[CF.topUpAdded]), skipped: n(f[CF.topUpSkipped]), failed: n(f[CF.topUpFailed]), lastRun: s(f[CF.topUpLastRun]), message: s(f[CX.topupMessage]).slice(0, 600) },
     pivots: clientRec ? { vertical: s(clientRec.fields[PIVOT.vertical]) !== 'Disabled', offer: s(clientRec.fields[PIVOT.offer]) !== 'Disabled' } : null,
     analytics: variantRows(seq, id), cap,
@@ -568,7 +583,8 @@ export async function campaignDo(at: HqAirtable, db: Db, cfg: Config, id: string
 async function createTopUp(at: HqAirtable, db: Db, rec: AirtableRecord, body: any, actor: string, now: Date): Promise<ParityResult> {
   const f = rec.fields; const id = rec.id;
   const replies = n(f[CF.replies]); const interested = n(f[CF.interested]);
-  const ruleMet = replies > 0 && interested / replies >= 0.15;
+  const agency = await cachedCampaigns(at, db).then((src) => agencyPerfOf(src).perInterested).catch(() => undefined);
+  const { ruleMet } = topUpRule({ sent: n(f[CF.sent]), replies, interested }, agency);
   if (!ruleMet && body?.acknowledged !== true) return refuse(400, 'Tick the KPI exception before starting this top-up (interested is under 15% of replies).');
   const READ = [...new Set([LX.name, LX.client, LX.sheetLink, LX.finalDirect, LX.finalGeneric, LL.topUpScope, ...TOP_UP_COPY_FIELDS])];
   const mainIds = ids(f[CX.lists]); const attachedIds = [...new Set([...mainIds, ...ids(f[CX.topupList])])];

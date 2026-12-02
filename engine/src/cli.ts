@@ -11,7 +11,8 @@
 //   cards-refresh [--yes] [--no-site] [--rethesis]  (--rethesis: rewrite the thesis of open plan cards that already have one)
 //       Rebuild the text of every OPEN approval 1 / approval 2 Decision card (Issue, Checked, Details, and Agent Scribe →
 //       Atlas; never Status or the decided fields) from its plan and Lead List. Without --yes: dry run, prints what would
-//       change. --no-site: no client website read when a card searches for proof.
+//       change. --no-site: no client website read when a card searches for proof. Approval 2's goal is recomputed
+//       (2026-12-02): an older plan with no inboxes saved reads them live; with --yes the plan's ladder takes that goal.
 //   campaign < build.json
 //       Queue a campaign build from a JSON file on stdin: {"recordId": "rec...", ...input}.
 //       Use:  docker compose exec -T engine node dist/src/cli.js campaign < build.json

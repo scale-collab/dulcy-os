@@ -128,6 +128,8 @@ export interface SendCapacity {
   perDay: number;
   /** Emails in the sequence (3 until the copy is written). */
   steps: number;
+  /** Where the inboxes were read: "email accounts" (the client records) or "EmailBison sender inboxes". */
+  source?: string;
 }
 export const TWO_WEEK_DAYS = 14;
 /** Leads per campaign so the list lasts 2 weeks: inboxes x per day x 14 / steps / campaigns (up to the next 100); null = unknown. Pure. */
@@ -166,7 +168,7 @@ export interface LadderGoal {
   label: string;
   /** A top up (lookalikes of an audience that already worked): approval 1 covers the market, no 4,000-company card. */
   proven?: boolean;
-  /** two_week = the 2-week math; market = what the market has (smaller); plan = the plan's own size; max = lead-maxing. */
+  /** two_week = the 2-week math; market = what the market has (smaller, or the inboxes are UNKNOWN); plan = a timing campaign's own size or the 2,000 last resort; max = lead-maxing. */
   source?: 'two_week' | 'market' | 'plan' | 'max';
 }
 
@@ -199,18 +201,32 @@ export function ladderGoal(plan: { move?: Move | string; lead_goal?: number; goa
   if (timing && asked >= MIN_TARGETED) return { type: 'test', leads: asked, capacity: null, why: `a timing campaign (${timing}): small on purpose`, label: goalLabel('test', asked), source: 'plan', ...proven };
   const why = String(plan.goal_why ?? '').trim();
   const prior = marketPrior(m.text ?? planAudienceText(plan));
-  const market = m.tam && m.tam > 0 && m.yield && m.yield > 0 ? { leads: up100(m.tam * m.yield), note: `~${fmt(m.tam)} companies x ${y1(m.yield)} leads each` }
-    : why && asked >= MIN_TARGETED ? { leads: asked, note: why }
-      : prior ? { leads: prior.high, note: priorText(prior) } : null;
+  // What the market has: Check TAM's count x the (measured) yield; else the plan's own number ONLY with its reason
+  // (goal_why: a small or very targeted market); else Alex's industry guide. The planner's lead_goal without a goal_why is
+  // never used (Alex 2026-12-02, RULES.md: "a list goal never comes from a guessed number"; MJJ's card said "goal 10,000
+  // = the plan's size (inboxes UNKNOWN)" against a market of ~4,043).
+  const measured = m.tam && m.tam > 0 && m.yield && m.yield > 0 ? { leads: up100(m.tam * m.yield), note: `~${fmt(m.tam)} companies x ${y1(m.yield)} leads each` } : null;
+  const targeted = why && asked >= MIN_TARGETED ? { leads: asked, note: why } : null;
+  // The smallest real estimate is the market: a targeted list with its reason is smaller than the filters' count on purpose.
+  const smallest = <X extends { leads: number }>(xs: (X | null)[]) => xs.filter((x): x is X => !!x).sort((a, b) => a.leads - b.leads)[0] ?? null;
+  const market = smallest([measured, targeted]) ?? (prior ? { leads: prior.high, note: priorText(prior) } : null);
   const c = plan.sizing;
-  const across = c ? `across ${c.campaigns} campaign${c.campaigns === 1 ? '' : 's'}` : '';
+  // The math in plain numbers (Alex 2026-12-02: "just do the math"): inboxes x daily sends x 14 days ÷ steps.
+  const across = c ? `across ${c.campaigns} campaign${c.campaigns === 1 ? '' : 's'} (${fmt(c.inboxes)} inboxes x ${c.perDay}/day x ${TWO_WEEK_DAYS} days ÷ ${Math.max(1, c.steps || 3)} steps)` : '';
   const newOffer = leadMax ? ' (new offer: not maxed)' : '';
-  // The ideal (2 weeks of sending); unknown inboxes = the plan's own number, else 2,000, said so. The market caps it.
+  // The ideal (2 weeks of sending). Inboxes UNKNOWN = the market estimate (TAM x yield, or the plan's targeted size with
+  // its reason); only when neither is known, 2,000, said so. The market caps it (the industry guide never sets a bigger goal).
+  const known = smallest([measured, targeted]);
   const base = two !== null ? { leads: two, src: 'two_week' as const, why: `enough for 2 weeks ${across}` }
-    : asked >= MIN_TARGETED && !why ? { leads: asked, src: 'plan' as const, why: 'the plan\'s size (inboxes UNKNOWN)' }
+    : known === targeted && targeted ? { leads: targeted.leads, src: 'plan' as const, why: `the plan's targeted size (${targeted.note}); the client's sending inboxes could not be read` }
+      : known ? { leads: known.leads, src: 'market' as const, why: `what this market has (${known.note}); the client's sending inboxes could not be read, so the market is the goal` }
       : { leads: MIN_LEADS, src: 'plan' as const, why: `inboxes UNKNOWN, ${fmt(MIN_LEADS)} until they are read` };
   let leads = base.leads; let src: LadderGoal['source'] = base.src; let w = base.why;
-  if (market && market.leads < base.leads) { leads = market.leads; src = 'market'; w = `what this market has (${market.note})`; }
+  const less = two !== null ? `, less than 2 weeks of sending (${fmt(two)})` : '';
+  if (market && market.leads < base.leads) {
+    leads = market.leads;
+    if (market === targeted) { src = 'plan'; w = `the plan's targeted size (${market.note})${less}`; } else { src = 'market'; w = `what this market has (${market.note})${less}`; }
+  }
   w += newOffer;
   return { type: 'test', leads, capacity: null, why: w.replace(/\s+/g, ' ').trim(), label: goalLabel('test', leads), source: src, ...proven };
 }

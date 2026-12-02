@@ -407,7 +407,7 @@ test('senders: an inbox missing from the EmailBison workspace stops before anyth
 // ---------------------------------------------------------------- top-up
 
 test('top-up from Airtable: KPI math from the record, the list sheet and Final tab, then results written back', { skip }, async () => {
-  assert.deepEqual(kpisFrom(camp()), { replyRate: 3, interestedRate: 20, bounceRate: 1.2, progress: 70, counts: { sent: 1000, replies: 30, interested: 6, bounced: 12 } });
+  assert.deepEqual(kpisFrom(camp()), { replyRate: 3, interestedRate: 20, bounceRate: 1.2, emailsPerInterested: 167, progress: 70, counts: { sent: 1000, replies: 30, interested: 6, bounced: 12 } });
   bison.campaigns[0].status = 'active';
   const [j] = await pressAndRun('Top Up Campaign');
   assert.equal(j.job.input.campaignId, 501);
