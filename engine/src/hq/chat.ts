@@ -33,6 +33,7 @@ import { markThreadRead, unreadByThread } from './agentMessages.js';
 // Look up anything (Alex 2026-11-30: "it's supposed to be a smart system that has access to all the data it needs").
 import { AIRTABLE_LOOKUP_TOOL, airtableLookup } from './chatLookup.js';
 import { AIRTABLE_QUERY_TOOL, airtableQuery } from './chatQuery.js';
+import { SLACK_READ_TOOL, slackRead } from './chatSlackRead.js';
 import { linkCard } from './cardChat.js';
 import { PROPOSE_CHANGE_TOOL as PROPOSE_CHANGE_DEF } from '../agents/runChange.js';
 import { BISON_TOOLS, bisonCampaign, bisonFind, bisonGet, bisonWorkspace } from './chatBison.js';
@@ -59,7 +60,10 @@ export interface SavedMessage { id: number; threadId: number; role: 'user' | 'as
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const RESULT_CAP = 12_000;
-const MAX_ASKS = 2;
+/** Asks per answer (Alex 2026-12-02: coworkers talk; audit: 2 was too few). */
+const MAX_ASKS = 4;
+/** How deep a chain of asks may go: Alex → agent → agent → agent (an asked agent may ask once more). */
+const MAX_ASK_DEPTH = 2;
 const HISTORY = 20;
 /** Files of the last this-many questions in a chat go to the agent again (within the per-turn bounds). */
 const FILE_TURNS = 3;
@@ -98,7 +102,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     '- Only Alex\'s own tap on Approve approves a Decision card. You never approve, reject or change a card, and never say one is approved unless he tapped it.',
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     agent !== 'Ada' && !asked ? '- When part of the request is another agent\'s area (Riley: n8n / Make / Airtable automations; Atlas: campaigns and client accounts; Echo: replies; Ledger: money; Cole: sales; Scout: lists; Scribe: copy; Sienna: content; Ada: anything across the team), ask them with ask_agent (at most 2 per answer) and give the owner one short answer saying who answered. Like coworkers: never tell the owner to go ask someone you can ask yourself. They do not see attached files: put what matters in your question.' : '',
-    '- You have full read access to Dulcy\'s systems and ALL their history (Alex 2026-12-02: "agents work like employees"). Answer from the data, never "I don\'t know" or "we would need to run a test" before you have looked: use airtable_query to count / sum / compare over every row (any date range), airtable_lookup to read rows, emailbison_get for anything in EmailBison (campaign copy: /api/campaigns/{id}/sequence-steps), close_lookup for sales. When no field labels what was asked, work it out from the data and say how: e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable ({KEYWORD}, {HERO_PRODUCT}, any {VAR} other than {FIRST_NAME}/{COMPANY}) vs not, comparing their replies and interested per email sent. Give the numbers, how you split them, and how sure you are.',
+    '- You have full read access to Dulcy\'s systems and ALL their history (Alex 2026-12-02: "agents work like employees"). Answer from the data, never "I don\'t know" or "we would need to run a test" before you have looked: use airtable_query to count / sum / compare over every row (any date range), airtable_lookup to read rows, emailbison_get for anything in EmailBison (campaign copy: /api/campaigns/{id}/sequence-steps), slack_read for what clients said in Slack, close_lookup for sales. When no field labels what was asked, work it out from the data and say how: e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable ({KEYWORD}, {HERO_PRODUCT}, any {VAR} other than {FIRST_NAME}/{COMPANY}) vs not, comparing their replies and interested per email sent. Give the numbers, how you split them, and how sure you are.',
     !asked ? '- To CHANGE anything (create / update / delete an Airtable record, any EmailBison write such as resume, pause or add leads, or start an engine job such as verifying a list), use propose_change with the exact steps: it makes ONE card that runs on Alex\'s ✅. Never say you cannot do something your systems can do; never ask Alex to click through it himself; never leave an approved card with nothing to run.' : '',
     !asked ? '- Say exactly what happened. Never write "sent", "asked", "done" or "moved" unless a tool you called in this answer did it and said so. A note written on a record is "I left a note on …", not "I sent it". If nothing you have can do it, say "I can\'t do X" and who or what can.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
@@ -116,6 +120,7 @@ const TOOLS: Tool[] = [
   { name: 'agent_reports', description: 'Recent agent reports saved in HQ (brief, client health, call reviews, ...): title, summary, date.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, additionalProperties: false } },
   AIRTABLE_LOOKUP_TOOL as unknown as Tool,
   AIRTABLE_QUERY_TOOL as unknown as Tool,
+  SLACK_READ_TOOL as unknown as Tool,
   ...(BISON_TOOLS as unknown as Tool[]),
 ];
 const PROPOSE_CHANGE_TOOL = PROPOSE_CHANGE_DEF as unknown as Tool;
@@ -127,7 +132,7 @@ const needAt = (at?: HqAirtable): HqAirtable => { if (!at) throw new Error('The 
 
 interface ToolOut { source: string; data: unknown; note: string; threadId?: number; card?: string }
 
-interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[]; asked?: boolean; phone?: boolean }
+interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[]; asked?: boolean; phone?: boolean; depth?: number }
 
 async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): Promise<ToolOut> {
   const { db, user } = deps;
@@ -221,6 +226,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     case 'airtable_lookup': return airtableLookup(needAt(deps.at), deps.cfg.knowledgeDir, { owner: canSeeMoney(user) }, input ?? {});
     case 'airtable_query': return airtableQuery(needAt(deps.at) as any, deps.cfg.knowledgeDir, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
     case 'emailbison_get': return bisonGet(needAt(deps.at), deps.cfg, input ?? {});
+    case 'slack_read': return slackRead(deps.cfg, deps.at, input ?? {});
     case 'propose_change': {
       // Any change in any connected system, as ONE card Alex approves (Alex 2026-12-02: "as long as I approve it, it can do it").
       if (ctx.phone) throw new Error('changes are proposed in chat, not on a phone call');
@@ -279,7 +285,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     case 'start_plan': return runStartPlan({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent }, input);
     case 'start_list': return runStartList({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent, threadId: ctx.threadId, by: user.name }, input);
     case 'ask_agent': {
-      if (ctx.asked) throw new Error('an agent that was asked cannot ask another agent');
+      if ((ctx.depth ?? 0) >= MAX_ASK_DEPTH) throw new Error('this chain of asks is deep enough: answer with what you have');
       if (ctx.asks >= MAX_ASKS) throw new Error(`at most ${MAX_ASKS} questions to other agents per answer`);
       const target = agentArg;
       if (!target || target === ctx.agent) throw new Error('unknown agent (ask another agent, not yourself)');
@@ -287,7 +293,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       const q = String(input?.question ?? '').trim().slice(0, 2000);
       if (!q) throw new Error('no question');
       ctx.asks++;
-      const sub = await chatTurn(deps, { agent: target, message: q, askedBy: ctx.agent, parentId: ctx.threadId });
+      const sub = await chatTurn(deps, { agent: target, message: q, askedBy: ctx.agent, parentId: ctx.threadId, depth: (ctx.depth ?? 0) + 1 });
       return { source: `${target} (asked by ${ctx.agent})`, data: { answer: sub.reply.text, sources: sub.reply.sources }, note: `asked ${target}`, threadId: sub.threadId };
     }
   }
@@ -368,7 +374,7 @@ export function defaultModel(cfg: Config): ChatModel {
  * Same chat, same tools, same rules; only the answer is shorter and plain.
  */
 export interface TurnInput {
-  agent: AgentName; message: string; threadId?: number; askedBy?: string; parentId?: number; voice?: boolean;
+  agent: AgentName; message: string; threadId?: number; askedBy?: string; parentId?: number; voice?: boolean; depth?: number;
   /** Uploads already checked by claimable() (owner only). */
   files?: number[];
   /**
@@ -474,11 +480,11 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
-  const tools = phone ? [...TOOLS] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(!asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
+  const tools = phone ? [...TOOLS] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...((t.depth ?? 0) < MAX_ASK_DEPTH && !phone ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
-  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked, phone };
+  const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked, phone, depth: t.depth ?? 0 };
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];

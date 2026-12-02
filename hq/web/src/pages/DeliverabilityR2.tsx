@@ -227,7 +227,7 @@ function BuyForm({ clients, client, onCancel, onDone }: { clients: { key: string
           <input type="number" inputMode="numeric" min={1} max={100} value={n} onChange={(e) => setN(e.target.value)} aria-label="Domains"
             className="tabular min-h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" /></label>
         <Select label="Inbox provider" value={provider} onChange={setProvider} options={[{ value: 'Google', label: 'Google inboxes' }, { value: 'Microsoft', label: 'Microsoft inboxes' }]} />
-        <Select label="Domain ending" value={tld} onChange={setTld} options={['.com', '.co', '.net', '.info'].map((t) => ({ value: t, label: t }))} />
+        <Select label="Domain ending" value={tld} onChange={setTld} options={['.com', '.co', '.net'].map((t) => ({ value: t, label: t }))} />
       </div>
       <p className="mt-2 text-sm text-fg-2"><span className="tabular font-semibold">{valid ? count : '–'}</span> domains = <span className="tabular font-semibold">{valid ? count * 2 : '–'}</span> inboxes{valid ? ` · about ${usd(count * 2 * 2.5)}/month for the inboxes` : ''}. Names, sender and password come from the client's onboarding (n8n).</p>
       <label className="mt-2 flex min-h-10 items-start gap-2 text-sm text-fg">

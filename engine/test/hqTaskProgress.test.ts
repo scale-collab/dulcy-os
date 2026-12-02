@@ -226,12 +226,30 @@ test('Every visible task change tells the open pages: in process and through Pos
 test('Campaign plan task: the pipeline state becomes Atlas\'s real step', { skip }, async () => {
   await db.query(`INSERT INTO campaign_plans (id, ws_rec, client, trigger_key, state, created_at, updated_at) VALUES (1, 'recW0000000000001', 'GMG', 'manual:1', 'verify', now(), now())`);
   await syncPlanTasks(db);
-  let [t] = await listAgentTasks(db);
+  const atlas = async () => (await listAgentTasks(db)).find((x: any) => x.agent === 'Atlas')!;
+  let t = await atlas();
   assert.equal(t.progress.text, 'Step 9 of 17 · 53% · Verifying emails');
   await db.query(`UPDATE campaign_plans SET state='stuck', plan_error='x' WHERE id=1`);
   await syncPlanTasks(db);
-  [t] = await listAgentTasks(db);
+  t = await atlas();
   assert.deepEqual([t.status, t.step], ['waiting_alex', 9], 'stuck keeps where it was');
+});
+
+test('Atlas manages; Scout and Scribe show their own parts of the campaign (Alex 2026-12-02)', { skip }, async () => {
+  await db.query(`INSERT INTO campaign_plans (id, ws_rec, client, trigger_key, state, copy_state, created_at, updated_at) VALUES (2, 'recW0000000000002', 'Human Marketing', 'manual:2', 'contacts', 'queued', now(), now())`);
+  await syncPlanTasks(db);
+  const by = async (agent: string) => (await listAgentTasks(db)).find((x: any) => x.agent === agent && /Human/.test(x.title));
+  const scout = await by('Scout'); const scribe = await by('Scribe');
+  assert.equal(scout?.title, "Building Human Marketing's list");
+  assert.match(scout!.progress.text, /Finding the decision makers/);
+  assert.equal(scribe?.title, "Writing Human Marketing's copy");
+  assert.equal(scribe?.status, 'in_progress');
+  assert.ok(await by('Atlas'), 'Atlas still has the campaign task');
+  // The copy is written and the list is done: both close.
+  await db.query(`UPDATE campaign_plans SET state='approval2', copy_state='ready' WHERE id=2`);
+  await syncPlanTasks(db);
+  assert.equal((await db.query(`SELECT status FROM hq_agent_tasks WHERE source_key='plan:2:scout'`)).rows[0].status, 'done');
+  assert.equal((await db.query(`SELECT status FROM hq_agent_tasks WHERE source_key='plan:2:scribe'`)).rows[0].status, 'done');
 });
 
 // ---------- signed task-update links ----------

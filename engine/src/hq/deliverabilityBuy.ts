@@ -22,7 +22,8 @@ import { DPR, PURCHASES, _resetDelivCache, md, nyDate } from './deliverability.j
 import { shortClient } from '../agents/ada.js';
 
 export const BUY_PROVIDERS = ['Google', 'Microsoft'] as const;
-export const BUY_TLDS = ['.com', '.co', '.net', '.info'] as const;
+/** No .info (RULES 2026-11-17: never buy new .info sender domains; audit 2026-12-02). */
+export const BUY_TLDS = ['.com', '.co', '.net'] as const;
 export const BUY_LIMITS = { minDomains: 1, maxDomains: 100, inboxesPerDomain: 2 } as const;
 const REC = /^rec[A-Za-z0-9]{14}$/;
 

@@ -294,6 +294,12 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-02 (Scout and Scribe show their parts; Slack reads; deeper asks; audit fixes):**
+  - **Atlas manages, the specialists show their work:** every campaign plan keeps Atlas's task ("New campaign for <client>", all steps). While the list steps run, Scout has "Building <client>'s list" (its own step x of 13); while the copy is written, Scribe has "Writing <client>'s copy" (round N). Both close when their part is done. List-only plans show under Scout too.
+  - **Slack for every agent:** `slack_read` reads a client's shared channel by client name (or any channel id the bot is in), up to 365 days back, with names, or one thread in full. Read-only.
+  - **Agents ask each other more:** up to 4 asks per answer, and an asked agent may ask one more (Alex → agent → agent → agent), never deeper.
+  - **Any non-client list → Dulcy Free Campaigns** whoever makes the card (not only start_list).
+  - **No .info** in the domain buy form (RULES 2026-11-17).
 - **2026-12-02 (Full access, one approval gate: Run Change cards):** Alex: "agents work like real employees with full access, and my approval is the only gate."
   - **Read everything, all history, every agent:** `airtable_query` goes through every matching row of any table (up to 100,000) and returns counts, sums and averages grouped by up to 2 fields, with any condition (equals, contains, regular expression, empty, greater/less, dates after/before or N days ago). `emailbison_get` reads ANY EmailBison API path in a client's workspace (campaign copy, leads, replies, senders), secrets removed. Engine and Close look-ups are open to every agent (engine_sql stays owner-only). Activity look-back 365 days; more job and report rows.
   - **Answer from the data:** agents are told to work answers out from the data before saying "I don't know" or "run a test" (e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable vs not, compared on replies and interested per email sent).
