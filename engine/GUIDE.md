@@ -294,6 +294,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-02 (Google Chat for The Marketing Cartel):** agents read the Cartel's "Dulcy Outbound" space (`googlechat_read`, owner chats, up to 365 days) and post there through a Run Change card with a `googlechat` step (posts as Alex on his ✅). It uses Alex's Google connection: the Chat permission is added to it, so **reconnect Google once** in HQ (Notifications & settings → Connect Gmail), and the **Google Chat API** must be turned on in HQ's Google Cloud project (with a Chat app name set under Google Chat API → Configuration).
 - **2026-12-02 (Scout and Scribe show their parts; Slack reads; deeper asks; audit fixes):**
   - **Atlas manages, the specialists show their work:** every campaign plan keeps Atlas's task ("New campaign for <client>", all steps). While the list steps run, Scout has "Building <client>'s list" (its own step x of 13); while the copy is written, Scribe has "Writing <client>'s copy" (round N). Both close when their part is done. List-only plans show under Scout too.
   - **Slack for every agent:** `slack_read` reads a client's shared channel by client name (or any channel id the bot is in), up to 365 days back, with names, or one thread in full. Read-only.

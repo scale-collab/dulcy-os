@@ -139,3 +139,32 @@ test('every agent gets the full-access tools; propose_change makes ONE Run Chang
   assert.equal(r.reply.tools[0].name, 'propose_change');
   void DECISIONS;
 });
+
+// 2026-12-02 (Alex): agents post in The Marketing Cartel's Google Chat ("Dulcy Outbound") like a client Slack channel,
+// as Alex, only from an approved Run Change card. Fake Google endpoints only.
+test('Google Chat: a googlechat step reads the space by client name and posts as Alex on the card', { skip }, async () => {
+  const { sealSecret } = await import('../src/instant/secrets.js');
+  const { _setGmailFetch } = await import('../src/hq/gmail.js');
+  const { _setGoogleChatFetch, googleChatRead } = await import('../src/hq/googleChat.js');
+  const cfg = { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url!, HQ_GOOGLE_CLIENT_ID: 'cid', HQ_GOOGLE_CLIENT_SECRET: 'csecret' } as NodeJS.ProcessEnv), liveStages: ['agent.run_change'], dryRun: false };
+  await db.query(`DELETE FROM hq_gmail`);
+  await db.query(`INSERT INTO hq_gmail (id, email, sealed_token, scopes, connected_by) VALUES (1,'alex@example.test',$1,'x','Alex')`, [sealSecret(cfg.engineSecret, 'gmail', 'refresh-xyz')]);
+  _setGmailFetch((async () => new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 })) as any);
+  const posts: any[] = [];
+  _setGoogleChatFetch((async (u: string, init: any) => {
+    if (u.includes('/spaces?')) return new Response(JSON.stringify({ spaces: [{ name: 'spaces/AAA', displayName: 'Dulcy Outbound' }, { name: 'spaces/BBB', displayName: 'Family' }] }), { status: 200 });
+    if (init?.method === 'POST') { posts.push({ u, body: JSON.parse(init.body) }); return new Response(JSON.stringify({ name: 'spaces/AAA/messages/m1' }), { status: 200 }); }
+    return new Response(JSON.stringify({ messages: [{ createTime: '2026-12-02T15:00:00Z', sender: { displayName: 'Dan' }, text: 'When does the new campaign start?' }] }), { status: 200 });
+  }) as any);
+  const r = await googleChatRead(db, cfg as any, { client: 'The Marketing Cartel', days: 30 });
+  assert.equal(r.data.space, 'Dulcy Outbound');
+  assert.equal(r.data.messages[0].text, 'When does the new campaign start?');
+  const steps = await checkSteps([{ system: 'googlechat', space: 'Marketing Cartel', text: 'Starts Monday.' }], deps());
+  assert.equal(stepLine(steps[0], 0), '1. Google Chat (Marketing Cartel), as Alex: "Starts Monday."');
+  const ctx: any = { db, cfg, job: { id: 900010, record_id: 'recDEC0000000000B', input: { steps }, kind: 'agent.run_change', dry_run: false }, dryRun: false, step: async (_k: string, fn: () => Promise<unknown>) => fn() };
+  const done = await runChangeStage(ctx);
+  assert.match(String(done.message), /Done, 1 step/);
+  assert.deepEqual(posts, [{ u: 'https://chat.googleapis.com/v1/spaces/AAA/messages', body: { text: 'Starts Monday.' } }]);
+  _setGmailFetch(undefined); _setGoogleChatFetch(undefined);
+  await db.query(`DELETE FROM hq_gmail`);
+});

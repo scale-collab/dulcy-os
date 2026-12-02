@@ -199,7 +199,7 @@ What worked / what didn't:
 - [2026-11-16] That meeting was logged as a No Show. [Call Feedback]
 
 ## 8. Preferences and rules for this client
-- Communication (Alex 2026-12-02): talk to the Cartel in **Google Chat** ("Dulcy Outbound", in Alex's Google account), NOT Slack. This is an exception: every other client is on Slack. Slack #marketingcartel-dulcy only gets automated notifications. Agents draft messages for Google Chat; they cannot post there. [M1] [M2] [Alex 2026-12-02]
+- Communication (Alex 2026-12-02): talk to the Cartel in **Google Chat** ("Dulcy Outbound", in Alex's Google account), NOT Slack. This is an exception: every other client is on Slack. Slack #marketingcartel-dulcy only gets automated notifications. Agents read it (googlechat_read) and post there through a Run Change card that posts as Alex on his ✅ (Alex 2026-12-02, later: "yes they should post there"); before Alex reconnects Google in HQ with the Chat permission, they draft instead. [M1] [M2] [Alex 2026-12-02]
 - Reply handling and booking: Dulcy books straight onto Wilbur's Calendly. Wilbur's own time should stay minimal. [M3]
 - Alex will notify Wilbur before processing any payment. [M3]
 - Invoices are weekly for qualified calls, plus the monthly tech fee. [AGR] [M3]
