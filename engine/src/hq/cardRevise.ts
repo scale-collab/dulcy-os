@@ -21,6 +21,8 @@
 //                         + routine start as before; the card stays locked until that agent posts its next card for the
 //                         same issue ("Revises: rec…" in Details, or the same title), or edits this one in place.
 //   inplace               Atlas's onboarding package: the re-quote updates the same card; locked until it changes.
+// Every revised card says what changed (Alex 2026-12-02): its Issue starts with "Changed: …" (the reviser's `changed`) and,
+// when a requested change cannot be done, "Can't do: … (why)" (the reviser's `cant`, empty when none).
 // Open cards (list / generic / routine / inplace) unlock after WAIT_MS with "No revision came back — approve, reject or
 // ask again"; a reviser that fails MAX_ATTEMPTS times unlocks too, with the reason. Echo's reply cards are not here.
 import { z } from 'zod';
@@ -32,6 +34,7 @@ import { FIELDS, pendingDecisions, toCard, type DecisionCard, type HqAirtable } 
 import { pileFor } from './agents.js';
 import { planBrief } from './centerActions.js';
 import { DEFAULT_LEADS_PER_COMPANY, LIST_LEADS_DEFAULT, LIST_LEADS_MAX, leadsFromCompanies, leadsGoal } from './listSize.js';
+import { PHONES_KINDS, phonesKind, wantsBusiness, wantsMobile, type PhonesKind } from '../leadlist/phones.js';
 
 export type RevKind = 'plan' | 'copy' | 'email' | 'settings' | 'list' | 'generic' | 'routine' | 'inplace';
 /** The estimate before a kind has any history (Alex: "the bar need not be exact"). */
@@ -175,17 +178,22 @@ export const ListOut = z.object({
   name: z.string().describe('The list name in the campaign format "[CLIENT] ICP, FILTERS - SOURCE" (a prospect\'s company in the brackets), 2 to 200 characters'),
   brief: z.string().describe('Who / what to pull, in Alex\'s words'),
   leads: z.number().int().describe('Final VERIFIED leads wanted (not companies)'),
-  changed: z.string().describe('One short line: what you changed'),
+  phones: z.enum(PHONES_KINDS as [PhonesKind, ...PhonesKind[]]).describe('Phone numbers after the emails: mobile (LeadMagic, each person\'s mobile), business (DiscoGen, the company\'s main line from its own website), both, or none'),
+  changed: z.string().describe('One short line: what you changed, e.g. "+ mobile numbers", "leads 100 → 500"'),
+  cant: z.string().describe('Empty when every requested change was made. Else one short line: what could not be done and why, e.g. "LinkedIn messages (a list card builds the list only)"'),
 });
 export const LIST_SYSTEM = `You revise a "Start List Only" card for Alex (Dulcy). The card asks to build a lead list only (no campaign): companies → owner / decision maker → verified work emails. Alex sent it back with notes. Return the card's fields with his notes applied and everything else kept as it was.
-Rules: sizes are FINAL VERIFIED leads (Alex 2026-12-02): "make it 500" or "500 leads" = leads 500; the engine works out the companies itself, so never put a company count in leads unless Alex says the number is leads. Keep the client unless the notes name another one (a prospect's list stays under Dulcy). Keep the list name unless the notes change who / what is pulled (then adjust it). The brief stays in Alex's words: add or change only what the notes say. Never invent facts.`;
+Rules: sizes are FINAL VERIFIED leads (Alex 2026-12-02): "make it 500" or "500 leads" = leads 500; the engine works out the companies itself, so never put a company count in leads unless Alex says the number is leads. Keep the client unless the notes name another one (a prospect's list stays under Dulcy). Keep the list name unless the notes change who / what is pulled (then adjust it). The brief stays in Alex's words: add or change only what the notes say. Never invent facts.
+Phone numbers (Alex 2026-12-02): keep the card's phones unless the notes change them. "phone numbers", "phones", "mobiles", "cell numbers" with no kind = mobile (each person's mobile, LeadMagic Mobile Finder). "business numbers", "office numbers", "main line", "company phone" = business (the company's main line from its own website, DiscoGen). Both kinds = both. "no phones" / "emails only" = none. Adding one kind to the other = both.
+changed: one short line, e.g. "+ mobile numbers", "+ business numbers", "leads 100 → 500". cant: empty when every change was made; else what could not be done and why, in one line (e.g. a campaign, copy or sending: this card builds a list only).`;
 
 export const CardOut = z.object({
   title: z.string(), issue: z.string(), checked: z.string(), fix: z.string(), details: z.string(),
   changed: z.string().describe('One short line: what you changed'),
+  cant: z.string().describe('Empty when every requested change was made. Else one short line: what approving this card cannot do and why'),
 });
 export const CARD_SYSTEM = `You revise a Decision card for Alex (Dulcy, a cold email growth agency). Alex sent the card back with notes. Rewrite the card's Title, Issue, Checked, Fix (what is proposed) and Details so the card does what his notes ask; keep everything else from the original card.
-Rules: short lines, one fact per line, numbers as digits. Never invent client results, prices, numbers, dates or promises; what you do not know is UNKNOWN. What approving the card RUNS cannot change: it runs the same action with the same input as before. If his notes ask for something approving cannot do, say so plainly in the first line of Fix ("Not possible by approving this card: …") and what to do instead.`;
+Rules: short lines, one fact per line, numbers as digits. Never invent client results, prices, numbers, dates or promises; what you do not know is UNKNOWN. What approving the card RUNS cannot change: it runs the same action with the same input as before. If his notes ask for something approving cannot do, put it in cant (one line: what, and why) and say in Fix what to do instead; cant is empty when every change was made. changed: one short line, what you changed. Do not repeat changed or cant in Issue: the engine puts them on top.`;
 
 /** The card's Action Input as stored (a JSON object), or {}. Pure. */
 export function inputOf(fields: Record<string, unknown>): Record<string, unknown> {
@@ -198,12 +206,14 @@ async function reviseList(d: ReviseDeps, row: RevisionRow, card: DecisionCard, f
   const i = inputOf(fields);
   const oldCompanies = Number(i.companies) || 0;
   const oldLeads = leadsGoal(i.leads) !== null && i.leads !== undefined ? Number(i.leads) : oldCompanies ? leadsFromCompanies(oldCompanies, DEFAULT_LEADS_PER_COMPANY) : LIST_LEADS_DEFAULT;
+  const oldPhones = phonesKind(i.phones);
   const user = [
     'The card as it stands:',
     `Client: ${String(i.clientName ?? card.client)}`,
     `List name: ${String(i.name ?? '')}`,
     `Brief: ${String(i.brief ?? card.issue)}`,
     i.leads !== undefined ? `Leads (final verified): ${oldLeads}` : `Leads (final verified): about ${oldLeads} (this older card asked for ${oldCompanies || 'UNKNOWN'} companies)`,
+    `Phones: ${oldPhones}`,
     '',
     'Alex\'s notes:',
     row.notes,
@@ -223,8 +233,31 @@ async function reviseList(d: ReviseDeps, row: RevisionRow, card: DecisionCard, f
   const client = want.length === 1 ? want[0] : own.find((c) => c.key === i.client) ?? own[0];
   if (!client) throw new Error(`no active client "${oneLine(out.client || i.clientName, 60)}"`);
   const threadId = Number(i.threadId) || null;
-  const { rec } = await createListCard({ db: d.db, cfg: d.cfg, at: d.at, agent: card.agent || 'Atlas', client, name, brief, leads, threadId, revises: { rec: row.decision_rec, notes: row.notes } });
+  const phones = out.phones === undefined ? oldPhones : phonesKind(out.phones);
+  const changed = changedLine(String(out.changed ?? ''), { leads: [oldLeads, leads], phones: [oldPhones, phones], name: [String(i.name ?? ''), name], client: [String(i.clientName ?? card.client), client.name] });
+  const { rec } = await createListCard({ db: d.db, cfg: d.cfg, at: d.at, agent: card.agent || 'Atlas', client, name, brief, leads, phones, threadId,
+    revises: { rec: row.decision_rec, notes: row.notes, changed, cant: String(out.cant ?? '') } });
   return rec;
+}
+
+/**
+ * The "Changed:" line of a revised list card: the reviser's own line, plus what the engine can see changed that the
+ * line does not mention (the phone numbers, the size, the client, the name). Never empty. Pure.
+ */
+export function changedLine(said: string, d: { leads: [number, number]; phones: [PhonesKind, PhonesKind]; name: [string, string]; client: [string, string] }): string {
+  const t = said.replace(/\s+/g, ' ').trim();
+  const has = (re: RegExp) => re.test(t);
+  const add: string[] = [];
+  const [p0, p1] = d.phones;
+  if (p0 !== p1 && !has(/phone|mobile|business|cell|office/i)) {
+    const on = [wantsBusiness(p1) && !wantsBusiness(p0) ? '+ business numbers' : '', wantsMobile(p1) && !wantsMobile(p0) ? '+ mobile numbers' : ''].filter(Boolean);
+    const off = [wantsBusiness(p0) && !wantsBusiness(p1) ? '- business numbers' : '', wantsMobile(p0) && !wantsMobile(p1) ? '- mobile numbers' : ''].filter(Boolean);
+    add.push(...on, ...off);
+  }
+  if (d.leads[0] !== d.leads[1] && !has(/lead|\d/i)) add.push(`leads ${d.leads[0].toLocaleString('en-US')} → ${d.leads[1].toLocaleString('en-US')}`);
+  if (d.client[0] !== d.client[1] && !has(/client/i)) add.push(`client ${d.client[0]} → ${d.client[1]}`);
+  if (d.name[0] && d.name[0] !== d.name[1] && !has(/name/i)) add.push(`name → ${d.name[1]}`);
+  return [t, ...add].filter(Boolean).join('; ') || 'nothing (the card is the same)';
 }
 
 async function reviseGeneric(d: ReviseDeps, row: RevisionRow, card: DecisionCard, fields: Record<string, unknown>): Promise<string> {
@@ -242,9 +275,11 @@ async function reviseGeneric(d: ReviseDeps, row: RevisionRow, card: DecisionCard
   const details = [clip(out.details, 4_000),
     action ? `On approve: runs "${action}" with the same input as the card you sent back.` : '',
     `Revises: ${row.decision_rec} (your notes: ${oneLine(row.notes, 300)})`].filter(Boolean).join('\n');
+  const { revisedLines } = await import('./chatPlan.js');
+  const top = revisedLines({ changed: String(out.changed ?? '').trim() || 'the card text, from your notes', cant: String(out.cant ?? '') });
   const f: Record<string, unknown> = {
     [DF.title]: oneLine(out.title, 200) || card.title, [DF.agent]: textOf(fields[DF.agent]) || card.agent, [DF.status]: 'New',
-    [DF.issue]: clip(out.issue, 4_000) || card.issue, [DF.checked]: clip(out.checked, 4_000), [DF.fix]: clip(out.fix, 6_000) || card.fix, [DF.details]: details,
+    [DF.issue]: [...top, clip(out.issue, 4_000) || card.issue].join('\n'), [DF.checked]: clip(out.checked, 4_000), [DF.fix]: clip(out.fix, 6_000) || card.fix, [DF.details]: details,
   };
   if (textOf(fields[DF.client])) f[DF.client] = textOf(fields[DF.client]);
   if (textOf(fields[DF.action])) f[DF.action] = textOf(fields[DF.action]);

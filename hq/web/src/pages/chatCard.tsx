@@ -10,7 +10,7 @@ import { api, type ChatCardView } from '../api';
 import { Button, cx, ErrorBox, go, Icon, Pill, showToast, timeAgo } from '../ui';
 import { DictateButton } from './dictate';
 import { useLive } from '../live';
-import { isLocked, RevisionLock } from './revisionLock';
+import { isLocked, RevisedNotes, RevisionLock, revisedNotes } from './revisionLock';
 
 /** The tools whose card shows in the chat: show_card / set_agreed, and start_list's "Start List Only" card (Alex 2026-12-02). */
 const CARD_TOOLS = ['show_card', 'set_agreed', 'start_list'];
@@ -75,6 +75,8 @@ export function ChatCard({ rec }: { rec: string }) {
       <div className="px-4 py-3">
         <div className="break-words text-[15px] font-semibold leading-snug text-fg">{c.title}</div>
         <div className="mt-0.5 text-xs text-muted">{[c.agent, c.client].filter(Boolean).join(' · ')}{c.action && c.action !== 'None' ? ` · On approve: ${c.action}` : ''}</div>
+        {/* A revised card: what changed / what could not be done, on top (Alex 2026-12-02). */}
+        <RevisedNotes {...revisedNotes(c.issue)} compact />
         {c.fix && <div className="mt-2 line-clamp-4 whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-2">{c.fix}</div>}
         {v.agreed ? (
           <div className="mt-3 rounded-xl border border-good/30 bg-good-soft px-3 py-2.5 text-sm">

@@ -1,7 +1,7 @@
 // List only from chat (Alex, 2026-12-02): "build the list only one, emails only". start_list in Ada's / Atlas's owner chat
 // makes a "Start List Only" Decision card (it starts nothing); only Alex's own ✅ starts it (never auto-approve, never a
 // member); the stage makes the list-only plan; the pipeline runs filters → TAM → sample → the capped pull → all contacts →
-// MillionVerifier and stops at list_ready with ONE message from Ada. No approval cards, no copy, no campaign, no phones.
+// MillionVerifier and stops at list_ready with ONE message from Ada. No approval cards, no copy, no campaign; phone numbers only when the card asks (mobile / business / both, right after Verify, no second card).
 // Fake Airtable and Claude over HTTP: nothing real is called.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,7 +45,8 @@ test('list only (pure): the cap (default 100, 1 to 1,000); list_ready is an end,
   const t = listReadyText({ name: 'XLR8 prospect: US plumbers', client: 'Dulcy', cap: 100, fields: { [F.companyGood]: 96, [F.contactGood]: 120, [F.leads]: 81, [F.verifyGood]: 75, [F.verifyRisky]: 6, [F.verifyBad]: 20, [F.sheetLink]: 'https://docs.google.com/spreadsheets/d/x' } });
   assert.equal(t, ['**List ready: XLR8 prospect: US plumbers** (Dulcy, list only).', 'Companies found: 96 usable (cap 100).', 'Contacts: 120.', 'Verified emails: 81 (MillionVerifier: 75 good, 6 risky, 20 bad).', 'Sheet: https://docs.google.com/spreadsheets/d/x', 'Emails only: no campaign was made and nothing was sent.'].join('\n'));
   // Its own short steps (no approvals, no copy) and an Atlas task that never waits on Alex.
-  assert.deepEqual(planStep('verify', true), { step: 7, total: 8, label: 'Verifying emails' });
+  assert.deepEqual(planStep('verify', true), { step: 7, total: 9, label: 'Verifying emails' });
+  assert.deepEqual(planStep('phones', true), { step: 8, total: 9, label: 'Phone numbers' }, 'mobile / business numbers: one step');
   assert.equal(planStep('approval1', true), undefined);
   const v = planTaskView({ id: 4, client: 'Dulcy', state: 'list_ready', copy_state: null, plan_error: null, campaign_name: 'x', created_at: '', updated_at: '', list_only: true, list_cap: 100 });
   assert.equal(v.status, 'done'); assert.equal(v.progress?.label, 'List ready');
@@ -140,7 +141,7 @@ test('start_list: Ada / Atlas in Alex\'s chat make ONE "Start List Only" card (s
   const goal = 'Goal: 100 verified leads ≈ 546 companies (based on the default 0.22 verified leads per company: 100 companies ≈ 20-25 verified; no list history yet for Dulcy or this audience).';
   assert.equal(card[DF.checked], `Client: Dulcy.\n${goal}\nAsked by Alex in Atlas's chat.`);
   const input = JSON.parse(String(card[DF.actionInput]));
-  assert.deepEqual({ ...input, client: undefined }, { client: undefined, clientName: 'Dulcy', name: '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker, for prospect David Crews at XLR8', leads: 100, companies: 546, goal, threadId: thread });
+  assert.deepEqual({ ...input, client: undefined }, { client: undefined, clientName: 'Dulcy', name: '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker, for prospect David Crews at XLR8', leads: 100, companies: 546, goal, phones: 'none', threadId: thread });
   assert.equal((out.data as any).started, false);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM campaign_plans`)).rows[0].n, 0, 'the tool starts nothing');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs`)).rows[0].n, 0, 'and queues nothing');
@@ -315,4 +316,150 @@ test('2026-12-02: list-only names use the campaign format "[CLIENT] ICP, FILTERS
   assert.equal(listName('[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike'), '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike');
   assert.ok(LIST_NAME_RE.test(listName('[XLR8] US Plumbers')));
   assert.ok(!LIST_NAME_RE.test(listName('XLR8 prospect: US plumbers')), 'no [CLIENT] brackets = refused');
+});
+
+// ---------- phone numbers on a list-only list (Alex 2026-12-02: "phone numbers as well with the email") ----------
+// mobile = LeadMagic Mobile Finder (the list's Get Phone Numbers step), business = DiscoGen reads each company's website
+// (the list's Run Enrichment step with a ready prompt), both, or none. Prepaid credits: they run right after Verify on
+// the list card's ✅, no second card.
+test('list phones (pure): the kind (old true = mobile), the card text per kind, the ready lines, the business prompt the enrichment run reads', async () => {
+  const { phonesKind, BUSINESS_PHONE_PROMPT, BUSINESS_PHONE_COLUMN } = await import('../src/leadlist/phones.js');
+  const { listCardFields, revisedLines } = await import('../src/hq/chatPlan.js');
+  const { phoneLines } = await import('../src/agents/campaignPlan.js');
+  assert.equal(phonesKind(true), 'mobile', 'an older card\'s phones: true'); assert.equal(phonesKind('both'), 'both'); assert.equal(phonesKind('business'), 'business');
+  assert.equal(phonesKind(undefined), 'none'); assert.equal(phonesKind(false), 'none'); assert.equal(phonesKind('fax'), 'none');
+  const size = { leads: 100, companies: 538, needed: 538, capped: false, expected: 100, goal: 'Goal: 100 verified leads ≈ 538 companies.' } as any;
+  const base = { agent: 'Ada', clientName: 'Dulcy', name: '[XLR8] US Plumbers - DiscoLike', brief: 'US plumbers, owners', size, perMobile: 5 };
+  const mob = listCardFields({ ...base, phones: 'mobile' });
+  assert.equal(mob[DF.fix], 'On ✅: Scout pulls up to 538 companies → owner / decision maker → MillionVerifier → mobile numbers (LeadMagic) (goal: 100 verified leads). No campaign, nothing sent.');
+  assert.match(String(mob[DF.details]), /\nUses \(prepaid\): DiscoLike companies \+ contacts and MillionVerifier for up to 538 companies, LeadMagic Mobile Finder \(~5 credits per mobile found; nothing when none is found; never paid twice\), one AI call for Atlas's list plan\. No copy, no EmailBison, nothing billed\./);
+  assert.doesNotMatch(String(mob[DF.details]), /Spends on/);
+  const biz = listCardFields({ ...base, phones: 'business' });
+  assert.match(String(biz[DF.fix]), /→ MillionVerifier → business numbers \(DiscoGen, from each company's website\) \(goal/);
+  assert.match(String(biz[DF.details]), /DiscoGen \(one website read per company, for the business number\)/); assert.doesNotMatch(String(biz[DF.details]), /LeadMagic/);
+  const both = listCardFields({ ...base, phones: 'both' });
+  assert.match(String(both[DF.fix]), /→ MillionVerifier → business numbers \(DiscoGen, from each company's website\) → mobile numbers \(LeadMagic\) \(goal/);
+  const none = listCardFields({ ...base, phones: 'none' });
+  assert.match(String(none[DF.fix]), /Emails only, no campaign, nothing sent\.$/); assert.match(String(none[DF.details]), /Phone numbers: none \(emails only\)\./);
+  // A revised card says what changed, on top of Issue.
+  const rev = listCardFields({ ...base, phones: 'mobile', revises: { rec: 'recOLD0000000000A', notes: 'also need phone numbers', changed: '+ mobile numbers', cant: '' } });
+  assert.equal(rev[DF.issue], 'Changed: + mobile numbers\nUS plumbers, owners');
+  assert.deepEqual(revisedLines({ changed: 'Changed: x', cant: "Can't do: a campaign (list only)" }), ['Changed: x', "Can't do: a campaign (list only)"]);
+  // The ready lines: only what the job reported; a stopped or dry step says so.
+  const ok = (result: unknown) => ({ status: 'succeeded', result, error: null });
+  assert.deepEqual(phoneLines('both', { leads: 60, business: ok({ enrichment: { rows: 60, stillMissing: 15, entities: 50 } }), mobile: ok({ found: 40, total: 60, credits: 200, reused: 5 }) }), [
+    'Business numbers found: 45 of 60 (75%; DiscoGen, from each company\'s website; 50 companies researched). Column "Business Phone".',
+    'Mobiles found: 40 of 60 (66.7%; LeadMagic Mobile Finder, 200 credits, 5 reused free). Columns "Phone" + "Phone Verified".',
+  ]);
+  assert.deepEqual(phoneLines('mobile', { leads: 60, mobile: ok({ dryRun: true }) }), ['Mobile numbers: dry run (leadlist.phones is not in LIVE_STAGES on the server): none looked up.']);
+  assert.deepEqual(phoneLines('mobile', { leads: 60, mobile: { status: 'failed', result: null, error: 'no LeadMagic API key on the server (LEADMAGIC_API_KEY)' } }), ['Mobile numbers: stopped (no LeadMagic API key on the server (LEADMAGIC_API_KEY)). The emails are ready; "Get phone numbers" on the list tries again (never paid twice).']);
+  assert.deepEqual(phoneLines('business', { leads: 0 }), ['Business numbers: none researched (no verified leads).']);
+  assert.deepEqual(phoneLines('none', { leads: 60 }), []);
+  const t = listReadyText({ name: 'L', client: 'Dulcy', cap: 100, fields: { [F.leads]: 60 }, phones: ['Mobiles found: 40 of 60 (x).'] });
+  assert.match(t, /Verified emails: 60 [^\n]*\nMobiles found: 40 of 60 \(x\)\.\nSheet: [^\n]*\nNo campaign was made and nothing was sent\.$/);
+  // The business prompt runs as is through the old enrichment run's reader: one company-scope variable, column "Business Phone",
+  // and no fallback phrase (the cell stays empty when the site has no number; never invented).
+  const { ENRICH_RUN_NODES } = await import('../src/leadlist/legacy/enrichNodes.js');
+  const { runNode } = await import('../src/leadlist/legacy/runNode.js');
+  const { fallbackPhrases } = await import('../src/stages/enrichment.js');
+  const norm = await runNode(ENRICH_RUN_NODES['Normalize Enrichment Project2'], [{ id: 'recL0000000000001', fields: { 'Custom Variables Requested': BUSINESS_PHONE_PROMPT, 'Lead List Link': 'https://docs.google.com/spreadsheets/d/abc123' } }], { 'Validate Enrichment Run2': [{ recordId: 'recL0000000000001' }] });
+  assert.deepEqual((norm[0] as any).variables, [{ column: BUSINESS_PHONE_COLUMN, key: 'businessPhone', scope: 'company' }]);
+  assert.equal((norm[0] as any).scopeMode, 'company');
+  assert.deepEqual(fallbackPhrases(BUSINESS_PHONE_PROMPT, [BUSINESS_PHONE_COLUMN]), {}, 'no fallback phrase: empty, never invented');
+});
+
+/** What the Lead List bridge does after it runs a press, with the job's own outcome (record = the list). */
+async function bridgeJob(listRec: string, kind: string, o: { status?: string; result?: unknown; error?: string; engine?: string; extra?: Record<string, unknown> } = {}) {
+  const q = await enqueue(db, { kind, recordId: listRec, input: {}, requestId: `bridge:${kind}:${++n}`, dryRun: false, maxAttempts: 1, deadlineMs: 60_000 });
+  await db.query(`UPDATE jobs SET status=$2, result=$3, error=$4 WHERE id=$1`, [q.job.id, o.status ?? 'succeeded', JSON.stringify(o.result ?? { message: 'ok' }), o.error ?? null]);
+  Object.assign(tables[LEAD_LISTS][listRec], { [F.engineAction]: null, [F.engineStatus]: o.engine ?? 'Done', [F.engineJobId]: String(q.job.id), ...(o.extra ?? {}) });
+}
+/** start_list with phones → ✅ → the list-only plan, then the list as it stands just before Verify ends. */
+async function listAtVerify(phones: unknown): Promise<{ card: string; listRec: string; c: Config }> {
+  const c = cfg({}, ['campaign.list_only_start', 'campaign.pipeline']);
+  await upsertUser(db, 'Alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex'); // Ada's message goes to the owner
+  const out = await runStartList({ db, cfg: c, at: at() as any, owner: true, asked: false, agent: 'Ada', threadId: 3 }, { name: '[XLR8] US Plumbers', brief: 'US plumbers, owners', leads: 100, phones });
+  const card = out.card!;
+  const input = JSON.parse(String(tables[DECISIONS][card][DF.actionInput]));
+  const s = await run(c, 'campaign.list_only_start', input, card);
+  assert.equal(s.job.status, 'succeeded', s.job.error ?? '');
+  await db.query(`DELETE FROM jobs WHERE kind='atlas.plan'`); // Atlas's planning is tested above; the list starts at Verify here
+  const listRec = 'recL0000000000009';
+  tables[LEAD_LISTS] = { [listRec]: { [F.name]: '[XLR8] US Plumbers - DiscoLike', [F.engineAction]: 'Verify and Finalize' } };
+  await db.query(`UPDATE campaign_plans SET state='verify', lead_list_rec=$1, plan='{"campaign_name":"[XLR8] US Plumbers - DiscoLike"}' WHERE id=1`, [listRec]);
+  return { card, listRec, c };
+}
+const VERIFIED = { [F.companyGood]: 500, [F.contactGood]: 300, [F.leads]: 60, [F.verifyGood]: 55, [F.verifyRisky]: 5, [F.verifyBad]: 40, [F.sheetLink]: 'https://docs.google.com/spreadsheets/d/abc' };
+
+test('list phones: "mobile" flows start_list → card → plan → after Verify the list\'s Get Phone Numbers (no second card) → list_ready; Ada says "Mobiles found: N of M"', { skip }, async () => {
+  const { card, listRec, c } = await listAtVerify('mobile');
+  const d = tables[DECISIONS][card];
+  assert.match(String(d[DF.fix]), /→ MillionVerifier → mobile numbers \(LeadMagic\) \(goal: 100 verified leads\)\. No campaign, nothing sent\.$/);
+  assert.equal(JSON.parse(String(d[DF.actionInput])).phones, 'mobile');
+  assert.equal((await db.query(`SELECT list_phones FROM campaign_plans WHERE id=1`)).rows[0].list_phones, 'mobile', 'the plan keeps it');
+  const st = async () => (await db.query(`SELECT state FROM campaign_plans WHERE id=1`)).rows[0].state;
+
+  await bridgeJob(listRec, 'leadlist.verify', { extra: VERIFIED });
+  const r1 = await run(c, 'campaign.pipeline');
+  assert.match(String(r1.job.result.message), /plan 1: list only: verified \(60 leads\) → mobile numbers \(LeadMagic Mobile Finder\)/);
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Get Phone Numbers', 'the list\'s own button (the bridge runs leadlist.phones)');
+  assert.equal(await st(), 'phones');
+  await run(c, 'campaign.pipeline');
+  assert.equal(await st(), 'phones', 'waits for the phone step');
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_chat_messages WHERE proactive`)).rows[0].n, 0);
+
+  await bridgeJob(listRec, 'leadlist.phones', { result: { found: 40, total: 60, verified: 38, credits: 200, reused: 5, message: 'Phones found: 40 of 60 (66.7%)' } });
+  const r2 = await run(c, 'campaign.pipeline');
+  assert.match(String(r2.job.result.message), /list only: verified → ready \(60 verified emails; Mobiles found: 40 of 60\); Ada told Alex/);
+  assert.equal(await st(), LIST_READY);
+  const msgs = (await db.query(`SELECT text FROM hq_chat_messages WHERE proactive`)).rows;
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].text, ['**List ready: [XLR8] US Plumbers - DiscoLike** (Dulcy, list only).', 'Companies found: 500 usable (cap 546).', 'Contacts: 300.', 'Verified emails: 60 (MillionVerifier: 55 good, 5 risky, 40 bad).',
+    'Mobiles found: 40 of 60 (66.7%; LeadMagic Mobile Finder, 200 credits, 5 reused free). Columns "Phone" + "Phone Verified".', 'Sheet: https://docs.google.com/spreadsheets/d/abc', 'No campaign was made and nothing was sent.'].join('\n'));
+  assert.deepEqual(cards().map(([id]) => id), [card], 'no second (cost) card: prepaid credits, the list card\'s ✅ is the go');
+  const pressed = patches.filter((p) => p.table === LEAD_LISTS).map((p) => p.fields[F.engineAction]).filter(Boolean);
+  assert.deepEqual(pressed, ['Get Phone Numbers'], 'no enrichment for a mobile-only list');
+});
+
+test('list phones: "none" (and a card without the field) = emails only, straight to list_ready; an older card\'s phones: true = mobile', { skip }, async () => {
+  const { card, listRec, c } = await listAtVerify(undefined);
+  assert.equal((await db.query(`SELECT list_phones FROM campaign_plans WHERE id=1`)).rows[0].list_phones, 'none');
+  await bridgeJob(listRec, 'leadlist.verify', { extra: VERIFIED });
+  await run(c, 'campaign.pipeline');
+  assert.equal((await db.query(`SELECT state FROM campaign_plans WHERE id=1`)).rows[0].state, LIST_READY);
+  assert.deepEqual(patches.filter((p) => p.table === LEAD_LISTS).map((p) => p.fields[F.engineAction]).filter(Boolean), [], 'nothing pressed after Verify');
+  assert.match(String((await db.query(`SELECT text FROM hq_chat_messages WHERE proactive`)).rows[0].text), /\nEmails only: no campaign was made and nothing was sent\.$/);
+  // An older card's Action Input with phones: true starts a mobile plan.
+  const { listOnlyStartStage } = await import('../src/hq/chatPlan.js');
+  assert.ok(listOnlyStartStage);
+  const card2 = 'recOLDCARD0000001';
+  const s = await run(c, 'campaign.list_only_start', { client: JSON.parse(String(tables[DECISIONS][card][DF.actionInput])).client, clientName: 'Dulcy', name: '[XLR8] Old card - DiscoLike', brief: 'US plumbers, owners', companies: 100, phones: true }, card2);
+  assert.equal(s.job.status, 'succeeded', s.job.error ?? '');
+  assert.match(String(s.job.result.message), /Emails, then mobile numbers \(LeadMagic\), no campaign, nothing sent\./);
+  assert.equal((await db.query(`SELECT list_phones FROM campaign_plans WHERE trigger_key=$1`, [`list:${card2}`])).rows[0].list_phones, 'mobile');
+});
+
+test('list phones: "both" = business numbers first (Run Enrichment with the ready DiscoGen prompt), then mobile; a stopped mobile step still ends ready (not stuck) and says so', { skip }, async () => {
+  const { BUSINESS_PHONE_PROMPT } = await import('../src/leadlist/phones.js');
+  const { listRec, c } = await listAtVerify('both');
+  await bridgeJob(listRec, 'leadlist.verify', { extra: VERIFIED });
+  const r1 = await run(c, 'campaign.pipeline');
+  assert.match(String(r1.job.result.message), /verified \(60 leads\) → business numbers \(DiscoGen, each company's website\)/);
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Run Enrichment');
+  assert.equal(tables[LEAD_LISTS][listRec]['fldTYRjTrpVW27tmG'], BUSINESS_PHONE_PROMPT, 'the ready prompt in Custom Variables Requested: no AI compile step');
+  assert.equal((await db.query(`SELECT state FROM campaign_plans WHERE id=1`)).rows[0].state, 'enrich_run');
+
+  await bridgeJob(listRec, 'leadlist.enrich', { result: { enrichment: { endpoint: 'process', entities: 50, rows: 60, stillMissing: 15 }, message: 'Enrichment complete.' } });
+  const r2 = await run(c, 'campaign.pipeline');
+  assert.match(String(r2.job.result.message), /business numbers done → mobile numbers \(LeadMagic Mobile Finder\)/);
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Get Phone Numbers');
+  assert.equal((await db.query(`SELECT state FROM campaign_plans WHERE id=1`)).rows[0].state, 'phones');
+
+  await bridgeJob(listRec, 'leadlist.phones', { status: 'failed', engine: 'Failed', result: null, error: 'no LeadMagic API key on the server (LEADMAGIC_API_KEY)' });
+  await run(c, 'campaign.pipeline');
+  const p = (await db.query(`SELECT state, plan_error FROM campaign_plans WHERE id=1`)).rows[0];
+  assert.deepEqual(p, { state: LIST_READY, plan_error: null }, 'the emails are ready: never stuck on a phone step');
+  const text = String((await db.query(`SELECT text FROM hq_chat_messages WHERE proactive`)).rows[0].text);
+  assert.match(text, /\nBusiness numbers found: 45 of 60 \(75%; DiscoGen, from each company's website; 50 companies researched\)\. Column "Business Phone"\.\nMobile numbers: stopped \(no LeadMagic API key on the server \(LEADMAGIC_API_KEY\)\)\. The emails are ready; "Get phone numbers" on the list tries again \(never paid twice\)\.\n/);
+  assert.equal(cards().length, 1, 'still only the list card');
 });
