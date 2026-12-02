@@ -22,7 +22,7 @@ import { checkCompanyFit, normDomain, type FitCriteria } from '../leadlist/fit.j
 import { ensureCompanySheet, listCounts, listDomains, maxBatch, mirrorCompanies, saveCompanies } from '../leadlist/store.js';
 import { profileCriteria } from '../leadlist/profile.js';
 import { buildProfile, loadProfile, sampleStats } from '../leadlist/profileStore.js';
-import { filterSearchOf, isLookalike, searchLine, stopText, type ExpandStop, type FilterPhase } from '../leadlist/expandSearch.js';
+import { filterSearchOf, isLookalike, searchLine, stopText, widenedSearchOf, type ExpandStop, type FilterPhase } from '../leadlist/expandSearch.js';
 
 const fmt = (x: number) => Math.round(x).toLocaleString('en-US');
 
@@ -118,7 +118,9 @@ export const companyExpandStage: Stage = async (ctx) => {
   // Every company still gets the same fit check, tiers and deep review. Decided in a step, so a retry
   // takes the same path; each batch has its own receipt.
   const lookalike = isLookalike(plan.filters);
-  let searchPhase: 'similarity' | 'filters' = 'similarity';
+  let searchPhase: 'similarity' | 'filters' | 'widened' = 'similarity';
+  // Past the filter search (Alex 2026-12-02): the targeting text alone, without example domains / exact phrases (hard filters kept).
+  const widened = lookalike ? widenedSearchOf(plan.filters) : null;
   const phase: FilterPhase = { used: false, matching: null, added: 0 };
   let budget = maxBatches;
   const batches: Array<Record<string, number | string>> = [];
@@ -147,7 +149,11 @@ export const companyExpandStage: Stage = async (ctx) => {
       if (d.go) {
         searchPhase = 'filters'; phase.used = true; phase.straight = straight.why;
         await ctx.progress(statusBlock('Expanding companies · filter search', [['Why', straight.why], ['Now', `the filter search${d.matching !== null ? ` (~${fmt(d.matching)} companies match the filters)` : ''}; every company is still fit-checked`]]));
-      } else if (d.skipped) { phase.skipped = d.skipped; stop = 'exhausted'; budget = 0; }
+      } else if (d.skipped) {
+        phase.skipped = d.skipped;
+        // The filter market is used up too: the widened search is the last try (2026-12-02), else stop.
+        if (widened) { searchPhase = 'widened'; phase.widened = { added: 0 }; } else { stop = 'exhausted'; budget = 0; }
+      }
     }
   }
   for (let i = 0; i < budget; i++) {
@@ -155,6 +161,7 @@ export const companyExpandStage: Stage = async (ctx) => {
     if (now.usable >= target) { stop = 'target'; break; }
     const b = start.startBatch + i;
     const viaFilters = searchPhase === 'filters';
+    const viaWide = searchPhase === 'widened' && !!widened;
     const out = await ctx.step(`batch-${b}`, async () => {
       const have = await listCounts(ctx.db, listId);
       // Ask for enough that the expected cuts still leave the shortfall covered (+5%), so the
@@ -164,19 +171,20 @@ export const companyExpandStage: Stage = async (ctx) => {
       const prior = [...new Set([...(await listDomains(ctx.db, listId)), ...excluded])];
       if (prior.length > MAX_PRIOR_DOMAINS) throw new PermanentError(`the list already has ${prior.length} domains to exclude (limit ${MAX_PRIOR_DOMAINS})`);
       const queryId = await disco.exclusionList(`Lead List ${listId} expansion batch ${b}`, prior, ['lead-list-expansion', listId]);
-      const base = viaFilters ? filterSearchOf(filtersNow) : filtersNow;
+      const base = viaWide ? widened! : viaFilters ? filterSearchOf(filtersNow) : filtersNow;
       const filters = { ...base, exclusion_query_id: [...new Set([...((base.exclusion_query_id as string[] | undefined) ?? []), queryId])] };
       const rows = await ctx.paid({
-        scope: 'record', provider: 'discolike', callKey: `${viaFilters ? 'expand-filters' : 'expand'}:${plan.hash}:${b}`, units: want,
+        scope: 'record', provider: 'discolike', callKey: `${viaWide ? 'expand-widened' : viaFilters ? 'expand-filters' : 'expand'}:${plan.hash}:${b}`, units: want,
         run: () => disco.discover(filters, want),
         dryRunResult: () => [],
       });
       const companies = rows.map(toCompany).filter((c) => c.domain);
       const saved = await saveCompanies(ctx.db, listId, b, companies.map((company) => ({ company, fit: checkCompanyFit(company, criteria) })));
-      return { batch: b, search: viaFilters ? 'filters' : 'similarity', requested: want, pulled: rows.length, new: saved.inserted, alreadyInList: companies.length - saved.inserted, tier1: saved.tier1, tier2: saved.tier2, cut: saved.cut };
+      return { batch: b, search: viaWide ? 'widened' : viaFilters ? 'filters' : 'similarity', requested: want, pulled: rows.length, new: saved.inserted, alreadyInList: companies.length - saved.inserted, tier1: saved.tier1, tier2: saved.tier2, cut: saved.cut };
     }, { timeoutMs: 15 * 60_000 });
     batches.push(out);
-    if (viaFilters) phase.added += Number(out.new);
+    if (viaWide) phase.widened = { added: (phase.widened?.added ?? 0) + Number(out.new) };
+    else if (viaFilters) phase.added += Number(out.new);
     await ctx.step(`mirror-${b}`, () => mirrorCompanies(ctx.db, sheets, listId));
     await tick(b, await listCounts(ctx.db, listId));
     if (Number(out.pulled) < Number(out.requested) || Number(out.new) === 0) {
@@ -184,13 +192,13 @@ export const companyExpandStage: Stage = async (ctx) => {
       const c = await listCounts(ctx.db, listId);
       const below = c.usable < target;
       if (!below) { stop = 'target'; break; }
-      if (!viaFilters && below && (rel === 'BALANCED' || rel === 'MAX_RELEVANCE')) {
+      if (!viaFilters && !viaWide && below && (rel === 'BALANCED' || rel === 'MAX_RELEVANCE')) {
         widenedRelevance = await ctx.step(`relevance-widen-${b}`, async () => rel);
         filtersNow = { ...filtersNow, relevance: 'MAX_COVERAGE' };
         await ctx.progress(statusBlock(`Expanding companies · search widened`, [['Why', `DiscoLike ran out of ${rel} matches at batch ${b}`], ['Now', 'continuing with MAX_COVERAGE (every company is still fit-checked)']]));
         continue;
       }
-      if (!viaFilters && below) {
+      if (!viaFilters && !viaWide && below) {
         // The similarity search is used up. Is the filter market bigger than what the list holds?
         const d = await decide(c.total, `filter-search-${b}`);
         phase.matching = d.matching;
@@ -202,6 +210,15 @@ export const companyExpandStage: Stage = async (ctx) => {
           continue;
         }
         if (d.skipped) phase.skipped = d.skipped;
+      }
+      // The lookalikes and the filter search are used up below the target: widen once (Alex 2026-12-02: Consumer Tech
+      // ended at 757 companies against a TAM of 13,693, counted by the filters alone). The targeting text still ranks
+      // them, the hard filters stay, every company is still fit-checked; only new companies are searched and paid for.
+      if (widened && !viaWide && below) {
+        searchPhase = 'widened'; phase.widened = { added: 0 };
+        budget = i + 1 + Math.min(100, Math.ceil(Math.max(0, target - c.usable) / batchSize) * 2 + 2);
+        await ctx.progress(statusBlock(`Expanding companies · search widened`, [['Why', `the lookalikes${phase.used ? ' and the filter search' : ''} ran out at ${fmt(c.total)} companies, below the ${fmt(target)} target`], ['Now', 'the targeting text only (no example sites or exact phrases), MAX_COVERAGE, same hard filters; every company is still fit-checked']]));
+        continue;
       }
       stop = 'exhausted'; break;
     }
@@ -223,7 +240,7 @@ export const companyExpandStage: Stage = async (ctx) => {
     batches,
     stoppedBecause: stop,
     marketExhausted,
-    filterSearch: { used: phase.used, matching: phase.matching, added: phase.added, ...(phase.lookalikes ? { lookalikes: phase.lookalikes } : {}), ...(phase.straight ? { straight: phase.straight } : {}), ...(phase.skipped ? { skipped: phase.skipped } : {}) },
+    filterSearch: { used: phase.used, matching: phase.matching, added: phase.added, ...(phase.widened ? { widened: phase.widened } : {}), ...(phase.lookalikes ? { lookalikes: phase.lookalikes } : {}), ...(phase.straight ? { straight: phase.straight } : {}), ...(phase.skipped ? { skipped: phase.skipped } : {}) },
     searchDecision,
     ...(widenedRelevance ? { relevanceWidened: { from: widenedRelevance, to: 'MAX_COVERAGE' } } : {}),
     shortfall,

@@ -68,7 +68,7 @@ const FUNNEL = [
 // Atlas's take (Alex 2026-11-30): WHY it will work and the success expected, never the counts shown below it.
 const NUMBERS = ['1 interested per 393 emails (agency: 1 per 601)', '1 meeting per 2,900 emails (agency: 1 per 3,400)', '12% of replies interested (target 15%)'];
 const TAKE = 'Atlas\'s take: It should work because it is lookalikes of the companies that already replied in US/UK Mobile Apps & Games, with proof "2.39M views and 28,560 clicks from ten creators". No history yet: the first ~1,000 emails set the baseline. The list is thin, so it runs out sooner.';
-const ISSUE2 = [TAKE, 'Market: ~31,854 matching companies (Check TAM)', ...FUNNEL, 'Goal 2,000 = the default per campaign', '⚠️ Short of goal by 1,455. 2,533 of ~31,854 matching companies pulled; more can be pulled.'];
+const ISSUE2 = [TAKE, 'Market: ~31,854 matching companies (Check TAM: the filters alone, counted without the lookalike search)', ...FUNNEL, 'Goal 2,000 = the default per campaign', '⚠️ Short of goal by 1,455. 2,533 of ~31,854 matching companies pulled; more can be pulled.'];
 
 test('Approval 2: Atlas\'s take on top, the market above Companies, the funnel with % and a score per line, the goal\'s source, one honest shortfall line', () => {
   const a = approval2Text(PLAN, COPY, null, LIST, 'portal');
@@ -163,7 +163,7 @@ test('HQ screen, new card: Atlas\'s take, market, the funnel (text + score) + sh
   assert.equal(web.isApproval2({ action: 'Approve Campaign Copy', title: a.title }), true);
   const v = web.approval2View(a.issue, a.checked, a.details)!;
   assert.equal(v.take, TAKE.replace(/^Atlas's take: /, ''));
-  assert.equal(v.market, 'Market: ~31,854 matching companies (Check TAM)');
+  assert.equal(v.market, 'Market: ~31,854 matching companies (Check TAM: the filters alone, counted without the lookalike search)');
   assert.equal(v.signals, 'Signals checked: Meta pixel: found on 92% · 1,000+ reviews: not checked (no data source for it)');
   assert.deepEqual(v.funnel, [
     { label: 'Companies', text: '2,533 found → 2,493 usable (98%)', score: 'Good' },
@@ -424,7 +424,7 @@ test('cards-refresh: dry run changes nothing; --yes rewrites Issue / Checked / D
   assert.match(l2[0], /^Atlas's take: It should work because/, 'every open approval 2 card has a take');
   // The plan-11 case (Alex 2026-12-02): an old plan with no sizing and no inboxes on record is judged against the market
   // estimate (TAM x the list's measured yield), the same number on every line; never the plan's own number.
-  assert.deepEqual(l2.slice(1, 6), ['Market: ~31,854 matching companies (Check TAM)', ...FUNNEL.slice(0, 3), `Final leads: 545 (106 direct · 439 generic) · goal 6,854 (what the market has) · 0.22 per company · Low · Sheet: ${SHEET}`]);
+  assert.deepEqual(l2.slice(1, 6), ['Market: ~31,854 matching companies (Check TAM: the filters alone, counted without the lookalike search)', ...FUNNEL.slice(0, 3), `Final leads: 545 (106 direct · 439 generic) · goal 6,854 (what the market has) · 0.22 per company · Low · Sheet: ${SHEET}`]);
   assert.equal(l2[6], "Goal 6,854 = what this market has (~31,854 companies x 0.22 leads each); the client's sending inboxes could not be read, so the market is the goal", 'the old 7,000 inbox goal is judged against today\'s rules');
   assert.match(l2[7], /^⚠️ Short of goal by 6,309\. 2,533 of ~31,854 matching companies pulled; more can be pulled\.$/);
   assert.equal((await db.query('SELECT ladder FROM campaign_plans WHERE id=2')).rows[0].ladder.goalLeads, 6854, 'cards-refresh --yes: the ladder takes the card\'s goal');

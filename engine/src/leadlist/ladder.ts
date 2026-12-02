@@ -130,12 +130,52 @@ export interface SendCapacity {
   steps: number;
   /** Where the inboxes were read: "email accounts" (the client records) or "EmailBison sender inboxes". */
   source?: string;
+  // ---- Alex 2026-12-02 (RULES.md "List goal = THIS campaign's inbox share, business days only") ----
+  /** Inboxes for THIS campaign (Atlas's call, else an even split); absent on sizing saved before 2026-12-02. */
+  share?: number;
+  /** How the share was set, in plain words ("Atlas: most inboxes stay on the agency campaigns; this test gets 75"). */
+  shareWhy?: string;
+  /** Sending days in the 2 weeks: 10 business days, 14 when the campaign sends on weekends. */
+  days?: number;
+  /** The campaign sends on Saturday / Sunday (its Run on Saturday / Run on Sunday). */
+  weekends?: boolean;
+  /** The client's other campaigns still sending (Active, under 60% sent) and their names (for Atlas's inbox call). */
+  running?: number; runningNames?: string[];
 }
-export const TWO_WEEK_DAYS = 14;
-/** Leads per campaign so the list lasts 2 weeks: inboxes x per day x 14 / steps / campaigns (up to the next 100); null = unknown. Pure. */
+/** Sending days in 2 weeks (Alex 2026-12-02: "don't count weekends"): 10 business days; 14 when the campaign sends on weekends. */
+export const BUSINESS_DAYS = 10;
+export const WEEKEND_DAYS = 14;
+/** @deprecated The 14-calendar-day math (before 2026-12-02). Kept for imports; the math uses sendDays(). */
+export const TWO_WEEK_DAYS = BUSINESS_DAYS;
+/** The sending days for a sizing: its own, else 14 with weekends, else 10 business days. Pure. */
+export const sendDays = (c: Pick<SendCapacity, 'days' | 'weekends'> | null | undefined) => (c?.days && c.days > 0 ? c.days : c?.weekends ? WEEKEND_DAYS : BUSINESS_DAYS);
+/**
+ * Inboxes for THIS campaign: Atlas's number (agents/planFacts.ts inboxShare). Sizing saved before 2026-12-02 has no
+ * share: an even split across the campaigns it counted, never all the client's inboxes for a second campaign. Pure.
+ */
+export function campaignInboxes(c: SendCapacity): { n: number; why: string } {
+  if (c.share != null && c.share > 0) return { n: Math.min(c.share, c.inboxes), why: c.shareWhy ?? '' };
+  const k = Math.max(1, c.campaigns || 1);
+  if (k === 1) return { n: c.inboxes, why: `the client's only running campaign: all ${fmt(c.inboxes)} inboxes` };
+  return { n: Math.max(1, Math.floor(c.inboxes / k)), why: `an even split: ${fmt(c.inboxes)} inboxes ÷ ${k} campaigns` };
+}
+/** Up to the next 50 (3,750 stays 3,750). */
+const up50 = (x: number) => Math.ceil(Math.round(x * 1000) / 1000 / 50) * 50;
+/** Leads for THIS campaign so its list lasts 2 weeks: its inboxes x per day x 10 business days (14 with weekends) / steps (up to the next 50); null = unknown. Pure. */
 export function twoWeekLeads(c: SendCapacity | null | undefined): number | null {
   if (!c || !(c.inboxes > 0) || !(c.perDay > 0)) return null;
-  return up100((c.inboxes * c.perDay * TWO_WEEK_DAYS) / Math.max(1, c.steps || 3) / Math.max(1, c.campaigns || 1));
+  const n = campaignInboxes(c).n;
+  return n > 0 ? up50((n * c.perDay * sendDays(c)) / Math.max(1, c.steps || 3)) : null;
+}
+/** The 2-week math in plain words: "75 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps". Pure. */
+export function sendingMath(c: SendCapacity): string {
+  const d = sendDays(c);
+  return `${fmt(campaignInboxes(c).n)} inboxes for this campaign x ${c.perDay}/day x ${d} ${d === WEEKEND_DAYS ? 'days (sends on weekends)' : 'business days'} ÷ ${Math.max(1, c.steps || 3)} steps`;
+}
+/** The math with Atlas's reason for the inboxes: "… ÷ 3 steps (Atlas: …)". Pure. */
+export function sendingWhy(c: SendCapacity): string {
+  const why = campaignInboxes(c).why;
+  return `${sendingMath(c)}${why ? ` (${why})` : ''}`;
 }
 
 /** Alex's industry guide (RULES.md "Campaign list goals"): the market prior in leads when the TAM is not known. */
@@ -211,18 +251,19 @@ export function ladderGoal(plan: { move?: Move | string; lead_goal?: number; goa
   const smallest = <X extends { leads: number }>(xs: (X | null)[]) => xs.filter((x): x is X => !!x).sort((a, b) => a.leads - b.leads)[0] ?? null;
   const market = smallest([measured, targeted]) ?? (prior ? { leads: prior.high, note: priorText(prior) } : null);
   const c = plan.sizing;
-  // The math in plain numbers (Alex 2026-12-02: "just do the math"): inboxes x daily sends x 14 days ÷ steps.
-  const across = c ? `across ${c.campaigns} campaign${c.campaigns === 1 ? '' : 's'} (${fmt(c.inboxes)} inboxes x ${c.perDay}/day x ${TWO_WEEK_DAYS} days ÷ ${Math.max(1, c.steps || 3)} steps)` : '';
+  // The math in plain numbers (Alex 2026-12-02: "just do the math"; then "THIS campaign's inboxes, business days only"):
+  // inboxes for this campaign x daily sends x 10 business days (14 with weekends) ÷ steps, and the rule that set the inboxes.
+  const across = c ? sendingWhy(c) : '';
   const newOffer = leadMax ? ' (new offer: not maxed)' : '';
   // The ideal (2 weeks of sending). Inboxes UNKNOWN = the market estimate (TAM x yield, or the plan's targeted size with
   // its reason); only when neither is known, 2,000, said so. The market caps it (the industry guide never sets a bigger goal).
   const known = smallest([measured, targeted]);
-  const base = two !== null ? { leads: two, src: 'two_week' as const, why: `enough for 2 weeks ${across}` }
+  const base = two !== null ? { leads: two, src: 'two_week' as const, why: across }
     : known === targeted && targeted ? { leads: targeted.leads, src: 'plan' as const, why: `the plan's targeted size (${targeted.note}); the client's sending inboxes could not be read` }
       : known ? { leads: known.leads, src: 'market' as const, why: `what this market has (${known.note}); the client's sending inboxes could not be read, so the market is the goal` }
       : { leads: MIN_LEADS, src: 'plan' as const, why: `inboxes UNKNOWN, ${fmt(MIN_LEADS)} until they are read` };
   let leads = base.leads; let src: LadderGoal['source'] = base.src; let w = base.why;
-  const less = two !== null ? `, less than 2 weeks of sending (${fmt(two)})` : '';
+  const less = two !== null ? `, less than 2 weeks of this campaign's sending (${fmt(two)})` : '';
   if (market && market.leads < base.leads) {
     leads = market.leads;
     if (market === targeted) { src = 'plan'; w = `the plan's targeted size (${market.note})${less}`; } else { src = 'market'; w = `what this market has (${market.note})${less}`; }

@@ -21,7 +21,7 @@ const MODE: Record<string, string> = { 'Approval Required': 'Wait for an OK', 'A
 const TYPE_HELP: Record<string, string> = {
   Interested: 'They want to hear more.', 'Info Request': 'They ask a question or for details.', 'Meeting Request': 'They ask for a call or a time.',
   'Cost Objection': 'They push back on price.', 'Process Objection': 'They push back on how it works or the timing.', 'Not Interested': 'They say no. Echo sends one polite courtesy reply.',
-  'Out of Office': 'An away message. Never answered: one follow-up the day after they are back.', 'Check Back Later': 'Not now. Never answered: one follow-up on the date they named.', Referred: 'They point you to someone else. Echo copies that person on the reply.', 'Wrong Person': 'They are not the right contact.',
+  'Out of Office': 'An away message. Nothing right away: one message the day after they are back.', 'Check Back Later': 'Not now. Nothing right away: one message on the date they named, or in 7 days.', Referred: 'They point you to someone else. Echo copies that person on the reply.', 'Wrong Person': 'They are not the right contact.',
 };
 const CATS: { key: ReplyCategory; label: string; short: string }[] = [
   { key: 'auto', label: 'Auto-send', short: 'Auto' }, { key: 'draft', label: 'Draft for approval', short: 'Draft' }, { key: 'skip', label: 'Skip', short: 'Skip' },
@@ -286,17 +286,17 @@ function ClassControls({ classes, types, value, set, ro }: { classes: { name: st
     <ul className="space-y-3" data-testid="reply-types">
       {groups.map((g) => {
         const vals = [...new Set(g.types.map((t) => value[t] ?? 'draft'))];
-        // Out of office / check back later (2026-12-01): no reply, one scheduled follow-up; nothing to choose.
+        // Out of office / check back later: nothing is sent right away; the choice is for the ONE later message
+        // (Alex 2026-12-02: "I'd rather it go back to auto-send, draft or skip").
         const later = g.types.every((t) => t === 'Out of Office' || t === 'Check Back Later');
         return (
           <li key={g.name} className="rounded-xl border border-line p-3" data-testid="reply-class">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div className="min-w-0"><div className="text-[15px] font-semibold text-fg">{g.name}</div><div className="text-xs text-muted">{g.types.join(', ')}</div></div>
-              {later ? <span className="text-sm font-medium text-fg-2">No reply · one follow-up</span>
-                : <Segmented label={g.name} value={vals.length === 1 ? vals[0] : null} set={(c) => set({ ...value, ...Object.fromEntries(g.types.map((t) => [t, c])) })} ro={ro} />}
+              <Segmented label={g.name} value={vals.length === 1 ? vals[0] : null} set={(c) => set({ ...value, ...Object.fromEntries(g.types.map((t) => [t, c])) })} ro={ro} />
             </div>
-            {later && <p className="mt-1.5 text-xs text-muted">Never answered. Echo schedules one follow-up: the day after they are back (out of office), or the date they asked for (check back later).</p>}
-            {(g.types.length > 1) && !later && (
+            {later && <p className="mt-1.5 text-xs text-muted">Nothing is sent right away. One message goes out later: the day after they're back, the date they asked for, or in 7 days.</p>}
+            {g.types.length > 1 && (
               <details className="mt-2">
                 <summary className="cursor-pointer text-xs font-semibold text-accent-ink">{vals.length > 1 ? 'Mixed: set each reply type' : 'Set each reply type'}</summary>
                 <ul className="mt-2 divide-y divide-line">

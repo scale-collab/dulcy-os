@@ -53,7 +53,7 @@ test('SOP move: ≥70% of the agency rate = top off; 60–70% = flagged top off;
 
 // The planner asks Claude with every field required (empty allowed; 'Schema is too complex' fix, 2026-11-30 ET):
 // a fake plan answer gets the missing fields as empty, like the real model returns them.
-const ASK_EMPTY = { offer: '', goal_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
+const ASK_EMPTY = { offer: '', goal_why: '', inboxes_for_campaign: 0, inboxes_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
 const askShape = (x: any) => (x && typeof x === 'object' && 'move' in x && 'campaign_name' in x ? { ...ASK_EMPTY, ...x } : x);
 const PLAN: PlanT = {
   move: 'top_off', why_move: 'At the agency average (1.00% vs 1.00%).', campaign_name: '[Acme] US Roofers, 11-50 Empl - DiscoLike (Missed Calls)',
@@ -321,7 +321,7 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   // Alex 2026-11-30 evening: the funnel with % and a score per line, and where the goal comes from.
   // Atlas's take (Alex 2026-11-30): why it will work + the success he expects; never the counts shown below it.
   assert.equal(String(dec2[DF.issue]).split('\n')[0], `Atlas's take: ${TAKE_ANSWER}`, 'the model\'s take, from the real history');
-  assert.match(String(dec2[DF.issue]), /\nMarket: ~18,400 matching companies \(Check TAM\)\nCompanies: 5,500 usable/m, 'Atlas\'s take on top, the market above Companies');
+  assert.match(String(dec2[DF.issue]), /\nMarket: ~18,400 matching companies \(Check TAM: the filters alone, counted without the lookalike search\)\nCompanies: 5,500 usable/m, 'Atlas\'s take on top, the market above Companies');
   assert.equal(takeCalls.length, 1);
   assert.match(JSON.stringify(takeCalls[0].messages), /Client's past results: 1 interested per 100 emails/, 'the take reads the real history');
   assert.equal((await db.query('SELECT atlas_take FROM campaign_plans WHERE id=1')).rows[0].atlas_take, TAKE_ANSWER, 'kept on the plan');
@@ -759,7 +759,7 @@ test('Ladder, ❌ on the size card: the list keeps its size, the shortfall is fl
 
 test('Ladder, small market: the goal is what the market has (TAM x yield), never flagged for being under 2 weeks (Alex 2026-11-30)', { skip }, async () => {
   tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(2_500), [F.expansionTarget]: 1000 } };
-  // 2 weeks of sending = 100 inboxes x 15/day x 14 days ÷ 3 steps = 7,000 leads: far more than this market has.
+  // 2 weeks of sending = 100 inboxes x 15/day x 10 business days ÷ 3 steps = 5,000 leads: far more than this market has.
   const plan = { ...TEST_PLAN, goal_why: '', sizing: { campaigns: 1, inboxes: 100, perDay: 15, steps: 3 } };
   await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(plan), JSON.stringify(COPY)]);
   await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 500 });
@@ -779,7 +779,7 @@ test('Ladder, small market: the goal is what the market has (TAM x yield), never
   await bridgeDone('recL0000000000001', 'leadlist.skipenrich'); await run('campaign.pipeline');
   await bridgeDone('recL0000000000001', 'leadlist.qa', { [F.leads]: 1350, [LL.qa]: 'Passed' }); await run('campaign.pipeline');
   const dec2 = Object.values(tables[DECISIONS]).find((d) => d[DF.action] === 'Approve Campaign Copy')!;
-  assert.equal(String(dec2[DF.issue]).split('\n').at(-1), 'Goal 1,350 = what this market has (~2,500 companies x 0.54 leads each), less than 2 weeks of sending (7,000)', 'one line on where the goal comes from, no warning');
+  assert.equal(String(dec2[DF.issue]).split('\n').at(-1), 'Goal 1,350 = what this market has (~2,500 companies x 0.54 leads each), less than 2 weeks of this campaign\'s sending (5,000)', 'one line on where the goal comes from, no warning');
   assert.doesNotMatch(String(dec2[DF.issue]), /Short of|⚠️/);
 });
 
