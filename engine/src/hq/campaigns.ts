@@ -126,6 +126,8 @@ export const PLAN_LABEL: Record<string, string> = {
   enrich_prompt: 'Enrichment prompt', enrich_run: 'Enrichment', qa: 'List QA', approval2: 'Waiting for your OK (copy + list)', approval2_wait: 'Scribe rewriting the copy',
   client_review: 'Client review', prospect_draft: 'Atlas drafting the prospect email', prospect_email: 'Waiting for your OK (email to the prospect)', prospect_review: 'Emailed to the prospect: waiting for their OK', client_approved: 'Client approved', spintax: 'Spintax', warmup_wait: 'Waiting for warm-up to end', need_inboxes: 'Needs inboxes', building: 'Building', launching: 'Launching',
   live: 'Live', rejected: 'Stopped (rejected)', copy_rejected: 'Copy rejected: waiting for notes', stuck: 'Stuck',
+  // A list-only plan's end (Alex 2026-12-02): the list is verified; no campaign.
+  list_ready: 'List ready (list only)',
   // Hand-built campaigns in the launch steps (2026-11-29) also end as:
   manual: 'Built by hand', stopped: 'Back in review',
 };
@@ -444,7 +446,7 @@ export async function readCampaignsSource(at: Pick<HqAirtable, 'list'>, db: Db):
   const [rows, ws, plans] = await Promise.all([
     at.list(CAMPAIGNS_T, CURRENT_FORMULA, C_READ, 3000),
     at.list(WORKSPACES_T, `{Name}!=''`, ['Name', 'Status', 'Client Type', 'Client', 'ID'], 300, { byName: true }),
-    db.query(`SELECT id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, plan_error, created_at, updated_at FROM campaign_plans ORDER BY id`).then((r) => r.rows.map(planRow)),
+    db.query(`SELECT id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, plan_error, created_at, updated_at FROM campaign_plans WHERE NOT list_only ORDER BY id`).then((r) => r.rows.map(planRow)),
   ]);
   // The formula already filters; filtered again so a copy of the rows can never widen it.
   const campaigns = rows.filter((r) => groupOf(s(r.fields[KF.status])) !== 'done' || n(r.fields[KF.sent]) > 0);

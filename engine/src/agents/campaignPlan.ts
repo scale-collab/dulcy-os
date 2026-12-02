@@ -186,7 +186,30 @@ ${INDUSTRY_NOTES}`;
 export const plannerSystem = (dir: string) => `${PLANNER}\n\n${alexVoice(dir)}`;
 
 // ---------- Plans table ----------
-export interface PlanRow { id: number; trigger_key: string; ws_rec: string; client: string; state: string; lead_list_rec: string | null; campaign_rec: string | null; decision_rec: string | null; plan: PlanT | null; brief?: string | null; plan_feedback?: string | null; plan_round?: number }
+export interface PlanRow { id: number; trigger_key: string; ws_rec: string; client: string; state: string; lead_list_rec: string | null; campaign_rec: string | null; decision_rec: string | null; plan: PlanT | null; brief?: string | null; plan_feedback?: string | null; plan_round?: number;
+  /** A list-only plan (Alex 2026-12-02): the list steps up to MillionVerifier, capped at list_cap companies; no campaign. */
+  list_only?: boolean; list_cap?: number | null; list_name?: string | null }
+
+// ---------- List only (Alex, 2026-12-02: "build the list only one, emails only") ----------
+/** Companies a list-only plan pulls when no number is given, and the most one may pull. */
+export const LIST_ONLY_DEFAULT = 100;
+export const LIST_ONLY_MAX = 1_000;
+/** The end state of a list-only plan: the list is verified and ready (no copy, no campaign, nothing sent). */
+export const LIST_READY = 'list_ready';
+/** The states a list-only plan goes through, in order (no approval card: Alex's chat ✅ on the size is the approval). */
+export const LIST_ONLY_STATES = ['planning', 'filters', 'tam', 'sample', 'expand', 'contacts', 'verify', LIST_READY] as const;
+/** The cap as stored: a whole number from 1 to LIST_ONLY_MAX (default LIST_ONLY_DEFAULT); null = refused (above the max or not a number). Pure. */
+export function listCap(x: unknown): number | null {
+  if (x === undefined || x === null || x === '') return LIST_ONLY_DEFAULT;
+  const n = Number(String(x).replace(/[,\s]/g, ''));
+  if (!Number.isFinite(n) || n < 1 || n > LIST_ONLY_MAX) return null;
+  return Math.round(n);
+}
+/** What Atlas is told for a list-only plan (instead of the campaign history): plan the audience, not a campaign. */
+export const LIST_ONLY_NOTE = `LIST ONLY (Alex, 2026-12-02): this is a lead list, NOT a campaign. No copy is written, nothing is sent and no campaign is made.
+Plan only the audience for the list: icp, targeting (one sentence for the DiscoLike filter generator: which companies qualify, which to exclude), persona (the owner or decision maker titles to keep; cut the rest).
+Use the list name given as campaign_name. offer, angles, tests, comparables, learned and the thesis lines may stay empty; never invent proof or facts. lead_goal 0.`;
+
 
 /**
  * Alex's own words for the plan (HQ round 6, 2026-11-28): the New campaign brief ("what should this
@@ -248,6 +271,22 @@ export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, ale
     [F.name]: p.campaign_name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
     [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: true,
     [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec], [F.engineAction]: 'Generate Filters',
+    ...segExcludeFields(exclude),
+  };
+}
+
+/**
+ * Lead list record fields for a list-only plan (Alex 2026-12-02): the same list screen fields as a campaign plan's, with
+ * no linked campaign (HQ shows it under "List only (no campaign)"), the sample and the expansion capped at the list's
+ * cap, and direct (person) emails only: owners / decision makers, not info@ inboxes. No LeadMagic, no phones. Pure.
+ */
+export function listOnlyFields(p: PlanT, wsRec: string, name: string, cap: number, alexText = ''): Record<string, unknown> {
+  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText)])];
+  const thesis = [`List only (no campaign, nothing sent): up to ${cap.toLocaleString('en-US')} companies, verified work emails only.`, `ICP: ${p.icp}`, `Who to contact: ${p.persona}`, alexText ? `Alex's brief: ${alexText}` : ''].filter(Boolean).join('\n');
+  return {
+    [F.name]: name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesis, [F.personaDna]: p.persona,
+    [F.sampleSize]: Math.min(100, cap), [F.expansionTarget]: cap, [F.includeDirect]: true, [F.includeGeneric]: false,
+    [F.runsOnEngine]: true, [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),
   };
 }
@@ -327,6 +366,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const row = (await ctx.db.query('SELECT * FROM campaign_plans WHERE id=$1', [i.planId])).rows[0] as PlanRow | undefined;
   if (!row) throw new PermanentError(`campaign plan ${i.planId} not found`);
   if (row.state !== 'planning') return { message: `Plan ${row.id} is already ${row.state}` };
+  if (row.list_only) return planListOnly(ctx, at, row);
   const ws = await at.get(WORKSPACES, row.ws_rec, ['fld48x6Yg3v6RP30W', 'ID', ...Object.keys(FILTER_CLIENT_FIELDS)].filter((x) => x !== 'ID'));
   const wsName = val(ws?.fields['fld48x6Yg3v6RP30W']) || row.client;
   const bisonId = num((await at.list(WORKSPACES, `RECORD_ID()='${row.ws_rec}'`, ['ID'], 1, { byName: true }))[0]?.fields.ID);
@@ -423,6 +463,38 @@ export const atlasPlanStage: Stage = async (ctx) => {
   await logActivity(cfg, { event: `${revised ? 'Campaign plan revised with your changes' : 'Next campaign planned'}: ${plan.campaign_name}`, type: 'Step done', agent: 'Atlas', details: thesisText(plan), jobId: ctx.job.id }, at);
   return { message: `${revised ? 'Revised' : 'Planned'} ${plan.campaign_name} (${plan.move.replace(/_/g, ' ')}); Generate Filters pressed`, campaignRec, listRec };
 };
+
+/**
+ * Atlas plans a list-only plan (Alex 2026-12-02): one Claude call for the audience (ICP, targeting, who to contact) from
+ * Alex's brief, then the Lead List record (no Campaign record, no campaign link) and Generate Filters. No copy, nothing sent.
+ */
+async function planListOnly(ctx: Parameters<Stage>[0], at: AirtableClient, row: PlanRow) {
+  const cfg = ctx.cfg;
+  const cap = listCap(row.list_cap) ?? LIST_ONLY_DEFAULT;
+  const name = String(row.list_name ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) || `${row.client} lead list`;
+  const ws = await at.get(WORKSPACES, row.ws_rec, ['fld48x6Yg3v6RP30W', ...Object.keys(FILTER_CLIENT_FIELDS)]);
+  const wsName = val(ws?.fields['fld48x6Yg3v6RP30W']) || row.client;
+  const offer = Object.entries(FILTER_CLIENT_FIELDS).map(([id, label]) => (val(ws?.fields[id]) ? `${label}: ${val(ws?.fields[id])}` : '')).filter(Boolean).join('\n');
+  const user = [
+    `Client: ${wsName}. Lead list only: "${name}", up to ${cap.toLocaleString('en-US')} companies, the owner or decision maker at each, verified work emails only.`,
+    alexInput(row) || `No brief: plan the audience from the list name "${name}".`,
+    `The client's offer (context for who buys; the brief wins):\n${offer || 'UNKNOWN'}`,
+  ].join('\n\n');
+  if (ctx.dryRun) return { message: `Would plan the list-only "${name}" for ${wsName} (up to ${cap.toLocaleString('en-US')} companies; dry run: Claude not called).` };
+  const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const plan: PlanT = await ctx.paid({
+    callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
+    run: async (): Promise<PlanT> => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), readKnowledge(cfg.knowledgeDir, 'rules/RULES.md')], LIST_ONLY_NOTE, user, 'high'),
+    dryRunResult: () => ({}) as PlanT,
+  });
+  plan.campaign_name = name;
+  plan.angles = (plan.angles ?? []).slice(0, 2);
+  plan.lead_goal = 0;
+  const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, listOnlyFields(plan, row.ws_rec, name, cap, String(row.brief ?? ''))));
+  await ctx.db.query(`UPDATE campaign_plans SET state='filters', plan=$2, lead_list_rec=$3, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), listRec]);
+  await logActivity(cfg, { event: `List only planned: ${name}`, type: 'Step done', agent: 'Atlas', details: `Up to ${cap.toLocaleString('en-US')} companies, emails only, no campaign.\nICP: ${plan.icp}\nWho to contact: ${plan.persona}`, leadListRecordIds: [listRec], jobId: ctx.job.id }, at);
+  return { message: `Planned the list-only "${name}" (up to ${cap.toLocaleString('en-US')} companies); Generate Filters pressed. No campaign, nothing sent.`, listRec };
+}
 
 /** Cut a line to `max` characters on a word boundary ("…" when cut). Pure. */
 const clip = (s: string, max: number) => { const t = s.replace(/\s+/g, ' ').trim(); if (t.length <= max) return t; const c = t.slice(0, max - 1); return `${c.slice(0, Math.max(c.lastIndexOf(' '), max * 0.6)).replace(/[\s,;:.]+$/, '')}…`; };
@@ -660,7 +732,8 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
   const out: string[] = [];
   // 1. Triggers (at most one new plan per run; at most cfg.campaignPlansMaxOpen open at a time).
-  const open = (await ctx.db.query(`SELECT ws_rec FROM campaign_plans WHERE state = ANY($1)`, [OPEN])).rows.map((r) => String(r.ws_rec));
+  // List-only plans (2026-12-02) are not campaigns: they never hold up a campaign trigger or a client's campaign cap.
+  const open = (await ctx.db.query(`SELECT ws_rec FROM campaign_plans WHERE state = ANY($1) AND NOT list_only`, [OPEN])).rows.map((r) => String(r.ws_rec));
   /** New clients (active, paying, no campaign sent yet): the same "new:" trigger also starts Atlas's AI replier setup (2026-11-28). */
   let newClients: { ws: string; client: string }[] | null = null;
   if (open.length < cfg.campaignPlansMaxOpen) {
@@ -698,7 +771,7 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     }
     // Several plans per client at once (Alex 2026-11-30): a client is skipped only at PLANS_PER_CLIENT_MAX plans in progress.
     const perClient = new Map<string, number>();
-    for (const r of (await ctx.db.query(`SELECT ws_rec, count(*)::int AS n FROM campaign_plans WHERE state = ANY($1) GROUP BY ws_rec`, [ACTIVE])).rows) perClient.set(String(r.ws_rec), Number(r.n));
+    for (const r of (await ctx.db.query(`SELECT ws_rec, count(*)::int AS n FROM campaign_plans WHERE state = ANY($1) AND NOT list_only GROUP BY ws_rec`, [ACTIVE])).rows) perClient.set(String(r.ws_rec), Number(r.n));
     const next = candidates.find((c) => !seen.has(c.key) && (perClient.get(c.ws) ?? 0) < Math.max(1, cfg.plansPerClientMax));
     if (next && !ctx.dryRun) {
       // A new client's plan launches the day its inboxes finish warming up (when that day is already known).
@@ -782,7 +855,12 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     const jobKind = (await ctx.db.query('SELECT kind FROM jobs WHERE id = $1', [Number(String(val(ll.fields[F.engineJobId])).split(',')[0]) || 0])).rows[0]?.kind as string | undefined;
     const step = STEPS[r.state];
     if (!step) continue;
-    if (st !== 'Done' && (jobKind === undefined || jobKind === step.after)) { await setState('stuck'); say(`${jobKind ?? 'step'} ${st}, stopped (see the Lead List: ${val(ll.fields[F.engineMessage]).slice(0, 200)})`); continue; }
+    if (st !== 'Done' && (jobKind === undefined || jobKind === step.after)) {
+      // The plain reason goes on the plan too (HQ and campaign-plans show it; 2026-12-02).
+      const why = `${jobKind ?? 'step'} ${st}, stopped (see the Lead List: ${val(ll.fields[F.engineMessage]).slice(0, 200)})`;
+      if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='stuck', plan_error=$2, updated_at=now() WHERE id=$1`, [r.id, why.slice(0, 1000)]);
+      say(why); continue;
+    }
     if (jobKind !== step.after) continue; // the bridge has not finished this plan's step yet
     const press = async (action: string, extra: Record<string, unknown> = {}) => {
       if (ctx.dryRun) return;
@@ -799,6 +877,12 @@ export const campaignPipelineStage: Stage = async (ctx) => {
         await setState('tam'); say('filters done → Check TAM (free count)'); break;
       }
       case 'sample': {
+        // List only (Alex 2026-12-02): his chat ✅ on the size is the approval, so no approval 1: straight to the capped pull.
+        if (r.list_only) {
+          const cap = listCap(r.list_cap) ?? LIST_ONLY_DEFAULT;
+          await press('Expand Companies', { [F.sampleApproved]: true, [F.expansionTarget]: cap });
+          await setState('expand'); say(`list only: sample done → expand companies to ${cap.toLocaleString('en-US')} (the cap Alex approved)`); break;
+        }
         const a = await approval1Card(ctx.db, at, cfg, r, ll.fields);
         if (!ctx.dryRun) {
           const dec = await at.create(DECISIONS, { [DF.title]: a.title, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: r.client, [DF.issue]: a.issue, [DF.checked]: a.checked, [DF.fix]: a.fix, [DF.details]: a.details, [DF.action]: 'Approve Campaign Plan', [DF.actionInput]: JSON.stringify({ planId: r.id }) });
@@ -807,6 +891,8 @@ export const campaignPipelineStage: Stage = async (ctx) => {
         say('sample done → approval 1 posted'); break;
       }
       case 'expand': {
+        // List only: every contact for the capped companies at once (no contact sample card, no ladder).
+        if (r.list_only) { await press('Find Contacts', { [F.contactApproved]: true }); await setState('contacts'); say('list only: companies done → all contacts'); break; }
         // A later rung of the ladder: the contact sample is already approved, so Find Contacts searches only the new companies.
         if (r.ladder?.rungs.length) { await press('Find Contacts'); await setState('contacts'); say(`companies expanded to ${(r.ladder.target).toLocaleString('en-US')} → contacts for the new companies`); break; }
         await press('Find Contacts'); await setState('contacts_sample'); say('companies expanded → contact sample'); break;
@@ -827,6 +913,8 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       }
       case 'contacts': await press('Verify and Finalize'); await setState('verify'); say('contacts found → verify'); break;
       case 'verify': {
+        // List only: verified = done. No ladder, no copy, no enrichment, no phones, no QA, no campaign; one message to Alex.
+        if (r.list_only) { await listReady(ctx, at, r, ll.fields, say); break; }
         // The SOP ladder first: short of the goal = the next rung (or a size card for Alex); the copy keeps going meanwhile.
         if (await climbLadder(ctx, at, r, ll.fields, press, say)) break;
         // The copy decides whether the list needs enrichment (its custom {VARIABLES}), so wait for it.
@@ -868,6 +956,32 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   await (await import('../hq/generators.js')).syncPlanTasks(ctx.db).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'plan tasks not synced', err: String(e).slice(0, 200) })));
   return { message: out.length ? out.join('; ') : 'Nothing to do', planning };
 };
+
+/** The counts the "list ready" message gives (Lead List fields after Verify and Finalize). Pure. */
+export function listReadyText(x: { name: string; client: string; cap: number; fields: Record<string, unknown> }): string {
+  const f = x.fields; const n = (k: string) => num(f[k]).toLocaleString('en-US');
+  const sheet = val(f[F.sheetLink]);
+  return [
+    `**List ready: ${x.name}** (${x.client}, list only).`,
+    `Companies found: ${n(F.companyGood)} usable (cap ${x.cap.toLocaleString('en-US')}).`,
+    `Contacts: ${n(F.contactGood)}.`,
+    `Verified emails: ${n(F.leads)} (MillionVerifier: ${n(F.verifyGood)} good, ${n(F.verifyRisky)} risky, ${n(F.verifyBad)} bad).`,
+    sheet ? `Sheet: ${sheet}` : 'Sheet: no link on the Lead List yet (open the list in HQ).',
+    'Emails only: no campaign was made and nothing was sent.',
+  ].join('\n');
+}
+/** A list-only plan whose Verify is done: the plan ends at list_ready and Ada tells Alex once (counts + the sheet). */
+async function listReady(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, fields: Record<string, unknown>, say: (s: string) => void) {
+  const name = String(r.list_name ?? '') || r.plan?.campaign_name || `list plan ${r.id}`;
+  const text = listReadyText({ name, client: r.client, cap: listCap(r.list_cap) ?? LIST_ONLY_DEFAULT, fields });
+  if (!ctx.dryRun) {
+    await ctx.db.query(`UPDATE campaign_plans SET state=$2, plan_error=NULL, updated_at=now() WHERE id=$1`, [r.id, LIST_READY]);
+    const { agentMessageSafe } = await import('../hq/agentMessages.js');
+    await agentMessageSafe(ctx.db, 'Ada', text, { kind: 'update', link: `campaigns/list/${r.lead_list_rec}`, dedupeKey: `list-ready:${r.id}` });
+    await logActivity(ctx.cfg, { event: `List ready (list only): ${name}`, type: 'Step done', agent: 'Atlas', details: text, leadListRecordIds: [r.lead_list_rec!], jobId: ctx.job.id }, at);
+  }
+  say(`list only: verified → ready (${num(fields[F.leads])} verified emails); Ada told Alex`);
+}
 
 // ---------- Check TAM between the filters and the sample (Alex, 2026-11-28) ----------
 /** How long the pipeline waits for a Check TAM job before it starts the sample anyway (never blocks). */

@@ -33,7 +33,7 @@ import { CC } from '../agents/scribe.js';
 import { reviewPath, prospectLabel, UNKNOWN_PROSPECT, type ReviewPath } from '../agents/freeCampaign.js';
 import { outputCopy, type SignatureInfo } from '../campaign/airtableCopy.js';
 import { ladderView, type LadderState, type LadderView } from '../leadlist/ladder.js';
-import { planFull, planLines, type PlanT } from '../agents/campaignPlan.js';
+import { LIST_ONLY_MAX, listCap, planFull, planLines, type PlanT } from '../agents/campaignPlan.js';
 import { planStep } from './generators.js';
 import { createHash } from 'node:crypto';
 import { capRefusal, plansInProgress } from '../campaign/siblings.js';
@@ -311,7 +311,8 @@ export async function pressCampaignAction(at: HqAirtable, db: Db, cfg: Config, i
 }
 
 // ---------- campaign plans (new campaigns) ----------
-const ENDED = new Set(['rejected', 'copy_rejected', 'stuck', 'live']);
+// list_ready: a list-only plan's end (Alex 2026-12-02); literal here (campaignPlan.ts LIST_READY) so no import order matters.
+const ENDED = new Set(['rejected', 'copy_rejected', 'stuck', 'live', 'list_ready']);
 /** States where Scribe may rewrite the copy (the client has not seen it yet). */
 const REWRITE_STATES = new Set(['expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected', 'prospect_email', 'prospect_review']);
 /** States the rewrite sends back to approval 2 (the copy goes round again; a free campaign's email is redrafted after). */
@@ -336,8 +337,12 @@ export interface PlanView {
   /** The ladder so far (rung, yield, shortfall); null = no list yet. */
   ladder: LadderView | null;
   actions: ActionView[];
+  /** A list-only plan (Alex 2026-12-02): the list steps up to MillionVerifier, capped; no copy, no approvals, no campaign. */
+  listOnly: boolean; listCap: number | null;
 }
-const planActions = (p: { state: string; ws_rec?: string; copy_state: string | null; decision_rec: string | null; decision2_rec: string | null; ladder?: { asked?: number } | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
+const planActions = (p: { state: string; ws_rec?: string; copy_state: string | null; decision_rec: string | null; decision2_rec: string | null; ladder?: { asked?: number } | null; list_only?: boolean | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
+  // A list-only plan has no approval cards and no copy: nothing to press (Alex's chat ✅ started it).
+  if (p.list_only) return [];
   const who = canAct ? '' : OWNER_ONLY;
   const a = (key: string, label: string, does: string, ready: string, o: Partial<ActionView> = {}): ActionView => ({ key, label, section: 'plan', does, spends: '', enabled: !(who || ready), why: who || ready, comesNext: false, dryRun: false, tone: 'quiet', ...o });
   const out: ActionView[] = [];
@@ -380,6 +385,8 @@ const planActions = (p: { state: string; ws_rec?: string; copy_state: string | n
     { needsNotes: true, spends: '2 AI calls (draft + review)', dryRun: dry(cfg, 'scribe.copy') }));
   return out;
 };
+/** A list-only plan's steps in plain words (no approvals, no copy). */
+const LIST_ONLY_LABEL: Record<string, string> = { planning: 'Atlas is planning the list', expand: 'Pulling the companies', contacts: 'Finding the contacts', verify: 'Verifying the emails (MillionVerifier)', list_ready: 'List ready' };
 function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): PlanView {
   const plan = x.plan ?? null;
   const waiting = x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval_ladder' ? 'size' : x.state === 'approval2' ? 'copy' : x.state === 'prospect_email' ? 'email' : x.state === 'prospect_review' ? 'prospect' : '';
@@ -388,7 +395,9 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
   // The same tight builder as approval 1 (Alex 2026-11-30): every place that shows a plan shows the same short plan.
   let summary = '', full = '';
   try {
-    if (plan?.campaign_name && Array.isArray(plan.angles)) {
+    // A list-only plan has no thesis: who is pulled and who is contacted is the whole plan.
+    if (x.list_only && plan) summary = full = [`ICP: ${plan.icp ?? ''}`, `Who to contact: ${plan.persona ?? ''}`, `Up to ${(Number(x.list_cap) || 0).toLocaleString('en-US')} companies, verified work emails only. No campaign, nothing sent.`].join('\n');
+    else if (plan?.campaign_name && Array.isArray(plan.angles)) {
       const goal = x.ladder ? { type: x.ladder.type, leads: x.ladder.goalLeads ?? null, why: x.ladder.why } : undefined;
       const facts = { client: String(x.client ?? ''), tam: x.ladder?.tam ?? null, ...(goal ? { goal } : {}) };
       summary = planLines(plan as PlanT, facts).join('\n'); full = planFull(plan as PlanT, facts).join('\n');
@@ -396,8 +405,8 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
   } catch { summary = ''; }
   const thesis = plan ? [`ICP: ${plan.icp ?? ''}`, `Pain: ${plan.pain ?? ''}`, `Proof: ${plan.proof ?? ''}`, ...(Array.isArray(plan.angles) ? plan.angles.map((g: any, i: number) => `Angle ${i + 1}: ${g?.name ?? ''} (${g?.tests ?? ''}): ${g?.hypothesis ?? ''}`) : [])].join('\n') : '';
   return {
-    id: Number(x.id), client: String(x.client ?? ''), clientKey: clientKeyOf(String(x.ws_rec)), state: String(x.state), label: PLAN_LABEL[x.state] ?? String(x.state),
-    campaignName: String(plan?.campaign_name ?? ''), campaignRec: String(x.campaign_rec ?? ''), leadListRec: String(x.lead_list_rec ?? ''), error: String(x.plan_error ?? '').slice(0, 400),
+    id: Number(x.id), client: String(x.client ?? ''), clientKey: clientKeyOf(String(x.ws_rec)), state: String(x.state), label: (x.list_only ? LIST_ONLY_LABEL[x.state] : '') || PLAN_LABEL[x.state] || String(x.state),
+    campaignName: String((x.list_only ? x.list_name : '') || plan?.campaign_name || ''), campaignRec: String(x.campaign_rec ?? ''), leadListRec: String(x.lead_list_rec ?? ''), error: String(x.plan_error ?? '').slice(0, 400),
     copyState: String(x.copy_state ?? ''), copyRound: Number(x.copy_round ?? 1), created: new Date(x.created_at).toISOString(), updated: new Date(x.updated_at).toISOString(), ended: ENDED.has(String(x.state)),
     waiting, decisionRec: String((x.state === 'approval2' || x.state === 'prospect_email' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: dropOldRate(String(plan?.why_move ?? '')), thesis, summary, full,
     questions: Array.isArray(plan?.questions_for_alex) ? plan.questions_for_alex.map(String) : [],
@@ -406,9 +415,10 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
     review: reviewPath(x.ws_rec), reviewNote: String(x.review_note ?? ''),
     prospectEmail: pe ? { to: prospectLabel(pe.to ?? UNKNOWN_PROSPECT), subject: String(pe.subject ?? ''), body: String(pe.body ?? ''), status: String(pe.status ?? '') } : null,
     actions: planActions(x, canAct, cfg),
+    listOnly: !!x.list_only, listCap: x.list_only ? Number(x.list_cap) || null : null,
   };
 }
-const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, review_note, prospect_email, created_at, updated_at`;
+const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, review_note, prospect_email, list_only, list_cap, list_name, created_at, updated_at`;
 /** The counts of the ladder's last measured rung (the plan card has no Lead List read). Pure. */
 const lastRung = (l: LadderState | null | undefined) => { const g = l?.rungs?.at(-1); return { companies: g?.usable ?? 0, usable: g?.usable ?? 0, leads: g?.leads ?? 0 }; };
 
@@ -470,18 +480,51 @@ export function planBrief(x: unknown): string | null {
   return t.length > BRIEF_MAX ? null : t;
 }
 
+/** A client's Active workspace record (the Twenty West pair: the active one), its group and name; null = no active client. */
+export async function activeClientRecord(at: HqAirtable, db: Db, key: string) {
+  if (!key) return null;
+  const src = await cachedCampaigns(at, db, true);
+  const ws = clientIndex(src.ws);
+  const recs = src.ws.filter((w) => ws.get(w.id)?.key === key && ws.get(w.id)?.active);
+  const main = recs.filter((w) => s(w.fields.Status) === 'Active').sort((a, b) => s(a.fields.Name).length - s(b.fields.Name).length)[0];
+  return main ? { main, recs, name: ws.get(main.id)!.name } : null;
+}
+
+/**
+ * Start a list-only plan (Alex 2026-12-02: "build the list only one, emails only"), after Alex approved its Start List
+ * Only card: the campaign_plans row with list_only, the cap and the list name. Atlas plans the audience, then the list
+ * steps run up to MillionVerifier and stop (list_ready). One plan per card (trigger key list:<card>).
+ */
+export async function startListOnly(at: HqAirtable, db: Db, cfg: Config, body: { client?: unknown; name?: unknown; brief?: unknown; companies?: unknown; card?: string }, actor: string): Promise<PressResult> {
+  const cap = listCap(body.companies);
+  if (cap === null) return refuse(400, `A list-only pull is 1 to ${LIST_ONLY_MAX.toLocaleString('en-US')} companies. Nothing was started.`);
+  const listName = String(body.name ?? '').replace(/\s+/g, ' ').trim();
+  if (listName.length < 2 || listName.length > 200) return refuse(400, 'Name the list (2 to 200 characters). Nothing was started.');
+  const brief = planBrief(body.brief);
+  if (!brief || brief.length < 3) return refuse(400, `Write the brief (who / what, at most ${BRIEF_MAX.toLocaleString('en-US')} characters). Nothing was started.`);
+  const c = await activeClientRecord(at, db, String(body.client ?? ''));
+  if (!c) return refuse(400, 'pick an active client');
+  if (!cfg.atlasCampaignsOn) return refuse(409, 'Atlas campaign planning is off on the server (ATLAS_CAMPAIGNS=on is needed). Nothing was started.');
+  const trigger = body.card ? `list:${body.card}` : `list:${c.main.id}:${new Date().toISOString().slice(0, 16)}:${createHash('sha256').update(`${listName}\n${brief}`).digest('hex').slice(0, 10)}`;
+  const id = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, brief, list_only, list_cap, list_name) VALUES ($1,$2,$3,'planning',$4,true,$5,$6) ON CONFLICT (trigger_key) DO NOTHING RETURNING id`,
+    [trigger, c.main.id, c.name, brief, cap, listName])).rows[0]?.id;
+  if (!id) {
+    const had = (await db.query(`SELECT id FROM campaign_plans WHERE trigger_key=$1`, [trigger])).rows[0]?.id;
+    return { status: 200, body: { ok: true, planId: Number(had), already: true, message: `This list was already started (plan #${had}).` } };
+  }
+  await audit(db, actor, 'list-only-create', c.main.id, { planId: Number(id), client: c.name, name: listName, cap, brief });
+  const dr = dry(cfg, 'atlas.plan');
+  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `List only started: "${listName}" for ${c.name} (plan #${id}), up to ${cap.toLocaleString('en-US')} companies. Emails only, no campaign, nothing sent. Ada messages when it is ready.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
+}
+
 /** "New campaign" for a client: the same campaign_plans row Atlas's own trigger makes. */
 export async function createPlan(at: HqAirtable, db: Db, cfg: Config, body: any, actor: string): Promise<PressResult> {
   if (body?.confirm !== true) return refuse(400, 'confirm: true is required');
   const key = String(body?.client ?? '');
-  const src = await cachedCampaigns(at, db, true);
-  const ws = clientIndex(src.ws);
-  // The client's Active workspace record (the Twenty West pair: the active one).
-  const recs = src.ws.filter((w) => ws.get(w.id)?.key === key && ws.get(w.id)?.active);
-  const main = recs.filter((w) => s(w.fields.Status) === 'Active').sort((a, b) => s(a.fields.Name).length - s(b.fields.Name).length)[0];
-  if (!key || !main) return refuse(400, 'pick an active client');
+  const c = await activeClientRecord(at, db, key);
+  if (!c) return refuse(400, 'pick an active client');
   if (!cfg.atlasCampaignsOn) return refuse(409, 'Atlas campaign planning is off on the server (ATLAS_CAMPAIGNS=on is needed). Nothing was started.');
-  const name = ws.get(main.id)!.name;
+  const { main, recs, name } = c;
   // Several plans per client at once (Alex 2026-11-30): only a cap (PLANS_PER_CLIENT_MAX), no "one plan at a time".
   const capped = capRefusal(name, await plansInProgress(db, recs.map((r) => r.id)), cfg.plansPerClientMax);
   if (capped) return refuse(409, capped);
@@ -516,6 +559,7 @@ export async function pressPlanAction(at: HqAirtable, db: Db, cfg: Config, planI
   if (body?.confirm !== true) return refuse(400, 'confirm: true is required');
   const row = (await db.query(`SELECT ${PLAN_COLS} FROM campaign_plans WHERE id=$1`, [planId])).rows[0];
   if (!row) return refuse(404, 'no such plan');
+  if (row.list_only) return refuse(409, 'A list-only plan has no copy and no approval cards: nothing to press.');
   if (key === 'rewrite') {
     const notes = String(body?.notes ?? '').replace(/\r\n/g, '\n').trim();
     if (notes.length < 3 || notes.length > 4000) return refuse(400, 'write what to change (3 to 4,000 characters)');

@@ -47,6 +47,8 @@ export const HOLD_ACTIONS: Record<string, string> = {
   'Buy': 'it buys something',
   'Send PPC Invoice': 'it bills a client (invoice approved and sent)',
   'Mark PPC Invoice Paid': 'it records a client payment and sends the invoice',
+  // Anything an agent starts from chat waits for Alex's own tap (Alex 2026-12-02): a list-only pull spends list credits.
+  'Start List Only': 'it starts work an agent asked for in chat (a list-only pull: list credits)',
 };
 /** The card's own words (title + proposed fix) that mean a purchase, a payment or deleting. */
 const WORDS: [RegExp, string][] = [

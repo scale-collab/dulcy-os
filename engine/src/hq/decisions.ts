@@ -43,6 +43,8 @@ const OWNER_EMAIL_ACTION = 'Email Free Campaign';
 const ONBOARD_PURCHASE_ACTION = 'Approve Onboarding Purchase';
 /** Riley's "switch these n8n workflows off" cards (agents/rileyN8nOff.ts N8N_OFF_ACTION): Alex's ✅ only (2026-11-29). */
 const N8N_OFF_ACTION = 'Switch Off n8n Workflows';
+/** A list-only lead list an agent asked for in chat (hq/chatPlan.ts START_LIST_ACTION; literal to avoid an import loop): Alex's ✅ only (2026-12-02). */
+const START_LIST_ACTION = 'Start List Only';
 /** Ledger's PPC send card (agents/ppcBilling.ts PPC.sendAction; literal to avoid an import loop). */
 const PPC_SEND_ACTION = 'Send PPC Invoice';
 /** A Wise payment link (same rule as ppcBilling.wiseLinkOf), or ''. Pure. */
@@ -94,7 +96,7 @@ export function _resetDecisionsCache(): void { pendingCache = null; }
 
 export function groupByPile(cards: DecisionCard[], canSeeMoney: boolean): Record<Pile, DecisionCard[]> {
   const out = Object.fromEntries(PILES.map((p) => [p, [] as DecisionCard[]])) as Record<Pile, DecisionCard[]>;
-  for (const c of cards) if (canSeeMoney || (MEMBER_PILES.includes(c.pile) && !OWNER_ONLY.includes(c.agent) && c.action !== ONBOARD_PURCHASE_ACTION)) out[c.pile].push(c);
+  for (const c of cards) if (canSeeMoney || (MEMBER_PILES.includes(c.pile) && !OWNER_ONLY.includes(c.agent) && c.action !== ONBOARD_PURCHASE_ACTION && c.action !== START_LIST_ACTION)) out[c.pile].push(c);
   if (!canSeeMoney) for (const p of PILES) if (!MEMBER_PILES.includes(p)) delete (out as Partial<Record<Pile, DecisionCard[]>>)[p];
   return out;
 }
@@ -126,6 +128,7 @@ export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, can
   if (!canSeeMoney && card.action === OWNER_EMAIL_ACTION) return { status: 403, error: 'only Alex approves an email to a prospect' };
   if (!canSeeMoney && card.action === ONBOARD_PURCHASE_ACTION) return { status: 403, error: 'only Alex approves a purchase' };
   if (!canSeeMoney && card.action === N8N_OFF_ACTION) return { status: 403, error: 'only Alex switches n8n workflows off' };
+  if (!canSeeMoney && card.action === START_LIST_ACTION) return { status: 403, error: 'only Alex starts a list from chat' };
   if (!canSeeMoney && !MEMBER_PILES.includes(card.pile)) return { status: 403, error: 'a member decides only Ada\'s and Echo\'s cards' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   return null;
@@ -140,6 +143,7 @@ export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string,
   if (!opts.canSeeMoney && card.action === OWNER_EMAIL_ACTION) return { status: 403, error: 'only Alex approves an email to a prospect' };
   if (!opts.canSeeMoney && card.action === ONBOARD_PURCHASE_ACTION) return { status: 403, error: 'only Alex approves a purchase' };
   if (!opts.canSeeMoney && card.action === N8N_OFF_ACTION) return { status: 403, error: 'only Alex switches n8n workflows off' };
+  if (!opts.canSeeMoney && card.action === START_LIST_ACTION) return { status: 403, error: 'only Alex starts a list from chat' };
   if (!opts.canSeeMoney && !MEMBER_PILES.includes(card.pile)) return { status: 403, error: 'a member decides only Ada\'s and Echo\'s cards' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   const emailRec = text(r.fields[DF.emailsRecord]);
