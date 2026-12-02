@@ -64,10 +64,19 @@ export function draftProblems(x: DraftRuleInput): string[] {
   if (twoTimes && CALL_INTENTS.includes(x.intent) && asksForCall(draft) && timesInDraft(draft, x.times) < 2 && !(links.length && theyAsked)) {
     out.push(`not the two specific times (${x.times.slice(0, 2).join(' or ')})`);
   }
+  const canned = cannedPhrase(draft);
+  if (canned) out.push(`a canned follow-up phrase ("${canned}"): open with the real reason to reply instead`);
   return out;
+}
+
+/** Echo never writes "just following up", "checking in", "circling back", "bumping this", "touching base" (Alex 2026-12-02). Pure. */
+const CANNED = /\b(?:just\s+)?following\s+up\b|\bjust\s+(?:wanted\s+to\s+)?follow(?:ing)?\s+up\b|\b(?:just\s+)?checking\s+in\b|\bcircling\s+back\b|\bbump(?:ing)?\s+this\b|\btouching\s+base\b|\bfloating\s+this\b/i;
+export function cannedPhrase(draft: string): string {
+  const body = String(draft ?? '').split(/\nOn\s[^\n]+wrote:/)[0];
+  return CANNED.exec(body)?.[0] ?? '';
 }
 
 /** The one follow-up instruction to Claude when the first draft broke the rules. */
 export function rulesFixInstruction(draft: string, problems: string[], x: Pick<DraftRuleInput, 'times'>): string {
-  return `\nYour draft breaks Echo's reply rules: ${problems.join('; ')}. Write it again, short, ${x.times.length >= 2 ? `offer exactly these two times, written as given: ${x.times.slice(0, 2).join(' or ')}; no booking link` : 'no booking link unless it is the approved one and no times are given'}. Keep the same action, intent and meaning; invent nothing.\nDraft to fix:\n${String(draft ?? '').slice(0, 3000)}`;
+  return `\nYour draft breaks Echo's reply rules: ${problems.join('; ')}. Write it again, short, ${x.times.length >= 2 ? `offer exactly these two times, written as given: ${x.times.slice(0, 2).join(' or ')}; no booking link` : 'no booking link unless it is the approved one and no times are given'}. Never "just following up", "checking in", "circling back" or "bumping this": open with the real reason. Put a blank line between the greeting, each paragraph and the sign-off. Keep the same action, intent and meaning; invent nothing.\nDraft to fix:\n${String(draft ?? '').slice(0, 3000)}`;
 }
