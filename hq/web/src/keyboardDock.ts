@@ -11,7 +11,7 @@ import { useEffect, type RefObject } from 'react';
 
 const PHONE = '(max-width: 767px)';
 
-export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = true): void {
+export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = true, content?: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     const el = box.current;
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
@@ -35,13 +35,32 @@ export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = tru
       el.parentElement?.insertBefore(spacer, el);
       Object.assign(el.style, { position: 'fixed', left: '0', right: '0', bottom: 'auto', margin: '0', zIndex: '40', transform: 'none' });
       root.classList.add('kb-open');
+      settle();
+    };
+    // iOS slides the keyboard up and pans the page for ~0.5-1 s after the tap (Alex 2026-12-02: the box only showed once
+    // he started typing). Re-place every frame for 1.2 s, then line the last messages up right above the box (no gap).
+    let until = 0; let frame = 0;
+    const settle = () => {
+      until = Date.now() + 1200;
+      const tick = () => { place(); if (Date.now() < until && docked) frame = requestAnimationFrame(tick); else align(); };
+      cancelAnimationFrame(frame); frame = requestAnimationFrame(tick);
+      window.setTimeout(align, 450);
+    };
+    const align = () => {
+      const list = content?.current;
+      if (!docked || !list) return;
+      const boxTop = vv.offsetTop + vv.height - el.offsetHeight;
+      // The last message (the list itself can be taller than its messages: it fills the screen).
+      const last = (list.lastElementChild as HTMLElement | null) ?? list;
+      const gap = boxTop - 12 - last.getBoundingClientRect().bottom;
+      // Content ends above the box (a blank gap) or under it: scroll by the difference so it ends right above the box.
+      if (Math.abs(gap) > 8) window.scrollBy(0, -gap);
       place();
-      // iOS settles the keyboard over a few frames: place it again as it does.
-      requestAnimationFrame(place); window.setTimeout(place, 120); window.setTimeout(place, 350);
     };
     const undock = () => {
       if (!docked) return;
       docked = false;
+      cancelAnimationFrame(frame);
       for (const k of ['position', 'left', 'right', 'bottom', 'top', 'margin', 'zIndex', 'transform'] as const) el.style[k] = '';
       spacer?.remove(); spacer = null;
       root.classList.remove('kb-open');
@@ -54,12 +73,14 @@ export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = tru
     ro?.observe(el);
     el.addEventListener('focusin', onIn);
     el.addEventListener('focusout', onOut);
-    vv.addEventListener('resize', place);
+    const onResize = () => { if (docked) settle(); };
+    el.addEventListener('input', place);
+    vv.addEventListener('resize', onResize);
     vv.addEventListener('scroll', place);
     return () => {
       undock(); ro?.disconnect();
       el.removeEventListener('focusin', onIn); el.removeEventListener('focusout', onOut);
-      vv.removeEventListener('resize', place); vv.removeEventListener('scroll', place);
+      el.removeEventListener('input', place); vv.removeEventListener('resize', onResize); vv.removeEventListener('scroll', place);
     };
-  }, [box, active]);
+  }, [box, active, content]);
 }
