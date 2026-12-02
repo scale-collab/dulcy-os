@@ -215,7 +215,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const mine = threads.filter((t) => t.askedBy === 'user' && t.mine !== false);
   const adaAsks = threads.filter((t) => t.askedBy !== 'user');
   const readOnly = !!thread && (thread.askedBy !== 'user' || thread.mine === false);
-  useKeyboardDock(composerRef, !readOnly && !!view);
+  useKeyboardDock(composerRef, !readOnly && !!view, msgs);
   const shownAgent = readOnly ? thread!.agent : name;
   const empty = !thread?.messages.length && !typing;
   const current = view?.threadId ? mine.find((t) => t.id === view.threadId) ?? null : null;
