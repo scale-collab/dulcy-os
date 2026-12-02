@@ -3,7 +3,8 @@
 ## Pick up here (2026-12-02 ET afternoon) — start of a new chat
 - Last merged: PR #353 (list requirements as filters, two-number results, inbox-share goal) and PR #354 (Echo reply paragraph spacing + canned-phrase check on Echo drafts only). Tests 1,633 pass, 0 fail.
 - **Alex runs (deploy + switch):** `cd /opt/dulcy-os && git pull && cd engine/deploy && (grep -q 'leadlist.requirements' .env || sed -i '/^LIVE_STAGES=/ s/$/,leadlist.requirements/' .env) && cd /opt/dulcy-os && bash engine/deploy/deploy.sh`. Confirm LIVE_STAGES also has leadlist.phones, leadlist.enrich, campaign.list_only_start.
-- XLR8 list-only (plan 25) was blocked behind plans 19-24 (their planning jobs had ended, Atlas only looks at the oldest planning plan). Fixed 2026-12-02: ended plans go to `stuck` with the reason. After deploy, plan 25 plans by itself; 19-24 show as stuck. Retry only the ones Alex wants (GMG 24? Human 21/23 are likely duplicates of plan 9; Twenty West = lost, leave).
+- XLR8 list-only (plan 25) moving: at `sample` 2026-12-02 1:55 PM ET (cap 538 companies). Plans 20-24 stopped by Alex (stale: Twenty West 20/22, Human 21/23 duplicates, GMG 24 on hold). 19 stuck (needs review), 16-18 stuck (old schema error); leave them.
+- On branch claude/festive-clarke-xe5v4m, NOT merged (Alex: nothing else changes today): `campaign-plan-stop <ids>` + a plan stopped mid-planning stays stopped. Merge after tests when Alex says go.
 - Human plan 9 list: `requirements-recheck 9` (dry run) → `--yes`; then Alex approves. Not yet sent to the client.
 - Scroll Stop Consumer Tech (plan 8) + Sports (plan 13): restart with $10M+ revenue (raw dollars), no employee cap. Reject the old approval-2 cards, start new plans via Atlas chat.
 - Remind Alex: approve Dulcy Manufacturers; reject Twenty West cards; Kid Dangerous invoice (`ppc-billing --client "Human Marketing" --week 2026-11-20 --yes`); Human INV-0051 → Ramp; Cartel $1,250 reinstall on Commas.
