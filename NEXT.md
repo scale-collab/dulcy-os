@@ -1,5 +1,14 @@
 # Where we are (update this at the end of every session)
 
+## Pick up here (2026-12-02 ET afternoon) — start of a new chat
+- Last merged: PR #353 (list requirements as filters, two-number results, inbox-share goal) and PR #354 (Echo reply paragraph spacing + canned-phrase check on Echo drafts only). Tests 1,633 pass, 0 fail.
+- **Alex runs (deploy + switch):** `cd /opt/dulcy-os && git pull && cd engine/deploy && (grep -q 'leadlist.requirements' .env || sed -i '/^LIVE_STAGES=/ s/$/,leadlist.requirements/' .env) && cd /opt/dulcy-os && bash engine/deploy/deploy.sh`. Confirm LIVE_STAGES also has leadlist.phones, leadlist.enrich, campaign.list_only_start.
+- XLR8 list-only (plumbers, 500 leads, mobile numbers) stuck at planning since 11:47 AM ET (cut off by deploys). Fix: `campaign-plans` → `campaign-plan-retry <id>`.
+- Human plan 9 list: `requirements-recheck 9` (dry run) → `--yes`; then Alex approves. Not yet sent to the client.
+- Scroll Stop Consumer Tech (plan 8) + Sports (plan 13): restart with $10M+ revenue (raw dollars), no employee cap. Reject the old approval-2 cards, start new plans via Atlas chat.
+- Remind Alex: approve Dulcy Manufacturers; reject Twenty West cards; Kid Dangerous invoice (`ppc-billing --client "Human Marketing" --week 2026-11-20 --yes`); Human INV-0051 → Ramp; Cartel $1,250 reinstall on Commas.
+- Offered, not approved: generic agent "press a button" tool via Decision cards; full agent-to-agent chain.
+
 ## Portal live review fixes (2026-11-30 night)
 - Built: cross-client leak fix (+ guard on every portal table, + reply check guard), each lead once, client's own people out, all-time pipeline, Softr-style lead cards and lead page with the conversation, drag and drop stages, Interested → meeting, emails per meeting, Book / Book another, notifications X + gear. See engine/GUIDE.md "Live review changes".
 - **Alex runs:** `docker compose exec engine node dist/src/cli.js portal-leads-cleanup` (list), then `--apply` (marks PORTAL-HIDDEN, never deletes). Alex decides on the Emails row `rec83By7Z5F8fFB2f` (Joseph LaPointe, says Human Marketing / workspace 72 but is Twenty West's: Echo could reply to it from the wrong workspace).
