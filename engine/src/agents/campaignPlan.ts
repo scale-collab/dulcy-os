@@ -1729,9 +1729,9 @@ const AX = { client: 'flduDcGap2GSsqUia', status: 'fldzPjNciWil86nkI', emailStat
 const SPINTAX_WAIT_MS = 3 * 3_600_000;
 const linkIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeof v === 'string' ? v : String((v as { id?: string })?.id ?? ''))).filter(Boolean) : []);
 
-/** The client's inboxes that are Healthy (or not yet graded), connected, not resting/being replaced, warmed (70+ when scored), and not sending in another active campaign. */
+/** The client's inboxes that are Healthy, At Risk (Alex 2026-12-02: not spam yet, still used; the account health loop watches them) or not yet graded, connected, not resting/being replaced, warmed (70+ when scored), and not sending in another active campaign. */
 export async function freeInboxes(at: Pick<AirtableClient, 'list'>, wsRec: string, thisCampaign: string, onTheWay: Set<string> = new Set()): Promise<string[]> {
-  const rows = await at.list(ACCOUNTS, `AND(OR({Status}='Healthy',{Status}=''),LOWER({email_status})='connected',OR({Spam Protocol Stage}='',{Spam Protocol Stage}='Monitoring',{Spam Protocol Stage}='Recovered'))`,
+  const rows = await at.list(ACCOUNTS, `AND(OR({Status}='Healthy',{Status}='',LOWER({Status})='at risk'),LOWER({email_status})='connected',OR({Spam Protocol Stage}='',{Spam Protocol Stage}='Monitoring',{Spam Protocol Stage}='Recovered'))`,
     [AX.client, AX.status, AX.emailStatus, AX.spamStage, AX.campaigns, AX.emailId, AX.warmup], 3000);
   const mine = rows.filter((r) => linkIds(r.fields[AX.client]).includes(wsRec) && Number(val(r.fields[AX.emailId])) > 0)
     .filter((r) => { const w = Number(val(r.fields[AX.warmup])); return !(w > 0 && w < 70); });

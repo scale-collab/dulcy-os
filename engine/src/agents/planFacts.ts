@@ -146,7 +146,7 @@ const recIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeo
  */
 export async function sendCapacity(at: Pick<AirtableClient, 'list'>, wsRec: string, steps = 3, o: { bison?: (teamId: number) => Promise<{ status: string }[]> } = {}): Promise<{ campaigns: number; inboxes: number; perDay: number; steps: number; source?: string } | null> {
   try {
-    const acc = await at.list(ACCOUNTS_T, `AND(OR({Status}='Healthy',{Status}=''),LOWER({email_status})='connected')`, [ACC.client, ACC.status, ACC.emailStatus, ACC.dailyLimit], 5000);
+    const acc = await at.list(ACCOUNTS_T, `AND(OR({Status}='Healthy',{Status}='',LOWER({Status})='at risk'),LOWER({email_status})='connected')`, [ACC.client, ACC.status, ACC.emailStatus, ACC.dailyLimit], 5000);
     const camps = await at.list(CAMPAIGNS_T, `{Campaign Status}='Active'`, [CAMP.client, CAMP.status, CAMP.progress], 2000).catch(() => []);
     const prog = (x: unknown) => { const p = Number(val(x)); return !Number.isFinite(p) ? 0 : p > 1 ? p / 100 : p; };
     const running = camps.filter((r) => recIds(r.fields[CAMP.client]).includes(wsRec) && prog(r.fields[CAMP.progress]) < 0.6).length;

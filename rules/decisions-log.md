@@ -410,3 +410,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-02: Riley fix approved and built: a bounce task filed under a workspace with no own EmailBison key is closed with a note instead of failing on every retry (engine/src/stages/bounceAgent.ts). | Alex (card recRXcF1jLfE1MkV3)
 - 2026-12-02: Results judged by emails per interested + emails per meeting first; interested % of replies read next to the reply rate (high reply rate ≠ bust). List goal never a guessed number (MJJ 10,000 vs market ~4,043). | Alex
 - 2026-12-02: Request changes = card locks + progress + revised card replaces it, for every card type. Sizes asked in verified final leads; engine back-engineers companies (lists and campaigns). | Alex
+- 2026-12-02: At Risk inboxes count toward sending capacity and are used in builds (watched by the health loop). Atlas's older takes: '% (x of n)' rates now shown as emails per interested. | Alex

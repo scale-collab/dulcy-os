@@ -182,6 +182,14 @@ export function rewriteOldRates(t: string): string {
     (m, x: string) => { const v = Number(x); return v > 0 ? `1 interested per ${fmt(1000 / v)} emails` : m; });
   // "0.47% per email", "0.19% interested per email", "0.2% interested rate per email".
   s = s.replace(OLD_PER_EMAIL, (m, x: string) => { const per = perFromPct(x); return per ? `1 interested per ${fmt(per)} emails` : m; });
+  // Atlas's older takes (2026-12-02): "9 interested from 7,712 sent (0.12%)", "7 from 9,122 (0.08%)".
+  s = s.replace(/(\b\d[\d,]*\s+(?:interested\s+)?(?:from|of)\s+([\d,]+)(?:\s+(?:sent|emails?|sends?))?\s*)\(\s*[\d.]+\s*%\s*\)/gi,
+    (m, head: string, sent: string) => { const int = Number(String(head.match(/^\d[\d,]*/)?.[0] ?? '').replace(/,/g, '')); const n = Number(sent.replace(/,/g, '')) / int; return int > 0 && Number.isFinite(n) ? `${head}(1 interested per ${fmt(Math.max(1, n))} emails)` : m; });
+  // "ran 0.36% (4 of 1,124)", "0.28% interested on Direct (7 of 2,461)": the rate becomes emails per interested.
+  s = s.replace(/([\d]*\.?\d+)\s*%((?:\s+interested)?(?:\s+on\s+[A-Za-z][\w/&-]*(?:\s+[A-Za-z][\w/&-]*)?)?)\s*\((\d[\d,]*)\s+of\s+([\d,]+)\)/gi,
+    (m, x: string, mid: string, int: string, sent: string, at: number, all: string) => { if (/(?:repl|bounce|open)\w*\s*(?:rate)?\s*(?:of|at|was|is)?\s*:?\s*$/i.test(all.slice(Math.max(0, at - 24), at))) return m; const v = Number(x); const n = Number(sent.replace(/,/g, '')) / Number(int.replace(/,/g, '')); return v < 2 && Number.isFinite(n) && n > 0 ? `1 interested per ${fmt(Math.max(1, n))} emails${mid.replace(/^\s+interested/i, '')} (${int} of ${sent})` : m; });
+  // "the 0.17% agency average", "vs 0.17% average", "above the 0.17% agency average".
+  s = s.replace(/([\d]*\.?\d+)\s*%\s+(agency\s+)?average\b/gi, (m, x: string) => { const v = Number(x); const per = perFromPct(x); return per && v < 2 ? `agency average of 1 interested per ${fmt(per)} emails` : m; });
   if (s === before) return s;
   // The agency average written as a per-email percentage in the same text: "agency average of 0.17%", "agency 0.17%".
   s = s.replace(/(agency(?:'s)?(?:\s+average)?(?:\s+rate)?(?:\s+(?:of|at|is|was))?\s*:?\s*)([\d]*\.?\d+)\s*%(?!\s*(?:of\s+replies|reply|repl))/gi,
