@@ -130,34 +130,34 @@ test('start_list: Ada / Atlas in Alex\'s chat make ONE "Start List Only" card (s
   await upsertUser(db, 'Alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex');
   const thread = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title) VALUES (1,'Atlas','user','x') RETURNING id`)).rows[0].id);
   const x = { db, cfg: c, at: at() as any, owner: true, asked: false, agent: 'Atlas', threadId: thread };
-  const out = await runStartList(x, { name: 'XLR8 prospect: US plumbers $600k-$3M', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker, for prospect David Crews at XLR8', leads: 100 });
+  const out = await runStartList(x, { name: '[XLR8] US Plumbers, $600k-$3M Rev', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker, for prospect David Crews at XLR8', leads: 100 });
   const [rec, card] = cards()[0];
   assert.equal(out.card, rec);
   assert.equal(card[DF.action], START_LIST_ACTION); assert.equal(card[DF.status], 'New'); assert.equal(card[DF.agent], 'Atlas'); assert.equal(card[DF.client], 'Dulcy', 'a prospect goes under Dulcy');
-  assert.equal(card[DF.title], 'Start list only: XLR8 prospect: US plumbers $600k-$3M');
+  assert.equal(card[DF.title], 'Start list only: [XLR8] US Plumbers, $600k-$3M Rev - DiscoLike');
   // Alex 2026-12-02: 100 = verified leads; no history → 0.22 per company → ceil(100 ÷ 0.22 × 1.2) = 546 companies.
   assert.equal(card[DF.fix], 'On ✅: Scout pulls up to 546 companies → owner / decision maker → MillionVerifier (goal: 100 verified leads). Emails only, no campaign, nothing sent.');
   const goal = 'Goal: 100 verified leads ≈ 546 companies (based on the default 0.22 verified leads per company: 100 companies ≈ 20-25 verified; no list history yet for Dulcy or this audience).';
   assert.equal(card[DF.checked], `Client: Dulcy.\n${goal}\nAsked by Alex in Atlas's chat.`);
   const input = JSON.parse(String(card[DF.actionInput]));
-  assert.deepEqual({ ...input, client: undefined }, { client: undefined, clientName: 'Dulcy', name: 'XLR8 prospect: US plumbers $600k-$3M', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker, for prospect David Crews at XLR8', leads: 100, companies: 546, goal, threadId: thread });
+  assert.deepEqual({ ...input, client: undefined }, { client: undefined, clientName: 'Dulcy', name: '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker, for prospect David Crews at XLR8', leads: 100, companies: 546, goal, threadId: thread });
   assert.equal((out.data as any).started, false);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM campaign_plans`)).rows[0].n, 0, 'the tool starts nothing');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs`)).rows[0].n, 0, 'and queues nothing');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_card_links WHERE decision_rec=$1 AND thread_id=$2`, [rec, thread])).rows[0].n, 1, 'the chat is linked to its card');
   // Refusals: nothing is asked.
-  await assert.rejects(runStartList({ ...x, owner: false }, { name: 'x list', brief: 'x y z' }), /Alex's own chat only/);
-  await assert.rejects(runStartList({ ...x, agent: 'Riley' }, { name: 'x list', brief: 'x y z' }), /Alex's own chat only/);
-  await assert.rejects(runStartList({ ...x, asked: true }, { name: 'x list', brief: 'x y z' }), /Alex's own chat only/);
-  await assert.rejects(runStartList(x, { name: 'x list', brief: 'x y z', leads: 0 }), /final verified leads wanted \(1 to 100,000\): no card was made/);
-  await assert.rejects(runStartList({ ...x, cfg: { ...c, atlasCampaignsOn: false } }, { name: 'x list', brief: 'x y z' }), /ATLAS_CAMPAIGNS=on/);
+  await assert.rejects(runStartList({ ...x, owner: false }, { name: '[X] x list', brief: 'x y z' }), /Alex's own chat only/);
+  await assert.rejects(runStartList({ ...x, agent: 'Riley' }, { name: '[X] x list', brief: 'x y z' }), /Alex's own chat only/);
+  await assert.rejects(runStartList({ ...x, asked: true }, { name: '[X] x list', brief: 'x y z' }), /Alex's own chat only/);
+  await assert.rejects(runStartList(x, { name: '[X] x list', brief: 'x y z', leads: 0 }), /final verified leads wanted \(1 to 100,000\): no card was made/);
+  await assert.rejects(runStartList({ ...x, cfg: { ...c, atlasCampaignsOn: false } }, { name: '[X] x list', brief: 'x y z' }), /ATLAS_CAMPAIGNS=on/);
   assert.equal(cards().length, 1, 'still the one card');
   // A named client; the default cap.
-  const acme = await runStartList({ ...x, agent: 'Ada' }, { client: 'acme', name: 'Acme roofers', brief: 'US roofers 11-50' });
+  const acme = await runStartList({ ...x, agent: 'Ada' }, { client: 'acme', name: '[Acme] US Roofers', brief: 'US roofers 11-50' });
   assert.match(acme.note, /\(Acme, 100 verified leads ≈ 546 companies\)$/);
   assert.equal(JSON.parse(String(tables[DECISIONS][acme.card!][DF.actionInput])).companies, 546);
   // A goal past one pull's 1,000 companies: capped, said plainly (never above the max).
-  const big = await runStartList({ ...x, agent: 'Ada' }, { client: 'acme', name: 'Acme roofers big', brief: 'US roofers 11-50', leads: 500 });
+  const big = await runStartList({ ...x, agent: 'Ada' }, { client: 'acme', name: '[Acme] US Roofers big', brief: 'US roofers 11-50', leads: 500 });
   const bi = JSON.parse(String(tables[DECISIONS][big.card!][DF.actionInput]));
   assert.deepEqual([bi.leads, bi.companies], [500, 1000]);
   assert.match(String(tables[DECISIONS][big.card!][DF.checked]), /Goal: 500 verified leads ≈ 2,728 companies, capped at 1,000 companies \(the most one list-only pull takes\) ≈ 183 verified leads expected/);
@@ -172,7 +172,7 @@ test('start_list in chat: offered to Ada / Atlas in the owner\'s own chat only; 
   const seen: { tools: string[]; stable: string[] }[] = []; let script: any[] = [];
   const model: ChatModel = async (stable, _v, _m, tools) => { seen.push({ tools: tools.map((t) => t.name), stable }); return script.shift() ?? { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }; };
   const c = cfg();
-  script = [{ content: [{ type: 'tool_use', id: 't1', name: 'start_list', input: { client: 'Dulcy', name: 'XLR8 prospect: plumbers', brief: 'US plumbers, owners', leads: 100 } }], stop_reason: 'tool_use' },
+  script = [{ content: [{ type: 'tool_use', id: 't1', name: 'start_list', input: { client: 'Dulcy', name: '[XLR8] US Plumbers', brief: 'US plumbers, owners', leads: 100 } }], stop_reason: 'tool_use' },
     { content: [{ type: 'text', text: 'Card below: up to 100 plumbers, emails only, no campaign, nothing sent. Tap Approve to start; Ada messages you when it is ready.' }], stop_reason: 'end_turn' }];
   const r = await chatTurn({ db, cfg: c, at: at() as any, model, user: alex }, { agent: 'Ada', message: 'Pull 100 plumbing companies for David Crews at XLR8, list only, no campaign' });
   assert.ok(seen[0].tools.includes('start_list') && seen[0].tools.includes('start_plan'));
@@ -191,7 +191,7 @@ test('start_list in chat: offered to Ada / Atlas in the owner\'s own chat only; 
 // ---------- only Alex approves; ✅ queues the stage ----------
 test('the card: a member cannot approve it; Alex\'s ✅ queues campaign.list_only_start with the card\'s input', { skip }, async () => {
   const x = { db, cfg: cfg(), at: at() as any, owner: true, asked: false, agent: 'Ada', threadId: 3 };
-  const out = await runStartList(x, { name: 'XLR8 prospect: plumbers', brief: 'US plumbers, owners', leads: 50 });
+  const out = await runStartList(x, { name: '[XLR8] US Plumbers', brief: 'US plumbers, owners', leads: 50 });
   const member = await decide(at() as any, out.card!, 'approve', 'Josh', { canSeeMoney: false });
   assert.equal(member.status, 403); assert.equal(member.error, 'only Alex starts a list from chat');
   const ok = await decide(at() as any, out.card!, 'approve', 'Alex', { canSeeMoney: true });
@@ -201,13 +201,13 @@ test('the card: a member cannot approve it; Alex\'s ✅ queues campaign.list_onl
   assert.equal(tick.started, 1);
   const job = (await db.query(`SELECT kind, record_id, input, request_id, dry_run FROM jobs`)).rows[0];
   assert.equal(job.kind, 'campaign.list_only_start'); assert.equal(job.record_id, out.card); assert.equal(job.request_id, `decision:${out.card}`); assert.equal(job.dry_run, false);
-  assert.equal(job.input.leads, 50); assert.equal(job.input.companies, 273, '50 ÷ 0.22 × 1.2 → 273'); assert.equal(job.input.name, 'XLR8 prospect: plumbers');
+  assert.equal(job.input.leads, 50); assert.equal(job.input.companies, 273, '50 ÷ 0.22 × 1.2 → 273'); assert.equal(job.input.name, '[XLR8] US Plumbers - DiscoLike');
 });
 
 // ---------- the stage, then the whole list ----------
 test('list only end to end: ✅ → plan (list_only, cap) → Atlas plans the audience (no Campaign record) → filters → TAM → sample → capped pull → all contacts → verify → list_ready with ONE Ada message; no cards, no copy, no phones', { skip }, async () => {
   await upsertUser(db, 'Alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex');
-  const out = await runStartList({ db, cfg: cfg(), at: at() as any, owner: true, asked: false, agent: 'Ada', threadId: 3 }, { name: 'XLR8 prospect: plumbers', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker', companies: 250 });
+  const out = await runStartList({ db, cfg: cfg(), at: at() as any, owner: true, asked: false, agent: 'Ada', threadId: 3 }, { name: '[XLR8] US Plumbers', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker', companies: 250 });
   const card = out.card!;
   // An OLD card (before 2026-12-02: companies only, no leads / goal) still runs exactly as before.
   const { leads: _l, goal: _g, ...input } = { ...JSON.parse(String(tables[DECISIONS][card][DF.actionInput])), companies: 250 };
@@ -220,12 +220,12 @@ test('list only end to end: ✅ → plan (list_only, cap) → Atlas plans the au
   // 1. The stage makes the plan (one per card, even when it runs twice) and queues Atlas.
   const s1 = await run(c, 'campaign.list_only_start', input, card);
   assert.equal(s1.job.status, 'succeeded', s1.job.error ?? '');
-  assert.match(String(s1.job.result.message), /^List only started: "XLR8 prospect: plumbers" for Dulcy \(plan #1\), up to 250 companies\. Emails only, no campaign, nothing sent\. Ada messages when it is ready\./);
+  assert.match(String(s1.job.result.message), /^List only started: "\[XLR8\] US Plumbers - DiscoLike" for Dulcy \(plan #1\), up to 250 companies\. Emails only, no campaign, nothing sent\. Ada messages when it is ready\./);
   const again = await run(c, 'campaign.list_only_start', input, card);
   assert.match(String(again.job.result.message), /already started \(plan #1\)/);
   const p0 = (await db.query(`SELECT * FROM campaign_plans`)).rows;
   assert.equal(p0.length, 1);
-  assert.deepEqual([p0[0].ws_rec, p0[0].list_only, p0[0].list_cap, p0[0].list_name, p0[0].brief, p0[0].trigger_key], [DULCY, true, 250, 'XLR8 prospect: plumbers', input.brief, `list:${card}`]);
+  assert.deepEqual([p0[0].ws_rec, p0[0].list_only, p0[0].list_cap, p0[0].list_name, p0[0].brief, p0[0].trigger_key], [DULCY, true, 250, '[XLR8] US Plumbers - DiscoLike', input.brief, `list:${card}`]);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs WHERE kind='atlas.plan'`)).rows[0].n, 1, 'Atlas starts at once');
   assert.deepEqual(await plansInProgress(db, [DULCY]), [], 'a list-only plan never counts toward the client\'s campaign cap');
 
@@ -237,11 +237,11 @@ test('list only end to end: ✅ → plan (list_only, cap) → Atlas plans the au
   assert.match(claudeCalls[0].system.map((b: any) => b.text).join('\n'), /LIST ONLY \(Alex, 2026-12-02\): this is a lead list, NOT a campaign/);
   assert.equal(Object.keys(tables[CAMPAIGNS]).length, campaignsBefore, 'no Campaign record');
   const [listRec, list] = Object.entries(tables[LEAD_LISTS])[0];
-  assert.equal(list[F.name], 'XLR8 prospect: plumbers'); assert.deepEqual(list[F.client], [DULCY]); assert.equal(list[LL_WHICH_CAMPAIGN], undefined, 'no linked campaign: HQ shows it as List only');
+  assert.equal(list[F.name], '[XLR8] US Plumbers - DiscoLike'); assert.deepEqual(list[F.client], [DULCY]); assert.equal(list[LL_WHICH_CAMPAIGN], undefined, 'no linked campaign: HQ shows it as List only');
   assert.equal(list[F.sampleSize], 100); assert.equal(list[F.expansionTarget], 250); assert.equal(list[F.includeDirect], true); assert.equal(list[F.includeGeneric], false);
   assert.equal(list[F.useLeadMagic], undefined); assert.equal(list[F.engineAction], 'Generate Filters');
   const p1 = (await db.query(`SELECT state, campaign_rec, plan FROM campaign_plans WHERE id=1`)).rows[0];
-  assert.equal(p1.state, 'filters'); assert.equal(p1.campaign_rec, null); assert.equal(p1.plan.campaign_name, 'XLR8 prospect: plumbers'); assert.equal(p1.plan.lead_goal, 0);
+  assert.equal(p1.state, 'filters'); assert.equal(p1.campaign_rec, null); assert.equal(p1.plan.campaign_name, '[XLR8] US Plumbers - DiscoLike'); assert.equal(p1.plan.lead_goal, 0);
   const st = async () => (await db.query(`SELECT state, copy_state, decision_rec, decision2_rec FROM campaign_plans WHERE id=1`)).rows[0];
 
   // 3. Filters → TAM → sample (the same steps as a campaign plan).
@@ -277,7 +277,7 @@ test('list only end to end: ✅ → plan (list_only, cap) → Atlas plans the au
   const msgs = (await db.query(`SELECT m.author, m.text, m.link, m.kind FROM hq_chat_messages m WHERE m.proactive`)).rows;
   assert.equal(msgs.length, 1);
   assert.equal(msgs[0].author, 'Ada'); assert.equal(msgs[0].link, `campaigns/list/${listRec}`);
-  assert.equal(msgs[0].text, ['**List ready: XLR8 prospect: plumbers** (Dulcy, list only).', 'Companies found: 240 usable (cap 250).', 'Contacts: 300.', 'Verified emails: 210 (MillionVerifier: 200 good, 10 risky, 90 bad).', 'Sheet: https://docs.google.com/spreadsheets/d/abc', 'Emails only: no campaign was made and nothing was sent.'].join('\n'));
+  assert.equal(msgs[0].text, ['**List ready: [XLR8] US Plumbers - DiscoLike** (Dulcy, list only).', 'Companies found: 240 usable (cap 250).', 'Contacts: 300.', 'Verified emails: 210 (MillionVerifier: 200 good, 10 risky, 90 bad).', 'Sheet: https://docs.google.com/spreadsheets/d/abc', 'Emails only: no campaign was made and nothing was sent.'].join('\n'));
   await run(c, 'campaign.pipeline');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_chat_messages WHERE proactive`)).rows[0].n, 1, 'one notice, ever');
   assert.equal((await st()).state, LIST_READY, 'an end state: the pipeline leaves it');
@@ -290,7 +290,7 @@ test('list only end to end: ✅ → plan (list_only, cap) → Atlas plans the au
   assert.ok(!patches.some((p) => p.table === CAMPAIGNS), 'no Campaign record touched');
   // HQ: shown as a list only, with no buttons; no plan button presses anything on it.
   const v = (await listPlans(at() as any, db, c, { canAct: true })).plans.find((x) => x.id === 1)!;
-  assert.deepEqual([v.listOnly, v.listCap, v.label, v.campaignName, v.ended, v.waiting, v.actions.length], [true, 250, 'List ready', 'XLR8 prospect: plumbers', true, '', 0]);
+  assert.deepEqual([v.listOnly, v.listCap, v.label, v.campaignName, v.ended, v.waiting, v.actions.length], [true, 250, 'List ready', '[XLR8] US Plumbers - DiscoLike', true, '', 0]);
   assert.match(v.summary, /^ICP: US residential plumbing/);
   const press = await pressPlanAction(at() as any, db, c, 1, { action: 'rewrite', notes: 'shorter', confirm: true }, 'Alex', true);
   assert.equal(press.status, 409);
@@ -307,4 +307,12 @@ test('list only: a failed list step sets the plan stuck with the plain reason (l
   assert.match(String(r.job.result.message), /plan 1: leadlist\.contacts Failed, stopped \(see the Lead List: DiscoLike: out of credits\)/);
   assert.deepEqual((await db.query(`SELECT state, plan_error FROM campaign_plans WHERE id=1`)).rows[0], { state: 'stuck', plan_error: 'leadlist.contacts Failed, stopped (see the Lead List: DiscoLike: out of credits)' });
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_chat_messages`)).rows[0].n, 0);
+});
+
+test('2026-12-02: list-only names use the campaign format "[CLIENT] ICP, FILTERS - SOURCE"', async () => {
+  const { listName, LIST_NAME_RE } = await import('../src/hq/chatPlan.js');
+  assert.equal(listName('[XLR8] US Plumbers, $600k-$3M Rev'), '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike');
+  assert.equal(listName('[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike'), '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike');
+  assert.ok(LIST_NAME_RE.test(listName('[XLR8] US Plumbers')));
+  assert.ok(!LIST_NAME_RE.test(listName('XLR8 prospect: US plumbers')), 'no [CLIENT] brackets = refused');
 });

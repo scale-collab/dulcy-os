@@ -412,3 +412,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-02: Request changes = card locks + progress + revised card replaces it, for every card type. Sizes asked in verified final leads; engine back-engineers companies (lists and campaigns). | Alex
 - 2026-12-02: At Risk inboxes count toward sending capacity and are used in builds (watched by the health loop). Atlas's older takes: '% (x of n)' rates now shown as emails per interested. | Alex
 - 2026-12-02: Lead list names: the engine now writes the name into Airtable's main column (File Name) as well as Display Name; 54 existing lists with a blank main column were filled from Display Name. | Alex asked how names work
+- 2026-12-02: List-only names follow the campaign format without the angle: [CLIENT] ICP, FILTERS - SOURCE. | Alex

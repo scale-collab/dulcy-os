@@ -85,17 +85,26 @@ export const START_LIST_TOOL = {
   description: `Ask Alex to approve a LIST-ONLY lead list (no campaign): Scout pulls the companies, finds the owner / decision maker, verifies the work emails with MillionVerifier, and stops. Emails only, no copy, no campaign, nothing sent. It does NOT start anything: it puts a Decision card in this chat (and on Decisions) and only Alex's Approve starts it. ONLY when Alex asked in this chat for a list only. For a prospect (not a client) the client is "${PROSPECT_CLIENT}". leads = the FINAL VERIFIED leads wanted (Alex 2026-12-02: "100 leads" means 100 verified emails, not 100 companies; default ${LIST_LEADS_DEFAULT}); the engine works out the companies from real yield (at most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies per list).`,
   input_schema: { type: 'object', properties: {
     client: { type: 'string', description: `The client name (or part of it). A prospect's list: "${PROSPECT_CLIENT}"` },
-    name: { type: 'string', description: 'A short list name, e.g. "XLR8 prospect: US plumbers $600k-$3M"' },
+    name: { type: 'string', description: 'The list name in the campaign naming format (Alex 2026-12-02): "[CLIENT] ICP, FILTERS - SOURCE". For a prospect, the prospect\'s company goes in the brackets. E.g. "[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike"' },
     brief: { type: 'string', description: 'Who / what in Alex\'s words: industry, size or revenue, location, titles, who it is for' },
     leads: { type: 'integer', description: `Final verified leads wanted (default ${LIST_LEADS_DEFAULT}). Not companies: the engine back-engineers the companies.` },
   }, required: ['name', 'brief'], additionalProperties: false },
 };
 
+/** "[CLIENT] ICP, FILTERS - SOURCE" (Alex 2026-12-02: list-only names use the campaign format, without the angle). */
+export const LIST_NAME_RE = /^\[[^\]]{1,60}\]\s+\S.*\s-\s\S/;
+/** A list name with its source: " - DiscoLike" is added when the name has no " - SOURCE" part (list-only pulls are DiscoLike). Pure. */
+export function listName(raw: string): string {
+  const n = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  return /^\[[^\]]+\]/.test(n) && !/\s-\s\S/.test(n) ? `${n} - DiscoLike` : n;
+}
+
 export function listGuide(): string {
   return ['Lead lists only (start_list):',
-    '- When Alex asks for a list only ("pull 100 plumbing leads … list only, no campaign"), call start_list ONCE with the client, a short list name, the brief in his words and the number of leads. Never on your own initiative.',
+    '- When Alex asks for a list only ("pull 100 plumbing leads … list only, no campaign"), call start_list ONCE with the client, the list name, the brief in his words and the number of leads. Never on your own initiative.',
     '- Sizes are in FINAL VERIFIED leads (Alex 2026-12-02): "100 leads" / "a list of 1,000" = that many verified emails. Pass that number as leads; the engine works out the companies (about 100 companies → 20-25 verified leads unless the history says otherwise) and the card says it ("Goal: 100 verified leads ≈ 546 companies").',
-    `- A list for a prospect (not a client) goes under the client "${PROSPECT_CLIENT}"; name the prospect in the list name and the brief. One list pulls at most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies; when the goal needs more, the card says it is capped and how many leads to expect.`,
+    '- List name = the campaign naming format without the angle (Alex 2026-12-02): "[CLIENT] ICP, FILTERS - SOURCE", e.g. "[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike". For a prospect, the prospect\'s company goes in the brackets.',
+    `- A list for a prospect (not a client) goes under the client "${PROSPECT_CLIENT}"; the prospect's company goes in the list name's brackets and in the brief. One list pulls at most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies; when the goal needs more, the card says it is capped and how many leads to expect.`,
     '- start_list starts NOTHING: it shows a Decision card under your answer. Tell Alex in one line what the card does (the goal in verified leads and the companies, emails only, no campaign, nothing sent) and that it starts when he taps Approve; Ada messages him when the list is ready.',
   ].join('\n');
 }
@@ -119,6 +128,7 @@ export function listCardFields(x: { agent: string; clientName: string; name: str
 
 /** Make one "Start List Only" card (start_list and its Request changes reviser share it). Starts nothing. */
 export async function createListCard(x: { db: Db; cfg: Config; at: HqAirtable; agent: string; client: { key: string; name: string; recs: string[] }; name: string; brief: string; leads: number; threadId?: number | null; revises?: { rec: string; notes: string } }): Promise<{ rec: string; size: ListSize }> {
+  x = { ...x, name: listName(x.name) };
   const size = await listSize(x.db, x.cfg, { wsRecs: x.client.recs, client: x.client.name, text: `${x.name} ${x.brief}`, leads: x.leads });
   const rec = await x.at.create(DECISIONS, {
     ...listCardFields({ agent: x.agent, clientName: x.client.name, name: x.name, brief: x.brief, size, revises: x.revises }),
@@ -133,8 +143,9 @@ export async function runStartList(x: { db: Db; cfg: Config; at?: HqAirtable; ow
   if (!x.at) throw new Error('The database is not connected on this server (no API key)');
   const leads = leadsGoal(input?.leads);
   if (leads === null) throw new Error(`leads is the number of final verified leads wanted (1 to ${LIST_LEADS_MAX.toLocaleString('en-US')}): no card was made`);
-  const name = String(input?.name ?? '').replace(/\s+/g, ' ').trim();
-  if (name.length < 2 || name.length > 200) throw new Error('give the list a short name (2 to 200 characters)');
+  const name = listName(String(input?.name ?? ''));
+  if (name.length < 2 || name.length > 200) throw new Error('give the list a name (2 to 200 characters)');
+  if (!LIST_NAME_RE.test(name)) throw new Error('name the list in the campaign format: "[CLIENT] ICP, FILTERS - SOURCE", e.g. "[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike" (a prospect\'s company in the brackets). No card was made');
   const brief = planBrief(input?.brief);
   if (brief === null) throw new Error(`keep the brief under ${BRIEF_MAX.toLocaleString('en-US')} characters`);
   if (brief.length < 3) throw new Error('write the brief: who / what to pull, in Alex\'s words');
