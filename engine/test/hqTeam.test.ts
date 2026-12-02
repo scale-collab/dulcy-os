@@ -225,7 +225,7 @@ test('Atlas campaign tasks: one per plan, following its state; only a change mov
   assert.ok(planTaskView({ id: 3, client: 'GMG', state: 'client_review', copy_state: 'ready', plan_error: null, campaign_name: '', created_at: ago(1), updated_at: ago(1) }).waitingUntil, 'the client has 48 business hours');
 
   await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, plan, created_at) VALUES ('next:recC1','recWS1','GLOBALMEDIAGROUP LTD','sample','{"campaign_name":"[GMG] US Manufacturers"}', '2026-11-24T15:00:00Z'), ('next:recOLD','recWS2','MJJ','live',NULL, now())`);
-  assert.deepEqual(await syncPlanTasks(db), { synced: 2, changed: 1 }, 'an already-finished plan opens no task');
+  assert.deepEqual(await syncPlanTasks(db), { synced: 2, changed: 2 }, 'an already-finished plan opens no task (2 = Atlas + Scout for the list being built)');
   let [t] = await listAgentTasks(db);
   assert.deepEqual([t.agent, t.title, t.status, t.note, t.due, t.priority], ['Atlas', 'New campaign for GMG / Scroll Stop', 'in_progress', 'Running the first-100 company sample', '2026-12-01', 'high']);
   assert.equal((await syncPlanTasks(db)).changed, 0, 'same state: nothing moves');

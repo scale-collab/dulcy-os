@@ -621,7 +621,7 @@ test('chat: Ada asks Atlas (saved as its own thread); cost guard stops the tool 
   const { cookie } = await login();
   const r = await call('POST', '/hq/api/chat', { body: { agent: 'ada', message: 'Who needs a new campaign?' }, cookie });
   assert.equal(r.status, 200);
-  assert.ok(!modelCalls[1].tools.includes('ask_agent'), 'an asked agent cannot ask further');
+  assert.ok(modelCalls[1].tools.includes('ask_agent'), 'an asked agent may ask one more (Alex 2026-12-02: depth 2)');
   assert.equal(r.body.reply.tools[0].name, 'ask_agent');
   const child = r.body.reply.tools[0].threadId;
   const th = await call('GET', `/hq/api/chat/threads/${child}`, { cookie });
@@ -642,7 +642,7 @@ test('chat: Ada asks Atlas (saved as its own thread); cost guard stops the tool 
   const ar = await call('POST', '/hq/api/chat', { body: { agent: 'Atlas', message: 'Is the approval automation on?' }, cookie });
   assert.equal(ar.status, 200, JSON.stringify(ar.body));
   assert.ok(modelCalls[0].tools.includes('ask_agent'), 'Atlas can ask other agents');
-  assert.ok(!modelCalls[1].tools.includes('ask_agent'), 'Riley, asked, cannot ask further');
+  assert.ok(modelCalls[1].tools.includes('ask_agent'), 'Riley, asked by Atlas, may ask one more');
   const rth = await call('GET', `/hq/api/chat/threads/${ar.body.reply.tools[0].threadId}`, { cookie });
   assert.equal(rth.body.thread.agent, 'Riley');
   assert.equal(rth.body.thread.askedBy, 'Atlas');
@@ -1502,4 +1502,22 @@ test('calendar provider list: six providers, and the Airtable provider text maps
   const cases: [string, string][] = [['Google Calendar', 'google'], ['Calendly', 'calendly'], ['Outlook', 'microsoft'], ['Microsoft 365', 'microsoft'], ['Cal.com', 'calcom'],
     ['GoHighLevel', 'ghl'], ['GHL', 'ghl'], ['HubSpot Meetings', 'hubspot'], ['hubspot', 'hubspot'], ['Not Connected', ''], ['', '']];
   for (const [label, key] of cases) assert.equal(providerKeyOf(label), key, label);
+});
+
+// 2026-12-02 (audit): asks go Alex → agent → agent → agent, never deeper; up to 4 per answer.
+test('chat: a chain of asks stops at depth 2', { skip }, async () => {
+  modelCalls = [];
+  script = [
+    () => ({ content: [{ type: 'tool_use', id: 'd1', name: 'ask_agent', input: { agent: 'Riley', question: 'q1' } }], stop_reason: 'tool_use' }), // Atlas
+    () => ({ content: [{ type: 'tool_use', id: 'd2', name: 'ask_agent', input: { agent: 'Echo', question: 'q2' } }], stop_reason: 'tool_use' }), // Riley (depth 1)
+    () => ({ content: [{ type: 'text', text: 'Echo: 3 replies' }], stop_reason: 'end_turn' }), // Echo (depth 2)
+    () => ({ content: [{ type: 'text', text: 'Riley: Echo says 3' }], stop_reason: 'end_turn' }),
+    () => ({ content: [{ type: 'text', text: 'Atlas: 3' }], stop_reason: 'end_turn' }),
+  ];
+  const { cookie } = await login();
+  const r = await call('POST', '/hq/api/chat', { body: { agent: 'Atlas', message: 'how many?' }, cookie });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(modelCalls[1].tools.includes('ask_agent'), 'depth 1 may ask');
+  assert.ok(!modelCalls[2].tools.includes('ask_agent'), 'depth 2 may not');
+  assert.ok(modelCalls[0].tools.includes('slack_read'), 'every agent reads Slack');
 });

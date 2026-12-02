@@ -159,6 +159,11 @@ export function listCardFields(x: { agent: string; clientName: string; name: str
 /** Make one "Start List Only" card (start_list and its Request changes reviser share it). Starts nothing. */
 export async function createListCard(x: { db: Db; cfg: Config; at: HqAirtable; agent: string; client: { key: string; name: string; recs: string[] }; name: string; brief: string; leads: number; phones?: PhonesKind; threadId?: number | null; revises?: { rec: string; notes: string; changed?: string; cant?: string } }): Promise<{ rec: string; size: ListSize }> {
   x = { ...x, name: listName(x.name) };
+  // Any list that is not a client's goes under Dulcy Free Campaigns, whoever makes the card (audit 2026-12-02: only start_list did it).
+  if (prospectUnderDulcy(x.client.name, x.name)) {
+    const free = await findClient(x.at, x.db, PROSPECT_CLIENT);
+    if (free.length === 1) x = { ...x, client: free[0] };
+  }
   const size = await listSize(x.db, x.cfg, { wsRecs: x.client.recs, client: x.client.name, text: `${x.name} ${x.brief}`, leads: x.leads });
   const rec = await x.at.create(DECISIONS, {
     ...listCardFields({ agent: x.agent, clientName: x.client.name, name: x.name, brief: x.brief, size, phones: x.phones ?? 'none', perMobile: x.cfg.leadMagicMobileCredits, revises: x.revises }),

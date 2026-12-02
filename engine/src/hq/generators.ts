@@ -201,7 +201,7 @@ function planTaskStatus(p: PlanState): PlanTaskView {
 
 /** Open, move and close one Atlas task per campaign plan ("New campaign for <client>"). Only changes bump the task's last update. */
 export async function syncPlanTasks(db: Db): Promise<{ synced: number; changed: number }> {
-  const rows = (await db.query(`SELECT id, client, state, copy_state, plan_error, COALESCE(NULLIF(list_name,''), plan->>'campaign_name','') AS campaign_name, created_at, updated_at, to_char(launch_not_before,'YYYY-MM-DD') AS launch_not_before, list_only, list_cap FROM campaign_plans ORDER BY id`)).rows;
+  const rows = (await db.query(`SELECT id, client, state, copy_state, plan_error, COALESCE(NULLIF(list_name,''), plan->>'campaign_name','') AS campaign_name, created_at, updated_at, to_char(launch_not_before,'YYYY-MM-DD') AS launch_not_before, list_only, list_cap, copy_round FROM campaign_plans ORDER BY id`)).rows;
   let changed = 0;
   for (const r of rows) {
     const p: PlanState = { ...r, id: Number(r.id), created_at: new Date(r.created_at).toISOString(), updated_at: new Date(r.updated_at).toISOString() };
@@ -215,8 +215,53 @@ export async function syncPlanTasks(db: Db): Promise<{ synced: number; changed: 
       priority: 'high', ...(v.progress !== undefined ? { progress: v.progress } : {}),
     });
     if (!('error' in res) && res.changed) changed++;
+    // Scout's and Scribe's parts of the same plan (opened when their part starts, closed when it ends).
+    const who = shortClient(p.client) || 'a client';
+    const parts: { agent: 'Scout' | 'Scribe'; key: string; title: string; v: ReturnType<typeof scoutTaskView> }[] = [
+      { agent: 'Scout', key: `plan:${p.id}:scout`, title: `Building ${who}'s list`, v: scoutTaskView(p) },
+      { agent: 'Scribe', key: `plan:${p.id}:scribe`, title: `Writing ${who}'s copy`, v: scribeTaskView(p as any) },
+    ];
+    for (const part of parts) {
+      if (!part.v) continue;
+      const had = (await db.query(`SELECT 1 FROM hq_agent_tasks WHERE source_key=$1`, [part.key])).rows[0];
+      if (!had && part.v.status === 'done') continue;
+      const r2 = await upsertAgentTask(db, {
+        agent: part.agent, key: part.key, title: part.title, client: p.client, status: part.v.status, note: `${part.v.note} · for Atlas's plan ${p.id}`, link: null,
+        due: addDays(nyDate(new Date(p.created_at)), PLAN_DUE_DAYS), job: null, details: p.campaign_name ? `Plan ${p.id}: ${p.campaign_name}` : `Plan ${p.id}`,
+        priority: 'high', ...(part.v.progress ? { progress: part.v.progress } : {}),
+      });
+      if (!('error' in r2) && r2.changed) changed++;
+    }
   }
   return { synced: rows.length, changed };
+}
+
+// ---------- Scout and Scribe show their own part of a campaign (Alex 2026-12-02) ----------
+// "Atlas is the manager… while the lead list is being built, Scribe is writing the copy. So I can see Scribe is working
+// on this client's copy, or Scout is building this client's lead list." Atlas keeps the campaign task; Scout gets
+// "Building <client>'s list" while the list steps run, Scribe "Writing <client>'s copy" while the copy is being written.
+/** The list steps, in order (Scout's part). */
+export const SCOUT_STEPS: [string, string][] = [
+  ['filters', 'Generating the list filters'], ['tam', 'Counting the market (free)'], ['sample', 'Pulling the first 100 companies'],
+  ['expand', 'Pulling the companies'], ['requirements', 'Checking the requirements per company'], ['contacts_sample', 'Finding a contact sample'],
+  ['contacts', 'Finding the decision makers'], ['verify', 'Verifying the emails'], ['enrich', 'Enriching the list'], ['enrich_prompt', 'Enriching the list'],
+  ['enrich_run', 'Enriching the list'], ['qa', 'Checking the list (QA)'], ['phones', 'Adding phone numbers'],
+];
+const SCOUT_DONE = new Set(['approval2', 'approval2_wait', 'client_review', 'client_approved', 'prospect_draft', 'prospect_email', 'prospect_review', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching', 'live', 'list_ready', 'copy_rejected']);
+/** Scout's task for a plan, or null when the list has not started. Pure. */
+export function scoutTaskView(p: Pick<PlanState, 'state'>): { status: 'in_progress' | 'done' | 'waiting_alex'; note: string; progress?: { step: number; total: number; label: string } } | null {
+  const i = SCOUT_STEPS.findIndex(([k]) => k === p.state);
+  if (i >= 0) return { status: 'in_progress', note: SCOUT_STEPS[i][1], progress: { step: i + 1, total: SCOUT_STEPS.length, label: SCOUT_STEPS[i][1] } };
+  if (p.state === 'approval1' || p.state === 'approval_contacts' || p.state === 'approval_ladder') return { status: 'waiting_alex', note: 'Waiting for your OK on the list (Atlas\'s card)' };
+  if (SCOUT_DONE.has(p.state)) return { status: 'done', note: 'List built' };
+  return null;
+}
+/** Scribe's task for a plan, or null when no copy has been asked for. Pure. */
+export function scribeTaskView(p: Pick<PlanState, 'state' | 'copy_state'> & { copy_round?: number | null; list_only?: boolean | null }): { status: 'in_progress' | 'done'; note: string } | null {
+  if (p.list_only || !p.copy_state) return null;
+  const round = Number(p.copy_round ?? 1);
+  if (p.copy_state === 'ready') return { status: 'done', note: `Copy written${round > 1 ? ` (round ${round})` : ''}` };
+  return { status: 'in_progress', note: `Writing the copy${round > 1 ? ` (round ${round}, with your notes)` : ''}` };
 }
 
 /**
