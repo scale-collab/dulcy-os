@@ -158,7 +158,7 @@ test('close_lookup: search, lead conversation; members see no deal values; GET o
   _setChatCloseFetch(undefined);
 });
 
-test('chat: who gets which tool (Riley/Ada engine, engine_sql + chat_search owner only, Close for Ada/Cole/Echo/Atlas)', { skip }, async () => {
+test('chat: who gets which tool (Alex 2026-12-02: every agent reads the engine and Close; engine_sql + chat_search owner only)', { skip }, async () => {
   await upsertUser(db, 'alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex');
   await upsertUser(db, 'josh@dulcy.io', 'member', 'josh long password 1', 'Josh');
   const idOf = async (e: string) => Number((await db.query(`SELECT id FROM hq_users WHERE email=$1`, [e])).rows[0].id);
@@ -170,12 +170,12 @@ test('chat: who gets which tool (Riley/Ada engine, engine_sql + chat_search owne
   const ask = async (user: any, agent: any) => { await chatTurn({ db, cfg: cfg(), at, model, user }, { agent, message: 'hi' }); return seen.at(-1)!; };
   const rileyAlex = await ask(alex, 'Riley');
   for (const t of ['engine_job', 'engine_errors', 'engine_queue', 'engine_logs', 'engine_deploy', 'n8n_executions', 'n8n_workflows', 'engine_sql', 'chat_search', 'airtable_lookup']) assert.ok(rileyAlex.includes(t), t);
-  assert.ok(!rileyAlex.includes('close_lookup'));
+  assert.ok(rileyAlex.includes('close_lookup'), 'every agent reads Close');
   const rileyJosh = await ask(josh, 'Riley');
   assert.ok(rileyJosh.includes('engine_job') && !rileyJosh.includes('engine_sql') && !rileyJosh.includes('chat_search'));
   const cole = await ask(alex, 'Cole');
-  assert.ok(cole.includes('close_lookup') && !cole.includes('engine_job'));
+  assert.ok(cole.includes('close_lookup') && cole.includes('engine_job'), 'every agent reads the engine');
   const scribe = await ask(josh, 'Scribe');
-  assert.ok(!scribe.some((t) => /^engine_(job|errors|queue|logs|deploy|sql)$|^n8n_|close_lookup|chat_search/.test(t)), scribe.join());
+  assert.ok(scribe.includes('engine_job') && scribe.includes('close_lookup') && !scribe.some((t) => /^engine_sql$|chat_search/.test(t)), `a member: no engine_sql, no chat_search: ${scribe.join()}`);
   assert.ok(![...rileyAlex, ...cole].filter((t) => !WRITE_TOOL_NAMES.includes(t)).some((t) => /send|update|create|write|delete/.test(t)), 'no write tools among the read tools (beyond the safe writes, 2026-11-30)');
 });

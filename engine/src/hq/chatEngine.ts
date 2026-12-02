@@ -253,7 +253,8 @@ export async function chatSearch(db: Db, who: Who, input: { search?: unknown; ag
   };
 }
 
-export const ENGINE_AGENTS = ['Riley', 'Ada'];
+/** Every agent reads the engine (Alex 2026-12-02: full access for every agent; engine_sql stays owner-only). */
+export const ENGINE_AGENTS: string[] = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
 export const ENGINE_TOOLS = [
   { name: 'engine_job', description: 'One engine job by number: kind, status, input, result, error, its steps and its log lines. Use it for "why did job N fail?".', input_schema: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'], additionalProperties: false } },
   { name: 'engine_errors', description: 'Failed and needs-review engine jobs of the last N hours, grouped by kind, with the newest error and job number of each.', input_schema: { type: 'object', properties: { hours: { type: 'integer', minimum: 1, maximum: 336 }, kind: { type: 'string', description: 'Start of a job kind, e.g. leadlist. or campaign.launch' } }, additionalProperties: false } },

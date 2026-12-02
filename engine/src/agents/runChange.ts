@@ -1,0 +1,209 @@
+// "Run Change": ONE Decision card type that lets any agent do any change in the systems it is connected to, on Alex's
+// Approve (Alex 2026-12-02: "agents work like real employees with full access, and my approval is the only gate. No
+// more one-off tools per command"). An agent proposes the exact steps (propose_change in HQ chat, or a routine writing a
+// Decisions row with Action "Run Change" and this Action Input); the card shows every step in plain words; Alex
+// approves; the engine runs the steps in order, stops at the first failure and writes what was done on the card.
+// Steps:
+//   airtable   create / update / delete one record in a known table (names → IDs from the base schema)
+//   emailbison any POST / PUT / PATCH / DELETE of the EmailBison API in one client workspace, with its own key
+//   engine     start any engine job (verify a list, resume a campaign, re-run a step…) with its input
+// Never: secret fields, workspace switching / users / API tokens, purchases and money jobs (they have their own cards),
+// another Run Change. Auto-approve rules are unchanged: a card with a delete or a money word waits for Alex's own tap
+// (autoApprove.holdReason reads the card's Proposed text, which lists every step).
+import { DECISIONS, DF } from '../decisions/fields.js';
+import { createAirtableClient } from '../providers/airtable.js';
+import { bisonForTeam } from '../providers/emailbison.js';
+import { PermanentError } from '../errors.js';
+import { enqueue } from '../queue.js';
+import type { Config } from '../config.js';
+import type { Stage } from '../stages/index.js';
+import { allowedField, fieldByName, findLookupTable, loadSchema, type LookupAirtable, type SchemaTable } from '../hq/chatLookup.js';
+
+export const RUN_CHANGE_ACTION = 'Run Change';
+export const RUN_CHANGE_KIND = 'agent.run_change';
+const MAX_STEPS = 20;
+/** Engine jobs a Run Change never starts: purchases and money have their own cards; no recursion. */
+export const BLOCKED_JOBS = /^(account\.approve_purchase|atlas\.onboard_approve|ledger\.|decision\.|agent\.run_change)$|purchase|payroll|\.pay$/;
+const BLOCKED_BISON_PATH = /switch-workspace|\/api\/users\b|api-tokens|\/tokens?\b|\/api\/workspaces\b(?!\/v1\.1\/stats)/i;
+
+export type AirtableStep = { system: 'airtable'; op: 'create' | 'update' | 'delete'; table: string; record_id?: string; fields?: Record<string, unknown> };
+export type BisonStep = { system: 'emailbison'; workspace: string | number; method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown };
+export type EngineStep = { system: 'engine'; job: string; input?: Record<string, unknown>; record_id?: string };
+export type ChangeStep = AirtableStep | BisonStep | EngineStep;
+/** A step checked and resolved to IDs, as stored on the card (Action Input). */
+export type ReadyStep =
+  | { system: 'airtable'; op: 'create' | 'update' | 'delete'; table: string; tableId: string; record_id?: string; fields?: Record<string, unknown>; names?: Record<string, string> }
+  | { system: 'emailbison'; teamId: number; client: string; method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown }
+  | { system: 'engine'; job: string; input: Record<string, unknown>; record_id?: string };
+
+const isRec = (x: unknown) => /^rec[A-Za-z0-9]{14}$/.test(String(x ?? ''));
+const short = (v: unknown) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > 160 ? `${s.slice(0, 157)}…` : s; };
+
+/** The step in plain words, as the card shows it (and auto-approve reads it). Pure. */
+export function stepLine(s: ReadyStep, i: number): string {
+  if (s.system === 'airtable') {
+    const what = s.op === 'delete' ? `DELETE record ${s.record_id} from ${s.table}` : s.op === 'create' ? `Create a record in ${s.table}` : `Update record ${s.record_id} in ${s.table}`;
+    const fields = s.fields ? Object.entries(s.names ?? {}).map(([id, name]) => `${name} = ${short(s.fields![id])}`).join('; ') : '';
+    return `${i + 1}. Airtable: ${what}${fields ? `: ${fields}` : ''}`;
+  }
+  if (s.system === 'emailbison') return `${i + 1}. EmailBison (${s.client || `workspace ${s.teamId}`}): ${s.method === 'DELETE' ? 'DELETE' : s.method} ${s.path}${s.body !== undefined ? ` with ${short(s.body)}` : ''}`;
+  return `${i + 1}. Engine: run ${s.job}${s.record_id ? ` on ${s.record_id}` : ''}${Object.keys(s.input).length ? ` with ${short(s.input)}` : ''}`;
+}
+
+interface CheckDeps { at: LookupAirtable; knowledgeDir: string; workspace: (want: string) => Promise<{ teamId: number; client: string }>; jobKinds: string[] }
+
+/** Check every step and resolve names to IDs. Throws a plain message (shown to the agent) when one may not run. */
+export async function checkSteps(steps: unknown, d: CheckDeps): Promise<ReadyStep[]> {
+  if (!Array.isArray(steps) || !steps.length) throw new Error('steps: at least one change');
+  if (steps.length > MAX_STEPS) throw new Error(`at most ${MAX_STEPS} steps per card: split the work`);
+  let tables: SchemaTable[] | null = null;
+  const out: ReadyStep[] = [];
+  for (const [i, raw] of steps.entries()) {
+    const s = raw as ChangeStep;
+    const at = `step ${i + 1}`;
+    if (s?.system === 'airtable') {
+      if (!['create', 'update', 'delete'].includes(s.op)) throw new Error(`${at}: op must be create, update or delete`);
+      const reg = findLookupTable(String(s.table ?? ''));
+      if (!reg) throw new Error(`${at}: unknown table "${s.table}"`);
+      tables ??= (await loadSchema(d.at, d.knowledgeDir)).tables;
+      const t = tables.find((x) => x.id === reg.id);
+      if (!t) throw new Error(`${at}: the schema of ${reg.key} is not available right now`);
+      if (s.op !== 'create' && !isRec(s.record_id)) throw new Error(`${at}: record_id (rec…) is needed to ${s.op}`);
+      const fields: Record<string, unknown> = {}; const names: Record<string, string> = {};
+      if (s.op !== 'delete') {
+        const entries = Object.entries(s.fields ?? {});
+        if (!entries.length) throw new Error(`${at}: fields to ${s.op}`);
+        for (const [name, value] of entries.slice(0, 40)) {
+          const f = fieldByName(t, name);
+          if (!f) throw new Error(`${at}: no field "${name}" in ${t.name}`);
+          if (allowedField(f, { owner: true }) === 'secret') throw new Error(`${at}: ${f.name} is a secret field: never written by an agent`);
+          if (['formula', 'rollup', 'count', 'lookup', 'multipleLookupValues', 'createdTime', 'lastModifiedTime', 'autoNumber', 'button'].includes(f.type)) throw new Error(`${at}: ${f.name} is computed (${f.type}) and cannot be written`);
+          fields[f.id] = value; names[f.id] = f.name;
+        }
+      }
+      out.push({ system: 'airtable', op: s.op, table: t.name, tableId: t.id, ...(s.record_id ? { record_id: String(s.record_id) } : {}), ...(s.op !== 'delete' ? { fields, names } : {}) });
+    } else if (s?.system === 'emailbison') {
+      const method = String(s.method ?? '').toUpperCase() as BisonStep['method'];
+      if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new Error(`${at}: method must be POST, PUT, PATCH or DELETE (reads use emailbison_get)`);
+      const path = String(s.path ?? '');
+      if (!path.startsWith('/api/') || path.includes('..') || BLOCKED_BISON_PATH.test(path)) throw new Error(`${at}: path must be an /api/ path; workspace switching, users and API tokens are never changed`);
+      const w = await d.workspace(String(s.workspace ?? ''));
+      out.push({ system: 'emailbison', teamId: w.teamId, client: w.client, method, path, ...(s.body !== undefined ? { body: s.body } : {}) });
+    } else if (s?.system === 'engine') {
+      const job = String(s.job ?? '');
+      if (!d.jobKinds.includes(job)) throw new Error(`${at}: unknown engine job "${job}"`);
+      if (BLOCKED_JOBS.test(job)) throw new Error(`${at}: ${job} has its own card (purchases and money always do)`);
+      out.push({ system: 'engine', job, input: (s.input && typeof s.input === 'object' ? s.input : {}) as Record<string, unknown>, ...(isRec(s.record_id) ? { record_id: String(s.record_id) } : {}) });
+    } else throw new Error(`${at}: system must be airtable, emailbison or engine`);
+  }
+  return out;
+}
+
+/** The Decisions row for a Run Change card. Pure. */
+export function changeCardFields(p: { agent: string; client?: string; title: string; why: string; checked?: string; steps: ReadyStep[]; by?: string; follows?: string }): Record<string, unknown> {
+  return {
+    [DF.title]: p.title.slice(0, 200), [DF.agent]: p.agent, [DF.status]: 'New', ...(p.client ? { [DF.client]: p.client } : {}),
+    [DF.issue]: p.why.slice(0, 2000),
+    ...(p.checked ? { [DF.checked]: p.checked.slice(0, 2000) } : {}),
+    [DF.fix]: `On ✅ the engine runs exactly these ${p.steps.length} step${p.steps.length === 1 ? '' : 's'}, in order (it stops at the first failure):\n${p.steps.map(stepLine).join('\n')}`.slice(0, 5000),
+    [DF.action]: RUN_CHANGE_ACTION,
+    [DF.actionInput]: JSON.stringify({ steps: p.steps, ...(p.by ? { by: p.by } : {}), ...(p.follows && isRec(p.follows) ? { follows: p.follows } : {}) }),
+  };
+}
+
+/** The stage: runs the approved steps in order. One attempt: a write whose outcome is unknown is never repeated. */
+export const runChangeStage: Stage = async (ctx) => {
+  const input = ctx.job.input as { steps?: ReadyStep[] };
+  const steps = Array.isArray(input.steps) ? input.steps : [];
+  if (!steps.length) throw new PermanentError('Run Change: no steps on the card');
+  if (ctx.dryRun) return { message: `Would run ${steps.length} step(s) (dry run: add ${RUN_CHANGE_KIND} to LIVE_STAGES):\n${steps.map(stepLine).join('\n')}` };
+  const cfg: Config = ctx.cfg;
+  const done: string[] = [];
+  for (const [i, s] of steps.entries()) {
+    const line = stepLine(s, i);
+    try {
+      const r = await ctx.step(`change:${i}`, async () => {
+        if (s.system === 'airtable') {
+          if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
+          const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+          if (s.op === 'create') return { id: await at.create(s.tableId, s.fields ?? {}) };
+          if (s.op === 'update') { await at.update(s.tableId, s.record_id!, s.fields ?? {}); return { id: s.record_id }; }
+          await at.remove(s.tableId, s.record_id!); return { id: s.record_id, deleted: true };
+        }
+        if (s.system === 'emailbison') {
+          const r = await bisonForTeam(cfg, cfg.bounceCheckKey, s.teamId).raw(s.method, s.path, s.body);
+          return { ok: true, id: r?.data?.id ?? null };
+        }
+        const def = (await import('../stages/index.js')).STAGES[s.job];
+        if (!def) throw new PermanentError(`unknown engine job ${s.job}`);
+        const q = await enqueue(ctx.db, { kind: s.job, recordId: s.record_id ?? `run-change-${ctx.job.record_id}-${i}`, input: s.input, requestId: `run-change:${ctx.job.id}:${i}`, dryRun: cfg.dryRun && !cfg.liveStages.includes(s.job), maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
+        return { job: q.job.id, status: q.status };
+      });
+      done.push(`✓ ${line}${(r as any)?.job ? ` (engine job ${(r as any).job})` : (r as any)?.id && s.system === 'airtable' && s.op === 'create' ? ` → ${(r as any).id}` : ''}`);
+    } catch (e) {
+      const msg = String((e as Error).message ?? e).slice(0, 400);
+      throw new PermanentError(`${done.length ? `Done:\n${done.join('\n')}\n` : ''}Stopped at ${line}\nWhy: ${msg}${steps.length > i + 1 ? `\nNot run: ${steps.length - i - 1} step(s) after it` : ''}`);
+    }
+  }
+  return { message: `Done, ${done.length} step${done.length === 1 ? '' : 's'}:\n${done.join('\n')}` };
+};
+
+/** Make the card (propose_change in chat, or any agent code). Returns the Decisions record id. */
+export async function createChangeCard(at: Pick<LookupAirtable, 'list'> & { create: (t: string, f: Record<string, unknown>) => Promise<string> }, p: Parameters<typeof changeCardFields>[0]): Promise<string> {
+  return at.create(DECISIONS, changeCardFields(p));
+}
+
+/** The chat tool: every agent, every chat (not on a phone call). */
+export const PROPOSE_CHANGE_TOOL = {
+  name: 'propose_change',
+  description: "Make ONE Decision card that, on Alex's ✅, runs exact changes in Dulcy's systems: create / update / delete Airtable records (any known table, fields by name), any EmailBison write in one client workspace (e.g. PATCH /api/campaigns/{id}/resume or /pause, POST leads, update a sequence step), or start an engine job (e.g. leadlist.verify with its input). Nothing runs until Alex approves. Use it whenever the work needs a change: never say you cannot, never ask Alex to do it by hand. Field and path names must be real: look them up first (airtable_lookup list_fields, emailbison_get).",
+  input_schema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'What the card does, one line, e.g. "MJJ 604: verify the last 192 leads and resume"' },
+      why: { type: 'string', description: 'Why, with the numbers you found (one short paragraph)' },
+      checked: { type: 'string', description: 'What you checked (optional)' },
+      client: { type: 'string', description: 'Client name (optional)' },
+      follows: { type: 'string', description: 'The rec… of a card Alex ALREADY approved that had nothing to run (e.g. "verify and resume?" approved with no action): this card then runs on that approval, no second tap (deletes and money still wait)' },
+      steps: {
+        type: 'array', description: 'In order; the engine stops at the first failure. Up to 20.',
+        items: {
+          type: 'object',
+          properties: {
+            system: { type: 'string', enum: ['airtable', 'emailbison', 'engine'] },
+            op: { type: 'string', enum: ['create', 'update', 'delete'], description: 'airtable' },
+            table: { type: 'string', description: 'airtable: table name' },
+            record_id: { type: 'string', description: 'airtable update/delete: rec…; engine: the record the job is about (optional)' },
+            fields: { type: 'object', description: 'airtable create/update: field name → value' },
+            workspace: { type: ['string', 'number'], description: 'emailbison: client name or workspace id' },
+            method: { type: 'string', enum: ['POST', 'PUT', 'PATCH', 'DELETE'], description: 'emailbison' },
+            path: { type: 'string', description: 'emailbison: /api/…' },
+            body: { description: 'emailbison: JSON body' },
+            job: { type: 'string', description: 'engine: job kind, e.g. leadlist.verify, bounce.fix' },
+            input: { type: 'object', description: 'engine: the job input' },
+          },
+          required: ['system'], additionalProperties: false,
+        },
+      },
+    },
+    required: ['title', 'why', 'steps'], additionalProperties: false,
+  },
+} as const;
+
+/**
+ * A Run Change card that carries out a card Alex ALREADY approved (Action None, e.g. Atlas's "MJJ 604: verify the last
+ * 192 leads and resume?", approved 2026-12-01 with nothing to run) is approved by that approval: no second tap (Alex
+ * 2026-12-02: no double approvals). Only when: its Action Input has follows = that card's id; that card is the same
+ * agent's, approved (Done, "no automatic action") in the last 7 days; and the new card holds nothing that always waits
+ * for Alex (a delete or money: holdReason). Returns the decided-by text, or null. Pure.
+ */
+export function followsApproval(card: { agent: string; actionInput: string; holdReason: string | null }, prior: { id: string; agent: string; status: string; result: string; decidedAt: string; decidedBy: string } | null, now = Date.now()): string | null {
+  if (!prior || card.holdReason) return null;
+  let follows = '';
+  try { follows = String(JSON.parse(card.actionInput || '{}')?.follows ?? ''); } catch { return null; }
+  if (follows !== prior.id || prior.agent !== card.agent) return null;
+  if (!['Done', 'Approved'].includes(prior.status) || !/no automatic action/i.test(prior.result)) return null;
+  const at = Date.parse(prior.decidedAt);
+  if (!Number.isFinite(at) || now - at > 7 * 86_400_000) return null;
+  return `${prior.decidedBy || 'Alex'} (approved card ${prior.id})`;
+}

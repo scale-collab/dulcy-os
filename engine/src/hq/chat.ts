@@ -32,7 +32,10 @@ import { PLAN_AGENTS, START_LIST_TOOL, START_PLAN_TOOL, listGuide, planGuide, ru
 import { markThreadRead, unreadByThread } from './agentMessages.js';
 // Look up anything (Alex 2026-11-30: "it's supposed to be a smart system that has access to all the data it needs").
 import { AIRTABLE_LOOKUP_TOOL, airtableLookup } from './chatLookup.js';
-import { BISON_TOOLS, bisonCampaign, bisonFind } from './chatBison.js';
+import { AIRTABLE_QUERY_TOOL, airtableQuery } from './chatQuery.js';
+import { linkCard } from './cardChat.js';
+import { PROPOSE_CHANGE_TOOL as PROPOSE_CHANGE_DEF } from '../agents/runChange.js';
+import { BISON_TOOLS, bisonCampaign, bisonFind, bisonGet, bisonWorkspace } from './chatBison.js';
 import { CHAT_SEARCH_TOOL, ENGINE_AGENTS, ENGINE_SQL_TOOL, ENGINE_TOOLS, chatSearch, engineDeploy, engineErrors, engineJob, engineLogs, engineQueue, engineSql, n8nExecutions, n8nWorkflows } from './chatEngine.js';
 import { CLOSE_AGENTS, CLOSE_LOOKUP_TOOL, closeLookup } from './chatClose.js';
 // Alex's Gmail (read) and email drafts that only his tap sends (2026-11-30).
@@ -95,6 +98,8 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     '- Only Alex\'s own tap on Approve approves a Decision card. You never approve, reject or change a card, and never say one is approved unless he tapped it.',
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     agent !== 'Ada' && !asked ? '- When part of the request is another agent\'s area (Riley: n8n / Make / Airtable automations; Atlas: campaigns and client accounts; Echo: replies; Ledger: money; Cole: sales; Scout: lists; Scribe: copy; Sienna: content; Ada: anything across the team), ask them with ask_agent (at most 2 per answer) and give the owner one short answer saying who answered. Like coworkers: never tell the owner to go ask someone you can ask yourself. They do not see attached files: put what matters in your question.' : '',
+    '- You have full read access to Dulcy\'s systems and ALL their history (Alex 2026-12-02: "agents work like employees"). Answer from the data, never "I don\'t know" or "we would need to run a test" before you have looked: use airtable_query to count / sum / compare over every row (any date range), airtable_lookup to read rows, emailbison_get for anything in EmailBison (campaign copy: /api/campaigns/{id}/sequence-steps), close_lookup for sales. When no field labels what was asked, work it out from the data and say how: e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable ({KEYWORD}, {HERO_PRODUCT}, any {VAR} other than {FIRST_NAME}/{COMPANY}) vs not, comparing their replies and interested per email sent. Give the numbers, how you split them, and how sure you are.',
+    !asked ? '- To CHANGE anything (create / update / delete an Airtable record, any EmailBison write such as resume, pause or add leads, or start an engine job such as verifying a list), use propose_change with the exact steps: it makes ONE card that runs on Alex\'s ✅. Never say you cannot do something your systems can do; never ask Alex to click through it himself; never leave an approved card with nothing to run.' : '',
     !asked ? '- Say exactly what happened. Never write "sent", "asked", "done" or "moved" unless a tool you called in this answer did it and said so. A note written on a record is "I left a note on …", not "I sent it". If nothing you have can do it, say "I can\'t do X" and who or what can.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
 }
@@ -104,14 +109,16 @@ const TOOLS: Tool[] = [
   { name: 'list_campaigns', description: 'Email campaigns from Airtable Campaigns: EmailBison campaign id, name, client, status, progress, sent, replies, interested, bounce %. Look one up by its EmailBison campaign id (e.g. 607) or by words in its name; those lookups search every campaign, active or not.', input_schema: { type: 'object', properties: { client: { type: 'string', description: 'Part of a client name' }, campaign_id: { type: 'integer', description: 'EmailBison campaign id (the number Alex and the cards use, e.g. 607)' }, search: { type: 'string', description: 'Words in the campaign name' }, active_only: { type: 'boolean', description: 'Default true (ignored when campaign_id or search is given)' } }, additionalProperties: false } },
   { name: 'pending_decisions', description: 'Decisions waiting on the owner (Airtable Decisions, Status New/Waiting).', input_schema: { type: 'object', properties: { agent: { type: 'string' } }, additionalProperties: false } },
   { name: 'open_tasks', description: 'Open tasks from Airtable Tasks sorted Do now / Schedule / Delegate / Later.', input_schema: { type: 'object', properties: { box: { type: 'string', enum: ['doNow', 'schedule', 'delegate', 'later'] } }, additionalProperties: false } },
-  { name: 'recent_activity', description: 'Activity Log rows (what the engine and agents did), newest first.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 14 } }, additionalProperties: false } },
+  { name: 'recent_activity', description: 'Activity Log rows (what the engine and agents did), newest first.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 365 } }, additionalProperties: false } },
   { name: 'reply_counts', description: 'Prospect replies in the last N days (up to 365) from Airtable Emails, counted by client and lead status, plus meetings booked. Give client to count one client (faster, and it reaches further back).', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 365 } }, additionalProperties: false } },
-  { name: 'engine_jobs', description: 'Recent engine jobs (agent runs): kind, status, time, message.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, status: { type: 'string', enum: ['queued', 'running', 'succeeded', 'failed', 'needs_review'] }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, additionalProperties: false } },
+  { name: 'engine_jobs', description: 'Recent engine jobs (agent runs): kind, status, time, message.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, status: { type: 'string', enum: ['queued', 'running', 'succeeded', 'failed', 'needs_review'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false } },
   { name: 'agent_todo', description: "The agents' own task lists in HQ: each task's id, status (open / in_progress / waiting_alex / done), due date, last update, one-line progress note, and whether it is overdue or stalled (no update for 2+ days). Use it FIRST for \"where is X?\" / \"what is <agent> doing?\" / \"how far is the <client> campaign?\" questions, and cite the task as \"HQ task #<id>\".", input_schema: { type: 'object', properties: { agent: { type: 'string' }, search: { type: 'string', description: 'Words in the title, client or note (e.g. a client or campaign name)' }, include_done: { type: 'boolean', description: 'Also tasks finished in the last 7 days. Default true.' } }, additionalProperties: false } },
-  { name: 'agent_reports', description: 'Recent agent reports saved in HQ (brief, client health, call reviews, ...): title, summary, date.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 10 } }, additionalProperties: false } },
+  { name: 'agent_reports', description: 'Recent agent reports saved in HQ (brief, client health, call reviews, ...): title, summary, date.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, additionalProperties: false } },
   AIRTABLE_LOOKUP_TOOL as unknown as Tool,
+  AIRTABLE_QUERY_TOOL as unknown as Tool,
   ...(BISON_TOOLS as unknown as Tool[]),
 ];
+const PROPOSE_CHANGE_TOOL = PROPOSE_CHANGE_DEF as unknown as Tool;
 const ASK_TOOL: Tool = { name: 'ask_agent', description: 'Ask another agent a question or for their part of the work; their answer comes back and the conversation is saved for the owner to read.', input_schema: { type: 'object', properties: { agent: { type: 'string', enum: AGENT_NAMES as unknown as string[] }, question: { type: 'string' } }, required: ['agent', 'question'], additionalProperties: false } };
 
 const s = (v: unknown) => val(v);
@@ -155,7 +162,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       return { source: 'Tasks', data, note: `${t.total} open` };
     }
     case 'recent_activity': {
-      const days = Math.min(14, Math.max(1, Number(input?.days) || 2));
+      const days = Math.min(365, Math.max(1, Number(input?.days) || 2));
       const rows = await needAt(deps.at).list(ACTIVITY, agentArg ? `AND(${agentFormula('Agent', agentArg)},IS_AFTER({When},DATEADD(NOW(),-${days},'days')))` : `IS_AFTER({When},DATEADD(NOW(),-${days},'days'))`, [AF.event, AF.when, AF.agent, AF.type], 60, { sortField: AF.when, sortDesc: true });
       return { source: 'Activity log', data: rows.map((r) => ({ when: s(r.fields[AF.when]), agent: s(r.fields[AF.agent]), type: s(r.fields[AF.type]), event: s(r.fields[AF.event]) })), note: `${rows.length} rows` };
     }
@@ -184,7 +191,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       return { source: 'Reply records', data: { days, by_client: per, ...(cut ? { cut } : {}) }, note: `${rows.length} replies in ${days} days${cut ? ' (cut)' : ''}` };
     }
     case 'engine_jobs': {
-      const limit = Math.min(20, Math.max(1, Number(input?.limit) || 10));
+      const limit = Math.min(100, Math.max(1, Number(input?.limit) || 10));
       const r = await db.query(`SELECT id, kind, status, updated_at, dry_run, left(COALESCE(result->>'message', error, progress, ''), 300) AS message FROM jobs
         WHERE ($1::text[] IS NULL OR kind LIKE ANY($1)) AND ($2::text IS NULL OR status=$2) ORDER BY id DESC LIMIT $3`,
         [agentArg ? jobPatternsFor(agentArg) : null, input?.status ?? null, limit]);
@@ -207,15 +214,30 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       };
     }
     case 'agent_reports': {
-      const limit = Math.min(10, Math.max(1, Number(input?.limit) || 5));
+      const limit = Math.min(50, Math.max(1, Number(input?.limit) || 5));
       const r = await db.query(`SELECT id, agent, kind, title, summary, created_at FROM hq_reports WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR NOT (agent = ANY($4))) ORDER BY id DESC LIMIT $3`, [agentArg, canSeeMoney(user), limit, OWNER_ONLY]);
       return { source: 'HQ reports', data: r.rows.map((x) => ({ id: Number(x.id), agent: x.agent, kind: x.kind, title: x.title, summary: x.summary, at: new Date(x.created_at).toISOString() })), note: `${r.rows.length} reports` };
     }
     case 'airtable_lookup': return airtableLookup(needAt(deps.at), deps.cfg.knowledgeDir, { owner: canSeeMoney(user) }, input ?? {});
+    case 'airtable_query': return airtableQuery(needAt(deps.at) as any, deps.cfg.knowledgeDir, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
+    case 'emailbison_get': return bisonGet(needAt(deps.at), deps.cfg, input ?? {});
+    case 'propose_change': {
+      // Any change in any connected system, as ONE card Alex approves (Alex 2026-12-02: "as long as I approve it, it can do it").
+      if (ctx.phone) throw new Error('changes are proposed in chat, not on a phone call');
+      const at = needAt(deps.at);
+      const title = String(input?.title ?? '').trim(); const why = String(input?.why ?? '').trim();
+      if (title.length < 5 || why.length < 5) throw new Error('title and why: one line each, in plain words');
+      const { checkSteps, createChangeCard } = await import('../agents/runChange.js');
+      const { STAGES } = await import('../stages/index.js');
+      const steps = await checkSteps(input?.steps, { at: at as any, knowledgeDir: deps.cfg.knowledgeDir, workspace: (w) => bisonWorkspace(at, w), jobKinds: Object.keys(STAGES) });
+      const rec = await createChangeCard(at as any, { agent: ctx.agent, client: String(input?.client ?? '').trim() || undefined, title, why, checked: String(input?.checked ?? '').trim() || undefined, steps, by: user.name, follows: String(input?.follows ?? '').trim() || undefined });
+      if (!ctx.asked && user.role === 'owner') await linkCard(db, { rec, threadId: ctx.threadId, agent: ctx.agent, by: user.name }).catch(() => undefined);
+      return { source: 'Decisions', note: `card ${rec}: ${steps.length} step(s), waiting for Alex`, data: { card: rec, waiting_for: 'Alex\'s Approve on Decisions', steps: steps.length, said: 'Made a Run Change card. Nothing has run yet: it runs on Alex\'s ✅.' }, card: rec };
+    }
     case 'emailbison_campaign': return bisonCampaign(needAt(deps.at), deps.cfg, input ?? {});
     case 'emailbison_find': return bisonFind(needAt(deps.at), deps.cfg, input ?? {});
     case 'engine_job': case 'engine_errors': case 'engine_queue': case 'engine_logs': case 'engine_deploy': case 'n8n_executions': case 'n8n_workflows': case 'engine_sql': {
-      if (!ENGINE_AGENTS.includes(ctx.agent)) throw new Error('the engine tools are Riley\'s and Ada\'s');
+      if (!ENGINE_AGENTS.includes(ctx.agent)) throw new Error('engine tools are not available to this agent');
       const who = { owner: canSeeMoney(user) };
       if (name === 'engine_job') return engineJob(db, who, input ?? {});
       if (name === 'engine_errors') return engineErrors(db, who, input ?? {});
@@ -235,7 +257,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     case 'draft_email': return draftEmail(db, deps.cfg, { agent: ctx.agent, threadId: ctx.threadId, userId: user.id, owner: user.role === 'owner', asked: !!ctx.asked }, input);
     case 'chat_search': return chatSearch(db, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
     case 'close_lookup': {
-      if (!CLOSE_AGENTS.includes(ctx.agent)) throw new Error('Close is read by Ada, Cole, Echo and Atlas');
+      if (!CLOSE_AGENTS.includes(ctx.agent)) throw new Error('Close is not available to this agent');
       return closeLookup(deps.cfg, { owner: canSeeMoney(user) }, input ?? {});
     }
     case 'attach_file': {
@@ -452,7 +474,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
-  const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(!asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
+  const tools = phone ? [...TOOLS] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(!asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };

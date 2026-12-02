@@ -22,7 +22,7 @@ const NAMES: Record<string, string> = { U070Z26377C: 'Alex', U0ADSEJ9SDR: 'Josh'
 const ALEX = 'U070Z26377C';
 /** Cards only Alex's own ✅ approves (Josh's ❌ still stops them). */
 const ALEX_ONLY = new Set(['Email Free Campaign', 'Approve Onboarding Purchase', 'Switch Off n8n Workflows', 'Send PPC Invoice', 'Mark PPC Invoice Paid', 'Start List Only']);
-const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Switch Off n8n Workflows': 'riley.n8n_switch_off', 'Apply Reply Settings': 'atlas.replier_apply', 'Approve Onboarding Purchase': 'atlas.onboard_approve', 'Start No Show Sequence': 'cole.noshow', 'Send PPC Invoice': 'ledger.ppc_send', 'Mark PPC Invoice Paid': 'ledger.ppc_send', 'Start List Only': 'campaign.list_only_start' };
+const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Switch Off n8n Workflows': 'riley.n8n_switch_off', 'Apply Reply Settings': 'atlas.replier_apply', 'Approve Onboarding Purchase': 'atlas.onboard_approve', 'Start No Show Sequence': 'cole.noshow', 'Send PPC Invoice': 'ledger.ppc_send', 'Mark PPC Invoice Paid': 'ledger.ppc_send', 'Start List Only': 'campaign.list_only_start', 'Run Change': 'agent.run_change' };
 const ALL = Object.values(DF);
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();
@@ -94,6 +94,27 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
     } catch (e) { console.error(JSON.stringify({ level: 'error', message: 'auto-approve failed', err: String((e as Error).message ?? e).slice(0, 300) })); }
   }
 
+  // 1c. A Run Change card that carries out a card Alex already approved with nothing to run is approved by that
+  // approval (agents/runChange.followsApproval; deletes and money still wait). Alex 2026-12-02: no double approvals.
+  if (at.get) {
+    try {
+      const { followsApproval, RUN_CHANGE_ACTION } = await import('../agents/runChange.js');
+      const { holdReason } = await import('../hq/autoApprove.js');
+      for (const r of await at.list(DECISIONS, `AND({Status}='Waiting',{Action}='${RUN_CHANGE_ACTION}')`, ALL, 20)) {
+        let follows = '';
+        try { follows = String(JSON.parse(text(r.fields[DF.actionInput]) || '{}')?.follows ?? ''); } catch { follows = ''; }
+        if (!/^rec[A-Za-z0-9]{14}$/.test(follows)) continue;
+        const p = await at.get(DECISIONS, follows, ALL).catch(() => null);
+        const prior = p ? { id: follows, agent: text(p.fields[DF.agent]), status: text(p.fields[DF.status]), result: text(p.fields[DF.result]), decidedAt: text(p.fields[DF.decidedAt]), decidedBy: text(p.fields[DF.decidedBy]) } : null;
+        const hold = holdReason({ action: RUN_CHANGE_ACTION, pile: 'Fixes' as any, title: text(r.fields[DF.title]), fix: text(r.fields[DF.fix]), isReply: false });
+        const by = followsApproval({ agent: text(r.fields[DF.agent]), actionInput: text(r.fields[DF.actionInput]), holdReason: hold }, prior);
+        if (!by) continue;
+        await at.update(DECISIONS, r.id, { [DF.status]: 'Approved', [DF.decidedBy]: by, [DF.decidedAt]: now() });
+        decided++;
+      }
+    } catch (e) { console.error(JSON.stringify({ level: 'error', message: 'follows-approval failed', err: String((e as Error).message ?? e).slice(0, 300) })); }
+  }
+
   // 2. Read reactions on Waiting rows. ❌ wins if an approver put both.
   // Slack allows ~50 reactions.get a minute: read at most REACTION_BUDGET rows a tick, recent ones most
   // often, and stop (not fail) on a rate limit so approved actions below still start (Alex, 2026-11-25).
@@ -146,7 +167,10 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
       if (!action || action === 'None') {
         const agent = text(r.fields[DF.agent]); const title = text(r.fields[DF.title]);
         const card = [text(r.fields[DF.issue]) && `Issue: ${text(r.fields[DF.issue])}`, text(r.fields[DF.fix]) && `Approved fix: ${text(r.fields[DF.fix])}`, text(r.fields[DF.details]) && `Details: ${text(r.fields[DF.details])}`];
-        const step = agent === 'Riley' ? 'Do step 1 of agents/riley-session.md for this now (a manual fix: check whether Alex has done his part, then verify), then the rest of the runbook.' : 'Do this now, then the rest of your runbook.';
+        // Alex 2026-12-02: an approved card must never sit with nothing to run. If the work needs a change the agent cannot
+        // make itself, it posts the exact steps as a Run Change card that follows this one (it runs on this approval).
+        const followUp = `If doing this needs a change in Airtable, EmailBison or an engine job, post it now as ONE "Run Change" card with "follows": "${r.id}" in its Action Input (agents/run-change.md): it runs on this approval, no second tap. Never leave this approved card with nothing done.`;
+        const step = agent === 'Riley' ? `Do step 1 of agents/riley-session.md for this now (a manual fix: check whether Alex has done his part, then verify), then the rest of the runbook. ${followUp}` : `Do this now, then the rest of your runbook. ${followUp}`;
         // Talk about a card in chat (2026-11-30): the Agreed line (THE instruction) and its chat go first; none = as before.
         const h = await chatHandoff(db, r.id).catch(() => null);
         await fireAgent(db, cfg, agent, `${text(r.fields[DF.decidedBy]) || 'Alex'} approved: ${title} (Decision ${r.id})`,

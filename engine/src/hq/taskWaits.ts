@@ -67,7 +67,8 @@ export const AGENT_SKILL: Record<string, string> = {
 /** What the generic worker is told when it works another agent's task. Pure. */
 export const genericBrief = (agent: string) =>
   `This is ${agent}'s task and ${agent} has no routine: work it AS ${agent} (read ${AGENT_SKILL[agent] ?? "that agent's skill file in skills/"} first). ` +
-  'Same approval rules: anything that sends, spends money or makes a big or client-facing change becomes ONE Decision card for Alex (Action None, the exact change in Fix); ' +
+  'Same approval rules: anything that sends, spends money or makes a big or client-facing change becomes ONE Decision card for Alex with Action "Run Change" and the exact steps (agents/run-change.md; never Action None for a change: it has nothing to run). ' +
+  'If Alex already approved a card for this that had nothing to run, put its id in the Action Input as "follows" (it then runs on that approval); ' +
   'then set the task waiting_alex with "Decision rec..." in the note. Read-only checks and drafts need no card.';
 const PENDING = ['New', 'Waiting'];
 

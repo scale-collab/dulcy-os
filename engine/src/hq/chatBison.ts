@@ -41,7 +41,7 @@ async function knownWorkspaces(at: Pick<HqAirtable, 'list'>): Promise<(Ws & { ac
 }
 
 /** "Acme" / "12" → the workspace. */
-async function workspaceArg(at: Pick<HqAirtable, 'list'>, want: string): Promise<Ws> {
+export async function workspaceArg(at: Pick<HqAirtable, 'list'>, want: string): Promise<Ws> {
   const all = await knownWorkspaces(at);
   const w = want.trim().toLowerCase();
   const hit = all.find((x) => String(x.teamId) === w) ?? all.find((x) => x.client.toLowerCase() === w) ?? all.find((x) => x.client.toLowerCase().includes(w));
@@ -130,7 +130,46 @@ export async function bisonFind(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg, inp
   return { source: 'EmailBison (live)', note: `${out.length} campaign${out.length === 1 ? '' : 's'} in ${workspaces.length} workspace(s)${skipped.length ? `; ${skippedNoKeyLine(skipped.length)}` : ''}`, data: { search: words.join(' '), campaigns: out.slice(0, 20), workspaces_searched: workspaces.length } };
 }
 
+/** Secret-looking keys never passed on from an EmailBison answer. */
+const SECRET_KEY = /token|secret|password|passw|api[_-]?key|imap|smtp|credential|cookie|oauth|auth/i;
+/** The answer with secret-looking keys removed, cut to a size. Pure. */
+export function scrubBison(v: unknown, depth = 0): unknown {
+  if (depth > 8) return '…';
+  if (Array.isArray(v)) return v.slice(0, 200).map((x) => scrubBison(x, depth + 1));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k]) => !SECRET_KEY.test(k)).map(([k, x]) => [k, scrubBison(x, depth + 1)]));
+  if (typeof v === 'string' && v.length > 4000) return `${v.slice(0, 4000)}…`;
+  return v;
+}
+
+/**
+ * emailbison_get: ANY read (GET) of the EmailBison API in one client's workspace, with that workspace's own key (Alex
+ * 2026-12-02: agents work like employees with full access). E.g. /api/campaigns/607/sequence-steps (the copy),
+ * /api/campaigns/607/leads, /api/replies?..., /api/sender-emails. Secrets are removed from the answer. Writes are
+ * never made here: they go on a "Run Change" card (agents/runChange.ts).
+ */
+export async function bisonGet(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg, input: { workspace?: unknown; path?: unknown; page?: unknown }) {
+  const path = String(input.path ?? '').trim();
+  if (!path.startsWith('/api/')) throw new Error('path must start with /api/, e.g. /api/campaigns/607/sequence-steps');
+  if (!String(input.workspace ?? '').trim()) throw new Error('workspace: the client name or EmailBison workspace id (e.g. "Twenty West" or 72)');
+  keyOf(cfg);
+  const w = await workspaceArg(at, String(input.workspace));
+  const { ready, skipped } = await ownKeysFor(cfg, [w.teamId]);
+  if (!ready.includes(w.teamId)) throw new Error(`${skippedNoKeyLine(skipped.length || 1)}: workspace ${w.teamId} (${w.client}) has no own EmailBison key on the server (run bison-keys-sync)`);
+  const page = Math.trunc(Number(input.page) || 0);
+  const full = page > 0 ? `${path}${path.includes('?') ? '&' : '?'}page=${page}` : path;
+  const r = await oneAtATime(() => clientFor(cfg, w.teamId).raw('GET', full));
+  const data = scrubBison(r);
+  let text = JSON.stringify(data);
+  const cut = text.length > 40_000;
+  if (cut) text = text.slice(0, 40_000);
+  return { source: 'EmailBison (live)', note: `GET ${full} in workspace ${w.teamId}${cut ? ' (cut: ask for a page)' : ''}`, data: cut ? { cut: true, partial: text, meta: (r as any)?.meta ?? null } : data };
+}
+
 export const BISON_TOOLS = [
   { name: 'emailbison_campaign', description: 'One EmailBison campaign read LIVE from EmailBison (read-only): name, client/workspace, status, stats (sent, contacted, replies, interested, bounced, bounce %, completion), settings (max emails / new leads per day, plain text, tracking) and number of sender inboxes. Use the campaign number (e.g. 607).', input_schema: { type: 'object', properties: { campaign_id: { type: 'integer', minimum: 1 }, workspace: { type: 'string', description: 'Optional client name or workspace id when known' } }, required: ['campaign_id'], additionalProperties: false } },
   { name: 'emailbison_find', description: 'Find EmailBison campaigns LIVE by words in their name (read-only), in one client workspace or across the active ones: id, name, status, client, stats.', input_schema: { type: 'object', properties: { search: { type: 'string' }, workspace: { type: 'string', description: 'Optional client name or workspace id' } }, required: ['search'], additionalProperties: false } },
+  { name: 'emailbison_get', description: 'ANY read from the EmailBison API in one client workspace (read-only, live): e.g. /api/campaigns/{id}/sequence-steps (the copy), /api/campaigns/{id}/leads, /api/campaigns/{id}/stats, /api/replies, /api/sender-emails, /api/tags. Paged lists: pass page. Secrets are removed. For changes (resume, pause, add leads, update a sequence) use propose_change.', input_schema: { type: 'object', properties: { workspace: { type: 'string', description: 'Client name or EmailBison workspace id' }, path: { type: 'string', description: 'Starts with /api/' }, page: { type: 'integer', minimum: 1 } }, required: ['workspace', 'path'], additionalProperties: false } },
 ] as const;
+
+/** The workspace for a client name or id (propose_change's EmailBison steps). */
+export const bisonWorkspace = (at: Pick<HqAirtable, 'list'>, want: string) => workspaceArg(at, want);
