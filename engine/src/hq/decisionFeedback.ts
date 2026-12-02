@@ -116,7 +116,7 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     if (!d.owner) return { status: 403, error: 'only the owner changes campaign plans and copy' };
     if (plan.state === 'approval1') {
       // The plan first (so the pipeline never reads the closed card as a ❌), then the card.
-      const u = await d.db.query(`UPDATE campaign_plans SET state='planning', plan_round=plan_round+1, plan_feedback=$2, plan_error=NULL, updated_at=now() WHERE id=$1 AND state='approval1' AND decision_rec=$3 RETURNING plan_round`, [plan.id, text, id]);
+      const u = await d.db.query(`UPDATE campaign_plans SET state='planning', plan_round=plan_round+1, plan_feedback=right(concat_ws(E'\n\n', NULLIF(plan_feedback, ''), 'Round ' || (plan_round + 1) || ': ' || $2), 8000), plan_error=NULL, updated_at=now() WHERE id=$1 AND state='approval1' AND decision_rec=$3 RETURNING plan_round`, [plan.id, text, id]);
       if (!u.rowCount) return { status: 409, error: 'The plan moved on meanwhile: reload.' };
       const note = `Atlas re-plans with your changes (plan #${plan.id}, round ${u.rows[0].plan_round}); the revised plan and a new first-100 sample come back as a new card.`;
       await d.at.update(DECISIONS, id, { [DF.status]: 'Rejected', [DF.decidedBy]: by, [DF.decidedAt]: now.toISOString(), [DF.result]: result(text) });

@@ -382,3 +382,26 @@ test('an empty reply is asked for once more, with no tools, and that answer is s
   assert.match(calls[1].last, /You wrote no answer/);
   assert.equal(r.reply.text, 'Held: nothing goes to GMG.');
 });
+
+// 2026-12-02: Echo could only count 30 days of replies ("why can't the agent look back more than 30 days?").
+test('reply_counts reaches 60+ days and filters one client in Airtable', { skip }, async () => {
+  const c = cfg();
+  const formulas: string[] = [];
+  const at = { list: async (table: string, formula: string) => {
+    formulas.push(formula);
+    if (table === 'tblcjRBGJEWh5KgOt') return [{ id: 'recW1', fields: { ID: 72, Name: 'Twenty West Media (Internal)' } }, { id: 'recW2', fields: { ID: 5, Name: 'Dulcy' } }];
+    return [{ id: 'e1', fields: { 'Workspace ID (Bison)': 72, 'Lead Status': 'Interested' } }, { id: 'e2', fields: { 'Workspace ID (Bison)': 72, 'Lead Status': 'Interested' } }];
+  } };
+  let result = '';
+  const model: ChatModel = async (_s, _v, messages) => {
+    if (!result && JSON.stringify(messages.at(-1)).includes('tool_result')) result = JSON.stringify(messages.at(-1));
+    return result ? { content: [{ type: 'text', text: '2 interested in 60 days.' }], stop_reason: 'end_turn' }
+      : { content: [{ type: 'tool_use', id: 't1', name: 'reply_counts', input: { client: 'Twenty West', days: 60 } }], stop_reason: 'tool_use' };
+  };
+  await chatTurn({ db, cfg: c, at: at as any, model, user: { id: ownerId, email: 'owner@example.test', name: 'Alex', role: 'owner' } as any }, { agent: 'Echo', message: 'positive replies last 60 days?' });
+  const emails = formulas.find((f) => f.includes('Latest Reply Time'))!;
+  assert.match(emails, /DATEADD\(NOW\(\),-60,'days'\)/);
+  assert.match(emails, /'72'/, 'filtered to the client\'s workspace in Airtable');
+  assert.doesNotMatch(emails, /'5'/);
+  assert.match(result, /Interested\\":2/);
+});

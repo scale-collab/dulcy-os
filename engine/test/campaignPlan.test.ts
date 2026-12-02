@@ -629,7 +629,7 @@ test('Request changes on Atlas\'s plan card: the plan goes back with the notes, 
   assert.equal(r.status, 200, r.error);
   assert.deepEqual([r.routed, r.closed], ['plan', true]);
   const p = (await db.query('SELECT state, plan_round, plan_feedback FROM campaign_plans WHERE id=1')).rows[0];
-  assert.deepEqual(p, { state: 'planning', plan_round: 2, plan_feedback: 'Texas only, and lead with speed to lead.' });
+  assert.deepEqual(p, { state: 'planning', plan_round: 2, plan_feedback: 'Round 2: Texas only, and lead with speed to lead.' });
   const dec = tables[DECISIONS].recD0000000000001;
   assert.equal(dec[DF.status], 'Rejected'); assert.equal(dec[DF.decidedBy], 'Alex');
   assert.match(String(dec[DF.result]), /^Changes requested by Alex: Texas only/);

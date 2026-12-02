@@ -421,6 +421,12 @@ test('API: New campaign = a campaign plan; approvals through its Decisions card;
   assert.equal((await db.query(`SELECT copy_feedback FROM campaign_plans WHERE id=$1`, [plan.id])).rows[0].copy_feedback,
     'Round 2: Shorter Email 1, lead with the missed-calls number\n\nRound 3: Swap jewelry for another manufacturer');
   await db.query(`UPDATE campaign_plans SET copy_state='queued' WHERE id=$1`, [plan.id]);
+  // A list-only plan shows its own goal, never the campaign ladder (Alex 2026-12-02: XLR8 asked for 100 leads, the card said 2,000).
+  const lo = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, list_only, list_cap, list_name, brief, plan) VALUES ('lo-test','recWSTWM00000010A','Twenty West Media','verify',true,538,'[XLR8] Plumbers','Sample of 100. Goal: 100 verified leads ≈ 538 companies.','{"icp":"US plumbers","persona":"Owner"}') RETURNING id`)).rows[0].id;
+  const lov = (await call('GET', '/hq/api/campaigns/plans?client=twentywestmedia', cookie)).body.plans.find((x: any) => x.id === Number(lo));
+  assert.equal(lov.goal, 'Goal: 100 verified leads · up to 538 companies');
+  assert.equal(lov.ladder, null);
+  await db.query(`DELETE FROM campaign_plans WHERE id=$1`, [lo]);
   // The campaign page shows its plan.
   const center = await call('GET', '/hq/api/campaigns/recCAMPNEW000010A/center', cookie);
   assert.equal(center.body.plan.id, plan.id);

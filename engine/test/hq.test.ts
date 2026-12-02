@@ -632,6 +632,22 @@ test('chat: Ada asks Atlas (saved as its own thread); cost guard stops the tool 
   const parent = await call('GET', `/hq/api/chat/threads/${r.body.threadId}`, { cookie });
   assert.equal(parent.body.thread.children[0].agent, 'Atlas');
 
+  // Every agent can ask another (Alex 2026-12-02: "employees can talk to each other"): Atlas asks Riley directly.
+  modelCalls = [];
+  script = [
+    () => ({ content: [{ type: 'tool_use', id: 'r1', name: 'ask_agent', input: { agent: 'Riley', question: 'Is the client-approval automation on?' } }], stop_reason: 'tool_use' }),
+    () => ({ content: [{ type: 'text', text: 'Yes, it is on. Sources: Airtable automations' }], stop_reason: 'end_turn' }), // Riley
+    () => ({ content: [{ type: 'text', text: 'Riley says it is on. Sources: Riley' }], stop_reason: 'end_turn' }), // Atlas
+  ];
+  const ar = await call('POST', '/hq/api/chat', { body: { agent: 'Atlas', message: 'Is the approval automation on?' }, cookie });
+  assert.equal(ar.status, 200, JSON.stringify(ar.body));
+  assert.ok(modelCalls[0].tools.includes('ask_agent'), 'Atlas can ask other agents');
+  assert.ok(!modelCalls[1].tools.includes('ask_agent'), 'Riley, asked, cannot ask further');
+  const rth = await call('GET', `/hq/api/chat/threads/${ar.body.reply.tools[0].threadId}`, { cookie });
+  assert.equal(rth.body.thread.agent, 'Riley');
+  assert.equal(rth.body.thread.askedBy, 'Atlas');
+  assert.deepEqual(rth.body.thread.messages.map((m: any) => m.author), ['Atlas', 'Riley']);
+
   // A model that keeps calling tools is cut off after HQ_CHAT_MAX_ROUNDS (4): the last call has no tools.
   modelCalls = [];
   script = Array.from({ length: 10 }, (_, i) => () => (i < 4 ? { content: [{ type: 'tool_use', id: `x${i}`, name: 'engine_jobs', input: {} }], stop_reason: 'tool_use' } : { content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' }));
