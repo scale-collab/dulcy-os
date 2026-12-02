@@ -580,4 +580,4 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-02: Echo replies: no canned follow-up phrases, real paragraph spacing
 - Echo never writes "just following up", "checking in", "circling back", "bumping this" or "touching base". This is now a hard check in code (`draftRules.ts`): a draft with one gets rewritten once, then waits for a person.
 - Replies go out with a blank line between the greeting, each paragraph and the sign-off. A draft written with single line breaks is split into paragraphs before sending (`replies.ts` `withParagraphs`).
-- Why: Josh, 2026-12-02. A Scroll Stop reply went out as one block of text and opened with "Just following up", which the rules ban.
+- Why: Josh, 2026-12-02. A Scroll Stop reply went out as one block of text. (The "Just following up" in that reply was typed by Josh, not Echo; the check covers Echo drafts only, never a person's edits.)
