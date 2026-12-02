@@ -45,6 +45,15 @@ export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = tru
       const c = col();
       if (!c) return;
       on = true;
+      // A page wrapper with an animation, transform or filter (App's .anim-in page fade: "animation … both" keeps it in
+      // effect) turns "fixed" into "fixed to that wrapper": the chat then sat one top-menu lower than the screen and the
+      // box went under the keyboard (Alex's screenshot 2026-12-02 17:34). Switch those off while typing.
+      for (let a = c.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        if (cs.animationName !== 'none' || cs.transform !== 'none' || cs.filter !== 'none' || (cs as any).backdropFilter && (cs as any).backdropFilter !== 'none' || cs.perspective !== 'none' || /transform|filter|perspective/.test(cs.willChange) || /paint|layout|strict|content/.test(cs.contain)) {
+          keep(a, { animation: 'none', transform: 'none', filter: 'none', 'backdrop-filter': 'none', '-webkit-backdrop-filter': 'none', perspective: 'none', 'will-change': 'auto', contain: 'none' });
+        }
+      }
       keep(c, { position: 'fixed', left: '0', right: '0', margin: '0', 'padding-left': '16px', 'padding-right': '16px', 'padding-top': '0', 'padding-bottom': '0', 'min-height': '0', 'z-index': '45', display: 'flex', 'flex-direction': 'column', overflow: 'hidden', background: 'var(--bg, #f6f5f1)' });
       keep(content?.current, { flex: '1 1 auto', 'min-height': '0', 'overflow-y': 'auto', 'overscroll-behavior': 'contain' });
       keep(el, { position: 'relative', bottom: 'auto', top: 'auto', transform: 'none', margin: '0', flex: '0 0 auto' });
