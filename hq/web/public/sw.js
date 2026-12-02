@@ -25,16 +25,34 @@ self.addEventListener('push', (event) => {
   }));
 });
 
+// Where a tap should land, kept for the page too (2026-12-02, Alex on iPhone: "when I tap it, it just opens HQ").
+// iOS often brings the home-screen app forward without delivering a message to it, and may open the app at
+// its start page instead of the URL given. So the route is also written to a tiny cache entry; HQ reads it
+// (and removes it) when it loads or comes back to the screen, and goes there. Only fresh entries count.
+const PENDING_CACHE = 'hq-pending-open';
+const PENDING_KEY = `${APP}__pending-open`;
+async function savePending(hash) {
+  try { const c = await caches.open(PENDING_CACHE); await c.put(PENDING_KEY, new Response(JSON.stringify({ url: hash, at: Date.now() }), { headers: { 'content-type': 'application/json' } })); } catch { /* no Cache Storage: the other two ways still work */ }
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const hash = (event.notification.data && ROUTE.test(event.notification.data.url)) ? event.notification.data.url : '#/today';
   event.waitUntil((async () => {
+    await savePending(hash);
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const hq = wins.find((w) => { try { const u = new URL(w.url); return u.origin === self.location.origin && !u.pathname.startsWith('/hq/api/'); } catch { return false; } });
+    const isHq = (w) => { try { const u = new URL(w.url); return u.origin === self.location.origin && !u.pathname.startsWith('/hq/api/') && !u.pathname.startsWith('/hq/portal/') && !u.pathname.startsWith('/portal/'); } catch { return false; } };
+    const hqs = wins.filter(isHq);
+    const hq = hqs.find((w) => w.focused) || hqs.find((w) => w.visibilityState === 'visible') || hqs[0];
     if (hq) {
-      // An HQ window is open: bring it up and move it to the item (the page listens for this).
-      hq.postMessage({ type: 'hq:open', url: hash });
-      try { await hq.focus(); } catch { /* not allowed: the message still moves it */ }
+      // An HQ window is open: bring it up and move it to the item. Three ways, because iOS drops some:
+      // 1. navigate the window itself (same page, new #/route: no reload), 2. a message the page listens
+      // for, 3. the pending entry above, read when the page shows again.
+      const to = new URL(hq.url); to.hash = hash;
+      const focus = (async () => { try { await hq.focus(); } catch { /* not allowed: the other ways still move it */ } })();
+      try { hq.postMessage({ type: 'hq:open', url: hash }); } catch { /* the other ways */ }
+      if (typeof hq.navigate === 'function' && hq.url !== to.href) { try { await hq.navigate(to.href); } catch { /* not allowed (not controlled yet): the message and the pending entry */ } }
+      await focus;
       return;
     }
     await self.clients.openWindow(`${APP}${hash}`);

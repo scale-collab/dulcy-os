@@ -87,13 +87,51 @@ export function hqRoute(link: unknown, fallback: string): string {
   const c = cleanActionUrl(String(link ?? ''));
   return c && !/^https:/i.test(c) ? c : fallback;
 }
+/**
+ * The To-do list opened on these items (keys as the To-do has them: "ask:12", "task:3"): they come first,
+ * highlighted, the first one opened ("needs?focus=ask%3A12"). At most 20 keys. Pure.
+ */
+export function needsFocus(keys: string[]): string {
+  const ok = [...new Set(keys.filter((k) => /^(ask|task):\d{1,15}$/.test(k)))].slice(0, 20);
+  return ok.length ? `needs?focus=${encodeURIComponent(ok.join(','))}` : 'needs';
+}
+/** One agent task, on its agent's page (scrolled to and highlighted): "agents/Riley/task/42". Pure. */
+export const taskRoute = (agent: string, id: number | string) => `agents/${encodeURIComponent(agent)}/task/${encodeURIComponent(String(id))}`;
+/** An agent's failed runs of one kind, on its agent's page (the runs opened, that kind highlighted). Pure. */
+export const runsRoute = (agent: string, kind: string) => `agents/${encodeURIComponent(agent)}/runs/${encodeURIComponent(kind)}`;
+/** Generic list pages an ask's link may name: a tap on such an ask opens the ask itself on the To-do. */
+const LIST_ONLY = /^(?:needs|today)(?:[/?]|$)/;
+
 export interface AskFacts { id: number; agent: string; title: string; why: string; action_url: string; audience: string; money: boolean; priority: string }
-/** An ask waiting on a person → its push. "everyone" asks reach members too (never Ledger's, Sienna's or money). Pure. */
+/**
+ * An ask waiting on a person → its push. "everyone" asks reach members too (never Ledger's, Sienna's or money).
+ * A tap opens the ask's own HQ page when it names one (decisions/rec…, campaigns/rec…), else the ask itself
+ * on the To-do (2026-12-02: a tap must land on the item, not the app's start). Pure.
+ */
 export function askEvent(a: AskFacts): PushEvent {
   const team = a.audience === 'everyone' && !OWNER_ONLY.includes(a.agent) && !a.money;
+  const own = hqRoute(a.action_url, '');
   return {
     type: 'agent', audience: team ? 'team' : 'owner', agent: a.agent, money: a.money || a.agent === 'Ledger',
-    title: `${a.agent} needs you: ${a.title}`, body: a.why, url: hqRoute(a.action_url, 'needs'), dedupeKey: `ask:${a.id}`,
+    title: `${a.agent} needs you: ${a.title}`, body: a.why, url: own && !LIST_ONLY.test(own) ? own : needsFocus([`ask:${a.id}`]), dedupeKey: `ask:${a.id}`,
+  };
+}
+export interface TaskFacts { id: number; agent: string; title: string; progress_note: string | null }
+/** An agent task waiting on Alex → its push: a tap opens that task on its agent's page. Owner only. Pure. */
+export function taskEvent(t: TaskFacts): PushEvent {
+  return {
+    type: 'agent', audience: 'owner', agent: t.agent, money: t.agent === 'Ledger', title: `${t.agent} is waiting on you: ${t.title}`,
+    body: t.progress_note ?? '', url: taskRoute(t.agent, t.id), dedupeKey: `task:${t.id}`,
+  };
+}
+export interface JobFailFacts { kind: string; n: number; review: boolean; error: string | null; key: string }
+/** Failed or needs-review runs of one kind → the push: a tap opens those runs on the agent's page. Owner only. Pure. */
+export function jobEvent(r: JobFailFacts): PushEvent {
+  const agent = agentForJob(r.kind) ?? 'Riley';
+  return {
+    type: 'error', audience: 'owner', agent, money: agent === 'Ledger',
+    title: `${agent}: ${r.kind} ${r.review ? 'needs review' : 'failed'}${r.n > 1 ? ` (${r.n} runs)` : ''}`, body: firstSentence(r.error ?? '', 200) || 'A run did not finish.',
+    url: runsRoute(agent, r.kind), dedupeKey: `job:${r.key}`,
   };
 }
 
@@ -217,17 +255,11 @@ const asksWatch: Detector = async (db, now) => {
 /** Agent tasks waiting on Alex that no Decision covers (the Decision has its own push). Owner only. */
 const tasksWatch: Detector = async (db, now) => {
   const rows = (await db.query(
-    `SELECT id, agent, title, progress_note, link FROM hq_agent_tasks
+    `SELECT id, agent, title, progress_note FROM hq_agent_tasks
      WHERE status='waiting_alex' AND decision_rec IS NULL AND COALESCE(link,'') NOT LIKE 'decisions%' ORDER BY id DESC LIMIT 200`)).rows;
   const fresh = new Set((await firstSeen(db, 'tasks', 'task', rows.map((r) => String(r.id)), now)).slice(0, WATCH_MAX));
   let n = 0;
-  for (const t of rows) {
-    if (!fresh.has(String(t.id))) continue;
-    n += await notifySafe(db, {
-      type: 'agent', audience: 'owner', agent: t.agent, money: t.agent === 'Ledger', title: `${t.agent} is waiting on you: ${t.title}`,
-      body: t.progress_note, url: hqRoute(t.link, `agents/${t.agent}`), dedupeKey: `task:${t.id}`,
-    }, now);
-  }
+  for (const t of rows) if (fresh.has(String(t.id))) n += await notifySafe(db, taskEvent({ ...t, id: Number(t.id) }), now);
   return n;
 };
 
@@ -251,15 +283,7 @@ const jobsWatch: Detector = async (db, now) => {
     .map((r) => ({ ...r, key: `${r.kind}:${nyDate(new Date(r.at))}` }));
   const fresh = new Set(await firstSeen(db, 'jobs', 'job', rows.map((r) => r.key), now));
   let n = 0;
-  for (const r of rows) {
-    if (!fresh.has(r.key)) continue;
-    const agent = agentForJob(r.kind) ?? 'Riley';
-    n += await notifySafe(db, {
-      type: 'error', audience: 'owner', agent, money: agent === 'Ledger',
-      title: `${agent}: ${r.kind} ${r.review ? 'needs review' : 'failed'}${r.n > 1 ? ` (${r.n} runs)` : ''}`, body: firstSentence(r.error, 200) || 'A run did not finish.',
-      url: `agents/${agent}`, dedupeKey: `job:${r.key}`,
-    }, now);
-  }
+  for (const r of rows) if (fresh.has(r.key)) n += await notifySafe(db, jobEvent({ kind: String(r.kind), n: Number(r.n), review: r.review === true, error: r.error, key: r.key }), now);
   return n;
 };
 

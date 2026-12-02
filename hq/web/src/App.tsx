@@ -110,7 +110,8 @@ export default function App() {
     case 'needs': body = <Needs user={user} />; break;
     // The old Eisenhower to-do (Airtable Tasks): still at #/tasks, out of the main navigation.
     case 'tasks': body = <Tasks />; break;
-    case 'agents': body = a ? <AgentPage name={a} /> : <Agents />; break;
+    // #/agents/<name>/task/<id> (one task, from its notification) and #/agents/<name>/runs/<kind> (its failed runs), 2026-12-02.
+    case 'agents': body = a ? <AgentPage name={a} task={b === 'task' && /^\d{1,15}$/.test(c ?? '') ? Number(c) : undefined} runs={b === 'runs' ? c || '' : undefined} /> : <Agents />; break;
     case 'chat': body = <Chat user={user} agent={a || 'Ada'} threadId={b ? Number(b) : undefined} />; break;
     case 'report': body = <ReportPage id={Number(a)} />; break;
     case 'notifications': body = <Notifications user={user} />; break;
