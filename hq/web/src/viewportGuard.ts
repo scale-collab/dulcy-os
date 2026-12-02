@@ -24,7 +24,17 @@ export function startViewportGuard(): void {
     const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
     return window.scrollY < 0 || window.scrollY > max + 1;
   };
+  // The keyboard (Alex 2026-12-02: on the phone the chat box went behind the keyboard, so he could not paste). iOS keeps
+  // the layout viewport full height while the keyboard is up, so a box stuck above the bottom menu sits under the
+  // keyboard. While it is open: --kb = its height and the class kb-open, and boxes with .vv-kb move up onto it (index.css).
+  const setKeyboard = () => {
+    const kb = vv.scale > 1.01 ? 0 : Math.max(0, Math.round(window.innerHeight - (vv.offsetTop + vv.height)));
+    const open = kb > 120;
+    root.style.setProperty('--kb', `${open ? kb : 0}px`);
+    root.classList.toggle('kb-open', open);
+  };
   const set = () => {
+    setKeyboard();
     const gap = vv.scale > 1.01 || bounced() ? 0 : Math.max(0, Math.round(vv.offsetTop + vv.height - window.innerHeight));
     const use = gap > 2 ? gap : 0;
     if (use !== last) { last = use; root.style.setProperty('--vv-gap', `${use}px`); }
@@ -39,6 +49,7 @@ export function startViewportGuard(): void {
   // While scrolling: only clear a gap at once (never add one mid-scroll); 200 ms after the last scroll, check.
   let t = 0;
   const onScroll = () => {
+    setKeyboard();
     if (last && bounced()) { last = 0; root.style.setProperty('--vv-gap', '0px'); }
     window.clearTimeout(t); t = window.setTimeout(set, 200);
   };
