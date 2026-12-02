@@ -123,7 +123,7 @@ export interface Step { key: StepKey; label: string; state: StepState; note: str
 export const PLAN_LABEL: Record<string, string> = {
   planning: 'Atlas is planning', filters: 'Filters', tam: 'Check TAM', sample: 'Company sample', approval1: 'Waiting for your OK (plan)', expand: 'Expanding companies',
   contacts_sample: 'Contact sample', approval_contacts: 'Waiting for your OK (contacts)', approval_ladder: 'Waiting for your OK (list size)', contacts: 'Finding contacts', verify: 'Verifying', enrich: 'Enrichment',
-  enrich_prompt: 'Enrichment prompt', enrich_run: 'Enrichment', qa: 'List QA', approval2: 'Waiting for your OK (copy + list)', approval2_wait: 'Scribe rewriting the copy',
+  enrich_prompt: 'Enrichment prompt', enrich_run: 'Enrichment', qa: 'List QA', phones: 'Mobile numbers', approval2: 'Waiting for your OK (copy + list)', approval2_wait: 'Scribe rewriting the copy',
   client_review: 'Client review', prospect_draft: 'Atlas drafting the prospect email', prospect_email: 'Waiting for your OK (email to the prospect)', prospect_review: 'Emailed to the prospect: waiting for their OK', client_approved: 'Client approved', spintax: 'Spintax', warmup_wait: 'Waiting for warm-up to end', need_inboxes: 'Needs inboxes', building: 'Building', launching: 'Launching',
   live: 'Live', rejected: 'Stopped (rejected)', copy_rejected: 'Copy rejected: waiting for notes', stuck: 'Stuck',
   // A list-only plan's end (Alex 2026-12-02): the list is verified; no campaign.

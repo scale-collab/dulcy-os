@@ -8,7 +8,7 @@ import { CardText, EmailBlock, Readable, ThesisView } from '../readable';
 import { useLive } from '../live';
 import { DictateButton } from './dictate';
 import { approval1View, approval2View, isApproval1, isApproval2, type Approval2View } from '../cardText';
-import { isLocked, RevisionLock } from './revisionLock';
+import { isLocked, RevisedNotes, RevisionLock, revisedNotes } from './revisionLock';
 
 // The piles (Alex, 2026-11-27): no "Other". Money and Content are owner-only (the server leaves them out for members).
 const PILES: { key: Pile; who: string; icon: string }[] = [
@@ -428,7 +428,9 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
                 </div>
               ) : (
                 <>
-                  <Block label="Issue" text={d.issue} />
+                  {/* A revised card says what changed, on top (Alex 2026-12-02). */}
+                  <RevisedNotes {...revisedNotes(d.issue)} />
+                  <Block label="Issue" text={revisedNotes(d.issue).rest} />
                   <Block label="Checked" text={d.checked} />
                 </>
               )}

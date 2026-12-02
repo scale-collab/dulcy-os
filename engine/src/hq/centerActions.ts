@@ -35,6 +35,7 @@ import { outputCopy, type SignatureInfo } from '../campaign/airtableCopy.js';
 import { ladderView, type LadderState, type LadderView } from '../leadlist/ladder.js';
 import { LIST_ONLY_MAX, listCap, planFull, planLines, type PlanT } from '../agents/campaignPlan.js';
 import { planStep } from './generators.js';
+import { phonesKind, phonesWords, type PhonesKind } from '../leadlist/phones.js';
 import { createHash } from 'node:crypto';
 import { capRefusal, plansInProgress } from '../campaign/siblings.js';
 
@@ -396,7 +397,10 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
   let summary = '', full = '';
   try {
     // A list-only plan has no thesis: who is pulled and who is contacted is the whole plan.
-    if (x.list_only && plan) summary = full = [`ICP: ${plan.icp ?? ''}`, `Who to contact: ${plan.persona ?? ''}`, `Up to ${(Number(x.list_cap) || 0).toLocaleString('en-US')} companies, verified work emails only. No campaign, nothing sent.`].join('\n');
+    if (x.list_only && plan) {
+      const ph = phonesKind(x.list_phones);
+      summary = full = [`ICP: ${plan.icp ?? ''}`, `Who to contact: ${plan.persona ?? ''}`, `Up to ${(Number(x.list_cap) || 0).toLocaleString('en-US')} companies, verified work emails${ph === 'none' ? ' only' : ` + ${phonesWords(ph)}`}. No campaign, nothing sent.`].join('\n');
+    }
     else if (plan?.campaign_name && Array.isArray(plan.angles)) {
       const goal = x.ladder ? { type: x.ladder.type, leads: x.ladder.goalLeads ?? null, why: x.ladder.why } : undefined;
       const facts = { client: String(x.client ?? ''), tam: x.ladder?.tam ?? null, ...(goal ? { goal } : {}) };
@@ -418,7 +422,7 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
     listOnly: !!x.list_only, listCap: x.list_only ? Number(x.list_cap) || null : null,
   };
 }
-const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, review_note, prospect_email, list_only, list_cap, list_name, created_at, updated_at`;
+const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, review_note, prospect_email, list_only, list_cap, list_name, list_phones, created_at, updated_at`;
 /** The counts of the ladder's last measured rung (the plan card has no Lead List read). Pure. */
 const lastRung = (l: LadderState | null | undefined) => { const g = l?.rungs?.at(-1); return { companies: g?.usable ?? 0, usable: g?.usable ?? 0, leads: g?.leads ?? 0 }; };
 
@@ -495,7 +499,7 @@ export async function activeClientRecord(at: HqAirtable, db: Db, key: string) {
  * Only card: the campaign_plans row with list_only, the cap and the list name. Atlas plans the audience, then the list
  * steps run up to MillionVerifier and stop (list_ready). One plan per card (trigger key list:<card>).
  */
-export async function startListOnly(at: HqAirtable, db: Db, cfg: Config, body: { client?: unknown; name?: unknown; brief?: unknown; companies?: unknown; card?: string }, actor: string): Promise<PressResult> {
+export async function startListOnly(at: HqAirtable, db: Db, cfg: Config, body: { client?: unknown; name?: unknown; brief?: unknown; companies?: unknown; phones?: PhonesKind; card?: string }, actor: string): Promise<PressResult> {
   const cap = listCap(body.companies);
   if (cap === null) return refuse(400, `A list-only pull is 1 to ${LIST_ONLY_MAX.toLocaleString('en-US')} companies. Nothing was started.`);
   const listName = String(body.name ?? '').replace(/\s+/g, ' ').trim();
@@ -506,15 +510,17 @@ export async function startListOnly(at: HqAirtable, db: Db, cfg: Config, body: {
   if (!c) return refuse(400, 'pick an active client');
   if (!cfg.atlasCampaignsOn) return refuse(409, 'Atlas campaign planning is off on the server (ATLAS_CAMPAIGNS=on is needed). Nothing was started.');
   const trigger = body.card ? `list:${body.card}` : `list:${c.main.id}:${new Date().toISOString().slice(0, 16)}:${createHash('sha256').update(`${listName}\n${brief}`).digest('hex').slice(0, 10)}`;
-  const id = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, brief, list_only, list_cap, list_name) VALUES ($1,$2,$3,'planning',$4,true,$5,$6) ON CONFLICT (trigger_key) DO NOTHING RETURNING id`,
-    [trigger, c.main.id, c.name, brief, cap, listName])).rows[0]?.id;
+  // Phone numbers after Verify (Alex 2026-12-02): mobile / business / both / none. Prepaid, no second card.
+  const phones = phonesKind(body.phones);
+  const id = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, brief, list_only, list_cap, list_name, list_phones) VALUES ($1,$2,$3,'planning',$4,true,$5,$6,$7) ON CONFLICT (trigger_key) DO NOTHING RETURNING id`,
+    [trigger, c.main.id, c.name, brief, cap, listName, phones])).rows[0]?.id;
   if (!id) {
     const had = (await db.query(`SELECT id FROM campaign_plans WHERE trigger_key=$1`, [trigger])).rows[0]?.id;
     return { status: 200, body: { ok: true, planId: Number(had), already: true, message: `This list was already started (plan #${had}).` } };
   }
-  await audit(db, actor, 'list-only-create', c.main.id, { planId: Number(id), client: c.name, name: listName, cap, brief });
+  await audit(db, actor, 'list-only-create', c.main.id, { planId: Number(id), client: c.name, name: listName, cap, brief, phones });
   const dr = dry(cfg, 'atlas.plan');
-  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `List only started: "${listName}" for ${c.name} (plan #${id}), up to ${cap.toLocaleString('en-US')} companies. Emails only, no campaign, nothing sent. Ada messages when it is ready.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
+  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `List only started: "${listName}" for ${c.name} (plan #${id}), up to ${cap.toLocaleString('en-US')} companies. ${phones === 'none' ? 'Emails only' : `Emails, then ${phonesWords(phones)}`}, no campaign, nothing sent. Ada messages when it is ready.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
 }
 
 /** "New campaign" for a client: the same campaign_plans row Atlas's own trigger makes. */

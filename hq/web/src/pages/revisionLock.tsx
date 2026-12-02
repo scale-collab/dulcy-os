@@ -46,3 +46,29 @@ export function RevisionLock({ r, compact }: { r: CardRevision; compact?: boolea
     </div>
   );
 }
+
+/**
+ * A revised card's first Issue lines (Alex 2026-12-02): "Changed: …" and "Can't do: …", split from the rest of the
+ * Issue so they can be shown on top. Pure.
+ */
+export function revisedNotes(issue: string): { changed: string; cant: string; rest: string } {
+  const lines = String(issue ?? '').split('\n');
+  let changed = '', cant = '', i = 0;
+  for (; i < Math.min(2, lines.length); i++) {
+    const m = /^(Changed|Can't do):\s*(.*)$/.exec(lines[i].trim());
+    if (!m) break;
+    if (m[1] === 'Changed') changed = m[2]; else cant = m[2];
+  }
+  return { changed, cant, rest: lines.slice(i).join('\n').trim() };
+}
+
+/** The "Changed" / "Can't do" lines of a revised card, shown on top (Decisions and the chat card). */
+export function RevisedNotes({ changed, cant, compact }: { changed: string; cant: string; compact?: boolean }) {
+  if (!changed && !cant) return null;
+  return (
+    <div className={compact ? 'mt-2 space-y-1.5' : 'space-y-2'} data-testid="revised-notes">
+      {changed && <div className="flex items-start gap-2 rounded-xl bg-good-soft px-3 py-2 text-sm text-fg-2"><Icon name="check" size={15} className="mt-0.5 shrink-0 text-good" /><span className="min-w-0 break-words"><span className="font-semibold text-good">Changed: </span>{changed}</span></div>}
+      {cant && <div className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-fg-2"><Icon name="alert" size={15} className="mt-0.5 shrink-0 text-warn" /><span className="min-w-0 break-words"><span className="font-semibold text-warn">Can't do: </span>{cant}</span></div>}
+    </div>
+  );
+}

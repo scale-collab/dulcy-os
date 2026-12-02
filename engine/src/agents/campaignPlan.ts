@@ -56,6 +56,7 @@ import { inboxTarget } from '../campaign/rules.js';
 import { onboardingIsOn } from '../instant/jobs.js';
 import { agencyPerf, dropOldRate, perfLines, perfText, pool, cleanOldRates, HIGH_REPLY_RATE } from '../campaign/perfText.js';
 import { alexVoice } from './alexVoice.js';
+import { BUSINESS_PHONE_PROMPT, phonesKind, wantsBusiness, wantsMobile, type PhonesKind } from '../leadlist/phones.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
 const LL_CUSTOM_VARS = 'fldTYRjTrpVW27tmG';
 
@@ -197,7 +198,9 @@ export const plannerSystem = (dir: string) => `${PLANNER}\n\n${alexVoice(dir)}`;
 // ---------- Plans table ----------
 export interface PlanRow { id: number; trigger_key: string; ws_rec: string; client: string; state: string; lead_list_rec: string | null; campaign_rec: string | null; decision_rec: string | null; plan: PlanT | null; brief?: string | null; plan_feedback?: string | null; plan_round?: number;
   /** A list-only plan (Alex 2026-12-02): the list steps up to MillionVerifier, capped at list_cap companies; no campaign. */
-  list_only?: boolean; list_cap?: number | null; list_name?: string | null }
+  list_only?: boolean; list_cap?: number | null; list_name?: string | null;
+  /** Phone numbers after Verify (Alex 2026-12-02): mobile (LeadMagic), business (DiscoGen, the company's website), both, none. */
+  list_phones?: string | null }
 
 // ---------- List only (Alex, 2026-12-02: "build the list only one, emails only") ----------
 /** Companies a list-only plan pulls when no number is given, and the most one may pull. */
@@ -206,7 +209,10 @@ export const LIST_ONLY_MAX = 1_000;
 /** The end state of a list-only plan: the list is verified and ready (no copy, no campaign, nothing sent). */
 export const LIST_READY = 'list_ready';
 /** The states a list-only plan goes through, in order (no approval card: Alex's chat ✅ on the size is the approval). */
-export const LIST_ONLY_STATES = ['planning', 'filters', 'tam', 'sample', 'expand', 'contacts', 'verify', LIST_READY] as const;
+export const LIST_ONLY_STATES = ['planning', 'filters', 'tam', 'sample', 'expand', 'contacts', 'verify', 'enrich_run', 'phones', LIST_READY] as const;
+// Phone numbers (Alex 2026-12-02), only when the list card asked for them: 'enrich_run' = business numbers (the lead
+// list's Run Enrichment step with BUSINESS_PHONE_PROMPT: DiscoGen reads each company's website), then 'phones' = mobile
+// numbers (the lead list's Get Phone Numbers step: LeadMagic Mobile Finder). Prepaid credits, no second card.
 /** The cap as stored: a whole number from 1 to LIST_ONLY_MAX (default LIST_ONLY_DEFAULT); null = refused (above the max or not a number). Pure. */
 export function listCap(x: unknown): number | null {
   if (x === undefined || x === null || x === '') return LIST_ONLY_DEFAULT;
@@ -237,16 +243,17 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
 }
 const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
-export const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
+export const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval_ladder: true, approval2: true, prospect_email: true };
 /** The Lead List job each state waits for. */
 const STEPS: Record<string, { after: string }> = {
   filters: { after: 'leadlist.filters' }, sample: { after: 'leadlist.sample' }, expand: { after: 'leadlist.expand' }, contacts_sample: { after: 'leadlist.contacts' },
   contacts: { after: 'leadlist.contacts' }, verify: { after: 'leadlist.verify' }, enrich: { after: 'leadlist.skipenrich' }, enrich_prompt: { after: 'leadlist.enrichprompt' }, enrich_run: { after: 'leadlist.enrich' }, qa: { after: 'leadlist.qa' },
+  phones: { after: 'leadlist.phones' },
 };
 /** The plan state that waits for a lead list job of this kind (verify for leadlist.verify …); undefined for others. Pure. */
 export function planStateAfter(kind: string): string | undefined {
-  const order = ['qa', 'enrich_run', 'enrich_prompt', 'enrich', 'verify', 'contacts', 'expand', 'sample', 'filters'];
+  const order = ['phones', 'qa', 'enrich_run', 'enrich_prompt', 'enrich', 'verify', 'contacts', 'expand', 'sample', 'filters'];
   return order.find((st) => STEPS[st]?.after === kind);
 }
 
@@ -288,7 +295,8 @@ export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, ale
 /**
  * Lead list record fields for a list-only plan (Alex 2026-12-02): the same list screen fields as a campaign plan's, with
  * no linked campaign (HQ shows it under "List only (no campaign)"), the sample and the expansion capped at the list's
- * cap, and direct (person) emails only: owners / decision makers, not info@ inboxes. No LeadMagic, no phones. Pure.
+ * cap, and direct (person) emails only: owners / decision makers, not info@ inboxes. Phone numbers (when asked) run after
+ * Verify, from the pipeline (list_phones). Pure.
  */
 export function listOnlyFields(p: PlanT, wsRec: string, name: string, cap: number, alexText = ''): Record<string, unknown> {
   const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText)])];
@@ -897,13 +905,6 @@ export const campaignPipelineStage: Stage = async (ctx) => {
     const jobKind = (await ctx.db.query('SELECT kind FROM jobs WHERE id = $1', [Number(String(val(ll.fields[F.engineJobId])).split(',')[0]) || 0])).rows[0]?.kind as string | undefined;
     const step = STEPS[r.state];
     if (!step) continue;
-    if (st !== 'Done' && (jobKind === undefined || jobKind === step.after)) {
-      // The plain reason goes on the plan too (HQ and campaign-plans show it; 2026-12-02).
-      const why = `${jobKind ?? 'step'} ${st}, stopped (see the Lead List: ${val(ll.fields[F.engineMessage]).slice(0, 200)})`;
-      if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='stuck', plan_error=$2, updated_at=now() WHERE id=$1`, [r.id, why.slice(0, 1000)]);
-      say(why); continue;
-    }
-    if (jobKind !== step.after) continue; // the bridge has not finished this plan's step yet
     const press = async (action: string, extra: Record<string, unknown> = {}) => {
       if (ctx.dryRun) return;
       await at.update(LEAD_LISTS, r.lead_list_rec!, { ...extra, [F.engineAction]: action });
@@ -911,6 +912,18 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `${action}: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
         detail: `Plan ${r.id}, step "${r.state}" done on the Lead List. Atlas pressed ${action}; Scout's list stage runs it (the bridge starts it).`, jobKind: null, key: `plan:${r.id}:${r.state}:${action}:${ctx.job.id}` });
     };
+    // List only, phone numbers (Alex 2026-12-02): done or stopped, the list moves on (the emails are ready either way);
+    // the ready message says what happened to the phone numbers. A press the bridge refused (no job made) moves on too.
+    if (r.list_only && (r.state === 'enrich_run' || r.state === 'phones') && (jobKind === step.after || st !== 'Done')) {
+      await listPhonesNext(ctx, at, r, ll.fields, r.state, press, setState, say); continue;
+    }
+    if (st !== 'Done' && (jobKind === undefined || jobKind === step.after)) {
+      // The plain reason goes on the plan too (HQ and campaign-plans show it; 2026-12-02).
+      const why = `${jobKind ?? 'step'} ${st}, stopped (see the Lead List: ${val(ll.fields[F.engineMessage]).slice(0, 200)})`;
+      if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='stuck', plan_error=$2, updated_at=now() WHERE id=$1`, [r.id, why.slice(0, 1000)]);
+      say(why); continue;
+    }
+    if (jobKind !== step.after) continue; // the bridge has not finished this plan's step yet
     switch (r.state) {
       case 'filters': {
         // Alex 2026-11-28: the TAM runs after the filters and before the 100 companies (confirm the filter size first).
@@ -955,8 +968,9 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       }
       case 'contacts': await press('Verify and Finalize'); await setState('verify'); say('contacts found → verify'); break;
       case 'verify': {
-        // List only: verified = done. No ladder, no copy, no enrichment, no phones, no QA, no campaign; one message to Alex.
-        if (r.list_only) { await listReady(ctx, at, r, ll.fields, say); break; }
+        // List only: verified = the emails are done. No ladder, no copy, no QA, no campaign. Phone numbers next when the
+        // card asked for them (business, then mobile); else one message to Alex.
+        if (r.list_only) { await listPhonesNext(ctx, at, r, ll.fields, 'verify', press, setState, say); break; }
         // The SOP ladder first: short of the goal = the next rung (or a size card for Alex); the copy keeps going meanwhile.
         if (await climbLadder(ctx, at, r, ll.fields, press, say)) break;
         // The copy decides whether the list needs enrichment (its custom {VARIABLES}), so wait for it.
@@ -999,30 +1013,100 @@ export const campaignPipelineStage: Stage = async (ctx) => {
   return { message: out.length ? out.join('; ') : 'Nothing to do', planning };
 };
 
-/** The counts the "list ready" message gives (Lead List fields after Verify and Finalize). Pure. */
-export function listReadyText(x: { name: string; client: string; cap: number; fields: Record<string, unknown> }): string {
+/** The counts the "list ready" message gives (Lead List fields after Verify and Finalize), and the phone lines. Pure. */
+export function listReadyText(x: { name: string; client: string; cap: number; fields: Record<string, unknown>; phones?: string[] }): string {
   const f = x.fields; const n = (k: string) => num(f[k]).toLocaleString('en-US');
   const sheet = val(f[F.sheetLink]);
+  const phones = x.phones ?? [];
   return [
     `**List ready: ${x.name}** (${x.client}, list only).`,
     `Companies found: ${n(F.companyGood)} usable (cap ${x.cap.toLocaleString('en-US')}).`,
     `Contacts: ${n(F.contactGood)}.`,
     `Verified emails: ${n(F.leads)} (MillionVerifier: ${n(F.verifyGood)} good, ${n(F.verifyRisky)} risky, ${n(F.verifyBad)} bad).`,
+    ...phones,
     sheet ? `Sheet: ${sheet}` : 'Sheet: no link on the Lead List yet (open the list in HQ).',
-    'Emails only: no campaign was made and nothing was sent.',
+    phones.length ? 'No campaign was made and nothing was sent.' : 'Emails only: no campaign was made and nothing was sent.',
   ].join('\n');
 }
-/** A list-only plan whose Verify is done: the plan ends at list_ready and Ada tells Alex once (counts + the sheet). */
+
+/** A phone step's job, as the ready message reads it (the newest leadlist.enrich / leadlist.phones job of the list). */
+export interface PhoneJob { status: string; result: any; error: string | null }
+const phonePct = (a: number, b: number) => (b ? `${Math.round((a / b) * 1000) / 10}%` : '0%');
+/**
+ * The phone lines of the ready message (Alex 2026-12-02: "Mobiles found: N of M"), one per kind the card asked for.
+ * Only numbers the job reported; a step that stopped or ran dry says so plainly. Pure.
+ */
+export function phoneLines(kind: PhonesKind, x: { leads: number; business?: PhoneJob | null; mobile?: PhoneJob | null }): string[] {
+  const out: string[] = [];
+  const n = (v: number) => v.toLocaleString('en-US');
+  const why = (j: PhoneJob) => String(j.error ?? j.result?.message ?? 'unknown error').replace(/\s+/g, ' ').slice(0, 160);
+  if (wantsBusiness(kind)) {
+    const j = x.business;
+    if (!x.leads) out.push('Business numbers: none researched (no verified leads).');
+    else if (!j) out.push('Business numbers: not run (UNKNOWN why: check the list in HQ).');
+    else if (j.status !== 'succeeded') out.push(`Business numbers: stopped (${why(j)}). The emails are ready; "Run enrichment" on the list tries again.`);
+    else if (j.result?.dryRun) out.push('Business numbers: dry run (leadlist.enrich is not in LIVE_STAGES on the server): none researched.');
+    else {
+      const e = j.result?.enrichment ?? {};
+      const rows = Number(e.rows) || 0; const found = Math.max(0, rows - Math.max(0, Number(e.stillMissing) || 0));
+      const companies = Number(e.entities) || 0;
+      out.push(rows
+        ? `Business numbers found: ${n(found)} of ${n(rows)} (${phonePct(found, rows)}; DiscoGen, from each company's website; ${n(companies)} companies researched). Column "Business Phone".`
+        : `Business numbers: DiscoGen researched ${n(companies)} companies (column "Business Phone").`);
+    }
+  }
+  if (wantsMobile(kind)) {
+    const j = x.mobile;
+    if (!x.leads) out.push('Mobile numbers: none looked up (no verified leads).');
+    else if (!j) out.push('Mobile numbers: not run (UNKNOWN why: check the list in HQ).');
+    else if (j.status !== 'succeeded') out.push(`Mobile numbers: stopped (${why(j)}). The emails are ready; "Get phone numbers" on the list tries again (never paid twice).`);
+    else if (j.result?.dryRun) out.push('Mobile numbers: dry run (leadlist.phones is not in LIVE_STAGES on the server): none looked up.');
+    else {
+      const found = Number(j.result?.found) || 0, total = Number(j.result?.total) || 0;
+      out.push(`Mobiles found: ${n(found)} of ${n(total)} (${phonePct(found, total)}; LeadMagic Mobile Finder, ${n(Number(j.result?.credits) || 0)} credits, ${n(Number(j.result?.reused) || 0)} reused free). Columns "Phone" + "Phone Verified".`);
+    }
+  }
+  return out;
+}
+
+/**
+ * List only, after Verify and after each phone step: the next phone step the card asked for (business numbers, then
+ * mobile numbers; prepaid credits, no card: the list card's ✅ is the go), else the list is ready.
+ */
+async function listPhonesNext(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, fields: Record<string, unknown>, from: string,
+  press: (action: string, extra?: Record<string, unknown>) => Promise<void>, setState: (state: string) => Promise<void>, say: (s: string) => void) {
+  const kind = phonesKind(r.list_phones);
+  const leads = num(fields[F.leads]);
+  const lead = `verified (${leads.toLocaleString('en-US')} leads)`;
+  if (leads > 0 && from === 'verify' && wantsBusiness(kind)) {
+    await press('Run Enrichment', { [LL_CUSTOM_VARS]: BUSINESS_PHONE_PROMPT });
+    await setState('enrich_run'); say(`list only: ${lead} → business numbers (DiscoGen, each company's website)`); return;
+  }
+  if (leads > 0 && from !== 'phones' && wantsMobile(kind)) {
+    await press('Get Phone Numbers');
+    await setState('phones'); say(`list only: ${from === 'verify' ? lead : 'business numbers done'} → mobile numbers (LeadMagic Mobile Finder)`); return;
+  }
+  await listReady(ctx, at, r, fields, say);
+}
+
+/** A list-only plan whose list is done: the plan ends at list_ready and Ada tells Alex once (counts, phones, the sheet). */
 async function listReady(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, fields: Record<string, unknown>, say: (s: string) => void) {
   const name = String(r.list_name ?? '') || r.plan?.campaign_name || `list plan ${r.id}`;
-  const text = listReadyText({ name, client: r.client, cap: listCap(r.list_cap) ?? LIST_ONLY_DEFAULT, fields });
+  const kind = phonesKind(r.list_phones);
+  let phones: string[] = [];
+  if (kind !== 'none') {
+    const jobs = (await ctx.db.query(`SELECT DISTINCT ON (kind) kind, status, result, error FROM jobs WHERE record_id=$1 AND kind IN ('leadlist.enrich','leadlist.phones') ORDER BY kind, id DESC`, [r.lead_list_rec])).rows;
+    const by = (k: string) => (jobs.find((j) => j.kind === k) as PhoneJob | undefined) ?? null;
+    phones = phoneLines(kind, { leads: num(fields[F.leads]), business: by('leadlist.enrich'), mobile: by('leadlist.phones') });
+  }
+  const text = listReadyText({ name, client: r.client, cap: listCap(r.list_cap) ?? LIST_ONLY_DEFAULT, fields, phones });
   if (!ctx.dryRun) {
     await ctx.db.query(`UPDATE campaign_plans SET state=$2, plan_error=NULL, updated_at=now() WHERE id=$1`, [r.id, LIST_READY]);
     const { agentMessageSafe } = await import('../hq/agentMessages.js');
     await agentMessageSafe(ctx.db, 'Ada', text, { kind: 'update', link: `campaigns/list/${r.lead_list_rec}`, dedupeKey: `list-ready:${r.id}` });
     await logActivity(ctx.cfg, { event: `List ready (list only): ${name}`, type: 'Step done', agent: 'Atlas', details: text, leadListRecordIds: [r.lead_list_rec!], jobId: ctx.job.id }, at);
   }
-  say(`list only: verified → ready (${num(fields[F.leads])} verified emails); Ada told Alex`);
+  say(`list only: verified → ready (${num(fields[F.leads])} verified emails${phones.length ? `; ${phones.map((l) => l.split(' (')[0]).join('; ')}` : ''}); Ada told Alex`);
 }
 
 // ---------- Check TAM between the filters and the sample (Alex, 2026-11-28) ----------
