@@ -34,6 +34,7 @@ import { markThreadRead, unreadByThread } from './agentMessages.js';
 import { AIRTABLE_LOOKUP_TOOL, airtableLookup } from './chatLookup.js';
 import { AIRTABLE_QUERY_TOOL, airtableQuery } from './chatQuery.js';
 import { SLACK_READ_TOOL, slackRead } from './chatSlackRead.js';
+import { GOOGLE_CHAT_READ_TOOL, googleChatRead } from './googleChat.js';
 import { linkCard } from './cardChat.js';
 import { PROPOSE_CHANGE_TOOL as PROPOSE_CHANGE_DEF } from '../agents/runChange.js';
 import { BISON_TOOLS, bisonCampaign, bisonFind, bisonGet, bisonWorkspace } from './chatBison.js';
@@ -227,6 +228,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     case 'airtable_query': return airtableQuery(needAt(deps.at) as any, deps.cfg.knowledgeDir, { owner: canSeeMoney(user) && !ctx.asked }, input ?? {});
     case 'emailbison_get': return bisonGet(needAt(deps.at), deps.cfg, input ?? {});
     case 'slack_read': return slackRead(deps.cfg, deps.at, input ?? {});
+    case 'googlechat_read': if (user.role !== 'owner') throw new Error('Google Chat is read in the owner\'s chats only (it is Alex\'s account)'); return googleChatRead(db, deps.cfg as any, input ?? {});
     case 'propose_change': {
       // Any change in any connected system, as ONE card Alex approves (Alex 2026-12-02: "as long as I approve it, it can do it").
       if (ctx.phone) throw new Error('changes are proposed in chat, not on a phone call');
@@ -474,6 +476,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     ...(CLOSE_AGENTS.includes(t.agent) ? [CLOSE_LOOKUP_TOOL] : []),
     ...(owner && !asked ? [CHAT_SEARCH_TOOL] : []),
     ...(owner && !asked ? GMAIL_TOOLS : []),
+    ...(owner ? [GOOGLE_CHAT_READ_TOOL] : []),
     ...(owner && !asked && SEND_AGENTS.includes(t.agent) ? [DRAFT_EMAIL_TOOL] : []),
     ...(owner && !asked && t.agent === 'Atlas' ? [DRAFT_SLACK_TOOL] : []),
     ...(owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent) ? [DRAFT_SLACK_POST_TOOL] : []),

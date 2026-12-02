@@ -13,7 +13,11 @@ import { OAUTH_COOKIE, cookie, parseCookies, signValue, unsignValue } from './au
 import { openSecret, sealSecret } from '../instant/secrets.js';
 import { redactText } from './chatEngine.js';
 
-export const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send'];
+/**
+ * Alex's Google account: Gmail, and Google Chat (Alex 2026-12-02: agents post in The Marketing Cartel's Google Chat
+ * space "Dulcy Outbound" like a client Slack channel). Adding the Chat scopes needs one reconnect in HQ.
+ */
+export const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/chat.messages', 'https://www.googleapis.com/auth/chat.spaces.readonly'];
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const AAD = 'gmail';
@@ -98,7 +102,8 @@ export async function gmailDisconnect(db: Db, cfg: Pick<Config, 'engineSecret'>)
 }
 
 let tokenCache: { token: string; until: number } | null = null;
-async function accessToken(db: Db, cfg: GCfg): Promise<string> {
+/** The access token of Alex's connected Google account (Gmail + Google Chat). */
+export async function accessToken(db: Db, cfg: GCfg): Promise<string> {
   if (tokenCache && tokenCache.until > Date.now() + 60_000) return tokenCache.token;
   const r = (await db.query(`SELECT sealed_token FROM hq_gmail WHERE id=1`)).rows[0];
   if (!r) throw new Error('Gmail is not connected. Alex connects it once in HQ → Notifications & settings → Connect Gmail.');
