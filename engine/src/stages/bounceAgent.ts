@@ -134,7 +134,25 @@ function bison(ctx: Parameters<Stage>[0], teamId: number) {
   return bisonForTeam(ctx.cfg, ctx.cfg.bounceCheckKey, teamId);
 }
 
+/** The no-own-key error (providers/emailbison.ts noOwnKeyError). Pure. */
+export const isNoOwnKey = (e: unknown): boolean => e instanceof PermanentError && /no own EmailBison key for workspace/i.test(String((e as Error).message));
+
+/**
+ * A bounce task filed under a workspace the server has no own key for (old tasks, Riley 2026-12-02): it can't be read
+ * there (no switching, ever), so the HQ task is closed with a note instead of failing on every retry. The bounce check
+ * queues the campaign again under its real workspace if it is still over 4%.
+ */
 export const bounceInvestigateStage: Stage = async (ctx) => {
+  try { return await investigate(ctx); } catch (e) {
+    if (!isNoOwnKey(e)) throw e;
+    const i = ctx.job.input as any; const teamId = Number(i.teamId), id = Number(i.campaignId);
+    const note = `Closed: no own EmailBison key for workspace ${teamId} on the server, so campaign ${id} can't be read there. If it is still over 4%, the bounce check queues it again under its real workspace.`;
+    if (!ctx.dryRun && i.post !== false) await trackClose(ctx.db, bounceTaskKey(teamId, id), note);
+    return { message: `${i.name ?? `campaign ${id}`}: skipped (no own key for workspace ${teamId}); task closed`, skipped: 'no_own_key' };
+  }
+};
+
+const investigate: Stage = async (ctx) => {
   const i = ctx.job.input as any;
   const teamId = Number(i.teamId), id = Number(i.campaignId);
   if (!(id > 0)) throw new PermanentError('input.campaignId is required');
