@@ -145,6 +145,8 @@ export function kpisFrom(fields: Record<string, unknown>) {
   const pct = (a: number | undefined, b: number | undefined) => (a !== undefined && b !== undefined && b > 0 ? Math.round((a / b) * 10_000) / 100 : undefined);
   return {
     replyRate: pct(replies, sent), interestedRate: pct(interested, replies), bounceRate: pct(bounced, sent),
+    // Emails per interested reply (Alex 2026-12-02: with a high reply rate the top-up rule reads this, not interested % alone).
+    emailsPerInterested: sent !== undefined && interested !== undefined && interested > 0 && sent > 0 ? Math.max(1, Math.round(sent / interested)) : undefined,
     progress: progress === undefined ? undefined : Math.round(progress * 10_000) / 100,
     counts: { sent: sent ?? null, replies: replies ?? null, interested: interested ?? null, bounced: bounced ?? null },
   };
@@ -222,6 +224,9 @@ export async function planCampaignAction(db: Db, cfg: Config, at: AirtableClient
         throw new CampaignInputError(`the campaign copy cannot be read: ${(e as Error).message}`);
       }
       const kpis = kpisFrom(rec.fields);
+      // The agency's emails per interested reply: the benchmark a high-reply campaign is read against (never blocks).
+      const benchmarkPerInterested = kpis.replyRate !== undefined && kpis.replyRate > 6 && kpis.interestedRate !== undefined && kpis.interestedRate < 15
+        ? await import('../agents/campaignPlan.js').then((m) => m.agencyPerInterested(at)).catch(() => undefined) : undefined;
       const jobs: PlannedJob[] = [];
       const notes: string[] = [];
       for (const t of targets) {
@@ -237,7 +242,7 @@ export async function planCampaignAction(db: Db, cfg: Config, at: AirtableClient
           input: {
             campaignId: t.campaignId, name: t.name, workspace: base.workspace, workspaceId, outputType: t.outputType,
             source: { sheetId, tab: t.outputType === 'generic' ? 'Final Generic' : 'Final Direct' }, expectedLeads: leads, copyTags,
-            kpis: { replyRate: kpis.replyRate, interestedRate: kpis.interestedRate, bounceRate: kpis.bounceRate, progress: kpis.progress },
+            kpis: { replyRate: kpis.replyRate, interestedRate: kpis.interestedRate, bounceRate: kpis.bounceRate, progress: kpis.progress, emailsPerInterested: kpis.emailsPerInterested, benchmarkPerInterested },
             kpiCounts: kpis.counts, kpiException: false, topupListId: list.id, campaignRecordId: rec.id,
           },
         });

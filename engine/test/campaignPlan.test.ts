@@ -46,8 +46,8 @@ test('SOP move: ≥70% of the agency rate = top off; 60–70% = flagged top off;
   assert.match(at(10).why, /client: 1 interested per 100 emails \(agency: 1 per 100\); meetings: UNKNOWN; interested % of replies: UNKNOWN \(target 15%\)/);
   const full = recommendMove([stat('A', 1000, 8, { replies: 80, meetings: 2 })], [stat('A', 1000, 8, { replies: 80, meetings: 2 }), stat('B', 2000, 22, { replies: 100, meetings: 6 })]);
   assert.equal(full.move, 'top_off');
-  assert.deepEqual(full.numbers, ['1 interested per 125 emails (agency: 1 per 100)', '1 meeting per 500 emails (agency: 1 per 375)', '10% of replies interested (target 15%)']);
-  assert.match(full.why, /^At or near the agency average \(client: 1 interested per 125 emails \(agency: 1 per 100\); 1 meeting per 500 emails \(agency: 1 per 375\); 10% of replies interested \(target 15%\)\): top off/);
+  assert.deepEqual(full.numbers, ['1 interested per 125 emails (agency: 1 per 100)', '1 meeting per 500 emails (agency: 1 per 375)', 'Reply rate 8% (high), so 10% of replies interested is 1 interested per 125 emails (agency: 1 per 100)'], 'an 8% reply rate is high (Alex 2026-12-02): interested % of replies is read next to it');
+  assert.match(full.why, /^At or near the agency average \(client: 1 interested per 125 emails \(agency: 1 per 100\); 1 meeting per 500 emails \(agency: 1 per 375\); Reply rate 8% \(high\), so 10% of replies interested is 1 interested per 125 emails \(agency: 1 per 100\)\): top off/);
   for (const r of [at(10), at(6.5), full]) assert.doesNotMatch(r.why, /interested per email|\d%\s*interested per|per 1,000/, 'never "% interested per email"');
 });
 
@@ -60,7 +60,7 @@ const PLAN: PlanT = {
   icp: 'US roofing companies, 11-50 staff', targeting: 'US roofing contractors with 11-50 employees; exclude franchises', persona: 'Owners, founders, GMs; cut office staff',
   pain: 'Missed calls lose jobs', dream_outcome: 'More booked jobs', proof: 'UNKNOWN: ask Alex for proof', structure: 'Question → Proof → CTA',
   angles: [{ name: 'Missed calls', tests: 'pain point', hypothesis: 'Owners feel lost calls' }, { name: 'Speed to lead', tests: 'solution angle', hypothesis: 'Fast replies win' }, { name: 'extra', tests: 'USP', hypothesis: 'dropped' }],
-  objections_to_preempt: ['Already have a receptionist'], lead_goal: 2000, questions_for_alex: ['Which client result can we use as proof?'],
+  objections_to_preempt: ['Already have a receptionist'], lead_goal: 2000, goal_why: 'a set 2,000-lead roofing test', questions_for_alex: ['Which client result can we use as proof?'],
 };
 
 test('Lead List fields: same fields as the Lead List Center screen, first 100 sample, Generate Filters pressed', () => {
@@ -249,8 +249,7 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.equal((await db.query('SELECT state FROM campaign_plans WHERE id=1')).rows[0].state, 'approval1');
 
   // 5. ✅ → sample approved, Expand Companies pressed, Scribe queued.
-  // Acme's inboxes (2 connected at 30/day) no longer size the goal (Alex 2026-11-30): the 2,000+ default per campaign.
-  tables.tblMSOBJ0wMgxSg4l = { recA0000000000091: { flduDcGap2GSsqUia: ['recW0000000000001'], fldBP1gljUUM44JMk: 30 }, recA0000000000092: { flduDcGap2GSsqUia: ['recW0000000000001'], fldBP1gljUUM44JMk: 30 } };
+  // No inboxes on record for Acme: the plan's own targeted size (it has its reason, goal_why) is the goal (Alex 2026-12-02).
   const ok = await run('campaign.plan_approved', { planId: 1 });
   assert.equal(ok.job.status, 'succeeded', ok.job.error ?? '');
   assert.equal(tables[LEAD_LISTS][listRec][F.sampleApproved], true);
@@ -328,7 +327,7 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.doesNotMatch(String(dec2[DF.issue]).split('\n')[0], /emails;|final leads|copy questions?/, 'the take does not repeat the card\'s counts');
   assert.match(String(dec2[DF.issue]), /\nEmails verified: 2,300 good \(96%\) · 100 risky · /);
   assert.match(String(dec2[DF.issue]), /\nFinal leads: 2,400 \(2,000 direct · 400 generic\) · goal 2,000 · 0\.44 per company · Good\n/, 'goal met = Good, whatever the per-company yield (Alex 2026-11-30)');
-  assert.match(String(dec2[DF.issue]), /\nGoal 2,000 = the plan's size \(inboxes UNKNOWN\)$/, 'the goal says where it comes from (this plan was made before the inboxes were read)');
+  assert.match(String(dec2[DF.issue]), /\nGoal 2,000 = the plan's targeted size \(a set 2,000-lead roofing test\); the client's sending inboxes could not be read$/, 'the goal says where it comes from (no inboxes on record for this client)');
   assert.doesNotMatch(String(dec2[DF.issue]), /Short of|still growing/, 'goal reached: no shortfall line');
   assert.doesNotMatch(String(dec2[DF.issue]) + String(dec2[DF.checked]) + String(dec2[DF.details]), /LeadMagic|max_coverage|\$0\.002|leads\/company|TAM used up|Measured/, 'no yield math, provider tips or costs anywhere (Alex 2026-11-30)');
   assert.match(String(dec2[DF.checked]), /^\*Email 1\*\nVariant A · [^\n]+\n[^]*\n\nVariant B · [^\n]+\nSubject: first to answer\n\nHi \{FIRST_NAME\},\n\nWhen a homeowner/);
@@ -551,7 +550,7 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
     'Offer: none found yet (where Atlas looked is in the details)',
     'What success looks like: no history yet: the first ~1,000 emails set the baseline',
     "What we'll test:", '- pain point: Missed calls', '- solution angle: Speed to lead',
-    "List: 2,000 leads = the plan's size (inboxes UNKNOWN)"]);
+    "List: 2,000 leads = the plan's targeted size (a set 2,000-lead roofing test); the client's sending inboxes could not be read"]);
   assert.doesNotMatch(a.issue, /^(?:Move|Who|Proof|List goal|Angle [AB]):/m, 'the old labels are gone');
   assert.doesNotMatch(a.issue, /UNKNOWN wall|Proof: NONE FOUND/);
   assert.match(a.details, /^Your brief: Roofers in Texas only\nYour changes: Lead with speed to lead\n\nMove: top off\. Why: At the agency average/, 'Alex\'s words echoed in the team details, then the move');
@@ -759,16 +758,18 @@ test('Ladder, ❌ on the size card: the list keeps its size, the shortfall is fl
 
 test('Ladder, small market: the goal is what the market has (TAM x yield), never flagged for being under 2 weeks (Alex 2026-11-30)', { skip }, async () => {
   tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(2_500), [F.expansionTarget]: 1000 } };
-  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(TEST_PLAN), JSON.stringify(COPY)]);
-  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 900 });
-  // ~2,500 companies x 0.5 leads each = ~1,300 leads in this market: the goal, not 2,000.
+  // 2 weeks of sending = 100 inboxes x 15/day x 14 days ÷ 3 steps = 7,000 leads: far more than this market has.
+  const plan = { ...TEST_PLAN, goal_why: '', sizing: { campaigns: 1, inboxes: 100, perDay: 15, steps: 3 } };
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(plan), JSON.stringify(COPY)]);
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 500 });
+  // Measured 0.5 leads/company: ~2,500 companies x 0.5 = ~1,300 leads in this market: the goal, not 7,000 (and not 2,000).
   const p = await run('campaign.pipeline');
-  assert.match(String(p.job.result.message), /short 400: .* → going to 1,600 → Expand companies to 1,600/);
-  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.expansionTarget], 1600);
+  assert.match(String(p.job.result.message), /short 800: .* → going to 2,500 \(the TAM caps it\) → Expand companies to 2,500/);
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.expansionTarget], 2500);
   await expandDone('recL0000000000001', 'exhausted');
   await bridgeDone('recL0000000000001', 'leadlist.expand'); await run('campaign.pipeline');
   await bridgeDone('recL0000000000001', 'leadlist.contacts'); await run('campaign.pipeline');
-  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1500, [F.leads]: 1350 });
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 2500, [F.leads]: 1300 });
   const end = await run('campaign.pipeline');
   assert.match(String(end.job.result.message), /goal 1,300 reached/);
   assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Skip Enrichment');
@@ -777,7 +778,7 @@ test('Ladder, small market: the goal is what the market has (TAM x yield), never
   await bridgeDone('recL0000000000001', 'leadlist.skipenrich'); await run('campaign.pipeline');
   await bridgeDone('recL0000000000001', 'leadlist.qa', { [F.leads]: 1350, [LL.qa]: 'Passed' }); await run('campaign.pipeline');
   const dec2 = Object.values(tables[DECISIONS]).find((d) => d[DF.action] === 'Approve Campaign Copy')!;
-  assert.equal(String(dec2[DF.issue]).split('\n').at(-1), 'Goal 1,300 = what this market has (~2,500 companies x 0.5 leads each)', 'one line on where the goal comes from, no warning');
+  assert.equal(String(dec2[DF.issue]).split('\n').at(-1), 'Goal 1,350 = what this market has (~2,500 companies x 0.54 leads each), less than 2 weeks of sending (7,000)', 'one line on where the goal comes from, no warning');
   assert.doesNotMatch(String(dec2[DF.issue]), /Short of|⚠️/);
 });
 
