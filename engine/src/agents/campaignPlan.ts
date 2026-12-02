@@ -250,7 +250,7 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
   const out: string[] = [];
   if (brief) out.push(`Alex's brief for this campaign (follow it: audience, offer and angle as he says; it wins over the recommended move where they differ, but never invent proof or facts):\n${brief}`);
   if (changes && row.plan) out.push(`Your previous plan (round ${Math.max(1, Number(row.plan_round ?? 2) - 1)}), which Alex sent back:\n${thesisText(row.plan)}`);
-  if (changes) out.push(`Alex requested these changes to the plan (revise it so it does exactly this; keep what he did not mention):\n${changes}`);
+  if (changes) out.push(`Alex requested these changes to the plan, oldest first (all of them still apply; where two conflict, the newer wins; revise it so it does exactly this; keep what he did not mention):\n${changes}`);
   return out.join('\n\n');
 }
 const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];

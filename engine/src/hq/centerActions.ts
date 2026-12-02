@@ -392,7 +392,11 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
   const plan = x.plan ?? null;
   const waiting = x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval_ladder' ? 'size' : x.state === 'approval2' ? 'copy' : x.state === 'prospect_email' ? 'email' : x.state === 'prospect_review' ? 'prospect' : '';
   const pe = x.prospect_email ?? null;
-  const ladder = ladderView(x.ladder ?? null, plan, lastRung(x.ladder));
+  // A list-only plan has no campaign ladder (Alex 2026-12-02: XLR8 asked for 100 leads, the card said "Goal: 2,000 leads"):
+  // its goal is the leads in the brief and the company cap, nothing else.
+  const ladder = x.list_only ? null : ladderView(x.ladder ?? null, plan, lastRung(x.ladder));
+  const listLeads = x.list_only ? /Goal:\s*([\d,]+)\s+verified leads/i.exec(String(x.brief ?? ''))?.[1] : undefined;
+  const listGoal = x.list_only ? `Goal: ${listLeads ? `${listLeads} verified leads · ` : ''}up to ${(Number(x.list_cap) || 0).toLocaleString('en-US')} companies` : '';
   // The same tight builder as approval 1 (Alex 2026-11-30): every place that shows a plan shows the same short plan.
   let summary = '', full = '';
   try {
@@ -415,7 +419,7 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
     waiting, decisionRec: String((x.state === 'approval2' || x.state === 'prospect_email' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: dropOldRate(String(plan?.why_move ?? '')), thesis, summary, full,
     questions: Array.isArray(plan?.questions_for_alex) ? plan.questions_for_alex.map(String) : [],
     brief: String(x.brief ?? ''), changes: String(x.plan_feedback ?? ''),
-    goal: ladder?.goal ?? '', ladder,
+    goal: x.list_only ? listGoal : ladder?.goal ?? '', ladder,
     review: reviewPath(x.ws_rec), reviewNote: String(x.review_note ?? ''),
     prospectEmail: pe ? { to: prospectLabel(pe.to ?? UNKNOWN_PROSPECT), subject: String(pe.subject ?? ''), body: String(pe.body ?? ''), status: String(pe.status ?? '') } : null,
     actions: planActions(x, canAct, cfg),

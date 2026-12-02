@@ -463,3 +463,12 @@ test('list phones: "both" = business numbers first (Run Enrichment with the read
   assert.match(text, /\nBusiness numbers found: 45 of 60 \(75%; DiscoGen, from each company's website; 50 companies researched\)\. Column "Business Phone"\.\nMobile numbers: stopped \(no LeadMagic API key on the server \(LEADMAGIC_API_KEY\)\)\. The emails are ready; "Get phone numbers" on the list tries again \(never paid twice\)\.\n/);
   assert.equal(cards().length, 1, 'still only the list card');
 });
+
+// 2026-12-02 (Alex): a list for someone who is not our client, or a free list, goes under Dulcy Free Campaigns, not Dulcy.
+test('prospect / free lists filed under Dulcy move to Dulcy Free Campaigns (pure)', async () => {
+  const { prospectUnderDulcy, PROSPECT_CLIENT } = await import('../src/hq/chatPlan.js');
+  assert.equal(PROSPECT_CLIENT, 'Dulcy Free Campaigns');
+  assert.equal(prospectUnderDulcy('Dulcy', '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike'), true);
+  assert.equal(prospectUnderDulcy('Dulcy', '[Dulcy] US B2B Manufacturers - DiscoLike'), false, 'Dulcy\'s own list stays');
+  assert.equal(prospectUnderDulcy('Human Marketing', '[Human Marketing] DTC - DiscoLike'), false, 'a client\'s list stays');
+});

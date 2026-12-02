@@ -81,8 +81,11 @@ export async function runStartPlan(x: { db: Db; cfg: Config; at?: HqAirtable; ow
 // ---------- start_list: a list-only lead list, through a Decision card (Alex, 2026-12-02) ----------
 /** The Decisions Action of a list-only card (made by name with typecast, like the other new actions). */
 export const START_LIST_ACTION = 'Start List Only';
-/** The client a prospect's list goes under (Dulcy's own sales). */
-export const PROSPECT_CLIENT = 'Dulcy';
+/** The client a prospect's or free list goes under (Alex 2026-12-02: "a lead list for somebody who's not our client, or a
+ *  free lead list, always goes under the Dulcy Free Campaigns workspace, not Dulcy"). */
+export const PROSPECT_CLIENT = 'Dulcy Free Campaigns';
+/** A list for someone else filed under Dulcy's own workspace moves to Dulcy Free Campaigns: only a "[Dulcy] …" list is Dulcy's own. Pure. */
+export const prospectUnderDulcy = (clientName: string, listName: string) => clientName.trim().toLowerCase() === 'dulcy' && !/^\s*\[\s*dulcy\s*\]/i.test(listName);
 
 export const START_LIST_TOOL = {
   name: 'start_list',
@@ -109,7 +112,7 @@ export function listGuide(): string {
     '- When Alex asks for a list only ("pull 100 plumbing leads … list only, no campaign"), call start_list ONCE with the client, the list name, the brief in his words and the number of leads. Never on your own initiative.',
     '- Sizes are in FINAL VERIFIED leads (Alex 2026-12-02): "100 leads" / "a list of 1,000" = that many verified emails. Pass that number as leads; the engine works out the companies (about 100 companies → 20-25 verified leads unless the history says otherwise) and the card says it ("Goal: 100 verified leads ≈ 546 companies").',
     '- List name = the campaign naming format without the angle (Alex 2026-12-02): "[CLIENT] ICP, FILTERS - SOURCE", e.g. "[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike". For a prospect, the prospect\'s company goes in the brackets.',
-    `- A list for a prospect (not a client) goes under the client "${PROSPECT_CLIENT}"; the prospect's company goes in the list name's brackets and in the brief. One list pulls at most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies; when the goal needs more, the card says it is capped and how many leads to expect.`,
+    `- A list for a prospect (not a client) or a free list goes under the client "${PROSPECT_CLIENT}", never "Dulcy" (only Dulcy's own "[Dulcy] …" lists go under Dulcy); the prospect's company goes in the list name's brackets and in the brief. One list pulls at most ${LIST_ONLY_MAX.toLocaleString('en-US')} companies; when the goal needs more, the card says it is capped and how many leads to expect.`,
     '- Phone numbers (Alex 2026-12-02): when Alex wants phone numbers with the emails, set phones: "mobile" (each person\'s mobile, LeadMagic Mobile Finder; the default for "phone numbers" / "mobiles" / "cell"), "business" (the company\'s main line from its own website, DiscoGen) or "both". They run right after the emails on the same Approve (prepaid credits, no second card); call them mobile numbers and business numbers.',
     '- start_list starts NOTHING: it shows a Decision card under your answer. Tell Alex in one line what the card does (the goal in verified leads and the companies, emails only or + mobile / business numbers, no campaign, nothing sent) and that it starts when he taps Approve; Ada messages him when the list is ready.',
   ].join('\n');
@@ -181,7 +184,12 @@ export async function runStartList(x: { db: Db; cfg: Config; at?: HqAirtable; ow
   const found = await findClient(x.at, x.db, want);
   if (!found.length) throw new Error(`no active client called "${want.slice(0, 60)}": ask Alex which client (a prospect's list goes under "${PROSPECT_CLIENT}")`);
   if (found.length > 1) return { source: 'HQ clients', data: { asked: false, ask_alex: 'Two or more active clients match. No card was made: ask Alex which one.', candidates: found.map((c) => c.name) }, note: `${found.length} clients match: asked which one` };
-  const c = found[0];
+  let c = found[0];
+  if (prospectUnderDulcy(c.name, name)) {
+    const free = await findClient(x.at, x.db, PROSPECT_CLIENT);
+    if (free.length !== 1) throw new Error(`a list for someone else goes under "${PROSPECT_CLIENT}", and that client was not found as one active client: ask Alex. No card was made`);
+    c = free[0];
+  }
   const phones = phonesKind(input?.phones);
   const { rec, size } = await createListCard({ db: x.db, cfg: x.cfg, at: x.at, agent: x.agent, client: c, name, brief, leads, phones, threadId: x.threadId });
   const kinds = [wantsBusiness(phones) ? 'business numbers' : '', wantsMobile(phones) ? 'mobile numbers' : ''].filter(Boolean).join(' + ');

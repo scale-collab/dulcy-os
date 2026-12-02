@@ -77,10 +77,10 @@ export function filesGuide(canAttach: boolean, asked: boolean): string {
   ].filter(Boolean).join('\n');
 }
 
-function guide(agent: AgentName, asked: boolean): string {
+function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
   const a = AGENTS[agent];
   const roster = AGENT_NAMES.map((n) => `- ${n} (${AGENTS[n].role}): ${AGENTS[n].does}`).join('\n');
-  return [`You are ${agent}, Dulcy's ${a.role}, inside Dulcy HQ, the owner's private app. ${asked ? 'Ada (the COO) is asking you on the owner\'s behalf; answer her directly.' : ''}`,
+  return [`You are ${agent}, Dulcy's ${a.role}, inside Dulcy HQ, the owner's private app. ${asked ? `${askedBy} is asking you on the owner\'s behalf; answer them directly.` : ''}`,
     'How to answer:',
     '- Result first, exact numbers, a short list at most. No walls of text, no invented numbers or percentages.',
     '- Look facts up with the read-only tools before stating anything about clients, campaigns, replies, decisions, tasks, jobs or reports. Never guess; unknown = say UNKNOWN.',
@@ -94,6 +94,8 @@ function guide(agent: AgentName, asked: boolean): string {
     '- Use every read tool you have (the records, EmailBison, Close, the engine, n8n, chat history) before you ever say "I can\'t" or "I don\'t have access". Say "I can\'t" only for what no tool reads, and say which tool would be needed.',
     '- Only Alex\'s own tap on Approve approves a Decision card. You never approve, reject or change a card, and never say one is approved unless he tapped it.',
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
+    agent !== 'Ada' && !asked ? '- When part of the request is another agent\'s area (Riley: n8n / Make / Airtable automations; Atlas: campaigns and client accounts; Echo: replies; Ledger: money; Cole: sales; Scout: lists; Scribe: copy; Sienna: content; Ada: anything across the team), ask them with ask_agent (at most 2 per answer) and give the owner one short answer saying who answered. Like coworkers: never tell the owner to go ask someone you can ask yourself. They do not see attached files: put what matters in your question.' : '',
+    !asked ? '- Say exactly what happened. Never write "sent", "asked", "done" or "moved" unless a tool you called in this answer did it and said so. A note written on a record is "I left a note on …", not "I sent it". If nothing you have can do it, say "I can\'t do X" and who or what can.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
 }
 
@@ -103,14 +105,14 @@ const TOOLS: Tool[] = [
   { name: 'pending_decisions', description: 'Decisions waiting on the owner (Airtable Decisions, Status New/Waiting).', input_schema: { type: 'object', properties: { agent: { type: 'string' } }, additionalProperties: false } },
   { name: 'open_tasks', description: 'Open tasks from Airtable Tasks sorted Do now / Schedule / Delegate / Later.', input_schema: { type: 'object', properties: { box: { type: 'string', enum: ['doNow', 'schedule', 'delegate', 'later'] } }, additionalProperties: false } },
   { name: 'recent_activity', description: 'Activity Log rows (what the engine and agents did), newest first.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 14 } }, additionalProperties: false } },
-  { name: 'reply_counts', description: 'Prospect replies in the last N days from Airtable Emails, counted by client and lead status, plus meetings booked.', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 30 } }, additionalProperties: false } },
+  { name: 'reply_counts', description: 'Prospect replies in the last N days (up to 365) from Airtable Emails, counted by client and lead status, plus meetings booked. Give client to count one client (faster, and it reaches further back).', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 365 } }, additionalProperties: false } },
   { name: 'engine_jobs', description: 'Recent engine jobs (agent runs): kind, status, time, message.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, status: { type: 'string', enum: ['queued', 'running', 'succeeded', 'failed', 'needs_review'] }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, additionalProperties: false } },
   { name: 'agent_todo', description: "The agents' own task lists in HQ: each task's id, status (open / in_progress / waiting_alex / done), due date, last update, one-line progress note, and whether it is overdue or stalled (no update for 2+ days). Use it FIRST for \"where is X?\" / \"what is <agent> doing?\" / \"how far is the <client> campaign?\" questions, and cite the task as \"HQ task #<id>\".", input_schema: { type: 'object', properties: { agent: { type: 'string' }, search: { type: 'string', description: 'Words in the title, client or note (e.g. a client or campaign name)' }, include_done: { type: 'boolean', description: 'Also tasks finished in the last 7 days. Default true.' } }, additionalProperties: false } },
   { name: 'agent_reports', description: 'Recent agent reports saved in HQ (brief, client health, call reviews, ...): title, summary, date.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 10 } }, additionalProperties: false } },
   AIRTABLE_LOOKUP_TOOL as unknown as Tool,
   ...(BISON_TOOLS as unknown as Tool[]),
 ];
-const ASK_TOOL: Tool = { name: 'ask_agent', description: 'Ask another agent a question; their answer comes back and the conversation is saved for the owner to read.', input_schema: { type: 'object', properties: { agent: { type: 'string', enum: AGENT_NAMES.filter((a) => a !== 'Ada') as string[] }, question: { type: 'string' } }, required: ['agent', 'question'], additionalProperties: false } };
+const ASK_TOOL: Tool = { name: 'ask_agent', description: 'Ask another agent a question or for their part of the work; their answer comes back and the conversation is saved for the owner to read.', input_schema: { type: 'object', properties: { agent: { type: 'string', enum: AGENT_NAMES as unknown as string[] }, question: { type: 'string' } }, required: ['agent', 'question'], additionalProperties: false } };
 
 const s = (v: unknown) => val(v);
 const num = (v: unknown) => { const n = Number(val(v)); return Number.isFinite(n) ? n : 0; };
@@ -159,11 +161,15 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     }
     case 'reply_counts': {
       const at = needAt(deps.at);
-      const days = Math.min(30, Math.max(1, Number(input?.days) || 7));
-      const [rows, ws] = await Promise.all([
-        at.list(EMAILS, `IS_AFTER({Latest Reply Time},DATEADD(NOW(),-${days},'days'))`, ['Workspace ID (Bison)', 'Lead Status', 'Meeting Booked At', 'Date of Call Booked'], 3000, { byName: true }),
-        at.list('tblcjRBGJEWh5KgOt', `{ID}!=''`, ['ID', 'Name'], 300, { byName: true }),
-      ]);
+      // Up to a year back (Alex 2026-12-02: "why can't the agent look back more than 30 days?"). One client's rows are
+      // filtered in Airtable by its workspace IDs, so 60-90 days of a big client fit; a cut-off count says so.
+      const days = Math.min(365, Math.max(1, Number(input?.days) || 7));
+      const ws = await at.list('tblcjRBGJEWh5KgOt', `{ID}!=''`, ['ID', 'Name'], 300, { byName: true });
+      const wantName = String(input?.client ?? '').toLowerCase();
+      const wsIds = wantName ? ws.filter((w) => s(w.fields.Name).toLowerCase().includes(wantName)).map((w) => String(num(w.fields.ID))).filter((x) => x !== '0') : [];
+      const byWs = wsIds.length ? `,OR(${wsIds.map((id) => `{Workspace ID (Bison)}&''='${id}'`).join(',')})` : '';
+      const MAX_ROWS = 20_000;
+      const rows = await at.list(EMAILS, `AND(IS_AFTER({Latest Reply Time},DATEADD(NOW(),-${days},'days'))${byWs})`, ['Workspace ID (Bison)', 'Lead Status', 'Meeting Booked At', 'Date of Call Booked'], MAX_ROWS, { byName: true });
       const names = new Map(ws.map((w) => [String(num(w.fields.ID)), s(w.fields.Name)]));
       const want = String(input?.client ?? '').toLowerCase();
       const per: Record<string, Record<string, number>> = {};
@@ -174,7 +180,8 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
         e.replies++; const st = s(r.fields['Lead Status']) || 'No status'; e[st] = (e[st] ?? 0) + 1;
         if (s(r.fields['Meeting Booked At']) || s(r.fields['Date of Call Booked'])) e.booked++;
       }
-      return { source: 'Reply records', data: { days, by_client: per }, note: `${rows.length} replies in ${days} days` };
+      const cut = rows.length >= MAX_ROWS ? `Counted the newest ${MAX_ROWS.toLocaleString('en-US')} replies only (more exist): give one client or fewer days.` : '';
+      return { source: 'Reply records', data: { days, by_client: per, ...(cut ? { cut } : {}) }, note: `${rows.length} replies in ${days} days${cut ? ' (cut)' : ''}` };
     }
     case 'engine_jobs': {
       const limit = Math.min(20, Math.max(1, Number(input?.limit) || 10));
@@ -250,16 +257,16 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     case 'start_plan': return runStartPlan({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent }, input);
     case 'start_list': return runStartList({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent, threadId: ctx.threadId, by: user.name }, input);
     case 'ask_agent': {
-      if (ctx.agent !== 'Ada') throw new Error('only Ada can ask other agents');
+      if (ctx.asked) throw new Error('an agent that was asked cannot ask another agent');
       if (ctx.asks >= MAX_ASKS) throw new Error(`at most ${MAX_ASKS} questions to other agents per answer`);
       const target = agentArg;
-      if (!target || target === 'Ada') throw new Error('unknown agent');
+      if (!target || target === ctx.agent) throw new Error('unknown agent (ask another agent, not yourself)');
       if (!canTalkTo(user, target)) throw new Error(`${target} is owner-only`);
       const q = String(input?.question ?? '').trim().slice(0, 2000);
       if (!q) throw new Error('no question');
       ctx.asks++;
-      const sub = await chatTurn(deps, { agent: target, message: q, askedBy: 'Ada', parentId: ctx.threadId });
-      return { source: `${target} (asked by Ada)`, data: { answer: sub.reply.text, sources: sub.reply.sources }, note: `asked ${target}`, threadId: sub.threadId };
+      const sub = await chatTurn(deps, { agent: target, message: q, askedBy: ctx.agent, parentId: ctx.threadId });
+      return { source: `${target} (asked by ${ctx.agent})`, data: { answer: sub.reply.text, sources: sub.reply.sources }, note: `asked ${target}`, threadId: sub.threadId };
     }
   }
   throw new Error(`unknown tool ${name}`);
@@ -423,8 +430,8 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
 
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   // Talk like Alex (2026-11-30): the no-fluff rule and his voice profile ride in the first (cached) block.
-  const stable = [`${guide(t.agent, asked)}\n\n${alexVoice(cfg.knowledgeDir)}`, k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
-  const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? 'Ada' : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}${root ? `\nThis question is a reply in a thread on one message from ${root.author} (shown first). Answer in the thread, about that message.` : ''}${reactions ? `\n${reactions}` : ''}`;
+  const stable = [`${guide(t.agent, asked, t.askedBy)}\n\n${alexVoice(cfg.knowledgeDir)}`, k(AGENTS[t.agent].skill).slice(0, 40_000), k('rules/RULES.md').slice(0, 60_000)];
+  const varying = `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' })} (New York). You are talking with ${asked ? t.askedBy : `${user.name} (${user.role})`}.${t.voice && !asked ? `\n${VOICE_GUIDE}` : ''}${t.phone && !asked ? `\n${t.phone}` : ''}${root ? `\nThis question is a reply in a thread on one message from ${root.author} (shown first). Answer in the thread, about that message.` : ''}${reactions ? `\n${reactions}` : ''}`;
   const phone = Boolean(t.phone) && !asked;
   const canAttach = user.role === 'owner' && !asked && !phone;
   const cardsOn = user.role === 'owner' && !asked && !phone;
@@ -445,7 +452,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
-  const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
+  const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(!asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
