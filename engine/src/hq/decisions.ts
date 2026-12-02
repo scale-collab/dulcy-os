@@ -15,6 +15,8 @@ export type HqAirtable = Pick<AirtableClient, 'list' | 'get' | 'create' | 'updat
 export interface DecisionCard {
   id: string; title: string; agent: string; client: string; pile: Pile; status: string;
   isReply: boolean; issue: string; checked: string; fix: string; details: string; action: string; created: string;
+  /** Ledger's pay-per-call card for a Wise client (2026-12-02): ✅ needs this invoice's Wise payment link. */
+  needsWiseLink?: boolean;
   /** Echo reply cards: the EmailBison thread link and the prospect's latest message (from Details). */
   threadUrl: string; latestMessage: string; canEdit: boolean;
   /** Unfilled placeholders in the reply draft ("[link]", "{{first_name}}"): Send stays off until they are replaced. */
@@ -41,6 +43,16 @@ const OWNER_EMAIL_ACTION = 'Email Free Campaign';
 const ONBOARD_PURCHASE_ACTION = 'Approve Onboarding Purchase';
 /** Riley's "switch these n8n workflows off" cards (agents/rileyN8nOff.ts N8N_OFF_ACTION): Alex's ✅ only (2026-11-29). */
 const N8N_OFF_ACTION = 'Switch Off n8n Workflows';
+/** Ledger's PPC send card (agents/ppcBilling.ts PPC.sendAction; literal to avoid an import loop). */
+const PPC_SEND_ACTION = 'Send PPC Invoice';
+/** A Wise payment link (same rule as ppcBilling.wiseLinkOf), or ''. Pure. */
+export function wiseLinkOf(x: unknown): string {
+  const t = String(x ?? '').trim();
+  return /^https:\/\/(?:www\.)?wise\.com\/pay\/[A-Za-z0-9/_.-]+$/.test(t) && t.length <= 300 ? t : '';
+}
+function actionInputOf(r: AirtableRecord): Record<string, unknown> {
+  try { const j = JSON.parse(text(r.fields[DF.actionInput]) || '{}'); return j && typeof j === 'object' ? j : {}; } catch { return {}; }
+}
 
 export function toCard(r: AirtableRecord): DecisionCard {
   const f = r.fields;
@@ -53,6 +65,7 @@ export function toCard(r: AirtableRecord): DecisionCard {
     id: r.id, title: text(f[DF.title]) || 'Decision', agent, client: text(f[DF.client]).replace(/^Client:\s*/i, ''), pile: pileFor(agent), status: text(f[DF.status]),
     isReply, issue: text(f[DF.issue]), checked: text(f[DF.checked]), fix: text(f[DF.fix]), details: text(f[DF.details]),
     action: text(f[DF.action]), created: r.createdTime ?? '',
+    ...(text(f[DF.action]) === PPC_SEND_ACTION && actionInputOf(r).needsWiseLink === true ? { needsWiseLink: true } : {}),
   };
 }
 
@@ -118,7 +131,7 @@ export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, can
   return null;
 }
 
-export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string, verdict: Verdict, decidedBy: string, opts: { canSeeMoney: boolean; editedText?: string }, now = new Date()): Promise<{ status: number; error?: string; result?: string; placeholders?: string[]; todo?: { agent: string; title: string; detail: string; client: string } }> {
+export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string, verdict: Verdict, decidedBy: string, opts: { canSeeMoney: boolean; editedText?: string; wiseLink?: string }, now = new Date()): Promise<{ status: number; error?: string; result?: string; placeholders?: string[]; todo?: { agent: string; title: string; detail: string; client: string } }> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a decision id' };
   const r = await at.get(DECISIONS, id, FIELDS);
   if (!r) return { status: 404, error: 'decision not found' };
@@ -150,12 +163,19 @@ export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string,
     const problem = placeholderProblem(outgoing);
     if (problem) return { status: 422, error: problem[0].toUpperCase() + problem.slice(1) + '.', placeholders: findPlaceholders(outgoing) };
   }
+  // Wise clients (Alex 2026-12-02): this invoice's Wise payment link rides on the card into the send step.
+  let wiseInput: Record<string, unknown> | null = null;
+  if (verdict === 'approve' && card.needsWiseLink) {
+    const link = wiseLinkOf(opts.wiseLink);
+    if (!link) return { status: 400, error: 'Paste the Wise payment link for this invoice first (https://wise.com/pay/…).' };
+    wiseInput = { ...actionInputOf(r), wiseLink: link };
+  }
   const status = verdict === 'reject' ? 'Rejected' : 'Approved';
   if (card.isReply && /^rec[A-Za-z0-9]{14}$/.test(emailRec)) {
     // Echo's reply drafts: the same buttons the Reply Queue uses, so the engine sends exactly once.
     await at.update(EMAILS, emailRec, replyButtons(verdict, edited));
   }
-  await at.update(DECISIONS, id, { [DF.status]: status, [DF.decidedBy]: decidedBy, [DF.decidedAt]: now.toISOString() });
+  await at.update(DECISIONS, id, { [DF.status]: status, [DF.decidedBy]: decidedBy, [DF.decidedAt]: now.toISOString(), ...(wiseInput ? { [DF.actionInput]: JSON.stringify(wiseInput) } : {}) });
   // Alex 2026-11-27: approving a card that runs nothing means "go do it": it becomes a task on that agent's list.
   const runsNothing = !card.isReply && (!card.action || card.action === 'None');
   if (verdict === 'approve' && runsNothing && card.fix) {

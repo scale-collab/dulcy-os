@@ -80,6 +80,8 @@ export interface Decision {
   issue: string; checked: string; fix: string; details: string; action: string; created: string; threadUrl: string; latestMessage: string;
   /** Unfilled placeholders in the reply draft (the server refuses to send them). */
   placeholders?: string[];
+  /** Ledger's pay-per-call card for a Wise client (2026-12-02): Approve needs this invoice's Wise payment link. */
+  needsWiseLink?: boolean;
   /** Alex's Request changes notes on this card (round 6), oldest first. */
   feedback?: DecisionFeedback[];
   /** Talk about a card in chat (2026-11-30, owner only): the newest "Agreed:" line and the chat it came from. */

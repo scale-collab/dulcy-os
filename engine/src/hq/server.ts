@@ -773,7 +773,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const b = await readJson(req);
         if (!['approve', 'reject', 'edited'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve, edited or reject' }); return true; }
         // The same path auto-approve uses (autoApprove.ts approveCard): decide() + the "go do it" task for a card that runs nothing.
-        const r = await approveCard({ db, cfg, at: needAt() }, m[1], b.verdict, user, { canSeeMoney: owner, editedText: typeof b.text === 'string' ? b.text : undefined });
+        const r = await approveCard({ db, cfg, at: needAt() }, m[1], b.verdict, user, { canSeeMoney: owner, editedText: typeof b.text === 'string' ? b.text : undefined, wiseLink: typeof b.wiseLink === 'string' ? b.wiseLink : undefined });
         const task = r.task;
         json(res, r.status, r.error ? { error: r.error, ...(r.placeholders ? { placeholders: r.placeholders } : {}) } : { ok: true, status: r.result, ...(task ? { task } : {}) });
         if (!r.error) await hqInstant(db, cfg, 'decision'); // the approved action starts now, not on the next poll

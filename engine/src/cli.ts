@@ -62,7 +62,7 @@
 //   ledger-prep [--live]
 //       Reconciliation prep from Mercury into Xero. Without --live it only shows what it would create
 //       (nothing is written). --live creates the entries (only when ledger.prep is in LIVE_STAGES).
-//   ppc-billing [--client <name>] [--period YYYY-MM | --week YYYY-MM-DD] [--yes] [--redo] | ppc-billing --send <run id>
+//   ppc-billing [--client <name>] [--period YYYY-MM | --week YYYY-MM-DD] [--yes] [--redo] | ppc-billing --send <run id> [--wise <Wise payment link>]
 //       Ledger's pay-per-qualified-call billing (2026-12-01; only clients whose current agreement is Pay Per Qualified Call).
 //       Without --yes: prints each client's calls, what is not billed and why, and the total (nothing written). --yes (needs
 //       PPC_BILLING=on): Xero DRAFT + one card. --redo: replace an unsent run of that period. --send: run the ✅ step again.
@@ -500,7 +500,7 @@ async function main() {
       if (sendRun) {
         const def = STAGES['ledger.ppc_send'];
         const live = !(cfg.dryRun && !cfg.liveStages.includes('ledger.ppc_send'));
-        const r = await enqueue(db, { kind: 'ledger.ppc_send', recordId: `ppc-run-${sendRun}`, input: { runId: Number(sendRun), by: 'Alex (CLI)' }, dryRun: !live, maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
+        const r = await enqueue(db, { kind: 'ledger.ppc_send', recordId: `ppc-run-${sendRun}`, input: { runId: Number(sendRun), by: 'Alex (CLI)', ...(flag('--wise') ? { wiseLink: flag('--wise') } : {}) }, dryRun: !live, maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
         console.log(`Job ${r.job.id}: ${live ? 'sending' : 'dry run (ledger.ppc_send is not in LIVE_STAGES)'} for billing run #${sendRun}…`);
         for (let t = 0; t < 150; t++) {
           const j = (await db.query(`SELECT status, result, error FROM jobs WHERE id=$1`, [r.job.id])).rows[0];

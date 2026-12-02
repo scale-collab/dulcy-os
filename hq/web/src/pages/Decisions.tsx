@@ -199,7 +199,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
     setStats((s) => ({ ...s, [kind]: Math.max(0, s[kind] - 1) }));
   };
   /** Approve / send: saved now, the toast says what happens next. Reject: the card leaves at once and is saved after the Undo window. */
-  const decide = async (d: Decision, verdict: Verdict | 'skip', text?: string): Promise<boolean> => {
+  const decide = async (d: Decision, verdict: Verdict | 'skip', text?: string, wiseLink?: string): Promise<boolean> => {
     flush();
     if (verdict === 'changes') {
       // Request changes (round 6): Alex's notes go back to the agent. A plan or copy card closes (a
@@ -239,7 +239,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
       return true;
     }
     try {
-      await api(`/decisions/${d.id}`, { body: verdict === 'edited' ? { verdict, text } : { verdict } });
+      await api(`/decisions/${d.id}`, { body: verdict === 'edited' ? { verdict, text } : { verdict, ...(wiseLink ? { wiseLink } : {}) } });
       leave(d.id, 'approved');
       showToast({ tone: 'good', text: d.isReply ? `${verdict === 'edited' ? 'Edited reply' : 'Reply'} approved: it goes out within a minute.` : `Approved: ${d.title}.${d.action && d.action !== 'None' ? ' The engine runs it now.' : ''}` });
       return true;
@@ -259,7 +259,7 @@ export default function Decisions({ user: _user, pile, client }: { user: User; p
   );
 }
 
-function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide: (d: Decision, v: Verdict | 'skip', text?: string) => Promise<boolean>; position: string; onMove?: (step: number) => void }) {
+function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide: (d: Decision, v: Verdict | 'skip', text?: string, wiseLink?: string) => Promise<boolean>; position: string; onMove?: (step: number) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [more, setMore] = useState(false);
@@ -269,6 +269,10 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
   const canChange = !d.isReply;
   const [changing, setChanging] = useState(false);
   const [notes, setNotes] = useState('');
+  // Wise clients' invoice card (Alex 2026-12-02): this invoice's Wise payment link, sent with Approve.
+  const [wise, setWise] = useState('');
+  const wiseOk = /^https:\/\/(?:www\.)?wise\.com\/pay\/[A-Za-z0-9/_.-]+$/.test(wise.trim());
+  const needWise = !!d.needsWiseLink && !wiseOk;
   const notesBox = useRef<HTMLTextAreaElement>(null);
   const openChanges = useCallback(() => { setChanging(true); setError(''); window.setTimeout(() => { notesBox.current?.focus(); notesBox.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 30); }, []);
   const edited = d.isReply && draft.trim() !== d.fix.trim();
@@ -297,10 +301,11 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
     }
     if ((verdict === 'approve' || verdict === 'edited') && blocked) { setError(`Replace ${holes.length === 1 ? 'this' : 'these'} before sending: ${holes.join(', ')}`); return; }
     if (verdict === 'edited' && !draft.trim()) { setError('The reply is empty.'); return; }
+    if (verdict === 'approve' && needWise) { setError('Paste the Wise payment link for this invoice first.'); return; }
     setBusy(true); setError('');
-    const ok = await decide(d, verdict, verdict === 'edited' ? draft : undefined);
+    const ok = await decide(d, verdict, verdict === 'edited' ? draft : undefined, d.needsWiseLink ? wise.trim() : undefined);
     if (!ok) setBusy(false);
-  }, [busy, blocked, holes, draft, decide, d, notes]);
+  }, [busy, blocked, holes, draft, decide, d, notes, needWise, wise]);
 
   const editNow = useCallback((select?: string) => {
     const t = box.current;
@@ -446,6 +451,17 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
             </div>
           )}
 
+          {d.needsWiseLink && (
+            <div className="mt-5 rounded-2xl border-2 border-accent/50 bg-surface p-3 shadow-card" data-testid="wise-link">
+              <label htmlFor={`wise-${d.id}`} className="block text-sm font-semibold text-fg">Wise payment link for this invoice</label>
+              <p className="mt-0.5 text-xs text-muted">Make the payment request in Wise for the amount above, paste its link here, then Approve. It goes in the invoice email.</p>
+              <input id={`wise-${d.id}`} type="url" inputMode="url" value={wise} onChange={(e) => { setWise(e.target.value); setError(''); }} placeholder="https://wise.com/pay/r/…"
+                aria-invalid={(!!wise.trim() && !wiseOk) || undefined}
+                className="mt-2 min-h-11 w-full rounded-xl border border-line-strong bg-surface px-3.5 text-base text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft" />
+              {!!wise.trim() && !wiseOk && <p className="mt-1 text-xs font-medium text-bad">That isn't a Wise payment link (it starts with https://wise.com/pay/).</p>}
+            </div>
+          )}
+
           {team ? (!!team.length && (
             <>
               <button onClick={() => setMore((v) => !v)} aria-expanded={more} className="mt-4 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-accent-ink">
@@ -470,8 +486,8 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
         <div className="grid grid-cols-[1fr_1fr_1.4fr] gap-2">
           <Button tone="danger" disabled={busy} onClick={() => void send('reject')} icon="x" kbd="R" compact>{d.isReply ? 'Skip reply' : 'Reject'}</Button>
           <Button disabled={busy} onClick={() => void send('skip')} icon="clock" kbd="S" compact title="Later: sends this card to the back of the queue. Nothing is decided.">Later</Button>
-          <Button tone="accent" disabled={busy || blocked} title={blocked ? 'Replace the placeholder first' : undefined} onClick={() => void send(edited ? 'edited' : 'approve')} icon={d.isReply ? 'send' : 'check'} kbd="A" compact>
-            {busy ? 'Saving…' : blocked ? 'Fill it in first' : d.isReply ? (edited ? 'Send edited' : 'Send') : 'Approve'}
+          <Button tone="accent" disabled={busy || blocked || needWise} title={blocked ? 'Replace the placeholder first' : needWise ? 'Paste the Wise link first' : undefined} onClick={() => void send(edited ? 'edited' : 'approve')} icon={d.isReply ? 'send' : 'check'} kbd="A" compact>
+            {busy ? 'Saving…' : blocked ? 'Fill it in first' : needWise ? 'Paste Wise link' : d.isReply ? (edited ? 'Send edited' : 'Send') : 'Approve'}
           </Button>
         </div>
       </div>

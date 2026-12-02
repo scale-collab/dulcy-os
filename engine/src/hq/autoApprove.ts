@@ -155,7 +155,7 @@ export interface ApproveDeps { db: Db; cfg: Config; at: Pick<HqAirtable, 'get' |
  * decide() and, for a card that runs nothing, the "go do it" task on the agent's list (linked to the card), unless
  * tasks already wait on that card (taskWaits). The HQ route and auto-approve both use this.
  */
-export async function approveCard(d: ApproveDeps, id: string, verdict: Verdict, user: HqUser, opts: { canSeeMoney: boolean; editedText?: string }, now = new Date()) {
+export async function approveCard(d: ApproveDeps, id: string, verdict: Verdict, user: HqUser, opts: { canSeeMoney: boolean; editedText?: string; wiseLink?: string }, now = new Date()) {
   const r = await decide(d.at, id, verdict, user.name, opts, now);
   let task: { id: number; agent: string; created: boolean; title: string } | undefined;
   if (!r.error && r.todo) {

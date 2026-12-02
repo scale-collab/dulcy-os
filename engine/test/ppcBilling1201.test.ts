@@ -303,7 +303,11 @@ test('Commas vs Wise vs Ramp card text: Commas = "Charge $X in Commas, then ✅ 
   const rcpt = P.recipientsOf({ routeNotes: 'send To james@scrollstop.example and Cc jordan@scrollstop.example plus tina@scrollstop.example. Record evidence.', billingEmail: '' });
   assert.deepEqual(rcpt.to, ['james@scrollstop.example']); assert.deepEqual(rcpt.cc, ['jordan@scrollstop.example', 'tina@scrollstop.example']);
   const wise = P.proposedLine({ ...base, payment: { method: 'Wise', mode: 'email', source: '' }, recipients: rcpt });
-  assert.equal(wise, 'On ✅ I approve Xero invoice INV-0101 and email it To james@scrollstop.example, Cc jordan@scrollstop.example, tina@scrollstop.example (they pay by Wise).');
+  assert.equal(wise, 'Make a $840 payment request in Wise, paste its link on this card in HQ, then ✅: I approve Xero invoice INV-0101 and email it To james@scrollstop.example, Cc jordan@scrollstop.example, tina@scrollstop.example with the Wise link (they pay by Wise).');
+  assert.equal(P.proposedLine({ ...base, payment: { method: 'bank transfer', mode: 'email', source: '' }, recipients: rcpt }), 'On ✅ I approve Xero invoice INV-0101 and email it To james@scrollstop.example, Cc jordan@scrollstop.example, tina@scrollstop.example (they pay by bank transfer).');
+  assert.equal(P.wiseLinkOf(' https://wise.com/pay/r/-TjqJjmcfguM1og '), 'https://wise.com/pay/r/-TjqJjmcfguM1og');
+  assert.equal(P.wiseLinkOf('https://evil.example/wise.com/pay/r/x'), '');
+  assert.equal(P.wiseLinkOf('wise.com/pay/r/x'), '');
   const commas = P.proposedLine({ ...base, payment: { method: 'Commas', mode: 'commas', source: '' }, recipients: rcpt });
   assert.match(commas, /^Charge \$840 in Commas \(card on file\), then tap ✅ \(Mark paid\): I record the payment on Xero invoice INV-0101 and send it To james@/);
   assert.match(commas, /I never charge the card myself/);
@@ -333,21 +337,29 @@ test('nothing is sent or charged without the ✅ step live: dry run changes noth
   const r = await P.makeRun(d, plan);
   const before = xf.calls.length;
   // ledger.ppc_send not in LIVE_STAGES → a dry run.
-  const dry = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: mail.m }, r.runId!, 'Alex', false);
-  assert.match(dry.message, /^Dry run \(ledger\.ppc_send is not in LIVE_STAGES\): would approve INV-0101 and email it To james@scrollstop\.example, Cc jordan@/);
+  const WISE = 'https://wise.com/pay/r/-TjqJjmcfguM1og';
+  // Wise client (2026-12-02): the card asks for this invoice's Wise link; without it ✅ sends nothing.
+  assert.deepEqual(JSON.parse(String(Object.values(at.tables[DECISIONS])[0][DF.actionInput])), { runId: r.runId, needsWiseLink: true });
+  const noLink = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: mail.m }, r.runId!, 'Alex', true);
+  assert.match(noLink.message, /^Nothing sent: no Wise payment link/);
+  const bad = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: mail.m }, r.runId!, 'Alex', true, 'https://example.com/pay');
+  assert.match(bad.message, /^Nothing sent: no Wise payment link/);
+  const dry = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: mail.m }, r.runId!, 'Alex', false, WISE);
+  assert.match(dry.message, /^Dry run \(ledger\.ppc_send is not in LIVE_STAGES\): would approve INV-0101 and email it To james@scrollstop\.example, Cc jordan@.* with the Wise link https:\/\/wise\.com\/pay\/r\/-TjqJjmcfguM1og/);
   assert.equal(mail.sent.length, 0); assert.ok(!xf.calls.slice(before).some((c) => /^(approve|pay|sent)/.test(c)));
   assert.equal((await db.query('SELECT status FROM ppc_runs WHERE id=$1', [r.runId])).rows[0].status, 'card');
   // Gmail not connected: nothing at all.
-  const off = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: fakeMail(false).m }, r.runId!, 'Alex', true);
+  const off = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: fakeMail(false).m }, r.runId!, 'Alex', true, WISE);
   assert.match(off.message, /^Nothing sent: Gmail is not connected/);
   // Live: approve, one email (To James, Cc Jordan and Tina), marked sent; a second ✅ does nothing.
-  const live = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: mail.m }, r.runId!, 'Alex', true);
+  const live = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: mail.m }, r.runId!, 'Alex', true, WISE);
   assert.equal(live.done, true);
   assert.equal(mail.sent.length, 1);
   assert.equal(mail.sent[0].to, 'james@scrollstop.example'); assert.equal(mail.sent[0].cc, 'jordan@scrollstop.example, tina@scrollstop.example');
-  assert.match(mail.sent[0].body, /2 calls at \$280 = \$560, due in 7 days/); assert.match(mail.sent[0].body, /View and pay: https:\/\/in\.xero\.example\/abc/);
+  assert.match(mail.sent[0].body, /2 calls at \$280 = \$560, due in 7 days/); assert.match(mail.sent[0].body, /Pay by Wise: https:\/\/wise\.com\/pay\/r\/-TjqJjmcfguM1og\nView the invoice: https:\/\/in\.xero\.example\/abc/);
+  assert.doesNotMatch(mail.sent[0].body, /View and pay/);
   assert.ok(xf.calls.includes('approve inv-1') && xf.calls.includes('sent inv-1')); assert.ok(!xf.calls.some((c) => c.startsWith('pay')));
-  const again = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: mail.m }, r.runId!, 'Alex', true);
+  const again = await P.ppcSend({ db, cfg: cfg(), at: at as any, xero: xf.x, mail: mail.m }, r.runId!, 'Alex', true, WISE);
   assert.equal(again.done, false); assert.equal(mail.sent.length, 1);
   const ci = Object.values(at.tables[P.CLIENT_INVOICES_T])[0];
   assert.equal(ci[P.CIF.status], 'Awaiting Payment'); assert.equal(ci[P.CIF.hide], false);
