@@ -1894,3 +1894,27 @@ CREATE TABLE IF NOT EXISTS ppc_call_reviews (
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_only BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_cap INT;
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS list_name TEXT;
+-- Every card works the same on Request changes (Alex, 2026-12-02): sending notes locks the card (no Approve / Reject)
+-- until the revised card comes back and replaces it. One row per Request changes: the kind of reviser, the old card as
+-- it was (snapshot), the new card it was revised to (revised_to), and the start / finish times the progress estimate
+-- learns from. state: working (locked) → done (revised_to set) | timeout | failed (unlocked again).
+CREATE TABLE IF NOT EXISTS hq_card_revisions (
+  id            BIGSERIAL PRIMARY KEY,
+  decision_rec  TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  agent         TEXT NOT NULL DEFAULT '',
+  notes         TEXT NOT NULL DEFAULT '',
+  by_name       TEXT NOT NULL DEFAULT '',
+  state         TEXT NOT NULL DEFAULT 'working' CHECK (state IN ('working','done','timeout','failed')),
+  card          JSONB,
+  ref           JSONB,
+  revised_to    TEXT,
+  error         TEXT,
+  attempts      INT NOT NULL DEFAULT 0,
+  claimed_at    TIMESTAMPTZ,
+  started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at   TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS hq_card_revisions_one_working ON hq_card_revisions (decision_rec) WHERE state = 'working';
+CREATE INDEX IF NOT EXISTS hq_card_revisions_rec ON hq_card_revisions (decision_rec, id);
+CREATE INDEX IF NOT EXISTS hq_card_revisions_to ON hq_card_revisions (revised_to);
