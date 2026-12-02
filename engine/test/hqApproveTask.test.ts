@@ -100,3 +100,22 @@ test('Riley sees why a failed n8n run stopped: full error text and the input of 
   assert.ok(!f.failedNodeInput.some((l) => /sk-secret/.test(l)));
   assert.deepEqual(executionFailure({}), { errorText: '', failedNodeInput: [] });
 });
+
+test('Wise invoice card (2026-12-02): Approve needs a Wise payment link, which rides into the send step', async () => {
+  const card = { ...base, [DF.agent]: 'Ledger', [DF.action]: 'Send PPC Invoice', [DF.actionInput]: JSON.stringify({ runId: 7, needsWiseLink: true }) };
+  const a = fakeAt(card);
+  const none = await decide(a.at, 'recAAAAAAAAAAAAAA', 'approve', 'Alex', { canSeeMoney: true });
+  assert.equal(none.status, 400); assert.match(String(none.error), /Wise payment link/); assert.equal(a.updates.length, 0);
+  const bad = await decide(a.at, 'recAAAAAAAAAAAAAA', 'approve', 'Alex', { canSeeMoney: true, wiseLink: 'https://example.com/pay' });
+  assert.equal(bad.status, 400); assert.equal(a.updates.length, 0);
+  const ok = await decide(a.at, 'recAAAAAAAAAAAAAA', 'approve', 'Alex', { canSeeMoney: true, wiseLink: ' https://wise.com/pay/r/-TjqJjmcfguM1og ' });
+  assert.equal(ok.status, 200);
+  const u = a.updates.find((x) => x.t === DECISIONS)!;
+  assert.equal(u.f[DF.status], 'Approved');
+  assert.deepEqual(JSON.parse(u.f[DF.actionInput]), { runId: 7, needsWiseLink: true, wiseLink: 'https://wise.com/pay/r/-TjqJjmcfguM1og' });
+  // Reject needs no link; a bank-transfer card (no needsWiseLink) approves as before.
+  const r = fakeAt(card);
+  assert.equal((await decide(r.at, 'recAAAAAAAAAAAAAA', 'reject', 'Alex', { canSeeMoney: true })).status, 200);
+  const bank = fakeAt({ ...card, [DF.actionInput]: JSON.stringify({ runId: 8 }) });
+  assert.equal((await decide(bank.at, 'recAAAAAAAAAAAAAA', 'approve', 'Alex', { canSeeMoney: true })).status, 200);
+});

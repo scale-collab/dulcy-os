@@ -309,6 +309,13 @@ export interface RunView {
   xero?: { id: string; number: string; link: string } | null; runId?: number;
 }
 export const money = (n: number | null, cur: string) => (n === null ? 'UNKNOWN' : `${cur === 'USD' ? '$' : ''}${n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}${cur === 'USD' ? '' : ` ${cur || 'UNKNOWN currency'}`}`);
+/** Wise clients pay from a Wise payment request Alex makes each invoice (Alex 2026-12-02): the card asks for it. Pure. */
+export const needsWiseLink = (v: Pick<RunView, 'payment'>): boolean => v.payment.mode === 'email' && /\bwise\b/i.test(v.payment.method);
+/** A Wise payment link (wise.com/pay/r/… request or wise.com/pay/me/…), trimmed, or '' if it is not one. Pure. */
+export function wiseLinkOf(x: unknown): string {
+  const t = String(x ?? '').trim();
+  return /^https:\/\/(?:www\.)?wise\.com\/pay\/[A-Za-z0-9/_.-]+$/.test(t) && t.length <= 300 ? t : '';
+}
 export const xeroLink = (id: string) => `https://go.xero.com/AccountsReceivable/View.aspx?InvoiceID=${encodeURIComponent(id)}`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -321,6 +328,7 @@ export function proposedLine(v: Pick<RunView, 'total' | 'currency' | 'payment' |
     return `Charge ${money(v.total, v.currency)} in Commas (card on file), then tap ✅ (Mark paid): I record the payment on ${inv} and ${to ? `send it ${to}` : 'do NOT send it (billing contact UNKNOWN)'}. I never charge the card myself.`;
   }
   if (v.payment.mode === 'ramp') return `On ✅ I approve ${inv} in Xero. You upload its PDF to their Ramp vendor portal; it is never emailed to them.`;
+  if (v.payment.mode === 'email' && to && needsWiseLink(v)) return `Make a ${money(v.total, v.currency)} payment request in Wise, paste its link on this card in HQ, then ✅: I approve ${inv} and email it ${to} with the Wise link (they pay by Wise).`;
   if (v.payment.mode === 'email') return to ? `On ✅ I approve ${inv} and email it ${to} (they pay by ${v.payment.method}).` : `Billing contact UNKNOWN: ✅ sends nothing. Tell me who gets the invoice.`;
   return `Payment method UNKNOWN: ✅ sends nothing. Tell me how they pay (Commas, Wise or bank).`;
 }
@@ -557,7 +565,7 @@ export async function makeRun(d: PlanDeps, p: Plan): Promise<MakeResult> {
   v.runId = runId;
   // UNKNOWN money: the card says so, nothing is drafted.
   if (v.blocking.length) {
-    const rec = await d.at.create(DECISIONS, { ...cardFields(v), [DF.status]: 'New', [DF.actionInput]: JSON.stringify({ runId }) });
+    const rec = await d.at.create(DECISIONS, { ...cardFields(v), [DF.status]: 'New', [DF.actionInput]: JSON.stringify({ runId, ...(needsWiseLink(v) && !v.blocking.length ? { needsWiseLink: true } : {}) }) });
     await d.db.query(`UPDATE ppc_runs SET decision_rec=$2, payload=$3 WHERE id=$1`, [runId, rec, JSON.stringify(v)]);
     return { status: 'blocked_card', message: `${v.client} ${v.period.label}: nothing drafted (${v.blocking.join('; ')}); card posted`, runId, view: v };
   }
@@ -579,7 +587,7 @@ export async function makeRun(d: PlanDeps, p: Plan): Promise<MakeResult> {
     });
     await d.db.query(`UPDATE ppc_runs SET client_invoice_rec=$2 WHERE id=$1`, [runId, ci]);
   } catch (e) { note = ` (invoice record not written: ${String((e as Error).message ?? e).slice(0, 120)})`; }
-  const rec = await d.at.create(DECISIONS, { ...cardFields(v), [DF.status]: 'New', [DF.actionInput]: JSON.stringify({ runId }) });
+  const rec = await d.at.create(DECISIONS, { ...cardFields(v), [DF.status]: 'New', [DF.actionInput]: JSON.stringify({ runId, ...(needsWiseLink(v) && !v.blocking.length ? { needsWiseLink: true } : {}) }) });
   await d.db.query(`UPDATE ppc_runs SET decision_rec=$2, payload=$3 WHERE id=$1`, [runId, rec, JSON.stringify(v)]);
   return { status: 'made', message: `${v.client} ${v.period.label}: Xero draft ${v.xero.number || v.xero.id} for ${money(v.total, v.currency)} (${plural(v.billed.length, 'call')}); card posted${note}`, runId, view: v };
 }
@@ -610,24 +618,27 @@ export interface Mailer { from(): Promise<string | null>; send(e: { to: string; 
 export interface SendDeps { db: Db; cfg: Pick<Config, 'ppcCommasAccountCode'>; at: Pick<At, 'update'> | null; xero: PpcXero | null; mail: Mailer | null; now?: Date }
 
 /** The invoice email (plain text, from Alex's Gmail). Pure. */
-export function invoiceEmail(v: RunView, url: string, paid: boolean): { subject: string; body: string } {
+export function invoiceEmail(v: RunView, url: string, paid: boolean, wiseLink = ''): { subject: string; body: string } {
   const n = v.xero?.number ? `invoice ${v.xero.number}` : 'our invoice';
   const lines = v.billed.map((j) => `- ${short(j.call.day)}: ${who(j.call)}`).join('\n');
   const body = [
     'Hi,', '',
     paid ? `Here's ${n} for the qualified calls from ${short(v.period.start)} to ${short(v.period.end)}: ${plural(v.billed.length, 'call')} at ${money(v.rate, v.currency)} = ${money(v.total, v.currency)}. It's paid with the card on file; nothing to do.`
       : `Here's ${n} for the qualified calls from ${short(v.period.start)} to ${short(v.period.end)}: ${plural(v.billed.length, 'call')} at ${money(v.rate, v.currency)} = ${money(v.total, v.currency)}${v.dueDays !== null ? `, due in ${v.dueDays} days` : ''}.`,
-    '', lines, '', url ? `${paid ? 'View it' : 'View and pay'}: ${url}` : '', '', 'Thanks,', 'Alex',
+    '', lines, '',
+    ...(wiseLink && !paid ? [`Pay by Wise: ${wiseLink}`, url ? `View the invoice: ${url}` : ''] : [url ? `${paid ? 'View it' : 'View and pay'}: ${url}` : '']),
+    '', 'Thanks,', 'Alex',
   ].filter((x, i, a) => !(x === '' && a[i - 1] === ''));
   return { subject: `Dulcy ${paid ? 'receipt' : 'invoice'} ${v.xero?.number ?? ''}: qualified calls ${short(v.period.start)} to ${short(v.period.end)}`.replace(/\s+/g, ' ').trim(), body: body.join('\n') };
 }
 
 /** What ✅ would do, or why it can't (checked before anything changes). Pure. */
-export function sendBlockers(v: RunView, mode: Mode, hasMail: boolean): string[] {
+export function sendBlockers(v: RunView, mode: Mode, hasMail: boolean, wiseLink = ''): string[] {
   const out = [...v.blocking];
   if (!v.xero?.id) out.push('no Xero draft');
   if (mode === 'unknown') out.push('payment method UNKNOWN');
   if (mode === 'email' && !v.recipients.to.length) out.push('billing contact UNKNOWN');
+  if (mode === 'email' && needsWiseLink(v) && !wiseLinkOf(wiseLink)) out.push('no Wise payment link: make the request in Wise and paste its link on the card in HQ (or ppc-billing --send <run> --wise <link>)');
   if (mode === 'email' && !hasMail) out.push('Gmail is not connected (HQ → Notifications & settings → Connect Gmail)');
   return out;
 }
@@ -636,13 +647,14 @@ export function sendBlockers(v: RunView, mode: Mode, hasMail: boolean): string[]
  * Alex's ✅. live=false (ledger.ppc_send not in LIVE_STAGES) → says what it would do, changes nothing. Live: the run is
  * claimed once (card → sending), then Xero approve → email / record payment. Never retried by itself after the claim.
  */
-export async function ppcSend(d: SendDeps, runId: number, by: string, live: boolean): Promise<{ message: string; done: boolean }> {
+export async function ppcSend(d: SendDeps, runId: number, by: string, live: boolean, wiseLink = ''): Promise<{ message: string; done: boolean }> {
   const run = (await d.db.query(`SELECT * FROM ppc_runs WHERE id=$1`, [runId])).rows[0];
   if (!run) throw new Error(`no billing run #${runId}`);
   if (run.status !== 'card') return { message: `Billing run #${runId} is already ${run.status}${run.result ? `: ${run.result}` : ''}. Nothing done.`, done: false };
   const v = run.payload as RunView; const mode = run.mode as Mode;
   const from = mode !== 'ramp' && d.mail ? await d.mail.from() : null;
-  const blockers = sendBlockers(v, mode, !!from);
+  const wise = needsWiseLink(v) ? wiseLinkOf(wiseLink) : '';
+  const blockers = sendBlockers(v, mode, !!from, wise);
   if (blockers.length) return { message: `Nothing sent: ${blockers.join('; ')}.`, done: false };
   if (!d.xero) return { message: 'Nothing sent: Xero is not connected.', done: false };
   const inv = await d.xero.invoice(v.xero!.id);
@@ -656,7 +668,7 @@ export async function ppcSend(d: SendDeps, runId: number, by: string, live: bool
   const to = v.recipients.to.join(', '); const cc = v.recipients.cc.join(', ');
   if (!live) {
     const would = mode === 'commas' ? `approve ${inv.number || 'the invoice'}, record ${money(inv.total, v.currency)} paid to "${account!.name}"${to ? ` and email it To ${to}${cc ? `, Cc ${cc}` : ''}` : ''}`
-      : mode === 'ramp' ? `approve ${inv.number || 'the invoice'} in Xero (Ramp upload stays by hand)` : `approve ${inv.number || 'the invoice'} and email it To ${to}${cc ? `, Cc ${cc}` : ''}`;
+      : mode === 'ramp' ? `approve ${inv.number || 'the invoice'} in Xero (Ramp upload stays by hand)` : `approve ${inv.number || 'the invoice'} and email it To ${to}${cc ? `, Cc ${cc}` : ''}${wise ? ` with the Wise link ${wise}` : ''}`;
     return { message: `Dry run (${PPC.sendStage} is not in LIVE_STAGES): would ${would}. Nothing changed.`, done: false };
   }
   const claimed = await d.db.query(`UPDATE ppc_runs SET status='sending', decided_by=$2 WHERE id=$1 AND status='card'`, [runId, by.slice(0, 80)]);
@@ -673,11 +685,11 @@ export async function ppcSend(d: SendDeps, runId: number, by: string, live: bool
     }
     if (mode === 'email' || (mode === 'commas' && to && from)) {
       const url = await d.xero.onlineUrl(inv.id).catch(() => '');
-      const e = invoiceEmail(v, url, mode === 'commas');
+      const e = invoiceEmail(v, url, mode === 'commas', wise);
       await d.mail!.send({ to, cc: cc || undefined, subject: e.subject, body: e.body });
       await d.xero.markSent(inv.id, `ppc-sent:${runId}`).catch(() => {});
       sentAt = (d.now ?? new Date()).toISOString();
-      steps.push(`emailed it To ${to}${cc ? `, Cc ${cc}` : ''}`);
+      steps.push(`emailed it To ${to}${cc ? `, Cc ${cc}` : ''}${wise ? ' with the Wise link' : ''}`);
       if (status !== 'paid') status = 'sent';
     } else if (mode === 'commas') steps.push('not emailed (billing contact UNKNOWN or Gmail not connected)');
     if (mode === 'ramp') steps.push('upload its PDF to their Ramp vendor portal (not emailed)');
@@ -755,7 +767,7 @@ export async function ppcSendStage(ctx: { db: Db; cfg: Config; dryRun: boolean; 
   const runId = Number(ctx.job.input.runId);
   if (!Number.isInteger(runId) || runId <= 0) throw new Error('no billing run on the card');
   const d = await realDeps(ctx.db, ctx.cfg);
-  const r = await ppcSend({ db: ctx.db, cfg: ctx.cfg, at: d.at, xero: d.xero ?? null, mail: d.mail }, runId, String(ctx.job.input.by ?? 'Alex'), !ctx.dryRun);
+  const r = await ppcSend({ db: ctx.db, cfg: ctx.cfg, at: d.at, xero: d.xero ?? null, mail: d.mail }, runId, String(ctx.job.input.by ?? 'Alex'), !ctx.dryRun, String(ctx.job.input.wiseLink ?? ''));
   if (!r.done && /^Dry run/.test(r.message)) return { message: `${r.message} After adding ${PPC.sendStage} to LIVE_STAGES: ppc-billing --send ${runId}` };
   if (!r.done && /^Nothing/.test(r.message)) throw new Error(r.message);
   return { message: r.message };

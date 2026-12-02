@@ -294,6 +294,12 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-02 (Ledger: Wise invoices carry this invoice's Wise link; To/Cc fix; Slack toast):**
+  - Wise clients (Scroll Stop) pay from a Wise payment request made for each invoice. Their card in HQ Decisions shows a box "Wise payment link for this invoice"; Approve stays off until a `https://wise.com/pay/…` link is pasted. The email then says "Pay by Wise: <link>" and "View the invoice: <Xero link>".
+  - No link → ✅ sends nothing ("Nothing sent: no Wise payment link"). A ✅ in Slack can't carry the link, so approve these in HQ, or from the server: `ppc-billing --send <run id> --wise <link>`.
+  - To/Cc: Cc is read only after "To" in the delivery notes (an earlier "CC" in a sentence put everyone in To).
+  - Calls are billed in the period they are HELD, not booked (Alex): a call booked Nov 17 and held Dec 3 is on December's invoice.
+  - HQ chat: approving an agent's Slack reply now says "Posted to Slack", not "Email sent".
 - **2026-12-01 (Ledger bills pay-per-qualified-call clients; replaces the unfinished n8n workflow DulcyPPCInvoice01, which is left untouched):**
   - **Who:** only clients whose **current agreement is "Pay Per Qualified Call"** (client record: Pay Per Call Eligible = 1, or every Current Agreement Type is Pay Per Qualified Call). Read from the agreement every run, never a fixed list, so a client that switches type is picked up. Retainer ("Monthly Investment") clients, clients with no agreement linked and inactive clients get nothing: no invoice, no card.
     - **Today (read 2026-12-01):** only **The Marketing Cartel** qualifies. **Scroll Stop (GLOBALMEDIAGROUP LTD) and Human Marketing have no current agreement linked** on their client record, so they are skipped ("type UNKNOWN") until a Pay Per Qualified Call agreement is linked there. Lead Flo is inactive.
