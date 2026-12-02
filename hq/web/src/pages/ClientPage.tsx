@@ -323,7 +323,7 @@ function Bar({ v }: { v: number }) {
   return <div className="h-1.5 w-full overflow-hidden rounded-full bg-line" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)} aria-label="Progress"><div className={cx('h-full rounded-full', v >= 0.6 ? 'bg-accent' : 'bg-line-strong')} style={{ width: `${Math.min(100, Math.round(v * 100))}%` }} /></div>;
 }
 
-/** Alex 2026-11-30: emails per interested reply, emails per meeting, interested % of replies (never "% interested per email"). */
+/** Alex 2026-12-02: results are two numbers only, emails per interested reply and emails per meeting (no % of replies). */
 const perOne = (n: number | null) => (n ? `1 / ${n.toLocaleString('en-US')}` : '–');
 const perMeetingOf = (c: ClientCampaign) => (c.meetingsKnown === false ? 'UNKNOWN' : perOne(c.perMeeting));
 
@@ -342,7 +342,6 @@ function Campaigns({ list }: { list: ClientCampaign[] }) {
               <span><span className="tabular font-semibold text-fg-2">{c.sent.toLocaleString('en-US')}</span> sent</span>
               <span><span className="tabular font-semibold text-fg-2">{perOne(c.perInterested)}</span> per interested</span>
               <span><span className="tabular font-semibold text-fg-2">{perMeetingOf(c)}</span> per meeting</span>
-              <span><span className="tabular font-semibold text-fg-2">{c.ofReplies === null ? '–' : `${c.ofReplies}%`}</span> of replies interested</span>
             </div>
           </Card>
         ))}
@@ -351,7 +350,7 @@ function Campaigns({ list }: { list: ClientCampaign[] }) {
       <Card className="hidden overflow-hidden p-0 sm:block">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line bg-sunken text-xs text-muted">
-            <tr><th className="px-5 py-2.5 font-medium">Campaign</th><th className="w-44 px-3 py-2.5 font-medium">Progress</th><th className="px-3 py-2.5 text-right font-medium">Bounce</th><th className="px-3 py-2.5 text-right font-medium">Sent</th><th className="px-3 py-2.5 text-right font-medium">Emails / interested</th><th className="px-3 py-2.5 text-right font-medium">Emails / meeting</th><th className="px-3 py-2.5 text-right font-medium">Interested % of replies</th><th className="px-5 py-2.5 font-medium"><span className="sr-only">Flags</span></th></tr>
+            <tr><th className="px-5 py-2.5 font-medium">Campaign</th><th className="w-44 px-3 py-2.5 font-medium">Progress</th><th className="px-3 py-2.5 text-right font-medium">Bounce</th><th className="px-3 py-2.5 text-right font-medium">Sent</th><th className="px-3 py-2.5 text-right font-medium">Emails / interested</th><th className="px-3 py-2.5 text-right font-medium">Emails / meeting</th><th className="px-5 py-2.5 font-medium"><span className="sr-only">Flags</span></th></tr>
           </thead>
           <tbody className="divide-y divide-line">
             {list.map((c) => (
@@ -362,7 +361,6 @@ function Campaigns({ list }: { list: ClientCampaign[] }) {
                 <td className="tabular px-3 py-3 text-right text-fg-2">{c.sent.toLocaleString('en-US')}</td>
                 <td className="tabular px-3 py-3 text-right text-fg-2">{perOne(c.perInterested)}</td>
                 <td className="tabular px-3 py-3 text-right text-fg-2">{perMeetingOf(c)}</td>
-                <td className="tabular px-3 py-3 text-right text-fg-2">{c.ofReplies === null ? '–' : `${c.ofReplies}%`}</td>
                 <td className="px-5 py-3"><div className="flex justify-end gap-1"><FlagPill c={c} /><NextPill c={c} /></div></td>
               </tr>
             ))}

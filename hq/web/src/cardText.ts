@@ -15,7 +15,7 @@ export interface Approval2View {
   take: string;
   /** "Market: ~31,854 matching companies (Check TAM)" ('' when the card does not say). */
   market: string;
-  /** "Signals checked: Meta pixel: found on 92% · …" ('' when the plan names no signal). */
+  /** "Requirements: Shopify: Required (filter) · Meta pixel: 1,240 of 7,033 companies" (2026-12-02; older cards: "Signals checked: …"); '' when the plan names none. */
   signals: string;
   /** The list funnel: Companies → Contacts → Emails verified → Final leads, each with its score (new cards). */
   funnel: FunnelLine[];
@@ -126,7 +126,7 @@ export function approval2View(issue: string, checked: string, details = ''): App
     }
     if (/^Atlas's take:/.test(raw)) { take = raw.replace(/^Atlas's take:\s*/, ''); continue; }
     if (/^Market:/.test(raw)) { market = raw; continue; }
-    if (/^Signals checked:/.test(raw)) { signals = raw; continue; }
+    if (/^(?:Requirements|Signals checked):/.test(raw)) { signals = raw; continue; }
     if (/^Goal\b/.test(raw)) { goal = raw; continue; }
     if (/^(?:⚠️ Short of goal by|List still growing)/.test(raw)) { shortfall = raw; continue; }
     const ready = /^([\d,]+) leads ready\b/.exec(raw);
@@ -225,7 +225,7 @@ export function isApproval1(d: { action?: string; title?: string }): boolean {
 }
 
 /** The plan lines an older card keeps on its face. */
-const A1_KEEP = /^(?:What we learned|Where we're going|Campaign thesis|Who we're going after|Market opportunity|What success looks like|List|Who|Market|Offer|Proof|Why this market|List goal|Signals checked|Angle [A-J](?: \([^)]*\))?):/;
+const A1_KEEP = /^(?:What we learned|Where we're going|Campaign thesis|Who we're going after|Market opportunity|What success looks like|List|Who|Market|Offer|Proof|Why this market|List goal|Signals checked|Requirements|Angle [A-J](?: \([^)]*\))?):/;
 const linesOf = (t: string) => String(t ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
 
 /** Approval 1 as plan / checked / team details. Pure. */

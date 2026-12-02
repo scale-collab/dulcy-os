@@ -42,18 +42,18 @@ test('SOP move: ≥70% of the agency rate = top off; 60–70% = flagged top off;
   assert.equal(recommendMove([stat('A', 1000, 5)], [stat('A', 1000, 5), stat('B', 2000, 25)]).move, 'new_vertical');
   assert.equal(recommendMove([stat('A', 1000, 5)], [stat('A', 1000, 5), stat('B', 2000, 25)], true).move, 'new_offer_or_copy_test');
   assert.equal(recommendMove([stat('A', 400, 4)], [stat('A', 400, 4), ...others]).move, 'first_campaign', 'under 500 sent is too early to judge');
-  // Alex 2026-11-30: shown as emails per interested reply, emails per meeting, interested % of replies; the moves above are unchanged.
-  assert.match(at(10).why, /client: 1 interested per 100 emails \(agency: 1 per 100\); meetings: UNKNOWN; interested % of replies: UNKNOWN \(target 15%\)/);
+  // Alex 2026-12-02: shown as two numbers only, emails per interested reply and emails per meeting; the moves above are unchanged.
+  assert.match(at(10).why, /client: 1 interested per 100 emails \(agency: 1 per 100\); meetings: UNKNOWN\)/);
   const full = recommendMove([stat('A', 1000, 8, { replies: 80, meetings: 2 })], [stat('A', 1000, 8, { replies: 80, meetings: 2 }), stat('B', 2000, 22, { replies: 100, meetings: 6 })]);
   assert.equal(full.move, 'top_off');
-  assert.deepEqual(full.numbers, ['1 interested per 125 emails (agency: 1 per 100)', '1 meeting per 500 emails (agency: 1 per 375)', 'Reply rate 8% (high), so 10% of replies interested is 1 interested per 125 emails (agency: 1 per 100)'], 'an 8% reply rate is high (Alex 2026-12-02): interested % of replies is read next to it');
-  assert.match(full.why, /^At or near the agency average \(client: 1 interested per 125 emails \(agency: 1 per 100\); 1 meeting per 500 emails \(agency: 1 per 375\); Reply rate 8% \(high\), so 10% of replies interested is 1 interested per 125 emails \(agency: 1 per 100\)\): top off/);
+  assert.deepEqual(full.numbers, ['1 interested per 125 emails (agency: 1 per 100)', '1 meeting per 500 emails (agency: 1 per 375)'], 'two numbers, no % of replies (Alex 2026-12-02)');
+  assert.match(full.why, /^At or near the agency average \(client: 1 interested per 125 emails \(agency: 1 per 100\); 1 meeting per 500 emails \(agency: 1 per 375\)\): top off/);
   for (const r of [at(10), at(6.5), full]) assert.doesNotMatch(r.why, /interested per email|\d%\s*interested per|per 1,000/, 'never "% interested per email"');
 });
 
 // The planner asks Claude with every field required (empty allowed; 'Schema is too complex' fix, 2026-11-30 ET):
 // a fake plan answer gets the missing fields as empty, like the real model returns them.
-const ASK_EMPTY = { offer: '', goal_why: '', inboxes_for_campaign: 0, inboxes_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
+const ASK_EMPTY = { requirements: [], offer: '', goal_why: '', inboxes_for_campaign: 0, inboxes_why: '', learned: [], move_why: '', thesis_why: '', who_plain: '', opportunity: '', offer_why: '', success: '', tests: [], comparables: [], thin: '', timing: '', take: '' };
 const askShape = (x: any) => (x && typeof x === 'object' && 'move' in x && 'campaign_name' in x ? { ...ASK_EMPTY, ...x } : x);
 const PLAN: PlanT = {
   move: 'top_off', why_move: 'At the agency average (1.00% vs 1.00%).', campaign_name: '[Acme] US Roofers, 11-50 Empl - DiscoLike (Missed Calls)',
@@ -545,7 +545,7 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
   // words, the list size at the bottom; no Move / Who / Proof / Angle labels. An older plan shows what it has (pain, ICP).
   assert.deepEqual(a.issue.split('\n'), ["Atlas's take: It should work because it is lookalikes of the companies that already replied in US Roofers.",
     'What we learned: no Acme campaign has 500+ emails sent yet',
-    'Campaign thesis: Top up: At the agency average (1.00% vs 1.00%)',
+    'Campaign thesis: Top up: At the agency average', // the old per-email % is not shown (Alex 2026-12-02: no % in plan text)
     "Who we're going after: US roofing companies, talking to Owners, founders, GMs; cut office staff",
     'Market opportunity: Missed calls lose jobs; they want more booked jobs',
     'Offer: none found yet (where Atlas looked is in the details)',
@@ -585,7 +585,7 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
     'List: 800 leads = a timing campaign (storm season): small on purpose', 'Thin data: only 9 replies so far']);
   // A revival of old interested leads may test nothing, and says so.
   assert.ok(approvalText({ ...PLAN, angles: [], tests: [] }, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' }).issue.includes("What we'll test: nothing: a revival of old interested leads"));
-  assert.ok(old.details.includes('Why: At or near the agency average: top off with lookalikes.\nClient results: 1 interested per 526 emails (agency: 1 per 588) · 1 meeting per 2,900 emails (agency: 1 per 3,400) · 12% of replies interested (target 15%)'));
+  assert.ok(old.details.includes('Why: At or near the agency average: top off with lookalikes.\nClient results: 1 interested per 526 emails (agency: 1 per 588) · 1 meeting per 2,900 emails (agency: 1 per 3,400)'), 'two numbers only: the third number of an older plan is not shown (Alex 2026-12-02)');
   assert.doesNotMatch(old.issue + old.checked + old.details, /interested per email|1,000 first|4,000 → 10,000|10,000 → 20,000/);
   assert.match(old.details, /Companies: .*÷ est\. 0\.5 leads\/company × 1\.2 = 4,800 companies/);
   assert.doesNotMatch(old.issue, /÷|Yield:/, 'no yield math on the card itself');

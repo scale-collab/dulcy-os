@@ -21,7 +21,7 @@ const WORKSPACES = 'tblcjRBGJEWh5KgOt';
 /** The client's onboarding offer fields, in the order a cold campaign uses them. */
 const OFFER_FIELDS = ['fldWAdvAzoPxqW0Ut', 'flde94SLnY3TDibbj'] as const; // Cold Traffic Offer, Front End Offer(s)
 /** Plan states past approval 1 (Alex approved the plan, so its offer was approved too). */
-const APPROVED = ['expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching', 'live', 'done'];
+const APPROVED = ['expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching', 'live', 'done'];
 
 const norm = (s: string) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const clip = (s: string, max: number) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length <= max ? t : `${t.slice(0, max - 1).replace(/[\s,;:.]+\S*$/, '')}…`; };

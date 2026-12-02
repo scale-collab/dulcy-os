@@ -26,6 +26,7 @@ import { FILTERGEN_NODES as N } from '../leadlist/legacy/filtergenNodes.js';
 import { runNode, type Items } from '../leadlist/legacy/runNode.js';
 import type { Filters } from '../leadlist/filters.js';
 import { runTune } from '../leadlist/tuneRun.js';
+import { lockedKeys, planRequirements, planSize, withRequirementFilters, withSizeFilters, type PlanSize } from '../leadlist/requirements.js';
 import { isAppIcp } from '../leadlist/filterTune.js';
 import { MAX_WIDEN_COUNTS, PROBE_RECORDS, WIDEN_STEPS, probeDepth, applyLabels, applyModelsAndExamples, modelsLines, goalText, labelCoverage, labelsLines, sizingLines, type Sizing } from '../leadlist/filterSizing.js';
 
@@ -75,6 +76,25 @@ export const filterGenerateStage: Stage = async (ctx) => {
   };
   const companiesNeeded = Math.ceil(goal.leadGoal / lpc);
 
+  // Requirements are filters (Alex 2026-12-02): the campaign plan's hard technology requirements (Shopify on "US Shopify
+  // DTC Brands") go into tech_stack as "+<vendor domain>" (required), in the analysis pull and the saved plan, so the
+  // sizing, Check TAM, the sample and Expand all count and search with them. Soft signals never narrow the search.
+  const reqs = await ctx.step('requirements', async () => {
+    const p = (await ctx.db.query(`SELECT brief, plan_feedback, plan FROM campaign_plans WHERE lead_list_rec=$1 AND plan IS NOT NULL ORDER BY id DESC LIMIT 1`, [input.record.id]).catch(() => ({ rows: [] as any[] }))).rows[0];
+    return p ? planRequirements({ brief: p.brief, plan_feedback: p.plan_feedback, plan: p.plan }) : [];
+  });
+  // The plan's size and revenue are filters too, exactly (2026-12-02: Scroll Stop's "$10M+ revenue, 11-200 employees"
+  // were saved as revenue "0,100000" and employees "1,500": the copied n8n code read "revenue, 11-200" as $11-$200 and
+  // the size step widened 11-200 to 1-500; leadlist/requirements.ts). The engine reads revenue itself (the plan, else
+  // the targeting sentence), a plan-driven list gets no employee cap unless Alex's brief asks, and the size steps and
+  // the auto-tune never widen or drop either.
+  const size = await ctx.step('plan-size', async () => {
+    const p = (await ctx.db.query(`SELECT brief, plan_feedback, plan FROM campaign_plans WHERE lead_list_rec=$1 AND plan IS NOT NULL ORDER BY id DESC LIMIT 1`, [input.record.id]).catch(() => ({ rows: [] as any[] }))).rows[0];
+    return p ? planSize({ brief: p.brief, plan_feedback: p.plan_feedback, plan: p.plan }) : { from: [] } as PlanSize;
+  });
+  const locked = lockedKeys(size);
+  const fixed = (f: Filters, sentence: string) => withRequirementFilters(withSizeFilters(f, size, sentence).filters, reqs).filters;
+
   const start = await ctx.step('normalize', async () => {
     const v = await legacy('Validate Action Request2', [{ body: { recordId: input.record.id, action } }]);
     if (!v.length) throw new PermanentError('the old validator stopped this request quietly');
@@ -93,7 +113,7 @@ export const filterGenerateStage: Stage = async (ctx) => {
     if (present(saved.domain)) params.domain = saved.domain;
     for (const k of ['country', 'state', 'employee_range', 'business_model']) if (present(hard[k])) params[k] = hard[k];
     params.exclude_leadgen = true;
-    return { v, norm, icpPrompt, analysis: params };
+    return { v, norm, icpPrompt, analysis: fixed(params, icpPrompt) };
   });
 
   if (ctx.dryRun) {
@@ -144,7 +164,11 @@ export const filterGenerateStage: Stage = async (ctx) => {
       savedDomains: Array.isArray(start.analysis.domain) ? start.analysis.domain as string[] : [],
     });
     const modelsNote = modelsLines(Array.isArray(me.filters.business_model) ? me.filters.business_model as string[] : [], me.droppedModels, me.examplesNote);
-    return { filters: me.filters, modelsNote, summary: String(g0.summary ?? ''), airtableFields: fields, used: labels.used, skipped: labels.skipped, heldBack: labels.heldBack, broaderCategories: labels.broaderCategories, total: cov.total, crossIndustry };
+    const req = withRequirementFilters(me.filters, reqs);
+    if (req.added.length || reqs.some((r) => r.hard && r.kind === 'tech')) modelsNote.push(`• Required technology (the plan's requirements): ${reqs.filter((r) => r.hard && r.kind === 'tech').map((r) => `${r.label} (${r.domains[0]})`).join(', ')}`);
+    const sz = withSizeFilters(req.filters, size, start.icpPrompt);
+    if (size.from.length || sz.changed.length) modelsNote.push(`• Size and revenue (never widened): ${[...(size.from.length ? [`from the plan: ${size.from.join(', ')}`] : []), ...sz.changed].join('; ')}`);
+    return { filters: sz.filters, modelsNote, summary: String(g0.summary ?? ''), airtableFields: fields, used: labels.used, skipped: labels.skipped, heldBack: labels.heldBack, broaderCategories: labels.broaderCategories, total: cov.total, crossIndustry };
   });
 
   // Soft size goal and auto-widen with the FREE count. Never fails the press.
@@ -187,6 +211,7 @@ export const filterGenerateStage: Stage = async (ctx) => {
     let extra = 0;
     for (const step of WIDEN_STEPS) {
       if (s.enough || extra >= MAX_WIDEN_COUNTS) break;
+      if (locked.includes(step.key)) continue; // the plan's size is a requirement: never widened (2026-12-02)
       const w = step.apply(filters, { broaderCategories: plan.broaderCategories });
       if (!w) continue;
       extra++;
@@ -201,14 +226,15 @@ export const filterGenerateStage: Stage = async (ctx) => {
   // Auto-tune volume vs quality (Alex, 2026-11-30): a few variants, free counts, small samples, one pick.
   const appIcp = isAppIcp(`${start.icpPrompt} ${String(input.record.fields['Name of the Lead List'] ?? '')}`);
   const tuned = ctx.cfg.filterTune ? await ctx.step('tune', () => runTune(ctx, disco, sized.filters, {
-    targeting: start.icpPrompt, companiesNeeded, countYield: yieldShare, appIcp, broaderCategories: plan.broaderCategories,
+    targeting: start.icpPrompt, companiesNeeded, countYield: yieldShare, appIcp, broaderCategories: plan.broaderCategories, locked,
   }), { timeoutMs: 10 * 60_000 }) : null;
   if (tuned?.changed) {
     const t = tuned.tried.find((x) => x.key === tuned.key);
     if (t && t.count !== null) { sized.s.freeCount = t.count; sized.s.expectedReal = t.expectedReal; sized.s.enough = t.reaches; }
     sized.s.tuned = `${tuned.note} (${tuned.why})`;
   }
-  const f = tuned?.filters ?? sized.filters;
+  // The plan's requirements and size hold whatever the widening or the tune did (they skip them; this makes sure).
+  const f = fixed(tuned?.filters ?? sized.filters, start.icpPrompt);
   const keywords: string[] = Array.isArray(f.phrase_match) ? f.phrase_match.map(String) : [];
   const catCount = Array.isArray(f.category) ? f.category.length : 0;
   const subCount = Array.isArray(f.sub_industry) ? f.sub_industry.length : 0;

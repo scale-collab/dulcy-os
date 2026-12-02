@@ -23,7 +23,7 @@ export const USD_PER_1000_CONTACTS = 10;
 /** Plan states whose list steps are finished (or stuck) and can be re-opened for more companies. */
 export const REWIND_STATES = ['verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected', 'stuck'];
 /** Plan states still running list steps: wait for them. */
-const LIST_RUNNING = ['filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts'];
+const LIST_RUNNING = ['filters', 'tam', 'sample', 'approval1', 'expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts'];
 
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
 const num = (v: unknown) => { const x = Number(Array.isArray(v) ? v[0] : v); return Number.isFinite(x) ? x : 0; };

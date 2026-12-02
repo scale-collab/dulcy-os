@@ -315,7 +315,7 @@ export async function pressCampaignAction(at: HqAirtable, db: Db, cfg: Config, i
 // list_ready: a list-only plan's end (Alex 2026-12-02); literal here (campaignPlan.ts LIST_READY) so no import order matters.
 const ENDED = new Set(['rejected', 'copy_rejected', 'stuck', 'live', 'list_ready']);
 /** States where Scribe may rewrite the copy (the client has not seen it yet). */
-const REWRITE_STATES = new Set(['expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected', 'prospect_email', 'prospect_review']);
+const REWRITE_STATES = new Set(['expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'approval2', 'approval2_wait', 'copy_rejected', 'prospect_email', 'prospect_review']);
 /** States the rewrite sends back to approval 2 (the copy goes round again; a free campaign's email is redrafted after). */
 const REWRITE_BACK = ['copy_rejected', 'approval2', 'prospect_email', 'prospect_review'];
 export interface PlanView {

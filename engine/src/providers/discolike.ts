@@ -25,8 +25,9 @@ export function createDiscoLikeClient(o: DiscoLikeOptions) {
     let res: Response;
     try {
       const headers: Record<string, string> = { 'x-discolike-key': o.apiKey, accept: 'application/json' };
-      if (post !== undefined) headers['content-type'] = 'application/json';
-      res = await f(`${base}${path}`, { method: post === undefined ? 'GET' : 'POST', headers, body: post === undefined ? undefined : JSON.stringify(post), signal: AbortSignal.timeout(timeoutMs) });
+      const form = post instanceof FormData;
+      if (post !== undefined && !form) headers['content-type'] = 'application/json';
+      res = await f(`${base}${path}`, { method: post === undefined ? 'GET' : 'POST', headers, body: post === undefined ? undefined : form ? post : JSON.stringify(post), signal: AbortSignal.timeout(timeoutMs) });
     } catch {
       // A paid search that timed out may still have been charged: outcome unknown.
       if (paid) throw new Error('DiscoLike: network error or timeout; outcome unknown');
@@ -108,6 +109,23 @@ export function createDiscoLikeClient(o: DiscoLikeOptions) {
     async discoGenStatus(taskId: string): Promise<any> {
       const r = await get(`/v1/discogen/status/${encodeURIComponent(taskId)}`, false);
       return r.body ?? {};
+    },
+    /**
+     * Paid (prepaid credits): the vendor / technology domains each company uses (POST /v1/append, dataset vendors, the
+     * domains as a one-column CSV file; up to 10,000 rows; billed one record per row that returns data). Returns rows
+     * like { domain, vendors: ["shopify.com", ...] }. Requirements are filters, 2026-12-02 (requirements-recheck).
+     */
+    async appendVendors(domains: string[]): Promise<any[]> {
+      if (!domains.length) return [];
+      if (domains.length > 10_000) throw new PermanentError('DiscoLike append takes at most 10,000 domains per call');
+      const form = new FormData();
+      form.append('file', new Blob([`domain\n${domains.join('\n')}\n`], { type: 'text/csv' }), 'domains.csv');
+      const r = await get('/v1/append?dataset=vendors&domain_column=domain', true, form);
+      if (r.status === 204 || r.body === null) return [];
+      const b = r.body;
+      const rows = Array.isArray(b) ? b : Array.isArray(b?.data) ? b.data : Array.isArray(b?.results) ? b.results : null;
+      if (!rows) throw new PermanentError('DiscoLike append: unexpected answer format');
+      return rows;
     },
     /** Free: about how many companies match (count-compatible filters only; null = not countable). */
     async count(filters: Filters): Promise<{ count: number; ignored: string[] } | null> {

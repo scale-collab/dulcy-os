@@ -2,10 +2,11 @@
 // 0.19% interested per email? I don't ever look at this. Make a note that interested is divided by the
 // replies. But more importantly: number of emails sent per interested reply. And beyond that: number of
 // emails sent per meeting booked. 0.19 vs 0.17 doesn't mean anything to me."
-// Three numbers, always in this order, never "% interested per email":
+// Two numbers (Alex 2026-12-02: "dead simple", replacing the three of 2026-11-30), always in this order, never a %:
 //   1. Emails per interested reply  "1 interested per 526 emails (agency: 1 per 588)"   lower is better
 //   2. Emails per meeting booked    "1 meeting per 2,900 emails (agency: 1 per 3,400)"  lower is better
-//   3. Interested % of replies      "12% of replies interested (target 15%)"            interested ÷ replies
+// Interested % of replies is no longer SHOWN in results (cards, takes, plan text); it is still worked out for the
+// top-up rule's decision (ofRepliesText, readInterest).
 // Meetings or replies that cannot be read are "UNKNOWN", never 0. The move logic (campaignPlan.rate,
 // recommendMove, the HQ "low interest" limits) still compares interested ÷ sent: emails per interested is
 // just its inverse, so the thresholds and the moves do not change; only the wording does. Pure.
@@ -100,9 +101,13 @@ export function ofRepliesText(p: Pick<PerfPool, 'replies' | 'repliesInterested'>
   return highReplyText(p, agency) || `${Math.round((p.repliesInterested / p.replies) * 100)}% of replies interested (${target})`;
 }
 
-/** The three lines, in Alex's order. Pure. */
-export function perfLines(p: PerfPool, agency?: AgencyPerf): [string, string, string] {
-  return [perInterestedText(p, agency), perMeetingText(p, agency), ofRepliesText(p, agency)];
+/**
+ * The results, dead simple (Alex 2026-12-02, replaces the three numbers of 2026-11-30): ONLY emails per interested reply
+ * and emails per meeting booked, e.g. "1 interested per 250 emails · 1 meeting per 1,000 emails". No percentage (no
+ * interested % of replies) is shown in results; ofRepliesText / readInterest stay for the top-up rule's decision only. Pure.
+ */
+export function perfLines(p: PerfPool, agency?: AgencyPerf): [string, string] {
+  return [perInterestedText(p, agency), perMeetingText(p, agency)];
 }
 
 /** One campaign's counts for readInterest. replies null / undefined = could not be read. */
@@ -161,6 +166,19 @@ export function cleanOldRates(t: string): string {
 
 /** Emails per interested from an old "% per email" rate ("0.17" → 588); undefined when not a rate. */
 const perFromPct = (pct: string) => { const x = Number(String(pct).replace(/,/g, '')); return x > 0 && x < 100 ? Math.max(1, Math.round(100 / x)) : undefined; };
+/** A bare rate after a verb: "current 0.10%", "hit 0.28% on 719", "ran 0.2% interested" (2026-12-02). */
+const BARE_RATE = /\b(current(?:ly)?|hit|hits|ran|runs|did|got|gets|was|is|at|beat|beats|vs\.?|versus|from|to|around|about|only|averag(?:e|ed|es|ing))\s+(?:~\s*)?([\d]*\.?\d+)\s*%(\s+interested(?:\s+rate)?)?(\s+on\s+([\d,]*\d)(?:\s+(?:emails?|sent|sends?))?)?(?![\w%])/gi;
+/** The old third results number as a list item ("; 12% of replies interested (target 15%)", "; Reply rate 8% (high), so 10% of
+ *  replies interested is 1 interested per 125 emails (agency: 1 per 100)", "; interested % of replies: UNKNOWN (target 15%)"). */
+const OLD_THIRD_NUMBER = /\s*[;·]\s*(?:(?:Reply rate [\d.]+% \(high\), so )?\d+(?:\.\d+)?% of replies interested(?: \(target \d+%\)| is (?:still )?(?:1 interested per [\d,]+ emails|no interested reply in [\d,]+ emails)(?: \((?:agency|benchmark): 1 per [\d,]+\))?)?|interested % of replies: UNKNOWN \([^()]*\)|no replies yet \(target \d+% of replies interested\))/g;
+/** "34% of replies interested", "34% of replies were interested (12 of 35)", "34% interested of replies" (+ an optional "(target 15%)"). */
+const OF_REPLIES = /(\b(?:hit|hits|got|had|ran|with|at)\s+)?(\d+(?:\.\d+)?)\s*%\s+(?:of\s+(?:the\s+|all\s+)?(?:unique\s+)?replies\s+(?:were\s+|was\s+)?interested|interested\s+(?:of|from)\s+(?:the\s+)?replies)(?:\s*\((\d[\d,]*)\s+of\s+([\d,]+)\))?(?:\s*\(target\s+\d+%\))?/gi;
+/** "interested rate of 34% of replies", "interested % of replies: 12%". */
+const INTERESTED_PCT_OF_REPLIES = /(\b(?:hit|hits|got|had|ran|with)\s+)?(?:an?\s+)?interested\s+(?:rate\s+)?(?:%\s+)?(?:of\s+replies\s*:?\s*\d+(?:\.\d+)?\s*%|(?:of|at|was|is)\s+\d+(?:\.\d+)?\s*%\s+of\s+replies)(?:\s*\(target\s+\d+%\))?/gi;
+/** What follows a rate that is not emails → interested (a reply, bounce, open… rate or a share of replies). */
+const NOT_INTERESTED_AFTER = /^\s*(?:of\s+(?:the\s+|all\s+)?(?:repl|respon|compan|lead|contact|list)|(?:reply|replies|response|bounce|bounced|open|click|positive|unsub|spam|complain|placement|deliver|growth|margin|conversion|ctr|share)\b)/i;
+/** The same clause before it names another kind of rate. */
+const NOT_INTERESTED_BEFORE = /\b(?:repl\w*|respon\w*|bounc\w*|open\w*|click\w*|unsub\w*|spam|complain\w*|placement|deliverab\w*|positive|growth|grew|revenue|margin|conversion|ctr|share|tax|fee|discount|interest rate|of replies)\b/i;
 const OLD_PER_EMAIL = /([\d]*\.?\d+)\s*%\s*(?:interested\s+)?(?:rate\s+)?per\s+(?:emails?|sends?)(?:\s+sent)?(?![\w-])/gi;
 /**
  * Rewrites the old "x.xx% per email" / "x% interested per email" / "N interested per 1,000 sent" wording in text Claude
@@ -190,6 +208,34 @@ export function rewriteOldRates(t: string): string {
     (m, x: string, mid: string, int: string, sent: string, at: number, all: string) => { if (/(?:repl|bounce|open)\w*\s*(?:rate)?\s*(?:of|at|was|is)?\s*:?\s*$/i.test(all.slice(Math.max(0, at - 24), at))) return m; const v = Number(x); const n = Number(sent.replace(/,/g, '')) / Number(int.replace(/,/g, '')); return v < 2 && Number.isFinite(n) && n > 0 ? `1 interested per ${fmt(Math.max(1, n))} emails${mid.replace(/^\s+interested/i, '')} (${int} of ${sent})` : m; });
   // "the 0.17% agency average", "vs 0.17% average", "above the 0.17% agency average".
   s = s.replace(/([\d]*\.?\d+)\s*%\s+(agency\s+)?average\b/gi, (m, x: string) => { const v = Number(x); const per = perFromPct(x); return per && v < 2 ? `agency average of 1 interested per ${fmt(per)} emails` : m; });
+  // 2026-12-02 (Alex: "This should beat Human's current 0.10%…", "the generic version hit 0.28% on 719 before bounce"):
+  // a bare per-email rate under 2% after a verb ("current", "hit", "ran", "at"…) becomes emails per interested; with
+  // "on <sent>" the interested count is worked out when it gives back the same rate ("2 of 719"), else 100 ÷ rate.
+  s = s.replace(BARE_RATE, (m, cue: string, x: string, _int: string | undefined, onPart: string | undefined, sent: string | undefined, at: number, all: string) => {
+    const v = Number(x);
+    if (!(v > 0 && v < 2)) return m;
+    if (NOT_INTERESTED_AFTER.test(all.slice(at + m.length, at + m.length + 30))) return m;
+    const clause = all.slice(Math.max(0, at - 60), at).split(/[.;:!?\n(]/).at(-1) ?? '';
+    if (NOT_INTERESTED_BEFORE.test(clause)) return m;
+    const verb = /^hits?$/i.test(cue) ? 'got' : cue;
+    const n = sent ? Number(sent.replace(/,/g, '')) : 0;
+    if (n > 0) {
+      const got = Math.round((v * n) / 100);
+      const decimals = (x.split('.')[1] ?? '').length;
+      if (got >= 1 && Math.abs((got / n) * 100 - v) <= 0.5 * 10 ** -decimals + 1e-9) return `${verb} 1 interested per ${fmt(100 / v)} emails (${got} of ${sent})`;
+      return `${verb} 1 interested per ~${fmt(100 / v)} emails${onPart ?? ''}`;
+    }
+    return `${verb} 1 interested per ${fmt(100 / v)} emails`;
+  });
+  // Results are two numbers only (Alex 2026-12-02): an interested % of replies is not shown. "hit 34% of replies
+  // interested (12 of 35)" → "got 12 of 35 replies interested"; with no counts the % is dropped: "got interested replies".
+  // The old third number in a stored list ("…; 12% of replies interested (target 15%)") goes as a whole item.
+  s = s.replace(OLD_THIRD_NUMBER, '');
+  s = s.replace(OF_REPLIES, (_m, verb: string | undefined, _x: string, int: string | undefined, of: string | undefined) => {
+    const v = verb ? `${/^hits?$/i.test(verb.trim()) ? 'got' : verb.trim()} ` : '';
+    return int && of ? `${v}${int} of ${of} replies interested` : `${v}interested replies`;
+  });
+  s = s.replace(INTERESTED_PCT_OF_REPLIES, (_m, verb: string | undefined) => `${verb ? `${verb.trim()} ` : ''}interested replies`);
   if (s === before) return s;
   // The agency average written as a per-email percentage in the same text: "agency average of 0.17%", "agency 0.17%".
   s = s.replace(/(agency(?:'s)?(?:\s+average)?(?:\s+rate)?(?:\s+(?:of|at|is|was))?\s*:?\s*)([\d]*\.?\d+)\s*%(?!\s*(?:of\s+replies|reply|repl))/gi,

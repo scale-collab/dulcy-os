@@ -47,14 +47,16 @@ import { STAGES } from '../stages/index.js';
 import { CC, copyBlocks, copyNote, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
 import { AP, approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ, spintaxPress } from '../campaign/approvedPrepare.js';
 import { DULCY_WS, reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
-import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung, planAudienceText, startLadder, twoWeekLeads, yieldTable, TEST_APPROVED_COMPANIES, sendingWhy, type LadderState, type SendCapacity, type YieldEstimate } from '../leadlist/ladder.js';
+import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung, planAudienceText, startLadder, twoWeekLeads, yieldTable, TEST_APPROVED_COMPANIES, TWO_WEEK_DAYS, sendingWhy, type LadderState, type SendCapacity, type YieldEstimate } from '../leadlist/ladder.js';
 import { mergeSignals, signalsFromText, signalsLine, type SignalResult, type SignalSpec } from '../leadlist/signals.js';
+import { planRequirements, requirementResults, requirementsLine, toCheck, type Requirement, type RequirementResult } from '../leadlist/requirements.js';
+import { checkCounts, requirementNotes } from '../leadlist/requirementStore.js';
 import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
 import { onboardingIsOn } from '../instant/jobs.js';
-import { agencyPerf, dropOldRate, perfLines, perfText, pool, cleanOldRates, HIGH_REPLY_RATE } from '../campaign/perfText.js';
+import { agencyPerf, dropOldRate, perfLines, perfText, pool, cleanOldRates } from '../campaign/perfText.js';
 import { alexVoice } from './alexVoice.js';
 import { BUSINESS_PHONE_PROMPT, phonesKind, wantsBusiness, wantsMobile, type PhonesKind } from '../leadlist/phones.js';
 /** Lead List "Custom Variables Requested" (plain-English enrichment request). */
@@ -119,6 +121,11 @@ export const Plan = z.object({
   inboxes_for_campaign: z.number().int().optional().describe('How many of the client\'s healthy inboxes THIS campaign gets (Alex 2026-12-02), decided like a person would: the client\'s inboxes, its running and planned campaigns, which is the main offer / biggest industry. The list goal = this x daily sends x 10 business days ÷ steps. 0 = no view (the engine splits evenly).'),
   inboxes_why: z.string().optional().describe('ONE line: why this many inboxes, e.g. "most of the 218 stay on the marketing-agency campaigns; this manufacturers test gets 75".'),
   questions_for_alex: z.array(z.string()).describe('Only what blocks the plan. Name exactly what is missing and where you looked (e.g. "A result for manufacturers: none in the client file or the offer on the client record"); never a vague "it is not in the client file"'),
+  requirements: z.array(z.object({
+    text: z.string().describe('One requirement as Alex wrote it, e.g. "Shopify store", "1,000+ reviews", "active Meta ads"'),
+    hard: z.boolean().describe('true ONLY when the brief names it as what the company must be or must have (e.g. "Shopify brands" = Shopify is hard). Ad pixels / active ads and review counts are soft (checked and preferred, never a cut by themselves) unless Alex says "must" or "only"'),
+    filterable: z.boolean().describe('true when DiscoLike can filter it by technology (Shopify, Meta/Facebook pixel, Google Ads tag, TikTok pixel); false for review counts and anything else'),
+  })).optional().describe('Requirements are filters (Alex 2026-12-02): ONLY what Alex\'s brief or changes name as a requirement beyond the usual industry, country, size and revenue targeting (a platform, an ad pixel / active ads, a review count…). A word that is only mentioned, an example or an exclusion ("not Shopify", "e.g. Shopify") is NOT a requirement. Keep it short: every extra requirement shrinks the list. Empty when there is none.'),
   exclude_mail_systems: z.array(z.enum(SEG_PROVIDERS)).optional().describe('Only when Alex\'s brief or changes ask to leave out leads on some mail systems (e.g. "exclude custom mail servers" → ["Custom Mail Server"]; "no Mimecast" → ["Mimecast"]); the Lead List gets SEG Rule = Exclude Selected with these SEG Providers. Otherwise leave it empty.'),
   // Approval 1 (Alex 2026-11-30, round 3: "what did we learn" instead of the wordy "where we're going").
   // The campaign thesis (Alex 2026-11-30: "your plan tells me nothing"): a short go-to-market case, plain words.
@@ -128,7 +135,7 @@ export const Plan = z.object({
   who_plain: z.string().optional().describe('ICP, precisely, in plain words: the buyer and why (e.g. "founders of small DTC skincare brands who already run paid ads"), the buying group, the decision maker and the likely blocker. NOT a filter dump (no employee or revenue ranges).'),
   opportunity: z.string().optional().describe('Market opportunity, 1-2 sentences: the problem they have, the trend or timing, and why it is worth pursuing now.'),
   offer_why: z.string().optional().describe('Positioning and packaging, 1-2 sentences: precisely what they get, and why it is relevant, different and credible for this buyer, with the proof as one clause (e.g. "...; we did this for My Singing Monsters: 2.39M views").'),
-  success: z.string().optional().describe('The measurement plan: leading indicators (reply rate, 1 interested per N emails) and the lagging one (meetings), with the expected numbers and the reason, from the real past results or comparable campaigns given. Never invented: when there is no history, the agency average and that ~1,000 emails will tell.'),
+  success: z.string().optional().describe('The measurement plan: leading indicator (1 interested per N emails) and the lagging one (1 meeting per N emails), with the expected numbers (never a percentage) and the reason, from the real past results or comparable campaigns given. Never invented: when there is no history, the agency average and that ~1,000 emails will tell.'),
   tests: z.array(z.object({ what: z.string().describe('offer / pain / job titles / segment'), a: z.string(), b: z.string().optional() })).optional().describe('What we\'ll test: 2-10 REAL tests (the offer, the pain, the job titles, the segment), e.g. {what: "pain", a: "not showing up in AI search (AEO/GEO)", b: "not in the top Google spot"}. Never trivial tests (CTA wording, send times). Empty only for a revival campaign to old interested leads (say so in thesis_why).'),
   comparables: z.array(z.object({ campaign: z.string(), why: z.string().describe('industry + offer + buyer type in common'), match: z.enum(['strong', 'weak']) })).optional().describe('The past campaigns you learned from (this client\'s and SIMILAR clients\'), apples to apples: same or close industry, offer and buyer type. A weak match (e.g. med spa → roofers: both local businesses) says so; a non-comparable one (e.g. vocational schools → rehabs) is never used.'),
   thin: z.string().optional().describe('ONE line on what data was thin (e.g. "no replies yet for this client; learned from Juice Digital only"). Empty when nothing was.'),
@@ -146,7 +153,7 @@ export const Plan = z.object({
  * What Atlas asks Claude for: the same fields, all REQUIRED (empty allowed), except the mail-system exclusion.
  * Claude's API refuses a structured form with many optional fields ("Schema is too complex", 2026-12-01 ET 11-30
  * night, plans 17+ failed). Saved plans keep the optional shape (Plan), so older plans still read. */
-export const PlanAsk = Plan.required({ offer: true, goal_why: true, inboxes_for_campaign: true, inboxes_why: true, learned: true, move_why: true, thesis_why: true, who_plain: true, opportunity: true, offer_why: true, success: true, tests: true, comparables: true, thin: true, timing: true, take: true });
+export const PlanAsk = Plan.required({ requirements: true, offer: true, goal_why: true, inboxes_for_campaign: true, inboxes_why: true, learned: true, move_why: true, thesis_why: true, who_plain: true, opportunity: true, offer_why: true, success: true, tests: true, comparables: true, thin: true, timing: true, take: true });
 export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null };
 
 export function thesisText(p: PlanT): string {
@@ -164,10 +171,11 @@ export function thesisText(p: PlanT): string {
  * over these notes when they differ.
  */
 /**
- * Alex 2026-12-02 (RULES.md "Campaign results"): interested % of replies is not overweighted when the reply rate is high.
- * In the planner's and the take's prompts.
+ * Alex 2026-12-02 (RULES.md "Campaign results"): results are two numbers only, emails per interested reply and emails per
+ * meeting booked; no percentage in results. A high reply rate never makes a campaign look weak. In the planner's and
+ * the take's prompts.
  */
-export const HIGH_REPLY_NOTE = `Judge a campaign FIRST by emails per interested reply and emails per meeting booked; read interested % of replies only next to the reply rate (Alex 2026-12-02). Cold email averages ~2% reply, Dulcy usually 4-6%. When the reply rate is above ${Math.round(HIGH_REPLY_RATE * 100)}% (e.g. 9-10%), a low interested % of replies (e.g. 9%) only means more people replied: never call that campaign weak, a bust or "below the 15% line" on interested % alone; say the reply rate is high and lead with emails per interested, e.g. "Reply rate 9.5% (high), so 9% of replies interested is still 1 interested per 380 emails (agency: 1 per 588)".`;
+export const HIGH_REPLY_NOTE = `Results are TWO numbers only (Alex 2026-12-02, dead simple): emails per interested reply and emails per meeting booked, e.g. "1 interested per 250 emails · 1 meeting per 1,000 emails" (with the agency's next to them when given). No percentages anywhere in results: no "% interested per email", no "interested % of replies", no reply-rate percentages as results. Judge a campaign by those two numbers; never call it weak, a bust or "below the 15% line" because of a share of replies (with a high reply rate that share only looks low because more people replied).`;
 export const INDUSTRY_NOTES = `List goal, Alex's rules (corrected 2026-11-30): NO fixed number.
 - The engine aims for 2 weeks of THIS campaign's sending: inboxes_for_campaign x daily sends x 10 business days (14 only when it sends on weekends) / sequence steps. YOU decide inboxes_for_campaign (with inboxes_why), like a person would, from the client's healthy inboxes and its running / planned campaigns (given below): the main offer or biggest industry keeps most inboxes, a test or secondary campaign gets a smaller share, never all of them. How Alex thinks (examples, not fixed numbers): Twenty West: most inboxes to home services, the bigger industry; Dulcy: most (2/3+) to marketing agencies and service businesses, a test like B2B Manufacturers 50-100 (never above 100); Scroll Stop: senders are per industry, about 20 each; The Marketing Cartel: 3 similar campaigns = an even split. 0 = no view (even split). Two weeks is the ideal, never a minimum: a good small market that lasts less is fine.
 - When the market is smaller, the goal is what the market has. Industry guide when the TAM is not known: vocational schools 2-3K; med spas 3-5K; home services broad up to ~80K; roofers / HVAC ~20K each; agencies ~30K. Set lead_goal (with goal_why) only when the market is small: the industry guide, the list history below or a very targeted list (past interested leads, a narrow niche). Otherwise 0.
@@ -181,7 +189,9 @@ Follow Alex's rules exactly (next-campaign rules and campaign SOP below; RULES.m
 - Build on what replied: lookalikes of interested companies, the language prospects used, objections answered earlier.
 - Never invent client results, proof, prices or promises; never reuse another client's facts. Unknown = UNKNOWN.
 - If Alex's brief or changes say to exclude a mail system (e.g. "exclude custom mail servers", "no Mimecast"), list it in exclude_mail_systems; never on your own guess.
-- Results in why_move (Alex 2026-11-30): use emails per interested reply ("1 interested per 526 emails, agency 1 per 588"), emails per meeting booked, and interested % of replies (target 15%), as given below. Never write a "% interested per email" rate.
+- Requirements are filters (Alex 2026-12-02): list in requirements ONLY what Alex's brief or changes name as a requirement beyond industry / country / size / revenue (e.g. "US Shopify DTC Brands, 1,000+ Reviews, Active Meta Ads" → Shopify store (hard, filterable), active Meta ads (soft, filterable), 1,000+ reviews (soft, not filterable)). A word that is only mentioned, an example or an exclusion is not a requirement. Keep a balance: every extra requirement shrinks the list, so only what the brief names as what the company IS is hard; ad activity and review counts are soft (preferred, not cut) unless Alex says "must" or "only".
+- Size (Alex 2026-12-02): never add an employee range (in targeting, icp or the campaign name) unless Alex's brief, his changes or the client explicitly ask for one; a revenue floor alone is enough (a $10M+ company often has more than 200 people). Write revenue as "$10M+ revenue" (or "$5M-$30M revenue"); DiscoLike filters revenue in buckets (<$1M, $1-10M, $10-100M, $100M-1B, $1B+), so a $15M floor is searched from $10M and the company review enforces the rest.
+- Results in why_move, learned, success and take (Alex 2026-12-02): only emails per interested reply ("1 interested per 526 emails, agency 1 per 588") and emails per meeting booked, as given below. Never a percentage for results.
 - ${HIGH_REPLY_NOTE}
 - Proof: search the client file, the portal documents, the client's own website text and past approved copy (all given below) before saying none; quote the exact result line and its source. A question for Alex names exactly what is missing and where you looked; never a vague "it is not in the client file".
 - Offer: Alex's brief, else the client's offer fields, else the last approved campaign's offer (given below). Never "not written".
@@ -211,7 +221,7 @@ export const LIST_ONLY_MAX = 1_000;
 /** The end state of a list-only plan: the list is verified and ready (no copy, no campaign, nothing sent). */
 export const LIST_READY = 'list_ready';
 /** The states a list-only plan goes through, in order (no approval card: Alex's chat ✅ on the size is the approval). */
-export const LIST_ONLY_STATES = ['planning', 'filters', 'tam', 'sample', 'expand', 'contacts', 'verify', 'enrich_run', 'phones', LIST_READY] as const;
+export const LIST_ONLY_STATES = ['planning', 'filters', 'tam', 'sample', 'expand', 'requirements', 'contacts', 'verify', 'enrich_run', 'phones', LIST_READY] as const;
 // Phone numbers (Alex 2026-12-02), only when the list card asked for them: 'enrich_run' = business numbers (the lead
 // list's Run Enrichment step with BUSINESS_PHONE_PROMPT: DiscoGen reads each company's website), then 'phones' = mobile
 // numbers (the lead list's Get Phone Numbers step: LeadMagic Mobile Finder). Prepaid credits, no second card.
@@ -245,7 +255,7 @@ export function alexInput(row: Pick<PlanRow, 'brief' | 'plan_feedback' | 'plan' 
 }
 const OPEN = ['planning', 'filters', 'tam', 'sample', 'approval1'];
 /** Every state the pipeline still moves on. Ends: client_approved (build + launch next), rejected, copy_rejected, stuck. */
-export const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
+export const ACTIVE = ['planning', 'filters', 'tam', 'sample', 'approval1', 'expand', 'requirements', 'approval_ladder', 'contacts_sample', 'approval_contacts', 'contacts', 'verify', 'enrich', 'enrich_prompt', 'enrich_run', 'qa', 'phones', 'approval2', 'approval2_wait', 'client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching'];
 const WAITING: Record<string, true> = { approval1: true, approval_contacts: true, approval_ladder: true, approval2: true, prospect_email: true };
 /** The Lead List job each state waits for. */
 const STEPS: Record<string, { after: string }> = {
@@ -555,6 +565,8 @@ export function shownPlan(p: PlanT): PlanT {
   for (const k of ['learned', 'why_market'] as const) if (Array.isArray(out[k])) out[k] = (out[k] as unknown[]).map(t);
   if (Array.isArray(p.angles)) out.angles = p.angles.map((a) => ({ ...a, hypothesis: String(t(a?.hypothesis ?? '')) }));
   if (Array.isArray(p.comparables)) out.comparables = p.comparables.map((c) => ({ ...c, why: String(t(c?.why ?? '')) }));
+  // Results are two numbers only (Alex 2026-12-02): an older plan's third number (interested % of replies) is not shown.
+  if (Array.isArray(p.numbers)) out.numbers = p.numbers.filter((n) => !/of replies|^Reply rate/i.test(String(n)));
   return out as PlanT;
 }
 /** The first sentence of the move's why, without its long brackets (the learned bullets carry the numbers). Pure. */
@@ -605,7 +617,9 @@ export function proofLine(p: PlanT, found?: Found | null, looked?: string[]): st
 }
 
 /** What a card found for the offer, the proof and the signals (agents/planFacts.ts; empty = not searched). */
-export interface CardFound { offer?: Found | null; proof?: Found | null; proofLooked?: string[]; signals?: SignalResult[] | null }
+export interface CardFound { offer?: Found | null; proof?: Found | null; proofLooked?: string[]; signals?: SignalResult[] | null;
+  /** The plan's requirements as the card shows them (Alex 2026-12-02: only real requirements). */
+  requirements?: RequirementResult[] | null }
 
 // ---------- The tight plan (Alex 2026-11-30, live review: "it's not bad, just tighten it up") ----------
 /** At most `n` words (numbers kept whole), "…" when cut. Pure. */
@@ -661,8 +675,8 @@ export interface PlanFacts extends CardFound {
   goal?: { type: 'max' | 'test'; leads: number | null; why?: string } | null;
   /** Atlas's take (the model's, else takeFallback). */
   take?: string;
-  /** A "Signals checked: …" line already worked out (a stored card read back). */
-  signalsText?: string;
+  /** A "Requirements: …" line already worked out. */
+  requirementsText?: string;
 }
 /** One thesis section: a label and 1-3 short lines (the first may be a sentence; more are bullets). */
 export interface ThesisSection { label: string; text: string; more?: string[] }
@@ -740,7 +754,7 @@ export function planFull(p: PlanT, o: PlanFacts = {}): string[] {
     ...(p.numbers?.length ? [`Client results: ${p.numbers.join(' · ')}`] : []),
     `ICP (the filters): ${p.icp}`, `Who to contact: ${p.persona}`, marketLine(o.tam),
     offerLine(p, o.offer), proofLine(p, o.proof, o.proofLooked),
-    o.signalsText ?? signalsLine(o.signals),
+    o.requirementsText ?? requirementsLine(o.requirements),
     ...p.angles.slice(0, 2).map((a, i) => `Angle ${String.fromCharCode(65 + i)}: ${a.name} (tests ${a.tests}): ${a.hypothesis}`),
     c ? `2 weeks of this campaign's sending: ${sendingWhy(c)} = ${n0(twoWeekLeads(c) ?? 0)} leads (the ideal, not a minimum); the client has ${c.inboxes} inboxes, ${c.campaigns} campaign${c.campaigns === 1 ? '' : 's'} sending with this one` : '',
   ].filter(Boolean);
@@ -756,7 +770,7 @@ export function approvalText(p: PlanT, sample: { good: number; bad: number; fitR
   // Yield math (Alex 2026-11-30): the first pull is goal ÷ expected yield × 1.2, never fixed rungs or goal ÷ 4.
   const first = startLadder(goal, sample.tam ?? null, est);
   const climb = `Companies: ${(first.note ?? "").replace(/^Plan: /, '')}. Yield: ${est.why}. Then the real yield is measured and only the shortfall is pulled, in one go${goal.type === 'max' ? ' (stops when the market is used up)' : goal.proven ? ' (stops at the goal or when the market is used up)' : `; past ${TEST_APPROVED_COMPANIES.toLocaleString('en-US')} companies only with your OK`}.`;
-  const facts: PlanFacts = { client: alex.client, tam: sample.tam ?? null, offer: alex.offer, proof: alex.proof, proofLooked: alex.proofLooked, signals: alex.signals, goal };
+  const facts: PlanFacts = { client: alex.client, tam: sample.tam ?? null, offer: alex.offer, proof: alex.proof, proofLooked: alex.proofLooked, requirements: alex.requirements, goal };
   const fit = pctNum(sample.fitRate ?? '');
   // The Lead List's fit rate is an Airtable percent (a fraction, 0.81) or text ("81%"): shown as a percent either way.
   const sampleLine = `${sample.good} fit, ${sample.bad} not (${fit !== undefined ? `${fit}%, ${score(fit, NORMS.companyUsable)}` : 'fit rate UNKNOWN'})${sample.sheet ? ` · Sheet: ${sample.sheet}` : ''}`;
@@ -902,11 +916,21 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       if (r.copy_state === 'ready') { if (!ctx.dryRun) await postApproval2(ctx, at, r); say('rewritten copy → approval 2 posted'); }
       continue;
     }
-    const ll = await at.get(LEAD_LISTS, r.lead_list_rec, [F.engineStatus, F.engineAction, F.engineJobId, F.expansionTarget, F.tamCheck, F.sourceCount, F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.contactGood, F.contactBad, F.contactFitRate, F.contactSummary, F.leads, F.finalDirect, F.finalGeneric, F.verifyGood, F.verifyRisky, F.verifyBad, F.engineMessage, F.useLeadMagic, F.contactFiltersJson, LL.qa]);
+    const ll = await at.get(LEAD_LISTS, r.lead_list_rec, [F.engineStatus, F.engineAction, F.engineJobId, F.expansionTarget, F.tamCheck, F.sourceCount, F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.contactGood, F.contactBad, F.contactFitRate, F.contactSummary, F.leads, F.finalDirect, F.finalGeneric, F.verifyGood, F.verifyRisky, F.verifyBad, F.engineMessage, F.useLeadMagic, F.contactFiltersJson, F.filtersJson, LL.qa]);
     if (!ll) continue;
     const st = val(ll.fields[F.engineStatus]); const pending = !!val(ll.fields[F.engineAction]);
     if (pending || !['Done', 'Failed', 'Needs Review'].includes(st)) continue;
     if (r.state === 'tam') { await advanceTam(ctx, at, r, setState, say); continue; }
+    if (r.state === 'requirements') {
+      if (!await requirementsEnded(ctx, r, say)) continue;
+      const press = async (action: string, extra: Record<string, unknown> = {}) => {
+        if (ctx.dryRun) return;
+        await at.update(LEAD_LISTS, r.lead_list_rec!, { ...extra, [F.engineAction]: action });
+        await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `${action}: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+          detail: `Plan ${r.id}, requirements checked. Atlas pressed ${action}; Scout's list stage runs it (the bridge starts it).`, jobKind: null, key: `plan:${r.id}:requirements:${action}:${ctx.job.id}` });
+      };
+      await afterExpand(r, press, setState, say); continue;
+    }
     const jobKind = (await ctx.db.query('SELECT kind FROM jobs WHERE id = $1', [Number(String(val(ll.fields[F.engineJobId])).split(',')[0]) || 0])).rows[0]?.kind as string | undefined;
     const step = STEPS[r.state];
     if (!step) continue;
@@ -951,11 +975,10 @@ export const campaignPipelineStage: Stage = async (ctx) => {
         say('sample done → approval 1 posted'); break;
       }
       case 'expand': {
-        // List only: every contact for the capped companies at once (no contact sample card, no ladder).
-        if (r.list_only) { await press('Find Contacts', { [F.contactApproved]: true }); await setState('contacts'); say('list only: companies done → all contacts'); break; }
-        // A later rung of the ladder: the contact sample is already approved, so Find Contacts searches only the new companies.
-        if (r.ladder?.rungs.length) { await press('Find Contacts'); await setState('contacts'); say(`companies expanded to ${(r.ladder.target).toLocaleString('en-US')} → contacts for the new companies`); break; }
-        await press('Find Contacts'); await setState('contacts_sample'); say('companies expanded → contact sample'); break;
+        // Requirements the filters can't hold (Alex 2026-12-02) are checked per company BEFORE contacts.
+        const expandJob = Number(String(val(ll.fields[F.engineJobId])).split(',')[0]) || 0;
+        if (await queueRequirements(ctx, r, savedFilters(ll.fields[F.filtersJson]), expandJob)) { await setState('requirements'); say('companies expanded → requirements checked per company before contacts'); break; }
+        await afterExpand(r, press, setState, say); break;
       }
       case 'contacts_sample': {
         const rate = pctNum(val(ll.fields[F.contactFitRate]));
@@ -1114,6 +1137,45 @@ async function listReady(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanR
   say(`list only: verified → ready (${num(fields[F.leads])} verified emails${phones.length ? `; ${phones.map((l) => l.split(' (')[0]).join('; ')}` : ''}); Ada told Alex`);
 }
 
+// ---------- Requirements checked per company before contacts (Alex, 2026-12-02) ----------
+type Press = (action: string, extra?: Record<string, unknown>) => Promise<void>;
+/** After the companies (and their requirement check): the contact step, as before. */
+async function afterExpand(r: PlanRowX, press: Press, setState: (s: string) => Promise<void>, say: (s: string) => void) {
+  // List only: every contact for the capped companies at once (no contact sample card, no ladder).
+  if (r.list_only) { await press('Find Contacts', { [F.contactApproved]: true }); await setState('contacts'); say('list only: companies done → all contacts'); return; }
+  // A later rung of the ladder: the contact sample is already approved, so Find Contacts searches only the new companies.
+  if (r.ladder?.rungs.length) { await press('Find Contacts'); await setState('contacts'); say(`companies expanded to ${(r.ladder.target).toLocaleString('en-US')} → contacts for the new companies`); return; }
+  await press('Find Contacts'); await setState('contacts_sample'); say('companies expanded → contact sample');
+}
+const reqRequestId = (planId: number, expandJob: number) => `plan-req:${planId}:${expandJob}`;
+/**
+ * Queue the requirement check (leadlist.requirements, mode pipeline) when the plan has a requirement the saved filters
+ * don't hold (a review count, a softer signal like the Meta pixel). false = nothing to check: contacts go on at once.
+ */
+async function queueRequirements(ctx: Parameters<Stage>[0], r: PlanRowX, filters: Record<string, unknown> | null, expandJob: number): Promise<boolean> {
+  const need = toCheck(planReqs(r), filters);
+  if (!need.length || !r.lead_list_rec) return false;
+  if (ctx.dryRun) return true;
+  const kind = 'leadlist.requirements'; const d = STAGES[kind];
+  const q = await enqueue(ctx.db, { kind, recordId: r.lead_list_rec, input: { planId: r.id, mode: 'pipeline' }, requestId: reqRequestId(r.id, expandJob),
+    dryRun: ctx.cfg.dryRun && !ctx.cfg.liveStages.includes(kind), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
+  await recordHandoff(ctx.db, { from: 'Atlas', to: 'Scout', title: `Check requirements: ${r.plan?.campaign_name ?? `campaign plan ${r.id}`}`,
+    detail: `Plan ${r.id}: companies done. Scout checks ${need.map((x) => x.label).join(', ')} per company (prepaid credits) before contacts.`, jobKind: kind, jobId: q.job.id, dryRun: q.job.dry_run, key: `plan:${r.id}:requirements:${expandJob}` });
+  return true;
+}
+/** State "requirements": true once its check job has ended (done or not: it never blocks contacts; a failure is on the card). */
+async function requirementsEnded(ctx: Parameters<Stage>[0], r: PlanRowX, say: (s: string) => void): Promise<boolean> {
+  const j = (await ctx.db.query(`SELECT id, status, error, result FROM jobs WHERE kind='leadlist.requirements' AND record_id=$1 AND request_id LIKE $2 ORDER BY id DESC LIMIT 1`,
+    [r.lead_list_rec, `plan-req:${r.id}:%`])).rows[0];
+  if (j && !['succeeded', 'failed', 'needs_review'].includes(j.status)) { say('requirements being checked per company'); return false; }
+  if (j && j.status !== 'succeeded' && !ctx.dryRun && r.lead_list_rec) {
+    const { setNote } = await import('../leadlist/requirementStore.js');
+    await setNote(ctx.db, r.lead_list_rec, '_error', `the check ${j.status === 'failed' ? 'failed' : 'needs a look'}: ${String(j.error ?? '').replace(/\s+/g, ' ').slice(0, 160)}`);
+  }
+  say(!j ? 'requirement check not found → contacts' : j.status === 'succeeded' ? `requirements checked (${String(j.result?.message ?? '').split('\n')[0].slice(0, 160)}) → contacts` : `requirement check ${j.status} → contacts anyway (on the card)`);
+  return true;
+}
+
 // ---------- Check TAM between the filters and the sample (Alex, 2026-11-28) ----------
 /** How long the pipeline waits for a Check TAM job before it starts the sample anyway (never blocks). */
 export const TAM_WAIT_MS = 15 * 60_000;
@@ -1179,8 +1241,12 @@ export interface ListFacts {
   tam?: number | null;
   /** The goal the final leads are judged against (ladderGoal: 2 weeks of sending capped by the market, or lead-maxing); absent = the ladder's. */
   goal?: { type: 'max' | 'test'; leads: number | null; why?: string; source?: string } | null;
-  /** What Check TAM and the list's own companies say about the signals the plan names (Scout, round 3). */
+  /** What Check TAM saved about the signals (kept for the requirement results: a technology's share of the market). */
   signals?: SignalResult[] | null;
+  /** The plan's requirements as the card shows them (Alex 2026-12-02): Required (filter) / Checked: X of Y / Can't check. */
+  requirements?: RequirementResult[] | null;
+  /** The list's saved company filters (DiscoLike Company Filters JSON); null = not read. */
+  filters?: Record<string, unknown> | null;
 }
 // ---------- The list funnel with a quality score per line (Alex 2026-11-30 evening: "I want to know the usage
 // percentage… the amount of companies, your total number of contacts, and your finalized leads… If you say you
@@ -1319,14 +1385,14 @@ export function takeInput(p: PlanT, copy: CopyT | null, list?: ListFacts): strin
     `What we learned: ${learnedBullets(p).join(' | ') || 'nothing yet'}`,
     `Who: ${p.icp}. Offer: ${p.offer ?? 'UNKNOWN'}. Proof: ${p.proof}`,
     copy ? `Email 1 angles: ${copy.email1.map((v, i) => `${p.angles?.[i]?.name ?? v.angle} (tests ${p.angles?.[i]?.tests ?? '?'})`).join(' vs ')}` : '',
-    list && s ? `List: ${s.score} against ${s.against === 'market' ? 'what this market gives' : 'its goal'}${checked ? `, ${pctOf(list.good, checked)}% of checked emails verified good` : ''}` : 'List: UNKNOWN',
+    list && s ? `List: ${s.score} against ${s.against === 'market' ? 'what this market gives' : 'its goal'}${checked ? `, ${n0(list.good)} of ${n0(checked)} checked emails verified good` : ''}` : 'List: UNKNOWN',
   ].filter(Boolean).join('\n');
 }
 export const TAKE_SYSTEM = `You are Atlas, Dulcy's head of client success. Write YOUR TAKE on this campaign for Alex: 1-3 short sentences in his voice (direct, simple, no filler).
 Say WHY you think this campaign will work and what success you expect, with the reason, from the real history given (past results, the proof, the audience, the list quality).
 Example: "Mobile apps is where GMG's interest is (6 of 10 interested replies came from apps); this copy keeps the MSM proof Pocket Worlds asked about; I expect ~1 interested per 400 emails, better than the 1 per 601 agency average."
 Never restate the card's counts (emails in the sequence, final leads, verified counts, open questions). Never invent a result or a number that is not given; if there is no history, say the expectation is UNKNOWN until ~1,000 emails are sent.
-Results: emails per interested reply and emails per meeting, never a "% interested per email" rate. ${HIGH_REPLY_NOTE}`;
+${HIGH_REPLY_NOTE}`;
 const TakeOut = z.object({ take: z.string().describe('1-3 sentences') });
 /** The model's take (one small AI call); '' on any failure (the card then uses takeFallback). */
 export async function writeTake(cfg: { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir: string }, p: PlanT, copy: CopyT | null, list?: ListFacts): Promise<string> {
@@ -1362,7 +1428,7 @@ export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string
   return {
     title: `Approve copy + list: ${p.campaign_name}`,
     issue: [atlasTake(p, copy, list, issues, take), list ? (marketLine(list.tam ?? null) || marketLine(list.market?.matching ?? null, 'DiscoLike filter count') || 'Market: UNKNOWN (Check TAM did not count it)') : '',
-      ...funnelLines(list), goalLine(g), list ? shortfallLine(lad, list.leads, list.market, g?.type === 'max' ? null : g?.leads) : '', signalsLine(list?.signals)].filter(Boolean).join('\n'),
+      ...funnelLines(list), goalLine(g), list ? shortfallLine(lad, list.leads, list.market, g?.type === 'max' ? null : g?.leads) : '', requirementsLine(list?.requirements)].filter(Boolean).join('\n'),
     checked: copyBlocks(copy, copy.email1.map((_, i) => p.angles?.[i]?.tests)),
     fix: APPROVAL2_FIX[path],
     details: team.join('\n'),
@@ -1371,20 +1437,49 @@ export function approval2Text(p: PlanT, copy: CopyT, issues: { reviewer?: string
 /** The score ranges, for the team details (so a Good / OK / Low can be checked). */
 export const NORMS_TEXT = `Scores: companies usable Good ${NORMS.companyUsable.good}%+, OK ${NORMS.companyUsable.ok}%+ · contacts usable Good ${NORMS.contactUsable.good}%+, OK ${NORMS.contactUsable.ok}%+ · emails verified good Good ${NORMS.verifyGood.good}%+, OK ${NORMS.verifyGood.ok}-${NORMS.verifyGood.good - 1}% (not a stopper) · final leads Good at ${NORMS.finalLeads.good}%+ of the goal (or of what the market gives, when smaller), OK ${NORMS.finalLeads.ok}%+`;
 /** The Lead List fields the funnel reads (verified against airtable/bridge.ts F, 2026-11-30). */
-export const LIST_FACT_FIELDS = [F.sourceCount, F.companyGood, F.companyFitRate, F.contactGood, F.contactBad, F.contactFitRate, F.verifyGood, F.verifyRisky, F.verifyBad, F.finalDirect, F.finalGeneric, F.leads, F.sheetLink, F.tamCheck];
+export const LIST_FACT_FIELDS = [F.sourceCount, F.companyGood, F.companyFitRate, F.contactGood, F.contactBad, F.contactFitRate, F.verifyGood, F.verifyRisky, F.verifyBad, F.finalDirect, F.finalGeneric, F.leads, F.sheetLink, F.tamCheck, F.filtersJson];
+/** The saved company filters (DiscoLike Company Filters JSON) as an object; null = none or not JSON. Pure. */
+export function savedFilters(raw: unknown): Record<string, unknown> | null {
+  try { const x = JSON.parse(val(raw) || 'null'); return x && typeof x === 'object' && !Array.isArray(x) ? x : null; } catch { return null; }
+}
 /** The lead list facts approval 2 shows, read from the Lead List record. */
 export const listFacts = (f: Record<string, unknown>, ladder: LadderState | null, market: MarketFacts | null = null): ListFacts => ({
   leads: num(f[F.leads]), direct: num(f[F.finalDirect]), generic: num(f[F.finalGeneric]), good: num(f[F.verifyGood]), risky: num(f[F.verifyRisky]), bad: numOrNull(f[F.verifyBad]),
   companies: numOrNull(f[F.sourceCount]), usable: numOrNull(f[F.companyGood]), companyRate: val(f[F.companyFitRate]),
   contactsUsable: numOrNull(f[F.contactGood]), contactsCut: numOrNull(f[F.contactBad]), contactRate: val(f[F.contactFitRate]),
-  sheet: val(f[F.sheetLink]), ladder, market, tam: tamCount(val(f[F.tamCheck])), signals: tamSignals(val(f[F.tamCheck])) });
+  sheet: val(f[F.sheetLink]), ladder, market, tam: tamCount(val(f[F.tamCheck])), signals: tamSignals(val(f[F.tamCheck])), ...(f[F.filtersJson] !== undefined ? { filters: savedFilters(f[F.filtersJson]) } : {}) });
 /** The signal checks Check TAM saved in the TAM Check JSON ([] = none). Pure. */
 export function tamSignals(raw: string): SignalResult[] {
   try { const x = JSON.parse(raw || '{}'); return Array.isArray(x?.signals) ? x.signals.filter((s: SignalResult) => s && typeof s.key === 'string') : []; } catch { return []; }
 }
-/** The signals a plan names (its brief, Alex's changes, the targeting, ICP, name and angles). Pure. */
+/**
+ * The plan's requirements (Alex 2026-12-02, leadlist/requirements.ts): the planner's own list, else the brief / changes /
+ * targeting (never the angles, the name or a word that is only mentioned: Scroll Stop Sports' "Shopify"). Pure.
+ */
+export const planReqs = (r: { brief?: string | null; plan_feedback?: string | null; plan: PlanT | null }): Requirement[] => planRequirements(r);
+/** The technology requirements as Check TAM's signal specs (its free count shows each one's share of the market). Pure. */
 export const planSignals = (r: { brief?: string | null; plan_feedback?: string | null; plan: PlanT | null }): SignalSpec[] =>
-  signalsFromText([r.brief, r.plan_feedback, r.plan?.targeting, r.plan?.icp, r.plan?.campaign_name, ...(r.plan?.angles ?? []).map((a) => `${a.name} ${a.hypothesis}`)].filter(Boolean).join('\n'));
+  planReqs(r).filter((x) => x.kind === 'tech').map((x) => ({ key: x.key, label: x.label, domains: x.domains }));
+/** The last saved filters of a list from the engine's own jobs (Generate Filters / auto-tune results); null = none. */
+export async function jobFilters(db: Db, listRec: string | null): Promise<Record<string, unknown> | null> {
+  if (!listRec) return null;
+  const x = (await db.query(`SELECT result->'filters' AS f FROM jobs WHERE kind IN ('leadlist.filters','leadlist.tune') AND record_id=$1 AND status='succeeded' AND NOT dry_run AND result ? 'filters' ORDER BY id DESC LIMIT 1`, [listRec]).catch(() => ({ rows: [] as any[] }))).rows[0];
+  return x?.f && typeof x.f === 'object' && !Array.isArray(x.f) ? x.f : null;
+}
+/**
+ * The card's requirement lines for a plan: "Required (filter)" / "Checked: X of Y companies match" / soft "Preferred · X
+ * of Y have it" / "Can't check: why"; null when the plan names none. `filters` = the list's saved filters (undefined =
+ * read from the engine's jobs). Never throws (a card is never blocked by it).
+ */
+export async function cardRequirements(db: Db, r: { brief?: string | null; plan_feedback?: string | null; plan: PlanT | null; lead_list_rec: string | null }, stage: 1 | 2, o: { filters?: Record<string, unknown> | null; tam?: SignalResult[] | null } = {}): Promise<RequirementResult[] | null> {
+  const reqs = planReqs(r);
+  if (!reqs.length) return null;
+  try {
+    const filters = o.filters !== undefined && o.filters !== null ? o.filters : await jobFilters(db, r.lead_list_rec);
+    const [checks, notes] = await Promise.all([checkCounts(db, r.lead_list_rec), requirementNotes(db, r.lead_list_rec)]);
+    return requirementResults(reqs, { filters, checks, tam: o.tam, stage, checkError: notes._error || null });
+  } catch { return requirementResults(reqs, { stage }); }
+}
 /** The last real Expand Companies result of a list: is the market used up (filter search too), pulled, matching. */
 export async function marketFacts(db: Db, listRec: string | null): Promise<MarketFacts | null> {
   if (!listRec) return null;
@@ -1392,11 +1487,6 @@ export async function marketFacts(db: Db, listRec: string | null): Promise<Marke
     FROM jobs WHERE kind='leadlist.expand' AND record_id=$1 AND status='succeeded' AND NOT dry_run ORDER BY id DESC LIMIT 1`, [listRec])).rows[0];
   if (!x) return null;
   return { exhausted: x.market === 'true' ? true : x.market === 'false' ? false : null, pulled: Number(x.pulled) || null, matching: Number(x.matching) || null };
-}
-/** The list's own usable companies' stored DiscoLike data (for the signal check), at most 2,000. */
-async function listCompanyData(db: Db, listRec: string | null): Promise<Record<string, unknown>[]> {
-  if (!listRec) return [];
-  return (await db.query(`SELECT data FROM lead_companies WHERE list_id=$1 AND tier <> 'Cut' ORDER BY seq LIMIT 2000`, [listRec])).rows.map((x) => x.data ?? {});
 }
 /** Is the plan's client lead-maxing (the plan's own flag, or LEAD_MAX_CLIENTS now)? */
 export const planLeadMax = (cfg: { leadMaxClients?: string[] }, r: Pick<PlanRow, 'client' | 'ws_rec' | 'plan'>) => r.plan?.lead_max === true || leadMaxClient(cfg.leadMaxClients, r.client, r.ws_rec);
@@ -1409,14 +1499,14 @@ export type CardCfg = { listYieldEstimates?: Record<string, number> | null; lead
  * and what cards-refresh writes back. Details end with the record ids. `o.site` = false: do not read the client's website.
  */
 export async function approval1Card(db: Db, at: Pick<AirtableClient, 'get' | 'list'>, cfg: CardCfg, r: PlanRow, fields?: Record<string, unknown>, o: { site?: boolean; fetchImpl?: typeof fetch } = {}): Promise<CardText> {
-  const f = fields ?? (r.lead_list_rec ? (await at.get(LEAD_LISTS, r.lead_list_rec, [F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.tamCheck]))?.fields : undefined) ?? {};
+  const f = fields ?? (r.lead_list_rec ? (await at.get(LEAD_LISTS, r.lead_list_rec, [F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.tamCheck, F.filtersJson]))?.fields : undefined) ?? {};
   const plan: PlanT = !freshSizing(r.plan!.sizing) ? { ...r.plan!, sizing: (await readPlanSending(cfg, at, r)) ?? r.plan!.sizing ?? null } : r.plan!;
   const offer = isUnknown(plan.offer) ? await offerFor(db, at, r) : null;
   const proof = isUnknown(plan.proof) ? await proofFor(db, at, r, o) : null;
-  const specs = planSignals(r);
-  const signals = specs.length ? mergeSignals(specs, tamSignals(val(f[F.tamCheck]))) : null;
+  // Only real requirements (Alex 2026-12-02): filters, or "checked per company before contacts".
+  const requirements = await cardRequirements(db, r, 1, { filters: f[F.filtersJson] !== undefined ? savedFilters(f[F.filtersJson]) : undefined, tam: tamSignals(val(f[F.tamCheck])) });
   const a = approvalText(plan, { good: num(f[F.companyGood]), bad: num(f[F.companyBad]), fitRate: val(f[F.companyFitRate]), summary: val(f[F.companySummary]), sheet: val(f[F.sheetLink]), tam: tamCount(val(f[F.tamCheck])) },
-    { brief: r.brief, changes: r.plan_feedback, client: r.client, offer, proof: proof?.found ?? null, proofLooked: proof?.looked, signals }, await planYield(db, r, cfg), planLeadMax(cfg, r));
+    { brief: r.brief, changes: r.plan_feedback, client: r.client, offer, proof: proof?.found ?? null, proofLooked: proof?.looked, requirements }, await planYield(db, r, cfg), planLeadMax(cfg, r));
   return { ...a, details: `${a.details}\nLead List ${r.lead_list_rec}, Campaign ${r.campaign_rec}. Plan ${r.id}.` };
 }
 /**
@@ -1442,12 +1532,24 @@ export async function approval2Card(db: Db, at: Pick<AirtableClient, 'get'> & Pa
     // goal or the plan's own guessed number. A plan with no sizing read (older plans, inboxes UNKNOWN) reads it live now.
     const live = r.plan && !freshSizing(r.plan.sizing) && at.list ? await readPlanSending(cfg, { list: at.list.bind(at) }, r).catch(() => null) : null;
     const g = approval2Goal(r.plan, list, planLeadMax(cfg, r), live, r.ladder?.est?.yield);
-    const specs = planSignals(r);
-    list = { ...list, goal: g, signals: specs.length ? mergeSignals(specs, list.signals, await listCompanyData(db, r.lead_list_rec)) : null };
+    list = { ...list, goal: g, requirements: await cardRequirements(db, r, 2, { filters: list.filters, tam: list.signals }) };
   }
   if (out && list) out.goal = judgedGoal(list);
   const a = approval2Text(r.plan!, r.copy!, r.copy_issues, list, reviewPath(r.ws_rec), r.atlas_take);
   return { ...a, details: `${a.details ? `${a.details}\n` : ''}Campaign ${r.campaign_rec}, Lead List ${r.lead_list_rec}. Plan ${r.id}, copy round ${r.copy_round}.` };
+}
+/**
+ * Rewrite one plan's open approval 2 card from its Lead List now (requirements-recheck, 2026-12-02): Issue, Checked and
+ * Details only, never Status or the decided fields. Returns one plain line for the command's output.
+ */
+export async function refreshPlanCard(db: Db, at: Pick<AirtableClient, 'get' | 'update'> & Partial<Pick<AirtableClient, 'list'>>, cfg: CardCfg, planId: number): Promise<string> {
+  const r = (await db.query(`SELECT * FROM campaign_plans WHERE id=$1`, [planId])).rows[0] as PlanRowX | undefined;
+  if (!r?.decision2_rec || !r.plan || !r.copy) return `Approval 2 card: not refreshed (plan ${planId} has no approval 2 card or copy).`;
+  const d = await at.get(DECISIONS, r.decision2_rec, [DF.status]);
+  if (!d || !OPEN_CARD.has(val(d.fields[DF.status]))) return `Approval 2 card ${r.decision2_rec}: already decided (${val(d?.fields[DF.status]) || 'not found'}), not changed.`;
+  const a = await approval2Card(db, at, r, undefined, cfg);
+  await at.update(DECISIONS, r.decision2_rec, { [DF.issue]: a.issue, [DF.checked]: a.checked, [DF.details]: a.details });
+  return `Approval 2 card ${r.decision2_rec} refreshed (Issue, Checked, Details).`;
 }
 /**
  * Atlas's take for approval 2, written by the model once per copy round and kept on the plan (campaign_plans.atlas_take);
@@ -1488,7 +1590,7 @@ export async function thesisInput(at: Pick<AirtableClient, 'list'>, r: Pick<Plan
   const replies = bisonId ? await clientReplies(at, bisonId) : [];
   return [`Client: ${r.client}. Write the campaign thesis fields for this plan (already approved in shape; do not change the plan, only explain it).`,
     'Rules: never write "UNKNOWN". offer = ONE line: the exact offer this campaign makes to THIS audience (e.g. "a free 2-minute breakdown of the live ChatGPT answer in their category"), never an old offer line written for a different vertical. offer_why = precisely what they get (the hook this plan actually uses for THIS audience) and why it is relevant, different and credible; ignore an old offer line written for a different vertical, and never use unverified claims (e.g. "4-17 new deals in 30 days"). who_plain = the buyer in plain words with NO employee or revenue numbers. learned bullets: max 25 words each. If something is missing (approved offer, proof), say it once in "thin" as "ask Alex: …". Never ask for a price.',
-    `The plan:\n${thesisText(r.plan!)}`, `Why this move: ${dropOldRate(r.plan!.why_move)}`, `Client's past results: ${(r.plan!.numbers ?? []).join('; ') || 'none with 500+ emails sent'}`,
+    `The plan:\n${thesisText(r.plan!)}`, `Why this move: ${dropOldRate(r.plan!.why_move)}`, `Client's past results: ${(shownPlan(r.plan!).numbers ?? []).join('; ') || 'none with 500+ emails sent'}`,
     `Offer: ${r.plan!.offer ?? 'UNKNOWN'}`, replyDigest(replies)].join('\n\n');
 }
 /**
@@ -1521,8 +1623,19 @@ const lineOf = (t: string, label: string) => String(t ?? '').split('\n').map((l)
 export function storedFacts(issue: string): PlanFacts {
   const tam = Number((/~([\d,]+) (?:matching )?companies/.exec(issue)?.[1] ?? '').replace(/,/g, '')) || null;
   const found = (t: string): Found | null => (!t || /^NONE FOUND/i.test(t) || isUnknown(t) ? null : { text: noSource(t), source: /\(([^()]*)\)\s*$/.exec(t)?.[1] ?? 'the card' } as Found);
-  const sig = String(issue ?? '').split('\n').map((l) => l.trim()).find((l) => /^Signals checked:/.test(l));
-  return { tam, offer: found(lineOf(issue, 'Offer')), proof: found(lineOf(issue, 'Proof')), ...(sig ? { signalsText: sig } : {}) };
+  return { tam, offer: found(lineOf(issue, 'Offer')), proof: found(lineOf(issue, 'Proof')) };
+}
+/**
+ * A stored card's text with its old "Signals checked: …" / "Requirements: …" line replaced by today's requirements line
+ * (Alex 2026-12-02: only real requirements; Scroll Stop Sports' "Shopify: UNKNOWN" goes away). `line` '' = none. Pure.
+ */
+export function withRequirementsLine(t: string, line: string): string {
+  const lines = String(t ?? '').split('\n');
+  const at = lines.findIndex((l) => /^(?:Signals checked|Requirements):/.test(l.trim()));
+  const rest = lines.filter((l) => !/^(?:Signals checked|Requirements):/.test(l.trim()));
+  if (!line) return rest.join('\n');
+  if (at < 0) return [...rest, line].join('\n');
+  return [...rest.slice(0, at), line, ...rest.slice(at)].join('\n');
 }
 /**
  * Approval 1 and 2 cards rebuilt from the stored plan at read time, so every open card shows today's format (the tight
@@ -1533,14 +1646,21 @@ export async function livePlanCards<T extends LiveCard>(db: Db, cards: T[], cfg:
   const ids = cards.filter((c) => c.action === 'Approve Campaign Plan' || c.action === 'Approve Campaign Copy').map((c) => c.id);
   if (!ids.length) return cards;
   const rows = (await db.query(`SELECT * FROM campaign_plans WHERE plan IS NOT NULL AND (decision_rec = ANY($1) OR decision2_rec = ANY($1))`, [ids]).catch(() => ({ rows: [] }))).rows as PlanRowX[];
+  // Today's requirement lines (only real requirements), per plan card.
+  const reqLine = new Map<string, string>();
+  for (const r of rows) {
+    const one = r.decision2_rec && ids.includes(r.decision2_rec) ? 2 : 1;
+    reqLine.set(`${r.id}:${one}`, requirementsLine(await cardRequirements(db, r, one)));
+  }
   return cards.map((c) => {
     try {
       if (c.action === 'Approve Campaign Plan') {
         const r = rows.find((x) => x.decision_rec === c.id); if (!r?.plan) return c;
         const f = storedFacts(c.issue);
         const goal = ladderGoal(r.plan, planLeadMax(cfg, r), { tam: f.tam, yield: r.ladder?.est?.yield ?? expectedYield(planAudienceText(r.plan)).yield });
-        const facts: PlanFacts = { ...f, client: r.client, goal };
-        const details = /The full plan:/.test(c.details) ? c.details : [planFull(r.plan, facts).join('\n'), c.details].filter(Boolean).join('\n\n');
+        const line = reqLine.get(`${r.id}:1`) ?? '';
+        const facts: PlanFacts = { ...f, client: r.client, goal, requirementsText: line };
+        const details = /The full plan:/.test(c.details) ? withRequirementsLine(c.details, line) : [planFull(r.plan, facts).join('\n'), withRequirementsLine(c.details, '')].filter(Boolean).join('\n\n');
         return { ...c, issue: planLines(r.plan, facts).join('\n'), details };
       }
       const r = rows.find((x) => x.decision2_rec === c.id); if (!r?.plan) return c;
@@ -1549,7 +1669,7 @@ export async function livePlanCards<T extends LiveCard>(db: Db, cards: T[], cfg:
       const lines = c.issue.split('\n');
       const at = lines.findIndex((l) => /^Atlas's take:/.test(l.trim()));
       const issue = (at >= 0 ? [...lines.slice(0, at), take, ...lines.slice(at + 1)] : [take, ...lines.filter((l) => l.trim() !== 'x')]).join('\n');
-      return { ...c, issue };
+      return { ...c, issue: withRequirementsLine(issue, reqLine.get(`${r.id}:2`) ?? '') };
     } catch { return c; }
   });
 }

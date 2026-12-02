@@ -100,7 +100,7 @@ test("round 5: Atlas's take: 2-3 sentences, only the campaign's own numbers", ()
   const good = atlasTake(row(), { agencyRate: RATE, now: NOW });
   assert.deepEqual(good.lines, [
     '42% of the list used (1,500 of 3,600 leads): 21 interested replies and 6 meetings from 3,000 emails.',
-    'Well above the agency average: 1 interested per 143 emails (agency: 1 per 200); 1 meeting per 500 emails; 15% of replies interested (target 15%).',
+    'Well above the agency average: 1 interested per 143 emails (agency: 1 per 200); 1 meeting per 500 emails.',
     'Nothing to change now: keep it sending.',
   ]);
   assert.equal(good.basis, 'numbers');
@@ -117,9 +117,9 @@ test("round 5: Atlas's take: 2-3 sentences, only the campaign's own numbers", ()
   assert.equal(weak.lines[2], 'Only 2 of 30 interested booked a meeting: Echo should push the follow-ups.');
   assert.equal(judgeRate({ sent: 1500, interested: 0 }, RATE), 'No interested reply after 1,500 emails: the list or the offer is not landing.');
   // Alex 2026-11-30: emails per interested, emails per meeting, interested % of replies; never "% interested per email".
-  assert.equal(judgeRate({ sent: 1000, interested: 4, replies: 40, meetings: 1 }, RATE, 3400), 'A bit under the agency average: 1 interested per 250 emails (agency: 1 per 200); 1 meeting per 1,000 emails (agency: 1 per 3,400); 10% of replies interested (target 15%).');
-  assert.equal(judgeRate({ sent: 1000, interested: 2, replies: 20, meetings: 0 }, RATE), 'Well under the agency average: 1 interested per 500 emails (agency: 1 per 200); no meeting booked in 1,000 emails; 10% of replies interested (target 15%). A new vertical or a copy test is due.');
-  assert.equal(judgeRate({ sent: 1000, interested: 5, replies: 25, meetings: null }, undefined), '1 interested per 200 emails; meetings: UNKNOWN; 20% of replies interested (target 15%).', 'no agency average: no comparison invented; unread meetings are UNKNOWN, never 0');
+  assert.equal(judgeRate({ sent: 1000, interested: 4, replies: 40, meetings: 1 }, RATE, 3400), 'A bit under the agency average: 1 interested per 250 emails (agency: 1 per 200); 1 meeting per 1,000 emails (agency: 1 per 3,400).');
+  assert.equal(judgeRate({ sent: 1000, interested: 2, replies: 20, meetings: 0 }, RATE), 'Well under the agency average: 1 interested per 500 emails (agency: 1 per 200); no meeting booked in 1,000 emails. A new vertical or a copy test is due.');
+  assert.equal(judgeRate({ sent: 1000, interested: 5, replies: 25, meetings: null }, undefined), '1 interested per 200 emails; meetings: UNKNOWN.', 'no agency average: no comparison invented; unread meetings are UNKNOWN, never 0');
   for (const t of [good.text, judgeRate({ sent: 1000, interested: 4 }, RATE)]) assert.doesNotMatch(t, /per 1,000|interested per email/);
   const unknown = atlasTake(row({ bookedKnown: false, booked: 0 }), { agencyRate: RATE, now: NOW });
   assert.equal(unknown.lines[0], '42% of the list used (1,500 of 3,600 leads): 21 interested replies and meetings UNKNOWN from 3,000 emails.');
@@ -139,8 +139,8 @@ test("round 5: Atlas's take uses his stored plan and his newest note; finished a
   assert.equal(stale.basis, 'numbers', 'a note older than 14 days is not what Atlas thinks now');
 
   const done = atlasTake(row({ group: 'done', status: 'Completed', ended: '2026-10-01T16:00:00.000Z', sent: 5000, contacted: 2500, replies: 200, interested: 40, booked: 8, bounce: 1.9 }), { agencyRate: RATE, agencyPerMeeting: 3400, now: NOW });
-  assert.deepEqual(done.lines, ['Finished 10/1: 40 interested replies and 8 meetings from 5,000 emails to 2,500 leads, bounce 1.9%.', 'Well above the agency average: 1 interested per 125 emails (agency: 1 per 200); 1 meeting per 625 emails (agency: 1 per 3,400); 20% of replies interested (target 15%).']);
-  assert.equal(judgeRate({ sent: 1000, interested: 2, replies: 10, meetings: 0 }, RATE, undefined, true), 'Well under the agency average: 1 interested per 500 emails (agency: 1 per 200); no meeting booked in 1,000 emails; 20% of replies interested (target 15%).', 'no next step on a finished campaign');
+  assert.deepEqual(done.lines, ['Finished 10/1: 40 interested replies and 8 meetings from 5,000 emails to 2,500 leads, bounce 1.9%.', 'Well above the agency average: 1 interested per 125 emails (agency: 1 per 200); 1 meeting per 625 emails (agency: 1 per 3,400).']);
+  assert.equal(judgeRate({ sent: 1000, interested: 2, replies: 10, meetings: 0 }, RATE, undefined, true), 'Well under the agency average: 1 interested per 500 emails (agency: 1 per 200); no meeting booked in 1,000 emails.', 'no next step on a finished campaign');
   const small = atlasTake(row({ group: 'done', status: 'Inactive', sent: 200, contacted: 0, interested: 1, booked: 0, bounce: 0 }), { agencyRate: RATE, now: NOW });
   assert.deepEqual(small.lines, ['Stopped: 1 interested reply and 0 meetings from 200 emails, bounce 0%.', 'Under 500 emails sent: too few to judge.']);
 

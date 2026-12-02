@@ -467,3 +467,39 @@ test('auto-tune rules (unit): app audiences, variants never touch geography, the
   assert.equal(pickVariant([t('plan', 2_000, 0.9, 0.5, false), t('x', 5_000, 0.85, 0.2, false), t('y', 90_000, 0.5, 0.1, true)], 0.8).key, 'x', 'none reaches at the bar: the biggest that keeps the bar');
   assert.equal(pickVariant([t('plan', 2_000, 0.6, 0.5, false), t('y', 90_000, 0.5, 0.1, true)], 0.8).key, 'plan', 'none keeps the bar: the plan stays');
 });
+
+test('size is a filter (2026-12-02, Scroll Stop Consumer Tech rec0NM3d8OAROLYGE / Sports recPWs75ovLTOw5mJ): "$10M+ revenue, 11-200 employees" no longer saves revenue "0,100000" / employees "1,500"; no employee cap Alex did not ask for; never widened', { skip }, async () => {
+  for (const [name, sentence] of [['Consumer Tech', 'Consumer tech brands in the US and UK with $10M+ revenue, 11-200 employees'], ['Sports', 'Sports and fitness brands in the US and UK with $10M+ revenue, 11-200 employees']] as const) {
+    await db.query(`DELETE FROM campaign_plans WHERE trigger_key='filters-size-test'`);
+    await db.query(`DELETE FROM receipts WHERE receipt_key LIKE $1`, [`%${REC}%`]);
+    await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, plan, lead_list_rec, brief) VALUES ('filters-size-test','recWsScrollStop01','GLOBALMEDIAGROUP LTD','filters',$1,$2,$3)`,
+      [JSON.stringify({ campaign_name: `[Scroll Stop] ${name} Brands, $10M+ Rev, 11-200 Empl - DiscoLike`, targeting: sentence, icp: `${name} brands with £15M+ turnover` }), REC, `${name} brands, £15M+ turnover`]);
+    disco.queries = []; disco.counts = [];
+    // Small counts: the size steps would widen, but never the plan's size or revenue.
+    disco.count = () => 900;
+    try {
+      const r = await press(sentence, `size-${name}`);
+      assert.equal(r.filters.revenue_range, '10000000,1000000000+', `${name}: $10M+ (DiscoLike's bucket for £15M+), raw dollars`);
+      assert.equal(r.filters.employee_range, undefined, `${name}: no employee cap (Atlas added 11-200; Alex did not ask)`);
+      assert.equal(disco.queries[0].get('revenue_range'), '10000000,1000000000+', 'the analysis pull too');
+      assert.equal(disco.queries[0].get('employee_range'), null);
+      for (const c of disco.counts) { assert.equal(c.get('revenue_range'), '10000000,1000000000+', 'every count keeps the floor'); assert.equal(c.get('employee_range'), null); }
+      assert.ok(!r.sizing.widened.some((w: string) => /employee/.test(w)), 'never widened');
+      assert.match(r.message, /• Size and revenue \(never widened\): from the plan: £15M\+ turnover; revenue_range 0,100000 → 10000000,1000000000\+; employee_range [\d,]+ removed \(no employee cap unless the brief asks\)/, 'the copied n8n code read "revenue, 11-200" as $11-$200 (0,100000): replaced');
+    } finally { await db.query(`DELETE FROM campaign_plans WHERE trigger_key='filters-size-test'`); }
+  }
+});
+
+test('requirements are filters (Alex 2026-12-02): the plan\'s hard technology (Shopify) goes into tech_stack for the analysis pull, the size count and the saved plan; soft signals never do', { skip }, async () => {
+  await db.query(`DELETE FROM campaign_plans WHERE trigger_key='filters-req-test'`);
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, plan, lead_list_rec, brief) VALUES ('filters-req-test','recWsFilterReq001','Human','filters',$1,$2,$3)`,
+    [JSON.stringify({ campaign_name: 'Human test', targeting: 'US DTC brands' }), REC, 'US Shopify DTC Brands, $5M-$30M Rev, 1,000+ Reviews, Active Meta Ads']);
+  try {
+    const r = await press(ICP, 'req-press');
+    assert.deepEqual(disco.queries[0].getAll('tech_stack'), ['+shopify.com'], 'the analysis pull searches Shopify brands only');
+    assert.equal(disco.counts[0].get('tech_stack'), '+shopify.com', 'the free count (size) counts with it');
+    assert.deepEqual(r.filters.tech_stack, ['+shopify.com'], 'saved: Check TAM, the sample and Expand use it');
+    assert.match(r.message, /• Required technology \(the plan's requirements\): Shopify \(shopify\.com\)/);
+    assert.ok(!JSON.stringify(r.filters).includes('facebook'), 'Meta ads (soft) never narrows the search');
+  } finally { await db.query(`DELETE FROM campaign_plans WHERE trigger_key='filters-req-test'`); }
+});
