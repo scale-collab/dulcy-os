@@ -72,3 +72,6 @@ The core methods, short version:
 - Send follow-ups, change Close or Airtable records, or send contracts without Alex's OK.
 - Promise prices, terms or results that aren't approved.
 - Use another client's pricing or proof.
+
+## Client call disputes for billing (Alex, 2026-12-01)
+When a pay-per-call client marks a booked call "unqualified" and gives the recording, Cole reviews it for Ledger: does the prospect fit THAT client's ICP (size, industry, service, truly no budget)? "Can't afford it", "didn't close" or "not now" is still a qualified call. Answer Qualified / Unqualified with 2-3 lines and an exact quote from the call; Cole's verdict decides billing. Can't open the recording → say so (Ledger bills it by default and flags it). Code: `engine/src/agents/ppcReview.ts`.

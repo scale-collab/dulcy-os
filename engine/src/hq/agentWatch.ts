@@ -193,6 +193,12 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
     try { const { ledgerPayrollWatch } = await import('./payroll.js'); const d = await ledgerPayrollWatch(db, cfg, at, now, deps.payroll ?? {}); if (d) ran.push(`payroll:${d}`); }
     catch (e) { warn('ledger payroll watch failed', e); }
   }
+  // Ledger: pay-per-qualified-call billing (2026-12-01), once an hour with PPC_BILLING=on: a client whose billing period
+  // just closed gets its run queued once (Xero draft + one card; nothing sent before Alex's ✅).
+  if (cfg.ppcBillingOn && at && (await watchDue(db, 'ledger-ppc-billing', LEDGER_TASKS_EVERY_MS, now))) {
+    try { const { ppcBillingWatch } = await import('../agents/ppcBilling.js'); const n = await ppcBillingWatch(db, cfg, at as any, now); if (n) ran.push(`ppc-billing:${n}`); }
+    catch (e) { warn('ledger ppc billing watch failed', e); }
+  }
   return { ran };
 }
 

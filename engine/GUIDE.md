@@ -294,6 +294,37 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-01 (Ledger bills pay-per-qualified-call clients; replaces the unfinished n8n workflow DulcyPPCInvoice01, which is left untouched):**
+  - **Who:** only clients whose **current agreement is "Pay Per Qualified Call"** (client record: Pay Per Call Eligible = 1, or every Current Agreement Type is Pay Per Qualified Call). Read from the agreement every run, never a fixed list, so a client that switches type is picked up. Retainer ("Monthly Investment") clients, clients with no agreement linked and inactive clients get nothing: no invoice, no card.
+    - **Today (read 2026-12-01):** only **The Marketing Cartel** qualifies. **Scroll Stop (GLOBALMEDIAGROUP LTD) and Human Marketing have no current agreement linked** on their client record, so they are skipped ("type UNKNOWN") until a Pay Per Qualified Call agreement is linked there. Lead Flo is inactive.
+  - **When:** each client's agreement: Billing Cadence (Weekly Friday / Monthly + billing day + short-month rule), else the billing terms text. Weekly = the calls Saturday to Friday, billed Friday from 5 PM New York. Scroll Stop = monthly on the 30th (last day of a shorter month): November = Oct 31 to Nov 30. Can't read it = **UNKNOWN** on the card, no invoice.
+  - **What is billed:** each booked meeting of that client whose call day is in the period, at the client's Billing Rate (Scroll Stop $280). **Each meeting is billed once, ever** (`ppc_billed_calls` in the engine's database). Not billed, and listed on the card with the reason:
+    - **no-shows** (never billed);
+    - calls the client marked **unqualified** that **Cole confirmed** from the recording (Cole judges fit against that client's ICP: wrong size or industry, no service offer, truly no budget. "Can't afford it", "didn't close", "not now" are NOT unqualified, so they are billed);
+    - calls already settled in the old billing records (Call Invoice Coverage: Excluded / Invoiced / Reserved / Credited), duplicates, a row pointing at two clients, calls still to come, calls moved to another period.
+    - Marked unqualified **with no recording link** → billed, and the card says why (they can send the link to dispute it). **Cole can't open the link** (not in Dulcy's Fathom) → billed by default and flagged on the card.
+  - **What it makes (`--yes`, or by itself with `PPC_BILLING=on`):** a **Xero DRAFT** invoice, one line per call (date, prospect, company) at the rate; a hidden Client Invoices row (Batch Reference `engine:ppc:<run>`, "Source: engine"); and **one Ledger card** in Decisions with the totals, the call list, what was not billed and why, and the links. Nothing is sent and no money moves.
+  - **Your ✅ on the card** (only yours; auto-approve never approves it):
+    - **Wise or bank** (Scroll Stop): approves the Xero invoice and emails it from your Gmail to the billing contacts in the agreement records (Scroll Stop: To James, Cc Jordan and Tina), with the Xero "view and pay" link.
+    - **Commas** (card on file, e.g. The Marketing Cartel): the engine has no Commas charge access, so the card says **"Charge $X in Commas, then tap ✅ (Mark paid)"**. ✅ records the payment in Xero (the Commas / Fanbasis account, or `PPC_COMMAS_ACCOUNT_CODE`) and sends the invoice. Ledger never charges.
+    - **Ramp** (Human Marketing's route): ✅ approves it in Xero; you upload the PDF to their Ramp portal. Never emailed.
+    - Unknown billing contact or payment method → the card says UNKNOWN and ✅ sends nothing. ❌ = nothing sent, the calls are free again (the Xero draft stays a draft; delete it in Xero).
+  - **Switches:** `PPC_BILLING=on` (drafts and cards; default off: dry run only) and `ledger.ppc_send` in `LIVE_STAGES` (what ✅ does; until then ✅ only says what it would do). Optional: `PPC_XERO_ACCOUNT_CODE` (sales account for the lines; default: the client's last invoice), `PPC_COMMAS_ACCOUNT_CODE`, `PPC_MAX_REVIEWS` (Cole reviews per client per run, default 10).
+  - **Xero needs one more permission:** run `xero-connect` again (the default scopes now include `accounting.invoices`, to make drafts and approve them); click Allow.
+  - **Commands (on the server):**
+    ```
+    cd /opt/dulcy-os/engine/deploy
+    # dry run: the calls, what is not billed and why, the total (writes nothing; may ask Cole to review disputed calls)
+    docker compose exec engine node dist/src/cli.js ppc-billing --client "Scroll Stop" --period 2026-11
+    docker compose exec engine node dist/src/cli.js ppc-billing --client "Marketing Cartel" --week 2026-11-27
+    docker compose exec engine node dist/src/cli.js ppc-billing            # every pay-per-call client, last closed period
+    # for real: Xero draft + the card (needs PPC_BILLING=on)
+    docker compose exec engine node dist/src/cli.js ppc-billing --client "Scroll Stop" --period 2026-11 --yes
+    # replace an unsent card of that period; run the ✅ step again (e.g. after adding ledger.ppc_send to LIVE_STAGES)
+    docker compose exec engine node dist/src/cli.js ppc-billing --client "Scroll Stop" --period 2026-11 --yes --redo
+    docker compose exec engine node dist/src/cli.js ppc-billing --send <run id>
+    ```
+  - Code: `engine/src/agents/ppcBilling.ts`, `agents/ppcReview.ts` (Cole), `providers/xero.ts` (post), stages `ledger.ppc_bill` / `ledger.ppc_send`, the hourly watch in `hq/agentWatch.ts`, `db/schema.sql` (`ppc_runs`, `ppc_billed_calls`, `ppc_call_reviews`). Tests: `engine/test/ppcBilling1201.test.ts`.
 - **2026-12-01 ("Campaign ready for your review" sent by the engine, per login and per channel; Alex: "It's really important… whatever is needed to fix that, then do it"):**
   - **Problem:** the Airtable automation "Send Campaign for Client Approval" (`wflMznciieYULkvic`) ignored each client login's notification choices: every review went to the client's Slack channel with @channel and to up to 5 old Softr portal users, with an old Softr link. **Data:** it fires on each change of Client Review Submitted At, guards with a per-submission ledger (Campaigns field `fldD8UHFW69VTr1y6`), sets Campaign Status = Waiting for Approval, then Slack, then email. **Fix:** the engine sends the same notice itself (`engine/src/hq/reviewNotice.ts`), behind `REVIEW_NOTICE_BY_ENGINE` (default **off**). **Why:** the client picks where each notification goes (rule 2026-12-01); the old automation could not read those choices.
   - **When:** every `REVIEW_NOTICE_EVERY_MIN` minutes (default 2), the engine reads the campaigns in Client Review. A submission is sent when it is in Client Review, has no approval exception, is at least 2 minutes old (so a still-running automation claims it first), is not older than the moment the switch was first seen on (**no backfill**; turning the switch off forgets that moment), and has **no attempt in the ledger** for its key (`<campaign record>:<ISO time>`).
@@ -1004,6 +1035,8 @@ Each area has its one-line status and, under it, the detail (Round 6, 2026-11-28
    - If the check job fails with `missing_scope`, add the permission at api.slack.com → your app → OAuth & Permissions → Bot Token Scopes, then reinstall the app.
 
 **Try a question without posting:** `ledger-ask "Should I buy Clay $349/mo?"`.
+
+**Pay-per-call billing (2026-12-01):** Ledger also bills pay-per-qualified-call clients (Xero draft + one card per client per period; nothing sent before your ✅). See the change log entry of 2026-12-01 and `ppc-billing`.
 
 **If Xero says "invalid_grant":** the login has expired (60 days unused, or the app was disconnected). Run `xero-connect` again.
 

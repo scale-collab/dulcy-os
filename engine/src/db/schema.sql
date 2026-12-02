@@ -1843,3 +1843,49 @@ CREATE TABLE IF NOT EXISTS review_notices (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Pay-per-qualified-call billing (Ledger, Alex 2026-12-01; replaces the unfinished n8n DulcyPPCInvoice01).
+-- One run per client and billing period (a rejected run frees its period and its calls). The run holds the card's facts
+-- (payload), the Xero DRAFT it made and what Alex's ✅ did (status card → sending → sent / approved / paid).
+CREATE TABLE IF NOT EXISTS ppc_runs (
+  id                 BIGSERIAL PRIMARY KEY,
+  client_rec         TEXT NOT NULL,
+  client_name        TEXT NOT NULL DEFAULT '',
+  period_start       DATE NOT NULL,
+  period_end         DATE NOT NULL,
+  status             TEXT NOT NULL DEFAULT 'card' CHECK (status IN ('card','sending','sent','approved','paid','failed','rejected')),
+  mode               TEXT NOT NULL DEFAULT 'unknown',
+  total              NUMERIC(12,2) NOT NULL DEFAULT 0,
+  currency           TEXT NOT NULL DEFAULT '',
+  calls              INT NOT NULL DEFAULT 0,
+  xero_invoice_id    TEXT,
+  xero_number        TEXT,
+  decision_rec       TEXT,
+  client_invoice_rec TEXT,
+  payload            JSONB NOT NULL DEFAULT '{}',
+  result             TEXT,
+  decided_by         TEXT,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  done_at            TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ppc_runs_one_per_period ON ppc_runs (client_rec, period_start, period_end) WHERE status <> 'rejected';
+-- Each booked meeting (Emails record) is billed at most once, ever: the row is made with the draft; only a rejected run
+-- gives its calls back.
+CREATE TABLE IF NOT EXISTS ppc_billed_calls (
+  email_rec   TEXT PRIMARY KEY,
+  run_id      BIGINT NOT NULL REFERENCES ppc_runs(id),
+  client_rec  TEXT NOT NULL,
+  call_day    DATE,
+  lead        TEXT NOT NULL DEFAULT '',
+  amount      NUMERIC(12,2) NOT NULL DEFAULT 0,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Cole's verdict on a call the client marked unqualified (one review per call and recording link, ever).
+CREATE TABLE IF NOT EXISTS ppc_call_reviews (
+  email_rec   TEXT NOT NULL,
+  link        TEXT NOT NULL,
+  verdict     TEXT NOT NULL CHECK (verdict IN ('Qualified','Unqualified','Unreadable')),
+  reason      TEXT NOT NULL DEFAULT '',
+  quote       TEXT NOT NULL DEFAULT '',
+  reviewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (email_rec, link)
+);
