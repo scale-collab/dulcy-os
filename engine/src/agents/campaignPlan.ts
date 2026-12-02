@@ -47,9 +47,9 @@ import { STAGES } from '../stages/index.js';
 import { CC, copyBlocks, copyNote, enrichmentRequest, sequenceFields, type CopyT } from './scribe.js';
 import { AP, approvalRound, approvedSequenceUpdate, clientApprovedWaiting, PREPARE_READ, spintaxPress } from '../campaign/approvedPrepare.js';
 import { DULCY_WS, reviewPath, SKIP_NOTE, draftFreeEmail, type ReviewPath, type EmailDraft, type Prospect } from './freeCampaign.js';
-import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung, planAudienceText, startLadder, twoWeekLeads, yieldTable, TEST_APPROVED_COMPANIES, TWO_WEEK_DAYS, type LadderState, type SendCapacity, type YieldEstimate } from '../leadlist/ladder.js';
+import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung, planAudienceText, startLadder, twoWeekLeads, yieldTable, TEST_APPROVED_COMPANIES, sendingWhy, type LadderState, type SendCapacity, type YieldEstimate } from '../leadlist/ladder.js';
 import { mergeSignals, signalsFromText, signalsLine, type SignalResult, type SignalSpec } from '../leadlist/signals.js';
-import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, proofFor, recordListActuals, sendCapacity, type Found } from './planFacts.js';
+import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -116,6 +116,8 @@ export const Plan = z.object({
   objections_to_preempt: z.array(z.string()).describe('Recurring objections from the replies to answer earlier in the sequence'),
   lead_goal: z.number().int().describe('What THIS market can give in final (verified) leads, only when the industry guide, the TAM history below or a very targeted list (past interested leads, a narrow niche) says it is small, e.g. 2500 for vocational schools. 0 when not known. The engine aims for 2 weeks of sending and caps it at this (Alex 2026-11-30, RULES.md "Campaign list goals"); never a fixed number, never a minimum.'),
   goal_why: z.string().optional().describe('With lead_goal: a few words on why the market is that size, e.g. "vocational schools: a 2K-3K market", "past interested leads only". Empty when lead_goal is 0.'),
+  inboxes_for_campaign: z.number().int().optional().describe('How many of the client\'s healthy inboxes THIS campaign gets (Alex 2026-12-02), decided like a person would: the client\'s inboxes, its running and planned campaigns, which is the main offer / biggest industry. The list goal = this x daily sends x 10 business days ÷ steps. 0 = no view (the engine splits evenly).'),
+  inboxes_why: z.string().optional().describe('ONE line: why this many inboxes, e.g. "most of the 218 stay on the marketing-agency campaigns; this manufacturers test gets 75".'),
   questions_for_alex: z.array(z.string()).describe('Only what blocks the plan. Name exactly what is missing and where you looked (e.g. "A result for manufacturers: none in the client file or the offer on the client record"); never a vague "it is not in the client file"'),
   exclude_mail_systems: z.array(z.enum(SEG_PROVIDERS)).optional().describe('Only when Alex\'s brief or changes ask to leave out leads on some mail systems (e.g. "exclude custom mail servers" → ["Custom Mail Server"]; "no Mimecast" → ["Mimecast"]); the Lead List gets SEG Rule = Exclude Selected with these SEG Providers. Otherwise leave it empty.'),
   // Approval 1 (Alex 2026-11-30, round 3: "what did we learn" instead of the wordy "where we're going").
@@ -144,7 +146,7 @@ export const Plan = z.object({
  * What Atlas asks Claude for: the same fields, all REQUIRED (empty allowed), except the mail-system exclusion.
  * Claude's API refuses a structured form with many optional fields ("Schema is too complex", 2026-12-01 ET 11-30
  * night, plans 17+ failed). Saved plans keep the optional shape (Plan), so older plans still read. */
-export const PlanAsk = Plan.required({ offer: true, goal_why: true, learned: true, move_why: true, thesis_why: true, who_plain: true, opportunity: true, offer_why: true, success: true, tests: true, comparables: true, thin: true, timing: true, take: true });
+export const PlanAsk = Plan.required({ offer: true, goal_why: true, inboxes_for_campaign: true, inboxes_why: true, learned: true, move_why: true, thesis_why: true, who_plain: true, opportunity: true, offer_why: true, success: true, tests: true, comparables: true, thin: true, timing: true, take: true });
 export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null };
 
 export function thesisText(p: PlanT): string {
@@ -167,7 +169,7 @@ export function thesisText(p: PlanT): string {
  */
 export const HIGH_REPLY_NOTE = `Judge a campaign FIRST by emails per interested reply and emails per meeting booked; read interested % of replies only next to the reply rate (Alex 2026-12-02). Cold email averages ~2% reply, Dulcy usually 4-6%. When the reply rate is above ${Math.round(HIGH_REPLY_RATE * 100)}% (e.g. 9-10%), a low interested % of replies (e.g. 9%) only means more people replied: never call that campaign weak, a bust or "below the 15% line" on interested % alone; say the reply rate is high and lead with emails per interested, e.g. "Reply rate 9.5% (high), so 9% of replies interested is still 1 interested per 380 emails (agency: 1 per 588)".`;
 export const INDUSTRY_NOTES = `List goal, Alex's rules (corrected 2026-11-30): NO fixed number.
-- The engine aims for 2 weeks of this client's sending: inboxes x daily sends x ${TWO_WEEK_DAYS} days / sequence steps, split across the client's campaigns (given below). Two weeks is the ideal, never a minimum: a good small market that lasts less is fine.
+- The engine aims for 2 weeks of THIS campaign's sending: inboxes_for_campaign x daily sends x 10 business days (14 only when it sends on weekends) / sequence steps. YOU decide inboxes_for_campaign (with inboxes_why), like a person would, from the client's healthy inboxes and its running / planned campaigns (given below): the main offer or biggest industry keeps most inboxes, a test or secondary campaign gets a smaller share, never all of them. How Alex thinks (examples, not fixed numbers): Twenty West: most inboxes to home services, the bigger industry; Dulcy: most (2/3+) to marketing agencies and service businesses, a test like B2B Manufacturers 50-100 (never above 100); Scroll Stop: senders are per industry, about 20 each; The Marketing Cartel: 3 similar campaigns = an even split. 0 = no view (even split). Two weeks is the ideal, never a minimum: a good small market that lasts less is fine.
 - When the market is smaller, the goal is what the market has. Industry guide when the TAM is not known: vocational schools 2-3K; med spas 3-5K; home services broad up to ~80K; roofers / HVAC ~20K each; agencies ~30K. Set lead_goal (with goal_why) only when the market is small: the industry guide, the list history below or a very targeted list (past interested leads, a narrow niche). Otherwise 0.
 - Lead-maxing clients go as big as the market allows, but only on their proven, defined offer: a NEW offer is never maxed (the engine handles it).
 - Verified-good emails: 60%+ is the target, the 50s are acceptable.`;
@@ -319,11 +321,14 @@ async function campaignStats(at: Pick<AirtableClient, 'list'>): Promise<Campaign
  * The client's sending read now (Alex 2026-12-02: "inboxes UNKNOWN should essentially never happen, just do the math"):
  * its Email Accounts records, else the EmailBison sender inboxes of its workspace (when this server has EmailBison keys).
  */
-export function readSending(cfg: unknown, at: Pick<AirtableClient, 'list'>, wsRec: string): Promise<SendCapacity | null> {
+export function readSending(cfg: unknown, at: Pick<AirtableClient, 'list'>, wsRec: string, o: Omit<SendOptions, 'bison'> = {}): Promise<SendCapacity | null> {
   const c = (cfg ?? {}) as Partial<Config>;
   const bison = c.emailBisonKeys ? (team: number) => bisonForTeam(c as Config, '', team).workspaceSenders() : undefined;
-  return sendCapacity(at, wsRec, 3, { bison });
+  return sendCapacity(at, wsRec, 3, { bison, ...o });
 }
+/** The sending read for a plan's own campaign (its record and Atlas's inboxes for it: THIS campaign's inboxes and days). */
+export const readPlanSending = (cfg: unknown, at: Pick<AirtableClient, 'list'>, r: Pick<PlanRow, 'ws_rec' | 'campaign_rec' | 'plan'>) =>
+  readSending(cfg, at, r.ws_rec, { campaignRec: r.campaign_rec, asked: r.plan?.inboxes_for_campaign ?? null, askedWhy: r.plan?.inboxes_why ?? null });
 /** The agency's emails per interested reply (campaigns with 500+ sent), the benchmark a high-reply campaign is read against (Alex 2026-12-02); undefined = unknown. */
 export async function agencyPerInterested(at: Pick<AirtableClient, 'list'>): Promise<number | undefined> {
   return agencyPerf(await campaignStats(at)).perInterested;
@@ -444,7 +449,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
     `Offer (client record):\n${offer || 'UNKNOWN'}`,
     `Last approved campaign's offer: ${lastOffer || 'none'}`,
     `Proof in past approved copy (claims with their sources):\n${proofs.map((p) => `- ${p.text} (${p.source})`).join('\n') || 'none'}`,
-    `List goal: ${sizing ? `2 weeks of sending = ${sizing.inboxes} inboxes x ${sizing.perDay}/day x ${TWO_WEEK_DAYS} days / ${sizing.steps} steps / ${sizing.campaigns} campaigns = ~${(twoWeeks ?? 0).toLocaleString('en-US')} leads per campaign (the ideal).` : 'the client\'s inboxes could not be read (2-week math UNKNOWN).'} ${leadMax ? 'This client is LEAD-MAXING (Alex): on its proven offer the engine builds as many as the market gives; a new offer is never maxed.' : ''} Set lead_goal only when the market is smaller (see the list goal rules).`,
+    `List goal: ${sizing ? `the client has ${sizing.inboxes} healthy inboxes at ${sizing.perDay}/day; ${sizing.running ? `${sizing.running} other campaign(s) sending now: ${(sizing.runningNames ?? []).join('; ') || 'names UNKNOWN'}` : 'no other campaign sending now'}; plans in progress are listed above. Set inboxes_for_campaign. An even split would be ${sendingWhy(sizing)} = ~${(twoWeeks ?? 0).toLocaleString('en-US')} leads.` : 'the client\'s inboxes could not be read (2-week math UNKNOWN).'} ${leadMax ? 'This client is LEAD-MAXING (Alex): on its proven offer the engine builds as many as the market gives; a new offer is never maxed.' : ''} Set lead_goal only when the market is smaller (see the list goal rules).`,
     `Real lists so far (TAM, final leads; use these over the notes):\nThis client:\n${history.client.map((l) => `- ${l}`).join('\n') || '- none yet'}\nOther clients, same kind of audience:\n${history.industry.map((l) => `- ${l}`).join('\n') || '- none yet'}`,
     `Past campaigns (sent / interested / meetings / progress):\n${own.map((c) => `- ${c.name}: ${c.sent} sent, ${c.interested} interested, ${c.meetings ?? 'UNKNOWN'} meetings (${perfText(pool([c]), agency)}), ${Math.round(c.progress * 100)}%, ${c.status}`).join('\n') || 'none'}`,
     `This client's replies:\n${replyDigest(replies)}`,
@@ -466,7 +471,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   if (rec.numbers) plan.numbers = rec.numbers;
   plan.lead_max = leadMax;
   plan.proof_looked = proofLooked;
-  plan.sizing = sizing;
+  plan.sizing = withPlanShare(sizing, plan);
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).
   const campaignRec = await ctx.step('campaign', async () => {
     if (row.campaign_rec) return row.campaign_rec;
@@ -583,8 +588,8 @@ export function goalSource(g: { type: 'max' | 'test'; leads: number | null; why?
   // Alex 2026-11-30 (corrected): no fixed default; "Goal N = enough for 2 weeks across K campaigns" or "= what this market has".
   return `${n0(n)} = ${g.why?.trim() || 'the size in the plan'}`;
 }
-/** "Market: ~31,854 matching companies (Check TAM)"; '' when not counted. Pure. */
-export const marketLine = (tam: number | null | undefined, how = 'Check TAM') => (tam && tam > 0 ? `Market: ~${n0(tam)} matching companies (${how})` : '');
+/** "Market: ~31,854 matching companies (Check TAM: the filters alone, counted without the lookalike search)"; '' when not counted. Pure. */
+export const marketLine = (tam: number | null | undefined, how = 'Check TAM: the filters alone, counted without the lookalike search') => (tam && tam > 0 ? `Market: ~${n0(tam)} matching companies (${how})` : '');
 /** The offer line: the plan's offer, else what offerFor found (with its source), else exactly where it looked. Pure. */
 export function offerLine(p: PlanT, found?: Found | null): string {
   if (!isUnknown(p.offer)) return `Offer: ${clip(p.offer!, 220)}`;
@@ -737,7 +742,7 @@ export function planFull(p: PlanT, o: PlanFacts = {}): string[] {
     offerLine(p, o.offer), proofLine(p, o.proof, o.proofLooked),
     o.signalsText ?? signalsLine(o.signals),
     ...p.angles.slice(0, 2).map((a, i) => `Angle ${String.fromCharCode(65 + i)}: ${a.name} (tests ${a.tests}): ${a.hypothesis}`),
-    c ? `2 weeks of sending: ${c.inboxes} inboxes x ${c.perDay}/day x ${TWO_WEEK_DAYS} days / ${c.steps} steps / ${c.campaigns} campaigns = ${n0(twoWeekLeads(c) ?? 0)} leads per campaign (the ideal, not a minimum)` : '',
+    c ? `2 weeks of this campaign's sending: ${sendingWhy(c)} = ${n0(twoWeekLeads(c) ?? 0)} leads (the ideal, not a minimum); the client has ${c.inboxes} inboxes, ${c.campaigns} campaign${c.campaigns === 1 ? '' : 's'} sending with this one` : '',
   ].filter(Boolean);
 }
 
@@ -1219,7 +1224,7 @@ export function judgedGoal(x: ListFacts): { leads: number; against: 'goal' | 'ma
   if (g.type === 'max') return { leads: Math.max(1, can ?? MIN_LEADS), against: can !== null ? 'market' : 'goal', why: g.why ?? 'lead-maxing client: as many as the market gives', type: 'max' };
   const goal = g.leads ?? MIN_LEADS;
   // The reason the market is the goal stays on the line: 2 weeks of sending is more, or the inboxes could not be read.
-  const two = g.source === 'two_week' ? `, less than 2 weeks of sending (${n0(goal)})` : /less than 2 weeks of sending \([\d,]+\)/.exec(g.why ?? '')?.[0];
+  const two = g.source === 'two_week' ? `, less than 2 weeks of this campaign's sending (${n0(goal)})` : /less than 2 weeks of (?:this campaign's )?sending \([\d,]+\)/.exec(g.why ?? '')?.[0];
   const tail = two ? (two.startsWith(',') ? two : `, ${two}`) : /inboxes could not be read/.test(g.why ?? '') ? "; the client's sending inboxes could not be read, so the market is the goal" : '';
   if (can !== null && can < goal) return { leads: Math.max(1, can), against: 'market', why: `${canWhy}${x.market?.exhausted === true ? '' : tail}`, type: 'test' };
   return { leads: Math.max(1, goal), against: g.source === 'market' ? 'market' : 'goal', why: g.why ?? 'the size in the plan', type: 'test' };
@@ -1405,7 +1410,7 @@ export type CardCfg = { listYieldEstimates?: Record<string, number> | null; lead
  */
 export async function approval1Card(db: Db, at: Pick<AirtableClient, 'get' | 'list'>, cfg: CardCfg, r: PlanRow, fields?: Record<string, unknown>, o: { site?: boolean; fetchImpl?: typeof fetch } = {}): Promise<CardText> {
   const f = fields ?? (r.lead_list_rec ? (await at.get(LEAD_LISTS, r.lead_list_rec, [F.companyGood, F.companyBad, F.companyFitRate, F.companySummary, F.sheetLink, F.tamCheck]))?.fields : undefined) ?? {};
-  const plan: PlanT = r.plan!.sizing == null ? { ...r.plan!, sizing: await readSending(cfg, at, r.ws_rec) } : r.plan!;
+  const plan: PlanT = !freshSizing(r.plan!.sizing) ? { ...r.plan!, sizing: (await readPlanSending(cfg, at, r)) ?? r.plan!.sizing ?? null } : r.plan!;
   const offer = isUnknown(plan.offer) ? await offerFor(db, at, r) : null;
   const proof = isUnknown(plan.proof) ? await proofFor(db, at, r, o) : null;
   const specs = planSignals(r);
@@ -1422,7 +1427,7 @@ export async function approval1Card(db: Db, at: Pick<AirtableClient, 'get' | 'li
  */
 export function approval2Goal(plan: PlanT | null, list: ListFacts, leadMax: boolean, live?: SendCapacity | null, est?: number): { type: 'max' | 'test'; leads: number | null; why: string; source?: string } {
   const p = plan ?? ({} as PlanT);
-  const sizing = p.sizing ?? live ?? null;
+  const sizing = freshSizing(p.sizing) ?? live ?? p.sizing ?? null;
   const y = listYield(list);
   const g = ladderGoal({ ...p, sizing }, leadMax, { tam: listTam(list), yield: y !== null && y > 0 ? y : est ?? expectedYield(planAudienceText(p)).yield });
   return { type: g.type, leads: g.leads, why: g.why, source: g.source };
@@ -1435,7 +1440,7 @@ export async function approval2Card(db: Db, at: Pick<AirtableClient, 'get'> & Pa
   if (list) {
     // Judged against today's goal rules (2 weeks of sending capped by the market; lead-maxing), never an old inbox-capacity
     // goal or the plan's own guessed number. A plan with no sizing read (older plans, inboxes UNKNOWN) reads it live now.
-    const live = r.plan && r.plan.sizing == null && at.list ? await readSending(cfg, { list: at.list.bind(at) }, r.ws_rec).catch(() => null) : null;
+    const live = r.plan && !freshSizing(r.plan.sizing) && at.list ? await readPlanSending(cfg, { list: at.list.bind(at) }, r).catch(() => null) : null;
     const g = approval2Goal(r.plan, list, planLeadMax(cfg, r), live, r.ladder?.est?.yield);
     const specs = planSignals(r);
     list = { ...list, goal: g, signals: specs.length ? mergeSignals(specs, list.signals, await listCompanyData(db, r.lead_list_rec)) : null };
@@ -1573,6 +1578,11 @@ export async function refreshCards(db: Db, at: Pick<AirtableClient, 'get' | 'lis
       if (val(d.fields[DF.action]) !== action) continue;
       if (!OPEN_CARD.has(status) || val(d.fields[DF.decidedAt])) { out.push({ ...row, result: 'skipped', why: `decided (${status || 'no status'})` }); continue; }
       if (kind === 'approval 2' && !r.copy) { out.push({ ...row, result: 'skipped', why: 'the plan has no copy' }); continue; }
+      // Alex 2026-12-02: the goal counts THIS campaign's inboxes and business days; sizing saved before is read again (kept with --yes).
+      if (o.write && r.plan && !freshSizing(r.plan.sizing)) {
+        const s = await readPlanSending(cfg, at, r).catch(() => null);
+        if (s) { r.plan = { ...r.plan, sizing: s }; await db.query(`UPDATE campaign_plans SET plan=$2 WHERE id=$1`, [r.id, JSON.stringify(r.plan)]); }
+      }
       // Every open approval 2 card gets Atlas's take, older ones too (Alex 2026-11-30: the GMG Mobile Apps card had none).
       if (kind === 'approval 2' && o.write) await ensureTake(db, at, cfg, r, undefined, o.takeWriter).catch(() => '');
       // Every open plan card becomes the campaign thesis (Alex 2026-11-30): an older plan gets its thesis fields first.
@@ -1627,7 +1637,7 @@ export function tamCount(raw: string): number | null {
 function currentLadder(cfg: CardCfg, r: PlanRowX, fields: Record<string, unknown>, live?: SendCapacity | null): LadderState {
   const tam = tamCount(val(fields[F.tamCheck]));
   // A plan with no sizing read (older plans, inboxes UNKNOWN then) uses the sending read now (Alex 2026-12-02).
-  const plan = r.plan!.sizing == null && live ? { ...r.plan!, sizing: live } : r.plan!;
+  const plan = !freshSizing(r.plan!.sizing) && live ? { ...r.plan!, sizing: live } : r.plan!;
   // The market = TAM × the MEASURED yield once the list has 20+ verified leads (the same yield approval 2 judges with,
   // listYield), else the expected one (Alex 2026-12-02: one goal, the same number on the ladder and on the card).
   const leadsNow = num(fields[F.leads]);
@@ -1646,7 +1656,7 @@ function currentLadder(cfg: CardCfg, r: PlanRowX, fields: Record<string, unknown
  */
 async function climbLadder(ctx: Parameters<Stage>[0], at: AirtableClient, r: PlanRowX, fields: Record<string, unknown>, press: (action: string, extra?: Record<string, unknown>) => Promise<void>, say: (s: string) => void): Promise<boolean> {
   if (r.ladder?.ended) return false;
-  const live = r.plan?.sizing == null ? await readSending(ctx.cfg, at, r.ws_rec).catch(() => null) : null;
+  const live = !freshSizing(r.plan?.sizing) ? await readPlanSending(ctx.cfg, at, r).catch(() => null) : null;
   const lad = currentLadder(ctx.cfg, r, fields, live);
   // "Exhausted" only when the expand says the filter search is used up too (2026-11-30: a similarity search
   // that ran out at 2,533 of ~31,854 matching companies was called "TAM used up"). marketExhausted is in every
@@ -1720,7 +1730,7 @@ export const planApprovedStage: Stage = async (ctx) => {
     const ll = await at.get(LEAD_LISTS, r.lead_list_rec!, [F.tamCheck]);
     const tam = tamCount(val(ll?.fields[F.tamCheck])); const est = await planYield(ctx.db, r, cfg);
     // A plan whose sending could not be read when it was made reads it now (Alex 2026-12-02: never a guessed goal).
-    const plan = r.plan && r.plan.sizing == null ? { ...r.plan, sizing: await readSending(cfg, at, r.ws_rec).catch(() => null) } : r.plan;
+    const plan = r.plan && !freshSizing(r.plan.sizing) ? { ...r.plan, sizing: (await readPlanSending(cfg, at, r).catch(() => null)) ?? r.plan.sizing ?? null } : r.plan;
     return startLadder(ladderGoal(plan ?? {}, planLeadMax(cfg, r), { tam, yield: est.yield }), tam, est);
   });
   if (ctx.dryRun) return { message: `Would approve the sample and press Expand Companies to ${lad.target.toLocaleString('en-US')} on ${r.plan?.campaign_name ?? r.lead_list_rec} (dry run). ${lad.label}` };
@@ -1962,7 +1972,11 @@ export async function advanceToLive(ctx: Parameters<Stage>[0], at: AirtableClien
       if (item.state === 'warmup_wait' && await warmupWait(ctx, item, store, say)) return;
       // Atlas picks the inboxes, never more than the campaign can keep busy (inboxTarget: the old Campaign Center's cap per part).
       const linked = linkIds(c.fields[CX.accounts]);
-      const cap = await target();
+      // The same number of inboxes the list goal counted for THIS campaign (Alex 2026-12-02: Atlas's number on the plan, else an even split).
+      const asked = (await ctx.db.query(`SELECT plan->>'inboxes_for_campaign' AS n, plan->>'inboxes_why' AS why FROM campaign_plans WHERE campaign_rec=$1 ORDER BY id DESC LIMIT 1`, [camp]).catch(() => ({ rows: [] }))).rows[0];
+      const share = (await readSending(ctx.cfg, at, item.wsRec, { campaignRec: camp, asked: Number(asked?.n) || null, askedWhy: asked?.why ?? null }).catch(() => null))?.share ?? 0;
+      const listCap = await target();
+      const cap = inboxPick(listCap, share);
       const pool = linked.length ? linked : await freeInboxes(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp));
       const chosen = cap > 0 ? pool.slice(0, cap) : pool;
       const trimmed = chosen.length < pool.length;
@@ -1977,7 +1991,7 @@ export async function advanceToLive(ctx: Parameters<Stage>[0], at: AirtableClien
         say('no free healthy inboxes → asked you'); return;
       }
       await press('Build Campaign', linked.length && !trimmed ? {} : { [CX.accounts]: chosen });
-      await setState('building'); say(`spintax done → ${chosen.length} inbox(es)${trimmed ? ` (of ${pool.length}; the most this list can keep busy)` : ''} → Build Campaign`); return;
+      await setState('building'); say(`spintax done → ${chosen.length} inbox(es)${trimmed ? ` (of ${pool.length}; ${share > 0 && cap === share && (listCap <= 0 || share < listCap) ? 'this campaign\'s share of the client\'s inboxes' : 'the most this list can keep busy'})` : ''} → Build Campaign`); return;
     }
     case 'need_inboxes': {
       const picked = linkIds(c.fields[CX.accounts]);

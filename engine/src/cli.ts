@@ -13,6 +13,8 @@
 //       Atlas; never Status or the decided fields) from its plan and Lead List. Without --yes: dry run, prints what would
 //       change. --no-site: no client website read when a card searches for proof. Approval 2's goal is recomputed
 //       (2026-12-02): an older plan with no inboxes saved reads them live; with --yes the plan's ladder takes that goal.
+//       Same day: sizing saved before "THIS campaign's inboxes, 10 business days" is read again (Atlas's inboxes for the
+//       campaign, else an even split); with --yes the new sizing is saved on the plan.
 //   campaign < build.json
 //       Queue a campaign build from a JSON file on stdin: {"recordId": "rec...", ...input}.
 //       Use:  docker compose exec -T engine node dist/src/cli.js campaign < build.json

@@ -33,22 +33,23 @@ test('goal types (Alex 2026-11-30): only a lead-maxing client goes "as many as p
 });
 
 test('list goals (Alex 2026-11-30, corrected): no fixed default; aim for 2 weeks of sending, else what the market has; maxing only on a proven offer', () => {
-  // GMG: 5 campaigns sharing 100 inboxes at 15/day, 3 steps → 100 × 15 × 14 ÷ 3 ÷ 5 = 1,400 per campaign.
+  // Sizing saved before 2026-12-02 (no share): an even split, 5 campaigns sharing 100 inboxes = 20 for this one,
+  // x 15/day x 10 business days ÷ 3 steps = 1,000 (Alex 2026-12-02: this campaign's inboxes, no weekends).
   const sizing = { campaigns: 5, inboxes: 100, perDay: 15, steps: 3 };
-  assert.equal(twoWeekLeads(sizing), 1400);
+  assert.equal(twoWeekLeads(sizing), 1000);
   assert.equal(twoWeekLeads(null), null);
   assert.equal(twoWeekLeads({ ...sizing, inboxes: 0 }), null, 'no inboxes read: unknown, never a made-up number');
   const g = ladderGoal({ move: 'new_vertical', sizing, targeting: 'US/UK mobile app studios' });
-  assert.deepEqual([g.leads, g.why, g.source], [1400, 'enough for 2 weeks across 5 campaigns (100 inboxes x 15/day x 14 days ÷ 3 steps)', 'two_week']);
+  assert.deepEqual([g.leads, g.why, g.source], [1000, '20 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 100 inboxes ÷ 5 campaigns)', 'two_week']);
   // The market is smaller: the goal is what it has (TAM × yield), with a note. Never flagged for being under 2 weeks.
   const small = ladderGoal({ move: 'new_vertical', sizing: { ...sizing, campaigns: 1 } }, false, { tam: 1100, yield: 0.5 });
   assert.deepEqual([small.leads, small.source], [600, 'market']);
-  assert.equal(small.why, 'what this market has (~1,100 companies x 0.5 leads each), less than 2 weeks of sending (7,000)');
+  assert.equal(small.why, 'what this market has (~1,100 companies x 0.5 leads each), less than 2 weeks of this campaign\'s sending (5,000)');
   // The industry guide when the TAM is not known: vocational 2-3K, med spas 3-5K, roofers / HVAC ~20K, agencies ~30K, home services up to 80K.
   assert.deepEqual([marketPrior('US vocational and career schools')?.high, marketPrior('med spas in Texas')?.high, marketPrior('residential roofing contractors')?.high, marketPrior('HVAC companies')?.high, marketPrior('B2B marketing agencies')?.high, marketPrior('plumbing and landscaping, home services')?.high],
     [3000, 5000, 20000, 20000, 30000, 80000]);
-  const voc = ladderGoal({ move: 'top_off', sizing: { campaigns: 1, inboxes: 60, perDay: 15, steps: 3 }, icp: 'US vocational schools' });
-  assert.deepEqual([voc.leads, voc.why], [3000, 'what this market has (vocational schools: a 2K-3K market), less than 2 weeks of sending (4,200)']);
+  const voc = ladderGoal({ move: 'top_off', sizing: { campaigns: 1, inboxes: 90, perDay: 15, steps: 3 }, icp: 'US vocational schools' });
+  assert.deepEqual([voc.leads, voc.why], [3000, 'what this market has (vocational schools: a 2K-3K market), less than 2 weeks of this campaign\'s sending (4,500)']);
   // A very targeted list with its reason caps the goal too.
   assert.equal(ladderGoal({ move: 'top_off', sizing, lead_goal: 600, goal_why: 'past interested leads only' }).leads, 600);
   // Nothing known: the plan's own number, else 2,000 with the reason said (never a silent default).
@@ -61,7 +62,7 @@ test('list goals (Alex 2026-11-30, corrected): no fixed default; aim for 2 weeks
   assert.deepEqual(ladderGoal({ move: 'new_vertical', sizing }, true), { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: 'Goal: as many as possible (lead-maxing client)', source: 'max' });
   assert.equal(ladderGoal({ move: 'top_off', lead_max: true }).type, 'max', 'the plan\'s own lead-max flag');
   const fresh = ladderGoal({ move: 'new_offer_or_copy_test', sizing }, true);
-  assert.deepEqual([fresh.type, fresh.leads, fresh.why], ['test', 1400, 'enough for 2 weeks across 5 campaigns (100 inboxes x 15/day x 14 days ÷ 3 steps) (new offer: not maxed)']);
+  assert.deepEqual([fresh.type, fresh.leads, fresh.why], ['test', 1000, '20 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 100 inboxes ÷ 5 campaigns) (new offer: not maxed)']);
   assert.equal(ladderGoal({ move: 'first_campaign', sizing }, true).type, 'test', 'a first campaign\'s offer is not proven yet');
   // Small, short campaigns are rare and deliberate: a timing-driven idea keeps its own size and says why.
   assert.deepEqual([ladderGoal({ move: 'new_vertical', sizing, timing: 'Black Friday / Cyber Monday', lead_goal: 600 }).leads, ladderGoal({ move: 'new_vertical', sizing, timing: 'Black Friday / Cyber Monday', lead_goal: 600 }).why], [600, 'a timing campaign (Black Friday / Cyber Monday): small on purpose']);

@@ -385,3 +385,23 @@ test('Dulcy skip → spintax press: split tests in the review copy go into the s
   await pipeline();
   assert.equal(C()[AP.automationRequest], undefined, "an Atlas plan's campaign: its plan asks for its own spintax");
 });
+
+test('inbox pick (Alex 2026-12-02): the build takes THIS campaign\'s share of the inboxes, the same number the list goal counted', { skip }, async () => {
+  // The list could keep 10 inboxes busy (300 Direct leads), but the client has another campaign sending: with no number
+  // from Atlas this one gets an even split of its 4 connected inboxes (4 ÷ 2 = 2), never all of them.
+  const other = () => { tables[CAMPAIGNS].recCampOther00001 = { [AP.name]: '[Acme] Main', 'Campaign Status': 'Active', [AP.status]: 'Active', [AP.client]: [WS], fldGM1f8fNNu6ODo2: 0.2 }; tables[LEAD_LISTS][LIST] = { [F.finalDirect]: 300, [F.finalGeneric]: 0 }; };
+  other();
+  await pipeline();
+  C()[K.status] = 'Spintax Generated';
+  let j = await pipeline();
+  assert.match(String(j.result.message), /spintax done → 2 inbox\(es\) \(of 3; this campaign's share of the client's inboxes\) → Build Campaign/);
+  assert.equal((C()[K.accounts] as string[]).length, 2);
+  // Atlas's own number on the plan behind the campaign (a finished plan, so these steps still own it): 1 inbox.
+  seed(); other();
+  await db.query(`DELETE FROM hq_auto_launch; DELETE FROM hq_auto_prepare; DELETE FROM hq_auto_spintax`);
+  await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, campaign_rec, plan) VALUES ('t-share',$1,'Acme','done',$2,$3)`, [WS, CAMP, JSON.stringify({ inboxes_for_campaign: 1, inboxes_why: 'a small test next to the main campaign' })]);
+  await pipeline();
+  C()[K.status] = 'Spintax Generated';
+  j = await pipeline();
+  assert.match(String(j.result.message), /spintax done → 1 inbox\(es\) \(of 3; this campaign's share of the client's inboxes\)/);
+});

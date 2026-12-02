@@ -15,6 +15,7 @@ import { val } from './emailsFields.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { T as PORTAL_T, DOC } from '../hq/portalFields.js';
+import { BUSINESS_DAYS, WEEKEND_DAYS, type SendCapacity } from '../leadlist/ladder.js';
 
 const WORKSPACES = 'tblcjRBGJEWh5KgOt';
 /** The client's onboarding offer fields, in the order a cold campaign uses them. */
@@ -127,13 +128,61 @@ export async function listHistory(db: Db, wsRec: string, audience: string, limit
 }
 
 // ---------- The 2-week math (Alex 2026-11-30, RULES.md "Campaign list goals") ----------
+// 2026-12-02 (Alex, RULES.md "List goal = THIS campaign's inbox share, business days only"): the goal counts only the
+// inboxes THIS campaign gets and 10 business days (14 only when the campaign sends on weekends). Live cards said
+// "Goal 5,100 = … (218 inboxes x 15/day x 14 days ÷ 3 steps)" for a Dulcy test campaign that should get 50-100.
+// How many inboxes a campaign gets is Atlas's call, like a person would make it (the plan's inboxes_for_campaign and
+// its one-line reason; never a hard-coded number per client); without one, an even split.
 const CAMPAIGNS_T = 'tblAVAA6uBPaMj28P';
-const CAMP = { client: 'fldl5bZ644djPsBmN', status: 'fldZABZwE9SmnwMv3', progress: 'fldGM1f8fNNu6ODo2' } as const;
+const CAMP = { name: 'fldSsb4QjS9UyvKhj', client: 'fldl5bZ644djPsBmN', status: 'fldZABZwE9SmnwMv3', progress: 'fldGM1f8fNNu6ODo2', runSat: 'fld9ybdYVtipVAQ7g', runSun: 'fldhasNVsPOKuTQSC' } as const;
 const ACCOUNTS_T = 'tblMSOBJ0wMgxSg4l';
 const ACC = { client: 'flduDcGap2GSsqUia', status: 'fldzPjNciWil86nkI', emailStatus: 'fldvyAN2hm6gmfG86', dailyLimit: 'fldBP1gljUUM44JMk' } as const;
 /** Cold emails a day per inbox when no daily limit is set (Alex's GMG example: 15/day). */
 export const DEFAULT_PER_DAY = 15;
 const recIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeof v === 'string' ? v : String((v as { id?: string })?.id ?? ''))).filter(Boolean) : []);
+const n0s = (x: number) => Math.round(x).toLocaleString('en-US');
+
+/**
+ * Inboxes for THIS campaign, with the reason in plain words. `asked` = Atlas's number for this campaign (the plan's
+ * inboxes_for_campaign) with its reason; never more than the client's healthy inboxes. No number from Atlas = an even
+ * split across the client's other running campaigns and this one. Pure.
+ */
+export function inboxShare(o: { inboxes: number; running: number; asked?: number | null; askedWhy?: string | null }): { share: number; why: string } {
+  const all = Math.max(0, Math.floor(o.inboxes)); const running = Math.max(0, Math.floor(o.running));
+  if (!all) return { share: 0, why: 'no sending inboxes' };
+  const asked = Math.floor(Number(o.asked) || 0);
+  const why = String(o.askedWhy ?? '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  if (asked > 0) {
+    const share = Math.min(asked, all);
+    return { share, why: `Atlas: ${why || `${n0s(asked)} inboxes for this campaign`}${asked > all ? ` (capped at the ${n0s(all)} healthy inboxes the client has)` : ''}` };
+  }
+  const k = running + 1;
+  return { share: Math.max(1, Math.floor(all / k)), why: k === 1 ? `the client's only running campaign: all ${n0s(all)} inboxes` : `an even split: ${n0s(all)} inboxes ÷ ${k} campaigns (this one and ${running} running; Atlas gave no number)` };
+}
+/** The same sizing with Atlas's number for this campaign (the plan is written after the sending is read). Pure. */
+export function withPlanShare(c: SendCapacity | null, plan: { inboxes_for_campaign?: number | null; inboxes_why?: string | null } | null | undefined): SendCapacity | null {
+  if (!c) return c;
+  const s = inboxShare({ inboxes: c.inboxes, running: c.running ?? Math.max(0, c.campaigns - 1), asked: plan?.inboxes_for_campaign, askedWhy: plan?.inboxes_why });
+  return { ...c, share: s.share, shareWhy: s.why };
+}
+/** Sizing in today's format (this campaign's share and its days), else null: sizing saved before 2026-12-02 is read again. Pure. */
+export const freshSizing = (s: SendCapacity | null | undefined): SendCapacity | null => (s && s.share != null && s.days != null ? s : null);
+/** How many inboxes the build picks: the list's cap (inboxTarget) and this campaign's share, whichever is smaller (0 = no cap). Pure. */
+export function inboxPick(listCap: number, share: number | null | undefined): number {
+  const s = share && share > 0 ? share : 0;
+  if (listCap > 0 && s > 0) return Math.min(listCap, s);
+  return listCap > 0 ? listCap : s;
+}
+
+export interface SendOptions {
+  bison?: (teamId: number) => Promise<{ status: string }[]>;
+  /** This campaign's record (its own sending days; it is never counted as one of the other running campaigns). */
+  campaignRec?: string | null;
+  /** Atlas's inboxes for this campaign (the plan's inboxes_for_campaign) and its reason. */
+  asked?: number | null; askedWhy?: string | null;
+  /** Sends on weekends (else read from the campaign record's Run on Saturday / Sunday; default weekdays only). */
+  weekends?: boolean;
+}
 /**
  * The client's sending for the 2-week list math: its connected, non-resting inboxes and their daily limits, and the
  * campaigns sharing them (its Active campaigns under 60% sent, which keep sending, plus this one; one past 60% is being
@@ -143,25 +192,34 @@ const recIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeo
  * sends nothing and is not counted (an empty limit = 15/day); the campaigns read failing never loses the inboxes (it
  * counts as no other running campaign); and when the client's Email Accounts records give no inbox, `o.bison` (the
  * EmailBison sender inboxes of the client's workspace, by its Workspace ID) is read instead at 15/day each.
+ * Then (same day): `share` = the inboxes THIS campaign gets (inboxShare: Atlas's number, else an even split),
+ * `runningNames` = the other campaigns (for Atlas), `days` = 10 business days, 14 when the campaign sends on weekends.
  */
-export async function sendCapacity(at: Pick<AirtableClient, 'list'>, wsRec: string, steps = 3, o: { bison?: (teamId: number) => Promise<{ status: string }[]> } = {}): Promise<{ campaigns: number; inboxes: number; perDay: number; steps: number; source?: string } | null> {
+export async function sendCapacity(at: Pick<AirtableClient, 'list'>, wsRec: string, steps = 3, o: SendOptions = {}): Promise<SendCapacity | null> {
   try {
     const acc = await at.list(ACCOUNTS_T, `AND(OR({Status}='Healthy',{Status}='',LOWER({Status})='at risk'),LOWER({email_status})='connected')`, [ACC.client, ACC.status, ACC.emailStatus, ACC.dailyLimit], 5000);
-    const camps = await at.list(CAMPAIGNS_T, `{Campaign Status}='Active'`, [CAMP.client, CAMP.status, CAMP.progress], 2000).catch(() => []);
+    const camps = await at.list(CAMPAIGNS_T, `{Campaign Status}='Active'`, [CAMP.name, CAMP.client, CAMP.status, CAMP.progress], 2000).catch(() => []);
     const prog = (x: unknown) => { const p = Number(val(x)); return !Number.isFinite(p) ? 0 : p > 1 ? p / 100 : p; };
-    const running = camps.filter((r) => recIds(r.fields[CAMP.client]).includes(wsRec) && prog(r.fields[CAMP.progress]) < 0.6).length;
+    const others = camps.filter((r) => recIds(r.fields[CAMP.client]).includes(wsRec) && prog(r.fields[CAMP.progress]) < 0.6 && r.id !== o.campaignRec);
+    let weekends = o.weekends;
+    if (weekends === undefined && o.campaignRec) {
+      const c = (await at.list(CAMPAIGNS_T, `RECORD_ID()='${o.campaignRec}'`, [CAMP.runSat, CAMP.runSun], 1).catch(() => []))[0]?.fields ?? {};
+      weekends = c[CAMP.runSat] === true || c[CAMP.runSun] === true;
+    }
+    const done = (inboxes: number, perDay: number, source: string): SendCapacity => {
+      const s = inboxShare({ inboxes, running: others.length, asked: o.asked, askedWhy: o.askedWhy });
+      return { campaigns: others.length + 1, inboxes, perDay, steps: Math.max(1, steps), source, share: s.share, shareWhy: s.why, days: weekends ? WEEKEND_DAYS : BUSINESS_DAYS, weekends: !!weekends,
+        running: others.length, runningNames: others.map((r) => val(r.fields[CAMP.name])).filter(Boolean).slice(0, 12) };
+    };
     // Each inbox's daily limit: empty = the default 15; 0 = not sending (not counted).
     const limits = acc.filter((r) => recIds(r.fields[ACC.client]).includes(wsRec))
       .map((r) => { const t = val(r.fields[ACC.dailyLimit]).trim(); const n = Number(t); return t === '' || !Number.isFinite(n) ? DEFAULT_PER_DAY : n; })
       .filter((x) => x > 0);
-    if (limits.length) {
-      const perDay = Math.round((limits.reduce((a, b) => a + b, 0) / limits.length) * 10) / 10;
-      return { campaigns: running + 1, inboxes: limits.length, perDay, steps: Math.max(1, steps), source: 'email accounts' };
-    }
+    if (limits.length) return done(limits.length, Math.round((limits.reduce((a, b) => a + b, 0) / limits.length) * 10) / 10, 'email accounts');
     if (!o.bison) return null;
     const team = Number(val((await at.list(WORKSPACES, `RECORD_ID()='${wsRec}'`, ['ID'], 1, { byName: true }).catch(() => []))[0]?.fields.ID));
     if (!(team > 0)) return null;
     const senders = (await o.bison(team).catch(() => [])).filter((s) => /connected|active/i.test(s.status) && !/disconnect|inactive/i.test(s.status));
-    return senders.length ? { campaigns: running + 1, inboxes: senders.length, perDay: DEFAULT_PER_DAY, steps: Math.max(1, steps), source: 'EmailBison sender inboxes' } : null;
+    return senders.length ? done(senders.length, DEFAULT_PER_DAY, 'EmailBison sender inboxes') : null;
   } catch { return null; }
 }
