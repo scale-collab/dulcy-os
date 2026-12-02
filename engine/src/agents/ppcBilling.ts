@@ -203,7 +203,8 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 /** To / Cc from the invoice delivery notes ("To a@x … Cc b@x plus c@x"), else the Billing Email. Pure. */
 export function recipientsOf(c: Pick<PpcClient, 'routeNotes' | 'billingEmail'>): { to: string[]; cc: string[]; source: string } {
   const n = c.routeNotes;
-  const toAt = n.search(/\bTo\b/); const ccAt = n.search(/\bCc\b/i);
+  // Cc is the first "Cc" AFTER "To": an earlier "CC" in prose ("exact CC semantics") must not end the To list.
+  const toAt = n.search(/\bTo\b/); const ccRel = toAt >= 0 ? n.slice(toAt).search(/\bCc\b/i) : -1; const ccAt = ccRel >= 0 ? toAt + ccRel : -1;
   if (toAt >= 0) {
     const toPart = n.slice(toAt, ccAt > toAt ? ccAt : undefined);
     const to = [...new Set((toPart.match(EMAIL_RE) ?? []).map((x) => x.toLowerCase()))];
@@ -364,7 +365,7 @@ export function dryRunText(v: RunView): string {
   const f = cardFields(v);
   return [
     `${v.client}: ${v.period.label} (${v.period.start} → ${v.period.end})`,
-    String(f[DF.issue]), '', String(f[DF.checked]), '', `On ✅: ${String(f[DF.fix])}`, '', String(f[DF.details]),
+    String(f[DF.issue]), '', String(f[DF.checked]), '', String(f[DF.fix]), '', String(f[DF.details]),
   ].join('\n');
 }
 

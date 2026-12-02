@@ -295,6 +295,11 @@ test('UNKNOWN rate, currency or cadence: no Xero draft, the card says UNKNOWN an
 // ---------- the card's ✅ ----------
 test('Commas vs Wise vs Ramp card text: Commas = "Charge $X in Commas, then ✅ (Mark paid)"; Wise = approve + email To/Cc', () => {
   const base = { total: 840, currency: 'USD', xero: { id: 'i', number: 'INV-0101', link: '' }, blocking: [] as string[] };
+  { // an earlier "CC" in prose must not swallow the Cc list into To (Scroll Stop's real note, 2026-12-02)
+    const r = P.recipientsOf({ routeNotes: 'Delivery needed because Xero API exact CC semantics are not proven. One operator sends To james@scrollstop.example and Cc jordan@scrollstop.example plus tina@scrollstop.example. Record evidence.', billingEmail: '' });
+    assert.deepEqual(r.to, ['james@scrollstop.example']);
+    assert.deepEqual(r.cc, ['jordan@scrollstop.example', 'tina@scrollstop.example']);
+  }
   const rcpt = P.recipientsOf({ routeNotes: 'send To james@scrollstop.example and Cc jordan@scrollstop.example plus tina@scrollstop.example. Record evidence.', billingEmail: '' });
   assert.deepEqual(rcpt.to, ['james@scrollstop.example']); assert.deepEqual(rcpt.cc, ['jordan@scrollstop.example', 'tina@scrollstop.example']);
   const wise = P.proposedLine({ ...base, payment: { method: 'Wise', mode: 'email', source: '' }, recipients: rcpt });
