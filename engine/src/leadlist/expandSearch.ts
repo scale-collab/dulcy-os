@@ -23,6 +23,20 @@ export function filterSearchOf(f: Filters): Filters {
   return out;
 }
 
+/**
+ * The widened search (Alex 2026-12-02: Consumer Tech found 757 companies while Check TAM counted 13,693, because the TAM
+ * is counted by the filters alone): the plan's targeting text still ranks the companies (so they stay on topic), but the
+ * example (lookalike) domains and the exact phrase matches are dropped, at MAX_COVERAGE. Every hard filter stays
+ * (country, revenue, employees, categories, negations, footprint). null = nothing to widen (no targeting text, or
+ * neither domains nor phrases to drop). Pure.
+ */
+export function widenedSearchOf(f: Filters): Filters | null {
+  if (!present(f.icp_text) || !(present(f.domain) || present(f.phrase_match))) return null;
+  const out: Filters = { ...f, relevance: 'MAX_COVERAGE' };
+  for (const k of ['domain', 'phrase_match', 'icp_prompt', 'auto_icp_text', 'auto_phrase_match', 'min_similarity']) delete out[k];
+  return out;
+}
+
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
 
 export type ExpandStop = 'target' | 'exhausted' | 'batch-limit';
@@ -39,6 +53,8 @@ export interface FilterPhase {
   straight?: string;
   /** What the lookalikes (similarity search) gave this list when the filter search took over. */
   lookalikes?: { companies: number; tier1: number };
+  /** The widened search ran (targeting text only, no example domains / phrases): new companies it added. */
+  widened?: { added: number };
 }
 
 /**
@@ -51,7 +67,9 @@ export function searchLine(o: { lookalike: boolean; target: number; usable: numb
   const l = o.phase.lookalikes;
   const gave = l ? `Lookalikes gave ${n(l.companies)} (Tier 1 ${n(l.tier1)})` : 'Lookalikes';
   const market = o.phase.matching !== null ? ` (~${n(o.phase.matching)} match the filters)` : '';
-  if (o.phase.used) return `${gave}${o.phase.straight ? ', used up on an earlier expand' : ''}; goal ${n(o.target)} → continued with filters${market}.`;
+  const wide = o.phase.widened ? `; then widened (targeting text only, no example sites or exact phrases): +${n(o.phase.widened.added)}` : '';
+  if (o.phase.used) return `${gave}${o.phase.straight ? ', used up on an earlier expand' : ''}; goal ${n(o.target)} → continued with filters${market}${wide}.`;
+  if (o.phase.widened) return `${gave}; goal ${n(o.target)}${wide}.`;
   if (o.phase.skipped) return `${gave}; goal ${n(o.target)} → no filter search: ${o.phase.skipped}.`;
   if (o.usable >= o.target) return `Lookalikes reached the goal (${n(o.usable)} usable of ${n(o.target)}) → no filter search needed.`;
   return `Lookalikes so far; goal ${n(o.target)}.`;
@@ -64,9 +82,10 @@ export function searchLine(o: { lookalike: boolean; target: number; usable: numb
 export function stopText(o: { stop: ExpandStop; target: number; usable: number; total: number; lookalike: boolean; phase: FilterPhase }): string {
   const short = Math.max(0, o.target - o.usable);
   const of = o.phase.matching !== null ? ` of ~${n(o.phase.matching)} companies matching the filters (DiscoLike's free count)` : '';
-  if (o.stop === 'target') return o.phase.used ? `The filter search added ${n(o.phase.added)} companies (${n(o.total)} pulled${of}).` : '';
+  const wide = o.phase.widened ? ` The widened search (no example sites or exact phrases) added ${n(o.phase.widened.added)}.` : '';
+  if (o.stop === 'target') return o.phase.used ? `The filter search added ${n(o.phase.added)} companies (${n(o.total)} pulled${of}).${wide}` : wide.trim();
   if (o.stop === 'batch-limit') return `${n(short)} short of the ${n(o.target)} target for now: ${n(o.total)} companies pulled${of}. Not exhausted: press Expand Companies again to continue (only new companies are searched).`;
   // exhausted
-  if (o.phase.skipped) return `${n(short)} short of the ${n(o.target)} target: ${o.phase.skipped}.`;
-  return `${n(short)} short of the ${n(o.target)} target: DiscoLike has no more companies matching the filters (market used up: ${n(o.total)} companies pulled${of}${o.lookalike ? '; the similarity search ran out first, then the filter search' : ''}).`;
+  if (o.phase.skipped && !o.phase.widened) return `${n(short)} short of the ${n(o.target)} target: ${o.phase.skipped}.`;
+  return `${n(short)} short of the ${n(o.target)} target: DiscoLike has no more companies matching the filters (market used up: ${n(o.total)} companies pulled${of}${o.lookalike ? `; the similarity search ran out first, then the filter search${o.phase.widened ? ', then the widened search' : ''}` : ''}).`;
 }

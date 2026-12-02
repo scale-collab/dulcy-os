@@ -45,22 +45,23 @@ test('list goal (Alex 2026-12-02): inboxes UNKNOWN = the market estimate, never 
   // The planner's number counts only with its reason (a small or targeted market), and then only when smaller.
   assert.equal(ladderGoal({ ...MJJ, lead_goal: 1500, goal_why: 'only retailers who already carry lab-grown' }, false, { tam: 10_375, yield: 0.39 }).leads, 1500);
   assert.equal(ladderGoal({ ...MJJ, goal_why: 'a guess' }, false, { tam: 10_375, yield: 0.39 }).leads, 4100, 'a bigger "targeted" number never beats the market');
-  // Inboxes read: 2 weeks of sending is the goal and the market caps it (Alex's MJJ sanity check: ~3-4K per campaign).
+  // Inboxes read: 2 weeks of THIS campaign's sending is the goal and the market caps it. Sizing saved before 2026-12-02
+  // (no share) = an even split: 75 inboxes ÷ 2 campaigns = 37 x 15/day x 10 business days ÷ 3 steps = 1,850.
   const sizing = { campaigns: 2, inboxes: 75, perDay: 15, steps: 3 };
   const two = ladderGoal({ ...MJJ, sizing }, false, { tam: 10_375, yield: 0.39 });
-  assert.deepEqual([two.leads, two.source], [2700, 'two_week']);
-  assert.equal(two.why, 'enough for 2 weeks across 2 campaigns (75 inboxes x 15/day x 14 days ÷ 3 steps)');
+  assert.deepEqual([two.leads, two.source], [1850, 'two_week']);
+  assert.equal(two.why, '37 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 75 inboxes ÷ 2 campaigns)');
 });
 
 test('approval 2 (plan 11): the goal reads the sending live; the score, Final leads, "Goal … =" and the shortfall show ONE number', () => {
-  // Live sending read (an old plan with no sizing): 2 weeks = 2,700 < the market ~4,043.
-  const live = { campaigns: 2, inboxes: 75, perDay: 15, steps: 3 };
+  // Live sending read (an old plan with no sizing): Atlas gave this campaign 54 of the 75 inboxes: 2 weeks = 2,700 < the market ~4,043.
+  const live = { campaigns: 2, inboxes: 75, perDay: 15, steps: 3, share: 54, shareWhy: 'Atlas: the main campaign keeps the rest', days: 10, weekends: false, running: 1 };
   const list: ListFacts = { ...MJJ_LIST, goal: approval2Goal(MJJ, MJJ_LIST, false, live) };
   const card = approval2Text(MJJ, COPY, null, list).issue.split('\n');
   const j = judgedGoal(list); const f = finalLeadsScore(list);
   assert.deepEqual([j.leads, f.vs, f.score], [2700, 2700, 'OK']);
   assert.ok(card.includes('Final leads: 1,863 (1,180 direct · 683 generic) · goal 2,700 · 0.44 per company · OK'), card.join('\n'));
-  assert.ok(card.includes('Goal 2,700 = enough for 2 weeks across 2 campaigns (75 inboxes x 15/day x 14 days ÷ 3 steps)'));
+  assert.ok(card.includes('Goal 2,700 = 54 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (Atlas: the main campaign keeps the rest)'), card.join('\n'));
   assert.ok(card.includes('⚠️ Short of goal by 837. 4,781 of ~10,375 matching companies pulled; more can be pulled.'));
   assert.doesNotMatch(card.join('\n'), /10,000|plan's size|inboxes UNKNOWN/);
 
@@ -93,11 +94,16 @@ test('sendCapacity (Alex 2026-12-02: "just do the math"): 0-limit inboxes are no
   });
   const accounts = [acc(15), acc(15), acc(0), acc(''), acc(15, 'recOTHERxxxxxxxxx')];
   const running = [{ id: 'c1', fields: { fldl5bZ644djPsBmN: [WS], fldGM1f8fNNu6ODo2: 0.3 } }, { id: 'c2', fields: { fldl5bZ644djPsBmN: [WS], fldGM1f8fNNu6ODo2: 0.8 } }];
-  assert.deepEqual(await sendCapacity(at(accounts, running), WS), { campaigns: 2, inboxes: 3, perDay: 15, steps: 3, source: 'email accounts' }, '0/day is not sending; empty = 15/day; a campaign past 60% is being replaced');
-  assert.deepEqual(await sendCapacity(at(accounts, 'fail'), WS), { campaigns: 1, inboxes: 3, perDay: 15, steps: 3, source: 'email accounts' }, 'the campaigns read failing never loses the inboxes');
+  const base = (x: any) => x && { campaigns: x.campaigns, inboxes: x.inboxes, perDay: x.perDay, steps: x.steps, source: x.source };
+  const a = await sendCapacity(at(accounts, running), WS);
+  assert.deepEqual(base(a), { campaigns: 2, inboxes: 3, perDay: 15, steps: 3, source: 'email accounts' }, '0/day is not sending; empty = 15/day; a campaign past 60% is being replaced');
+  assert.deepEqual([a!.share, a!.days, a!.weekends, a!.running], [1, 10, false, 1], 'no number from Atlas: an even split; 10 business days');
+  const f = await sendCapacity(at(accounts, 'fail'), WS);
+  assert.deepEqual(base(f), { campaigns: 1, inboxes: 3, perDay: 15, steps: 3, source: 'email accounts' }, 'the campaigns read failing never loses the inboxes');
+  assert.equal(f!.share, 3);
   // No inbox on the client records: EmailBison's sender inboxes for the client's workspace.
   const bison = async (team: number) => (team === 80 ? [{ status: 'connected' }, { status: 'connected' }, { status: 'disconnected' }] : []);
-  assert.deepEqual(await sendCapacity(at([], [], [{ id: WS, fields: { ID: 80 } }]), WS, 3, { bison }), { campaigns: 1, inboxes: 2, perDay: 15, steps: 3, source: 'EmailBison sender inboxes' });
+  assert.deepEqual(base(await sendCapacity(at([], [], [{ id: WS, fields: { ID: 80 } }]), WS, 3, { bison })), { campaigns: 1, inboxes: 2, perDay: 15, steps: 3, source: 'EmailBison sender inboxes' });
   assert.equal(await sendCapacity(at([], []), WS), null, 'nothing anywhere: UNKNOWN, never a made-up number');
 });
 
