@@ -15,7 +15,7 @@ import { EMAILS, EF, RA, SETTINGS, val, wsRecordOf } from './emailsFields.js';
 import { clientFileFor } from './knowledge.js';
 import { DraftSchema, type Draft, type Booking, sharedKnowledge, realExamples, bookingFor, bookingForDraft, trimHistory, docsBlock } from './sean.js';
 import { clientDocsFor } from '../hq/clientDocsAgent.js';
-import { isLater } from './laterFollowup.js';
+import { isLater, laterChoice, laterSendDecision } from './laterFollowup.js';
 import { onStopList } from './stopList.js';
 import { loadSettings, parseSettings, settingsBlock, blockedBy, typeAllowed, autoSendDecision, type ClientSettings } from './settings.js';
 import { loadOnboardingKnowledge, onboardingBlock } from './onboardingKnowledge.js';
@@ -153,6 +153,12 @@ export const seanFollowupStage: Stage = async (ctx) => {
     const steps = allSteps(plan);
     // Out of office / check back later (2026-12-01): the ONE follow-up the prospect asked for always goes, plan or not.
     const asked = isLater(type);
+    // Follow-up later set to Skip after this was scheduled (Alex 2026-12-02): no later message, no model call.
+    if (asked && laterChoice(settings, type) === 'skip') {
+      const why = `${type}: Follow-up later is set to Skip for this client (AI replier → Reply controls)`;
+      if (!ctx.dryRun) await at.update(EMAILS, r.id, { [RA.state]: 'Thread Complete', [RA.dueAt]: null, [RA.seanReason]: why, [RA.updatedAt]: new Date().toISOString() });
+      await record('complete', why); counts.complete++; await notRedone(why); continue;
+    }
     if (redo && !asked && (!plan.enabled || sent >= steps.length)) { await notRedone(plan.enabled ? 'all follow-ups were sent' : 'follow-ups are off for this client'); continue; }
     if (!asked && (!plan.enabled || sent >= steps.length)) {
       if (!ctx.dryRun) await at.update(EMAILS, r.id, { [RA.state]: 'Thread Complete', [RA.dueAt]: null, [RA.updatedAt]: new Date().toISOString() });
@@ -196,16 +202,21 @@ export const seanFollowupStage: Stage = async (ctx) => {
     await ctx.step(`${redo ? 'redo-followup-write' : 'followup-write'}:${r.id}:${val(f[RA.dueAt])}`, async () => {
       const replyId = Number(val(f[EF.replyId]));
       // The follow-up a prospect asked for (back from out of office, check back later) is not a reply to that message: the
-      // reply-type switches don't stop it (2026-12-01, "never lose the lead"); only a "Do Not Reply" route for the type does.
-      const typeOff = d.action !== 'skip' && type !== 'No Response' && (asked ? settings.routes[type] === 'Do Not Reply' : !typeAllowed(settings, type));
-      if (typeOff) d.reason = `${type} follow-ups are switched off for this client (Inbox Manager → Reply types). ${d.reason}`;
+      // reply-type switches don't stop it (2026-12-01, "never lose the lead"); only the Follow-up later choice Skip does
+      // (set after it was scheduled; Alex 2026-12-02).
+      const typeOff = d.action !== 'skip' && type !== 'No Response' && (isLater(type) ? laterChoice(settings, type) === 'skip' : !typeAllowed(settings, type));
+      if (typeOff) d.reason = isLater(type) ? `${type}: Follow-up later is set to Skip for this client (AI replier → Reply controls). ${d.reason}` : `${type} follow-ups are switched off for this client (Inbox Manager → Reply types). ${d.reason}`;
       const action = typeOff ? 'skip' : d.action === 'reply' && !(replyId > 0) ? 'ask_alex' : d.action;
       const question = action === 'ask_alex' ? (d.question_for_alex || (replyId > 0 ? d.reason : 'No EmailBison reply ID on this thread: send it by hand in EmailBison.')) : '';
       let decisionId = '';
       // Follow-ups route by the thread's reply type (Out of Office / Check Back Later / the original intent).
       const autoBefore = Number(policy.autoSent ?? 0) || 0;
       const routeIntent = type !== 'No Response' ? type : (val(f[RA.intent]) || d.intent);
-      const auto = redo ? { auto: false, why: 'a redo always waits for a person' } : autoSendDecision(settings, { ...d, action, intent: routeIntent }, autoBefore, cfg.seanAutoSendOn);
+      // Out of office / check back later: the Follow-up later choice (Auto-send only at or above the client's confidence;
+      // Draft waits for a person; Alex 2026-12-02). Every other follow-up: the normal auto-send rule.
+      const auto = redo ? { auto: false, why: 'a redo always waits for a person' }
+        : isLater(type) ? laterSendDecision(settings, type, { ...d, action }, autoBefore, cfg.seanAutoSendOn)
+          : autoSendDecision(settings, { ...d, action, intent: routeIntent }, autoBefore, cfg.seanAutoSendOn);
       if (!ctx.dryRun) {
         await at.update(EMAILS, r.id, {
           [RA.state]: action === 'skip' ? 'Thread Complete' : 'Needs Approval',

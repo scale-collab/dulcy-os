@@ -69,7 +69,9 @@ test('Skip on every type stays skip (an empty "Enabled Reply Types" would otherw
 test('An old row (no routing groups, Default Mode Approval Required) reads as Draft for every answered type', () => {
   const c = categoriesOf({ ...ROW(), [SF.replyTypes]: ['Interested', 'Meeting Request'] });
   assert.equal(c.Interested, 'draft'); assert.equal(c['Meeting Request'], 'draft'); assert.equal(c['Info Request'], 'skip');
-  assert.equal(c['Out of Office'], 'skip'); assert.equal(c['Not Interested'], 'skip');
+  assert.equal(c['Not Interested'], 'skip');
+  // Out of office / check back later: the choice is for the one later message, Draft unless a group says Skip (Alex 2026-12-02).
+  assert.equal(c['Out of Office'], 'draft'); assert.equal(c['Check Back Later'], 'draft');
   assert.equal(categoriesOf({ ...ROW(), [SF.defaultMode]: 'Autopilot' }).Interested, 'auto', 'Autopilot reads as Auto-send');
 });
 

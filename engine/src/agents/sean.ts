@@ -22,7 +22,7 @@ import { formatMeetingTime } from '../hq/replierMore.js';
 import { clientDocsFor } from '../hq/clientDocsAgent.js';
 import { alertClient, sameDayToClient, wantsSameDay } from './sameDayAlert.js';
 import { onStopList } from './stopList.js';
-import { laterPlan, scheduleLaterFields, isLater, type LaterType } from './laterFollowup.js';
+import { laterPlan, scheduleLaterFields, isLater, laterChoice, type LaterType } from './laterFollowup.js';
 import { prospectTimeZone, type ProspectZone } from './prospectTz.js';
 import { bisonFor } from '../providers/emailbison.js';
 import { pickSlot, planBooking, confirmationText, manualText, fallbackText, bookingKey, askReconnect, utcToZoned, fmtBooked, type Plan, type BookingPolicy } from './booking.js';
@@ -251,8 +251,17 @@ export const seanDraftStage: Stage = async (ctx) => {
   const perClient = new Map<string, { block: string; booking: Booking; settings: ClientSettings }>();
   const counts = { reply: 0, skip: 0, ask_alex: 0, auto: 0, noClientFile: 0, clientOff: 0, typeOff: 0, failed: 0, gaveUp: 0, scheduled: 0 };
   // Out of office / check back later (Alex 2026-12-01): no reply, ONE follow-up on the right day (laterFollowup.ts).
-  const scheduleLater = async (r: (typeof todo)[number], type: LaterType, logKey: string, o: { followUpOn?: string; intent?: string; reason?: string; theySaid?: string } = {}) => {
+  // The client's Follow-up later choice (Alex 2026-12-02): Skip = no later message is scheduled; Draft / Auto-send arm it.
+  const scheduleLater = async (r: (typeof todo)[number], type: LaterType, logKey: string, settings: ClientSettings, o: { followUpOn?: string; intent?: string; reason?: string; theySaid?: string } = {}) => {
     const f = r.fields;
+    if (laterChoice(settings, type) === 'skip') {
+      const why = `${type}: no reply and no later message (AI replier → Follow-up later: Skip)`;
+      if (!ctx.dryRun) await at.update(EMAILS, r.id, { [RA.state]: 'Skipped', [RA.draft]: '', [RA.humanAction]: 'None', [RA.followupType]: 'None', [RA.dueAt]: null, [RA.intent]: o.intent || type, [RA.seanReason]: why, [RA.updatedAt]: new Date().toISOString(), ...(wsRecordOf(f) ? { [RA.wsRecord]: wsRecordOf(f) } : {}) });
+      await ctx.db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason) VALUES ($1,$2,$3,$4) ON CONFLICT (email_record, reply_at) DO UPDATE SET action = EXCLUDED.action, reason = EXCLUDED.reason WHERE sean_drafts.action = 'dry_run'`,
+        [r.id, logKey, ctx.dryRun ? 'dry_run' : 'skip', why]);
+      counts.skip++;
+      return;
+    }
     const plan = laterPlan({ type, text: val(f[EF.latestReply]), followUpOn: o.followUpOn });
     if (!ctx.dryRun) await at.update(EMAILS, r.id, { ...scheduleLaterFields(type, plan, { ...o, replyAt: val(f[EF.latestReplyAt]) }), ...(wsRecordOf(f) ? { [RA.wsRecord]: wsRecordOf(f) } : {}) });
     await ctx.db.query(`INSERT INTO sean_drafts (email_record, reply_at, action, reason) VALUES ($1,$2,$3,$4) ON CONFLICT (email_record, reply_at) DO UPDATE SET action = EXCLUDED.action, reason = EXCLUDED.reason WHERE sean_drafts.action = 'dry_run'`,
@@ -306,7 +315,7 @@ export const seanDraftStage: Stage = async (ctx) => {
       }
     }
     // Out of office / check back later: never a reply; the follow-up is scheduled from the message's own date (no Claude call).
-    if (later && !redo) { await scheduleLater(r, later, logKey, { intent: later }); return; }
+    if (later && !redo) { await scheduleLater(r, later, logKey, settings, { intent: later }); return; }
     const now = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' });
     // What "Wednesday at 5 works" refers to: the times already offered to this prospect.
     const tz = booking.tz;
@@ -345,7 +354,7 @@ export const seanDraftStage: Stage = async (ctx) => {
     });
 
     // Echo read it as out of office / check back later: no reply, the one follow-up is scheduled (2026-12-01).
-    if (!redo && isLater(d.intent)) { await scheduleLater(r, d.intent, logKey, { followUpOn: d.follow_up_on, intent: d.intent, reason: d.reason, theySaid: d.they_said }); return; }
+    if (!redo && isLater(d.intent)) { await scheduleLater(r, d.intent, logKey, settings, { followUpOn: d.follow_up_on, intent: d.intent, reason: d.reason, theySaid: d.they_said }); return; }
     // Delegated replies (2026-12-01): off = no reply; on = the referred person is copied on the reply, sent in the
     // Delegated class's own mode (auto-send or approval), like any other reply type.
     let referredCc = '';

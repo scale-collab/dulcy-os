@@ -1,10 +1,15 @@
 // Out of office and "check back later" never get a reply; they get ONE follow-up on the right day (Alex 2026-12-01:
 // "Out of office: reply with nothing. If the auto-reply gives a return date, schedule one follow-up for the day after
 // they return"; "check back in 3 months: never lose the lead"). The thread is armed with the existing follow-up
-// scheduler's fields (State Scheduled + Due At + Follow-up Type), so sean.followup drafts it when the day comes and it
-// waits for a person like every follow-up. Nothing here sends. The date comes from the message itself (parsed here,
-// no model call) or from Echo's "follow_up_on" when Echo classified the reply.
+// scheduler's fields (State Scheduled + Due At + Follow-up Type), so sean.followup drafts it when the day comes. Nothing
+// here sends. The date comes from the message itself (parsed here, no model call) or from Echo's "follow_up_on" when Echo
+// classified the reply.
+// The HQ replier's "Follow-up later" row is Auto-send / Draft / Skip again (Alex 2026-12-02: "I'd rather it go back to
+// auto-send, draft or skip"), stored like every other reply type (Routing Settings JSON groups + the old fields) and
+// read here: Skip = the later message is never scheduled; Draft (the default) = it waits for a person on the day;
+// Auto-send = it goes out by itself on the day, only at or above the client's auto-send confidence.
 import { RA } from './emailsFields.js';
+import { autoSendDecision, type ClientSettings } from './settings.js';
 
 export const LATER_TYPES = ['Out of Office', 'Check Back Later'] as const;
 export type LaterType = (typeof LATER_TYPES)[number];
@@ -123,4 +128,30 @@ export function scheduleLaterFields(type: LaterType, plan: LaterPlan, o: { inten
     [RA.intent]: o.intent || type, [RA.seanReason]: `${plan.label}. ${o.reason ?? ''}`.trim(), [RA.seanInput]: '', [RA.updatedAt]: now,
     [RA.policy]: JSON.stringify({ agent: 'sean', action: 'scheduled', followupType: type, followUpOn: plan.day, scheduledWhy: plan.why, scheduledLabel: plan.label, they_said: o.theySaid ?? '', latestReplyAt: o.replyAt ?? '', seanFollowupsSent: 0 }),
   };
+}
+
+/**
+ * The client's choice for the later message of this type (HQ → AI replier → Reply controls → Follow-up later). Pure.
+ *   skip  = the type's group is "Do Not Reply": no later message is scheduled at all
+ *   auto  = a sure, clean later message would go out by itself under the client's settings (same check as every auto-send)
+ *   draft = everything else (the default, also with no settings row): it waits for a person on the day
+ */
+export function laterChoice(s: ClientSettings, type: LaterType): 'auto' | 'draft' | 'skip' {
+  if (s.routes[type] === 'Do Not Reply') return 'skip';
+  return autoSendDecision(s, { action: 'reply', intent: type, confidence: 100, draft: 'ok' }, 0, true).auto ? 'auto' : 'draft';
+}
+
+/**
+ * Does the later message go out by itself on the day? The normal auto-send rule (autoSendDecision: engine switch, client
+ * on, mode, Always Require Human Review, placeholders, max automatic replies), and always the client's minimum auto
+ * confidence too, even where the old OOO Mode = Auto Send skipped it (Alex 2026-12-02: auto-send only at or above the
+ * threshold; otherwise it waits for a person). Pure.
+ */
+export function laterSendDecision(s: ClientSettings, type: LaterType, d: { action: string; confidence?: number; draft: string }, autoSentBefore: number, engineOn = true): { auto: boolean; why: string } {
+  if (laterChoice(s, type) === 'skip') return { auto: false, why: `${type}: Skip (no later message)` };
+  const base = autoSendDecision(s, { ...d, intent: type }, autoSentBefore, engineOn);
+  if (!base.auto) return base;
+  const c = (Number(d.confidence) || 0) / 100;
+  if (c < s.minConfidence) return { auto: false, why: `confidence ${Math.round(c * 100)}% is under the client's ${Math.round(s.minConfidence * 100)}%` };
+  return { auto: true, why: `${type}: Auto-send (${Math.round(c * 100)}% ≥ ${Math.round(s.minConfidence * 100)}%)` };
 }
