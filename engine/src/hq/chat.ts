@@ -26,7 +26,8 @@ import { ATTACH_TOOL, AGENT_FILE, agentFile, attachToMessage, filesForMessages, 
 // Talk about a card in chat (Alex 2026-11-30): owner chats see their own open cards, link one, keep the Agreed line, show it.
 import { CARD_TOOLS, cardGuide, runCardTool } from './cardChat.js';
 // Start a campaign plan from chat (Alex 2026-11-30): Ada and Atlas, owner chats only, only when Alex asks.
-import { PLAN_AGENTS, START_PLAN_TOOL, planGuide, runStartPlan } from './chatPlan.js';
+// A list-only lead list from chat (Alex 2026-12-02): start_list makes a Decision card; only Alex's Approve starts it.
+import { PLAN_AGENTS, START_LIST_TOOL, START_PLAN_TOOL, listGuide, planGuide, runStartList, runStartPlan } from './chatPlan.js';
 // Agents message Alex in chat (Alex 2026-11-30): unread until he opens the chat.
 import { markThreadRead, unreadByThread } from './agentMessages.js';
 // Look up anything (Alex 2026-11-30: "it's supposed to be a smart system that has access to all the data it needs").
@@ -247,6 +248,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       return runWriteTool({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId }, name, input ?? {});
     }
     case 'start_plan': return runStartPlan({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent }, input);
+    case 'start_list': return runStartList({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent, threadId: ctx.threadId, by: user.name }, input);
     case 'ask_agent': {
       if (ctx.agent !== 'Ada') throw new Error('only Ada can ask other agents');
       if (ctx.asks >= MAX_ASKS) throw new Error(`at most ${MAX_ASKS} questions to other agents per answer`);
@@ -430,7 +432,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   // Safe writes (2026-11-30): the person's own chat, typed or by voice (voice works like typed chat). Not an asked agent;
   // a phone call stays read only.
   const writesOn = !asked && !phone;
-  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}` : ''}\n${writesGuide(writesOn, user.role === 'owner')}`;
+  stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}\n${listGuide()}` : ''}\n${writesGuide(writesOn, user.role === 'owner')}`;
   const owner = user.role === 'owner';
   const extraTools = [
     ...(ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []),
@@ -443,7 +445,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
-  const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool] : [])];
+  const tools = phone ? [...TOOLS] : [...TOOLS, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...(t.agent === 'Ada' && !asked ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };

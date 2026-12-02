@@ -16,10 +16,10 @@ const AUTO_LAUNCH_ON_THE_WAY = ['spintax', 'warmup_wait', 'need_inboxes', 'build
 /** At most this many sibling domains go with one list step (the expansion's own limit is 100,000). */
 export const SIBLING_DOMAINS_MAX = 50_000;
 
-/** Plans of this client in progress (the plan rows' ws_rec). */
+/** Campaign plans of this client in progress (the plan rows' ws_rec). A list-only plan (2026-12-02) is not a campaign: not counted. */
 export async function plansInProgress(db: Db, wsRecs: string[]): Promise<{ id: number; state: string; name: string }[]> {
   if (!wsRecs.length) return [];
-  return (await db.query(`SELECT id, state, COALESCE(plan->>'campaign_name', '') AS name FROM campaign_plans WHERE ws_rec = ANY($1) AND state = ANY($2) ORDER BY id`, [wsRecs, IN_PROGRESS])).rows
+  return (await db.query(`SELECT id, state, COALESCE(plan->>'campaign_name', '') AS name FROM campaign_plans WHERE ws_rec = ANY($1) AND state = ANY($2) AND NOT list_only ORDER BY id`, [wsRecs, IN_PROGRESS])).rows
     .map((r) => ({ id: Number(r.id), state: String(r.state), name: String(r.name) }));
 }
 
@@ -31,15 +31,16 @@ export function capRefusal(client: string, inProgress: { id: number }[], max: nu
 
 /**
  * The usable companies (Tier 1 / Tier 2) already in this client's OTHER plan lists that are in progress or live, for a
- * list step of `listRec`. Empty when the list is not a plan's list or has no siblings.
+ * list step of `listRec`. Empty when the list is not a plan's list or has no siblings. A list-only plan's list (2026-12-02:
+ * often for a prospect, not the client's own outreach) neither gives nor takes exclusions.
  */
 export async function siblingDomains(db: Db, listRec: string): Promise<string[]> {
   const r = await db.query(
     `SELECT DISTINCT c.domain FROM campaign_plans me
        JOIN campaign_plans o ON o.ws_rec = me.ws_rec AND o.id <> me.id AND o.lead_list_rec IS NOT NULL AND o.lead_list_rec <> me.lead_list_rec
-        AND (o.state = ANY($2) OR o.state = 'live')
+        AND (o.state = ANY($2) OR o.state = 'live') AND NOT o.list_only
        JOIN lead_companies c ON c.list_id = o.lead_list_rec AND c.tier <> 'Cut'
-      WHERE me.lead_list_rec = $1
+      WHERE me.lead_list_rec = $1 AND NOT me.list_only
       LIMIT $3`, [listRec, IN_PROGRESS, SIBLING_DOMAINS_MAX]);
   return r.rows.map((x) => String(x.domain));
 }

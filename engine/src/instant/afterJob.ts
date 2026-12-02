@@ -43,7 +43,7 @@ export async function planWork(db: Db, cfg: Config): Promise<number> {
   // never hold up the plans after it (2026-11-30: plan 5's Scribe job sat in needs review and 6 plans waited behind it).
   // `campaign-plan-continue <id>` (cli.ts) starts that plan's copy again in a new round.
   for (const p of (await db.query(`SELECT p.id, p.copy_round, COALESCE(p.plan->>'campaign_name','') AS campaign_name, p.client FROM campaign_plans p
-      WHERE p.copy_state='queued' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.request_id = 'scribe-copy:' || p.id || ':' || p.copy_round AND j.status IN ('needs_review','failed','cancelled'))
+      WHERE p.copy_state='queued' AND NOT p.list_only AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.request_id = 'scribe-copy:' || p.id || ':' || p.copy_round AND j.status IN ('needs_review','failed','cancelled'))
       ORDER BY p.id LIMIT 1`)).rows) {
     const d = STAGES['scribe.copy'];
     const r = await enqueue(db, { kind: 'scribe.copy', recordId: `scribe-copy-${p.id}`, input: { planId: Number(p.id) }, requestId: `scribe-copy:${p.id}:${p.copy_round}`, dryRun: !live('scribe.copy'), maxAttempts: d.maxAttempts, deadlineMs: d.deadlineMs });
@@ -78,7 +78,7 @@ export async function afterJob(db: Db, cfg: Config, job: Pick<Job, 'id' | 'kind'
     if (outcome === 'succeeded' && SENT.has(job.kind) && seanIsOn(cfg) && cfg.seanFollowupsOn) await go('sean.followup', 'sean-followup', `${job.kind} ${job.id} sent`);
     if (outcome === 'succeeded' && job.kind === 'bounce.check' && atlasTasksOn(cfg)) await go('atlas.tasks', 'atlas-tasks', `bounce check ${job.id} wrote campaign numbers`);
     if (ended && campaignsAreOn(cfg)) {
-      if (outcome === 'succeeded' && (job.kind === 'campaign.pipeline' || job.kind === 'campaign.plan_approved' || job.kind === 'atlas.plan')) { const n = await planWork(db, cfg); if (n) out.push(`plan-work:${n}`); }
+      if (outcome === 'succeeded' && (job.kind === 'campaign.pipeline' || job.kind === 'campaign.plan_approved' || job.kind === 'atlas.plan' || job.kind === 'campaign.list_only_start')) { const n = await planWork(db, cfg); if (n) out.push(`plan-work:${n}`); }
       // A failed step too (2026-11-28): the pipeline marks that plan stuck now, so it shows in HQ at once.
       if (PIPELINE_FEEDERS.test(job.kind)) {
         // A list / campaign step: let the bridge write its result to Airtable first (the pipeline reads it there).

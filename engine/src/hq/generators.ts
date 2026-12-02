@@ -23,7 +23,7 @@ const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 export interface CampaignRow { id: string; name: string; client: string; status: string; progress: number }
 export interface PlanRef { trigger_key: string; ws_rec: string; state: string; created_at: string }
 export interface NewAgentTask { agent: 'Atlas'; title: string; due: string; client: string; notes: string; sourceKey: string }
-const ENDED = new Set(['rejected', 'stuck', 'copy_rejected']);
+const ENDED = new Set(['rejected', 'stuck', 'copy_rejected', 'list_ready']);
 
 /** Which "plan next campaign" tasks to create. Pure. */
 export function planNextTasks(campaigns: CampaignRow[], plans: PlanRef[], names: Map<string, string>, now = new Date()): NewAgentTask[] {
@@ -51,7 +51,7 @@ export async function generateAtlasTasks(db: Db, at: Pick<AirtableClient, 'list'
   const [rows, names, plans] = await Promise.all([
     at.list(CAMPAIGNS, `{Campaign Status}='Active'`, [CP.name, CP.client, CP.status, CP.progress, CP.sent, CP.replies, CP.interested, CP.bounced, CONTACTED, SKIP_BOUNCE_NOTE], 1000),
     clientNames(at),
-    db.query(`SELECT trigger_key, ws_rec, state, created_at FROM campaign_plans`).then((r) => r.rows.map((x) => ({ ...x, created_at: new Date(x.created_at).toISOString() })) as PlanRef[]),
+    db.query(`SELECT trigger_key, ws_rec, state, created_at FROM campaign_plans WHERE NOT list_only`).then((r) => r.rows.map((x) => ({ ...x, created_at: new Date(x.created_at).toISOString() })) as PlanRef[]),
   ]);
   const campaigns: CampaignRow[] = rows.map((r) => ({ id: r.id, name: val(r.fields[CP.name]), client: val(r.fields[CP.client]), status: val(r.fields[CP.status]), progress: prog(r.fields[CP.progress]) }));
   // Close open plan-next tasks whose plan now exists.
@@ -82,7 +82,9 @@ export async function generateAtlasTasks(db: Db, at: Pick<AirtableClient, 'list'
 }
 
 // ---------- Atlas: one task per new campaign in progress (campaign_plans) ----------
-export interface PlanState { id: number; client: string; state: string; copy_state: string | null; plan_error: string | null; campaign_name: string; created_at: string; updated_at: string; launch_not_before?: string | null }
+export interface PlanState { id: number; client: string; state: string; copy_state: string | null; plan_error: string | null; campaign_name: string; created_at: string; updated_at: string; launch_not_before?: string | null;
+  /** A list-only plan (Alex 2026-12-02): its own short steps, ends at list_ready. */
+  list_only?: boolean; list_cap?: number | null }
 export interface PlanTaskView {
   status: TaskStatus; note: string; link: string | null; job: TaskJob | null; waitingUntil: string | null;
   /** The pipeline step the plan is on (PLAN_STEPS); undefined = keep the last one (stuck, copy ❌). */
@@ -112,19 +114,48 @@ export const PLAN_STEPS: { label: string; states: string[] }[] = [
   { label: 'Building in EmailBison', states: ['building'] },
   { label: 'Launching', states: ['launching'] },
 ];
+/** A list-only plan's steps (Alex 2026-12-02): no approvals, no copy, no campaign; it ends when the emails are verified. */
+export const LIST_ONLY_STEPS: { label: string; states: string[] }[] = [
+  { label: 'Planning the list', states: ['planning'] },
+  { label: 'List filters', states: ['filters'] },
+  { label: 'TAM check', states: ['tam'] },
+  { label: 'First companies', states: ['sample'] },
+  { label: 'Pulling the companies', states: ['expand'] },
+  { label: 'Finding the contacts', states: ['contacts'] },
+  { label: 'Verifying emails', states: ['verify'] },
+  { label: 'List ready', states: ['list_ready'] },
+];
 /** The step for a plan state: {step (1-based), total, label}; undefined for a state with no step (stuck…). Pure. */
-export function planStep(state: string): { step: number; total: number; label: string } | undefined {
-  const i = PLAN_STEPS.findIndex((s) => s.states.includes(state));
-  return i < 0 ? undefined : { step: i + 1, total: PLAN_STEPS.length, label: PLAN_STEPS[i].label };
+export function planStep(state: string, listOnly = false): { step: number; total: number; label: string } | undefined {
+  const steps = listOnly ? LIST_ONLY_STEPS : PLAN_STEPS;
+  const i = steps.findIndex((s) => s.states.includes(state));
+  return i < 0 ? undefined : { step: i + 1, total: steps.length, label: steps[i].label };
 }
 /** A new campaign should be live (or stopped) within a week of the plan starting. */
 export const PLAN_DUE_DAYS = 7;
 
 /** Where a campaign plan is, as an Atlas task: status, one-line note, link, and the job that moves it. Pure. */
 export function planTaskView(p: PlanState): PlanTaskView {
-  const v = planTaskStatus(p);
-  const step = planStep(p.state);
+  const v = p.list_only ? listTaskStatus(p) : planTaskStatus(p);
+  const step = planStep(p.state, !!p.list_only);
   return step ? { ...v, progress: step } : v;
+}
+/** Where a list-only plan is (Alex 2026-12-02): it never waits for Alex (his chat ✅ started it) until stuck. Pure. */
+function listTaskStatus(p: PlanState): PlanTaskView {
+  const cap = Number(p.list_cap) || 0;
+  const go = (note: string, job: TaskJob | null = { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', input: {} }): PlanTaskView => ({ status: 'in_progress', note, link: null, job, waitingUntil: null });
+  switch (p.state) {
+    case 'planning': return go('Planning the list: who to pull and who to contact', { kind: 'atlas.plan', recordId: `atlas-plan-${p.id}`, input: { planId: p.id } });
+    case 'filters': return go('Generating the list filters');
+    case 'tam': return go('Check TAM: counting the companies the filters match (free)');
+    case 'sample': return go('Pulling the first companies');
+    case 'expand': return go(`Pulling up to ${cap ? cap.toLocaleString('en-US') : 'the cap of'} companies`);
+    case 'contacts': return go('Finding the owner / decision maker at each company');
+    case 'verify': return go('Verifying the emails (MillionVerifier)');
+    case 'list_ready': return { status: 'done', note: 'List ready (list only): Ada sent you the counts and the sheet', link: null, job: null, waitingUntil: null };
+    case 'stuck': return { status: 'waiting_alex', note: `Stuck: ${String(p.plan_error ?? '').replace(/\s+/g, ' ').slice(0, 140) || 'see campaign-plans'}. Retry: campaign-plan-retry ${p.id}`, link: null, job: null, waitingUntil: null };
+    default: return go(`Step: ${p.state}`);
+  }
 }
 function planTaskStatus(p: PlanState): PlanTaskView {
   const pipeline: TaskJob = { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', input: {} };
@@ -163,7 +194,7 @@ function planTaskStatus(p: PlanState): PlanTaskView {
 
 /** Open, move and close one Atlas task per campaign plan ("New campaign for <client>"). Only changes bump the task's last update. */
 export async function syncPlanTasks(db: Db): Promise<{ synced: number; changed: number }> {
-  const rows = (await db.query(`SELECT id, client, state, copy_state, plan_error, COALESCE(plan->>'campaign_name','') AS campaign_name, created_at, updated_at, to_char(launch_not_before,'YYYY-MM-DD') AS launch_not_before FROM campaign_plans ORDER BY id`)).rows;
+  const rows = (await db.query(`SELECT id, client, state, copy_state, plan_error, COALESCE(NULLIF(list_name,''), plan->>'campaign_name','') AS campaign_name, created_at, updated_at, to_char(launch_not_before,'YYYY-MM-DD') AS launch_not_before, list_only, list_cap FROM campaign_plans ORDER BY id`)).rows;
   let changed = 0;
   for (const r of rows) {
     const p: PlanState = { ...r, id: Number(r.id), created_at: new Date(r.created_at).toISOString(), updated_at: new Date(r.updated_at).toISOString() };
@@ -172,7 +203,7 @@ export async function syncPlanTasks(db: Db): Promise<{ synced: number; changed: 
     const exists = (await db.query(`SELECT status FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0];
     if (!exists && v.status === 'done') continue; // an old finished plan: no task to open
     const res = await upsertAgentTask(db, {
-      agent: 'Atlas', key, title: `New campaign for ${shortClient(p.client) || 'a client'}`, client: p.client, status: v.status, note: v.note, link: v.link,
+      agent: 'Atlas', key, title: p.list_only ? `List only for ${shortClient(p.client) || 'a client'}` : `New campaign for ${shortClient(p.client) || 'a client'}`, client: p.client, status: v.status, note: v.note, link: v.link,
       due: addDays(nyDate(new Date(p.created_at)), PLAN_DUE_DAYS), job: v.job, waitingUntil: v.waitingUntil, details: p.campaign_name ? `Plan ${p.id}: ${p.campaign_name}` : `Plan ${p.id}`,
       priority: 'high', ...(v.progress !== undefined ? { progress: v.progress } : {}),
     });
