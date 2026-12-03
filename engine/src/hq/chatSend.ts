@@ -8,7 +8,7 @@
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { chatClose } from './chatClose.js';
-import { sendGmail } from './gmail.js';
+import { gmailSendAs, sendGmail } from './gmail.js';
 import { createSlackClient } from '../providers/slack.js';
 import { cancelPayrollRun, payPayrollCard, payrollMissing, type PayDeps, type PayrollCfg } from './payroll.js';
 import { createAirtableClient } from '../providers/airtable.js';
@@ -27,6 +27,8 @@ export interface SendPayload {
   to: string; cc?: string; subject: string; body: string; from?: string; leadId?: string; leadName?: string; threadId?: string; inReplyTo?: string;
   /** Slack only: the channel ID, its client, and the thread to answer in (ts). */
   channel?: string; client?: string; threadTs?: string;
+  /** Gmail only: the "Send mail as" addresses Alex can pick on the card (Alex 2026-12-03). */
+  fromOptions?: string[];
   /** New post to client channels (slack_post): the channels, who was left out, the Drive reminder, each channel's result. */
   targets?: PostTarget[]; excluded?: string[]; note?: string; results?: PostResult[];
 }
@@ -62,7 +64,14 @@ export async function draftEmail(db: Db, cfg: Pick<Config, 'closeApiKey' | 'clos
   } else {
     const g = (await db.query(`SELECT email FROM hq_gmail WHERE id=1`)).rows[0];
     if (!g) throw new Error('Gmail is not connected: Alex connects it once in HQ → Notifications & settings → Connect Gmail');
-    p.from = g.email;
+    // From: one of Gmail's "Send mail as" addresses (alex@dulcy.io is an alias on scale@dulcy.io). Default: Gmail's own default.
+    let opts: string[] = [];
+    try { opts = (await gmailSendAs(db, cfg as any)).map((x) => x.email); } catch { opts = []; }
+    if (!opts.length) opts = [String(g.email).toLowerCase()];
+    const want = one(input?.from, 200).toLowerCase();
+    if (want && !opts.includes(want)) throw new Error(`from: ${want} is not a "Send mail as" address in Alex's Gmail (choose one of: ${opts.join(', ')})`);
+    p.from = want || opts[0];
+    p.fromOptions = opts;
     const t = one(input?.thread_id, 40).replace(/[^A-Za-z0-9]/g, '');
     if (t) p.threadId = t;
     const irt = one(input?.in_reply_to, 300);
@@ -104,7 +113,7 @@ export async function sendView(db: Db, id: number, cfg?: PayrollCfg) {
 }
 
 /** Alex's tap. edits: the subject / body as he left them on the card. Sends at most once. */
-export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edits: { subject?: unknown; body?: unknown } = {}, deps: { payroll?: PayDeps } = {}): Promise<{ status: number; error?: string; view?: unknown }> {
+export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edits: { subject?: unknown; body?: unknown; from?: unknown } = {}, deps: { payroll?: PayDeps } = {}): Promise<{ status: number; error?: string; view?: unknown }> {
   const cur = await sendView(db, id);
   if (!cur) return { status: 404, error: 'no such draft' };
   // Payroll via Wise (2026-11-30): the card's Pay. The amount and recipient come from the run, never from edits.
@@ -117,6 +126,13 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
   const p: SendPayload = { ...cur.email };
   if (edits.subject !== undefined) p.subject = one(edits.subject, 200);
   if (edits.body !== undefined) p.body = String(edits.body ?? '').replace(/\r/g, '').trim().slice(0, 10_000);
+  if (edits.from !== undefined && cur.via === 'gmail') {
+    const f = one(edits.from, 200).toLowerCase();
+    if (f && f !== String(p.from ?? '').toLowerCase()) {
+      if (!(p.fromOptions ?? []).includes(f)) return { status: 400, error: `${f} is not one of this Gmail's "Send mail as" addresses` };
+      p.from = f;
+    }
+  }
   if (cur.via === 'slack' || cur.via === 'slack_post' ? p.body.length < 2 : (!p.subject || p.body.length < 2)) return { status: 400, error: cur.via === 'slack' || cur.via === 'slack_post' ? 'the message is empty' : 'subject and body are needed' };
   const claimed = await db.query(`UPDATE hq_chat_sends SET status='sending', payload=$2, decided_by=$3, decided_at=now() WHERE id=$1 AND status='draft'`, [id, JSON.stringify(p), by.slice(0, 80)]);
   if (!claimed.rowCount) return { status: 409, error: 'this email is already being sent' };
@@ -140,7 +156,7 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
       if (!p.channel || !/^[CG][A-Z0-9]{6,}$/.test(p.channel)) throw new Error('no Slack channel on this draft');
       ref = (await createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl, fetchImpl: slackFetch, timeoutMs: 15_000 }).post(p.channel, p.body, p.threadTs)).ts;
     }
-    else ref = (await sendGmail(db, cfg, { to: p.to, cc: p.cc, subject: p.subject, body: p.body, threadId: p.threadId, inReplyTo: p.inReplyTo })).id;
+    else ref = (await sendGmail(db, cfg, { from: p.from, to: p.to, cc: p.cc, subject: p.subject, body: p.body, threadId: p.threadId, inReplyTo: p.inReplyTo })).id;
     await db.query(`UPDATE hq_chat_sends SET status='sent', result=$2 WHERE id=$1`, [id, `sent${ref ? ` (${ref})` : ''}`]);
   } catch (e) {
     // The outcome of a failed call can be unknown: it is never retried by itself; Alex sees why.
@@ -162,7 +178,8 @@ export const DRAFT_EMAIL_TOOL = {
     type: 'object',
     properties: {
       via: { type: 'string', enum: ['close', 'gmail'] }, to: { type: 'string' }, cc: { type: 'string' }, subject: { type: 'string' }, body: { type: 'string', description: 'Plain text' },
-      lead_id: { type: 'string' }, thread_id: { type: 'string' }, in_reply_to: { type: 'string', description: 'The Message-ID being answered (from gmail_thread)' },
+      lead_id: { type: 'string' }, thread_id: { type: 'string' },
+      from: { type: 'string', description: 'Gmail only: the sender, one of Alex\'s "Send mail as" addresses (e.g. his alias alex@dulcy.io). Leave out for his Gmail default; he can also switch it on the card.' }, in_reply_to: { type: 'string', description: 'The Message-ID being answered (from gmail_thread)' },
     },
     required: ['via', 'to', 'subject', 'body'], additionalProperties: false,
   },
