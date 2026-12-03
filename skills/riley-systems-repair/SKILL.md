@@ -26,7 +26,7 @@ Snapshots go stale. **Always re-read the live version before a fix** and compare
 
 ## Running on his own (Alex, 2026-11-25)
 - **The engine** logs failed, stuck and needs-review jobs (and n8n errors, with `N8N_API_KEY`) to the Airtable **System Issues** table every 15 minutes.
-- **The Riley scheduled session** runs every 2 hours, 8 a.m. to 8 p.m. ET. It diagnoses, prepares the fix (PR / change spec / retry), posts one Slack ✅/❌ per issue, and makes the fix live only after ✅. It also sweeps Make and Airtable automation runs daily and works the known open issues one at a time. Runbook: `agents/riley-session.md`.
+- **The Riley session** has no timer: the engine starts it the moment there is work (a Riley Decision approved, a new System Issue, a "Have Riley fix it" task; Alex 2026-11-28), and it can be started by hand. Never tell Alex it runs every 2 hours. It diagnoses, prepares the fix (PR / change spec / retry), posts one Slack ✅/❌ per issue, and makes the fix live only after ✅. It also sweeps Make and Airtable automation runs daily and works the known open issues one at a time. Runbook: `agents/riley-session.md`.
 - **Autonomy:** prepare and explain, then wait for Alex's ✅, until Alex says Riley may fix freely.
 
 ## Applying fixes after the ✅ (Alex, 2026-11-27)
