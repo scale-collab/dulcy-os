@@ -18,6 +18,7 @@ Source keys used below:
 - [PRC] = repo file company/client-pricing-and-goals-2026-11-17.md
 
 ## 1. Snapshot
+- **Standing list rule:** exclude custom / small mail servers on every new list (Alex 2026-12-03). Why: all 50 MJJ sending domains are on SURBL ABUSE (checked 2026-12-03); 86% of MJJ's blocks came from small servers checking SURBL. Lift this when the domains are clean.
 - What they sell, to whom, in one line: A family-owned fine-jewelry manufacturer and wholesaler in Long Island City, NY. It sells manufacturing / wholesale production and wholesale (overflow) repair to US jewelry retailers, brands and wholesale buyers. [OB, 2026-10-06] [SCR, 2026-10-28]
 - Contract:
   - Start date: agreement signed 2026-10-06 by Chris Awad. [AGR, 2026-10-06] [NCI, 2026-10-06]

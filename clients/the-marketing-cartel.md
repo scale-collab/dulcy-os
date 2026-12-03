@@ -18,6 +18,8 @@ Source keys used below:
 - [PRC] = repo file company/client-pricing-and-goals-2026-11-17.md
 
 ## 1. Snapshot
+- **Standing list rule:** exclude custom / small mail servers on every new list (Alex 2026-12-03). Why: all 50 Cartel sending domains are on SURBL ABUSE (checked 2026-12-03), and small servers that check SURBL reject the mail; they were 40% of the bounces on campaign 630. Lift this when the domains are clean.
+- **Offer wording in replies (Alex 2026-12-03):** "we build and run it free for the first month, up to $5,000 of our work". No ad-budget line. If asked, or in later follow-ups / on the call: we set the ads up and walk them through the spend we recommend for the best results.
 - What they sell, to whom, in one line: A 15-year-old full-service ad and web-development agency in Coral Springs, FL. It sells Google Ads, SEO/AEO, web design/development, social ads and programmatic/OTT to US businesses: vocational schools, luxury rehab, private-pay medical, e-commerce and home services. [OB, 2026-09-28] [AGR, 2026-09-11]
 - Contract:
   - Agreement date 2026-09-11, signed by Wilbur Hilton 2026-09-16. [AGR] [NCI]

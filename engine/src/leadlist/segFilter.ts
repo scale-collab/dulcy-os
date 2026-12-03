@@ -195,7 +195,7 @@ type SegProviderName = (typeof SEG_PROVIDERS)[number];
 const EXCLUDE_WORDS = /\b(exclude[sd]?|excluding|remove|removing|skip|skipping|drop|dropping|cut|cutting|avoid|avoiding|no|without|filter(?:ing)? out|leave out|keep out|don'?t (?:send|email))\b/i;
 const MAIL_WORDS = /\b(mail|e-?mail|servers?|segs?|gateways?|mx|hosts?|hosting|inbox(?:es)?)\b/i;
 const NAMED: [SegProviderName, RegExp][] = [
-  ['Custom Mail Server', /\bcustom(?:[\s-]+(?:e-?mail|mail))?[\s-]+(?:servers?|hosts?)\b|\bself[\s-]?hosted\b|\bsmall (?:mail )?hosts?\b|\bcpanel\b/i],
+  ['Custom Mail Server', /\bcustom(?:[\s-]+(?:e-?mail|mail))?[\s-]+(?:servers?|hosts?)\b|\bself[\s-]?hosted\b|\bsmall (?:e-?mail |mail )?(?:hosts?|servers?)\b|\bcpanel\b/i],
   ['StackCP', /\bstack\s?cp\b/i], ['Mimecast', /\bmimecast\b/i], ['Proofpoint', /\bproofpoint\b/i], ['Barracuda', /\bbarracuda\b/i],
   ['Zoho', /\bzoho\b/i], ['Cloudflare', /\bcloudflare\b/i],
   ['Outlook', /\b(outlook|office\s?365|microsoft\s?365|o365)\b/i], ['Google', /\b(google workspace|g\s?suite|gmail)\b/i],
@@ -213,6 +213,16 @@ export function segFromBrief(brief: string): SegProviderName[] {
     if (/\b(segs?|(?:e-?mail )?security gateways?)\b/i.test(clause)) for (const n of ['Mimecast', 'Proofpoint', 'Barracuda', 'Other'] as const) out.add(n);
   }
   return SEG_PROVIDERS.filter((p) => out.has(p));
+}
+
+/**
+ * Standing mail-system exclusions a client file sets for EVERY new list of that client (Alex 2026-12-03: the Cartel skips
+ * custom / small mail servers while its sending domains are on SURBL). Only lines that start with "Standing list rule:"
+ * count, so other talk about exclusions in the file is never read as one. Pure.
+ */
+export function standingSegRules(clientFileText: string | null | undefined): SegProviderName[] {
+  const lines = String(clientFileText ?? '').split('\n').filter((l) => /^\s*(?:[-*]\s*)?(?:\*\*)?standing list rule:/i.test(l));
+  return segFromBrief(lines.join('\n'));
 }
 
 /** The Lead Lists fields (by ID) that exclude these providers: SEG Rule = Exclude Selected + SEG Providers. {} for none. Pure. */
