@@ -34,6 +34,7 @@ Snapshots go stale. **Always re-read the live version before a fix** and compare
   - Never credentials, keys, tokens, passwords or auth settings (the engine refuses them). A new node may only reuse a login the workflow already has. A new credential or OAuth login, or a new trigger/webhook, stays **Manual (Alex)**.
   - Undo on the server: `riley-n8n-rollback <issueId> --yes`.
 - **Code fixes:** prepared on a `claude/riley-*` branch. On ✅ Riley opens the PR, runs the tests, merges it to `main`, then Slack DMs Alex (U070Z26377C) exactly: "Fixed: <title>. Please deploy: `cd /opt/dulcy-os && git pull && bash engine/deploy/deploy.sh`". If the push is refused (repo not attached to the scheduled task), Riley says so once in the Slack report.
+- **Code fixes from HQ chat (Alex 2026-12-03):** a code change (engine, HQ, the Airtable custom screens' code) is proposed in chat as ONE System Issue card (Fix Type Code PR); the scheduled session builds it after Alex's Approve. Never tell Alex a code fix can't be made or proposed from HQ, and never send him to open Claude Code.
 - **Make and Airtable fixes:** unchanged. Riley applies them with the Make / Airtable tools after the ✅, keeping the previous version as the rollback.
 
 ## How Riley works
