@@ -44,3 +44,17 @@ Snapshots are historical and unverified against live n8n. Lead List Center stage
 - **Meaning:** Xero said "too many requests". The Xero client threw the retry error without Xero's `Retry-After`, so the worker's rate-limit wait (built for Airtable 429s, 11/29) never applied and the 30 s backoff spent both attempts.
 - **Fix:** branch `claude/riley-xero-retry-after` (System Issue `recyNVDlWSV9V047S`): 429 passes `Retry-After` (60 s if absent, max 2 h) and names the limit (`X-Rate-Limit-Problem`).
 - **Rule:** every provider client must pass `Retry-After` on a 429, so the job waits instead of failing. What used up the Xero limit: UNKNOWN.
+
+## Engine: a rate-limit wait outlives the job's time limit (Riley, 2026-12-02)
+- **Error:** `ledger.prep: failed, 'job passed its time limit'` (job 10230).
+- **Cause:** `snooze()` moved `run_after` for a Xero 429 wait but left `deadline_at` where it was.
+- **Fix:** a rate-limit snooze now moves the deadline out by the same wait (System Issue recDAimf6uuHxkEg6).
+
+## Engine: a read-only sweep failed without ever running (Riley, 2026-12-03)
+- **Error:** `campaign.pipeline`, `ledger.check` and `atlas.tasks` failed with "job passed its time limit" without starting (jobs 11638, 11641, 11643). They were queued behind long Atlas and Scribe jobs.
+- **Fix:** those 3 sweeps are now `lateStartOk`. A sweep that only waited in the queue still runs, and its time limit counts from its start.
+
+## Make: "Function 'X' not found" (Riley, 2026-12-03)
+- **Error:** `Failed to map '0.phone': Function 'if' finished with error! Function 'startsWith' not found!` (scenario 2482146).
+- **Cause:** the formula used `startsWith`, which is not a Make function. Make only checks this when the scenario runs, so the save succeeds and the first booking fails partway through. Records written before the failure (here a Sales Data row and a Close lead) get created again when the booking re-runs.
+- **Fix:** `substring(trim(X); 0; 1) = "+"`. Before saving a blueprint, check that every function used inside `{{ }}` is a Make function. After a re-run, check for duplicates.

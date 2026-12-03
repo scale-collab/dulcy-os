@@ -36,6 +36,12 @@ export interface StageDef {
   run: Stage;
   /** Whole-job time limit. */
   deadlineMs: number;
+  /**
+   * A sweep that only reads the current state (campaign.pipeline, atlas.tasks, ledger.check): if it waited in the
+   * queue past its time limit (long Claude jobs ahead of it), it still runs, with its time limit counted from its
+   * start, instead of failing unrun (Riley 2026-12-03: jobs 11638, 11641, 11643).
+   */
+  lateStartOk?: boolean;
   maxAttempts: number;
   description: string;
 }
@@ -75,11 +81,11 @@ export const STAGES: Record<string, StageDef> = {
   'reply.send': { run: replySendStage, deadlineMs: 10 * 60_000, maxAttempts: 3, description: 'Send one approved reply from its Airtable row (every workspace, client CC/BCC), then update the row, Reply Learning and Slack. Never sends twice.' },
   'ada.brief': { run: adaBriefStage, deadlineMs: 10 * 60_000, maxAttempts: 2, description: 'Ada: weekday morning brief in Slack (waiting on Alex, overnight replies and meetings, campaign and account health, agent activity, top 3). Fridays add the weekly scorecard. Read only.' },
   'ledger.report': { run: ledgerReportStage, deadlineMs: 10 * 60_000, maxAttempts: 2, description: 'Ledger: Saturday money report from Xero (buckets vs 40/30/15/10/5, spend vs the OPEX cap, late invoices, bills due, books health, next payout). Read only.' },
-  'ledger.check': { run: ledgerCheckStage, deadlineMs: 5 * 60_000, maxAttempts: 2, description: 'Ledger: answer purchase or invoice questions in the check channel with yes / yes-but / no and the OPEX room. Read only; never pays.' },
+  'ledger.check': { run: ledgerCheckStage, deadlineMs: 5 * 60_000, lateStartOk: true, maxAttempts: 2, description: 'Ledger: answer purchase or invoice questions in the check channel with yes / yes-but / no and the OPEX room. Read only; never pays.' },
   'ledger.prep': { run: ledgerPrepStage, deadlineMs: 15 * 60_000, maxAttempts: 2, description: 'Ledger: prepare Xero reconciliation from Mercury (bucket transfers, processor payouts, invoice payments, spend coded like before); asks in Slack about the rest. Never deletes or moves money.' },
   'atlas.health': { run: atlasHealthStage, deadlineMs: 10 * 60_000, maxAttempts: 2, description: 'Atlas: Monday client health in Slack (retainer, months, LTV, interested and booked vs KPI, interested → meeting rate, campaign health, 🟢/🟡/🔴 with reasons). Read only.' },
   'atlas.plan': { run: async (ctx) => (await plan()).atlasPlanStage(ctx), deadlineMs: 15 * 60_000, maxAttempts: 2, description: 'Atlas: plan a client\'s next campaign (move from the SOP, thesis, 2 angles), create the Lead List + Campaign records, press Generate Filters. Nothing sent.' },
-  'campaign.pipeline': { run: async (ctx) => (await plan()).campaignPipelineStage(ctx), deadlineMs: 5 * 60_000, maxAttempts: 1, description: 'Campaign creation: start plans (campaign past 60%, new client), Check TAM (free count) after the filters, then press Run Company Sample, post approval 1 after the sample.' },
+  'campaign.pipeline': { run: async (ctx) => (await plan()).campaignPipelineStage(ctx), deadlineMs: 5 * 60_000, lateStartOk: true, maxAttempts: 1, description: 'Campaign creation: start plans (campaign past 60%, new client), Check TAM (free count) after the filters, then press Run Company Sample, post approval 1 after the sample.' },
   // Alex 2026-11-28: TAM after the filters, before the 100 companies. Loaded on use (it imports the bridge, which imports this file).
   // Alex 2026-12-02: requirements are filters; the rest are checked per company before contacts. Loaded on use.
   'leadlist.requirements': { run: async (ctx) => (await import('./requirementsCheck.js')).requirementsCheckStage(ctx), deadlineMs: 8 * 60 * 60_000, maxAttempts: 5, description: 'Requirements check: the plan\'s requirements per usable company (DiscoLike vendor data for a technology, DiscoGen for one DiscoLike cannot filter, e.g. 1,000+ reviews); hard fails cut, soft signals preferred (Tier 1) and cut only when the list stays at its goal; unknown kept and marked; company counts updated. Pipeline: before contacts. requirements-recheck: on a built list (Final tabs → "Removed (requirements)"). Each company checked once (prepaid credits). Dry run unless in LIVE_STAGES.' },
@@ -91,7 +97,7 @@ export const STAGES: Record<string, StageDef> = {
   'campaign.contacts_approved': { run: async (ctx) => (await plan()).contactsApprovedStage(ctx), deadlineMs: 5 * 60_000, maxAttempts: 2, description: 'Low contact sample ✅: approve it and find all contacts.' },
   'campaign.copy_approved': { run: async (ctx) => (await plan()).copyApprovedStage(ctx), deadlineMs: 5 * 60_000, maxAttempts: 2, description: 'Approval 2 ✅: a client = the client portal (Client Review, 48 business hours); Dulcy\'s own = no client review, straight to spintax (Alex 2026-11-29); Dulcy Free Campaigns = Atlas drafts the email to the prospect and posts it for Alex\'s OK. Sends nothing.' },
   'campaign.free_email_approved': { run: async (ctx) => (await import('../agents/freeCampaign.js')).freeEmailApprovedStage(ctx), deadlineMs: 5 * 60_000, maxAttempts: 2, description: 'Free campaign email ✅: the engine has no approved way to send from Alex\'s own email, so it hands him the ready-to-paste email + recipient (the card\'s result); the plan waits for the prospect\'s answer (no auto-approve). Sends nothing.' },
-  'atlas.tasks': { run: async (ctx) => (await import('../hq/generators.js')).atlasTasksStage(ctx), deadlineMs: 5 * 60_000, maxAttempts: 1, description: 'Atlas to-do list (HQ): a running campaign past 60% gets "Plan next campaign for <client>", due in 3 days, unless a plan exists. Writes only the HQ to-do table.' },
+  'atlas.tasks': { run: async (ctx) => (await import('../hq/generators.js')).atlasTasksStage(ctx), deadlineMs: 5 * 60_000, lateStartOk: true, maxAttempts: 1, description: 'Atlas to-do list (HQ): a running campaign past 60% gets "Plan next campaign for <client>", due in 3 days, unless a plan exists. Writes only the HQ to-do table.' },
   // Alex 2026-11-28: "marked Won in Close, then it feeds back to Airtable". Loaded on use (it imports HQ Sales).
   'sales.won_sync': { run: async (ctx) => (await import('../hq/wonSync.js')).wonSyncStage(ctx), deadlineMs: 10 * 60_000, maxAttempts: 2, description: 'Cole: Close → Airtable Won sync. Won opportunities in Close → their Sales Data row (contact email, else company; ambiguous = skipped) gets Stage Won, Deal Closed?, Deal Closed Date (and Offer Amount if empty), so the Sales Goals rollups count it. First (Alex 2026-11-29: signed contract = Won everywhere): each signed contract (HQ contract status) gets its Close opportunity set to Won (status only; never guessed) and its Sales Data row the Won fields, in one step (hq/signedWon.ts). Dry run unless sales.won_sync is in LIVE_STAGES. Never sends.' },
   // HQ round 9 (Alex 2026-11-29): 3-4 years of sales history from Close, read in bounded, paced pages. Reads Close only; writes HQ's own tables.
