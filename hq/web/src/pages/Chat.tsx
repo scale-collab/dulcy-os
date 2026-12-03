@@ -77,6 +77,20 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const threadRef = useRef<ChatThreadFull | null>(null);
   threadRef.current = thread;
 
+  // Unsent text is kept per chat, so backing out and coming back keeps it (Alex 2026-12-03).
+  const composeKey = view ? `hq:compose:${view.agent}:${view.threadId ?? 'new'}` : '';
+  useEffect(() => {
+    if (!composeKey) return;
+    let saved = '';
+    try { saved = localStorage.getItem(composeKey) ?? ''; } catch { /* private mode */ }
+    if (saved) setText((cur) => cur || saved);
+  }, [composeKey]);
+  const typed = (v: string) => {
+    setText(v);
+    const k = viewRef.current ? `hq:compose:${viewRef.current.agent}:${viewRef.current.threadId ?? 'new'}` : '';
+    try { if (k) { if (v.trim()) localStorage.setItem(k, v); else localStorage.removeItem(k); } } catch { /* private mode */ }
+  };
+
   // The address → what is on screen. `route` is a new array on every hashchange (a click or a link),
   // never on our own replaceHash, so this runs once per navigation.
   useEffect(() => {
@@ -154,6 +168,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
     // The question remembers who was asked and in which chat (the bug: it used whatever was on screen).
     const asked: PendingAsk = { agent: view.agent, threadId: view.threadId, text: msg };
     setPendings((ps) => [...ps, asked]); setPendingFiles(files); setError(''); setText(''); att.clear();
+    try { localStorage.removeItem(`hq:compose:${asked.agent}:${asked.threadId ?? 'new'}`); } catch { /* private mode */ }
     stick.toBottom(); // your own message: always back to the newest
     try {
       const r = await api<{ threadId: number; agent: string }>('/chat', { body: { agent: asked.agent, message: msg, threadId: asked.threadId ?? undefined, ...(files.length ? { files: files.map((f) => f.id) } : {}) } });
@@ -233,7 +248,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
         {mine.length ? <ThreadLinks threads={mine} active={view?.threadId ?? null} onPick={pick} onArchive={(t) => void archive(t, true)} />
           : <div className="px-1 py-2 text-sm text-muted">No chats yet.</div>}
       </div>
-      {adaAsks.length > 0 && <div><Label className="mb-1 px-1">{name === 'Ada' ? "Ada's conversations with the team" : `Ada asked ${name}`}</Label><ThreadLinks threads={adaAsks} active={view?.threadId ?? null} onPick={pick} prefix /></div>}
+      {adaAsks.length > 0 && <div><Label className="mb-1 px-1">{name === 'Ada' ? "Ada's conversations with the team" : `Asked by the team`}</Label><ThreadLinks threads={adaAsks} active={view?.threadId ?? null} onPick={pick} prefix /></div>}
       <div>
         <button onClick={() => setShowArchived((v) => !v)} aria-expanded={showArchived} className="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg px-1 text-xs font-semibold uppercase tracking-[0.08em] text-muted transition hover:text-fg">
           <span className="inline-flex items-center gap-1.5"><Icon name="folder" size={14} />Archived</span><Icon name="chevronDown" size={14} className={cx('transition', showArchived && 'rotate-180')} />
@@ -404,7 +419,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
                     </button>
                   </>
                 )}
-                <textarea ref={input} value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={4000} placeholder={view.threadId ? `Reply to ${name}…` : `Message ${name}…`} aria-label={`Message ${name}`}
+                <textarea ref={input} value={text} onChange={(e) => typed(e.target.value)} rows={1} maxLength={4000} placeholder={view.threadId ? `Reply to ${name}…` : `Message ${name}…`} aria-label={`Message ${name}`}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
                   onPaste={owner ? (e) => { const fs = e.clipboardData?.files; if (fs && fs.length) { e.preventDefault(); void att.add(fs); } } : undefined}
                   className="max-h-[200px] min-h-11 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[16px] leading-6 text-fg outline-none placeholder:text-muted focus-visible:outline-none" />
@@ -504,7 +519,7 @@ function Bubble({ m, mine, owner = false, onReact, onReply, onOpenReplies, reply
         <MessageFiles files={m.files} />
         {cards.map((rec) => <ChatCard key={rec} rec={rec} />)}
         {sends.map((id) => <SendCard key={`send-${id}`} id={id} />)}
-        {asks.map((t, i) => <AskThread key={i} agent={String(t.input?.agent ?? '')} threadId={t.threadId!} />)}
+        {asks.map((t, i) => <AskThread key={i} asker={m.author || 'Ada'} agent={String(t.input?.agent ?? '')} threadId={t.threadId!} />)}
         {m.sources.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="text-xs text-muted">Sources</span>
@@ -518,8 +533,8 @@ function Bubble({ m, mine, owner = false, onReact, onReply, onOpenReplies, reply
   );
 }
 
-/** "Ada asked Atlas": collapsed by default; opening it reads that saved conversation. */
-function AskThread({ agent, threadId }: { agent: string; threadId: number }) {
+/** "Atlas asked Riley": collapsed by default; opening it reads that saved conversation. The asker is the agent who asked (Alex 2026-12-03: it always said Ada). */
+function AskThread({ asker, agent, threadId }: { asker: string; agent: string; threadId: number }) {
   const [open, setOpen] = useState(false);
   const [t, setT] = useState<ChatThreadFull | null>(null);
   const [error, setError] = useState('');
@@ -530,8 +545,8 @@ function AskThread({ agent, threadId }: { agent: string; threadId: number }) {
   return (
     <div className="mt-2 overflow-hidden rounded-xl border border-line bg-sunken">
       <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-h-11 w-full items-center gap-2.5 px-3 text-left text-sm transition hover:bg-hover">
-        <span className="flex -space-x-1.5"><Avatar name="Ada" size="xs" className="ring-2 ring-sunken" /><Avatar name={agent} size="xs" className="ring-2 ring-sunken" /></span>
-        <span className="min-w-0 flex-1 truncate font-medium text-fg-2">Ada asked {agent}</span>
+        <span className="flex -space-x-1.5"><Avatar name={asker} size="xs" className="ring-2 ring-sunken" /><Avatar name={agent} size="xs" className="ring-2 ring-sunken" /></span>
+        <span className="min-w-0 flex-1 truncate font-medium text-fg-2">{asker} asked {agent}</span>
         <Icon name="chevronDown" size={16} className={cx('text-muted transition', open && 'rotate-180')} />
       </button>
       {open && (
@@ -540,8 +555,8 @@ function AskThread({ agent, threadId }: { agent: string; threadId: number }) {
           {!t && !error && <div className="space-y-2" aria-label="Loading"><div className="skeleton h-3 w-2/3" /><div className="skeleton h-3 w-full" /><div className="skeleton h-3 w-1/2" /></div>}
           {t?.messages.map((x) => (
             <div key={x.id} className="flex gap-2">
-              <Avatar name={x.role === 'user' ? 'Ada' : x.author} size="xs" className="mt-0.5" />
-              <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-fg">{x.role === 'user' ? 'Ada' : x.author}</div><Markdown text={x.text} small /></div>
+              <Avatar name={x.role === 'user' ? (t.askedBy && t.askedBy !== 'user' ? t.askedBy : asker) : x.author} size="xs" className="mt-0.5" />
+              <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-fg">{x.role === 'user' ? (t.askedBy && t.askedBy !== 'user' ? t.askedBy : asker) : x.author}</div><Markdown text={x.text} small /></div>
             </div>
           ))}
           {t && <button onClick={() => go(`chat/${agent}/${threadId}`)} className="inline-flex min-h-9 items-center gap-1 text-xs font-semibold text-accent-ink">Open the full conversation<Icon name="arrowRight" size={13} /></button>}
