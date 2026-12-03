@@ -400,6 +400,8 @@ export interface ReplierDetail {
   onboarding?: OnboardingKnowledge;
   history: { by: string; action: string; at: string; changes: ReplierChange[] | { provider: string; email: string; expiresAt: string } }[];
   invite: { ready: boolean; why: string; provider: CalendarProvider; email: string };
+  /** The calendar service's live answer (null = could not ask). */
+  calendarLive?: { status: string; label: string; provider: string | null } | null;
 }
 /** Calendars a client can connect (engine/src/hq/replier.ts CALENDAR_PROVIDERS), in dropdown order. */
 export const CALENDAR_PROVIDERS = [

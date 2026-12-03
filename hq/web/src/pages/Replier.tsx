@@ -605,7 +605,8 @@ function CalendarGroup({ d, v, set, ro, note, children }: { d: ReplierDetail; v:
           </div>
         )}
       </div>
-      {c && !connected && <p className="text-xs text-muted">Status on record: {c.status}{c.jsonStatus ? ` (${c.jsonStatus})` : ''}.</p>}
+      {d.calendarLive ? <p className="text-xs text-muted">Live from the calendar service: {d.calendarLive.label || d.calendarLive.status}{d.calendarLive.status === 'Selection Required' ? '. The client still has to pick the meeting type on the link page.' : ''}</p>
+        : c && !connected && <p className="text-xs text-muted">Status on record: {c.status}{c.jsonStatus ? ` (${c.jsonStatus})` : ''}.</p>}
       {children}
     </Section>
   );

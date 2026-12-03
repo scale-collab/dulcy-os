@@ -411,11 +411,44 @@ async function log(db: Db, actor: string, action: string, wsRec: string, rowId: 
 }
 const cut = (x: unknown) => (typeof x === 'string' && x.length > 200 ? `${x.slice(0, 199)}…` : x);
 
+/** The service's status → the Airtable select values. Pure. */
+export function calendarRecordOf(live: { status: string; provider: string | null }): { status: 'Connected' | 'Needs Attention' | 'Not Connected'; json: 'connected' | 'needs_attention' | 'not_connected'; provider: string | null } {
+  const s = String(live.status ?? '');
+  const status = s === 'Connected' ? 'Connected' : /selection required|reconnect required/i.test(s) ? 'Needs Attention' : 'Not Connected';
+  const p = String(live.provider ?? '');
+  const provider = !p ? null : p === 'calendly' ? 'Calendly' : p === 'calcom' ? 'Cal.com' : p === 'google' ? 'Google Calendar' : 'Other';
+  return { status, json: status === 'Connected' ? 'connected' : status === 'Needs Attention' ? 'needs_attention' : 'not_connected', provider };
+}
+
+/** Ask the calendar service for this client's connection; when the Airtable copy differs, update it (row fields in place). */
+async function syncCalendarStatus(c: ReplierCtx, row: AirtableRecord): Promise<{ status: string; label: string; provider: string | null } | null> {
+  const ws = val(row.fields[SF.wsRec]);
+  if (!/^rec[A-Za-z0-9]{14}$/.test(ws)) return null;
+  const { calendarStatus } = await import('../agents/calendar.js');
+  const live = await calendarStatus(c.cfg, ws, c.fetchImpl ?? fetch);
+  if (!live) return null;
+  const rec = calendarRecordOf(live);
+  const cal = json(val(row.fields[SF.calJson])) ?? {};
+  const upd: Record<string, unknown> = {};
+  if (val(row.fields[SF.calStatus]) !== rec.status) upd[SF.calStatus] = rec.status;
+  if (cal.connectionStatus !== rec.json) upd[SF.calJson] = JSON.stringify({ ...cal, connectionStatus: rec.json }, null, 2);
+  if (rec.provider && rec.status !== 'Not Connected' && val(row.fields[SF.calProvider]) !== rec.provider) upd[SF.calProvider] = rec.provider;
+  if (Object.keys(upd).length) {
+    await c.at.update(SETTINGS, row.id, upd);
+    Object.assign(row.fields, upd);
+    await log(c.db, 'calendar service', 'calendar_status', ws, row.id, Object.keys(upd).map((k) => ({ field: k, to: cut(upd[k]) })));
+  }
+  return { status: live.status, label: live.label, provider: live.provider };
+}
+
 /** GET /clients/:id/replier */
 export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
   // `owner` only gates the calendar link below; the settings themselves are edited by the owner and members.
   const l = await load(c.at, id);
   if (!l) return null;
+  // The live calendar connection (Alex 2026-12-03: "i just connected this calendar … but it didnt update"): the calendar
+  // service keeps the connection, Airtable only a copy. Ask the service and bring the Airtable copy up to date.
+  const calendarLive = l.row ? await syncCalendarStatus(c, l.row).catch(() => null) : null;
   const f = l.row?.fields ?? null;
   const values = f ? valuesOf(f) : null;
   const sum = f ? summaries(f) : null;
@@ -429,7 +462,7 @@ export async function replierDetail(c: ReplierCtx, id: string, owner: boolean) {
   const { checkSettings } = await import('./replierCheck.js');
   const calConnected = !!sum && (sum.calendar.status === 'Connected' || sum.calendar.jsonStatus === 'connected');
   return {
-    client: { id: l.group[0].id, name: l.name }, found: !!f, rowId: l.row?.id ?? '', workspaceRecordId: wsRec, workspaceName: f ? val(f[SF.wsName]) : '',
+    calendarLive, client: { id: l.group[0].id, name: l.name }, found: !!f, rowId: l.row?.id ?? '', workspaceRecordId: wsRec, workspaceName: f ? val(f[SF.wsName]) : '',
     lastUpdated: f ? val(f[SF.lastUpdated]) : '', values, extras: f ? extrasOf(f) : null, summaries: sum, options: OPTIONS,
     // Shown read only (Airtable marks them not connected), the five classifications, and the onboarding answers Echo reads.
     fixed: f ? moreOf(rawOf(f)).fixed : null, moreOptions: MORE_OPTIONS, classes: REPLY_CLASSES,
