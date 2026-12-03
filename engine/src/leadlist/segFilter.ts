@@ -225,6 +225,32 @@ export function standingSegRules(clientFileText: string | null | undefined): Seg
   return segFromBrief(lines.join('\n'));
 }
 
+/**
+ * The targeting text without its mail-system exclusions ("Exclude recipients on Custom Mail Servers."). Those are applied
+ * by the SEG filter after Verify, never by the company filters: left in the targeting, the filter step read one as a
+ * technology filter and stopped (plan 33, 2026-12-03, "Technology targeting needs review"). Pure.
+ */
+export function withoutMailExclusions(text: string): string {
+  const sentences = String(text ?? '').split(/(?<=[.;!?])\s+|\n+/);
+  const mailItem = (item: string) => MAIL_WORDS.test(item) && (NAMED.some(([, re]) => re.test(item)) || /\b(segs?|security gateways?)\b/i.test(item));
+  const out: string[] = [];
+  for (const sentence of sentences) {
+    if (!segFromBrief(sentence).length) { out.push(sentence); continue; }
+    // A list inside one sentence ("exclude A, B, and recipients on Custom Mail Servers."): drop only the mail items.
+    const end = (sentence.match(/[.;!?]+\s*$/) ?? [''])[0];
+    const parts = sentence.slice(0, sentence.length - end.length).split(/(,\s*(?:and|or)\s+|,\s*|\s+(?:and|or)\s+)/i);
+    const kept: string[] = [];
+    for (let i = 0; i < parts.length; i += 2) {
+      if (mailItem(parts[i])) continue;
+      if (kept.length) kept.push(parts[i - 1] ?? ', ');
+      kept.push(parts[i]);
+    }
+    const rest = kept.join('').trim();
+    if (rest.replace(EXCLUDE_WORDS, '').replace(/\b(recipients?|contacts?|companies|on|using|with|any|all)\b/gi, '').replace(/\W+/g, '')) out.push(rest + end.trim());
+  }
+  return out.join(' ').replace(/\s+/g, ' ').trim();
+}
+
 /** The Lead Lists fields (by ID) that exclude these providers: SEG Rule = Exclude Selected + SEG Providers. {} for none. Pure. */
 export function segExcludeFields(providers: readonly string[]): Record<string, unknown> {
   const known = SEG_PROVIDERS.filter((p) => providers.includes(p));
