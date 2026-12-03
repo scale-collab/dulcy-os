@@ -428,3 +428,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-02: Reply format: "What I need from you" first, details collapsed. | Alex
 - 2026-12-02: Cartel Google Chat: agents read it and post via Run Change as Alex (after he reconnects Google with the Chat permission). | Alex
 - 2026-12-03: Campaign plans from chat: one approval (plan + 100-company sample card); no extra start card. Google Chat confirmed working for the Cartel. | Alex
+- 2026-12-03: MJJ = A (US repair kept; Southern manufacturing FL+GA, 0% duty/no MOQ per Ike; US manufacturing, fine jewelry $250-500+). Human: AI Search top-up + Product Page Video (Sep run ~1 meeting per 2,050 emails); Meta Ads replaced. GMG: 5 fresh plans. Cartel: Echo drafts the 9 open leads with real outlines; replies must match the cold offer; offer outline filed for every client offer; protect deliverability first. | Alex
