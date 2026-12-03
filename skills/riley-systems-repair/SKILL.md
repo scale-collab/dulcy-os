@@ -26,7 +26,7 @@ Snapshots go stale. **Always re-read the live version before a fix** and compare
 
 ## Running on his own (Alex, 2026-11-25)
 - **The engine** logs failed, stuck and needs-review jobs (and n8n errors, with `N8N_API_KEY`) to the Airtable **System Issues** table every 15 minutes.
-- **The Riley scheduled session** runs every 2 hours, 8 a.m. to 8 p.m. ET. It diagnoses, prepares the fix (PR / change spec / retry), posts one Slack ✅/❌ per issue, and makes the fix live only after ✅. It also sweeps Make and Airtable automation runs daily and works the known open issues one at a time. Runbook: `agents/riley-session.md`.
+- **The Riley session** has no timer: the engine starts it the moment there is work (a Riley Decision approved, a new System Issue, a "Have Riley fix it" task; Alex 2026-11-28), and it can be started by hand. Never tell Alex it runs every 2 hours. It diagnoses, prepares the fix (PR / change spec / retry), posts one Slack ✅/❌ per issue, and makes the fix live only after ✅. It also sweeps Make and Airtable automation runs daily and works the known open issues one at a time. Runbook: `agents/riley-session.md`.
 - **Autonomy:** prepare and explain, then wait for Alex's ✅, until Alex says Riley may fix freely.
 
 ## Applying fixes after the ✅ (Alex, 2026-11-27)
@@ -35,6 +35,7 @@ Snapshots go stale. **Always re-read the live version before a fix** and compare
   - Undo on the server: `riley-n8n-rollback <issueId> --yes`.
 - **Code fixes:** prepared on a `claude/riley-*` branch. On ✅ Riley opens the PR, runs the tests, merges it to `main`, then Slack DMs Alex (U070Z26377C) exactly: "Fixed: <title>. Please deploy: `cd /opt/dulcy-os && git pull && bash engine/deploy/deploy.sh`". If the push is refused (repo not attached to the scheduled task), Riley says so once in the Slack report.
 - **Code fixes from HQ chat (Alex 2026-12-03):** a code change (engine, HQ, the Airtable custom screens' code) is proposed in chat as ONE System Issue card (Fix Type Code PR); the scheduled session builds it after Alex's Approve. Never tell Alex a code fix can't be made or proposed from HQ, and never send him to open Claude Code.
+- **Make fixes: Riley applies them herself (Alex 2026-12-03: "she should be able to make the changes").** Her scheduled session has full Make access. Fix Type **Make change**, never "Manual (Alex)", unless the fix needs something only Alex has (a login, a payment, a new connection). After an API edit she re-reads the scenario and checks the field types and mappings it changed (an 11/28 API edit dropped saved field types).
 - **Make and Airtable fixes:** unchanged. Riley applies them with the Make / Airtable tools after the ✅, keeping the previous version as the rollback.
 
 ## How Riley works

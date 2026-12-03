@@ -435,3 +435,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-03: Riley offers code fixes as a Code PR card in HQ chat on the first answer (she first said it needed Claude Code). See RULES.md.
 - 2026-12-03: Cartel replies say "free first month" only; no ad-budget line. Spend is explained in follow-ups / the call (we set it up and recommend the spend). MJJ US repair copy tweaks done by Alex. | Alex
 - 2026-12-03: Cartel + MJJ: every new list skips custom / small mail servers while their domains are on SURBL (standing rule in the client files, applied by the planner). SURBL delist test for 3 MJJ domains: yes. 10 Cartel reply drafts queued on the Inbox for Josh. | Alex
+- 2026-12-03: Riley applies approved Make fixes herself (Make change, not Manual). See RULES.md.
