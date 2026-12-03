@@ -612,6 +612,11 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 - **Rule:** Cartel prospect replies say we build and run it free for the first month. They do not say who pays the ad budget ("your ad budget stays yours" or "you only pay the ad budget" are out). If the prospect asks, or in later follow-ups and on the call: we set the ads up and walk them through how much spend we think gets them the best results.
 - **Why:** Alex: the Cartel is not going to cover ad spend, but he does not want that in the copy; it is explained in follow-ups. This replaced the open question "C1" in the 12-03 Cartel reply drafts.
 
+## 2026-12-03: Skip custom / small mail servers for the Cartel and MJJ while their domains are on SURBL (Alex)
+- **Rule:** every new Cartel and MJJ list excludes Custom Mail Server leads (SEG Rule = Exclude Selected). It is a "Standing list rule:" line in each client file, and the planner applies it to every new list (`standingSegRules`), so it does not depend on the brief. Lift it when the client's domains are off SURBL.
+- **Why:** all 50 MJJ and all 50 Cartel sending domains are on SURBL ABUSE (live check 2026-12-03). Small mail servers check SURBL and reject: 86% of MJJ's blocks and 40% of the Cartel's bounces (campaign 630). Alex: "okay so that's our answer."
+- The weekly blacklist check has had EmailGuard's SURBL step since 2026-11-30; its first run with it is Fri 2026-12-04 2:30 PM ET. Until then the Deliverability screen still shows the old "Clean".
+- Cartel reply drafts (10) were put on the Inbox rows as drafts for Josh to review and Send (Alex 2026-12-03: "put them there so Josh can do it").
 ## 2026-12-03: Riley makes Make changes herself (Alex)
 - **Rule:** an approved Make fix is applied by Riley's scheduled session (Fix Type "Make change"), not handed to Alex as "Manual (Alex)". The only exception is a fix that needs something only Alex has (a login, a payment, a new connection). After an API edit she re-reads the scenario and checks the field types and mappings.
 - **Why:** Alex: "why does she have read only access? she should be able to make the changes". Her scheduled session already has full Make access; she had marked the [1.0 PRECALL] Booked Meeting fix as manual.

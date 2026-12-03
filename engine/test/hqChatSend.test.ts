@@ -48,7 +48,7 @@ const fakeHttp = (async (u: string, init: any) => {
     const b = new URLSearchParams(String(init.body));
     if (b.get('grant_type') === 'authorization_code') {
       const idt = `x.${Buffer.from(JSON.stringify({ email: OWNER })).toString('base64url')}.y`;
-      return ok({ access_token: 'ya29.access', refresh_token: '1//refresh-secret-token-abcdefghijk', scope: 'openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send', id_token: idt, expires_in: 3600 });
+      return ok({ access_token: 'ya29.access', refresh_token: '1//refresh-secret-token-abcdefghijk', scope: 'openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/chat.messages https://www.googleapis.com/auth/chat.spaces.readonly', id_token: idt, expires_in: 3600 });
     }
     return ok({ access_token: 'ya29.access2', expires_in: 3600 });
   }

@@ -294,6 +294,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-03 (Standing mail-system exclusions per client):** a client file line that starts with "Standing list rule:" (e.g. "exclude custom / small mail servers") now applies to EVERY new list of that client, campaign plans and list-only, on top of the brief (`standingSegRules` in `leadlist/segFilter.ts`). Set for the Cartel and MJJ (all their sending domains are on SURBL). "small mail servers" is now read as Custom Mail Server too. Remove the line to lift it.
 - **2026-12-03 (Echo queues Inbox drafts when asked):** the inbox manager or the owner asks Echo in chat to queue drafts → `queue_drafts` writes them onto the Emails rows as drafts waiting for a person's Send (no card, no approval, never sent; at most 100 per call; stopped / pending / answered rows and rule-breaking drafts skipped with why). See "Inbox drafts: Echo queues them when asked".
 - **2026-12-02 (Google Chat for The Marketing Cartel):** agents read the Cartel's "Dulcy Outbound" space (`googlechat_read`, owner chats, up to 365 days) and post there through a Run Change card with a `googlechat` step (posts as Alex on his ✅). It uses Alex's Google connection: the Chat permission is added to it, so **reconnect Google once** in HQ (Notifications & settings → Connect Gmail), and the **Google Chat API** must be turned on in HQ's Google Cloud project (with a Chat app name set under Google Chat API → Configuration).
 - **2026-12-02 (Scout and Scribe show their parts; Slack reads; deeper asks; audit fixes):**
