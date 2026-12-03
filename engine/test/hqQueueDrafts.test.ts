@@ -11,7 +11,7 @@ import { upsertUser } from '../src/hq/auth.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
 import { EMAILS, EF, RA, SETTINGS } from '../src/agents/emailsFields.js';
 import { DECISIONS } from '../src/decisions/fields.js';
-import { QUEUE_DRAFTS_TOOL, QUEUE_FIELDS, QUEUE_LIMITS, draftCheck, queueDrafts, queueSkip, queuedFields, queueDraftsGuide, type Drafter, type QueueCtx } from '../src/hq/chatQueueDrafts.js';
+import { QUEUE_DRAFTS_TOOL, QUEUE_FIELDS, QUEUE_LIMITS, draftCheck, queueDrafts, rowsForLeads, queueSkip, queuedFields, queueDraftsGuide, type Drafter, type QueueCtx } from '../src/hq/chatQueueDrafts.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const url = process.env.TEST_DATABASE_URL;
@@ -40,7 +40,14 @@ function fakeAt(rows: Record<string, Record<string, unknown>>, settings: Record<
   const creates: { table: string; fields: Record<string, unknown> }[] = [];
   return {
     rows, writes, creates,
-    async list(table: string) { return table === SETTINGS && settings ? [{ id: 'recSETTINGS000001', fields: settings }] : []; },
+    async list(table: string, formula = '') {
+      if (table === SETTINGS) return settings ? [{ id: 'recSETTINGS000001', fields: settings }] : [];
+      if (table !== EMAILS) return [];
+      const ws = /\{Workspace ID \(Bison\)\}&''\)='(\d+)'/.exec(formula)?.[1];
+      const want = [...formula.matchAll(/\{Leads Email\}&''\)\)='([^']+)'/g)].map((m) => m[1]);
+      return Object.entries(rows).filter(([, f]) => String(f[EF.workspace]) === ws && want.includes(String(f[EF.leadEmail]).toLowerCase()))
+        .sort((a, b) => String(b[1][EF.latestReplyAt]).localeCompare(String(a[1][EF.latestReplyAt]))).map(([id, f]) => ({ id, fields: { ...f } }));
+    },
     async get(table: string, id: string) { return table === EMAILS && rows[id] ? { id, fields: { ...rows[id] } } : null; },
     async update(table: string, id: string, fields: Record<string, unknown>) { writes.push({ table, id, fields }); Object.assign(rows[id], fields); },
     async create(table: string, fields: Record<string, unknown>) { creates.push({ table, fields }); return 'recNEWNEWNEWNEW01'; },
@@ -252,4 +259,30 @@ test('no text given: Echo drafts each row (the drafter), its rule-breaking or sk
   const r2: any = await queueDrafts(ctx(at2), { rows: [{ id: rid(4) }, { id: rid(5), draft: GOOD }] });
   assert.equal(r2.data.queued, 1);
   assert.match(r2.data.skipped_rows[0].why, /no Anthropic key/);
+});
+
+// 2026-12-03: Echo told Josh "the other ~30 follow-up leads: I don't have their row IDs on hand, the saved notes are cut off".
+// queue_drafts now finds the rows itself from the prospects' email addresses in one workspace.
+test('rowsForLeads: newest row per address in that workspace; missing listed; bad input refused', async () => {
+  const rows = {
+    [rid(1)]: thread(1), [rid(2)]: thread(2),
+    [rid(3)]: thread(1, { [EF.latestReplyAt]: '2026-12-02T15:00:00.000Z' }),
+    [rid(4)]: thread(4, { [EF.workspace]: 99 }),
+  };
+  const at = fakeAt(rows);
+  const r = await rowsForLeads(at as any, 12, ['P1@acme1.com', 'p2@acme2.com', 'p4@acme4.com', 'nobody@x.com', 'p2@acme2.com']);
+  assert.deepEqual(r.rows, [rid(3), rid(2)], 'newest thread for p1; p4 is another client');
+  assert.deepEqual(r.missing, ['p4@acme4.com', 'nobody@x.com']);
+  await assert.rejects(rowsForLeads(at as any, undefined, ['p1@acme1.com']), /workspace/);
+  await assert.rejects(rowsForLeads(at as any, 12, ["x') ,TRUE(),('"]), /not an email address/);
+});
+
+test('queue_drafts by leads + workspace: rows found and queued, unknown addresses reported as skipped', { skip }, async () => {
+  const at = fakeAt({ [rid(1)]: thread(1), [rid(2)]: thread(2) });
+  const r: any = await queueDrafts(ctx(at, { drafter: async () => ({ draft: GOOD, reason: 'r', times: [], slots: [], link: '' }) }), { leads: ['p1@acme1.com', 'p2@acme2.com', 'gone@x.com'], workspace: 12 });
+  assert.equal(r.data.queued, 2);
+  assert.deepEqual(at.writes.map((w) => w.id).sort(), [rid(1), rid(2)]);
+  assert.deepEqual(r.data.skipped_rows.map((x: any) => x.why), ['no Emails row for this address in that workspace']);
+  await assert.rejects(queueDrafts(ctx(at), {}), /rows .* or leads/);
+  assert.match(queueDraftsGuide(), /never need ids from saved notes/);
 });

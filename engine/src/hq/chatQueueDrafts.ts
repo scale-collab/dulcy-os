@@ -46,10 +46,12 @@ const READ = [...new Set([...Object.values(EF), RA.state, RA.draft, RA.humanActi
 // ---------- the tool the model sees ----------
 export const QUEUE_DRAFTS_TOOL = {
   name: 'queue_drafts',
-  description: 'Queue reply or follow-up drafts in the Inbox for a person to review and Send (no card, no approval: Alex 2026-12-03). Writes only the draft onto each Emails row (rec… ids from airtable_lookup on the Emails table); it NEVER sends. Give "draft" per row to use your own text, or leave it out and Echo drafts it from the thread. followup=true for threads where we wrote last and they have not answered. At most 100 rows per call. Returns how many were queued and each skipped row with why.',
+  description: 'Queue reply or follow-up drafts in the Inbox for a person to review and Send (no card, no approval: Alex 2026-12-03). Writes only the draft onto each Emails row; it NEVER sends. Give the rows as "rows" (rec… ids from airtable_lookup on the Emails table) OR as "leads" (the prospects\' email addresses) plus "workspace" (the client\'s EmailBison workspace id): Echo finds the rows itself. Give "draft" per row to use your own text, or leave it out and Echo drafts it from the thread. followup=true for threads where we wrote last and they have not answered. At most 100 rows per call. Returns how many were queued and each skipped row with why.',
   input_schema: {
     type: 'object',
     properties: {
+      leads: { type: 'array', minItems: 1, maxItems: QUEUE_LIMITS.rowsPerCall, items: { type: 'string' }, description: 'Instead of rows: the prospects\' email addresses (Leads Email). Needs workspace.' },
+      workspace: { type: 'integer', minimum: 1, description: 'With leads: the client\'s EmailBison workspace id (Workspace ID (Bison) on the Emails rows).' },
       rows: {
         type: 'array', minItems: 1, maxItems: QUEUE_LIMITS.rowsPerCall,
         items: { type: 'object', properties: { id: { type: 'string', description: 'Emails row id (rec…)' }, draft: { type: 'string', description: 'Optional: the exact draft text. Leave out to have Echo draft it.' } }, required: ['id'], additionalProperties: false },
@@ -57,7 +59,7 @@ export const QUEUE_DRAFTS_TOOL = {
       followup: { type: 'boolean', description: 'true = follow-ups (we wrote last, no answer yet). Default false = replies to the prospect\'s last message.' },
       note: { type: 'string', description: 'Optional: what the person asked for these drafts (e.g. "mention the December slots"). Guidance for Echo\'s drafting only.' },
     },
-    required: ['rows'], additionalProperties: false,
+    additionalProperties: false,
   },
 } as const;
 
@@ -65,7 +67,7 @@ export const QUEUE_DRAFTS_TOOL = {
 export function queueDraftsGuide(): string {
   return ['Inbox drafts (Alex 2026-12-03: "in the inbox he\'s the inbox manager"):',
     '- When the inbox manager (a team member) or the owner asks you to queue / draft / prepare replies or follow-ups for Inbox conversations, DO it now with queue_drafts: no Decision card, no Alex approval. A queued draft only waits on the row for a person to review and press Send.',
-    '- Find the rows first (airtable_lookup on the Emails table, e.g. one client\'s sorted replies), then call queue_drafts with their ids (at most 100 per call; more = several calls). Leave "draft" out to have Echo write each one from the thread.',
+    '- Give the rows by their ids, or simply by the prospects\' email addresses ("leads") plus the client\'s workspace id: queue_drafts finds the rows itself, so you never need ids from saved notes. To go through a whole client, list its Emails rows with airtable_lookup page by page (few fields, next_page). At most 100 per call; more = several calls. Leave "draft" out to have Echo write each one from the thread.',
     '- Then answer in one line: "Queued X for review, skipped Y (why)", with the skip reasons grouped and counted.',
     '- You still never send. Still Alex\'s: anything that SENDS, prices or times he has not given, and any client-facing record other than these Inbox drafts.'].join('\n');
 }
@@ -150,14 +152,38 @@ async function inChunks<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>
   return out;
 }
 
+const EMAIL = /^[^\s@'"\\(),]+@[^\s@'"\\(),]+\.[^\s@'"\\(),]+$/;
+/** The Emails rows of these prospects in one workspace (newest per address), and the addresses with no row. */
+export async function rowsForLeads(at: Pick<HqAirtable, 'list'>, workspace: unknown, leads: unknown[]): Promise<{ rows: string[]; missing: string[] }> {
+  const ws = Number(workspace);
+  if (!(Number.isSafeInteger(ws) && ws > 0)) throw new Error('leads need workspace: the client\'s EmailBison workspace id (a number)');
+  const emails = [...new Set(leads.map((x) => String(x ?? '').trim().toLowerCase()).filter(Boolean))];
+  const bad = emails.find((e) => !EMAIL.test(e));
+  if (bad) throw new Error(`"${bad.slice(0, 60)}" is not an email address`);
+  if (emails.length > QUEUE_LIMITS.rowsPerCall) throw new Error(`at most ${QUEUE_LIMITS.rowsPerCall} leads per call (got ${emails.length}): split them into several calls`);
+  if (!emails.length) return { rows: [], missing: [] };
+  const formula = `AND(TRIM({Workspace ID (Bison)}&'')='${ws}',OR(${emails.map((e) => `LOWER(TRIM({Leads Email}&''))='${e}'`).join(',')}))`;
+  const got = await at.list(EMAILS, formula, [EF.leadEmail, EF.latestReplyAt], emails.length * 3 + 10, { sortField: EF.latestReplyAt, sortDesc: true });
+  const byEmail = new Map<string, string>();
+  for (const r of got) { const e = val(r.fields[EF.leadEmail]).trim().toLowerCase(); if (e && !byEmail.has(e)) byEmail.set(e, r.id); }
+  return { rows: emails.filter((e) => byEmail.has(e)).map((e) => byEmail.get(e)!), missing: emails.filter((e) => !byEmail.has(e)) };
+}
+
 /** queue_drafts from chat: owner or team member, Echo only. Throws a plain error the agent can read. */
 export async function queueDrafts(c: QueueCtx, input: any): Promise<{ source: string; data: unknown; note: string }> {
   if (!QUEUE_AGENTS.includes(c.agent)) throw new Error('only Echo queues Inbox drafts');
   if (c.user.role !== 'owner' && c.user.role !== 'member') throw new Error('only the owner or a team member can queue drafts');
   const at = c.at;
   if (!at) throw new Error('The database is not connected on this server (no API key)');
-  const list = Array.isArray(input?.rows) ? input.rows as { id?: unknown; draft?: unknown }[] : [];
-  if (!list.length) throw new Error('rows: the Emails row ids (rec…) to queue a draft on');
+  const list = Array.isArray(input?.rows) ? [...input.rows] as { id?: unknown; draft?: unknown }[] : [];
+  const leadList = Array.isArray(input?.leads) ? input.leads as unknown[] : [];
+  const notFound: RowOut[] = [];
+  if (leadList.length) {
+    const found = await rowsForLeads(at, input?.workspace, leadList);
+    list.push(...found.rows.map((id) => ({ id })));
+    notFound.push(...found.missing.map((e) => ({ id: e, prospect: e, client: String(input?.workspace ?? ''), status: 'skipped' as const, why: 'no Emails row for this address in that workspace' })));
+  }
+  if (!list.length && !notFound.length) throw new Error('rows (Emails row ids, rec…) or leads (email addresses) with workspace: who to queue a draft for');
   const byId = new Map<string, string | undefined>();
   for (const r of list) {
     const id = String(r?.id ?? '').trim();
@@ -220,7 +246,7 @@ export async function queueDrafts(c: QueueCtx, input: any): Promise<{ source: st
     }
   };
 
-  const rows = await inChunks([...byId.entries()], QUEUE_LIMITS.concurrency, one);
+  const rows = [...await inChunks([...byId.entries()], QUEUE_LIMITS.concurrency, one), ...notFound];
   const queued = rows.filter((r) => r.status === 'queued');
   const skipped = rows.filter((r) => r.status === 'skipped');
   const reasons = new Map<string, number>();
