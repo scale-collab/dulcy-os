@@ -8,7 +8,7 @@ import { Button, cx, ErrorBox, Icon, Pill, showToast, timeAgo } from '../ui';
 
 interface SendView {
   id: number; agent: string; via: 'close' | 'gmail' | 'slack' | 'slack_post' | 'wise'; status: 'draft' | 'sending' | 'sent' | 'failed' | 'cancelled'; result: string; created: string; decidedBy: string | null; decidedAt: string | null;
-  email: { to: string; cc?: string; subject: string; body: string; from?: string; leadName?: string; client?: string;
+  email: { to: string; cc?: string; subject: string; body: string; from?: string; fromOptions?: string[]; leadName?: string; client?: string;
     /** Payroll via Wise (2026-11-30): the run on the card. */
     amount?: number; currency?: string; runDate?: string; taskName?: string; missing?: string[];
     /** New post to client channels (2026-12-01): the channels, who was left out, the Drive reminder, each result. */
@@ -29,11 +29,12 @@ export function sendsOf(tools: { name: string; card?: string; note: string }[]):
 export function SendCard({ id }: { id: number }) {
   const [v, setV] = useState<SendView | null>(null);
   const [subject, setSubject] = useState('');
+  const [from, setFrom] = useState('');
   const [body, setBody] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
-    api<SendView>(`/chat/sends/${id}`).then((x) => { setV(x); setSubject(x.email.subject); setBody(x.email.body); setError(''); }).catch((e) => setError(e.message));
+    api<SendView>(`/chat/sends/${id}`).then((x) => { setV(x); setSubject(x.email.subject); setBody(x.email.body); setFrom(x.email.from ?? ''); setError(''); }).catch((e) => setError(e.message));
   }, [id]);
   useEffect(load, [load]);
 
@@ -42,7 +43,7 @@ export function SendCard({ id }: { id: number }) {
     setBusy(true); setError('');
     const pay = v?.via === 'wise';
     try {
-      const r = await api<SendView>(`/chat/sends/${id}/${what}`, { body: what === 'send' && !pay ? { subject, body } : {} });
+      const r = await api<SendView>(`/chat/sends/${id}/${what}`, { body: what === 'send' && !pay ? { subject, body, ...(v?.via === 'gmail' && from ? { from } : {}) } : {} });
       setV(r);
       // Say what actually happened: a Slack reply is "Posted to Slack", never "Email sent" (Alex 2026-12-02).
       const slackReply = v?.via === 'slack';
@@ -64,7 +65,15 @@ export function SendCard({ id }: { id: number }) {
         <Pill tone={tone} className="ml-auto normal-case tracking-normal">{open ? (slack ? 'Not posted: waiting on you' : 'Not sent: waiting on you') : v.status === 'sent' ? (slack ? 'Posted' : 'Sent') : v.status === 'failed' ? 'Failed' : v.status === 'cancelled' ? 'Cancelled' : 'Sending…'}</Pill>
       </div>
       <dl className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1 px-4 pt-3 text-sm">
-        {!slack && <><dt className="text-muted">From</dt><dd className="break-all text-fg">{v.email.from}</dd></>}
+        {!slack && <><dt className="text-muted">From</dt><dd className="break-all text-fg">
+          {open && v.via === 'gmail' && (v.email.fromOptions?.length ?? 0) > 1 ? (
+            // Pick the sender (Alex 2026-12-03): Gmail's "Send mail as" addresses, e.g. scale@dulcy.io or the alias alex@dulcy.io.
+            <select aria-label="Send from" value={from} onChange={(e) => setFrom(e.target.value)}
+              className="w-full rounded-lg border border-line-strong bg-surface px-2 py-1 text-sm text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft">
+              {v.email.fromOptions!.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select>
+          ) : v.email.from}
+        </dd></>}
         <dt className="text-muted">To</dt><dd className="break-all text-fg">{v.email.to}{v.email.leadName ? <span className="text-muted"> · {v.email.leadName}</span> : null}</dd>
         {v.email.cc && <><dt className="text-muted">Cc</dt><dd className="break-all text-fg">{v.email.cc}</dd></>}
       </dl>

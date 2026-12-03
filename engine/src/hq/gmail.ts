@@ -222,11 +222,39 @@ export function rawEmail(e: { from: string; to: string; cc?: string; subject: st
   return Buffer.from(lines.join('\r\n'), 'utf8').toString('base64url');
 }
 
-/** SEND (only from Alex's tap on a draft card). */
-export async function sendGmail(db: Db, cfg: GCfg, e: { to: string; cc?: string; subject: string; body: string; threadId?: string; inReplyTo?: string }): Promise<{ id: string }> {
-  const from = (await db.query(`SELECT email FROM hq_gmail WHERE id=1`)).rows[0]?.email;
-  if (!from) throw new Error('Gmail is not connected');
-  const r = await api(db, cfg, 'POST', '/messages/send', { raw: rawEmail({ from, ...e }), ...(e.threadId ? { threadId: e.threadId } : {}) });
+/**
+ * The addresses Alex's Gmail may send as (Alex 2026-12-03: "most of my emails I send from alex@dulcy.io which is an alias
+ * … how can i make it where we can choose?"). Gmail's own "Send mail as" list (Settings → Accounts): the connected
+ * address plus every verified alias. Gmail's default first. gmail.readonly covers this read, so no reconnect.
+ */
+export interface SendAs { email: string; name: string; isDefault: boolean }
+let sendAsCache: { at: number; list: SendAs[] } | null = null;
+export function _clearSendAsCache(): void { sendAsCache = null; }
+export async function gmailSendAs(db: Db, cfg: GCfg): Promise<SendAs[]> {
+  if (sendAsCache && Date.now() - sendAsCache.at < 10 * 60_000) return sendAsCache.list;
+  const r = await api(db, cfg, 'GET', '/settings/sendAs');
+  const list: SendAs[] = (Array.isArray(r?.sendAs) ? r.sendAs : [])
+    .filter((x: any) => x?.isPrimary || x?.verificationStatus === 'accepted')
+    .map((x: any) => ({ email: String(x.sendAsEmail ?? '').toLowerCase().trim(), name: String(x.displayName ?? '').replace(/[\r\n"<>]+/g, ' ').trim(), isDefault: Boolean(x.isDefault) }))
+    .filter((x: SendAs) => /^[^\s@"<>,;]+@[^\s@"<>,;]+\.[^\s@"<>,;]+$/.test(x.email));
+  list.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+  sendAsCache = { at: Date.now(), list };
+  return list;
+}
+
+/** SEND (only from Alex's tap on a draft card). from: one of Gmail's "Send mail as" addresses; none = Gmail's default. */
+export async function sendGmail(db: Db, cfg: GCfg, e: { from?: string; to: string; cc?: string; subject: string; body: string; threadId?: string; inReplyTo?: string }): Promise<{ id: string }> {
+  const connected = (await db.query(`SELECT email FROM hq_gmail WHERE id=1`)).rows[0]?.email;
+  if (!connected) throw new Error('Gmail is not connected');
+  let from = String(connected);
+  let list: SendAs[] = [];
+  try { list = await gmailSendAs(db, cfg); } catch { list = []; }
+  const want = String(e.from ?? '').toLowerCase().trim();
+  const pick = want ? list.find((x) => x.email === want) : list[0];
+  if (want && !pick && want !== String(connected).toLowerCase()) throw new Error(`${want} is not a "Send mail as" address in this Gmail`);
+  if (pick) from = pick.name ? `${pick.name} <${pick.email}>` : pick.email;
+  const { from: _ignored, ...rest } = e;
+  const r = await api(db, cfg, 'POST', '/messages/send', { raw: rawEmail({ ...rest, from }), ...(e.threadId ? { threadId: e.threadId } : {}) });
   return { id: String(r.id ?? '') };
 }
 

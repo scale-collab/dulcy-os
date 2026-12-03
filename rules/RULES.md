@@ -622,3 +622,11 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-03: Riley makes Make changes herself (Alex)
 - **Rule:** an approved Make fix is applied by Riley's scheduled session (Fix Type "Make change"), not handed to Alex as "Manual (Alex)". The only exception is a fix that needs something only Alex has (a login, a payment, a new connection). After an API edit she re-reads the scenario and checks the field types and mappings.
 - **Why:** Alex: "why does she have read only access? she should be able to make the changes". Her scheduled session already has full Make access; she had marked the [1.0 PRECALL] Booked Meeting fix as manual.
+
+## 2026-12-03: A Make change is done only when Make accepts it (Alex)
+- **Rule:** Riley reports a Make formula change as done only after Make accepts it, meaning the scenario switches on or the editor check passes. She uses only Make's own functions (no `startsWith`, and no regex with quote marks). If activation fails, she reports Make's exact error and does not guess more edits.
+- **Why:** on 12-03, two formula errors kept [1.0 PRECALL] Booked Meeting off. The first was a quote-stripping regex in Lead Source; the second was `startsWith` in the Close phone formula. Bookings had been off since 12-02.
+
+## 2026-12-03: HQ Gmail drafts can be sent from any "Send mail as" address (Alex)
+- **Rule:** Gmail email cards have a From picker listing the Gmail account's verified "Send mail as" addresses (scale@dulcy.io and the alias alex@dulcy.io). The default is Gmail's own default sender. Agents may choose the sender too.
+- **Why:** Alex: "most of my emails I send from alex@dulcy.io which is an alias … how can i make it where we can choose?"
