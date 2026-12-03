@@ -78,3 +78,7 @@ Known from Drive:
 
 ## Also from the Closers.io course
 Speed to lead (text within 5 minutes, call twice by minute 10), reply-to-call scripts (one easy question first, then booking), and confirmation sequences that cut no-shows: `skills/cole-sales-closing/references/closers-course-part-A.md`, `-part-B.md`, `-part-C.md` and `-part-D.md`. They are course claims; Dulcy's own data and the rules win.
+
+## Deliver what the email promised, in the email's words (Alex, 2026-12-03)
+When a prospect says yes to what the sequence offered (an outline, an audit, a video, a list…), the reply delivers that thing, specific to their business and built from all the client's data (client file "Offer outline", documents, meetings, messages): never a generic "here is how we work" paragraph. Say what is free in the same words as the cold email and the follow-ups (no "the plan is free, then we price it" if the email said "we'll do the work free"). End with two specific dated times. Follow up until they answer. Why: the Cartel's 7 "send it" leads got a generic reply and booked nothing; "it's very important to me that we don't lose people."
+

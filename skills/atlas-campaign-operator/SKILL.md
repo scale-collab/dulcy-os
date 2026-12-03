@@ -270,3 +270,12 @@ Read [drive-sop-basis.md](references/drive-sop-basis.md) when applying the compa
 
 ## Campaign history lessons
 Read `clients/historical/what-worked-2026-11-17.md` before choosing an ICP, offer type or test. It covers 346 campaigns, 1.17M contacted and 676 meetings. Headlines: free specific samples book about 2x the average; agencies are Dulcy's best ICP; offer the concrete thing, not a strategy; use fresh, verified lists; for current clients the bottleneck is booking, not interest. These are history, not proof to reuse in copy.
+
+## Offer outline: required for every client offer (Alex, 2026-12-03)
+Before an offer is used in a campaign (a new client, or a new offer for an existing client), Atlas gets and files a written outline of how the offer works, in the client file (`clients/<client>.md`, section "Offer outline"):
+- what the prospect receives, step by step (e.g. the outline / audit / video: what is in it, how long it takes to deliver, who makes it);
+- what is free and what is paid (and who pays ad spend), and what happens after the free part;
+- the proof we may use in cold email;
+- how to explain it in one or two sentences in a reply.
+Scribe writes the copy from it; Echo replies from it, so the reply never changes the offer the email made. If the client has not explained it, ask the client (draft for Alex) before the campaign is built. Why: Alex: "this is where we can get lost explaining something we don't know."
+
