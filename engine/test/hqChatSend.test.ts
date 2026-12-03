@@ -16,7 +16,7 @@ import { upsertUser, signValue, OAUTH_COOKIE } from '../src/hq/auth.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
 import { draftEmail, sendDraft } from '../src/hq/chatSend.js';
 import { _setChatCloseFetch } from '../src/hq/chatClose.js';
-import { _setGmailFetch, gmailClient, gmailConnectFinish, gmailConnectStart, gmailSearch, gmailThread, messageText, rawEmail } from '../src/hq/gmail.js';
+import { _clearSendAsCache, _setGmailFetch, gmailClient, gmailConnectFinish, gmailConnectStart, gmailSearch, gmailThread, messageText, rawEmail } from '../src/hq/gmail.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const url = process.env.TEST_DATABASE_URL;
@@ -48,7 +48,7 @@ const fakeHttp = (async (u: string, init: any) => {
     const b = new URLSearchParams(String(init.body));
     if (b.get('grant_type') === 'authorization_code') {
       const idt = `x.${Buffer.from(JSON.stringify({ email: OWNER })).toString('base64url')}.y`;
-      return ok({ access_token: 'ya29.access', refresh_token: '1//refresh-secret-token-abcdefghijk', scope: 'openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send', id_token: idt, expires_in: 3600 });
+      return ok({ access_token: 'ya29.access', refresh_token: '1//refresh-secret-token-abcdefghijk', scope: 'openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/chat.messages https://www.googleapis.com/auth/chat.spaces.readonly', id_token: idt, expires_in: 3600 });
     }
     return ok({ access_token: 'ya29.access2', expires_in: 3600 });
   }
@@ -57,6 +57,7 @@ const fakeHttp = (async (u: string, init: any) => {
     if (x.pathname.endsWith('/messages') && method === 'GET') return ok({ messages: [{ id: 'm1', threadId: 't1' }] });
     if (x.pathname.endsWith('/messages/m1')) return ok({ id: 'm1', threadId: 't1', snippet: 'Can we start Monday?', labelIds: ['UNREAD'], payload: { headers: [{ name: 'From', value: `P <${PROSPECT}>` }, { name: 'Subject', value: 'Proposal' }, { name: 'Date', value: 'Sun, 29 Nov 2026' }] } });
     if (x.pathname.endsWith('/threads/t1')) return ok({ messages: [{ id: 'm1', payload: { headers: [{ name: 'From', value: `P <${PROSPECT}>` }, { name: 'Message-ID', value: '<abc@mail>' }], mimeType: 'multipart/alternative', parts: [{ mimeType: 'text/plain', body: { data: Buffer.from('Can we start Monday?').toString('base64url') } }] } }] });
+    if (x.pathname.endsWith('/settings/sendAs')) return ok({ sendAs: [{ sendAsEmail: OWNER, isPrimary: true, isDefault: true }, { sendAsEmail: 'alias@example.test', displayName: 'Alex', verificationStatus: 'accepted' }, { sendAsEmail: 'pending@example.test', verificationStatus: 'pending' }] });
     if (x.pathname.endsWith('/messages/send') && method === 'POST') { posted.push(JSON.parse(init.body)); return ok({ id: 'gm-sent' }); }
   }
   return new Response('{}', { status: 404 });
@@ -225,6 +226,20 @@ test('Gmail: connect (owner only, token sealed, never returned), read, send only
   assert.equal(sent.body.status, 'sent');
   assert.equal(posted[0].threadId, 't1');
   assert.ok(Buffer.from(posted[0].raw, 'base64url').toString('utf8').startsWith(`From: ${OWNER}\r\nTo: ${PROSPECT}\r\nSubject: Re: Proposal\r\nIn-Reply-To: <abc@mail>`));
+  // Choose the sender (Alex 2026-12-03): Gmail's verified "Send mail as" addresses only; the card's pick is used.
+  _clearSendAsCache();
+  const d2 = await draftEmail(db, c, ctxOf(), { via: 'gmail', to: PROSPECT, subject: 'Hi', body: 'Hello there.' });
+  assert.deepEqual((d2.data as any).from, OWNER);
+  const v2 = await call('GET', `/hq/api/chat/sends/${d2.card.split(':')[1]}`, { cookie: ownerC });
+  assert.deepEqual(v2.body.email.fromOptions, [OWNER, 'alias@example.test'], 'pending aliases are not offered');
+  await assert.rejects(draftEmail(db, c, ctxOf(), { via: 'gmail', to: PROSPECT, subject: 'Hi', body: 'Hello.', from: 'pending@example.test' }), /not a "Send mail as" address/);
+  assert.equal((await call('POST', `/hq/api/chat/sends/${d2.card.split(':')[1]}/send`, { cookie: ownerC, body: { from: 'evil@example.test' } })).status, 400);
+  posted = [];
+  const s2 = await call('POST', `/hq/api/chat/sends/${d2.card.split(':')[1]}/send`, { cookie: ownerC, body: { from: 'alias@example.test' } });
+  assert.equal(s2.body.status, 'sent'); assert.equal(s2.body.email.from, 'alias@example.test');
+  assert.ok(Buffer.from(posted[0].raw, 'base64url').toString('utf8').startsWith(`From: Alex <alias@example.test>\r\nTo: ${PROSPECT}`));
+  const d3 = await draftEmail(db, c, ctxOf(), { via: 'gmail', to: PROSPECT, subject: 'Hi', body: 'Hello.', from: 'ALIAS@example.test' });
+  assert.equal((d3.data as any).from, 'alias@example.test', 'the agent can pick the alias too');
   assert.equal((await call('POST', '/hq/api/gmail/disconnect', { cookie: ownerC, body: {} })).body.connected, false);
   assert.ok(calls.includes('POST oauth2.googleapis.com/revoke'));
 });

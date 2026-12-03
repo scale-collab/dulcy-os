@@ -435,3 +435,5 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-03: Riley offers code fixes as a Code PR card in HQ chat on the first answer (she first said it needed Claude Code). See RULES.md.
 - 2026-12-03: Cartel replies say "free first month" only; no ad-budget line. Spend is explained in follow-ups / the call (we set it up and recommend the spend). MJJ US repair copy tweaks done by Alex. | Alex
 - 2026-12-03: Riley applies approved Make fixes herself (Make change, not Manual). See RULES.md.
+- 2026-12-03: A Make change counts as done only after Make accepts it (Booked Meeting had 2 invalid formulas). See RULES.md. | Alex
+- 2026-12-03: HQ Gmail cards get a From picker (Gmail "Send mail as" list; alex@dulcy.io alias). See RULES.md. | Alex
