@@ -1,1 +1,4 @@
 .claude/worktrees/
+
+# Reply drafts with prospect names and threads: never committed (RULES 2026-11-17: no client prospect rows in the repo)
+clients/drafts/
