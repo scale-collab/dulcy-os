@@ -313,3 +313,17 @@ test('chat: Riley answers "which campaign is 607?" with airtable_lookup; the ins
   for (const t of ['airtable_lookup', 'emailbison_campaign', 'emailbison_find']) assert.ok(seen[0].tools.includes(t), t);
   assert.match(seen[0].stable[0], /use airtable_lookup \/ emailbison_\* before saying you can't find it\. Never tell Alex to look it up himself/);
 });
+
+// 2026-12-03: Echo could not get past the first rows of one client's 253 replies (no paging), so it lost row ids.
+test('airtable_lookup: page walks a long listing (same filter, sort, limit); next_page until the end', async () => {
+  const p1 = await look(owner, { table: 'campaigns', fields: ['Name'], limit: 1, sort_field: 'ID' });
+  assert.equal((p1.data as any).page, 1); assert.equal((p1.data as any).next_page, 2);
+  const p2 = await look(owner, { table: 'campaigns', fields: ['Name'], limit: 1, sort_field: 'ID', page: 2 });
+  assert.equal(p2.data.rows!.length, 1);
+  assert.equal(lists[lists.length - 1].max, 3, 'reads skip + limit + 1');
+  assert.notEqual(p2.data.rows![0].record_id, p1.data.rows![0].record_id);
+  const p3 = await look(owner, { table: 'campaigns', fields: ['Name'], limit: 1, sort_field: 'ID', page: 3 });
+  assert.equal((p3.data as any).next_page, undefined, 'the last page');
+  await look(owner, { table: 'campaigns', limit: 50, page: 999 });
+  assert.ok(lists[lists.length - 1].max <= 1001, 'paging reaches at most 1000 rows');
+});
