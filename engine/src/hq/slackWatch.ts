@@ -135,11 +135,19 @@ export function defaultClientFacts(cfg: Config, db: Db, at: Pick<HqAirtable, 'li
     const { cachedCampaigns, factsOf, groupOf } = await import('./campaigns.js');
     try {
       const src = await cachedCampaigns(at, db);
-      const camps = src.campaigns.map(factsOf).filter((x) => x.clientRec === c.wsRec && groupOf(x.status) !== 'done');
+      // Only campaigns that are really sending (Alex 2026-12-03: the bot told Joel an August draft with 0 sends,
+      // "Vendors II", was "in the build"). Old draft records are left out; what is being built comes from the plans below.
+      const camps = src.campaigns.map(factsOf).filter((x) => x.clientRec === c.wsRec && (groupOf(x.status) === 'live' || (groupOf(x.status) !== 'done' && x.sent > 0)));
       lines.push(camps.length
         ? `Campaigns now (campaign records): ${camps.map((x) => `"${x.name}" ${x.status}: ${x.sent.toLocaleString('en-US')} sent, ${x.replies} replies, ${x.interested} interested, ${x.bookedKnown ? `${x.booked} meetings booked` : 'meetings booked not recorded'}, ${Math.round(x.progress * 100)}% done`).join('; ')}.`
         : 'Campaigns now: none running.');
     } catch { lines.push('Campaigns: could not be read.'); }
+    // Being built now: only the campaign plans in progress (never a stale draft record).
+    try {
+      const { ACTIVE } = await import('../agents/campaignPlan.js');
+      const plans = (await db.query(`SELECT COALESCE(NULLIF(list_name,''), plan->>'campaign_name', '') AS name, state FROM campaign_plans WHERE ws_rec=$1 AND state = ANY($2) ORDER BY id`, [c.wsRec, ACTIVE])).rows;
+      lines.push(plans.length ? `Being built now (campaign plans in progress): ${plans.map((p) => `"${p.name || 'a new campaign (name not set yet)'}" at step ${p.state}`).join('; ')}.` : 'Being built now: no campaign plans in progress. Never say a campaign is "in the build" unless it is listed here.');
+    } catch { lines.push('Campaigns being built: could not be read.'); }
     if (c.wsId) {
       try {
         const rows = await at.list('tblADFhWhTcLrl1UY', `OR(IS_AFTER({Meeting Booked At},DATEADD(NOW(),-40,'days')),IS_AFTER({Latest Reply Time},DATEADD(NOW(),-40,'days')))`,
