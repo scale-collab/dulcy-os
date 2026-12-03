@@ -195,7 +195,7 @@ type SegProviderName = (typeof SEG_PROVIDERS)[number];
 const EXCLUDE_WORDS = /\b(exclude[sd]?|excluding|remove|removing|skip|skipping|drop|dropping|cut|cutting|avoid|avoiding|no|without|filter(?:ing)? out|leave out|keep out|don'?t (?:send|email))\b/i;
 const MAIL_WORDS = /\b(mail|e-?mail|servers?|segs?|gateways?|mx|hosts?|hosting|inbox(?:es)?)\b/i;
 const NAMED: [SegProviderName, RegExp][] = [
-  ['Custom Mail Server', /\bcustom(?:[\s-]+(?:e-?mail|mail))?[\s-]+(?:servers?|hosts?)\b|\bself[\s-]?hosted\b|\bsmall (?:mail )?hosts?\b|\bcpanel\b/i],
+  ['Custom Mail Server', /\bcustom(?:[\s-]+(?:e-?mail|mail))?[\s-]+(?:servers?|hosts?)\b|\bself[\s-]?hosted\b|\bsmall (?:e-?mail |mail )?(?:hosts?|servers?)\b|\bcpanel\b/i],
   ['StackCP', /\bstack\s?cp\b/i], ['Mimecast', /\bmimecast\b/i], ['Proofpoint', /\bproofpoint\b/i], ['Barracuda', /\bbarracuda\b/i],
   ['Zoho', /\bzoho\b/i], ['Cloudflare', /\bcloudflare\b/i],
   ['Outlook', /\b(outlook|office\s?365|microsoft\s?365|o365)\b/i], ['Google', /\b(google workspace|g\s?suite|gmail)\b/i],
@@ -213,6 +213,42 @@ export function segFromBrief(brief: string): SegProviderName[] {
     if (/\b(segs?|(?:e-?mail )?security gateways?)\b/i.test(clause)) for (const n of ['Mimecast', 'Proofpoint', 'Barracuda', 'Other'] as const) out.add(n);
   }
   return SEG_PROVIDERS.filter((p) => out.has(p));
+}
+
+/**
+ * Standing mail-system exclusions a client file sets for EVERY new list of that client (Alex 2026-12-03: the Cartel skips
+ * custom / small mail servers while its sending domains are on SURBL). Only lines that start with "Standing list rule:"
+ * count, so other talk about exclusions in the file is never read as one. Pure.
+ */
+export function standingSegRules(clientFileText: string | null | undefined): SegProviderName[] {
+  const lines = String(clientFileText ?? '').split('\n').filter((l) => /^\s*(?:[-*]\s*)?(?:\*\*)?standing list rule:/i.test(l));
+  return segFromBrief(lines.join('\n'));
+}
+
+/**
+ * The targeting text without its mail-system exclusions ("Exclude recipients on Custom Mail Servers."). Those are applied
+ * by the SEG filter after Verify, never by the company filters: left in the targeting, the filter step read one as a
+ * technology filter and stopped (plan 33, 2026-12-03, "Technology targeting needs review"). Pure.
+ */
+export function withoutMailExclusions(text: string): string {
+  const sentences = String(text ?? '').split(/(?<=[.;!?])\s+|\n+/);
+  const mailItem = (item: string) => MAIL_WORDS.test(item) && (NAMED.some(([, re]) => re.test(item)) || /\b(segs?|security gateways?)\b/i.test(item));
+  const out: string[] = [];
+  for (const sentence of sentences) {
+    if (!segFromBrief(sentence).length) { out.push(sentence); continue; }
+    // A list inside one sentence ("exclude A, B, and recipients on Custom Mail Servers."): drop only the mail items.
+    const end = (sentence.match(/[.;!?]+\s*$/) ?? [''])[0];
+    const parts = sentence.slice(0, sentence.length - end.length).split(/(,\s*(?:and|or)\s+|,\s*|\s+(?:and|or)\s+)/i);
+    const kept: string[] = [];
+    for (let i = 0; i < parts.length; i += 2) {
+      if (mailItem(parts[i])) continue;
+      if (kept.length) kept.push(parts[i - 1] ?? ', ');
+      kept.push(parts[i]);
+    }
+    const rest = kept.join('').trim();
+    if (rest.replace(EXCLUDE_WORDS, '').replace(/\b(recipients?|contacts?|companies|on|using|with|any|all)\b/gi, '').replace(/\W+/g, '')) out.push(rest + end.trim());
+  }
+  return out.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 /** The Lead Lists fields (by ID) that exclude these providers: SEG Rule = Exclude Selected + SEG Providers. {} for none. Pure. */

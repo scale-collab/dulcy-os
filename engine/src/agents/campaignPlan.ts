@@ -32,7 +32,7 @@ import { readKnowledge, clientFileFor } from './knowledge.js';
 import { clientDocsFor } from '../hq/clientDocsAgent.js';
 import { LEAD_LISTS, F, FILTER_CLIENT_FIELDS } from '../airtable/bridge.js';
 import { SEG_PROVIDERS } from '../campaign/mailSystem.js';
-import { segExcludeFields, segFromBrief } from '../leadlist/segFilter.js';
+import { segExcludeFields, segFromBrief, standingSegRules, withoutMailExclusions } from '../leadlist/segFilter.js';
 // Kept here, not imported from airtable/campaignBuild (that module imports the stage list: import loop).
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const LL = { whichCampaign: 'fldepbn71awSjmZPV', qa: 'fldUB4WsLi5kq6rUy', fileName: 'fldlOo9lL9jvvhGo9' } as const;
@@ -293,11 +293,11 @@ interface PlanRowX extends PlanRow { decision2_rec: string | null; atlas_take?: 
  * brief and Request-changes notes: "exclude custom mail servers" there (or the plan's exclude_mail_systems) sets
  * SEG Rule = Exclude Selected + SEG Providers on the list, which Verify and Finalize applies (leadlist/segFilter.ts).
  */
-export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, alexText = ''): Record<string, unknown> {
-  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText)])];
+export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, alexText = '', standing: readonly string[] = []): Record<string, unknown> {
+  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText), ...segFromBrief(p.targeting ?? ""), ...standing])];
   return {
     // Airtable's main column is "File Name": the same name, or the list shows blank in links and views (2026-12-02).
-    [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
+    [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: withoutMailExclusions(p.targeting), [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
     [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: true,
     [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec], [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),
@@ -310,11 +310,11 @@ export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, ale
  * cap, and direct (person) emails only: owners / decision makers, not info@ inboxes. Phone numbers (when asked) run after
  * Verify, from the pipeline (list_phones). Pure.
  */
-export function listOnlyFields(p: PlanT, wsRec: string, name: string, cap: number, alexText = ''): Record<string, unknown> {
-  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText)])];
+export function listOnlyFields(p: PlanT, wsRec: string, name: string, cap: number, alexText = '', standing: readonly string[] = []): Record<string, unknown> {
+  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText), ...segFromBrief(p.targeting ?? ""), ...standing])];
   const thesis = [`List only (no campaign, nothing sent): up to ${cap.toLocaleString('en-US')} companies, verified work emails only.`, `ICP: ${p.icp}`, `Who to contact: ${p.persona}`, alexText ? `Alex's brief: ${alexText}` : ''].filter(Boolean).join('\n');
   return {
-    [F.name]: name, [LL.fileName]: name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesis, [F.personaDna]: p.persona,
+    [F.name]: name, [LL.fileName]: name, [F.client]: [wsRec], [F.icp]: withoutMailExclusions(p.targeting), [F.thesis]: thesis, [F.personaDna]: p.persona,
     [F.sampleSize]: Math.min(100, cap), [F.expansionTarget]: cap, [F.includeDirect]: true, [F.includeGeneric]: false,
     [F.runsOnEngine]: true, [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),
@@ -504,7 +504,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
       return old;
     });
   }
-  const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, leadListFields(plan, row.ws_rec, campaignRec, [row.brief, row.plan_feedback].filter(Boolean).join('\n'))));
+  const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, leadListFields(plan, row.ws_rec, campaignRec, [row.brief, row.plan_feedback].filter(Boolean).join('\n'), standingSegRules(file?.text))));
   await ctx.db.query(`UPDATE campaign_plans SET state=CASE WHEN state='planning' THEN 'filters' ELSE state END, plan=$2, campaign_rec=$3, lead_list_rec=$4, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), campaignRec, listRec]);
   const revised = Boolean(row.plan_feedback && row.lead_list_rec);
   await logActivity(cfg, { event: `${revised ? 'Campaign plan revised with your changes' : 'Next campaign planned'}: ${plan.campaign_name}`, type: 'Step done', agent: 'Atlas', details: thesisText(plan), jobId: ctx.job.id }, at);
@@ -515,6 +515,12 @@ export const atlasPlanStage: Stage = async (ctx) => {
  * Atlas plans a list-only plan (Alex 2026-12-02): one Claude call for the audience (ICP, targeting, who to contact) from
  * Alex's brief, then the Lead List record (no Campaign record, no campaign link) and Generate Filters. No copy, nothing sent.
  */
+/** The client file's standing mail-system exclusions, by the client's EmailBison workspace ID ([] when none). */
+async function standingFor(cfg: Parameters<Stage>[0]['cfg'], at: AirtableClient, wsRec: string): Promise<string[]> {
+  const id = num((await at.list(WORKSPACES, `RECORD_ID()='${wsRec}'`, ['ID'], 1, { byName: true }).catch(() => []))[0]?.fields.ID);
+  return id ? standingSegRules(clientFileFor(cfg.knowledgeDir, id)?.text) : [];
+}
+
 async function planListOnly(ctx: Parameters<Stage>[0], at: AirtableClient, row: PlanRow) {
   const cfg = ctx.cfg;
   const cap = listCap(row.list_cap) ?? LIST_ONLY_DEFAULT;
@@ -537,7 +543,8 @@ async function planListOnly(ctx: Parameters<Stage>[0], at: AirtableClient, row: 
   plan.campaign_name = name;
   plan.angles = (plan.angles ?? []).slice(0, 2);
   plan.lead_goal = 0;
-  const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, listOnlyFields(plan, row.ws_rec, name, cap, String(row.brief ?? ''))));
+  const standing = await standingFor(cfg, at, row.ws_rec);
+  const listRec = await ctx.step('leadlist', () => at.create(LEAD_LISTS, listOnlyFields(plan, row.ws_rec, name, cap, String(row.brief ?? ''), standing)));
   await ctx.db.query(`UPDATE campaign_plans SET state=CASE WHEN state='planning' THEN 'filters' ELSE state END, plan=$2, lead_list_rec=$3, updated_at=now() WHERE id=$1`, [row.id, JSON.stringify(plan), listRec]);
   await logActivity(cfg, { event: `List only planned: ${name}`, type: 'Step done', agent: 'Atlas', details: `Up to ${cap.toLocaleString('en-US')} companies, emails only, no campaign.\nICP: ${plan.icp}\nWho to contact: ${plan.persona}`, leadListRecordIds: [listRec], jobId: ctx.job.id }, at);
   return { message: `Planned the list-only "${name}" (up to ${cap.toLocaleString('en-US')} companies); Generate Filters pressed. No campaign, nothing sent.`, listRec };

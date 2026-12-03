@@ -9,7 +9,7 @@ import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { mailSystemOf as sharedClassifier, lookupMx, setMxResolver, LIST_EXCLUSION, SEG_PROVIDERS, type MxAnswer } from '../src/campaign/mailSystem.js';
 import { bounceBreakdown, mailSystemOf as breakdownClassifier } from '../src/campaign/bounceBreakdown.js';
-import { applySegFilter, segDecision, segExcludeFields, segFromBrief, segLine, segPlan } from '../src/leadlist/segFilter.js';
+import { applySegFilter, segDecision, segExcludeFields, segFromBrief, standingSegRules, withoutMailExclusions, segLine, segPlan } from '../src/leadlist/segFilter.js';
 import { leadListFields, type PlanT } from '../src/agents/campaignPlan.js';
 import { buildInput, F } from '../src/airtable/bridge.js';
 import { leadListRow } from '../src/hq/campaigns.js';
@@ -285,4 +285,25 @@ test('HQ list view: the SEG setting shows until Verify applies it', () => {
   assert.equal(r?.seg, 'SEG Rule: Exclude Selected (Custom Mail Server); applied at Verify and Finalize');
   const off = leadListRow({ id: 'recL', createdTime: '2026-11-30T00:00:00Z', fields: { fld8nrebRFL0O8kgj: 'Contacts Ready', [F.segRule]: 'Allow All' } } as any, new Map(), new Map());
   assert.equal(off?.seg, '');
+});
+
+test('standingSegRules: only "Standing list rule:" lines of a client file count (Alex 2026-12-03, Cartel)', () => {
+  const file = [
+    '# Client: The Marketing Cartel',
+    '- Past note: we may exclude custom mail servers later.',
+    '- **Standing list rule:** exclude custom / small mail servers on every new list (domains on SURBL).',
+  ].join('\n');
+  assert.deepEqual(standingSegRules(file), ['Custom Mail Server']);
+  assert.deepEqual(standingSegRules('- we may exclude custom mail servers later'), []);
+  assert.deepEqual(standingSegRules(null), []);
+});
+
+test('withoutMailExclusions: the mail-server exclusion leaves the targeting text (plan 33, 2026-12-03)', () => {
+  const t = 'US fine jewelry brands using 14K or 18K gold and precious stones. Exclude recipients on Custom Mail Servers. No fashion jewelry.';
+  assert.equal(withoutMailExclusions(t), 'US fine jewelry brands using 14K or 18K gold and precious stones. No fashion jewelry.');
+  assert.deepEqual(segFromBrief(t), ['Custom Mail Server'], 'it still becomes the SEG exclusion');
+  assert.equal(withoutMailExclusions('Exclude companies on Google Ads.'), 'Exclude companies on Google Ads.');
+  const one = 'US fine jewelry brands outside Florida; exclude fashion jewelry, sterling silver, Shy Creation and Catbird, and recipients on Custom Mail Servers.';
+  assert.equal(withoutMailExclusions(one), 'US fine jewelry brands outside Florida; exclude fashion jewelry, sterling silver, Shy Creation and Catbird.', 'one long sentence: only the mail item goes');
+  assert.equal(withoutMailExclusions('Skip small mail servers; target jewelers.'), 'target jewelers.');
 });

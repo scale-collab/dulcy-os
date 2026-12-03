@@ -612,6 +612,13 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 - **Rule:** Cartel prospect replies say we build and run it free for the first month. They do not say who pays the ad budget ("your ad budget stays yours" or "you only pay the ad budget" are out). If the prospect asks, or in later follow-ups and on the call: we set the ads up and walk them through how much spend we think gets them the best results.
 - **Why:** Alex: the Cartel is not going to cover ad spend, but he does not want that in the copy; it is explained in follow-ups. This replaced the open question "C1" in the 12-03 Cartel reply drafts.
 
+## 2026-12-03: Custom / small mail servers: skip them only in the campaigns hit by the bounce problem, for now (Alex)
+- **Rule:** while the SURBL bounce problem lasts, the MJJ and Cartel campaigns we run now leave out Custom Mail Server leads (set on that campaign's list, Lead List Center → Exclude SEGs, or "exclude custom mail servers" in that plan's brief). It is **not** a rule for every new list and not a hard rule: Atlas decides per campaign and drops it once the bounces are fixed.
+- **Why:** Alex corrected the first version, which made it a standing rule for every new Cartel and MJJ list: "it should also not be a hard rule... this could be because of the timing or copy or list that we tried. I only wanted to exclude it from the campaigns while we're experiencing the bounce issue." Data so far: all 50 MJJ and 50 Cartel sending domains are on SURBL ABUSE (2026-12-03); small servers were 86% of MJJ's blocks and 40% of the Cartel's bounces (campaign 630).
+- The "Standing list rule:" lines were taken out of the client files. The engine still supports such a line (`standingSegRules`), but none is set.
+- Weekly blacklist check: EmailGuard's SURBL step since 2026-11-30; Alex had it run early on 2026-12-03 (it had not run since the step was added).
+- Cartel reply drafts (10) were put on the Inbox rows for Josh to review and Send, and Josh was told in #team-marketing (Alex 2026-12-03).
+
 ## 2026-12-03: Riley makes Make changes herself (Alex)
 - **Rule:** an approved Make fix is applied by Riley's scheduled session (Fix Type "Make change"), not handed to Alex as "Manual (Alex)". The only exception is a fix that needs something only Alex has (a login, a payment, a new connection). After an API edit she re-reads the scenario and checks the field types and mappings.
 - **Why:** Alex: "why does she have read only access? she should be able to make the changes". Her scheduled session already has full Make access; she had marked the [1.0 PRECALL] Booked Meeting fix as manual.
