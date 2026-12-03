@@ -427,3 +427,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-02: Agents = employees with full system access; one Decision card type runs any approved change (no per-command tools); fixes cover every case; Atlas manages, Scout/Scribe show their own parts of a campaign. | Alex
 - 2026-12-02: Reply format: "What I need from you" first, details collapsed. | Alex
 - 2026-12-02: Cartel Google Chat: agents read it and post via Run Change as Alex (after he reconnects Google with the Chat permission). | Alex
+- 2026-12-03: Campaign plans from chat: one approval (plan + 100-company sample card); no extra start card. Google Chat confirmed working for the Cartel. | Alex
