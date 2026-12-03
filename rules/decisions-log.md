@@ -437,3 +437,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-03: Cartel + MJJ: every new list skips custom / small mail servers while their domains are on SURBL (standing rule in the client files, applied by the planner). SURBL delist test for 3 MJJ domains: yes. 10 Cartel reply drafts queued on the Inbox for Josh. | Alex
 - 2026-12-03: Riley applies approved Make fixes herself (Make change, not Manual). See RULES.md.
 - 2026-12-03: Correction: custom-mail-server exclusion is per campaign while the bounce problem lasts (MJJ + Cartel now), NOT a standing rule for every new list. Weekly blacklist check run early. | Alex
+- 2026-12-03: SURBL delist requests are filed with Dulcy's details (Dulcy Media LLC owns and sends from the domains; keeps the client's name off a spam complaint). Test: mjjbrilliantdiamonds.com, mjjbrilliantusa.com, mjjbrilliantjewelry.com; Josh sends one real MJJ email to Alex for the full headers. | Alex
