@@ -49,6 +49,7 @@ import { REACTION_RULE, reactionContext, reactionsFor, replyCounts, threadPrefac
 // Talk like Alex (2026-11-30) and safe writes (2026-11-30).
 import { alexVoice } from '../agents/alexVoice.js';
 import { WRITE_TOOLS, runWriteTool, writesGuide } from './chatWrites.js';
+import { QUEUE_AGENTS, QUEUE_DRAFTS_TOOL, queueDrafts, queueDraftsGuide } from './chatQueueDrafts.js';
 
 type Msg = Anthropic.Beta.BetaMessageParam;
 type Tool = Anthropic.Beta.BetaTool;
@@ -97,6 +98,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     '- If the data does not answer the question or you are not sure, start with "Here\'s what I found:", give what you found, and say who should handle it (one agent from the roster, or Alex / Josh).',
     '- Routine internal work you DO yourself, at once, with the safe write tools (see "Safe writes"): mark a PM task done / snoozed / reassigned, update your own HQ task, add a note to a client or lead list, close a duplicate alert. Never answer "I can only read" or "I can\'t do that from chat" for these.',
     '- You never send, launch, pause, spend money or credits, delete, or change a client-facing record. For those, say in one line exactly what would be done and that it is waiting on Alex\'s one-tap card (Decisions, or the card in this chat). Never both refuse and do nothing: either do the safe write or name the card.',
+    QUEUE_AGENTS.includes(agent) && !asked ? '- Exception (Alex 2026-12-03): Inbox drafts are NOT behind a card. When the inbox manager (a team member) or the owner asks you to queue drafts, write them yourself with queue_drafts (see "Inbox drafts"); a queued draft only waits for a person\'s Send.' : '',
     '- Never reveal keys, tokens or passwords. Money, finance and content only for the owner.',
     '- If a narrow tool doesn\'t have it, use airtable_lookup / emailbison_* before saying you can\'t find it. Never tell Alex to look it up himself if the data is in the records or EmailBison.',
     '- Use every read tool you have (the records, EmailBison, Close, the engine, n8n, chat history) before you ever say "I can\'t" or "I don\'t have access". Say "I can\'t" only for what no tool reads, and say which tool would be needed.',
@@ -279,6 +281,11 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       // Owner chats only (never an asked agent, never a member): the link and the Agreed line are the only writes.
       if (ctx.asked) throw new Error('cards are handled in the owner\'s own chat only');
       return runCardTool({ db, at: deps.at, owner: user.role === 'owner', agent: ctx.agent, threadId: ctx.threadId, by: user.name }, name, input);
+    }
+    case 'queue_drafts': {
+      // Inbox drafts for review (Alex 2026-12-03): the owner's or a team member's own chat with Echo; never sends.
+      if (ctx.asked || ctx.phone) throw new Error('drafts are queued in the person\'s own chat only');
+      return queueDrafts({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId }, input ?? {});
     }
     case 'update_pm_task': case 'update_my_task': case 'add_note': case 'close_duplicate_alert': case 'undo_write': {
       if (ctx.asked || ctx.phone) throw new Error('safe writes are made in the person\'s own chat only');
@@ -470,6 +477,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   // a phone call stays read only.
   const writesOn = !asked && !phone;
   stable[0] = `${stable[0]}\n${filesGuide(canAttach, asked)}${asked ? '' : `\n${REACTION_RULE}`}${cardsOn ? `\n${cardGuide(t.agent)}` : ''}${plansOn ? `\n${planGuide()}\n${listGuide()}` : ''}\n${writesGuide(writesOn, user.role === 'owner')}`;
+  // Inbox drafts (Alex 2026-12-03): Echo queues drafts for review when the owner or the inbox manager asks; no card.
+  const queueOn = writesOn && QUEUE_AGENTS.includes(t.agent) && (user.role === 'owner' || user.role === 'member');
+  if (queueOn) stable[0] = `${stable[0]}\n${queueDraftsGuide()}`;
   const owner = user.role === 'owner';
   const extraTools = [
     ...(ENGINE_AGENTS.includes(t.agent) ? [...ENGINE_TOOLS, ...(owner ? [ENGINE_SQL_TOOL] : [])] : []),
@@ -484,6 +494,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
   const tools = phone ? [...TOOLS] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...((t.depth ?? 0) < MAX_ASK_DEPTH && !phone ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
+  if (queueOn) tools.push(QUEUE_DRAFTS_TOOL as unknown as Tool);
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
