@@ -611,3 +611,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-03: Cartel replies: "free first month", no ad-budget line (Alex)
 - **Rule:** Cartel prospect replies say we build and run it free for the first month. They do not say who pays the ad budget ("your ad budget stays yours" or "you only pay the ad budget" are out). If the prospect asks, or in later follow-ups and on the call: we set the ads up and walk them through how much spend we think gets them the best results.
 - **Why:** Alex: the Cartel is not going to cover ad spend, but he does not want that in the copy; it is explained in follow-ups. This replaced the open question "C1" in the 12-03 Cartel reply drafts.
+
+## 2026-12-03: Riley makes Make changes herself (Alex)
+- **Rule:** an approved Make fix is applied by Riley's scheduled session (Fix Type "Make change"), not handed to Alex as "Manual (Alex)". The only exception is a fix that needs something only Alex has (a login, a payment, a new connection). After an API edit she re-reads the scenario and checks the field types and mappings.
+- **Why:** Alex: "why does she have read only access? she should be able to make the changes". Her scheduled session already has full Make access; she had marked the [1.0 PRECALL] Booked Meeting fix as manual.
