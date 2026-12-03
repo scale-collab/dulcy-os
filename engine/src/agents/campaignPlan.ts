@@ -32,7 +32,7 @@ import { readKnowledge, clientFileFor } from './knowledge.js';
 import { clientDocsFor } from '../hq/clientDocsAgent.js';
 import { LEAD_LISTS, F, FILTER_CLIENT_FIELDS } from '../airtable/bridge.js';
 import { SEG_PROVIDERS } from '../campaign/mailSystem.js';
-import { segExcludeFields, segFromBrief, standingSegRules } from '../leadlist/segFilter.js';
+import { segExcludeFields, segFromBrief, standingSegRules, withoutMailExclusions } from '../leadlist/segFilter.js';
 // Kept here, not imported from airtable/campaignBuild (that module imports the stage list: import loop).
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const LL = { whichCampaign: 'fldepbn71awSjmZPV', qa: 'fldUB4WsLi5kq6rUy', fileName: 'fldlOo9lL9jvvhGo9' } as const;
@@ -294,10 +294,10 @@ interface PlanRowX extends PlanRow { decision2_rec: string | null; atlas_take?: 
  * SEG Rule = Exclude Selected + SEG Providers on the list, which Verify and Finalize applies (leadlist/segFilter.ts).
  */
 export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, alexText = '', standing: readonly string[] = []): Record<string, unknown> {
-  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText), ...standing])];
+  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText), ...segFromBrief(p.targeting ?? ""), ...standing])];
   return {
     // Airtable's main column is "File Name": the same name, or the list shows blank in links and views (2026-12-02).
-    [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
+    [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: withoutMailExclusions(p.targeting), [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
     [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: true,
     [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec], [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),
@@ -311,10 +311,10 @@ export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, ale
  * Verify, from the pipeline (list_phones). Pure.
  */
 export function listOnlyFields(p: PlanT, wsRec: string, name: string, cap: number, alexText = '', standing: readonly string[] = []): Record<string, unknown> {
-  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText), ...standing])];
+  const exclude = [...new Set([...(p.exclude_mail_systems ?? []), ...segFromBrief(alexText), ...segFromBrief(p.targeting ?? ""), ...standing])];
   const thesis = [`List only (no campaign, nothing sent): up to ${cap.toLocaleString('en-US')} companies, verified work emails only.`, `ICP: ${p.icp}`, `Who to contact: ${p.persona}`, alexText ? `Alex's brief: ${alexText}` : ''].filter(Boolean).join('\n');
   return {
-    [F.name]: name, [LL.fileName]: name, [F.client]: [wsRec], [F.icp]: p.targeting, [F.thesis]: thesis, [F.personaDna]: p.persona,
+    [F.name]: name, [LL.fileName]: name, [F.client]: [wsRec], [F.icp]: withoutMailExclusions(p.targeting), [F.thesis]: thesis, [F.personaDna]: p.persona,
     [F.sampleSize]: Math.min(100, cap), [F.expansionTarget]: cap, [F.includeDirect]: true, [F.includeGeneric]: false,
     [F.runsOnEngine]: true, [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),
