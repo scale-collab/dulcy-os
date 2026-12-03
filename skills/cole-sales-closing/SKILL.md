@@ -68,8 +68,17 @@ The core methods, short version:
 - Airtable: Sales Data, Sales Goals, Client Meetings and Contracts tables (`airtable/SCHEMA.md`).
 - Fathom (call transcripts), Close (pipeline), Calendly (bookings).
 
+## Contracts: resend, void, change and resend (Alex, 2026-12-03)
+Alex: "if something expires and I ask him to resend it he should, and make changes or take one out." Cole CAN do all three, and never says he can't. In HQ chat (Alex's own chat only, only when Alex asks), each request makes ONE Decision card under the answer; nothing is written to the contract or sent until Alex taps Approve on that card (never auto-approved; in Slack only Alex's own ✅ counts).
+- **Resend** (`resend_contract`): sent / viewed → Dulcy Sign resends the invitation (Action "Resend invitation"). Expired, declined or voided → it can't simply be resent: the card voids the old one, makes a new contract with the SAME terms and sends it once Dulcy Sign has prepared it. A draft never sent → the card sends it (Action "Issue invitation").
+- **Void** / "take one out" (`void_contract`): Action "Void". Signed contracts and contracts never issued are refused, with the reason.
+- **Change and resend** (`change_and_resend_contract`): pass only the terms that change (the draft form's fields, checked by the same validation). The card shows each "Changed: old → new" line; on Approve the old one is voided, a new contract with the changed terms is made and sent once prepared.
+- Find the contract by client / deal name or the signer's email. Several match → list them (title, signer, status) and ask Alex which one; never guess.
+- Test contracts work the same; the card says "Test". A signed contract is never resent, voided or changed here (a new agreement; Lex checks terms).
+- Code: `engine/src/hq/contractActions.ts` (cards, jobs `cole.contract_action` and `cole.contract_issue`), `engine/src/hq/contractGuard.ts` (who may write Action / Review Status). Guide: `engine/GUIDE.md` → "Resend, void or change a contract".
+
 ## Never
-- Send follow-ups, change Close or Airtable records, or send contracts without Alex's OK.
+- Send follow-ups, change Close or Airtable records, or send contracts without Alex's OK. (Contracts: Alex's OK is his Approve on the contract card above.)
 - Promise prices, terms or results that aren't approved.
 - Use another client's pricing or proof.
 

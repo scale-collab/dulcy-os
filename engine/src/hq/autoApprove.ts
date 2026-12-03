@@ -49,6 +49,10 @@ export const HOLD_ACTIONS: Record<string, string> = {
   'Mark PPC Invoice Paid': 'it records a client payment and sends the invoice',
   // Anything an agent starts from chat waits for Alex's own tap (Alex 2026-12-02): a list-only pull spends list credits.
   'Start List Only': 'it starts work an agent asked for in chat (a list-only pull: list credits)',
+  // Contracts (Alex 2026-12-03): a contract is resent, voided or changed only on Alex's own tap on that card.
+  'Resend Contract': 'it sends a contract to a client (Dulcy Sign)',
+  'Void Contract': 'it voids a client contract (Dulcy Sign)',
+  'Change and Resend Contract': 'it changes a client contract and sends it (Dulcy Sign)',
 };
 /** The card's own words (title + proposed fix) that mean a purchase, a payment or deleting. */
 const WORDS: [RegExp, string][] = [

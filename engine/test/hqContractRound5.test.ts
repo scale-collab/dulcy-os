@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CLIENT_RESPONDS_CLAUSE, DEAL_TYPES, DRAFT_F, NEVER_WRITE, SCOPE_ITEMS, SERVICE_OPTIONS, TERM_OPTIONS,
+  CLIENT_RESPONDS_CLAUSE, DEAL_TYPES, DRAFT_F, HQ_NEVER_WRITE as NEVER_WRITE, SCOPE_ITEMS, SERVICE_OPTIONS, TERM_OPTIONS,
   closePrefill, contractFields, dealTypeOf, defaultScope, normalizeDraft, prefill, pullFromClose, scopeText, serviceText, specialTermsText, validateDraft,
 } from '../src/hq/contracts.js';
 import { toLeadDetail, type CloseLeadDetail, type CloseOpportunity } from '../src/providers/close.js';
