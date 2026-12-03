@@ -16,6 +16,7 @@ Help the prospect take the right next voluntary step for this client's real offe
 - The **Reply Agent pilot is on for Dulcy only, in Human in the Loop mode.** Client workspaces are draft-only unless Alex explicitly changes that.
 - **Respect unsubscribes and stop requests on every channel.** Never override suppression.
 - Use **only this client's** approved facts, offer, price and proof. Never reuse another client's.
+- **No price in an email (Alex 2026-12-03)** unless the client specifically told us to state that price. Otherwise: it depends on their goals, then two times. Never hold a draft waiting for a price: write it without one.
 - Keep every promise made in the campaign exactly as stated (quantity, free/paid, how it's delivered, conditions). See `rules/client-promise-contract.md`.
 - A delivery failure or auto-reply is not buyer intent. Out-of-office is not interest.
 - Interested rate = interested replies / replies (a top-up needs above 15%).
