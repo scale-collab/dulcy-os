@@ -16,7 +16,7 @@ import { createServer } from '../src/http.js';
 import { upsertUser } from '../src/hq/auth.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { EMAILS, EF, RA, SETTINGS } from '../src/agents/emailsFields.js';
-import { CATEGORIES, CATEGORY_LABEL, WORKSPACES, XF, _resetInboxCache, categoryCounts, categoryOf, clientCounts, inClient, inFilter, inWhen, inboxFormula, tabOf, toRow } from '../src/hq/inbox.js';
+import { CATEGORIES, CATEGORY_LABEL, WORKSPACES, XF, _resetInboxCache, categoryCounts, categoryOf, clientCounts, inClient, replierClientsOf, inFilter, inWhen, inboxFormula, tabOf, toRow } from '../src/hq/inbox.js';
 import { priorityOf, summaryOf, intentWords } from '../src/hq/inboxSummary.js';
 import { caughtUpOf, queueOrder } from '../src/hq/inboxQueue.js';
 import { draftVersions, recordDraftEvent, whoLabel, type DraftEvent } from '../src/hq/draftHistory.js';
@@ -175,6 +175,9 @@ test('queue order, all caught up, filters and counts that add up', () => {
   const per = clientCounts(rows);
   assert.equal(per.reduce((n, c) => n + c.count, 0), rows.length, 'per-client counts add up');
   assert.deepEqual(per.map((c) => c.key), ['acmeroofing', 'oldclientco', '_none'], 'active first, No client last');
+  const rep = replierClientsOf(rows).map((c) => c.key);
+  assert.equal(rep.includes('oldclientco'), false, 'an inactive client is not in the Replier settings links (Lead Flo, 2026-12-03)');
+  assert.equal(rep.includes('acmeroofing'), rows.some((r) => r.clientKey === 'acmeroofing' && r.wsRec), 'an active client with a workspace stays');
   assert.equal(inWhen(H(1), 'today') || inWhen(H(1), '7d'), true);
   assert.equal(inWhen(H(24 * 10), '7d'), false);
   assert.equal(inWhen('', '30d'), false);

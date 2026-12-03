@@ -99,6 +99,11 @@ export async function claim(db: Db, workerId: string, leaseMs: number): Promise<
   return r.rows[0] ?? null;
 }
 
+/** Start a job's time limit again from now (a sweep that only waited in the queue: worker.ts lateStartOk). */
+export async function restartDeadline(db: Db, jobId: number, deadlineMs: number): Promise<void> {
+  await db.query(`UPDATE jobs SET deadline_at = now() + ($2::bigint * interval '1 millisecond'), updated_at = now() WHERE id = $1`, [jobId, deadlineMs]);
+}
+
 /** Renew the lease while working. Returns false if the job was taken away. */
 export async function renewLease(db: Db, jobId: number, workerId: string, leaseMs: number): Promise<boolean> {
   const r = await db.query(
@@ -171,11 +176,17 @@ export async function resume(db: Db, jobId: number): Promise<Job | null> {
  * Put a running job back in the queue to run again later (it is waiting, not failing).
  * The attempt it used is given back, so waiting never exhausts max_attempts.
  */
-export async function snooze(db: Db, jobId: number, waitMs: number, progress: string): Promise<void> {
+export async function snooze(db: Db, jobId: number, waitMs: number, progress: string, opts: { extendDeadline?: boolean } = {}): Promise<void> {
+  // extendDeadline (a provider rate-limit wait): the time limit, if set, moves out by the same wait, so a job told to
+  // wait (Xero Retry-After, up to 2 h) is not failed with "job passed its time limit" when it comes back
+  // (Riley 2026-12-02, ledger.prep job 10230; System Issue recDAimf6uuHxkEg6).
   await db.query(
     `UPDATE jobs SET status='queued', progress=$2, attempts=GREATEST(attempts-1,0), lease_owner=NULL, lease_until=NULL,
-            run_after = now() + ($3::bigint * interval '1 millisecond'), updated_at=now() WHERE id=$1`,
-    [jobId, progress, waitMs],
+            run_after = now() + ($3::bigint * interval '1 millisecond'),
+            deadline_at = CASE WHEN $4::boolean AND deadline_at IS NOT NULL
+                               THEN deadline_at + ($3::bigint * interval '1 millisecond') ELSE deadline_at END,
+            updated_at=now() WHERE id=$1`,
+    [jobId, progress, waitMs, opts.extendDeadline === true],
   );
 }
 
