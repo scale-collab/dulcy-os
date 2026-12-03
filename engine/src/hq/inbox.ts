@@ -473,6 +473,14 @@ const CATEGORY_SORT: Record<InboxCategory, (a: InboxRow, b: InboxRow) => number>
 };
 
 /** Counts per category (and "No draft yet" inside each) that add up to the rows given. Pure. */
+/** The "Replier settings" links (#/clients/<workspace>/replier): every ACTIVE client with a thread here, by name.
+ *  An inactive client (e.g. Lead Flo Marketing) is left out; its threads still show (Riley 2026-12-03). Pure. */
+export function replierClientsOf(rows: Pick<InboxRow, 'clientKey' | 'client' | 'wsRec' | 'clientActive'>[]): { key: string; name: string; wsRec: string }[] {
+  const m = new Map<string, { key: string; name: string; wsRec: string }>();
+  for (const r of rows) if (r.clientKey && r.wsRec && r.clientActive && !m.has(r.clientKey)) m.set(r.clientKey, { key: r.clientKey, name: r.client, wsRec: r.wsRec });
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export function categoryCounts(rows: Pick<InboxRow, 'category' | 'tab'>[]) {
   const categories = Object.fromEntries(ALL_CATEGORIES.map((c) => [c, rows.filter((r) => r.category === c).length])) as Record<InboxCategory, number>;
   const noDraft = Object.fromEntries(ALL_CATEGORIES.map((c) => [c, rows.filter((r) => r.category === c && r.tab === 'nodraft').length])) as Record<InboxCategory, number>;
@@ -504,9 +512,7 @@ export async function listInbox(at: HqAirtable, q: { tab?: string; client?: stri
   const rows = forClient.filter((r) => inFilter(r, filter, onlyNoDraft) && (!needle || `${r.prospect} ${r.email} ${r.company} ${r.theySaid} ${r.campaign}`.toLowerCase().includes(needle))).sort(sorter);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const page = Math.min(pages, Math.max(1, Math.floor(Number(q.page) || 1)));
-  // Every client with a thread here, for the "Replier settings" links (#/clients/<workspace>/replier).
-  const replierClients = [...all.reduce((m, r) => { if (r.clientKey && r.wsRec && !m.has(r.clientKey)) m.set(r.clientKey, { key: r.clientKey, name: r.client, wsRec: r.wsRec }); return m; }, new Map<string, { key: string; name: string; wsRec: string }>()).values()]
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const replierClients = replierClientsOf(all);
   const linkDrafts = forClient.filter((r) => r.tab === 'approve' && r.linkDraft).length;
   const notes = inboxNotes('approve', rows.filter((r) => r.tab === 'approve'));
   const gaveUp = forClient.filter((r) => r.echoFailed);

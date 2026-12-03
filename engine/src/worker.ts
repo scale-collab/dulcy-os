@@ -1,6 +1,6 @@
 import type { Db } from './db/pool.js';
 import type { Config } from './config.js';
-import { claim, fail, finish, onEnqueued, renewLease, snooze, type Job } from './queue.js';
+import { claim, fail, finish, onEnqueued, renewLease, restartDeadline, snooze, type Job } from './queue.js';
 import { JobContext } from './context.js';
 import { STAGES } from './stages/index.js';
 import { NeedsReviewError, PermanentError, RetryableError, WaitError } from './errors.js';
@@ -37,6 +37,13 @@ async function runJobInner(db: Db, cfg: Config, job: Job): Promise<void> {
     await notify(cfg, job, 'failed', `unknown job kind "${job.kind}"`);
     return;
   }
+  if (job.deadline_at && new Date(job.deadline_at).getTime() < Date.now() && def.lateStartOk && job.attempts <= 1) {
+    // Never started, only waited in the queue: a read-the-current-state sweep runs late rather than not at all.
+    const late = Date.now() - new Date(job.deadline_at).getTime();
+    await restartDeadline(db, job.id, def.deadlineMs);
+    job.deadline_at = new Date(Date.now() + def.deadlineMs);
+    await logEvent(db, 'info', 'late start: time limit counted from now', { waitedPastLimitMs: late }, job.id);
+  }
   if (job.deadline_at && new Date(job.deadline_at).getTime() < Date.now()) {
     await fail(db, job, 'job passed its time limit', { retryable: false });
     await notify(cfg, job, 'failed', 'job passed its time limit');
@@ -68,7 +75,7 @@ async function runJobInner(db: Db, cfg: Config, job: Job): Promise<void> {
     // wait it out without using an attempt, for up to 2 hours from the job's creation; then the normal retries.
     if (e instanceof RetryableError && e.retryAfterMs && (!job.created_at || Date.now() - new Date(job.created_at).getTime() < RATE_LIMIT_WAIT_WINDOW_MS)) {
       const wait = e.retryAfterMs + Math.floor(Math.random() * 15_000); // spread so the queue does not all come back at once
-      await snooze(db, job.id, wait, `${e.message}: waiting ${Math.round(wait / 1000)} s`);
+      await snooze(db, job.id, wait, `${e.message}: waiting ${Math.round(wait / 1000)} s`, { extendDeadline: true });
       await ctx.log('job waiting', { progress: e.message, nextCheckMs: wait });
       return;
     }
