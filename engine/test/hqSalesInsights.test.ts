@@ -23,7 +23,7 @@ import {
   type CloseSnapshot, type SalesDeps,
 } from '../src/hq/salesInsights.js';
 import { createCloseClient, type CloseActivity, type CloseOpportunity } from '../src/providers/close.js';
-import { NEVER_WRITE, DRAFT_F, contractFields, prefill, validateDraft } from '../src/hq/contracts.js';
+import { HQ_NEVER_WRITE as NEVER_WRITE, DRAFT_F, contractFields, prefill, validateDraft } from '../src/hq/contracts.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;

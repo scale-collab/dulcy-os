@@ -38,6 +38,7 @@ import { SETUP_ACTION, replierChanges } from '../agents/replierSetup.js';
 import { fireConfigured } from '../agents/fire.js';
 import { lockedText } from './cardLock.js';
 import { DEFAULT_MS, defaultAsk, estimateMs, startRevision, viewOf, workingRevision, type RevKind, type RevisionView } from './cardRevise.js';
+import { CONTRACT_CARD_ACTION_NAMES } from './contractGuard.js';
 
 export const FEEDBACK_MIN = 3;
 export const FEEDBACK_MAX = 4_000;
@@ -188,10 +189,20 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
       return { status: 200, routed: 'revise', note, closed: false, ...(await lock('list', agent)), feedback: s.feedback };
     }
   }
+  // Cole's contract cards (Alex 2026-12-03): Cole rebuilds the card from the notes (one small Claude call, the same checks
+  // as his chat tool); the revised card replaces this one. Nothing is written to the contract until Alex approves it.
+  if (CONTRACT_CARD_ACTION_NAMES.includes(card.action)) {
+    if (!d.owner) return { status: 403, error: 'only Alex changes a contract card' };
+    if (ask) {
+      const note = `${agent} revises the contract card with your notes; the revised card replaces this one. Nothing is written to the contract until you approve it.`;
+      const s = await save(d.db, id, agent, text, by, 'revise', note);
+      return { status: 200, routed: 'revise', note, closed: false, ...(await lock('contract', agent)), feedback: s.feedback };
+    }
+  }
   // An agent whose routine must redo the work (its card runs an action, e.g. Riley's n8n patch): the task and the routine
   // as before; the card stays locked until that agent posts the revised card. Any other card: the text is revised here.
   const runs = !!card.action && card.action !== 'None';
-  const routine = (runs && card.action !== START_LIST_ACTION && fireConfigured(d.cfg, agent)) || !ask;
+  const routine = (runs && card.action !== START_LIST_ACTION && !CONTRACT_CARD_ACTION_NAMES.includes(card.action) && fireConfigured(d.cfg, agent)) || !ask;
   if (!routine) {
     const note = `${agent} revises the card with your notes; the revised card replaces this one.${runs ? ` Approving it still runs "${card.action}" as before.` : ''}`;
     const s = await save(d.db, id, agent, text, by, 'revise', note);

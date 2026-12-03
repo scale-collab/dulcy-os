@@ -18,12 +18,16 @@
 // so HQ does step 1 only: (a) "Save draft" keeps the form in Postgres (hq_contract_drafts); (b)
 // "Create draft in Dulcy Sign" writes ONE Contracts row from it (a draft that made its row never makes
 // a second; only a failed write can be tried again).
-// HQ never writes Action, Status, Contract Review Status, Contract ID or the PDF, so it cannot send.
+// The draft form never writes Action, Status, Contract Review Status, Contract ID or the PDF, so it cannot send.
+// Alex 2026-12-03: Action and Review Status may now be written ONLY by an approved contract card (Cole's resend / void /
+// change and resend: hq/contractActions.ts, the allow-list in hq/contractGuard.ts). Status, Contract ID, PDF: never.
 import type { Db } from '../db/pool.js';
 import type { HqAirtable } from './decisions.js';
 import { CONTRACTS_T, nyDay, type Deal } from './sales.js';
 import { ensureSalesTables } from './salesInsights.js';
 import type { CloseClient, CloseLeadDetail, CloseOpportunity } from '../providers/close.js';
+import { CARD_ONLY_WRITE, HQ_NEVER_WRITE, NEVER_WRITE } from './contractGuard.js';
+export { CARD_ONLY_WRITE, HQ_NEVER_WRITE, NEVER_WRITE };
 
 /** Contracts fields HQ may write (airtable/SCHEMA.md). Action / Status / Review Status / Contract ID are left out on purpose. */
 export const DRAFT_F = {
@@ -33,8 +37,8 @@ export const DRAFT_F = {
   currency: 'fldIsFDA3wSfunI09', type: 'fldK0lOMQRUT3pqFK', linkedin: 'fldoHwdOyGQZMEQ9C', aiCaller: 'fldbifE5IdOvckQuk', directMail: 'fldWU4MYcNRGRjX8S',
   callFee: 'fldwxW7KQ6lMgWxdB', techFee: 'fldowy6Spw5YYyNk1', initialFee: 'fldpLnGhiIWnUwYJe', closeLead: 'fldPPCevXj2yvmCZs',
 } as const;
-/** Fields that would move a contract toward sending: HQ never writes them. */
-export const NEVER_WRITE = ['fldzJbyf1i20Riex9' /* Action */, 'fldjdDX4PbGCnnJfB' /* Status */, 'fldKQmds0Wm99VKcr' /* Contract Review Status */, 'fldFPubC1K8GXQ27N' /* Contract ID */, 'fldZhcTDLvo1RBhXg' /* Original PDF */] as const;
+// NEVER_WRITE (Status, Contract ID, PDF) and CARD_ONLY_WRITE (Action, Review Status) live in contractGuard.ts; the draft
+// form leaves out both (HQ_NEVER_WRITE).
 
 // Round 5 (Alex 2026-11-28): two deal types only. "Both" is gone: pay per call already carries the
 // monthly tech fee (the PPC / PPL template, Compensation 15.1). Old drafts saved as "both" open as pay
@@ -262,7 +266,7 @@ export async function pullFromClose(close: Pick<CloseClient, 'leadDetail' | 'lea
   }
 }
 
-/** The Contracts row for a draft (field IDs). Never Action, Status, Review Status, Contract ID or PDF. Pure. */
+/** The Contracts row for a draft (field IDs). Never Action, Status, Review Status, Contract ID or PDF (the card handler adds Action / Review itself). Pure. */
 export function contractFields(x: DraftInput, ctx: { deal: Pick<Deal, 'closeLead' | 'client' | 'agreements'>; by: string; today: string; missing: string[] }): Record<string, unknown> {
   const t = DEAL_TYPES.find((d) => d.key === x.dealType)!;
   const F = DRAFT_F;
@@ -287,7 +291,7 @@ export function contractFields(x: DraftInput, ctx: { deal: Pick<Deal, 'closeLead
   if (/^lead_[A-Za-z0-9]+$/.test(ctx.deal.closeLead)) fields[F.closeLead] = ctx.deal.closeLead;
   if (ctx.deal.client?.id) fields[F.ws] = [ctx.deal.client.id];
   if (intake) fields[F.intake] = [intake];
-  for (const k of NEVER_WRITE) delete fields[k];
+  for (const k of HQ_NEVER_WRITE) delete fields[k];
   return fields;
 }
 

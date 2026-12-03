@@ -15,14 +15,17 @@ import { EMAILS } from '../agents/emailsFields.js';
 import { RA } from '../agents/emailsFields.js';
 import { fireAgent } from '../agents/fire.js';
 import { chatHandoff, handoffText } from '../hq/cardChat.js';
+import { CONTRACT_CARD_ACTION_NAMES } from '../hq/contractGuard.js';
 
 const YES = new Set(['white_check_mark', 'heavy_check_mark', 'ballot_box_with_check', '+1']);
 const NO = new Set(['x', 'negative_squared_cross_mark', 'no_entry', 'no_entry_sign', '-1']);
 const NAMES: Record<string, string> = { U070Z26377C: 'Alex', U0ADSEJ9SDR: 'Josh' };
 const ALEX = 'U070Z26377C';
 /** Cards only Alex's own ✅ approves (Josh's ❌ still stops them). */
-const ALEX_ONLY = new Set(['Email Free Campaign', 'Approve Onboarding Purchase', 'Switch Off n8n Workflows', 'Send PPC Invoice', 'Mark PPC Invoice Paid', 'Start List Only']);
-const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Switch Off n8n Workflows': 'riley.n8n_switch_off', 'Apply Reply Settings': 'atlas.replier_apply', 'Approve Onboarding Purchase': 'atlas.onboard_approve', 'Start No Show Sequence': 'cole.noshow', 'Send PPC Invoice': 'ledger.ppc_send', 'Mark PPC Invoice Paid': 'ledger.ppc_send', 'Start List Only': 'campaign.list_only_start', 'Run Change': 'agent.run_change' };
+// Contracts (Alex 2026-12-03): resend / void / change and resend a Dulcy Sign contract need Alex's own ✅.
+const ALEX_ONLY = new Set(['Email Free Campaign', 'Approve Onboarding Purchase', 'Switch Off n8n Workflows', 'Send PPC Invoice', 'Mark PPC Invoice Paid', 'Start List Only', ...CONTRACT_CARD_ACTION_NAMES]);
+const ACTIONS: Record<string, string> = { 'Send Reply': 'decision.send_reply', 'Resume Campaign': 'bounce.fix', 'Remove Inboxes and Resume': 'bounce.fix', 'Approve Purchase': 'account.approve_purchase', 'Approve Campaign Plan': 'campaign.plan_approved', 'Approve Contact Sample': 'campaign.contacts_approved', 'Approve List Size': 'campaign.ladder_approved', 'Approve Campaign Copy': 'campaign.copy_approved', 'Email Free Campaign': 'campaign.free_email_approved', 'Apply Riley Fix': 'riley.apply', 'Switch Off n8n Workflows': 'riley.n8n_switch_off', 'Apply Reply Settings': 'atlas.replier_apply', 'Approve Onboarding Purchase': 'atlas.onboard_approve', 'Start No Show Sequence': 'cole.noshow', 'Send PPC Invoice': 'ledger.ppc_send', 'Mark PPC Invoice Paid': 'ledger.ppc_send', 'Start List Only': 'campaign.list_only_start', 'Run Change': 'agent.run_change',
+  'Resend Contract': 'cole.contract_action', 'Void Contract': 'cole.contract_action', 'Change and Resend Contract': 'cole.contract_action' };
 const ALL = Object.values(DF);
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? '') : String(v)).trim();

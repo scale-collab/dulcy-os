@@ -177,5 +177,9 @@ test('chat: who gets which tool (Alex 2026-12-02: every agent reads the engine a
   assert.ok(cole.includes('close_lookup') && cole.includes('engine_job'), 'every agent reads the engine');
   const scribe = await ask(josh, 'Scribe');
   assert.ok(scribe.includes('engine_job') && scribe.includes('close_lookup') && !scribe.some((t) => /^engine_sql$|chat_search/.test(t)), `a member: no engine_sql, no chat_search: ${scribe.join()}`);
-  assert.ok(![...rileyAlex, ...cole].filter((t) => !WRITE_TOOL_NAMES.includes(t)).some((t) => /send|update|create|write|delete/.test(t)), 'no write tools among the read tools (beyond the safe writes, 2026-11-30)');
+  // Cole's contract tools (2026-12-03) only make a Decision card; the contract is written on Alex's Approve.
+  const { CONTRACT_TOOL_NAMES } = await import('../src/hq/contractActions.js');
+  for (const t of CONTRACT_TOOL_NAMES) assert.ok(cole.includes(t), `Cole in Alex's chat has ${t}`);
+  assert.ok(!rileyAlex.some((t) => CONTRACT_TOOL_NAMES.includes(t)), 'only Cole has the contract tools');
+  assert.ok(![...rileyAlex, ...cole].filter((t) => !WRITE_TOOL_NAMES.includes(t) && !CONTRACT_TOOL_NAMES.includes(t)).some((t) => /send|update|create|write|delete/.test(t)), 'no write tools among the read tools (beyond the safe writes, 2026-11-30)');
 });

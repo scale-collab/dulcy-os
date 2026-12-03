@@ -12,8 +12,9 @@ import { DictateButton } from './dictate';
 import { useLive } from '../live';
 import { isLocked, RevisedNotes, RevisionLock, revisedNotes } from './revisionLock';
 
-/** The tools whose card shows in the chat: show_card / set_agreed, and start_list's "Start List Only" card (Alex 2026-12-02). */
-const CARD_TOOLS = ['show_card', 'set_agreed', 'start_list'];
+/** The tools whose card shows in the chat: show_card / set_agreed, start_list's "Start List Only" card (Alex 2026-12-02), and
+ *  Cole's contract cards (resend / void / change and resend, Alex 2026-12-03). */
+const CARD_TOOLS = ['show_card', 'set_agreed', 'start_list', 'resend_contract', 'void_contract', 'change_and_resend_contract'];
 /** The cards an answer shows: one widget per card, in the order the agent showed or agreed them. */
 export function cardsOf(tools: { name: string; card?: string; note: string }[]): string[] {
   const out: string[] = [];

@@ -11,6 +11,7 @@ import { findPlaceholders, placeholderProblem } from '../agents/placeholders.js'
 import { canonAgent } from '../activity.js';
 import type { Db } from '../db/pool.js';
 import { lockRefusal } from './cardLock.js';
+import { CONTRACT_CARD_ACTION_NAMES } from './contractGuard.js';
 
 export type HqAirtable = Pick<AirtableClient, 'list' | 'get' | 'create' | 'update'>;
 
@@ -102,7 +103,7 @@ export function _resetDecisionsCache(): void { pendingCache = null; }
 
 export function groupByPile(cards: DecisionCard[], canSeeMoney: boolean): Record<Pile, DecisionCard[]> {
   const out = Object.fromEntries(PILES.map((p) => [p, [] as DecisionCard[]])) as Record<Pile, DecisionCard[]>;
-  for (const c of cards) if (canSeeMoney || (MEMBER_PILES.includes(c.pile) && !OWNER_ONLY.includes(c.agent) && c.action !== ONBOARD_PURCHASE_ACTION && c.action !== START_LIST_ACTION)) out[c.pile].push(c);
+  for (const c of cards) if (canSeeMoney || (MEMBER_PILES.includes(c.pile) && !OWNER_ONLY.includes(c.agent) && c.action !== ONBOARD_PURCHASE_ACTION && c.action !== START_LIST_ACTION && !CONTRACT_CARD_ACTION_NAMES.includes(c.action))) out[c.pile].push(c);
   if (!canSeeMoney) for (const p of PILES) if (!MEMBER_PILES.includes(p)) delete (out as Partial<Record<Pile, DecisionCard[]>>)[p];
   return out;
 }
@@ -135,6 +136,7 @@ export async function decideRefusal(at: Pick<HqAirtable, 'get'>, id: string, can
   if (!canSeeMoney && card.action === ONBOARD_PURCHASE_ACTION) return { status: 403, error: 'only Alex approves a purchase' };
   if (!canSeeMoney && card.action === N8N_OFF_ACTION) return { status: 403, error: 'only Alex switches n8n workflows off' };
   if (!canSeeMoney && card.action === START_LIST_ACTION) return { status: 403, error: 'only Alex starts a list from chat' };
+  if (!canSeeMoney && CONTRACT_CARD_ACTION_NAMES.includes(card.action)) return { status: 403, error: 'only Alex resends, voids or changes a contract' };
   if (!canSeeMoney && !MEMBER_PILES.includes(card.pile)) return { status: 403, error: 'a member decides only Ada\'s and Echo\'s cards' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   // Request changes locks the card until the revised one comes back (Alex 2026-12-02).
@@ -151,6 +153,7 @@ export async function decide(at: Pick<HqAirtable, 'get' | 'update'>, id: string,
   if (!opts.canSeeMoney && card.action === ONBOARD_PURCHASE_ACTION) return { status: 403, error: 'only Alex approves a purchase' };
   if (!opts.canSeeMoney && card.action === N8N_OFF_ACTION) return { status: 403, error: 'only Alex switches n8n workflows off' };
   if (!opts.canSeeMoney && card.action === START_LIST_ACTION) return { status: 403, error: 'only Alex starts a list from chat' };
+  if (!opts.canSeeMoney && CONTRACT_CARD_ACTION_NAMES.includes(card.action)) return { status: 403, error: 'only Alex resends, voids or changes a contract' };
   if (!opts.canSeeMoney && !MEMBER_PILES.includes(card.pile)) return { status: 403, error: 'a member decides only Ada\'s and Echo\'s cards' };
   if (!PENDING.includes(card.status)) return { status: 409, error: `already ${card.status || 'decided'}` };
   // Request changes locks the card until the revised one comes back (Alex 2026-12-02): neither Approve nor Reject.

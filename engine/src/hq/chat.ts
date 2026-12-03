@@ -293,6 +293,12 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     }
     case 'start_plan': return runStartPlan({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent }, input);
     case 'start_list': return runStartList({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent, threadId: ctx.threadId, by: user.name }, input);
+    case 'resend_contract': case 'void_contract': case 'change_and_resend_contract': {
+      if (ctx.asked || ctx.phone) throw new Error('contracts are handled in the owner\'s own chat only');
+      const { nyDay } = await import('./sales.js');
+      const { runContractTool } = await import('./contractActions.js'); // loaded on use (contracts.ts → sales → … → chat.ts)
+      return runContractTool({ db, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent, threadId: ctx.threadId, by: user.name, today: nyDay(Date.now()) }, name, input ?? {});
+    }
     case 'ask_agent': {
       if ((ctx.depth ?? 0) >= MAX_ASK_DEPTH) throw new Error('this chain of asks is deep enough: answer with what you have');
       if (ctx.asks >= MAX_ASKS) throw new Error(`at most ${MAX_ASKS} questions to other agents per answer`);
@@ -494,6 +500,11 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
   const tools = phone ? [...TOOLS] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...((t.depth ?? 0) < MAX_ASK_DEPTH && !phone ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
+  // Contracts (Alex 2026-12-03): Cole, in Alex's own chat: resend / void / change and resend, each ONE card.
+  if (cardsOn) {
+    const C = await import('./contractActions.js'); // loaded on use: contracts.ts → sales → … → chat.ts would be a cycle
+    if (C.CONTRACT_AGENTS.includes(t.agent)) { stable[0] = `${stable[0]}\n${C.contractGuide()}`; tools.push(...(C.CONTRACT_TOOLS as unknown as Tool[])); }
+  }
   if (queueOn) tools.push(QUEUE_DRAFTS_TOOL as unknown as Tool);
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];

@@ -15,6 +15,9 @@
 //   settings              Atlas's AI reply settings: the new card is made at once (done immediately, linked).
 //   list                  "Start List Only": one small Claude call rewrites client / name / brief / leads from the notes
 //                         (same limits as start_list), then a new card exactly as start_list makes it.
+//   contract              Cole's "Resend / Void / Change and Resend Contract" (Alex 2026-12-03): one small Claude call reads
+//                         the notes as a mode (resend / void / change) and term changes; the card is rebuilt exactly as
+//                         Cole's tool makes it (same checks, "Changed: old → new" lines), for the same contract.
 //   generic               every other card: one Claude call rewrites Title / Issue / Checked / Fix / Details from the
 //                         notes; Action and Action Input are copied UNCHANGED (approving does what the old card did).
 //   routine               an agent with its own routine and an action that must be redone (Riley's n8n patch): the task
@@ -36,13 +39,13 @@ import { planBrief } from './centerActions.js';
 import { DEFAULT_LEADS_PER_COMPANY, LIST_LEADS_DEFAULT, LIST_LEADS_MAX, leadsFromCompanies, leadsGoal } from './listSize.js';
 import { PHONES_KINDS, phonesKind, wantsBusiness, wantsMobile, type PhonesKind } from '../leadlist/phones.js';
 
-export type RevKind = 'plan' | 'copy' | 'email' | 'settings' | 'list' | 'generic' | 'routine' | 'inplace';
+export type RevKind = 'plan' | 'copy' | 'email' | 'settings' | 'list' | 'contract' | 'generic' | 'routine' | 'inplace';
 /** The estimate before a kind has any history (Alex: "the bar need not be exact"). */
-export const DEFAULT_MS: Record<RevKind, number> = { plan: 2 * 60_000, copy: 3 * 60_000, email: 60_000, settings: 60_000, list: 60_000, generic: 60_000, routine: 10 * 60_000, inplace: 60_000 };
+export const DEFAULT_MS: Record<RevKind, number> = { plan: 2 * 60_000, copy: 3 * 60_000, email: 60_000, settings: 60_000, list: 60_000, contract: 60_000, generic: 60_000, routine: 10 * 60_000, inplace: 60_000 };
 /** Kinds whose old card is closed at once (a new card comes from the plan's own pipeline). */
 export const CLOSED_KINDS: RevKind[] = ['plan', 'copy', 'email', 'settings'];
 /** Kinds the engine revises itself with one Claude call. */
-export const CLAUDE_KINDS: RevKind[] = ['list', 'generic'];
+export const CLAUDE_KINDS: RevKind[] = ['list', 'contract', 'generic'];
 /** An open card unlocks when nothing came back in this time. */
 export const WAIT_MS = 30 * 60_000;
 /** A closed card's revision stops showing after this (the plan's own screens say what went wrong). */
@@ -240,6 +243,60 @@ async function reviseList(d: ReviseDeps, row: RevisionRow, card: DecisionCard, f
   return rec;
 }
 
+// ---------- contract cards (Alex 2026-12-03) ----------
+export const ContractOut = z.object({
+  mode: z.enum(['resend', 'void', 'change']).describe('resend = same terms; void = take it out; change = new terms (then changes is not empty)'),
+  changes: z.array(z.object({ field: z.string().describe('One of: dealType (retainer | per_call), monthly, perCall, initialFee, startDate (YYYY-MM-DD), signerName, signerEmail, legalName, company, address, serviceKey (cold_email | omnichannel), termKey (month_to_month | min_3 | min_6), scopeKeys (comma-separated keys), clientRespondsToLeads (true | false), specialTerms, service, scope, term, linkedin, aiCaller, directMail (true | false)'), value: z.string().describe('The new value as text; "" or "none" removes it') }))
+    .describe('ALL the term changes the card should make (the ones already on the card that Alex keeps, plus his notes); empty for resend / void'),
+  changed: z.string().describe('One short line: what you changed, e.g. "monthly $1,500 → $2,000", "void instead of resend"'),
+  cant: z.string().describe('Empty when every requested change was made. Else one short line: what could not be done and why'),
+});
+export const CONTRACT_SYSTEM = `You revise a Dulcy Sign contract card for Alex (Dulcy). The card resends, voids or changes and resends ONE contract; approving it is the only thing that writes. Alex sent it back with notes. Return the card's mode and term changes with his notes applied; everything else stays as it was.
+Rules: keep the same contract (another contract = cant: "ask Cole for a card on the other contract"). Keep the mode unless the notes change it ("just void it" = void; "resend as it is" = resend; any new term = change). changes lists EVERY term change the new card should make: the card's current changes that the notes keep, plus the new ones. Money as plain numbers in USD. Never invent terms, prices or dates; what the notes do not say stays as it is. A signed contract, sending to someone other than the contract's signer without a term change, or anything not about this contract = cant (one line, why).`;
+
+/** The reviser's text values as the draft form's typed values (contractActions.cleanChanges checks the keys). Pure. */
+export function contractChangesFrom(list: { field: string; value: string }[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const MONEY = ['monthly', 'perCall', 'initialFee'], BOOL = ['clientRespondsToLeads', 'linkedin', 'aiCaller', 'directMail'];
+  for (const { field, value } of list ?? []) {
+    const k = String(field ?? '').trim(); const v = String(value ?? '').trim();
+    if (!k) continue;
+    if (MONEY.includes(k)) { const n = Number(v.replace(/[$,\s]/g, '')); out[k] = !v || /^none$/i.test(v) ? null : Number.isFinite(n) ? n : v; }
+    else if (BOOL.includes(k)) out[k] = /^(true|yes|on|1)$/i.test(v);
+    else if (k === 'scopeKeys') out[k] = v.split(/[,\s]+/).filter(Boolean);
+    else out[k] = /^none$/i.test(v) ? '' : v;
+  }
+  return out;
+}
+
+async function reviseContract(d: ReviseDeps, row: RevisionRow, card: DecisionCard, fields: Record<string, unknown>): Promise<string> {
+  const ask = askOf(d);
+  if (!ask) throw new Error('no ANTHROPIC_API_KEY on the server');
+  const i = inputOf(fields);
+  const C = await import('./contractActions.js');
+  const contract = await C.readContract(d.at, String(i.contractRec ?? ''));
+  if (!contract) throw new Error(`the contract ${oneLine(i.contractRec, 40) || 'on the card'} is gone`);
+  const oldMode = (['resend', 'void', 'change'].includes(String(i.mode)) ? String(i.mode) : 'resend') as 'resend' | 'void' | 'change';
+  const prior = i.changes && typeof i.changes === 'object' ? (i.changes as Record<string, unknown>) : {};
+  const user = [
+    'The card as it stands:',
+    `Mode: ${oldMode}`,
+    `Contract: ${contract.title} (${contract.id}), client ${contract.company || contract.legalName}, signer ${contract.signer} <${contract.email}>, status ${contract.status || 'not sent'}`,
+    'Current terms:', ...C.termLines(C.draftFromRow(contract.fields)),
+    `Changes already on the card: ${Object.keys(prior).length ? JSON.stringify(prior) : 'none'}`,
+    '',
+    'Alex\'s notes:',
+    row.notes,
+  ].join('\n');
+  const out = await ask(ContractOut, CONTRACT_SYSTEM, user);
+  const mode = out.mode === 'change' && !(out.changes ?? []).length ? oldMode : out.mode;
+  const changes = mode === 'change' ? contractChangesFrom(out.changes ?? []) : undefined;
+  const { nyDay } = await import('./sales.js');
+  const { rec } = await C.createContractCard({ db: d.db, at: d.at, agent: card.agent || 'Cole', mode, row: contract, changes, why: typeof i.why === 'string' ? i.why : undefined,
+    threadId: Number(i.threadId) || null, by: row.by_name || 'Alex', today: nyDay(Date.now()), revises: { rec: row.decision_rec, notes: row.notes, changed: String(out.changed ?? ''), cant: String(out.cant ?? '') } });
+  return rec;
+}
+
 /**
  * The "Changed:" line of a revised list card: the reviser's own line, plus what the engine can see changed that the
  * line does not mention (the phone numbers, the size, the client, the name). Never empty. Pure.
@@ -331,7 +388,7 @@ export async function runRevision(d: ReviseDeps, id: number): Promise<'done' | '
     if (!r) { await endRevision(d.db, row.id, 'failed', 'the card is gone', now); return 'failed'; }
     const card = toCard(r);
     if (!PENDING.includes(card.status)) { await endRevision(d.db, row.id, 'failed', `the card was ${card.status || 'decided'} meanwhile`, now); return 'failed'; }
-    const to = row.kind === 'list' ? await reviseList(d, row, card, r.fields) : await reviseGeneric(d, row, card, r.fields);
+    const to = row.kind === 'list' ? await reviseList(d, row, card, r.fields) : row.kind === 'contract' ? await reviseContract(d, row, card, r.fields) : await reviseGeneric(d, row, card, r.fields);
     await finishRevision(d, row, to);
     return 'done';
   } catch (e) {

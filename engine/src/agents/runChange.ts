@@ -18,6 +18,8 @@ import { enqueue } from '../queue.js';
 import type { Config } from '../config.js';
 import type { Stage } from '../stages/index.js';
 import { allowedField, fieldByName, findLookupTable, loadSchema, type LookupAirtable, type SchemaTable } from '../hq/chatLookup.js';
+// Contracts (Alex 2026-12-03): Action / Review Status only through Cole's approved contract cards; Status, Contract ID, PDF never.
+import { CONTRACTS_TABLE, contractWriteProblem } from '../hq/contractGuard.js';
 
 export const RUN_CHANGE_ACTION = 'Run Change';
 export const RUN_CHANGE_KIND = 'agent.run_change';
@@ -83,6 +85,8 @@ export async function checkSteps(steps: unknown, d: CheckDeps): Promise<ReadySte
           if (['formula', 'rollup', 'count', 'lookup', 'multipleLookupValues', 'createdTime', 'lastModifiedTime', 'autoNumber', 'button'].includes(f.type)) throw new Error(`${at}: ${f.name} is computed (${f.type}) and cannot be written`);
           fields[f.id] = value; names[f.id] = f.name;
         }
+        const guard = t.id === CONTRACTS_TABLE ? contractWriteProblem(fields) : null;
+        if (guard) throw new Error(`${at}: ${guard}`);
       }
       out.push({ system: 'airtable', op: s.op, table: t.name, tableId: t.id, ...(s.record_id ? { record_id: String(s.record_id) } : {}), ...(s.op !== 'delete' ? { fields, names } : {}) });
     } else if (s?.system === 'emailbison') {
@@ -134,6 +138,8 @@ export const runChangeStage: Stage = async (ctx) => {
         if (s.system === 'airtable') {
           if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
           const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+          const guard = s.tableId === CONTRACTS_TABLE && s.op !== 'delete' ? contractWriteProblem(s.fields ?? {}) : null;
+          if (guard) throw new PermanentError(guard);
           if (s.op === 'create') return { id: await at.create(s.tableId, s.fields ?? {}) };
           if (s.op === 'update') { await at.update(s.tableId, s.record_id!, s.fields ?? {}); return { id: s.record_id }; }
           await at.remove(s.tableId, s.record_id!); return { id: s.record_id, deleted: true };
