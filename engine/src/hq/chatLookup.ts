@@ -193,10 +193,12 @@ export function searchFormula(fields: SchemaField[], search: string): string {
 const MAX_ROWS = 50;
 const VALUE_CAP = 600;
 const ANSWER_CAP = 10_000;
+/** Paging reaches at most this many rows into one listing. */
+const MAX_PAGED = 1000;
 
 export interface LookupInput {
   table?: string; search?: string; field_equals?: Record<string, unknown>; record_id?: string; fields?: string[];
-  sort_field?: string; sort_desc?: boolean; limit?: number; list_fields?: boolean;
+  sort_field?: string; sort_desc?: boolean; limit?: number; list_fields?: boolean; page?: number;
 }
 
 export const fieldByName = (t: SchemaTable, name: string): SchemaField | undefined => {
@@ -278,15 +280,18 @@ export async function airtableLookup(at: LookupAirtable, knowledgeDir: string, u
   const formula = parts.filter(Boolean).length > 1 ? `AND(${parts.filter(Boolean).join(',')})` : parts.filter(Boolean)[0] ?? '';
 
   const limit = Math.min(MAX_ROWS, Math.max(1, Math.trunc(Number(input.limit) || 10)));
+  // Paging (Alex 2026-12-03: Echo could not get past the first rows of Twenty West's 253 replies, so it lost row ids).
+  const page = Math.min(Math.max(1, Math.trunc(Number(input.page) || 1)), Math.floor(MAX_PAGED / limit));
+  const skip = (page - 1) * limit;
   const sortF = input.sort_field ? fieldByName(t, String(input.sort_field)) : undefined;
   if (input.sort_field && (!sortF || !ok(sortF))) throw new Error(`cannot sort by "${input.sort_field}"`);
   // Members: also read the fields the row rule needs (then dropped if not asked for).
   const ruleIds = !u.owner && reg.memberRowHidden ? (reg.id === DECISIONS ? [DF.agent, DF.action] : reg.id === ACTIVITY ? [AF.agent] : []) : [];
   const ids = [...new Set([...want.map((f) => f.id), ...ruleIds])];
-  let rows: AirtableRecord[] = await at.list(t.id, formula, ids, limit + 1, sortF ? { sortField: sortF.id, sortDesc: input.sort_desc === true } : {});
+  let rows: AirtableRecord[] = await at.list(t.id, formula, ids, skip + limit + 1, sortF ? { sortField: sortF.id, sortDesc: input.sort_desc === true } : {});
   if (!u.owner && reg.memberRowHidden) rows = rows.filter((r) => !reg.memberRowHidden!(r.fields));
-  const more = rows.length > limit;
-  rows = rows.slice(0, limit);
+  const more = rows.length > skip + limit;
+  rows = rows.slice(skip, skip + limit);
 
   // Linked records: their names instead of record IDs (tables this person may look up; ≤ 3 fields, ≤ 60 ids each).
   const names = new Map<string, string>();
@@ -315,10 +320,13 @@ export async function airtableLookup(at: LookupAirtable, knowledgeDir: string, u
   // The whole answer is kept short: rows are dropped from the end until it fits.
   let cut = false;
   while (out.length > 1 && JSON.stringify(out).length > ANSWER_CAP) { out.pop(); cut = true; }
+  const next = more && !cut && (page + 1) * limit <= MAX_PAGED ? page + 1 : undefined;
   return {
     source: `${t.name}`, note: `${out.length} row${out.length === 1 ? '' : 's'}${more || cut ? ' (more exist)' : ''}`,
     data: {
-      table: reg.key, airtable_table: t.name, rows: out, count: out.length, more: more || cut,
+      table: reg.key, airtable_table: t.name, rows: out, count: out.length, more: more || cut, page,
+      ...(next ? { next_page: next } : {}),
+      ...(cut ? { hint: 'answer too long: ask for fewer fields (e.g. only Leads Name, Leads Email, Company Name) to get the whole page' } : {}),
       ...(unknown.length ? { unknown_fields: unknown, hint: 'use list_fields: true for the field names' } : {}),
       ...(refused.length ? { not_shown: refused } : {}),
     },
@@ -339,6 +347,7 @@ export const AIRTABLE_LOOKUP_TOOL = {
       fields: { type: 'array', items: { type: 'string' }, description: 'Airtable field names to return' },
       sort_field: { type: 'string' }, sort_desc: { type: 'boolean' },
       limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Default 10' },
+      page: { type: 'integer', minimum: 1, description: 'Page of the listing (same filter, sort and limit): next_page in the answer. Walk every row of a long list (e.g. all of one client\'s replies) page by page; ask for few fields so each page fits.' },
       list_fields: { type: 'boolean', description: 'Only list the field names and types' },
     },
     required: ['table'], additionalProperties: false,
