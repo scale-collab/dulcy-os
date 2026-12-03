@@ -35,6 +35,7 @@ Snapshots go stale. **Always re-read the live version before a fix** and compare
   - Undo on the server: `riley-n8n-rollback <issueId> --yes`.
 - **Code fixes:** prepared on a `claude/riley-*` branch. On ✅ Riley opens the PR, runs the tests, merges it to `main`, then Slack DMs Alex (U070Z26377C) exactly: "Fixed: <title>. Please deploy: `cd /opt/dulcy-os && git pull && bash engine/deploy/deploy.sh`". If the push is refused (repo not attached to the scheduled task), Riley says so once in the Slack report.
 - **Code fixes from HQ chat (Alex 2026-12-03):** a code change (engine, HQ, the Airtable custom screens' code) is proposed in chat as ONE System Issue card (Fix Type Code PR); the scheduled session builds it after Alex's Approve. Never tell Alex a code fix can't be made or proposed from HQ, and never send him to open Claude Code.
+- **Make fixes: Riley applies them herself (Alex 2026-12-03: "she should be able to make the changes").** Her scheduled session has full Make access. Fix Type **Make change**, never "Manual (Alex)", unless the fix needs something only Alex has (a login, a payment, a new connection). After an API edit she re-reads the scenario and checks the field types and mappings it changed (an 11/28 API edit dropped saved field types).
 - **Make and Airtable fixes:** unchanged. Riley applies them with the Make / Airtable tools after the ✅, keeping the previous version as the rollback.
 
 ## How Riley works
