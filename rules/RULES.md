@@ -607,3 +607,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-03: Riley proposes code fixes from HQ chat (Alex)
 - **Rule:** when a fix needs a code change, Riley offers it in HQ chat as one System Issue card (Fix Type Code PR) on her first answer. She never says it "can't be made or proposed from HQ" or sends Alex to Claude Code.
 - **Why:** Alex asked about the Inbox Manager picker (show only Active clients). Riley first said only a Claude Code session could do it, then made the card when he asked again.
+
+## 2026-12-03: Cartel replies: "free first month", no ad-budget line (Alex)
+- **Rule:** Cartel prospect replies say we build and run it free for the first month. They do not say who pays the ad budget ("your ad budget stays yours" or "you only pay the ad budget" are out). If the prospect asks, or in later follow-ups and on the call: we set the ads up and walk them through how much spend we think gets them the best results.
+- **Why:** Alex: the Cartel is not going to cover ad spend, but he does not want that in the copy; it is explained in follow-ups. This replaced the open question "C1" in the 12-03 Cartel reply drafts.
