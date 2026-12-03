@@ -2,7 +2,7 @@
 
 ## Pick up here (2026-12-03 ET afternoon): campaigns restarted fresh
 - Running (plan cards come to Alex after each 100-company sample): GMG #26 Consumer Tech, #27 Beauty, #28 Home & Consumer Goods, #29 Mobile Apps & Games, #30 Sports ($10M+, no employee cap, no call CTA). Human #31 Product Page Video, #32 AI Search top-up (Shopify hard filter; Joel approves thesis). MJJ: Southern manufacturing FL+GA and US manufacturing submitted 12-03 (exclude Custom Mail Server; January production). MJJ US repair (plan 11) is at MJJ for approval.
-- MJJ open: all 50 sending domains on SURBL (live check 12-03); custom/small servers take 86% of spam bounces. Repair copy tweak from the 12-03 call (qualify in email: repair types + monthly volume, ballpark price; no form link first). Campaign 604: re-verify, exclude Custom Mail Server, resume (Alex's tap). Riley: add SURBL to the domain blacklist check; find why the sending domain appears as a URL in the email body.
+- MJJ open: all 50 sending domains on SURBL (live check 12-03; delisting dropped 12-03, see decisions-log); custom/small servers take 86% of spam bounces. Repair copy tweak from the 12-03 call (qualify in email: repair types + monthly volume, ballpark price; no form link first). Campaign 604: re-verify, exclude Custom Mail Server, resume (Alex's tap). Riley: add SURBL to the domain blacklist check; find why the sending domain appears as a URL in the email body.
 - Cartel: 10 reply drafts with real outlines in clients/drafts/cartel-replies-2026-12-03.md (not in git). Blocked on: who pays ad spend, Wilbur's open times. Hold the pending Vocational campaign. Next 3 campaigns to decide.
 - Campaign plans don't add phone numbers yet (only list-only plans do): MJJ asked for phones with new lists.
 
