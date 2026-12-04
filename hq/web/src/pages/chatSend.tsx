@@ -66,8 +66,8 @@ export function SendCard({ id }: { id: number }) {
       </div>
       <dl className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1 px-4 pt-3 text-sm">
         {!slack && <><dt className="text-muted">From</dt><dd className="break-all text-fg">
-          {open && v.via === 'gmail' && (v.email.fromOptions?.length ?? 0) > 1 ? (
-            // Pick the sender (Alex 2026-12-03): Gmail's "Send mail as" addresses, e.g. scale@dulcy.io or the alias alex@dulcy.io.
+          {open && (v.via === 'gmail' || v.via === 'close') && (v.email.fromOptions?.length ?? 0) > 1 ? (
+            // Pick the sender (Alex 2026-12-03; every email card, Gmail and Close, 2026-12-04): Gmail's "Send mail as" addresses, e.g. scale@dulcy.io or the alias alex@dulcy.io.
             <select aria-label="Send from" value={from} onChange={(e) => setFrom(e.target.value)}
               className="w-full rounded-lg border border-line-strong bg-surface px-2 py-1 text-sm text-fg outline-none focus:border-accent focus:ring-4 focus:ring-accent-soft">
               {v.email.fromOptions!.map((o) => <option key={o} value={o}>{o}</option>)}

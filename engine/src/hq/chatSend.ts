@@ -105,10 +105,22 @@ export async function draftSlack(db: Db, ctx: { agent: string; threadId: number;
 }
 
 /** cfg: a payroll card shows what is missing on the server NOW (a token set after the card was posted counts). */
+/** The From choices of an email draft card (Alex 2026-12-04: every email draft card on every agent can switch the sender):
+ *  the card's own From first, then the ones saved on it, then Gmail's "Send mail as" addresses (scale@ and its alias
+ *  alex@). Gmail and Close cards alike; cards made before this change get the list too. Never throws. */
+export async function fromChoices(db: Db, cfg: unknown, via: string, p: Partial<SendPayload>): Promise<string[]> {
+  if (via !== 'gmail' && via !== 'close') return [];
+  let alias: string[] = [];
+  if (cfg) { try { alias = (await gmailSendAs(db, cfg as any)).map((x) => x.email); } catch { alias = []; } }
+  const all = [String(p.from ?? '').trim(), ...(p.fromOptions ?? []), ...alias].filter(Boolean);
+  const seen = new Set<string>();
+  return all.filter((x) => { const k = (/<([^>]+)>/.exec(x)?.[1] ?? x).toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
 export async function sendView(db: Db, id: number, cfg?: PayrollCfg) {
   const r = (await db.query(`SELECT id, agent, channel, payload, status, result, created_at, decided_by, decided_at, thread_id FROM hq_chat_sends WHERE id=$1`, [id])).rows[0];
   if (!r) return null;
-  const payload = r.channel === 'wise' && cfg ? { ...r.payload, missing: payrollMissing(cfg) } : r.payload;
+  let payload = r.channel === 'wise' && cfg ? { ...r.payload, missing: payrollMissing(cfg) } : r.payload;
+  if (r.status === 'draft' && (r.channel === 'gmail' || r.channel === 'close')) payload = { ...payload, fromOptions: await fromChoices(db, cfg, r.channel, payload) };
   return { id: Number(r.id), agent: r.agent, via: r.channel, status: r.status, result: r.result, thread: r.thread_id ? Number(r.thread_id) : null, created: new Date(r.created_at).toISOString(), decidedBy: r.decided_by, decidedAt: r.decided_at ? new Date(r.decided_at).toISOString() : null, email: payload as SendPayload };
 }
 
@@ -126,11 +138,12 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
   const p: SendPayload = { ...cur.email };
   if (edits.subject !== undefined) p.subject = one(edits.subject, 200);
   if (edits.body !== undefined) p.body = String(edits.body ?? '').replace(/\r/g, '').trim().slice(0, 10_000);
-  if (edits.from !== undefined && cur.via === 'gmail') {
-    const f = one(edits.from, 200).toLowerCase();
-    if (f && f !== String(p.from ?? '').toLowerCase()) {
-      if (!(p.fromOptions ?? []).includes(f)) return { status: 400, error: `${f} is not one of this Gmail's "Send mail as" addresses` };
-      p.from = f;
+  if (edits.from !== undefined && (cur.via === 'gmail' || cur.via === 'close')) {
+    const f = one(edits.from, 200);
+    if (f && f.toLowerCase() !== String(p.from ?? '').toLowerCase()) {
+      const ok = (await fromChoices(db, cfg, cur.via, p)).find((o) => o.toLowerCase() === f.toLowerCase());
+      if (!ok) return { status: 400, error: `${f} is not one of this Gmail's "Send mail as" addresses` };
+      p.from = ok;
     }
   }
   if (cur.via === 'slack' || cur.via === 'slack_post' ? p.body.length < 2 : (!p.subject || p.body.length < 2)) return { status: 400, error: cur.via === 'slack' || cur.via === 'slack_post' ? 'the message is empty' : 'subject and body are needed' };
