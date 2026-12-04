@@ -29,7 +29,7 @@ export default function ContentCalendar({ d }: { d: ContentCenterView }) {
   const month = useMemo(() => { const t = new Date(`${today.slice(0, 7)}-01T12:00:00Z`); t.setUTCMonth(t.getUTCMonth() + offset); return t; }, [today, offset]);
   const monthKey = ymd(month).slice(0, 7);
   const [platform, setPlatform] = useState('');
-  const inChannel = useMemo(() => d.pipeline.rows.filter((r) => !r.awaiting && !r.done && (!channel || r.key === channel)), [d, channel]);
+  const inChannel = useMemo(() => d.pipeline.rows.filter((r) => !r.awaiting && (!r.done || r.posted) && (!channel || r.key === channel)), [d, channel]);
   const present = useMemo(() => {
     const seen = new Set(inChannel.flatMap(platformsOf));
     return [...PLATFORMS.filter((p) => p === 'YouTube' || seen.has(p)), ...[...seen].filter((p) => !PLATFORMS.includes(p)).sort()];
