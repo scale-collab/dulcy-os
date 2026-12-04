@@ -44,6 +44,7 @@ before(async () => {
       const eid = /\{Email ID\}=(\d+)/.exec(f)?.[1];
       if (table === ACCOUNTS && eid) list = list.filter(([, r]) => String(r.fields[EA.emailId]) === eid);
       if (table === ACCOUNTS && /Spam Protocol Stage\}='Resting 7 Days'/.test(f)) list = list.filter(([, r]) => r.fields[EA.stage] === 'Resting 7 Days');
+      if (table === ACCOUNTS && f.includes("{Status}!='Cancelled'")) list = list.filter(([, r]) => r.fields[EA.status] !== 'Cancelled');
       const key = /\{Automation Key\}='([^']+)'/.exec(f)?.[1];
       if (table === QUEUE && key) list = list.filter(([, r]) => r.fields[SQ.key] === key);
       return res.end(JSON.stringify({ records: list.map(([id, r]) => ({ id, fields: r.fields, createdTime: r.createdTime })) }));
@@ -147,6 +148,15 @@ test('EmailBison will not take 0 → the limit is set to 1', { skip }, async () 
   await run(cfg());
   assert.equal((bison as any).dailyLimits['11'], 1);
   assert.equal(tables[ACCOUNTS].recAccount0000001.fields[EA.dailyLimit], 1);
+});
+
+test('retest skips a cancelled inbox (CI (8) order, 2026-12-03): it stays resting, no limit restored', { skip }, async () => {
+  tables[ACCOUNTS].recAccount0000009 = { fields: { [EA.stage]: 'Resting 7 Days', [EA.status]: 'Cancelled', [EA.restStarted]: '2026-11-27T10:00:00.000Z', [EA.retestDue]: '2026-12-03T22:00:00.000Z', [EA.previousLimit]: 15, [EA.dailyLimit]: 0, [EA.workspaceId]: 2, [EA.failedTests]: 1, [EA.email]: 'a19@dulcyx.info', [EA.emailId]: 19 } };
+  const t = testRow(19, 88, '2026-12-04T10:00:00.000Z'); tables[PLACEMENT][t.id] = { fields: t.fields, createdTime: t.createdTime };
+  const j = await run(cfg());
+  assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+  assert.equal(tables[ACCOUNTS].recAccount0000009.fields[EA.stage], 'Resting 7 Days', 'cancelled inbox not retested');
+  assert.equal((bison as any).dailyLimits?.['19'], undefined, 'no limit restored in Bison');
 });
 
 test('retest: better → limit restored; still bad → blacklist read, replacement queued + a ✅ decision; ✅ ticks Approve Purchase', { skip }, async () => {
