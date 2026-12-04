@@ -65,6 +65,18 @@ async function contraGenCandidates(ctx: JobContext, listId: string, perCompany: 
   return { checked: all.map((x) => x.domain), short: all.filter((x) => x.usable < perCompany) };
 }
 
+/** Second search (Alex 2026-12-04: "the regular contact search plus whatever searches beyond it"): once every
+ *  usable company was searched, companies still under the people-per-company target get ONE more DiscoLike
+ *  Contacts run at max_coverage (wider person match). Once per company (second_pass_at). */
+async function secondPassCandidates(ctx: JobContext, listId: string, perCompany: number): Promise<string[]> {
+  const r = await ctx.db.query(
+    `SELECT d.domain FROM lead_contact_domains d JOIN lead_companies c ON c.list_id=d.list_id AND c.domain=d.domain
+      WHERE d.list_id=$1 AND d.second_pass_at IS NULL AND c.tier <> 'Cut'
+        AND (SELECT COUNT(*) FROM lead_contacts k WHERE k.list_id=d.list_id AND k.domain=d.domain AND k.tier <> 'Cut') < $2
+      ORDER BY CASE c.tier WHEN 'Tier 1' THEN 0 ELSE 1 END, c.batch, c.seq`, [listId, perCompany]);
+  return r.rows.map((x) => x.domain as string);
+}
+
 const ALLOWED = new Set(['filter_industry', 'negate_filter_industry', 'filter_country', 'negate_filter_country', 'filter_state', 'negate_filter_state', 'employee_range', 'seniority', 'negate_seniority', 'department', 'negate_department', 'skills', 'title', 'negate_title', 'person_country', 'negate_person_country', 'person_state', 'negate_person_state', 'person_city', 'negate_person_city', 'has_email', 'email_validated', 'has_linkedin', 'icp_text', 'results_by_company', 'people_per_company', 'relevance']);
 
 async function contactProfile(ctx: JobContext, listId: string, input: ContactsInput, first: Contact[]): Promise<ContactProfile> {
@@ -127,20 +139,25 @@ export const contactsFindStage: Stage = async (ctx) => {
     return { domains: take, notSearched: all.length, startBatch };
   });
   const pendingContraGen = input.contraGen ? (await contraGenCandidates(ctx, listId, perCompany)).checked.length : 0;
-  if (!plan.domains.length && !pendingContraGen) {
+  const second = input.contactsRun && !plan.domains.length
+    ? await ctx.step('second-pass-plan', () => secondPassCandidates(ctx, listId, perCompany)) : [];
+  const runDomains = plan.domains.length ? plan.domains : second;
+  const runRelevance = plan.domains.length ? relevance : 'max_coverage';
+  if (!plan.domains.length && !pendingContraGen && !second.length) {
     const have = await contactCounts(ctx.db, listId);
     if (have.companiesSearched === 0) throw new PermanentError('this list has no usable companies to search; run the company sample and expansion first');
     // A run that saved contacts but failed at the sheet write (e.g. a Google sign-in error) is
     // finished here: write any saved contacts the sheet does not have yet (free; Verify reads the sheet).
     const hasTab = (await ctx.db.query(`SELECT 1 FROM lead_list_sheets WHERE list_id=$1 AND kind='contacts'`, [listId])).rowCount;
     if (hasTab && !ctx.dryRun) await ctx.step('mirror-final', () => rewriteContactTabs(ctx.db, sheets, listId));
-    return { dryRun: ctx.dryRun, contacts: have, message: 'every usable company has already been searched for contacts' };
+    return { dryRun: ctx.dryRun, contacts: have, message: 'every usable company has already been searched for contacts, and the second search has run on every company under the target' };
   }
-  const maxContacts = plan.domains.length * perCompany;
+  const maxContacts = runDomains.length * perCompany;
   if (ctx.dryRun) {
     if (input.contactsRun) {
-      const runCount = Math.ceil(plan.domains.length / RUN_MAX_DOMAINS);
-      return { dryRun: true, plan: { companies: plan.domains.length, peoplePerCompany: perCompany, contactsRuns: runCount, relevance, notSearchedInList: plan.notSearched }, wouldSpendCredits: { discolike: `up to ${maxContacts} validated contacts (DiscoLike Contacts run)` }, message: `would search ${plan.domains.length} companies for up to ${perCompany} validated contacts each in ${runCount} DiscoLike Contacts run(s)` };
+      const runCount = Math.ceil(runDomains.length / RUN_MAX_DOMAINS);
+      const what = second.length ? 'second search (max coverage): ' : '';
+      return { dryRun: true, plan: { companies: runDomains.length, peoplePerCompany: perCompany, contactsRuns: runCount, relevance: runRelevance, secondPass: second.length > 0, notSearchedInList: plan.notSearched }, wouldSpendCredits: { discolike: `up to ${maxContacts} validated contacts (DiscoLike Contacts run)` }, message: `${what}would search ${runDomains.length} companies for up to ${perCompany} validated contacts each in ${runCount} DiscoLike Contacts run(s)` };
     }
     const cg = input.contraGen ? `; then ContraGen on every searched company with fewer than ${perCompany} usable contacts` : '';
     return { dryRun: true, plan: { companies: plan.domains.length, peoplePerCompany: perCompany, batches: Math.ceil(plan.domains.length / batchSize), notSearchedInList: plan.notSearched, contraGen: !!input.contraGen }, wouldSpendCredits: { discolike: `up to ${maxContacts} contacts${cg}` }, message: `would search ${plan.domains.length} companies for up to ${perCompany} people each${cg}` };
@@ -153,12 +170,16 @@ export const contactsFindStage: Stage = async (ctx) => {
   // New DiscoLike Contacts run (Contact Source "DiscoLike Contacts Run"): search, web research and
   // email checks in one run of up to 10,000 of our domains; replaces the legacy contact search and
   // ContraGen, which DiscoLike retires on 2026-12-31.
-  for (let i = 0; input.contactsRun && i * RUN_MAX_DOMAINS < plan.domains.length; i++) {
+  for (let i = 0; input.contactsRun && i * RUN_MAX_DOMAINS < runDomains.length; i++) {
     const b = plan.startBatch + i;
-    const domains = plan.domains.slice(i * RUN_MAX_DOMAINS, (i + 1) * RUN_MAX_DOMAINS);
-    const out = await contactsRun(ctx, disco, { listId, batch: b, domains, input, perCompany, relevance },
+    const domains = runDomains.slice(i * RUN_MAX_DOMAINS, (i + 1) * RUN_MAX_DOMAINS);
+    const out = await contactsRun(ctx, disco, { listId, batch: b, domains, input, perCompany, relevance: runRelevance },
       async (people) => (profile ??= await contactProfile(ctx, listId, input, people)));
-    runs.push(out);
+    runs.push(second.length ? { ...out, secondPass: true } : out);
+    if (second.length) await ctx.step(`second-mark-${b}`, async () => {
+      await ctx.db.query(`UPDATE lead_contact_domains SET second_pass_at = now() WHERE list_id=$1 AND domain = ANY($2::text[])`, [listId, domains]);
+      return true;
+    });
     await ctx.step(`mirror-${b}`, () => mirrorContacts(ctx.db, sheets, listId));
   }
   const t0 = await ctx.step('timer-start', async () => Date.now());
@@ -212,7 +233,7 @@ export const contactsFindStage: Stage = async (ctx) => {
     contraGen,
     topCutReasons: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([reason, n]) => ({ reason, contacts: n })),
     sheet: { url: `https://docs.google.com/spreadsheets/d/${sheet.sheetId}`, tab: 'Contacts' },
-    message: `${switchedFromLegacy ? 'Legacy DiscoLike contact options are retired: used the DiscoLike Contacts run. ' : ''}${total.usable} usable contacts (Tier 1 ${total.tier1}, Tier 2 ${total.tier2}, Cut ${total.cut}; ${Math.round(total.usableRate * 100)}% usable, ${status}) from ${total.companiesWithContacts} of ${total.companiesSearched} companies searched${contraGen ? `; ContraGen: ${contraGen.added} new usable contacts from ${contraGen.companies} companies under ${perCompany}` : ''}`,
+    message: `${switchedFromLegacy && !second.length ? 'Legacy DiscoLike contact options are retired: used the DiscoLike Contacts run. ' : ''}${second.length ? `Second search (max coverage) on ${second.length} companies under ${perCompany} contacts: ${runs.reduce((n, x) => n + (Number(x.tier1) || 0) + (Number(x.tier2) || 0), 0)} new usable. ` : ''}${total.usable} usable contacts (Tier 1 ${total.tier1}, Tier 2 ${total.tier2}, Cut ${total.cut}; ${Math.round(total.usableRate * 100)}% usable, ${status}) from ${total.companiesWithContacts} of ${total.companiesSearched} companies searched${contraGen ? `; ContraGen: ${contraGen.added} new usable contacts from ${contraGen.companies} companies under ${perCompany}` : ''}`,
   };
 };
 

@@ -1,8 +1,14 @@
 # Where we are (update this at the end of every session)
 
+## NEXT FOCUS (Alex, 2026-12-04): more lead sources per list. Not now, next.
+- Problem: lists end small (MJJ #33 857, #34 543 even after generic on + LeadMagic recovery; target ~1,000 per campaign). DiscoLike stays the base; pair it with other tools for bigger lists.
+- Data to start from: both MJJ lists are near market size (2,592 and 2,072 usable companies), so the gap is contacts per company, not companies. The Custom Mail Server filter also cuts 419 and 329 leads (kept on purpose: SURBL, custom/small servers took 86% of MJJ spam bounces).
+- Options to compare (cost per verified lead, overlap with DiscoLike): Apollo, Clay waterfall, LeadMagic people search, Prospeo / FindyMail style finders. Engine: a second contact source per list, deduped by email, then the same MillionVerifier step.
+- Built 2026-12-04 (PR #406): Find Contacts pressed again runs a second DiscoLike search (max coverage) once per company under target. Measure its yield on MJJ #33/#34 first.
+
 ## Open (2026-12-03 ET night): CI (8) cleanup done
-- **Gap to fix (offered to Alex, waiting yes/no):** Alex's ✅ on Riley's card (Decision recEn3XRL8eol1Qac) only created System Issue recDvkt30zPYFLUkF with Status *New*. Riley only starts when an issue is *Waiting for Alex* and then approved, so nothing started. CI (8) waited about 3 hours. Proposed fix: a ✅ on a Riley card marks the issue approved and starts Riley right away.
-- Domain Provider backfill DONE (2026-12-04, Alex approved): 75 set to Porkbun, 490 set to CheapInboxes (checked against Alex's Cheap Inboxes sheet, 1,015 domains, and his Porkbun list, 407). 25 dulcymedia*.com domains are in neither list and stay blank (UNKNOWN). Riley's original step 4 (mark ~590 as Porkbun) was wrong and was not used.
+- **Gap FIXED and live (2026-12-04, deployed, engine commit 1e5b02b):** a ✅ on a Run Change card that creates or updates a System Issue now approves it and starts Riley right away.
+- Domain Provider backfill DONE (2026-12-04, Alex approved): 75 set to Porkbun, 490 set to CheapInboxes (checked against Alex's Cheap Inboxes sheet, 1,015 domains, and his Porkbun list, 407). 25 dulcymedia*.com domains: old Porkbun domains Alex no longer owns, set to Porkbun (Purchase Status set to Cancelled 2026-12-04, Alex). Riley's original step 4 (mark ~590 as Porkbun) was wrong and was not used.
 
 ## Pick up here (2026-12-03 ET afternoon): campaigns restarted fresh
 - Running (plan cards come to Alex after each 100-company sample): GMG #26 Consumer Tech, #27 Beauty, #28 Home & Consumer Goods, #29 Mobile Apps & Games, #30 Sports ($10M+, no employee cap, no call CTA). Human #31 Product Page Video, #32 AI Search top-up (Shopify hard filter; Joel approves thesis). MJJ: Southern manufacturing FL+GA and US manufacturing submitted 12-03 (exclude Custom Mail Server; January production). MJJ US repair (plan 11) is at MJJ for approval.

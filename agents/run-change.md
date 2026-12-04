@@ -10,6 +10,7 @@ nothing to run (that is how MJJ 604 stayed paused after Alex approved it).
 - Issue: why, with the numbers. Checked: what you checked.
 - Fix (Proposed): list every step in plain words (Alex reads this; auto-approve reads it too).
 - Action: `Run Change`
+- A step that creates or updates a **System Issue** (Riley's to-do): Alex's ✅ on the card approves it and starts Riley at once (Alex 2026-12-04). New or Waiting for Alex → handled like an Apply Riley Fix ✅. Do not make a separate approval card for it.
 - Action Input (JSON):
 ```json
 {

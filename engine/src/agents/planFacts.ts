@@ -223,3 +223,101 @@ export async function sendCapacity(at: Pick<AirtableClient, 'list'>, wsRec: stri
     return senders.length ? done(senders.length, DEFAULT_PER_DAY, 'EmailBison sender inboxes') : null;
   } catch { return null; }
 }
+
+// Proof comes from the FULL sent email (Alex, 2026-12-04: "They're not cut off mid-sentence… look on the source… where
+// you could see the full email"). Atlas used to see past copy only as quotes inside prospect replies, which are cut at
+// 300 characters, so a proof line like eufy's "generated mil…" looked cut off. Now the planner gets each past campaign's
+// sequence steps (subject + whole body) from EmailBison, and is told a reply's quote is never a proof source.
+interface SentStep { id?: number; order?: number; email_subject?: string; email_body?: string; variant?: boolean; variant_from_step_id?: number | null }
+/** Email HTML → plain text, whole (no cut mid-sentence). Pure. */
+export function plainBody(html: string): string {
+  return String(html ?? '')
+    .replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/?\s*(p|div|li)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+}
+/** One past campaign's sent copy: every step and variant, in order, with the whole body. Pure. */
+export function sentCopyBlock(name: string, steps: SentStep[], maxChars = 5000): string {
+  const ordered = [...steps].sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0) || Number(Boolean(a.variant)) - Number(Boolean(b.variant)));
+  const parts: string[] = [];
+  let used = 0;
+  for (const s of ordered) {
+    const body = plainBody(s.email_body ?? '');
+    if (!body) continue;
+    const part = `Step ${s.order ?? '?'}${s.variant ? ' (variant)' : ''}${s.email_subject ? `, subject "${String(s.email_subject).trim()}"` : ''}:\n${body}`;
+    if (used + part.length > maxChars && parts.length) { parts.push(`(${ordered.length - parts.length} more step(s) not shown)`); break; }
+    parts.push(part); used += part.length;
+  }
+  return parts.length ? `## ${name}\n${parts.join('\n\n')}` : '';
+}
+/** The client's sent campaigns in EmailBison (newest first, up to `max`), with their full copy. Direct/Generic pairs
+ * share copy, so a block identical to one already taken is skipped. Never throws (empty on any error). */
+export async function pastSentCopy(bison: { listCampaigns(): Promise<any[]>; getSteps(id: number): Promise<SentStep[]> }, max = 15, maxChars = 60_000): Promise<string> {
+  try {
+    const sent = (c: any) => Number(c?.emails_sent ?? c?.total_sent ?? c?.sent ?? NaN);
+    const camps = (await bison.listCampaigns())
+      .filter((c) => Number(c?.id) > 0 && !/draft/i.test(String(c?.status ?? '')) && !(sent(c) === 0))
+      .sort((a, b) => Number(b.id) - Number(a.id))
+      .slice(0, max);
+    const out: string[] = []; const seen = new Set<string>(); let used = 0;
+    for (const c of camps) {
+      const block = sentCopyBlock(String(c.name ?? `campaign ${c.id}`), await bison.getSteps(Number(c.id)).catch(() => []));
+      const key = block.replace(/^## .*\n/, '').replace(/\s+/g, ' ').trim();
+      if (!block || seen.has(key)) continue;
+      if (used + block.length > maxChars) break;
+      seen.add(key); out.push(block); used += block.length;
+    }
+    return out.join('\n\n');
+  } catch { return ''; }
+}
+
+const normQ = (t: string) => t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').toLowerCase();
+/** Spintax rendered with option k of every {a|b|c} group (the last option when a group has fewer); stray braces dropped. */
+export function renderSpin(t: string, k = 0): string {
+  let out = t.replace(/\\_/g, '_');
+  for (let i = 0; i < 5 && /\{[^{}]*\|[^{}]*\}/.test(out); i++) out = out.replace(/\{([^{}]*\|[^{}]*)\}/g, (_m, g: string) => { const o = g.split('|'); return o[Math.min(k, o.length - 1)]; });
+  return out.replace(/(^|[^{])\{([A-Z_]+)\}/g, '$1\u0000$2\u0001').replace(/[{}]/g, '').replace(/\u0000/g, '{').replace(/\u0001/g, '}');
+}
+/**
+ * A quote cut off with "…" / "..." (taken from a reply, Alex 2026-12-04) is finished from the full sent copy: the whole
+ * sentence that starts with the same words. The sent copy is spintax, so it is searched in each rendered variant
+ * (Alex 2026-12-04: "the campaign generated mil…" sits after a {…|…} group in the step). A quote that still carries raw
+ * spintax is rendered. Quotes not found in the sent copy are left as they are. Pure.
+ */
+/** True when the text quotes a whole proof line: a quoted sentence of 20+ characters that is not cut short with "…". */
+export function hasFullQuote(text: string): boolean {
+  return [...String(text ?? '').matchAll(/["“]([^"”]{20,600})["”]/g)].some((m) => !/(?:…|\.\.\.)\s*$/.test(m[1].trim()));
+}
+
+/** Drops each sentence that still calls a proof line "cut off" (used once the proof itself is the full line, Alex 2026-12-04). */
+export function dropCutNotes(text: string): string {
+  const parts = String(text ?? '').split(/(?<=[.!?])\s+/);
+  const kept = parts.filter((x) => !/\bcut[ -]off\b/i.test(x));
+  return kept.length === parts.length ? text : kept.join(' ').trim();
+}
+
+export function completeCutQuotes(text: string, sentCopy: string): { text: string; completed: number } {
+  if (!text || !sentCopy) return { text, completed: 0 };
+  const maxOpts = Math.min(6, Math.max(1, ...[...sentCopy.matchAll(/\{([^{}]*\|[^{}]*)\}/g)].map((m) => m[1].split('|').length)));
+  const flats = Array.from({ length: maxOpts }, (_v, k) => renderSpin(sentCopy, k).replace(/\s+/g, ' '));
+  const lows = flats.map(normQ);
+  let completed = 0;
+  let out = text.replace(/(["“'])([^"”]{12,400}?)(?:\[[^\]]{0,6}\])?\s*(?:…|\.\.\.)\1?["”]?/g, (whole, _q: string, frag: string) => {
+    const prefix = renderSpin(frag).replace(/\s+\S{0,12}$/, '').trim(); // drop the partial last word
+    if (prefix.length < 12) return whole;
+    for (let v = 0; v < flats.length; v++) {
+      const at = lows[v].indexOf(normQ(prefix));
+      if (at < 0) continue;
+      const rest = flats[v].slice(at);
+      const end = rest.search(/[.!?](?=\s|$)/);
+      const sentence = (end > 0 ? rest.slice(0, end + 1) : rest.slice(0, 400)).trim();
+      if (sentence.length <= prefix.length) return whole;
+      completed++;
+      return `"${sentence}"`;
+    }
+    return whole;
+  });
+  // A whole quote that still has spintax or stray braces in it (the Castore line) reads as one clean version.
+  out = out.replace(/"([^"]{12,600})"/g, (whole, q: string) => (/[{}]/.test(q.replace(/\{[A-Z_]+\}/g, '')) ? `"${renderSpin(q).replace(/\s+/g, ' ').trim()}"` : whole));
+  return { text: out, completed };
+}

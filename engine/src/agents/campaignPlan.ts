@@ -51,7 +51,7 @@ import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung,
 import { mergeSignals, signalsFromText, signalsLine, type SignalResult, type SignalSpec } from '../leadlist/signals.js';
 import { planRequirements, requirementResults, requirementsLine, toCheck, type Requirement, type RequirementResult } from '../leadlist/requirements.js';
 import { checkCounts, requirementNotes } from '../leadlist/requirementStore.js';
-import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
+import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, pastSentCopy, completeCutQuotes, hasFullQuote, dropCutNotes, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -289,6 +289,15 @@ export async function continueFailedQa(db: Db, at: Pick<AirtableClient, 'get' | 
 interface PlanRowX extends PlanRow { decision2_rec: string | null; atlas_take?: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
 
 /**
+ * "Direct only" in the campaign name, Alex's brief / notes or the targeting turns generic inboxes (info@, sales@) off on
+ * the list, so the build makes no Generic campaign (Alex 2026-12-04: the Direct Only MJJ and Cartel lists still had
+ * Include Generic on).
+ */
+export function directOnly(p: Pick<PlanT, 'campaign_name' | 'targeting'>, alexText = ''): boolean {
+  const re = /\bdirect[\s-]*(?:emails?\s+|contacts?\s+|inboxes?\s+)?only\b|\bno\s+generic\b|\bexclude\s+generic\b|\bwithout\s+generic\b/i;
+  return [p.campaign_name, p.targeting, alexText].some((t) => re.test(String(t ?? '')));
+}
+/**
  * Lead list record fields for a plan (the same fields Alex fills on the Lead List Center screen). `alexText` = Alex's
  * brief and Request-changes notes: "exclude custom mail servers" there (or the plan's exclude_mail_systems) sets
  * SEG Rule = Exclude Selected + SEG Providers on the list, which Verify and Finalize applies (leadlist/segFilter.ts).
@@ -298,7 +307,7 @@ export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, ale
   return {
     // Airtable's main column is "File Name": the same name, or the list shows blank in links and views (2026-12-02).
     [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: withoutMailExclusions(p.targeting), [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
-    [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: true,
+    [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: !directOnly(p, alexText),
     [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec], [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),
   };
@@ -446,11 +455,13 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const site = siteUrl && !ctx.dryRun ? await clientSiteText(siteUrl) : '';
   const lastOffer = (await offerFor(ctx.db, { get: async () => null }, { id: row.id, ws_rec: row.ws_rec, plan: null }))?.text ?? '';
   const proofs = await pastProof(ctx.db, row.ws_rec, row.id);
+  // The FULL sent emails (Alex 2026-12-04): proof lines are quoted from here, never from a reply's cut quote.
+  const sentCopy = bisonId && !ctx.dryRun ? await (async () => { try { return await pastSentCopy(bisonForTeam(cfg, '', bisonId)); } catch { return ''; } })() : '';
   const history = await listHistory(ctx.db, row.ws_rec, expectedYield(`${row.brief ?? ''} ${wsName}`).key);
   // The 2-week list math (Alex 2026-11-30): the client's inboxes, their daily limits and the campaigns sharing them.
   const sizing = await readSending(cfg, at, row.ws_rec);
   const twoWeeks = twoWeekLeads(sizing);
-  const proofLooked = ['client file', `portal documents (${docs ? 'given' : 'none'})`, `website (${siteUrl ? (site ? siteUrl : `${siteUrl}, could not be read`) : 'none on file'})`, `past approved copy (${proofs.length ? 'given' : 'none'})`];
+  const proofLooked = ['client file', `portal documents (${docs ? 'given' : 'none'})`, `website (${siteUrl ? (site ? siteUrl : `${siteUrl}, could not be read`) : 'none on file'})`, `past approved copy (${proofs.length ? 'given' : 'none'})`, `past sent emails in EmailBison (${sentCopy ? `${(sentCopy.match(/^## /gm) ?? []).length} campaigns read in full` : 'could not be read'})`];
   const user = [
     `Client: ${wsName}. Trigger: ${row.trigger_key.startsWith('new:') ? 'new client, first campaign' : row.trigger_key.startsWith('hq:') ? 'Alex pressed New campaign in HQ' : `campaign past 60% sent (${row.trigger_key})`}.`,
     ...(fromAlex ? [fromAlex] : []),
@@ -462,7 +473,8 @@ export const atlasPlanStage: Stage = async (ctx) => {
     `List goal: ${sizing ? `the client has ${sizing.inboxes} healthy inboxes at ${sizing.perDay}/day; ${sizing.running ? `${sizing.running} other campaign(s) sending now: ${(sizing.runningNames ?? []).join('; ') || 'names UNKNOWN'}` : 'no other campaign sending now'}; plans in progress are listed above. Set inboxes_for_campaign. An even split would be ${sendingWhy(sizing)} = ~${(twoWeeks ?? 0).toLocaleString('en-US')} leads.` : 'the client\'s inboxes could not be read (2-week math UNKNOWN).'} ${leadMax ? 'This client is LEAD-MAXING (Alex): on its proven offer the engine builds as many as the market gives; a new offer is never maxed.' : ''} Set lead_goal only when the market is smaller (see the list goal rules).`,
     `Real lists so far (TAM, final leads; use these over the notes):\nThis client:\n${history.client.map((l) => `- ${l}`).join('\n') || '- none yet'}\nOther clients, same kind of audience:\n${history.industry.map((l) => `- ${l}`).join('\n') || '- none yet'}`,
     `Past campaigns (sent / interested / meetings / progress):\n${own.map((c) => `- ${c.name}: ${c.sent} sent, ${c.interested} interested, ${c.meetings ?? 'UNKNOWN'} meetings (${perfText(pool([c]), agency)}), ${Math.round(c.progress * 100)}%, ${c.status}`).join('\n') || 'none'}`,
-    `This client's replies:\n${replyDigest(replies)}`,
+    `Past sent emails, FULL text from EmailBison (quote any proof line word for word from here; a proof line is only "cut off" if it ends here too):\n${sentCopy || 'could not be read'}`,
+    `This client's replies (each cut to 300 characters; the original email a prospect quotes is often cut, so never take a proof line or a result from a reply):\n${replyDigest(replies)}`,
     `Similar clients' campaigns (engine similarity check by industry words; strong = same industry, weak = same family only, say so if used; anything else is not comparable and left out):\n${similar.map((c) => `- ${c.name} [${c.match}: ${c.why}]: ${c.sent} sent, ${c.interested} interested (${perfText(pool([c]), agency)})`).join('\n') || '- none comparable'}`,
     ...(simReplies.length ? [`Similar clients' replies:\n${simReplies.join('\n\n')}`] : []),
   ].join('\n\n');
@@ -481,6 +493,19 @@ export const atlasPlanStage: Stage = async (ctx) => {
   if (rec.numbers) plan.numbers = rec.numbers;
   plan.lead_max = leadMax;
   plan.proof_looked = proofLooked;
+  // A quote Atlas still took from a reply ("…generated mil…") is finished from the full sent emails (Alex 2026-12-04).
+  if (sentCopy) {
+    const cut = /[;,(]?\s*[^.;()]*\b(?:is |are |was )?cut[ -]off\b[^.;)]*[.;)]?/gi;
+    const fix = (t: string) => { const r = completeCutQuotes(t, sentCopy); return r.completed ? r.text.replace(cut, '').replace(/\s{2,}/g, ' ').trim() : t; };
+    if (plan.proof) plan.proof = fix(plan.proof);
+    if (plan.offer_why) plan.offer_why = fix(plan.offer_why);
+    plan.questions_for_alex = (plan.questions_for_alex ?? []).map(fix);
+    // The proof is the full line now: notes elsewhere that still call it "cut off" are stale.
+    if (hasFullQuote(plan.proof ?? '')) {
+      plan.questions_for_alex = plan.questions_for_alex.map(dropCutNotes).filter((q) => q.trim());
+      if (plan.thin) plan.thin = dropCutNotes(plan.thin);
+    }
+  }
   plan.sizing = withPlanShare(sizing, plan);
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).
   const campaignRec = await ctx.step('campaign', async () => {

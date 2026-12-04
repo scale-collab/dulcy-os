@@ -635,3 +635,23 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-03: HQ Gmail drafts can be sent from any "Send mail as" address (Alex)
 - **Rule:** Gmail email cards have a From picker listing the Gmail account's verified "Send mail as" addresses (scale@dulcy.io and the alias alex@dulcy.io). The default is Gmail's own default sender. Agents may choose the sender too.
 - **Why:** Alex: "most of my emails I send from alex@dulcy.io which is an alias … how can i make it where we can choose?"
+
+## 2026-12-04: A ✅ on a card that makes a Riley to-do approves it and starts Riley (Alex)
+- **Rule:** when Alex ✅s a Run Change card whose steps create or update a System Issue, that issue is approved and Riley starts right away, exactly like an "Apply Riley Fix" card. No second approval.
+- **Why:** CI (8), 2026-12-03: the card made Riley's to-do as *New*; Riley only starts on approved to-dos, so it sat about 3 hours. Alex: "anytime we make a check on a Riley card, mark the to-do approved and start Riley right away."
+
+## 2026-12-04: Proof lines come from the full sent email, never a reply's quote (Alex)
+- **Rule:** Atlas and Scribe quote a proof line word for word from the full sent email (EmailBison sequence steps). A quote inside a prospect reply is never a proof source, and a line is only "cut off" if the full sent email ends there too. Before telling Alex a line is cut off, read the full source.
+- **Why:** the GMG plan cards (eufy, My Singing Monsters, Castore) said the proof was cut off ("generated mil…"). It wasn't: the planner only saw reply text, which the engine cuts at 300 characters. Alex: "they're not cut off mid-sentence… look on the source… where you could see the full email. And every time we come down that tunnel, you remind me."
+
+## 2026-12-04: MJJ phones come from the LeadMagic phone finder; widen "rest of US" (Alex)
+- **Rule:** MJJ lists get mobile numbers from the LeadMagic phone number finder (not "can't add phones yet"). MJJ #33 (US fine jewelry brands, rest of US) is widened as far as the market allows.
+- **Why:** Alex: "There's not only 17 of 100 jewelry brands in the entire US. We can widen this as much as possible."
+
+## 2026-12-04: Generic inboxes: on, off, or "Footprint 200 or Less" (Alex)
+- **Rule:** pick one per lead list, from the target size and the client's own generic vs direct results:
+  1. **Generic on, no footprint filter:** targets of mixed or small size where generic performs (e.g. Twenty West home & consumer, local contractors).
+  2. **Generic on + "Generic Emails Footprint 200 or Less":** generic could work but the targets are bigger, typically a revenue floor over about $1M-$10M (depends on the market), e.g. Human Marketing ($5M-$30M, set as $1M-$100M in the system). Low-footprint brands are the ones whose people are hard to find, and they need the help most.
+  3. **Direct only:** when Alex or the plan says so (e.g. MJJ and Cartel "Direct Only").
+  The threshold stays 200.
+- **Why:** Alex: "we want to use it when targeting generic inboxes could be a good idea, but the target audience is just a little bigger… those who have less of a digital footprint score… it's a lot harder to find those employees… those brands would also really need help." Check each client's stats for where generic does and doesn't pay.

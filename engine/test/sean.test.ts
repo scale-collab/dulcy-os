@@ -341,7 +341,12 @@ test('client set to Autopilot: the draft is approved for the engine sender (no â
 
 test('out of office: never answered (even when the client answered them before); one follow-up the day after the return date', { skip }, async () => {
   // Alex 2026-12-01: "reply with nothing", no "no rush" note; the return date schedules ONE follow-up.
-  emails.recO = thread({ [EF.leadStatus]: 'Out Of Office', [EF.latestReply]: 'I am out of office until Dec 3.' });
+  // A return date 10 days ahead, so the test does not expire (it was a fixed "Dec 3").
+  const back = new Date(Date.now() + 10 * 86_400_000);
+  const backText = back.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
+  const day = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const okDays = [1, 2, 3, 4].map((n) => day(new Date(back.getTime() + n * 86_400_000)));
+  emails.recO = thread({ [EF.leadStatus]: 'Out Of Office', [EF.latestReply]: `I am out of office until ${backText}.` });
   const j = await run(cfg());
   assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
   assert.equal(claudeCalls.length, 0, 'no model call');
@@ -349,7 +354,7 @@ test('out of office: never answered (even when the client answered them before);
   assert.equal(emails.recO[RA.state], 'Scheduled');
   assert.equal(emails.recO[RA.draft], '');
   const p = JSON.parse(String(emails.recO[RA.policy]));
-  assert.match(p.followUpOn, /^\d{4}-12-0[4-7]$/, 'the day after Dec 3 (a weekend moves to Monday)');
+  assert.ok(okDays.includes(p.followUpOn), `the day after ${backText} (a weekend moves to Monday): got ${p.followUpOn}, want one of ${okDays.join(', ')}`);
   assert.match(p.scheduledLabel, /\(back from OOO\)$/);
 
   // Turned on in the old settings: still no reply.

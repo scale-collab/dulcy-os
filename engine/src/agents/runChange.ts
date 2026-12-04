@@ -23,6 +23,8 @@ import { CONTRACTS_TABLE, contractWriteProblem } from '../hq/contractGuard.js';
 
 export const RUN_CHANGE_ACTION = 'Run Change';
 export const RUN_CHANGE_KIND = 'agent.run_change';
+/** Riley's System Issues table (agents/riley.ts ISSUES). */
+export const SYSTEM_ISSUES_TABLE = 'tblZvXQongRlV0vsl';
 const MAX_STEPS = 20;
 /** Engine jobs a Run Change never starts: purchases and money have their own cards; no recursion. */
 export const BLOCKED_JOBS = /^(account\.approve_purchase|atlas\.onboard_approve|ledger\.|decision\.|agent\.run_change)$|purchase|payroll|\.pay$/;
@@ -131,6 +133,7 @@ export const runChangeStage: Stage = async (ctx) => {
   if (ctx.dryRun) return { message: `Would run ${steps.length} step(s) (dry run: add ${RUN_CHANGE_KIND} to LIVE_STAGES):\n${steps.map(stepLine).join('\n')}` };
   const cfg: Config = ctx.cfg;
   const done: string[] = [];
+  const created: (string | undefined)[] = [];
   for (const [i, s] of steps.entries()) {
     const line = stepLine(s, i);
     try {
@@ -158,14 +161,36 @@ export const runChangeStage: Stage = async (ctx) => {
         const q = await enqueue(ctx.db, { kind: s.job, recordId: s.record_id ?? `run-change-${ctx.job.record_id}-${i}`, input: s.input, requestId: `run-change:${ctx.job.id}:${i}`, dryRun: cfg.dryRun && !cfg.liveStages.includes(s.job), maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
         return { job: q.job.id, status: q.status };
       });
+      created[i] = s.system === 'airtable' ? (r as any)?.id : undefined;
       done.push(`✓ ${line}${(r as any)?.job ? ` (engine job ${(r as any).job})` : (r as any)?.id && s.system === 'airtable' && s.op === 'create' ? ` → ${(r as any).id}` : ''}`);
     } catch (e) {
       const msg = String((e as Error).message ?? e).slice(0, 400);
       throw new PermanentError(`${done.length ? `Done:\n${done.join('\n')}\n` : ''}Stopped at ${line}\nWhy: ${msg}${steps.length > i + 1 ? `\nNot run: ${steps.length - i - 1} step(s) after it` : ''}`);
     }
   }
-  return { message: `Done, ${done.length} step${done.length === 1 ? '' : 's'}:\n${done.join('\n')}` };
+  // A step that creates or updates a System Issue: Alex's ✅ on this card approves it and starts Riley now (Alex 2026-12-04).
+  const issueIds = issueIdsFromSteps(steps, created);
+  let riley = '';
+  if (issueIds.length) {
+    try {
+      const { approveIssuesFromCard } = await import('./riley.js');
+      const a = await approveIssuesFromCard(ctx, issueIds);
+      if (a.length) riley = `\nApproved for Riley and started him: ${a.join(' | ')}`;
+    } catch (e) { riley = `\nRiley NOT started: ${String((e as Error).message ?? e).slice(0, 300)}`; }
+  }
+  return { message: `Done, ${done.length} step${done.length === 1 ? '' : 's'}:\n${done.join('\n')}${riley}` };
 };
+
+/** System Issue records this card created or updated (their ids), in step order. Pure. */
+export function issueIdsFromSteps(steps: ReadyStep[], created: (string | undefined)[]): string[] {
+  const out: string[] = [];
+  steps.forEach((s, i) => {
+    if (s.system !== 'airtable' || s.tableId !== SYSTEM_ISSUES_TABLE || s.op === 'delete') return;
+    const id = s.op === 'create' ? created[i] : s.record_id;
+    if (id && isRec(id) && !out.includes(id)) out.push(id);
+  });
+  return out;
+}
 
 /** Make the card (propose_change in chat, or any agent code). Returns the Decisions record id. */
 export async function createChangeCard(at: Pick<LookupAirtable, 'list'> & { create: (t: string, f: Record<string, unknown>) => Promise<string> }, p: Parameters<typeof changeCardFields>[0]): Promise<string> {
