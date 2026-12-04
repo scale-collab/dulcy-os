@@ -321,6 +321,32 @@ async function applyGroup(ctx: Parameters<Stage>[0], at: AirtableClient, ids: st
   return { message };
 }
 
+/**
+ * Alex's ✅ on a Run Change card that creates or updates a System Issue is his approval of that issue, the same as an
+ * "Apply Riley Fix" ✅ (Alex 2026-12-04: "anytime we make a check on a Riley card, mark the to-do approved and start Riley
+ * right away"). CI (8), 2026-12-03: the card made the issue as New; Riley only starts on Waiting for Alex → Approved, so
+ * it sat about 3 hours. Each issue still New, Waiting for Alex or blank is applied like an Apply Riley Fix ✅ (Code PR →
+ * Approved, n8n patch → applied, Retry → re-run); issues already further along are left alone. Riley is started once.
+ */
+export async function approveIssuesFromCard(ctx: Parameters<Stage>[0], ids: string[], at?: Pick<AirtableClient, 'get' | 'update'>): Promise<string[]> {
+  const cfg = ctx.cfg;
+  const client = (at ?? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl })) as AirtableClient;
+  const done: string[] = []; const approved: string[] = [];
+  for (const id of [...new Set(ids)].filter((x) => /^rec[A-Za-z0-9]{14}$/.test(x))) {
+    const issue = await client.get(ISSUES, id, [IF.title, IF.status, IF.fixType, IF.details, IF.fix, IF.rollback]);
+    if (!issue) continue;
+    const st = val(issue.fields[IF.status]);
+    if (st && !['New', 'Waiting for Alex'].includes(st)) continue;
+    const r = await applyApproved(ctx, client, issue, `si:${id}`);
+    done.push(`${val(issue.fields[IF.title])} (System Issue ${id}): ${String(r.message ?? '').slice(0, 300)}`); approved.push(id);
+  }
+  if (done.length && !ctx.dryRun) {
+    await fireAgent(ctx.db, cfg, 'Riley', `Alex approved: ${done.length === 1 ? done[0].split(': ')[0] : `${done.length} fixes`}`,
+      `Approved by Alex's ✅ on card ${ctx.job.record_id}.\nEngine result: ${done.join(' | ').slice(0, 600)}\nDo step 1 of agents/riley-session.md for ${approved.join(', ')} now (make it live, or verify what the engine applied), then the rest of the runbook.`);
+  }
+  return done;
+}
+
 async function applyApproved(ctx: Parameters<Stage>[0], at: AirtableClient, issue: NonNullable<Awaited<ReturnType<AirtableClient['get']>>>, stepPrefix?: string): Promise<Awaited<ReturnType<Stage>>> {
   const cfg = ctx.cfg;
   const type = val(issue.fields[IF.fixType]);

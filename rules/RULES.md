@@ -633,3 +633,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-03: HQ Gmail drafts can be sent from any "Send mail as" address (Alex)
 - **Rule:** Gmail email cards have a From picker listing the Gmail account's verified "Send mail as" addresses (scale@dulcy.io and the alias alex@dulcy.io). The default is Gmail's own default sender. Agents may choose the sender too.
 - **Why:** Alex: "most of my emails I send from alex@dulcy.io which is an alias … how can i make it where we can choose?"
+
+## 2026-12-04: A ✅ on a card that makes a Riley to-do approves it and starts Riley (Alex)
+- **Rule:** when Alex ✅s a Run Change card whose steps create or update a System Issue, that issue is approved and Riley starts right away, exactly like an "Apply Riley Fix" card. No second approval.
+- **Why:** CI (8), 2026-12-03: the card made Riley's to-do as *New*; Riley only starts on approved to-dos, so it sat about 3 hours. Alex: "anytime we make a check on a Riley card, mark the to-do approved and start Riley right away."
