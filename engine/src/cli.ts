@@ -825,10 +825,12 @@ async function main() {
       for (const p of (await db.query(`SELECT id, client, state, copy_state, copy_round, COALESCE(NULLIF(list_name,''), plan->>'campaign_name') AS name, plan_error, updated_at, list_only, list_cap FROM campaign_plans ORDER BY id DESC LIMIT 20`)).rows) console.log(`${p.id} · ${p.client} · ${p.state}${p.list_only ? ` [list only, cap ${p.list_cap ?? '?'}]` : ''}${p.copy_state ? ` · copy ${p.copy_state} (round ${p.copy_round})` : ''} · ${p.name ?? ''} · ${new Date(p.updated_at).toISOString().slice(0, 16)}${p.plan_error ? `\n    ${String(p.plan_error).slice(0, 200)}` : ''}`);
     } else if (cmd === 'agent') {
       const kind = String(args[0] ?? '');
-      if (!['atlas.health', 'cole.review', 'sienna.ideas', 'sienna.prep'].includes(kind)) throw new Error('usage: agent <atlas.health|cole.review|sienna.ideas|sienna.prep> [--since=YYYY-MM-DD]');
+      if (!['atlas.health', 'cole.review', 'sienna.ideas', 'sienna.prep'].includes(kind)) throw new Error('usage: agent <atlas.health|cole.review|sienna.ideas|sienna.prep> [--since=YYYY-MM-DD] [--count=N]');
       const def = STAGES[kind];
       const since = args.find((a) => a.startsWith('--since='))?.split('=')[1];
-      const r = await enqueue(db, { kind, recordId: kind.replace('.', '-'), input: since ? { since: new Date(since).toISOString() } : {}, dryRun: cfg.dryRun && !cfg.liveStages.includes(kind), maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
+      // --count=N (sienna.ideas): a one-off bigger run, each channel scaled to about N ideas in total.
+      const count = Number(args.find((a) => a.startsWith('--count='))?.split('=')[1]) || 0;
+      const r = await enqueue(db, { kind, recordId: kind.replace('.', '-'), input: { ...(since ? { since: new Date(since).toISOString() } : {}), ...(count > 0 ? { count } : {}) }, dryRun: cfg.dryRun && !cfg.liveStages.includes(kind), maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs });
       console.log(`Job ${r.job.id} (${r.job.dry_run ? 'dry run' : 'live'})…`);
       for (let t = 0; t < 450; t++) {
         const j = (await db.query(`SELECT status, result, error FROM jobs WHERE id=$1`, [r.job.id])).rows[0];

@@ -112,6 +112,13 @@ function knowledge(dir: string): string {
   return [k('skills/sienna-social-content/SKILL.md'), k('skills/sienna-social-content/references/organic-content-content-strategy.md'), k('skills/sienna-social-content/references/organic-content-platform-playbook.md')].join('\n\n').slice(0, 60_000);
 }
 
+/** A one-off bigger run (CLI --count=N, Alex 2026-12-04 "double the ideas just this once"): each channel's quota scaled to about N in total. */
+export function scaledQuota(quota: Record<string, number>, count: number): Record<string, number> {
+  const total = Object.values(quota).reduce((a, b) => a + b, 0);
+  if (!count || count <= 0 || !total) return quota;
+  return Object.fromEntries(Object.entries(quota).map(([c, n]) => [c, Math.max(1, Math.round((n * Math.min(count, 60)) / total))]));
+}
+
 /** Ideas per channel: the videos it needs that week plus a handful more to choose from. */
 export const ideaQuota = (perWeek: number) => perWeek + Math.max(2, Math.ceil(perWeek / 2));
 
@@ -198,8 +205,8 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const channels = settings.map((r) => ({ name: v(r.fields['Channel']), perWeek: Number(v(r.fields['Videos Per Week'])) || 0 }))
     .filter((c) => c.name === 'Alex Woung' || c.name === 'Alex Woung Raw');
   if (!channels.length) channels.push({ name: 'Alex Woung', perWeek: 2 });
-  const quota = Object.fromEntries(channels.map((c) => [c.name, ideaQuota(c.perWeek || 1)]));
-  const want = Number(ctx.job.input.count ?? Object.values(quota).reduce((a, b) => a + b, 0));
+  const quota = scaledQuota(Object.fromEntries(channels.map((c) => [c.name, ideaQuota(c.perWeek || 1)])), Number(ctx.job.input.count) || 0);
+  const want = Object.values(quota).reduce((a, b) => a + b, 0);
   const dulcy = await dulcyReplies(at);
   // Questions prospects and clients asked on recorded calls (Alex 2026-12-04: "if someone asks me an interesting question, that's a video").
   let calls: string[] = [];
