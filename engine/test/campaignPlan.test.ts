@@ -102,6 +102,13 @@ test('Scribe rule checks: clean copy passes; length, links, call ask, subject, s
   assert.deepEqual(lintCopy({ ...bad, email1: COPY.email1, followups: [] }, { allowCall: true, variables: ['CITY'] }), [], 'call ask allowed when it is the only logical step; custom variables when the list has them');
 });
 
+test('Scribe never calls the offer an audit (Alex 2026-12-04); showing what we found is fine', () => {
+  const audit: CopyT = { ...COPY, followups: [{ ...COPY.followups[0], body: 'Hi {FIRST_NAME}, want a free audit of {COMPANY}? Reply yes.' }] };
+  assert.match(lintCopy(audit).join('\n'), /Email 2: has the word "audit"/);
+  const show: CopyT = { ...COPY, followups: [{ ...COPY.followups[0], body: 'Hi {FIRST_NAME}, I can show you why ChatGPT recommends other brands over {COMPANY}. Want it?' }] };
+  assert.deepEqual(lintCopy(show), []);
+});
+
 test('Scribe writes the Campaign Center format: Email 1 as Variant 1 / Variant 2, sequence fields, thread replies, Internal Review', () => {
   const f = copyFields(COPY);
   assert.equal(f[CC.review[0].subject], 'Variant 1: missed calls\nVariant 2: first to answer');
