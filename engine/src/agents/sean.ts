@@ -247,7 +247,7 @@ export const seanDraftStage: Stage = async (ctx) => {
   const shared = sharedKnowledge(dir);
 
   // Echo's AI cost per reply (Alex 2026-11-29): the tokens of every draft call are kept (hq/replyCost.ts).
-  const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(ctx.db, redo ? 'redo' : 'reply', ctx.job.id, u) });
+  const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.echoModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(ctx.db, redo ? 'redo' : 'reply', ctx.job.id, u) });
   const perClient = new Map<string, { block: string; booking: Booking; settings: ClientSettings }>();
   const counts = { reply: 0, skip: 0, ask_alex: 0, auto: 0, noClientFile: 0, clientOff: 0, typeOff: 0, failed: 0, gaveUp: 0, scheduled: 0 };
   // Out of office / check back later (Alex 2026-12-01): no reply, ONE follow-up on the right day (laterFollowup.ts).
