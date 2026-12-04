@@ -524,4 +524,7 @@ test('content: a finished video with a final clip Sienna passed still shows "App
   assert.match(n.title, /Approve the final clip \(1 waiting\)/);
   assert.equal(nextStep(done, [clip('Needs Review', '')]), null, 'not checked by Sienna yet: not Alex\'s');
   assert.equal(nextStep(done, [clip('Rejected', 'Sienna QA: rejected')]), null);
+  const steps = videoSteps(done, [clip('Needs Review', 'Sienna QA: passed 17/17')], { gamma: '', gammaUrl: '', hasPrep: false, writing: false, scriptError: '', now: Date.now(), posted: '' } as any);
+  const cs = steps.find((x) => x.key === 'clips')!;
+  assert.deepEqual([cs.title, cs.state === 'done', cs.buttons.length], ['Approve the final clip', false, 0], 'no Check clip status button while a clip waits');
 });
