@@ -6,7 +6,7 @@
 // The full video has no Content Center approval: Approve is saved in HQ, Request changes goes to Sienna.
 // Also the Gamma link box (saved in the video's Notes, where "Open Gamma" reads it) and "Make the resource".
 // Nothing here schedules or posts. Everything is escaped text.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type ContentItemDetail, type ContentReviewClip } from '../../api';
 import { Button, Card, ErrorBox, ExtLink, go, Icon, Pill } from '../../ui';
 import { Head } from './shared';
@@ -65,6 +65,19 @@ function ClipRow({ c, videoId, blocked, reload }: { c: ContentReviewClip; videoI
     try { setMsg(await review('refresh')); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const decided = /^(approved|rejected|scheduled|published)$/i.test(c.status);
+  // Alex 2026-12-04: a clip waiting on him gets its current copy by itself (no extra click), then the page
+  // re-reads every 10 s for up to 2 minutes until the copy is checked and Approve shows.
+  const auto = /needs review/i.test(c.status) && !c.canDecide && !blocked;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!auto || started.current) return;
+    started.current = true;
+    let n = 0;
+    void refresh().then(() => {});
+    const t = window.setInterval(() => { n += 1; reload(); if (n >= 12) window.clearInterval(t); }, 10_000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto]);
   return (
     <li className="px-4 py-3.5 sm:px-5">
       <div className="flex items-start justify-between gap-2">
@@ -74,10 +87,10 @@ function ClipRow({ c, videoId, blocked, reload }: { c: ContentReviewClip; videoI
       {c.qa && <div className="mt-1 text-sm text-good">{c.qa}</div>}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         {c.watchUrl ? <ExtLink href={c.watchUrl} className="max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">Watch this copy</ExtLink> : <span className="text-muted">No preview yet</span>}
-        <span className="text-xs text-muted">{c.verified ? `Checked copy ${c.verified.clipId} · review ${c.verified.version}` : 'Not checked yet: get the current copy first'}</span>
+        <span className="text-xs text-muted">{c.verified ? `Checked copy ${c.verified.clipId} · review ${c.verified.version}` : auto ? 'Getting the current copy from OpusClip…' : 'Not checked yet: get the current copy first'}</span>
       </div>
       {error && <div className="mt-2"><ErrorBox error={error} /></div>}
-      {msg ? <p role="status" className="mt-2 flex items-start gap-1.5 text-sm text-good"><Icon name="check" size={15} className="mt-0.5 shrink-0" />{msg} <button className="font-medium underline" onClick={reload}>Refresh</button></p> : (
+      {msg && auto && !c.canDecide ? <p role="status" className="mt-2 text-sm text-muted">Getting the current copy from OpusClip. Approve shows here when it is ready (about a minute).</p> : msg ? <p role="status" className="mt-2 flex items-start gap-1.5 text-sm text-good"><Icon name="check" size={15} className="mt-0.5 shrink-0" />{msg} <button className="font-medium underline" onClick={reload}>Refresh</button></p> : (
         <>
           {c.canDecide && !changed && !decided && <Decide disabled={blocked} approveLabel="Approve this copy" send={(v, note) => review(v, note)} />}
           {(!c.canDecide || changed || decided) && (
@@ -99,11 +112,13 @@ function ClipRow({ c, videoId, blocked, reload }: { c: ContentReviewClip; videoI
 }
 
 /** The finished video and its final clips, each with Approve / Request changes. */
-export function FinalReview({ id, d, reload }: { id: string; d: ContentItemDetail; reload: () => void }) {
+export function FinalReview({ id, d, posted, reload }: { id: string; d: ContentItemDetail; posted?: boolean; reload: () => void }) {
   const r = d.review;
   if (!r || (!r.video.finalUrl && !r.clips.length)) return null;
   const blocked = r.path === 'blocked';
   const waiting = r.clips.filter((c) => /needs review/i.test(c.status)).length;
+  const rejected = r.clips.filter((c) => /^rejected$/i.test(c.status));
+  const open = r.clips.filter((c) => !/^rejected$/i.test(c.status));
   return (
     <section>
       <Head title="Final review" icon="film" sub={`Watch, then approve or say what to change.${waiting ? ` ${waiting} clip${waiting === 1 ? '' : 's'} waiting.` : ''} Approving never schedules or posts.`} />
@@ -112,13 +127,21 @@ export function FinalReview({ id, d, reload }: { id: string; d: ContentItemDetai
         <ul className="divide-y divide-line">
           {r.video.finalUrl && (
             <li className="px-4 py-3.5 sm:px-5">
-              <div className="flex items-start justify-between gap-2"><div className="text-[15px] font-semibold text-fg">Full video</div><Pill>Finished</Pill></div>
+              <div className="flex items-start justify-between gap-2"><div className="text-[15px] font-semibold text-fg">Full video</div><Pill tone={posted ? 'good' : 'plain'}>{posted ? 'Posted' : 'Finished'}</Pill></div>
               <div className="mt-2 text-sm"><ExtLink href={r.video.finalUrl}>Watch the full video</ExtLink></div>
-              <Decide send={async (verdict, note) => (await api<{ message: string }>(`/content/items/${id}/video-review`, { body: { verdict, ...(note ? { note } : {}) } })).message} />
+              {/* Alex 2026-12-04: a posted video has nothing to approve. */}
+              {!posted && <Decide send={async (verdict, note) => (await api<{ message: string }>(`/content/items/${id}/video-review`, { body: { verdict, ...(note ? { note } : {}) } })).message} />}
             </li>
           )}
-          {r.clips.map((c) => <ClipRow key={c.id} c={c} videoId={id} blocked={blocked} reload={reload} />)}
+          {open.map((c) => <ClipRow key={c.id} c={c} videoId={id} blocked={blocked} reload={reload} />)}
         </ul>
+        {/* Alex 2026-12-04: rejected clips are folded away; open to see them or decide again. */}
+        {rejected.length > 0 && (
+          <details className="border-t border-line">
+            <summary className="min-h-11 cursor-pointer select-none px-4 py-3 text-sm text-muted sm:px-5">Rejected ({rejected.length})</summary>
+            <ul className="divide-y divide-line border-t border-line">{rejected.map((c) => <ClipRow key={c.id} c={c} videoId={id} blocked={blocked} reload={reload} />)}</ul>
+          </details>
+        )}
       </Card>
     </section>
   );

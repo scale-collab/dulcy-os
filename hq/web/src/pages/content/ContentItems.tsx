@@ -289,7 +289,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
       {detail && !f.video.youtube && (f.video.finished || detail.youtube.title || detail.youtube.description ? <YouTubeEdit id={r.id} d={detail} onDone={savedInPlace} /> : <YouTubeCopy d={detail} />)}
 
       {/* 3c. 2026-11-28: the final review (full video + final clips) and the Gamma box / resource */}
-      {detail && <FinalReview id={r.id} d={detail} reload={() => { loadDetail(); onChanged(); }} />}
+      {detail && <FinalReview id={r.id} d={detail} posted={r.posted} reload={() => { loadDetail(); onChanged(); }} />}
       {detail && (main || detail.gamma?.outline || detail.gamma?.url) && <GammaBox key={detail.gamma?.url ?? ''} id={r.id} d={detail} reload={loadDetail} />}
 
       {/* 4. Every step of this video, in order, each with its HQ button */}
