@@ -51,7 +51,7 @@ import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung,
 import { mergeSignals, signalsFromText, signalsLine, type SignalResult, type SignalSpec } from '../leadlist/signals.js';
 import { planRequirements, requirementResults, requirementsLine, toCheck, type Requirement, type RequirementResult } from '../leadlist/requirements.js';
 import { checkCounts, requirementNotes } from '../leadlist/requirementStore.js';
-import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, pastSentCopy, completeCutQuotes, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
+import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, pastSentCopy, completeCutQuotes, hasFullQuote, dropCutNotes, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -500,6 +500,11 @@ export const atlasPlanStage: Stage = async (ctx) => {
     if (plan.proof) plan.proof = fix(plan.proof);
     if (plan.offer_why) plan.offer_why = fix(plan.offer_why);
     plan.questions_for_alex = (plan.questions_for_alex ?? []).map(fix);
+    // The proof is the full line now: notes elsewhere that still call it "cut off" are stale.
+    if (hasFullQuote(plan.proof ?? '')) {
+      plan.questions_for_alex = plan.questions_for_alex.map(dropCutNotes).filter((q) => q.trim());
+      if (plan.thin) plan.thin = dropCutNotes(plan.thin);
+    }
   }
   plan.sizing = withPlanShare(sizing, plan);
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).

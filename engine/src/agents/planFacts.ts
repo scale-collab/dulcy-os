@@ -284,6 +284,18 @@ export function renderSpin(t: string, k = 0): string {
  * (Alex 2026-12-04: "the campaign generated mil…" sits after a {…|…} group in the step). A quote that still carries raw
  * spintax is rendered. Quotes not found in the sent copy are left as they are. Pure.
  */
+/** True when the text quotes a whole proof line: a quoted sentence of 20+ characters that is not cut short with "…". */
+export function hasFullQuote(text: string): boolean {
+  return [...String(text ?? '').matchAll(/["“]([^"”]{20,600})["”]/g)].some((m) => !/(?:…|\.\.\.)\s*$/.test(m[1].trim()));
+}
+
+/** Drops each sentence that still calls a proof line "cut off" (used once the proof itself is the full line, Alex 2026-12-04). */
+export function dropCutNotes(text: string): string {
+  const parts = String(text ?? '').split(/(?<=[.!?])\s+/);
+  const kept = parts.filter((x) => !/\bcut[ -]off\b/i.test(x));
+  return kept.length === parts.length ? text : kept.join(' ').trim();
+}
+
 export function completeCutQuotes(text: string, sentCopy: string): { text: string; completed: number } {
   if (!text || !sentCopy) return { text, completed: 0 };
   const maxOpts = Math.min(6, Math.max(1, ...[...sentCopy.matchAll(/\{([^{}]*\|[^{}]*)\}/g)].map((m) => m[1].split('|').length)));
