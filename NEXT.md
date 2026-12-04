@@ -2,7 +2,7 @@
 
 ## Open (2026-12-03 ET night): CI (8) cleanup done
 - **Gap FIXED (2026-12-04, needs deploy):** a ✅ on a Run Change card that creates or updates a System Issue now approves it and starts Riley right away.
-- Domain Provider backfill DONE (2026-12-04, Alex approved): 75 set to Porkbun, 490 set to CheapInboxes (checked against Alex's Cheap Inboxes sheet, 1,015 domains, and his Porkbun list, 407). 25 dulcymedia*.com domains: old Porkbun domains Alex no longer owns, set to Porkbun (Purchase Status still Provisioned: ask Alex if they should be Cancelled). Riley's original step 4 (mark ~590 as Porkbun) was wrong and was not used.
+- Domain Provider backfill DONE (2026-12-04, Alex approved): 75 set to Porkbun, 490 set to CheapInboxes (checked against Alex's Cheap Inboxes sheet, 1,015 domains, and his Porkbun list, 407). 25 dulcymedia*.com domains: old Porkbun domains Alex no longer owns, set to Porkbun (Purchase Status set to Cancelled 2026-12-04, Alex). Riley's original step 4 (mark ~590 as Porkbun) was wrong and was not used.
 
 ## Pick up here (2026-12-03 ET afternoon): campaigns restarted fresh
 - Running (plan cards come to Alex after each 100-company sample): GMG #26 Consumer Tech, #27 Beauty, #28 Home & Consumer Goods, #29 Mobile Apps & Games, #30 Sports ($10M+, no employee cap, no call CTA). Human #31 Product Page Video, #32 AI Search top-up (Shopify hard filter; Joel approves thesis). MJJ: Southern manufacturing FL+GA and US manufacturing submitted 12-03 (exclude Custom Mail Server; January production). MJJ US repair (plan 11) is at MJJ for approval.
