@@ -51,7 +51,7 @@ import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung,
 import { mergeSignals, signalsFromText, signalsLine, type SignalResult, type SignalSpec } from '../leadlist/signals.js';
 import { planRequirements, requirementResults, requirementsLine, toCheck, type Requirement, type RequirementResult } from '../leadlist/requirements.js';
 import { checkCounts, requirementNotes } from '../leadlist/requirementStore.js';
-import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, pastSentCopy, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
+import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, pastSentCopy, completeCutQuotes, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -452,7 +452,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
   // The 2-week list math (Alex 2026-11-30): the client's inboxes, their daily limits and the campaigns sharing them.
   const sizing = await readSending(cfg, at, row.ws_rec);
   const twoWeeks = twoWeekLeads(sizing);
-  const proofLooked = ['client file', `portal documents (${docs ? 'given' : 'none'})`, `website (${siteUrl ? (site ? siteUrl : `${siteUrl}, could not be read`) : 'none on file'})`, `past approved copy (${proofs.length ? 'given' : 'none'})`, `past sent emails in EmailBison (${sentCopy ? 'given in full' : 'could not be read'})`];
+  const proofLooked = ['client file', `portal documents (${docs ? 'given' : 'none'})`, `website (${siteUrl ? (site ? siteUrl : `${siteUrl}, could not be read`) : 'none on file'})`, `past approved copy (${proofs.length ? 'given' : 'none'})`, `past sent emails in EmailBison (${sentCopy ? `${(sentCopy.match(/^## /gm) ?? []).length} campaigns read in full` : 'could not be read'})`];
   const user = [
     `Client: ${wsName}. Trigger: ${row.trigger_key.startsWith('new:') ? 'new client, first campaign' : row.trigger_key.startsWith('hq:') ? 'Alex pressed New campaign in HQ' : `campaign past 60% sent (${row.trigger_key})`}.`,
     ...(fromAlex ? [fromAlex] : []),
@@ -484,6 +484,14 @@ export const atlasPlanStage: Stage = async (ctx) => {
   if (rec.numbers) plan.numbers = rec.numbers;
   plan.lead_max = leadMax;
   plan.proof_looked = proofLooked;
+  // A quote Atlas still took from a reply ("…generated mil…") is finished from the full sent emails (Alex 2026-12-04).
+  if (sentCopy) {
+    const cut = /[;,(]?\s*[^.;()]*\b(?:is |are |was )?cut[ -]off\b[^.;)]*[.;)]?/gi;
+    const fix = (t: string) => { const r = completeCutQuotes(t, sentCopy); return r.completed ? r.text.replace(cut, '').replace(/\s{2,}/g, ' ').trim() : t; };
+    if (plan.proof) plan.proof = fix(plan.proof);
+    if (plan.offer_why) plan.offer_why = fix(plan.offer_why);
+    plan.questions_for_alex = (plan.questions_for_alex ?? []).map(fix);
+  }
   plan.sizing = withPlanShare(sizing, plan);
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).
   const campaignRec = await ctx.step('campaign', async () => {

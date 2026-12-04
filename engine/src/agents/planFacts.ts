@@ -250,15 +250,48 @@ export function sentCopyBlock(name: string, steps: SentStep[], maxChars = 5000):
   }
   return parts.length ? `## ${name}\n${parts.join('\n\n')}` : '';
 }
-/** The client's most recent sent campaigns in EmailBison, with their full copy. Never throws (empty on any error). */
-export async function pastSentCopy(bison: { listCampaigns(): Promise<any[]>; getSteps(id: number): Promise<SentStep[]> }, max = 6): Promise<string> {
+/** The client's sent campaigns in EmailBison (newest first, up to `max`), with their full copy. Direct/Generic pairs
+ * share copy, so a block identical to one already taken is skipped. Never throws (empty on any error). */
+export async function pastSentCopy(bison: { listCampaigns(): Promise<any[]>; getSteps(id: number): Promise<SentStep[]> }, max = 15, maxChars = 60_000): Promise<string> {
   try {
+    const sent = (c: any) => Number(c?.emails_sent ?? c?.total_sent ?? c?.sent ?? NaN);
     const camps = (await bison.listCampaigns())
-      .filter((c) => Number(c?.id) > 0 && !/draft/i.test(String(c?.status ?? '')) && Number(c?.emails_sent ?? c?.total_sent ?? 1) > 0)
-      .sort((a, b) => String(b?.created_at ?? '').localeCompare(String(a?.created_at ?? '')) || Number(b.id) - Number(a.id))
+      .filter((c) => Number(c?.id) > 0 && !/draft/i.test(String(c?.status ?? '')) && !(sent(c) === 0))
+      .sort((a, b) => Number(b.id) - Number(a.id))
       .slice(0, max);
-    const out: string[] = [];
-    for (const c of camps) out.push(sentCopyBlock(String(c.name ?? `campaign ${c.id}`), await bison.getSteps(Number(c.id)).catch(() => [])));
-    return out.filter(Boolean).join('\n\n');
+    const out: string[] = []; const seen = new Set<string>(); let used = 0;
+    for (const c of camps) {
+      const block = sentCopyBlock(String(c.name ?? `campaign ${c.id}`), await bison.getSteps(Number(c.id)).catch(() => []));
+      const key = block.replace(/^## .*\n/, '').replace(/\s+/g, ' ').trim();
+      if (!block || seen.has(key)) continue;
+      if (used + block.length > maxChars) break;
+      seen.add(key); out.push(block); used += block.length;
+    }
+    return out.join('\n\n');
   } catch { return ''; }
+}
+
+const normQ = (t: string) => t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').toLowerCase();
+/**
+ * A quote cut off with "…" / "..." (taken from a reply, Alex 2026-12-04) is finished from the full sent copy: the whole
+ * sentence that starts with the same words. Quotes not found in the sent copy are left as they are. Pure.
+ */
+export function completeCutQuotes(text: string, sentCopy: string): { text: string; completed: number } {
+  if (!text || !sentCopy) return { text, completed: 0 };
+  const flat = sentCopy.replace(/\s+/g, ' ');
+  const low = normQ(flat);
+  let completed = 0;
+  const out = text.replace(/(["“'])([^"”]{12,400}?)(?:\[[^\]]{0,6}\])?\s*(?:…|\.\.\.)\1?["”]?/g, (whole, _q: string, frag: string) => {
+    const prefix = frag.replace(/\s+\S{0,12}$/, '').trim(); // drop the partial last word
+    if (prefix.length < 12) return whole;
+    const at = low.indexOf(normQ(prefix));
+    if (at < 0) return whole;
+    const rest = flat.slice(at);
+    const end = rest.search(/[.!?](?=\s|$)/);
+    const sentence = (end > 0 ? rest.slice(0, end + 1) : rest.slice(0, 400)).trim();
+    if (sentence.length <= prefix.length) return whole;
+    completed++;
+    return `"${sentence}"`;
+  });
+  return { text: out, completed };
 }
