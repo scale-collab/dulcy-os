@@ -514,3 +514,14 @@ test('clip card: OpusClip "__silence" pause markers are dropped from the hook an
     'sending a message or 2 to one of your inboxes Cold email lives or dies');
   assert.equal(cleanTranscript('plain text stays'), 'plain text stays');
 });
+
+test('content: a finished video with a final clip Sienna passed still shows "Approve the final clip" (Alex 2026-12-04)', () => {
+  const done = videoOf(v(1, { [CF.channel]: MAIN, [CF.ideaDecision]: 'Approved', [XF.youtubeUrl]: 'https://youtu.be/x', [XF.publishingStatus]: 'Published', [XF.distributionStatus]: 'Published' }), new Set([rec(1)]));
+  const clip = (status: string, notes: string) => clipOf({ id: clipRec(1), fields: { [KL.status]: status, [KL.parent]: [rec(1)], [KL.notes]: notes } });
+  assert.equal(nextStep(done, []), null, 'nothing waiting: nothing left to do');
+  const n = nextStep(done, [clip('Needs Review', 'Sienna QA: passed 17/17')])!;
+  assert.deepEqual([n.who, n.how], ['Alex', 'hq']);
+  assert.match(n.title, /Approve the final clip \(1 waiting\)/);
+  assert.equal(nextStep(done, [clip('Needs Review', '')]), null, 'not checked by Sienna yet: not Alex\'s');
+  assert.equal(nextStep(done, [clip('Rejected', 'Sienna QA: rejected')]), null);
+});
