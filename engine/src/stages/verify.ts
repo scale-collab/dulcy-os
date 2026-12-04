@@ -95,6 +95,10 @@ function readInput(raw: Record<string, unknown>): VerifyInput {
 
 const RUNNING = ['in_progress', 'in_queue_to_start', 'queued', 'waiting', 'processing'];
 const FINISHED = ['finished', 'completed', 'complete', 'done'];
+/** A file only re-checking a few emails waits this long without progress before it counts as stalled. */
+export const MV_REVERIFY_STALL_MIN = 120;
+/** A stopped file that MillionVerifier keeps finishing is waited on this long before its emails go up again. */
+export const MV_STOPPED_FINISH_WAIT_MIN = 90;
 
 function summary(set: CandidateSet) {
   return {
@@ -156,7 +160,7 @@ export const verifyStage: Stage = async (ctx) => {
   let reusedFrom: string[] = [];
   let stall: Stalled | undefined;
   let reupload: Reupload | undefined;
-  const limits = { pct: ctx.cfg.mvStallPct, min: ctx.cfg.mvStallMin };
+  const baseLimits = { pct: ctx.cfg.mvStallPct, min: ctx.cfg.mvStallMin };
 
   /**
    * Wait on one MillionVerifier file (free). A stalled file is stopped and what it checked is read. A stopped file
@@ -166,6 +170,13 @@ export const verifyStage: Stage = async (ctx) => {
   const collect = async (id: string, files: string[], retry?: Reupload): Promise<{ id: string; stall?: Stalled; retry?: Reupload }> => {
     const prev = await getWatch(ctx.db, id);
     if (prev?.retryFile) {
+      // Live 2026-12-04 (GMG Home 32742509, Sports 32742405): the "stalled" file was only re-checking a few emails at
+      // 99% and finished after all. A finished first file is used whole; the re-upload is no longer waited on.
+      const first = await mv.fileInfo(id).catch(() => null);
+      if (first && FINISHED.includes(first.status)) {
+        await ctx.log('millionverifier stalled file finished after all: its results are used, the re-upload is not waited on', { fileId: id, reupload: prev.retryFile });
+        return { id };
+      }
       return collect(prev.retryFile, files, { from: id, reason: prev.unreadable ?? 'unreadable download', percent: prev.percent, minutes: prev.stalledMin ?? 0, to: prev.retryFile, emails: files.length });
     }
     if (!retry && prev?.retryOf) {
@@ -175,6 +186,9 @@ export const verifyStage: Stage = async (ctx) => {
     const mvStarted = await ctx.step(`mv-started:${id}`, async () => Date.now());
     const info = await mv.fileInfo(id);
     const watch = await watchProgress(ctx.db, id, Number(info.percent) || 0, info.status);
+    // MillionVerifier holds a file near 100% while it re-checks a few emails ("in queue for re-verification"): that is
+    // slow, not stuck, so it gets a longer limit before the engine stops it.
+    const limits = Number(info.reverify) > 0 ? { ...baseLimits, min: Math.max(baseLimits.min, MV_REVERIFY_STALL_MIN) } : baseLimits;
     let stopped = watch.stoppedAt !== null;
     let stopNote = '';
     // A stop that timed out may still have worked: a stalled file seen afterwards as canceled/stopped is ours.
@@ -223,8 +237,30 @@ export const verifyStage: Stage = async (ctx) => {
         return { id, retry, stall: { ...base, checked: got.length, got, unverified: files.filter((e) => !have.has(e)) } };
       }
       await ctx.log('millionverifier stopped file could not be read', { fileId: id, reason: dl.unreadable });
-      // Never a second re-upload: this file already is the one re-upload. Every email of it stays unverified.
-      if (retry) return { id, retry, stall: { ...base, checked: 0, got: [], unverified: files, unreadable: dl.unreadable } };
+      // MillionVerifier gives no results until a file is done. Look again before paying for anything: a file that
+      // finished after all is read normally; one still finishing (the stop did not take) is waited on, not re-uploaded.
+      const nowInfo = await mv.fileInfo(id).catch(() => null);
+      if (nowInfo && FINISHED.includes(nowInfo.status)) {
+        await ctx.log('millionverifier stopped file finished after all: read normally', { fileId: id });
+        return { id, retry };
+      }
+      const sinceStop = w.stoppedAt ? minutesSince(w.stoppedAt) : 0;
+      if (nowInfo && RUNNING.includes(nowInfo.status) && sinceStop < MV_STOPPED_FINISH_WAIT_MIN) {
+        throw new WaitError(statusBlock('Verifying emails (MillionVerifier)', [
+          ['Status', `stopped ${sinceStop} min ago, but MillionVerifier is still finishing it (${nowInfo.percent}%)`],
+          ['Next', `results are read when it finishes; nothing is uploaded again for ${MV_STOPPED_FINISH_WAIT_MIN} min`],
+          ['Job', String(id)],
+        ]), ctx.cfg.verifyPollMs);
+      }
+      // Never a second re-upload: this file already is the one re-upload. Its first file, if it finished, is used.
+      if (retry) {
+        const first = await mv.fileInfo(retry.from).catch(() => null);
+        if (first && FINISHED.includes(first.status)) {
+          await ctx.log('millionverifier first file finished after all: its results are used', { fileId: retry.from, reupload: id });
+          return { id: retry.from };
+        }
+        return { id, retry, stall: { ...base, checked: 0, got: [], unverified: files, unreadable: dl.unreadable } };
+      }
       if (ctx.dryRun) throw new NeedsReviewError(`MillionVerifier file ${id} stalled and its results could not be read (${dl.unreadable}); dry run: would upload its ${files.length} emails again once`);
       // Every email of the unreadable file is not verified: upload ONLY those again, once (record-scoped receipt).
       const key = createHash('sha256').update([...files].sort().join('\n')).digest('hex').slice(0, 16);
