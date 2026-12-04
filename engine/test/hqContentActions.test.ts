@@ -29,7 +29,7 @@ const HOOK = (k: string) => `https://n8n.test/webhook/${k.toLowerCase()}`;
 // ---------- pure: the steps carry the HQ buttons, never a Content Center link ----------
 test('content r5: each step\'s button is the HQ version of the Content Center button', () => {
   const now = Date.parse('2026-11-26T15:00:00Z');
-  const steps = (f: Record<string, unknown>) => videoSteps(videoOf({ id: rec('1'), fields: { [CF.title]: 'T', [CF.channel]: MAIN, [CF.ideaDecision]: 'Approved', [CF.script]: 'x', ...f } }, new Set([rec('1')])), [], { gamma: '', gammaUrl: '', hasPrep: true, stuck: false, now, posted: '' });
+  const steps = (f: Record<string, unknown>) => videoSteps(videoOf({ id: rec('1'), fields: { [CF.title]: 'T', [CF.channel]: MAIN, [CF.ideaDecision]: 'Approved', [CF.script]: 'x', ...f } }, new Set([rec('1')])), [], { gamma: '', gammaUrl: '', hasPrep: true, writing: false, scriptError: '', now, posted: '' });
   const next = (f: Record<string, unknown>) => { const s = steps(f).find((x) => x.state === 'now' && !x.optional)!; return [s.key, s.where, s.buttons.filter((b) => b.kind === 'run').map((b) => b.run)]; };
   const base = { [XF.rawFolderUrl]: 'https://f.io/raw', [XF.finalFolderUrl]: 'https://f.io/final' };
   assert.deepEqual(next({}), ['folder', 'hq', ['setupFrame']]);
@@ -53,8 +53,8 @@ test('content r5: each step\'s button is the HQ version of the Content Center bu
   const last = steps({ ...clips, [XF.distributionChannels]: ['Instagram'], [XF.distributionStatus]: 'Drafts Ready' }).find((x) => x.state === 'now')!;
   assert.deepEqual([last.key, last.buttons.map((b) => b.kind)], ['approve', ['distribution']]);
   // The script step offers the Content Center's "Generate script" (n8n) next to "Ask Sienna now".
-  const noScript = videoSteps(videoOf({ id: rec('2'), fields: { [CF.title]: 'T', [CF.channel]: RAW, [CF.ideaDecision]: 'Approved' } }, new Set()), [], { gamma: '', gammaUrl: '', hasPrep: false, stuck: true, now, posted: '' });
-  assert.deepEqual(noScript.find((x) => x.key === 'script')!.buttons.map((b) => b.run ?? b.kind), ['script', 'askSienna'], 'stuck: Generate script first');
+  const noScript = videoSteps(videoOf({ id: rec('2'), fields: { [CF.title]: 'T', [CF.channel]: RAW, [CF.ideaDecision]: 'Approved' } }, new Set()), [], { gamma: '', gammaUrl: '', hasPrep: false, writing: false, scriptError: '', now, posted: '' });
+  assert.deepEqual(noScript.find((x) => x.key === 'script')!.buttons.map((b) => b.run ?? b.kind), ['script', 'skipScript'], 'Generate script or Skip script (2026-12-04)');
   for (const f of [{}, base, fin, thumbOk, onYt, clips]) assert.equal(JSON.stringify(steps(f)).includes('contentCenter'), false, 'no "Open the Content Center" button left');
 });
 
@@ -231,7 +231,26 @@ test('content r5 API: webhook buttons call the Content Center\'s n8n webhook wit
     fetches = []; writes = []; const r = await runIt(alex, id, action, extra); assert.equal(r.status, 200, `${action}: ${r.text}`);
     assert.deepEqual(writes, [], `${action} writes nothing itself`); return fetches;
   };
-  assert.deepEqual(await hook(rec('NEW'), 'script'), [{ url: HOOK('SCRIPT'), body: { recordId: rec('NEW'), action: 'Generate Script' } }]);
+  // Generate script (Alex 2026-12-04: on demand, instant): no n8n, no field write; Sienna's job for THIS video is queued now.
+  await db.query(`DELETE FROM jobs WHERE kind='sienna.prep'`);
+  tables[CONTENT][rec('NEW')][CF.script] = undefined;
+  assert.deepEqual(await hook(rec('NEW'), 'script'), [], 'no n8n webhook any more');
+  assert.deepEqual((await db.query(`SELECT record_id, status FROM jobs WHERE kind='sienna.prep'`)).rows, [{ record_id: rec('NEW'), status: 'queued' }]);
+  // Skip script / Write a script anyway: the Script Skipped box, logged; refused when there is nothing to skip or undo.
+  writes = [];
+  assert.equal((await runIt(alex, rec('NEW'), 'unskipScript')).status, 409, 'not skipped yet');
+  assert.equal((await runIt(alex, rec('NEW'), 'skipScript')).status, 200);
+  assert.deepEqual(writes, [[CONTENT, rec('NEW'), { [CF.scriptSkipped]: true }]]);
+  assert.equal((await runIt(alex, rec('NEW'), 'skipScript')).status, 409, 'already skipped');
+  writes = [];
+  assert.equal((await runIt(alex, rec('NEW'), 'unskipScript')).status, 200);
+  assert.deepEqual(writes, [[CONTENT, rec('NEW'), { [CF.scriptSkipped]: false }]]);
+  tables[CONTENT][rec('NEW')][CF.script] = 'Already written';
+  await db.query(`UPDATE jobs SET status='succeeded' WHERE kind='sienna.prep'`);
+  assert.equal((await runIt(alex, rec('NEW'), 'script')).status, 200, 'a script exists: Regenerate script');
+  assert.deepEqual((await db.query(`SELECT input FROM jobs WHERE kind='sienna.prep' ORDER BY id DESC LIMIT 1`)).rows[0].input, { regenerate: true }, 'a fresh script over the old one');
+  assert.equal((await runIt(alex, rec('NEW'), 'skipScript')).status, 409, 'a script exists: nothing to skip');
+  tables[CONTENT][rec('NEW')][CF.script] = 'the script';
   tables[CONTENT][rec('FINAL')][XF.finalThumbnailUrl] = undefined;
   assert.deepEqual(await hook(rec('FINAL'), 'thumbnail'), [{ url: HOOK('THUMBNAIL'), body: { recordId: rec('FINAL'), action: 'Generate Thumbnail' } }]);
   tables[CONTENT][rec('FINAL')][XF.finalThumbnailUrl] = 'https://f.io/t';
@@ -255,7 +274,7 @@ test('content r5 API: webhook buttons call the Content Center\'s n8n webhook wit
 test('content r5 API: the Content Center\'s guards — one automation at a time, approved ideas only, short-clips identity, no webhook not set up', { skip }, async () => {
   fixtures();
   const alex = await login('alex@dulcy.io');
-  for (const a of ['syncFrame', 'script', 'thumbnail', 'youtubeDetails', 'posts']) assert.equal((await runIt(alex, rec('BUSY'), a)).status, 409, `${a} while "Sync Frame.io" runs`);
+  for (const a of ['syncFrame', 'thumbnail', 'youtubeDetails', 'posts']) assert.equal((await runIt(alex, rec('BUSY'), a)).status, 409, `${a} while "Sync Frame.io" runs`);
   assert.equal((await runIt(alex, rec('IDEA'), 'syncFrame')).status, 409, 'an idea waiting for approval');
   assert.equal((await runIt(alex, rec('NEW'), 'editFull')).status, 409, 'no OpusClip route / no recording yet');
   assert.equal((await runIt(alex, rec('CLIPS'), 'shortClips')).status, 409, 'already submitted: no duplicate project');
@@ -272,8 +291,8 @@ test('content r5 API: the Content Center\'s guards — one automation at a time,
   const keep = port; port = (bare.address() as AddressInfo).port;
   try {
     const a2 = await login('alex@dulcy.io');
-    const r = await runIt(a2, rec('NEW'), 'script');
-    assert.equal(r.status, 503); assert.match(r.body.error, /CONTENT_HOOK_SCRIPT/);
+    const r = await runIt(a2, rec('NEW'), 'thumbnail');
+    assert.equal(r.status, 503, r.text); assert.match(r.body.error, /CONTENT_HOOK_THUMBNAIL/);
     // "Prepare YouTube details" with no webhook: nothing can be sent, so the channel template is written (it used to stop with 503).
     writes = [];
     const y = await runIt(a2, rec('FINAL'), 'youtubeDetails');

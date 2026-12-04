@@ -63,6 +63,7 @@ Keep founder voice and company voice separate (see [organic-content.md](referenc
 
 **n8n `[Content OS]` workflows** (`automations/n8n-live-2026-11-17/`):
 - Ideas and research: Sienna's own web research does the sourcing (engine `sienna.ideas`). The old Reddit weekly intakes (Agency, Entrepreneur, ColdEmailsForLiving, EmailOutreach, Coldemailing) get nothing: the Make "Reddit RSS Relay" is off (paused 2026-11-26, 404 from Reddit since 11-20).
+- **Scripts are on demand, never timed (Alex, 2026-12-04):** approving an idea writes nothing. In HQ, Generate script writes that video's script now (engine `sienna.prep` with the video's record id); Skip script ticks "Script Skipped" and the video moves on.
 - Scripts: Generate Teleprompter Script (there are 2 copies, which needs checking), Generate Instagram Story Sequence.
 - Production: Frame.io Sync, OpusClip Submit and Refresh, Current Clip Review and Preview, Generate Thumbnail, Revise Thumbnail.
 - Publishing: Generate Distribution Pack, Prepare YouTube Details, Prepare Newsletter Preview, Publish Framer Blog Draft, Schedule Approved Social Posts.

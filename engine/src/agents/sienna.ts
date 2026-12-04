@@ -28,6 +28,8 @@ export const CF = {
   date: 'fldaLQaUuJz0Afu6h', source: 'fldveCswHhxiscD1I', channel: 'fldpcwymoqz8mtBh9', ytTitle: 'fld3xEJ5687C30cJL', transcript: 'fld13f1hP9c5zAxVS',
   ideaScore: 'fldooc7Qygr1b6Tz5', ideaUrl: 'fldrXemrcvGx4u0Mm', ideaCommunity: 'fld6ZkQRBdCHfV7Qp', ideaReason: 'fldhiGRSmlMdQxHYn', ideaKey: 'fldcSWXaLW8a9NYOq',
   ideaDecision: 'fld3M7y7fHCbahSxD', recordingDate: 'fldJwxvRX4WxfcASD',
+  /** Checkbox (2026-12-04): Alex pressed "Skip script" in HQ; this video needs no script. */
+  scriptSkipped: 'fldoIHDEp0FGkkZ0g',
 } as const;
 
 const v = (x: unknown): string => (Array.isArray(x) ? v(x[0]) : x === undefined || x === null ? '' : typeof x === 'object' ? String((x as any).name ?? (x as any).id ?? '') : String(x)).trim();
@@ -176,11 +178,33 @@ export function prepFormula(): string {
     + `OR({Recording Date}='',IS_AFTER({Recording Date},DATEADD(${ET_TODAY},-2,'days'))))))`;
 }
 
+/** A Content row's record id (the one video HQ's "Generate script" names). */
+export const isVideoId = (x: string) => /^rec[A-Za-z0-9]{14}$/.test(x);
+
+/**
+ * Sienna's script writer. Alex 2026-12-04: scripts are on demand and instant, never timed. HQ's "Generate script"
+ * queues this job with the video's record id and the worker starts it at once: Sienna writes THAT video's script
+ * (and clears "Script Skipped"). No approval and no timer starts it any more. The old sweep (record id
+ * "sienna-prep": every approved idea in prepFormula's window) is kept for the CLI only (`agent sienna.prep`).
+ */
 export const siennaPrepStage: Stage = async (ctx) => {
   const cfg = ctx.cfg;
   if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
-  const picked = await at.list(CONTENT, prepFormula(), [CF.title, CF.description, CF.ideaReason, CF.style, CF.channel], 20);
+  const fields = [CF.title, CF.description, CF.ideaReason, CF.style, CF.channel];
+  const one = isVideoId(String(ctx.job.record_id ?? ''));
+  let picked: Awaited<ReturnType<typeof at.list>>;
+  // HQ "Regenerate script" (input.regenerate): a fresh script over the old one; the video keeps its stage.
+  let hadScript = false;
+  if (one) {
+    const r = await at.get(CONTENT, String(ctx.job.record_id), [...fields, CF.script]);
+    if (!r) throw new PermanentError(`video ${ctx.job.record_id} not found in Content`);
+    hadScript = !!v(r.fields[CF.script]);
+    if (hadScript && ctx.job.input?.regenerate !== true) return { message: 'This video already has a script', written: 0 };
+    picked = [r];
+  } else {
+    picked = await at.list(CONTENT, prepFormula(), fields, 20);
+  }
   if (!picked.length) return { message: 'No approved ideas recording in the next 8 days without a script', written: 0 };
   if (ctx.dryRun) return { message: `Would write ${picked.length} script(s) (dry run: Claude not called)`, titles: picked.map((r) => v(r.fields[CF.title])) };
   const claude = createClaude({ tag: { agent: 'Sienna', job: 'scripts' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
@@ -189,7 +213,8 @@ export const siennaPrepStage: Stage = async (ctx) => {
   for (const r of picked) {
     const f = r.fields;
     const s = await ctx.paid({
-      callKey: `sienna-script:${r.id}`, provider: 'anthropic', units: 1, scope: 'record',
+      // One press = one fresh script (the job id is in the key); a retry of the same job reuses its answer.
+      callKey: one ? `sienna-script:${r.id}:${ctx.job.id}` : `sienna-script:${r.id}`, provider: 'anthropic', units: 1, scope: 'record',
       run: () => claude.structured(Script, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir), samples ? `# How Alex actually talks (recent videos)\n${samples}` : ''],
         v(f[CF.channel]) === 'Alex Woung Raw'
           ? 'Format: Raw channel video: unpolished talking head, one point, about 3-6 minutes. Write short talking points in Alex\'s words (not a word-for-word script), one strong opening line, no B-roll cues.'
@@ -198,11 +223,13 @@ export const siennaPrepStage: Stage = async (ctx) => {
       dryRunResult: () => ({}) as z.infer<typeof Script>,
     });
     await ctx.step(`script:${r.id}`, async () => at.update(CONTENT, r.id, {
-      [CF.script]: s.script, [CF.stage]: 'Script',
+      [CF.script]: s.script, ...(hadScript ? {} : { [CF.stage]: 'Script' }), [CF.scriptSkipped]: false,
       [CF.notes]: `**Title options**\n${s.title_options.map((t) => `- ${t}`).join('\n')}\n\n**Hook options**\n${s.hook_options.map((t) => `- ${t}`).join('\n')}\n\n**Thumbnail:** ${s.thumbnail}\n\n**Gamma outline**\n${s.gamma_outline}\n\n**YouTube description**\n${s.description}\n\n**Check before recording**\n${s.facts_to_check.map((t) => `- ${t}`).join('\n') || '- nothing flagged'}`,
     }));
     done.push(v(f[CF.title]));
   }
+  // One video at a time (HQ's button): the script shows on its page; no report or Slack post per press.
+  if (one) return { message: `Script written: ${done[0]}`, titles: done };
   const scriptsText = `*Sienna: Friday is ready* · ${done.length} script${done.length === 1 ? '' : 's'} written (Content Center → Script; title, hook, thumbnail and Gamma outline in Notes)\n${done.map((t, n) => `${n + 1}. ${t}`).join('\n')}\nCheck the "Check before recording" list in each one.`;
   if (done.length) await saveReport(ctx.db, { agent: 'Sienna', kind: 'content_scripts', title: `Sienna: ${done.length} script${done.length === 1 ? '' : 's'} ready for Friday`, body: scriptsText.split('\n').slice(1).join('\n'), summary: done.slice(0, 2).join(' · '), jobId: ctx.job.id, dedupeKey: `sienna-prep:${ctx.job.id}` });
   if (cfg.slackBotToken && done.length && slackReports(cfg)) {

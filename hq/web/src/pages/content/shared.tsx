@@ -55,7 +55,7 @@ export function DecideButtons({ id, onDone, className }: { id: string; onDone: (
     setBusy(verdict); setError('');
     try {
       const r = await api<{ decision: string; recording: string; publish: string }>(`/content/ideas/${id}`, { body: { verdict } });
-      onDone(verdict === 'approve' ? `Approved. Record ${day(r.recording)}, publish ${day(r.publish)}. Sienna writes the script within 30 minutes.` : 'Rejected. It stays in the history.');
+      onDone(verdict === 'approve' ? `Approved. Record ${day(r.recording)}, publish ${day(r.publish)}. Press Generate script on the video (Sienna writes it in about a minute), or Skip script.` : 'Rejected. It stays in the history.');
     } catch (e: any) { setError(e.message); } finally { setBusy(''); }
   };
   return (

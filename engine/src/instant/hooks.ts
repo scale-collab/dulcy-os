@@ -162,7 +162,8 @@ export function routeEvent(source: HookSource, body: any, headers: http.Incoming
     const why = `records ${ev}${b.recordId ? ` ${str(b.recordId).slice(0, 20)}` : ''}`;
     if (ev === 'engine_action') return { event: ev, jobs: [], kicks: ['airtable.bridge'] };
     if (ev === 'decision' || ev === 'reply_action') return { event: ev, jobs: [], kicks: ['decisions.loop'] };
-    if (ev === 'idea_approved') return { event: ev, jobs: cfg.siennaOn ? [{ kind: 'sienna.prep', recordId: 'sienna-prep', reason: why }] : [], kicks: [] };
+    // Alex 2026-12-04: an approval no longer writes a script (HQ's "Generate script" does, on demand).
+    if (ev === 'idea_approved') return { event: ev, jobs: [], kicks: [], ignored: 'scripts are on demand (HQ Generate script)' };
     if (ev === 'campaign_changed' || ev === 'client_review') return { event: ev, jobs: campaignJobs(cfg, why), kicks: [] };
     if (ev === 'placement_results') return { event: ev, jobs: healthJobs(cfg, why), kicks: [] };
     if (ev === 'reply') return { event: ev, jobs: echoJobs(cfg, why), kicks: [] };
