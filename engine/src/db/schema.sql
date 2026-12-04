@@ -1924,6 +1924,8 @@ CREATE TABLE IF NOT EXISTS hq_card_revisions (
   started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   finished_at   TIMESTAMPTZ
 );
+-- What the agent changed (Alex 2026-12-04: "under my message … see what changes Atlas made"), shown under the notes.
+ALTER TABLE hq_card_revisions ADD COLUMN IF NOT EXISTS changes TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS hq_card_revisions_one_working ON hq_card_revisions (decision_rec) WHERE state = 'working';
 CREATE INDEX IF NOT EXISTS hq_card_revisions_rec ON hq_card_revisions (decision_rec, id);
 CREATE INDEX IF NOT EXISTS hq_card_revisions_to ON hq_card_revisions (revised_to);
