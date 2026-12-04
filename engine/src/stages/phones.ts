@@ -65,7 +65,7 @@ export const phonesStage: Stage = async (ctx) => {
       message: `would search ${plan.toSearch.length} people for a LinkedIn profile (about ${usd(plan.toSearch.length * ctx.cfg.serperCostPerSearch)}), then look up at most ${most} of ${cands.length} people with LeadMagic (at most ${most * per} credits); ${plan.haveLinkedIn} already have LinkedIn; ${known.size} already looked up (${have} with a number)`
         + (skipped.length ? `; ${skipped.join('; ')}` : '') };
   }
-  const lm = createLeadMagicClient({ apiKey: ctx.cfg.leadMagicApiKey, baseUrl: ctx.cfg.leadMagicBaseUrl });
+  const lm = createLeadMagicClient({ apiKey: ctx.cfg.leadMagicApiKey, baseUrl: ctx.cfg.leadMagicBaseUrl, perMin: ctx.cfg.leadMagicPerMin });
   if ((plan.lookUp.length || plan.toSearch.length) && !lm.configured) throw new PermanentError('no LeadMagic API key on the server (LEADMAGIC_API_KEY)');
 
   // 2. LinkedIn first: one Serper search per person with no LinkedIn URL; the first linkedin.com/in/ result that names them.

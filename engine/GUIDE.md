@@ -244,6 +244,7 @@ Not checked by the engine yet (do these yourself before pressing Launch): the **
 - **Daily limits fit the inboxes.** Max emails per day = inboxes x each inbox's daily limit (e.g. 7 x 15 = 105). A bigger number copied from another campaign is lowered to that; a smaller one is refused (the campaign would stall). Max new leads per day = 80% of that unless set lower. If you raise the inboxes' daily limits later, raise the campaign's limits in EmailBison too.
 - **No credit cap on DiscoLike.** The list size (Expansion Target) is the limit. MillionVerifier, LeadMagic and OpenAI keep the engine's safety caps.
 - **One job per list and action at a time.** A second press of the same button while one runs is refused.
+- **5 jobs at once** (2026-12-04, was 1; set `WORKER_CONCURRENCY` in the server `.env` to change it, 1-10). Airtable (about 4.5 calls a second) and LeadMagic (250 a minute) limits are shared by all jobs, so more jobs never means more calls than allowed. Approvals, approved reply sends and Check TAM that only waited in the queue still run instead of failing with "job passed its time limit"; each re-checks the current state first.
 - **Keys stay on the server** (`/opt/dulcy-os/engine/deploy/.env`). The engine never reads Airtable's key or password fields.
 - **Client lists:** credits are spent only with Alex's go-ahead. Claude may test on Dulcy's own lists.
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 export type Db = pg.Pool;
 
 export function createPool(databaseUrl: string): Db {
-  return new pg.Pool({ connectionString: databaseUrl, max: 10 });
+  return new pg.Pool({ connectionString: databaseUrl, max: 20 }) // 5 jobs at once + HQ + the Airtable sync (Alex 2026-12-04);
 }
 
 /** Apply schema.sql (idempotent). */

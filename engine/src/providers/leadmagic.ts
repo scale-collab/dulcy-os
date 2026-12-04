@@ -23,6 +23,9 @@ export interface LeadMagicOptions {
   /** Longest wait between 429 tries (ms). Default 30 s. */
   maxWait429Ms?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Calls per minute for this key, shared by EVERY job in the process (Alex 2026-12-04: 5 jobs at once must stay under
+   *  LeadMagic's 300/min). Default 250 (LEADMAGIC_PER_MIN's default). Only the real LeadMagic is paced; a test server is not. */
+  perMin?: number;
 }
 export interface FinderRow { first_name: string; last_name: string; domain: string }
 export interface ValidationRow { email: string }
@@ -38,6 +41,16 @@ export function retryAfterMs(h: string | null, fallback: number): number {
   return Number.isFinite(d) ? Math.max(0, d - Date.now()) : fallback;
 }
 
+/** One pacer per API key for the whole process: request starts at least 60 s / perMin apart, whichever job sends them. */
+const nextSlot = new Map<string, number>();
+export async function lmPaced(key: string, gapMs: number): Promise<void> {
+  if (gapMs <= 0) return;
+  const now = Date.now();
+  const at = Math.max(now, nextSlot.get(key) ?? 0);
+  nextSlot.set(key, at + gapMs);
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
+
 export function createLeadMagicClient(o: LeadMagicOptions) {
   const f = o.fetchImpl ?? fetch;
   const base = o.baseUrl.replace(/\/+$/, '');
@@ -46,11 +59,15 @@ export function createLeadMagicClient(o: LeadMagicOptions) {
   const maxWait = o.maxWait429Ms ?? 30_000;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let rateLimited = 0;
+  const realLm = /^https:\/\/api\.leadmagic\.io/.test(base);
+  const perMin = realLm ? (o.perMin ?? 250) : 0;
+  const gapMs = perMin > 0 ? 60_000 / perMin : 0;
 
   async function call(path: string, paid: boolean, body?: unknown, extra: Record<string, string> = {}): Promise<any> {
     if (!o.apiKey) throw new PermanentError('no LeadMagic API key on the server (LEADMAGIC_API_KEY)');
     for (let attempt = 1; ; attempt++) {
       let res: Response;
+      await lmPaced(o.apiKey, gapMs);
       try {
         const headers: Record<string, string> = { 'X-API-Key': o.apiKey, accept: 'application/json', ...extra };
         if (body !== undefined) headers['content-type'] = 'application/json';
