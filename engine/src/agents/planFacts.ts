@@ -272,26 +272,40 @@ export async function pastSentCopy(bison: { listCampaigns(): Promise<any[]>; get
 }
 
 const normQ = (t: string) => t.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').toLowerCase();
+/** Spintax rendered with option k of every {a|b|c} group (the last option when a group has fewer); stray braces dropped. */
+export function renderSpin(t: string, k = 0): string {
+  let out = t.replace(/\\_/g, '_');
+  for (let i = 0; i < 5 && /\{[^{}]*\|[^{}]*\}/.test(out); i++) out = out.replace(/\{([^{}]*\|[^{}]*)\}/g, (_m, g: string) => { const o = g.split('|'); return o[Math.min(k, o.length - 1)]; });
+  return out.replace(/(^|[^{])\{([A-Z_]+)\}/g, '$1\u0000$2\u0001').replace(/[{}]/g, '').replace(/\u0000/g, '{').replace(/\u0001/g, '}');
+}
 /**
  * A quote cut off with "…" / "..." (taken from a reply, Alex 2026-12-04) is finished from the full sent copy: the whole
- * sentence that starts with the same words. Quotes not found in the sent copy are left as they are. Pure.
+ * sentence that starts with the same words. The sent copy is spintax, so it is searched in each rendered variant
+ * (Alex 2026-12-04: "the campaign generated mil…" sits after a {…|…} group in the step). A quote that still carries raw
+ * spintax is rendered. Quotes not found in the sent copy are left as they are. Pure.
  */
 export function completeCutQuotes(text: string, sentCopy: string): { text: string; completed: number } {
   if (!text || !sentCopy) return { text, completed: 0 };
-  const flat = sentCopy.replace(/\s+/g, ' ');
-  const low = normQ(flat);
+  const maxOpts = Math.min(6, Math.max(1, ...[...sentCopy.matchAll(/\{([^{}]*\|[^{}]*)\}/g)].map((m) => m[1].split('|').length)));
+  const flats = Array.from({ length: maxOpts }, (_v, k) => renderSpin(sentCopy, k).replace(/\s+/g, ' '));
+  const lows = flats.map(normQ);
   let completed = 0;
-  const out = text.replace(/(["“'])([^"”]{12,400}?)(?:\[[^\]]{0,6}\])?\s*(?:…|\.\.\.)\1?["”]?/g, (whole, _q: string, frag: string) => {
-    const prefix = frag.replace(/\s+\S{0,12}$/, '').trim(); // drop the partial last word
+  let out = text.replace(/(["“'])([^"”]{12,400}?)(?:\[[^\]]{0,6}\])?\s*(?:…|\.\.\.)\1?["”]?/g, (whole, _q: string, frag: string) => {
+    const prefix = renderSpin(frag).replace(/\s+\S{0,12}$/, '').trim(); // drop the partial last word
     if (prefix.length < 12) return whole;
-    const at = low.indexOf(normQ(prefix));
-    if (at < 0) return whole;
-    const rest = flat.slice(at);
-    const end = rest.search(/[.!?](?=\s|$)/);
-    const sentence = (end > 0 ? rest.slice(0, end + 1) : rest.slice(0, 400)).trim();
-    if (sentence.length <= prefix.length) return whole;
-    completed++;
-    return `"${sentence}"`;
+    for (let v = 0; v < flats.length; v++) {
+      const at = lows[v].indexOf(normQ(prefix));
+      if (at < 0) continue;
+      const rest = flats[v].slice(at);
+      const end = rest.search(/[.!?](?=\s|$)/);
+      const sentence = (end > 0 ? rest.slice(0, end + 1) : rest.slice(0, 400)).trim();
+      if (sentence.length <= prefix.length) return whole;
+      completed++;
+      return `"${sentence}"`;
+    }
+    return whole;
   });
+  // A whole quote that still has spintax or stray braces in it (the Castore line) reads as one clean version.
+  out = out.replace(/"([^"]{12,600})"/g, (whole, q: string) => (/[{}]/.test(q.replace(/\{[A-Z_]+\}/g, '')) ? `"${renderSpin(q).replace(/\s+/g, ' ').trim()}"` : whole));
   return { text: out, completed };
 }
