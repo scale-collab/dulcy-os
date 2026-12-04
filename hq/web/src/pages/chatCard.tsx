@@ -22,6 +22,8 @@ export function cardsOf(tools: { name: string; card?: string; note: string }[]):
   return out;
 }
 
+const CARD_CHANGED = 'hq-chat-card-changed';
+
 export function ChatCard({ rec }: { rec: string }) {
   const [v, setV] = useState<ChatCardView | null>(null);
   const [error, setError] = useState('');
@@ -32,9 +34,13 @@ export function ChatCard({ rec }: { rec: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const load = useCallback(() => { api<ChatCardView>(`/chat/cards/${rec}`).then((x) => { setV(x); setError(''); }).catch((e) => setError(e.message)); }, [rec]);
   useEffect(load, [load]);
+  // The same card can show twice (in the chat and in its reply thread): deciding one refreshes the other (Alex
+  // 2026-12-04: rejected in the thread, the chat copy still said "Waiting on you").
+  useEffect(() => { const f = (e: Event) => { if ((e as CustomEvent<string>).detail === rec) load(); }; window.addEventListener(CARD_CHANGED, f); return () => window.removeEventListener(CARD_CHANGED, f); }, [rec, load]);
   // While locked: follow the card (live, and a slow poll) until the revised card replaces it.
   const locked = isLocked(v?.revision);
-  useLive(['decisions'], load, { enabled: locked, delayMs: 1_000 });
+  // Live while it can still change: locked (being revised) or waiting on a decision made somewhere else (Decisions page, Slack).
+  useLive(['decisions'], load, { enabled: locked || !!v?.card.pending, delayMs: 1_000 });
   useEffect(() => { if (!locked) return; const t = window.setInterval(load, 10_000); return () => window.clearInterval(t); }, [locked, load]);
   // The card the buttons act on: the one shown (the revised card once the widget followed it).
   const id = v?.card.id ?? rec;
@@ -57,6 +63,7 @@ export function ChatCard({ rec }: { rec: string }) {
       }
       setMode('idle');
       load();
+      window.dispatchEvent(new CustomEvent(CARD_CHANGED, { detail: rec }));
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
 
