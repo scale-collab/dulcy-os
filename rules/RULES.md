@@ -638,3 +638,11 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-04: A ✅ on a card that makes a Riley to-do approves it and starts Riley (Alex)
 - **Rule:** when Alex ✅s a Run Change card whose steps create or update a System Issue, that issue is approved and Riley starts right away, exactly like an "Apply Riley Fix" card. No second approval.
 - **Why:** CI (8), 2026-12-03: the card made Riley's to-do as *New*; Riley only starts on approved to-dos, so it sat about 3 hours. Alex: "anytime we make a check on a Riley card, mark the to-do approved and start Riley right away."
+
+## 2026-12-04: Proof lines come from the full sent email, never a reply's quote (Alex)
+- **Rule:** Atlas and Scribe quote a proof line word for word from the full sent email (EmailBison sequence steps). A quote inside a prospect reply is never a proof source, and a line is only "cut off" if the full sent email ends there too. Before telling Alex a line is cut off, read the full source.
+- **Why:** the GMG plan cards (eufy, My Singing Monsters, Castore) said the proof was cut off ("generated mil…"). It wasn't: the planner only saw reply text, which the engine cuts at 300 characters. Alex: "they're not cut off mid-sentence… look on the source… where you could see the full email. And every time we come down that tunnel, you remind me."
+
+## 2026-12-04: MJJ phones come from the LeadMagic phone finder; widen "rest of US" (Alex)
+- **Rule:** MJJ lists get mobile numbers from the LeadMagic phone number finder (not "can't add phones yet"). MJJ #33 (US fine jewelry brands, rest of US) is widened as far as the market allows.
+- **Why:** Alex: "There's not only 17 of 100 jewelry brands in the entire US. We can widen this as much as possible."

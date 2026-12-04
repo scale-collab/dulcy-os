@@ -223,3 +223,42 @@ export async function sendCapacity(at: Pick<AirtableClient, 'list'>, wsRec: stri
     return senders.length ? done(senders.length, DEFAULT_PER_DAY, 'EmailBison sender inboxes') : null;
   } catch { return null; }
 }
+
+// Proof comes from the FULL sent email (Alex, 2026-12-04: "They're not cut off mid-sentence… look on the source… where
+// you could see the full email"). Atlas used to see past copy only as quotes inside prospect replies, which are cut at
+// 300 characters, so a proof line like eufy's "generated mil…" looked cut off. Now the planner gets each past campaign's
+// sequence steps (subject + whole body) from EmailBison, and is told a reply's quote is never a proof source.
+interface SentStep { id?: number; order?: number; email_subject?: string; email_body?: string; variant?: boolean; variant_from_step_id?: number | null }
+/** Email HTML → plain text, whole (no cut mid-sentence). Pure. */
+export function plainBody(html: string): string {
+  return String(html ?? '')
+    .replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/?\s*(p|div|li)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+}
+/** One past campaign's sent copy: every step and variant, in order, with the whole body. Pure. */
+export function sentCopyBlock(name: string, steps: SentStep[], maxChars = 5000): string {
+  const ordered = [...steps].sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0) || Number(Boolean(a.variant)) - Number(Boolean(b.variant)));
+  const parts: string[] = [];
+  let used = 0;
+  for (const s of ordered) {
+    const body = plainBody(s.email_body ?? '');
+    if (!body) continue;
+    const part = `Step ${s.order ?? '?'}${s.variant ? ' (variant)' : ''}${s.email_subject ? `, subject "${String(s.email_subject).trim()}"` : ''}:\n${body}`;
+    if (used + part.length > maxChars && parts.length) { parts.push(`(${ordered.length - parts.length} more step(s) not shown)`); break; }
+    parts.push(part); used += part.length;
+  }
+  return parts.length ? `## ${name}\n${parts.join('\n\n')}` : '';
+}
+/** The client's most recent sent campaigns in EmailBison, with their full copy. Never throws (empty on any error). */
+export async function pastSentCopy(bison: { listCampaigns(): Promise<any[]>; getSteps(id: number): Promise<SentStep[]> }, max = 6): Promise<string> {
+  try {
+    const camps = (await bison.listCampaigns())
+      .filter((c) => Number(c?.id) > 0 && !/draft/i.test(String(c?.status ?? '')) && Number(c?.emails_sent ?? c?.total_sent ?? 1) > 0)
+      .sort((a, b) => String(b?.created_at ?? '').localeCompare(String(a?.created_at ?? '')) || Number(b.id) - Number(a.id))
+      .slice(0, max);
+    const out: string[] = [];
+    for (const c of camps) out.push(sentCopyBlock(String(c.name ?? `campaign ${c.id}`), await bison.getSteps(Number(c.id)).catch(() => [])));
+    return out.filter(Boolean).join('\n\n');
+  } catch { return ''; }
+}

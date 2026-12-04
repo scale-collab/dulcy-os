@@ -51,7 +51,7 @@ import { MIN_LEADS, TRUST_LEADS, expectedYield, goalLabel, ladderGoal, nextRung,
 import { mergeSignals, signalsFromText, signalsLine, type SignalResult, type SignalSpec } from '../leadlist/signals.js';
 import { planRequirements, requirementResults, requirementsLine, toCheck, type Requirement, type RequirementResult } from '../leadlist/requirements.js';
 import { checkCounts, requirementNotes } from '../leadlist/requirementStore.js';
-import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
+import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProof, pastSentCopy, proofFor, recordListActuals, sendCapacity, freshSizing, withPlanShare, inboxPick, type Found, type SendOptions } from './planFacts.js';
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
@@ -446,11 +446,13 @@ export const atlasPlanStage: Stage = async (ctx) => {
   const site = siteUrl && !ctx.dryRun ? await clientSiteText(siteUrl) : '';
   const lastOffer = (await offerFor(ctx.db, { get: async () => null }, { id: row.id, ws_rec: row.ws_rec, plan: null }))?.text ?? '';
   const proofs = await pastProof(ctx.db, row.ws_rec, row.id);
+  // The FULL sent emails (Alex 2026-12-04): proof lines are quoted from here, never from a reply's cut quote.
+  const sentCopy = bisonId && !ctx.dryRun ? await (async () => { try { return await pastSentCopy(bisonForTeam(cfg, '', bisonId)); } catch { return ''; } })() : '';
   const history = await listHistory(ctx.db, row.ws_rec, expectedYield(`${row.brief ?? ''} ${wsName}`).key);
   // The 2-week list math (Alex 2026-11-30): the client's inboxes, their daily limits and the campaigns sharing them.
   const sizing = await readSending(cfg, at, row.ws_rec);
   const twoWeeks = twoWeekLeads(sizing);
-  const proofLooked = ['client file', `portal documents (${docs ? 'given' : 'none'})`, `website (${siteUrl ? (site ? siteUrl : `${siteUrl}, could not be read`) : 'none on file'})`, `past approved copy (${proofs.length ? 'given' : 'none'})`];
+  const proofLooked = ['client file', `portal documents (${docs ? 'given' : 'none'})`, `website (${siteUrl ? (site ? siteUrl : `${siteUrl}, could not be read`) : 'none on file'})`, `past approved copy (${proofs.length ? 'given' : 'none'})`, `past sent emails in EmailBison (${sentCopy ? 'given in full' : 'could not be read'})`];
   const user = [
     `Client: ${wsName}. Trigger: ${row.trigger_key.startsWith('new:') ? 'new client, first campaign' : row.trigger_key.startsWith('hq:') ? 'Alex pressed New campaign in HQ' : `campaign past 60% sent (${row.trigger_key})`}.`,
     ...(fromAlex ? [fromAlex] : []),
@@ -462,7 +464,8 @@ export const atlasPlanStage: Stage = async (ctx) => {
     `List goal: ${sizing ? `the client has ${sizing.inboxes} healthy inboxes at ${sizing.perDay}/day; ${sizing.running ? `${sizing.running} other campaign(s) sending now: ${(sizing.runningNames ?? []).join('; ') || 'names UNKNOWN'}` : 'no other campaign sending now'}; plans in progress are listed above. Set inboxes_for_campaign. An even split would be ${sendingWhy(sizing)} = ~${(twoWeeks ?? 0).toLocaleString('en-US')} leads.` : 'the client\'s inboxes could not be read (2-week math UNKNOWN).'} ${leadMax ? 'This client is LEAD-MAXING (Alex): on its proven offer the engine builds as many as the market gives; a new offer is never maxed.' : ''} Set lead_goal only when the market is smaller (see the list goal rules).`,
     `Real lists so far (TAM, final leads; use these over the notes):\nThis client:\n${history.client.map((l) => `- ${l}`).join('\n') || '- none yet'}\nOther clients, same kind of audience:\n${history.industry.map((l) => `- ${l}`).join('\n') || '- none yet'}`,
     `Past campaigns (sent / interested / meetings / progress):\n${own.map((c) => `- ${c.name}: ${c.sent} sent, ${c.interested} interested, ${c.meetings ?? 'UNKNOWN'} meetings (${perfText(pool([c]), agency)}), ${Math.round(c.progress * 100)}%, ${c.status}`).join('\n') || 'none'}`,
-    `This client's replies:\n${replyDigest(replies)}`,
+    `Past sent emails, FULL text from EmailBison (quote any proof line word for word from here; a proof line is only "cut off" if it ends here too):\n${sentCopy || 'could not be read'}`,
+    `This client's replies (each cut to 300 characters; the original email a prospect quotes is often cut, so never take a proof line or a result from a reply):\n${replyDigest(replies)}`,
     `Similar clients' campaigns (engine similarity check by industry words; strong = same industry, weak = same family only, say so if used; anything else is not comparable and left out):\n${similar.map((c) => `- ${c.name} [${c.match}: ${c.why}]: ${c.sent} sent, ${c.interested} interested (${perfText(pool([c]), agency)})`).join('\n') || '- none comparable'}`,
     ...(simReplies.length ? [`Similar clients' replies:\n${simReplies.join('\n\n')}`] : []),
   ].join('\n\n');
