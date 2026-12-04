@@ -15,6 +15,7 @@ import { createServer } from '../src/http.js';
 import { upsertUser } from '../src/hq/auth.js';
 import { CF, CONTENT, SETTINGS } from '../src/agents/sienna.js';
 import {
+  cleanTranscript,
   CLIPS, KL, SF, XF, _resetContentCache, buildContent, ccStageOf, contentFriday, normalizedStage, contentNotes, ideaNeedsApproval, nextIdeaDates, nextStep, parsePrep, settingsOf,
   stageOf, targetsOf, videoOf, clipOf, weekOf, type ContentSource,
   CHANNEL_LABEL, YOUTUBE_CHANNEL_IDS, _resetYoutubeCache, feedDates, postedOn, videoSteps, youtubeDates, youtubeId,
@@ -327,7 +328,7 @@ test('content (round 4): each video\'s steps, the one Next step, and where each 
   assert.deepEqual(ready.find((s) => s.key === 'script')!.buttons.map((b) => b.kind), ['openScript']);
   const g = ready.find((s) => s.key === 'gamma')!;
   // 2026-11-28 (no paid Gamma API): the outline becomes the HQ resource ("Make the resource"), Copy outline stays.
-  assert.deepEqual([g.state, g.where, g.optional, g.buttons.map((b) => b.kind)], ['now', 'hq', true, ['resource', 'copyGamma']]);
+  assert.deepEqual([g.state, g.where, g.optional, g.buttons.map((b) => b.kind)], ['now', 'hq', true, ['resource']], 'PDF only: no Gamma copy button (Alex 2026-12-04)');
   assert.equal(steps({ [CF.script]: 'x' }, { hasPrep: false, gamma: '' }).find((s) => s.key === 'gamma')!.where, 'notAutomated', 'no outline: nothing to make yet');
   assert.deepEqual(nowKeys(ready), ['gamma', 'folder']);
   // Round 5: the Content Center's "Set up Frame.io" is an HQ button now.
@@ -506,4 +507,10 @@ test('content API: Reject writes exactly Idea Decision "Rejected" and clears bot
   assert.equal((await call('/hq/api/content/ideas/recNOPE0000000000', { cookie: alex, body: { verdict: 'approve' } })).status, 404);
   assert.deepEqual(writes, [], 'nothing written for a refusal');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_content_log`)).rows[0].n, 1, 'only the real write is logged');
+});
+
+test('clip card: OpusClip "__silence" pause markers are dropped from the hook and caption', () => {
+  assert.equal(cleanTranscript("sending a message or 2 __silence to one of your inboxes Cold email __silence lives __silence or dies"),
+    'sending a message or 2 to one of your inboxes Cold email lives or dies');
+  assert.equal(cleanTranscript('plain text stays'), 'plain text stays');
 });

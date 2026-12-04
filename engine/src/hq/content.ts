@@ -245,6 +245,8 @@ const PRE_RECORD = new Set(['', 'Idea Approved', 'Script', 'Script Ready', 'Sche
 const RECORDED_ON = new Set(['Recorded', 'Editing', 'Ready for Thumbnail', 'Ready for Clips', 'Ready to Publish', 'Published']);
 
 // ---------- clips ----------
+/** OpusClip transcripts mark pauses as "__silence" (Alex 2026-12-04: shown raw on the clip card). Drops them and the extra spaces. Pure. */
+export const cleanTranscript = (t: string) => t.replace(/\s*_{1,}silence_{0,}\s*/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim();
 export interface Clip { id: string; name: string; status: string; parentId: string; score: number | null; notes: string; hook: string; caption: string; watchUrl: string; opusId: string }
 export function clipOf(r: AirtableRecord): Clip {
   const f = r.fields;
@@ -252,7 +254,7 @@ export function clipOf(r: AirtableRecord): Clip {
   const media = s(f[KL.media]);
   return {
     id: r.id, name: s(f[KL.name]) || 'Untitled clip', status: s(f[KL.status]), parentId: ids(f[KL.parent])[0] ?? '', score: s(f[KL.score]) !== '' && Number.isFinite(score) ? score : null,
-    notes: s(f[KL.notes]), hook: s(f[KL.hook]).slice(0, 400), caption: s(f[KL.caption]).slice(0, 400), watchUrl: /^https:\/\//.test(media) ? media : '', opusId: s(f[KL.opusId]),
+    notes: s(f[KL.notes]), hook: cleanTranscript(s(f[KL.hook])).slice(0, 400), caption: cleanTranscript(s(f[KL.caption])).slice(0, 400), watchUrl: /^https:\/\//.test(media) ? media : '', opusId: s(f[KL.opusId]),
   };
 }
 /** Sienna's editor passed it (agents/sienna-editor.md: Editorial Review Notes "Sienna QA: passed …"). */
@@ -514,7 +516,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
 
   // 2. The script: on demand and instant (Alex 2026-12-04: "it shouldnt be timed"). Generate script runs the
   // engine's sienna.prep for this video at once; Skip script (Script Skipped) says it needs none and it moves on.
-  const extras = `hooks, title options, a thumbnail idea${main ? ' and the Gamma outline' : ''}`;
+  const extras = `hooks, title options, a thumbnail idea${main ? ' and the PDF slide outline' : ''}`;
   const scriptText = x.writing ? `Sienna is writing the script now (about a minute), with ${extras}. It shows here when it is ready.`
     : x.scriptError ? `The last try failed: ${x.scriptError.slice(0, 160)}. Press Generate script to try again, or Skip script.`
       : `Press Generate script and Sienna writes it now (about a minute), with ${extras}. Not every video needs one: Skip script moves it on.`;
@@ -530,14 +532,15 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   if (main) {
     const gammaUrl = httpsOnly(x.gammaUrl);
     const outline = !!x.gamma;
-    add('gamma', 'Slides and resource (Gamma outline)', !!gammaUrl || recorded, outline ? 'hq' : 'notAutomated',
-      outline ? 'Sienna wrote the slide outline with the script. Press "Make the resource": HQ turns it into a branded document you can download as a PDF. Made a Gamma doc by hand instead? Paste its link in the Gamma box below.'
-        : v.hasScript ? 'There is no outline: this script came from the Content Center button, which writes none. Ask Sienna for an outline.'
-          : 'Sienna writes the slide outline together with the script. Then "Make the resource" turns it into a document here.',
-      outline ? [{ kind: 'resource', label: 'Make the resource' }, { kind: 'copyGamma', label: 'Copy outline' }]
-        : v.hasScript ? [{ kind: 'askSienna', label: 'Ask Sienna for an outline', task: `Write the Gamma outline for "${title}"` }] : [],
-      gammaUrl ? 'Gamma doc linked.' : 'Recorded (no Gamma link saved).',
-      [...(gammaUrl ? [{ kind: 'link' as const, label: 'Open Gamma', url: gammaUrl }] : []), ...(outline ? [{ kind: 'resource' as const, label: 'Open the resource' }] : [])], true);
+    // Alex 2026-12-04: "I don't pay for Gamma": the resource is the PDF HQ makes; no Gamma link box or buttons.
+    add('gamma', 'PDF slides and resource', !!gammaUrl || recorded, outline ? 'hq' : 'notAutomated',
+      outline ? 'Sienna wrote the slide outline with the script. Press "Make the PDF": HQ turns it into your branded slides, then Download PDF.'
+        : v.hasScript ? 'There is no slide outline: this script came from the Content Center button, which writes none. Ask Sienna for an outline.'
+          : 'Sienna writes the slide outline together with the script. Then "Make the PDF" turns it into your branded slides here.',
+      outline ? [{ kind: 'resource', label: 'Make the PDF' }]
+        : v.hasScript ? [{ kind: 'askSienna', label: 'Ask Sienna for an outline', task: `Write the slide outline (for the PDF) for "${title}"` }] : [],
+      'Recorded.',
+      outline ? [{ kind: 'resource' as const, label: 'Open the PDF' }] : [], true);
   }
 
   // 4–12 (round 5, 2026-11-28): every Content Center button is an HQ button (contentActions.ts runs it the

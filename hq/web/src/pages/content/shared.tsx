@@ -124,22 +124,18 @@ export function Head({ title, sub, icon, right }: { title: string; sub?: string;
  */
 export function GammaBlock({ gamma, gammaUrl, scriptReady }: { gamma: string; gammaUrl: string; scriptReady: boolean }) {
   const [copied, setCopied] = useState('');
-  const copy = async () => setCopied((await copyText(gamma)) ? 'Outline copied. In Gamma: Create → Paste in text.' : 'Copy did not work here: select the outline and copy it.');
+  const copy = async () => setCopied((await copyText(gamma)) ? 'Outline copied.' : 'Copy did not work here: select the outline and copy it.');
   return (
     <div>
       <div className="flex flex-wrap gap-2">
-        {gammaUrl && <a href={gammaUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-ink px-4 text-[15px] font-semibold text-ink-fg hover:bg-ink-hover"><Icon name="external" size={16} />Open Gamma</a>}
-        {!gammaUrl && gamma && <Button icon="file" onClick={() => void copy()}>Copy outline</Button>}
-        {!gammaUrl && gamma && <a href="https://gamma.app/" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line-strong bg-surface px-4 text-[15px] font-semibold text-fg hover:bg-hover"><Icon name="external" size={16} />Open Gamma</a>}
+        {gamma && <Button icon="file" onClick={() => void copy()}>Copy outline</Button>}
       </div>
       {copied && <p role="status" className="mt-2 text-sm text-good">{copied}</p>}
-      {!gammaUrl && (
-        <p className="mt-2 text-sm text-fg-2">
-          {gamma ? 'Sienna wrote this outline. On the video\'s page, "Make the resource" turns it into a branded document (download as PDF). Made a Gamma doc by hand? Paste its link in the Gamma box there.'
-            : scriptReady ? 'No outline: this script came from the Content Center button, which writes none. Ask Sienna for one on the video\'s page, or build it in Gamma by hand.'
-              : 'Sienna writes the outline with the script.'}
-        </p>
-      )}
+      <p className="mt-2 text-sm text-fg-2">
+        {gamma ? 'Sienna wrote this slide outline. On the video\'s page, "Make the PDF" turns it into your branded slides (Download PDF).'
+          : scriptReady ? 'No slide outline: this script came from the Content Center button, which writes none. Ask Sienna for one on the video\'s page.'
+            : 'Sienna writes the slide outline with the script.'}
+      </p>
       {gamma && <div className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-7 text-fg-2">{gamma}</div>}
     </div>
   );

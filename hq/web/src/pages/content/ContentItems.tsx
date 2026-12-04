@@ -155,7 +155,7 @@ function StepAction({ b, r, primary, onScript, onDone, detail, onDistribution }:
   if (b.kind === 'distribution') return <Button tone={primary ? 'primary' : 'quiet'} icon="send" onClick={onDistribution}>{b.label}</Button>;
   if (b.kind === 'resource') return <Button tone={primary ? 'primary' : 'quiet'} icon="file" onClick={() => go(`content/items/${r.id}/resource`)}>{b.label}</Button>;
   if (b.kind === 'copyGamma') {
-    const copy = async () => setCopied((await copyText(r.prep?.gamma ?? '')) ? 'Copied. In Gamma: Create → Paste in text.' : 'Copy did not work here: open the script below and copy the outline.');
+    const copy = async () => setCopied((await copyText(r.prep?.gamma ?? '')) ? 'Outline copied.' : 'Copy did not work here: open the script below and copy the outline.');
     return <>{<Button tone={primary ? 'primary' : 'quiet'} icon="file" onClick={() => void copy()}>{b.label}</Button>}{copied && <span role="status" className="w-full text-sm text-good">{copied}</span>}</>;
   }
   const href = b.url ?? '';
@@ -268,7 +268,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
       {r.prep && (
         <details ref={scriptRef} open={scriptOpen} onToggle={(e) => setScriptOpen((e.target as HTMLDetailsElement).open)} className="group scroll-mt-4 rounded-2xl border border-line bg-surface shadow-card">
           <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-4 font-semibold text-fg sm:px-5 [&::-webkit-details-marker]:hidden">
-            <Icon name="file" size={17} className="text-muted" /><span className="flex-1">{r.key === 'raw' ? 'Talking points' : 'Script'}, hooks{main ? ' and Gamma outline' : ''}</span>
+            <Icon name="file" size={17} className="text-muted" /><span className="flex-1">{r.key === 'raw' ? 'Talking points' : 'Script'}, hooks{main ? ' and PDF slide outline' : ''}</span>
             <Icon name="chevronDown" size={18} className="text-muted transition group-open:rotate-180" />
           </summary>
           <div className="space-y-5 border-t border-line px-4 py-4 sm:px-5">
@@ -280,7 +280,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
             {r.prep.checks.length > 0 && <div className="rounded-xl border border-warn/30 bg-warn-soft p-3"><div className="text-xs font-semibold uppercase tracking-wider text-warn">Check before recording</div><ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-fg">{r.prep.checks.map((c) => <li key={c}>{c}</li>)}</ul></div>}
             {r.prep.titles.length > 0 && <div><div className="text-xs font-semibold uppercase tracking-wider text-muted">Title options</div><ul className="mt-1.5 list-disc space-y-1 pl-5 text-[15px] text-fg">{r.prep.titles.map((t) => <li key={t}>{t}</li>)}</ul></div>}
             {r.prep.thumbnail && <div><div className="text-xs font-semibold uppercase tracking-wider text-muted">Thumbnail idea</div><p className="mt-1 text-[15px] text-fg">{r.prep.thumbnail}</p></div>}
-            {main && <div><div className="text-xs font-semibold uppercase tracking-wider text-muted">Gamma (on screen)</div><div className="mt-1.5"><GammaBlock gamma={r.prep.gamma} gammaUrl={r.prep.gammaUrl} scriptReady /></div></div>}
+            {main && <div><div className="text-xs font-semibold uppercase tracking-wider text-muted">PDF slides (on screen)</div><div className="mt-1.5"><GammaBlock gamma={r.prep.gamma} gammaUrl={r.prep.gammaUrl} scriptReady /></div></div>}
           </div>
         </details>
       )}
@@ -289,7 +289,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
       {detail && !f.video.youtube && (f.video.finished || detail.youtube.title || detail.youtube.description ? <YouTubeEdit id={r.id} d={detail} onDone={savedInPlace} /> : <YouTubeCopy d={detail} />)}
 
       {/* 3c. 2026-11-28: the final review (full video + final clips) and the Gamma box / resource */}
-      {detail && <FinalReview id={r.id} d={detail} reload={() => { loadDetail(); onChanged(); }} />}
+      {detail && <FinalReview id={r.id} d={detail} posted={r.posted} reload={() => { loadDetail(); onChanged(); }} />}
       {detail && (main || detail.gamma?.outline || detail.gamma?.url) && <GammaBox key={detail.gamma?.url ?? ''} id={r.id} d={detail} reload={loadDetail} />}
 
       {/* 4. Every step of this video, in order, each with its HQ button */}
