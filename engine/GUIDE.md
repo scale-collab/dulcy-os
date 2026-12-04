@@ -2782,3 +2782,8 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - 2026-12-04: **No more double MillionVerifier uploads.** A file sitting at 99% while MillionVerifier re-checks a few emails is slow, not stuck: it now gets 120 min (not 30) before the engine stops it. A stopped file that MillionVerifier keeps finishing is waited on (up to 90 min) instead of uploaded again. And if a first file finishes after its re-upload went up, the first file's results are used and the re-upload is not waited on.
 - 2026-12-04: Portal "Your lead list" rows no longer go blank on lookalike lists. Target Titles reads one-sentence "Keep: … Cut: …" text (only the Keep names); Target Industries falls back to the list's search phrases when it has no industry filter; Company Size reads DiscoLike's employee range or says "No size limit"; Geographic Targeting shows a state filter, e.g. "United States (FL, GA only)".
 - 2026-12-04: Portal "Your lead list": Target Industries (blue), Geographic Targeting (grey), Company Size (green) and Target Titles (purple) show as bubbles, like the old Softr review.
+
+### Lead sheets open to anyone with the link (2026-12-04)
+- Every new engine sheet is shared "anyone with the link can comment" right after it is made. If Google refuses, the sheet is still made and the log says why.
+- One-time fix for older sheets: `docker compose exec engine node dist/src/cli.js sheets-share-commenter` (all engine sheets) or add sheet IDs to do only those.
+- Needs once: in Google Workspace Admin → Security → API controls → Domain-wide delegation, add `https://www.googleapis.com/auth/drive` to the engine's service account client. Without it, sharing fails but sheets keep working.

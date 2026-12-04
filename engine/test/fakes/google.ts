@@ -12,6 +12,8 @@ export interface FakeGoogle {
   tokenCalls: number;
   lastSub?: string;
   lastScope?: string;
+  /** Scope of the separate Drive (sharing) sign-in. */
+  lastDriveScope?: string;
   /** Written by the engine: sheet ID → tab → rows (row index 0 = sheet row 1). */
   written: Record<string, Record<string, string[][]>>;
   writes: number;
@@ -19,6 +21,9 @@ export interface FakeGoogle {
   /** Grid size per sheet+tab, like real Google (new tabs: 1,000 rows x 26 columns). */
   grid: Record<string, { rows: number; cols: number }>;
   creates: number;
+  /** Drive shares made: file ID + permission body. Set refuseShare to answer 403. */
+  shares: Array<{ id: string; body: any }>;
+  refuseShare?: boolean;
   close(): void;
 }
 
@@ -30,7 +35,7 @@ function colIndex(letters: string): number {
 
 export async function startFakeGoogle(): Promise<FakeGoogle> {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const state: FakeGoogle = { url: '', keyFile: '', tabs: {}, tokenCalls: 0, written: {}, writes: 0, maxWriteBytes: 0, grid: {}, creates: 0, close: () => undefined };
+  const state: FakeGoogle = { url: '', keyFile: '', tabs: {}, tokenCalls: 0, written: {}, writes: 0, maxWriteBytes: 0, grid: {}, creates: 0, shares: [], close: () => undefined };
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const chunks: Buffer[] = [];
@@ -43,13 +48,20 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       const ok = createVerify('RSA-SHA256').update(`${h}.${c}`).verify(publicKey, Buffer.from(sig ?? '', 'base64url'));
       if (!ok) { res.writeHead(400); return res.end('{"error":"invalid_grant"}'); }
       const claims = JSON.parse(Buffer.from(c, 'base64url').toString());
-      state.lastSub = claims.sub; state.lastScope = claims.scope;
+      state.lastSub = claims.sub;
+      if (/\/auth\/drive$/.test(claims.scope)) state.lastDriveScope = claims.scope; else state.lastScope = claims.scope;
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ access_token: 'tok', expires_in: 3600 }));
     }
     if (req.headers.authorization !== 'Bearer tok') { res.writeHead(401); return res.end('{}'); }
     const tabRange = (r: string) => { const m = r.match(/^'(.+)'!(.+)$/); return m ? { tab: m[1].replace(/''/g, "'"), range: m[2] } : null; };
     const json = (code: number, b: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
+    const perm = u.pathname.match(/^\/drive\/v3\/files\/([^/]+)\/permissions$/);
+    if (perm && req.method === 'POST') {
+      if (state.refuseShare) return json(403, { error: { code: 403, message: 'Sharing outside the domain is not allowed' } });
+      state.shares.push({ id: decodeURIComponent(perm[1]), body: JSON.parse(body) });
+      return json(200, { id: 'anyoneWithLink', type: 'anyone', role: 'commenter' });
+    }
     if (u.pathname === '/v4/spreadsheets' && req.method === 'POST') {
       const b = JSON.parse(body); state.creates++;
       const id = `sheet-${state.creates}`;

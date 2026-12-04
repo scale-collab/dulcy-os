@@ -160,6 +160,19 @@ async function main() {
       const how = r.via === 'smtp' ? `SMTP ${cfg.smtpHost}:${cfg.smtpPort} as ${cfg.smtpUser}` : r.via === 'close' ? `Close (lead ${cfg.portalCodeLeadId})` : 'nothing';
       if (r.ok) console.log(`OK: test email sent to ${args[0]} via ${how}, from ${r.from}. Check the inbox (and spam).${r.via === 'close' ? ' Close only accepted it: check in Close that it shows sent, not error.' : ''}`);
       else { console.log(`FAILED via ${how}, from ${r.from}: ${r.error}`); process.exitCode = 1; }
+    } else if (cmd === 'sheets-share-commenter') {
+      // Alex 2026-12-04: every engine sheet is "anyone with the link can comment". New sheets get it on
+      // create; this sets it on the ones made before (all of lead_list_sheets, or the IDs given).
+      const { createSheetsClient } = await import('./providers/google.js');
+      const sheets = createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl });
+      const given = args.filter((a) => !a.startsWith('--'));
+      const ids = given.length ? given : (await db.query(`SELECT DISTINCT sheet_id FROM lead_list_sheets ORDER BY sheet_id`)).rows.map((r) => String(r.sheet_id));
+      let ok = 0; const failed: string[] = [];
+      for (const id of ids) {
+        try { await sheets.shareCommenter!(id); ok++; } catch (e) { failed.push(`${id}: ${(e as Error).message}`); }
+      }
+      console.log(`Shared as commenter: ${ok} of ${ids.length} sheets.`);
+      if (failed.length) { console.log(`Failed ${failed.length}:\n${failed.slice(0, 20).join('\n')}`); process.exitCode = 1; }
     } else if (cmd === 'merge-agent-threads') {
       // One conversation per agent (Alex 2026-12-01): the old per-item agent chats moved into each agent's main chat.
       const { mergeAgentThreads, mergeReport } = await import('./hq/agentThreadsMerge.js');
