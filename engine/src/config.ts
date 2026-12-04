@@ -58,7 +58,7 @@ export function slackSwitch(own: string | undefined, off: string | undefined, gr
   return !slackOffGroups(off).includes(group);
 }
 
-export const INSTANT_KEYS = ['atlas.onboard_prepare', 'inbox.reconcile', 'sean.draft', 'bounce.check', 'riley.collect', 'cole.review', 'sales.won_sync', 'sienna.prep', 'campaign.pipeline', 'atlas.tasks', 'ledger.check', 'account.health', 'airtable.bridge', 'decisions.loop'] as const;
+export const INSTANT_KEYS = ['atlas.onboard_prepare', 'inbox.reconcile', 'sean.draft', 'bounce.check', 'riley.collect', 'cole.review', 'sales.won_sync', 'campaign.pipeline', 'atlas.tasks', 'ledger.check', 'account.health', 'airtable.bridge', 'decisions.loop'] as const;
 export const backupEnvName = (key: string) => `${key.replace(/[._]/g, '_').toUpperCase()}_BACKUP_EVERY_MIN`;
 
 export interface Config {

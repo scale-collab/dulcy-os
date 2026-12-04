@@ -30,7 +30,7 @@ export const INSTANT_JOBS: InstantJob[] = [
   { key: 'riley.collect', recordId: 'riley-collect', sources: ['n8n', 'make'], legacyEveryMin: (c) => c.rileyEveryMin, event: 'an engine job failing (inside the engine), the n8n Error Workflow, a Make error' },
   { key: 'cole.review', recordId: 'cole-review', sources: ['fathom'], legacyEveryMin: (c) => c.coleEveryMin, event: 'Fathom "New meeting content ready"' },
   { key: 'sales.won_sync', recordId: 'sales-won_sync', sources: ['close'], legacyEveryMin: (c) => c.wonSyncEveryMin, event: 'Close opportunity created or changed' },
-  { key: 'sienna.prep', recordId: 'sienna-prep', sources: ['airtable'], legacyEveryMin: () => 30, event: 'an idea approved (HQ: instant always; Airtable Content Center: the automation)' },
+  // sienna.prep is not here (Alex 2026-12-04): scripts are on demand only. HQ's "Generate script" queues it for one video; no event or timer does.
   { key: 'campaign.pipeline', recordId: 'campaign-pipeline', sources: ['airtable', 'emailbison'], legacyEveryMin: (c) => c.campaignPipelineEveryMin, event: 'a plan, list or campaign step finishing in the engine, an approval, a campaign status or portal answer changing (Airtable)' },
   { key: 'atlas.tasks', recordId: 'atlas-tasks', sources: ['airtable', 'emailbison'], legacyEveryMin: () => 30, event: 'new campaign numbers (after each bounce check) or a campaign change in Airtable' },
   { key: 'ledger.check', recordId: 'ledger-check', sources: ['slack'], legacyEveryMin: (c) => c.ledgerCheckEveryMin, event: 'a purchase question posted in the Ledger check channel (Slack Events)' },

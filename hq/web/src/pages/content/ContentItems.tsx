@@ -187,7 +187,19 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
   useEffect(() => loadDetail(), [loadDetail]);
   const distRef = useRef<HTMLDivElement>(null);
   const openDistribution = () => distRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const finished = (msg: string) => { setDone(msg); loadDetail(); };
+  // Generate / Regenerate script (2026-12-04): Sienna writes it in about a minute; re-read every 5 s until it shows
+  // (the script step stops saying "writing"), for at most 3 minutes after the press.
+  const [watchUntil, setWatchUntil] = useState(0);
+  const writing = /^Sienna is writing/.test(r.steps.find((s) => s.key === 'script')?.text ?? '');
+  useEffect(() => {
+    if (!writing && Date.now() > watchUntil) return;
+    const t = setTimeout(() => { onChanged(); loadDetail(); }, 5000);
+    return () => clearTimeout(t);
+  }, [r, writing, watchUntil, onChanged, loadDetail]);
+  const finished = (msg: string) => {
+    setDone(msg); loadDetail();
+    if (/(writing|rewriting) the script now/.test(msg)) { setWatchUntil(Date.now() + 180_000); onChanged(); }
+  };
   // Parity: "Content for", the dates and the YouTube boxes save in place, then the list re-reads.
   const [saved, setSaved] = useState('');
   const savedInPlace = (msg: string) => { setSaved(msg); loadDetail(); onChanged(); };
@@ -285,7 +297,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
         <Head title="All steps" icon="list" sub={`${nDone} of ${r.steps.length} done. Each step says where it happens; the buttons work right here.`} />
         <Card className="overflow-hidden p-0">
           <ol className="divide-y divide-line">
-            {r.steps.map((s, i) => <StepRow key={s.key} s={s} n={i + 1} buttons={s.state !== 'done' && s.buttons.length > 0 && !done ? <div className="mt-2 flex flex-wrap items-center gap-2">{s.buttons.map((b, k) => act(b, k, false))}</div> : null} />)}
+            {r.steps.map((s, i) => <StepRow key={s.key} s={s} n={i + 1} buttons={(s.state !== 'done' || s.buttons.some((b) => b.run === 'unskipScript')) && s.buttons.length > 0 && !done ? <div className="mt-2 flex flex-wrap items-center gap-2">{s.buttons.map((b, k) => act(b, k, false))}</div> : null} />)}
           </ol>
         </Card>
       </section>

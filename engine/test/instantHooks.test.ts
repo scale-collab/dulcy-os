@@ -11,7 +11,7 @@ import { createServer } from '../src/http.js';
 import { verifyClose, verifyShared, verifySlack, verifyStandardWebhook, routeEvent } from '../src/instant/hooks.js';
 import { trigger } from '../src/instant/trigger.js';
 import { afterJob } from '../src/instant/afterJob.js';
-import { hqInstant } from '../src/instant/hq.js';
+import { hqInstant, scriptJob } from '../src/instant/hq.js';
 import { kick, registerLoop, unregisterLoop } from '../src/instant/kick.js';
 import { isInstant, sweepEveryMin } from '../src/instant/jobs.js';
 import { agentsTick, seanTick, scheduleTick, accountHealthTick } from '../src/scheduler.js';
@@ -195,7 +195,7 @@ test('n8n / Make: reply → Echo, placement results → account health, errors �
   assert.deepEqual(found.map((f) => [f.source, f.where]), [['Make', 'Bison sync']], 'Make errors go to System Issues; n8n ones are read from n8n when its API is connected');
 });
 
-test('Airtable: buttons kick the bridge, decisions kick the loop, idea → Sienna, campaign change → pipeline + Atlas tasks, reply → Echo', { skip }, async () => {
+test('Airtable: buttons kick the bridge, decisions kick the loop, idea → nothing (scripts on demand), campaign change → pipeline + Atlas tasks, reply → Echo', { skip }, async () => {
   const ran: string[] = [];
   registerLoop('airtable.bridge', async () => { ran.push('bridge'); });
   registerLoop('decisions.loop', async () => { ran.push('decisions'); });
@@ -209,7 +209,7 @@ test('Airtable: buttons kick the bridge, decisions kick the loop, idea → Sienn
   await shared('airtable', { event: 'idea_approved' });
   await shared('airtable', { event: 'campaign_changed' });
   await shared('airtable', { event: 'reply' });
-  assert.deepEqual((await jobs()).map((j) => j.kind), ['sienna.prep', 'campaign.pipeline', 'atlas.tasks', 'sean.draft', 'sean.followup']);
+  assert.deepEqual((await jobs()).map((j) => j.kind), ['campaign.pipeline', 'atlas.tasks', 'sean.draft', 'sean.followup'], 'an approval writes no script (Alex 2026-12-04)');
 });
 
 test('Slack: URL check answered; an approver ✅ kicks the Decisions loop; a question in the check channel → Ledger; retries start nothing twice', { skip }, async () => {
@@ -276,12 +276,14 @@ test('afterJob: a failed job → Riley at once (never for Riley itself); a send 
   assert.deepEqual((await jobs()).slice(-2).map((j) => [j.kind, j.record_id]), [['atlas.plan', 'atlas-plan-1'], ['scribe.copy', 'scribe-copy-2']]);
 });
 
-test('HQ: an idea approved starts Sienna now; decisions and center buttons kick their loops', { skip }, async () => {
+test('HQ: an idea approved starts nothing (scripts on demand); Generate script queues that video now; decisions and center buttons kick their loops', { skip }, async () => {
   const ran: string[] = [];
   registerLoop('decisions.loop', async () => { ran.push('decisions'); });
   registerLoop('airtable.bridge', async () => { ran.push('bridge'); });
   try {
-    assert.deepEqual(await hqInstant(db, cfg, 'idea'), ['sienna.prep:queued']);
+    assert.deepEqual(await hqInstant(db, cfg, 'idea'), [], 'Alex 2026-12-04: no script on approval');
+    assert.equal(await scriptJob(db, cfg, 'recVIDEO000000001'), 'queued');
+    assert.deepEqual((await db.query(`SELECT record_id FROM jobs WHERE kind='sienna.prep'`)).rows, [{ record_id: 'recVIDEO000000001' }]);
     await hqInstant(db, cfg, 'decision');
     await hqInstant(db, cfg, 'campaign');
     await new Promise((r) => setTimeout(r, 50));
@@ -333,7 +335,7 @@ test('backup sweep: old timer until the webhook has a secret, then every hour (e
   // The other sweeps: one per hour, then nothing until the next slot.
   const quiet = { ...cfg, atlasOn: false, siennaOn: true, hqSessionSecret: undefined } as Config;
   const n1 = await agentsTick(db, quiet, new Date(t0));
-  assert.ok(n1 >= 4, `campaign.pipeline, sales.won_sync, riley.collect, cole.review, sienna.prep: ${n1}`);
+  assert.ok(n1 >= 4, `campaign.pipeline, sales.won_sync, riley.collect, cole.review (no sienna.prep timer): ${n1}`);
   await db.query(`UPDATE jobs SET status='succeeded'`);
   assert.equal(await agentsTick(db, quiet, new Date(t0 + 30 * 60_000)), 0, 'no 30-minute or hourly runs any more');
   assert.equal(await accountHealthTick(db, cfg, t0), 1);

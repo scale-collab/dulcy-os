@@ -93,12 +93,12 @@ export async function callHook(cfg: HookCfg, key: HookKey, body: Record<string, 
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x));
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(s).filter(Boolean) : []);
-const READ = [CF.title, CF.channel, CF.script, CF.stage, CF.ideaDecision, CF.ytTitle, CF.description, CF.transcript, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId,
+const READ = [CF.title, CF.channel, CF.script, CF.scriptSkipped, CF.stage, CF.ideaDecision, CF.ytTitle, CF.description, CF.transcript, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId,
   XF.message, XF.action, XF.editingRoute, XF.thumbnailStatus, XF.finalThumbnailUrl, XF.youtubeUrl, XF.youtubeDescription, XF.shortProjectId, XF.shortSourceAssetId, XF.shortJobState,
   XF.clips, XF.distributionChannels, XF.distributionRecords, XF.distributionStatus, AF.requestedClipCount, AF.minimumClipScore, AF.youtubeChapters];
 
 export interface Rec {
-  id: string; title: string; channel: string; script: string; stage: string; decision: string; ytTitle: string; description: string; transcript: string;
+  id: string; title: string; channel: string; script: string; scriptSkipped: boolean; stage: string; decision: string; ytTitle: string; description: string; transcript: string;
   rawFolder: string; finalFolder: string; finalAsset: string; finalId: string; message: string; action: string; route: string; thumbStatus: string; thumbUrl: string;
   youtubeUrl: string; ytDescription: string; chapters: string; shortProjectId: string; shortSourceId: string; shortState: string; clipIds: string[];
   channels: string[]; distributionIds: string[]; distributionStatus: string; requestedClipCount: number | null; minimumClipScore: number | null;
@@ -107,7 +107,7 @@ export function recOf(r: AirtableRecord): Rec {
   const f = r.fields;
   const n = (x: unknown) => { const v = Number(s(x)); return s(x) !== '' && Number.isFinite(v) ? v : null; };
   return {
-    id: r.id, title: s(f[CF.title]) || 'Untitled', channel: s(f[CF.channel]), script: s(f[CF.script]), stage: s(f[CF.stage]), decision: s(f[CF.ideaDecision]),
+    id: r.id, title: s(f[CF.title]) || 'Untitled', channel: s(f[CF.channel]), script: s(f[CF.script]), scriptSkipped: f[CF.scriptSkipped] === true, stage: s(f[CF.stage]), decision: s(f[CF.ideaDecision]),
     ytTitle: s(f[CF.ytTitle]), description: s(f[CF.description]), transcript: s(f[CF.transcript]),
     rawFolder: s(f[XF.rawFolderUrl]), finalFolder: s(f[XF.finalFolderUrl]), finalAsset: s(f[XF.finalAssetUrl]), finalId: s(f[XF.finalAssetId]), message: s(f[XF.message]),
     action: s(f[XF.action]), route: s(f[XF.editingRoute]), thumbStatus: s(f[XF.thumbnailStatus]), thumbUrl: s(f[XF.finalThumbnailUrl]), youtubeUrl: s(f[XF.youtubeUrl]),
@@ -153,16 +153,18 @@ export async function channelMinClipScore(at: Pick<HqAirtable, 'list'>, channel:
 }
 
 // ---------- the video buttons ----------
-export const RUN_KEYS = ['setupFrame', 'syncFrame', 'routeOpus', 'routeDavinci', 'editFull', 'script', 'thumbnail', 'thumbnailRevise', 'thumbnailApprove',
+export const RUN_KEYS = ['setupFrame', 'syncFrame', 'routeOpus', 'routeDavinci', 'editFull', 'script', 'skipScript', 'unskipScript', 'thumbnail', 'thumbnailRevise', 'thumbnailApprove',
   'youtubeDetails', 'youtubeUrl', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry'] as const;
 export type RunKey = (typeof RUN_KEYS)[number];
 export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly string[]).includes(String(x));
 /** Content Automation Action values (the field's 4 choices). */
 const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.io', syncFrame: 'Sync Frame.io', editFull: 'Submit to OpusClip', shortClips: 'Submit to OpusClip', refreshClips: 'Refresh Opus Clips', posts: 'Generate Distribution Pack' };
 /** The Content Center's runAction buttons refuse while another automation runs (the action field is set). */
-const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'shortClips', 'refreshClips', 'posts', 'script', 'thumbnail', 'youtubeDetails']);
+// 'script' is not here (2026-12-04): it is the engine's job now, not a Content Automation Action.
+const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
 
-export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number }
+/** startScript: queue Sienna's script writer (engine sienna.prep) for one video now (instant/hq.ts scriptJob). */
+export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string> }
 export interface RunResult { status: number; error?: string; message?: string }
 type Change = { field: string; from: unknown; to: unknown };
 
@@ -245,10 +247,24 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       const res = await hook('distribution', { recordId: id, action: 'Generate Distribution Pack' });
       return res.ok ? { status: 200, message: 'Retry accepted, not completed. Check the drafts before approving. Do not retry while this run is working.' } : { status: 502, error: 'Retry outcome not confirmed. Check the existing run before trying again.' };
     }
+    // Scripts are on demand and instant (Alex 2026-12-04): Generate runs Sienna's writer for this video now
+    // (engine sienna.prep, record id = the video); Skip says this video needs none and it moves on; undo reopens it.
     case 'script': {
-      const res = await hook('script', { recordId: id, action: 'Generate Script' });
-      return res.ok ? { status: 200, message: 'Script generation started. The teleprompter draft shows here when it is ready.' } : { status: 502, error: `Script automation returned ${res.status}.` };
+      // A video with a script: the same button is "Regenerate script" (a fresh one over the old one).
+      if (!d.startScript) return { status: 503, error: 'The script writer is not connected on this server.' };
+      const started = await d.startScript(id, !!r.script);
+      if (started === 'unknown_kind') return { status: 503, error: 'The script writer is not set up on this server.' };
+      await log(d.db, d.by, 'run_script', id, r.title, [{ field: 'Sienna script', from: '', to: `queued (${started})` }]);
+      _resetContentCache();
+      return { status: 200, message: `Sienna is ${r.script ? 'rewriting' : 'writing'} the script now (about a minute). It shows here when it is ready.` };
     }
+    case 'skipScript':
+      if (r.script) return refuse('This video already has a script.');
+      if (r.scriptSkipped) return refuse('The script is already skipped for this video.');
+      return writeField({ [CF.scriptSkipped]: true }, [{ field: 'Script Skipped', from: false, to: true }], 'Skipped: no script for this video. It moves on to the next step.');
+    case 'unskipScript':
+      if (!r.scriptSkipped) return refuse('The script is not skipped for this video.');
+      return writeField({ [CF.scriptSkipped]: false }, [{ field: 'Script Skipped', from: true, to: false }], 'The script step is open again. Press Generate script when you want one.');
     case 'thumbnail': {
       if (r.youtubeUrl) return refuse('The video is already on YouTube; the thumbnail is final.');
       if (/generating/i.test(r.thumbStatus)) return refuse('A thumbnail is already being made.');

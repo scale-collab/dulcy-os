@@ -165,6 +165,7 @@ before(async () => {
           if (table === CONTENT && /Record This Week/.test(f)) list = list.filter(([, r]) => r[CF.recordThisWeek] && !r[CF.script]);
           if (table === CONTENT && /Idea Source Key/.test(f)) list = list.filter(([, r]) => String(r[CF.ideaKey] ?? '').startsWith('sienna:'));
           if (table === CONTENT && /YouTube Transcript/.test(f)) list = list.filter(([, r]) => r[CF.transcript]);
+          const one = f.match(/RECORD_ID\(\)='(rec[A-Za-z0-9]{14})'/); if (one) list = list.filter(([k]) => k === one[1]);
           return res.end(JSON.stringify({ records: list.map(([id, fields]) => ({ id, fields })) }));
         }
         const b = JSON.parse(raw || '{}');
@@ -190,9 +191,9 @@ function cfg(stage: string): Config {
     dryRun: false, liveStages: [stage], knowledgeDir: REPO, anthropicApiKey: 'sk-test', anthropicBaseUrl: `${base}/c`, slackBotToken: 'xoxb', slackBaseUrl: `${base}/s`, slackReportsOn: true,
     airtableApiKey: 'at', airtableBaseUrl: `${base}/a`, fathomApiKey: 'fk', fathomBaseUrl: `${base}/f` };
 }
-async function run(kind: string) {
+async function run(kind: string, recordId = kind.replace('.', '-'), input: Record<string, unknown> = {}) {
   const c = cfg(kind);
-  const q = await enqueue(db, { kind, recordId: kind.replace('.', '-'), input: {}, dryRun: false, maxAttempts: 2, deadlineMs: 60_000 });
+  const q = await enqueue(db, { kind, recordId, input, dryRun: false, maxAttempts: 2, deadlineMs: 60_000 });
   for (let i = 0; i < 10; i++) { await runOnce(db, c); const j = await getJob(db, q.job.id); if (['succeeded', 'failed', 'needs_review'].includes(j!.job.status)) return j!; }
   throw new Error('job did not settle');
 }
@@ -243,6 +244,29 @@ test('Sienna end to end: Monday research → ideas in Content Center (Review); T
   assert.equal(tables[CONTENT][id][CF.stage], 'Script');
   assert.match(String(tables[CONTENT][id][CF.notes]), /Check before recording\*\*\n- the 50% number/);
   assert.match(posts.at(-1)!.text, /Friday is ready/);
+  // Alex 2026-12-04: HQ's Generate script = sienna.prep with the video's record id: that one video only, Script Skipped
+  // cleared, no Slack post; a video that already has a script is left alone (no Claude call).
+  const other = 'recVIDEO000000001';
+  tables[CONTENT][other] = { [CF.title]: 'Skipped once', [CF.scriptSkipped]: true };
+  const untouched = Object.keys(tables[CONTENT]).filter((k) => k !== other && !tables[CONTENT][k][CF.script]);
+  claudeAnswers = [{ title_options: ['A'], hook_options: ['h'], script: 'One video.', thumbnail: 't', gamma_outline: '1.', description: 'd', facts_to_check: [] }];
+  const postsBefore = posts.length;
+  const one = await run('sienna.prep', other);
+  assert.equal(one.job.status, 'succeeded', one.job.error ?? '');
+  assert.equal(tables[CONTENT][other][CF.script], 'One video.');
+  assert.equal(tables[CONTENT][other][CF.scriptSkipped], false, 'Generate after Skip clears the skip');
+  assert.ok(untouched.every((k) => !tables[CONTENT][k][CF.script]), 'only the video pressed');
+  assert.equal(posts.length, postsBefore, 'no Slack post per press');
+  const again = await run('sienna.prep', id);
+  assert.equal(again.job.status, 'succeeded');
+  assert.equal(tables[CONTENT][id][CF.script], 'Line one.\nLine two.', 'an existing script is kept');
+  // Regenerate script (HQ, input.regenerate): a fresh script over the old one, the stage is left as it is.
+  tables[CONTENT][other][CF.stage] = 'Recorded';
+  claudeAnswers = [{ title_options: ['B'], hook_options: ['h'], script: 'Fresh take.', thumbnail: 't', gamma_outline: '1.', description: 'd', facts_to_check: [] }];
+  const re = await run('sienna.prep', other, { regenerate: true });
+  assert.equal(re.job.status, 'succeeded', re.job.error ?? '');
+  assert.equal(tables[CONTENT][other][CF.script], 'Fresh take.');
+  assert.equal(tables[CONTENT][other][CF.stage], 'Recorded', 'a regenerate does not move the video back');
 });
 
 test('Sienna writes scripts for ideas approved in the Content Center with a recording date soon (not only the old tick)', () => {
@@ -279,14 +303,13 @@ test('Agency Ignition (Discord): questions from the last 7 days, anonymous, bots
   assert.match(q[1], /\[link\]/);
 });
 
-test('Sienna prep runs every 30 minutes when Sienna is on (scripts right after approval)', { skip }, async () => {
+test('Sienna prep has no timer (Alex 2026-12-04: "it shouldnt be timed"): only HQ\'s Generate script starts it', { skip }, async () => {
   const cfg = { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv), siennaOn: true };
+  await db.query(`DELETE FROM jobs WHERE kind='sienna.prep'`);
   await agentsTick(db, cfg, new Date('2026-12-01T15:10:00Z'));
-  await agentsTick(db, cfg, new Date('2026-12-01T15:20:00Z'));
-  await db.query(`UPDATE jobs SET status='succeeded' WHERE kind='sienna.prep'`);
   await agentsTick(db, cfg, new Date('2026-12-01T15:40:00Z'));
   const r = await db.query(`SELECT request_id FROM jobs WHERE kind='sienna.prep' ORDER BY id`);
-  assert.equal(r.rows.length, 2, 'one job per half hour');
+  assert.equal(r.rows.length, 0, 'no sienna.prep job from the scheduler');
 });
 
 test('Agency Ignition: the bot reads every text channel it can see; a channel it cannot read is skipped', async () => {

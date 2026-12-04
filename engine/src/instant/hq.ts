@@ -1,6 +1,6 @@
 // HQ actions that make work ready start it now (Alex 2026-11-28), after HQ has answered the person:
 //   decision  (Decisions card, Inbox draft approve/edit/skip) → the Decisions loop starts the approved action / reply
-//   idea      (Content idea approved)                         → Sienna writes the script (sienna.prep)
+//   idea      (Content idea approved)                         → nothing (2026-12-04: scripts are on demand, see scriptJob)
 //   campaign  (a Campaign Center / Lead List Center button, a plan created / approved / rewritten)
 //             → the Airtable bridge picks the button up, the Decisions loop starts the approval's action,
 //               Atlas / Scribe start a plan or copy that is ready
@@ -24,7 +24,7 @@ export async function hqInstant(db: Db, cfg: Config, ev: HqEvent): Promise<strin
       void kick('airtable.bridge'); out.push('kick:airtable.bridge');
       const n = await planWork(db, cfg); if (n) out.push(`plan-work:${n}`);
     }
-    if (ev === 'idea' && cfg.siennaOn) out.push(`sienna.prep:${await trigger(db, cfg, { kind: 'sienna.prep', recordId: 'sienna-prep', reason: 'idea approved in HQ' })}`);
+    // 'idea' (an approval) starts nothing (Alex 2026-12-04): scripts are on demand, HQ's "Generate script" (scriptJob below).
     if (ev === 'review' && campaignsAreOn(cfg)) {
       out.push(`campaign.pipeline:${await trigger(db, cfg, { kind: 'campaign.pipeline', recordId: 'campaign-pipeline', reason: 'client answered in the portal' })}`);
     }
@@ -32,4 +32,12 @@ export async function hqInstant(db: Db, cfg: Config, ev: HqEvent): Promise<strin
     console.error(JSON.stringify({ level: 'error', message: 'hq instant trigger failed', ev, err: String(e) }));
   }
   return out;
+}
+
+/**
+ * HQ "Generate script" (Alex 2026-12-04: on demand and instant): queue Sienna's script writer for THIS video now.
+ * The worker wakes at once. Not gated on SIENNA=on: Alex pressed the button himself.
+ */
+export async function scriptJob(db: Db, cfg: Config, videoId: string, regenerate = false): Promise<string> {
+  return trigger(db, cfg, { kind: 'sienna.prep', recordId: videoId, input: regenerate ? { regenerate: true } : {}, reason: regenerate ? 'HQ Regenerate script' : 'HQ Generate script' });
 }
