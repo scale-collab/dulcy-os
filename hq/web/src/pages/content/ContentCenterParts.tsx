@@ -160,17 +160,24 @@ export function DatesEdit({ id, recording, publish, locked, onDone }: { id: stri
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => setV({ recording, publish }), [recording, publish]);
-  const save = async (kind: 'recording' | 'publish', date: string) => {
-    const before = v;
-    setV({ ...v, [kind]: date }); setBusy(true); setError('');
-    try { onDone((await post(id, 'dates', { kind, date })).message); } catch (e) { setV(before); setError((e as Error).message); } finally { setBusy(false); }
+  const saved = { recording, publish };
+  // Saved when the box is left (or Enter), never on each keystroke: typing a year went out as 0002, 0020, 0202… (2026-12-04).
+  const save = async (kind: 'recording' | 'publish', el: HTMLInputElement) => {
+    const date = el.value;
+    if (el.validity.badInput) { setV({ ...v, [kind]: saved[kind] }); setError('Type the full date (month, day and a 4-digit year).'); return; }
+    if (date === saved[kind]) return;
+    const y = Number(date.slice(0, 4));
+    if (date && (y < 2020 || y > 2100)) { setV({ ...v, [kind]: saved[kind] }); setError('Use a year between 2020 and 2100.'); return; }
+    setBusy(true); setError('');
+    try { onDone((await post(id, 'dates', { kind, date })).message); } catch (e) { setV({ ...v, [kind]: saved[kind] }); setError((e as Error).message); } finally { setBusy(false); }
   };
   return (
     <div>
       <div className="grid grid-cols-2 gap-3">
         {(['recording', 'publish'] as const).map((k) => (
           <label key={k} className="block text-xs text-muted">{k === 'recording' ? 'Recording date' : 'Publish date'}
-            <input type="date" disabled={locked || busy} value={v[k]} onChange={(e) => void save(k, e.target.value)} className={cx(field, 'mt-1 disabled:opacity-60')} /></label>
+            <input type="date" min="2020-01-01" max="2100-12-31" disabled={locked || busy} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })}
+              onBlur={(e) => void save(k, e.currentTarget)} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} className={cx(field, 'mt-1 disabled:opacity-60')} /></label>
         ))}
       </div>
       {locked && <p className="mt-1 text-xs text-muted">Approve the idea first: approving sets both dates.</p>}
@@ -218,24 +225,29 @@ export function YouTubeEdit({ id, d, onDone }: { id: string; d: ContentItemDetai
 }
 
 /** The trash button: deletes this one Airtable record after a second press. Files, clips, videos and posts are kept. */
-export function DeleteItem({ id, title }: { id: string; title: string }) {
+export function DeleteItem({ id, title, posted }: { id: string; title: string; posted: boolean }) {
   const [ask, setAsk] = useState(false);
+  const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
+  // A posted video's record is its history: no delete (the server refuses it too).
+  if (posted) return null;
   if (done) return <p role="status" className="text-sm text-good">{done} <button className="font-semibold underline" onClick={() => go('content/items')}>Back to Content</button></p>;
   if (!ask) return <Button tone="ghost" icon="x" onClick={() => setAsk(true)}>Delete this content record</Button>;
   const del = async () => {
     setBusy(true); setError('');
-    try { setDone((await post(id, 'delete', { confirm: true })).message); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { setDone((await post(id, 'delete', { confirmText: typed.trim() })).message); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   return (
     <div className="rounded-xl border border-bad-line bg-bad-soft p-3">
-      <p className="text-sm text-fg"><strong>{title}</strong> will be removed for good. Frame.io files, OpusClip projects, YouTube videos and published posts are not deleted.</p>
+      <p className="text-sm text-fg"><strong>{title}</strong> will be removed from the Content table for good. Frame.io files, OpusClip projects, YouTube videos and published posts are not deleted.</p>
+      <label className="mt-2 block text-sm font-medium text-fg">Type DELETE to confirm
+        <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" className={cx(field, 'mt-1')} /></label>
       {error && <p role="alert" className="mt-2 text-sm text-bad">{error}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button tone="danger" icon="x" disabled={busy} onClick={() => void del()}>{busy ? 'Deleting…' : 'Delete'}</Button>
-        <Button tone="ghost" disabled={busy} onClick={() => setAsk(false)}>Cancel</Button>
+        <Button tone="danger" icon="x" disabled={busy || typed.trim() !== 'DELETE'} onClick={() => void del()}>{busy ? 'Deleting…' : 'Delete'}</Button>
+        <Button tone="ghost" disabled={busy} onClick={() => { setAsk(false); setTyped(''); }}>Cancel</Button>
       </div>
     </div>
   );
@@ -243,13 +255,11 @@ export function DeleteItem({ id, title }: { id: string; title: string }) {
 
 /** The Content Center's suggestedDistributionTime (a starting time for a post's schedule box), as a datetime-local value. */
 export function suggestedTime(platform: string, index: number, publishDate: string, clipsPerWeek: number): string {
-  const now = new Date();
-  const parent = publishDate ? new Date(`${publishDate}T12:00:00`) : now;
-  const start = new Date(Math.max(now.getTime() + 86_400_000, parent.getTime() + 86_400_000));
+  // New York days and times (the server reads the box as New York time), never the device's zone.
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const base = publishDate && publishDate > today ? publishDate : today;
   const weekly = Math.max(1, Math.min(7, Math.round(clipsPerWeek) || 3));
-  start.setDate(start.getDate() + Math.floor(index / weekly) * 7 + Math.floor((index % weekly) * 7 / weekly));
-  const yt = /youtube/i.test(platform);
-  start.setHours(yt ? 13 : 11, yt ? 0 : 30, 0, 0);
-  const local = new Date(start.getTime() - start.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 16);
+  const offset = 1 + Math.floor(index / weekly) * 7 + Math.floor((index % weekly) * 7 / weekly);
+  const day = new Date(Date.parse(`${base}T12:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+  return `${day}T${/youtube/i.test(platform) ? '13:00' : '11:30'}`;
 }

@@ -82,7 +82,7 @@ export default function Content({ a, b, c }: { a?: string; b?: string; c?: strin
           {view === 'items' && (c === 'resource' && b ? <ContentResource id={b} /> : <ContentItems d={d} id={b} onChanged={() => load(true)} history={history} onHistory={setHistory} />)}
           {view === 'calendar' && <ContentCalendar d={d} />}
           {view === 'friday' && <FridayView d={d} channel={b} index={Number(c) || 1} />}
-          <p className="mt-8 text-xs text-muted">From the Content OS tables, read {timeAgo(d.readAt) || 'just now'}; kept for 1 minute. HQ never posts or deletes; it schedules a post only when you press Schedule.</p>
+          <p className="mt-8 text-xs text-muted">From the Content OS tables, read {timeAgo(d.readAt) || 'just now'}; kept for 1 minute. HQ never posts on its own: it schedules a post only when you press Schedule. A record is deleted only when you type DELETE, and never once the video is posted.</p>
         </div>
       )}
     </div>
@@ -250,6 +250,8 @@ function FridayView({ d, channel, index }: { d: ContentCenterView; channel?: str
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest('input,textarea,select')) return;
+      // The teleprompter (a modal) uses the arrows for speed: never change idea under it (stress test 2026-12-04).
+      if (e.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (e.key === 'ArrowRight' && i < items.length) to(i + 1);
       if (e.key === 'ArrowLeft' && i > 1) to(i - 1);
     };
@@ -408,21 +410,23 @@ function Teleprompter({ title, text, onClose }: { title: string; text: string; o
   const [size, setSize] = useState(40);
   useEffect(() => {
     if (!playing) return;
-    let raf = 0; let last = performance.now();
-    const tick = (t: number) => { const el = box.current; if (el) { el.scrollTop += ((t - last) / 1000) * speed * 12; if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) setPlaying(false); } last = t; raf = requestAnimationFrame(tick); };
+    let raf = 0; let last = performance.now(); let pos = box.current?.scrollTop ?? 0;
+    // Keep the position as a float: at slow speeds one frame moves under a pixel, and scrollTop rounds that away (it stalled).
+    const tick = (t: number) => { const el = box.current; if (el) { if (Math.abs(el.scrollTop - pos) > 2) pos = el.scrollTop; pos += ((t - last) / 1000) * speed * 12; el.scrollTop = pos; if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) setPlaying(false); } last = t; raf = requestAnimationFrame(tick); };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [playing, speed]);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if (['Escape', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.stopImmediatePropagation();
       if (e.key === 'Escape') onClose();
       else if (e.key === ' ') { e.preventDefault(); setPlaying((x) => !x); }
       else if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); setSpeed((x) => Math.min(10, x + 1)); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); setSpeed((x) => Math.max(1, x - 1)); }
     };
-    window.addEventListener('keydown', on);
+    window.addEventListener('keydown', on, true); // capture: runs before the Friday page's arrow keys
     const prev = document.body.style.overflow; document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', on); document.body.style.overflow = prev; };
+    return () => { window.removeEventListener('keydown', on, true); document.body.style.overflow = prev; };
   }, [onClose]);
   // On <body> (phone pass 2026-11-28): inside the page's fade-in it sat under the sticky header and the bottom bar.
   return createPortal(

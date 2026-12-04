@@ -178,13 +178,13 @@ export function nextIdeaDates(occupied: Array<{ recording: string; publish: stri
     }
     throw new Error('No Tuesday or Thursday publishing slot is available.');
   }
-  const first = new Date(today.getTime() + day);
-  first.setUTCDate(first.getUTCDate() + ((7 - first.getUTCDay()) % 7));
   const spacing = Math.max(1, Math.round(settings.minimumSpacingDays || 1));
   const weekly = Math.max(1, Math.min(7, Math.round(settings.videosPerWeek || 1)));
   const parse = (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(value + 'T12:00:00Z').getTime() : NaN);
-  const batchFriday = new Date(today);
-  batchFriday.setUTCDate(batchFriday.getUTCDate() - ((batchFriday.getUTCDay() + 6) % 7) + 4);
+  // Raw records on the coming Friday (today on a Friday). A Saturday or Sunday approval takes NEXT Friday, not
+  // the one just gone (stress test 2026-12-04); publishing starts the Sunday after that Friday, as on weekdays.
+  const batchFriday = new Date(today.getTime() + ((5 - today.getUTCDay() + 7) % 7) * day);
+  const first = new Date(batchFriday.getTime() + 2 * day);
   const recordingKey = batchFriday.toISOString().slice(0, 10);
   const publishing = occupied.map((x) => parse(x.publish)).filter(Number.isFinite);
   const available = (candidate: number, dates: number[]) => {
@@ -211,6 +211,8 @@ export interface Video {
   thumbnailStatus: string; thumbnailUrl: string; clipIds: string[]; message: string; error: string; action: string; editingRoute: string;
   opusStatus: string; shortProjectId: string; shortSourceAssetId: string; shortJobState: string;
   distributionStatus: string; distributionCount: number; distributionChannels: number; youtubeTitle: string; hasYoutubeDescription: boolean;
+  /** Where the posts go (Distribution Channels: Instagram, YouTube Shorts, Reddit, X / Twitter, LinkedIn, Blog, Newsletter). */
+  platforms: string[];
 }
 export function videoOf(r: AirtableRecord, scripted: Set<string>): Video {
   const f = r.fields;
@@ -227,7 +229,7 @@ export function videoOf(r: AirtableRecord, scripted: Set<string>): Video {
     thumbnailStatus: s(f[XF.thumbnailStatus]), thumbnailUrl: s(f[XF.finalThumbnailUrl]), clipIds: ids(f[XF.clips]), message: s(f[XF.message]), error: s(f[XF.error]),
     action: s(f[XF.action]), editingRoute: s(f[XF.editingRoute]), opusStatus: s(f[XF.opusStatus]),
     shortProjectId: s(f[XF.shortProjectId]), shortSourceAssetId: s(f[XF.shortSourceAssetId]), shortJobState: s(f[XF.shortJobState]),
-    distributionStatus: s(f[XF.distributionStatus]), distributionCount: ids(f[XF.distributionRecords]).length, distributionChannels: list(f[XF.distributionChannels]).length,
+    distributionStatus: s(f[XF.distributionStatus]), distributionCount: ids(f[XF.distributionRecords]).length, distributionChannels: list(f[XF.distributionChannels]).length, platforms: list(f[XF.distributionChannels]).map(String),
     youtubeTitle: s(f[CF.ytTitle]), hasYoutubeDescription: s(f[XF.youtubeDescription]) !== '',
   };
 }
@@ -509,7 +511,9 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
     [{ kind: 'decide', label: 'Approve or reject' }], 'Approved.');
 
   // 2. The script (Sienna, automatic: sienna.prep; the Content Center's "Generate script" runs the same job in n8n).
-  const pastWindow = !!v.recordingDate && v.recordingDate < addDays(today, -2);
+  // Same edge as Sienna's prepFormula: IS_AFTER(Recording Date, TODAY()-2) is strictly after, so a recording two
+  // days ago is already skipped (HQ used to say she would still write it).
+  const pastWindow = !!v.recordingDate && v.recordingDate <= addDays(today, -2);
   const scriptText = x.stuck ? 'Approved over a day ago and still no script: Sienna\'s automatic run did not write it. Press "Generate script" (the Content OS script flow) or ask her now.'
     : pastWindow ? `Sienna's automatic run skips it: the recording date (${slash(v.recordingDate)}) has passed. Press "Generate script", or ask her now.`
       : `Sienna writes it automatically by about ${etTime(nextPrepAt(x.now))} ET (she checks every 30 minutes for approved ideas with no script), with hooks, title options, a thumbnail idea${main ? ' and the Gamma outline' : ''}.`;
@@ -756,6 +760,7 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
     id: string; title: string; channel: string; key: string; stage: StageKey; cc: CcStage; thisWeek: boolean; awaiting: boolean; done: boolean; recordingDate: string; publishDate: string;
     /** Parity: rejected / duplicate / archived (only with history), older than the 60-day window (only with history). */
     archived: boolean; old: boolean;
+    platforms: string[];
     /** Round 4: when it was posted ('' = not posted, or posted with no date known) and where that date came from. */
     posted: boolean; postedDate: string; postedFrom: PostedFrom;
     status: string; productionStage: string; next: NextStep | null; flags: string[]; facts: ItemFacts;
@@ -765,10 +770,12 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
     steps: VideoStep[]; prep: (Prep & { script: string }) | null;
   }[] = [];
   let leftOut = 0;
+  const reviewParents = new Set(src.clips.filter((c) => c.status === 'Needs Review').map((c) => c.parentId));
   for (const v of src.videos) {
     const noChannelIdea = !v.channel && awaitingDecision(v);
     const st = v.channel || noChannelIdea || opts.history ? (stageOf(v, src.clips) ?? (opts.history ? 'idea' : null)) : null;
-    const isRecent = recent(v);
+    // A video with clips still to review stays reachable however old it is (finals in Needs you link to it).
+    const isRecent = recent(v) || reviewParents.has(v.id);
     if (!st || (!isRecent && !noChannelIdea && !opts.history)) { if (v.channel && !ideaIsArchived(v.decision)) leftOut++; continue; }
     const flags: string[] = [];
     if (v.stage === 'Blocked') flags.push('Blocked');
@@ -780,6 +787,8 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
     pipeRows.push({
       id: v.id, title: v.title, channel: v.channel, key: v.channel ? CHANNEL_KEY[v.channel as Channel] : '', stage: st, archived: ideaIsArchived(v.decision), old: !isRecent, cc: ccStageOf(v), thisWeek: inRange(v.recordingDate, week.start, week.end),
       awaiting: needsApproval(v), done: contentComplete(v), recordingDate: v.recordingDate, publishDate: v.publishDate,
+      // The Calendar's platform filter: every video is a YouTube video, plus where its posts go.
+      platforms: ['YouTube', ...v.platforms.filter((p) => p !== 'YouTube')],
       posted: postedWithProof(v), postedDate: posted.date, postedFrom: posted.from,
       status: v.status, productionStage: v.stage, next: st === 'posted' ? null : nextStep(v, src.clips), flags, facts: { ...itemFacts(v, src.clips), reason: s(h?.[CF.ideaReason]).slice(0, 800) }, running: v.action,
       steps: videoSteps(v, src.clips, { gamma: prep?.gamma ?? '', gammaUrl: prep?.gammaUrl ?? '', hasPrep: !!prep?.script, stuck: stuckIds.has(v.id), now, posted: posted.date }),

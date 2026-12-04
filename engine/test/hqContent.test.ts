@@ -39,7 +39,10 @@ test('content: nextIdeaDates — main = Tue/Thu publish, recorded on a Friday (A
   assert.deepEqual(nextIdeaDates([], s, thu, 'Alex Woung Raw'), { recording: '2026-11-27', publish: '2026-12-01' }, 'Raw: Friday of this Mon–Sun week');
   assert.deepEqual(nextIdeaDates([{ recording: '2026-11-27', publish: '2026-12-01' }], s, thu, 'Alex Woung Raw'), { recording: '2026-11-27', publish: '2026-12-02' }, 'spacing 1 day');
   assert.deepEqual(nextIdeaDates([{ recording: '2026-11-27', publish: '2026-12-01' }], { ...s, minimumSpacingDays: 2 }, thu, 'Alex Woung Raw').publish, '2026-12-03');
-  assert.equal(nextIdeaDates([], s, at12('2026-11-28'), 'Alex Woung Raw').recording, '2026-11-27', 'a Saturday approval keeps that week\'s Friday');
+  // A weekend approval records NEXT Friday, and publishes after it (stress test 2026-12-04: it took the Friday just gone).
+  assert.deepEqual(nextIdeaDates([], s, at12('2026-11-28'), 'Alex Woung Raw'), { recording: '2026-12-04', publish: '2026-12-08' }, 'Saturday');
+  assert.deepEqual(nextIdeaDates([], s, at12('2026-11-29'), 'Alex Woung Raw'), { recording: '2026-12-04', publish: '2026-12-08' }, 'Sunday');
+  assert.deepEqual(nextIdeaDates([], s, at12('2026-12-04'), 'Alex Woung Raw'), { recording: '2026-12-04', publish: '2026-12-08' }, 'a Friday approval records that day');
   const full = ['2026-12-01', '2026-12-02', '2026-12-03'].map((p) => ({ recording: '', publish: p }));
   assert.equal(nextIdeaDates(full, { ...s, videosPerWeek: 3 }, thu, 'Alex Woung Raw').publish, '2026-12-08', '3 a week in any 7 days');
 });
@@ -281,6 +284,18 @@ test('content (round 4): posted date = YouTube Published At, else Publish Date, 
   assert.equal(note.owner, 'Sienna');
 });
 
+test('content (stress test 12/4): a final clip of an old video stays reachable; rows carry their platforms', () => {
+  const now = at12('2026-12-04').getTime();
+  const old = { [CF.title]: 'Old parent', [CF.channel]: MAIN, [CF.ideaDecision]: 'Approved', [CF.stage]: 'Ready for Clips', [CF.recordingDate]: '2026-08-01', [XF.publishDate]: '2026-08-05', [XF.distributionChannels]: ['Instagram', 'LinkedIn'] };
+  const clips = [{ id: clipRec(1), fields: { [KL.name]: 'Clip', [KL.status]: 'Needs Review', [KL.parent]: [rec(1)], [KL.notes]: 'Sienna QA: passed 17/17 (fixed: none)' } }];
+  const out = buildContent(source([v(1, old, '2026-07-20T14:00:00.000Z'), v(2, { ...old, [CF.title]: 'Old, nothing to review' }, '2026-07-20T14:00:00.000Z')], clips), 'appTEST', now);
+  assert.equal(out.needs.finals.length, 1);
+  const row = out.pipeline.rows.find((r) => r.id === rec(1));
+  assert.ok(row, 'the final clip\'s video is in the list, so its link opens it (it fell back to the first item)');
+  assert.deepEqual((row as any).platforms, ['YouTube', 'Instagram', 'LinkedIn']);
+  assert.equal(out.pipeline.rows.some((r) => r.id === rec(2)), false, 'an old video with nothing to review is still left out');
+});
+
 test('content (round 4): each video\'s steps, the one Next step, and where each happens', () => {
   const now = at12('2026-11-26').getTime(); // 10:00 ET
   type Ctx = Parameters<typeof videoSteps>[2];
@@ -298,6 +313,9 @@ test('content (round 4): each video\'s steps, the one Next step, and where each 
   assert.match(sc.text, /by about 10:30 AM ET/);
   assert.match(steps({}, { stuck: true }).find((s) => s.key === 'script')!.text, /over a day ago/);
   assert.match(steps({ [CF.recordingDate]: '2026-11-20' }).find((s) => s.key === 'script')!.text, /skips it: the recording date \(11\/20\) has passed/);
+  // The same edge as Sienna's formula (IS_AFTER(Recording Date, TODAY()-2)): two days ago is skipped, yesterday is written.
+  assert.match(steps({ [CF.recordingDate]: '2026-11-24' }).find((s) => s.key === 'script')!.text, /skips it/);
+  assert.doesNotMatch(steps({ [CF.recordingDate]: '2026-11-25' }).find((s) => s.key === 'script')!.text, /skips it/);
   // Script ready: Open script; Gamma is "not automated yet" with Copy outline and Open Gamma, next to the folder step.
   const ready = steps({ [CF.script]: 'x' }, { hasPrep: true, gamma: '1. Slide' });
   assert.deepEqual(ready.find((s) => s.key === 'script')!.buttons.map((b) => b.kind), ['openScript']);

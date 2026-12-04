@@ -48,7 +48,8 @@ export default function ContentItems({ d, id, onChanged, history, onHistory }: {
     const on = () => setWide(m.matches);
     m.addEventListener?.('change', on); return () => m.removeEventListener?.('change', on);
   }, []);
-  const shown = picked ?? (wide ? visible[0] ?? null : null);
+  // A link to an item HQ did not load (older than 60 days) says so; it never opens a different item.
+  const shown = id ? picked : (wide ? visible[0] ?? null : null);
   // On a phone, opening an item starts at its top (the list may have been scrolled far down).
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => { if (id && !wide) top.current?.scrollIntoView({ block: 'start' }); }, [id, wide]);
@@ -109,10 +110,12 @@ export default function ContentItems({ d, id, onChanged, history, onHistory }: {
 
   return (
     <div className="md:grid md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] md:items-start md:gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-      <div className={cx(picked && 'hidden md:block')}>{list}</div>
-      <div ref={top} className={cx('min-w-0 scroll-mt-4', !picked && 'hidden md:block')}>
-        {picked && <div className="md:hidden"><BackLink label="All content" onClick={() => go('content/items')} /></div>}
-        {shown ? <Item key={shown.id} r={shown} d={d} onChanged={onChanged} /> : <Card><Empty icon="film" title="Choose a content item" /></Card>}
+      <div className={cx(id && 'hidden md:block')}>{list}</div>
+      <div ref={top} className={cx('min-w-0 scroll-mt-4', !id && 'hidden md:block')}>
+        {id && <div className="md:hidden"><BackLink label="All content" onClick={() => go('content/items')} /></div>}
+        {shown ? <Item key={shown.id} r={shown} d={d} onChanged={onChanged} />
+          : id ? <Card><Empty icon="film" title="This item is not loaded" sub={history ? 'It is not in the Content table any more.' : 'It is older than 60 days. Tick "Show older and rejected items" to load it.'} /></Card>
+          : <Card><Empty icon="film" title="Choose a content item" /></Card>}
       </div>
     </div>
   );
@@ -343,7 +346,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
         </dl>
         {f.sourceUrl && <p className="mt-3"><ExtLink href={f.sourceUrl}>Original post</ExtLink></p>}
         {f.reason && <div className="mt-3"><div className="text-xs text-muted">Why this idea qualified</div><p className="whitespace-pre-wrap break-words text-fg">{f.reason}</p></div>}
-        <div className="mt-4 border-t border-line pt-3"><DeleteItem id={r.id} title={r.title} /></div>
+        <div className="mt-4 border-t border-line pt-3"><DeleteItem id={r.id} title={r.title} posted={r.posted || r.stage === 'posted'} /></div>
       </details>
     </div>
   );

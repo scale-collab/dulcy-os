@@ -6,6 +6,8 @@
 // because its plan dates were never filled ("Outbound Funnel Math", posted 11/27). Dates use slashes.
 // From a tablet up it is a month grid; on a phone, a list of the days that have something on them.
 // Tap an item to open it in Content. Read only.
+// 2026-12-04: a platform filter (YouTube, YouTube Shorts, Instagram, X, LinkedIn, Reddit, TikTok…): every video is
+// on YouTube; the others come from the video's "where the posts go" choice (Distribution Channels).
 import { useMemo, useState } from 'react';
 import type { ContentCenterView, ContentItem } from '../../api';
 import { Card, cx, Empty, go, IconButton } from '../../ui';
@@ -15,6 +17,9 @@ type Kind = 'Record' | 'Publish' | 'Posted';
 type DateFilter = 'all' | 'recording' | 'publish';
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** The platform chips, in this order; YouTube always shows, the others only when a video uses them. */
+const PLATFORMS = ['YouTube', 'YouTube Shorts', 'Instagram', 'X / Twitter', 'LinkedIn', 'Reddit', 'TikTok', 'Blog', 'Newsletter'];
+const platformsOf = (r: ContentItem) => r.platforms?.length ? r.platforms : ['YouTube'];
 
 export default function ContentCalendar({ d }: { d: ContentCenterView }) {
   const [offset, setOffset] = useState(0);
@@ -23,7 +28,13 @@ export default function ContentCalendar({ d }: { d: ContentCenterView }) {
   const today = todayEt();
   const month = useMemo(() => { const t = new Date(`${today.slice(0, 7)}-01T12:00:00Z`); t.setUTCMonth(t.getUTCMonth() + offset); return t; }, [today, offset]);
   const monthKey = ymd(month).slice(0, 7);
-  const active = useMemo(() => d.pipeline.rows.filter((r) => !r.awaiting && !r.done && (!channel || r.key === channel)), [d, channel]);
+  const [platform, setPlatform] = useState('');
+  const inChannel = useMemo(() => d.pipeline.rows.filter((r) => !r.awaiting && !r.done && (!channel || r.key === channel)), [d, channel]);
+  const present = useMemo(() => {
+    const seen = new Set(inChannel.flatMap(platformsOf));
+    return [...PLATFORMS.filter((p) => p === 'YouTube' || seen.has(p)), ...[...seen].filter((p) => !PLATFORMS.includes(p)).sort()];
+  }, [inChannel]);
+  const active = useMemo(() => inChannel.filter((r) => !platform || platformsOf(r).includes(platform)), [inChannel, platform]);
   const events = useMemo(() => {
     const m = new Map<string, { r: ContentItem; kind: Kind }[]>();
     const add = (k: string, r: ContentItem, kind: Kind) => m.set(k, [...(m.get(k) ?? []), { r, kind }]);
@@ -65,6 +76,16 @@ export default function ContentCalendar({ d }: { d: ContentCenterView }) {
           <IconButton icon="arrowRight" label="Next month" onClick={() => setOffset(offset + 1)} className="border border-line bg-surface" />
         </div>
       </div>
+
+      <div role="group" aria-label="Platform" className="mt-3 flex flex-wrap gap-1.5">
+        {['', ...present].map((p) => (
+          <button key={p || 'all'} aria-pressed={platform === p} onClick={() => setPlatform(p)}
+            className={cx('min-h-10 rounded-full border px-3.5 text-sm font-semibold transition', platform === p ? 'border-ink bg-ink text-ink-fg' : 'border-line bg-surface text-fg-2 hover:text-fg')}>
+            {p === '' ? 'All platforms' : p === 'X / Twitter' ? 'X' : p}
+          </button>
+        ))}
+      </div>
+      {platform && platform !== 'YouTube' && <p className="mt-1 text-xs text-muted">Videos whose posts go to {platform} (chosen under "Where the posts go"), on the video's own dates.</p>}
 
       {/* Tablet and up: the month grid */}
       <div className="mt-4 hidden overflow-hidden rounded-2xl border border-line bg-line shadow-card md:grid md:grid-cols-7 md:gap-px">

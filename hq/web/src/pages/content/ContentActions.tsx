@@ -101,6 +101,11 @@ export function YouTubeCopy({ d }: { d: ContentItemDetail }) {
 }
 
 /* ---------- Distribution ---------- */
+/** An instant as a New York wall time for a datetime-local box ("2026-12-08T13:00"); the server reads it as New York time. */
+const etWall = (t: number) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+};
 const when = (iso: string) => {
   const t = Date.parse(iso); if (!Number.isFinite(t)) return '';
   const d = new Date(t);
@@ -164,7 +169,7 @@ function DraftCard({ id, x, platform, reload, suggested }: { id: string; x: Cont
   // The Content Center's suggested posting time is the starting value (its schedule box); Alex can change it.
   const [at, setAt] = useState(() => {
     const t = Date.parse(x.scheduledAt);
-    return Number.isFinite(t) ? new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : suggested;
+    return Number.isFinite(t) ? etWall(t) : suggested;
   });
   const [preview, setPreview] = useState(false);
   const newsletter = !!x.html;
@@ -172,7 +177,7 @@ function DraftCard({ id, x, platform, reload, suggested }: { id: string; x: Cont
   const act = async (what: 'approve' | 'changes' | 'schedule') => {
     setBusy(what); setError(''); setMsg('');
     try {
-      const r = await api<{ message: string }>(what === 'schedule' ? `/content/drafts/${x.id}/schedule` : `/content/drafts/${x.id}`, { body: what === 'schedule' ? { at: new Date(at).toISOString() } : { verdict: what } });
+      const r = await api<{ message: string }>(what === 'schedule' ? `/content/drafts/${x.id}/schedule` : `/content/drafts/${x.id}`, { body: what === 'schedule' ? { at } : { verdict: what } });
       setMsg(r.message); reload();
     } catch (e) { setError((e as Error).message); } finally { setBusy(''); }
   };
@@ -212,7 +217,7 @@ function DraftCard({ id, x, platform, reload, suggested }: { id: string; x: Cont
       )}
       {draft && x.approval === 'Approved' && x.canSchedule && (
         <div className="mt-3 rounded-xl bg-sunken p-3">
-          <label className="block text-sm font-medium text-fg">Schedule through OpusClip (optional)
+          <label className="block text-sm font-medium text-fg">Schedule through OpusClip (optional, New York time)
             <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className={cx(field, 'mt-1')} />
           </label>
           <p className="mt-1 text-xs text-muted">Only when you press Schedule. Or post it by hand and record it below.</p>
