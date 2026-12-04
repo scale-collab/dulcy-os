@@ -361,6 +361,11 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.equal(again.length, 2);
   assert.match(String(again[1][DF.issue]), /\nFinal leads: 2,400 \(2,000 direct · 400 generic\)/, 'a rewrite reads the list again: the card still shows the leads');
   await run('campaign.copy_approved', { planId: 1 });
+  // 10b. The round-1 "Request Changes" is still on the Campaign: not a new answer (2026-12-04, MJJ Repair Overflow was pulled back by it).
+  assert.equal(tables[CAMPAIGNS][campRec][CC.workflow], 'Client Review');
+  await run('campaign.pipeline');
+  assert.equal((await st()).state, 'client_review', 'old portal feedback does not start another rewrite');
+  assert.equal(Object.values(tables[DECISIONS]).filter((d) => d[DF.action] === 'Approve Campaign Copy').length, 2, 'no extra card');
 
   // 11. Client approves (or 48h auto-approve) → client_approved (build + launch is part 3).
   Object.assign(tables[CAMPAIGNS][campRec], { [CC.workflow]: 'Approved', [CC.approvalSource]: 'Auto-approved after 48 business hours' });

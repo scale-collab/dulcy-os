@@ -286,7 +286,7 @@ export async function continueFailedQa(db: Db, at: Pick<AirtableClient, 'get' | 
   await recordHandoff(db, { from: 'Atlas', to: 'Scout', title: `Run Automated QA again: campaign plan ${planId}`, detail: `Plan ${planId} was stuck on a failed QA (${lastJob.status === 'succeeded' ? `QA Status ${val(ll.fields[LL.qa]) || 'empty'}` : `QA job ${lastJob.status}`}). Pressed Run Automated QA on Lead List ${listRec}; the plan waits for it.`, jobKind: null, key: `plan:${planId}:qa-again:${Date.now()}` });
   return `back at "qa": ${pressed ? 'Run Automated QA was already pressed' : 'pressed Run Automated QA again'} on the Lead List (last QA: ${lastJob.status === 'succeeded' ? `QA Status ${val(ll.fields[LL.qa]) || 'empty'}` : `job ${lastJob.status}`})`;
 }
-interface PlanRowX extends PlanRow { decision2_rec: string | null; atlas_take?: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
+interface PlanRowX extends PlanRow { decision2_rec: string | null; portal_feedback_seen?: string | null; atlas_take?: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
 
 /**
  * "Direct only" in the campaign name, Alex's brief / notes or the targeting turns generic inboxes (info@, sales@) off on
@@ -928,7 +928,10 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       // Dulcy's own campaign (Alex 2026-11-29): no client review, even for a plan already waiting in it.
       if (reviewPath(r.ws_rec) === 'dulcy') { await skipClientReview(ctx, at, r); say(`${SKIP_NOTE} → spintax, inboxes, build`); continue; }
       const c = await at.get(CAMPAIGNS, r.campaign_rec, [CC.workflow, CC.clientFeedback, CC.selectChanges, CC.reviewFeedback, CC.additionalContext, CC.approvalSource]);
-      const wf = val(c?.fields[CC.workflow]); const fb = val(c?.fields[CC.clientFeedback]);
+      const wf = val(c?.fields[CC.workflow]);
+      // Feedback already on the Campaign when it was sent (an earlier round, e.g. Alex's own pull-back) is not an answer
+      // (2026-12-04: MJJ Repair Overflow was pulled back from the portal by its round-5 "Request Changes").
+      const fb = portalFeedbackSig(c?.fields ?? {}) === (r.portal_feedback_seen ?? null) ? '' : val(c?.fields[CC.clientFeedback]);
       if (wf === 'Approved' || /approve campaign/i.test(fb)) { await setState('client_approved'); say(`client approved (${val(c?.fields[CC.approvalSource]) || 'portal'})`); }
       else if (wf === 'Changes Requested' || /request changes/i.test(fb)) {
         const notes = [`Area: ${val(c?.fields[CC.selectChanges]) || 'Copy'}`, val(c?.fields[CC.reviewFeedback]), val(c?.fields[CC.additionalContext])].filter(Boolean).join('\n');
@@ -1909,6 +1912,10 @@ export const contactsApprovedStage: Stage = async (ctx) => {
   return { message: 'Contact sample approved; finding all contacts.' };
 };
 
+/** The portal feedback on a Campaign as one string: same string = no new answer from the client. Pure. */
+export function portalFeedbackSig(f: Record<string, unknown>): string {
+  return [CC.clientFeedback, CC.selectChanges, CC.reviewFeedback, CC.additionalContext].map((k) => val(f[k])).join('\u0001');
+}
 /** Weekday hours from `start` (the Campaign Center's own 48-hour client review clock). */
 export function addWeekdayHours(start: Date, hours: number): Date {
   const d = new Date(start); let left = hours;
@@ -1938,6 +1945,8 @@ export const copyApprovedStage: Stage = async (ctx) => {
     return { message: `Free campaign: Atlas drafted the email to ${draft.to.email || 'UNKNOWN prospect (who is it for? press Request changes on the card)'}; it waits for your ✅ (nothing sent).` };
   }
   if (ctx.dryRun) return { message: `Would send ${r.plan?.campaign_name} to the client portal (dry run)` };
+  const before = await at.get(CAMPAIGNS, r.campaign_rec, [CC.clientFeedback, CC.selectChanges, CC.reviewFeedback, CC.additionalContext]).catch(() => null);
+  await ctx.db.query(`UPDATE campaign_plans SET portal_feedback_seen=$2 WHERE id=$1`, [r.id, portalFeedbackSig(before?.fields ?? {})]);
   const now = new Date();
   await ctx.step('client-review', () => at.update(CAMPAIGNS, r.campaign_rec!, { [CC.workflow]: 'Client Review', [CC.submittedAt]: now.toISOString(), [CC.autoApproveAt]: addWeekdayHours(now, 48).toISOString(), [CC.approvalSource]: '' }));
   await ctx.db.query(`UPDATE campaign_plans SET state='client_review', updated_at=now() WHERE id=$1`, [r.id]);
