@@ -16,7 +16,7 @@ import { cachedRead, freshOrLast, prime, resetSlot, warmSlot } from './warm.js';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AirtableRecord } from '../providers/airtable.js';
-import { ACCOUNTS, DOMAINS, DM, EA, PASS_SCORE, PLACEMENT, PT, QUEUE, SQ } from '../stages/accountHealth.js';
+import { ACCOUNTS, DOMAINS, DM, EA, NOT_CANCELLED_DOMAIN, NOT_CANCELLED_INBOX, PASS_SCORE, PLACEMENT, PT, QUEUE, SQ } from '../stages/accountHealth.js';
 import { val } from '../agents/emailsFields.js';
 import { shortClient } from '../agents/ada.js';
 import { clientKey, groupWorkspaces } from './clients.js';
@@ -358,8 +358,8 @@ function readTests(at: HqAirtable): Promise<TestsPart> {
 export async function readDelivSource(at: HqAirtable, db: Db, tests?: Promise<TestsPart>, refresh = false): Promise<DelivSource> {
   const [ws, accounts, domains, t, queue, purchases, decisions, runs, cheap] = await Promise.all([
     at.list(WORKSPACES, `{Name}!=''`, ['Name', 'ID', 'Status', 'Client', 'Client Type'], 300, { byName: true }),
-    at.list(ACCOUNTS, `{Email Account}!=''`, ACCOUNT_FIELDS, 6000),
-    at.list(DOMAINS, `{Domain}!=''`, DOMAIN_FIELDS, 4000),
+    at.list(ACCOUNTS, `AND({Email Account}!='',${NOT_CANCELLED_INBOX})`, ACCOUNT_FIELDS, 6000),
+    at.list(DOMAINS, `AND({Domain}!='',${NOT_CANCELLED_DOMAIN})`, DOMAIN_FIELDS, 4000),
     tests ?? readTests(at),
     at.list(QUEUE, `AND({Status}!='Completed',{Status}!='Rejected')`, QUEUE_FIELDS, 500),
     at.list(PURCHASES, `AND({Status}!='Completed',{Status}!='Failed')`, PURCHASE_FIELDS, 300),
