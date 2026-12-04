@@ -15,6 +15,7 @@ import { EMAILS, EF } from './emailsFields.js';
 import { createDiscordClient, communityQuestions } from '../providers/discord.js';
 import { createAirtableClient, type AirtableClient } from '../providers/airtable.js';
 import { createClaude } from '../providers/claude.js';
+import { createFathomClient, type FathomMeeting } from '../providers/fathom.js';
 import { createSlackClient } from '../providers/slack.js';
 import { readKnowledge } from './knowledge.js';
 import { saveReport, slackReports } from '../hq/reports.js';
@@ -49,11 +50,12 @@ export const Ideas = z.object({
     angle: z.string().describe('The one point of view Alex takes, from his own experience running Dulcy'),
     hook: z.string().describe('First 10 seconds, spoken'),
     why_now: z.string().describe('Why people want this now, from the research'),
-    evidence: z.array(z.object({ url: z.string(), signal: z.string().describe('What shows demand: views, comments, upvotes, recency, repeated questions') })),
+    evidence: z.array(z.object({ url: z.string().describe('The creator video/post, Reddit thread, community post or official update URL; or "dulcy:prospect-reply" / "dulcy:sales-call" for a question from the Dulcy data given'), signal: z.string().describe('What shows demand: views, comments, upvotes, date, the question people asked') })),
+    examples: z.array(z.string()).default([]).describe('The real Dulcy examples this video shows, quoted from the Dulcy data given (anonymized). Empty only for a Raw talking-point idea'),
     pillar: z.enum(['cold outbound', 'agency operations', 'proof and experiments', 'founder lessons', 'AI and modern GTM']),
     type: z.enum(['Education', 'Value', 'Credibility']),
     score: z.number().int().describe('0-100: demand strength × fit with Dulcy × how well Alex can speak to it'),
-    channel: z.enum(['Alex Woung', 'Alex Woung Raw']).default('Alex Woung').describe('Alex Woung = main channel (polished, scripted). Alex Woung Raw = secondary channel (unpolished, one point, talking head)'),
+    channel: z.enum(['Alex Woung', 'Alex Woung Raw']).default('Alex Woung').describe('Alex Woung = main channel, everything about cold email. Alex Woung Raw = agency-owner and founder topics (niches, offers, upsells, sales calls, clients, systems, workdays, mindset); may touch cold email but is not about it'),
     source: z.string().default('').describe('Where the demand came from: Reddit, Agency Ignition, social comments, client/prospect questions, new update, forum, YouTube, LinkedIn, X'),
   })),
 });
@@ -68,7 +70,39 @@ export const Script = z.object({
 });
 
 const VOICE = `You are Sienna, content lead for Alex Woung (founder of Dulcy, a B2B growth agency: AI omnichannel outreach, cold email first).
-Alex's voice: plain, direct, first person, operator lessons from actually running campaigns. Short sentences. No hype, no "game-changer", no emojis, no AI-sounding filler ("In today's fast-paced world", "Let's dive in"). Never invent results, client names, numbers or stories; if a point needs proof Alex must supply it, write [ALEX: add real example] and list it in facts_to_check.`;
+Alex's voice: plain, direct, first person, operator lessons from actually running campaigns. Short sentences. No hype, no "game-changer", no emojis, no AI-sounding filler ("In today's fast-paced world", "Let's dive in"). Never invent results, client names, numbers or stories. Real examples come only from the Dulcy data given (anonymized: never a person's name, company, email or phone). Never write a placeholder such as "[ALEX: add real example]": a point with no real example in the data is left out, and a number Alex must confirm goes in facts_to_check as one plain question (Alex 2026-12-04: videos arrive ready to record).`;
+
+/**
+ * Who Alex's audience watches (Alex 2026-11-25 roster + 2026-12-04): their videos, posts and comment sections are
+ * the main idea source, with real Reddit threads, Agency Ignition, client and sales-call questions and official updates.
+ * Hormozi-type videos feed the Raw channel only. Handles marked UNKNOWN: search the name.
+ */
+export const CONTENT_CREATORS = [
+  'Nick Abraham / Leadbird (YouTube UC_qSyKExMf1DPr8CeMmaLxw, X @NickAbraham12)',
+  'Mitchell Keller (YouTube @MitchellKeller_, X @MitchellKeller_)',
+  'Eric Nowoslawski / Growth Engine X (handles UNKNOWN: search the name)',
+  'Daniel Fazio / Cold Email Wizard (YouTube @danielfazio, X @danielfazio)',
+  'Cold Email Chris / Christian Plascencia (YouTube @coldemailchris, X @coldemailchris)',
+  'Aaron Shepherd / GrowthFlare (X @AaronxShepherd)',
+  'Matt Lucero (handles UNKNOWN: search the name)',
+  'Helani Taylor (spelling as Alex said it; handles UNKNOWN: search the name with "cold email")',
+  'Leevi Erola (spelling as Alex said it; handles UNKNOWN)',
+  '"Lee Jen J" (as Alex said it; name UNKNOWN: search with "cold email")',
+];
+export const RAW_CREATORS = ['Alex Hormozi (agency/business owner lessons; Raw channel only)'];
+
+/** Evidence Sienna may cite (Alex 2026-12-04): creators' own posts, real community threads, official updates, Dulcy's own data. Vendor blogs and SEO articles are not demand. */
+const EVIDENCE_HOSTS = /(^|\.)(youtube\.com|youtu\.be|reddit\.com|redd\.it|linkedin\.com|x\.com|twitter\.com|instagram\.com|tiktok\.com|threads\.net|discord\.com|discord\.gg|skool\.com|support\.google\.com|blog\.google|workspace\.google\.com|developers\.google\.com|senders\.yahooinc\.com|techcommunity\.microsoft\.com|learn\.microsoft\.com|support\.microsoft\.com)$/i;
+export function evidenceOk(url: string): boolean {
+  if (/^dulcy:(prospect-reply|sales-call)$/.test(url.trim())) return true;
+  try { const u = new URL(url); return /^https?:$/.test(u.protocol) && EVIDENCE_HOSTS.test(u.hostname); } catch { return false; }
+}
+
+/** An idea's "why" with its real examples and sources, as HQ reads it back (content.ts ideaParts of ideaReason). */
+export function ideaReasonText(why: string, examples: string[], evidence: { url: string; signal: string }[]): string {
+  return [why.trim(), examples.length ? `Real Dulcy examples:\n${examples.map((e) => `- ${e.replace(/\s+/g, ' ').trim()}`).join('\n')}` : '',
+    `Evidence:\n${evidence.map((e) => `- ${e.url}: ${e.signal.replace(/\s+/g, ' ').trim()}`).join('\n')}`].filter(Boolean).join('\n\n');
+}
 
 /** Sienna's instructions with Alex's voice profile (Talk like Alex, 2026-11-30): scripts and posts in his speech pattern. */
 export const siennaSystem = (dir: string) => `${VOICE}\n\n${alexVoice(dir)}`;
@@ -81,13 +115,76 @@ function knowledge(dir: string): string {
 /** Ideas per channel: the videos it needs that week plus a handful more to choose from. */
 export const ideaQuota = (perWeek: number) => perWeek + Math.max(2, Math.ceil(perWeek / 2));
 
-/** Real questions Dulcy's prospects asked in the last 30 days (anonymous), a content source. */
-async function prospectQuestions(at: Pick<AirtableClient, 'list'>): Promise<string> {
+/** A prospect's reply with no name, company, email, phone, link or signature (content examples are shown on screen). */
+export function anonymizeReply(text: string, name = '', company = ''): string {
+  let t = String(text ?? '').split(/\n\s*(?:On .{0,120}wrote:|-{2,}|_{3,}|From:|Sent from)/i)[0];
+  t = t.split(/\n\s*(?:thanks|thank you|best|regards|cheers|sincerely)\b[^\n]{0,30}\n/i)[0];
+  for (const w of [name, ...name.split(/\s+/), company].map((x) => x.trim()).filter((x) => x.length > 2)) t = t.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), w === company ? '[company]' : '[name]');
+  return t.replace(/\S+@\S+/g, '[email]').replace(/https?:\/\/\S+|www\.\S+/gi, '[link]').replace(/\+?\d[\d\s().-]{7,}\d/g, '[phone]').replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+/**
+ * Dulcy's own data for ideas and scripts (Alex 2026-12-04: real examples, like the "Yes, Send It" video's real replies):
+ * prospect replies in the last 60 days by intent (anonymized), and the questions among them.
+ */
+export async function dulcyReplies(at: Pick<AirtableClient, 'list'>): Promise<{ questions: string; examples: string }> {
   try {
-    const rows = await at.list(EMAILS, `AND(IS_AFTER({Latest Reply Time},DATEADD(NOW(),-30,'days')),OR({Dulcy Reply Agent Intent}='Info Request',{Dulcy Reply Agent Intent}='Cost Objection',{Dulcy Reply Agent Intent}='Process Objection',{Lead Status}='Info Request',{Lead Status}='Information Request'))`,
-      [EF.latestReply], 40, { sortField: 'Latest Reply Time', sortDesc: true });
-    return rows.map((r) => String(r.fields[EF.latestReply] ?? '').replace(/\S+@\S+/g, '[email]').replace(/\s+/g, ' ').trim().slice(0, 300)).filter((t) => t.includes('?')).slice(0, 25).map((t) => `- ${t}`).join('\n');
-  } catch { return ''; }
+    const rows = await at.list(EMAILS, `AND(IS_AFTER({Latest Reply Time},DATEADD(NOW(),-60,'days')),OR(${['Interested', 'Meeting Request', 'Info Request', 'Cost Objection', 'Process Objection', 'Not Interested', 'Referred', 'Check Back Later'].map((i) => `{Dulcy Reply Agent Intent}='${i}'`).join(',')},{Lead Status}='Interested',{Lead Status}='Info Request',{Lead Status}='Information Request'))`,
+      [EF.latestReply, EF.intent, EF.leadStatus, EF.leadName, EF.company], 120, { sortField: 'Latest Reply Time', sortDesc: true });
+    const seen = new Set<string>(); const byIntent: Record<string, string[]> = {}; const questions: string[] = [];
+    for (const r of rows) {
+      const t = anonymizeReply(v(r.fields[EF.latestReply]), v(r.fields[EF.leadName]), v(r.fields[EF.company]));
+      if (t.length < 8 || seen.has(t.toLowerCase())) continue;
+      seen.add(t.toLowerCase());
+      const intent = v(r.fields[EF.intent]) || v(r.fields[EF.leadStatus]) || 'Other';
+      (byIntent[intent] ??= []).length < 8 && byIntent[intent].push(t);
+      if (t.includes('?') && questions.length < 25) questions.push(t);
+    }
+    return {
+      questions: questions.map((t) => `- ${t}`).join('\n'),
+      examples: Object.entries(byIntent).map(([i, l]) => `${i}:\n${l.map((t) => `- "${t}"`).join('\n')}`).join('\n\n'),
+    };
+  } catch { return { questions: '', examples: '' }; }
+}
+
+/** Questions prospects and clients asked on recorded calls (Fathom, last 30 days; speakers outside Dulcy, no names). */
+export function callQuestionsOf(meetings: FathomMeeting[]): string[] {
+  const out: string[] = []; const seen = new Set<string>();
+  for (const m of meetings) {
+    const outside = new Set(m.invitees.filter((i) => i.external).map((i) => i.email.toLowerCase()));
+    for (const l of m.transcript) {
+      const ext = l.email ? outside.has(l.email.toLowerCase()) : l.speaker !== m.recordedBy;
+      if (!ext || !l.text.includes('?')) continue;
+      const q = anonymizeReply(l.text, l.speaker);
+      if (q.length < 30 || seen.has(q.toLowerCase())) continue;
+      seen.add(q.toLowerCase()); out.push(q);
+    }
+  }
+  return out.slice(0, 30);
+}
+
+/** Sienna's research brief (Alex 2026-12-04): model ideas on the cold email creators his audience watches, not web articles. */
+export const researchSystem = () => `${VOICE}
+You research YouTube video demand for Alex's two channels. Find what his audience is watching and asking right now. Sources, in this order:
+1. The creators Alex's audience follows: their newest YouTube videos (title, views, date), their LinkedIn and X posts, and the questions in their comment sections. ${CONTENT_CREATORS.join('; ')}. For the Raw channel also: ${RAW_CREATORS.join('; ')}.
+2. Real Reddit threads with their upvotes and comment counts (r/coldemail, r/agency, r/Entrepreneur, r/EmailOutreach, r/sales, r/b2bmarketing).
+3. Agency Ignition (Alex's Discord) and Dulcy's own client, prospect and sales-call questions (given below).
+4. New updates in the space: Google, Microsoft and Yahoo sender rules, cold email tool and AI tool changes (official sources).
+Vendor blogs, listicles, SEO articles and AI-summary sites are NOT demand: never cite them. Every topic needs the URL of the creator post, thread or official update, with its signal.`;
+
+export function researchAsk(want: number, titles: string[], community: string, questions: string, calls: string[]): string {
+  return `Find ${want + 6} video topics from the last 60 days. Model them on what is working for those creators (example of the kind: "How I booked 59 sales calls in 8 days with cold email"), what people ask in their comments, and the questions below. Two kinds:
+- Main channel (Alex Woung): cold email only: deliverability, copy, lists and targeting, offers in cold email, reply handling, infrastructure and tools, campaign breakdowns and results.
+- Raw channel (Alex Woung Raw): agency owner and founder topics: niches, offers and pricing, upsells, sales calls, clients, systems and automation, how to run the week, mindset. It may touch cold email but is not about it.
+For each: the question people ask, the channel, where you saw it (URL + signal: views, comments, upvotes, date), the source type, and why it is rising now. Skip anything close to these existing titles:
+${titles.slice(0, 80).map((t) => `- ${t}`).join('\n')}${community ? `\n\nQuestions members asked in the last 30 days in Agency Ignition (Alex's own Discord community; anonymous; a strong source):\n${community}` : ''}${questions ? `\n\nQuestions Dulcy's own prospects asked in the last 60 days (no names; a strong source, keep them anonymous):\n${questions}` : ''}${calls.length ? `\n\nQuestions prospects and clients asked on Dulcy's recorded calls in the last 30 days (no names; a strong source):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`;
+}
+
+export function ideasAsk(quota: Record<string, number>): string {
+  return `Return ${Object.values(quota).reduce((a, b) => a + b, 0) + 4} ideas, best first, at least: ${Object.entries(quota).map(([c, n]) => `${n} for "${c}"`).join(', ')}.
+Alex Woung (main) = everything about cold email, a bigger scripted video. Alex Woung Raw = an agency-owner or founder point Alex talks through unpolished; not cold-email-centric.
+Evidence: only URLs from the research notes (never invent one) of a creator's video or post, a Reddit thread, a community post or an official update; or "dulcy:prospect-reply" / "dulcy:sales-call" for a question from the Dulcy data. Vendor blogs and articles do not count: an idea with no other evidence is left out.
+Ready to record (Alex 2026-12-04): a main-channel idea shows real Dulcy examples, quoted in "examples" from the Dulcy replies or call questions given (anonymized, like the "Yes, Send It" video's real replies). If the Dulcy data has no real example for a main-channel idea, pick another idea. Never write "[ALEX: ...]" or any placeholder in a title, angle or hook.`;
 }
 
 export const siennaIdeasStage: Stage = async (ctx) => {
@@ -103,7 +200,13 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   if (!channels.length) channels.push({ name: 'Alex Woung', perWeek: 2 });
   const quota = Object.fromEntries(channels.map((c) => [c.name, ideaQuota(c.perWeek || 1)]));
   const want = Number(ctx.job.input.count ?? Object.values(quota).reduce((a, b) => a + b, 0));
-  const questions = await prospectQuestions(at);
+  const dulcy = await dulcyReplies(at);
+  // Questions prospects and clients asked on recorded calls (Alex 2026-12-04: "if someone asks me an interesting question, that's a video").
+  let calls: string[] = [];
+  if (cfg.fathomApiKey && !ctx.dryRun) {
+    try { calls = callQuestionsOf(await createFathomClient({ apiKey: cfg.fathomApiKey, baseUrl: cfg.fathomBaseUrl }).meetings(new Date(now.getTime() - 30 * DAY).toISOString(), 2)); }
+    catch (e) { await ctx.log('Fathom calls not read', { err: String((e as Error).message) }, 'warn'); }
+  }
   // Agency Ignition (Alex's Discord): what members asked this week.
   let community = '';
   if (cfg.discordBotToken && !ctx.dryRun) {
@@ -122,28 +225,31 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const claude = createClaude({ tag: { agent: 'Sienna', job: 'content ideas' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const research = await ctx.paid({
     callKey: `sienna-research:${etYmd(now)}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.research(`${VOICE}\nYou research content demand. Sources, all of them (Reddit is only one): Reddit (r/coldemail, r/agency, r/Entrepreneur, r/EmailOutreach, r/ColdEmailsForLiving), the Agency Ignition community and its public posts, comments on YouTube/LinkedIn/X/Instagram posts by cold email and agency creators, online forums, "new updates" (Google/Microsoft sender rules, cold email and AI tool changes, platform news), Google "people also ask", and the real questions Dulcy's own prospects asked (given below).`,
-      `Find ${want + 4} video topics that B2B agency owners and B2B service-business founders are actively asking about in the last 60 days, around: cold email and deliverability, outbound with AI, booking more sales meetings, agency operations and growth, founder-led sales. For each: the question people ask, where you saw demand (URL + the signal: views, comments, upvotes, date), the source type, and why it is rising now. Skip anything close to these existing titles:\n${titles.slice(0, 80).map((t) => `- ${t}`).join('\n')}${community ? `\n\nQuestions members asked in the last 30 days in Agency Ignition (Alex's own Discord community; anonymous; a strong source):\n${community}` : ''}${questions ? `\n\nQuestions Dulcy's own prospects asked in the last 30 days (no names; a strong source, keep them anonymous):\n${questions}` : ''}`),
+    run: () => claude.research(researchSystem(), researchAsk(want, titles, community, dulcy.questions, calls), 15),
     dryRunResult: () => '',
   });
   const ideas = await ctx.paid({
     callKey: `sienna-ideas:${etYmd(now)}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], `Return exactly ${want} ideas, best first: ${Object.entries(quota).map(([c, n]) => `${n} for "${c}"`).join(', ')}. Main channel ideas are bigger, scripted topics; Raw channel ideas are one quick point Alex can talk through unpolished. Every idea needs at least one evidence URL taken from the research notes (never invent a URL); an idea from a prospect question may cite the research URL that shows the same demand.`, `Research notes:\n${research}`, 'high'),
+    run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(quota),
+      `Research notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high'),
     dryRunResult: () => ({ ideas: [] }),
   });
   const friday = nextFriday(now); const made: string[] = [];
   const existingKeys = new Set((await at.list(CONTENT, `LEFT({Idea Source Key},7)='sienna:'`, [CF.ideaKey], 500)).map((r) => v(r.fields[CF.ideaKey])));
   const taken: Record<string, number> = {};
-  for (const i of ideas.ideas) {
+  for (const raw of ideas.ideas) {
+    // Alex 2026-12-04: an idea counts only with real demand (creators, community threads, Dulcy's own data); vendor blogs are dropped.
+    const i = { ...raw, evidence: raw.evidence.filter((e) => evidenceOk(e.url)) };
+    if (!i.evidence.length) { await ctx.log('Idea dropped: no creator, community or Dulcy source', { title: i.title, urls: raw.evidence.map((e) => e.url) }); continue; }
     const ch = quota[i.channel] !== undefined ? i.channel : channels[0].name;
     if ((taken[ch] ?? 0) >= (quota[ch] ?? want) || made.length >= want) continue;
     const key = `sienna:${friday}:${slug(i.title)}`;
     if (existingKeys.has(key) || titles.some((t) => slug(t) === slug(i.title))) continue;
     await ctx.step(`idea:${key}`, async () => at.create(CONTENT, {
       [CF.title]: i.title, [CF.status]: 'Review', [CF.ideaDecision]: 'Needs Review', [CF.source]: 'Generated Idea', [CF.channel]: ch, [CF.platform]: ['YouTube'], ...(ch === 'Alex Woung' ? { [CF.style]: 'Long Form' } : {}), [CF.type]: i.type,
-      [CF.date]: friday, [CF.ideaScore]: Math.max(0, Math.min(100, Math.round(i.score))), [CF.ideaUrl]: i.evidence[0]?.url ?? '', [CF.ideaCommunity]: i.source ? `Sienna: ${i.source}` : 'Sienna web research', [CF.ideaKey]: key,
+      [CF.date]: friday, [CF.ideaScore]: Math.max(0, Math.min(100, Math.round(i.score))), [CF.ideaUrl]: i.evidence.find((e) => /^https?:/.test(e.url))?.url ?? '', [CF.ideaCommunity]: i.source ? `Sienna: ${i.source}` : 'Sienna web research', [CF.ideaKey]: key,
       [CF.description]: `**Angle:** ${i.angle}\n\n**Hook:** ${i.hook}\n\n**Pillar:** ${i.pillar}`,
-      [CF.ideaReason]: `${i.why_now}\n\nEvidence:\n${i.evidence.map((e) => `- ${e.url}: ${e.signal}`).join('\n')}`,
+      [CF.ideaReason]: ideaReasonText(i.why_now, i.examples, i.evidence),
     }));
     taken[ch] = (taken[ch] ?? 0) + 1;
     made.push(`${ch === 'Alex Woung Raw' ? '[Raw] ' : ''}${i.title} (${Math.round(i.score)})`);
@@ -209,13 +315,16 @@ export const siennaPrepStage: Stage = async (ctx) => {
   if (ctx.dryRun) return { message: `Would write ${picked.length} script(s) (dry run: Claude not called)`, titles: picked.map((r) => v(r.fields[CF.title])) };
   const claude = createClaude({ tag: { agent: 'Sienna', job: 'scripts' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const samples = await voiceSamples(at);
+  // Real examples for the script (Alex 2026-12-04): anonymized Dulcy replies, never "[ALEX: add example]".
+  const dulcy = await dulcyReplies(at);
   const done: string[] = [];
   for (const r of picked) {
     const f = r.fields;
     const s = await ctx.paid({
       // One press = one fresh script (the job id is in the key); a retry of the same job reuses its answer.
       callKey: one ? `sienna-script:${r.id}:${ctx.job.id}` : `sienna-script:${r.id}`, provider: 'anthropic', units: 1, scope: 'record',
-      run: () => claude.structured(Script, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir), samples ? `# How Alex actually talks (recent videos)\n${samples}` : ''],
+      run: () => claude.structured(Script, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir), samples ? `# How Alex actually talks (recent videos)\n${samples}` : '',
+        dulcy.examples ? `# Real Dulcy prospect replies, last 60 days (anonymized; the only source of real examples; show them on screen as [SCREEN] cues)\n${dulcy.examples}` : ''],
         v(f[CF.channel]) === 'Alex Woung Raw'
           ? 'Format: Raw channel video: unpolished talking head, one point, about 3-6 minutes. Write short talking points in Alex\'s words (not a word-for-word script), one strong opening line, no B-roll cues.'
           : `Format: ${v(f[CF.style]) || 'Long Form'} YouTube video, about 8-12 minutes for Long Form, under 60 seconds for Shorts.`,

@@ -14,6 +14,16 @@ Also (Alex, 2026-11-25, in chat): stay on top of cold email changes (example: .i
 - Mitchell Keller (Alex's favourite; many Dulcy SOPs and scripts follow his targeted approach): X https://x.com/MitchellKeller_ · LinkedIn https://ca.linkedin.com/in/mitchell-keller · YouTube https://www.youtube.com/@MitchellKeller_
 - Christian Plascencia / Cold Email Chris: X https://x.com/coldemailchris · LinkedIn https://www.linkedin.com/in/coldemailchris · YouTube https://www.youtube.com/@coldemailchris
 
+**Content creators Alex's audience watches (Alex 2026-12-04; Sienna models video ideas on them)**
+Also in Core above: Nick Abraham, Daniel Fazio, Mitchell Keller, Cold Email Chris. Added (names as Alex said them; handles UNKNOWN until Sienna's first run finds them):
+- Eric Nowoslawski / Growth Engine X
+- Aaron Shepherd / GrowthFlare: X https://x.com/AaronxShepherd
+- Matt Lucero
+- Helani Taylor (example video Alex saw 2026-12-04: "How I booked 59 sales calls in 8 days with cold email")
+- Leevi Erola
+- "Lee Jen J" (as Alex said it; exact name UNKNOWN)
+- Alex Hormozi: Raw channel only (agency/business owner topics)
+
 **Ben Rasmussen's recommendations** (Ben: https://www.linkedin.com/in/benrasmussen1)
 - Jason Pulliam: https://www.linkedin.com/posts/jasonpulliam_cold-email-isnt-a-volume-problem-its-an-activity-7450021037758468096-vGCY
 - Mohan Muthoo: https://www.linkedin.com/posts/mohankm1_one-thing-i-think-gets-overlooked-a-lot-in-activity-7465733743513661443-xUGS

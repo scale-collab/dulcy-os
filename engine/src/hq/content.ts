@@ -722,6 +722,19 @@ export function itemFacts(v: Video, clips: Clip[]): ItemFacts {
   };
 }
 
+/**
+ * An idea's reason as Sienna writes it (sienna.ts ideaReasonText): why now, "Real Dulcy examples:" and "Evidence:" lists.
+ * Alex 2026-12-04: HQ shows every source with its signal (it used to cut the list and link only the first).
+ */
+export function ideaReasonParts(reason: string): { why: string; examples: string[]; sources: { url: string; signal: string }[] } {
+  const sec = (name: string) => { const m = reason.match(new RegExp(`(?:^|\\n)${name}:\\s*\\n([\\s\\S]*?)(?=\\n\\s*\\n[A-Z][^\\n]*:\\s*\\n|$)`)); return m ? m[1].split('\n').map((l) => l.replace(/^\s*-\s*/, '').trim()).filter(Boolean) : []; };
+  return {
+    why: reason.split(/\n\s*\n|\n(?:Evidence|Real Dulcy examples):/)[0].trim().slice(0, 400),
+    examples: sec('Real Dulcy examples').map((e) => e.slice(0, 300)).slice(0, 8),
+    sources: sec('Evidence').map((l) => { const m = l.match(/^(\S+?):\s+(.*)$/); return m ? { url: m[1], signal: m[2].slice(0, 200) } : { url: l, signal: '' }; }).slice(0, 8),
+  };
+}
+
 /** opts.history (the Content Center's "Hide older and completed history" unticked): also rejected / archived ideas, rows with no channel and rows older than 60 days. */
 export function buildContent(src: ContentSource, baseId: string, now = Date.now(), opts: { history?: boolean } = {}) {
   const targets = targetsOf(src.settingsRows);
@@ -745,7 +758,7 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
           id: v.id, title: v.title, score: v.score, decision: v.decision, proposed: v.created || v.date, recordFor: v.date,
           by: v.ideaKey.startsWith('sienna:') ? 'Sienna' : /^r\/|reddit/i.test(v.community) ? 'Reddit intake (n8n)' : v.community || v.source || 'UNKNOWN',
           source: v.community.replace(/^Sienna:\s*/, ''), sourceUrl: /^https?:\/\//.test(v.sourceUrl) ? v.sourceUrl : '',
-          angle: parts.angle, hook: parts.hook, why: s(h[CF.ideaReason]).split(/\n\s*\n|\nEvidence:/)[0].trim().slice(0, 400),
+          angle: parts.angle, hook: parts.hook, ...ideaReasonParts(s(h[CF.ideaReason])),
         };
       }),
     };

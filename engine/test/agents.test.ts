@@ -287,6 +287,33 @@ test('Sienna idea quota: the week\'s videos plus a handful more (main 2 → 4, R
   assert.equal(ideaQuota(1), 3);
 });
 
+test('Sienna ideas (2026-12-04): creator, community, official and Dulcy sources only; vendor blogs dropped', async () => {
+  const { evidenceOk, ideaReasonText, researchSystem, ideasAsk, CONTENT_CREATORS } = await import('../src/agents/sienna.js');
+  for (const u of ['https://www.youtube.com/watch?v=abc', 'https://youtu.be/abc', 'https://www.reddit.com/r/coldemail/comments/x', 'https://x.com/MitchellKeller_/status/1', 'https://www.linkedin.com/posts/x', 'https://support.google.com/a/answer/81126', 'dulcy:prospect-reply', 'dulcy:sales-call']) assert.ok(evidenceOk(u), u);
+  for (const u of ['https://manypi.com/blog/cold-email', 'https://www.instantly.ai/blog/x', 'https://evil.com/youtube.com', 'not a url', 'dulcy:anything']) assert.ok(!evidenceOk(u), u);
+  const r = ideaReasonText('People ask it.', ['"yes, send it"'], [{ url: 'https://youtu.be/a', signal: '40k views' }]);
+  assert.equal(r, 'People ask it.\n\nReal Dulcy examples:\n- "yes, send it"\n\nEvidence:\n- https://youtu.be/a: 40k views');
+  assert.match(researchSystem(), /Mitchell Keller/);
+  assert.match(researchSystem(), /NOT demand/);
+  assert.ok(CONTENT_CREATORS.some((c) => /Nowoslawski/.test(c)) && CONTENT_CREATORS.some((c) => /GrowthFlare/.test(c)));
+  const ask = ideasAsk({ 'Alex Woung': 4, 'Alex Woung Raw': 8 });
+  assert.match(ask, /everything about cold email/);
+  assert.match(ask, /not cold-email-centric/);
+  assert.match(ask, /Never write "\[ALEX/);
+});
+
+test('Sienna: replies and call questions are anonymized (no name, company, email, phone, link or signature)', async () => {
+  const { anonymizeReply, callQuestionsOf } = await import('../src/agents/sienna.js');
+  const t = anonymizeReply('Hi Alex, yes send it over to jane@acme.com or call +1 (415) 555-0199. Acme Corp is interested.\n\nThanks,\nJane Doe\nCEO, Acme Corp', 'Jane Doe', 'Acme Corp');
+  assert.equal(t, 'Hi Alex, yes send it over to [email] or call [phone]. [company] is interested.');
+  const qs = callQuestionsOf([{ id: '1', title: 'Call', url: '', createdAt: '', recordedBy: 'Alex Woung', recordedByEmail: 'alex@dulcy.io', summary: '',
+    invitees: [{ name: 'Bob Stone', email: 'bob@client.com', external: true }],
+    transcript: [{ speaker: 'Alex Woung', email: 'alex@dulcy.io', text: 'How many inboxes do you run today?', t: '' },
+      { speaker: 'Bob Stone', email: 'bob@client.com', text: 'Bob here, how long until the domains are warm enough to send?', t: '' },
+      { speaker: 'Bob Stone', email: 'bob@client.com', text: 'Okay?', t: '' }] }]);
+  assert.deepEqual(qs, ['[name] here, how long until the domains are warm enough to send?']);
+});
+
 test('Agency Ignition (Discord): questions from the last 7 days, anonymous, bots and small talk dropped', async () => {
   const { communityQuestions } = await import('../src/providers/discord.js');
   const now = new Date('2026-11-27T12:00:00Z');

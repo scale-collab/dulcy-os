@@ -19,7 +19,7 @@ import { FixItButton } from '../fixIt';
 import ContentItems from './content/ContentItems';
 import ContentCalendar from './content/ContentCalendar';
 import ContentResource from './content/ContentResource';
-import { DecideButtons, GammaBlock, Head, Notes, dateOnly, day, shortLabel } from './content/shared';
+import { DecideButtons, GammaBlock, Head, IdeaWhy, Notes, dateOnly, day, shortLabel } from './content/shared';
 import { RunButton } from './content/ContentActions';
 import { AddIdea, ChannelPicker, ContentSettings } from './content/ContentCenterParts';
 import { useLive } from '../live';
@@ -224,15 +224,9 @@ function IdeaCard({ idea, done, onDone, noChannel, onChanged }: { idea: ContentI
         <span>By {idea.by}</span>
         {idea.proposed && <span>· {timeAgo(idea.proposed)}</span>}
         {idea.decision !== 'Needs Review' && <Pill tone="info">{idea.decision}</Pill>}
-        {idea.sourceUrl && <ExtLink href={idea.sourceUrl} className="max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">{idea.source || 'Source'}</ExtLink>}
+        {idea.sourceUrl && !(idea.sources ?? []).length && <ExtLink href={idea.sourceUrl} className="max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">{idea.source || 'Source'}</ExtLink>}
       </div>
-      {(idea.angle || idea.hook || idea.why) && (
-        <dl className="mt-3 space-y-1.5 text-sm leading-snug">
-          {idea.hook && <div><dt className="inline font-medium text-fg">Hook: </dt><dd className="inline text-fg-2">{idea.hook}</dd></div>}
-          {idea.angle && <div><dt className="inline font-medium text-fg">Angle: </dt><dd className="inline text-fg-2">{idea.angle}</dd></div>}
-          {idea.why && <div><dt className="inline font-medium text-fg">Why now: </dt><dd className="inline text-fg-2">{idea.why}</dd></div>}
-        </dl>
-      )}
+      <IdeaWhy idea={idea} />
       {noChannel && <div className="mt-4"><ChannelPicker id={idea.id} channel="" onDone={() => onChanged?.()} /></div>}
       <DecideButtons id={idea.id} onDone={onDone} className="mt-4" />
     </Card>
