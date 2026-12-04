@@ -667,3 +667,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-04: Keep marketing AND sales leaders as contacts (Alex)
 - **Rule:** every list keeps owners, founders, partners, C-suite, presidents, and VPs / directors / heads of marketing and of sales or business development (e.g. the head of sales at a med spa). They can refer us to the owner. A role the client asked us to cut stays cut (e.g. Rehab's outreach reps).
 - **Why:** Alex: "even… head of sales at a med spa… could be a good opportunity to target those guys if they can refer us."
+
+## 2026-12-04: Call campaigns by their name, never by plan or record numbers (Alex)
+- **Rule:** in every answer to Alex, name a campaign by its client and campaign name as it shows in Airtable/HQ (e.g. "MJJ Brilliant: FL & GA Fine Jewelry Brands"), never "plan 33", "#34" or a record ID.
+- **Why:** Alex: "you calling the campaigns by id numbers dont help me because i cant see them."
