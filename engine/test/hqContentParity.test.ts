@@ -50,6 +50,10 @@ test('parity: the Content Center helpers, ported unchanged', () => {
     { videosPerWeek: 2, minimumSpacingDays: 2, reviewThreshold: 100, minimumClipScore: 0, clipsPerWeek: 1, autoScheduleThreshold: 85 });
   assert.deepEqual(clampSettings(RAW, { videosPerWeek: 9, minimumSpacingDays: 0, reviewThreshold: 70, minimumClipScore: 88, clipsPerWeek: 4 }, settings[RAW]),
     { videosPerWeek: 7, minimumSpacingDays: 1, reviewThreshold: 70, minimumClipScore: 88, clipsPerWeek: 4, autoScheduleThreshold: 0 });
+  // An emptied box keeps the saved value (it used to become 1 or 0); 0 typed is still 0.
+  const saved = { videosPerWeek: 5, clipsPerWeek: 3, autoScheduleThreshold: 80, reviewThreshold: 70, minimumSpacingDays: 2, minimumClipScore: 85 };
+  assert.deepEqual(clampSettings(RAW, { videosPerWeek: '', minimumSpacingDays: null, reviewThreshold: 0, minimumClipScore: 'abc', clipsPerWeek: undefined }, saved),
+    { videosPerWeek: 5, minimumSpacingDays: 2, reviewThreshold: 0, minimumClipScore: 85, clipsPerWeek: 3, autoScheduleThreshold: 80 });
   // The verified clip review snapshot (currentReview).
   const snap = { mode: 'current-render-v1', id: crec('1'), parentId: rec('A'), projectId: 'P1', originalClipId: 'c1', version: 2, status: 'Approved', final: { renderReady: true, reviewGeneration: 'g', clipId: 'c9', url: 'https://signed-ext.cdn.opus.pro/x.mp4' } };
   assert.equal(currentReview(crec('1'), JSON.stringify(snap), 'P1.c1', [rec('A')])?.status, 'Approved');
@@ -189,7 +193,7 @@ test('parity API: owner only and same-origin on every new route; a refused call 
   const josh = await login('josh@dulcy.io');
   const routes: [string, unknown][] = [['/hq/api/content/settings', undefined], ['/hq/api/content/settings', { settings: {} }], ['/hq/api/content/ideas', { title: 'x' }],
     [`/hq/api/content/items/${rec('APPR')}/channel`, { channel: RAW }], [`/hq/api/content/items/${rec('APPR')}/dates`, { kind: 'recording', date: '2026-12-11' }],
-    [`/hq/api/content/items/${rec('YT')}/youtube`, { title: 'T', description: 'D' }], [`/hq/api/content/items/${rec('APPR')}/delete`, { confirm: true }], ['/hq/api/content?history=1', undefined]];
+    [`/hq/api/content/items/${rec('YT')}/youtube`, { title: 'T', description: 'D' }], [`/hq/api/content/items/${rec('APPR')}/delete`, { confirmText: 'DELETE' }], ['/hq/api/content?history=1', undefined]];
   for (const [p, body] of routes) {
     assert.equal((await call(p, { body })).status, 401, `${p} needs a session`);
     assert.equal((await call(p, { cookie: josh, body })).status, 403, `${p} is the owner's`);
@@ -257,6 +261,8 @@ test('parity API: "Content for", the dates (only once approved), the YouTube box
   assert.equal((await post(rec('IDEA'), 'dates', { kind: 'recording', date: '2026-12-11' })).status, 409, 'Approve this idea before assigning dates');
   assert.equal((await post(rec('APPR'), 'dates', { kind: 'recording', date: '12/11' })).status, 400);
   assert.equal((await post(rec('APPR'), 'dates', { kind: 'recording', date: '2026-02-30' })).status, 400);
+  assert.equal((await post(rec('APPR'), 'dates', { kind: 'recording', date: '0002-12-11' })).status, 400, 'a half-typed year is refused (2026-12-04)');
+  assert.equal((await post(rec('APPR'), 'dates', { kind: 'publish', date: '2202-12-11' })).status, 400, 'years 2020–2100 only');
   assert.deepEqual(writes, []);
   assert.equal((await post(rec('APPR'), 'dates', { kind: 'recording', date: '2026-12-11' })).status, 200);
   assert.equal((await post(rec('APPR'), 'dates', { kind: 'publish', date: '' })).status, 200);
@@ -281,9 +287,13 @@ test('parity API: "Generate missing details" falls back to the template with wha
   assert.deepEqual(fetches, [{ url: HOOK('YOUTUBE'), body: { recordId: rec('YT'), action: 'Prepare YouTube Details' } }], 'the n8n flow first (it answers 500 here)');
   assert.deepEqual(writes, [[CONTENT, rec('YT'), { [CF.ytTitle]: 'Typed title', [XF.youtubeDescription]: buildYouTubeDescription(RAW, 'Typed title', 'One. Two. Three. Four.', '0:00 Intro'), [AF.youtubeChapters]: '0:00 Intro' }]]);
   writes = []; fetches = [];
-  const b = await call(`/hq/api/content/items/${rec('CLIPS')}/run`, { cookie: alex, body: { action: 'postsBrief', channels: ['Reddit', 'Newsletter'], count: 5, minScore: 10 } });
+  const b = await call(`/hq/api/content/items/${rec('CLIPS')}/run`, { cookie: alex, body: { action: 'postsBrief', channels: ['Reddit', 'Newsletter'], count: 5 } });
   assert.equal(b.status, 200, b.text);
-  assert.deepEqual(writes, [[CONTENT, rec('CLIPS'), { [AF.requestedClipCount]: 5, [AF.minimumClipScore]: 72, [XF.distributionChannels]: ['Reddit', 'Newsletter'], [XF.action]: 'Generate Distribution Pack' }]], 'Alex Woung Raw\'s Minimum Clip Score (72), not a typed one');
+  assert.deepEqual(writes, [[CONTENT, rec('CLIPS'), { [AF.requestedClipCount]: 5, [AF.minimumClipScore]: 72, [XF.distributionChannels]: ['Reddit', 'Newsletter'], [XF.action]: 'Generate Distribution Pack' }]], 'no score typed: Alex Woung Raw\'s Minimum Clip Score (72)');
+  writes = []; tables[CONTENT][rec('CLIPS')][XF.action] = undefined;
+  const typed = await call(`/hq/api/content/items/${rec('CLIPS')}/run`, { cookie: alex, body: { action: 'postsBrief', channels: ['Reddit'], count: 5, minScore: 90 } });
+  assert.equal(typed.status, 200, typed.text);
+  assert.equal(writes[0][2][AF.minimumClipScore], 90, 'the "Lowest clip score" box is used when filled (2026-12-04)');
   nothingSent();
 });
 
@@ -308,18 +318,26 @@ test('parity API: the video page shows the Content Center panel (clips shortlist
   assert.deepEqual([writes, creates, removes], [[], [], []]); nothingSent();
 });
 
-test('parity API: the trash button deletes only this record, only after confirm; what was deleted stays in the log', { skip }, async () => {
+test('parity API: the trash button deletes only this record, only after typing DELETE, never a posted video; what was deleted stays in the log', { skip }, async () => {
   fixtures();
   const alex = await login('alex@dulcy.io');
   assert.equal((await call(`/hq/api/content/items/${rec('APPR')}/delete`, { cookie: alex, body: {} })).status, 400, 'confirm first');
-  assert.equal((await call(`/hq/api/content/items/${rec('APPR')}/delete`, { cookie: alex, body: { confirm: 'yes' } })).status, 400);
+  assert.equal((await call(`/hq/api/content/items/${rec('APPR')}/delete`, { cookie: alex, body: { confirm: true } })).status, 400, 'a click alone is not enough (2026-12-04)');
+  assert.equal((await call(`/hq/api/content/items/${rec('APPR')}/delete`, { cookie: alex, body: { confirmText: 'delete' } })).status, 400, 'DELETE typed exactly');
+  // A posted video (stage Published, or a YouTube link with proof) is never deleted.
+  tables[CONTENT][rec('YT')][CF.stage] = 'Published';
+  assert.equal((await call(`/hq/api/content/items/${rec('YT')}/delete`, { cookie: alex, body: { confirmText: 'DELETE' } })).status, 409, 'stage Published');
+  tables[CONTENT][rec('YT')][CF.stage] = 'Ready to Publish';
+  tables[CONTENT][rec('YT')][XF.youtubeUrl] = 'https://youtu.be/KYb_fCs1klg';
+  tables[CONTENT][rec('YT')][XF.publishingStatus] = 'Published';
+  assert.equal((await call(`/hq/api/content/items/${rec('YT')}/delete`, { cookie: alex, body: { confirmText: 'DELETE' } })).status, 409, 'YouTube link + Published');
   assert.deepEqual(removes, []);
-  const r = await call(`/hq/api/content/items/${rec('APPR')}/delete`, { cookie: alex, body: { confirm: true } });
+  const r = await call(`/hq/api/content/items/${rec('APPR')}/delete`, { cookie: alex, body: { confirmText: 'DELETE' } });
   assert.equal(r.status, 200, r.text);
   assert.match(r.body.message, /External videos, clips and published posts were not deleted/);
   assert.deepEqual(removes, [[CONTENT, rec('APPR')]], 'one record, the Content Channels table only');
   assert.deepEqual([writes, creates], [[], []]); nothingSent();
   const log = (await db.query(`SELECT action, title, changes FROM hq_content_log`)).rows;
   assert.deepEqual([log[0].action, log[0].title, log[0].changes[0].from], ['delete', 'Approved video', 'Approved video · Alex Woung · Approved · record 2026-12-04 · publish 2026-12-08']);
-  assert.equal((await call(`/hq/api/content/items/${rec('APPR')}/delete`, { cookie: alex, body: { confirm: true } })).status, 404);
+  assert.equal((await call(`/hq/api/content/items/${rec('APPR')}/delete`, { cookie: alex, body: { confirmText: 'DELETE' } })).status, 404);
 });

@@ -252,6 +252,8 @@ test('Sienna writes scripts for ideas approved in the Content Center with a reco
   assert.match(f, /LAST_MODIFIED_TIME\(\{Idea Decision\}\)/, 'only ideas approved recently');
   assert.match(f, /\{Record This Week\}/);
   assert.match(f, /\{Script\}=''/);
+  assert.match(f, /SET_TIMEZONE\(NOW\(\),'America\/New_York'\)/, 'today in New York, not UTC');
+  assert.doesNotMatch(f, /TODAY\(\)/);
 });
 
 test('Sienna idea quota: the week\'s videos plus a handful more (main 2 → 4, Raw 5 → 8)', async () => {

@@ -26,6 +26,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
 import { CF, CONTENT, SETTINGS } from '../agents/sienna.js';
 import { n8nClient } from '../agents/rileyN8n.js';
+import { nyWallToUtc } from './urgentCalls.js';
 import { CHANNELS, SF_CC, XF, _resetContentCache, ccSettingsOf, ideaNeedsApproval, youtubeId, type Channel } from './content.js';
 
 export const DISTRIBUTION = 'tblDWJrmIcBJDykIP';
@@ -227,9 +228,10 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       return field('Generate Distribution Pack', 'Making the posts (captions, Reddit drafts, newsletter). They come back here for your review; nothing is posted.');
     case 'postsBrief': {
       const count = Math.max(1, Math.min(50, Math.round(Number(body.count) || 3)));
-      // The Content Center does not let you type the score here: it writes the channel's Minimum Clip Score from
-      // Settings ("Using minimum score N from Settings"; a record with no channel uses Alex Woung's).
-      const minimumScore = Math.max(0, Math.min(100, Math.round(await channelMinClipScore(d.at, r.channel) || 85)));
+      // HQ's "Lowest clip score" box wins when filled (it was ignored before 2026-12-04); empty = the channel's
+      // Minimum Clip Score from Settings, as the Content Center does (a record with no channel uses Alex Woung's).
+      const typedScore = body.minScore === undefined || body.minScore === null || body.minScore === '' ? NaN : Number(body.minScore);
+      const minimumScore = Math.max(0, Math.min(100, Math.round(Number.isFinite(typedScore) ? typedScore : (await channelMinClipScore(d.at, r.channel) || 85))));
       const want = Array.isArray(body.channels) ? body.channels.map(String) : [];
       const channels = DISTRIBUTION_CHANNELS.filter((c) => want.includes(c));
       if (!channels.length) return { status: 400, error: 'Pick at least one place for the posts.' };
@@ -270,7 +272,9 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (!r.thumbUrl) return refuse('There is no thumbnail to approve yet.');
       return writeField({ [XF.thumbnailStatus]: 'Approved' }, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Approved' }], 'Thumbnail approved. Next: the YouTube title and description.');
     case 'youtubeDetails': {
-      const res = await hook('youtube', { recordId: id, action: 'Prepare YouTube Details' });
+      // No webhook set up on this server = nothing sent: use the template below (it used to stop with a 503).
+      const ready = await hookUrl(d.cfg, 'youtube', d.fetchImpl).then(() => true, () => false);
+      const res = ready ? await hook('youtube', { recordId: id, action: 'Prepare YouTube Details' }) : { ok: false };
       if (res.ok) return { status: 200, message: 'Writing the YouTube title and description. vidIQ scores and refines them when YouTube Studio opens.' };
       // The Content Center's fallback when the n8n flow answers with an error: its own channel template, from
       // what is typed in the YouTube boxes (each box starts as the saved value), chapters only when typed.
@@ -395,7 +399,9 @@ export async function decideDraft(d: RunDeps, draftId: string, verdict: 'approve
  */
 export async function scheduleDraft(d: RunDeps, draftId: string, when: string): Promise<RunResult> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(draftId)) return { status: 400, error: 'not a draft id' };
-  const t = Date.parse(when);
+  // A time with no zone ("2026-12-08T13:00", the box's value) is New York time, whatever the device's zone (2026-12-04).
+  const wall = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(when.trim());
+  const t = wall ? nyWallToUtc(wall[1], wall[2]).getTime() : Date.parse(when);
   const now = d.now ?? Date.now();
   if (!Number.isFinite(t) || t < now + 10 * 60_000) return { status: 400, error: 'Pick a time at least 10 minutes from now.' };
   if (t > now + 120 * 86_400_000) return { status: 400, error: 'Pick a time within the next 120 days.' };
@@ -404,7 +410,8 @@ export async function scheduleDraft(d: RunDeps, draftId: string, when: string): 
   const x = draftOf(raw);
   if (!x.canSchedule) return { status: 409, error: 'Only Instagram and YouTube Shorts posts with a clip are scheduled through OpusClip. Post this one by hand.' };
   if (x.approval !== 'Approved') return { status: 409, error: 'Approve the post first.' };
-  if (x.publishing !== 'Draft') return { status: 409, error: `Already ${x.publishing.toLowerCase() || 'in progress'}.` };
+  // An empty Publishing Status is a draft too (HQ shows Schedule for it; it used to refuse with "Already in progress").
+  if ((x.publishing || 'Draft') !== 'Draft') return { status: 409, error: `Already ${x.publishing.toLowerCase()}.` };
   const iso = new Date(t).toISOString();
   await hookUrl(d.cfg, 'schedule', d.fetchImpl); // not set up on this server = 503 before anything is written
   await d.at.update(DISTRIBUTION, draftId, { [DF.scheduledAt]: iso });
@@ -449,6 +456,8 @@ export async function recordPost(d: RunDeps, id: string, b: Record<string, unkno
     if (!raw) return { status: 404, error: 'draft not found' };
     const x = draftOf(raw);
     if (!x.parents.includes(id)) return { status: 400, error: 'This draft belongs to another video.' };
+    // A draft marked "Needs changes" is not approved: posting it would flip it to Approved + Published (2026-12-04).
+    if (x.approval === 'Rejected' && x.publishing !== 'Published') return { status: 409, error: 'This draft was marked "Needs changes". Approve it first, then record where it went.' };
     platform = PLATFORM_GROUP(x.platform, x.outputType);
     title = `${x.platform} ${x.outputType}: ${x.title}`;
     if (url && !postUrlOk(platform, url)) return { status: 400, error: `Paste the published ${platform} post link.` };
