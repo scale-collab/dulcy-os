@@ -733,7 +733,7 @@ export interface ContentItemFacts {
 /** Round 4 (2026-11-28): each video's real workflow (engine/src/hq/content.ts videoSteps). */
 export type ContentStepWhere = 'hq' | 'sienna' | 'byHand' | 'notAutomated';
 /** Round 5: the Content Center's buttons, as HQ buttons (engine contentActions.ts RUN_KEYS). */
-export type ContentRunKey = 'setupFrame' | 'syncFrame' | 'routeOpus' | 'routeDavinci' | 'editFull' | 'script' | 'thumbnail' | 'thumbnailRevise' | 'thumbnailApprove'
+export type ContentRunKey = 'setupFrame' | 'syncFrame' | 'routeOpus' | 'routeDavinci' | 'editFull' | 'script' | 'skipScript' | 'unskipScript' | 'thumbnail' | 'thumbnailRevise' | 'thumbnailApprove'
   | 'youtubeDetails' | 'youtubeUrl' | 'shortClips' | 'refreshClips' | 'posts' | 'postsBrief' | 'postsRetry';
 export interface ContentStepButton { kind: 'decide' | 'askSienna' | 'openScript' | 'copyGamma' | 'resource' | 'link' | 'run' | 'distribution'; label: string; url?: string; task?: string; run?: ContentRunKey; input?: 'url' | 'changes' | 'brief' }
 export interface ContentStep { key: string; title: string; state: 'done' | 'now' | 'later'; where: ContentStepWhere; text: string; optional?: boolean; buttons: ContentStepButton[] }

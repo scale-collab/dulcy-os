@@ -15,7 +15,8 @@
 // Writes: only the Content Center's idea decision ("Approve & schedule" / "Reject idea"), field for
 // field (decideIdea in source.tsx): Idea Decision, Production Stage "Idea Approved", Recording Date and
 // Publish Date from the same scheduling rule (nextIdeaDates, ported below). No n8n flow reads Idea
-// Decision; the engine's sienna.prep (every 30 min) writes the script after an approval. Every write
+// Decision; no script is written until Alex presses Generate script (engine sienna.prep for that video, at once)
+// or Skip script (Script Skipped) on the video (Alex 2026-12-04: on demand, never timed). Every write
 // is logged in hq_content_log. Clip approval is NOT written from HQ: the Content Center's "Approve
 // reviewed copy" writes Review Intent JSON and then calls an n8n webhook ([Content OS] Current Clip
 // Review and Preview) that checks the intent's Airtable author (Review Intent Author, lastModifiedBy)
@@ -36,7 +37,7 @@
 import type { Db } from '../db/pool.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
-import { CF, CONTENT, SETTINGS, ideaQuota, prepFormula } from '../agents/sienna.js';
+import { CF, CONTENT, SETTINGS, ideaQuota } from '../agents/sienna.js';
 import type { AgentName } from './agents.js';
 import type { RunKey } from './contentActions.js';
 
@@ -68,7 +69,7 @@ export const SF = { channel: 'fldp2ykUFPYYFXPlu', enabled: 'fldzz1f3NRV2keDdM', 
 
 // CF.ytTitle is light too (Batch 5): nextStep's "Prepare the YouTube title" check reads it.
 const LIGHT = [CF.title, CF.status, CF.stage, CF.channel, CF.recordingDate, XF.publishDate, CF.ideaDecision, CF.ideaScore, CF.ideaKey, CF.ideaCommunity, CF.ideaUrl, CF.source,
-  CF.date, CF.recordThisWeek, CF.style, CF.ytTitle, ...Object.values(XF)];
+  CF.date, CF.recordThisWeek, CF.style, CF.ytTitle, CF.scriptSkipped, ...Object.values(XF)];
 const HEAVY = [CF.script, CF.notes, CF.description, CF.ideaReason];
 
 // ---------- small helpers (pure) ----------
@@ -206,6 +207,8 @@ export function nextIdeaDates(occupied: Array<{ recording: string; publish: stri
 export interface Video {
   id: string; title: string; channel: Channel | ''; status: string; stage: string; decision: string; score: number | null;
   recordingDate: string; publishDate: string; date: string; created: string; hasScript: boolean; recordThisWeek: boolean;
+  /** Alex pressed Skip script (2026-12-04): no script needed, the script step is done. */
+  scriptSkipped: boolean;
   ideaKey: string; community: string; sourceUrl: string; source: string;
   youtubeUrl: string; youtubePublishedAt: string; publishingStatus: string; rawFolderUrl: string; finalFolderUrl: string; finalAssetUrl: string; finalAssetId: string;
   thumbnailStatus: string; thumbnailUrl: string; clipIds: string[]; message: string; error: string; action: string; editingRoute: string;
@@ -222,7 +225,7 @@ export function videoOf(r: AirtableRecord, scripted: Set<string>): Video {
     id: r.id, title: s(f[CF.title]) || 'Untitled', channel: isChannel(ch) ? ch : '', status: s(f[CF.status]), stage: s(f[CF.stage]), decision: s(f[CF.ideaDecision]),
     score: s(f[CF.ideaScore]) !== '' && Number.isFinite(score) ? score : null,
     recordingDate: dateKey(f[CF.recordingDate]), publishDate: dateKey(f[XF.publishDate]), date: dateKey(f[CF.date]), created: r.createdTime ?? '',
-    hasScript: scripted.has(r.id), recordThisWeek: f[CF.recordThisWeek] === true,
+    hasScript: scripted.has(r.id), recordThisWeek: f[CF.recordThisWeek] === true, scriptSkipped: f[CF.scriptSkipped] === true,
     ideaKey: s(f[CF.ideaKey]), community: s(f[CF.ideaCommunity]), sourceUrl: s(f[CF.ideaUrl]), source: s(f[CF.source]),
     youtubeUrl: s(f[XF.youtubeUrl]), youtubePublishedAt: s(f[XF.youtubePublishedAt]), publishingStatus: s(f[XF.publishingStatus]),
     rawFolderUrl: s(f[XF.rawFolderUrl]), finalFolderUrl: s(f[XF.finalFolderUrl]), finalAssetUrl: s(f[XF.finalAssetUrl]), finalAssetId: s(f[XF.finalAssetId]),
@@ -311,7 +314,7 @@ export function stageOf(v: Video, clips: Clip[]): StageKey | null {
   if (v.stage === 'Ready to Publish' || v.status === 'Scheduled' || (mine.length > 0 && mine.some((c) => ['Approved', 'Scheduled', 'Published'].includes(c.status)))) return 'final';
   if (['Editing', 'Ready for Thumbnail', 'Ready for Clips'].includes(v.stage) || v.status === 'Ongoing Edit' || !!v.finalAssetUrl) return 'editing';
   if (v.stage === 'Recorded') return 'recorded';
-  if (v.hasScript) return 'script';
+  if (v.hasScript || v.scriptSkipped) return 'script';
   return 'approved';
 }
 
@@ -329,12 +332,13 @@ const BUTTON = (button: string, wf: string) => ({ how: 'button' as How, automati
  */
 export function nextStep(v: Video, clips: Clip[]): NextStep | null {
   if (contentComplete(v)) return null;
-  if (needsApproval(v)) return { title: 'Review this idea', who: 'Alex', how: 'hq', automation: 'HQ Approve / Reject (writes Idea Decision); after Approve the engine\'s sienna.prep writes the script within 30 minutes', detail: '' };
+  if (needsApproval(v)) return { title: 'Review this idea', who: 'Alex', how: 'hq', automation: 'HQ Approve / Reject (writes Idea Decision); no script is written until Alex presses Generate script (or Skip script) on the video', detail: '' };
   // HQ's two additions to the Content Center order: a row marked Scheduled needs its proof of posting
   // first, and a video already recorded never goes back to "write the script" (old rows have none).
   if (v.status === 'Scheduled' && !postedWithProof(v)) return { title: 'Add proof of posting', who: 'Sienna', how: 'manual', automation: 'HQ: save the YouTube link on the video\'s page; Status "Scheduled" alone is not proof', detail: '' };
   const pastRecording = RECORDED_ON.has(v.stage) || !!v.finalAssetUrl || !!v.youtubeUrl;
-  if (!v.hasScript && !pastRecording) return { title: 'Write the recording script', who: 'Sienna', how: 'engine', automation: 'Engine sienna.prep (every 30 min; HQ\'s "Generate script" runs n8n [Content OS] Generate Teleprompter Script, the same job)', detail: '' };
+  // Alex 2026-12-04: on demand and instant. Alex presses Generate script (the engine's sienna.prep for this video, at once) or Skip script.
+  if (!v.hasScript && !v.scriptSkipped && !pastRecording) return { title: 'Generate the script or skip it', who: 'Alex', how: 'hq', automation: 'HQ "Generate script": the engine\'s sienna.prep writes this video\'s script now (about a minute); "Skip script" ticks Script Skipped and the video moves on', detail: '' };
   const frameMessage = v.message;
   const recordingSynced = /recorded footage found|recording found|raw video found/i.test(frameMessage);
   const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)/i.test(frameMessage);
@@ -477,10 +481,8 @@ export type StepWhere = 'hq' | 'sienna' | 'byHand' | 'notAutomated';
 /** run = an HQ button that does what the Content Center's button does (contentActions.ts); input = what it asks for first. */
 export interface StepButton { kind: 'decide' | 'askSienna' | 'openScript' | 'copyGamma' | 'resource' | 'link' | 'run' | 'distribution'; label: string; url?: string; task?: string; run?: RunKey; input?: 'url' | 'changes' | 'brief' }
 export interface VideoStep { key: string; title: string; state: StepState; where: StepWhere; text: string; optional?: boolean; buttons: StepButton[] }
-export interface StepContext { gamma: string; gammaUrl: string; hasPrep: boolean; stuck: boolean; now: number; posted: string }
-/** The next sienna.prep run: the scheduler queues it every half hour, on the hour and at :30. Pure. */
-export function nextPrepAt(now: number): number { const step = 30 * 60_000; return Math.ceil((now + 1) / step) * step; }
-const etTime = (t: number) => new Date(t).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+/** writing: Sienna's script job for this video is queued or running; scriptError: its last run failed (in the last 2 days). */
+export interface StepContext { gamma: string; gammaUrl: string; hasPrep: boolean; writing: boolean; scriptError: string; now: number; posted: string }
 const httpsOnly = (u: string) => (/^https:\/\//.test(u) && !/airtable\.com/i.test(u) ? u : '');
 
 /** The video's steps in the Content Center's order, each done / now / later, with its buttons. Pure. */
@@ -507,20 +509,20 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   const title = v.title.slice(0, 120);
 
   // 1. The idea decision (HQ).
-  add('idea', 'Approve the idea', approved, 'hq', 'Approve puts it on the calendar (record and publish dates). Sienna then writes the script within 30 minutes. Reject keeps it in the history.',
+  add('idea', 'Approve the idea', approved, 'hq', 'Approve puts it on the calendar (record and publish dates). Then press Generate script (Sienna writes it in about a minute) or Skip script. Reject keeps it in the history.',
     [{ kind: 'decide', label: 'Approve or reject' }], 'Approved.');
 
-  // 2. The script (Sienna, automatic: sienna.prep; the Content Center's "Generate script" runs the same job in n8n).
-  // Same edge as Sienna's prepFormula: IS_AFTER(Recording Date, today in New York - 2) is strictly after, so a recording two
-  // days ago is already skipped (HQ used to say she would still write it).
-  const pastWindow = !!v.recordingDate && v.recordingDate <= addDays(today, -2);
-  const scriptText = x.stuck ? 'Approved over a day ago and still no script: Sienna\'s automatic run did not write it. Press "Generate script" (the Content OS script flow) or ask her now.'
-    : pastWindow ? `Sienna's automatic run skips it: the recording date (${slash(v.recordingDate)}) has passed. Press "Generate script", or ask her now.`
-      : `Sienna writes it automatically by about ${etTime(nextPrepAt(x.now))} ET (she checks every 30 minutes for approved ideas with no script), with hooks, title options, a thumbnail idea${main ? ' and the Gamma outline' : ''}.`;
-  add('script', 'Script', v.hasScript || recorded, 'sienna', scriptText,
-    x.stuck || pastWindow ? [{ kind: 'run', run: 'script', label: 'Generate script' }, { kind: 'askSienna', label: 'Ask Sienna now', task: `Write the recording script for "${title}"` }]
-      : [{ kind: 'askSienna', label: 'Ask Sienna now', task: `Write the recording script for "${title}"` }, { kind: 'run', run: 'script', label: 'Generate script now' }],
-    v.hasScript ? (x.hasPrep ? 'Script ready.' : 'Script written (in the Content Center).') : 'Recorded without a script.', v.hasScript && x.hasPrep ? [{ kind: 'openScript', label: 'Open script' }] : []);
+  // 2. The script: on demand and instant (Alex 2026-12-04: "it shouldnt be timed"). Generate script runs the
+  // engine's sienna.prep for this video at once; Skip script (Script Skipped) says it needs none and it moves on.
+  const extras = `hooks, title options, a thumbnail idea${main ? ' and the Gamma outline' : ''}`;
+  const scriptText = x.writing ? `Sienna is writing the script now (about a minute), with ${extras}. It shows here when it is ready.`
+    : x.scriptError ? `The last try failed: ${x.scriptError.slice(0, 160)}. Press Generate script to try again, or Skip script.`
+      : `Press Generate script and Sienna writes it now (about a minute), with ${extras}. Not every video needs one: Skip script moves it on.`;
+  const skipped = v.scriptSkipped && !v.hasScript;
+  add('script', 'Script', v.hasScript || recorded || skipped, 'hq', scriptText,
+    x.writing ? [] : [{ kind: 'run', run: 'script', label: 'Generate script' }, { kind: 'run', run: 'skipScript', label: 'Skip script' }],
+    v.hasScript ? (x.hasPrep ? 'Script ready.' : 'Script written (in the Content Center).') : skipped && !recorded ? 'Skipped: no script for this video.' : 'Recorded without a script.',
+    v.hasScript && x.hasPrep ? [{ kind: 'openScript', label: 'Open script' }] : skipped && !recorded ? [{ kind: 'run', run: 'unskipScript', label: 'Write a script anyway' }] : []);
 
   // 3. Gamma (Alex Woung only: the slides on screen). The outline is automatic. 2026-11-28: Gamma's API needs a
   // paid plan, so "Make the resource" turns the outline into a branded document in HQ (print to PDF); a Gamma
@@ -624,22 +626,23 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
 // ---------- source ----------
 export interface ContentSource {
   videos: Video[]; clips: Clip[]; settingsRows: AirtableRecord[]; heavy: Map<string, AirtableRecord>;
-  stuck: { id: string; title: string; channel: string }[]; lastPrep: { status: string; at: string; error: string } | null; readAt: string;
+  /** Sienna's last script job per video (the last 2 days): video record id → its status and error (HQ's Generate script). */
+  scriptJobs: Map<string, { status: string; error: string }>; readAt: string;
   /** Round 4: posted videos with no saved date → the date on their YouTube page (video record id → YYYY-MM-DD). */
   ytDates?: Map<string, string>;
 }
 
 const idFormula = (xs: string[]) => `OR(${xs.map((x) => `RECORD_ID()='${x}'`).join(',')})`;
-/** One batched read: rows (light fields), the rows that have a script, clips, settings, stuck approvals, then the long text of the rows HQ shows. */
+/** One batched read: rows (light fields), the rows that have a script, clips, settings, Sienna's script jobs, then the long text of the rows HQ shows. */
 export async function readContentSource(at: Pick<HqAirtable, 'list'>, db: Db | null, now = Date.now(), getYoutube?: FetchText): Promise<ContentSource> {
-  const [rows, scriptRows, clipRows, settingsRows, stuckRows, prep] = await Promise.all([
+  const [rows, scriptRows, clipRows, settingsRows, jobRows] = await Promise.all([
     at.list(CONTENT, 'TRUE()', LIGHT, 5000),
     at.list(CONTENT, `{Script}!=''`, [CF.title], 5000),
     at.list(CLIPS, 'TRUE()', Object.values(KL), 5000),
     at.list(SETTINGS, 'TRUE()', Object.values(SF), 20),
-    // Approved, inside sienna.prep's window, still no script, and approved more than a day ago (prep runs every 30 minutes).
-    at.list(CONTENT, `AND(${prepFormula()},{Idea Decision}='Approved',IS_BEFORE(LAST_MODIFIED_TIME({Idea Decision}),DATEADD(NOW(),-1,'days')))`, [CF.title, CF.channel, CF.ideaDecision, CF.script], 100),
-    db ? db.query(`SELECT status, updated_at, error FROM jobs WHERE kind='sienna.prep' ORDER BY id DESC LIMIT 1`).then((r) => r.rows[0] ?? null).catch(() => null) : Promise.resolve(null),
+    // Sienna's script job per video (Generate script, 2026-12-04): writing now, or the last try failed.
+    db ? db.query(`SELECT DISTINCT ON (record_id) record_id, status, error FROM jobs WHERE kind='sienna.prep' AND record_id LIKE 'rec%' AND updated_at > now() - interval '2 days' ORDER BY record_id, id DESC`)
+      .then((r) => r.rows as { record_id: string; status: string; error: string | null }[]).catch(() => []) : Promise.resolve([] as { record_id: string; status: string; error: string | null }[]),
   ]);
   const scripted = new Set(scriptRows.map((r) => r.id));
   const videos = rows.map((r) => videoOf(r, scripted));
@@ -659,8 +662,7 @@ export async function readContentSource(at: Pick<HqAirtable, 'list'>, db: Db | n
   const ytDates = await youtubeDates(videos, getYoutube, now);
   return {
     videos, clips, settingsRows, heavy, ytDates,
-    stuck: stuckRows.filter((r) => s(r.fields[CF.ideaDecision]) === 'Approved' && !s(r.fields[CF.script])).map((r) => ({ id: r.id, title: s(r.fields[CF.title]) || 'Untitled', channel: s(r.fields[CF.channel]) })),
-    lastPrep: prep ? { status: String(prep.status), at: new Date(prep.updated_at).toISOString(), error: String(prep.error ?? '').slice(0, 200) } : null,
+    scriptJobs: new Map(jobRows.map((r) => [String(r.record_id), { status: String(r.status), error: String(r.error ?? '').slice(0, 200) }])),
     readAt: new Date(now).toISOString(),
   };
 }
@@ -754,7 +756,7 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
   // Pipeline: recent rows (any date in the last 60 days or ahead), and everything still open.
   const since = addDays(today, -60);
   const yt = src.ytDates ?? new Map<string, string>();
-  const stuckIds = new Set(src.stuck.map((x) => x.id));
+  const scriptJob = (id: string) => src.scriptJobs?.get(id);
   const recent = (v: Video) => [v.recordingDate, v.publishDate, v.date, postedOn(v, yt).date, v.created ? etYmd(Date.parse(v.created)) : ''].some((d) => d && d >= since);
   const pipeRows: {
     id: string; title: string; channel: string; key: string; stage: StageKey; cc: CcStage; thisWeek: boolean; awaiting: boolean; done: boolean; recordingDate: string; publishDate: string;
@@ -791,7 +793,7 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
       platforms: ['YouTube', ...v.platforms.filter((p) => p !== 'YouTube')],
       posted: postedWithProof(v), postedDate: posted.date, postedFrom: posted.from,
       status: v.status, productionStage: v.stage, next: st === 'posted' ? null : nextStep(v, src.clips), flags, facts: { ...itemFacts(v, src.clips), reason: s(h?.[CF.ideaReason]).slice(0, 800) }, running: v.action,
-      steps: videoSteps(v, src.clips, { gamma: prep?.gamma ?? '', gammaUrl: prep?.gammaUrl ?? '', hasPrep: !!prep?.script, stuck: stuckIds.has(v.id), now, posted: posted.date }),
+      steps: videoSteps(v, src.clips, { gamma: prep?.gamma ?? '', gammaUrl: prep?.gammaUrl ?? '', hasPrep: !!prep?.script, writing: ['queued', 'running'].includes(scriptJob(v.id)?.status ?? ''), scriptError: scriptJob(v.id)?.status === 'failed' ? scriptJob(v.id)!.error || 'unknown error' : '', now, posted: posted.date }),
       prep: prep && prep.script ? prep : null,
     });
   }
@@ -851,10 +853,6 @@ export function contentNotes(src: ContentSource, c: { fri: string; fweek: { star
   const eg = (xs: { title: string }[]) => (xs.length ? ` (e.g. ${xs.slice(0, 2).map((x) => `"${x.title.slice(0, 60)}"`).join(', ')})` : '');
   const scheduled = src.videos.filter((v) => v.status === 'Scheduled' && !postedWithProof(v));
   if (scheduled.length) out.push({ problem: 'Marked "Scheduled" with no proof of posting', data: `${scheduled.length} row${scheduled.length === 1 ? '' : 's'} have Status Scheduled but no YouTube URL with Publishing Status Published or a published time${eg(scheduled)}`, fix: 'add the YouTube URL (or set the real status) on each, in the Content Center.', why: 'Without the URL nobody can tell a posted video from a forgotten one; HQ counts a video as posted only with proof.', owner: 'Sienna' });
-  if (src.stuck.length) {
-    const failed = src.lastPrep?.status === 'failed';
-    out.push({ problem: 'Approved idea with no script after 1 day', data: `${src.stuck.length} approved in the last 14 days and still no script${eg(src.stuck)}. Last sienna.prep run: ${src.lastPrep ? `${src.lastPrep.status} ${src.lastPrep.at.slice(0, 16).replace('T', ' ')} UTC${src.lastPrep.error ? ` (${src.lastPrep.error})` : ''}` : 'none found'}`, fix: failed ? 'fix the sienna.prep job; it then writes the scripts on its next run.' : 'check sienna.prep (runs every 30 min). By hand: Content Center → Generate script.', why: 'Alex records on Friday; an idea without a script can\'t be recorded.', owner: failed ? 'Riley' : 'Sienna' });
-  }
   const undated = src.videos.filter((v) => postedWithProof(v) && !v.youtubePublishedAt && !v.publishDate
     && (v.created ? etYmd(Date.parse(v.created)) >= addDays(c.today, -60) : false));
   if (undated.length) {
@@ -873,7 +871,7 @@ export function contentNotes(src: ContentSource, c: { fri: string; fweek: { star
 
 /** Clean-up for Riley: where n8n and the engine do the same job (shown once in HQ). */
 export const OVERLAPS = [
-  'Scripts: three writers. The engine\'s sienna.prep (automatic after an approval) and two copies of n8n "[Content OS] Generate Teleprompter Script" (the Content Center\'s Generate script button). All write Script + Production Stage "Script". HQ shows one step: Sienna writes the script.',
+  'Scripts: three writers. The engine\'s sienna.prep (HQ\'s Generate script, one video, on demand since 2026-12-04) and two copies of n8n "[Content OS] Generate Teleprompter Script" (the Content Center\'s Generate script button). All write Script + Production Stage "Script". HQ shows one step: Sienna writes the script.',
   'Ideas: one source. The engine\'s sienna.ideas (Friday 7 AM, Sienna\'s own web research) adds rows with Idea Decision "Needs Review". The five n8n "[Content OS] Reddit … Weekly Intake" flows get nothing since the Make Reddit RSS relay was switched off (2026-11-26): switch them off too. Older Reddit rows still show who proposed them.',
   'Final video edit: Sienna\'s editor (scheduled task) and the Content Center\'s Submit to OpusClip / Refresh Opus Clips buttons (n8n "OpusClip Submit and Refresh") both work in OpusClip on the same video.',
 ];

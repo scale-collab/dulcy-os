@@ -117,7 +117,7 @@ function NeedsView({ d, onChanged }: { d: ContentCenterView; onChanged: () => vo
       {/* Ideas per channel: one dropdown each, closed (Alex, round 4: "one big list is elongated to read"). */}
       {d.needs.ideas.some((g) => g.items.length) && (
         <section>
-          <Head title="Ideas to approve" icon="sparkles" sub="Open a channel. Approve puts the idea on the calendar and Sienna writes the script within 30 minutes; Reject keeps it in the history." />
+          <Head title="Ideas to approve" icon="sparkles" sub="Open a channel. Approve puts the idea on the calendar; then press Generate script on the video (about a minute) or Skip script. Reject keeps it in the history." />
           <div className="space-y-2">
             {d.needs.ideas.filter((g) => g.items.length).map((g) => {
               const left = g.items.filter((i) => !gone[i.id]).length;
@@ -273,7 +273,7 @@ function FridayView({ d, channel, index }: { d: ContentCenterView; channel?: str
         {ch.ready} of {ch.target} ready to record{ch.approved > ch.ready ? ` · ${ch.approved - ch.ready} still without a script` : ''}{ch.approved < ch.target ? ` · ${ch.target - ch.approved} more to approve` : ''}
       </div>
       {!it ? (
-        <Card className="mt-4"><Empty icon="film" title={`No approved ${ch.label} ideas for Friday`} sub="Approve ideas in Needs you; Sienna writes the scripts within 30 minutes."><Button onClick={() => go('content/needs')} icon="sparkles">Needs you</Button></Empty></Card>
+        <Card className="mt-4"><Empty icon="film" title={`No approved ${ch.label} ideas for Friday`} sub="Approve ideas in Needs you, then press Generate script on each video (or Skip script)."><Button onClick={() => go('content/needs')} icon="sparkles">Needs you</Button></Empty></Card>
       ) : (
         <>
           {items.length > 1 && (
@@ -359,7 +359,7 @@ function FridayCard({ it, n, of, raw, onNextIdea }: { it: FridayIdea; n: number;
         <>
           <Block label={`Step 2 · ${raw ? 'Talking points' : 'Script'}`}>
             {it.script ? <div className="whitespace-pre-wrap break-words text-lg leading-8 text-fg sm:text-xl sm:leading-9">{it.script}</div>
-              : <p className="text-[15px] text-muted">Not written yet. Sienna writes it within 30 minutes of the approval.{it.angle ? ` Angle: ${it.angle}` : ''}</p>}
+              : <p className="text-[15px] text-muted">Not written yet. Press Generate script on the video's page (about a minute), or Skip script if it needs none.{it.angle ? ` Angle: ${it.angle}` : ''}</p>}
           </Block>
           {it.checks.length > 0 && <Block label="Check before recording" tone="warn"><ul className="list-disc space-y-1 pl-5 text-[15px] text-fg">{it.checks.map((c) => <li key={c}>{c}</li>)}</ul></Block>}
           {it.titles.length > 0 && <Block label="Title options"><ul className="list-disc space-y-1 pl-5 text-[17px] text-fg">{it.titles.map((t) => <li key={t}>{t}</li>)}</ul></Block>}

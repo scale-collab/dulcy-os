@@ -1,7 +1,7 @@
 // Timers. Since 2026-11-28 (Alex: "no agents on schedules; an instant webhook type of thing") the agents
 // that react to work start on events (POST /hooks/<source>, HQ actions, other jobs finishing: src/instant/).
 // What is left here:
-//   • calendar reports, unchanged: ada.brief, ledger.report, ledger.prep, atlas.health (Mon), atlas.ramp (daily), sienna.ideas (Fri);
+//   • calendar reports, unchanged: ada.brief, ledger.report, ledger.prep, atlas.health (Mon), atlas.ramp (daily), sienna.ideas (Fri); (sienna.prep: no timer, HQ button only);
 //   • per instant job, ONE slow backup sweep (<KEY>_BACKUP_EVERY_MIN, default 360 = 6 hours, 0 = off) in case a
 //     provider drops a webhook. Until a job's webhook source has its secret (HOOK_SECRET_<SOURCE>), no event can
 //     reach it, so it keeps its old timer (instant/jobs.ts: sweepEveryMin);
@@ -272,8 +272,7 @@ export async function agentsTick(db: Db, cfg: Config, now = new Date()): Promise
   if (coleIsOn(cfg)) n += await sweep('cole.review', (s) => `cole:${s}`);
   // Alex 2026-11-25: ideas land Friday morning (for the next Friday's recording).
   if (cfg.siennaOn && et.getDay() === 5 && et.getHours() >= cfg.siennaIdeasHour) n += await q('sienna.ideas', `sienna-ideas:${date}`);
-  // Scripts as soon as Alex approves an idea (HQ: instant; Airtable: its automation, else every 30 minutes).
-  if (cfg.siennaOn) n += isInstant(cfg, 'sienna.prep') ? await sweep('sienna.prep', () => '') : await q('sienna.prep', `sienna-prep:${date}:${et.getHours()}:${et.getMinutes() < 30 ? 0 : 30}`);
+  // No script timer (Alex 2026-12-04: "it shouldnt be timed"): HQ's "Generate script" starts sienna.prep for one video.
   return n;
 }
 

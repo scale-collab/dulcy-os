@@ -114,7 +114,7 @@ import { greetCall, prepareGreeting } from './voiceGreeting.js';
 // Urgent phone calls (Alex 2026-11-29): owner-only settings, test call, the last 10 calls.
 import { urgentRoute, type UrgentDeps } from './urgentCalls.js';
 // Agents start instantly (Alex 2026-11-28): an HQ action that makes work ready starts that work now.
-import { hqInstant } from '../instant/hq.js';
+import { hqInstant, scriptJob } from '../instant/hq.js';
 // Live updates (Alex 2026-11-28): GET /hq/api/events, caches dropped on a change, writes tell the open pages.
 import { eventsRoute, publishWrite, registerHqCaches } from './live.js';
 import { publish } from '../instant/live.js';
@@ -1240,10 +1240,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           if (!['approve', 'reject'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve or reject' }); return true; }
           const r = await decideIdea(needAt(), db, cm[1], b.verdict, user.name);
           json(res, r.status, r.error ? { error: r.error } : { ok: true, ...r.result });
-          if (!r.error && b.verdict === 'approve') await hqInstant(db, cfg, 'idea'); // Sienna writes the script now
+          // An approval writes no script (Alex 2026-12-04): Generate script / Skip script on the video do.
           return true;
         }
-        const runDeps = () => ({ at: needAt(), db, cfg, fetchImpl: deps.fetchImpl, by: user.name });
+        const runDeps = () => ({ at: needAt(), db, cfg, fetchImpl: deps.fetchImpl, by: user.name, startScript: (vid: string, regenerate?: boolean) => scriptJob(db, cfg, vid, regenerate) });
         const im = p.match(/^\/hq\/api\/content\/items\/(rec[A-Za-z0-9]{14})(?:\/(run|posted|video-review|gamma|resource))?$/);
         if (im && !im[2] && req.method === 'GET') {
           // Parity (contentItemFull: the Content Center panel's extras) + the final review (clips + full video) and the Gamma box (2026-11-28).

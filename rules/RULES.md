@@ -672,3 +672,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-04: Call campaigns by their name, never by plan or record numbers (Alex)
 - **Rule:** in every answer to Alex, name a campaign by its client and campaign name as it shows in Airtable/HQ (e.g. "MJJ Brilliant: FL & GA Fine Jewelry Brands"), never "plan 33", "#34" or a record ID.
 - **Why:** Alex: "you calling the campaigns by id numbers dont help me because i cant see them."
+
+## 2026-12-04: Scripts are on demand and instant, never timed (Alex)
+- **Rule:** approving an idea does not write a script. On the video in HQ, **Generate script** starts Sienna's writer for that one video right away (about a minute; the page refreshes when it is ready, or shows the error). **Skip script** marks that no script is needed: the script step counts as done and the video moves on. "Write a script anyway" undoes the skip. No 30-minute sweep and no timer for scripts.
+- **Why:** not every video needs a script, and waiting for a timer is slow. Alex: "it shouldnt be timed. when i press generate script it should run if i hit skip the generate script because not every video needs one then it just moves on. but it should be instant and not every 30m".

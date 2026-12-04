@@ -17,7 +17,7 @@ import { CF, CONTENT, SETTINGS } from '../src/agents/sienna.js';
 import {
   CLIPS, KL, SF, XF, _resetContentCache, buildContent, ccStageOf, contentFriday, normalizedStage, contentNotes, ideaNeedsApproval, nextIdeaDates, nextStep, parsePrep, settingsOf,
   stageOf, targetsOf, videoOf, clipOf, weekOf, type ContentSource,
-  CHANNEL_LABEL, YOUTUBE_CHANNEL_IDS, _resetYoutubeCache, feedDates, nextPrepAt, postedOn, videoSteps, youtubeDates, youtubeId,
+  CHANNEL_LABEL, YOUTUBE_CHANNEL_IDS, _resetYoutubeCache, feedDates, postedOn, videoSteps, youtubeDates, youtubeId,
 } from '../src/hq/content.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -74,7 +74,7 @@ function source(rows: ReturnType<typeof v>[], clipRows: { id: string; fields: Re
   const scripted = new Set(rows.filter((r) => r.fields[CF.script]).map((r) => r.id));
   return {
     videos: rows.map((r) => videoOf(r, scripted)), clips: clipRows.map(clipOf), settingsRows: [{ id: 'recS', fields: { [SF.channel]: 'Alex Woung Raw', [SF.enabled]: true, [SF.videosPerWeek]: 5 } }],
-    heavy: new Map(Object.entries(heavy).map(([id, fields]) => [id, { id, fields }])), stuck: [], lastPrep: null, readAt: '2026-11-26T15:00:00.000Z', ...extra,
+    heavy: new Map(Object.entries(heavy).map(([id, fields]) => [id, { id, fields }])), scriptJobs: new Map(), readAt: '2026-11-26T15:00:00.000Z', ...extra,
   };
 }
 const MAIN = 'Alex Woung', RAW = 'Alex Woung Raw';
@@ -110,7 +110,8 @@ test('content: pipeline stages from the Content Center fields and clip status', 
 test('content: next step follows the Content Center order and names the automation', () => {
   const ns = (f: Record<string, unknown>) => nextStep(videoOf(v(1, { [CF.channel]: MAIN, [CF.ideaDecision]: 'Approved', ...f }), new Set(f[CF.script] ? [rec(1)] : [])), []);
   assert.deepEqual([ns({ [CF.ideaDecision]: 'Needs Review' })!.who, ns({ [CF.ideaDecision]: 'Needs Review' })!.how], ['Alex', 'hq']);
-  assert.equal(ns({})!.how, 'engine', 'no script: sienna.prep');
+  assert.deepEqual([ns({})!.who, ns({})!.how], ['Alex', 'hq'], 'no script: Alex presses Generate script or Skip script (2026-12-04)');
+  assert.match(ns({ [CF.scriptSkipped]: true })!.automation, /Sync Frame\.io/, 'skipped: on to the next step');
   assert.match(ns({ [CF.script]: 'x' })!.automation, /Sync Frame\.io.*Content OS Action Script.*Frame\.io Sync/);
   const base = { [CF.script]: 'x', [XF.rawFolderUrl]: 'https://f.io/raw', [XF.finalAssetUrl]: 'https://f.io/final' };
   assert.match(ns(base)!.automation, /Generate thumbnail.*Generate Thumbnail/);
@@ -163,7 +164,6 @@ test('content: Needs you groups ideas by channel and shows only clips Sienna pas
     { id: clipRec(3), fields: { [KL.name]: 'Spare', [KL.status]: 'Proposed', [KL.parent]: [rec(5)], [KL.notes]: 'Sienna QA: spare' } },
   ];
   const out = buildContent(source(rows, clips, { [rec(1)]: { [CF.description]: '**Angle:** Plain\n\n**Hook:** First line\n\n**Pillar:** cold outbound', [CF.ideaReason]: 'People ask.\n\nEvidence:\n- x' } }, {
-    stuck: [{ id: rec(9), title: 'Stuck idea', channel: MAIN }], lastPrep: { status: 'failed', at: '2026-11-26T14:00:00.000Z', error: 'no ANTHROPIC_API_KEY' },
   }), 'appTEST', now);
   assert.deepEqual(out.needs.ideas.map((g) => [g.label, g.items.map((i) => i.title)]), [['Alex Woung', ['Main idea']], ['Alex Woung Raw', ['Raw idea 1', 'Raw idea old']]], 'grouped by channel, newest first; rejected left out');
   assert.deepEqual([out.needs.ideas[0].items[0].by, out.needs.ideas[1].items[0].by], ['Sienna', 'Reddit intake (n8n)']);
@@ -174,10 +174,8 @@ test('content: Needs you groups ideas by channel and shows only clips Sienna pas
   assert.equal(out.needs.waitingForSienna, 1);
   assert.deepEqual(out.counts, { ideas: 3, finals: 1, steps: out.needs.alexSteps.length, total: 4 + out.needs.alexSteps.length });
   const problems = out.notes.map((n) => n.problem);
-  assert.deepEqual(problems, ['Marked "Scheduled" with no proof of posting', 'Approved idea with no script after 1 day', 'Clips waiting for Sienna\'s check', 'Old ideas still waiting']);
+  assert.deepEqual(problems, ['Marked "Scheduled" with no proof of posting', 'Clips waiting for Sienna\'s check', 'Old ideas still waiting']);
   assert.match(out.notes[0].data, /^1 row have Status Scheduled/);
-  assert.equal(out.notes[1].owner, 'Riley', 'the prep job failed → Riley');
-  assert.match(out.notes[1].data, /failed .*no ANTHROPIC_API_KEY/);
   assert.equal(out.pipeline.rows.find((r) => r.id === rec(6))!.flags.includes('Scheduled, no proof'), true);
   // 17 scheduled without proof → one note with the count.
   const many = Array.from({ length: 17 }, (_, i) => v(100 + i, { [CF.title]: `S${i}`, [CF.channel]: MAIN, [CF.status]: 'Scheduled' }));
@@ -300,22 +298,30 @@ test('content (round 4): each video\'s steps, the one Next step, and where each 
   const now = at12('2026-11-26').getTime(); // 10:00 ET
   type Ctx = Parameters<typeof videoSteps>[2];
   const steps = (f: Record<string, unknown>, x: Partial<Ctx> = {}) =>
-    videoSteps(videoOf(v(1, { [CF.title]: 'T', [CF.channel]: MAIN, [CF.ideaDecision]: 'Approved', ...f }), new Set(f[CF.script] ? [rec(1)] : [])), [], { gamma: '', gammaUrl: '', hasPrep: false, stuck: false, now, posted: '', ...x });
+    videoSteps(videoOf(v(1, { [CF.title]: 'T', [CF.channel]: MAIN, [CF.ideaDecision]: 'Approved', ...f }), new Set(f[CF.script] ? [rec(1)] : [])), [], { gamma: '', gammaUrl: '', hasPrep: false, writing: false, scriptError: '', now, posted: '', ...x });
   const nowKeys = (ss: ReturnType<typeof steps>) => ss.filter((s) => s.state === 'now').map((s) => s.key);
-  assert.equal(nextPrepAt(now), now + 30 * 60_000, 'the next half hour');
   // Idea waiting: the decision, in HQ.
   const idea = steps({ [CF.ideaDecision]: 'Needs Review' });
   assert.deepEqual([nowKeys(idea), idea[0].where, idea[0].buttons[0].kind], [['idea'], 'hq', 'decide']);
-  // Approved, no script: Sienna writes it by the next half hour; "Ask Sienna now" is a task, not a write.
+  // Approved, no script (Alex 2026-12-04: on demand, never timed): Generate script and Skip script, in HQ.
   const noScript = steps({});
   const sc = noScript.find((s) => s.key === 'script')!;
-  assert.deepEqual([nowKeys(noScript), sc.where, sc.buttons[0].kind], [['script'], 'sienna', 'askSienna']);
-  assert.match(sc.text, /by about 10:30 AM ET/);
-  assert.match(steps({}, { stuck: true }).find((s) => s.key === 'script')!.text, /over a day ago/);
-  assert.match(steps({ [CF.recordingDate]: '2026-11-20' }).find((s) => s.key === 'script')!.text, /skips it: the recording date \(11\/20\) has passed/);
-  // The same edge as Sienna's formula (IS_AFTER(Recording Date, TODAY()-2)): two days ago is skipped, yesterday is written.
-  assert.match(steps({ [CF.recordingDate]: '2026-11-24' }).find((s) => s.key === 'script')!.text, /skips it/);
-  assert.doesNotMatch(steps({ [CF.recordingDate]: '2026-11-25' }).find((s) => s.key === 'script')!.text, /skips it/);
+  assert.deepEqual([nowKeys(noScript), sc.where, sc.buttons.map((b) => b.run)], [['script'], 'hq', ['script', 'skipScript']]);
+  assert.match(sc.text, /Press Generate script and Sienna writes it now/);
+  assert.doesNotMatch(sc.text, /30 minutes|half hour|by about/);
+  // Writing now: no buttons, says so; the last try failed: says why, buttons back.
+  const writing = steps({}, { writing: true }).find((s) => s.key === 'script')!;
+  assert.deepEqual([writing.buttons.length, /writing the script now/.test(writing.text)], [0, true]);
+  const failed = steps({}, { scriptError: 'no ANTHROPIC_API_KEY' }).find((s) => s.key === 'script')!;
+  assert.match(failed.text, /last try failed: no ANTHROPIC_API_KEY/);
+  assert.deepEqual(failed.buttons.map((b) => b.run), ['script', 'skipScript']);
+  // Skipped: the step is done and the video moves on; "Write a script anyway" undoes it.
+  const skipped = steps({ [CF.scriptSkipped]: true });
+  const ss = skipped.find((s) => s.key === 'script')!;
+  assert.deepEqual([ss.state, ss.text, ss.buttons.map((b) => b.run)], ['done', 'Skipped: no script for this video.', ['unskipScript']]);
+  assert.equal(nowKeys(skipped).includes('script'), false);
+  // An old past recording date no longer matters: nothing is timed.
+  assert.doesNotMatch(steps({ [CF.recordingDate]: '2026-11-20' }).find((s) => s.key === 'script')!.text, /skips it/);
   // Script ready: Open script; Gamma is "not automated yet" with Copy outline and Open Gamma, next to the folder step.
   const ready = steps({ [CF.script]: 'x' }, { hasPrep: true, gamma: '1. Slide' });
   assert.deepEqual(ready.find((s) => s.key === 'script')!.buttons.map((b) => b.kind), ['openScript']);
