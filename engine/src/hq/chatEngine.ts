@@ -242,14 +242,14 @@ export async function chatSearch(db: Db, who: Who, input: { search?: unknown; ag
   if (!words.length) throw new Error('search: words to find');
   const days = Math.min(365, Math.max(1, Number(input.days) || 60));
   const limit = Math.min(30, Math.max(1, Number(input.limit) || 15));
-  const r = await db.query(`SELECT m.id, m.thread_id, m.role, m.author, left(m.text, 600) AS text, m.created_at, t.agent, t.title, t.asked_by
+  const r = await db.query(`SELECT m.id, m.thread_id, m.role, m.author, left(m.text, 4000) AS text, m.created_at, t.agent, t.title, t.asked_by
     FROM hq_chat_messages m JOIN hq_chat_threads t ON t.id=m.thread_id
     WHERE m.created_at > now() - make_interval(days => $1) AND ($2::text IS NULL OR t.agent=$2)
       AND (SELECT bool_and(lower(m.text) LIKE w) FROM unnest($3::text[]) w)
     ORDER BY m.id DESC LIMIT $4`, [days, input.agent ? String(input.agent) : null, words, limit]);
   return {
     source: 'HQ chat history', note: `${r.rows.length} messages`,
-    data: r.rows.map((x) => ({ chat: Number(x.thread_id), chat_title: x.title, agent: x.agent, asked_by: x.asked_by, from: x.author, at: iso(x.created_at), text: redactText(x.text, 600) })),
+    data: r.rows.map((x) => ({ chat: Number(x.thread_id), chat_title: x.title, agent: x.agent, asked_by: x.asked_by, from: x.author, at: iso(x.created_at), text: redactText(x.text, 3000) })),
   };
 }
 

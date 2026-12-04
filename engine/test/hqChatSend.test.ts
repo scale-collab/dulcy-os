@@ -16,7 +16,7 @@ import { upsertUser, signValue, OAUTH_COOKIE } from '../src/hq/auth.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
 import { draftEmail, sendDraft } from '../src/hq/chatSend.js';
 import { _setChatCloseFetch } from '../src/hq/chatClose.js';
-import { _clearSendAsCache, _setGmailFetch, gmailClient, gmailConnectFinish, gmailConnectStart, gmailSearch, gmailThread, messageText, rawEmail } from '../src/hq/gmail.js';
+import { _clearSendAsCache, _setGmailFetch, gmailClient, gmailConnectFinish, gmailConnectStart, gmailSearch, gmailThread, messageText, rawEmail, threadForChat, type GmailMsg } from '../src/hq/gmail.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const url = process.env.TEST_DATABASE_URL;
@@ -247,4 +247,16 @@ test('Gmail: connect (owner only, token sealed, never returned), read, send only
   assert.equal((d3.data as any).from, 'alias@example.test', 'the agent can pick the alias too');
   assert.equal((await call('POST', '/hq/api/gmail/disconnect', { cookie: ownerC, body: {} })).body.connected, false);
   assert.ok(calls.includes('POST oauth2.googleapis.com/revoke'));
+});
+
+test('gmail thread for the chat (Alex 2026-12-04 "why do agents say emails get cut off"): the newest message is whole, quoted history left out, older ones say how to read them whole', () => {
+  const msg = (id: string, text: string) => ({ id, threadId: 't', internalMs: 0, labels: [], from: 'x', fromEmail: 'x', fromName: '', to: 'y', cc: '', subject: 's', date: 'd', messageId: '', headers: {}, text, calendar: '' }) as GmailMsg;
+  const long = 'Old proposal text. '.repeat(400);
+  const billy = `it sounds very impersonal, really stock / cold. If I were on the receiving end of those, I would immediately delete them.\nPlease exclude: Acme, Foo Inc, Jane Doe.\n\nOn Mon, Nov 10, 2026 at 9:00 AM Alex <a@x.com> wrote:\n> ${long}`;
+  const out = threadForChat([msg('m1', long), msg('m2', long), msg('m3', long), msg('m4', billy)]);
+  assert.match(out[3].text, /Please exclude: Acme, Foo Inc, Jane Doe\.$/, 'the newest message is whole');
+  assert.ok(!out[3].text.includes('Old proposal'), 'its quoted history is left out');
+  assert.equal(out[3].shortened, undefined);
+  assert.ok(out.some((m) => m.shortened && m.shortened.includes('message_id')), 'an older message that does not fit says how to read it whole');
+  assert.ok(JSON.stringify(out).length < 12_000);
 });

@@ -61,7 +61,7 @@ export interface ChatDeps { db: Db; cfg: Config; at?: HqAirtable; model?: ChatMo
 export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[]; replyTo?: number | null }
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
-const RESULT_CAP = 12_000;
+const RESULT_CAP = 20_000;
 /** Asks per answer (Alex 2026-12-02: coworkers talk; audit: 2 was too few). */
 const MAX_ASKS = 4;
 /** How deep a chain of asks may go: Alex → agent → agent → agent (an asked agent may ask once more). */
@@ -93,6 +93,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     'How to answer:',
     '- Result first, exact numbers, a short list at most. No walls of text, no invented numbers or percentages.',
     '- Look facts up with the read-only tools before stating anything about clients, campaigns, replies, decisions, tasks, jobs or reports. Never guess; unknown = say UNKNOWN.',
+    '- Gmail, Slack and Close never cut a message. Text ending in "…" or a "shortened" / "HQ cut" note was shortened by HQ to fit this chat: read that one item whole (gmail_thread with message_id) before saying anything is cut off or missing. Never tell Alex a message is cut off.',
     '- End with one line "Sources: ..." naming what you read (the tool and table, e.g. "Campaigns, engine jobs"). Never write the word "Airtable" to the user: name the table (Campaigns, Tasks…) or say "the records"; HQ is the interface.',
     '- "Where is X?" / "what is <agent> doing?": read agent_todo first and answer from the task: its status, its progress note, when it last moved, and its due date. Cite it as "HQ task #<id>". If it is stalled or overdue, say so plainly and what moves it next.',
     '- If the data does not answer the question or you are not sure, start with "Here\'s what I found:", give what you found, and say who should handle it (one agent from the roster, or Alex / Josh).',
@@ -559,7 +560,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
         sources.add(out.source);
         used.push({ name: c.name, input: c.input, note: out.note, ...(out.threadId ? { threadId: out.threadId } : {}), ...(out.card ? { card: out.card } : {}) });
         const json = JSON.stringify(out.data);
-        results.push({ type: 'tool_result', tool_use_id: c.id, content: json.length > RESULT_CAP ? `${json.slice(0, RESULT_CAP)} …(cut)` : json });
+        results.push({ type: 'tool_result', tool_use_id: c.id, content: json.length > RESULT_CAP ? `${json.slice(0, RESULT_CAP)} …(HQ cut this tool answer at ${RESULT_CAP.toLocaleString('en-US')} characters to fit the chat. The source is NOT cut: ask for one item, e.g. gmail_thread with message_id)` : json });
       } catch (e) {
         used.push({ name: c.name, input: c.input, note: `error: ${String((e as Error).message ?? e).slice(0, 200)}` });
         results.push({ type: 'tool_result', tool_use_id: c.id, content: `Error: ${String((e as Error).message ?? e).slice(0, 300)}`, is_error: true });

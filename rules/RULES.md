@@ -676,3 +676,8 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-04: Scripts are on demand and instant, never timed (Alex)
 - **Rule:** approving an idea does not write a script. On the video in HQ, **Generate script** starts Sienna's writer for that one video right away (about a minute; the page refreshes when it is ready, or shows the error). **Skip script** marks that no script is needed: the script step counts as done and the video moves on. "Write a script anyway" undoes the skip. No 30-minute sweep and no timer for scripts.
 - **Why:** not every video needs a script, and waiting for a timer is slow. Alex: "it shouldnt be timed. when i press generate script it should run if i hit skip the generate script because not every video needs one then it just moves on. but it should be instant and not every 30m".
+
+## 2026-12-04: Agents never say an email or message is "cut off"
+- Gmail, Slack and Close never cut a message. When an agent's text looks cut, HQ shortened it to fit the chat. The agent reads that one item whole before answering.
+- Why: Alex asked why agents kept saying Billy's email "gets cut off". HQ was cutting every Gmail message at 3,000 characters, oldest first, then cutting the whole answer at 12,000, so the newest message was the one lost.
+

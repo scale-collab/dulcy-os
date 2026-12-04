@@ -47,7 +47,7 @@ const norm = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[
 
 /** Where quoted history starts in a message body. */
 const QUOTE_START = /^(?:On\s[^\n]+(?:\n[^\n]*)?wrote:|[>│]|-{3,}\s*Original Message|_{8,}\s*$|From:\s.+\nSent:\s|[▃━─=]{6,}\s*\n+From:\s)/m;
-function splitQuoted(b: string): { body: string; quoted: string } {
+export function splitQuoted(b: string): { body: string; quoted: string } {
   const m = QUOTE_START.exec(b);
   return { body: (m ? b.slice(0, m.index) : b).trim().slice(0, 8000), quoted: m ? b.slice(m.index).trim().slice(0, 12000) : '' };
 }
