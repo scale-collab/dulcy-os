@@ -295,6 +295,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-04 (Waiting clip step: clear title, no extra button):** while a final clip waits on Alex, the step is titled **Approve the final clip** and has no "Check clip status" button (that button only re-asks OpusClip for clips; it is not the approval). The approval is in Final review below.
 - **2026-12-04 (Do Not Contact Domains):** each client has a new Airtable field **Do Not Contact Domains** (one website per line, e.g. burton.com). Every list for that client keeps those companies out at Sample, Expand and Refit (they fail the fit check with "domain is on the client exclusion list"). Use it whenever a client or prospect says "don't email X": the whole company is blocked (Alex). Files: `airtable/bridge.ts`.
 - **2026-12-04 (A waiting clip is always a next step):** a video whose final clip Sienna passed now shows **Next step: Approve the final clip (N waiting)**, even when the video itself is posted and finished. Before, it said "Nothing left to do" while the clip sat in Final review. The "Short clips" step stays open until those clips are decided.
 - **2026-12-04 (PDF slides instead of Gamma):** a video's "Slides and resource" box is now **PDF slides and resource**: one **Make the PDF** button opens HQ's branded slides from Sienna's outline (then Download PDF). The Gamma link box, "Open Gamma" and "copy for Gamma" are gone (Alex doesn't pay for Gamma). Videos with no slide outline show no box.
