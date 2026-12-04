@@ -58,7 +58,7 @@ export const NO_REVISION = 'No revision came back — approve, reject or ask aga
 export type CardSnap = Pick<DecisionCard, 'title' | 'agent' | 'client' | 'pile' | 'issue' | 'checked' | 'fix' | 'details' | 'action' | 'created'>;
 export interface RevisionRow {
   id: number; decision_rec: string; kind: RevKind; agent: string; notes: string; by_name: string; state: 'working' | 'done' | 'timeout' | 'failed';
-  card: CardSnap | null; ref: Record<string, unknown> | null; revised_to: string | null; error: string | null; attempts: number; started_at: Date; finished_at: Date | null;
+  card: CardSnap | null; ref: Record<string, unknown> | null; revised_to: string | null; changes?: string | null; error: string | null; attempts: number; started_at: Date; finished_at: Date | null;
 }
 export interface RevisionView { id: number; kind: string; state: string; agent: string; startedAt: string; expectedMs: number; note: string; notes: string }
 
@@ -145,8 +145,8 @@ export async function withRevisions<T extends DecisionCard>(db: Db, cards: T[]):
     out.push(open ? { ...c, revision: viewOf(r!, await expected(r!.kind)) } : c);
   }
   if (ids.length) {
-    const from = (await db.query(`SELECT DISTINCT ON (revised_to) revised_to, decision_rec, notes FROM hq_card_revisions WHERE revised_to = ANY($1) AND revised_to <> decision_rec AND state='done' ORDER BY revised_to, id DESC`, [ids])).rows;
-    const by = new Map(from.map((x) => [String(x.revised_to), { id: String(x.decision_rec), notes: String(x.notes) }]));
+    const from = (await db.query(`SELECT DISTINCT ON (revised_to) revised_to, decision_rec, notes, changes FROM hq_card_revisions WHERE revised_to = ANY($1) AND state='done' ORDER BY revised_to, id DESC`, [ids])).rows;
+    const by = new Map(from.map((x) => [String(x.revised_to), { id: String(x.decision_rec), notes: String(x.notes), changes: String(x.changes ?? '') }]));
     for (let i = 0; i < out.length; i++) { const f = by.get(out[i].id); if (f) out[i] = { ...out[i], revisedFrom: f }; }
   }
   // The old card is closed (or about to be) but its revision is still working: shown from its snapshot, locked.
@@ -349,12 +349,38 @@ async function publishSoon() {
   try { (await import('../instant/live.js')).publish(['decisions', 'needs', 'today']); } catch { /* no live clients */ }
 }
 
+/** The "Changed: / Can't do:" lines a Claude reviser puts on top of the new card's Issue (chatPlan revisedLines). Pure. */
+export function changesFromIssue(issue: string): string {
+  return String(issue ?? '').split('\n').map((l) => l.trim()).filter((l) => /^(Changed|Can't do):\s/.test(l)).join('\n');
+}
+const ChangesOut = z.object({ changes: z.array(z.string()).max(5).describe('2-5 short lines: what is different on the new card, e.g. "Email 2: added the dentist Google-ads example"') });
+/**
+ * What the agent changed, for the line under Alex's notes (Alex 2026-12-04). A Claude reviser already wrote it on the
+ * card; otherwise (plan / copy / email / routine / in place) one short model call compares the old snapshot with the
+ * new card. Empty when it cannot tell (no snapshot, no model). Never throws into the revision.
+ */
+export async function revisionChanges(d: Pick<ReviseDeps, 'at' | 'cfg' | 'ask'>, row: Pick<RevisionRow, 'card' | 'notes'>, to: string): Promise<string> {
+  const r = await d.at.get(DECISIONS, to, FIELDS);
+  if (!r) return '';
+  const card = toCard(r);
+  const own = changesFromIssue(card.issue);
+  if (own) return own.slice(0, 1_000);
+  const ask = d.ask !== undefined ? d.ask : d.cfg ? defaultAsk(d.cfg) : null;
+  if (!ask || !row.card) return '';
+  const side = (c: Pick<DecisionCard, 'title' | 'issue' | 'checked' | 'fix' | 'details'>) => `Title: ${c.title}\nIssue: ${clip(c.issue, 1_500)}\nChecked: ${clip(c.checked, 1_500)}\nProposed: ${clip(c.fix, 2_500)}\nDetails: ${clip(c.details, 2_500)}`;
+  const out = await ask(ChangesOut,
+    'You compare a decision card before and after an agent revised it with the owner\'s notes. List only what is actually different on the new card, in 2-5 short plain lines (one fact per line, numbers as digits, no bullets or markdown). If a note was not done, say so in one line ("Not done: …"). Never invent changes.',
+    `Owner's notes:\n${clip(row.notes, 2_000)}\n\nBEFORE:\n${side(row.card)}\n\nAFTER:\n${side(card)}`);
+  return (out.changes ?? []).map((l) => String(l).replace(/^\s*[-•*]\s*/, '').trim()).filter(Boolean).slice(0, 5).join('\n').slice(0, 1_000);
+}
+
 /**
  * The revised card is `to`: the chats linked to the old card see the new one, tasks waiting on the old card wait on
  * the new one, the old card closes (unless the revision was in place) and the revision is done.
  */
-export async function finishRevision(d: Pick<ReviseDeps, 'db' | 'at' | 'now'>, row: RevisionRow, to: string): Promise<void> {
+export async function finishRevision(d: Pick<ReviseDeps, 'db' | 'at' | 'now' | 'cfg' | 'ask'>, row: RevisionRow, to: string): Promise<void> {
   const now = d.now?.() ?? new Date();
+  const changes = await revisionChanges(d, row, to).catch(() => '');
   await d.db.query(`UPDATE hq_card_revisions SET revised_to=$2 WHERE id=$1`, [row.id, to]);
   if (to !== row.decision_rec) {
     await d.db.query(`INSERT INTO hq_card_links (decision_rec, thread_id, agent, linked_by) SELECT $2, thread_id, agent, linked_by FROM hq_card_links WHERE decision_rec=$1 ON CONFLICT DO NOTHING`, [row.decision_rec, to]).catch(() => undefined);
@@ -368,7 +394,7 @@ export async function finishRevision(d: Pick<ReviseDeps, 'db' | 'at' | 'now'>, r
       }
     }
   }
-  await d.db.query(`UPDATE hq_card_revisions SET state='done', finished_at=$2 WHERE id=$1 AND state='working'`, [row.id, now]);
+  await d.db.query(`UPDATE hq_card_revisions SET state='done', finished_at=$2, changes=COALESCE(NULLIF($3, ''), changes) WHERE id=$1 AND state='working'`, [row.id, now, changes]);
   await publishSoon();
 }
 async function endRevision(db: Db, id: number, state: 'timeout' | 'failed', error: string | null, now: Date) {
