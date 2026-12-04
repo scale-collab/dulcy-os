@@ -46,7 +46,8 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   const [showList, setShowList] = useState(false);
   // The reply thread open beside the chat (a message id), from #/chat/<agent>/<id>?thread=<message id>.
   const [replyOpen, setReplyOpen] = useState<number | null>(null);
-  const wide = useWide();
+  // The side thread panel needs room next to the messages (Alex 2026-12-04: "squeezed on desktop"): below 1280 px it opens as a sheet.
+  const wide = useWide('(min-width: 1280px)');
   // Alex 2026-11-29: the agent and the chats stay reachable at the top however long the conversation is
   // (a pinned bar under the top menu); tap the agent to switch.
   const [showAgents, setShowAgents] = useState(false);
@@ -275,7 +276,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   );
 
   return (
-    <div className={cx('lg:grid lg:gap-8', replyOpen && wide && view?.threadId ? 'lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] 2xl:grid-cols-[248px_minmax(0,1fr)_400px]' : 'lg:grid-cols-[248px_minmax(0,1fr)]')}>
+    <div className={cx('lg:grid lg:gap-8', replyOpen && wide && view?.threadId ? 'lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] 2xl:grid-cols-[248px_minmax(0,1fr)_400px]' : 'mx-auto max-w-[1072px] lg:grid-cols-[248px_minmax(0,1fr)]')}>
       {/* Agents and their chats: a rail on desktop; on the phone a strip plus the Chats panel. With a thread open the
           rail makes room for it (it comes back on a very wide screen). */}
       <aside className={cx('hidden', replyOpen && wide && view?.threadId ? '2xl:block' : 'lg:block')}>
