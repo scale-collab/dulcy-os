@@ -232,7 +232,7 @@ interface SentStep { id?: number; order?: number; email_subject?: string; email_
 /** Email HTML → plain text, whole (no cut mid-sentence). Pure. */
 export function plainBody(html: string): string {
   return String(html ?? '')
-    .replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/\s*(p|div|li)\s*>/gi, '\n').replace(/<[^>]+>/g, '')
+    .replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/?\s*(p|div|li)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
     .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
 }
