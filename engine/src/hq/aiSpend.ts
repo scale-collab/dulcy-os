@@ -129,11 +129,12 @@ export function aiSpendLines(s: AiSpend | undefined): string[] {
   if (!s) return [];
   if (s.month === 0 && s.week === 0) return ['*AI (Claude API):* nothing recorded yet'];
   const since = s.since ? ` (tracking since ${new Date(s.since).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' })})` : '';
-  const agents = s.byAgent.filter((a) => a.usd >= 0.01).slice(0, 6).map((a) => `${a.agent} ${money(a.usd)}`).join(' · ');
-  const jobs = s.byJob.filter((j) => j.usd >= 0.01).slice(0, 4).map((j) => `${j.agent} ${j.job} ${money(j.usd)}`).join(' · ');
+  const agents = s.byAgent.filter((a) => a.usd >= 0.01).slice(0, 8).map((a) => `${a.agent} ${money(a.usd)}`);
+  const jobs = s.byJob.filter((j) => j.usd >= 0.01).slice(0, 4).map((j) => `${j.agent} ${j.job} ${money(j.usd)}`);
+  // One per line (Alex 2026-12-04: "can it be spaced vertically? Echo $50 / Atlas $100").
   return [
     `*AI (Claude API):* this week ${money(s.week)} · month so far ${money(s.month)}${s.monthEnd !== null ? ` · about ${money(s.monthEnd)} by month end` : ''}${since}`,
-    ...(agents ? [`  by agent (month): ${agents}`] : []),
-    ...(jobs ? [`  biggest jobs: ${jobs}`] : []),
+    ...(agents.length ? ['By agent (month):', ...agents] : []),
+    ...(jobs.length ? ['Biggest jobs:', ...jobs] : []),
   ];
 }

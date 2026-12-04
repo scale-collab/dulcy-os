@@ -36,8 +36,8 @@ test('summary: week and month, month-end estimate from the daily rate, biggest a
   assert.ok(s.monthEnd! > 14.1 && s.monthEnd! < 100);
   const lines = aiSpendLines(s);
   assert.match(lines[0], /^\*AI \(Claude API\):\* this week \$6\.10 · month so far \$14 · about \$\d+ by month end \(tracking since Dec 5\)$/);
-  assert.match(lines[1], /Atlas \$8\.00 · Echo \$6\.00 · Cole \$0\.10/);
-  assert.match(lines[2], /Atlas campaign plans \$8\.00/);
+  assert.deepEqual(lines.slice(1, 5), ['By agent (month):', 'Atlas $8.00', 'Echo $6.00', 'Cole $0.10']);
+  assert.deepEqual(lines.slice(5, 7), ['Biggest jobs:', 'Atlas campaign plans $8.00']);
   assert.deepEqual(aiSpendLines(undefined), []);
 });
 
@@ -46,7 +46,7 @@ test('Ledger report carries the AI spend section', () => {
   const ai = summarizeAiSpend([{ agent: 'Echo', job: 'reply drafts', model: 'claude-sonnet-5-5', input: 1e6, output: 0, cache_read: 0, cache_write: 0, searches: 0, in_week: true }], now, null);
   const r = writeLedgerReport({ now, errors: [], ai });
   assert.match(r, /\*AI \(Claude API\):\* this week \$2\.00 · month so far \$2\.00/);
-  assert.match(r, /by agent \(month\): Echo \$2\.00/);
+  assert.match(r, /By agent \(month\):\nEcho \$2\.00\n/);
 });
 
 let db: Db; let server: http.Server; let base = '';
