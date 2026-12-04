@@ -51,6 +51,8 @@ export const PU = { name: 'fldeUgIKgDSvskRub', email: 'fldE01Huu5atFdpmX', clien
 export const CX2 = {
   thesis: 'fldlixHfhzrd7nuSc', launch: 'fldhyq0anpSO1r0bV', approach: 'fldclFGDzjg4nvfxL', prep: 'fldMyRtIz3Zm26oiH',
   industries: 'fldBvCyKSzeK2Cz9A', geo: 'fldN9uic8Pf5ELaBo', size: 'fldeuraNTe1vFfre5', titles: 'fldRmUiHXsg4pxzvi',
+  // The linked Lead Lists, their lead count and Google Sheet link (lookups the review email reads too).
+  lists: 'fld5weZ6ED31dBlaz', leads: 'fldJpLsGPwKlap4qV', listLink: 'fld1a09cUfErXPqIh',
 } as const;
 /** Workspace IDs: the Logins field (Access & Credentials). Read on demand for one client, never cached, never logged. */
 export const WS_LOGINS = 'fld081oco8NBbfI3H';

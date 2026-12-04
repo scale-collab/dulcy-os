@@ -56,6 +56,8 @@ export interface CampaignRow {
 }
 export interface CampaignDetail extends CampaignRow {
   approach: string; thesis: string; targeting: { what: string; value: string }[]; emails: { step: number; subject: string; body: string }[];
+  /** The lead list (2026-12-04): name, lead count, Google Sheet link, ICP sentence and the basic filters; null = none linked. */
+  list: { name: string; leads: number | null; link: string; icp: string; filters: { what: string; value: string }[] } | null;
   answer: { feedback: string; changes: string; comments: string; context: string }; canReview: boolean;
   choices: { feedback: readonly string[]; changes: readonly string[]; targeting: readonly string[] };
 }

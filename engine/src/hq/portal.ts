@@ -23,6 +23,8 @@ import { clientFrom } from '../agents/atlas.js';
 import { CC } from '../agents/scribe.js';
 import { groupWorkspaces } from './clients.js';
 import { CAMPAIGNS_T, KF } from './campaigns.js';
+import { audienceRows, clientWhy, despin, industriesOf, LLF, subjectText } from './campaignAudience.js';
+const LEAD_LISTS_T = 'tblVOg9BkPOMmnitt';
 import { WORKSPACES, XF, oneLine } from './inbox.js';
 import type { HqAirtable } from './decisions.js';
 import type { HqUser } from './auth.js';
@@ -1116,17 +1118,49 @@ export function buildSession(mine: Mine, user: HqUser, go: PortalLinks, now = ne
 
 // ---------- on demand (one client, never cached) ----------
 const TARGETING = [{ k: 'industries', id: CX2.industries, label: 'Industries' }, { k: 'geo', id: CX2.geo, label: 'Locations' }, { k: 'size', id: CX2.size, label: 'Company size' }, { k: 'titles', id: CX2.titles, label: 'Job titles' }] as const;
+/**
+ * The campaign's lead list for the review page (Alex 2026-12-04: the client sees the list, its basic filters, the ICP and
+ * the Google Sheet before approving): the first linked Lead List's name, ICP sentence and plain filters; the lead count
+ * and sheet link from the campaign's own lookups. null when no list is linked. Filters left at a default are not shown.
+ */
+export async function campaignList(at: Pick<HqAirtable, 'get'>, d: Record<string, unknown>) {
+  const ids = (Array.isArray(d[CX2.lists]) ? (d[CX2.lists] as unknown[]) : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x));
+  if (!ids.length) return null;
+  const ll = (await at.get(LEAD_LISTS_T, ids[0], Object.values(LLF)).catch(() => null))?.fields ?? null;
+  const first = (v: unknown) => (Array.isArray(v) ? val(v[0]) : val(v));
+  const link = first(d[CX2.listLink]);
+  const leads = Number(first(d[CX2.leads]));
+  return {
+    name: ll ? val(ll[LLF.name]) : '',
+    leads: Number.isFinite(leads) && leads > 0 ? leads : null,
+    link: /^https:\/\/docs\.google\.com\//.test(link) ? link : '',
+    // "…clinics. Exclude: - a - b" → the sentence, then "Left out:" with one bullet per line.
+    icp: ll ? txt(ll[LLF.icp]).replace(/\s*Exclude:\s*/i, '\n\nLeft out:\n').replace(/(^|\s)-\s+/g, '\n• ').replace(/\n{3,}/g, '\n\n').trim() : '',
+    filters: ll ? listFilters(ll) : [],
+  };
+}
+
+/** The basic filters a client sees: industries (and the ones left out), then the set audience rows. Pure. */
+export function listFilters(ll: Record<string, unknown>): { what: string; value: string }[] {
+  const ind = industriesOf(txt(ll[LLF.companyJson]));
+  const rows = audienceRows(ll).filter((r) => r.set && !(r.key === 'industries' && ind.included)).map((r) => ({ what: r.label.replace(/^Target /, ''), value: r.value.replace(/^US$/, 'United States') }));
+  return [...(ind.included ? [{ what: 'Industries', value: ind.included }] : []), ...(ind.excluded ? [{ what: 'Industries left out', value: ind.excluded }] : []), ...rows];
+}
+
 /** One campaign: the plan (thesis, targeting), the emails for review, the numbers, the client's last answer. */
 export async function campaignDetail(at: Pick<HqAirtable, 'get'>, mine: Mine, key: string) {
   const c = findMine(mine.allCampaigns, key);
   if (!c) return null;
-  const fields = [CX2.thesis, CX2.approach, ...TARGETING.map((t) => t.id), ...CC.review.flatMap((r) => [r.subject, r.body]), CC.clientFeedback, CC.selectChanges, CC.reviewFeedback, CC.additionalContext];
+  const fields = [CX2.thesis, CX2.approach, ...TARGETING.map((t) => t.id), ...CC.review.flatMap((r) => [r.subject, r.body]), CC.clientFeedback, CC.selectChanges, CC.reviewFeedback, CC.additionalContext, CX2.lists, CX2.leads, CX2.listLink];
   const d = (await at.get(CAMPAIGNS_T, c.id, fields))?.fields ?? {};
   const row = campaignRow(c);
   return {
-    ...row, approach: val(d[CX2.approach]), thesis: txt(d[CX2.thesis]),
+    // Never the internal plan (other clients' results, proof notes): only its client-safe part (Alex 2026-12-04).
+    ...row, approach: val(d[CX2.approach]), thesis: clientWhy(txt(d[CX2.thesis])),
     targeting: TARGETING.map((t) => ({ what: t.label, value: txt(d[t.id]) })).filter((t) => t.value),
-    emails: CC.review.map((r, i) => ({ step: i + 1, subject: val(d[r.subject]), body: txt(d[r.body]) })).filter((e) => e.subject || e.body),
+    // The copy as the client reads it: spintax shows its first option (Alex 2026-12-04: "the copy in the non-spintax version").
+    emails: CC.review.map((r, i) => ({ step: i + 1, subject: despin(subjectText(val(d[r.subject]))), body: despin(txt(d[r.body])) })).filter((e) => e.subject || e.body),
+    list: await campaignList(at, d),
     answer: { feedback: txt(d[CC.clientFeedback]), changes: txt(d[CC.selectChanges]), comments: txt(d[CC.reviewFeedback]), context: txt(d[CC.additionalContext]) },
     canReview: row.state === 'review',
     choices: { feedback: REVIEW_FEEDBACK, changes: REVIEW_CHANGES, targeting: TARGETING_CHOICES },
