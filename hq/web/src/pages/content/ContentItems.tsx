@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type ContentCcStage, type ContentCenterView, type ContentItem, type ContentItemDetail, type ContentStep, type ContentStepButton } from '../../api';
 import type { ReactNode } from 'react';
 import { BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, Pill } from '../../ui';
-import { CHANNEL_OPTIONS, DecideButtons, GammaBlock, Head, Select, StatusLine, WHERE, copyText, dateOnly, day, readChannel, saveChannel, shortLabel, type ChannelKey } from './shared';
+import { CHANNEL_OPTIONS, DecideButtons, GammaBlock, Head, IdeaWhy, Select, StatusLine, WHERE, copyText, dateOnly, day, readChannel, saveChannel, shortLabel, type ChannelKey } from './shared';
 import { Distribution, RunButton, YouTubeCopy } from './ContentActions';
 import { AddIdea, ChannelPicker, DatesEdit, DeleteItem, YouTubeEdit } from './ContentCenterParts';
 import { FinalReview, GammaBox } from './ContentReview';
@@ -233,13 +233,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
               <Pill tone={whereTone(next.where)}>{WHERE[next.where]}</Pill>
             </div>
             <p className="mt-1 break-words text-[15px] leading-relaxed text-fg-2">{next.text}</p>
-            {next.key === 'idea' && idea && (idea.hook || idea.angle || idea.why) && (
-              <dl className="mt-3 space-y-1.5 text-sm leading-snug">
-                {idea.hook && <div><dt className="inline font-medium text-fg">Hook: </dt><dd className="inline text-fg-2">{idea.hook}</dd></div>}
-                {idea.angle && <div><dt className="inline font-medium text-fg">Angle: </dt><dd className="inline text-fg-2">{idea.angle}</dd></div>}
-                {idea.why && <div><dt className="inline font-medium text-fg">Why now: </dt><dd className="inline text-fg-2">{idea.why}</dd></div>}
-              </dl>
-            )}
+            {next.key === 'idea' && idea && <IdeaWhy idea={idea} />}
             {next.buttons.length > 0 && (
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 {next.buttons.map((b, i) => act(b, i, i === 0))}

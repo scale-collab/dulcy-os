@@ -644,9 +644,23 @@ export interface ContentSource {
 
 const idFormula = (xs: string[]) => `OR(${xs.map((x) => `RECORD_ID()='${x}'`).join(',')})`;
 /** One batched read: rows (light fields), the rows that have a script, clips, settings, Sienna's script jobs, then the long text of the rows HQ shows. */
-export async function readContentSource(at: Pick<HqAirtable, 'list'>, db: Db | null, now = Date.now(), getYoutube?: FetchText): Promise<ContentSource> {
+/**
+ * Which Content rows HQ reads (Alex 2026-12-04: "I don't need to load every past video or archived ideas unless I need
+ * to specifically"). Default: rows from the last 60 days (created, recording, publish, Friday or YouTube date) and every
+ * open row (a channel or an idea waiting on Alex, not posted and distributed yet); never rejected or archived ideas.
+ * history ("Show older and rejected items" ticked): every row.
+ */
+export function contentRowsFormula(history = false): string {
+  if (history) return 'TRUE()';
+  const since = `DATEADD(NOW(),-61,'days')`;
+  const recent = ['{Recording Date}', '{Publish Date}', '{Date}', '{YouTube Published At}'].map((f) => `IS_AFTER(${f},${since})`);
+  const done = `AND({YouTube URL}!='',OR({Publishing Status}='Published',{YouTube Published At}!=''),OR({Distribution Status}='Published',FIND('omplete',{Distribution Status}&'')>0))`;
+  return `AND(NOT(OR({Idea Decision}='Archived',{Idea Decision}='Rejected')),OR(IS_AFTER(CREATED_TIME(),${since}),${recent.join(',')},AND(OR({Content Channel}!='',{Idea Decision}='Needs Review'),NOT(${done}))))`;
+}
+
+export async function readContentSource(at: Pick<HqAirtable, 'list'>, db: Db | null, now = Date.now(), getYoutube?: FetchText, opts: { history?: boolean } = {}): Promise<ContentSource> {
   const [rows, scriptRows, clipRows, settingsRows, jobRows] = await Promise.all([
-    at.list(CONTENT, 'TRUE()', LIGHT, 5000),
+    at.list(CONTENT, contentRowsFormula(opts.history), LIGHT, 5000),
     at.list(CONTENT, `{Script}!=''`, [CF.title], 5000),
     at.list(CLIPS, 'TRUE()', Object.values(KL), 5000),
     at.list(SETTINGS, 'TRUE()', Object.values(SF), 20),
@@ -655,8 +669,12 @@ export async function readContentSource(at: Pick<HqAirtable, 'list'>, db: Db | n
       .then((r) => r.rows as { record_id: string; status: string; error: string | null }[]).catch(() => []) : Promise.resolve([] as { record_id: string; status: string; error: string | null }[]),
   ]);
   const scripted = new Set(scriptRows.map((r) => r.id));
-  const videos = rows.map((r) => videoOf(r, scripted));
   const clips = clipRows.map(clipOf);
+  // A video with a clip waiting on Alex stays reachable however old it is (Needs you links to it).
+  const have = new Set(rows.map((r) => r.id));
+  const missing = [...new Set(clips.filter((c) => c.status === 'Needs Review' && c.parentId && !have.has(c.parentId)).map((c) => c.parentId))];
+  for (let i = 0; i < missing.length; i += 50) rows.push(...await at.list(CONTENT, idFormula(missing.slice(i, i + 50)), LIGHT, 50));
+  const videos = rows.map((r) => videoOf(r, scripted));
   // Long text only for what HQ shows: the ideas waiting (newest 40 per channel), the Friday ideas, and
   // (round 4) the newest 60 scripted videos not recorded yet, so each video's page can open its script and Gamma outline.
   const fri = fridayCandidates(videos, now).map((v) => v.id);
@@ -678,14 +696,16 @@ export async function readContentSource(at: Pick<HqAirtable, 'list'>, db: Db | n
 }
 const byNewest = (a: Video, b: Video) => (b.created || b.date).localeCompare(a.created || a.date) || (b.score ?? 0) - (a.score ?? 0);
 
-let cache: { at: number; data: Promise<ContentSource> } | null = null;
-export function _resetContentCache() { cache = null; }
-/** The cached source (60 s). refresh=true re-reads if the copy is older than 10 seconds. */
-export function cachedContent(at: Pick<HqAirtable, 'list'>, db: Db | null, refresh = false, now = Date.now()): Promise<ContentSource> {
+const caches = new Map<'recent' | 'all', { at: number; data: Promise<ContentSource> }>();
+export function _resetContentCache() { caches.clear(); }
+/** The cached source (60 s), recent rows by default, every row with history. refresh=true re-reads if the copy is older than 10 seconds. */
+export function cachedContent(at: Pick<HqAirtable, 'list'>, db: Db | null, refresh = false, now = Date.now(), history = false): Promise<ContentSource> {
+  const key = history ? 'all' : 'recent';
+  const cache = caches.get(key);
   if (cache && now - cache.at < (refresh ? 10_000 : CONTENT_CACHE_MS)) return cache.data;
-  const data = readContentSource(at, db, now);
-  cache = { at: now, data };
-  data.catch(() => { if (cache?.data === data) cache = null; });
+  const data = readContentSource(at, db, now, undefined, { history });
+  caches.set(key, { at: now, data });
+  data.catch(() => { if (caches.get(key)?.data === data) caches.delete(key); });
   return data;
 }
 
@@ -722,6 +742,19 @@ export function itemFacts(v: Video, clips: Clip[]): ItemFacts {
   };
 }
 
+/**
+ * An idea's reason as Sienna writes it (sienna.ts ideaReasonText): why now, "Real Dulcy examples:" and "Evidence:" lists.
+ * Alex 2026-12-04: HQ shows every source with its signal (it used to cut the list and link only the first).
+ */
+export function ideaReasonParts(reason: string): { why: string; examples: string[]; sources: { url: string; signal: string }[] } {
+  const sec = (name: string) => { const m = reason.match(new RegExp(`(?:^|\\n)${name}:\\s*\\n([\\s\\S]*?)(?=\\n\\s*\\n[A-Z][^\\n]*:\\s*\\n|$)`)); return m ? m[1].split('\n').map((l) => l.replace(/^\s*-\s*/, '').trim()).filter(Boolean) : []; };
+  return {
+    why: reason.split(/\n\s*\n|\n(?:Evidence|Real Dulcy examples):/)[0].trim().slice(0, 400),
+    examples: sec('Real Dulcy examples').map((e) => e.slice(0, 300)).slice(0, 8),
+    sources: sec('Evidence').map((l) => { const m = l.match(/^(\S+?):\s+(.*)$/); return m ? { url: m[1], signal: m[2].slice(0, 200) } : { url: l, signal: '' }; }).slice(0, 8),
+  };
+}
+
 /** opts.history (the Content Center's "Hide older and completed history" unticked): also rejected / archived ideas, rows with no channel and rows older than 60 days. */
 export function buildContent(src: ContentSource, baseId: string, now = Date.now(), opts: { history?: boolean } = {}) {
   const targets = targetsOf(src.settingsRows);
@@ -745,7 +778,7 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
           id: v.id, title: v.title, score: v.score, decision: v.decision, proposed: v.created || v.date, recordFor: v.date,
           by: v.ideaKey.startsWith('sienna:') ? 'Sienna' : /^r\/|reddit/i.test(v.community) ? 'Reddit intake (n8n)' : v.community || v.source || 'UNKNOWN',
           source: v.community.replace(/^Sienna:\s*/, ''), sourceUrl: /^https?:\/\//.test(v.sourceUrl) ? v.sourceUrl : '',
-          angle: parts.angle, hook: parts.hook, why: s(h[CF.ideaReason]).split(/\n\s*\n|\nEvidence:/)[0].trim().slice(0, 400),
+          angle: parts.angle, hook: parts.hook, ...ideaReasonParts(s(h[CF.ideaReason])),
         };
       }),
     };
@@ -944,7 +977,7 @@ export async function contentLog(db: Db, limit = 15) {
 
 /** GET /content */
 export async function contentView(at: Pick<HqAirtable, 'list'>, db: Db, baseId: string, opts: { refresh?: boolean; history?: boolean } = {}) {
-  const src = await cachedContent(at, db, opts.refresh);
+  const src = await cachedContent(at, db, opts.refresh, Date.now(), !!opts.history);
   return { ...buildContent(src, baseId, Date.now(), { history: opts.history }), overlaps: OVERLAPS, log: await contentLog(db) };
 }
 /** GET /content/summary (Today's card): counts and the Friday count vs target, from the same cache. */
