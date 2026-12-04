@@ -101,6 +101,8 @@ const BANNED: [RegExp, string][] = [
   [/\bjust checking in\b|\bcircling back\b|\bbumping this\b/i, 'a canned follow-up phrase'],
   [/hope (?:this|you)(?:'re| are)? ?(?:email )?finds? you/i, '"hope this finds you"'],
   [/\{[^{}]*\|[^{}]*\}/, 'spintax (added later, after the client approves)'],
+  // Alex 2026-12-04: never call the offer an audit ("no one wants an audit"). Say what we'll show them instead.
+  [/\baudit(?:s|ed|ing)?\b/i, 'the word "audit" (say what we\'ll show them instead, e.g. why ChatGPT recommends others)'],
 ];
 const CALL_ASK = /\b(?:lunch\b[^.?!]*\bmy treat|grab lunch|book (?:a|some) (?:call|time|meeting)|hop on a (?:quick )?call|(?:15|20|30)[- ]min(?:ute)?s?\b|calendar link|schedule a (?:call|meeting)|jump on a call|quick call|grab (?:a|some) time)/i;
 /** Problems a human would bounce the copy for. `allowCall` = the plan says a call is the only logical next step. */

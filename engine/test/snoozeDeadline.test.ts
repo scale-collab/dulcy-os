@@ -39,7 +39,7 @@ test('a plain snooze keeps the time limit; no limit stays none', { skip }, async
 });
 
 test('only the read-the-current-state sweeps may start late; restartDeadline counts from now', { skip }, async () => {
-  assert.deepEqual(Object.entries(STAGES).filter(([, d]) => d.lateStartOk).map(([k]) => k).sort(), ['atlas.tasks', 'campaign.pipeline', 'ledger.check']);
+  assert.deepEqual(Object.entries(STAGES).filter(([, d]) => d.lateStartOk).map(([k]) => k).sort(), ['atlas.tasks', 'campaign.contacts_approved', 'campaign.copy_approved', 'campaign.ladder_approved', 'campaign.pipeline', 'campaign.plan_approved', 'ledger.check']);
   await enqueue(db, { kind: 'engine.selftest', recordId: 'late-start', dryRun: true, maxAttempts: 1, deadlineMs: 60_000 });
   const job = (await claim(db, 'w1', 60_000))!;
   await db.query(`UPDATE jobs SET deadline_at = now() - interval '10 minutes' WHERE id = $1`, [job.id]);
