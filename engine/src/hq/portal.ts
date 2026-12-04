@@ -1140,13 +1140,26 @@ export async function campaignList(at: Pick<HqAirtable, 'get'>, d: Record<string
   };
 }
 
-/** "Keep: - owner - CEO … Cut: - nurses …" → "owner, CEO, …" (the Keep part only); other text as it is. Pure. */
+/** "Keep: owner, CEO … Cut: nurses …" (lines or one sentence) → "owner, CEO, …" (the Keep part only); other text as it is. Pure. */
 export function keepTitles(raw: string): string {
   const s = String(raw ?? '').trim();
-  const m = /Keep:\s*([\s\S]*?)(?:\n\s*Cut:|$)/i.exec(s);
-  const body = m ? m[1] : s;
-  const items = body.split(/\n|(?:^|\s)-\s+/).map((x) => x.replace(/^[-•\s]+/, '').replace(/\s*\([^)]*\)/g, '').trim()).filter((x) => x && !/^direct emails only\.?$/i.test(x));
+  const m = /Keep:\s*([\s\S]*?)(?:\s*\bCut:|$)/i.exec(s);
+  // One-sentence form (2026-12-04, MJJ): "Keep: A, B, C. Cut: …" — the Keep list ends at its first full stop.
+  const body = m ? (m[1].includes('\n') ? m[1] : m[1].split(/\.\s/)[0]) : s;
+  const items = body.split(/\n|,|(?:^|\s)-\s+/).map((x) => x.replace(/^[-•\s]+/, '').replace(/\s*\([^)]*\)/g, '').replace(/\.$/, '').trim())
+    .filter((x) => x && !/^direct (emails|contacts) only$/i.test(x));
   return items.length > 1 ? items.join(', ') : (items[0] ?? '');
+}
+
+/** A lookalike list has no industry filter: its search phrases stand in ("fine jewelry brand, 18K gold jewelry"). Pure. */
+export function phraseIndustries(companyJson: string): string {
+  let o: Record<string, any> = {};
+  try { o = JSON.parse(companyJson || '{}') ?? {}; } catch { /* not JSON */ }
+  const parts = (Array.isArray(o.phrase_match) ? o.phrase_match : []).flatMap((p: unknown) => String(p ?? '').replace(/[()"]/g, '').split(/\s+(?:OR|AND)\s+/))
+    .map((x: string) => x.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  const uniq = (parts as string[]).filter((x) => !seen.has(x.toLowerCase()) && !!seen.add(x.toLowerCase())).slice(0, 6);
+  return uniq.map((x) => x[0].toUpperCase() + x.slice(1)).join(', ');
 }
 
 /** The old Softr review's rows (Alex 2026-12-04): Target Industries, Geographic Targeting, Company Size, Target Titles. '' = not set. Pure. */
@@ -1155,7 +1168,8 @@ export function listRows(ll: Record<string, unknown> | null, campaignTitles = ''
   const get = (k: string) => { const r = rows.find((x) => x.key === k); return r?.set ? r.value : ''; };
   const ind = ll ? industriesOf(txt(ll[LLF.companyJson])).included : '';
   const geo = [get('companyGeo'), get('contactGeo')].filter(Boolean).join(' · ').replace(/\bUS\b/g, 'United States').replace(/\bGB\b/g, 'United Kingdom');
-  return { industries: ind || get('industries'), geo, size: [get('size'), get('revenue')].filter(Boolean).join(' · '), titles: keepTitles(get('titles') || campaignTitles) };
+  const size = [get('size'), get('revenue')].filter(Boolean).join(' · ');
+  return { industries: ind || get('industries') || (ll ? phraseIndustries(txt(ll[LLF.companyJson])) : ''), geo, size: size || (ll ? 'No size limit' : ''), titles: keepTitles(get('titles') || campaignTitles) };
 }
 
 /** One campaign: the plan (thesis, targeting), the emails for review, the numbers, the client's last answer. */

@@ -20,5 +20,9 @@ test('portal lead list rows: the old Softr rows, Keep titles only, no left-out l
   const { keepTitles, listRows } = await import('../src/hq/portal.js');
   assert.equal(keepTitles('Keep:\n- owner, founder\n- practice manager\n- VP of sales (they can refer us)\n\nCut:\n- nurses\n\nDirect emails only.'), 'owner, founder, practice manager, VP of sales');
   const ll = { fldC2hZQ3gSqLmi1y: JSON.stringify({ sub_industry: ['HEALTHCARE/MEDSPA_AND_DERMATOLOGY'], negate_sub_industry: ['HEALTHCARE/HOSPITAL'], country: ['US'] }) };
-  assert.deepEqual(listRows(ll, 'Keep:\n- owner\n- CEO\nCut:\n- nurses'), { industries: 'Medspa And Dermatology', geo: 'United States', size: '', titles: 'owner, CEO' });
+  assert.deepEqual(listRows(ll, 'Keep:\n- owner\n- CEO\nCut:\n- nurses'), { industries: 'Medspa And Dermatology', geo: 'United States', size: 'No size limit', titles: 'owner, CEO' });
+  // MJJ 2026-12-04: one-sentence Keep/Cut, a lookalike list (no industry filter), DiscoLike employee_range, a state filter.
+  assert.equal(keepTitles("Keep: Founder, Co-Founder, Owner, Head / VP / Director of Product. Cut: marketing, interns. Direct emails only."), 'Founder, Co-Founder, Owner, Head / VP / Director of Product');
+  const mjj = { fldC2hZQ3gSqLmi1y: JSON.stringify({ country: ['US'], state: ['FL', 'GA'], employee_range: '1,500', phrase_match: ['fine jewelry brand', '"18K gold jewelry"', '("watch repair" OR "ring sizing")'] }) };
+  assert.deepEqual(listRows(mjj, ''), { industries: 'Fine jewelry brand, 18K gold jewelry, Watch repair, Ring sizing', geo: 'United States (FL, GA only)', size: '1–500 employees', titles: '' });
 });
