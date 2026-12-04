@@ -511,7 +511,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
     [{ kind: 'decide', label: 'Approve or reject' }], 'Approved.');
 
   // 2. The script (Sienna, automatic: sienna.prep; the Content Center's "Generate script" runs the same job in n8n).
-  // Same edge as Sienna's prepFormula: IS_AFTER(Recording Date, TODAY()-2) is strictly after, so a recording two
+  // Same edge as Sienna's prepFormula: IS_AFTER(Recording Date, today in New York - 2) is strictly after, so a recording two
   // days ago is already skipped (HQ used to say she would still write it).
   const pastWindow = !!v.recordingDate && v.recordingDate <= addDays(today, -2);
   const scriptText = x.stuck ? 'Approved over a day ago and still no script: Sienna\'s automatic run did not write it. Press "Generate script" (the Content OS script flow) or ask her now.'

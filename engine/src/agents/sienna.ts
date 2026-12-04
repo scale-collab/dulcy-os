@@ -165,13 +165,15 @@ async function voiceSamples(at: Pick<AirtableClient, 'list'>): Promise<string> {
  * Ideas Sienna writes a script for: approved in the Content Center (Idea Decision = Approved) with a
  * Recording Date from yesterday to 8 days out, or the old "Record This Week" tick. No script yet.
  */
+// Airtable's TODAY() is UTC (a day ahead after 7 PM ET); this is today in New York (Alex 2026-12-04).
+const ET_TODAY = `DATETIME_PARSE(DATETIME_FORMAT(SET_TIMEZONE(NOW(),'America/New_York'),'YYYY-MM-DD'),'YYYY-MM-DD')`;
 export function prepFormula(): string {
   // Alex 2026-11-25: as soon as he approves an idea, Sienna prepares it (script, hooks, titles,
   // thumbnail idea, Gamma outline) so everything is ready for Friday morning. Only ideas approved in
   // the last 14 days (old approvals never get a surprise script) and not recorded in the past.
   return `AND({Script}='',OR({Record This Week},AND({Idea Decision}='Approved',`
     + `IS_AFTER(LAST_MODIFIED_TIME({Idea Decision}),DATEADD(NOW(),-14,'days')),`
-    + `OR({Recording Date}='',IS_AFTER({Recording Date},DATEADD(TODAY(),-2,'days'))))))`;
+    + `OR({Recording Date}='',IS_AFTER({Recording Date},DATEADD(${ET_TODAY},-2,'days'))))))`;
 }
 
 export const siennaPrepStage: Stage = async (ctx) => {
