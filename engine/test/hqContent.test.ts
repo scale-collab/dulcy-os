@@ -540,3 +540,14 @@ test('Idea sources (2026-12-04): HQ shows every source with its signal and the r
   assert.deepEqual(old.examples, []);
   assert.equal(old.sources.length, 1);
 });
+
+test('HQ loads recent and open content only (2026-12-04); every row only with "Show older"', async () => {
+  const { contentRowsFormula } = await import('../src/hq/content.js');
+  const f = contentRowsFormula();
+  assert.match(f, /NOT\(OR\(\{Idea Decision\}='Archived',\{Idea Decision\}='Rejected'\)\)/);
+  assert.match(f, /IS_AFTER\(CREATED_TIME\(\),DATEADD\(NOW\(\),-61,'days'\)\)/);
+  assert.match(f, /\{Content Channel\}!=''/);
+  assert.match(f, /\{YouTube URL\}!=''/);
+  assert.doesNotMatch(f, /LAST_MODIFIED_TIME/);
+  assert.equal(contentRowsFormula(true), 'TRUE()');
+});
