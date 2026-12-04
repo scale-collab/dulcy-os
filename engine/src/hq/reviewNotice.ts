@@ -41,6 +41,8 @@ import { getPrefs, NOTIFY_TYPES, type NotifyKey } from './clientNotifyPrefs.js';
 import { defaultUserPrefs, normalizeUserPrefs, slackWanted, type UserNotifyPrefs } from './portalNotify.js';
 import { cachedWs, groupOf, opaque } from './portal.js';
 import { NOTE, T } from './portalFields.js';
+import { audienceBreakdown, clientWhy, LLF } from './campaignAudience.js';
+export { audienceBreakdown, LLF };
 import { nodemailerSend, safeReason, smtpConfigured, type SmtpSend } from './portalVerify.js';
 
 export const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
@@ -66,12 +68,6 @@ export const RF = {
 } as const;
 const POLL_FIELDS = [RF.submitted, RF.ledger, RF.stage, RF.exception, RF.client];
 const FULL_FIELDS = Object.values(RF);
-/** Lead Lists fields the automation's audience script reads (by name there; by ID here). */
-export const LLF = {
-  name: 'fldbg5PAnKyFHc3uy', personas: 'fldle7FymM4BN7iJK', companyJson: 'fldC2hZQ3gSqLmi1y', industryFilters: 'fldOY9huqfW7v6bXT',
-  includedIndustries: 'fld1YCXcNy4DgpiLf', countryFilters: 'fldja37uHGyGpZZLB', includedCountries: 'fldHeVveCAwW5BpPx',
-  employeeRange: 'fldG2MXz5lccu7KKU', contactJson: 'fld8Y8iYpvUV4FDDX',
-} as const;
 
 // ---------- the ledger (the automation's format) ----------
 export interface Attempt { submittedAt: string; phase: 'claimed' | 'slack_sent' | 'completed'; claimToken: string; claimedAt: string; slackSentAt?: string; emailSentAt?: string; [k: string]: unknown }
@@ -117,49 +113,6 @@ export function slackText(x: { clientName: string; link: string }): string {
   return `:rocket: New Campaign Ready for Review\n\nHi ${x.clientName} Team,\n\nWe’ve just submitted a new campaign for your review in the client portal.\n\nPlease take a few minutes to review the targeting, messaging, and overall strategy, then click Approve or Deny. If you’d like any changes, simply leave your feedback in the portal and we’ll make the revisions before launch.\n\nNote: If no feedback is received, the campaign will automatically be approved after 48 hours so we can keep everything moving.\n\nReview your campaign here:\n${x.link}\n\n\nThanks! Looking forward to getting this one live. 🚀\n\n<!channel>`;
 }
 
-/** The automation's "Target Audience Breakdown" from the campaign's first lead list (its script, ported). Pure. */
-export function audienceBreakdown(ll: Record<string, unknown> | null): string {
-  if (!ll) return '## Target Audience Breakdown\n\nLead-list targeting details are not yet linked.';
-  const parseJson = (t: string) => { try { const o = JSON.parse(t || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
-  const arrayText = (v: unknown) => (Array.isArray(v) ? v.filter(Boolean).join(', ') : '');
-  const labelize = (v: unknown) => String(v || '').toLowerCase().split('_').map((p) => (p ? p[0].toUpperCase() + p.slice(1) : '')).join(' ');
-  const money = (v: unknown) => {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return String(v || '');
-    if (n >= 1e9) return '$' + (n / 1e9) + 'B';
-    if (n >= 1e6) return '$' + (n / 1e6) + 'M';
-    if (n >= 1e3) return '$' + (n / 1e3) + 'K';
-    return '$' + n;
-  };
-  const formatRange = (raw: unknown, type: 'employees' | 'revenue') => {
-    const parts = String(raw || '').split(',').map((v) => Number(v.trim()));
-    if (parts.length !== 2 || parts.some((v) => !Number.isFinite(v))) return (raw as string) || 'Not specified';
-    const [min, max] = parts;
-    if (type === 'employees') return min.toLocaleString('en-US') + '–' + (max >= 10001 ? '10,000+' : max.toLocaleString('en-US')) + ' employees';
-    return money(min) + '–' + money(max);
-  };
-  const fieldText = (id: string) => all(ll[id]);
-  const company = parseJson(fieldText(LLF.companyJson)) as Record<string, any>;
-  const contact = parseJson(fieldText(LLF.contactJson)) as Record<string, any>;
-  const industries = arrayText(Array.isArray(company.category) ? company.category.map(labelize) : undefined) || fieldText(LLF.industryFilters) || fieldText(LLF.includedIndustries) || 'Not specified';
-  const companyGeography = arrayText(company.country) || fieldText(LLF.countryFilters) || fieldText(LLF.includedCountries) || 'Worldwide';
-  const contactGeography = [arrayText(contact.person_country), arrayText(contact.person_state)].filter(Boolean).join(' — ') || 'No separate contact-location restriction';
-  const companySize = formatRange(fieldText(LLF.employeeRange), 'employees');
-  const revenue = formatRange(company.revenue_range, 'revenue');
-  const technology = arrayText(company.tech_stack) || 'Not specified';
-  const personaText = fieldText(LLF.personas);
-  const titles = (personaText.split(/\.\s+(?:Prioritize|Do not|Exclude)/i)[0] || '').trim() || arrayText(contact.titles) || arrayText(contact.job_titles) || 'Not specified';
-  return [
-    '## Target Audience Breakdown', '',
-    `• **Target Industries:** ${industries}`,
-    `• **Company Geography:** ${companyGeography}`,
-    `• **Contact Geography:** ${contactGeography}`,
-    `• **Company Size:** ${companySize}`,
-    `• **Revenue Range:** ${revenue}`,
-    `• **Technology:** ${technology}`,
-    `• **Target Titles:** ${titles}`,
-  ].join('\n');
-}
 
 /** Markdown (as the Airtable email used) → plain text for the SMTP email: headings, bold and quote marks dropped. Pure. */
 export function plain(md: string): string {
@@ -174,7 +127,7 @@ export function reviewEmail(x: { f: Record<string, unknown>; clientName: string;
     `We've submitted a new campaign named **${name}** for your review inside your client portal.\n\n`,
     `> 👋 Please log in and click **Approve** or **Deny**. If no feedback is given, the campaign will auto-approve within 48 hours.\n\n---\n\n`,
     `# Review & Approve Campaign\n\n${x.link}\n\n---\n\n`,
-    `# Campaign Preview\n\n**Campaign Type:** ${val(f[RF.type])}\n\n**Why we're running this campaign:**\n\n${val(f[RF.why])}\n\n---\n\n`,
+    `# Campaign Preview\n\n**Campaign Type:** ${val(f[RF.type])}\n\n**Why we're running this campaign:**\n\n${clientWhy(val(f[RF.why]))}\n\n---\n\n`,
     `# Lead List Details\n\n• **Lead List Name:** ${x.listNames}\n\n• **Number of Leads:**  ${all(f[RF.leads])}\n\n• **Lead List:** ${all(f[RF.listLink])}\n\n${x.audience}\n---\n\n`,
     ...([1, 2, 3, 4] as const).map((i) => `# Email ${i} Subject Line\n\n${val(f[RF[`s${i}`]])}\n\n## Email ${i} Copy\n\n${val(f[RF[`b${i}`]])}\n\n---\n\n`),
     `Thanks,\n\n**Dulcy Team**`,

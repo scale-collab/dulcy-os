@@ -693,3 +693,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 - **Channels.** Alex Woung (main) = everything about cold email. Alex Woung Raw = agency owner and founder topics (niches, offers, upsells, sales calls, clients, systems, workdays, mindset; Hormozi-type videos are its model). Raw may touch cold email but is not about it.
 - **HQ shows every source** with its signal (views, upvotes, date) and the real examples under each idea.
 - Why: Alex: "I don't like that a lot of these are only articles online", "these are specifically your cold email guys", "these videos should be ready to go". 24 of 24 ideas on 2026-12-04 had "[ALEX: add real example]" and 11 cited one vendor blog (manypi.com).
+## 2026-12-04: The client's campaign review page shows the list, filters, ICP, plain copy and the sheet (Alex)
+- Before approving, the client sees on the portal campaign page: the lead list name and lead count, an "Open the Google Sheet" button (CSV via File → Download), the ICP sentence with what is left out, the basic filters (industries, industries left out, location, size, revenue, titles when set), and the emails with spintax shown as its first option.
+- Clients never see our internal plan text (other clients' campaigns and numbers, proof notes, Alex's brief). The page and the review email show only the plan's "Market opportunity" part.
+- Why: Alex needed to tell a client where to see the leads; the new portal had dropped the Softr sheet link, and the "The plan" box was showing the internal plan to Marketing Cartel.
