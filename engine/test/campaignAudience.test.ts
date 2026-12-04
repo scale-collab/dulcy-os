@@ -15,3 +15,10 @@ test('despin, subjectText, industriesOf', () => {
   assert.equal(subjectText('Variant 1: a Variant 2: b'), 'a / b');
   assert.deepEqual(industriesOf(JSON.stringify({ sub_industry: ['HEALTHCARE/MEDSPA_AND_DERMATOLOGY'], category: ['HEALTHCARE'], negate_sub_industry: ['HEALTHCARE/HOSPITAL'] })), { included: 'Medspa And Dermatology', excluded: 'Hospital' });
 });
+
+test('portal lead list rows: the old Softr rows, Keep titles only, no left-out lists', async () => {
+  const { keepTitles, listRows } = await import('../src/hq/portal.js');
+  assert.equal(keepTitles('Keep:\n- owner, founder\n- practice manager\n- VP of sales (they can refer us)\n\nCut:\n- nurses\n\nDirect emails only.'), 'owner, founder, practice manager, VP of sales');
+  const ll = { fldC2hZQ3gSqLmi1y: JSON.stringify({ sub_industry: ['HEALTHCARE/MEDSPA_AND_DERMATOLOGY'], negate_sub_industry: ['HEALTHCARE/HOSPITAL'], country: ['US'] }) };
+  assert.deepEqual(listRows(ll, 'Keep:\n- owner\n- CEO\nCut:\n- nurses'), { industries: 'Medspa And Dermatology', geo: 'United States', size: '', titles: 'owner, CEO' });
+});
