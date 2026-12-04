@@ -479,10 +479,10 @@ export const atlasTasksStage: Stage = async (ctx) => {
 
 /** Warm-up off for bounces 48 h+: read the Email Accounts with a disable status, record, and sync Atlas's one task. */
 export async function warmupTaskRun(db: Db, at: Pick<AirtableClient, 'list'>, now = new Date()): Promise<string> {
-  const { ACCOUNTS, EA } = await import('../stages/accountHealth.js');
+  const { ACCOUNTS, EA, NOT_CANCELLED_INBOX } = await import('../stages/accountHealth.js');
   const { BOUNCE_OFF_FIELDS, bounceOffFromFields } = await import('./deliverability.js');
   const { recordBounceOff, bounceOffLate, syncWarmupTask } = await import('./warmupWatch.js');
-  const [rows, names] = await Promise.all([at.list(ACCOUNTS, `{warmup_disable_status}!=''`, BOUNCE_OFF_FIELDS, 6000), clientNames(at)]);
+  const [rows, names] = await Promise.all([at.list(ACCOUNTS, `AND({warmup_disable_status}!='',${NOT_CANCELLED_INBOX})`, BOUNCE_OFF_FIELDS, 6000), clientNames(at)]);
   const off = rows.filter((r) => bounceOffFromFields(r.fields));
   const seen = await recordBounceOff(db, off.map((r) => r.id), now);
   const late = off.filter((r) => bounceOffLate(seen.get(r.id), now)).map((r) => {

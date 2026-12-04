@@ -45,7 +45,7 @@ export function restSummary(rows: RestingInbox[], now = new Date()): { title: st
 }
 /** Refresh the one rest task from Airtable (every account at "Resting 7 Days"); closes it when none rest. Returns the count. */
 export async function syncRestSummary(db: JobContext['db'], at: Pick<AirtableClient, 'list'>, now = new Date()): Promise<number> {
-  const rows = await at.list(ACCOUNTS, `{Spam Protocol Stage}='Resting 7 Days'`, [EA.email, EA.retestDue, EA.dailyLimit], 5000);
+  const rows = await at.list(ACCOUNTS, `AND({Spam Protocol Stage}='Resting 7 Days',${NOT_CANCELLED_INBOX})`, [EA.email, EA.retestDue, EA.dailyLimit], 5000);
   const sum = restSummary(rows.map((r) => ({ email: v(r.fields[EA.email]), retestDue: v(r.fields[EA.retestDue]), limit: v(r.fields[EA.dailyLimit]) === '' ? null : n(r.fields[EA.dailyLimit]) })), now);
   if (!sum) { await trackClose(db, REST_ALL_KEY, 'No inbox is resting'); return 0; }
   await trackTask(db, {
@@ -64,6 +64,13 @@ export const PT = {
   processed: 'fldJD138nxBbamCB0', outcome: 'fld3e9lL2t10b1tYG', error: 'fldGYnsHNtyKLnF5i', processedAt: 'fldr1zN2ToL0wuz9r',
 } as const;
 export const ACCOUNTS = 'tblMSOBJ0wMgxSg4l';
+/**
+ * 2026-12-03 (Alex approved Riley's card): inboxes and domains of a cancelled order (Cheap Inboxes "Dulcy CI (8)") are
+ * marked Status = Cancelled / Purchase Status = Cancelled in Airtable. They are never capacity, never retested or
+ * restored, never a warm-up red flag. Formula parts, by field name.
+ */
+export const NOT_CANCELLED_INBOX = "{Status}!='Cancelled'";
+export const NOT_CANCELLED_DOMAIN = "{Purchase Status}!='Cancelled'";
 export const EA = {
   email: 'fldRYSB93NNdBc4Js', emailId: 'fldR19WUqSSBVQcPO', workspaceId: 'fldWB4pvEgQ8aYlT2', client: 'flduDcGap2GSsqUia', dailyLimit: 'fldBP1gljUUM44JMk',
   status: 'fldzPjNciWil86nkI', healthReason: 'fldkU6bwyH0dsCGBE', campaigns: 'fldJJWRwowtWJhIfg', domains: 'fldzuKJl0AnFCtYEB',
@@ -217,6 +224,8 @@ export const accountHealthStage: Stage = async (ctx) => {
       const acct = (await at.list(ACCOUNTS, `{Email ID}=${emailId}`, Object.values(EA), 3)).find((a) => !ws || n(a.fields[EA.workspaceId]) === ws) ?? null;
       if (!acct) { const why = `no Email Accounts record with Email ID ${emailId}`; await mark('Failed', why); out.failed.push(`${email}: ${why}`); continue; }
       const af = acct.fields;
+      // Cancelled inbox (its provider order was cancelled, e.g. CI (8), 2026-12-03): never rest, retest or restore it.
+      if (v(af[EA.status]) === 'Cancelled') { if (!ctx.dryRun) await mark('No Action', 'inbox cancelled: skipped'); continue; }
       const action = decide({ stage: v(af[EA.stage]), retestDue: v(af[EA.retestDue]) }, { score, at: testAt });
       const clients = links(af[EA.client]), camps = links(af[EA.campaigns]);
       if (ctx.dryRun) { (action === 'rest' ? out.rested : action === 'recover' ? out.recovered : action === 'replace' ? out.replace : []).push(email); continue; }

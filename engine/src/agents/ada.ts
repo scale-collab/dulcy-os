@@ -14,7 +14,7 @@ import { createSlackClient } from '../providers/slack.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { EMAILS } from './emailsFields.js';
 import { ACTIVITY, canonAgent } from '../activity.js';
-import { ACCOUNTS, QUEUE } from '../stages/accountHealth.js';
+import { ACCOUNTS, NOT_CANCELLED_INBOX, QUEUE } from '../stages/accountHealth.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { agentWorkLines, checkStaleTasks } from '../hq/agentTasks.js';
 import { jobHealth, teamCheck } from '../hq/team.js';
@@ -191,7 +191,7 @@ async function gather(at: Pick<AirtableClient, 'list'>, now: Date, weekly: boole
     at.list(EMAILS, `OR(IS_AFTER({Latest Reply Time},DATEADD(NOW(),-${days},'days')),IS_AFTER({Meeting Booked At},DATEADD(NOW(),-${days},'days')),IS_AFTER({Date of Call Booked},DATEADD(NOW(),-${days},'days')),IS_AFTER({Dulcy Reply Agent Sent At},DATEADD(NOW(),-${days},'days')),{Dulcy Reply Agent State}='Needs Approval')`,
       ['Workspace ID (Bison)', 'Lead Status', 'Dulcy Reply Agent State', 'Dulcy Reply Agent Sent At', 'Latest Reply Time', 'Meeting Booked At', 'Date of Call Booked'], 5000, { byName: true }),
     at.list(CAMPAIGNS, `OR({Campaign Status}='Active',IS_AFTER({Status Last Modified},DATEADD(NOW(),-2,'days')))`, ['Name', 'Client', 'Bounced %', 'Progress', 'Campaign Status', 'Status Last Modified'], 500, { byName: true }),
-    at.list(ACCOUNTS, `{Spam Protocol Stage}!=''`, ['Spam Protocol Stage'], 2000, { byName: true }).catch(() => []),
+    at.list(ACCOUNTS, `AND({Spam Protocol Stage}!='',${NOT_CANCELLED_INBOX})`, ['Spam Protocol Stage'], 2000, { byName: true }).catch(() => []),
     at.list(QUEUE, `{Status}='Pending Review'`, ['Status'], 200, { byName: true }).catch(() => []),
     at.list(ACTIVITY, `IS_AFTER({When},DATEADD(NOW(),-1,'days'))`, ['Agent', 'Type', 'Event'], 1000, { byName: true }).catch(() => []),
     at.list(WORKSPACES, `{ID}!=''`, ['ID', 'Name'], 200, { byName: true }).catch(() => []),
