@@ -102,7 +102,7 @@ export const F = {
 } as const;
 
 /** Client (Workspace IDs) fields read for the fit profile. Only these; never the key fields. */
-const CLIENT_FIELDS = { name: 'fld48x6Yg3v6RP30W', brand: 'fldTHTrYh0GCFeBLG', coldOffer: 'fldWAdvAzoPxqW0Ut', frontEnd: 'flde94SLnY3TDibbj', exclusionQueryId: 'fldrvOi88COOEPBGe' };
+const CLIENT_FIELDS = { name: 'fld48x6Yg3v6RP30W', brand: 'fldTHTrYh0GCFeBLG', coldOffer: 'fldWAdvAzoPxqW0Ut', frontEnd: 'flde94SLnY3TDibbj', exclusionQueryId: 'fldrvOi88COOEPBGe', doNotContact: 'fld3WoTPy9lxhRgdz' };
 
 export const ACTIONS: Record<string, string> = {
   'Generate Filters': 'leadlist.filters',
@@ -160,6 +160,19 @@ async function clientContext(at: AirtableClient, rec: AirtableRecord): Promise<s
   return parts.join('\n');
 }
 
+/** The client's DiscoLike exclusion list ids: one, or several separated by commas, semicolons or spaces. Pure. */
+export function clientExclusionIds(v: string): string[] {
+  return [...new Set(String(v ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+}
+
+/** The client's "Do Not Contact Domains": one website per line (or comma separated), as bare domains. Pure.
+ *  A request to block one person blocks the whole company (Alex 2026-12-04), so these are company domains. */
+export function doNotContactDomains(v: unknown): string[] {
+  return [...new Set(String(v ?? '').split(/[\s,;]+/)
+    .map((x) => x.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/[/?#].*$/, ''))
+    .filter((x) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(x)))];
+}
+
 /** Job input for one button press, from the record (plus the client's offer). */
 export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord, kind: string): Promise<Record<string, unknown>> {
   const r = rec.fields;
@@ -167,14 +180,19 @@ export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord
   // Like n8n ("Apply DiscoLike Exclusion Query"): the client's DiscoLike exclusion list (its
   // existing and past-campaign domains) is added to the plan every time the list runs.
   const linked = (rec.fields[F.client] as string[] | undefined) ?? [];
-  const clientExclusion = linked[0] && ['leadlist.sample', 'leadlist.expand', 'leadlist.refit'].includes(kind)
-    ? text((await at.get(CLIENTS, linked[0], [CLIENT_FIELDS.exclusionQueryId]))?.fields[CLIENT_FIELDS.exclusionQueryId]) : '';
+  const clientRec = linked[0] && ['leadlist.sample', 'leadlist.expand', 'leadlist.refit'].includes(kind)
+    ? await at.get(CLIENTS, linked[0], [CLIENT_FIELDS.exclusionQueryId, CLIENT_FIELDS.doNotContact]) : null;
+  const clientExclusion = text(clientRec?.fields[CLIENT_FIELDS.exclusionQueryId]);
+  // Companies the client asked us never to email (Alex 2026-12-04): kept out by the fit check at sample, expand and refit.
+  const doNotContact = doNotContactDomains(clientRec?.fields[CLIENT_FIELDS.doNotContact]);
+  const excluded = (sib: string[]) => { const all = [...new Set([...sib, ...doNotContact])]; return all.length ? { excludedDomains: all } : {}; };
   const filters = () => {
     const x = json(r[F.filtersJson], 'DiscoLike Company Filters JSON');
     if (!x) throw new InputError('this list has no company filters yet: generate and review the filters first');
     if (clientExclusion) {
       const saved = Array.isArray(x.exclusion_query_id) ? x.exclusion_query_id.map(String) : x.exclusion_query_id ? [String(x.exclusion_query_id)] : [];
-      x.exclusion_query_id = [...new Set([...saved, clientExclusion])];
+      // Several DiscoLike exclusion lists on one client may be listed, comma or space separated.
+      x.exclusion_query_id = [...new Set([...saved, ...clientExclusionIds(clientExclusion)])];
     }
     return x;
   };
@@ -243,16 +261,16 @@ export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord
     case 'leadlist.sample': {
       // Several plans per client at once (Alex 2026-11-30): companies already in this client's other plan lists are kept out.
       const sib = await siblingDomains(db, rec.id);
-      return { filters: filters(), sampleSize: num(r[F.sampleSize]), ...who, ...(sib.length ? { excludedDomains: sib } : {}) };
+      return { filters: filters(), sampleSize: num(r[F.sampleSize]), ...who, ...excluded(sib) };
     }
     case 'leadlist.expand': {
       if (r[F.sampleApproved] !== true) throw new InputError('approve the company sample first (Company Sample Approved)');
       if (!num(r[F.expansionTarget])) throw new InputError('set an Expansion Target first (for example 1000)');
       const sib = await siblingDomains(db, rec.id);
-      return { filters: filters(), target: num(r[F.expansionTarget]), sampleApproved: true, name: text(r[F.name]) || undefined, ...who, ...(sib.length ? { excludedDomains: sib } : {}) };
+      return { filters: filters(), target: num(r[F.expansionTarget]), sampleApproved: true, name: text(r[F.name]) || undefined, ...who, ...excluded(sib) };
     }
     case 'leadlist.refit':
-      return { filters: filters(), ...who };
+      return { filters: filters(), ...who, ...excluded([]) };
     case 'leadlist.restart':
     case 'leadlist.restartcontacts':
       return { name: text(r[F.name]) || undefined };

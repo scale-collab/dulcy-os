@@ -452,3 +452,17 @@ test('TAM check: a requested count is answered with the free count; uncountable 
   await pollTam(cfg(), at(), { count: async () => { throw new WaitError('DiscoLike: rate limited', 60_000); } } as any);
   assert.equal(JSON.parse(String(rec()[F.tamCheck])).status, 'requested', 'rate limited: left for the next tick');
 });
+
+test('client exclusion field: one id or several (comma, semicolon or space separated)', async () => {
+  const { clientExclusionIds } = await import('../src/airtable/bridge.js');
+  assert.deepEqual(clientExclusionIds('b7b4'), ['b7b4']);
+  assert.deepEqual(clientExclusionIds(' b7b4, c8c5 ;d9  b7b4 '), ['b7b4', 'c8c5', 'd9']);
+  assert.deepEqual(clientExclusionIds(''), []);
+});
+
+test('doNotContactDomains: one domain per line, cleaned, junk dropped', async () => {
+  const { doNotContactDomains } = await import('../src/airtable/bridge.js');
+  assert.deepEqual(doNotContactDomains('burton.com\nhttps://www.Danner.com/about\n, darntough.com; burton.com\nnot a domain'), ['burton.com', 'danner.com', 'darntough.com']);
+  assert.deepEqual(doNotContactDomains(undefined), []);
+});
+

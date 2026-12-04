@@ -681,3 +681,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 - Gmail, Slack and Close never cut a message. When an agent's text looks cut, HQ shortened it to fit the chat. The agent reads that one item whole before answering.
 - Why: Alex asked why agents kept saying Billy's email "gets cut off". HQ was cutting every Gmail message at 3,000 characters, oldest first, then cutting the whole answer at 12,000, so the newest message was the one lost.
 
+
+## 2026-12-04: "Don't email this person" blocks the whole company (Alex)
+- When a client or prospect asks us not to email specific people, exclude the whole company. Put its website domain on the client's **Do Not Contact Domains** field (Clients table, one domain per line). The engine keeps those companies out of every list's sample, expansion and refit.
+- Why: there is no way today to block single contacts reliably. Billy (ChopShop) listed 8 companies with people not to email (Burton, Neon Wave, Forloh, Jones Snowboards, Danner, Forum Snow, Arcade Belts, Darn Tough); all 8 are blocked as whole companies.
