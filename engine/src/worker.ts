@@ -20,6 +20,13 @@ export async function runOnce(db: Db, cfg: Config): Promise<boolean> {
   return true;
 }
 
+/** Jobs at once (WORKER_CONCURRENCY): default 5 (Alex 2026-12-04, was 1: one long job made approvals pass their time
+ *  limit in the queue), 1-10. Airtable and LeadMagic limits are shared across jobs, so more jobs don't mean more calls/sec. */
+export function workerConcurrency(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.WORKER_CONCURRENCY);
+  return Number.isFinite(n) && n >= 1 ? Math.min(10, Math.floor(n)) : 5;
+}
+
 /** Jobs running in this process now (a deploy waits for them: drain()). */
 let running = 0;
 export const jobsRunning = () => running;
