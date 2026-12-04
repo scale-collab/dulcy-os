@@ -2,7 +2,7 @@
 // edits anything. Everything comes from Xero, which already holds every Mercury bucket, all four
 // cards and the payment processors (see company/finance-structure.md).
 //   • ledger.report: Saturday money report in Slack (buckets vs Profit First %, spend vs the 40%
-//     OPEX cap, late invoices, bills due, books health, next 14th/28th payout).
+//     OPEX cap, the engine's AI (Claude API) spend by agent, late invoices, bills due, books health, next 14th/28th payout).
 //   • ledger.check: a purchase or invoice question posted in the check channel gets a ✅ / ⚠️ / ❌
 //     reply in its thread, with this month's OPEX room before and after.
 // The numbers and the verdict are plain code (exact, no AI guesses).
@@ -13,6 +13,7 @@ import { saveReport, slackReports } from '../hq/reports.js';
 import { createXeroClient, type XeroClient } from '../providers/xero.js';
 import { createSlackClient, type SlackMessage } from '../providers/slack.js';
 import { createMercuryClient, type MercuryClient } from '../providers/mercury.js';
+import { aiSpend, aiSpendLines, type AiSpend } from '../hq/aiSpend.js';
 
 // Profit First split (Lucid "Setting Up Your Business Financial Structure").
 export const BUCKETS: { key: string; label: string; match: RegExp; target: number }[] = [
@@ -42,6 +43,8 @@ export interface LedgerData {
   live?: Live;
   /** Mercury lines Ledger asked Alex about and are still open. */
   openAsks?: number;
+  /** The engine's own Claude API spend (hq/aiSpend.ts, Alex 2026-12-04). */
+  ai?: AiSpend;
   errors: string[];
 }
 export interface Live { balances: { name: string; balance: number }[]; inMonth: number; inWeek: number; sources: [string, number][]; toBuckets: Record<string, number> }
@@ -196,6 +199,7 @@ export function writeLedgerReport(d: LedgerData): string {
     lines.push(`*Next payout (${nextPayout(d.now)}):* owner ${owner === undefined ? 'UNKNOWN' : usd(owner)} · cards ${usd(cards)} · tax→HYSA ${tax === undefined ? 'UNKNOWN' : tax > 0 ? usd(tax) : `nothing to move (Xero shows ${usd(tax)}: check the Tax account is reconciled)`}`);
   }
   if (d.openAsks) { lines.push(`*Reconciliation:* ${d.openAsks} Mercury line${d.openAsks === 1 ? '' : 's'} still need you (I asked in Slack)`); top.push(`Answer the ${d.openAsks} open reconciliation question${d.openAsks === 1 ? '' : 's'}.`); }
+  lines.push(...aiSpendLines(d.ai));
   for (const e of d.errors) lines.push(`_couldn't read ${e}_`);
   lines.push(`*Top ${Math.min(3, top.length) || 1} for you:* ${top.length ? top.slice(0, 3).map((t, i) => `${i + 1}. ${t}`).join('  ') : '1. Nothing urgent in the books.'}`);
   return lines.join('\n');
@@ -268,10 +272,11 @@ export async function gatherLedger(x: Pick<XeroClient, 'get' | 'pages'>, now: Da
     return liveFrom(accs, txns, now);
   }) : undefined;
   const openAsks = db ? Number((await db.query(`SELECT count(*)::int AS n FROM ledger_entries WHERE action='asked'`).catch(() => ({ rows: [{ n: 0 }] }))).rows[0]?.n ?? 0) : undefined;
+  const ai = db ? await safe('the AI spend', () => aiSpend(db, now)) : undefined;
   const due = (i: any) => n(i.AmountDue);
   const dueAt = (i: any) => xeroDate(i.DueDateString ?? i.DueDate);
   return {
-    now, month, week, pnl, errors, live, openAsks,
+    now, month, week, pnl, errors, live, openAsks, ai,
     receivables: invoices?.filter((i) => i.Type === 'ACCREC').map((i) => ({ contact: String(i.Contact?.Name ?? 'unknown'), due: due(i), daysLate: Math.floor((now.getTime() - dueAt(i)) / DAY) || 0 })),
     bills: invoices?.filter((i) => i.Type === 'ACCPAY' && due(i) > 0).map((i) => ({ contact: String(i.Contact?.Name ?? 'unknown'), due: due(i), daysUntil: Math.ceil((dueAt(i) - now.getTime()) / DAY) || 0 })),
     books: txns && {

@@ -333,7 +333,7 @@ export const scribeCopyStage: Stage = async (ctx) => {
       : 'Variables you may use: {FIRST_NAME}, {COMPANY}, plus at most 2 custom per-company variables you define in custom_variables (the list gets enriched with them; the strongest 2026 openers use one, e.g. their product category or search term). Write the full sequence now.',
   ].filter(Boolean).join('\n\n');
   if (ctx.dryRun) return { message: `Would write the copy for ${plan.campaign_name} (dry run: Claude not called)` };
-  const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const claude = createClaude({ tag: { agent: 'Scribe', job: 'campaign copy' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const ran = scriptsFor(cfg.knowledgeDir, file?.name ?? row.client) || scriptsFor(cfg.knowledgeDir, row.client);
   const docs = await clientDocsFor(ctx.db, cfg, at, row.ws_rec);
   // The client's website (its URL from the AI replier settings), read now so proof on the site can be used.

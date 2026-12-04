@@ -126,6 +126,8 @@
 import { loadConfig } from './config.js';
 import { bookSlot, calendarStatus, openTimes } from './agents/calendar.js';
 import { createPool, migrate } from './db/pool.js';
+import { setUsageSink } from './providers/claude.js';
+import { aiUsageSink } from './hq/aiSpend.js';
 import { enqueue, getJob, resume } from './queue.js';
 import { STAGES } from './stages/index.js';
 
@@ -151,6 +153,7 @@ async function main() {
   const db = createPool(cfg.databaseUrl);
   try {
     await migrate(db);
+    setUsageSink(aiUsageSink(db)); // AI spend: CLI-run Claude calls count too
     if (cmd === 'portal-code-test') {
       const { sendTestEmail } = await import('./hq/portalVerify.js');
       const r = await sendTestEmail(cfg, String(args[0] ?? ''));

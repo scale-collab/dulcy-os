@@ -118,7 +118,7 @@ export const coleReviewStage: Stage = async (ctx) => {
   const todo = meetings.filter((m) => m.id && !done.has(m.id) && m.transcript.length > 10);
   if (!todo.length) return { message: `${meetings.length} recent calls, none new to review`, reviewed: 0 };
   if (ctx.dryRun) return { message: `${todo.length} call(s) would be looked at (dry run: Claude not called)`, calls: todo.map((m) => m.title) };
-  const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const claude = createClaude({ tag: { agent: 'Cole', job: 'call reviews' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const k = (rel: string) => readKnowledge(cfg.knowledgeDir, rel);
   const method = [k('skills/cole-sales-closing/SKILL.md'), k('skills/cole-sales-closing/references/closers-methods.md')].join('\n\n');
   const framework = [k('skills/cole-sales-closing/references/sales-coaching-sales-framework.md'), k('skills/cole-sales-closing/references/sales-coaching-diagnostics.md'), k('rules/RULES.md').slice(0, 20_000)].join('\n\n');
