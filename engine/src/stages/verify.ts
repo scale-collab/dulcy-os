@@ -380,7 +380,7 @@ export const verifyStage: Stage = async (ctx) => {
     const nVal = todo.filter((c) => productOf(c) === 'email_validation').length;
     lmInfo = { candidates: lmCands.length, alreadyLookedUp: pre.known.length, sent: 0, recovered: 0, validate: nVal, find: todo.length - nVal };
     const byKey = new Map(lmCands.map((c) => [c.key, c]));
-    const lm = createLeadMagicClient({ apiKey: ctx.cfg.leadMagicApiKey, baseUrl: ctx.cfg.leadMagicBaseUrl, timeoutMs: ctx.cfg.leadMagicMode === 'single' ? 60_000 : undefined });
+    const lm = createLeadMagicClient({ apiKey: ctx.cfg.leadMagicApiKey, baseUrl: ctx.cfg.leadMagicBaseUrl, perMin: ctx.cfg.leadMagicPerMin, timeoutMs: ctx.cfg.leadMagicMode === 'single' ? 60_000 : undefined });
     if (todo.length && ctx.dryRun) lmInfo.wouldSpend = todo.length;
     else if (todo.length && ctx.cfg.leadMagicMode === 'single') {
       // One call per person, many at once, near the per-minute limit (bulk ran at ~19 rows/min, ticket T-1619).

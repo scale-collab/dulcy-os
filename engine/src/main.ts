@@ -1,7 +1,7 @@
 import { loadConfig } from './config.js';
 import { createPool, migrate } from './db/pool.js';
 import { createServer } from './http.js';
-import { drain, jobsRunning, SHUTDOWN_WAIT_MS, workLoop } from './worker.js';
+import { drain, jobsRunning, SHUTDOWN_WAIT_MS, workerConcurrency, workLoop } from './worker.js';
 import { startAirtableBridge, startDecisions, startScheduler } from './scheduler.js';
 import { startPushLoop } from './hq/pushWatch.js';
 import { startUrgentLoop } from './hq/urgentCalls.js';
@@ -34,8 +34,8 @@ server.listen(cfg.port, () => console.log(JSON.stringify({ level: 'info', messag
 
 const stop = new AbortController();
 startHookSecretRefresh(db, cfg, stop.signal);
-// WORKER_CONCURRENCY parallel loops (claims use FOR UPDATE SKIP LOCKED, one active job per record+kind).
-const loop = Promise.all(Array.from({ length: Math.max(1, Number(process.env.WORKER_CONCURRENCY) || 1) }, () => workLoop(db, cfg, stop.signal)));
+// WORKER_CONCURRENCY parallel loops (default 5, Alex 2026-12-04: one long job must not hold up every approval) (claims use FOR UPDATE SKIP LOCKED, one active job per record+kind).
+const loop = Promise.all(Array.from({ length: workerConcurrency() }, () => workLoop(db, cfg, stop.signal)));
 startScheduler(db, cfg, stop.signal);
 startAirtableBridge(db, cfg, stop.signal);
 startDecisions(db, cfg, stop.signal);
