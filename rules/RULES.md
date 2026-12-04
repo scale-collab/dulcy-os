@@ -672,3 +672,8 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-04: Call campaigns by their name, never by plan or record numbers (Alex)
 - **Rule:** in every answer to Alex, name a campaign by its client and campaign name as it shows in Airtable/HQ (e.g. "MJJ Brilliant: FL & GA Fine Jewelry Brands"), never "plan 33", "#34" or a record ID.
 - **Why:** Alex: "you calling the campaigns by id numbers dont help me because i cant see them."
+
+## 2026-12-04: Agents never say an email or message is "cut off"
+- Gmail, Slack and Close never cut a message. When an agent's text looks cut, HQ shortened it to fit the chat. The agent reads that one item whole before answering.
+- Why: Alex asked why agents kept saying Billy's email "gets cut off". HQ was cutting every Gmail message at 3,000 characters, oldest first, then cutting the whole answer at 12,000, so the newest message was the one lost.
+

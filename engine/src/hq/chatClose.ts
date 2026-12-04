@@ -6,6 +6,7 @@
 import type { Config } from '../config.js';
 import { createCloseClient, type CloseClient, type CloseOpportunity } from '../providers/close.js';
 import { redactText } from './chatEngine.js';
+import { splitQuoted } from './thread.js';
 
 /** Every agent reads Close (Alex 2026-12-02: full access; members still never see deal values). */
 export const CLOSE_AGENTS: string[] = ['Ada', 'Atlas', 'Scribe', 'Scout', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
@@ -16,6 +17,12 @@ export function chatClose(cfg: Pick<Config, 'closeApiKey'>): CloseClient {
   const c = createCloseClient(cfg.closeApiKey, closeFetch ?? fetch);
   if (!c) throw new Error('Close is not connected on this server (CLOSE_API_KEY)');
   return c;
+}
+
+/** An activity's text for the chat: an email's own words whole (the quoted earlier emails left out), anything else up to 4,000. */
+function closeText(a: { type: string; text: string }): string {
+  if (/email/i.test(a.type)) { const { body, quoted } = splitQuoted(String(a.text ?? '')); return redactText(body || quoted, 4000); }
+  return redactText(a.text, 4000);
 }
 
 const opp = (o: CloseOpportunity, money: boolean) => ({
@@ -37,7 +44,7 @@ export async function closeLookup(cfg: Pick<Config, 'closeApiKey'>, who: { owner
       data: {
         lead: { id: d.id, name: d.name, url: d.url, contacts: d.contacts, custom: Object.fromEntries(Object.entries(d.custom).map(([k, v]) => [k, redactText(v, 300)])) },
         opportunities: d.opportunities.map((o) => opp(o, who.owner)),
-        activities: acts.map((a) => ({ type: a.type, at: a.at, direction: a.direction || null, subject: a.subject || null, text: redactText(a.text, 1200), status: a.status || null, disposition: a.disposition || null, duration_sec: a.durationSec, by: a.userName || null, starts: a.startsAt ?? null })),
+        activities: acts.map((a) => ({ type: a.type, at: a.at, direction: a.direction || null, subject: a.subject || null, text: closeText(a), status: a.status || null, disposition: a.disposition || null, duration_sec: a.durationSec, by: a.userName || null, starts: a.startsAt ?? null })),
       },
     };
   }

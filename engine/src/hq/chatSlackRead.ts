@@ -30,7 +30,7 @@ export async function slackRead(cfg: Config, at: Pick<HqAirtable, 'list'> | unde
   for (const m of msgs) if (m.user && !names.has(m.user)) names.set(m.user, (await reader.user(m.user))?.name ?? m.user);
   const rows = msgs.slice(0, limit).map((m) => ({
     ts: m.ts, when: new Date(Number(m.ts) * 1000).toISOString(), who: m.bot ? 'bot' : names.get(m.user) ?? m.user,
-    text: m.text.length > 1500 ? `${m.text.slice(0, 1500)}…` : m.text, ...(m.threadTs && m.threadTs !== m.ts ? { in_thread: m.threadTs } : {}), ...(m.files.length ? { files: m.files } : {}),
+    text: m.text.length > 4000 ? `${m.text.slice(0, 4000)}… (HQ shortened this Slack message; Slack has it whole)` : m.text, ...(m.threadTs && m.threadTs !== m.ts ? { in_thread: m.threadTs } : {}), ...(m.files.length ? { files: m.files } : {}),
   }));
   return { source: `Slack${client ? ` (${client})` : ''}`, note: `${rows.length} message${rows.length === 1 ? '' : 's'}${input.thread_ts ? ' in the thread' : ''}`, data: { channel, client: client || null, messages: rows } };
 }

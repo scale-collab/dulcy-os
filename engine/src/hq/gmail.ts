@@ -12,6 +12,7 @@ import type { Config } from '../config.js';
 import { OAUTH_COOKIE, cookie, parseCookies, signValue, unsignValue } from './auth.js';
 import { openSecret, sealSecret } from '../instant/secrets.js';
 import { redactText } from './chatEngine.js';
+import { splitQuoted } from './thread.js';
 
 /**
  * Alex's Google account: Gmail, and Google Chat (Alex 2026-12-02: agents post in The Marketing Cartel's Google Chat
@@ -201,15 +202,49 @@ export async function gmailSearch(db: Db, cfg: GCfg, input: { query?: unknown; l
     const x = await api(db, cfg, 'GET', `/messages/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`);
     out.push({ id: x.id, thread_id: x.threadId, from: header(x, 'From'), to: header(x, 'To'), subject: header(x, 'Subject'), date: header(x, 'Date'), snippet: redactText(String(x.snippet ?? ''), 300), unread: (x.labelIds ?? []).includes('UNREAD') });
   }
-  return { source: "Alex's Gmail (live)", note: `${out.length} emails`, data: { query: q, emails: out, hint: 'gmail_thread with thread_id for the whole conversation' } };
+  return { source: "Alex's Gmail (live)", note: `${out.length} emails`, data: { query: q, emails: out, hint: 'snippet is only Gmail\'s short preview, never the message: read gmail_thread with thread_id for the full text' } };
 }
 
-export async function gmailThread(db: Db, cfg: GCfg, input: { thread_id?: unknown }) {
+/** Room for one gmail_thread answer: under the chat's 12,000-character tool-result cut, so nothing is cut blindly. */
+export const THREAD_BUDGET = 10_000;
+/**
+ * A thread as an agent reads it (Alex 2026-12-04: agents kept saying Billy's email "gets cut off"; it was HQ, not Gmail).
+ * Before: every message's whole text (its own words plus every earlier reply quoted under it) up to 3,000 characters,
+ * oldest first, and the chat cut the answer at 12,000, so the NEWEST messages were the ones cut. Now: each message's
+ * own words only (the quoted history is the earlier messages, already in the thread), newest first in the budget; an
+ * older message that does not fit is shortened and says so, and message_id reads that one message whole. Pure.
+ */
+export function threadForChat(msgs: GmailMsg[], budget = THREAD_BUDGET) {
+  const own = msgs.map((m) => {
+    const { body, quoted } = splitQuoted(m.text);
+    return { m, text: redactText(body || quoted, 8000), quotedRemoved: Boolean(body && quoted) };
+  });
+  let left = budget;
+  const out = new Array(own.length);
+  for (let i = own.length - 1; i >= 0; i--) {
+    const { m, text, quotedRemoved } = own[i];
+    const base = { id: m.id, from: m.from, to: m.to, cc: m.cc || undefined, subject: m.subject, date: m.date, message_id: m.messageId || undefined };
+    const room = left - 300;
+    const fits = text.length <= room;
+    const t = fits ? text : `${text.slice(0, Math.max(200, Math.min(room, 600)))}…`;
+    left -= t.length + 300;
+    out[i] = { ...base, text: t, ...(quotedRemoved ? { quoted_history: 'left out (it is the earlier messages of this thread)' } : {}), ...(fits ? {} : { shortened: `${text.length} characters; gmail_thread with message_id "${m.id}" reads this message whole` }) };
+  }
+  return out;
+}
+
+export async function gmailThread(db: Db, cfg: GCfg, input: { thread_id?: unknown; message_id?: unknown }) {
   const id = String(input.thread_id ?? '').replace(/[^A-Za-z0-9]/g, '');
   if (!id) throw new Error('thread_id from gmail_search');
-  const t = await api(db, cfg, 'GET', `/threads/${id}?format=full`);
-  const msgs = (t.messages ?? []).slice(-15).map((m: any) => ({ id: m.id, from: header(m, 'From'), to: header(m, 'To'), cc: header(m, 'Cc') || undefined, subject: header(m, 'Subject'), date: header(m, 'Date'), message_id: header(m, 'Message-ID') || undefined, text: redactText(messageText(m.payload), 3000) }));
-  return { source: "Alex's Gmail (live)", note: `${msgs.length} messages`, data: { thread_id: id, messages: msgs } };
+  const msgs = await gmailThreadMessages(db, cfg, id);
+  const one = String(input.message_id ?? '').replace(/[^A-Za-z0-9]/g, '');
+  if (one) {
+    const m = msgs.find((x) => x.id === one);
+    if (!m) throw new Error(`message ${one} is not in thread ${id}`);
+    return { source: "Alex's Gmail (live)", note: '1 message, whole', data: { thread_id: id, message: { id: m.id, from: m.from, to: m.to, cc: m.cc || undefined, subject: m.subject, date: m.date, text: redactText(m.text, THREAD_BUDGET) } } };
+  }
+  const shown = threadForChat(msgs.slice(-25));
+  return { source: "Alex's Gmail (live)", note: `${shown.length} messages`, data: { thread_id: id, messages: shown } };
 }
 
 const encHeader = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`);
@@ -260,5 +295,5 @@ export async function sendGmail(db: Db, cfg: GCfg, e: { from?: string; to: strin
 
 export const GMAIL_TOOLS = [
   { name: 'gmail_search', description: "Search Alex's own Gmail live (read-only), with Gmail's search words (from:, to:, subject:, newer_than:7d, is:unread ...): sender, recipient, subject, date, snippet, thread id.", input_schema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, additionalProperties: false } },
-  { name: 'gmail_thread', description: "One Gmail conversation of Alex's (read-only): every message's sender, date and text.", input_schema: { type: 'object', properties: { thread_id: { type: 'string' } }, required: ['thread_id'], additionalProperties: false } },
+  { name: 'gmail_thread', description: "One Gmail conversation of Alex's (read-only): every message's sender, date and its own text (quoted earlier replies left out). The newest messages are always whole. A message marked \"shortened\" is read whole with message_id. Gmail itself never cuts a message: if text looks cut, call again with message_id before saying anything is missing.", input_schema: { type: 'object', properties: { thread_id: { type: 'string' }, message_id: { type: 'string', description: 'Optional: one message of the thread, returned whole.' } }, required: ['thread_id'], additionalProperties: false } },
 ] as const;
