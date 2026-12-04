@@ -289,6 +289,15 @@ export async function continueFailedQa(db: Db, at: Pick<AirtableClient, 'get' | 
 interface PlanRowX extends PlanRow { decision2_rec: string | null; atlas_take?: string | null; copy: CopyT | null; copy_state: string | null; copy_issues: { reviewer?: string[]; left?: string[] } | null; copy_round: number; ladder: LadderState | null; review_note?: string | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
 
 /**
+ * "Direct only" in the campaign name, Alex's brief / notes or the targeting turns generic inboxes (info@, sales@) off on
+ * the list, so the build makes no Generic campaign (Alex 2026-12-04: the Direct Only MJJ and Cartel lists still had
+ * Include Generic on).
+ */
+export function directOnly(p: Pick<PlanT, 'campaign_name' | 'targeting'>, alexText = ''): boolean {
+  const re = /\bdirect[\s-]*(?:emails?\s+|contacts?\s+|inboxes?\s+)?only\b|\bno\s+generic\b|\bexclude\s+generic\b|\bwithout\s+generic\b/i;
+  return [p.campaign_name, p.targeting, alexText].some((t) => re.test(String(t ?? '')));
+}
+/**
  * Lead list record fields for a plan (the same fields Alex fills on the Lead List Center screen). `alexText` = Alex's
  * brief and Request-changes notes: "exclude custom mail servers" there (or the plan's exclude_mail_systems) sets
  * SEG Rule = Exclude Selected + SEG Providers on the list, which Verify and Finalize applies (leadlist/segFilter.ts).
@@ -298,7 +307,7 @@ export function leadListFields(p: PlanT, wsRec: string, campaignRec: string, ale
   return {
     // Airtable's main column is "File Name": the same name, or the list shows blank in links and views (2026-12-02).
     [F.name]: p.campaign_name, [LL.fileName]: p.campaign_name, [F.client]: [wsRec], [F.icp]: withoutMailExclusions(p.targeting), [F.thesis]: thesisText(p), [F.personaDna]: p.persona,
-    [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: true,
+    [F.sampleSize]: 100, [F.expansionTarget]: startLadder(ladderGoal(p), null, expectedYield(planAudienceText(p))).target, [F.includeDirect]: true, [F.includeGeneric]: !directOnly(p, alexText),
     [F.runsOnEngine]: true, [LL.whichCampaign]: [campaignRec], [F.engineAction]: 'Generate Filters',
     ...segExcludeFields(exclude),
   };

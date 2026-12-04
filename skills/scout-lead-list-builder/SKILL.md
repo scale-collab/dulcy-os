@@ -78,7 +78,7 @@ Ask at most one focused clarification at a time.
 7. Scale the company pull.
 8. Define decision-maker persona and hard contact filters.
 9. Pull contacts and QA the returned evidence separately. Do not add a second paid AI/web-research pass after provider contact search; send ambiguous potentially suitable contacts to manual NeedsReview instead.
-10. Extract generic company emails when useful.
+10. Extract generic company emails when useful. Pick one per list (RULES 2026-12-04): generic on for small/mixed targets; generic on + "Generic Emails Footprint 200 or Less" for bigger targets (revenue floor about $1M-$10M+, e.g. Human); direct only when the plan says so.
 11. Enrich direct contacts and verify direct + generic emails.
 12. Format final outputs and preserve source/context fields needed by copy or campaign execution.
 13. Use Airtable’s managed workflow for operational record/stage changes; do not substitute raw status or checkbox writes.
