@@ -21,7 +21,7 @@ let db: Db;
 let google: FakeGoogle;
 
 // ---------- fake MillionVerifier ----------
-interface File { emails: string[]; status: string; percent: number; processed: number }
+interface File { emails: string[]; status: string; percent: number; processed: number; reverify?: number }
 const fake = {
   uploads: [] as string[][], files: new Map<string, File>(), stops: 0, stopPaths: ['/bulkapi/stop'], stopFail: 0, downloads: 0, downloadFail: 0,
   /** How a new upload starts: stuck at 97% with all but 2 emails checked (the live case), or done. */
@@ -51,7 +51,7 @@ function startFake(): Promise<void> {
     }
     const id = u.searchParams.get('file_id') ?? '';
     const f = fake.files.get(id);
-    if (u.pathname === '/bulkapi/v2/fileinfo') return json({ file_id: id, status: f?.status ?? 'error', percent: f?.percent ?? 0 });
+    if (u.pathname === '/bulkapi/v2/fileinfo') return json({ file_id: id, status: f?.status ?? 'error', percent: f?.percent ?? 0, reverify: f?.reverify ?? 0 });
     if (u.pathname.endsWith('/stop') && fake.stopPaths.includes(u.pathname)) {
       fake.stops++;
       if (fake.stopFail > 0) { fake.stopFail--; res.writeHead(500); return res.end('oops'); }
@@ -356,5 +356,67 @@ test('live case, readable now: Verify pressed again reads the stopped file (semi
   const j = await settle(cfg(), q2.job.id);
   assert.equal(j.status, 'succeeded', j.error);
   assert.deepEqual([...fake.uploads[1]].sort(), ['ivy@co8.com', 'jon@co9.com'], 'the 8 checked are reused; only the 2 unchecked are paid');
+  assert.equal(j.result.finalDirectCount, 10);
+});
+
+test('live 2026-12-04: the first file finishes after its re-upload went up; the first file is used and the re-upload is not waited on', { skip }, async () => {
+  // MillionVerifier gives nothing for an unfinished file; the re-upload sticks at 97% too.
+  fake.body = (id, _f) => fake.files.get(id)?.status === 'finished' ? null : '{"error":"file not finished"}';
+  fake.stopPaths = [];
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  await backdate(31);
+  await db.query(`UPDATE mv_progress SET stopped_at = now() - interval '91 minutes' WHERE file_id='stall-1'`).catch(() => null);
+  let j = await pass(cfg(), q.job.id);
+  // first pass after the stall: still running, stop did not take -> waits (stop just happened)
+  for (let i = 0; i < 5 && fake.uploads.length < 2; i++) {
+    await db.query(`UPDATE mv_progress SET stopped_at = now() - interval '91 minutes' WHERE file_id='stall-1' AND stopped_at IS NOT NULL`);
+    j = await pass(cfg(), q.job.id);
+  }
+  assert.equal(fake.uploads.length, 2, 'the one re-upload went up');
+  assert.equal(j.status, 'queued');
+  // The first file finishes after all.
+  Object.assign(fake.files.get('stall-1')!, { status: 'finished', percent: 100, processed: 10 });
+  j = await settle(cfg(), q.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.equal(fake.uploads.length, 2, 'never a third upload');
+  assert.equal(j.result.millionVerifierJobId, 'stall-1');
+  assert.equal(j.result.finalDirectCount, 10);
+  assert.equal(j.result.millionVerifierStall, undefined);
+  assert.deepEqual(await cutOf(), {});
+});
+
+test('a stopped file MillionVerifier is still finishing is waited on, not re-uploaded; read when it finishes', { skip }, async () => {
+  fake.body = (id) => fake.files.get(id)?.status === 'finished' ? null : '{"error":"file not finished"}';
+  fake.stopPaths = [];
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  await backdate(31);
+  let j = await pass(cfg(), q.job.id);
+  j = await pass(cfg(), q.job.id);
+  assert.equal(j.status, 'queued');
+  assert.equal(fake.uploads.length, 1, 'nothing uploaded again while it is still finishing');
+  assert.match(String(j.progress ?? ''), /still finishing/);
+  Object.assign(fake.files.get('stall-1')!, { status: 'finished', percent: 100, processed: 10 });
+  j = await settle(cfg(), q.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.equal(fake.uploads.length, 1);
+  assert.equal(j.result.finalDirectCount, 10);
+  assert.equal(j.result.millionVerifierStall, undefined);
+});
+
+test('a file only re-checking a few emails is not stopped at 30 min (120 min limit)', { skip }, async () => {
+  const q = await enqueueVerify();
+  await pass(cfg(), q.job.id);
+  fake.files.get('stall-1')!.reverify = 2;
+  await backdate(31);
+  let j = await pass(cfg(), q.job.id);
+  assert.equal(j.status, 'queued');
+  assert.equal(fake.stops, 0, 'not stopped');
+  assert.match(String(j.progress ?? ''), /stops waiting at 120 min/);
+  Object.assign(fake.files.get('stall-1')!, { status: 'finished', percent: 100, processed: 10, reverify: 0 });
+  j = await settle(cfg(), q.job.id);
+  assert.equal(j.status, 'succeeded', j.error);
+  assert.equal(fake.uploads.length, 1);
   assert.equal(j.result.finalDirectCount, 10);
 });
