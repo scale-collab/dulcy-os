@@ -1,7 +1,7 @@
 # Where we are (update this at the end of every session)
 
 ## Open (2026-12-03 ET night): CI (8) cleanup done
-- **Gap FIXED (2026-12-04, needs deploy):** a ✅ on a Run Change card that creates or updates a System Issue now approves it and starts Riley right away.
+- **Gap FIXED and live (2026-12-04, deployed, engine commit 1e5b02b):** a ✅ on a Run Change card that creates or updates a System Issue now approves it and starts Riley right away.
 - Domain Provider backfill DONE (2026-12-04, Alex approved): 75 set to Porkbun, 490 set to CheapInboxes (checked against Alex's Cheap Inboxes sheet, 1,015 domains, and his Porkbun list, 407). 25 dulcymedia*.com domains: old Porkbun domains Alex no longer owns, set to Porkbun (Purchase Status set to Cancelled 2026-12-04, Alex). Riley's original step 4 (mark ~590 as Porkbun) was wrong and was not used.
 
 ## Pick up here (2026-12-03 ET afternoon): campaigns restarted fresh
