@@ -745,6 +745,8 @@ export interface ContentItem extends ContentPipelineRow {
   running: string;
   /** Parity 2026-11-28: rejected / duplicate / archived, or older than 60 days (both only in the history list). */
   archived: boolean; old: boolean;
+  /** 2026-12-04: 'YouTube' plus the video's Distribution Channels (Instagram, YouTube Shorts, Reddit, X / Twitter, LinkedIn, Blog, Newsletter). */
+  platforms?: string[];
 }
 /** Round 5: GET /content/items/<rec> — YouTube copy, the posts brief and Distribution (fresh reads). */
 export interface ContentPostStats { slot: string; platform: string; url: string; postedOn: string; views: number | null; likes: number | null; comments: number | null; by: string; at: string }

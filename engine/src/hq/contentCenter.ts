@@ -127,10 +127,15 @@ export const completionDetail = (v: ReturnType<typeof distributionCompletion>) =
 
 /** The settings panel's input clamps, then its save rule (Alex Woung: 2 videos a week, 2 days apart, fixed). Pure. */
 export function clampSettings(ch: Channel, x: Record<string, unknown>, current: CcChannelSettings): CcChannelSettings {
-  const n = (k: string, lo: number, hi: number, fb: number) => Math.max(lo, Math.min(hi, Number(x[k]) || fb));
+  // An emptied box (or not a number) keeps the saved value; it used to become 1 or 0 (stress test 2026-12-04).
+  const n = (k: keyof CcChannelSettings, lo: number, hi: number) => {
+    const raw = x[k];
+    const v = raw === '' || raw === null || raw === undefined ? NaN : Number(raw);
+    return Math.max(lo, Math.min(hi, Math.round(Number.isFinite(v) ? v : current[k])));
+  };
   const out: CcChannelSettings = {
-    videosPerWeek: n('videosPerWeek', 1, 7, 1), minimumSpacingDays: n('minimumSpacingDays', 1, 14, 1), reviewThreshold: n('reviewThreshold', 0, 100, 0),
-    minimumClipScore: n('minimumClipScore', 0, 100, 0), clipsPerWeek: n('clipsPerWeek', 1, 7, 1),
+    videosPerWeek: n('videosPerWeek', 1, 7), minimumSpacingDays: n('minimumSpacingDays', 1, 14), reviewThreshold: n('reviewThreshold', 0, 100),
+    minimumClipScore: n('minimumClipScore', 0, 100), clipsPerWeek: n('clipsPerWeek', 1, 7),
     autoScheduleThreshold: current.autoScheduleThreshold, // read and written back unchanged: the panel has no box for it
   };
   return ch === 'Alex Woung' ? { ...out, videosPerWeek: 2, minimumSpacingDays: 2 } : out;
@@ -189,7 +194,7 @@ export async function addIdea(d: CcDeps, body: Record<string, unknown>): Promise
 }
 
 // ---------- "Content for", the dates, the YouTube boxes, delete ----------
-const ITEM_READ = [CF.title, CF.channel, CF.ideaDecision, CF.stage, CF.script, CF.recordingDate, XF.publishDate, XF.youtubeUrl, CF.ytTitle, XF.youtubeDescription, AF.youtubeChapters];
+const ITEM_READ = [CF.title, CF.channel, CF.ideaDecision, CF.stage, CF.script, CF.recordingDate, XF.publishDate, XF.youtubeUrl, CF.ytTitle, XF.youtubeDescription, AF.youtubeChapters, XF.publishingStatus, XF.youtubePublishedAt];
 async function fresh(at: Pick<HqAirtable, 'get'>, id: string) {
   if (!REC.test(id)) return null;
   const r = await at.get(CONTENT, id, ITEM_READ);
@@ -199,6 +204,7 @@ async function fresh(at: Pick<HqAirtable, 'get'>, id: string) {
     title: s(f[CF.title]) || 'Untitled content', channel: s(f[CF.channel]), decision: s(f[CF.ideaDecision]), stage: s(f[CF.stage]), hasScript: !!s(f[CF.script]),
     recording: s(f[CF.recordingDate]).slice(0, 10), publish: s(f[XF.publishDate]).slice(0, 10), youtubeUrl: s(f[XF.youtubeUrl]),
     ytTitle: s(f[CF.ytTitle]), ytDescription: s(f[XF.youtubeDescription]), chapters: s(f[AF.youtubeChapters]),
+    publishing: s(f[XF.publishingStatus]), youtubePublishedAt: s(f[XF.youtubePublishedAt]),
   };
 }
 const notFound: RunResult = { status: 404, error: 'video not found' };
@@ -222,6 +228,8 @@ export async function setDate(d: CcDeps, id: string, body: Record<string, unknow
   const value = String(body.date ?? '').trim();
   if (!kind) return { status: 400, error: 'kind must be recording or publish' };
   if (value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) !== value)) return { status: 400, error: 'That is not a date.' };
+  // A half-typed year (0002, 2O26 → 0202) is a real date to the browser: only 2020–2100 is saved (stress test 2026-12-04).
+  if (value && (Number(value.slice(0, 4)) < 2020 || Number(value.slice(0, 4)) > 2100)) return { status: 400, error: 'Use a year between 2020 and 2100.' };
   const r = await fresh(d.at, id);
   if (!r) return notFound;
   if (ideaNeedsApproval({ decision: r.decision, stage: r.stage, hasScript: r.hasScript, youtubeUrl: r.youtubeUrl })) return { status: 409, error: 'Approve this idea before assigning dates.' };
@@ -253,15 +261,17 @@ export async function saveYoutube(d: CcDeps, id: string, body: Record<string, un
 }
 
 /**
- * deleteContentRecord: removes this one Content Channels record from Airtable, only with confirm: true
- * (Alex pressed Delete, then confirmed). Frame.io files, OpusClip projects, YouTube videos and published
- * posts are not touched. What was deleted is kept in hq_content_log.
+ * deleteContentRecord: removes this one Content Channels record from Airtable, only when Alex typed DELETE
+ * (confirmText: 'DELETE', 2026-12-04). A video already posted (stage Published, or a YouTube link with
+ * proof of posting) is never deleted here: its record is the history. Frame.io files, OpusClip projects,
+ * YouTube videos and published posts are not touched. What was deleted is kept in hq_content_log.
  */
 export async function deleteItem(d: CcDeps, id: string, body: Record<string, unknown>): Promise<RunResult> {
-  if (body.confirm !== true) return { status: 400, error: 'Confirm the delete first.' };
+  if (body.confirmText !== 'DELETE') return { status: 400, error: 'Type DELETE to confirm.' };
   if (!d.at.remove) return { status: 503, error: 'Deleting is not available on this server. Nothing was deleted.' };
   const r = await fresh(d.at, id);
   if (!r) return notFound;
+  if (r.stage === 'Published' || (r.youtubeUrl && (r.publishing === 'Published' || r.youtubePublishedAt))) return { status: 409, error: 'This video is already posted, so its record stays. Nothing was deleted.' };
   await d.at.remove(CONTENT, id);
   await log(d.db, d.by, 'delete', id, r.title, [{ field: 'Record', from: [r.title, r.channel, r.decision, r.recording && `record ${r.recording}`, r.publish && `publish ${r.publish}`, r.youtubeUrl].filter(Boolean).join(' · '), to: 'deleted' }]);
   _resetContentCache();

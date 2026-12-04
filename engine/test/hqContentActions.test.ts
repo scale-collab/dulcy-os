@@ -217,7 +217,7 @@ test('content r5 API: field buttons write the Content Center\'s exact values (Co
   assert.deepEqual(await one(rec('CLIPS'), 'posts'), [[CONTENT, rec('CLIPS'), { [XF.action]: 'Generate Distribution Pack' }]], 'Generate posts');
   tables[CONTENT][rec('CLIPS')][XF.action] = undefined;
   assert.deepEqual(await one(rec('CLIPS'), 'postsBrief', { channels: ['Reddit', 'Resource', 'Instagram', 'Nope'], count: 4, minScore: 90 }),
-    [[CONTENT, rec('CLIPS'), { [AF.requestedClipCount]: 4, [AF.minimumClipScore]: 85, [XF.distributionChannels]: ['Instagram', 'Reddit'], [XF.action]: 'Generate Distribution Pack' }]], 'the repurposing brief (Resource stays off; the score is the channel\'s from Settings, default 85, never a typed one), then the pack');
+    [[CONTENT, rec('CLIPS'), { [AF.requestedClipCount]: 4, [AF.minimumClipScore]: 90, [XF.distributionChannels]: ['Instagram', 'Reddit'], [XF.action]: 'Generate Distribution Pack' }]], 'the repurposing brief (Resource stays off; the typed score wins, 2026-12-04), then the pack');
   assert.deepEqual(await one(rec('FINAL'), 'youtubeUrl', { url: 'https://www.youtube.com/watch?v=KYb_fCs1klg' }), [[CONTENT, rec('FINAL'), { [XF.youtubeUrl]: 'https://www.youtube.com/watch?v=KYb_fCs1klg' }]]);
   const log = (await db.query(`SELECT action, changes FROM hq_content_log ORDER BY id`)).rows;
   assert.equal(log.length, 11, 'every write is logged');
@@ -274,6 +274,11 @@ test('content r5 API: the Content Center\'s guards — one automation at a time,
     const a2 = await login('alex@dulcy.io');
     const r = await runIt(a2, rec('NEW'), 'script');
     assert.equal(r.status, 503); assert.match(r.body.error, /CONTENT_HOOK_SCRIPT/);
+    // "Prepare YouTube details" with no webhook: nothing can be sent, so the channel template is written (it used to stop with 503).
+    writes = [];
+    const y = await runIt(a2, rec('FINAL'), 'youtubeDetails');
+    assert.equal(y.status, 200, y.text); assert.match(y.body.message, /channel template/);
+    assert.deepEqual(writes.map((w) => Object.keys(w[2]).sort()), [[CF.ytTitle, XF.youtubeDescription].sort()]);
   } finally { bare.close(); port = keep; }
   assert.deepEqual(fetches, []);
 });
@@ -309,6 +314,17 @@ test('content r5 API: Distribution per platform; Approve never schedules; Schedu
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(writes, [[DISTRIBUTION, drec('IG'), { [DF.scheduledAt]: soon }]]);
   assert.deepEqual(fetches, [{ url: HOOK('SCHEDULE'), body: { distributionRecordId: drec('IG') } }], 'the same body the Content Center\'s approve sends');
+  // 2026-12-04: the box's value has no zone and is New York time (not the device's); an empty Publishing Status is a draft too.
+  writes = []; fetches = [];
+  tables[DISTRIBUTION][drec('IG')][DF.publishing] = undefined;
+  const wallDay = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  r = await call(`/hq/api/content/drafts/${drec('IG')}/schedule`, { cookie: alex, body: { at: `${wallDay}T13:00` } });
+  assert.equal(r.status, 200, r.text);
+  const iso = String(writes[0][2][DF.scheduledAt]);
+  assert.equal(new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    `${wallDay.slice(5, 7)}/${wallDay.slice(8, 10)}/${wallDay.slice(0, 4)}, 13:00`, '1 PM in New York');
+  tables[DISTRIBUTION][drec('IG')][DF.publishing] = 'Scheduled';
+  assert.equal((await call(`/hq/api/content/drafts/${drec('IG')}/schedule`, { cookie: alex, body: { at: soon } })).status, 409, 'already scheduled');
   // Newsletter approve: the Content Center's preview webhook (nothing is sent to subscribers).
   writes = []; fetches = [];
   answer = () => ({ status: 200, body: { ok: true, subscriberCount: 12 } });
@@ -320,6 +336,11 @@ test('content r5 API: Distribution per platform; Approve never schedules; Schedu
 test('content r5 API: "complete distribution stats" — where, when, views, likes, comments per platform', { skip }, async () => {
   fixtures();
   const alex = await login('alex@dulcy.io');
+  // A draft marked "Needs changes" is not recorded as posted (it would flip to Approved + Published; 2026-12-04).
+  tables[DISTRIBUTION][drec('RD')][DF.approval] = 'Rejected';
+  assert.equal((await call(`/hq/api/content/items/${rec('CLIPS')}/posted`, { cookie: alex, body: { slot: drec('RD'), url: 'https://www.reddit.com/r/coldemail/comments/abc' } })).status, 409);
+  assert.deepEqual(writes, []);
+  tables[DISTRIBUTION][drec('RD')][DF.approval] = 'Needs Review';
   let r = await call(`/hq/api/content/items/${rec('CLIPS')}/posted`, { cookie: alex, body: { slot: drec('RD'), url: 'https://www.reddit.com/r/coldemail/comments/abc', postedOn: '2026-11-27', views: 1200, likes: 40, comments: 9 } });
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(writes, [[DISTRIBUTION, drec('RD'), { [DF.approval]: 'Approved', [DF.publishing]: 'Published', [DF.postUrl]: 'https://www.reddit.com/r/coldemail/comments/abc' }]], 'the Content Center\'s "mark as published" write');
