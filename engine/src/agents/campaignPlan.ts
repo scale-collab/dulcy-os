@@ -108,7 +108,7 @@ export const Plan = z.object({
   campaign_name: z.string().describe('Format: [CLIENT] ICP - FILTERS - SOURCE (ANGLE), e.g. "[Lead Flo] US Landscaping Cos, 11-200 Empl - DiscoLike (Missed Calls)"'),
   icp: z.string().describe('Who exactly: industry, size, geography, situation'),
   targeting: z.string().describe('One sentence for the DiscoLike filter generator: which companies qualify and which to exclude'),
-  persona: z.string().describe('Titles to keep and to cut (leadership, executives, founders, owners; not entry/mid level unless the offer needs it)'),
+  persona: z.string().describe('Titles to keep and to cut. Always keep owners, founders, partners, C-suite, presidents, and VPs / directors / heads of marketing AND of sales or business development (they can refer us to the owner, Alex 2026-12-04), unless the client asked to cut a role; cut entry / mid level and generic inboxes'),
   pain: z.string().describe('One problem only'),
   dream_outcome: z.string().describe('Money, time or status'),
   proof: z.string().describe('The strongest proof in the client facts given (client file, portal documents, the client\'s website, past approved copy): quote the exact result line, then its source in brackets, e.g. "781 interested leads in 5 months (client website: twentywest.com/case-studies)". Search all of them first. Only if none has one: "NONE FOUND: looked in <each place>" (never invent)'),
@@ -234,7 +234,7 @@ export function listCap(x: unknown): number | null {
 }
 /** What Atlas is told for a list-only plan (instead of the campaign history): plan the audience, not a campaign. */
 export const LIST_ONLY_NOTE = `LIST ONLY (Alex, 2026-12-02): this is a lead list, NOT a campaign. No copy is written, nothing is sent and no campaign is made.
-Plan only the audience for the list: icp, targeting (one sentence for the DiscoLike filter generator: which companies qualify, which to exclude), persona (the owner or decision maker titles to keep; cut the rest).
+Plan only the audience for the list: icp, targeting (one sentence for the DiscoLike filter generator: which companies qualify, which to exclude), persona (the titles to keep: owners, founders, partners, C-suite, presidents, and VPs / directors / heads of marketing AND sales or business development, who can refer us to the owner; cut the rest).
 Use the list name given as campaign_name. offer, angles, tests, comparables, learned and the thesis lines may stay empty; never invent proof or facts. lead_goal 0.`;
 
 
