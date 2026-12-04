@@ -1,5 +1,9 @@
 # Where we are (update this at the end of every session)
 
+## Open (2026-12-03 ET night): CI (8) cleanup done
+- **Gap to fix (promised to Alex):** an approved "Code PR" System Issue just sits. Nothing builds it, and nothing tells Alex or Claude. CI (8) waited about 3 hours. Fix: when Alex approves a Code PR issue, send a Slack DM to Alex and put it in Ada's morning brief as "approved, waiting for a build", until it is marked Fixed.
+- Porkbun backfill (CI (8) card step 4) is still held: reconnect the Cheap Inboxes connector to verify about 590 domains.
+
 ## Pick up here (2026-12-03 ET afternoon): campaigns restarted fresh
 - Running (plan cards come to Alex after each 100-company sample): GMG #26 Consumer Tech, #27 Beauty, #28 Home & Consumer Goods, #29 Mobile Apps & Games, #30 Sports ($10M+, no employee cap, no call CTA). Human #31 Product Page Video, #32 AI Search top-up (Shopify hard filter; Joel approves thesis). MJJ: Southern manufacturing FL+GA and US manufacturing submitted 12-03 (exclude Custom Mail Server; January production). MJJ US repair (plan 11) is at MJJ for approval.
 - MJJ open: all 50 sending domains on SURBL (live check 12-03; delisting dropped 12-03, see decisions-log); custom/small servers take 86% of spam bounces. Repair copy tweak from the 12-03 call (qualify in email: repair types + monthly volume, ballpark price; no form link first). Campaign 604: re-verify, exclude Custom Mail Server, resume (Alex's tap). Riley: add SURBL to the domain blacklist check; find why the sending domain appears as a URL in the email body.
