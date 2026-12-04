@@ -368,4 +368,10 @@ test('Close inbound watch: first look records, then each new incoming touch is o
   r = await closeInboundWatch(db, c, { close, draft: null }, plus(30 * 60_000));
   assert.equal(r.messages, 1);
   assert.match((await db.query(`SELECT text FROM hq_chat_messages ORDER BY id DESC LIMIT 1`)).rows[0].text, /called \(missed: no answer\)[\s\S]*No draft: the chat model is off/);
+  // One card per email (2026-12-04): with Gmail connected the Gmail draft card owns emails; Close still brings SMS.
+  acts = [...acts, { id: 'acti_mail2', type: 'Email', at: '2026-11-30T17:40:00Z', direction: 'incoming', subject: 'Re: plan', text: 'Fair, but the list was weak.', status: 'inbox', disposition: '', durationSec: null, userName: '' },
+    { id: 'acti_sms2', type: 'SMS', at: '2026-11-30T17:41:00Z', direction: 'incoming', subject: '', text: 'Call me?', status: '', disposition: '', durationSec: null, userName: '' }];
+  r = await closeInboundWatch(db, c, { close, draft, gmailOn: true }, plus(40 * 60_000));
+  assert.deepEqual([r.fresh, r.messages], [1, 1], 'the SMS only');
+  assert.match((await db.query(`SELECT text FROM hq_chat_messages ORDER BY id DESC LIMIT 1`)).rows[0].text, /sent an SMS[\s\S]*Call me\?/);
 });

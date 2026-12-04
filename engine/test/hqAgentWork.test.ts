@@ -410,8 +410,11 @@ test('Gmail switch-over: the first run after a deploy surfaces the unanswered sa
   await setWatchState(db, CATCH_UP_STATE, { cursor: 'a'.repeat(40) });
   const b = brain();
   const deploy = cfg({ engineCommit: 'b'.repeat(40) });
-  const r = await gmailWatch(db, deploy, { reader: reader(box), brain: b, closeFacts: null }, new Date('2026-11-30T23:45:00Z'));
+  const r = await gmailWatch(db, deploy, { reader: { ...reader(box), async sendAs() { return [ME, 'alex@alias.test'] } }, brain: b, closeFacts: null }, new Date('2026-11-30T23:45:00Z'));
   assert.deepEqual([r.fresh, r.catchUpChecked, r.caughtUp], [0, 3, 2], JSON.stringify(r.reasons));
+  // The card's From picker (2026-12-04): the mailbox first (the default), then the other "Send mail as" addresses.
+  const card = (await db.query(`SELECT payload FROM hq_chat_sends WHERE channel='gmail' ORDER BY id LIMIT 1`)).rows[0].payload;
+  assert.deepEqual([card.from, card.fromOptions], [ME, [ME, 'alex@alias.test']]);
   assert.ok(!b.classified.includes('Weekly digest') && !b.classified.includes('Contract signed?') && !b.classified.includes('Contract from this morning'), 'newsletter, answered and 12h+ old are not looked at');
   assert.ok(r.reasons.some((x) => /Lunch FYI: not important/.test(x)), 'the FYI stays quiet');
   const msgs = (await db.query(`SELECT author, text, dedupe_key FROM hq_chat_messages ORDER BY id`)).rows;

@@ -23,7 +23,7 @@ import { z } from 'zod';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { agentMessageSafe } from './agentMessages.js';
-import { gmailListIds, gmailMailbox, gmailMessage, gmailThreadMessages, parseFrom, type GmailMsg } from './gmail.js';
+import { gmailListIds, gmailMailbox, gmailMessage, gmailSendAs, gmailThreadMessages, parseFrom, type GmailMsg } from './gmail.js';
 import { GMAIL_CATEGORIES, claimItem, getWatchState, gmailImportance, markSeen, setWatchState, type GmailCategory } from './watches.js';
 import { ownWords } from './urgentQueue.js';
 import { redactText } from './chatEngine.js';
@@ -155,12 +155,15 @@ export interface GmailReader {
   list(q: string, max: number): Promise<{ id: string; threadId: string }[]>;
   message(id: string): Promise<GmailMsg>;
   thread(threadId: string): Promise<GmailMsg[]>;
+  /** Gmail's "Send mail as" addresses (e.g. scale@ and its alias alex@), for the draft card's From picker. */
+  sendAs?(): Promise<string[]>;
 }
 export const defaultGmailReader = (db: Db, cfg: Config): GmailReader => ({
   mailbox: () => gmailMailbox(db),
   list: (q, max) => gmailListIds(db, cfg, q, max),
   message: (id) => gmailMessage(db, cfg, id),
   thread: (t) => gmailThreadMessages(db, cfg, t),
+  sendAs: async () => (await gmailSendAs(db, cfg)).map((x) => x.email),
 });
 /** The Close lead and deals of an email address, as short facts ('' when none / no Close). */
 export type CloseFacts = (email: string) => Promise<string>;
@@ -274,9 +277,13 @@ async function handleEmail(db: Db, cfg: Config, h: Handle, m: GmailMsg, thread: 
   const subject = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject || ''}`.trim();
   const agent = cls.category === 'client_request' ? 'Atlas' : 'Cole';
   const name = m.fromName || m.fromEmail;
+  // The From picker on the card, same as a draft made in chat (Alex 2026-12-04: "why not Cole?"): every "Send mail as"
+  // address, the watched mailbox first (the default stays the address the email came to).
+  let fromOptions: string[] = [me];
+  if (d.reply && h.reader.sendAs) { try { fromOptions = [...new Set([me, ...(await h.reader.sendAs())])]; } catch { /* the mailbox alone */ } }
   const posted = await agentMessageSafe(db, agent, gmailWatchMessage({ m, d, meeting, sources: facts.sources, hasDraft: !!d.reply, draftNote, catchUp: h.catchUp }), {
     kind: 'needs_you', push: 'client', link: 'sales', dedupeKey: `gmail-in:${m.id}`,
-    ...(d.reply ? { send: { channel: 'gmail' as const, payload: { to: m.headers['reply-to'] ? parseFrom(m.headers['reply-to']).email || m.fromEmail : m.fromEmail, subject: subject.slice(0, 200), body: d.reply, from: me, threadId: m.threadId, ...(m.messageId ? { inReplyTo: m.messageId } : {}) } } } : {}),
+    ...(d.reply ? { send: { channel: 'gmail' as const, payload: { to: m.headers['reply-to'] ? parseFrom(m.headers['reply-to']).email || m.fromEmail : m.fromEmail, subject: subject.slice(0, 200), body: d.reply, from: me, fromOptions, threadId: m.threadId, ...(m.messageId ? { inReplyTo: m.messageId } : {}) } } } : {}),
   }, now);
   if (posted.length) { out.messages++; if (h.catchUp) out.caughtUp++; }
 }

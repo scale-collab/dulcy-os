@@ -80,7 +80,7 @@ export function defaultInboundDraft(cfg: Config): InboundDraft | null {
   };
 }
 
-export interface InboundDeps { close?: CloseClient | null; draft?: InboundDraft | null }
+export interface InboundDeps { close?: CloseClient | null; draft?: InboundDraft | null; gmailOn?: boolean }
 /** One Close look: new incoming touches on open deals → one Cole message each (first run only records what is there). */
 export async function closeInboundWatch(db: Db, cfg: Config, deps: InboundDeps = {}, now = new Date()): Promise<{ deals: number; fresh: number; messages: number; drafts: number }> {
   const out = { deals: 0, fresh: 0, messages: 0, drafts: 0 };
@@ -90,13 +90,16 @@ export async function closeInboundWatch(db: Db, cfg: Config, deps: InboundDeps =
     .filter((o) => o.statusType === 'active' && now.getTime() - Date.parse(o.updated || o.created || '') < INBOUND_LIMITS.dealAgeMs)
     .slice(0, INBOUND_LIMITS.deals);
   out.deals = opps.length;
+  // One card per email (Alex 2026-12-04): with Gmail connected, Cole's Gmail watch owns emails (the draft card with
+  // Send, read from the full thread); Close only adds SMS and calls, never a second card for the same email.
+  const gmailOn = deps.gmailOn !== undefined ? deps.gmailOn : Boolean(cfg.coleGmailOn && (await gmailMailbox(db)));
   const seenLead = new Set<string>();
   const touches: { o: CloseOpportunity; a: CloseActivity }[] = [];
   for (const o of opps) {
     if (seenLead.has(o.leadId)) continue;
     seenLead.add(o.leadId);
     const acts = await close.activities(o.leadId, INBOUND_LIMITS.activities).catch(() => [] as CloseActivity[]);
-    for (const a of acts) if (isInbound(a) && now.getTime() - Date.parse(a.at) < INBOUND_LIMITS.maxAgeMs && a.id) touches.push({ o, a });
+    for (const a of acts) if (isInbound(a) && !(gmailOn && a.type === 'Email') && now.getTime() - Date.parse(a.at) < INBOUND_LIMITS.maxAgeMs && a.id) touches.push({ o, a });
   }
   const fresh = new Set(await firstSeen(db, 'close-inbound', 'closein', touches.map((t) => t.a.id), now));
   const list = touches.filter((t) => fresh.has(t.a.id)).sort((x, y) => x.a.at.localeCompare(y.a.at)).slice(0, INBOUND_LIMITS.messagesPerRun);
