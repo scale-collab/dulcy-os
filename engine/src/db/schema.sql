@@ -1969,3 +1969,5 @@ CREATE TABLE IF NOT EXISTS ai_usage (
   web_searches        INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ai_usage_at ON ai_usage (at);
+-- 2026-12-04: the portal feedback already on the Campaign when approval 2 sent it to the client (old rounds are not a new answer).
+ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS portal_feedback_seen TEXT;

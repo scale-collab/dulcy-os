@@ -188,6 +188,26 @@ test('no OpenAI key: code-only contact profile from the persona; the list still 
   assert.equal(ai.calls, 0);
 });
 
+test('contact profile (Alex 2026-12-04): reused while the persona is the same; a changed Contact Persona DNA builds a new one', { skip }, async () => {
+  const c = cfg({ openAiApiKey: 'sk', openAiBaseUrl: ai.url });
+  const key = async () => (await db.query(`SELECT profile FROM lead_contact_profiles WHERE list_id=$1`, [REC])).rows[0]?.profile?.personaKey as string | undefined;
+  assert.equal((await run({ personaDna: PERSONA, companies: 1 }, c)).job.status, 'succeeded');
+  assert.equal(ai.calls, 1);
+  const first = await key();
+  assert.match(String(first), /^[0-9a-f]{12}$/, 'the profile is stored with its persona key');
+  // Same persona, next company: the stored profile is reused (no second AI call).
+  assert.equal((await run({ personaDna: PERSONA, companies: 1 }, c)).job.status, 'succeeded');
+  assert.equal(ai.calls, 1);
+  assert.equal(await key(), first);
+  // Sales leaders added to the persona: a new profile is built and stored under the new key.
+  ai.answer = { summary: 'Owners and sales leaders.', targetTitleWords: ['owner', 'founder', 'vp sales'], excludeTitleWords: ['sales associate'] };
+  const j = await run({ personaDna: `${PERSONA} Also VP of Sales and Head of Marketing.`, companies: 1 }, c);
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  assert.equal(ai.calls, 2);
+  assert.notEqual(await key(), first);
+  assert.equal((await db.query(`SELECT profile FROM lead_contact_profiles WHERE list_id=$1`, [REC])).rows[0].profile.summary, 'Owners and sales leaders.');
+});
+
 test('ContraGen (DiscoLike + ContraGen): runs on every company under the target, not only empty ones; same body as n8n; waits for the task; no duplicates; once per company', { skip }, async () => {
   const j = await run({ personaDna: PERSONA, targeting: 'B2B agencies', companies: 2, contraGen: true });
   assert.equal(j.job.status, 'succeeded', j.job.error);

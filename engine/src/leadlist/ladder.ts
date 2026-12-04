@@ -30,12 +30,14 @@ import type { Move } from '../agents/campaignPlan.js';
 export const LADDER_MAX_COMPANIES = 100_000;
 /** The expand stage's minimum target. */
 export const MIN_PULL = 100;
-/** Only a last resort now (Alex 2026-11-30, corrected): the goal when neither the inboxes nor the market are known. Never a default. */
+/** The floor for a test list (Alex 2026-12-04: "I would love at least 2,000 leads"): the goal is at least this whenever the
+ *  market has it; a smaller market caps it. Also the goal when neither the inboxes nor the market are known. */
 export const MIN_LEADS = 2_000;
-/** A test campaign goes past this many companies only with Alex's OK (a Decision card). */
-export const TEST_APPROVED_COMPANIES = 4_000;
-/** Companies needed = leads ÷ yield × this (not every company the math counts on delivers). */
-export const SAFETY_MARGIN = 1.2;
+/** A test campaign goes past this many companies only with Alex's OK (a Decision card). 4,000 → 8,000 (Alex 2026-12-04: "more leads than not enough"). */
+export const TEST_APPROVED_COMPANIES = 8_000;
+/** Companies needed = leads ÷ yield × this (not every company the math counts on delivers). 1.2 → 1.5 (Alex 2026-12-04:
+ *  assume a lower yield than the estimate; Private-Pay Medical measured 0.43 at the ladder and ended at 0.27 final). */
+export const SAFETY_MARGIN = 1.5;
 /** A measured yield resting on fewer verified leads than this is blended with the estimate. */
 export const TRUST_LEADS = 20;
 /** The blend's weight of the estimate, in companies (as if 100 companies had given the estimate). */
@@ -264,7 +266,9 @@ export function ladderGoal(plan: { move?: Move | string; lead_goal?: number; goa
       : { leads: MIN_LEADS, src: 'plan' as const, why: `inboxes UNKNOWN, ${fmt(MIN_LEADS)} until they are read` };
   let leads = base.leads; let src: LadderGoal['source'] = base.src; let w = base.why;
   const less = two !== null ? `, less than 2 weeks of this campaign's sending (${fmt(two)})` : '';
-  if (market && market.leads < base.leads) {
+  // The 2,000 floor (Alex 2026-12-04): a test list aims for at least 2,000 leads; the market (when known) caps it below.
+  if (leads < MIN_LEADS) { leads = MIN_LEADS; src = 'plan'; w = `${fmt(MIN_LEADS)} leads minimum for a test list (2 weeks of sending is ${base.src === 'two_week' ? fmt(base.leads) : 'less'})`; }
+  if (market && market.leads < leads) {
     leads = market.leads;
     if (market === targeted) { src = 'plan'; w = `the plan's targeted size (${market.note})${less}`; } else { src = 'market'; w = `what this market has (${market.note})${less}`; }
   }

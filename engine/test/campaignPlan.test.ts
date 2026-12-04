@@ -68,7 +68,7 @@ test('Lead List fields: same fields as the Lead List Center screen, first 100 sa
   assert.equal(f[F.name], PLAN.campaign_name);
   assert.equal(f['fldlOo9lL9jvvhGo9'], PLAN.campaign_name, 'Airtable main column (File Name) gets the same name');
   assert.deepEqual(f[F.client], ['recW']); assert.deepEqual(f[LL.whichCampaign], ['recC']);
-  assert.equal(f[F.icp], PLAN.targeting); assert.equal(f[F.sampleSize], 100); assert.equal(f[F.expansionTarget], 4800, 'yield math (Alex 2026-11-30): 2,000 leads ÷ est. 0.5 (roofers: other B2B) × 1.2; was lead goal ÷ 4, then a fixed 1,000');
+  assert.equal(f[F.icp], PLAN.targeting); assert.equal(f[F.sampleSize], 100); assert.equal(f[F.expansionTarget], 6000, 'yield math (Alex 2026-11-30; margin 1.5 since 2026-12-04): 2,000 leads ÷ est. 0.5 (roofers: other B2B) × 1.5; was lead goal ÷ 4, then a fixed 1,000');
   assert.equal(f[F.runsOnEngine], true); assert.equal(f[F.engineAction], 'Generate Filters');
   assert.match(String(f[F.thesis]), /Angles to test in Email 1:\n1\. Missed calls \(tests pain point\)/);
 });
@@ -279,30 +279,30 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.equal((await st()).copy_state, 'ready');
 
   // 7. The list path: contacts sample (85% usable → continues by itself), all contacts, verify, the SOP ladder, skip enrichment, QA.
-  assert.equal(tables[LEAD_LISTS][listRec][F.expansionTarget], 4800, 'first pull by yield math: 2,000 ÷ est. 0.5 (roofers) × 1.2');
+  assert.equal(tables[LEAD_LISTS][listRec][F.expansionTarget], 6000, 'first pull by yield math: 2,000 ÷ est. 0.5 (roofers) × 1.5');
   await bridgeDone(listRec, 'leadlist.expand'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Find Contacts');
   await bridgeDone(listRec, 'leadlist.contacts', { [F.contactFitRate]: '85%' }); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.contactApproved], true); assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Find Contacts');
   await bridgeDone(listRec, 'leadlist.contacts'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Verify and Finalize');
-  // Pull 4,800: 1,800 verified leads (0.375 per company) → short 200 ÷ 0.375 × 1.2 = 640 → Expand companies to 5,500 (one pull).
-  await bridgeDone(listRec, 'leadlist.verify', { [F.companyGood]: 4800, [F.leads]: 1800 });
+  // Pull 6,000: 1,800 verified leads (0.3 per company) → short 200 ÷ 0.3 × 1.5 = 1,000 → Expand companies to 7,000 (one pull).
+  await bridgeDone(listRec, 'leadlist.verify', { [F.companyGood]: 6000, [F.leads]: 1800 });
   const r1 = await run('campaign.pipeline');
-  assert.match(String(r1.job.result.message), /Measured 0\.4 leads\/company on 4,800 companies → 1,800 leads; short 200: 200 ÷ 0\.38 × 1\.2 = 700 more companies → going to 5,500 → Expand companies to 5,500/);
-  assert.match(String(r1.job.result.message), /💡 Yield is low \(0\.4 leads\/company\)/, 'low yield: what could raise it (nothing switched on)');
-  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Expand Companies'); assert.equal(tables[LEAD_LISTS][listRec][F.expansionTarget], 5500);
+  assert.match(String(r1.job.result.message), /Measured 0\.3 leads\/company on 6,000 companies → 1,800 leads; short 200: 200 ÷ 0\.3 × 1\.5 = 1,000 more companies → going to 7,000 → Expand companies to 7,000/);
+  assert.match(String(r1.job.result.message), /💡 Yield is low \(0\.3 leads\/company\)/, 'low yield: what could raise it (nothing switched on)');
+  assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Expand Companies'); assert.equal(tables[LEAD_LISTS][listRec][F.expansionTarget], 7000);
   assert.equal(tables[LEAD_LISTS][listRec][F.useLeadMagic], undefined, 'LeadMagic is never ticked by the ladder');
   assert.equal((await st()).state, 'expand');
   await bridgeDone(listRec, 'leadlist.expand'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Find Contacts'); assert.equal((await st()).state, 'contacts', 'a later rung skips the contact sample');
   await bridgeDone(listRec, 'leadlist.contacts'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Verify and Finalize');
-  await bridgeDone(listRec, 'leadlist.verify', { [F.companyGood]: 5500, [F.leads]: 2400, [F.finalDirect]: 2000, [F.finalGeneric]: 400, [F.verifyGood]: 2300, [F.verifyRisky]: 100 }); await run('campaign.pipeline');
+  await bridgeDone(listRec, 'leadlist.verify', { [F.companyGood]: 7000, [F.leads]: 2400, [F.finalDirect]: 2000, [F.finalGeneric]: 400, [F.verifyGood]: 2300, [F.verifyRisky]: 100 }); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Skip Enrichment');
   const lad = (await db.query('SELECT ladder FROM campaign_plans WHERE id=1')).rows[0].ladder;
   assert.equal(lad.ended, 'goal'); assert.equal(lad.goalLeads, 2000); assert.equal(lad.capacity, null, 'never the inboxes (Alex 2026-11-30)');
-  assert.deepEqual(lad.rungs.map((g: any) => [g.companies, g.leads]), [[4800, 1800], [5500, 2400]]);
+  assert.deepEqual(lad.rungs.map((g: any) => [g.companies, g.leads]), [[6000, 1800], [7000, 2400]]);
   assert.equal(lad.est.key, 'other_b2b');
   await bridgeDone(listRec, 'leadlist.skipenrich'); await run('campaign.pipeline');
   assert.equal(tables[LEAD_LISTS][listRec][F.engineAction], 'Run Automated QA');
@@ -328,13 +328,13 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   // Alex 2026-11-30 evening: the funnel with % and a score per line, and where the goal comes from.
   // Atlas's take (Alex 2026-11-30): why it will work + the success he expects; never the counts shown below it.
   assert.equal(String(dec2[DF.issue]).split('\n')[0], `Atlas's take: ${TAKE_ANSWER}`, 'the model\'s take, from the real history');
-  assert.match(String(dec2[DF.issue]), /\nMarket: ~18,400 matching companies \(Check TAM: the filters alone, counted without the lookalike search\)\nCompanies: 5,500 usable/m, 'Atlas\'s take on top, the market above Companies');
+  assert.match(String(dec2[DF.issue]), /\nMarket: ~18,400 matching companies \(Check TAM: the filters alone, counted without the lookalike search\)\nCompanies: 7,000 usable/m, 'Atlas\'s take on top, the market above Companies');
   assert.equal(takeCalls.length, 1);
   assert.match(JSON.stringify(takeCalls[0].messages), /Client's past results: 1 interested per 100 emails/, 'the take reads the real history');
   assert.equal((await db.query('SELECT atlas_take FROM campaign_plans WHERE id=1')).rows[0].atlas_take, TAKE_ANSWER, 'kept on the plan');
   assert.doesNotMatch(String(dec2[DF.issue]).split('\n')[0], /emails;|final leads|copy questions?/, 'the take does not repeat the card\'s counts');
   assert.match(String(dec2[DF.issue]), /\nEmails verified: 2,300 good \(96%\) · 100 risky · /);
-  assert.match(String(dec2[DF.issue]), /\nFinal leads: 2,400 \(2,000 direct · 400 generic\) · goal 2,000 · 0\.44 per company · Good\n/, 'goal met = Good, whatever the per-company yield (Alex 2026-11-30)');
+  assert.match(String(dec2[DF.issue]), /\nFinal leads: 2,400 \(2,000 direct · 400 generic\) · goal 2,000 · 0\.34 per company · Good\n/, 'goal met = Good, whatever the per-company yield (Alex 2026-11-30)');
   assert.match(String(dec2[DF.issue]), /\nGoal 2,000 = the plan's targeted size \(a set 2,000-lead roofing test\); the client's sending inboxes could not be read$/, 'the goal says where it comes from (no inboxes on record for this client)');
   assert.doesNotMatch(String(dec2[DF.issue]), /Short of|still growing/, 'goal reached: no shortfall line');
   assert.doesNotMatch(String(dec2[DF.issue]) + String(dec2[DF.checked]) + String(dec2[DF.details]), /LeadMagic|max_coverage|\$0\.002|leads\/company|TAM used up|Measured/, 'no yield math, provider tips or costs anywhere (Alex 2026-11-30)');
@@ -361,6 +361,11 @@ test('Campaign creation end to end: 60% trigger → Atlas plan → filters → s
   assert.equal(again.length, 2);
   assert.match(String(again[1][DF.issue]), /\nFinal leads: 2,400 \(2,000 direct · 400 generic\)/, 'a rewrite reads the list again: the card still shows the leads');
   await run('campaign.copy_approved', { planId: 1 });
+  // 10b. The round-1 "Request Changes" is still on the Campaign: not a new answer (2026-12-04, MJJ Repair Overflow was pulled back by it).
+  assert.equal(tables[CAMPAIGNS][campRec][CC.workflow], 'Client Review');
+  await run('campaign.pipeline');
+  assert.equal((await st()).state, 'client_review', 'old portal feedback does not start another rewrite');
+  assert.equal(Object.values(tables[DECISIONS]).filter((d) => d[DF.action] === 'Approve Campaign Copy').length, 2, 'no extra card');
 
   // 11. Client approves (or 48h auto-approve) → client_approved (build + launch is part 3).
   Object.assign(tables[CAMPAIGNS][campRec], { [CC.workflow]: 'Approved', [CC.approvalSource]: 'Auto-approved after 48 business hours' });
@@ -566,10 +571,10 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
   assert.match(a.details, /Proof: NONE FOUND\. Looked in: client file, portal documents, website, past approved copy/);
   assert.match(a.details, /Angle A: Missed calls \(tests pain point\)/, 'the angles are in "Show full plan"');
   assert.doesNotMatch(a.issue + a.checked, /Your brief|Your changes|Move: top off\./);
-  assert.ok(a.details.includes('How the list is sized: Companies: 2,000 leads ÷ est. 0.5 leads/company × 1.2 = 4,800 companies.'), 'the yield math is in the team details (Alex 2026-11-30)');
+  assert.ok(a.details.includes('How the list is sized: Companies: 2,000 leads ÷ est. 0.5 leads/company × 1.5 = 6,000 companies.'), 'the yield math is in the team details (Alex 2026-11-30)');
   assert.equal(alexInput({ brief: '', plan_feedback: '', plan: null }), '', 'nothing from Alex = nothing added');
   // Alex 2026-11-30: the client's results in his three numbers; an old "% interested per email" is dropped;
-  // the company count is yield math (goal ÷ yield × 1.2), never the old 1,000 → 4,000 → 10,000 → 20,000 rungs.
+  // the company count is yield math (goal ÷ yield × 1.5), never the old 1,000 → 4,000 → 10,000 → 20,000 rungs.
   const old = approvalText({ ...PLAN, why_move: 'At or near the agency average (client 0.19% interested per email vs agency 0.17%): top off with lookalikes.', numbers: ['1 interested per 526 emails (agency: 1 per 588)', '1 meeting per 2,900 emails (agency: 1 per 3,400)', '12% of replies interested (target 15%)'] }, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' });
   // The expected numbers come from the client's real results (success), the take is the WHY only (no repeated facts).
   assert.deepEqual(old.issue.split('\n').slice(0, 3), ["Atlas's take: It should work because it is lookalikes of the companies that already replied in US Roofers.",
@@ -594,7 +599,7 @@ test('Brief: kept as typed (line breaks, trimmed), too long is refused', () => {
   assert.ok(approvalText({ ...PLAN, angles: [], tests: [] }, { good: 81, bad: 19, fitRate: '81%', summary: '', sheet: '' }).issue.includes("What we'll test: nothing: a revival of old interested leads"));
   assert.ok(old.details.includes('Why: At or near the agency average: top off with lookalikes.\nClient results: 1 interested per 526 emails (agency: 1 per 588) · 1 meeting per 2,900 emails (agency: 1 per 3,400)'), 'two numbers only: the third number of an older plan is not shown (Alex 2026-12-02)');
   assert.doesNotMatch(old.issue + old.checked + old.details, /interested per email|1,000 first|4,000 → 10,000|10,000 → 20,000/);
-  assert.match(old.details, /Companies: .*÷ est\. 0\.5 leads\/company × 1\.2 = 4,800 companies/);
+  assert.match(old.details, /Companies: .*÷ est\. 0\.5 leads\/company × 1\.5 = 6,000 companies/);
   assert.doesNotMatch(old.issue, /÷|Yield:/, 'no yield math on the card itself');
 });
 
@@ -713,39 +718,39 @@ async function expandDone(listRec: string, stoppedBecause: string, extra: Record
 const planAt = async () => (await db.query('SELECT state, ladder, decision_rec FROM campaign_plans WHERE id=1')).rows[0];
 const TAM = (count: number) => JSON.stringify({ version: 1, status: 'complete', count });
 
-test('Ladder, approval needed: a test short of 2,000 at 1,000 companies whose next useful rung is past 4,000 asks Alex; ✅ expands to it (only new companies)', { skip }, async () => {
+test('Ladder, approval needed: a test short of 2,000 at 1,000 companies whose next useful rung is past 8,000 asks Alex; ✅ expands to it (only new companies)', { skip }, async () => {
   tables[LEAD_LISTS] = { recL0000000000001: { [F.tamCheck]: TAM(60_000), [F.expansionTarget]: 1000 } };
   await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify(TEST_PLAN), JSON.stringify(COPY)]);
   // 0.3 verified leads per company: 4,000 would give ~1,200, 10,000 ~3,000.
   await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 1000, [F.leads]: 300 });
   const p = await run('campaign.pipeline');
-  assert.match(String(p.job.result.message), /Measured 0\.3 leads\/company on 1,000 companies → 300 leads; short 1,700: 1,700 ÷ 0\.3 × 1\.2 = 6,800 more companies → going to 7,800 → past your approval \(4,000 companies\): asked you 💡 Yield is low/);
+  assert.match(String(p.job.result.message), /Measured 0\.3 leads\/company on 1,000 companies → 300 leads; short 1,700: 1,700 ÷ 0\.3 × 1\.5 = 8,500 more companies → going to 9,500 → past your approval \(8,000 companies\): asked you 💡 Yield is low/);
   const ll = tables[LEAD_LISTS].recL0000000000001;
   assert.equal(ll[F.engineAction], null, 'nothing pressed, nothing spent');
   const s = await planAt();
-  assert.equal(s.state, 'approval_ladder'); assert.equal(s.ladder.asked, 7800); assert.equal(s.ladder.planned, 7800); assert.equal(s.ladder.type, 'test');
+  assert.equal(s.state, 'approval_ladder'); assert.equal(s.ladder.asked, 9500); assert.equal(s.ladder.planned, 9500); assert.equal(s.ladder.type, 'test');
   const card = tables[DECISIONS][s.decision_rec];
-  assert.equal(card[DF.action], 'Approve List Size'); assert.match(String(card[DF.title]), /^Expand to 7,800 companies \(yield 0\.3\/company measured on 1,000 companies\)\? \[Acme\]/);
+  assert.equal(card[DF.action], 'Approve List Size'); assert.match(String(card[DF.title]), /^Expand to 9,500 companies \(yield 0\.3\/company measured on 1,000 companies\)\? \[Acme\]/);
   assert.match(String(card[DF.issue]), /^Goal: 2,000 leads\. The list is short/);
   assert.match(String(card[DF.checked]), /Pull to 1,000: 1,000 usable companies → 300 verified leads \(0\.3 per company\)/);
   assert.match(String(card[DF.fix]), /❌ = keep the list as it is \(300 leads\)/);
   // Waiting: the pipeline does nothing more.
   await run('campaign.pipeline');
   assert.equal((await planAt()).state, 'approval_ladder'); assert.equal(ll[F.engineAction], null);
-  // ✅ → Expand Companies to 10,000; the plan covers it now.
+  // ✅ → Expand Companies to 9,500; the plan covers it now.
   const ok = await run('campaign.ladder_approved', { planId: 1 });
   assert.equal(ok.job.status, 'succeeded', ok.job.error ?? '');
-  assert.equal(ll[F.engineAction], 'Expand Companies'); assert.equal(ll[F.expansionTarget], 7800);
+  assert.equal(ll[F.engineAction], 'Expand Companies'); assert.equal(ll[F.expansionTarget], 9500);
   const after = await planAt();
-  assert.equal(after.state, 'expand'); assert.equal(after.ladder.approvedTo, 7800); assert.equal(after.ladder.asked, undefined);
+  assert.equal(after.state, 'expand'); assert.equal(after.ladder.approvedTo, 9500); assert.equal(after.ladder.asked, undefined);
   // The rung after: expand done → contacts for the new companies only (sample already approved) → verify → goal met → QA path.
   await bridgeDone('recL0000000000001', 'leadlist.expand'); await run('campaign.pipeline');
   assert.equal((await planAt()).state, 'contacts');
   await bridgeDone('recL0000000000001', 'leadlist.contacts'); await run('campaign.pipeline');
-  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 7700, [F.leads]: 2900 }); await run('campaign.pipeline');
+  await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 9400, [F.leads]: 2900 }); await run('campaign.pipeline');
   assert.equal(ll[F.engineAction], 'Skip Enrichment');
   const done = await planAt();
-  assert.equal(done.ladder.ended, 'goal'); assert.deepEqual(done.ladder.rungs.map((g: any) => g.companies), [1000, 7800]);
+  assert.equal(done.ladder.ended, 'goal'); assert.deepEqual(done.ladder.rungs.map((g: any) => g.companies), [1000, 9500]);
 });
 
 test('Ladder, ❌ on the size card: the list keeps its size, the shortfall is flagged, and it goes on to the copy and QA', { skip }, async () => {
@@ -756,7 +761,7 @@ test('Ladder, ❌ on the size card: the list keeps its size, the shortfall is fl
   const s = await planAt();
   tables[DECISIONS][s.decision_rec][DF.status] = 'Rejected';
   const p = await run('campaign.pipeline');
-  assert.match(String(p.job.result.message), /list size ❌: You said no to 7,800 companies: the list stays at 300 leads/);
+  assert.match(String(p.job.result.message), /list size ❌: You said no to 9,500 companies: the list stays at 300 leads/);
   const after = await planAt();
   assert.equal(after.state, 'verify'); assert.equal(after.ladder.ended, 'declined');
   await run('campaign.pipeline');
@@ -816,10 +821,10 @@ test('Ladder on an older plan (no ladder yet, the 783-company Dulcy case): it me
   await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, lead_list_rec, campaign_rec, plan, copy, copy_state) VALUES ('new:a','recW0000000000001','Acme','verify','recL0000000000001','recC0000000000001',$1,$2,'ready')`, [JSON.stringify({ ...TEST_PLAN, lead_goal: 3000 }), JSON.stringify(COPY)]);
   await bridgeDone('recL0000000000001', 'leadlist.verify', { [F.companyGood]: 783, [F.leads]: 700 });
   const p = await run('campaign.pipeline');
-  // 0.89/company: the 2,300 shortfall ÷ 0.89 × 1.2 in ONE pull → 3,900 (covered by the plan: a test up to 4,000). Not 1,000 → 4,000 rungs.
-  assert.match(String(p.job.result.message), /Measured 0\.9 leads\/company on 783 companies → 700 leads; short 2,300: 2,300 ÷ 0\.89 × 1\.2 = 3,117 more companies → going to 3,900 → Expand companies to 3,900/);
+  // 0.89/company: the 2,300 shortfall ÷ 0.89 × 1.5 = 3,917 more in ONE pull → 4,700 (covered by the plan: a test up to 8,000). Not 1,000 → 4,000 rungs.
+  assert.match(String(p.job.result.message), /Measured 0\.9 leads\/company on 783 companies → 700 leads; short 2,300: 2,300 ÷ 0\.89 × 1\.5 = 3,917 more companies → going to 4,700 → Expand companies to 4,700/);
   assert.equal(tables[LEAD_LISTS].recL0000000000001[F.engineAction], 'Expand Companies');
-  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.expansionTarget], 3900);
+  assert.equal(tables[LEAD_LISTS].recL0000000000001[F.expansionTarget], 4700);
   const s = await planAt();
   assert.equal(s.state, 'expand'); assert.equal(s.ladder.goalLeads, 3000); assert.deepEqual(s.ladder.rungs.map((g: any) => [g.companies, g.usable, g.leads]), [[750, 783, 700]]);
   // Step history and pushes name the rung.

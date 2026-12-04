@@ -46,11 +46,15 @@ test('list goal (Alex 2026-12-02): inboxes UNKNOWN = the market estimate, never 
   assert.equal(ladderGoal({ ...MJJ, lead_goal: 1500, goal_why: 'only retailers who already carry lab-grown' }, false, { tam: 10_375, yield: 0.39 }).leads, 1500);
   assert.equal(ladderGoal({ ...MJJ, goal_why: 'a guess' }, false, { tam: 10_375, yield: 0.39 }).leads, 4100, 'a bigger "targeted" number never beats the market');
   // Inboxes read: 2 weeks of THIS campaign's sending is the goal and the market caps it. Sizing saved before 2026-12-02
-  // (no share) = an even split: 75 inboxes ÷ 2 campaigns = 37 x 15/day x 10 business days ÷ 3 steps = 1,850.
-  const sizing = { campaigns: 2, inboxes: 75, perDay: 15, steps: 3 };
+  // (no share) = an even split: 120 inboxes ÷ 2 campaigns = 60 x 15/day x 10 business days ÷ 3 steps = 3,000 (< the market's 4,100).
+  const sizing = { campaigns: 2, inboxes: 120, perDay: 15, steps: 3 };
   const two = ladderGoal({ ...MJJ, sizing }, false, { tam: 10_375, yield: 0.39 });
-  assert.deepEqual([two.leads, two.source], [1850, 'two_week']);
-  assert.equal(two.why, '37 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 75 inboxes ÷ 2 campaigns)');
+  assert.deepEqual([two.leads, two.source], [3000, 'two_week']);
+  assert.equal(two.why, '60 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 120 inboxes ÷ 2 campaigns)');
+  // Under 2,000 (Alex 2026-12-04): 75 inboxes ÷ 2 = 37 x 15/day x 10 days ÷ 3 = 1,850 for 2 weeks, raised to the 2,000
+  // floor because the market (4,100) has it.
+  const low = ladderGoal({ ...MJJ, sizing: { ...sizing, inboxes: 75 } }, false, { tam: 10_375, yield: 0.39 });
+  assert.deepEqual([low.leads, low.source, low.why], [2000, 'plan', '2,000 leads minimum for a test list (2 weeks of sending is 1,850)']);
 });
 
 test('approval 2 (plan 11): the goal reads the sending live; the score, Final leads, "Goal … =" and the shortfall show ONE number', () => {

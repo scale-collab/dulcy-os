@@ -81,7 +81,10 @@ const ALLOWED = new Set(['filter_industry', 'negate_filter_industry', 'filter_co
 
 async function contactProfile(ctx: JobContext, listId: string, input: ContactsInput, first: Contact[]): Promise<ContactProfile> {
   const prior = (await ctx.db.query(`SELECT profile FROM lead_contact_profiles WHERE list_id=$1`, [listId])).rows[0];
-  if (prior) return prior.profile as ContactProfile;
+  // Reused while the persona is the same; a changed Contact Persona DNA builds a new profile (Alex 2026-12-04: sales leaders added).
+  const personaKey = createHash('sha256').update(String(input.personaDna ?? '')).digest('hex').slice(0, 12);
+  const priorKey = (prior?.profile as { personaKey?: string } | undefined)?.personaKey;
+  if (prior && priorKey === personaKey) return prior.profile as ContactProfile;
   const count = (key: keyof Contact) => first.reduce<Record<string, number>>((m, c) => { const v = String(c[key] ?? '').trim(); if (v) m[v] = (m[v] ?? 0) + 1; return m; }, {});
   const titles = count('title'), departments = count('department');
   const ai = createOpenAIClient({ apiKey: ctx.cfg.openAiApiKey, model: ctx.cfg.openAiModel, baseUrl: ctx.cfg.openAiBaseUrl });
@@ -97,7 +100,7 @@ async function contactProfile(ctx: JobContext, listId: string, input: ContactsIn
       profile = { ...codeContactProfile(input.personaDna), notes: `AI contact profile unavailable (${String((e as Error).message).slice(0, 160)}): code-only` };
     }
   }
-  await ctx.db.query(`INSERT INTO lead_contact_profiles (list_id, profile) VALUES ($1,$2) ON CONFLICT (list_id) DO UPDATE SET profile=EXCLUDED.profile, updated_at=now()`, [listId, JSON.stringify(profile)]);
+  await ctx.db.query(`INSERT INTO lead_contact_profiles (list_id, profile) VALUES ($1,$2) ON CONFLICT (list_id) DO UPDATE SET profile=EXCLUDED.profile, updated_at=now()`, [listId, JSON.stringify({ ...profile, personaKey })]);
   return profile;
 }
 

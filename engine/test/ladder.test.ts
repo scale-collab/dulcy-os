@@ -1,5 +1,5 @@
-// The list ladder by yield math (Alex, 2026-11-28 + 2026-11-30): the first pull = goal ÷ expected yield
-// × 1.2 (by audience; never goal ÷ 4, never fixed 1,000 → 4,000 → 10,000 → 20,000 rungs), then measure
+// The list ladder by yield math (Alex, 2026-11-28 + 2026-11-30; margin 1.5 and approval 8,000 since 2026-12-04): the first pull = goal ÷ expected yield
+// × 1.5 (by audience; never goal ÷ 4, never fixed 1,000 → 4,000 → 10,000 → 20,000 rungs), then measure
 // and pull only the shortfall in one go; goal types, TAM cap, the approval line, the low-yield note.
 // Pure: no database.
 import { test } from 'node:test';
@@ -33,18 +33,27 @@ test('goal types (Alex 2026-11-30): only a lead-maxing client goes "as many as p
 });
 
 test('list goals (Alex 2026-11-30, corrected): no fixed default; aim for 2 weeks of sending, else what the market has; maxing only on a proven offer', () => {
-  // Sizing saved before 2026-12-02 (no share): an even split, 5 campaigns sharing 100 inboxes = 20 for this one,
-  // x 15/day x 10 business days ÷ 3 steps = 1,000 (Alex 2026-12-02: this campaign's inboxes, no weekends).
-  const sizing = { campaigns: 5, inboxes: 100, perDay: 15, steps: 3 };
-  assert.equal(twoWeekLeads(sizing), 1000);
+  // Sizing saved before 2026-12-02 (no share): an even split, 4 campaigns sharing 200 inboxes = 50 for this one,
+  // x 15/day x 10 business days ÷ 3 steps = 2,500 (Alex 2026-12-02: this campaign's inboxes, no weekends).
+  const sizing = { campaigns: 4, inboxes: 200, perDay: 15, steps: 3 };
+  assert.equal(twoWeekLeads(sizing), 2500);
   assert.equal(twoWeekLeads(null), null);
   assert.equal(twoWeekLeads({ ...sizing, inboxes: 0 }), null, 'no inboxes read: unknown, never a made-up number');
   const g = ladderGoal({ move: 'new_vertical', sizing, targeting: 'US/UK mobile app studios' });
-  assert.deepEqual([g.leads, g.why, g.source], [1000, '20 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 100 inboxes ÷ 5 campaigns)', 'two_week']);
+  assert.deepEqual([g.leads, g.why, g.source], [2500, '50 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 200 inboxes ÷ 4 campaigns)', 'two_week']);
   // The market is smaller: the goal is what it has (TAM × yield), with a note. Never flagged for being under 2 weeks.
   const small = ladderGoal({ move: 'new_vertical', sizing: { ...sizing, campaigns: 1 } }, false, { tam: 1100, yield: 0.5 });
   assert.deepEqual([small.leads, small.source], [600, 'market']);
-  assert.equal(small.why, 'what this market has (~1,100 companies x 0.5 leads each), less than 2 weeks of this campaign\'s sending (5,000)');
+  assert.equal(small.why, 'what this market has (~1,100 companies x 0.5 leads each), less than 2 weeks of this campaign\'s sending (10,000)');
+  // The 2,000 floor for a test list (Alex 2026-12-04): 5 campaigns sharing 100 inboxes = 20 x 15/day x 10 days ÷ 3 = 1,000
+  // for 2 weeks, raised to 2,000 when the market has it (10,000 companies x 0.5 = 5,000); a smaller market keeps its size.
+  const thin = { campaigns: 5, inboxes: 100, perDay: 15, steps: 3 };
+  assert.equal(twoWeekLeads(thin), 1000);
+  const floor = ladderGoal({ move: 'new_vertical', sizing: thin }, false, { tam: 10_000, yield: 0.5 });
+  assert.deepEqual([floor.leads, floor.why, floor.source], [2000, '2,000 leads minimum for a test list (2 weeks of sending is 1,000)', 'plan']);
+  const under = ladderGoal({ move: 'new_vertical', sizing: thin }, false, { tam: 1100, yield: 0.5 });
+  assert.deepEqual([under.leads, under.why, under.source], [600, 'what this market has (~1,100 companies x 0.5 leads each), less than 2 weeks of this campaign\'s sending (1,000)', 'market']);
+  assert.equal(ladderGoal({ move: 'new_vertical', sizing: thin }, false, { tam: 3000, yield: 0.5 }).leads, 1500, 'a market between 2 weeks and the floor: the market (3,000 x 0.5)');
   // The industry guide when the TAM is not known: vocational 2-3K, med spas 3-5K, roofers / HVAC ~20K, agencies ~30K, home services up to 80K.
   assert.deepEqual([marketPrior('US vocational and career schools')?.high, marketPrior('med spas in Texas')?.high, marketPrior('residential roofing contractors')?.high, marketPrior('HVAC companies')?.high, marketPrior('B2B marketing agencies')?.high, marketPrior('plumbing and landscaping, home services')?.high],
     [3000, 5000, 20000, 20000, 30000, 80000]);
@@ -62,7 +71,7 @@ test('list goals (Alex 2026-11-30, corrected): no fixed default; aim for 2 weeks
   assert.deepEqual(ladderGoal({ move: 'new_vertical', sizing }, true), { type: 'max', leads: null, capacity: null, why: 'lead-maxing client: as many as the market gives', label: 'Goal: as many as possible (lead-maxing client)', source: 'max' });
   assert.equal(ladderGoal({ move: 'top_off', lead_max: true }).type, 'max', 'the plan\'s own lead-max flag');
   const fresh = ladderGoal({ move: 'new_offer_or_copy_test', sizing }, true);
-  assert.deepEqual([fresh.type, fresh.leads, fresh.why], ['test', 1000, '20 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 100 inboxes ÷ 5 campaigns) (new offer: not maxed)']);
+  assert.deepEqual([fresh.type, fresh.leads, fresh.why], ['test', 2500, '50 inboxes for this campaign x 15/day x 10 business days ÷ 3 steps (an even split: 200 inboxes ÷ 4 campaigns) (new offer: not maxed)']);
   assert.equal(ladderGoal({ move: 'first_campaign', sizing }, true).type, 'test', 'a first campaign\'s offer is not proven yet');
   // Small, short campaigns are rare and deliberate: a timing-driven idea keeps its own size and says why.
   assert.deepEqual([ladderGoal({ move: 'new_vertical', sizing, timing: 'Black Friday / Cyber Monday', lead_goal: 600 }).leads, ladderGoal({ move: 'new_vertical', sizing, timing: 'Black Friday / Cyber Monday', lead_goal: 600 }).why], [600, 'a timing campaign (Black Friday / Cyber Monday): small on purpose']);
@@ -86,10 +95,10 @@ test('expected yield by audience: agency / marketing / tech 0.9 (measured on the
   assert.equal(yieldTable({ other_b2b: -1 })[1].yield, 0.5, 'a nonsense override is ignored');
 });
 
-test('the math: companies = leads ÷ yield × 1.2 (to the next 100); a measured yield under 20 verified leads is blended with the estimate', () => {
-  assert.equal(companiesFor(3000, 0.9), 4000);
-  assert.equal(companiesFor(2000, 0.5), 4800);
-  assert.equal(companiesFor(2000, 0.9), 2700);
+test('the math: companies = leads ÷ yield × 1.5 (to the next 100); a measured yield under 20 verified leads is blended with the estimate', () => {
+  assert.equal(companiesFor(3000, 0.9), 5000);
+  assert.equal(companiesFor(2000, 0.5), 6000);
+  assert.equal(companiesFor(2000, 0.9), 3400, '3,333.3 up to the next 100');
   assert.deepEqual(yieldNow({ usable: 0, leads: 0 }, 0.9), { y: 0.9, how: 'estimate', measured: null });
   assert.deepEqual(yieldNow({ usable: 100, leads: 50 }, 0.9), { y: 0.5, how: 'measured', measured: 0.5 });
   assert.deepEqual(yieldNow({ usable: 100, leads: 10 }, 0.9), { y: 0.5, how: 'blended', measured: 0.1 }, '(10 + 0.9 × 100) ÷ 200');
@@ -97,60 +106,67 @@ test('the math: companies = leads ÷ yield × 1.2 (to the next 100); a measured 
 });
 
 test('first pull from the expected yield (never goal ÷ 4, never a fixed 1,000), capped by the TAM', () => {
-  assert.equal(firstPull({ type: 'test', leads: 3000 }, AGENCY, 18_400).companies, 4000);
-  assert.equal(firstPull({ type: 'test', leads: 3000 }, AGENCY, 18_400).note, 'Plan: 3,000 leads ÷ est. 0.9 leads/company × 1.2 = 4,000 companies');
-  assert.equal(firstPull({ type: 'test', leads: 2000 }, AGENCY, null).companies, 2700);
+  assert.equal(firstPull({ type: 'test', leads: 3000 }, AGENCY, 18_400).companies, 5000);
+  assert.equal(firstPull({ type: 'test', leads: 3000 }, AGENCY, 18_400).note, 'Plan: 3,000 leads ÷ est. 0.9 leads/company × 1.5 = 5,000 companies');
+  assert.equal(firstPull({ type: 'test', leads: 2000 }, AGENCY, null).companies, 3400);
   assert.equal(firstPull({ type: 'test', leads: 2000 }, ROOFING, 3000).companies, 3000, 'the TAM caps it');
-  assert.match(firstPull({ type: 'test', leads: 2000 }, ROOFING, 3000).note, /= 4,800 companies \(the TAM caps it at 3,000\)$/);
+  assert.match(firstPull({ type: 'test', leads: 2000 }, ROOFING, 3000).note, /= 6,000 companies \(the TAM caps it at 3,000\)$/);
   assert.equal(firstPull({ type: 'test', leads: 2000 }, ROOFING, 40).companies, 100, 'the expand stage minimum');
   assert.equal(firstPull({ type: 'max', leads: null }, AGENCY, 45_000).companies, 45_000, 'as many as possible: the TAM in one pull');
-  assert.equal(firstPull({ type: 'max', leads: null }, AGENCY, null).companies, 2700, 'TAM unknown: size for the 2,000 minimum first, then measure');
-  // A test's first pull stays within approval 1 (4,000); more only after measuring, with a size card.
-  const t = startLadder(ladderGoal({ move: 'new_vertical' }), 50_000, ROOFING);
-  assert.deepEqual([t.target, t.planned, t.approvedTo], [4000, 4800, 4000]);
-  assert.match(String(t.note), /= 4,800 companies; pulling 4,000 first \(your plan approval covers 4,000\), then measuring$/);
+  assert.equal(firstPull({ type: 'max', leads: null }, AGENCY, null).companies, 3400, 'TAM unknown: size for the 2,000 minimum first, then measure');
+  // A test's first pull stays within approval 1 (8,000); more only after measuring, with a size card.
+  // 3,000 leads ÷ 0.5 (roofers) × 1.5 = 9,000 companies: 8,000 first.
+  const t = startLadder(ladderGoal({ move: 'new_vertical', lead_goal: 3000, goal_why: 'a set 3,000-lead list' }), 50_000, ROOFING);
+  assert.deepEqual([t.target, t.planned, t.approvedTo], [8000, 9000, 8000]);
+  assert.match(String(t.note), /= 9,000 companies; pulling 8,000 first \(your plan approval covers 8,000\), then measuring$/);
+  const t2 = startLadder(ladderGoal({ move: 'new_vertical' }), 50_000, ROOFING);
+  assert.deepEqual([t2.target, t2.planned, t2.approvedTo], [6000, 6000, 8000], '2,000 ÷ 0.5 × 1.5 = 6,000: within approval 1, in one pull');
   assert.equal(startLadder(ladderGoal({ move: 'top_off' }, true), 50_000, AGENCY).approvedTo, 50_000, 'lead-maxing: approval 1 covers the TAM');
   assert.equal(startLadder(ladderGoal({ move: 'new_vertical' }), null).est?.key, 'other_b2b', 'no estimate given: the conservative one');
 });
 
-test('REGRESSION (the 750-company Dulcy list): goal 3,000 in agency space → 4,000 companies in one pull, not 750 (3,000 ÷ 4) and not 1,000 → 4,000', () => {
+test('REGRESSION (the 750-company Dulcy list): goal 3,000 in agency space → 5,000 companies in one pull, not 750 (3,000 ÷ 4) and not 1,000 → 4,000', () => {
   const s = startLadder(ladderGoal({ move: 'new_vertical', lead_goal: 3000, goal_why: 'a set 3,000-lead list' }), 18_400, AGENCY);
-  assert.equal(s.target, 4000);
+  assert.equal(s.target, 5000);
   const r = climb(s, 0.9);
-  assert.deepEqual(r.pulled, [4000], 'one pull reaches the goal');
+  assert.deepEqual(r.pulled, [5000], 'one pull reaches the goal');
   assert.equal(r.step.action, 'done'); assert.equal((r.step as any).reason, 'goal');
-  assert.equal(r.step.note, 'Measured 0.9 leads/company on 4,000 companies → 3,600 leads; goal 3,000 reached');
+  assert.equal(r.step.note, 'Measured 0.9 leads/company on 5,000 companies → 4,500 leads; goal 3,000 reached');
   // The old list itself (750 target, 783 usable, 700 leads): the shortfall in ONE pull.
+  // 2,300 ÷ (700 ÷ 783) × 1.5 = 3,859 → 783 + 3,859 = 4,642, up to 4,700 (3,917 more).
   const old = nextRung({ ...s, target: 750 }, { target: 750, usable: 783, leads: 700, exhausted: false });
-  assert.equal(old.action, 'expand'); assert.equal((old as any).to, 3900);
-  assert.equal(old.note, 'Measured 0.9 leads/company on 783 companies → 700 leads; short 2,300: 2,300 ÷ 0.89 × 1.2 = 3,117 more companies → going to 3,900');
+  assert.equal(old.action, 'expand'); assert.equal((old as any).to, 4700);
+  assert.equal(old.note, 'Measured 0.9 leads/company on 783 companies → 700 leads; short 2,300: 2,300 ÷ 0.89 × 1.5 = 3,917 more companies → going to 4,700');
 });
 
 test('short after a pull: only the shortfall, in one go, from the yield measured on everything so far', () => {
-  // Agency estimate 0.9 but the list really gives 0.6: 2,700 → 1,620 leads; 380 short ÷ 0.6 × 1.2 = 760 → 3,500.
+  // Agency estimate 0.9 but the list really gives 0.5: 3,400 → 1,700 leads; 300 short ÷ 0.5 × 1.5 = 900 → 4,300.
   const s = startLadder(ladderGoal({ move: 'new_vertical' }), 50_000, AGENCY);
-  assert.equal(s.target, 2700);
-  const st = nextRung(s, { target: 2700, usable: 2700, leads: 1620, exhausted: false });
-  assert.equal(st.action, 'expand'); assert.equal((st as any).to, 3500);
-  assert.equal(st.lowYield, undefined, '0.6 is not low');
-  assert.deepEqual(climb(s, 0.6).pulled, [2700, 3500]);
+  assert.equal(s.target, 3400);
+  const st = nextRung(s, { target: 3400, usable: 3400, leads: 1700, exhausted: false });
+  assert.equal(st.action, 'expand'); assert.equal((st as any).to, 4300);
+  assert.equal(st.lowYield, undefined, '0.5 is not low');
+  assert.deepEqual(climb(s, 0.5).pulled, [3400, 4300]);
   // Never re-pulls companies it has: the new target is always above the current one.
-  const tiny = nextRung({ ...s, target: 3500 }, { target: 3500, usable: 3500, leads: 1999, exhausted: false });
-  assert.equal((tiny as any).to, 3600);
+  const tiny = nextRung({ ...s, target: 4300 }, { target: 4300, usable: 4300, leads: 1999, exhausted: false });
+  assert.equal((tiny as any).to, 4400);
 });
 
-test('approval: a test past 4,000 companies asks Alex with the computed number; after his ✅ it is covered; a proven audience never asks', () => {
+test('approval: a test past 8,000 companies asks Alex with the computed number; after his ✅ it is covered; a proven audience never asks', () => {
   const s = startLadder(ladderGoal({ move: 'new_vertical' }), 50_000, ROOFING);
-  const step = nextRung(s, { target: 4000, usable: 4000, leads: 1200, exhausted: false }, {});
-  assert.equal(step.action, 'ask'); assert.equal((step as any).to, 7200, '800 short ÷ 0.3 × 1.2 = 3,200 more');
-  assert.equal((step as any).basis, 'yield 0.3/company measured on 4,000 companies');
-  assert.equal(step.note, 'Measured 0.3 leads/company on 4,000 companies → 1,200 leads; short 800: 800 ÷ 0.3 × 1.2 = 3,200 more companies → going to 7,200');
-  assert.match(String(step.lowYield), /^Yield is low \(0\.3 leads\/company\)\. It could go up if you tick "Use LeadMagic Fallback".*; or set "relevance": "max_coverage".*Neither is switched on by itself\.$/);
-  assert.equal(nextRung({ ...s, approvedTo: 7200 }, { target: 4000, usable: 4000, leads: 1200, exhausted: false }).action, 'expand');
+  assert.deepEqual([s.target, s.approvedTo], [6000, 8000]);
+  const step = nextRung(s, { target: 6000, usable: 6000, leads: 1200, exhausted: false }, {});
+  assert.equal(step.action, 'ask'); assert.equal((step as any).to, 12_000, '800 short ÷ 0.2 × 1.5 = 6,000 more');
+  assert.equal((step as any).basis, 'yield 0.2/company measured on 6,000 companies');
+  assert.equal(step.note, 'Measured 0.2 leads/company on 6,000 companies → 1,200 leads; short 800: 800 ÷ 0.2 × 1.5 = 6,000 more companies → going to 12,000');
+  assert.match(String(step.lowYield), /^Yield is low \(0\.2 leads\/company\)\. It could go up if you tick "Use LeadMagic Fallback".*; or set "relevance": "max_coverage".*Neither is switched on by itself\.$/);
+  assert.equal(nextRung({ ...s, approvedTo: 12_000 }, { target: 6000, usable: 6000, leads: 1200, exhausted: false }).action, 'expand');
+  // Under the line no card: 4,000 companies at 0.3 → 800 short ÷ 0.3 × 1.5 = 4,000 more → 8,000, exactly what approval 1 covers.
+  assert.equal(nextRung(s, { target: 4000, usable: 4000, leads: 1200, exhausted: false }).action, 'expand');
   assert.notEqual(nextRung(startLadder(ladderGoal({ move: 'top_off' }, true), 50_000, AGENCY), { target: 12_000, usable: 12_000, leads: 3000, exhausted: false }).action, 'ask');
-  // A small sample is blended: 100 usable, 10 leads, agency estimate 0.9 → 0.5/company.
+  // A small sample is blended: 100 usable, 10 leads, agency estimate 0.9 → 0.5/company; 1,990 short ÷ 0.5 × 1.5 = 5,970 → 6,100.
   const b = nextRung(startLadder(ladderGoal({ move: 'new_vertical' }), 50_000, AGENCY), { target: 100, usable: 100, leads: 10, exhausted: false });
-  assert.equal((b as any).to, 4900); assert.equal((b as any).how, 'blended');
+  assert.equal((b as any).to, 6100); assert.equal((b as any).how, 'blended');
   assert.match((b as any).basis, /^yield 0\.5\/company blended \(only 10 verified leads on 100 companies\)$/);
   assert.equal(b.lowYield, undefined, 'a blended yield is not trusted enough for the low-yield note');
 });
@@ -165,7 +181,7 @@ test('low-yield note: says what could raise it and what it costs; skips what is 
 
 test('TAM cap: a target past the TAM goes to the TAM and says the projection misses; TAM used up ends it and flags the shortfall', () => {
   const s = startLadder(ladderGoal({ move: 'new_vertical' }), 2_500, AGENCY);
-  assert.equal(s.target, 2500, 'first pull 2,700 capped by the TAM');
+  assert.equal(s.target, 2500, 'first pull 3,400 capped by the TAM');
   const b = nextRung(s, { target: 2500, usable: 1900, leads: 1710, exhausted: true });
   assert.equal(b.action, 'done'); assert.equal((b as any).reason, 'tam');
   assert.equal(b.flag, "The market can't supply more: 1,710 leads, short of the 2,000 goal");
@@ -185,19 +201,20 @@ test('lead-maxing client: as many as possible = the TAM in one pull; anyone else
   assert.deepEqual(r.pulled, [45_000]);
   assert.equal(r.step.action, 'done'); assert.equal((r.step as any).reason, 'tam');
   assert.equal(r.step.flag, undefined, 'plenty of leads: no shortfall flag');
-  assert.deepEqual(climb(startLadder(ladderGoal({ move: 'top_off' }), 45_000, AGENCY), 0.9).pulled, [2_700], 'a top-off for a normal client is the 2,000+ default, never the inboxes');
+  assert.deepEqual(climb(startLadder(ladderGoal({ move: 'top_off' }), 45_000, AGENCY), 0.9).pulled, [3_400], 'a top-off for a normal client is the 2,000+ default, never the inboxes');
 });
 
 test('HQ view and step names: goal, yield, planned companies; "Expand companies to 4,000"', () => {
-  const s: LadderState = { ...startLadder(ladderGoal({ move: 'new_vertical' }), 18_400, ROOFING), target: 7200, planned: 7200, yieldUsed: 0.3, yieldHow: 'measured', rungs: [{ companies: 4000, usable: 4000, leads: 1200, yield: 0.3, at: '' }], note: 'x' };
-  const v = ladderView(s, null, { companies: 7400, usable: 7200, leads: 2100 })!;
+  // First pull 6,000 (2,000 ÷ 0.5 × 1.5) measured 0.2 → 1,200 leads; 800 short ÷ 0.2 × 1.5 = 6,000 more → 12,000 (after Alex's ✅).
+  const s: LadderState = { ...startLadder(ladderGoal({ move: 'new_vertical' }), 18_400, ROOFING), target: 12_000, planned: 12_000, yieldUsed: 0.2, yieldHow: 'measured', rungs: [{ companies: 6000, usable: 6000, leads: 1200, yield: 0.2, at: '' }], note: 'x' };
+  const v = ladderView(s, null, { companies: 12_200, usable: 12_000, leads: 2100 })!;
   assert.equal(v.goal, 'Goal: 2,000 leads');
-  assert.deepEqual([v.rung, v.rungNo, v.rungsPlanned], [7200, 2, [4000, 7200]]);
-  assert.deepEqual([v.leads, v.goalLeads, v.yieldPerCompany, v.status], [2100, 2000, 0.29, 'Pulling 7,200 companies']);
-  assert.deepEqual([v.planned, v.yieldUsed, v.yieldHow], [7200, 0.3, 'measured']);
+  assert.deepEqual([v.rung, v.rungNo, v.rungsPlanned], [12_000, 2, [6000, 12_000]]);
+  assert.deepEqual([v.leads, v.goalLeads, v.yieldPerCompany, v.status], [2100, 2000, 0.18, 'Pulling 12,000 companies']);
+  assert.deepEqual([v.planned, v.yieldUsed, v.yieldHow], [12_000, 0.2, 'measured']);
   assert.match(v.estimate, /^est\. 0\.5 leads\/company/);
   const before = ladderView(null, { move: 'new_vertical', lead_goal: 3000, goal_why: 'a set 3,000-lead list', targeting: 'US marketing agencies' }, { companies: 0, usable: 0, leads: 0 })!;
-  assert.deepEqual([before.status, before.planned, before.yieldUsed, before.yieldHow], ['Starts after approval 1', 4000, 0.9, 'estimate']);
+  assert.deepEqual([before.status, before.planned, before.yieldUsed, before.yieldHow], ['Starts after approval 1', 5000, 0.9, 'estimate']);
   assert.equal(stepLabel('leadlist.expand', { target: 4000 }), 'Expand companies to 4,000');
   assert.equal(stepLabel('leadlist.expand', {}), 'Expand companies');
   const st = stepOf({ id: 1, kind: 'leadlist.expand', rec: 'recAAAAAAAAAAAAAA', at: 1, target: 10_000 })!;

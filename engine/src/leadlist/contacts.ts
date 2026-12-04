@@ -79,7 +79,10 @@ export interface ContactProfile {
   notes?: string;
 }
 
-const DEFAULT_TARGET = ['owner', 'co-owner', 'founder', 'co-founder', 'ceo', 'chief executive', 'president', 'managing director', 'general manager', 'principal', 'partner', 'coo', 'chief operating'];
+const DEFAULT_TARGET = ['owner', 'co-owner', 'founder', 'co-founder', 'ceo', 'chief executive', 'president', 'managing director', 'general manager', 'principal', 'partner', 'coo', 'chief operating',
+  // Marketing and sales leaders: a referral route to the owner (Alex 2026-12-04).
+  'cmo', 'chief marketing', 'cro', 'chief revenue', 'vp marketing', 'vp of marketing', 'director of marketing', 'marketing director', 'head of marketing',
+  'vp sales', 'vp of sales', 'director of sales', 'sales director', 'head of sales', 'sales manager', 'director of business development', 'head of business development'];
 const DEFAULT_EXCLUDE = ['intern', 'student', 'assistant', 'receptionist', 'customer service', 'customer support', 'support specialist', 'recruiter', 'human resources', 'accountant', 'bookkeeper', 'cashier', 'sales associate', 'retired', 'volunteer'];
 
 const phrases = (v: unknown, max: number) => (Array.isArray(v) ? v : []).map((x) => String(x ?? '').trim().toLowerCase()).filter((x) => x.length >= 2 && x.length <= 40).slice(0, max);

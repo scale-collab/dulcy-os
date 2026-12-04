@@ -136,12 +136,12 @@ test('start_list: Ada / Atlas in Alex\'s chat make ONE "Start List Only" card (s
   assert.equal(out.card, rec);
   assert.equal(card[DF.action], START_LIST_ACTION); assert.equal(card[DF.status], 'New'); assert.equal(card[DF.agent], 'Atlas'); assert.equal(card[DF.client], 'Dulcy', 'a prospect goes under Dulcy');
   assert.equal(card[DF.title], 'Start list only: [XLR8] US Plumbers, $600k-$3M Rev - DiscoLike');
-  // Alex 2026-12-02: 100 = verified leads; no history → 0.22 per company → ceil(100 ÷ 0.22 × 1.2) = 546 companies.
-  assert.equal(card[DF.fix], 'On ✅: Scout pulls up to 546 companies → owner / decision maker → MillionVerifier (goal: 100 verified leads). Emails only, no campaign, nothing sent.');
-  const goal = 'Goal: 100 verified leads ≈ 546 companies (based on the default 0.22 verified leads per company: 100 companies ≈ 20-25 verified; no list history yet for Dulcy or this audience).';
+  // Alex 2026-12-02: 100 = verified leads; no history → 0.22 per company → ceil(100 ÷ 0.22 × 1.5) = 682 companies.
+  assert.equal(card[DF.fix], 'On ✅: Scout pulls up to 682 companies → owner / decision maker → MillionVerifier (goal: 100 verified leads). Emails only, no campaign, nothing sent.');
+  const goal = 'Goal: 100 verified leads ≈ 682 companies (based on the default 0.22 verified leads per company: 100 companies ≈ 20-25 verified; no list history yet for Dulcy or this audience).';
   assert.equal(card[DF.checked], `Client: Dulcy.\n${goal}\nAsked by Alex in Atlas's chat.`);
   const input = JSON.parse(String(card[DF.actionInput]));
-  assert.deepEqual({ ...input, client: undefined }, { client: undefined, clientName: 'Dulcy', name: '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker, for prospect David Crews at XLR8', leads: 100, companies: 546, goal, phones: 'none', threadId: thread });
+  assert.deepEqual({ ...input, client: undefined }, { client: undefined, clientName: 'Dulcy', name: '[XLR8] US Plumbers, $600k-$3M Rev - DiscoLike', brief: 'Plumbing companies, US home services, $600k-$3M revenue, owner or decision maker, for prospect David Crews at XLR8', leads: 100, companies: 682, goal, phones: 'none', threadId: thread });
   assert.equal((out.data as any).started, false);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM campaign_plans`)).rows[0].n, 0, 'the tool starts nothing');
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs`)).rows[0].n, 0, 'and queues nothing');
@@ -155,14 +155,14 @@ test('start_list: Ada / Atlas in Alex\'s chat make ONE "Start List Only" card (s
   assert.equal(cards().length, 1, 'still the one card');
   // A named client; the default cap.
   const acme = await runStartList({ ...x, agent: 'Ada' }, { client: 'acme', name: '[Acme] US Roofers', brief: 'US roofers 11-50' });
-  assert.match(acme.note, /\(Acme, 100 verified leads ≈ 546 companies\)$/);
-  assert.equal(JSON.parse(String(tables[DECISIONS][acme.card!][DF.actionInput])).companies, 546);
+  assert.match(acme.note, /\(Acme, 100 verified leads ≈ 682 companies\)$/);
+  assert.equal(JSON.parse(String(tables[DECISIONS][acme.card!][DF.actionInput])).companies, 682);
   // A goal past one pull's 1,000 companies: capped, said plainly (never above the max).
   const big = await runStartList({ ...x, agent: 'Ada' }, { client: 'acme', name: '[Acme] US Roofers big', brief: 'US roofers 11-50', leads: 500 });
   const bi = JSON.parse(String(tables[DECISIONS][big.card!][DF.actionInput]));
   assert.deepEqual([bi.leads, bi.companies], [500, 1000]);
-  assert.match(String(tables[DECISIONS][big.card!][DF.checked]), /Goal: 500 verified leads ≈ 2,728 companies, capped at 1,000 companies \(the most one list-only pull takes\) ≈ 183 verified leads expected/);
-  assert.match(String(tables[DECISIONS][big.card!][DF.fix]), /up to 1,000 companies .*\(goal: 183 verified leads\)/);
+  assert.match(String(tables[DECISIONS][big.card!][DF.checked]), /Goal: 500 verified leads ≈ 3,410 companies, capped at 1,000 companies \(the most one list-only pull takes\) ≈ 146 verified leads expected/);
+  assert.match(String(tables[DECISIONS][big.card!][DF.fix]), /up to 1,000 companies .*\(goal: 146 verified leads\)/);
 });
 
 test('start_list in chat: offered to Ada / Atlas in the owner\'s own chat only; the card rides on the tool call (shown inline)', { skip }, async () => {
@@ -202,7 +202,7 @@ test('the card: a member cannot approve it; Alex\'s ✅ queues campaign.list_onl
   assert.equal(tick.started, 1);
   const job = (await db.query(`SELECT kind, record_id, input, request_id, dry_run FROM jobs`)).rows[0];
   assert.equal(job.kind, 'campaign.list_only_start'); assert.equal(job.record_id, out.card); assert.equal(job.request_id, `decision:${out.card}`); assert.equal(job.dry_run, false);
-  assert.equal(job.input.leads, 50); assert.equal(job.input.companies, 273, '50 ÷ 0.22 × 1.2 → 273'); assert.equal(job.input.name, '[XLR8] US Plumbers - DiscoLike');
+  assert.equal(job.input.leads, 50); assert.equal(job.input.companies, 341, '50 ÷ 0.22 × 1.5 → 341'); assert.equal(job.input.name, '[XLR8] US Plumbers - DiscoLike');
 });
 
 // ---------- the stage, then the whole list ----------
@@ -414,7 +414,7 @@ test('list phones: "mobile" flows start_list → card → plan → after Verify 
   assert.equal(await st(), LIST_READY);
   const msgs = (await db.query(`SELECT text FROM hq_chat_messages WHERE proactive`)).rows;
   assert.equal(msgs.length, 1);
-  assert.equal(msgs[0].text, ['**List ready: [XLR8] US Plumbers - DiscoLike** (Dulcy, list only).', 'Companies found: 500 usable (cap 546).', 'Contacts: 300.', 'Verified emails: 60 (MillionVerifier: 55 good, 5 risky, 40 bad).',
+  assert.equal(msgs[0].text, ['**List ready: [XLR8] US Plumbers - DiscoLike** (Dulcy, list only).', 'Companies found: 500 usable (cap 682).', 'Contacts: 300.', 'Verified emails: 60 (MillionVerifier: 55 good, 5 risky, 40 bad).',
     'Mobiles found: 40 of 60 (66.7%; LeadMagic Mobile Finder, 200 credits, 5 reused free). Columns "Phone" + "Phone Verified".', 'Sheet: https://docs.google.com/spreadsheets/d/abc', 'No campaign was made and nothing was sent.'].join('\n'));
   assert.deepEqual(cards().map(([id]) => id), [card], 'no second (cost) card: prepaid credits, the list card\'s ✅ is the go');
   const pressed = patches.filter((p) => p.table === LEAD_LISTS).map((p) => p.fields[F.engineAction]).filter(Boolean);

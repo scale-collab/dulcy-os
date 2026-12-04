@@ -34,19 +34,19 @@ const DULCY = 'recJx0WwHsdsvcVIN', ACME = 'recW0000000000001';
 const ALEX = { id: 1, email: 'alex@dulcy.io', name: 'Alex', role: 'owner' as const };
 
 // ---------- pure ----------
-test('verified leads → companies (pure): 100 leads at the default 0.22 → 546 companies; capped at 1,000 with the leads to expect', () => {
+test('verified leads → companies (pure): 100 leads at the default 0.22 → 682 companies; capped at 1,000 with the leads to expect', () => {
   assert.equal(DEFAULT_LEADS_PER_COMPANY, 0.22);
-  assert.equal(companiesForLeads(100, 0.22), 546, 'ceil(100 ÷ 0.22 × 1.2)');
-  assert.equal(companiesForLeads(3000, 0.9), 4000, 'float noise ignored');
-  assert.equal(companiesForLeads(100, 0.5), 240);
+  assert.equal(companiesForLeads(100, 0.22), 682, 'ceil(100 ÷ 0.22 × 1.5)');
+  assert.equal(companiesForLeads(3000, 0.9), 5000, 'float noise ignored');
+  assert.equal(companiesForLeads(100, 0.5), 300);
   assert.equal(leadsGoal(undefined), 100); assert.equal(leadsGoal('1,000'), 1000); assert.equal(leadsGoal(0), null); assert.equal(leadsGoal('lots'), null);
   const s = listSizeFrom(100, { yield: 0.22, source: 'the default' });
-  assert.deepEqual([s.leads, s.companies, s.capped, s.expected], [100, 546, false, 100]);
-  assert.equal(s.goal, 'Goal: 100 verified leads ≈ 546 companies (based on the default).');
+  assert.deepEqual([s.leads, s.companies, s.capped, s.expected], [100, 682, false, 100]);
+  assert.equal(s.goal, 'Goal: 100 verified leads ≈ 682 companies (based on the default).');
   const big = listSizeFrom(1000, { yield: 0.22, source: 'the default' });
-  assert.deepEqual([big.companies, big.needed, big.capped, big.expected], [1000, 5455, true, 183]);
-  assert.match(big.goal, /^Goal: 1,000 verified leads ≈ 5,455 companies, capped at 1,000 companies \(the most one list-only pull takes\) ≈ 183 verified leads expected \(based on the default\)\. Ask for a second list for the rest\.$/);
-  assert.equal(leadsFromCompanies(500, 0.22), 91);
+  assert.deepEqual([big.companies, big.needed, big.capped, big.expected], [1000, 6819, true, 146]);
+  assert.match(big.goal, /^Goal: 1,000 verified leads ≈ 6,819 companies, capped at 1,000 companies \(the most one list-only pull takes\) ≈ 146 verified leads expected \(based on the default\)\. Ask for a second list for the rest\.$/);
+  assert.equal(leadsFromCompanies(500, 0.22), 73, 'floor(500 x 0.22 ÷ 1.5)');
 });
 
 test('revision helpers (pure): the estimate learns from history (median), the notes, matching the agent\'s revised card', () => {
@@ -123,20 +123,20 @@ const dec = (id: string) => tables[DECISIONS][id];
 test('list size: real yield first (this client\'s lists, then the audience), else the default 0.22', { skip }, async () => {
   const c = cfg();
   const none = await listSize(db, c, { wsRecs: [DULCY], client: 'Dulcy', text: 'US plumbers, owners', leads: 100 });
-  assert.deepEqual([none.companies, none.yield], [546, 0.22]);
+  assert.deepEqual([none.companies, none.yield], [682, 0.22]);
   assert.match(none.source, /^the default 0\.22 verified leads per company: 100 companies ≈ 20-25 verified; no list history yet for Dulcy/);
   // The agency audience has a measured row in the yield table (0.9 on the Dulcy agency list).
   const agency = await listSize(db, c, { wsRecs: [DULCY], client: 'Dulcy', text: 'US marketing agencies, owners', leads: 100 });
-  assert.deepEqual([agency.companies, agency.yield], [134, 0.9]);
+  assert.deepEqual([agency.companies, agency.yield], [167, 0.9]);
   // Another client's plumbing lists (same audience: other B2B): 600 usable → 180 verified = 0.3.
   await db.query(`INSERT INTO list_actuals (plan_id, ws_rec, client, audience, usable, leads) VALUES (91,$1,'Acme','other_b2b',600,180)`, [ACME]);
   const same = await listSize(db, c, { wsRecs: [DULCY], client: 'Dulcy', text: 'US plumbers, owners', leads: 100 });
-  assert.deepEqual([same.companies, same.yield], [400, 0.3]);
-  assert.match(same.goal, /^Goal: 100 verified leads ≈ 400 companies \(based on 0\.3 verified leads per company measured on 1 earlier list in other B2B/);
+  assert.deepEqual([same.companies, same.yield], [500, 0.3]);
+  assert.match(same.goal, /^Goal: 100 verified leads ≈ 500 companies \(based on 0\.3 verified leads per company measured on 1 earlier list in other B2B/);
   // This client's own lists win: 400 usable → 200 verified = 0.5.
   await db.query(`INSERT INTO list_actuals (plan_id, ws_rec, client, audience, usable, leads) VALUES (92,$1,'Dulcy','agency_tech',400,200)`, [DULCY]);
   const own = await listSize(db, c, { wsRecs: [DULCY], client: 'Dulcy', text: 'US plumbers, owners', leads: 100 });
-  assert.deepEqual([own.companies, own.yield], [240, 0.5]);
+  assert.deepEqual([own.companies, own.yield], [300, 0.5]);
   assert.match(own.source, /^0\.5 verified leads per company measured on 1 earlier list for Dulcy$/);
 });
 
@@ -172,7 +172,7 @@ test('Request changes on a "Start List Only" card: Atlas revises it ("make it 50
   const thread = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title) VALUES (1,'Atlas','user','x') RETURNING id`)).rows[0].id);
   const out = await runStartList({ db, cfg: c, at: at() as any, owner: true, asked: false, agent: 'Atlas', threadId: thread }, { name: '[XLR8] US Plumbers - DiscoLike', brief: 'US plumbers, owners', leads: 100 });
   const old = out.card!;
-  assert.equal(JSON.parse(String(dec(old)[DF.actionInput])).companies, 546);
+  assert.equal(JSON.parse(String(dec(old)[DF.actionInput])).companies, 682);
 
   const member = await requestChanges({ at: at(), db, cfg: c, user: { ...ALEX, role: 'member' }, owner: false }, old, { text: 'make it 500 leads' });
   assert.equal(member.status, 403);
@@ -193,7 +193,7 @@ test('Request changes on a "Start List Only" card: Atlas revises it ("make it 50
   const ni = JSON.parse(String(dec(neu)[DF.actionInput]));
   assert.deepEqual([ni.leads, ni.companies, ni.name, ni.clientName, ni.threadId], [500, 1000, '[XLR8] US Plumbers - DiscoLike', 'Dulcy', thread], 'the notes applied, capped at the max');
   assert.equal(dec(neu)[DF.action], START_LIST_ACTION); assert.equal(dec(neu)[DF.status], 'New'); assert.equal(dec(neu)[DF.agent], 'Atlas');
-  assert.match(String(dec(neu)[DF.checked]), /Goal: 500 verified leads ≈ 2,728 companies, capped at 1,000 companies[\s\S]*Revised with your notes: make it 500 leads/);
+  assert.match(String(dec(neu)[DF.checked]), /Goal: 500 verified leads ≈ 3,410 companies, capped at 1,000 companies[\s\S]*Revised with your notes: make it 500 leads/);
   assert.match(String(dec(neu)[DF.details]), new RegExp(`Revises: ${old}`));
   // The old card: closed like a plan card ("Changes requested: …"), linked to the new one.
   assert.equal(dec(old)[DF.status], 'Rejected'); assert.equal(dec(old)[DF.decidedBy], 'Alex');
