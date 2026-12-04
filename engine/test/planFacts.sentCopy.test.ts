@@ -13,3 +13,25 @@ test('Atlas reads the FULL sent email, not a cut reply quote (Alex 2026-12-04)',
   assert.ok(all.includes('## Home') && all.includes('millions of views') && !all.includes('## Old'));
   assert.equal(await pastSentCopy({ listCampaigns: async () => { throw new Error('down'); }, getSteps: async () => [] }), '');
 });
+
+test('a quote cut off in a reply is finished from the full sent email (Alex 2026-12-04)', async () => {
+  const { completeCutQuotes } = await import('../src/agents/planFacts.js');
+  const sent = '## [GMG] Home\nStep 1:\nHi {FIRST_NAME},\nFor eufy, creators showed its robot vacuum as part of their everyday routine at home, and the campaign generated millions of views in 6 weeks.\nWorth a look?';
+  const r = completeCutQuotes('Proof: "For eufy, creators showed its robot vacuum as part of their everyday routine at home, and the campaign generated mil…" (quoted in a reply)', sent);
+  assert.equal(r.completed, 1);
+  assert.ok(r.text.includes('"For eufy, creators showed its robot vacuum as part of their everyday routine at home, and the campaign generated millions of views in 6 weeks."'));
+  const msm = completeCutQuotes('"For My Singing Monsters, we paired TikTok creator content with paid medi[a]…"', 'For My Singing Monsters, we paired TikTok creator content with paid media and drove 2.39M views.');
+  assert.equal(msm.completed, 1);
+  assert.ok(msm.text.includes('2.39M views.'));
+  assert.equal(completeCutQuotes('"Something never sent anywhere at all…"', sent).completed, 0);
+});
+
+test('sent copy skips drafts and duplicate Direct/Generic copy, newest first', async () => {
+  const { pastSentCopy } = await import('../src/agents/planFacts.js');
+  const body = [{ order: 1, email_body: 'Same copy for both outputs, long enough.' }];
+  const bison = { listCampaigns: async () => [{ id: 5, name: 'A - Direct', status: 'active' }, { id: 6, name: 'A - Generic', status: 'active' }, { id: 7, name: 'New', status: 'draft' }],
+    getSteps: async () => body };
+  const out = await pastSentCopy(bison);
+  assert.equal((out.match(/^## /gm) ?? []).length, 1);
+  assert.ok(out.startsWith('## A - Generic'));
+});
