@@ -201,7 +201,7 @@ test('Request changes on a "Start List Only" card: Atlas revises it ("make it 50
   // Decisions shows the new card (marked revised), not the old one; the chat card follows old → new.
   const cards = await withRevisions(db, await pendingDecisions(at()));
   assert.deepEqual(cards.map((x) => x.id), [neu]);
-  assert.deepEqual(cards[0].revisedFrom, { id: old, notes: 'make it 500 leads' });
+  assert.deepEqual(cards[0].revisedFrom, { id: old, notes: 'make it 500 leads', changes: 'Changed: leads 100 → 500' }); // shown under the notes (Alex 2026-12-04)
   const view = await chatCardView(db, at(), old);
   assert.equal((view.body as any).card.id, neu); assert.equal((view.body as any).revisedFrom, old); assert.equal((view.body as any).card.pending, true);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_card_links WHERE decision_rec=$1 AND thread_id=$2`, [neu, thread])).rows[0].n, 1, 'the chat is linked to the new card');

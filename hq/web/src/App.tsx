@@ -126,7 +126,7 @@ export default function App() {
       <MobileHeader onSignOut={signOut} user={user} viewing={viewing} active={active} />
       <div className="md:pl-64">
         {viewing && <ViewingBanner />}
-        <main id="main" className="mx-auto w-full max-w-6xl px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 md:pb-14 md:pt-10 lg:px-10">
+        <main id="main" className={cx('mx-auto w-full px-4', page === 'chat' ? 'max-w-[1600px]' : 'max-w-6xl', 'pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 md:pb-14 md:pt-10 lg:px-10')}>
           <div key={viewKey} className="anim-in">{body}</div>
         </main>
       </div>

@@ -386,11 +386,20 @@ export async function readXeroMoney(x: Pick<XeroClient, 'get' | 'pages'>, now: D
 export interface FinanceDeps { sheets?: Pick<SheetsClient, 'tab'> & Partial<Pick<SheetsClient, 'writeRanges' | 'batchUpdate' | 'meta'>>; xero?: Pick<XeroClient, 'get' | 'pages'> }
 export interface Finance { sheet: PnlSheet | null; xero: XeroMoney | null; errors: string[]; readAt: string }
 let cache: { at: number; data: Promise<Finance> } | null = null;
-export function _resetFinanceCache() { cache = null; }
-/** Both sources, each optional (an error becomes a short line, never a crash). Cached 5 minutes. */
+/**
+ * Xero's part is read at most every 30 minutes (Alex 2026-12-04, Riley's "Xero day limit stops Ledger's daily prep",
+ * 3rd time): HQ re-read the money every 3 minutes while a tab was open (Inbox keeps HQ "in use"), 3-7 Xero calls each
+ * time, a large share of Xero's 5,000 calls a day. The P&L sheet keeps the 3-minute refresh; Refresh on Finances
+ * or Clients still reads Xero live. A failed Xero read shows the last good copy (up to a day old) with the error line.
+ */
+export const XERO_MONEY_MS = 30 * 60_000;
+const XERO_STALE_MAX_MS = 24 * 3_600_000;
+let xeroMoney: { at: number; money: XeroMoney } | null = null;
+export function _resetFinanceCache(opts: { keepXero?: boolean } = {}) { cache = null; if (!opts.keepXero) xeroMoney = null; }
+/** Both sources, each optional (an error becomes a short line, never a crash). Cached 5 minutes; Xero 30 (above). */
 export function readFinance(deps: FinanceDeps, now = new Date(), refresh = false): Promise<Finance> {
   if (cache && Date.now() - cache.at < (refresh ? 30_000 : FINANCE_CACHE_MS)) return cache.data;
-  const data = readFinanceNow(deps, now);
+  const data = readFinanceNow(deps, now, refresh);
   cache = { at: Date.now(), data };
   return data;
 }
@@ -400,13 +409,29 @@ export async function primeFinance(deps: FinanceDeps): Promise<void> {
   const v = await readFinanceNow(deps, new Date());
   if (cache === before) cache = { at: started, data: Promise.resolve(v) }; // a reset or a fresh read meanwhile wins
 }
-function readFinanceNow(deps: FinanceDeps, now: Date): Promise<Finance> {
+function readFinanceNow(deps: FinanceDeps, now: Date, liveXero = false): Promise<Finance> {
   return (async (): Promise<Finance> => {
     const errors: string[] = [];
     const why = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 140);
+    const readXero = async (x: Pick<XeroClient, 'get' | 'pages'>): Promise<XeroMoney | null> => {
+      const kept = xeroMoney;
+      if (!liveXero && kept && Date.now() - kept.at < XERO_MONEY_MS) return kept.money;
+      try {
+        const money = await readXeroMoney(x, now);
+        xeroMoney = { at: Date.now(), money };
+        return money;
+      } catch (e) {
+        if (kept && Date.now() - kept.at < XERO_STALE_MAX_MS) {
+          errors.push(`Xero not read: ${why(e)} (showing the copy from ${new Date(kept.at).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })} ET)`);
+          return kept.money;
+        }
+        errors.push(`Xero not read: ${why(e)}`);
+        return null;
+      }
+    };
     const [sheet, xero] = await Promise.all([
       deps.sheets ? deps.sheets.tab(PNL_SHEET_ID, PNL_TAB).then(parsePnlSheet).catch((e) => { errors.push(`P/L sheet not read: ${why(e)}`); return null; }) : (errors.push('P/L sheet: Google is not set up on the server'), Promise.resolve(null)),
-      deps.xero ? readXeroMoney(deps.xero, now).catch((e) => { errors.push(`Xero not read: ${why(e)}`); return null; }) : (errors.push('Xero is not connected on the server'), Promise.resolve(null)),
+      deps.xero ? readXero(deps.xero) : (errors.push('Xero is not connected on the server'), Promise.resolve(null)),
     ]);
     return { sheet, xero, errors, readAt: new Date().toISOString() };
   })();

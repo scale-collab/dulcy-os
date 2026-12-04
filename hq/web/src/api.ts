@@ -91,7 +91,7 @@ export interface Decision {
   /** Request changes (2026-12-02): locked while state is 'working' (no Approve / Reject / Later); 'timeout' / 'failed' = unlocked again with a note. */
   revision?: CardRevision;
   /** This card replaced one Alex sent back with notes. */
-  revisedFrom?: { id: string; notes: string };
+  revisedFrom?: { id: string; notes: string; changes?: string };
 }
 /** A card's Request changes in progress (or just ended): the bar runs from startedAt over expectedMs (an estimate). */
 export interface CardRevision { id: number; kind: string; state: 'working' | 'done' | 'timeout' | 'failed' | string; agent: string; startedAt: string; expectedMs: number; note: string; notes: string }

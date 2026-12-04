@@ -29,7 +29,7 @@ export interface DecisionCard {
   /** Request changes in progress or just ended (Alex 2026-12-02; cardRevise.ts withRevisions): locked while state is 'working'. */
   revision?: { id: number; kind: string; state: string; agent: string; startedAt: string; expectedMs: number; note: string; notes: string };
   /** This card replaces one Alex sent back with notes (cardRevise.ts withRevisions). */
-  revisedFrom?: { id: string; notes: string };
+  revisedFrom?: { id: string; notes: string; changes?: string };
 }
 
 /** "Thread: <url>" and "Latest message:" / "Their last message:" from a Echo decision's Details. Pure. */
