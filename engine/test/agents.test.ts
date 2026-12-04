@@ -285,6 +285,9 @@ test('Sienna idea quota: the week\'s videos plus a handful more (main 2 → 4, R
   assert.equal(ideaQuota(2), 4);
   assert.equal(ideaQuota(5), 8);
   assert.equal(ideaQuota(1), 3);
+  const { scaledQuota } = await import('../src/agents/sienna.js');
+  assert.deepEqual(scaledQuota({ 'Alex Woung': 4, 'Alex Woung Raw': 8 }, 24), { 'Alex Woung': 8, 'Alex Woung Raw': 16 });
+  assert.deepEqual(scaledQuota({ 'Alex Woung': 4, 'Alex Woung Raw': 8 }, 0), { 'Alex Woung': 4, 'Alex Woung Raw': 8 });
 });
 
 test('Sienna ideas (2026-12-04): creator, community, official and Dulcy sources only; vendor blogs dropped', async () => {
