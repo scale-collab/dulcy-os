@@ -120,7 +120,7 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
                         <dd className="min-w-0 break-words text-[15px] text-fg-2">
                           {k === 'Lead List' && v
                             ? <a href={v} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 font-semibold text-accent-ink hover:underline"><Icon name="external" size={15} />Open the Google Sheet</a>
-                            : v || '-'}
+                            : v && CHIP[k] ? <Chips text={v} {...CHIP[k]} /> : v || '-'}
                         </dd>
                       </div>
                     ))}
@@ -253,4 +253,16 @@ function CalendarPage() {
       }}
     </Page>
   );
+}
+
+/** The filter rows as bubbles, like the old Softr review (Alex 2026-12-04: "bubbles / colors, easier to read"). */
+const CHIP: Record<string, { split: RegExp; cls: string }> = {
+  'Target Industries': { split: /,\s*/, cls: 'rounded-full bg-info-soft text-info' },
+  'Geographic Targeting': { split: /\s+·\s+/, cls: 'rounded-lg bg-sunken text-fg-2 border border-line' },
+  'Company Size': { split: /\s+·\s+/, cls: 'rounded-full bg-good-soft text-good' },
+  'Target Titles': { split: /,\s*/, cls: 'rounded-full bg-accent-soft text-accent-ink' },
+};
+function Chips({ text, split, cls }: { text: string; split: RegExp; cls: string }) {
+  const items = text.split(split).map((x) => x.trim()).filter(Boolean);
+  return <div className="flex flex-wrap gap-1.5">{items.map((x, i) => <span key={i} className={`${cls} px-2.5 py-1 text-[13px] font-medium leading-5`}>{x}</span>)}</div>;
 }
