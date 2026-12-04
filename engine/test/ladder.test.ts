@@ -205,15 +205,16 @@ test('lead-maxing client: as many as possible = the TAM in one pull; anyone else
 });
 
 test('HQ view and step names: goal, yield, planned companies; "Expand companies to 4,000"', () => {
-  const s: LadderState = { ...startLadder(ladderGoal({ move: 'new_vertical' }), 18_400, ROOFING), target: 7200, planned: 7200, yieldUsed: 0.3, yieldHow: 'measured', rungs: [{ companies: 4000, usable: 4000, leads: 1200, yield: 0.3, at: '' }], note: 'x' };
-  const v = ladderView(s, null, { companies: 7400, usable: 7200, leads: 2100 })!;
+  // First pull 6,000 (2,000 ÷ 0.5 × 1.5) measured 0.2 → 1,200 leads; 800 short ÷ 0.2 × 1.5 = 6,000 more → 12,000 (after Alex's ✅).
+  const s: LadderState = { ...startLadder(ladderGoal({ move: 'new_vertical' }), 18_400, ROOFING), target: 12_000, planned: 12_000, yieldUsed: 0.2, yieldHow: 'measured', rungs: [{ companies: 6000, usable: 6000, leads: 1200, yield: 0.2, at: '' }], note: 'x' };
+  const v = ladderView(s, null, { companies: 12_200, usable: 12_000, leads: 2100 })!;
   assert.equal(v.goal, 'Goal: 2,000 leads');
-  assert.deepEqual([v.rung, v.rungNo, v.rungsPlanned], [7200, 2, [4000, 7200]]);
-  assert.deepEqual([v.leads, v.goalLeads, v.yieldPerCompany, v.status], [2100, 2000, 0.29, 'Pulling 7,200 companies']);
-  assert.deepEqual([v.planned, v.yieldUsed, v.yieldHow], [7200, 0.3, 'measured']);
+  assert.deepEqual([v.rung, v.rungNo, v.rungsPlanned], [12_000, 2, [6000, 12_000]]);
+  assert.deepEqual([v.leads, v.goalLeads, v.yieldPerCompany, v.status], [2100, 2000, 0.18, 'Pulling 12,000 companies']);
+  assert.deepEqual([v.planned, v.yieldUsed, v.yieldHow], [12_000, 0.2, 'measured']);
   assert.match(v.estimate, /^est\. 0\.5 leads\/company/);
   const before = ladderView(null, { move: 'new_vertical', lead_goal: 3000, goal_why: 'a set 3,000-lead list', targeting: 'US marketing agencies' }, { companies: 0, usable: 0, leads: 0 })!;
-  assert.deepEqual([before.status, before.planned, before.yieldUsed, before.yieldHow], ['Starts after approval 1', 4000, 0.9, 'estimate']);
+  assert.deepEqual([before.status, before.planned, before.yieldUsed, before.yieldHow], ['Starts after approval 1', 5000, 0.9, 'estimate']);
   assert.equal(stepLabel('leadlist.expand', { target: 4000 }), 'Expand companies to 4,000');
   assert.equal(stepLabel('leadlist.expand', {}), 'Expand companies');
   const st = stepOf({ id: 1, kind: 'leadlist.expand', rec: 'recAAAAAAAAAAAAAA', at: 1, target: 10_000 })!;
