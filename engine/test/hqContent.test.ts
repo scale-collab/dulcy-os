@@ -328,7 +328,7 @@ test('content (round 4): each video\'s steps, the one Next step, and where each 
   assert.deepEqual(ready.find((s) => s.key === 'script')!.buttons.map((b) => b.kind), ['openScript']);
   const g = ready.find((s) => s.key === 'gamma')!;
   // 2026-11-28 (no paid Gamma API): the outline becomes the HQ resource ("Make the resource"), Copy outline stays.
-  assert.deepEqual([g.state, g.where, g.optional, g.buttons.map((b) => b.kind)], ['now', 'hq', true, ['resource', 'copyGamma']]);
+  assert.deepEqual([g.state, g.where, g.optional, g.buttons.map((b) => b.kind)], ['now', 'hq', true, ['resource']], 'PDF only: no Gamma copy button (Alex 2026-12-04)');
   assert.equal(steps({ [CF.script]: 'x' }, { hasPrep: false, gamma: '' }).find((s) => s.key === 'gamma')!.where, 'notAutomated', 'no outline: nothing to make yet');
   assert.deepEqual(nowKeys(ready), ['gamma', 'folder']);
   // Round 5: the Content Center's "Set up Frame.io" is an HQ button now.

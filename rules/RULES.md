@@ -681,3 +681,4 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 - Gmail, Slack and Close never cut a message. When an agent's text looks cut, HQ shortened it to fit the chat. The agent reads that one item whole before answering.
 - Why: Alex asked why agents kept saying Billy's email "gets cut off". HQ was cutting every Gmail message at 3,000 characters, oldest first, then cutting the whole answer at 12,000, so the newest message was the one lost.
 
+- [2026-12-04] **Video slides are the PDF HQ makes, not Gamma.** A video's slides/resource is HQ's branded PDF built from Sienna's slide outline ("Make the PDF" → Download PDF). No Gamma link box, no "Open Gamma" or "copy for Gamma" steps. **Why:** Alex: "I don't pay for Gamma and the PDF it made before was good for video."
