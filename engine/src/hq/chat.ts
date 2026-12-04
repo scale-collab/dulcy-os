@@ -378,7 +378,7 @@ async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tool
 export function defaultModel(cfg: Config): ChatModel {
   return async (stable, varying, messages, tools, maxTokens, live) => {
     const { createClaude } = await import('../providers/claude.js');
-    const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+    const c = createClaude({ tag: { agent: 'Chat', job: 'HQ chat' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
     const r = await c.chatTurn(stable, varying, messages, tools, maxTokens, live?.onText);
     return { content: r.content as any[], stop_reason: r.stop_reason, usage: r.usage as any };
   };

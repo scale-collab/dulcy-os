@@ -118,7 +118,7 @@ test('reply → Send Reply decision; ask_alex → no action; skip → nothing; e
   assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
   assert.equal(claudeCalls.length, 3);
   const req = claudeCalls[0].body;
-  assert.equal(req.model, 'claude-opus-5-5');
+  assert.equal(req.model, 'claude-sonnet-5-5'); // Echo on the everyday model (ECHO_MODEL, Alex 2026-12-04)
   assert.equal(req.fallbacks, 'default');
   assert.ok(req.system[0].cache_control, 'shared instructions are cached');
   assert.doesNotMatch(req.system[0].text, /You are Echo/, 'the shared library is the same for first replies and follow-ups');

@@ -132,17 +132,17 @@ Return:
 /** Cole's draft instructions with Alex's voice (Talk like Alex, 2026-11-30): the draft must sound like Alex. */
 export const gmailDraftSystem = (knowledgeDir: string) => `${DRAFT}\n\n${alexVoice(knowledgeDir)}`;
 
-/** The default brain: the watch model (WATCH_MODEL, else CLAUDE_MODEL). Null without ANTHROPIC_API_KEY. */
+/** The default brain: sorting on the watch model (WATCH_MODEL, Haiku), drafts on the everyday model (LIGHT_MODEL, Sonnet). Null without ANTHROPIC_API_KEY. */
 export function defaultGmailBrain(cfg: Config): GmailBrain | null {
   if (!cfg.anthropicApiKey) return null;
-  const claude = async () => (await import('../providers/claude.js')).createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.watchModel || cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const claude = async (model = cfg.watchModel, job = 'Gmail sorting') => (await import('../providers/claude.js')).createClaude({ tag: { agent: 'Cole', job }, apiKey: cfg.anthropicApiKey, model, baseURL: cfg.anthropicBaseUrl });
   return {
     async classify(x) {
       const r = await (await claude()).structured(ClassifySchema, [CLASSIFY], '', `Kind (from rules): ${x.kind}\nFrom: ${x.from}\nSubject: ${x.subject}\nEarlier messages in this thread: ${x.hasThreadHistory ? 'yes' : 'no'}\n\n${x.text.slice(0, 2500)}`, 'low');
       return { category: r.category, needsAlex: !!r.needs_alex, why: String(r.why ?? '').slice(0, 200) };
     },
     async draft(x) {
-      const r = await (await claude()).structured(DraftSchema, [gmailDraftSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
+      const r = await (await claude(cfg.lightModel, 'Gmail reply drafts')).structured(DraftSchema, [gmailDraftSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
         `FACTS (the only facts you may use):\n${x.facts}\n\nTHE EMAIL\nFrom: ${x.from}\nTo: ${x.to}\nSubject: ${x.subject}\n${x.meeting ? `Calendar invite: ${x.meeting}\n` : ''}\n${x.text.slice(0, 6000)}`, 'medium');
       return { who: r.who, said: r.said.slice(0, 4), needs: r.needs, missing: r.missing.slice(0, 5), reply: r.reply.trim().slice(0, 4000), prep: r.prep.slice(0, 5), meetingTitle: r.meeting_title };
     },

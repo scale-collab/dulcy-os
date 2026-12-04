@@ -117,7 +117,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const recent = await at.list(CONTENT, `IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-120,'days'))`, [CF.title], 200, { sortField: 'Date', sortDesc: true });
   const titles = recent.map((r) => v(r.fields[CF.title])).filter(Boolean);
   if (ctx.dryRun) return { message: `Would research and add ${want} ideas (dry run: Claude not called)`, existing: titles.length };
-  const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const claude = createClaude({ tag: { agent: 'Sienna', job: 'content ideas' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const research = await ctx.paid({
     callKey: `sienna-research:${etYmd(now)}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.research(`${VOICE}\nYou research content demand. Sources, all of them (Reddit is only one): Reddit (r/coldemail, r/agency, r/Entrepreneur, r/EmailOutreach, r/ColdEmailsForLiving), the Agency Ignition community and its public posts, comments on YouTube/LinkedIn/X/Instagram posts by cold email and agency creators, online forums, "new updates" (Google/Microsoft sender rules, cold email and AI tool changes, platform news), Google "people also ask", and the real questions Dulcy's own prospects asked (given below).`,
@@ -181,7 +181,7 @@ export const siennaPrepStage: Stage = async (ctx) => {
   const picked = await at.list(CONTENT, prepFormula(), [CF.title, CF.description, CF.ideaReason, CF.style, CF.channel], 20);
   if (!picked.length) return { message: 'No approved ideas recording in the next 8 days without a script', written: 0 };
   if (ctx.dryRun) return { message: `Would write ${picked.length} script(s) (dry run: Claude not called)`, titles: picked.map((r) => v(r.fields[CF.title])) };
-  const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const claude = createClaude({ tag: { agent: 'Sienna', job: 'scripts' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const samples = await voiceSamples(at);
   const done: string[] = [];
   for (const r of picked) {

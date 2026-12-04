@@ -280,7 +280,7 @@ export async function echoDrafter(c: Pick<QueueCtx, 'db' | 'cfg' | 'at'>): Promi
     if (!client) return { draft: '', reason: '', times: [], slots: [], link: '', skip: 'no client file for this workspace: Echo cannot draft it (give the text)' };
     const wsRec = wsRecordOf(f);
     const kind = o.followup ? 'followup' : 'reply';
-    const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(c.db, kind, null, u) });
+    const claude = createClaude({ tag: { agent: 'Echo', job: 'queued drafts' }, apiKey: cfg.anthropicApiKey, model: cfg.echoModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(c.db, kind, null, u) });
     const booking = await sean.bookingFor(cfg, o.settings, wsRec);
     const offer = await sean.bookingForDraft(c.db, booking, wsRec, row.id, undefined, o.settings.timePrefs);
     const block = [`# Client file: ${client.name}\n${client.text}`, settingsBlock(o.settings, kind)].filter(Boolean).join('\n\n');

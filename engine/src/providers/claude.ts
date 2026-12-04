@@ -11,16 +11,36 @@ export interface ClaudeOptions {
   apiKey?: string; model: string; baseURL?: string;
   /** Called after each structured() answer with the tokens it used. A failure here never breaks the answer. */
   onUsage?: (u: ClaudeUsage) => unknown;
+  /** Who made the call, for the AI spend report (hq/aiSpend.ts, Alex 2026-12-04). Untagged calls count as "other". */
+  tag?: { agent: string; job: string };
 }
+/** One call as the AI spend report records it: tokens only, never prompt or answer text. */
+export interface UsageRecord { agent: string; job: string; model: string; usage: ClaudeUsage; webSearches: number }
+export type UsageSink = (r: UsageRecord) => unknown;
+let usageSink: UsageSink | null = null;
+/** main.ts and cli.ts install the database recorder; tests leave it off. */
+export function setUsageSink(s: UsageSink | null): void { usageSink = s; }
 /** The usage block of a Claude answer, as whole token counts (0 when missing). Pure. */
 export function usageOf(u: any): ClaudeUsage {
   const k = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.round(x) : 0; };
   return { input: k(u?.input_tokens), output: k(u?.output_tokens), cacheRead: k(u?.cache_read_input_tokens), cacheWrite: k(u?.cache_creation_input_tokens) };
 }
 
+/** Server-side refusal fallback: Opus, Sonnet and Fable only (Haiku has none; sending it there is refused). Pure. */
+export function fallbackParams(model: string): { betas?: string[]; fallbacks?: 'default' } {
+  return /^claude-haiku/.test(model) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
+}
+
 export function createClaude(o: ClaudeOptions) {
   if (!o.apiKey) throw new PermanentError('no ANTHROPIC_API_KEY on the server');
   const client = new Anthropic({ apiKey: o.apiKey, ...(o.baseURL ? { baseURL: o.baseURL } : {}) });
+  /** Every answer's tokens go to the spend recorder (the model that actually served it). Never breaks the answer. */
+  const record = async (res: any) => {
+    if (!usageSink || !res) return;
+    try {
+      await usageSink({ agent: o.tag?.agent ?? 'other', job: o.tag?.job ?? 'other', model: String(res.model ?? o.model), usage: usageOf(res.usage), webSearches: Number(res.usage?.server_tool_use?.web_search_requests) || 0 });
+    } catch { /* recording never breaks an answer */ }
+  };
   return {
     /** stable: cached instruction blocks, in order (each ends a cache segment, max 3); varying: per-call system text; user: the task. */
     async structured<S extends z.ZodType>(schema: S, stable: string[], varying: string, user: string, effort: 'low' | 'medium' | 'high' = 'high'): Promise<z.infer<S>> {
@@ -33,8 +53,7 @@ export function createClaude(o: ClaudeOptions) {
         res = await client.beta.messages.parse({
           model: o.model,
           max_tokens: 16000,
-          betas: ['server-side-fallback-2026-07-01'],
-          fallbacks: 'default',
+          ...fallbackParams(o.model),
           output_config: { effort, format: betaZodOutputFormat(schema) },
           system,
           messages: [{ role: 'user', content: user }],
@@ -45,6 +64,7 @@ export function createClaude(o: ClaudeOptions) {
         throw e;
       }
       // The tokens are paid whatever the answer was, so they are recorded before any check below.
+      await record(res);
       if (o.onUsage) { try { await o.onUsage(usageOf((res as any).usage)); } catch { /* recording never breaks a draft */ } }
       if (res.stop_reason === 'refusal') throw new PermanentError(`Claude declined (${res.stop_details?.category ?? 'no category'})`);
       if (res.stop_reason === 'max_tokens') throw new RetryableError('Claude ran out of output room');
@@ -62,11 +82,12 @@ export function createClaude(o: ClaudeOptions) {
       for (let i = 0; i < 4; i++) {
         try {
           res = await client.beta.messages.create({
-            model: o.model, max_tokens: 16000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+            model: o.model, max_tokens: 16000, ...fallbackParams(o.model),
             output_config: { effort: 'medium' }, system,
             tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: maxSearches }],
             messages,
           } as any) as Anthropic.Beta.BetaMessage;
+          await record(res);
         } catch (e) {
           if (e instanceof Anthropic.RateLimitError || e instanceof Anthropic.InternalServerError || e instanceof Anthropic.APIConnectionError) throw new RetryableError(`Claude: ${(e as Error).message}`);
           if (e instanceof Anthropic.APIError) throw new PermanentError(`Claude refused the request: ${e.status} ${e.message}`.slice(0, 300));
@@ -89,16 +110,16 @@ export function createClaude(o: ClaudeOptions) {
         ...(varying ? [{ type: 'text' as const, text: varying }] : []),
       ];
       const params = {
-        model: o.model, max_tokens: maxTokens, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+        model: o.model, max_tokens: maxTokens, ...fallbackParams(o.model),
         output_config: { effort: 'low' }, system, messages, ...(tools.length ? { tools } : {}),
       };
       try {
-        if (!onText) return await client.beta.messages.create(params as any) as Anthropic.Beta.BetaMessage;
+        if (!onText) { const r = await client.beta.messages.create(params as any) as Anthropic.Beta.BetaMessage; await record(r); return r; }
         // Voice (2026-11-28): the same request, streamed, so the answer can be spoken while it is written.
         // Same price as the call above; the text arrives piece by piece and the whole message at the end.
         const stream = client.beta.messages.stream(params as any);
         stream.on('text', (delta) => { try { onText(delta); } catch { /* a listener problem never breaks the answer */ } });
-        return await stream.finalMessage() as Anthropic.Beta.BetaMessage;
+        const r = await stream.finalMessage() as Anthropic.Beta.BetaMessage; await record(r); return r;
       } catch (e) {
         if (e instanceof Anthropic.RateLimitError || e instanceof Anthropic.InternalServerError || e instanceof Anthropic.APIConnectionError) throw new RetryableError(`Claude: ${(e as Error).message}`);
         if (e instanceof Anthropic.APIError) throw new PermanentError(`Claude refused the request: ${e.status} ${e.message}`.slice(0, 300));

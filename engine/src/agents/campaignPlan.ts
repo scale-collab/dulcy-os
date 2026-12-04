@@ -479,7 +479,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
     ...(simReplies.length ? [`Similar clients' replies:\n${simReplies.join('\n\n')}`] : []),
   ].join('\n\n');
   if (ctx.dryRun) return { message: `Would plan ${wsName}'s next campaign (dry run: Claude not called). Recommended move: ${rec.move}${row.brief ? '. With your brief.' : ''}${row.plan_feedback ? ' Revising with your changes.' : ''}`, recommended: rec };
-  const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const claude = createClaude({ tag: { agent: 'Atlas', job: 'campaign plans' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const plan: PlanT = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: async (): Promise<PlanT> => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), [k('skills/atlas-campaign-operator/references/next-campaign-rules.md'), k('skills/atlas-campaign-operator/references/campaign-sop.md'), k('rules/RULES.md'), k('skills/atlas-campaign-operator/references/market-watch.md'),
@@ -559,7 +559,7 @@ async function planListOnly(ctx: Parameters<Stage>[0], at: AirtableClient, row: 
     `The client's offer (context for who buys; the brief wins):\n${offer || 'UNKNOWN'}`,
   ].join('\n\n');
   if (ctx.dryRun) return { message: `Would plan the list-only "${name}" for ${wsName} (up to ${cap.toLocaleString('en-US')} companies; dry run: Claude not called).` };
-  const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+  const claude = createClaude({ tag: { agent: 'Atlas', job: 'campaign plans' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const plan: PlanT = await ctx.paid({
     callKey: `atlas-plan:${row.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: async (): Promise<PlanT> => claude.structured(PlanAsk, [plannerSystem(cfg.knowledgeDir), readKnowledge(cfg.knowledgeDir, 'rules/RULES.md')], LIST_ONLY_NOTE, user, 'high'),
@@ -1430,7 +1430,7 @@ const TakeOut = z.object({ take: z.string().describe('1-3 sentences') });
 export async function writeTake(cfg: { anthropicApiKey?: string; claudeModel?: string; anthropicBaseUrl?: string; knowledgeDir: string }, p: PlanT, copy: CopyT | null, list?: ListFacts): Promise<string> {
   if (!cfg.anthropicApiKey) return '';
   try {
-    const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl } as any);
+    const claude = createClaude({ tag: { agent: 'Atlas', job: 'campaign plans' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl } as any);
     const r = await claude.structured(TakeOut, [`${TAKE_SYSTEM}\n\n${alexVoice(cfg.knowledgeDir)}`], '', takeInput(p, copy, list), 'low' as any);
     return takeText(String(r?.take ?? ''));
   } catch { return ''; }
@@ -1633,7 +1633,7 @@ export async function ensureThesis(db: Db, at: Pick<AirtableClient, 'list'>, cfg
   write?: (input: string) => Promise<Partial<ThesisFillT>>, redo = false): Promise<boolean> {
   if (!r.plan || (hasThesis(r.plan) && !redo)) return false;
   const run = write ?? (cfg.anthropicApiKey ? async (input: string) => {
-    const claude = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl } as any);
+    const claude = createClaude({ tag: { agent: 'Atlas', job: 'campaign plans' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl } as any);
     return claude.structured(ThesisFill, [plannerSystem(cfg.knowledgeDir ?? '.')], '', input, 'high' as any) as Promise<Partial<ThesisFillT>>;
   } : null);
   if (!run) return false;

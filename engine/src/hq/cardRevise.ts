@@ -170,7 +170,7 @@ export function defaultAsk(cfg: Config): ReviseAsk | null {
   if (!cfg.anthropicApiKey) return null;
   return async (schema, system, user) => {
     const { createClaude } = await import('../providers/claude.js');
-    const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+    const c = createClaude({ tag: { agent: 'HQ', job: 'card rewrites' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
     return c.structured(schema, [system], `Today: ${new Date().toISOString().slice(0, 10)}.`, user, 'low');
   };
 }
