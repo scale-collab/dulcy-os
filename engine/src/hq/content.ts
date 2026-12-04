@@ -333,6 +333,10 @@ const BUTTON = (button: string, wf: string) => ({ how: 'button' as How, automati
  * which HQ does not read: a posted video (proof of posting) counts as done. Pure.
  */
 export function nextStep(v: Video, clips: Clip[]): NextStep | null {
+  // Alex 2026-12-04: a final clip Sienna passed is still his to approve, even on a finished video
+  // ("why does it still say nothing is left to do").
+  const waitingClips = clips.filter((c) => c.parentId === v.id && c.status === 'Needs Review' && siennaPassed(c)).length;
+  if (waitingClips && !needsApproval(v)) return { title: `Approve the final clip${waitingClips === 1 ? '' : 's'} (${waitingClips} waiting)`, who: 'Alex', how: 'hq', automation: 'HQ: the video\'s Final review, Watch then Approve or Request changes (never schedules or posts)', detail: '' };
   if (contentComplete(v)) return null;
   if (needsApproval(v)) return { title: 'Review this idea', who: 'Alex', how: 'hq', automation: 'HQ Approve / Reject (writes Idea Decision); no script is written until Alex presses Generate script (or Skip script) on the video', detail: '' };
   // HQ's two additions to the Content Center order: a row marked Scheduled needs its proof of posting
@@ -595,8 +599,10 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
     x.posted ? `Posted ${slash(x.posted)}.` : 'Posted (no date saved).', yt ? [{ kind: 'link', label: 'Watch on YouTube', url: yt }] : []);
 
   // 10. Short clips ("Create short clips" / "Check clip status" → Content Automation Action "Submit to OpusClip" / "Refresh Opus Clips").
-  add('clips', 'Short clips', clipCount > 0, 'hq',
-    shortBlocked ? 'The short-clips job needs a check (it may belong to another final video). Don\'t submit another; Riley checks it.'
+  const clipsWaiting = clips.filter((c) => c.parentId === v.id && c.status === 'Needs Review' && siennaPassed(c)).length;
+  add('clips', 'Short clips', clipCount > 0 && !clipsWaiting, 'hq',
+    clipsWaiting ? `${clipsWaiting} final clip${clipsWaiting === 1 ? '' : 's'} waiting for you: watch it in Final review below, then Approve or Request changes.`
+      : shortBlocked ? 'The short-clips job needs a check (it may belong to another final video). Don\'t submit another; Riley checks it.'
       : !v.finalAssetId ? 'Press "Sync Frame.io" so it registers the finished video, then "Create short clips".'
         : !shortSubmitted ? `Press "Create short clips" (OpusClip; uses credits). Sienna checks each clip before it comes to you.${busy}`
           : `OpusClip is making them. "Check clip status" brings them in.${busy}`,
