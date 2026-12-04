@@ -90,7 +90,7 @@ export function coleReviewer(db: Db, cfg: Config, deps: ReviewerDeps = {}): Call
   let used = 0;
   const transcript = deps.transcript ?? fathomTranscript(cfg);
   const icp = deps.icp ?? ((c: ReviewInput['client']) => (c.wsId !== null ? icpFromClientFile(clientFileFor(cfg.knowledgeDir, c.wsId)?.text ?? '') : ''));
-  const judge = deps.judge ?? (cfg.anthropicApiKey ? (system: string[], user: string) => createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl }).structured(Answer, system, '', user, 'high') : null);
+  const judge = deps.judge ?? (cfg.anthropicApiKey ? (system: string[], user: string) => createClaude({ tag: { agent: 'Cole', job: 'unqualified-call reviews' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl }).structured(Answer, system, '', user, 'high') : null);
   return {
     async review(x) {
       const kept = (await db.query(`SELECT verdict, reason, quote FROM ppc_call_reviews WHERE email_rec=$1 AND link=$2`, [x.call.emailRec, x.link])).rows[0];

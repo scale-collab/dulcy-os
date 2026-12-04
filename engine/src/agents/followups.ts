@@ -112,7 +112,7 @@ export const seanFollowupStage: Stage = async (ctx) => {
 
   const dir = cfg.knowledgeDir;
   const shared = sharedKnowledge(dir);
-  const claude = ctx.dryRun ? null : createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.echoModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(ctx.db, redo ? 'redo' : 'followup', ctx.job.id, u) });
+  const claude = ctx.dryRun ? null : createClaude({ tag: { agent: 'Echo', job: 'follow-ups' }, apiKey: cfg.anthropicApiKey, model: cfg.echoModel, baseURL: cfg.anthropicBaseUrl, onUsage: (u) => recordEchoUsage(ctx.db, redo ? 'redo' : 'followup', ctx.job.id, u) });
   const perClient = new Map<string, { block: string; booking: Booking; plan: FollowupPlan; settings: ClientSettings }>();
   const counts = { reply: 0, skip: 0, ask_alex: 0, answered: 0, complete: 0, noClientFile: 0, clientOff: 0 };
 

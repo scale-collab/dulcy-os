@@ -1951,3 +1951,19 @@ CREATE TABLE IF NOT EXISTS lead_requirement_notes (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (list_id, key)
 );
+
+-- AI spend (Alex 2026-12-04): one row per Claude API call the engine makes (hq/aiSpend.ts). Tokens only,
+-- never prompt or answer text. Ledger's weekly money report sums it by agent, job and model.
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id                  BIGSERIAL PRIMARY KEY,
+  at                  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  agent               TEXT NOT NULL,
+  job                 TEXT NOT NULL,
+  model               TEXT NOT NULL,
+  input_tokens        INTEGER NOT NULL DEFAULT 0,
+  output_tokens       INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens  INTEGER NOT NULL DEFAULT 0,
+  web_searches        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ai_usage_at ON ai_usage (at);

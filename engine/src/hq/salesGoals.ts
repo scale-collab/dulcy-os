@@ -263,7 +263,7 @@ export function defaultTakeModel(cfg: Pick<Config, 'anthropicApiKey' | 'lightMod
   if (!cfg.anthropicApiKey) return null;
   return async (input, rule) => {
     const { createClaude } = await import('../providers/claude.js');
-    const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
+    const c = createClaude({ tag: { agent: 'Cole', job: 'sales goals take' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
     const r = await c.structured(z.object({ take: z.string().describe('1-2 short plain sentences') }), [[
       "You are Cole, Dulcy's Head of Sales. Give Alex your take on this month's sales so far in 1-2 short plain sentences (under 40 words): ahead of goal → say so and suggest raising next month's goal; on track → say so; behind → say it is below goal and name the most likely reason from the numbers (show rate, close rate, calls booked). Use only the numbers given. Never invent numbers, deals, prices or reasons. No hype, no emojis.",
       NO_FLUFF,

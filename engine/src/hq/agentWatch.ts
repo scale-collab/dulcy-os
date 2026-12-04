@@ -73,7 +73,7 @@ export function defaultInboundDraft(cfg: Config): InboundDraft | null {
   if (!cfg.anthropicApiKey) return null;
   return async (x) => {
     const { createClaude } = await import('../providers/claude.js');
-    const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
+    const c = createClaude({ tag: { agent: 'Cole', job: 'Close reply drafts' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
     const r = await c.structured(DraftOut, [coleDraftSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })} (New York).`,
       `Lead: ${x.lead}\nContact: ${x.contact || 'unknown'}\nDeal: ${x.deal || 'open'}\nThey ${x.type}:\n${x.said || '(no text)'}`, 'low');
     return String(r.draft ?? '').trim().slice(0, 1200);

@@ -415,7 +415,7 @@ export const reconcileStage: Stage = async (ctx) => {
   const live = !ctx.dryRun;
   // The untracked-reply filter: the n8n untracked intake's classifier, one call per reply (a receipt each; a reply
   // already judged is never sent again: inbox_reconcile_items). Only live runs call it.
-  const claude = live && cfg.anthropicApiKey ? createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.echoModel, baseURL: cfg.anthropicBaseUrl }) : null;
+  const claude = live && cfg.anthropicApiKey ? createClaude({ tag: { agent: 'Echo', job: 'lost replies' }, apiKey: cfg.anthropicApiKey, model: cfg.echoModel, baseURL: cfg.anthropicBaseUrl }) : null;
   const classify = claude ? (x: any, teamId: number) => ctx.paid({
     callKey: `untracked:${teamId}:${num(x?.id)}`, provider: 'anthropic', units: 1,
     run: async () => (await claude.structured(UntrackedSchema, [UNTRACKED_FILTER_PROMPT], '', untrackedInput(str(x?.subject ?? x?.email_subject), replyText(x)), 'low')).category,

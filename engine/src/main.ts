@@ -14,10 +14,14 @@ import { startDeployWatch } from './hq/deployNeeded.js';
 import { startTaskWaits } from './hq/taskWaits.js';
 import { startCardRevisions } from './hq/cardRevise.js';
 import { createAirtableClient } from './providers/airtable.js';
+import { setUsageSink } from './providers/claude.js';
+import { aiUsageSink } from './hq/aiSpend.js';
 
 const cfg = loadConfig();
 const db = createPool(cfg.databaseUrl);
 await migrate(db);
+// AI spend (Alex 2026-12-04): every Claude call's tokens, for Ledger's weekly report.
+setUsageSink(aiUsageSink(db));
 // Webhook secrets from the hook_secrets table (hooks connect / hooks secret) join the .env ones before anything starts.
 await refreshHookSecrets(db, cfg).catch((e) => console.error(JSON.stringify({ level: 'error', message: 'hook secrets not loaded', err: String(e) })));
 
