@@ -45,3 +45,13 @@ test('a cut quote is finished from spintax sent copy, and raw spintax in a quote
   const c = completeCutQuotes('Proof: "For the Castore campaign, we combined content from just three creators}, {and the campaign drove hundreds of sales|and that campaign drove hundreds of sales}." (Nov copy)', sent);
   assert.ok(c.text.includes('"For the Castore campaign, we combined content from just three creators, and the campaign drove hundreds of sales."'), c.text);
 });
+
+test('stale "cut off" notes are dropped once the proof is the full line', async () => {
+  const { hasFullQuote, dropCutNotes } = await import('../src/agents/planFacts.js');
+  assert.equal(hasFullQuote('"For eufy, creators showed its robot vacuum at home, and the campaign generated millions of views." (past sent copy)'), true);
+  assert.equal(hasFullQuote('"For eufy, creators showed its robot vacuum at home, and the campaign generated mil…"'), false);
+  const q = "Which consumer tech brands has Scroll Stop really worked with? The only one I found is eufy, and its result line is cut off ('generated mil…'). No website is on file.";
+  assert.equal(dropCutNotes(q), 'Which consumer tech brands has Scroll Stop really worked with? No website is on file.');
+  assert.equal(dropCutNotes('Proof is thin: Castore\'s result line is cut-off. MyProtein isn\'t validated.'), "MyProtein isn't validated.");
+  assert.equal(dropCutNotes('Nothing to drop here.'), 'Nothing to drop here.');
+});
