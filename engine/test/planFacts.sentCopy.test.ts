@@ -35,3 +35,13 @@ test('sent copy skips drafts and duplicate Direct/Generic copy, newest first', a
   assert.equal((out.match(/^## /gm) ?? []).length, 1);
   assert.ok(out.startsWith('## A - Generic'));
 });
+
+test('a cut quote is finished from spintax sent copy, and raw spintax in a quote is rendered (Alex 2026-12-04)', async () => {
+  const { completeCutQuotes } = await import('../src/agents/planFacts.js');
+  const sent = '{Hi|Hello|Hey} {FIRST\\_NAME},\nFor eufy, creators showed its robot vacuum {as part of their everyday routine at home|as part of their daily routine at home|woven into their everyday routine at home}, and the campaign generated millions of views.\nCould you see it?';
+  const r = completeCutQuotes('Proof: "For eufy, creators showed its robot vacuum as part of their daily routine at home, and the campaign generated mil…" (cut off)', sent);
+  assert.equal(r.completed, 1);
+  assert.ok(r.text.includes('"For eufy, creators showed its robot vacuum as part of their daily routine at home, and the campaign generated millions of views."'), r.text);
+  const c = completeCutQuotes('Proof: "For the Castore campaign, we combined content from just three creators}, {and the campaign drove hundreds of sales|and that campaign drove hundreds of sales}." (Nov copy)', sent);
+  assert.ok(c.text.includes('"For the Castore campaign, we combined content from just three creators, and the campaign drove hundreds of sales."'), c.text);
+});
