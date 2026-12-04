@@ -11,7 +11,8 @@ import { upsertUser } from '../src/hq/auth.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
 import { _resetLookupSchema } from '../src/hq/chatLookup.js';
 import { aggregate, airtableQuery, whereFormula } from '../src/hq/chatQuery.js';
-import { RUN_CHANGE_ACTION, changeCardFields, checkSteps, followsApproval, runChangeStage, stepLine, type ReadyStep } from '../src/agents/runChange.js';
+import { RUN_CHANGE_ACTION, SYSTEM_ISSUES_TABLE, changeCardFields, checkSteps, followsApproval, issueIdsFromSteps, runChangeStage, stepLine, type ReadyStep } from '../src/agents/runChange.js';
+import { ISSUES, IF, approveIssuesFromCard } from '../src/agents/riley.js';
 import { holdReason } from '../src/hq/autoApprove.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { STAGES } from '../src/stages/index.js';
@@ -167,4 +168,27 @@ test('Google Chat: a googlechat step reads the space by client name and posts as
   assert.deepEqual(posts, [{ u: 'https://chat.googleapis.com/v1/spaces/AAA/messages', body: { text: 'Starts Monday.' } }]);
   _setGmailFetch(undefined); _setGoogleChatFetch(undefined);
   await db.query(`DELETE FROM hq_gmail`);
+});
+
+test('a ✅ card that makes a System Issue approves it and starts Riley (CI (8), Alex 2026-12-04)', async () => {
+  assert.equal(SYSTEM_ISSUES_TABLE, ISSUES);
+  const steps: ReadyStep[] = [
+    { system: 'airtable', op: 'create', table: 'System Issues', tableId: ISSUES, fields: {}, names: {} },
+    { system: 'airtable', op: 'update', table: 'Domains', tableId: 'tblJHdcoT1x3vh3DN', record_id: 'recDOM0000000000A', fields: {}, names: {} },
+    { system: 'airtable', op: 'update', table: 'System Issues', tableId: ISSUES, record_id: 'recISSUE00000000B', fields: {}, names: {} },
+    { system: 'engine', job: 'leadlist.verify', input: {} },
+  ];
+  assert.deepEqual(issueIdsFromSteps(steps, ['recISSUE00000000A', 'recDOM0000000000A', 'recISSUE00000000B', undefined]), ['recISSUE00000000A', 'recISSUE00000000B']);
+  // New and Waiting for Alex are approved (Code PR → Approved); an issue already Fixed is left alone.
+  const rows: Record<string, Record<string, unknown>> = {
+    recISSUE00000000A: { [IF.title]: 'CI (8) cleanup', [IF.status]: 'New', [IF.fixType]: 'Code PR' },
+    recISSUE00000000B: { [IF.title]: 'Other', [IF.status]: 'Waiting for Alex', [IF.fixType]: 'Code PR' },
+    recISSUE00000000C: { [IF.title]: 'Old', [IF.status]: 'Fixed', [IF.fixType]: 'Code PR' },
+  };
+  const updates: [string, Record<string, unknown>][] = [];
+  const at = { get: async (_t: string, id: string) => (rows[id] ? { id, createdTime: '', fields: rows[id] } : null), update: async (_t: string, id: string, f: Record<string, unknown>) => { updates.push([id, f]); } };
+  const ctx: any = { cfg: {}, db: null, dryRun: false, job: { record_id: 'recDEC0000000000A' }, step: async (_k: string, fn: () => Promise<unknown>) => fn() };
+  const done = await approveIssuesFromCard(ctx, ['recISSUE00000000A', 'recISSUE00000000B', 'recISSUE00000000C'], at as any);
+  assert.equal(done.length, 2);
+  assert.deepEqual(updates, [['recISSUE00000000A', { [IF.status]: 'Approved' }], ['recISSUE00000000B', { [IF.status]: 'Approved' }]]);
 });
