@@ -104,31 +104,32 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
               {d.list && (
                 <Card>
                   <SectionHeader title="Your lead list" icon="list" />
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <div className="min-w-0 flex-1">
-                      {d.list.name && <div className="break-words text-[15px] font-semibold text-fg">{d.list.name}</div>}
-                      <div className="mt-0.5 text-sm text-muted">{d.list.leads ? `${num(d.list.leads)} leads, each with a verified email` : 'Lead count coming soon'}</div>
-                    </div>
-                    {d.list.link
-                      ? <a href={d.list.link} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-sm font-semibold text-ink-fg shadow-card hover:bg-ink-hover"><Icon name="external" size={16} />Open the Google Sheet</a>
-                      : <span className="text-sm text-muted">The sheet link is being added.</span>}
-                  </div>
-                  {d.list.link && <p className="mt-3 text-sm text-muted">Look through every company and contact in the sheet. To get a CSV: File → Download → Comma-separated values.</p>}
-                  {d.list.icp && (
-                    <div className="mt-5">
-                      <Label>Ideal customer (ICP)</Label>
-                      <p className="mt-1 whitespace-pre-wrap text-[15px] leading-6 text-fg-2">{d.list.icp}</p>
-                    </div>
-                  )}
-                  {d.list.filters.length > 0 && (
-                    <div className="mt-5">
-                      <Label>Filters we used</Label>
-                      <dl className="mt-2 grid gap-3 sm:grid-cols-2">{d.list.filters.map((t) => <div key={t.what}><dt className="text-xs text-muted">{t.what}</dt><dd className="mt-0.5 text-[15px] text-fg-2">{t.value}</dd></div>)}</dl>
-                    </div>
-                  )}
+                  {/* The old Softr review's rows (Alex 2026-12-04). "-" = not set. */}
+                  <dl className="divide-y divide-line">
+                    {([
+                      ['Lead List Name', d.list.name],
+                      ['Number of leads', d.list.leads ? num(d.list.leads) : ''],
+                      ['Lead List', d.list.link],
+                      ['Target Industries', d.list.industries],
+                      ['Geographic Targeting', d.list.geo],
+                      ['Company Size', d.list.size],
+                      ['Target Titles', d.list.titles],
+                    ] as const).map(([k, v]) => (
+                      <div key={k} className="grid gap-1 py-3 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4">
+                        <dt className="text-sm text-muted">{k}</dt>
+                        <dd className="min-w-0 break-words text-[15px] text-fg-2">
+                          {k === 'Lead List' && v
+                            ? <a href={v} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 font-semibold text-accent-ink hover:underline"><Icon name="external" size={15} />Open the Google Sheet</a>
+                            : v || '-'}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {d.list.link && <p className="mt-2 text-sm text-muted">To download a CSV: open the sheet, then File → Download → Comma-separated values.</p>}
+                  {d.list.icp && <div className="mt-4"><Label>Ideal customer</Label><p className="mt-1 text-[15px] leading-6 text-fg-2">{d.list.icp}</p></div>}
                 </Card>
               )}
-              {d.targeting.length > 0 && (
+              {!d.list && d.targeting.length > 0 && (
                 <Card>
                   <SectionHeader title="Who we are reaching" icon="users" />
                   <dl className="grid gap-3 sm:grid-cols-2">{d.targeting.map((t) => <div key={t.what}><dt><Label>{t.what}</Label></dt><dd className="mt-1 text-[15px] text-fg-2">{t.value}</dd></div>)}</dl>

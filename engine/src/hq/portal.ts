@@ -1134,17 +1134,28 @@ export async function campaignList(at: Pick<HqAirtable, 'get'>, d: Record<string
     name: ll ? val(ll[LLF.name]) : '',
     leads: Number.isFinite(leads) && leads > 0 ? leads : null,
     link: /^https:\/\/docs\.google\.com\//.test(link) ? link : '',
-    // "…clinics. Exclude: - a - b" → the sentence, then "Left out:" with one bullet per line.
-    icp: ll ? txt(ll[LLF.icp]).replace(/\s*Exclude:\s*/i, '\n\nLeft out:\n').replace(/(^|\s)-\s+/g, '\n• ').replace(/\n{3,}/g, '\n\n').trim() : '',
-    filters: ll ? listFilters(ll) : [],
+    // The ICP sentence only: no "Exclude / left out" part (Alex 2026-12-04: "I don't need the what we left out").
+    icp: ll ? txt(ll[LLF.icp]).split(/\s*Exclude:/i)[0].trim() : '',
+    ...listRows(ll, txt(d[CX2.titles])),
   };
 }
 
-/** The basic filters a client sees: industries (and the ones left out), then the set audience rows. Pure. */
-export function listFilters(ll: Record<string, unknown>): { what: string; value: string }[] {
-  const ind = industriesOf(txt(ll[LLF.companyJson]));
-  const rows = audienceRows(ll).filter((r) => r.set && !(r.key === 'industries' && ind.included)).map((r) => ({ what: r.label.replace(/^Target /, ''), value: r.value.replace(/^US$/, 'United States') }));
-  return [...(ind.included ? [{ what: 'Industries', value: ind.included }] : []), ...(ind.excluded ? [{ what: 'Industries left out', value: ind.excluded }] : []), ...rows];
+/** "Keep: - owner - CEO … Cut: - nurses …" → "owner, CEO, …" (the Keep part only); other text as it is. Pure. */
+export function keepTitles(raw: string): string {
+  const s = String(raw ?? '').trim();
+  const m = /Keep:\s*([\s\S]*?)(?:\n\s*Cut:|$)/i.exec(s);
+  const body = m ? m[1] : s;
+  const items = body.split(/\n|(?:^|\s)-\s+/).map((x) => x.replace(/^[-•\s]+/, '').replace(/\s*\([^)]*\)/g, '').trim()).filter((x) => x && !/^direct emails only\.?$/i.test(x));
+  return items.length > 1 ? items.join(', ') : (items[0] ?? '');
+}
+
+/** The old Softr review's rows (Alex 2026-12-04): Target Industries, Geographic Targeting, Company Size, Target Titles. '' = not set. Pure. */
+export function listRows(ll: Record<string, unknown> | null, campaignTitles = ''): { industries: string; geo: string; size: string; titles: string } {
+  const rows = ll ? audienceRows(ll) : [];
+  const get = (k: string) => { const r = rows.find((x) => x.key === k); return r?.set ? r.value : ''; };
+  const ind = ll ? industriesOf(txt(ll[LLF.companyJson])).included : '';
+  const geo = [get('companyGeo'), get('contactGeo')].filter(Boolean).join(' · ').replace(/\bUS\b/g, 'United States').replace(/\bGB\b/g, 'United Kingdom');
+  return { industries: ind || get('industries'), geo, size: [get('size'), get('revenue')].filter(Boolean).join(' · '), titles: keepTitles(get('titles') || campaignTitles) };
 }
 
 /** One campaign: the plan (thesis, targeting), the emails for review, the numbers, the client's last answer. */
