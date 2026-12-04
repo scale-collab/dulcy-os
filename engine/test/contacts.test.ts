@@ -278,8 +278,32 @@ test('SOP ladder (Alex 2026-11-28): each rung\'s contacts run searches only the 
   assert.equal(runApi.starts, 2, 'one paid run per rung');
   const all = sent.flat();
   assert.equal(all.length, new Set(all).size, 'no company in two runs');
-  // Rung 3 with nothing new: no run, nothing paid.
+  // Rung 3 with nothing new: the second search (max coverage) runs ONCE on the companies under the target.
   j = await run({ personaDna: PERSONA, contactsRun: true });
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  assert.equal(runApi.starts, 3); assert.equal(runApi.lastBody.relevance, 'max_coverage');
+  assert.match(j.job.result.message, /Second search \(max coverage\) on 5 companies/);
+  // Rung 4: nothing new and every company had its second search: no run, nothing paid.
+  j = await run({ personaDna: PERSONA, contactsRun: true });
+  assert.equal(runApi.starts, 3); assert.match(j.job.result.message, /already been searched/);
+});
+
+test('second contact search (Alex 2026-12-04): only companies under the people-per-company target, max coverage, once; new people are added without duplicates', { skip }, async () => {
+  let j = await run({ contactFilters: { results_by_company: 1 }, personaDna: PERSONA, contactsRun: true });
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  assert.equal(runApi.starts, 1); assert.equal(runApi.lastBody.relevance, 'balanced');
+  const before = (await db.query(`SELECT COUNT(*)::int AS n FROM lead_contacts WHERE list_id=$1`, [REC])).rows[0].n;
+  // Target 2 per company: the companies with fewer than 2 usable contacts get the second search.
+  j = await run({ contactFilters: { results_by_company: 2 }, personaDna: PERSONA, contactsRun: true });
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  assert.equal(runApi.starts, 2); assert.equal(runApi.lastBody.relevance, 'max_coverage');
+  assert.ok(runApi.lastBody.companies.domains.length >= 1);
+  const after = (await db.query(`SELECT COUNT(*)::int AS n FROM lead_contacts WHERE list_id=$1`, [REC])).rows[0].n;
+  assert.ok(after > before, 'the second search added people');
+  const dup = (await db.query(`SELECT email FROM lead_contacts WHERE list_id=$1 GROUP BY email HAVING COUNT(*) > 1`, [REC])).rowCount;
+  assert.equal(dup, 0);
+  // Pressed again: never a third search of the same companies.
+  j = await run({ contactFilters: { results_by_company: 2 }, personaDna: PERSONA, contactsRun: true });
   assert.equal(runApi.starts, 2); assert.match(j.job.result.message, /already been searched/);
 });
 

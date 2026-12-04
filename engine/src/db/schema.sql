@@ -151,6 +151,8 @@ CREATE TABLE IF NOT EXISTS lead_contact_domains (
 );
 -- When ContraGen last looked at a company (NULL = never): a company gets one ContraGen pass.
 ALTER TABLE lead_contact_domains ADD COLUMN IF NOT EXISTS contragen_at TIMESTAMPTZ;
+-- When the second contact search (max coverage) looked at a company (NULL = never): once per company.
+ALTER TABLE lead_contact_domains ADD COLUMN IF NOT EXISTS second_pass_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS lead_contact_profiles (
   list_id      TEXT PRIMARY KEY,
   profile      JSONB NOT NULL,
