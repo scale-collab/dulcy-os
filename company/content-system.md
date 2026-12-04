@@ -10,6 +10,8 @@ Owner: **Sienna**. Goal: fluid from idea to posted, with Alex approving ideas an
 ## Sources (Lucid "Content Systems That Don't Drain You")
 Ideas come from all of these (Reddit is one source, not the only one):
 Reddit · Agency Ignition · social media comments · client/prospect questions · new updates (platform and tool changes) · online forums.
+- **2026-12-04 (Alex):** model ideas on the cold email creators his audience watches (roster: `research/creator-watch/roster.md`), plus real Reddit threads, comments, sales-call and client questions. Vendor blogs and articles never count as demand. Every idea arrives ready to record with real Dulcy examples (no "[ALEX: add example]"), like "Turn Yes, Send It Into Booked Calls".
+- **Channels:** Alex Woung = everything about cold email. Alex Woung Raw = agency owner and founder topics (niches, offers, upsells, sales calls, clients, systems, workdays, mindset); may touch cold email but is not about it.
 
 ## One long-form video feeds everything
 YouTube long form → YouTube Shorts · Instagram Reels / Story sequence · X giveaway/value post · LinkedIn giveaway/value post · Reddit post · website content (video, resources, blogs, newsletter).

@@ -2,8 +2,8 @@
 // escaped text. The only write is the idea decision (POST /content/ideas/<rec>), the same fields the
 // Content Center's "Approve & schedule" / "Reject idea" write.
 import { useState, type ReactNode } from 'react';
-import { api, type ContentNote } from '../../api';
-import { Button, cx, ErrorBox, Icon } from '../../ui';
+import { api, type ContentIdea, type ContentNote } from '../../api';
+import { Button, cx, ErrorBox, ExtLink, Icon } from '../../ui';
 
 /** "2026-11-27" → "11/27": dates use slashes, no weekday (RULES 2026-11-27 and round 4); the year only when it is not this year. */
 export const day = (ymd: string) => {
@@ -141,3 +141,31 @@ export function GammaBlock({ gamma, gammaUrl, scriptReady }: { gamma: string; ga
   );
 }
 
+
+const SOURCE_LABEL: Record<string, string> = { 'dulcy:prospect-reply': 'Dulcy prospect replies', 'dulcy:sales-call': 'Dulcy sales calls' };
+const sourceName = (url: string) => SOURCE_LABEL[url] ?? (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } })();
+
+/** An idea's hook, angle, why, the real Dulcy examples it shows, and every source with its signal (Alex 2026-12-04). */
+export function IdeaWhy({ idea }: { idea: Pick<ContentIdea, 'hook' | 'angle' | 'why' | 'examples' | 'sources'> }) {
+  const examples = idea.examples ?? [], sources = idea.sources ?? [];
+  if (!idea.hook && !idea.angle && !idea.why && !examples.length && !sources.length) return null;
+  return (
+    <dl className="mt-3 space-y-1.5 text-sm leading-snug">
+      {idea.hook && <div><dt className="inline font-medium text-fg">Hook: </dt><dd className="inline text-fg-2">{idea.hook}</dd></div>}
+      {idea.angle && <div><dt className="inline font-medium text-fg">Angle: </dt><dd className="inline text-fg-2">{idea.angle}</dd></div>}
+      {idea.why && <div><dt className="inline font-medium text-fg">Why now: </dt><dd className="inline text-fg-2">{idea.why}</dd></div>}
+      {examples.length > 0 && (
+        <div><dt className="font-medium text-fg">Real examples ({examples.length})</dt>
+          <dd><ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-fg-2">{examples.map((e, i) => <li key={i} className="break-words">{e}</li>)}</ul></dd></div>
+      )}
+      {sources.length > 0 && (
+        <div><dt className="font-medium text-fg">Sources ({sources.length})</dt>
+          <dd><ul className="mt-0.5 space-y-1">{sources.map((x, i) => (
+            <li key={i} className="break-words text-fg-2">
+              {/^https?:\/\//.test(x.url) ? <ExtLink href={x.url} className="max-sm:inline-flex max-sm:min-h-10 max-sm:items-center">{sourceName(x.url)}</ExtLink> : <span className="font-medium text-fg">{sourceName(x.url)}</span>}
+              {x.signal && <span className="text-muted"> · {x.signal}</span>}
+            </li>))}</ul></dd></div>
+      )}
+    </dl>
+  );
+}

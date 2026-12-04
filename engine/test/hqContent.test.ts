@@ -528,3 +528,26 @@ test('content: a finished video with a final clip Sienna passed still shows "App
   const cs = steps.find((x) => x.key === 'clips')!;
   assert.deepEqual([cs.title, cs.state === 'done', cs.buttons.length], ['Approve the final clip', false, 0], 'no Check clip status button while a clip waits');
 });
+
+test('Idea sources (2026-12-04): HQ shows every source with its signal and the real examples, not just the first link', async () => {
+  const { ideaReasonParts } = await import('../src/hq/content.js');
+  const p = ideaReasonParts('People ask this.\n\nReal Dulcy examples:\n- "yes send it"\n- "how much?"\n\nEvidence:\n- https://www.youtube.com/watch?v=abc: 40k views, 2 days\n- dulcy:prospect-reply: asked 3 times');
+  assert.equal(p.why, 'People ask this.');
+  assert.deepEqual(p.examples, ['"yes send it"', '"how much?"']);
+  assert.deepEqual(p.sources, [{ url: 'https://www.youtube.com/watch?v=abc', signal: '40k views, 2 days' }, { url: 'dulcy:prospect-reply', signal: 'asked 3 times' }]);
+  const old = ideaReasonParts('Old why.\n\nEvidence:\n- https://manypi.com/x: blog');
+  assert.equal(old.why, 'Old why.');
+  assert.deepEqual(old.examples, []);
+  assert.equal(old.sources.length, 1);
+});
+
+test('HQ loads recent and open content only (2026-12-04); every row only with "Show older"', async () => {
+  const { contentRowsFormula } = await import('../src/hq/content.js');
+  const f = contentRowsFormula();
+  assert.match(f, /NOT\(OR\(\{Idea Decision\}='Archived',\{Idea Decision\}='Rejected'\)\)/);
+  assert.match(f, /IS_AFTER\(CREATED_TIME\(\),DATEADD\(NOW\(\),-61,'days'\)\)/);
+  assert.match(f, /\{Content Channel\}!=''/);
+  assert.match(f, /\{YouTube URL\}!=''/);
+  assert.doesNotMatch(f, /LAST_MODIFIED_TIME/);
+  assert.equal(contentRowsFormula(true), 'TRUE()');
+});
