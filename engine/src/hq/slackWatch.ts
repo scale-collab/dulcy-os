@@ -103,7 +103,7 @@ export function defaultSlackBrain(cfg: Config): SlackBrain | null {
   return {
     async judge(x) {
       const { createClaude } = await import('../providers/claude.js');
-      const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.watchModel || cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
+      const c = createClaude({ apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
       const r = await c.structured(JudgeSchema, [slackJudgeSystem(cfg.knowledgeDir)], `Now: ${new Date().toLocaleString('en-US', { timeZone: cfg.alexTimeZone })} (${cfg.alexTimeZone}).`,
         `Client: ${x.client}\n\nFACTS (the only facts you may use):\n${x.facts || '(none)'}\n\nCLIENT FILE:\n${x.clientFile || '(none)'}\n\nRECENT MESSAGES (oldest first):\n${x.context || '(none)'}\n\nTHE NEW MESSAGE from ${x.who}:\n${x.text}`, 'low');
       return { category: r.category, said: r.said.slice(0, 3), needs: r.needs, reply: r.reply.trim().slice(0, 3000), confident: !!r.confident, unknown: r.unknown.slice(0, 5) };

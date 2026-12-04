@@ -171,7 +171,7 @@ export async function draftFreeEmail(ctx: Ctx, at: Pick<AirtableClient, 'get' | 
   const round = Number(r.prospect_email?.round ?? 0) + 1;
   let words = r.prospect_email?.words ?? defaultWords(to);
   if (notes && notesAskRewrite(notes)) {
-    const claude = createClaude({ apiKey: ctx.cfg.anthropicApiKey, model: ctx.cfg.claudeModel, baseURL: ctx.cfg.anthropicBaseUrl });
+    const claude = createClaude({ apiKey: ctx.cfg.anthropicApiKey, model: ctx.cfg.lightModel, baseURL: ctx.cfg.anthropicBaseUrl });
     const prev: EmailWords = { ...words, subject: r.prospect_email?.subject ?? words.subject };
     words = await ctx.paid({
       callKey: `free-email:${r.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',

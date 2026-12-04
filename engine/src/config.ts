@@ -107,7 +107,12 @@ export interface Config {
   decisionsPollMs: number;
   /** Claude (agents' drafting). */
   anthropicApiKey?: string;
+  /** The heavy model (CLAUDE_MODEL, default Opus 5.5): campaign plans, Scribe copy, call reviews (Alex 2026-12-04). */
   claudeModel: string;
+  /** The everyday model (LIGHT_MODEL, default Sonnet 5.5): HQ chat, card rewrites, sales goals, Sienna, Slack, reply drafts in watches. */
+  lightModel: string;
+  /** Echo's prospect replies and follow-ups (ECHO_MODEL, default = LIGHT_MODEL). */
+  echoModel: string;
   anthropicBaseUrl?: string;
   /**
    * Claude prices in US dollars per million tokens (Alex 2026-11-29: Echo's cost per reply in the pricing calculator).
@@ -233,7 +238,7 @@ export interface Config {
   atlasSlackPollMin: number;
   /** Slack user IDs of the Dulcy team (SLACK_DULCY_USERS, comma list; SLACK_APPROVERS always count): their messages are not "a client wrote". */
   slackDulcyUsers: string[];
-  /** The model the watches use to sort mail / messages and draft (WATCH_MODEL; empty = CLAUDE_MODEL). A cheaper model is fine. */
+  /** The model that sorts incoming mail (WATCH_MODEL, default Haiku 5.5; Alex 2026-12-04, API budget). */
   watchModel: string;
   /** Alex's time zone for meeting times in watch messages (ALEX_TIME_ZONE, default America/New_York). */
   alexTimeZone: string;
@@ -658,6 +663,8 @@ export function loadConfig(env = process.env): Config {
     decisionsPollMs: num('DECISIONS_POLL_MS', 30_000, env),
     anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
     claudeModel: env.CLAUDE_MODEL || 'claude-opus-5-5',
+    lightModel: (env.LIGHT_MODEL ?? '').trim() || 'claude-sonnet-5-5',
+    echoModel: (env.ECHO_MODEL ?? '').trim() || (env.LIGHT_MODEL ?? '').trim() || 'claude-sonnet-5-5',
     anthropicBaseUrl: env.ANTHROPIC_BASE_URL || undefined,
     claudePrices: {
       input: price(env.CLAUDE_PRICE_INPUT_PER_MTOK), output: price(env.CLAUDE_PRICE_OUTPUT_PER_MTOK),
@@ -733,7 +740,7 @@ export function loadConfig(env = process.env): Config {
     atlasSlackOn: (env.ATLAS_SLACK || 'on').trim().toLowerCase() !== 'off',
     atlasSlackPollMin: Math.max(1, num('ATLAS_SLACK_POLL_MIN', 3, env)),
     slackDulcyUsers: (env.SLACK_DULCY_USERS ?? '').split(',').map((x) => x.trim()).filter((x) => /^[UW][A-Z0-9]{4,}$/.test(x)),
-    watchModel: (env.WATCH_MODEL ?? '').trim(),
+    watchModel: (env.WATCH_MODEL ?? '').trim() || 'claude-haiku-5-5',
     alexTimeZone: validTimeZone(env.ALEX_TIME_ZONE) ?? 'America/New_York',
     todayRefreshMin: num('TODAY_REFRESH_MIN', 3, env),
     n8nApiKey: env.N8N_API_KEY || '',

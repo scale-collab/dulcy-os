@@ -18,6 +18,11 @@ export function usageOf(u: any): ClaudeUsage {
   return { input: k(u?.input_tokens), output: k(u?.output_tokens), cacheRead: k(u?.cache_read_input_tokens), cacheWrite: k(u?.cache_creation_input_tokens) };
 }
 
+/** Server-side refusal fallback: Opus, Sonnet and Fable only (Haiku has none; sending it there is refused). Pure. */
+export function fallbackParams(model: string): { betas?: string[]; fallbacks?: 'default' } {
+  return /^claude-haiku/.test(model) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
+}
+
 export function createClaude(o: ClaudeOptions) {
   if (!o.apiKey) throw new PermanentError('no ANTHROPIC_API_KEY on the server');
   const client = new Anthropic({ apiKey: o.apiKey, ...(o.baseURL ? { baseURL: o.baseURL } : {}) });
@@ -33,8 +38,7 @@ export function createClaude(o: ClaudeOptions) {
         res = await client.beta.messages.parse({
           model: o.model,
           max_tokens: 16000,
-          betas: ['server-side-fallback-2026-07-01'],
-          fallbacks: 'default',
+          ...fallbackParams(o.model),
           output_config: { effort, format: betaZodOutputFormat(schema) },
           system,
           messages: [{ role: 'user', content: user }],
@@ -62,7 +66,7 @@ export function createClaude(o: ClaudeOptions) {
       for (let i = 0; i < 4; i++) {
         try {
           res = await client.beta.messages.create({
-            model: o.model, max_tokens: 16000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+            model: o.model, max_tokens: 16000, ...fallbackParams(o.model),
             output_config: { effort: 'medium' }, system,
             tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: maxSearches }],
             messages,
@@ -89,7 +93,7 @@ export function createClaude(o: ClaudeOptions) {
         ...(varying ? [{ type: 'text' as const, text: varying }] : []),
       ];
       const params = {
-        model: o.model, max_tokens: maxTokens, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+        model: o.model, max_tokens: maxTokens, ...fallbackParams(o.model),
         output_config: { effort: 'low' }, system, messages, ...(tools.length ? { tools } : {}),
       };
       try {
