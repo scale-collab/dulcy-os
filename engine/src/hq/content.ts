@@ -245,6 +245,8 @@ const PRE_RECORD = new Set(['', 'Idea Approved', 'Script', 'Script Ready', 'Sche
 const RECORDED_ON = new Set(['Recorded', 'Editing', 'Ready for Thumbnail', 'Ready for Clips', 'Ready to Publish', 'Published']);
 
 // ---------- clips ----------
+/** OpusClip transcripts mark pauses as "__silence" (Alex 2026-12-04: shown raw on the clip card). Drops them and the extra spaces. Pure. */
+export const cleanTranscript = (t: string) => t.replace(/\s*_{1,}silence_{0,}\s*/gi, ' ').replace(/[ \t]{2,}/g, ' ').trim();
 export interface Clip { id: string; name: string; status: string; parentId: string; score: number | null; notes: string; hook: string; caption: string; watchUrl: string; opusId: string }
 export function clipOf(r: AirtableRecord): Clip {
   const f = r.fields;
@@ -252,7 +254,7 @@ export function clipOf(r: AirtableRecord): Clip {
   const media = s(f[KL.media]);
   return {
     id: r.id, name: s(f[KL.name]) || 'Untitled clip', status: s(f[KL.status]), parentId: ids(f[KL.parent])[0] ?? '', score: s(f[KL.score]) !== '' && Number.isFinite(score) ? score : null,
-    notes: s(f[KL.notes]), hook: s(f[KL.hook]).slice(0, 400), caption: s(f[KL.caption]).slice(0, 400), watchUrl: /^https:\/\//.test(media) ? media : '', opusId: s(f[KL.opusId]),
+    notes: s(f[KL.notes]), hook: cleanTranscript(s(f[KL.hook])).slice(0, 400), caption: cleanTranscript(s(f[KL.caption])).slice(0, 400), watchUrl: /^https:\/\//.test(media) ? media : '', opusId: s(f[KL.opusId]),
   };
 }
 /** Sienna's editor passed it (agents/sienna-editor.md: Editorial Review Notes "Sienna QA: passed …"). */
