@@ -224,12 +224,12 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   if (ctx.dryRun) return { message: `Would research and add ${want} ideas (dry run: Claude not called)`, existing: titles.length };
   const claude = createClaude({ tag: { agent: 'Sienna', job: 'content ideas' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const research = await ctx.paid({
-    callKey: `sienna-research:${etYmd(now)}`, provider: 'anthropic', units: 1, scope: 'record',
+    callKey: `sienna-research:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.research(researchSystem(), researchAsk(want, titles, community, dulcy.questions, calls), 15),
     dryRunResult: () => '',
   });
   const ideas = await ctx.paid({
-    callKey: `sienna-ideas:${etYmd(now)}`, provider: 'anthropic', units: 1, scope: 'record',
+    callKey: `sienna-ideas:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(quota),
       `Research notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high'),
     dryRunResult: () => ({ ideas: [] }),
@@ -259,7 +259,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   if (cfg.slackBotToken && made.length && slackReports(cfg)) {
     const slack = createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl });
     const text = ideasText;
-    await ctx.paid({ callKey: `sienna-ideas-post:${etYmd(now)}`, provider: 'slack', units: 0, scope: 'record', run: () => slack.post(cfg.siennaChannel, text), dryRunResult: () => ({ channel: '', ts: '' }) });
+    await ctx.paid({ callKey: `sienna-ideas-post:${etYmd(now)}:${ctx.job.id}`, provider: 'slack', units: 0, scope: 'record', run: () => slack.post(cfg.siennaChannel, text), dryRunResult: () => ({ channel: '', ts: '' }) });
   }
   return { message: `${made.length} ideas added for ${friday}`, ideas: made };
 };
