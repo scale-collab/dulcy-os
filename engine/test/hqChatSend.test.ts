@@ -238,6 +238,11 @@ test('Gmail: connect (owner only, token sealed, never returned), read, send only
   const s2 = await call('POST', `/hq/api/chat/sends/${d2.card.split(':')[1]}/send`, { cookie: ownerC, body: { from: 'alias@example.test' } });
   assert.equal(s2.body.status, 'sent'); assert.equal(s2.body.email.from, 'alias@example.test');
   assert.ok(Buffer.from(posted[0].raw, 'base64url').toString('utf8').startsWith(`From: Alex <alias@example.test>\r\nTo: ${PROSPECT}`));
+  // Every email card can switch (2026-12-04): a card saved before the picker existed (no fromOptions) still gets it.
+  const dOld = await draftEmail(db, c, ctxOf(), { via: 'gmail', to: PROSPECT, subject: 'Old', body: 'Old card.' });
+  const id3 = dOld.card.split(':')[1];
+  await db.query(`UPDATE hq_chat_sends SET payload = payload - 'fromOptions' WHERE id=$1`, [id3]);
+  assert.deepEqual((await call('GET', `/hq/api/chat/sends/${id3}`, { cookie: ownerC })).body.email.fromOptions, [OWNER, 'alias@example.test']);
   const d3 = await draftEmail(db, c, ctxOf(), { via: 'gmail', to: PROSPECT, subject: 'Hi', body: 'Hello.', from: 'ALIAS@example.test' });
   assert.equal((d3.data as any).from, 'alias@example.test', 'the agent can pick the alias too');
   assert.equal((await call('POST', '/hq/api/gmail/disconnect', { cookie: ownerC, body: {} })).body.connected, false);
