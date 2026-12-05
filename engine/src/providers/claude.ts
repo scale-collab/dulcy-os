@@ -50,15 +50,19 @@ export function createClaude(o: ClaudeOptions) {
       ];
       let res;
       try {
-        res = await client.beta.messages.parse({
+        const params = {
           model: o.model,
           max_tokens: maxTokens,
           ...fallbackParams(o.model),
           output_config: { effort, format: betaZodOutputFormat(schema) },
           system,
-          messages: [{ role: 'user', content: user }],
-        // Over ~21k tokens the SDK refuses a non-streamed call unless a timeout is given (2026-12-05: Sienna's 24-idea run).
-        }, maxTokens > 20000 ? { timeout: 20 * 60_000 } : undefined);
+          messages: [{ role: 'user' as const, content: user }],
+        };
+        // Big answers stream (2026-12-05: job 16343, a 24-idea run, failed with "Request timed out" waiting
+        // 20 minutes for one non-streamed answer). Streaming keeps the connection busy, so a long answer finishes.
+        res = maxTokens > 20000
+          ? await client.beta.messages.stream(params as any).finalMessage() as any
+          : await client.beta.messages.parse(params as any);
       } catch (e) {
         if (e instanceof Anthropic.RateLimitError || e instanceof Anthropic.InternalServerError || e instanceof Anthropic.APIConnectionError) throw new RetryableError(`Claude: ${(e as Error).message}`);
         if (e instanceof Anthropic.APIError) throw new PermanentError(`Claude refused the request: ${e.status} ${e.message}`.slice(0, 300));
@@ -82,12 +86,13 @@ export function createClaude(o: ClaudeOptions) {
       let res: Anthropic.Beta.BetaMessage | undefined;
       for (let i = 0; i < 4; i++) {
         try {
-          res = await client.beta.messages.create({
+          // Streamed (2026-12-05): searches plus notes can run past the 10-minute limit of a plain request.
+          res = await client.beta.messages.stream({
             model: o.model, max_tokens: 16000, ...fallbackParams(o.model),
             output_config: { effort: 'medium' }, system,
             tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: maxSearches }],
             messages,
-          } as any) as Anthropic.Beta.BetaMessage;
+          } as any).finalMessage() as Anthropic.Beta.BetaMessage;
           await record(res);
         } catch (e) {
           if (e instanceof Anthropic.RateLimitError || e instanceof Anthropic.InternalServerError || e instanceof Anthropic.APIConnectionError) throw new RetryableError(`Claude: ${(e as Error).message}`);

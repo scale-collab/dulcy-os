@@ -61,7 +61,16 @@ export const Ideas = z.object({
     source: z.string().default('').describe('Where the demand came from: Reddit, Agency Ignition, social comments, client/prospect questions, new update, forum, YouTube, LinkedIn, X'),
   })),
 });
-export const Repeats = z.object({ repeats: z.array(z.number().int()).describe('Numbers of the new ideas that repeat an old idea or an earlier new one') });
+export const Repeats = z.object({
+  repeats: z.array(z.number().int()).describe('Numbers of the new ideas that repeat an old idea or an earlier new one'),
+  weak: z.array(z.number().int()).default([]).describe('Numbers of the new ideas that are weak (see the rules given)'),
+});
+/** What a weak idea is (Alex 2026-12-05: "the weak ones sucks": Hormozi micro-reactions, generic AI tips, a stretched source). */
+export const WEAK_IDEA_RULES = `A new idea is WEAK when any of these is true:
+- it rests on one small creator video (under 1,000 views) or on a video about a different topic stretched to fit;
+- it is a generic AI housekeeping tip (saving prompts, anonymizing data, picking a model) instead of using AI to win clients or run outreach;
+- it is about hiring, equity, funding or managing staff, with no Dulcy reply or call behind it;
+- it is a reaction to one creator's video rather than Alex's own lesson.`;
 export const Script = z.object({
   title_options: z.array(z.string()).describe('3 title options'),
   hook_options: z.array(z.string()).describe('3 spoken opening lines (first 3-10 seconds)'),
@@ -201,6 +210,7 @@ Channels: Alex Woung (main) = everything about cold email, including replies and
 Evidence: what informed the idea (never invent a URL): a link from the creators' videos or Reddit threads listed below, a creator post or official update from the research notes, "community:agency-ignition" for an Agency Ignition question, or "dulcy:prospect-reply" / "dulcy:sales-call". Vendor blogs and articles do not count. At least half the ideas must cite a creator video, Reddit thread or Agency Ignition question; Dulcy data then supplies the real examples. At most half may rest only on Dulcy data.
 Never repeat a topic in the "Already made or rejected" list, even with new words: Alex archived most of those, and some are videos already posted.
 Alex's own channels come first: favor topics like his BEST videos and stay away from topics like his WEAKEST ones (2026-12-05: offers, niches, AI and "keep it simple" did best; sales-call tips, upsells and how-to frameworks did worst). Your own topic, never a reaction to one creator's video.
+Strong sources only (Alex 2026-12-05: "the weak ones sucks"): each idea needs a creator video with 1,000+ views on the same topic, a Reddit or Agency Ignition question, or real Dulcy examples. Never stretch a loosely related video, never build on one small video (under 1,000 views), no generic AI housekeeping tips (saving prompts, anonymizing data, picking a model; AI ideas are about using AI to win clients or run outreach), and no hiring, equity or staff-management topics unless Dulcy data shows the question.
 Titles: a short claim or opinion like his best videos ("Keep Your Free Outreach Offer Simple", "Why 'We Serve Everyone' Loses Clients"), about 8 words, not "What I'd..." or "How I'd...".
 Every Alex Woung (main) idea shows at least one real Dulcy example (a reply or call line) in "examples".
 Ready to record: put the real Dulcy examples the video shows in "examples", quoted from the Dulcy data given, anonymized. Never a client's name, product, prices, revenue or other detail that points to one client. Never write "[ALEX: ...]" or any placeholder.`;
@@ -278,21 +288,23 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const taken: Record<string, number> = {};
   let dulcyOnly = 0;
   // Repeats by meaning (Alex 2026-12-05: 8 of 13 ideas repeated kept or archived ones under new words).
-  const repeats = new Set<number>();
-  if (titles.length && ideas.ideas.length) {
+  const repeats = new Set<number>(); const weak = new Set<number>();
+  if (ideas.ideas.length) {
     try {
       const check = await ctx.paid({
         callKey: `sienna-repeats:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
-        run: () => claude.structured(Repeats, [], 'You compare video ideas. A new idea repeats an old one when a viewer would see the same lesson or the same question answered, even with different words.',
-          `Old ideas:\n${titles.slice(0, 200).map((t) => `- ${t}`).join('\n')}\n\nNew ideas:\n${ideas.ideas.map((x, n) => `${n}. ${x.title}`).join('\n')}\n\nAlso mark a new idea that repeats an earlier new idea (keep the first).`, 'low'),
-        dryRunResult: () => ({ repeats: [] as number[] }),
+        run: () => claude.structured(Repeats, [], `You check video ideas. A new idea repeats an old one when a viewer would see the same lesson or the same question answered, even with different words. Two new ideas citing the same creator video for the same lesson also repeat.\n${WEAK_IDEA_RULES}`,
+          `Old ideas:\n${titles.slice(0, 200).map((t) => `- ${t}`).join('\n')}\n\nNew ideas (with their sources):\n${ideas.ideas.map((x, n) => `${n}. ${x.title}${x.examples.length ? ' [has real Dulcy examples]' : ''}\n   ${x.evidence.map((e) => `${e.url}: ${e.signal}`).join(' | ').slice(0, 400)}`).join('\n')}\n\nMark repeats (also of an earlier new idea; keep the first) and weak ideas.`, 'low'),
+        dryRunResult: () => ({ repeats: [] as number[], weak: [] as number[] }),
       });
       for (const n of check.repeats) repeats.add(n);
+      for (const n of check.weak ?? []) weak.add(n);
     } catch (e) { await ctx.log('Repeat check not run', { err: String((e as Error).message) }, 'warn'); }
   }
   const madeTitles: string[] = [];
   for (const [n, raw] of ideas.ideas.entries()) {
     if (repeats.has(n) || [...titles, ...madeTitles].some((t) => sameTopic(t, raw.title))) { await ctx.log('Idea dropped: repeats an earlier idea', { title: raw.title }); continue; }
+    if (weak.has(n)) { await ctx.log('Idea dropped: weak (small or stretched source, generic tip, off-topic)', { title: raw.title }); continue; }
     // Alex 2026-12-04: an idea counts only with real demand (creators, community threads, Dulcy's own data); vendor blogs are dropped.
     const i = { ...raw, evidence: raw.evidence.filter((e) => evidenceOk(e.url)) };
     if (!i.evidence.length) { await ctx.log('Idea dropped: no creator, community or Dulcy source', { title: i.title, urls: raw.evidence.map((e) => e.url) }); continue; }
