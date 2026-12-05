@@ -20,6 +20,7 @@ import { createSlackClient } from '../providers/slack.js';
 import { readKnowledge } from './knowledge.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { alexVoice } from './alexVoice.js';
+import { readSources, videoLines, threadLines, sameTopic, stripGreetingNames, isReplyTopic } from './sourceFeeds.js';
 
 export const CONTENT = 'tblcSzvicm3wivvhh';
 export const SETTINGS = 'tblbG7YbCpi84tQYM';
@@ -60,6 +61,7 @@ export const Ideas = z.object({
     source: z.string().default('').describe('Where the demand came from: Reddit, Agency Ignition, social comments, client/prospect questions, new update, forum, YouTube, LinkedIn, X'),
   })),
 });
+export const Repeats = z.object({ repeats: z.array(z.number().int()).describe('Numbers of the new ideas that repeat an old idea or an earlier new one') });
 export const Script = z.object({
   title_options: z.array(z.string()).describe('3 title options'),
   hook_options: z.array(z.string()).describe('3 spoken opening lines (first 3-10 seconds)'),
@@ -95,7 +97,7 @@ export const RAW_CREATORS = ['Alex Hormozi (agency/business owner lessons; Raw c
 /** Evidence Sienna may cite (Alex 2026-12-04): creators' own posts, real community threads, official updates, Dulcy's own data. Vendor blogs and SEO articles are not demand. */
 const EVIDENCE_HOSTS = /(^|\.)(youtube\.com|youtu\.be|reddit\.com|redd\.it|linkedin\.com|x\.com|twitter\.com|instagram\.com|tiktok\.com|threads\.net|discord\.com|discord\.gg|skool\.com|support\.google\.com|blog\.google|workspace\.google\.com|developers\.google\.com|senders\.yahooinc\.com|techcommunity\.microsoft\.com|learn\.microsoft\.com|support\.microsoft\.com)$/i;
 export function evidenceOk(url: string): boolean {
-  if (/^dulcy:(prospect-reply|sales-call)$/.test(url.trim())) return true;
+  if (/^(dulcy:(prospect-reply|sales-call)|community:agency-ignition)$/.test(url.trim())) return true;
   try { const u = new URL(url); return /^https?:$/.test(u.protocol) && EVIDENCE_HOSTS.test(u.hostname); } catch { return false; }
 }
 
@@ -131,7 +133,7 @@ export function anonymizeReply(text: string, name = '', company = ''): string {
   let t = String(text ?? '').split(/\n\s*(?:On .{0,120}wrote:|-{2,}|_{3,}|From:|Sent from)/i)[0];
   t = t.split(/\n\s*(?:thanks|thank you|best|regards|cheers|sincerely)\b[^\n]{0,30}\n/i)[0];
   for (const w of [name, ...name.split(/\s+/), company].map((x) => x.trim()).filter((x) => x.length > 2)) t = t.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), w === company ? '[company]' : '[name]');
-  return t.replace(/\S+@\S+/g, '[email]').replace(/https?:\/\/\S+|www\.\S+/gi, '[link]').replace(/\+?\d[\d\s().-]{7,}\d/g, '[phone]').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return stripGreetingNames(t).replace(/\S+@\S+/g, '[email]').replace(/https?:\/\/\S+|www\.\S+/gi, '[link]').replace(/\+?\d[\d\s().-]{7,}\d/g, '[phone]').replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
 /**
@@ -196,7 +198,8 @@ export function ideasAsk(quota: Record<string, number>): string {
 How to pick (Alex 2026-12-04): take in everything below (what the creators are posting and what their comments ask, Reddit, Agency Ignition, what is happening in Dulcy's own campaigns, replies and calls) and decide which videos would teach Alex's audience the most. The topic is Alex's own video, not a copy of a creator's. Each idea is educational, social proof, or otherwise useful to someone learning this, and is a lesson many people at that level need, never one prospect's odd reply.
 Learning funnel: spread each channel's ideas across Beginner, Intermediate and Expert (about a third each), so someone at every stage has a video to watch.
 Channels: Alex Woung (main) = everything about cold email, including replies and objections. Alex Woung Raw = agency owner and founder topics (niches, offers, pricing, sales calls, clients, systems, workdays, mindset); not cold-email-centric.
-Evidence: what informed the idea, only from the research notes (never invent a URL): a creator's video or post, a Reddit thread, a community post or an official update; or "dulcy:prospect-reply" / "dulcy:sales-call". Vendor blogs and articles do not count. At most half the ideas may rest only on Dulcy data; the rest need a creator, community or official link.
+Evidence: what informed the idea (never invent a URL): a link from the creators' videos or Reddit threads listed below, a creator post or official update from the research notes, "community:agency-ignition" for an Agency Ignition question, or "dulcy:prospect-reply" / "dulcy:sales-call". Vendor blogs and articles do not count. At least half the ideas must cite a creator video, Reddit thread or Agency Ignition question; Dulcy data then supplies the real examples. At most half may rest only on Dulcy data.
+Never repeat a topic in the "Already made or rejected" list, even with new words: Alex archived most of those.
 Ready to record: put the real Dulcy examples the video shows in "examples", quoted from the Dulcy data given, anonymized. Never a client's name, product, prices, revenue or other detail that points to one client. Never write "[ALEX: ...]" or any placeholder.`;
 }
 
@@ -232,33 +235,59 @@ export const siennaIdeasStage: Stage = async (ctx) => {
     }
     community = lines.slice(0, 40).map((t) => `- ${t}`).join('\n');
   }
+  // Alex 2026-12-05: the creators' newest videos and the top Reddit threads, read directly (web search found almost none).
+  let feeds = '';
+  if (!ctx.dryRun) {
+    const src = await readSources({ baseUrl: cfg.sourceFeedsBaseUrl });
+    if (src.failed.length) await ctx.log('Idea sources not read', { failed: src.failed }, 'warn');
+    const vids = videoLines(src.videos, now), threads = threadLines(src.threads);
+    feeds = [vids.length ? `Creators' newest YouTube videos, last 60 days, most viewed first (real, from their channel feeds):\n${vids.join('\n')}` : '',
+      threads.length ? `Top Reddit threads this month:\n${threads.join('\n')}` : ''].filter(Boolean).join('\n\n');
+    await ctx.log('Idea sources read', { videos: vids.length, threads: threads.length });
+  }
   const recent = await at.list(CONTENT, `IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-120,'days'))`, [CF.title], 200, { sortField: 'Date', sortDesc: true });
   const titles = recent.map((r) => v(r.fields[CF.title])).filter(Boolean);
   if (ctx.dryRun) return { message: `Would research and add ${want} ideas (dry run: Claude not called)`, existing: titles.length };
   const claude = createClaude({ tag: { agent: 'Sienna', job: 'content ideas' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const research = await ctx.paid({
     callKey: `sienna-research:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.research(researchSystem(), researchAsk(want, titles, community, dulcy.questions, calls), 15),
+    run: () => claude.research(researchSystem(), researchAsk(want, titles, community, dulcy.questions, calls) + (feeds ? `\n\nAlready read for you (start from these; search for their comment-section questions, LinkedIn and X posts):\n${feeds}` : ''), 15),
     dryRunResult: () => '',
   });
   const ideas = await ctx.paid({
     callKey: `sienna-ideas:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(quota),
-      `Research notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high', ideasMaxTokens(want)),
+      `${feeds ? `${feeds}\n\n` : ''}${community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}\n\n` : ''}Already made or rejected (last 120 days; do not repeat these topics):\n${titles.slice(0, 150).map((t) => `- ${t}`).join('\n')}\n\nResearch notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high', ideasMaxTokens(want)),
     dryRunResult: () => ({ ideas: [] }),
   });
   const friday = nextFriday(now); const made: string[] = [];
   const existingKeys = new Set((await at.list(CONTENT, `LEFT({Idea Source Key},7)='sienna:'`, [CF.ideaKey], 500)).map((r) => v(r.fields[CF.ideaKey])));
   const taken: Record<string, number> = {};
   let dulcyOnly = 0;
-  for (const raw of ideas.ideas) {
+  // Repeats by meaning (Alex 2026-12-05: 8 of 13 ideas repeated kept or archived ones under new words).
+  const repeats = new Set<number>();
+  if (titles.length && ideas.ideas.length) {
+    try {
+      const check = await ctx.paid({
+        callKey: `sienna-repeats:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
+        run: () => claude.structured(Repeats, [], 'You compare video ideas. A new idea repeats an old one when a viewer would see the same lesson or the same question answered, even with different words.',
+          `Old ideas:\n${titles.slice(0, 200).map((t) => `- ${t}`).join('\n')}\n\nNew ideas:\n${ideas.ideas.map((x, n) => `${n}. ${x.title}`).join('\n')}\n\nAlso mark a new idea that repeats an earlier new idea (keep the first).`, 'low'),
+        dryRunResult: () => ({ repeats: [] as number[] }),
+      });
+      for (const n of check.repeats) repeats.add(n);
+    } catch (e) { await ctx.log('Repeat check not run', { err: String((e as Error).message) }, 'warn'); }
+  }
+  const madeTitles: string[] = [];
+  for (const [n, raw] of ideas.ideas.entries()) {
+    if (repeats.has(n) || [...titles, ...madeTitles].some((t) => sameTopic(t, raw.title))) { await ctx.log('Idea dropped: repeats an earlier idea', { title: raw.title }); continue; }
     // Alex 2026-12-04: an idea counts only with real demand (creators, community threads, Dulcy's own data); vendor blogs are dropped.
     const i = { ...raw, evidence: raw.evidence.filter((e) => evidenceOk(e.url)) };
     if (!i.evidence.length) { await ctx.log('Idea dropped: no creator, community or Dulcy source', { title: i.title, urls: raw.evidence.map((e) => e.url) }); continue; }
     // At most half rest only on Dulcy's own data (2026-12-04: a run of only prospect replies was too narrow).
     const onlyDulcy = i.evidence.every((e) => e.url.startsWith('dulcy:'));
     if (onlyDulcy && dulcyOnly >= Math.ceil(want / 2)) { await ctx.log('Idea dropped: already half the ideas from Dulcy data only', { title: i.title }); continue; }
-    const ch = quota[i.channel] !== undefined ? i.channel : channels[0].name;
+    // Reply and objection topics go on the main (cold email) channel (RULES 2026-12-04).
+    const ch = isReplyTopic(i.title) && quota['Alex Woung'] !== undefined ? 'Alex Woung' : quota[i.channel] !== undefined ? i.channel : channels[0].name;
     if ((taken[ch] ?? 0) >= (quota[ch] ?? want) || made.length >= want) continue;
     const key = `sienna:${friday}:${slug(i.title)}`;
     if (existingKeys.has(key) || titles.some((t) => slug(t) === slug(i.title))) continue;
@@ -266,10 +295,11 @@ export const siennaIdeasStage: Stage = async (ctx) => {
       [CF.title]: i.title, [CF.status]: 'Review', [CF.ideaDecision]: 'Needs Review', [CF.source]: 'Generated Idea', [CF.channel]: ch, [CF.platform]: ['YouTube'], ...(ch === 'Alex Woung' ? { [CF.style]: 'Long Form' } : {}), [CF.type]: i.type,
       [CF.date]: friday, [CF.ideaScore]: Math.max(0, Math.min(100, Math.round(i.score))), [CF.ideaUrl]: i.evidence.find((e) => /^https?:/.test(e.url))?.url ?? '', [CF.ideaCommunity]: i.source ? `Sienna: ${i.source}` : 'Sienna web research', [CF.ideaKey]: key,
       [CF.description]: `**Angle:** ${i.angle}\n\n**Hook:** ${i.hook}\n\n**Level:** ${i.level}\n\n**Pillar:** ${i.pillar}`,
-      [CF.ideaReason]: ideaReasonText(i.why_now, i.examples, i.evidence),
+      [CF.ideaReason]: ideaReasonText(i.why_now, i.examples.map(stripGreetingNames), i.evidence),
     }));
     taken[ch] = (taken[ch] ?? 0) + 1;
     if (onlyDulcy) dulcyOnly++;
+    madeTitles.push(i.title);
     made.push(`${ch === 'Alex Woung Raw' ? '[Raw] ' : ''}[${i.level}] ${i.title} (${Math.round(i.score)})`);
   }
   const ideasText = `*Sienna: ${made.length} video ideas for Friday ${friday}* (in the Content Center, Status "Review")\n${made.map((m, n) => `${n + 1}. ${m}`).join('\n')}\nApprove the ones you want in the Content Center with a recording date. Thursday I'll write the scripts for those.`;

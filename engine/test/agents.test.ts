@@ -188,7 +188,7 @@ beforeEach(async () => {
 });
 function cfg(stage: string): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
-    dryRun: false, liveStages: [stage], knowledgeDir: REPO, anthropicApiKey: 'sk-test', anthropicBaseUrl: `${base}/c`, slackBotToken: 'xoxb', slackBaseUrl: `${base}/s`, slackReportsOn: true,
+    dryRun: false, liveStages: [stage], knowledgeDir: REPO, anthropicApiKey: 'sk-test', anthropicBaseUrl: `${base}/c`, sourceFeedsBaseUrl: `${base}/feeds`, slackBotToken: 'xoxb', slackBaseUrl: `${base}/s`, slackReportsOn: true,
     airtableApiKey: 'at', airtableBaseUrl: `${base}/a`, fathomApiKey: 'fk', fathomBaseUrl: `${base}/f` };
 }
 async function run(kind: string, recordId = kind.replace('.', '-'), input: Record<string, unknown> = {}) {
@@ -304,14 +304,15 @@ test('Sienna ideas (2026-12-04): creator, community, official and Dulcy sources 
   assert.match(ask, /not cold-email-centric/);
   assert.match(ask, /Never write "\[ALEX/);
   assert.match(ask, /Beginner, Intermediate and Expert/);
-  assert.match(ask, /At most half the ideas may rest only on Dulcy data/);
+  assert.match(ask, /At most half may rest only on Dulcy data/);
+  assert.match(ask, /At least half the ideas must cite a creator video, Reddit thread or Agency Ignition question/);
   assert.match(ask, /not a copy of a creator's/);
 });
 
 test('Sienna: replies and call questions are anonymized (no name, company, email, phone, link or signature)', async () => {
   const { anonymizeReply, callQuestionsOf } = await import('../src/agents/sienna.js');
   const t = anonymizeReply('Hi Alex, yes send it over to jane@acme.com or call +1 (415) 555-0199. Acme Corp is interested.\n\nThanks,\nJane Doe\nCEO, Acme Corp', 'Jane Doe', 'Acme Corp');
-  assert.equal(t, 'Hi Alex, yes send it over to [email] or call [phone]. [company] is interested.');
+  assert.equal(t, 'Hi [name], yes send it over to [email] or call [phone]. [company] is interested.');
   const qs = callQuestionsOf([{ id: '1', title: 'Call', url: '', createdAt: '', recordedBy: 'Alex Woung', recordedByEmail: 'alex@dulcy.io', summary: '',
     invitees: [{ name: 'Bob Stone', email: 'bob@client.com', external: true }],
     transcript: [{ speaker: 'Alex Woung', email: 'alex@dulcy.io', text: 'How many inboxes do you run today?', t: '' },
