@@ -114,6 +114,9 @@ function knowledge(dir: string): string {
 }
 
 /** A one-off bigger run (CLI --count=N, Alex 2026-12-04 "double the ideas just this once"): each channel's quota scaled to about N in total. */
+/** Output room for the ideas answer: 16k ran out on a 24-idea run (2026-12-05); ~1.5k per idea plus thinking. */
+export function ideasMaxTokens(want: number): number { return Math.min(64000, Math.max(16000, 8000 + want * 2000)); }
+
 export function scaledQuota(quota: Record<string, number>, count: number): Record<string, number> {
   const total = Object.values(quota).reduce((a, b) => a + b, 0);
   if (!count || count <= 0 || !total) return quota;
@@ -241,7 +244,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const ideas = await ctx.paid({
     callKey: `sienna-ideas:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(quota),
-      `Research notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high'),
+      `Research notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high', ideasMaxTokens(want)),
     dryRunResult: () => ({ ideas: [] }),
   });
   const friday = nextFriday(now); const made: string[] = [];

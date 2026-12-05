@@ -359,3 +359,10 @@ test('Agency Ignition: the bot reads every text channel it can see; a channel it
   assert.equal((await dc.recent('14')).length, 0, 'no access = skipped, not an error');
   assert.equal((await dc.recent('10')).length, 1);
 });
+
+test('Sienna ideas get enough output room for a big run (2026-12-05: 24 ideas ran out at 16k)', async () => {
+  const { ideasMaxTokens } = await import('../src/agents/sienna.js');
+  assert.equal(ideasMaxTokens(4), 16000);
+  assert.equal(ideasMaxTokens(24), 56000);
+  assert.equal(ideasMaxTokens(100), 64000);
+});
