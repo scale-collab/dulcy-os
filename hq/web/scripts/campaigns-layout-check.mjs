@@ -33,7 +33,8 @@ const PLAN = { id: 36, client: 'The Marketing Cartel', clientKey: 'cartel', stat
   campaignRec: 'recC00000000000009', leadListRec: 'recL00000000000009', error: '', copyState: 'ready', copyRound: 3, created: new Date().toISOString(), updated: new Date().toISOString(), ended: true, waiting: '', decisionRec: '',
   move: '', why: '', thesis: 'x', questions: ['Is the free month OK for clinics?'], summary: 'Atlas take: target restoration clinics.\n\nThe yeses came from hair replacement businesses.', full: 'full', brief: BRIEF,
   actions: [{ key: 'rewrite', label: 'Rewrite copy with notes', what: 'Scribe rewrites the copy with your notes', why: '', enabled: true, spends: '2 AI calls (draft + review)', tone: 'primary', notes: true }] };
-const PLANS = { plans: [PLAN], atlasOn: true, planDryRun: false, canAct: true, readAt: new Date().toISOString() };
+const PLAN2 = { ...PLAN, id: 40, state: 'contacts', label: 'Finding the contacts', campaignName: '[The Marketing Cartel] US Med Spas - DiscoLike Lookalikes', ended: false, questions: [], brief: '', actions: [] };
+const PLANS = { plans: [PLAN, PLAN2], atlasOn: true, planDryRun: false, canAct: true, readAt: new Date().toISOString() };
 
 async function open(device) {
   const context = await browser.newContext(device ? { ...devices[device], deviceScaleFactor: 1 } : { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
@@ -59,16 +60,25 @@ for (const [label, device] of [['iphone', 'iPhone 13'], ['desktop', null]]) {
   const text = await page.locator('main').innerText().catch(() => page.locator('body').innerText());
   check(!/plan #\d/.test(text), `${label}: no "plan #" anywhere`);
   for (const t of ['All', 'Live', 'In progress', 'Needs action', 'Past']) check(await page.getByRole('tab', { name: new RegExp(`^${t}`) }).count() > 0, `${label}: tab "${t}"`);
-  const iLive = text.indexOf('\nLive'), iProg = text.lastIndexOf('In progress'), iMade = text.indexOf('Being made: list and copy');
-  check(iLive >= 0 && iProg > iLive && iMade > iProg, `${label}: Live, then In progress, then "Being made" (${iLive}, ${iProg}, ${iMade})`);
+  const iLive = text.indexOf('\nLive'), iProg = text.lastIndexOf('In progress'), iYou = text.indexOf('Waiting on you: list and copy'), iMade = text.indexOf('Being made: list and copy');
+  check(iLive >= 0 && iProg > iLive && iYou > iProg && iMade > iYou, `${label}: Live, In progress, "Waiting on you" first, "Being made" last (${iLive}, ${iProg}, ${iYou}, ${iMade})`);
+  check(text.indexOf('Hair Restoration') > iYou && text.indexOf('Hair Restoration') < iMade, `${label}: the copy ❌ card is under "Waiting on you"`);
   check(!text.includes('Your brief:'), `${label}: the plan card is short (brief hidden)`);
   await page.getByRole('button', { name: 'Show details' }).first().click();
   check((await page.locator('body').innerText()).includes('Your brief:'), `${label}: Show details opens the brief`);
   await page.screenshot({ path: `${OUT}/${label}-details.png`, fullPage: true });
   check(await page.getByRole('button', { name: /Rewrite copy with notes/ }).count() > 0, `${label}: the rewrite button is on the copy ❌ card`);
+  // Search keeps the matching plan (2026-12-05: searching hid the Rewrite card).
+  await page.getByPlaceholder('Search campaigns').fill('hair restoration'); await page.waitForTimeout(300);
+  check(await page.getByRole('button', { name: /Rewrite copy with notes/ }).count() > 0, `${label}: search "hair restoration" still shows the rewrite card`);
+  await page.getByPlaceholder('Search campaigns').fill(''); await page.waitForTimeout(200);
+  await page.getByRole('tab', { name: /^Needs action/ }).click(); await page.waitForTimeout(300);
+  const act = await page.locator('body').innerText();
+  check(act.includes('Waiting on you: list and copy') && !act.includes('Med Spas'), `${label}: Needs action shows the copy ❌ card, not the plan that waits on nothing`);
+  await page.screenshot({ path: `${OUT}/${label}-action.png`, fullPage: true });
   await page.getByRole('tab', { name: /^Live/ }).click(); await page.waitForTimeout(300);
   const live = await page.locator('body').innerText();
-  check(!live.includes('Being made') && live.includes('Vocational'), `${label}: Live tab = live campaigns only`);
+  check(!live.includes('Being made') && !live.includes('Waiting on you') && live.includes('Vocational'), `${label}: Live tab = live campaigns only`);
   check(errors.length === 0, `${label}: no page errors ${errors.join(' | ')}`);
   await context.close();
 }

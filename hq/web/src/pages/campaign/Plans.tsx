@@ -69,12 +69,15 @@ export function PlanCard({ p, onDone, compact, short }: { p: PlanR2; onDone: () 
 export const openPlans = (d: PlansR2 | null) => (d?.plans ?? []).filter((p) => !p.ended || p.state === 'copy_rejected');
 
 /** One stage of "In progress" on the Campaigns list: the campaigns Atlas and Scribe are still making. */
-export function PlansSection({ d, onDone }: { d: PlansR2 | null; onDone: () => void }) {
-  const open = openPlans(d);
+/** A plan waiting on Alex: his ✅/❌ (approval card) or his notes after a copy ❌ (Alex 2026-12-05: "I don't see it" on the phone). */
+export const waitsOnYou = (p: PlansR2['plans'][number]) => p.state === 'copy_rejected' || !!p.waiting;
+
+export function PlansSection({ d, onDone, list, title = 'Being made: list and copy' }: { d: PlansR2 | null; onDone: () => void; list?: PlansR2['plans']; title?: string }) {
+  const open = list ?? openPlans(d);
   if (!open.length) return null;
   return (
     <section className="mt-5">
-      <h3 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">Being made: list and copy<span className="tabular text-sm font-normal text-muted">{open.length}</span></h3>
+      <h3 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">{title}<span className="tabular text-sm font-normal text-muted">{open.length}</span></h3>
       <ul className="grid gap-3 lg:grid-cols-2">{open.map((p) => <li key={p.id}><PlanCard p={p} onDone={onDone} short /></li>)}</ul>
     </section>
   );
