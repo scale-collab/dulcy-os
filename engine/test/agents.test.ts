@@ -240,6 +240,8 @@ test('Sienna end to end: Monday research → ideas in Content Center (Review); T
   assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
   assert.ok(claudeCalls[0].tools.some((t: any) => t.type === 'web_search_20260209'), 'research uses web search');
   assert.equal(claudeCalls[1].tools, undefined, 'the JSON answer is a separate request without tools');
+  assert.equal(claudeCalls[1].output_config.effort, 'medium', 'ideas think less (Alex 2026-12-05)');
+  assert.match(JSON.stringify(claudeCalls[1].messages), /Alex's past uploads/);
   const added = Object.values(tables[CONTENT]).filter((r) => r[CF.source] === 'Generated Idea');
   assert.equal(added.length, 1, 'the duplicate of an existing title is skipped');
   assert.equal(added[0][CF.status], 'Review'); assert.equal(added[0][CF.ideaScore], 91); assert.match(String(added[0][CF.ideaKey]), /^sienna:\d{4}-\d{2}-\d{2}:cold-email-deliverability-in-2027$/);
@@ -313,11 +315,14 @@ test('Sienna ideas (2026-12-04): creator, community, official and Dulcy sources 
   assert.match(ask, /everything about cold email/);
   assert.match(ask, /not cold-email-centric/);
   assert.match(ask, /Never write "\[ALEX/);
-  assert.match(ask, /Beginner, Intermediate and Expert/);
-  assert.match(ask, /At most half may rest only on Dulcy data/);
-  assert.match(ask, /Strong sources only/); assert.match(ask, /under 1,000 views/); assert.match(ask, /no hiring, equity/);
-  assert.match(ask, /At least half the ideas must cite a creator video, Reddit thread or Agency Ignition question/);
-  assert.match(ask, /not a copy of a creator's/);
+  // Alex 2026-12-05: own uploads first, creators second, public questions third, Dulcy secondary; 3:2:1 levels; no AI slop.
+  assert.match(ask, /3 Beginner : 2 Intermediate : 1 Expert/);
+  assert.match(ask, /1\. Alex's own past uploads/); assert.match(ask, /4\. Dulcy's own prospect questions: secondary/);
+  assert.match(ask, /Inspired by, never copied/);
+  assert.match(ask, /No AI slop/); assert.match(ask, /0\.02% to 0\.01%/);
+  assert.match(ask, /learned something new or can do something right away/);
+  assert.match(ask, /under 1,000 views/);
+  assert.doesNotMatch(ask, /Every Alex Woung \(main\) idea shows at least one real Dulcy example/);
 });
 
 test('Sienna: replies and call questions are anonymized (no name, company, email, phone, link or signature)', async () => {
@@ -374,13 +379,18 @@ test('Agency Ignition: the bot reads every text channel it can see; a channel it
 
 test('Sienna ideas get enough output room for a big run (2026-12-05: 24 ideas ran out at 16k)', async () => {
   const { ideasMaxTokens } = await import('../src/agents/sienna.js');
-  assert.equal(ideasMaxTokens(4), 16000);
-  assert.equal(ideasMaxTokens(24), 56000);
-  assert.equal(ideasMaxTokens(100), 64000);
+  assert.equal(ideasMaxTokens(4), 32000, 'medium effort on simpler inputs (Alex 2026-12-05: thinking too much)');
+  assert.equal(ideasMaxTokens(24), 32000);
 });
 
 test('Sienna drops weak ideas (Alex 2026-12-05: "the weak ones sucks")', async () => {
   const { WEAK_IDEA_RULES, Repeats } = await import('../src/agents/sienna.js');
-  assert.match(WEAK_IDEA_RULES, /under 1,000 views/); assert.match(WEAK_IDEA_RULES, /generic AI housekeeping tip/); assert.match(WEAK_IDEA_RULES, /hiring, equity/);
+  assert.match(WEAK_IDEA_RULES, /under 1,000 views/); assert.match(WEAK_IDEA_RULES, /generic AI housekeeping tip/); assert.match(WEAK_IDEA_RULES, /hiring, equity/); assert.match(WEAK_IDEA_RULES, /AI slop/);
   assert.deepEqual(Repeats.parse({ repeats: [1] }), { repeats: [1], weak: [] }, 'an older answer without "weak" still reads');
+});
+
+test('Past uploads: per channel, newest first, no duplicates', async () => {
+  const { pastUploadLines } = await import('../src/agents/sienna.js');
+  const s = pastUploadLines([{ title: 'Keep Your Free Outreach Offer Simple', channel: 'Alex Woung' }, { title: 'keep your free outreach offer simple', channel: 'Alex Woung' }, { title: "Why 'We Serve Everyone' Loses Clients", channel: 'Alex Woung Raw' }, { title: '', channel: 'Alex Woung' }]);
+  assert.equal(s, "Alex Woung (1 uploads):\n- Keep Your Free Outreach Offer Simple\n\nAlex Woung Raw (1 uploads):\n- Why 'We Serve Everyone' Loses Clients");
 });

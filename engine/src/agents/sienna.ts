@@ -37,6 +37,18 @@ export const CF = {
 const v = (x: unknown): string => (Array.isArray(x) ? v(x[0]) : x === undefined || x === null ? '' : typeof x === 'object' ? String((x as any).name ?? (x as any).id ?? '') : String(x)).trim();
 const DAY = 86_400_000;
 const etYmd = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+/** Alex's past uploads per channel, newest first, no duplicates (Alex 2026-12-05: "looking at my past uploads is the
+ *  #1 differentiator: how do I make more content just like this"). Pure. */
+export function pastUploadLines(rows: { title: string; channel: string }[], max = 60): string {
+  const by: Record<string, string[]> = {}; const seen = new Set<string>();
+  for (const r of rows) {
+    const t = r.title.trim(); const k = t.toLowerCase();
+    if (!t || seen.has(k)) continue; seen.add(k);
+    const l = (by[r.channel || 'Alex Woung'] ??= []); if (l.length < max) l.push(t);
+  }
+  return Object.entries(by).map(([c, l]) => `${c} (${l.length} uploads):\n${l.map((t) => `- ${t}`).join('\n')}`).join('\n\n');
+}
+
 /** The coming Friday (content day), as YYYY-MM-DD in ET. */
 export function nextFriday(now: Date): string {
   const et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }));
@@ -48,11 +60,11 @@ export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').r
 export const Ideas = z.object({
   ideas: z.array(z.object({
     title: z.string().describe('YouTube title in Alex\'s plain style: specific, no clickbait, no emojis'),
-    angle: z.string().describe('The one point of view Alex takes, from his own experience running Dulcy'),
+    angle: z.string().describe('The one point of view Alex takes, from his own experience running his agency'),
     hook: z.string().describe('First 10 seconds, spoken'),
     why_now: z.string().describe('Why people want this now, from the research'),
-    evidence: z.array(z.object({ url: z.string().describe('The creator video/post, Reddit thread, community post or official update URL; or "dulcy:prospect-reply" / "dulcy:sales-call" for a question from the Dulcy data given'), signal: z.string().describe('What shows demand: views, comments, upvotes, date, the question people asked') })),
-    examples: z.array(z.string()).default([]).describe('The real Dulcy examples this video shows, quoted from the Dulcy data given (anonymized). Empty only for a Raw talking-point idea'),
+    evidence: z.array(z.object({ url: z.string().describe('Alex\'s own video, a creator video/post, Reddit thread, community post or official update URL; or "community:agency-ignition" / "dulcy:prospect-reply" for a question from the data given'), signal: z.string().describe('What shows demand: views, comments, upvotes, date, the question people asked') })),
+    examples: z.array(z.string()).default([]).describe('Optional: real lines from the Dulcy prospect questions given (anonymized), only when they make the video clearer. Usually empty'),
     pillar: z.enum(['cold outbound', 'agency operations', 'proof and experiments', 'founder lessons', 'AI and modern GTM']),
     level: z.enum(['Beginner', 'Intermediate', 'Expert']).default('Intermediate').describe('Who it teaches, on the learning funnel: Beginner (new to cold email / just starting an agency), Intermediate (running campaigns or clients, fixing results), Expert (scaling, systems, advanced tactics)'),
     type: z.enum(['Education', 'Value', 'Credibility']),
@@ -65,12 +77,13 @@ export const Repeats = z.object({
   repeats: z.array(z.number().int()).describe('Numbers of the new ideas that repeat an old idea or an earlier new one'),
   weak: z.array(z.number().int()).default([]).describe('Numbers of the new ideas that are weak (see the rules given)'),
 });
-/** What a weak idea is (Alex 2026-12-05: "the weak ones sucks": Hormozi micro-reactions, generic AI tips, a stretched source). */
+/** What a weak idea is (Alex 2026-12-05: "the weak ones sucks" and "I don't want AI slop"). */
 export const WEAK_IDEA_RULES = `A new idea is WEAK when any of these is true:
+- AI slop: a normal viewer would not get it in one read, or would not learn something new or be able to act on it (tiny or meaningless numbers like "reply rate went from 0.02% to 0.01%", jargon, vague advice);
 - it rests on one small creator video (under 1,000 views) or on a video about a different topic stretched to fit;
+- it is a copy of a creator's video (their title or exact angle) or a reaction to one, instead of Alex's own lesson;
 - it is a generic AI housekeeping tip (saving prompts, anonymizing data, picking a model) instead of using AI to win clients or run outreach;
-- it is about hiring, equity, funding or managing staff, with no Dulcy reply or call behind it;
-- it is a reaction to one creator's video rather than Alex's own lesson.`;
+- it is about hiring, equity, funding or managing staff when nobody in the sources is asking about it.`;
 export const Script = z.object({
   title_options: z.array(z.string()).describe('3 title options'),
   hook_options: z.array(z.string()).describe('3 spoken opening lines (first 3-10 seconds)'),
@@ -125,8 +138,9 @@ function knowledge(dir: string): string {
 }
 
 /** A one-off bigger run (CLI --count=N, Alex 2026-12-04 "double the ideas just this once"): each channel's quota scaled to about N in total. */
-/** Output room for the ideas answer: 16k ran out on a 24-idea run (2026-12-05); ~1.5k per idea plus thinking. */
-export function ideasMaxTokens(want: number): number { return Math.min(64000, Math.max(16000, 8000 + want * 2000)); }
+/** Output room for the ideas answer (Alex 2026-12-05: "she's thinking a little too much ... this is not making a
+ *  campaign"). The ideas call now runs at medium effort on simpler inputs, so 32k is plenty; over 20k it streams. */
+export function ideasMaxTokens(_want?: number): number { return 32000; }
 
 export function scaledQuota(quota: Record<string, number>, count: number): Record<string, number> {
   const total = Object.values(quota).reduce((a, b) => a + b, 0);
@@ -185,35 +199,32 @@ export function callQuestionsOf(meetings: FathomMeeting[]): string[] {
   return out.slice(0, 30);
 }
 
-/** Sienna's research brief (Alex 2026-12-04): model ideas on the cold email creators his audience watches, not web articles. */
+/** Sienna's research (Alex 2026-12-05): find the questions people ask where they ask honestly (Reddit, forums, comments),
+ *  "the place you go to ask questions you don't want to ask someone you know". Creator videos are read directly. */
 export const researchSystem = () => `${VOICE}
-You research YouTube video demand for Alex's two channels. Find what his audience is watching and asking right now. Sources, in this order:
-1. The creators Alex's audience follows: their newest YouTube videos (title, views, date), their LinkedIn and X posts, and the questions in their comment sections. ${CONTENT_CREATORS.join('; ')}. For the Raw channel also: ${RAW_CREATORS.join('; ')}.
-2. Real Reddit threads with their upvotes and comment counts (r/coldemail, r/agency, r/Entrepreneur, r/EmailOutreach, r/sales, r/b2bmarketing).
-3. Agency Ignition (Alex's Discord) and Dulcy's own client, prospect and sales-call questions (given below).
-4. New updates in the space: Google, Microsoft and Yahoo sender rules, cold email tool and AI tool changes (official sources).
-Vendor blogs, listicles, SEO articles and AI-summary sites are NOT demand: never cite them. Every topic needs the URL of the creator post, thread or official update, with its signal.`;
+You find what Alex's audience is asking right now, so each answer can become a video. Look where people ask questions they would not ask someone they know: Reddit (r/coldemail, r/agency, r/sales, r/Entrepreneur, r/EmailOutreach, r/b2bmarketing), forums and communities, the comments under these creators' YouTube videos, and their LinkedIn and X posts: ${CONTENT_CREATORS.join('; ')}. For the Raw channel also: ${RAW_CREATORS.join('; ')}.
+Vendor blogs, listicles, SEO articles and AI-summary sites are NOT demand: never cite them. Never invent a URL.`;
 
-export function researchAsk(want: number, titles: string[], community: string, questions: string, calls: string[]): string {
-  return `Find ${want + 6} video topics from the last 60 days. Model them on what is working for those creators (example of the kind: "How I booked 59 sales calls in 8 days with cold email"), what people ask in their comments, and the questions below. Two kinds:
-- Main channel (Alex Woung): cold email only: deliverability, copy, lists and targeting, offers in cold email, reply handling, infrastructure and tools, campaign breakdowns and results.
-- Raw channel (Alex Woung Raw): agency owner and founder topics: niches, offers and pricing, upsells, sales calls, clients, systems and automation, how to run the week, mindset. It may touch cold email but is not about it.
-Cover every level of the learning funnel: Beginner (new to cold email or just starting an agency), Intermediate (running campaigns or clients, fixing results), Expert (scaling, systems, advanced tactics). For each: the question people ask, the level, the channel, where you saw it (URL + signal: views, comments, upvotes, date), the source type, and why it is rising now. Skip anything close to these existing titles:
-${titles.slice(0, 80).map((t) => `- ${t}`).join('\n')}${community ? `\n\nQuestions members asked in the last 30 days in Agency Ignition (Alex's own Discord community; anonymous; a strong source):\n${community}` : ''}${questions ? `\n\nQuestions Dulcy's own prospects asked in the last 60 days (no names; a strong source, keep them anonymous):\n${questions}` : ''}${calls.length ? `\n\nQuestions prospects and clients asked on Dulcy's recorded calls in the last 30 days (no names; a strong source):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`;
+export function researchAsk(want: number, titles: string[]): string {
+  return `Find ${Math.min(20, want + 8)} real questions or discussions from the last 60 days that would make a useful video for someone learning cold email or running an agency. For each: the question in plain words, the URL, the signal (upvotes, comments, views, date) and who is asking (just starting, running campaigns or clients, scaling). Skip anything close to these:
+${titles.slice(0, 40).map((t) => `- ${t}`).join('\n')}`;
 }
 
 export function ideasAsk(quota: Record<string, number>): string {
   return `Return ${Object.values(quota).reduce((a, b) => a + b, 0) + 4} ideas, best first, at least: ${Object.entries(quota).map(([c, n]) => `${n} for "${c}"`).join(', ')}.
-How to pick (Alex 2026-12-04): take in everything below (what the creators are posting and what their comments ask, Reddit, Agency Ignition, what is happening in Dulcy's own campaigns, replies and calls) and decide which videos would teach Alex's audience the most. The topic is Alex's own video, not a copy of a creator's. Each idea is educational, social proof, or otherwise useful to someone learning this, and is a lesson many people at that level need, never one prospect's odd reply.
-Learning funnel: spread each channel's ideas across Beginner, Intermediate and Expert (about a third each), so someone at every stage has a video to watch.
+What Alex wants (2026-12-05): videos his real audience finds valuable. After watching, the viewer learned something new or can do something right away. The kind he posts: "I Tested Hyper-Targeted vs Broad Cold Email. Here's What Won", "Best Cold Email Offers for Influencer Agencies" (never one exact client script).
+Sources, in this order:
+1. Alex's own past uploads (both channels). He approved and posted these: make more videos like them, same kinds of topics and the same plain title style. Lean toward topics like his BEST videos and away from his WEAKEST. Never repeat one.
+2. The creators he models (Nick Abraham, Mitchell Keller and the others listed): take the idea behind what works for them and make it Alex's own lesson. Inspired by, never copied: not their title, not their exact angle.
+3. Questions people ask in public (Reddit, forums, comments, Agency Ignition): turn a real question into a video that answers it.
+4. Dulcy's own prospect questions: secondary, only when one fits.
+Level mix for each channel: 3 Beginner : 2 Intermediate : 1 Expert (Beginner = new to cold email or just starting an agency; Intermediate = running campaigns or clients, fixing results; Expert = scaling, systems).
 Channels: Alex Woung (main) = everything about cold email, including replies and objections. Alex Woung Raw = agency owner and founder topics (niches, offers, pricing, sales calls, clients, systems, workdays, mindset); not cold-email-centric.
-Evidence: what informed the idea (never invent a URL): a link from the creators' videos or Reddit threads listed below, a creator post or official update from the research notes, "community:agency-ignition" for an Agency Ignition question, or "dulcy:prospect-reply" / "dulcy:sales-call". Vendor blogs and articles do not count. At least half the ideas must cite a creator video, Reddit thread or Agency Ignition question; Dulcy data then supplies the real examples. At most half may rest only on Dulcy data.
-Never repeat a topic in the "Already made or rejected" list, even with new words: Alex archived most of those, and some are videos already posted.
-Alex's own channels come first: favor topics like his BEST videos and stay away from topics like his WEAKEST ones (2026-12-05: offers, niches, AI and "keep it simple" did best; sales-call tips, upsells and how-to frameworks did worst). Your own topic, never a reaction to one creator's video.
-Strong sources only (Alex 2026-12-05: "the weak ones sucks"): each idea needs a creator video with 1,000+ views on the same topic, a Reddit or Agency Ignition question, or real Dulcy examples. Never stretch a loosely related video, never build on one small video (under 1,000 views), no generic AI housekeeping tips (saving prompts, anonymizing data, picking a model; AI ideas are about using AI to win clients or run outreach), and no hiring, equity or staff-management topics unless Dulcy data shows the question.
-Titles: a short claim or opinion like his best videos ("Keep Your Free Outreach Offer Simple", "Why 'We Serve Everyone' Loses Clients"), about 8 words, not "What I'd..." or "How I'd...".
-Every Alex Woung (main) idea shows at least one real Dulcy example (a reply or call line) in "examples".
-Ready to record: put the real Dulcy examples the video shows in "examples", quoted from the Dulcy data given, anonymized. Never a client's name, product, prices, revenue or other detail that points to one client. Never write "[ALEX: ...]" or any placeholder.`;
+No AI slop: every idea makes sense to a normal viewer in one read. No tiny or meaningless numbers (like "reply rate went from 0.02% to 0.01%"), no jargon, no vague advice. Titles: simple, about 8 words, a plain claim or result, not "What I'd..." or "How I'd...".
+Skip: ideas that rest on one small video (under 1,000 views) or a stretched source, generic AI housekeeping tips (saving prompts, anonymizing data, picking a model), and hiring, equity or staff topics nobody is asking about.
+Evidence: where it came from (never invent a URL): Alex's own video, a creator video, a thread or post from the notes, "community:agency-ignition", or "dulcy:prospect-reply". Vendor blogs and articles do not count.
+Never repeat a topic in "Already made or rejected", even with new words.
+Never a client's name, product, prices, revenue or other detail that points to one client. Never write "[ALEX: ...]" or any placeholder.`;
 }
 
 export const siennaIdeasStage: Stage = async (ctx) => {
@@ -230,12 +241,6 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const quota = scaledQuota(Object.fromEntries(channels.map((c) => [c.name, ideaQuota(c.perWeek || 1)])), Number(ctx.job.input.count) || 0);
   const want = Object.values(quota).reduce((a, b) => a + b, 0);
   const dulcy = await dulcyReplies(at);
-  // Questions prospects and clients asked on recorded calls (Alex 2026-12-04: "if someone asks me an interesting question, that's a video").
-  let calls: string[] = [];
-  if (cfg.fathomApiKey && !ctx.dryRun) {
-    try { calls = callQuestionsOf(await createFathomClient({ apiKey: cfg.fathomApiKey, baseUrl: cfg.fathomBaseUrl }).meetings(new Date(now.getTime() - 30 * DAY).toISOString(), 2)); }
-    catch (e) { await ctx.log('Fathom calls not read', { err: String((e as Error).message) }, 'warn'); }
-  }
   // Agency Ignition (Alex's Discord): what members asked this week.
   let community = '';
   if (cfg.discordBotToken && !ctx.dryRun) {
@@ -253,34 +258,49 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   if (!ctx.dryRun) {
     const src = await readSources({ baseUrl: cfg.sourceFeedsBaseUrl });
     if (src.failed.length) await ctx.log('Idea sources not read', { failed: src.failed }, 'warn');
-    const vids = videoLines(src.videos, now), threads = threadLines(src.threads);
+    const vids = videoLines(src.videos, now, 60, 40), threads = threadLines(src.threads);
     feeds = [vids.length ? `Creators' newest YouTube videos, last 60 days, most viewed first (real, from their channel feeds):\n${vids.join('\n')}` : '',
       threads.length ? `Top Reddit threads this month:\n${threads.join('\n')}` : ''].filter(Boolean).join('\n\n');
     await ctx.log('Idea sources read', { videos: vids.length, threads: threads.length });
   }
   // Alex 2026-12-05: "what does the system think based on the videos I've been posting?" His own channels' best and
   // weakest videos steer the ideas, and his posted titles count as made (no repeat of a video already out).
-  let own = ''; let posted: string[] = [];
+  let own = ''; let posted: string[] = []; let feedUploads: { title: string; channel: string }[] = [];
   if (!ctx.dryRun) {
     try {
       const perf = await readPerformance({ baseUrl: cfg.sourceFeedsBaseUrl, refresh: true });
       own = ownChannelLines(perf.channels);
       posted = perf.channels.flatMap((c) => c.videos.map((x) => x.title));
+      feedUploads = perf.channels.flatMap((c) => c.videos.map((x) => ({ title: x.title, channel: c.name })));
     } catch (e) { await ctx.log('Own channels not read', { err: String((e as Error).message) }, 'warn'); }
   }
+  // Every video Alex has posted (Content Center rows with a YouTube link) plus the latest from his channel feeds.
+  let uploads = '';
+  try {
+    const up = await at.list(CONTENT, `{YouTube URL}!=''`, [CF.title, CF.ytTitle, CF.channel], 300, { sortField: 'Date', sortDesc: true });
+    uploads = pastUploadLines([...feedUploads,
+      ...up.map((r) => ({ title: v(r.fields[CF.ytTitle]) || v(r.fields[CF.title]), channel: v(r.fields[CF.channel]) }))]);
+  } catch (e) { await ctx.log('Past uploads not read', { err: String((e as Error).message) }, 'warn'); }
   const recent = await at.list(CONTENT, `IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-120,'days'))`, [CF.title], 200, { sortField: 'Date', sortDesc: true });
   const titles = [...posted, ...recent.map((r) => v(r.fields[CF.title])).filter(Boolean)];
   if (ctx.dryRun) return { message: `Would research and add ${want} ideas (dry run: Claude not called)`, existing: titles.length };
   const claude = createClaude({ tag: { agent: 'Sienna', job: 'content ideas' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const research = await ctx.paid({
     callKey: `sienna-research:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.research(researchSystem(), researchAsk(want, titles, community, dulcy.questions, calls) + (feeds ? `\n\nAlready read for you (start from these; search for their comment-section questions, LinkedIn and X posts):\n${feeds}` : ''), 15),
+    run: () => claude.research(researchSystem(), researchAsk(want, titles), 8),
     dryRunResult: () => '',
   });
   const ideas = await ctx.paid({
     callKey: `sienna-ideas:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(quota),
-      `${own ? `Alex's own channels, last 15 videos each (lean toward topics and title styles like BEST; avoid topics like WEAKEST):\n${own}\n\n` : ''}${feeds ? `${feeds}\n\n` : ''}${community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}\n\n` : ''}Already made or rejected (last 120 days; do not repeat these topics):\n${titles.slice(0, 150).map((t) => `- ${t}`).join('\n')}\n\nResearch notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high', ideasMaxTokens(want)),
+    run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(quota), [
+      uploads ? `1. Alex's past uploads (he approved and posted these; make more like them):\n${uploads}` : '',
+      own ? `How his latest videos did (BEST = lean toward, WEAKEST = avoid):\n${own}` : '',
+      feeds ? `2. ${feeds}` : '',
+      research ? `3. Questions people are asking (research notes):\n${research}` : '',
+      community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}` : '',
+      `Already made or rejected (do not repeat these topics):\n${titles.slice(0, 100).map((t) => `- ${t}`).join('\n')}`,
+      dulcy.questions ? `4. Secondary: Dulcy prospect questions, last 60 days (anonymized; use only when one fits):\n${dulcy.questions.split('\n').slice(0, 10).join('\n')}` : '',
+    ].filter(Boolean).join('\n\n'), 'medium', ideasMaxTokens(want)),
     dryRunResult: () => ({ ideas: [] }),
   });
   const friday = nextFriday(now); const made: string[] = [];
