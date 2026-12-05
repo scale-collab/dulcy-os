@@ -2787,3 +2787,6 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - Every new engine sheet is shared "anyone with the link can comment" right after it is made. If Google refuses, the sheet is still made and the log says why.
 - One-time fix for older sheets: `docker compose exec engine node dist/src/cli.js sheets-share-commenter` (all engine sheets) or add sheet IDs to do only those.
 - Needs once: in Google Workspace Admin → Security → API controls → Domain-wide delegation, add `https://www.googleapis.com/auth/drive` to the engine's service account client. Without it, sharing fails but sheets keep working.
+
+### "Test" in the offer name no longer hides a list (2026-12-05)
+- HQ hides test lists and campaigns by name ("NJ Real Estate Test"). It now ignores the offer part in brackets, so "(Free Month: Paid Search Test vs Search Outline)" stays visible. The Marketing Cartel Medical list and campaign were hidden by this.
