@@ -82,7 +82,7 @@ test('a New request starts a plan with the same createPlan (audit actor "<Reques
   const row = tables[REQ].recReq00000000001;
   assert.equal(row.Status, 'Started');
   assert.equal(row['Plan #'], 1);
-  assert.match(String(row['Engine Message']), /^Atlas is planning Acme's next campaign \(plan #1\) from your brief/);
+  assert.match(String(row['Engine Message']), /^Atlas is planning Acme's next campaign from your brief/);
   const plan = (await db.query(`SELECT ws_rec, client, state, brief FROM campaign_plans`)).rows;
   assert.deepEqual(plan, [{ ws_rec: ACME, client: 'Acme', state: 'planning', brief: 'US roofers, missed calls' }]);
   const audit = (await db.query(`SELECT actor, action, changes FROM hq_settings_log`)).rows[0];

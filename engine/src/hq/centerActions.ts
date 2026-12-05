@@ -520,11 +520,11 @@ export async function startListOnly(at: HqAirtable, db: Db, cfg: Config, body: {
     [trigger, c.main.id, c.name, brief, cap, listName, phones])).rows[0]?.id;
   if (!id) {
     const had = (await db.query(`SELECT id FROM campaign_plans WHERE trigger_key=$1`, [trigger])).rows[0]?.id;
-    return { status: 200, body: { ok: true, planId: Number(had), already: true, message: `This list was already started (plan #${had}).` } };
+    return { status: 200, body: { ok: true, planId: Number(had), already: true, message: 'This list was already started.' } };
   }
   await audit(db, actor, 'list-only-create', c.main.id, { planId: Number(id), client: c.name, name: listName, cap, brief, phones });
   const dr = dry(cfg, 'atlas.plan');
-  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `List only started: "${listName}" for ${c.name} (plan #${id}), up to ${cap.toLocaleString('en-US')} companies. ${phones === 'none' ? 'Emails only' : `Emails, then ${phonesWords(phones)}`}, no campaign, nothing sent. Ada messages when it is ready.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
+  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `List only started: "${listName}" for ${c.name}, up to ${cap.toLocaleString('en-US')} companies. ${phones === 'none' ? 'Emails only' : `Emails, then ${phonesWords(phones)}`}, no campaign, nothing sent. Ada messages when it is ready.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
 }
 
 /** "New campaign" for a client: the same campaign_plans row Atlas's own trigger makes. */
@@ -548,7 +548,7 @@ export async function createPlan(at: HqAirtable, db: Db, cfg: Config, body: any,
   if (!id) return refuse(409, 'A plan with this brief was just started for this client: wait a minute.');
   await audit(db, actor, 'plan-create', main.id, { planId: Number(id), client: name, note, brief });
   const dr = dry(cfg, 'atlas.plan');
-  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `Atlas is planning ${name}'s next campaign (plan #${id})${brief ? ' from your brief' : ''}. Within a few minutes: the plan, the lead list and campaign records, Generate Filters, then the first-100 sample. Approval 1 comes to you.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
+  return { status: 200, body: { ok: true, planId: Number(id), dryRun: dr, message: `Atlas is planning ${name}'s next campaign${brief ? ' from your brief' : ''}. Within a few minutes: the plan, the lead list and campaign records, Generate Filters, then the first-100 sample. Approval 1 comes to you.${dr ? ' Dry run: atlas.plan is not in LIVE_STAGES, so Atlas only says what it would do.' : ''}` } };
 }
 
 const PLAN_DECIDE: Record<string, { state: string; col: 'decision_rec' | 'decision2_rec'; verdict: 'approve' | 'reject'; done: string }> = {

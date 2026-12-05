@@ -19,7 +19,7 @@ export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void
         <div className="min-w-0 flex-1">
           <div className="break-words text-[15px] font-semibold leading-snug text-fg">{p.campaignName || (p.listOnly ? `Lead list for ${p.client}` : `New campaign for ${p.client}`)}</div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-            <span>{p.client}</span><span>· plan #{p.id}</span><span>· started {slash(p.created)}</span>
+            <span>{p.client}</span><span>· started {slash(p.created)}</span>
             <Pill tone={p.ended ? (p.state === 'live' || p.state === 'list_ready' ? 'good' : 'bad') : p.waiting ? 'accent' : 'info'}>{p.label}</Pill>
             {p.listOnly && <Pill tone="accent">List only{p.listCap ? `, up to ${p.listCap.toLocaleString('en-US')}` : ''}</Pill>}
             {p.copyState === 'queued' && <Pill tone="info">Scribe writing (round {p.copyRound})</Pill>}
@@ -55,7 +55,7 @@ export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void
           </div>
         </div>
       </div>
-      {(!p.ended || p.state === 'copy_rejected') && <ActionBar className="mt-3" actions={p.actions.filter((a) => p.state === 'copy_rejected' ? a.key === 'rewrite' : a.enabled || a.key !== 'rewrite' || p.waiting === 'copy')} what={`${p.client} · plan #${p.id}`} endpoint={`/campaigns/plans/${p.id}/action`} onDone={onDone} />}
+      {(!p.ended || p.state === 'copy_rejected') && <ActionBar className="mt-3" actions={p.actions.filter((a) => p.state === 'copy_rejected' ? a.key === 'rewrite' : a.enabled || a.key !== 'rewrite' || p.waiting === 'copy')} what={p.campaignName || (p.listOnly ? `Lead list for ${p.client}` : `New campaign for ${p.client}`)} endpoint={`/campaigns/plans/${p.id}/action`} onDone={onDone} />}
     </Card>
   );
 }

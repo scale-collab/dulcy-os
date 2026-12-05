@@ -211,7 +211,7 @@ test('start_plan: Ada / Atlas in Alex\'s chat start a plan like New campaign (au
   const r = await chatTurn({ db, cfg: c, at: at() as any, model, user: alex }, { agent: 'Atlas', message: 'Make 2 campaigns for Acme: US roofers (missed calls) and dentists in Texas' });
   assert.ok(seen[0].tools.includes('start_plan'));
   assert.match(seen[0].stable[0], /Start a campaign plan ONLY when Alex asks you to in this chat/);
-  assert.deepEqual(r.reply.tools.map((t) => t.note), ['plan #1 started for Acme', 'plan #2 started for Acme']);
+  assert.deepEqual(r.reply.tools.map((t) => t.note), ['new campaign started for Acme', 'new campaign started for Acme']);
   const rows = (await db.query(`SELECT id, ws_rec, state, brief FROM campaign_plans ORDER BY id`)).rows;
   assert.deepEqual(rows.map((x) => [x.ws_rec, x.state, x.brief]), [[ACME, 'planning', 'US roofers, missed calls angle'], [ACME, 'planning', 'Dentists in Texas']]);
   const audit = (await db.query(`SELECT actor, action, changes FROM hq_settings_log ORDER BY id`)).rows;

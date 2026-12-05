@@ -221,9 +221,9 @@ test('list only end to end: ✅ → plan (list_only, cap) → Atlas plans the au
   // 1. The stage makes the plan (one per card, even when it runs twice) and queues Atlas.
   const s1 = await run(c, 'campaign.list_only_start', input, card);
   assert.equal(s1.job.status, 'succeeded', s1.job.error ?? '');
-  assert.match(String(s1.job.result.message), /^List only started: "\[XLR8\] US Plumbers - DiscoLike" for Dulcy \(plan #1\), up to 250 companies\. Emails only, no campaign, nothing sent\. Ada messages when it is ready\./);
+  assert.match(String(s1.job.result.message), /^List only started: "\[XLR8\] US Plumbers - DiscoLike" for Dulcy, up to 250 companies\. Emails only, no campaign, nothing sent\. Ada messages when it is ready\./);
   const again = await run(c, 'campaign.list_only_start', input, card);
-  assert.match(String(again.job.result.message), /already started \(plan #1\)/);
+  assert.match(String(again.job.result.message), /already started\./);
   const p0 = (await db.query(`SELECT * FROM campaign_plans`)).rows;
   assert.equal(p0.length, 1);
   assert.deepEqual([p0[0].ws_rec, p0[0].list_only, p0[0].list_cap, p0[0].list_name, p0[0].brief, p0[0].trigger_key], [DULCY, true, 250, '[XLR8] US Plumbers - DiscoLike', input.brief, `list:${card}`]);

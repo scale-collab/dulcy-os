@@ -130,7 +130,7 @@ test("round 5: Atlas's take uses his stored plan and his newest note; finished a
   const plan = { id: 12, move: 'top_off', why: 'At or near the agency average (client 0.61% interested per email vs agency 0.68%): top off with lookalikes of the companies that replied.' };
   const planned = atlasTake(row(), { agencyRate: RATE, plan, now: NOW });
   assert.equal(planned.lines[2], 'I planned it as a top-off: At or near the agency average: top off with lookalikes of the companies that replied.', 'an old plan\'s "% interested per email" is dropped');
-  assert.deepEqual([planned.basis, planned.source], ['plan', "From the campaign's numbers and Atlas's plan #12."]);
+  assert.deepEqual([planned.basis, planned.source], ['plan', "From the campaign's numbers and Atlas's plan."]);
 
   const noted = atlasTake(row(), { agencyRate: RATE, note: { when: D(1), event: 'Bounce check: fine' }, now: NOW });
   assert.match(noted.lines[2], /^My last note \(11\/27\): Bounce check: fine\.$/, 'dates with slashes');

@@ -2804,3 +2804,6 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 
 ### "Rewrite copy with notes" shows after a copy ❌ (2026-12-05)
 - After you ❌ a copy card, the campaign stayed hidden in HQ → Campaigns, so the "Rewrite copy with notes" button could not be reached. It now stays under "New campaigns and lists being made" with only that button, until you send notes.
+
+### HQ names campaigns, not plan numbers (2026-12-05)
+- Plan cards, button sheets ("Rewrite copy with notes" etc.), the campaign history and the start / re-plan messages now show the campaign name, or "New campaign for <client>" before it has one. No more "plan #36".
