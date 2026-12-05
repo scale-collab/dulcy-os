@@ -125,10 +125,11 @@ function knowledge(dir: string): string {
 }
 
 /** A one-off bigger run (CLI --count=N, Alex 2026-12-04 "double the ideas just this once"): each channel's quota scaled to about N in total. */
-/** Output room for the ideas answer: 16k ran out on a 24-idea run (2026-12-05); ~1.5k per idea plus thinking. */
-/** Output room for the ideas answer (thinking counts too). Sized on the ideas asked (want + 4), at least 32k, so a
- *  small run never runs out (2026-12-05: job 16449, --count=6, failed with 20k). Over 20k it is always streamed. */
-export function ideasMaxTokens(want: number): number { return Math.min(64000, Math.max(32000, 12000 + (want + 4) * 2500)); }
+/** Output room for the ideas answer: always the full 64k (Alex 2026-12-05: "we keep running into Claude ran out of room").
+ *  Her thinking uses the same room and grows with what she reads (feeds, replies, 55+ old titles), not with the idea
+ *  count: a 6-idea run (job 16455) ran out at 37k while 24-idea runs fit in 56k. The cap costs nothing; only the
+ *  tokens used are billed. Always streamed (over 20k). */
+export function ideasMaxTokens(_want?: number): number { return 64000; }
 
 export function scaledQuota(quota: Record<string, number>, count: number): Record<string, number> {
   const total = Object.values(quota).reduce((a, b) => a + b, 0);

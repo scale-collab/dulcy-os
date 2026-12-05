@@ -72,7 +72,8 @@ export function createClaude(o: ClaudeOptions) {
       await record(res);
       if (o.onUsage) { try { await o.onUsage(usageOf((res as any).usage)); } catch { /* recording never breaks a draft */ } }
       if (res.stop_reason === 'refusal') throw new PermanentError(`Claude declined (${res.stop_details?.category ?? 'no category'})`);
-      if (res.stop_reason === 'max_tokens') throw new RetryableError('Claude ran out of output room');
+      // Not retried (2026-12-05): the same request with the same room runs out again, and each try is paid (job 16455 ran 3 times).
+      if (res.stop_reason === 'max_tokens') throw new PermanentError(`Claude ran out of output room (${maxTokens} tokens)`);
       if (!res.parsed_output) throw new RetryableError('Claude answer did not match the expected shape');
       return res.parsed_output as z.infer<S>;
     },
