@@ -71,7 +71,6 @@ export function ConfirmSheet({ a, what, endpoint, extra, onClose, onDone }: { a:
       <div className="mt-1 text-sm text-muted">{what}</div>
       <dl className="mt-5 space-y-4 text-[15px] leading-6">
         <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">What it does</dt><dd className="mt-1 text-fg-2">{a.does}</dd></div>
-        <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">Spends or changes</dt><dd className="mt-1 text-fg-2">{a.spends || 'Nothing: free, no outside change.'}</dd></div>
         {a.preview && (
           <div><dt className="text-xs font-semibold uppercase tracking-wide text-muted">Preview</dt>
             <dd className="mt-1 text-fg-2">{pv ? <PhonePreviewLines pv={pv} /> : pvError ? <span className="text-bad">{pvError}</span> : 'Counting…'}</dd>
@@ -114,7 +113,7 @@ export function CompactActions({ actions, what, endpoint, onDone, className, ext
   return (
     <div className={cx('flex flex-wrap items-center gap-1.5', className)} role="toolbar" aria-label="Campaign actions">
       {live.map((a) => (
-        <button key={a.key} type="button" aria-disabled={!a.enabled} title={a.enabled ? `${a.does}${a.spends ? ` Spends: ${a.spends}${a.dryRun ? ' (dry run)' : ''}` : ''}` : a.why}
+        <button key={a.key} type="button" aria-disabled={!a.enabled} title={a.enabled ? a.does : a.why}
           onClick={() => (!a.enabled ? showToast({ text: `${a.label}: ${a.why}`, tone: 'plain', ms: 6000 }) : a.key === 'pause' ? void pauseNow(a) : setOpen(a))}
           className={cx('inline-flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold transition sm:min-h-9',
             !a.enabled ? 'cursor-default border border-line bg-surface text-faint'
@@ -149,7 +148,8 @@ export function ActionBar({ actions, what, endpoint, onDone, className, extra }:
           {live.map((a) => (
             <li key={a.key} className="min-w-0">
               <Button tone={!a.enabled ? 'quiet' : a.tone === 'primary' ? 'primary' : a.tone === 'danger' ? 'danger' : 'quiet'} disabled={!a.enabled} onClick={() => (a.key === 'pause' ? void pauseNow(a) : setOpen(a))} title={a.enabled ? a.does : a.why} className="w-full">{a.label}</Button>
-              <div className={cx('mt-1 px-1 text-xs leading-snug', a.enabled ? 'text-muted' : 'text-faint')}>{a.enabled ? (a.spends ? `Spends: ${a.spends}${a.dryRun ? ' (dry run)' : ''}` : 'Free') : a.why}</div>
+              {/* Alex 2026-12-05: no "Free" / "Spends" under buttons; costs go to him in Ledger's notes. A disabled button still says why. */}
+              {!a.enabled && a.why && <div className="mt-1 px-1 text-xs leading-snug text-faint">{a.why}</div>}
             </li>
           ))}
         </ul>

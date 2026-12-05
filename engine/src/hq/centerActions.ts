@@ -118,7 +118,7 @@ export const LIST_ACTIONS: ListDef[] = [
     does: 'Reads the targeting sentence and the client, writes the DiscoLike search plan (replaces the current one) and checks it is big enough for the lead goal.',
     spends: () => 'About $1 (500 DiscoLike records) + 1 AI call',
     ready: (l) => (!l.icp ? 'Write the targeting sentence (ICP Description) first.' : l.clients.length !== 1 ? 'Link exactly one client to this list first.' : null) },
-  { key: 'tam', label: 'Check TAM (free count)', section: 'source', kind: '', does: 'Counts how many companies match the saved filters (DiscoLike\'s free count). Market size only, not a lead count.',
+  { key: 'tam', label: 'Check TAM', section: 'source', kind: '', does: 'Counts how many companies match the saved filters (DiscoLike\'s free count). Market size only, not a lead count.',
     spends: () => '', ready: (l) => (!l.filters ? 'Generate filters first.' : l.tamStatus === 'requested' ? 'Already counting: the answer comes within a minute.' : null) },
   { key: 'sample', action: 'Run Company Sample', label: 'Run company sample (100)', section: 'companies', kind: 'leadlist.sample', tone: 'primary',
     does: 'Pulls up to 100 companies with the filters and checks each one for fit (in code, no AI).', spends: () => 'Up to 100 companies (about $1)',
@@ -341,7 +341,9 @@ export interface PlanView {
   /** A list-only plan (Alex 2026-12-02): the list steps up to MillionVerifier, capped; no copy, no approvals, no campaign. */
   listOnly: boolean; listCap: number | null;
 }
-const planActions = (p: { state: string; ws_rec?: string; copy_state: string | null; decision_rec: string | null; decision2_rec: string | null; ladder?: { asked?: number } | null; list_only?: boolean | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
+/** The copy job for this round ended without copy (needs review / failed / cancelled). Pure. */
+export const copyJobFailed = (p: { copy_state: string | null; copy_job_status?: string | null }) => p.copy_state === 'queued' && ['needs_review', 'failed', 'cancelled'].includes(String(p.copy_job_status ?? ''));
+const planActions = (p: { state: string; ws_rec?: string; copy_state: string | null; copy_job_status?: string | null; decision_rec: string | null; decision2_rec: string | null; ladder?: { asked?: number } | null; list_only?: boolean | null }, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): ActionView[] => {
   // A list-only plan has no approval cards and no copy: nothing to press (Alex's chat ✅ started it).
   if (p.list_only) return [];
   const who = canAct ? '' : OWNER_ONLY;
@@ -383,8 +385,12 @@ const planActions = (p: { state: string; ws_rec?: string; copy_state: string | n
   // 2026-12-05 (Alex could not find the Vocational rewrite): a plan stuck after approval 2 was posted (the list is done,
   // the copy exists) can be rewritten too; the rewrite sends it back to approval 2 like a copy ❌.
   const stuckAfterCopy = p.state === 'stuck' && !!p.decision2_rec && !!p.copy_state;
-  const writing = (REWRITE_STATES.has(p.state) || stuckAfterCopy) && p.copy_state === 'queued';
-  const canRewrite = stuckAfterCopy ? p.copy_state !== 'queued' : REWRITE_STATES.has(p.state) && (p.copy_state === 'ready' || REWRITE_BACK.includes(p.state));
+  // 2026-12-05: a rewrite whose Scribe job ended without copy (needs review / failed / cancelled) sat at "queued" with no
+  // button anywhere. It can be rewritten again (a new round = a new Scribe job), and HQ asks Alex for it.
+  const failed = copyJobFailed(p);
+  const writing = (REWRITE_STATES.has(p.state) || stuckAfterCopy) && p.copy_state === 'queued' && !failed;
+  const canRewrite = failed && (REWRITE_STATES.has(p.state) || stuckAfterCopy) ? true
+    : stuckAfterCopy ? p.copy_state !== 'queued' : REWRITE_STATES.has(p.state) && (p.copy_state === 'ready' || REWRITE_BACK.includes(p.state));
   out.push(a('rewrite', 'Rewrite copy with notes', p.state === 'prospect_review' ? "Scribe rewrites the copy with the prospect's notes (a new round); approval 2 comes back to you, then a new email to the prospect." : 'Scribe rewrites the copy with your notes (a new round); approval 2 comes back to you.', writing ? 'Scribe is already writing it.' : canRewrite ? '' : p.state === 'client_review' ? 'The client is reviewing it: their change request goes to Scribe by itself.' : 'There is no copy to rewrite at this step.',
     { needsNotes: true, spends: '2 AI calls (draft + review)', dryRun: dry(cfg, 'scribe.copy') }));
   return out;
@@ -393,7 +399,7 @@ const planActions = (p: { state: string; ws_rec?: string; copy_state: string | n
 const LIST_ONLY_LABEL: Record<string, string> = { planning: 'Atlas is planning the list', expand: 'Pulling the companies', contacts: 'Finding the contacts', verify: 'Verifying the emails (MillionVerifier)', list_ready: 'List ready' };
 function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean, cfg: Pick<Config, 'dryRun' | 'liveStages'>): PlanView {
   const plan = x.plan ?? null;
-  const waiting = x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval_ladder' ? 'size' : x.state === 'approval2' ? 'copy' : x.state === 'prospect_email' ? 'email' : x.state === 'prospect_review' ? 'prospect' : '';
+  const waiting = copyJobFailed(x) && x.state !== 'approval1' ? 'copy' : x.state === 'approval1' ? 'plan' : x.state === 'approval_contacts' ? 'contacts' : x.state === 'approval_ladder' ? 'size' : x.state === 'approval2' ? 'copy' : x.state === 'prospect_email' ? 'email' : x.state === 'prospect_review' ? 'prospect' : '';
   const pe = x.prospect_email ?? null;
   // A list-only plan has no campaign ladder (Alex 2026-12-02: XLR8 asked for 100 leads, the card said "Goal: 2,000 leads"):
   // its goal is the leads in the brief and the company cap, nothing else.
@@ -416,8 +422,8 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
   } catch { summary = ''; }
   const thesis = plan ? [`ICP: ${plan.icp ?? ''}`, `Pain: ${plan.pain ?? ''}`, `Proof: ${plan.proof ?? ''}`, ...(Array.isArray(plan.angles) ? plan.angles.map((g: any, i: number) => `Angle ${i + 1}: ${g?.name ?? ''} (${g?.tests ?? ''}): ${g?.hypothesis ?? ''}`) : [])].join('\n') : '';
   return {
-    id: Number(x.id), client: String(x.client ?? ''), clientKey: clientKeyOf(String(x.ws_rec)), state: String(x.state), label: (x.list_only ? LIST_ONLY_LABEL[x.state] : '') || PLAN_LABEL[x.state] || String(x.state),
-    campaignName: String((x.list_only ? x.list_name : '') || plan?.campaign_name || ''), campaignRec: String(x.campaign_rec ?? ''), leadListRec: String(x.lead_list_rec ?? ''), error: String(x.plan_error ?? '').slice(0, 400),
+    id: Number(x.id), client: String(x.client ?? ''), clientKey: clientKeyOf(String(x.ws_rec)), state: String(x.state), label: (x.list_only ? LIST_ONLY_LABEL[x.state] : '') || (copyJobFailed(x) ? 'Copy rewrite stopped: needs your notes' : '') || PLAN_LABEL[x.state] || String(x.state),
+    campaignName: String((x.list_only ? x.list_name : '') || plan?.campaign_name || ''), campaignRec: String(x.campaign_rec ?? ''), leadListRec: String(x.lead_list_rec ?? ''), error: String(x.plan_error || (copyJobFailed(x) ? `Scribe's last copy rewrite stopped (${String(x.copy_job_status).replace('_', ' ')}). Press Rewrite copy with notes to run it again.` : '')).slice(0, 400),
     copyState: String(x.copy_state ?? ''), copyRound: Number(x.copy_round ?? 1), created: new Date(x.created_at).toISOString(), updated: new Date(x.updated_at).toISOString(), ended: ENDED.has(String(x.state)),
     waiting, decisionRec: String((x.state === 'approval2' || x.state === 'prospect_email' ? x.decision2_rec : x.decision_rec) ?? ''), move: String(plan?.move ?? '').replace(/_/g, ' '), why: dropOldRate(String(plan?.why_move ?? '')), thesis, summary, full,
     questions: Array.isArray(plan?.questions_for_alex) ? plan.questions_for_alex.map(String) : [],
@@ -429,7 +435,7 @@ function planViewOf(x: any, clientKeyOf: (ws: string) => string, canAct: boolean
     listOnly: !!x.list_only, listCap: x.list_only ? Number(x.list_cap) || null : null,
   };
 }
-const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, review_note, prospect_email, list_only, list_cap, list_name, list_phones, created_at, updated_at`;
+const PLAN_COLS = `id, trigger_key, ws_rec, client, state, campaign_rec, lead_list_rec, decision_rec, decision2_rec, copy_state, copy_round, plan_error, plan, brief, plan_feedback, ladder, review_note, prospect_email, list_only, list_cap, list_name, list_phones, created_at, updated_at, (SELECT j.status FROM jobs j WHERE j.request_id = 'scribe-copy:' || campaign_plans.id || ':' || campaign_plans.copy_round ORDER BY j.id DESC LIMIT 1) AS copy_job_status`;
 /** The counts of the ladder's last measured rung (the plan card has no Lead List read). Pure. */
 const lastRung = (l: LadderState | null | undefined) => { const g = l?.rungs?.at(-1); return { companies: g?.usable ?? 0, usable: g?.usable ?? 0, leads: g?.leads ?? 0 }; };
 
