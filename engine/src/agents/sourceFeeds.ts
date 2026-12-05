@@ -81,7 +81,9 @@ export async function readSources(opts: { baseUrl?: string; get?: Get } = {}): P
   return { videos, threads, failed };
 }
 
-const STOP = new Set('the and for you your with what how why when that this from are was were have has into they them their our out not but can its get got about any every other just than then here there who will would should does did done more most some very'.split(' '));
+// The channel's own subject words ("cold email", "agencies", "leads") are in almost every title, so they don't make two ideas the same topic
+// (2026-12-05: job 17325 kept 2 of 6 because short titles like "Best Cold Email Offers for Agencies" matched old ones on those words).
+const STOP = new Set('the and for you your with what how why when that this from are was were have has into they them their our out not but can its get got about any every other just than then here there who will would should does did done more most some very cold email agenci agency lead outreach b2b best'.split(' '));
 /** A title's meaningful words, lightly stemmed ("replied", "replies" → "repli"). Pure. */
 export function titleWords(t: string): Set<string> {
   return new Set(String(t ?? '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)
