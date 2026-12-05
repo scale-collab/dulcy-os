@@ -583,8 +583,8 @@ export async function engineHistory(db: Db, recs: string[], plans: PlanInfo[], l
      ORDER BY j.id DESC LIMIT $2`, [recs, limit]);
   const jobs: HistoryRow[] = r.rows.map((x) => ({ at: new Date(x.updated_at).toISOString(), source: 'engine', what: stepLabel(String(x.kind), { target: x.target }), status: String(x.status), message: String(x.message ?? '').replace(/\s+/g, ' ').slice(0, 300), dryRun: Boolean(x.dry_run) }));
   const planRows: HistoryRow[] = plans.flatMap((p) => [
-    { at: p.updated, source: 'plan' as const, what: `Campaign plan #${p.id}: ${p.label}`, status: p.state, message: p.error, dryRun: false },
-    ...(p.created !== p.updated ? [{ at: p.created, source: 'plan' as const, what: `Campaign plan #${p.id} started`, status: 'started', message: '', dryRun: false }] : []),
+    { at: p.updated, source: 'plan' as const, what: `Campaign plan: ${p.label}`, status: p.state, message: p.error, dryRun: false },
+    ...(p.created !== p.updated ? [{ at: p.created, source: 'plan' as const, what: 'Campaign plan started', status: 'started', message: '', dryRun: false }] : []),
   ]);
   return [...jobs, ...planRows].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, limit);
 }

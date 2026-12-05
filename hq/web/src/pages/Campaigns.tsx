@@ -22,18 +22,18 @@ import { api, type CampaignListR2, type CampaignRowR2, type ChannelB3, type Plan
 import { Button, Card, cx, Empty, ErrorBox, go, IconButton, PageSkeleton, PageTitle, setCount, timeAgo } from '../ui';
 import { ClientPicker, rememberedClient } from '../clientPicker';
 import { NewCampaignByHand, NewLeadList, SyncButton } from './campaign/CenterParity';
-import { Select } from '../charts';
 import { NoteList } from './Inbox';
 import { LeadLists } from './LeadLists';
 import { SendingBox } from './campaign/SendingBox';
-import { NewCampaignSheet, PlansSection } from './campaign/Plans';
+import { NewCampaignSheet, openPlans, PlansSection } from './campaign/Plans';
 import { CampaignPage } from './campaign/CampaignPage';
 import { LeadListPage } from './campaign/LeadListPage';
 import { CampaignCards, CampaignTable, PhaseLegend } from './campaign/CampaignTable';
 import { useLive } from '../live';
 
+// Alex 2026-12-05: "live and in progress", like the Campaign Center on the PC. Tabs, not a dropdown.
 const VIEWS = [
-  { key: 'all', label: 'All (live + building)' }, { key: 'action', label: 'Needs action' }, { key: 'live', label: 'Live' }, { key: 'building', label: 'Building' }, { key: 'past', label: 'Past (finished)' },
+  { key: 'all', label: 'All' }, { key: 'live', label: 'Live' }, { key: 'building', label: 'In progress' }, { key: 'action', label: 'Needs action' }, { key: 'past', label: 'Past' },
 ] as const;
 type View = (typeof VIEWS)[number]['key'];
 const isView = (v?: string): v is View => VIEWS.some((x) => x.key === v);
@@ -115,9 +115,8 @@ function Shell({ channel, section, view = 'all', client }: { channel: string; se
             <ClientPicker screen="campaigns" value={client} options={options} onChange={pickClient} />
           </div>
           {section === 'campaigns' && <SendingBox client={client} refresh={refresh} onPick={pickClient} />}
-          {section === 'campaigns' && <PlansSection d={plans} onDone={() => load(true)} />}
           {section === 'campaigns' && !d && !error && <div className="mt-4"><PageSkeleton kind="list" /></div>}
-          {section === 'campaigns' && d && <CampaignList d={d} view={view} client={client} canAct={!!plans?.canAct} onChanged={() => load(true)} />}
+          {section === 'campaigns' && d && <CampaignList d={d} plans={plans} view={view} client={client} canAct={!!plans?.canAct} onChanged={() => load(true)} />}
           {section === 'lists' && <LeadLists client={client} refresh={refresh} />}
         </>
       )}
@@ -132,7 +131,7 @@ const HOW: Record<string, string> = { well: 'Performing well', pace: 'On pace', 
 /** Today links here with ?how=<group> (Performing well / On pace / Needs more time / Needs a look). */
 const howFromHash = () => { const h = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('how') ?? ''; return HOW[h] ? h : ''; };
 
-function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR2; view: View; client: string; canAct: boolean; onChanged: () => void }) {
+function CampaignList({ d, plans, view, client, canAct, onChanged }: { d: CampaignListR2; plans: PlansR2 | null; view: View; client: string; canAct: boolean; onChanged: () => void }) {
   const how = howFromHash();
   const [q, setQ] = useState('');
   const [tests, setTests] = useState(false);
@@ -144,7 +143,9 @@ function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR
     return term ? base.filter((r) => `${r.name} ${r.client} ${r.stage} ${r.approach}`.toLowerCase().includes(term)) : base;
   }, [d, view, q, tests, how]);
   const testCount = d.rows.filter((r) => r.test).length;
-  const count = (k: View) => (k === 'action' ? d.counts.action : k === 'live' ? d.counts.live : k === 'building' ? d.counts.building : k === 'past' ? d.counts.past ?? d.past?.length ?? 0 : d.counts.live + d.counts.building);
+  const making = openPlans(plans).length;
+  const showPlans = (view === 'all' || view === 'building') && !q.trim() && making > 0;
+  const count = (k: View) => (k === 'action' ? d.counts.action : k === 'live' ? d.counts.live : k === 'building' ? d.counts.building + making : k === 'past' ? d.counts.past ?? d.past?.length ?? 0 : d.counts.live + d.counts.building + making);
   const past = useMemo(() => {
     const term = q.trim().toLowerCase();
     const base = (d.past ?? []).filter((r) => tests || !r.test);
@@ -157,7 +158,14 @@ function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR
   return (
     <>
       <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-        <Select label="Show" value={view} onChange={(v) => go(`campaigns/${v}${client ? `/${encodeURIComponent(client)}` : ''}`)} options={VIEWS.map((x) => ({ value: x.key, label: `${x.label} (${count(x.key)})` }))} />
+        <div role="tablist" aria-label="Show" className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5">
+          {VIEWS.map((x) => (
+            <button key={x.key} role="tab" aria-selected={view === x.key} onClick={() => go(`campaigns/${x.key}${client ? `/${encodeURIComponent(client)}` : ''}`)}
+              className={cx('inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold transition', view === x.key ? 'border-ink bg-ink text-ink-fg' : 'border-line bg-surface text-fg-2 hover:text-fg')}>
+              {x.label}<span className={cx('tabular text-xs font-normal', view === x.key ? 'opacity-80' : 'text-muted')}>{count(x.key)}</span>
+            </button>
+          ))}
+        </div>
         <label className="relative min-w-0 flex-1 sm:max-w-xs">
           <span className="sr-only">Search campaigns</span>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search campaigns" maxLength={100}
@@ -172,15 +180,21 @@ function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR
           {d.notes.length > 2 && <button onClick={() => setAllNotes(!allNotes)} className="mt-1.5 min-h-9 text-sm font-semibold text-accent-ink hover:underline">{allNotes ? 'Show fewer notes' : `Show ${d.notes.length - 2} more data note${d.notes.length - 2 === 1 ? '' : 's'}`}</button>}
         </div>
       )}
-      {view === 'past' ? <PastList rows={past} showClient={!client} q={q} help={help} /> : !sections.length ? (
+      {view === 'past' ? <PastList rows={past} showClient={!client} q={q} help={help} /> : !sections.length && !showPlans ? (
         <Card className="mt-4"><Empty icon={view === 'action' ? 'check' : 'megaphone'} tone={view === 'action' ? 'good' : 'plain'} title={q ? 'No match' : view === 'action' ? 'Nothing needs action' : 'No campaigns here'} sub={q ? `Nothing matches "${q}".` : 'Pick another view or client, or start a New campaign.'} /></Card>
-      ) : sections.map((s) => (
-        <section key={s.key} className="mt-6">
-          <h2 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">{s.label}<span className="tabular text-sm font-normal text-muted">{s.rows.length}</span></h2>
-          <CampaignCards rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} help={help} />
-          <CampaignTable rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} help={help} />
-        </section>
-      ))}
+      ) : (
+        <>
+          {/* Live first, then "In progress" with its stages, nearest launch first, and the plans still being made last. */}
+          {sections.filter((s) => s.key === 'live').map((s) => <Stage key={s.key} s={s} big client={client} canAct={canAct} onChanged={onChanged} help={help} />)}
+          {(sections.some((s) => s.key !== 'live') || showPlans) && (
+            <div className="mt-8">
+              <h2 className="flex items-baseline gap-2 border-b border-line pb-2 text-lg font-semibold text-fg">In progress<span className="tabular text-sm font-normal text-muted">{sections.filter((s) => s.key !== 'live').reduce((n, s) => n + s.rows.length, 0) + (showPlans ? making : 0)}</span></h2>
+              {sections.filter((s) => s.key !== 'live').map((s) => <Stage key={s.key} s={s} client={client} canAct={canAct} onChanged={onChanged} help={help} />)}
+              {showPlans && <PlansSection d={plans} onDone={onChanged} />}
+            </div>
+          )}
+        </>
+      )}
       <PhaseLegend phases={d.phases ?? []} />
       <p className="mt-4 text-xs leading-5 text-muted">
         Read and the engine, read {timeAgo(d.readAt) || 'just now'}; kept 1 minute. Replies and bounces are % of leads contacted, interested % of replies,
@@ -188,6 +202,18 @@ function CampaignList({ d, view, client, canAct, onChanged }: { d: CampaignListR
         agency: 1 interested per {d.agencyPerInterested?.toLocaleString('en-US') ?? 'UNKNOWN'} emails, 1 meeting per {d.agencyPerMeeting?.toLocaleString('en-US') ?? 'UNKNOWN'} emails.
       </p>
     </>
+  );
+}
+
+/** One stage group of campaigns (cards on a phone, the table on a PC). */
+function Stage({ s, big, client, canAct, onChanged, help }: { s: { key: string; label: string; rows: CampaignRowR2[] }; big?: boolean; client: string; canAct: boolean; onChanged: () => void; help: Record<string, string> }) {
+  return (
+    <section className={big ? 'mt-6' : 'mt-5'}>
+      {big ? <h2 className="mb-2 flex items-baseline gap-2 border-b border-line pb-2 text-lg font-semibold text-fg">{s.label}<span className="tabular text-sm font-normal text-muted">{s.rows.length}</span></h2>
+        : <h3 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">{s.label}<span className="tabular text-sm font-normal text-muted">{s.rows.length}</span></h3>}
+      <CampaignCards rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} help={help} />
+      <CampaignTable rows={s.rows} showClient={!client} canAct={canAct} onChanged={onChanged} help={help} />
+    </section>
   );
 }
 

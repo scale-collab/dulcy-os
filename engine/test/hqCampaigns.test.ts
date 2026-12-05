@@ -262,7 +262,7 @@ test('campaigns API: the campaign page (stats, steps, engine history, Activity l
   assert.deepEqual([c.sent, c.replies, c.interested, c.booked, c.bounce, c.progress, c.contacted, c.totalLeads], [2000, 40, 10, 2, 4.6, 0.72, 1800, 2500]);
   assert.equal(c.client, 'Twenty West Media');
   assert.deepEqual(c.steps.map((x: any) => x.state), ['done', 'done', 'done', 'done', 'done', 'now', 'todo']);
-  assert.deepEqual(r.body.history.map((h: any) => h.what), ['Campaign plan #1: Live', 'Launch', 'Verify and finalize', 'Campaign plan #1 started'], 'its jobs, its lead list\'s jobs and its plan; not other records');
+  assert.deepEqual(r.body.history.map((h: any) => h.what), ['Campaign plan: Live', 'Launch', 'Verify and finalize', 'Campaign plan started'], 'its jobs, its lead list\'s jobs and its plan; not other records');
   assert.equal(r.body.history[1].message, 'Launched 2 parts');
   assert.deepEqual(r.body.activity.map((a: any) => [a.event, a.on]), [['Bounce check: paused', 'campaign'], ['Ledger note', 'campaign'], ['Verify and finalize: done', 'list']], 'campaign and lead list rows, newest first');
   assert.equal(r.body.links.airtable, undefined, 'no Open in Airtable (Alex 2026-11-27)');

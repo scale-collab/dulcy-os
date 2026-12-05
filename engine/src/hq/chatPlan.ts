@@ -74,7 +74,7 @@ export async function runStartPlan(x: { db: Db; cfg: Config; at?: HqAirtable; ow
   return {
     source: 'HQ campaign plans',
     data: { started: true, plan: `plan #${body.planId}`, client: c.name, brief, link: `#/campaigns/all/${c.key}`, message: body.message, dry_run: !!body.dryRun, next: 'Atlas plans it; the plan + first-100 sample comes to Alex as a card. Confirm the client and the one-line brief back to Alex.' },
-    note: `plan #${body.planId} started for ${c.name}`,
+    note: `new campaign started for ${c.name}`,
   };
 }
 
@@ -231,5 +231,5 @@ export const listOnlyStartStage: Stage = async (ctx) => {
   if (r.status !== 200) throw new PermanentError(body.error ?? 'not started');
   // Atlas starts now (planWork also runs after this job ends).
   await (await import('../instant/afterJob.js')).planWork(ctx.db, cfg).catch(() => 0);
-  return { message: String(body.message ?? `List only started (plan #${body.planId})`), planId: body.planId };
+  return { message: String(body.message ?? 'List only started'), planId: body.planId };
 };

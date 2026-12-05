@@ -10,64 +10,72 @@ import { Readable, ThesisView } from '../../readable';
 
 const WAIT: Record<string, string> = { plan: 'Waiting for your OK: the plan and the first 100 companies', contacts: 'Waiting for your OK: the contact sample is low', size: 'Waiting for your OK: a bigger list (the next rung is past 4,000 companies)', copy: 'Waiting for your OK: the copy and the list', email: 'Waiting for your OK: the email to the prospect (free campaign)', prospect: "Waiting for the prospect's answer to your email: mark it below" };
 
-export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void; compact?: boolean }) {
+// short (the Campaigns list, Alex 2026-12-05 "too long on mobile"): name, status, what it waits on and the buttons;
+// the brief, plan and questions open with "Show details" (tap the name too). The campaign page shows it all.
+export function PlanCard({ p, onDone, compact, short }: { p: PlanR2; onDone: () => void; compact?: boolean; short?: boolean }) {
   const [more, setMore] = useState(false);
+  const [open, setOpen] = useState(!short);
+  const hide = short && !open;
   return (
     <Card className={cx('p-4', p.waiting && 'border-accent')}>
       <div className="flex items-start gap-3">
         <Avatar name={p.waiting === 'copy' ? 'Scribe' : 'Atlas'} size="sm" />
         <div className="min-w-0 flex-1">
-          <div className="break-words text-[15px] font-semibold leading-snug text-fg">{p.campaignName || (p.listOnly ? `Lead list for ${p.client}` : `New campaign for ${p.client}`)}</div>
+          <div onClick={short ? () => setOpen(!open) : undefined} className={cx('break-words text-[15px] font-semibold leading-snug text-fg', hide && 'line-clamp-2 cursor-pointer')}>{p.campaignName || (p.listOnly ? `Lead list for ${p.client}` : `New campaign for ${p.client}`)}</div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-            <span>{p.client}</span><span>· plan #{p.id}</span><span>· started {slash(p.created)}</span>
+            <span>{p.client}</span><span>· started {slash(p.created)}</span>
             <Pill tone={p.ended ? (p.state === 'live' || p.state === 'list_ready' ? 'good' : 'bad') : p.waiting ? 'accent' : 'info'}>{p.label}</Pill>
             {p.listOnly && <Pill tone="accent">List only{p.listCap ? `, up to ${p.listCap.toLocaleString('en-US')}` : ''}</Pill>}
             {p.copyState === 'queued' && <Pill tone="info">Scribe writing (round {p.copyRound})</Pill>}
           </div>
           {p.waiting && <div className="mt-2 text-sm font-semibold text-accent-ink">{WAIT[p.waiting]}</div>}
           {p.error && <div className="mt-2 break-words text-sm text-bad">{p.error}</div>}
-          {p.reviewNote && <div className="mt-2 text-sm text-fg-2">{p.reviewNote}</div>}
-          {p.prospectEmail && (
+          {!hide && p.reviewNote && <div className="mt-2 text-sm text-fg-2">{p.reviewNote}</div>}
+          {!hide && p.prospectEmail && (
             <div className="mt-2 rounded-lg border border-line bg-sunken px-3 py-2 text-sm text-fg-2">
               <div className="font-semibold text-fg">{p.prospectEmail.status === 'handed_to_alex' ? 'Email for you to send' : 'Draft email'} to {p.prospectEmail.to}</div>
               <div className="mt-0.5">Subject: {p.prospectEmail.subject}</div>
               {!compact && <div className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words">{p.prospectEmail.body}</div>}
             </div>
           )}
-          {p.brief && <div className="mt-2 rounded-lg border border-accent/30 bg-accent-soft/40 px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-fg">Your brief: </span><span className="whitespace-pre-wrap break-words">{p.brief}</span></div>}
-          {p.changes && <div className="mt-2 rounded-lg border border-info/30 bg-info-soft px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-info">Your changes: </span><span className="whitespace-pre-wrap break-words">{p.changes}</span></div>}
+          {!hide && p.brief && <div className="mt-2 rounded-lg border border-accent/30 bg-accent-soft/40 px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-fg">Your brief: </span><span className="whitespace-pre-wrap break-words">{p.brief}</span></div>}
+          {!hide && p.changes && <div className="mt-2 rounded-lg border border-info/30 bg-info-soft px-3 py-2 text-sm text-fg-2"><span className="font-semibold text-info">Your changes: </span><span className="whitespace-pre-wrap break-words">{p.changes}</span></div>}
           {/* The campaign thesis (Alex 2026-11-30): the same sections as the approval card; the old Move + why when a plan has none. */}
-          {!compact && p.summary ? <div className="mt-3 rounded-xl bg-sunken p-4" data-testid="plan-thesis"><ThesisView text={p.summary} /></div>
+          {hide ? null : !compact && p.summary ? <div className="mt-3 rounded-xl bg-sunken p-4" data-testid="plan-thesis"><ThesisView text={p.summary} /></div>
             : p.move && <div className="mt-2 text-sm text-fg-2"><div className="font-semibold text-fg">Move: {p.move}</div><Readable text={p.why} className="mt-0.5" /></div>}
-          {p.goal && <div className="mt-2 text-sm font-semibold text-fg">{p.goal}</div>}
-          {p.ladder?.note && <div className="mt-0.5 text-sm text-fg-2">{p.ladder.note}</div>}
-          {p.ladder?.flag && <div className="mt-1 text-sm text-warn">⚠️ {p.ladder.flag}</div>}
-          {p.questions.length > 0 && <div className="mt-2 text-sm text-warn">Questions for you: {p.questions.join(' · ')}</div>}
-          {!compact && (p.full || p.thesis) && (
+          {!hide && p.goal && <div className="mt-2 text-sm font-semibold text-fg">{p.goal}</div>}
+          {!hide && p.ladder?.note && <div className="mt-0.5 text-sm text-fg-2">{p.ladder.note}</div>}
+          {!hide && p.ladder?.flag && <div className="mt-1 text-sm text-warn">⚠️ {p.ladder.flag}</div>}
+          {!hide && p.questions.length > 0 && <div className="mt-2 text-sm text-warn">Questions for you: {p.questions.join(' · ')}</div>}
+          {!hide && !compact && (p.full || p.thesis) && (
             <>
               <button onClick={() => setMore(!more)} className="mt-1.5 min-h-8 text-sm font-semibold text-accent-ink hover:underline">{more ? 'Hide full plan' : p.summary ? 'Show full plan' : 'Read the plan'}</button>
               {more && <div className="mt-1 rounded-xl bg-sunken p-4"><ThesisView text={p.full || p.thesis} /></div>}
             </>
           )}
-          <div className="mt-2 flex flex-wrap gap-2 text-sm">
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+            {short && <button onClick={() => setOpen(!open)} className="min-h-8 font-semibold text-accent-ink hover:underline">{open ? 'Hide details' : 'Show details'}</button>}
             {p.campaignRec && <button onClick={() => go(`campaigns/${p.campaignRec}`)} className="min-h-8 font-semibold text-accent-ink hover:underline">Open the campaign</button>}
             {p.leadListRec && <button onClick={() => go(`campaigns/list/${p.leadListRec}`)} className="min-h-8 font-semibold text-accent-ink hover:underline">Open the lead list</button>}
           </div>
         </div>
       </div>
-      {(!p.ended || p.state === 'copy_rejected') && <ActionBar className="mt-3" actions={p.actions.filter((a) => p.state === 'copy_rejected' ? a.key === 'rewrite' : a.enabled || a.key !== 'rewrite' || p.waiting === 'copy')} what={`${p.client} · plan #${p.id}`} endpoint={`/campaigns/plans/${p.id}/action`} onDone={onDone} />}
+      {(!p.ended || p.state === 'copy_rejected') && <ActionBar className="mt-3" actions={p.actions.filter((a) => p.state === 'copy_rejected' ? a.key === 'rewrite' : a.enabled || a.key !== 'rewrite' || p.waiting === 'copy')} what={p.campaignName || (p.listOnly ? `Lead list for ${p.client}` : `New campaign for ${p.client}`)} endpoint={`/campaigns/plans/${p.id}/action`} onDone={onDone} />}
     </Card>
   );
 }
 
+/** Plans still being made (list and copy). A copy ❌ waits for your notes: it stays here so "Rewrite copy with notes" is reachable (2026-12-05). */
+export const openPlans = (d: PlansR2 | null) => (d?.plans ?? []).filter((p) => !p.ended || p.state === 'copy_rejected');
+
+/** One stage of "In progress" on the Campaigns list: the campaigns Atlas and Scribe are still making. */
 export function PlansSection({ d, onDone }: { d: PlansR2 | null; onDone: () => void }) {
-  // A copy ❌ waits for your notes: keep it listed so "Rewrite copy with notes" is reachable (2026-12-05).
-  const open = (d?.plans ?? []).filter((p) => !p.ended || p.state === 'copy_rejected');
+  const open = openPlans(d);
   if (!open.length) return null;
   return (
-    <section className="mt-6">
-      <h2 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">New campaigns and lists being made<span className="tabular text-sm font-normal text-muted">{open.length}</span></h2>
-      <ul className="grid gap-3 lg:grid-cols-2">{open.map((p) => <li key={p.id}><PlanCard p={p} onDone={onDone} /></li>)}</ul>
+    <section className="mt-5">
+      <h3 className="mb-2 flex items-baseline gap-2 text-[15px] font-semibold text-fg">Being made: list and copy<span className="tabular text-sm font-normal text-muted">{open.length}</span></h3>
+      <ul className="grid gap-3 lg:grid-cols-2">{open.map((p) => <li key={p.id}><PlanCard p={p} onDone={onDone} short /></li>)}</ul>
     </section>
   );
 }
