@@ -2826,3 +2826,7 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - A new campaign that stopped with an error ("stuck") used to vanish from HQ. Now it shows under **Waiting on you** with the reason it stopped.
 - If it got stuck after the copy card, you can press **Rewrite copy with notes** on it. Scribe rewrites, and the copy card comes back to you.
 - The server command `campaign-copy <plan> "<notes>"` does the same.
+
+### 2026-12-05: A failed copy rewrite asks you again; no cost text on buttons
+- If Scribe's copy rewrite stops without new copy, the campaign now shows under **Waiting on you** as "Copy rewrite stopped: needs your notes". Press **Rewrite copy with notes** to run it again. This also works from the campaign's Copy tab.
+- HQ buttons no longer show "Free" or "Spends …". Costs reach you only in Ledger's reports.

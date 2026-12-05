@@ -435,7 +435,20 @@ test('API: New campaign = a campaign plan; approvals through its Decisions card;
   await db.query(`UPDATE campaign_plans SET state='stuck', decision2_rec=NULL, copy_state='ready' WHERE id=$1`, [plan.id]);
   const sv2 = (await call('GET', '/hq/api/campaigns/plans?client=twentywestmedia', cookie)).body.plans.find((x: any) => x.id === plan.id);
   assert.equal(sv2.actions.find((a: any) => a.key === 'rewrite').enabled, false);
-  await db.query(`UPDATE campaign_plans SET state='approval2_wait', decision2_rec='recDEC0000000002B', plan_error=NULL WHERE id=$1`, [plan.id]);
+  await db.query(`UPDATE campaign_plans SET state='approval2_wait', decision2_rec='recDEC0000000002B', plan_error=NULL, copy_state='queued' WHERE id=$1`, [plan.id]);
+  // A rewrite whose Scribe job failed (2026-12-05: Vocational sat at "queued" with no button): HQ asks Alex and the button works.
+  const round = (await db.query(`SELECT copy_round FROM campaign_plans WHERE id=$1`, [plan.id])).rows[0].copy_round;
+  await db.query(`DELETE FROM jobs WHERE request_id = $1`, [`scribe-copy:${plan.id}:${round}`]);
+  await db.query(`INSERT INTO jobs (kind, record_id, input, request_id, dry_run, status) VALUES ('scribe.copy',$1,'{}',$2,false,'needs_review')`, [`scribe-copy-${plan.id}`, `scribe-copy:${plan.id}:${round}`]);
+  const fv = (await call('GET', '/hq/api/campaigns/plans?client=twentywestmedia', cookie)).body.plans.find((x: any) => x.id === plan.id);
+  assert.equal(fv.waiting, 'copy');
+  assert.equal(fv.label, 'Copy rewrite stopped: needs your notes');
+  assert.match(fv.error, /Scribe's last copy rewrite stopped \(needs review\)/);
+  assert.equal(fv.actions.find((a: any) => a.key === 'rewrite').enabled, true);
+  assert.equal((await call('POST', `/hq/api/campaigns/plans/${plan.id}/action`, cookie, { action: 'rewrite', confirm: true, notes: 'Try again' })).status, 200);
+  assert.equal((await db.query(`SELECT copy_round FROM campaign_plans WHERE id=$1`, [plan.id])).rows[0].copy_round, round + 1, 'a new round = a new Scribe job');
+  const fv2 = (await call('GET', '/hq/api/campaigns/plans?client=twentywestmedia', cookie)).body.plans.find((x: any) => x.id === plan.id);
+  assert.equal(fv2.actions.find((a: any) => a.key === 'rewrite').why, 'Scribe is already writing it.');
   await db.query(`UPDATE campaign_plans SET copy_state='queued' WHERE id=$1`, [plan.id]);
   // A list-only plan shows its own goal, never the campaign ladder (Alex 2026-12-02: XLR8 asked for 100 leads, the card said 2,000).
   const lo = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, list_only, list_cap, list_name, brief, plan) VALUES ('lo-test','recWSTWM00000010A','Twenty West Media','verify',true,538,'[XLR8] Plumbers','Sample of 100. Goal: 100 verified leads ≈ 538 companies.','{"icp":"US plumbers","persona":"Owner"}') RETURNING id`)).rows[0].id;

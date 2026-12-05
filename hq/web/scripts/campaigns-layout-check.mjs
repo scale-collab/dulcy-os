@@ -68,6 +68,8 @@ for (const [label, device] of [['iphone', 'iPhone 13'], ['desktop', null]]) {
   check((await page.locator('body').innerText()).includes('Your brief:'), `${label}: Show details opens the brief`);
   await page.screenshot({ path: `${OUT}/${label}-details.png`, fullPage: true });
   check(await page.getByRole('button', { name: /Rewrite copy with notes/ }).count() > 0, `${label}: the rewrite button is on the copy ❌ card`);
+  const shown = await page.locator('body').innerText();
+  check(!/\bSpends\b|^Free$/m.test(shown), `${label}: no "Free" / "Spends" under buttons (Alex 2026-12-05)`);
   // Search keeps the matching plan (2026-12-05: searching hid the Rewrite card).
   await page.getByPlaceholder('Search campaigns').fill('hair restoration'); await page.waitForTimeout(300);
   check(await page.getByRole('button', { name: /Rewrite copy with notes/ }).count() > 0, `${label}: search "hair restoration" still shows the rewrite card`);
