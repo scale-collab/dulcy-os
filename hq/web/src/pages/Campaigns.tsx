@@ -25,7 +25,7 @@ import { NewCampaignByHand, NewLeadList, SyncButton } from './campaign/CenterPar
 import { NoteList } from './Inbox';
 import { LeadLists } from './LeadLists';
 import { SendingBox } from './campaign/SendingBox';
-import { NewCampaignSheet, openPlans, PlansSection } from './campaign/Plans';
+import { NewCampaignSheet, openPlans, PlansSection, waitsOnYou } from './campaign/Plans';
 import { CampaignPage } from './campaign/CampaignPage';
 import { LeadListPage } from './campaign/LeadListPage';
 import { CampaignCards, CampaignTable, PhaseLegend } from './campaign/CampaignTable';
@@ -143,9 +143,18 @@ function CampaignList({ d, plans, view, client, canAct, onChanged }: { d: Campai
     return term ? base.filter((r) => `${r.name} ${r.client} ${r.stage} ${r.approach}`.toLowerCase().includes(term)) : base;
   }, [d, view, q, tests, how]);
   const testCount = d.rows.filter((r) => r.test).length;
+  // Plans being made follow the search too (Alex 2026-12-05: searching "vocational" on the phone hid its Rewrite card).
+  // The ones waiting on Alex (an approval, or his notes after a copy ❌) go first, and count as Needs action.
+  const planList = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    const all = openPlans(plans);
+    return term ? all.filter((p) => `${p.campaignName} ${p.client} ${p.label}`.toLowerCase().includes(term)) : all;
+  }, [plans, q]);
+  const yours = planList.filter(waitsOnYou);
+  const rest = planList.filter((p) => !waitsOnYou(p));
   const making = openPlans(plans).length;
-  const showPlans = (view === 'all' || view === 'building') && !q.trim() && making > 0;
-  const count = (k: View) => (k === 'action' ? d.counts.action : k === 'live' ? d.counts.live : k === 'building' ? d.counts.building + making : k === 'past' ? d.counts.past ?? d.past?.length ?? 0 : d.counts.live + d.counts.building + making);
+  const showPlans = (view === 'all' || view === 'building' || view === 'action') && (view === 'action' ? yours.length : planList.length) > 0;
+  const count = (k: View) => (k === 'action' ? d.counts.action + openPlans(plans).filter(waitsOnYou).length : k === 'live' ? d.counts.live : k === 'building' ? d.counts.building + making : k === 'past' ? d.counts.past ?? d.past?.length ?? 0 : d.counts.live + d.counts.building + making);
   const past = useMemo(() => {
     const term = q.trim().toLowerCase();
     const base = (d.past ?? []).filter((r) => tests || !r.test);
@@ -188,9 +197,10 @@ function CampaignList({ d, plans, view, client, canAct, onChanged }: { d: Campai
           {sections.filter((s) => s.key === 'live').map((s) => <Stage key={s.key} s={s} big client={client} canAct={canAct} onChanged={onChanged} help={help} />)}
           {(sections.some((s) => s.key !== 'live') || showPlans) && (
             <div className="mt-8">
-              <h2 className="flex items-baseline gap-2 border-b border-line pb-2 text-lg font-semibold text-fg">In progress<span className="tabular text-sm font-normal text-muted">{sections.filter((s) => s.key !== 'live').reduce((n, s) => n + s.rows.length, 0) + (showPlans ? making : 0)}</span></h2>
+              <h2 className="flex items-baseline gap-2 border-b border-line pb-2 text-lg font-semibold text-fg">In progress<span className="tabular text-sm font-normal text-muted">{sections.filter((s) => s.key !== 'live').reduce((n, s) => n + s.rows.length, 0) + (showPlans ? (view === 'action' ? yours.length : planList.length) : 0)}</span></h2>
+              {showPlans && <PlansSection d={plans} list={yours} title="Waiting on you: list and copy" onDone={onChanged} />}
               {sections.filter((s) => s.key !== 'live').map((s) => <Stage key={s.key} s={s} client={client} canAct={canAct} onChanged={onChanged} help={help} />)}
-              {showPlans && <PlansSection d={plans} onDone={onChanged} />}
+              {showPlans && view !== 'action' && <PlansSection d={plans} list={rest} onDone={onChanged} />}
             </div>
           )}
         </>

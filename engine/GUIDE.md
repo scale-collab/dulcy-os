@@ -2815,3 +2815,8 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - Tabs at the top: All · Live · In progress · Needs action · Past (with counts), instead of the "Show" dropdown.
 - "All" shows **Live** first, then **In progress** with its stages nearest launch first: Launch ready → Approved: spintax and build → Client review → Internal review → Strategy draft → **Being made: list and copy** (Atlas and Scribe still making it).
 - Cards still being made are short on the phone: name, status, what it waits on and its buttons. "Show details" (or tapping the name) opens the brief, the plan and the questions.
+
+### 2026-12-05: Cards waiting on you sit at the top of "In progress"
+- On the Campaigns screen, a new campaign that waits on you (a ✅/❌ card, or your notes after a copy ❌) now shows first under **In progress**, as **"Waiting on you: list and copy"**. That is where the **Rewrite copy with notes** button is.
+- The search box now finds these cards too. Before, typing a search (e.g. "vocational") hid them.
+- **Needs action** now also lists them.
