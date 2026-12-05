@@ -28,6 +28,7 @@ import type { Filters } from '../leadlist/filters.js';
 import { runTune } from '../leadlist/tuneRun.js';
 import { lockedKeys, planRequirements, planSize, withRequirementFilters, withSizeFilters, type PlanSize } from '../leadlist/requirements.js';
 import { isAppIcp } from '../leadlist/filterTune.js';
+import { withGeoExclusions } from '../leadlist/geoExclusion.js';
 import { MAX_WIDEN_COUNTS, PROBE_RECORDS, WIDEN_STEPS, probeDepth, applyLabels, applyModelsAndExamples, modelsLines, goalText, labelCoverage, labelsLines, sizingLines, type Sizing } from '../leadlist/filterSizing.js';
 
 interface LeadGoalIn { value?: number; source?: string; inboxes?: number; perDay?: number; campaigns?: string[] }
@@ -93,7 +94,8 @@ export const filterGenerateStage: Stage = async (ctx) => {
     return p ? planSize({ brief: p.brief, plan_feedback: p.plan_feedback, plan: p.plan }) : { from: [] } as PlanSize;
   });
   const locked = lockedKeys(size);
-  const fixed = (f: Filters, sentence: string) => withRequirementFilters(withSizeFilters(f, size, sentence).filters, reqs).filters;
+  // Excluded states ("outside Florida and Georgia") go to negate_state, never state (2026-12-05).
+  const fixed = (f: Filters, sentence: string) => withGeoExclusions(withRequirementFilters(withSizeFilters(f, size, sentence).filters, reqs).filters, sentence).filters;
 
   const start = await ctx.step('normalize', async () => {
     const v = await legacy('Validate Action Request2', [{ body: { recordId: input.record.id, action } }]);
