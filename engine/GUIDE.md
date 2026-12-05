@@ -295,6 +295,7 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 ---
 
 ## 9. Change log
+- **2026-12-05 (Big ideas runs no longer cut off):** the 24-idea run failed with "Claude ran out of output room". Sienna now gets more room for bigger runs (about 2,000 words' worth of tokens per idea, up to 64,000), so `--count=24` finishes.
 - **2026-12-05 (Video ideas follow the learning funnel):** each idea now has a **Level**: Beginner (new to cold email or just starting an agency), Intermediate (running campaigns or clients, fixing results) or Expert (scaling, systems). Each channel gets about a third of each. Sienna reads every source and picks the video that teaches most; the topic is ours, not a copy. No more than half the ideas can come only from Dulcy's own replies and calls. HQ shows the Level on each idea.
 - **2026-12-04 (One-off bigger ideas run):** `agent sienna.ideas --count=24` asks Sienna for about 24 ideas once (each channel scaled: main 8, Raw 16 at today's settings). Without `--count`, runs stay the normal size.
 - **2026-12-04 (Run Sienna's ideas again):** each ideas run now does its own research, so running it a second time the same day gives new ideas instead of reusing the morning's. Run now: `cd /opt/dulcy-os/engine/deploy && docker compose exec engine node dist/src/cli.js agent sienna.ideas`.
