@@ -315,6 +315,7 @@ test('Sienna ideas (2026-12-04): creator, community, official and Dulcy sources 
   assert.match(ask, /Never write "\[ALEX/);
   assert.match(ask, /Beginner, Intermediate and Expert/);
   assert.match(ask, /At most half may rest only on Dulcy data/);
+  assert.match(ask, /Strong sources only/); assert.match(ask, /under 1,000 views/); assert.match(ask, /no hiring, equity/);
   assert.match(ask, /At least half the ideas must cite a creator video, Reddit thread or Agency Ignition question/);
   assert.match(ask, /not a copy of a creator's/);
 });
@@ -376,4 +377,10 @@ test('Sienna ideas get enough output room for a big run (2026-12-05: 24 ideas ra
   assert.equal(ideasMaxTokens(4), 16000);
   assert.equal(ideasMaxTokens(24), 56000);
   assert.equal(ideasMaxTokens(100), 64000);
+});
+
+test('Sienna drops weak ideas (Alex 2026-12-05: "the weak ones sucks")', async () => {
+  const { WEAK_IDEA_RULES, Repeats } = await import('../src/agents/sienna.js');
+  assert.match(WEAK_IDEA_RULES, /under 1,000 views/); assert.match(WEAK_IDEA_RULES, /generic AI housekeeping tip/); assert.match(WEAK_IDEA_RULES, /hiring, equity/);
+  assert.deepEqual(Repeats.parse({ repeats: [1] }), { repeats: [1], weak: [] }, 'an older answer without "weak" still reads');
 });
