@@ -138,6 +138,14 @@ test('timers: Atlas Monday after its hour; all off by default', async () => {
   assert.equal(await agentsTick(null as any, { ...cfg, coleOn: true }, new Date('2026-12-01T15:00:00Z')), 0, 'Cole needs a Fathom key');
 });
 
+/** A Claude answer as the streamed events the SDK reads (big answers and research are streamed, 2026-12-05). */
+function sse(msg: any): string {
+  const ev = (type: string, data: any) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+  return ev('message_start', { message: { ...msg, content: [], stop_reason: null } })
+    + msg.content.map((b: any, index: number) => ev('content_block_start', { index, content_block: { type: 'text', text: '' } })
+      + ev('content_block_delta', { index, delta: { type: 'text_delta', text: b.text } }) + ev('content_block_stop', { index })).join('')
+    + ev('message_delta', { delta: { stop_reason: msg.stop_reason, stop_details: null }, usage: { output_tokens: 1 } }) + ev('message_stop', {});
+}
 // ---------- End to end ----------
 let db: Db, server: http.Server, base = '';
 let tables: Record<string, Record<string, Record<string, unknown>>> = {};
@@ -154,7 +162,9 @@ before(async () => {
         const body = JSON.parse(raw); claudeCalls.push(body);
         const isResearch = (body.tools ?? []).some((t: any) => /web_search/.test(t.type));
         const content = isResearch ? [{ type: 'text', text: 'Agency owners keep asking about cold email deliverability in 2027. https://youtube.com/watch?v=abc 120k views.' }] : [{ type: 'text', text: JSON.stringify(claudeAnswers.shift()) }];
-        return res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content, stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } }));
+        const msg = { id: 'msg', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content, stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 1, output_tokens: 1 } };
+        if (body.stream) { res.setHeader('content-type', 'text/event-stream'); return res.end(sse(msg)); }
+        return res.end(JSON.stringify(msg));
       }
       if (u.pathname.startsWith('/s/chat.postMessage')) { const b = JSON.parse(raw); posts.push({ channel: b.channel, text: b.text, thread: b.thread_ts }); return res.end(JSON.stringify({ ok: true, channel: 'D1', ts: `${posts.length}.0` })); }
       if (u.pathname.startsWith('/a/')) {
