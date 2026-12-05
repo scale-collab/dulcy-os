@@ -39,9 +39,10 @@ export function audienceRows(ll: Record<string, unknown>): AudienceRow[] {
   const company = parseJson(fieldText(LLF.companyJson)) as Record<string, any>;
   const contact = parseJson(fieldText(LLF.contactJson)) as Record<string, any>;
   const industries = arrayText(Array.isArray(company.category) ? company.category.map(labelize) : undefined) || fieldText(LLF.industryFilters) || fieldText(LLF.includedIndustries);
-  const companyGeo = arrayText(company.country) || fieldText(LLF.countryFilters) || fieldText(LLF.includedCountries);
+  const states = arrayText(company.state);
+  const companyGeo = [arrayText(company.country) || fieldText(LLF.countryFilters) || fieldText(LLF.includedCountries), states ? `(${states} only)` : ''].filter(Boolean).join(' ');
   const contactGeo = [arrayText(contact.person_country), arrayText(contact.person_state)].filter(Boolean).join(' — ');
-  const size = formatRange(fieldText(LLF.employeeRange), 'employees') || formatRange(company.employees, 'employees');
+  const size = formatRange(fieldText(LLF.employeeRange), 'employees') || formatRange(company.employee_range, 'employees') || formatRange(company.employees, 'employees');
   const revenue = formatRange(company.revenue_range, 'revenue');
   const technology = arrayText(company.tech_stack);
   const personaText = fieldText(LLF.personas);

@@ -71,3 +71,18 @@ test('a missing key file or a refused sign-in fails with a clear message', async
   const sheets = createSheetsClient({ keyFile: g.keyFile, sheetsBaseUrl: g.url });
   await assert.rejects(loadSheetRows(sheets, { sheetId: SHEET }, { includeDirect: true, includeGeneric: false }), /no domain\/website column/);
 });
+
+test('a new sheet is shared "anyone with the link can comment" (Alex 2026-12-04); a refused share never fails the create', async () => {
+  const sheets = createSheetsClient({ keyFile: g.keyFile, impersonate: 'scale@dulcy.io', sheetsBaseUrl: g.url });
+  g.shares = [];
+  const id = await sheets.create('[Client] list - companies (engine)', 'Engine Companies');
+  assert.deepEqual(g.shares, [{ id, body: { role: 'commenter', type: 'anyone' } }]);
+  assert.equal(g.lastDriveScope, 'https://www.googleapis.com/auth/drive', 'sharing signs in with the Drive scope, separate from Sheets');
+  g.refuseShare = true;
+  const id2 = await sheets.create('[Client] other', 'Engine Companies');
+  assert.ok(id2, 'sheet still created when Drive refuses the share');
+  await assert.rejects(sheets.shareCommenter!(id2), /share refused \(HTTP 403/);
+  g.refuseShare = false;
+  await sheets.shareCommenter!(id2);
+  assert.equal(g.shares.at(-1)?.id, id2);
+});

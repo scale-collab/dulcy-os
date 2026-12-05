@@ -698,3 +698,6 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 - Before approving, the client sees on the portal campaign page: the lead list name and lead count, an "Open the Google Sheet" button (CSV via File → Download), the ICP sentence with what is left out, the basic filters (industries, industries left out, location, size, revenue, titles when set), and the emails with spintax shown as its first option.
 - Clients never see our internal plan text (other clients' campaigns and numbers, proof notes, Alex's brief). The page and the review email show only the plan's "Market opportunity" part.
 - Why: Alex needed to tell a client where to see the leads; the new portal had dropped the Softr sheet link, and the "The plan" box was showing the internal plan to Marketing Cartel.
+## 2026-12-04: Every engine Google Sheet is "anyone with the link can comment", permanently (Alex)
+- Every lead sheet the engine creates is shared as Commenter for anyone with the link, at creation. No one should ever hit "Request access". Older sheets are fixed with `sheets-share-commenter`.
+- Why: Zack (Human Marketing) got "request access" on both of his lead sheets. Alex: "i told you i want all sheets to be commenter permentantly".
