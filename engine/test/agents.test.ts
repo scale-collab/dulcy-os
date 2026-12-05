@@ -374,8 +374,7 @@ test('Agency Ignition: the bot reads every text channel it can see; a channel it
 
 test('Sienna ideas get enough output room for a big run (2026-12-05: 24 ideas ran out at 16k)', async () => {
   const { ideasMaxTokens } = await import('../src/agents/sienna.js');
-  assert.equal(ideasMaxTokens(4), 32000);
-  assert.equal(ideasMaxTokens(6), 37000, 'job 16449: --count=6 ran out at 20k');
+  assert.equal(ideasMaxTokens(4), 64000, 'job 16455: --count=6 ran out at 37k; room is not about the idea count');
   assert.equal(ideasMaxTokens(24), 64000);
   assert.equal(ideasMaxTokens(100), 64000);
 });
