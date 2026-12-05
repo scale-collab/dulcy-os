@@ -2810,3 +2810,8 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 
 ### HQ names campaigns, not plan numbers (2026-12-05)
 - Plan cards, button sheets ("Rewrite copy with notes" etc.), the campaign history and the start / re-plan messages now show the campaign name, or "New campaign for <client>" before it has one. No more "plan #36".
+
+### Campaigns screen: Live and In progress (2026-12-05)
+- Tabs at the top: All · Live · In progress · Needs action · Past (with counts), instead of the "Show" dropdown.
+- "All" shows **Live** first, then **In progress** with its stages nearest launch first: Launch ready → Approved: spintax and build → Client review → Internal review → Strategy draft → **Being made: list and copy** (Atlas and Scribe still making it).
+- Cards still being made are short on the phone: name, status, what it waits on and its buttons. "Show details" (or tapping the name) opens the brief, the plan and the questions.
