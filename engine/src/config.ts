@@ -281,6 +281,8 @@ export interface Config {
   discordBotToken?: string;
   siennaDiscordChannels: string[];
   discordBaseUrl?: string;
+  /** Tests only: where Sienna reads creator feeds and Reddit (real hosts when unset). */
+  sourceFeedsBaseUrl?: string;
   ledgerReportHour: number;
   ledgerChannel: string;
   ledgerCheckEveryMin: number;
