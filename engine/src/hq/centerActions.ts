@@ -380,8 +380,11 @@ const planActions = (p: { state: string; ws_rec?: string; copy_state: string | n
   if (p.state === 'prospect_review') {
     out.push(a('prospect-approved', 'Prospect said OK', 'The prospect approved the copy and the list (their reply to your email). The plan goes on: spintax, free healthy inboxes, Build, Launch (only if every launch check passes). If they asked for changes, use Rewrite copy with notes instead.', '', { tone: 'primary' }));
   }
-  const writing = REWRITE_STATES.has(p.state) && p.copy_state === 'queued';
-  const canRewrite = REWRITE_STATES.has(p.state) && (p.copy_state === 'ready' || REWRITE_BACK.includes(p.state));
+  // 2026-12-05 (Alex could not find the Vocational rewrite): a plan stuck after approval 2 was posted (the list is done,
+  // the copy exists) can be rewritten too; the rewrite sends it back to approval 2 like a copy ❌.
+  const stuckAfterCopy = p.state === 'stuck' && !!p.decision2_rec && !!p.copy_state;
+  const writing = (REWRITE_STATES.has(p.state) || stuckAfterCopy) && p.copy_state === 'queued';
+  const canRewrite = stuckAfterCopy ? p.copy_state !== 'queued' : REWRITE_STATES.has(p.state) && (p.copy_state === 'ready' || REWRITE_BACK.includes(p.state));
   out.push(a('rewrite', 'Rewrite copy with notes', p.state === 'prospect_review' ? "Scribe rewrites the copy with the prospect's notes (a new round); approval 2 comes back to you, then a new email to the prospect." : 'Scribe rewrites the copy with your notes (a new round); approval 2 comes back to you.', writing ? 'Scribe is already writing it.' : canRewrite ? '' : p.state === 'client_review' ? 'The client is reviewing it: their change request goes to Scribe by itself.' : 'There is no copy to rewrite at this step.',
     { needsNotes: true, spends: '2 AI calls (draft + review)', dryRun: dry(cfg, 'scribe.copy') }));
   return out;
@@ -575,7 +578,7 @@ export async function pressPlanAction(at: HqAirtable, db: Db, cfg: Config, planI
     if (notes.length < 3 || notes.length > 4000) return refuse(400, 'write what to change (3 to 4,000 characters)');
     const v = planActions(row, true, cfg).find((a) => a.key === 'rewrite')!;
     if (!v.enabled) return refuse(409, v.why);
-    const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=right(concat_ws(E'\n\n', NULLIF(copy_feedback, ''), 'Round ' || (copy_round + 1) || ': ' || $2), 8000), state=CASE WHEN state = ANY($3) THEN 'approval2_wait' ELSE state END, updated_at=now() WHERE id=$1 RETURNING copy_round`, [planId, notes, REWRITE_BACK])).rows[0];
+    const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=right(concat_ws(E'\n\n', NULLIF(copy_feedback, ''), 'Round ' || (copy_round + 1) || ': ' || $2), 8000), state=CASE WHEN state = ANY($3) OR (state = 'stuck' AND decision2_rec IS NOT NULL) THEN 'approval2_wait' ELSE state END, plan_error=CASE WHEN state = 'stuck' THEN NULL ELSE plan_error END, updated_at=now() WHERE id=$1 RETURNING copy_round`, [planId, notes, REWRITE_BACK])).rows[0];
     // The old approval 2 (or prospect email) card is answered (the rewrite replaces it; a new card comes with the new copy).
     if ((row.state === 'approval2' || row.state === 'prospect_email') && isRec(row.decision2_rec)) await decide(at, row.decision2_rec, 'reject', actor, { canSeeMoney: owner }).catch(() => null);
     await audit(db, actor, 'plan-rewrite', String(row.campaign_rec ?? ''), { planId, round: r.copy_round, notes });

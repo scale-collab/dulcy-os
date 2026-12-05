@@ -60,17 +60,18 @@ export function PlanCard({ p, onDone, compact, short }: { p: PlanR2; onDone: () 
           </div>
         </div>
       </div>
-      {(!p.ended || p.state === 'copy_rejected') && <ActionBar className="mt-3" actions={p.actions.filter((a) => p.state === 'copy_rejected' ? a.key === 'rewrite' : a.enabled || a.key !== 'rewrite' || p.waiting === 'copy')} what={p.campaignName || (p.listOnly ? `Lead list for ${p.client}` : `New campaign for ${p.client}`)} endpoint={`/campaigns/plans/${p.id}/action`} onDone={onDone} />}
+      {(!p.ended || p.state === 'copy_rejected' || p.state === 'stuck') && <ActionBar className="mt-3" actions={p.actions.filter((a) => p.state === 'copy_rejected' || p.state === 'stuck' ? a.key === 'rewrite' && (p.state !== 'stuck' || a.enabled) : a.enabled || a.key !== 'rewrite' || p.waiting === 'copy')} what={p.campaignName || (p.listOnly ? `Lead list for ${p.client}` : `New campaign for ${p.client}`)} endpoint={`/campaigns/plans/${p.id}/action`} onDone={onDone} />}
     </Card>
   );
 }
 
 /** Plans still being made (list and copy). A copy ❌ waits for your notes: it stays here so "Rewrite copy with notes" is reachable (2026-12-05). */
-export const openPlans = (d: PlansR2 | null) => (d?.plans ?? []).filter((p) => !p.ended || p.state === 'copy_rejected');
+// A stuck plan shows too (2026-12-05: the stuck Vocational plan was invisible): its card says why it stopped.
+export const openPlans = (d: PlansR2 | null) => (d?.plans ?? []).filter((p) => !p.ended || p.state === 'copy_rejected' || p.state === 'stuck');
 
 /** One stage of "In progress" on the Campaigns list: the campaigns Atlas and Scribe are still making. */
 /** A plan waiting on Alex: his ✅/❌ (approval card) or his notes after a copy ❌ (Alex 2026-12-05: "I don't see it" on the phone). */
-export const waitsOnYou = (p: PlansR2['plans'][number]) => p.state === 'copy_rejected' || !!p.waiting;
+export const waitsOnYou = (p: PlansR2['plans'][number]) => p.state === 'copy_rejected' || p.state === 'stuck' || !!p.waiting;
 
 export function PlansSection({ d, onDone, list, title = 'Being made: list and copy' }: { d: PlansR2 | null; onDone: () => void; list?: PlansR2['plans']; title?: string }) {
   const open = list ?? openPlans(d);
