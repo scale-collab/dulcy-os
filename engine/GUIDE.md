@@ -2791,3 +2791,8 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 
 ### "Test" in the offer name no longer hides a list (2026-12-05)
 - HQ hides test lists and campaigns by name ("NJ Real Estate Test"). It now ignores the offer part in brackets, so "(Free Month: Paid Search Test vs Search Outline)" stays visible. The Marketing Cartel Medical list and campaign were hidden by this.
+
+### "Outside these states" now excludes them (2026-12-05)
+- Generate filters read "headquartered outside Florida and Georgia" as "only Florida and Georgia" (state: FL, GA). That is what happened to the MJJ excl. FL/GA list.
+- Now any state named after "outside", "excluding", "excl.", "except", "not in/based in" or "other than" goes to the exclude filter (negate_state). States the sentence includes normally are left alone.
+- Lists built before this fix keep their old filters: rebuild them (Restart Companies) after checking the company filter.
