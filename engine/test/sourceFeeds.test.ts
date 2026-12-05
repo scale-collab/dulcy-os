@@ -38,6 +38,9 @@ test('Repeats by words: the 2026-12-05 run\'s repeats are caught, different topi
   assert.ok(sameTopic('I offer a free list of 1,000 contacts instead of asking for a call. Here is the email and the replies', "I offered a free list of 1,000 leads. Here's what people replied."));
   // Reworded repeats ("no skin in the game" told two ways) are left to Sienna's meaning check, not the word match.
   assert.ok(!sameTopic('Budget replies tell you who not to email', 'A prospect sent their own booking link. Use theirs'));
+  // Shared subject words alone are not a repeat (job 17325 dropped these).
+  assert.ok(!sameTopic('No Clients After 250 Cold Emails? How to Fix Your Offer, Targeting, and Follow-Up', 'Best Cold Email Offers for Agencies'));
+  assert.ok(!sameTopic('No Clients After 250 Cold Emails? How to Fix Your Offer, Targeting, and Follow-Up', 'Cold Email Targeting: Narrow vs Broad'));
 });
 
 test('Names after a greeting are removed; Agency Ignition is a valid source; reply topics go to main', () => {
