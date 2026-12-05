@@ -315,7 +315,9 @@ export type SectionKey = (typeof SECTIONS)[number]['key'];
 /** Which section a campaign sits in. Pure. */
 export const sectionOf = (group: Group, stage: string): SectionKey => (group === 'live' ? 'live' : SECTIONS.find((x) => (x.stages as readonly string[]).includes(stage))?.key ?? 'none');
 /** A test by its name ("NJ Real Estate Test", "ENGINE TEST - bridge check"). Pure. */
-export const isTest = (name: string) => /\b(test|testing|tests)\b|engine test|bridge check|\bdemo\b|\bsandbox\b/i.test(name);
+// The offer part in brackets is left out: "(Free Month: Paid Search Test vs Search Outline)" names an A/B
+// test, not a test list (Alex 2026-12-05: the Marketing Cartel Medical list was hidden by it).
+export const isTest = (name: string) => /\b(test|testing|tests)\b|engine test|bridge check|\bdemo\b|\bsandbox\b/i.test(name.replace(/\([^)]*\)/g, ' '));
 /** The campaign's sending inboxes by status (from Deliverability), when that read is there. */
 export interface SendingSummary {
   total: number; healthy: number; risk: number; spam: number; resting: number; warmupOff: number; unknown: number;

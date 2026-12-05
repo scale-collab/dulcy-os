@@ -701,3 +701,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-04: Every engine Google Sheet is "anyone with the link can comment", permanently (Alex)
 - Every lead sheet the engine creates is shared as Commenter for anyone with the link, at creation. No one should ever hit "Request access". Older sheets are fixed with `sheets-share-commenter`.
 - Why: Zack (Human Marketing) got "request access" on both of his lead sheets. Alex: "i told you i want all sheets to be commenter permentantly".
+## 2026-12-05: Proof already used in a client's past sent campaigns is approved (Alex)
+- If a proof line appeared in copy that was actually sent for that client (any past EmailBison campaign), it is approved. Do not hold the card or re-ask the client. Alex already cleared those lines with the client.
+- Scribe/Atlas check the sent copy (EmailBison or `skills/scribe-cold-email-copywriter/references/ingest/performance/scripts/`) before flagging a proof line. Flag only lines that never appeared in sent copy.
+- Why: GMG Consumer Tech, Apps and Sports were flagged over the eufy, My Singing Monsters and Castore lines, which were all in GMG's Nov 2026 sent campaigns. Alex: "if those were in the previous campaigns then its correct because i already asked james about it before".

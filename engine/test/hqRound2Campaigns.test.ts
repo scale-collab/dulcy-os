@@ -175,6 +175,8 @@ test('campaigns by stage (as the Campaign Center) and tests by name; lead lists 
   assert.deepEqual([sectionOf('live', 'Internal Review'), sectionOf('building', 'Client Review'), sectionOf('building', 'Changes Requested'), sectionOf('building', 'Build Ready'), sectionOf('building', ''), sectionOf('building', 'Launch Ready')],
     ['live', 'review', 'review', 'build', 'none', 'launch']);
   assert.deepEqual(['NJ Real Estate Test', 'ENGINE TEST - bridge check', 'Roofers - Testimonials', 'Contest winners', 'Test'].map(isTest), [true, true, false, false, true]);
+  // An A/B test named in the offer brackets is a real campaign, not a test list (Alex 2026-12-05).
+  assert.equal(isTest('[The Marketing Cartel] US Private-Pay Medical, Direct Only - DiscoLike (Free Month: Paid Search Test vs Search Outline)'), false);
   const rows = [{ added: ago(10), updated: ago(1) }, { added: ago(2), updated: ago(2) }, { added: '', updated: ago(0) }];
   assert.deepEqual([...rows].sort(newestFirst).map((r) => rows.indexOf(r)), [1, 0, 2]);
 });
