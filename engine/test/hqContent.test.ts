@@ -551,3 +551,9 @@ test('HQ loads recent and open content only (2026-12-04); every row only with "S
   assert.doesNotMatch(f, /LAST_MODIFIED_TIME/);
   assert.equal(contentRowsFormula(true), 'TRUE()');
 });
+
+test('Idea level (learning funnel, 2026-12-04): read from the description', async () => {
+  const { ideaParts } = await import('../src/hq/content.js');
+  const p = ideaParts('**Angle:** a\n\n**Hook:** b\n\n**Level:** Beginner\n\n**Pillar:** cold outbound');
+  assert.deepEqual(p, { angle: 'a', hook: 'b', pillar: 'cold outbound', level: 'Beginner' });
+});
