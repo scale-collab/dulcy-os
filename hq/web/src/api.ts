@@ -467,6 +467,8 @@ export interface ContentNote { problem: string; data: string; fix: string; why: 
 export interface ContentIdea {
   id: string; title: string; score: number | null; decision: string; proposed: string; recordFor: string; by: string; source: string; sourceUrl: string;
   angle: string; hook: string; why: string; airtable: string;
+  /** Learning-funnel level (Beginner / Intermediate / Expert), '' on older ideas. */
+  level?: string;
   /** Real Dulcy examples the video shows, and every source with its signal (2026-12-04). */
   examples: string[]; sources: { url: string; signal: string }[];
 }

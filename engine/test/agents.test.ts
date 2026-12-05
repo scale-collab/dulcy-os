@@ -303,6 +303,9 @@ test('Sienna ideas (2026-12-04): creator, community, official and Dulcy sources 
   assert.match(ask, /everything about cold email/);
   assert.match(ask, /not cold-email-centric/);
   assert.match(ask, /Never write "\[ALEX/);
+  assert.match(ask, /Beginner, Intermediate and Expert/);
+  assert.match(ask, /At most half the ideas may rest only on Dulcy data/);
+  assert.match(ask, /not a copy of a creator's/);
 });
 
 test('Sienna: replies and call questions are anonymized (no name, company, email, phone, link or signature)', async () => {

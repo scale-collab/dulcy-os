@@ -146,11 +146,12 @@ const SOURCE_LABEL: Record<string, string> = { 'dulcy:prospect-reply': 'Dulcy pr
 const sourceName = (url: string) => SOURCE_LABEL[url] ?? (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } })();
 
 /** An idea's hook, angle, why, the real Dulcy examples it shows, and every source with its signal (Alex 2026-12-04). */
-export function IdeaWhy({ idea }: { idea: Pick<ContentIdea, 'hook' | 'angle' | 'why' | 'examples' | 'sources'> }) {
+export function IdeaWhy({ idea }: { idea: Pick<ContentIdea, 'hook' | 'angle' | 'why' | 'examples' | 'sources' | 'level'> }) {
   const examples = idea.examples ?? [], sources = idea.sources ?? [];
-  if (!idea.hook && !idea.angle && !idea.why && !examples.length && !sources.length) return null;
+  if (!idea.level && !idea.hook && !idea.angle && !idea.why && !examples.length && !sources.length) return null;
   return (
     <dl className="mt-3 space-y-1.5 text-sm leading-snug">
+      {idea.level && <div><dt className="inline font-medium text-fg">Level: </dt><dd className="inline text-fg-2">{idea.level}</dd></div>}
       {idea.hook && <div><dt className="inline font-medium text-fg">Hook: </dt><dd className="inline text-fg-2">{idea.hook}</dd></div>}
       {idea.angle && <div><dt className="inline font-medium text-fg">Angle: </dt><dd className="inline text-fg-2">{idea.angle}</dd></div>}
       {idea.why && <div><dt className="inline font-medium text-fg">Why now: </dt><dd className="inline text-fg-2">{idea.why}</dd></div>}

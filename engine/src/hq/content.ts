@@ -395,9 +395,9 @@ export function parsePrep(notes: string, extra = ''): Prep {
   };
 }
 /** The idea's angle and hook (sienna.ideas writes "**Angle:** … **Hook:** … **Pillar:** …" in Description). Pure. */
-export function ideaParts(description: string): { angle: string; hook: string; pillar: string } {
+export function ideaParts(description: string): { angle: string; hook: string; pillar: string; level: string } {
   const g = (k: string) => new RegExp(`\\*\\*${k}:\\*\\*\\s*([\\s\\S]*?)(?=\\n\\s*\\*\\*[A-Za-z ]+:\\*\\*|$)`, 'i').exec(description ?? '')?.[1]?.trim() ?? '';
-  return { angle: g('Angle'), hook: g('Hook'), pillar: g('Pillar') };
+  return { angle: g('Angle'), hook: g('Hook'), pillar: g('Pillar'), level: g('Level') };
 }
 
 // ---------- weeks (New York) ----------
@@ -778,7 +778,7 @@ export function buildContent(src: ContentSource, baseId: string, now = Date.now(
           id: v.id, title: v.title, score: v.score, decision: v.decision, proposed: v.created || v.date, recordFor: v.date,
           by: v.ideaKey.startsWith('sienna:') ? 'Sienna' : /^r\/|reddit/i.test(v.community) ? 'Reddit intake (n8n)' : v.community || v.source || 'UNKNOWN',
           source: v.community.replace(/^Sienna:\s*/, ''), sourceUrl: /^https?:\/\//.test(v.sourceUrl) ? v.sourceUrl : '',
-          angle: parts.angle, hook: parts.hook, ...ideaReasonParts(s(h[CF.ideaReason])),
+          angle: parts.angle, hook: parts.hook, level: parts.level, ...ideaReasonParts(s(h[CF.ideaReason])),
         };
       }),
     };
