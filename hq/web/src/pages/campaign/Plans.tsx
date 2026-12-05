@@ -55,13 +55,14 @@ export function PlanCard({ p, onDone, compact }: { p: PlanR2; onDone: () => void
           </div>
         </div>
       </div>
-      {!p.ended && <ActionBar className="mt-3" actions={p.actions.filter((a) => a.enabled || a.key !== 'rewrite' || p.waiting === 'copy')} what={`${p.client} · plan #${p.id}`} endpoint={`/campaigns/plans/${p.id}/action`} onDone={onDone} />}
+      {(!p.ended || p.state === 'copy_rejected') && <ActionBar className="mt-3" actions={p.actions.filter((a) => p.state === 'copy_rejected' ? a.key === 'rewrite' : a.enabled || a.key !== 'rewrite' || p.waiting === 'copy')} what={`${p.client} · plan #${p.id}`} endpoint={`/campaigns/plans/${p.id}/action`} onDone={onDone} />}
     </Card>
   );
 }
 
 export function PlansSection({ d, onDone }: { d: PlansR2 | null; onDone: () => void }) {
-  const open = (d?.plans ?? []).filter((p) => !p.ended);
+  // A copy ❌ waits for your notes: keep it listed so "Rewrite copy with notes" is reachable (2026-12-05).
+  const open = (d?.plans ?? []).filter((p) => !p.ended || p.state === 'copy_rejected');
   if (!open.length) return null;
   return (
     <section className="mt-6">

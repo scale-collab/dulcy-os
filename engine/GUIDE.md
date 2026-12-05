@@ -2799,3 +2799,6 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - Generate filters read "headquartered outside Florida and Georgia" as "only Florida and Georgia" (state: FL, GA). That is what happened to the MJJ excl. FL/GA list.
 - Now any state named after "outside", "excluding", "excl.", "except", "not in/based in" or "other than" goes to the exclude filter (negate_state). States the sentence includes normally are left alone.
 - Lists built before this fix keep their old filters: rebuild them (Restart Companies) after checking the company filter.
+
+### "Rewrite copy with notes" shows after a copy ❌ (2026-12-05)
+- After you ❌ a copy card, the campaign stayed hidden in HQ → Campaigns, so the "Rewrite copy with notes" button could not be reached. It now stays under "New campaigns and lists being made" with only that button, until you send notes.
