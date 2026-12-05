@@ -424,6 +424,18 @@ test('API: New campaign = a campaign plan; approvals through its Decisions card;
   assert.equal((await call('POST', `/hq/api/campaigns/plans/${plan.id}/action`, cookie, { action: 'rewrite', confirm: true, notes: 'Swap jewelry for another manufacturer' })).status, 200);
   assert.equal((await db.query(`SELECT copy_feedback FROM campaign_plans WHERE id=$1`, [plan.id])).rows[0].copy_feedback,
     'Round 2: Shorter Email 1, lead with the missed-calls number\n\nRound 3: Swap jewelry for another manufacturer');
+  // A plan stuck after approval 2 (2026-12-05: the stuck Vocational plan was invisible): it lists, can be rewritten, and goes back to approval 2.
+  await db.query(`UPDATE campaign_plans SET state='stuck', plan_error='build failed', copy_state='ready' WHERE id=$1`, [plan.id]);
+  const sv = (await call('GET', '/hq/api/campaigns/plans?client=twentywestmedia', cookie)).body.plans.find((x: any) => x.id === plan.id);
+  assert.equal(sv.error, 'build failed');
+  assert.equal(sv.actions.find((a: any) => a.key === 'rewrite').enabled, true, 'a stuck plan with copy can be rewritten');
+  assert.equal((await call('POST', `/hq/api/campaigns/plans/${plan.id}/action`, cookie, { action: 'rewrite', confirm: true, notes: 'Shorter subject' })).status, 200);
+  assert.deepEqual((await db.query(`SELECT state, copy_state, plan_error FROM campaign_plans WHERE id=$1`, [plan.id])).rows[0], { state: 'approval2_wait', copy_state: 'queued', plan_error: null });
+  // Stuck before approval 2 (no copy card yet): no rewrite.
+  await db.query(`UPDATE campaign_plans SET state='stuck', decision2_rec=NULL, copy_state='ready' WHERE id=$1`, [plan.id]);
+  const sv2 = (await call('GET', '/hq/api/campaigns/plans?client=twentywestmedia', cookie)).body.plans.find((x: any) => x.id === plan.id);
+  assert.equal(sv2.actions.find((a: any) => a.key === 'rewrite').enabled, false);
+  await db.query(`UPDATE campaign_plans SET state='approval2_wait', decision2_rec='recDEC0000000002B', plan_error=NULL WHERE id=$1`, [plan.id]);
   await db.query(`UPDATE campaign_plans SET copy_state='queued' WHERE id=$1`, [plan.id]);
   // A list-only plan shows its own goal, never the campaign ladder (Alex 2026-12-02: XLR8 asked for 100 leads, the card said 2,000).
   const lo = (await db.query(`INSERT INTO campaign_plans (trigger_key, ws_rec, client, state, list_only, list_cap, list_name, brief, plan) VALUES ('lo-test','recWSTWM00000010A','Twenty West Media','verify',true,538,'[XLR8] Plumbers','Sample of 100. Goal: 100 verified leads ≈ 538 companies.','{"icp":"US plumbers","persona":"Owner"}') RETURNING id`)).rows[0].id;

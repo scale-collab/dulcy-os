@@ -2821,3 +2821,8 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - On the Campaigns screen, a new campaign that waits on you (a ✅/❌ card, or your notes after a copy ❌) now shows first under **In progress**, as **"Waiting on you: list and copy"**. That is where the **Rewrite copy with notes** button is.
 - The search box now finds these cards too. Before, typing a search (e.g. "vocational") hid them.
 - **Needs action** now also lists them.
+
+### 2026-12-05: Stuck campaigns show on HQ
+- A new campaign that stopped with an error ("stuck") used to vanish from HQ. Now it shows under **Waiting on you** with the reason it stopped.
+- If it got stuck after the copy card, you can press **Rewrite copy with notes** on it. Scribe rewrites, and the copy card comes back to you.
+- The server command `campaign-copy <plan> "<notes>"` does the same.
