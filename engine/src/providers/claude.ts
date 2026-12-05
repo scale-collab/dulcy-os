@@ -43,7 +43,7 @@ export function createClaude(o: ClaudeOptions) {
   };
   return {
     /** stable: cached instruction blocks, in order (each ends a cache segment, max 3); varying: per-call system text; user: the task. */
-    async structured<S extends z.ZodType>(schema: S, stable: string[], varying: string, user: string, effort: 'low' | 'medium' | 'high' = 'high'): Promise<z.infer<S>> {
+    async structured<S extends z.ZodType>(schema: S, stable: string[], varying: string, user: string, effort: 'low' | 'medium' | 'high' = 'high', maxTokens = 16000): Promise<z.infer<S>> {
       const system = [
         ...stable.filter(Boolean).slice(0, 3).map((text) => ({ type: 'text' as const, text, cache_control: { type: 'ephemeral' as const, ttl: '1h' as const } })),
         ...(varying ? [{ type: 'text' as const, text: varying }] : []),
@@ -52,12 +52,13 @@ export function createClaude(o: ClaudeOptions) {
       try {
         res = await client.beta.messages.parse({
           model: o.model,
-          max_tokens: 16000,
+          max_tokens: maxTokens,
           ...fallbackParams(o.model),
           output_config: { effort, format: betaZodOutputFormat(schema) },
           system,
           messages: [{ role: 'user', content: user }],
-        });
+        // Over ~21k tokens the SDK refuses a non-streamed call unless a timeout is given (2026-12-05: Sienna's 24-idea run).
+        }, maxTokens > 20000 ? { timeout: 20 * 60_000 } : undefined);
       } catch (e) {
         if (e instanceof Anthropic.RateLimitError || e instanceof Anthropic.InternalServerError || e instanceof Anthropic.APIConnectionError) throw new RetryableError(`Claude: ${(e as Error).message}`);
         if (e instanceof Anthropic.APIError) throw new PermanentError(`Claude refused the request: ${e.status} ${e.message}`.slice(0, 300));
