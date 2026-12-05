@@ -20,7 +20,7 @@ import { createSlackClient } from '../providers/slack.js';
 import { readKnowledge } from './knowledge.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { alexVoice } from './alexVoice.js';
-import { readSources, videoLines, threadLines, sameTopic, stripGreetingNames, isReplyTopic } from './sourceFeeds.js';
+import { readSources, readPerformance, ownChannelLines, videoLines, threadLines, sameTopic, stripGreetingNames, isReplyTopic } from './sourceFeeds.js';
 
 export const CONTENT = 'tblcSzvicm3wivvhh';
 export const SETTINGS = 'tblbG7YbCpi84tQYM';
@@ -199,7 +199,10 @@ How to pick (Alex 2026-12-04): take in everything below (what the creators are p
 Learning funnel: spread each channel's ideas across Beginner, Intermediate and Expert (about a third each), so someone at every stage has a video to watch.
 Channels: Alex Woung (main) = everything about cold email, including replies and objections. Alex Woung Raw = agency owner and founder topics (niches, offers, pricing, sales calls, clients, systems, workdays, mindset); not cold-email-centric.
 Evidence: what informed the idea (never invent a URL): a link from the creators' videos or Reddit threads listed below, a creator post or official update from the research notes, "community:agency-ignition" for an Agency Ignition question, or "dulcy:prospect-reply" / "dulcy:sales-call". Vendor blogs and articles do not count. At least half the ideas must cite a creator video, Reddit thread or Agency Ignition question; Dulcy data then supplies the real examples. At most half may rest only on Dulcy data.
-Never repeat a topic in the "Already made or rejected" list, even with new words: Alex archived most of those.
+Never repeat a topic in the "Already made or rejected" list, even with new words: Alex archived most of those, and some are videos already posted.
+Alex's own channels come first: favor topics like his BEST videos and stay away from topics like his WEAKEST ones (2026-12-05: offers, niches, AI and "keep it simple" did best; sales-call tips, upsells and how-to frameworks did worst). Your own topic, never a reaction to one creator's video.
+Titles: a short claim or opinion like his best videos ("Keep Your Free Outreach Offer Simple", "Why 'We Serve Everyone' Loses Clients"), about 8 words, not "What I'd..." or "How I'd...".
+Every Alex Woung (main) idea shows at least one real Dulcy example (a reply or call line) in "examples".
 Ready to record: put the real Dulcy examples the video shows in "examples", quoted from the Dulcy data given, anonymized. Never a client's name, product, prices, revenue or other detail that points to one client. Never write "[ALEX: ...]" or any placeholder.`;
 }
 
@@ -245,8 +248,18 @@ export const siennaIdeasStage: Stage = async (ctx) => {
       threads.length ? `Top Reddit threads this month:\n${threads.join('\n')}` : ''].filter(Boolean).join('\n\n');
     await ctx.log('Idea sources read', { videos: vids.length, threads: threads.length });
   }
+  // Alex 2026-12-05: "what does the system think based on the videos I've been posting?" His own channels' best and
+  // weakest videos steer the ideas, and his posted titles count as made (no repeat of a video already out).
+  let own = ''; let posted: string[] = [];
+  if (!ctx.dryRun) {
+    try {
+      const perf = await readPerformance({ baseUrl: cfg.sourceFeedsBaseUrl, refresh: true });
+      own = ownChannelLines(perf.channels);
+      posted = perf.channels.flatMap((c) => c.videos.map((x) => x.title));
+    } catch (e) { await ctx.log('Own channels not read', { err: String((e as Error).message) }, 'warn'); }
+  }
   const recent = await at.list(CONTENT, `IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-120,'days'))`, [CF.title], 200, { sortField: 'Date', sortDesc: true });
-  const titles = recent.map((r) => v(r.fields[CF.title])).filter(Boolean);
+  const titles = [...posted, ...recent.map((r) => v(r.fields[CF.title])).filter(Boolean)];
   if (ctx.dryRun) return { message: `Would research and add ${want} ideas (dry run: Claude not called)`, existing: titles.length };
   const claude = createClaude({ tag: { agent: 'Sienna', job: 'content ideas' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const research = await ctx.paid({
@@ -257,7 +270,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const ideas = await ctx.paid({
     callKey: `sienna-ideas:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(quota),
-      `${feeds ? `${feeds}\n\n` : ''}${community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}\n\n` : ''}Already made or rejected (last 120 days; do not repeat these topics):\n${titles.slice(0, 150).map((t) => `- ${t}`).join('\n')}\n\nResearch notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high', ideasMaxTokens(want)),
+      `${own ? `Alex's own channels, last 15 videos each (lean toward topics and title styles like BEST; avoid topics like WEAKEST):\n${own}\n\n` : ''}${feeds ? `${feeds}\n\n` : ''}${community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}\n\n` : ''}Already made or rejected (last 120 days; do not repeat these topics):\n${titles.slice(0, 150).map((t) => `- ${t}`).join('\n')}\n\nResearch notes:\n${research}${dulcy.examples ? `\n\nReal Dulcy prospect replies, last 60 days, by type (anonymized; the only source of real examples):\n${dulcy.examples}` : ''}${calls.length ? `\n\nQuestions asked on Dulcy's recorded calls, last 30 days (anonymized):\n${calls.map((q) => `- ${q}`).join('\n')}` : ''}`, 'high', ideasMaxTokens(want)),
     dryRunResult: () => ({ ideas: [] }),
   });
   const friday = nextFriday(now); const made: string[] = [];
