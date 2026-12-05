@@ -19,6 +19,7 @@ import { FixItButton } from '../fixIt';
 import ContentItems from './content/ContentItems';
 import ContentCalendar from './content/ContentCalendar';
 import ContentResource from './content/ContentResource';
+import ContentPerformanceView from './content/ContentPerformance';
 import { DecideButtons, GammaBlock, Head, IdeaWhy, Notes, dateOnly, day, shortLabel } from './content/shared';
 import { RunButton } from './content/ContentActions';
 import { AddIdea, ChannelPicker, ContentSettings } from './content/ContentCenterParts';
@@ -29,6 +30,7 @@ const VIEWS = [
   { key: 'items', label: 'Content', short: 'Content' },
   { key: 'calendar', label: 'Calendar', short: 'Calendar' },
   { key: 'friday', label: 'Friday', short: 'Friday' },
+  { key: 'stats', label: 'Stats', short: 'Stats' },
 ] as const;
 type View = (typeof VIEWS)[number]['key'];
 const isView = (x?: string): x is View => VIEWS.some((v) => v.key === x);
@@ -59,7 +61,7 @@ export default function Content({ a, b, c }: { a?: string; b?: string; c?: strin
           <IconButton icon="wrench" label="Content settings" active={settings} onClick={() => go(settings ? 'content/items' : 'content/settings')} className="border border-line bg-surface" />
           <IconButton icon="refresh" label="Refresh" onClick={() => load(true)} className={cx('border border-line bg-surface', busy && '[&_svg]:animate-spin')} />
         </div>} />
-      <div role="tablist" aria-label="Content views" className="grid grid-cols-4 gap-1 rounded-2xl border border-line bg-sunken p-1 sm:inline-flex">
+      <div role="tablist" aria-label="Content views" className="grid grid-cols-5 gap-1 rounded-2xl border border-line bg-sunken p-1 sm:inline-flex">
         {VIEWS.map((x) => {
           const on = x.key === view && !settings;
           const n = x.key === 'needs' ? d?.counts.total ?? 0 : 0;
@@ -82,6 +84,7 @@ export default function Content({ a, b, c }: { a?: string; b?: string; c?: strin
           {view === 'items' && (c === 'resource' && b ? <ContentResource id={b} /> : <ContentItems d={d} id={b} onChanged={() => load(true)} history={history} onHistory={setHistory} />)}
           {view === 'calendar' && <ContentCalendar d={d} />}
           {view === 'friday' && <FridayView d={d} channel={b} index={Number(c) || 1} />}
+          {view === 'stats' && <ContentPerformanceView />}
           <p className="mt-8 text-xs text-muted">From the Content OS tables, read {timeAgo(d.readAt) || 'just now'}; kept for 1 minute. HQ never posts on its own: it schedules a post only when you press Schedule. A record is deleted only when you type DELETE, and never once the video is posted.</p>
         </div>
       )}

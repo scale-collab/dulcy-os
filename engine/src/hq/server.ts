@@ -84,6 +84,7 @@ import { portalPeriod } from './portalPeriods.js';
 import type { BisonLeadRead } from './portalLeadInfo.js';
 import { bisonForTeam } from '../providers/emailbison.js';
 import { contentSummary, contentView, decideIdea } from './content.js';
+import { readPerformance } from '../agents/sourceFeeds.js';
 import { decideDraft, isRunKey, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
@@ -1233,6 +1234,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           const r = await fn(ccDeps(), pm[1], b);
           json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message }); return true;
         }
+        // Alex 2026-12-05: his two channels' posts with views, and the most viewed videos in the space (public feeds, kept 1 hour).
+        if (p === '/hq/api/content/performance' && req.method === 'GET') { json(res, 200, await readPerformance({ baseUrl: cfg.sourceFeedsBaseUrl, refresh: url.searchParams.get('refresh') === '1' })); return true; }
         if (p === '/hq/api/content/summary' && req.method === 'GET') { json(res, 200, await contentSummary(needAt(), db, cfg.airtableBaseId)); return true; }
         const cm = p.match(/^\/hq\/api\/content\/ideas\/(rec[A-Za-z0-9]{14})$/);
         if (cm && req.method === 'POST') {

@@ -101,3 +101,52 @@ export const stripGreetingNames = (s: string) => String(s ?? '').replace(/\b(Hi|
 
 /** Reply and objection topics belong on the main (cold email) channel (RULES 2026-12-04). Pure. */
 export const isReplyTopic = (title: string) => /\b(repl(y|ies|ied|ying)|objection|prospects?|interested|not now|no thanks)\b/i.test(title);
+
+// ---------- Performance (Alex 2026-12-05: "on the content screen I should be able to see the stats of posts", and the best in the space) ----------
+/** Alex's own two channels (same ids as HQ's content.ts YOUTUBE_CHANNEL_IDS). */
+export const OWN_CHANNELS: { name: string; id: string }[] = [
+  { name: 'Alex Woung', id: 'UCy81ZFFJdQrAZydCV9XJ4kw' },
+  { name: 'Alex Woung Raw', id: 'UCfXiWoFAPrs2Ll-Ecj-cSJQ' },
+];
+export type ChannelStats = { name: string; videos: FeedVideo[]; average: number; median: number; best: FeedVideo[]; worst: FeedVideo[]; failed?: string };
+export type Performance = { readAt: string; channels: ChannelStats[]; space: FeedVideo[]; failed: string[] };
+
+/** One channel's videos with their average, median, top 3 and bottom 3 (only videos at least 2 days old are ranked). Pure. */
+export function channelStats(name: string, videos: FeedVideo[], now: Date): ChannelStats {
+  const sorted = [...videos].sort((a, b) => b.published.localeCompare(a.published));
+  const settled = videos.filter((v) => !v.published || now.getTime() - Date.parse(v.published) >= 2 * 86_400_000);
+  const views = settled.map((v) => v.views).sort((a, b) => a - b);
+  const average = views.length ? Math.round(views.reduce((a, b) => a + b, 0) / views.length) : 0;
+  const median = views.length ? views[Math.floor(views.length / 2)] : 0;
+  const byViews = [...settled].sort((a, b) => b.views - a.views);
+  return { name, videos: sorted, average, median, best: byViews.slice(0, 3), worst: byViews.length > 5 ? byViews.slice(-3).reverse() : [] };
+}
+
+/** Alex's channels and the most viewed creator videos of the last 30 days. Read live, kept 1 hour. */
+let perfCache: { at: number; value: Performance } | undefined;
+export async function readPerformance(opts: { baseUrl?: string; get?: Get; now?: Date; refresh?: boolean } = {}): Promise<Performance> {
+  const now = opts.now ?? new Date();
+  if (!opts.refresh && !opts.get && perfCache && now.getTime() - perfCache.at < 3_600_000) return perfCache.value;
+  const get = opts.get ?? plainGet;
+  const yt = opts.baseUrl ? `${opts.baseUrl}/yt` : 'https://www.youtube.com';
+  const failed: string[] = [];
+  const channels = await Promise.all(OWN_CHANNELS.map(async (c) => {
+    try { return channelStats(c.name, parseFeed(await get(`${yt}/feeds/videos.xml?channel_id=${c.id}`), c.name), now); }
+    catch (e) { failed.push(`${c.name} (${(e as Error).message})`); return { ...channelStats(c.name, [], now), failed: (e as Error).message }; }
+  }));
+  const src = await readSources({ baseUrl: opts.baseUrl, get: opts.get });
+  const since = now.getTime() - 30 * 86_400_000;
+  const space = src.videos.filter((v) => Date.parse(v.published) >= since).sort((a, b) => b.views - a.views).slice(0, 15);
+  const value = { readAt: now.toISOString(), channels, space, failed: [...failed, ...src.failed.filter((f) => !f.startsWith('r/'))] };
+  if (!opts.get) perfCache = { at: now.getTime(), value };
+  return value;
+}
+
+/** What Sienna reads about Alex's own channels: best and worst, so ideas lean toward what his audience clicks. Pure. */
+export function ownChannelLines(channels: ChannelStats[]): string {
+  return channels.filter((c) => c.videos.length).map((c) => [
+    `${c.name} (average ${c.average} views, median ${c.median}):`,
+    ...c.best.map((v) => `- BEST: "${v.title}" · ${v.views} views · ${v.published}`),
+    ...c.worst.map((v) => `- WEAKEST: "${v.title}" · ${v.views} views · ${v.published}`),
+  ].join('\n')).join('\n\n');
+}

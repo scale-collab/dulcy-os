@@ -48,3 +48,21 @@ test('Names after a greeting are removed; Agency Ignition is a valid source; rep
   assert.ok(isReplyTopic('A plain "no thanks." Reply or let it go?'));
   assert.ok(!isReplyTopic('The unsexy parts of running an outbound agency'));
 });
+
+test('Stats (2026-12-05): each channel\'s posts with views, average, median, top 3 and low 3; Sienna gets best and weakest', async () => {
+  const { channelStats, ownChannelLines, readPerformance, OWN_CHANNELS } = await import('../src/agents/sourceFeeds.js');
+  const now = new Date('2026-12-05T12:00:00Z');
+  const vids = [962, 635, 309, 116, 109, 54, 27, 23, 17].map((views, k) => ({ creator: 'Alex Woung', raw: false, title: `V${views}`, url: `https://www.youtube.com/watch?v=${String(k).padStart(11, 'a')}`, published: `2026-11-${String(10 + k).padStart(2, '0')}`, views }));
+  vids.push({ creator: 'Alex Woung', raw: false, title: 'Fresh', url: 'https://www.youtube.com/watch?v=freshfreshf', published: '2026-12-04', views: 2 });
+  const c = channelStats('Alex Woung', vids, now);
+  assert.deepEqual(c.best.map((v) => v.views), [962, 635, 309]);
+  assert.deepEqual(c.worst.map((v) => v.views), [17, 23, 27], 'a video under 2 days old is not called weak');
+  assert.equal(c.median, 109); assert.equal(c.average, Math.round((962 + 635 + 309 + 116 + 109 + 54 + 27 + 23 + 17) / 9));
+  assert.equal(c.videos[0].title, 'Fresh', 'newest first');
+  const lines = ownChannelLines([c]);
+  assert.match(lines, /BEST: "V962" · 962 views/); assert.match(lines, /WEAKEST: "V17" · 17 views/);
+  const p = await readPerformance({ now, get: async (u) => { if (u.includes('reddit')) throw new Error('403'); return FEED.replace('2026-11-20', '2026-11-25'); } });
+  assert.equal(p.channels.length, OWN_CHANNELS.length);
+  assert.ok(p.space.length > 0 && p.space.every((v) => v.published >= '2026-11-05'), 'space = creator videos of the last 30 days');
+  assert.ok(!p.failed.some((f) => f.startsWith('r/')), 'Reddit is not part of the stats');
+});

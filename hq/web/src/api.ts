@@ -1013,3 +1013,12 @@ export interface MyTasksData {
   matched: boolean; who: string; table?: { open: number; old: number; money: number; agents: number; unassigned: number };
   today: string; readAt: string; airtableUrl: string;
 }
+
+/** GET /content/performance (2026-12-05): Alex's channels' posts with views, and the top videos in the space. */
+export type PerfVideo = { creator: string; raw: boolean; title: string; url: string; published: string; views: number };
+export type ContentPerformance = {
+  readAt: string;
+  channels: { name: string; videos: PerfVideo[]; average: number; median: number; best: PerfVideo[]; worst: PerfVideo[]; failed?: string }[];
+  space: PerfVideo[];
+  failed: string[];
+};
