@@ -10,7 +10,7 @@ import { enqueue } from '../src/queue.js';
 import { JobContext } from '../src/context.js';
 import { EMAILS, EF, RA } from '../src/agents/emailsFields.js';
 import {
-  reviewPrefilter, threadsOf, cleanAnswer, summarizeReview, bucketBatches, bucketKeyOf, reviewGuard, runReviewTool, reviewAllStage, queueBucketStage,
+  reviewPrefilter, threadsOf, reviewRowsFormula, findClient, cleanAnswer, summarizeReview, bucketBatches, bucketKeyOf, reviewGuard, runReviewTool, reviewAllStage, queueBucketStage,
   REVIEW_JOB, QUEUE_BUCKET_JOB, type ReviewRow,
 } from '../src/hq/replyReview.js';
 
@@ -18,6 +18,22 @@ const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
 
 // ---------- pure parts ----------
+test('Twenty West: both workspaces (65 + 66) are reviewed; positive only and the newest N (Alex 2026-12-06)', async () => {
+  assert.equal(reviewRowsFormula([65]), "TRIM({Workspace ID (Bison)}&'')='65'");
+  assert.equal(reviewRowsFormula([65, 66, 65]), "OR(TRIM({Workspace ID (Bison)}&'')='65',TRIM({Workspace ID (Bison)}&'')='66')");
+  const pos = reviewRowsFormula([65, 66], true);
+  assert.match(pos, /^AND\(OR\(.*'66'\),OR\(\{Lead Status\}='Interested'/);
+  assert.match(pos, /\{Dulcy Reply Agent Intent\}='Process Objection'\)\)$/);
+  assert.throws(() => reviewRowsFormula([]), /no workspace/);
+  const two = await findClient(fakeWs([WS('Twenty West Media', 65), WS('Twenty West Media (Internal)', 66, 'Inactive')]), 'Twenty West');
+  assert.deepEqual([two.wsId, two.wsIds, two.name], [65, [65, 66], 'Twenty West Media']);
+  await assert.rejects(findClient(fakeWs([WS('Acme Spa', 1), WS('Acme Dental', 2)]), 'Acme'), /matches several clients/);
+  // The newest N prospects only.
+  const rows = [1, 2, 3, 4].map((n) => ({ id: `recEM${String(n).padStart(12, '0')}`, fields: { [EF.leadEmail]: `p${n}@a.com`, [EF.latestReplyAt]: `2026-12-0${n}T10:00:00.000Z` } }));
+  const t = threadsOf(rows as any, 2);
+  assert.deepEqual([t.threads.map((r) => r.id.slice(-1)), t.total, t.capped], [['4', '3'], 4, true]);
+});
+
 test('reviewPrefilter: the inbox rules bucket a thread with no AI', () => {
   assert.equal(reviewPrefilter({ [EF.dnc]: true })?.bucket, 'no_follow_up');
   assert.equal(reviewPrefilter({ [EF.leadStatus]: 'Not Interested' })?.bucket, 'no_follow_up');

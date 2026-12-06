@@ -27,7 +27,7 @@ import { EMAILS, EF, RA, val } from '../agents/emailsFields.js';
 import { CLOSED_STAGES, NO_FOLLOWUP_INTENT, NO_FOLLOWUP_STATUS, QUEUE_AGENTS, QUEUE_LIMITS, STOP } from './chatQueueDrafts.js';
 import { logActivity } from '../activity.js';
 
-export const REVIEW_LIMITS = { threads: 1000, rowsScanned: 6000, concurrency: 5, historyChars: 6000, namesPerBucket: 25, namesInBucket: 300 } as const;
+export const REVIEW_LIMITS = { threads: 1000, rowsScanned: 12000, concurrency: 5, historyChars: 6000, namesPerBucket: 25, namesInBucket: 300 } as const;
 export const REVIEW_JOB = { kind: 'echo.review_all', deadlineMs: 2 * 60 * 60_000, maxAttempts: 3 } as const;
 export const QUEUE_BUCKET_JOB = { kind: 'echo.queue_bucket', deadlineMs: 2 * 60 * 60_000, maxAttempts: 2 } as const;
 const WORKSPACES = 'tblcjRBGJEWh5KgOt';
@@ -60,6 +60,22 @@ export function reviewPrefilter(f: Record<string, unknown>): Sorted | null {
   if (CLOSED_STAGES.includes(stage)) return no(`closed: ${stage}`);
   if (val(f[RA.state]) === 'Thread Complete') return no('the follow-ups for this thread are finished');
   return null;
+}
+
+/** Interested-type replies (the same lists the inbox uses for "waiting on us"). */
+const POSITIVE_STATUS = ['Interested', 'Meeting Request', 'Info Request', 'Information Request'];
+const POSITIVE_INTENT = ['Interested', 'Info Request', 'Meeting Request', 'Cost Objection', 'Process Objection'];
+/**
+ * The Emails rows of a review: every EmailBison workspace of the client (Twenty West has two: 65 and 66,
+ * Alex 2026-12-06), optionally only interested-type replies. Pure.
+ */
+export function reviewRowsFormula(wsIds: number[], positiveOnly = false): string {
+  const ids = [...new Set(wsIds.filter((n) => Number.isSafeInteger(n) && n > 0))];
+  if (!ids.length) throw new Error('no workspace id');
+  const ws = ids.length === 1 ? `TRIM({Workspace ID (Bison)}&'')='${ids[0]}'` : `OR(${ids.map((n) => `TRIM({Workspace ID (Bison)}&'')='${n}'`).join(',')})`;
+  if (!positiveOnly) return ws;
+  const any = (field: string, vals: string[]) => vals.map((v) => `{${field}}='${v}'`).join(',');
+  return `AND(${ws},OR(${any('Lead Status', POSITIVE_STATUS)},${any('Dulcy Reply Agent Intent', POSITIVE_INTENT)}))`;
 }
 
 /** One entry per prospect (lead email, else the row): the newest row, newest first, at most `cap`. Pure. */
@@ -146,7 +162,7 @@ const READ = [...new Set([EF.leadEmail, EF.leadName, EF.company, EF.campaign, EF
 
 /** echo.review_all: read every reply thread of one client, sort each into a bucket, save the totals. Read only. */
 export async function reviewAllStage(ctx: JobContext): Promise<Record<string, unknown>> {
-  const cfg = ctx.cfg; const i = ctx.job.input as { wsRec?: string; wsId?: number; client?: string; by?: string; userId?: number; threadId?: number };
+  const cfg = ctx.cfg; const i = ctx.job.input as { wsRec?: string; wsId?: number; wsIds?: number[]; positiveOnly?: boolean; latest?: number; client?: string; by?: string; userId?: number; threadId?: number };
   if (!REC.test(String(i.wsRec ?? ''))) throw new PermanentError('echo.review_all needs wsRec (the client\'s Workspace IDs record)');
   const wsId = Number(i.wsId);
   if (!(Number.isSafeInteger(wsId) && wsId > 0)) throw new PermanentError('echo.review_all needs wsId (the client\'s EmailBison workspace id)');
@@ -159,8 +175,14 @@ export async function reviewAllStage(ctx: JobContext): Promise<Record<string, un
     return { id: Number(r.rows[0].id) };
   })).id);
 
-  const rows = await at.list(EMAILS, `TRIM({Workspace ID (Bison)}&'')='${wsId}'`, READ, REVIEW_LIMITS.rowsScanned, { sortField: EF.latestReplyAt, sortDesc: true });
-  const { threads, total, capped } = threadsOf(rows);
+  const wsIds = [...new Set([wsId, ...(Array.isArray(i.wsIds) ? i.wsIds.map(Number) : [])].filter((n) => Number.isSafeInteger(n) && n > 0))];
+  const latest = Math.min(REVIEW_LIMITS.threads, Math.max(1, Math.trunc(Number(i.latest)) || REVIEW_LIMITS.threads));
+  const rows = await at.list(EMAILS, reviewRowsFormula(wsIds, i.positiveOnly === true), READ, REVIEW_LIMITS.rowsScanned, { sortField: EF.latestReplyAt, sortDesc: true });
+  const { threads, total, capped } = threadsOf(rows, latest);
+  // What was reviewed, in the report's title (Alex 2026-12-06: "the last 300 positive replies").
+  const scope = [i.positiveOnly === true ? 'positive replies' : '', latest < REVIEW_LIMITS.threads && capped ? `newest ${threads.length} of ${total}` : '', wsIds.length > 1 ? `workspaces ${wsIds.join(' + ')}` : ''].filter(Boolean).join(', ');
+  const label = scope ? `${client} (${scope})` : client;
+  await ctx.db.query(`UPDATE echo_reply_reviews SET client=$2 WHERE id=$1`, [reviewId, label.slice(0, 200)]);
   await ctx.db.query(`UPDATE echo_reply_reviews SET total=$2, capped=$3 WHERE id=$1`, [reviewId, total, capped]);
   const done = new Set((await ctx.db.query(`SELECT row_id FROM echo_reply_review_rows WHERE review_id=$1`, [reviewId])).rows.map((r) => String(r.row_id)));
   const save = (r: AirtableRecord, s: Sorted, source: 'rule' | 'ai') => ctx.db.query(
@@ -195,7 +217,7 @@ export async function reviewAllStage(ctx: JobContext): Promise<Record<string, un
   }
 
   const saved = (await ctx.db.query(`SELECT row_id, prospect, company, bucket, label, reason FROM echo_reply_review_rows WHERE review_id=$1 ORDER BY prospect, row_id`, [reviewId])).rows as ReviewRow[];
-  const sum = summarizeReview(saved, { client, total, capped, dryRun: ctx.dryRun });
+  const sum = summarizeReview(saved, { client: label, total, capped: capped && latest >= REVIEW_LIMITS.threads, dryRun: ctx.dryRun });
   const { saveReport } = await import('./reports.js');
   const reportId = await saveReport(ctx.db, { agent: 'Echo', kind: 'reply_review', title: `Reply review: ${client} (${saved.length} threads)`, body: sum.text, summary: sum.line, data: { reviewId, counts: sum.counts, total, capped }, dryRun: ctx.dryRun, jobId: ctx.job.id, dedupeKey: `echo-review:${reviewId}` });
   await ctx.db.query(`UPDATE echo_reply_reviews SET status='done', counts=$2, report_id=$3, finished_at=now() WHERE id=$1`, [reviewId, JSON.stringify(sum.counts), reportId]);
@@ -255,7 +277,7 @@ export function bucketBatches(rows: { row_id: string; last_sent: string }[], siz
 
 // ---------- the chat tools (Echo) ----------
 export const REVIEW_TOOLS = [
-  { name: 'review_all_replies', description: 'Start a background review of EVERY reply thread of one client (one per prospect, at most 1,000): each goes into one bucket (close to booking, needs information, missing asset, follow-up, no follow-up, needs review, booked, or other). Read only. Answer "started, job N" and that the totals come in a message when done. One review per client at a time.', input_schema: { type: 'object', properties: { client: { type: 'string', description: 'The client name (or part of it), e.g. "Twenty West"' } }, required: ['client'], additionalProperties: false } },
+  { name: 'review_all_replies', description: 'Start a background review of EVERY reply thread of one client (one per prospect, at most 1,000): each goes into one bucket (close to booking, needs information, missing asset, follow-up, no follow-up, needs review, booked, or other). Read only. Answer "started, job N" and that the totals come in a message when done. One review per client at a time.', input_schema: { type: 'object', properties: { client: { type: 'string', description: 'The client name (or part of it), e.g. "Twenty West". All the client\'s workspaces are reviewed (e.g. Twenty West Media + its Internal record).' }, positive_only: { type: 'boolean', description: 'Only interested-type replies (interested, meeting request, info request, cost or process objection). Use it when asked for "positive" replies.' }, latest: { type: 'integer', minimum: 1, maximum: 1000, description: 'Only the newest N prospects, e.g. 300 for "the last 300". Default: all (up to 1,000).' } }, required: ['client'], additionalProperties: false } },
   { name: 'reply_review', description: 'The latest reply review of a client: the total per bucket out of all threads, and the names (prospect, company, why, Emails row id) under each bucket. Give bucket for the full list of one bucket.', input_schema: { type: 'object', properties: { client: { type: 'string' }, bucket: { type: 'string', description: 'Optional: one bucket, e.g. "close to booking" or "other: pricing question"' } }, required: ['client'], additionalProperties: false } },
   { name: 'queue_bucket', description: 'Queue drafts for ALL threads of one bucket of the latest finished reply review, in the background (100 at a time until done). Drafts only wait in the Inbox for a person\'s Send: nothing is sent. "No follow-up" and "Booked" get no drafts. The queued / skipped totals come in a message when done.', input_schema: { type: 'object', properties: { client: { type: 'string' }, bucket: { type: 'string', description: 'e.g. "close to booking", "needs information", "follow-up", "other: pricing question"' }, note: { type: 'string', description: 'Optional guidance for Echo\'s drafting, e.g. "mention the December slots"' } }, required: ['client', 'bucket'], additionalProperties: false } },
 ] as const;
@@ -290,18 +312,22 @@ export function bucketKeyOf(raw: string): string {
 }
 
 /** The one Workspace IDs record named like this (exact name first). Throws a plain message the agent can act on. */
-export async function findClient(at: Pick<HqAirtable, 'list'>, client: unknown): Promise<{ wsRec: string; wsId: number; name: string }> {
+export async function findClient(at: Pick<HqAirtable, 'list'>, client: unknown): Promise<{ wsRec: string; wsId: number; wsIds: number[]; name: string }> {
   const want = String(client ?? '').replace(/[\u0000-\u001f'"\\{}]+/g, ' ').trim().slice(0, 60);
   if (want.length < 2) throw new Error('client: give the client name (e.g. "Twenty West")');
   const rows = await at.list(WORKSPACES, `FIND(LOWER('${want.toLowerCase()}'),LOWER({Name}&''))`, ['Name', 'ID', 'Status'], 20, { byName: true });
   const all = rows.map((r) => ({ wsRec: r.id, wsId: Number(val(r.fields.ID)), name: val(r.fields.Name), status: val(r.fields.Status) })).filter((r) => r.wsId > 0);
   const exact = all.filter((r) => r.name.toLowerCase() === want.toLowerCase());
-  // The same client with two records ("Twenty West Media" + "(Internal)") shares one EmailBison workspace: one is enough.
-  const ws = [...new Set((exact.length ? exact : all).map((r) => r.wsId))];
   if (!all.length) throw new Error(`no client named like "${want}"`);
-  if (ws.length > 1) throw new Error(`"${want}" matches several clients: ${all.map((r) => `${r.name} (workspace ${r.wsId})`).join(', ')}. Say which one.`);
-  const pick = (exact.length ? exact : all).sort((a, b) => Number(b.status === 'Active') - Number(a.status === 'Active') || a.name.length - b.name.length)[0];
-  return { wsRec: pick.wsRec, wsId: pick.wsId, name: pick.name.replace(/\s*\((internal)\)\s*$/i, '') };
+  // One client can have two records with their own EmailBison workspaces ("Twenty West Media" = 65 and
+  // "Twenty West Media (Internal)" = 66; Alex 2026-12-06): the review covers both. Different clients = ask.
+  const base = (n: string) => n.replace(/\s*\((internal)\)\s*$/i, '').trim().toLowerCase();
+  const pool = exact.length ? all.filter((r) => exact.some((e) => base(e.name) === base(r.name))) : all;
+  const names = [...new Set(pool.map((r) => base(r.name)))];
+  if (names.length > 1) throw new Error(`"${want}" matches several clients: ${pool.map((r) => `${r.name} (workspace ${r.wsId})`).join(', ')}. Say which one.`);
+  const pick = [...pool].sort((a, b) => Number(b.status === 'Active') - Number(a.status === 'Active') || a.name.length - b.name.length)[0];
+  const wsIds = [...new Set([pick.wsId, ...pool.map((r) => r.wsId)])];
+  return { wsRec: pick.wsRec, wsId: pick.wsId, wsIds, name: pick.name.replace(/\s*\((internal)\)\s*$/i, '') };
 }
 
 export interface ReviewToolCtx { db: Db; at?: HqAirtable; cfg: Config; user: Pick<HqUser, 'id' | 'name' | 'role'>; agent: AgentName; threadId: number; asked?: boolean; phone?: boolean }
@@ -317,12 +343,12 @@ export async function runReviewTool(c: ReviewToolCtx, name: string, input: any):
   const live = (kind: string) => !(c.cfg.dryRun && !c.cfg.liveStages.includes(kind));
   if (name === 'review_all_replies') {
     const q = await enqueue(c.db, {
-      kind: REVIEW_JOB.kind, recordId: `echo-review:${cl.wsId}`, input: { wsRec: cl.wsRec, wsId: cl.wsId, client: cl.name, by: c.user.name, userId: c.user.id, threadId: c.threadId },
+      kind: REVIEW_JOB.kind, recordId: `echo-review:${cl.wsId}`, input: { wsRec: cl.wsRec, wsId: cl.wsId, wsIds: cl.wsIds, positiveOnly: input?.positive_only === true, latest: Number(input?.latest) > 0 ? Math.min(REVIEW_LIMITS.threads, Math.trunc(Number(input.latest))) : undefined, client: cl.name, by: c.user.name, userId: c.user.id, threadId: c.threadId },
       requestId: `echo-review:${cl.wsId}:${Math.floor(Date.now() / 60_000)}`, dryRun: !live(REVIEW_JOB.kind), maxAttempts: REVIEW_JOB.maxAttempts, deadlineMs: REVIEW_JOB.deadlineMs,
     });
     if (q.status === 'already_active') throw new Error(`a review of ${cl.name} is already running (job ${q.job.id}): its totals come in a message when it is done`);
     const dry = q.job.dry_run || !live(REVIEW_JOB.kind);
-    return { source: 'Echo reply review (background job)', data: { job: q.job.id, client: cl.name, dry_run: dry, said: `Started job ${q.job.id}: Echo reads every ${cl.name} reply thread and sorts it into a bucket. I'll post the totals when it is done.${dry ? ' (Dry run: echo.review_all is not in LIVE_STAGES, so only the rule-based buckets are real.)' : ''}` }, note: `review job ${q.job.id}` };
+    return { source: 'Echo reply review (background job)', data: { job: q.job.id, client: cl.name, dry_run: dry, said: `Started job ${q.job.id}: Echo reads ${Number(input?.latest) > 0 ? `the newest ${Math.min(REVIEW_LIMITS.threads, Math.trunc(Number(input.latest)))}` : 'every'} ${cl.name}${input?.positive_only === true ? ' positive' : ''} reply thread${cl.wsIds.length > 1 ? `s (workspaces ${cl.wsIds.join(' + ')})` : 's'} and sorts each into a bucket. I'll post the totals when it is done.${dry ? ' (Dry run: echo.review_all is not in LIVE_STAGES, so only the rule-based buckets are real.)' : ''}` }, note: `review job ${q.job.id}` };
   }
   if (name === 'reply_review') {
     const r = await latestReview(c.db, cl.wsId, false);
@@ -332,7 +358,7 @@ export async function runReviewTool(c: ReviewToolCtx, name: string, input: any):
       const last = await latestReview(c.db, cl.wsId, true);
       return { source: 'Echo reply review', data: { status: 'running', job: Number(r.job_id), read_so_far: rows.length, total: r.total, previous_finished_review: last ? { id: Number(last.id), finished: last.finished_at, counts: last.counts } : null }, note: `review ${r.id} still running` };
     }
-    const sum = summarizeReview(rows, { client: cl.name, total: Number(r.total), capped: r.capped === true, dryRun: r.dry_run === true });
+    const sum = summarizeReview(rows, { client: String(r.client || cl.name), total: Number(r.total), capped: r.capped === true && !/newest \d+ of/.test(String(r.client ?? '')), dryRun: r.dry_run === true });
     const want = input?.bucket ? bucketKeyOf(input.bucket) : '';
     if (input?.bucket && !want) throw new Error(`unknown bucket "${String(input.bucket).slice(0, 40)}": use one of ${sum.counts.map((x) => x.label).join(', ')}`);
     const names = (k: string, max: number) => rows.filter((x) => groupKey(x) === k).slice(0, max).map((x) => ({ id: x.row_id, prospect: x.prospect, company: x.company, why: x.reason }));
