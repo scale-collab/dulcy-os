@@ -853,7 +853,7 @@ async function main() {
       }
       const x = await (await import('./stages/replaceBatch.js')).syncReplaceCard(at, db, { count: k, dryRun: args.includes('--dry-run'), cfg });
       const own = x.notOwned ? ` ${x.notOwned} domain${x.notOwned === 1 ? ' was' : 's were'} left off: already cancelled (we don't own them).` : '';
-      if (x.held.length) console.log(`Kept resting (workspace not sending, nothing bought): ${x.held.map((h) => `${h.domain} (${h.workspace})`).join(', ')}.`);
+      if (x.held.length) console.log(`In a workspace not sending now (marked on the card, listed last; ❌ or a number keeps them resting): ${x.held.map((h) => `${h.domain} (${h.workspace})`).join(', ')}.`);
       console.log((x.domains ? `One card: replace ${x.take} of ${x.domains} domains (worst first)${x.decision ? ` (${x.decision})` : ''}. Merged ${x.merged} old one-per-inbox cards.` : `Nothing to buy. Closed ${x.merged} old cards.`) + own);
     } else if (cmd === 'off-campaigns') {
       // off-campaigns <workspaceId…>: take inboxes on cancelled domains off that workspace's campaigns (Atlas, 2026-12-06).

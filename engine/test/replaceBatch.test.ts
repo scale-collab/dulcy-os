@@ -114,11 +114,11 @@ test('syncCancelledInboxes: inboxes on a cancelled domain become Status Cancelle
   assert.equal(accounts[0].fields[EA.status], 'Cancelled'); assert.equal(accounts[2].fields[EA.status], 'Healthy');
 });
 
-// Alex 2026-12-06: lines name the client workspace; a workspace that is not sending keeps resting (nothing bought).
-test('syncReplaceCard: names the workspace; a not-sending workspace is held off the card', async () => {
+// Alex 2026-12-06: lines name the client workspace; a domain in a workspace not sending is marked (not hidden), listed last; Alex decides.
+test('syncReplaceCard: names the workspace; a not-sending workspace is marked and listed last', async () => {
   const rec = (n: number) => `recQ${String(n).padStart(13, '0')}`;
   const queue = [
-    { id: rec(1), fields: { [SQ.name]: 'Replace Domain — a@free.com', [SQ.action]: 'Replace Domain', [SQ.status]: 'Pending Review', [SQ.score]: 50, [SQ.account]: ['recACCFREE000001'] } },
+    { id: rec(1), fields: { [SQ.name]: 'Replace Domain — a@free.com', [SQ.action]: 'Replace Domain', [SQ.status]: 'Pending Review', [SQ.score]: 10, [SQ.account]: ['recACCFREE000001'] } },
     { id: rec(2), fields: { [SQ.name]: 'Replace Domain — b@client.com', [SQ.action]: 'Replace Domain', [SQ.status]: 'Pending Review', [SQ.score]: 20, [SQ.account]: ['recACCCLNT000001'] } },
   ];
   const accounts = [{ id: 'recACCFREE000001', fields: { [EA.workspaceId]: 41 } }, { id: 'recACCCLNT000001', fields: { [EA.workspaceId]: 7 } }];
@@ -130,11 +130,13 @@ test('syncReplaceCard: names the workspace; a not-sending workspace is held off 
     update: async (_t: string, id: string, f: Record<string, unknown>) => { Object.assign(decisions.find((d) => d.id === id)!.fields, f); },
   };
   const x = await syncReplaceCard(at, null, { sending: async () => new Set([7]) });
-  assert.equal(x.domains, 1);
+  assert.equal(x.domains, 2, 'nothing is hidden');
   assert.deepEqual(x.held, [{ domain: 'free.com', workspace: 'Dulcy Free Campaigns' }]);
-  assert.match(String(decisions[0].fields[DF.issue]), /✓ client\.com: 20% \(Acme Client\)/);
-  assert.doesNotMatch(String(decisions[0].fields[DF.issue]), /free\.com/);
-  const none = await syncReplaceCard(at, null, { sending: async () => new Set() });
-  assert.equal(none.domains, 0); assert.equal(none.held.length, 2);
-  assert.match(String(decisions[0].fields[DF.result]), /kept resting \(their workspace is not sending: Dulcy Free Campaigns, Acme Client\)/);
+  const issue = String(decisions[0].fields[DF.issue]).split('\n');
+  assert.equal(issue[1], '✓ client.com: 20% (Acme Client)', 'sending workspace first');
+  assert.equal(issue[2], '✓ free.com: 10% (Dulcy Free Campaigns, not sending now)', 'not-sending last, marked');
+  assert.match(String(decisions[0].fields[DF.fix]), /1 domain is in a workspace not sending now/);
+  // "1" = the sending one only.
+  await syncReplaceCard(at, null, { count: 1, sending: async () => new Set([7]) });
+  assert.match(String(decisions[0].fields[DF.issue]), /· free\.com/);
 });
