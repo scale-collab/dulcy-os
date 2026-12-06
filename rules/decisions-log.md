@@ -505,3 +505,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06: **One "Replace N domains?" card in Money (Ledger) instead of one card per inbox**; worst first; a number in Request changes picks the N worst. `replace-card` CLI merges the existing 113 cards. | Alex
 - 2026-12-06: **Repeat = same lesson, not same subject; one refill round when short** (job 18487 kept 1 of 12: 8 called repeats, incl. 'Best Cold Email Offers for Web Design Agencies'). Drops now log the old title or weak rule. | Ada
 - 2026-12-06: **Sienna's ideas stay loose; no added format quotas** (Alex declined a weekly "I tested X vs Y" slot after job 18519 kept 6 of 6). | Alex
+- 2026-12-06: **Weekly ideas = videos recorded + 1 spare** (main 3, Raw 5; Raw Videos Per Week 5 → 4). | Alex: approving 5 main + 15 Raw takes too long; Sienna should bring 3-4 to pick from.
