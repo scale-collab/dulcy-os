@@ -13,7 +13,9 @@ interface Seq { id: string; name: string; date: string; status: string; framewor
 
 // The weekday matters here (which day to post it), so "Monday 12/7" (RULES 2026-11-28: dates as 12/7).
 const dayName = (ymd: string) => (/^\d{4}-\d{2}-\d{2}$/.test(ymd) ? `${new Date(`${ymd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })} ${day(ymd)}` : 'No date');
-const time = (iso: string) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : ''; };
+// The n8n story writer saves the planned New York clock time as if it were UTC (09:00Z = 9 AM), so it is shown in
+// UTC to read as written (2026-12-06 bug check: it showed 4 AM). n8n's own fix is Riley's.
+const time = (iso: string) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }) : ''; };
 const tone = (s: string) => (s === 'Posted' ? 'good' : s === 'Approved' ? 'accent' : s === 'Failed' ? 'bad' : s === 'Needs Changes' ? 'bad' : s === 'Generating' ? 'info' : 'plain') as 'good' | 'accent' | 'bad' | 'info' | 'plain';
 const label = (s: string) => (s === 'Needs Review' ? 'To review' : s === 'Generating' ? 'Being written…' : s);
 
@@ -33,7 +35,7 @@ export function Stories({ id }: { id: string }) {
   if (list === null && !error) return null;
   return (
     <section>
-      <Head title="Instagram stories" icon="image" sub="3 story sequences from this video (6 a week across your 2 main videos, Sunday off). Approve each one, post it from your phone on its day, then press Posted."
+      <Head title="Instagram stories" icon="image" sub="3 story sequences from this video, starting on its publish day (6 a week across your 2 main videos, Sunday off). Approve each one, post it from your phone on its day, then press Posted. If one is still being written after 15 minutes, press Try again."
         right={<Button icon="refresh" onClick={() => void load()}>Refresh</Button>} />
       {error && <div className="mb-2"><ErrorBox error={error} retry={() => void load()} /></div>}
       {msg && <p className="mb-2 text-sm text-fg">{msg}</p>}
@@ -87,7 +89,7 @@ function SeqCard({ s, reload }: { s: Seq; reload: () => Promise<void> }) {
         {s.status !== 'Posted' && s.status !== 'Generating' && s.status !== 'Approved' && s.frames.length > 0 && <Button tone="primary" icon="check" disabled={busy} onClick={() => void act('approve')}>Approve</Button>}
         {s.status === 'Approved' && <Button tone="primary" icon="check" disabled={busy} onClick={() => void act('posted')}>Posted</Button>}
         {s.status !== 'Posted' && s.status !== 'Generating' && !noting && <Button icon="pen" disabled={busy} onClick={() => setNoting(true)}>Needs changes</Button>}
-        {s.status !== 'Posted' && s.status !== 'Generating' && <Button icon="refresh" disabled={busy} onClick={() => void act('rewrite')}>Write again</Button>}
+        {s.status !== 'Posted' && <Button icon="refresh" disabled={busy} onClick={() => void act('rewrite')}>{s.status === 'Generating' ? 'Try again' : 'Write again'}</Button>}
       </div>
       {noting && (
         <div className="mt-2 space-y-2">

@@ -76,7 +76,7 @@ export function currentReview(clipId: string, snapshot: string, opusId: string, 
       && /^[A-Za-z0-9]+$/.test(c.final.clipId) && /^https:\/\/signed-ext\.cdn\.opus\.pro\//.test(c.final.url || '') ? c : null;
   } catch { return null; }
 }
-// ---------- distributionCompletion, unchanged (display only: never calls a provider or writes) ----------
+// ---------- distributionCompletion (display only: never calls a provider or writes; rejected drafts skip since 2026-12-06) ----------
 export interface CompletionRow { id: string; platform: string; outputType: string; title: string; body: string; media: string; account: string; approval: string; status: string; scheduledAt: string; postUrl: string; parentIds: string[]; queueReceipt: string }
 export interface CompletionInput { id: string; finalAssetUrl: string; youtubeUrl: string; publishingStatus: string; publishDate: string; requiredIds: string[]; channels: string[]; rows: CompletionRow[]; now: number }
 const QUEUE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -114,7 +114,9 @@ export function distributionCompletion(input: CompletionInput) {
   if (input.channels.some((c) => !channelPlatform[c] || !rows.some((row) => row.platform === channelPlatform[c]))) return fail('A selected distribution channel has no output.');
   if (input.rows.some((row) => row.parentIds.includes(input.id) && !input.requiredIds.includes(row.id))) return fail('Reconcile the distribution manifest.');
   for (const row of rows) {
-    if (/denied|rejected|failed|cancelled|canceled|blocked/i.test(row.approval) || /failed|cancelled|canceled|blocked/i.test(row.status)) return fail('A required output is blocked or failed.');
+    // Changed 2026-12-06 (bug check): a draft Alex rejected is one he chose not to post; it no longer blocks "complete".
+    if (/denied|rejected/i.test(row.approval) && !/^(Scheduled|Publishing|Published)$/.test(row.status)) continue;
+    if (/failed|cancelled|canceled|blocked/i.test(row.approval) || /failed|cancelled|canceled|blocked/i.test(row.status)) return fail('A required output is blocked or failed.');
     if (row.status === 'Published' && completionUrl(row.postUrl)) { result.published++; continue; }
     if (row.status === 'Scheduled' && row.approval === 'Approved' && Number.isFinite(Date.parse(row.scheduledAt))) { result.scheduled++; continue; }
     if (verifiedAutomationQueue(row, input.id, input.now)) { result.automationQueued++; continue; }
@@ -298,11 +300,11 @@ export function shortClipOf(x: AirtableRecord): ShortClip {
  * Clips Per Week and Minimum Clip Score from Settings, and per draft its Reddit community, composer link and
  * (newsletter) branded HTML.
  */
-export async function contentItemFull(at: Pick<HqAirtable, 'get' | 'list'>, db: Db, id: string) {
+export async function contentItemFull(at: Pick<HqAirtable, 'get' | 'list'> & Partial<Pick<HqAirtable, 'update'>>, db: Db, id: string, by = 'HQ') {
   const base = await contentItemDetail(at, db, id);
   if (!('item' in base) || !base.item) return base;
   const [extra, settingsRows] = await Promise.all([
-    at.get(CONTENT, id, [CF.channel, CF.recordingDate, XF.publishDate, PF.previousThumbnailUrl, XF.shortProjectId, XF.clips, XF.finalAssetUrl, XF.youtubeUrl, XF.publishingStatus, XF.distributionRecords, XF.distributionChannels]),
+    at.get(CONTENT, id, [CF.channel, CF.recordingDate, XF.publishDate, PF.previousThumbnailUrl, XF.shortProjectId, XF.clips, XF.finalAssetUrl, XF.youtubeUrl, XF.publishingStatus, XF.distributionRecords, XF.distributionChannels, XF.distributionStatus, CF.title]),
     at.list(SETTINGS, 'TRUE()', SETTINGS_READ, 20),
   ]);
   const f = extra?.fields ?? {};
@@ -319,6 +321,15 @@ export async function contentItemFull(at: Pick<HqAirtable, 'get' | 'list'>, db: 
       account: s(x.fields[DF.channel]), approval: s(x.fields[DF.approval]), status: s(x.fields[DF.publishing]), scheduledAt: s(x.fields[DF.scheduledAt]), postUrl: s(x.fields[DF.postUrl]),
       parentIds: ids(x.fields[DF.parent]), queueReceipt: s(x.fields[PF.queueReceipt]) })),
   });
+  // Marks the video complete by itself (2026-12-06 bug check: nothing ever set Distribution Status "Published", so no
+  // video reached "complete"). Once the check passes: Distribution Status Published, logged. Never un-sets it.
+  let completedNow = false;
+  if (completion.complete && at.update && s(f[XF.distributionStatus]) !== 'Published') {
+    await at.update(CONTENT, id, { [XF.distributionStatus]: 'Published' });
+    await log(db, by, 'distribution_complete', id, s(f[CF.title]), [{ field: 'Distribution Status', from: s(f[XF.distributionStatus]), to: 'Published' }]);
+    _resetContentCache();
+    completedNow = true;
+  }
   const channel = s(f[CF.channel]);
   const set = ccSettingsOf(settingsRows).settings[isChannel(channel) ? channel : 'Alex Woung'];
   const clipIds = ids(f[XF.clips]);
@@ -336,7 +347,7 @@ export async function contentItemFull(at: Pick<HqAirtable, 'get' | 'list'>, db: 
       thumbnail: { ...item.thumbnail, previousUrl: https(s(f[PF.previousThumbnailUrl])) },
       brief: { ...item.brief, minScore: set.minimumClipScore },
       settings: { clipsPerWeek: set.clipsPerWeek, minimumClipScore: set.minimumClipScore },
-      completion: { complete: completion.complete, detail: completion.complete ? completionDetail(completion) : completion.reason },
+      completion: { complete: completion.complete, detail: completion.complete ? `${completedNow ? 'Marked complete just now. ' : ''}${completionDetail(completion)}` : completion.reason },
       clips, opusUrl: project && /^[A-Za-z0-9_-]+$/.test(project) ? `https://clip.opus.pro/clip/${encodeURIComponent(project)}` : '',
       distribution: {
         ...item.distribution,

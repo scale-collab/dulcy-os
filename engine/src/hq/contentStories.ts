@@ -1,7 +1,7 @@
 // Instagram Story sequences in HQ (Alex 2026-12-06: "we need to build that"; "5-6 days of the week not
 // all 7"; frames "4-5 is okay"). Each main-channel video gets its share of the week's sequences:
 // Story Sequences Per Week (Settings, Alex Woung: 6) split over Videos Per Week (2) = 3 per video.
-// A video publishing Mon-Wed takes Mon, Tue, Wed; one publishing Thu-Sun takes Thu, Fri, Sat. Sunday is off.
+// They start on the publish day and take the next free days (Sunday off; days another video's stories use are skipped).
 // Making them: one Content Story Sequences row per day (Draft → Generating), then the existing n8n
 // "[Content OS] Generate Instagram Story Sequence" webhook writes the frames (copy, time, an approved
 // Frame.io photo not reused that week) and marks the sequence Needs Review. Alex approves each one in HQ
@@ -13,7 +13,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
 import { CF, CONTENT, SETTINGS } from '../agents/sienna.js';
 import { SF, XF, _resetContentCache } from './content.js';
-import { callHook, type HookCfg } from './contentActions.js';
+import { STUCK_MINUTES, callHook, minutesSince, type HookCfg } from './contentActions.js';
 
 export const STORY_SEQ = 'tblB0cnjeIlhW2sSj';
 export const STORY_FRAMES = 'tblRks0M8xnNa3XPr';
@@ -43,21 +43,23 @@ const isYmd = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x);
 const addDays = (ymd: string, n: number) => { const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 /**
- * The story days for one video. Pure. perWeek sequences a week (Sunday off, at most 6), shared by videosPerWeek
- * videos: with 2+ videos, a video publishing Mon-Wed takes the days from Monday, one publishing Thu-Sun from Thursday.
+ * The story days for one video. Pure. Changed 2026-12-06 (bug check: a Tue/Wed video got Monday stories, before it
+ * was out; a Sunday video got days already past): they start ON the publish day and take the next free days,
+ * Sunday off, skipping days another main video's stories already use (`taken`). Its share: perWeek sequences a week
+ * (at most 6) over videosPerWeek videos, rounded up (6 and 2 → 3).
  */
-export function storyDates(publishYmd: string, perWeek: number, videosPerWeek: number): string[] {
+export function storyDates(publishYmd: string, perWeek: number, videosPerWeek: number, taken: ReadonlySet<string> = new Set()): string[] {
   if (!isYmd(publishYmd)) return [];
   const week = Math.max(0, Math.min(6, Math.round(perWeek)));
-  const videos = Math.max(1, Math.round(videosPerWeek) || 1);
   if (!week) return [];
-  const dow = (new Date(`${publishYmd}T12:00:00Z`).getUTCDay() + 6) % 7; // Mon = 0
-  const monday = addDays(publishYmd, -dow);
-  const per = Math.ceil(week / videos);
-  const late = videos >= 2 && dow >= 3;
-  const start = late ? 3 : 0;
-  const count = late ? week - per : videos >= 2 ? Math.min(per, 3) : per;
-  return Array.from({ length: Math.max(0, Math.min(count, 6 - start)) }, (_, i) => addDays(monday, start + i));
+  const per = Math.min(6, Math.ceil(week / Math.max(1, Math.round(videosPerWeek) || 1)));
+  const out: string[] = [];
+  for (let i = 0; i < 21 && out.length < per; i++) {
+    const day = addDays(publishYmd, i);
+    if (new Date(`${day}T12:00:00Z`).getUTCDay() === 0 || taken.has(day)) continue;
+    out.push(day);
+  }
+  return out;
 }
 
 export interface StoryFrame { id: string; number: number; role: string; copy: string; photo: string; interactive: string; cta: string; at: string; status: string }
@@ -90,7 +92,7 @@ export async function storiesOf(at: Pick<HqAirtable, 'get' | 'list'>, videoId: s
   return seqs.map((x) => seqOf(x, frames)).filter((x) => !/^test\b|\btest$/i.test(x.name)).sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export interface StoryDeps { at: Pick<HqAirtable, 'get' | 'list' | 'create' | 'update'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string }
+export interface StoryDeps { at: Pick<HqAirtable, 'get' | 'list' | 'create' | 'update'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number }
 export interface StoryResult { status: number; error?: string; message?: string; created?: number }
 async function log(db: Db, by: string, action: string, id: string, title: string, changes: { field: string; from: unknown; to: unknown }[]) {
   await db.query(`INSERT INTO hq_content_log (actor, action, record_id, title, changes) VALUES ($1,$2,$3,$4,$5)`, [by, action, id, title.slice(0, 200), JSON.stringify(changes)]);
@@ -119,7 +121,11 @@ export async function makeStories(d: StoryDeps, videoId: string, o: { auto?: boo
   if (!isYmd(publish)) return { status: 409, error: 'Set the publish date first: the stories go on that week.' };
   if (![CF.transcript, CF.script, CF.description].some((k) => s(v.fields[k]))) return { status: 409, error: 'The video needs a script, transcript or description to write stories from.' };
   const set = await storySettings(d.at);
-  const dates = storyDates(publish, set.perWeek, set.videosPerWeek);
+  // Days another main video's stories already use (not TEST rows, not failed ones).
+  const others = await d.at.list(STORY_SEQ, 'TRUE()', [SQ.name, SQ.date, SQ.channel, SQ.status], 2000);
+  const taken = new Set(others.filter((x) => s(x.fields[SQ.channel]) === STORY_CHANNEL && !/^test\b|\btest$/i.test(s(x.fields[SQ.name])) && s(x.fields[SQ.status]) !== 'Failed')
+    .map((x) => s(x.fields[SQ.date]).slice(0, 10)).filter(isYmd));
+  const dates = storyDates(publish, set.perWeek, set.videosPerWeek, taken);
   if (!dates.length) return { status: 409, error: 'Story Sequences Per Week is 0 in Settings.' };
   let started = 0;
   const made: string[] = [];
@@ -168,8 +174,10 @@ export async function decideStory(d: StoryDeps, seqId: string, verdict: StoryVer
       return done({ [SQ.status]: 'Posted' }, seq.status, 'Posted', 'Marked as posted.');
     case 'rewrite': {
       if (seq.status === 'Posted') return { status: 409, error: 'Already posted.' };
-      if (seq.status === 'Generating') return { status: 409, error: 'It is being written now. Refresh in a minute.' };
       if (!parent) return { status: 409, error: 'This sequence has no video.' };
+      // A writer that fails in n8n never sets Failed (2026-12-06 bug check): after 15 minutes "Write again" works.
+      if (seq.status === 'Generating' && (await minutesSince(d.db, parent, ['stories_make', 'stories_auto', 'story_rewrite'], d.now ?? Date.now())) < STUCK_MINUTES)
+        return { status: 409, error: `It is being written now. Refresh in a minute; if it is still not back ${STUCK_MINUTES} minutes after it started, press Write again.` };
       // The writer adds new frames; the old ones are unlinked so the sequence shows only the new set.
       await d.at.update(STORY_SEQ, seqId, { [SQ.frameLinks]: [], [SQ.status]: 'Generating', [SQ.generate]: true, [SQ.approve]: false, [SQ.error]: '' });
       for (const id of frameIds.slice(0, 10)) await d.at.update(STORY_FRAMES, id, { [FR.status]: 'Needs Changes' });

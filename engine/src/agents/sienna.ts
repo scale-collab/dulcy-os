@@ -400,7 +400,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
     taken[ch] = (taken[ch] ?? 0) + 1;
     made.push(`${ch === 'Alex Woung Raw' ? '[Raw] ' : ''}[${i.level}] ${i.title} (${Math.round(i.score)})`);
   }
-  const ideasText = `*Sienna: ${made.length} video ideas for Friday ${friday}* (in the Content Center, Status "Review")\n${made.map((m, n) => `${n + 1}. ${m}`).join('\n')}\nApprove the ones you want in the Content Center with a recording date. Thursday I'll write the scripts for those.`;
+  const ideasText = `*Sienna: ${made.length} video ideas for Friday ${friday}* (in HQ → Content, waiting for your decision)\n${made.map((m, n) => `${n + 1}. ${m}`).join('\n')}\nApprove the ones you want in HQ → Content, then press Generate script on each (about a minute).`;
   if (made.length) await saveReport(ctx.db, { agent: 'Sienna', kind: 'content_ideas', title: `Sienna: ${made.length} video ideas for Friday ${friday}`, body: ideasText.split('\n').slice(1).join('\n'), summary: made.slice(0, 2).join(' · '), dryRun: ctx.dryRun, jobId: ctx.job.id, dedupeKey: `sienna-ideas:${ctx.job.id}` });
   if (cfg.slackBotToken && made.length && slackReports(cfg)) {
     const slack = createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl });

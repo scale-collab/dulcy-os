@@ -16,7 +16,7 @@ import { createServer } from '../src/http.js';
 import { upsertUser } from '../src/hq/auth.js';
 import { CF, CONTENT } from '../src/agents/sienna.js';
 import { XF, _resetContentCache, videoOf, videoSteps } from '../src/hq/content.js';
-import { AF, DF, DISTRIBUTION, HOOKS, _resetHookCache, buildYouTubeDescription, hookUrl, postUrlOk, shortJob, typefullyPosts, typefullyPublish } from '../src/hq/contentActions.js';
+import { AF, DF, DISTRIBUTION, HOOKS, _resetHookCache, buildYouTubeDescription, hookUrl, longFormSubmitted, postSlots, postUrlOk, shortJob, typefullyPosts, typefullyPublish } from '../src/hq/contentActions.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -214,11 +214,14 @@ test('content r5 API: field buttons write the Content Center\'s exact values (Co
   assert.deepEqual(await one(rec('FINAL'), 'shortClips'), [[CONTENT, rec('FINAL'), { [XF.action]: 'Submit to OpusClip' }]], 'Create short clips');
   assert.deepEqual(await one(rec('CLIPS'), 'refreshClips'), [[CONTENT, rec('CLIPS'), { [XF.action]: 'Refresh Opus Clips' }]], 'Check clip status');
   tables[CONTENT][rec('CLIPS')][XF.action] = undefined;
-  assert.deepEqual(await one(rec('CLIPS'), 'posts'), [[CONTENT, rec('CLIPS'), { [XF.action]: 'Generate Distribution Pack' }]], 'Generate posts');
+  assert.deepEqual(await one(rec('CLIPS'), 'posts'), [[CONTENT, rec('CLIPS'), { [CF.transcript]: 'the script', [XF.action]: 'Generate Distribution Pack' }]], 'Generate posts (no transcript: the script is copied in, 2026-12-06)');
   tables[CONTENT][rec('CLIPS')][XF.action] = undefined;
   assert.deepEqual(await one(rec('CLIPS'), 'postsBrief', { channels: ['Reddit', 'Resource', 'Instagram', 'Nope'], count: 4, minScore: 90 }),
     [[CONTENT, rec('CLIPS'), { [AF.requestedClipCount]: 4, [AF.minimumClipScore]: 90, [XF.distributionChannels]: ['Instagram', 'Reddit'], [XF.action]: 'Generate Distribution Pack' }]], 'the repurposing brief (Resource stays off; the typed score wins, 2026-12-04), then the pack');
-  assert.deepEqual(await one(rec('FINAL'), 'youtubeUrl', { url: 'https://www.youtube.com/watch?v=KYb_fCs1klg' }), [[CONTENT, rec('FINAL'), { [XF.youtubeUrl]: 'https://www.youtube.com/watch?v=KYb_fCs1klg' }]]);
+  // Saving the YouTube link also marks the long video Published, with Published At now (2026-12-06 bug check).
+  const yw = await one(rec('FINAL'), 'youtubeUrl', { url: 'https://www.youtube.com/watch?v=KYb_fCs1klg' });
+  assert.deepEqual([yw.length, yw[0][2][XF.youtubeUrl], yw[0][2][XF.publishingStatus]], [1, 'https://www.youtube.com/watch?v=KYb_fCs1klg', 'Published']);
+  assert.ok(Math.abs(Date.parse(String(yw[0][2][XF.youtubePublishedAt])) - Date.now()) < 60_000, 'Published At = now');
   const log = (await db.query(`SELECT action, changes FROM hq_content_log ORDER BY id`)).rows;
   assert.equal(log.length, 11, 'every write is logged');
   assert.deepEqual(log[0].changes, [{ field: 'Content Automation Action', from: '', to: 'Sync Frame.io' }]);
@@ -284,6 +287,9 @@ test('content r5 API: the Content Center\'s guards — one automation at a time,
   assert.equal((await runIt(alex, rec('CLIPS'), 'postsRetry')).status, 409, 'retry only for a stuck pack');
   assert.equal((await runIt(alex, rec('FINAL'), 'youtubeUrl', { url: 'https://vimeo.com/1' })).status, 400);
   assert.equal((await runIt(alex, rec('FINAL'), 'thumbnailRevise', { changes: '' })).status, 400);
+  assert.equal((await runIt(alex, rec('NEW'), 'thumbnail')).status, 409, 'no finished video yet: no thumbnail (2026-12-06)');
+  tables[CONTENT][rec('SYNCED')][XF.message] = 'Long-form editing pass submitted to OpusClip.';
+  assert.equal((await runIt(alex, rec('SYNCED'), 'editFull')).status, 409, 'n8n\'s "editing pass submitted" counts as sent: no second paid project');
   assert.deepEqual([writes, fetches], [[], []], 'a refusal writes and sends nothing');
   // A server without the webhook set up (and no n8n key): 503, nothing sent.
   const bare = createServer(db, { ...cfg(), contentHooks: {} }, { at: at as any, webDir, fetchImpl: fakeFetch });
@@ -291,7 +297,7 @@ test('content r5 API: the Content Center\'s guards — one automation at a time,
   const keep = port; port = (bare.address() as AddressInfo).port;
   try {
     const a2 = await login('alex@dulcy.io');
-    const r = await runIt(a2, rec('NEW'), 'thumbnail');
+    const r = await runIt(a2, rec('FINAL'), 'thumbnail');
     assert.equal(r.status, 503, r.text); assert.match(r.body.error, /CONTENT_HOOK_THUMBNAIL/);
     // "Prepare YouTube details" with no webhook: nothing can be sent, so the channel template is written (it used to stop with 503).
     writes = [];
@@ -383,13 +389,22 @@ test('content API: "Approve & post everywhere" approves every open draft and sen
   assert.equal(r.status, 200, r.text);
   const by = Object.fromEntries(r.body.results.map((x: any) => [x.platform, x]));
   assert.equal(by.Instagram.ok, true, 'Instagram → OpusClip');
-  assert.match(by.Reddit.outcome, /by hand/);
+  assert.match(by.Reddit.outcome, /GPT posts it/);
   assert.match(by.Newsletter.outcome, /not sent/);
-  assert.ok(fetches.some((x) => x.url === HOOK('SCHEDULE') && x.body.distributionRecordId === drec('IG')));
+  assert.match(by.LinkedIn.outcome, /Mac posts it/);
+  assert.equal(fetches.filter((x) => x.url === HOOK('SCHEDULE')).length, 1, 'one OpusClip call after all times are saved');
   assert.ok(!fetches.some((x) => /typefully/.test(x.url)), 'Typefully not set up on this server: nothing sent');
-  const ig = writes.find((w) => w[1] === drec('IG') && w[2][DF.scheduledAt]);
-  const t = Date.parse(String(ig?.[2][DF.scheduledAt]));
-  assert.ok(t > Date.now() + 8 * 60_000 && t < Date.now() + 12 * 60_000, 'about 10 minutes from now');
+  // Its slot: a Mon/Wed/Fri (3 clips a week), 10 AM-4 PM New York, not in the past (2026-12-06: no longer all 10 minutes out).
+  const slotOk = (iso: unknown) => {
+    const t = Date.parse(String(iso));
+    const ny = new Date(t).toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', hourCycle: 'h23' });
+    return t > Date.now() && /^(Mon|Wed|Fri)/.test(ny) && Number(ny.split(' ').pop()) >= 10 && Number(ny.split(' ').pop()) < 16;
+  };
+  assert.ok(slotOk(tables[DISTRIBUTION][drec('IG')][DF.scheduledAt]), String(tables[DISTRIBUTION][drec('IG')][DF.scheduledAt]));
+  // X / LinkedIn with no Typefully: queued for the Mac poster (Scheduled + External Post ID "mac:queued") on a Mon/Wed/Fri.
+  const li = tables[DISTRIBUTION][drec('LI')];
+  assert.deepEqual([li[DF.publishing], li[DF.externalId], li[DF.approval]], ['Scheduled', 'mac:queued', 'Approved']);
+  assert.ok(slotOk(li[DF.scheduledAt]));
   for (const id of [drec('IG'), drec('RD'), drec('NL')]) assert.equal(tables[DISTRIBUTION][id][DF.approval], 'Approved');
   assert.equal(tables[DISTRIBUTION][drec('ELSE')][DF.approval], 'Needs Review', "another video's draft is untouched");
   // A second press never re-sends a post that is already going out.
@@ -428,4 +443,24 @@ test('content r5 API: "complete distribution stats" — where, when, views, like
   assert.deepEqual(d.body.distribution.totals, { posts: 2, views: 1800, likes: 41, comments: 9 });
   assert.equal(d.body.distribution.posted, 2);
   assert.deepEqual(fetches, [], 'recording a post never posts or calls n8n');
+});
+
+test('posting days: Mon/Wed/Fri (3 a week), random time 10 AM-4 PM New York, skips used days, today only with room (2026-12-06)', () => {
+  // 2026-12-07 is a Monday. Noon New York on Monday 12/7 = 17:00Z.
+  const noon = Date.parse('2026-12-07T17:00:00Z');
+  const mid = () => 0.5;
+  const a = postSlots('2026-12-07', 3, new Set(), 3, noon, mid);
+  assert.deepEqual(a.map((x) => x.ymd), ['2026-12-07', '2026-12-09', '2026-12-11']);
+  assert.equal(a[0].iso, '2026-12-07T19:07:00.000Z', 'today: between 12:15 and 4 PM (random 0.5 → 2:07 PM)');
+  assert.equal(a[1].iso, '2026-12-09T18:00:00.000Z', 'another day: 10 AM-4 PM (0.5 → 1 PM)');
+  assert.deepEqual(postSlots('2026-12-07', 2, new Set(['2026-12-07', '2026-12-09']), 3, noon, mid).map((x) => x.ymd), ['2026-12-11', '2026-12-14'], 'used days skipped');
+  const late = Date.parse('2026-12-07T21:00:00Z'); // 4 PM New York: no room today
+  assert.deepEqual(postSlots('2026-12-07', 1, new Set(), 3, late, mid).map((x) => x.ymd), ['2026-12-09']);
+  assert.deepEqual(postSlots('2026-12-07', 2, new Set(), 2, noon, mid).map((x) => x.ymd), ['2026-12-08', '2026-12-10'], '2 a week: Tue/Thu');
+  for (const r of [0, 0.999]) for (const x of postSlots('2026-12-08', 5, new Set(), 3, noon, () => r)) {
+    const h = Number(new Date(x.iso).toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }));
+    assert.ok(h >= 10 && h < 16, x.iso);
+  }
+  assert.deepEqual(postSlots('soon', 1, new Set()), []);
+  assert.ok(longFormSubmitted('Long-form editing pass submitted to OpusClip.'), 'the n8n message that comes before the project id');
 });
