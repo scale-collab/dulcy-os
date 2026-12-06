@@ -502,3 +502,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06: **Scribe reads this client's approved copy from its other campaigns** (up to 3, newest first, same client only) so "match <campaign>" notes work. | Alex
 - 2026-12-06: **Sienna asks for spare ideas and sees every old title** (job 18430 kept 2 of 10: 5 repeats, 3 weak). Up to 6 spares; full made-or-rejected list to the ideas call; Alex's own videos are never 'small source' weak. | Ada
 - 2026-12-06: **Sienna keeps 3:2:1 levels and spares per channel** (job 18471: 4 of 6, all Beginner; main-channel spares dropped while Raw was short). The level mix Alex set on 2026-12-05 is now enforced in code, not only asked. | Ada
+- 2026-12-06: **Repeat = same lesson, not same subject; one refill round when short** (job 18487 kept 1 of 12: 8 called repeats, incl. 'Best Cold Email Offers for Web Design Agencies'). Drops now log the old title or weak rule. | Ada

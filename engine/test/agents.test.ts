@@ -242,6 +242,7 @@ test('Sienna end to end: Monday research → ideas in Content Center (Review); T
   assert.equal(claudeCalls[1].tools, undefined, 'the JSON answer is a separate request without tools');
   assert.equal(claudeCalls[1].output_config.effort, 'medium', 'ideas think less (Alex 2026-12-05)');
   assert.match(JSON.stringify(claudeCalls[1].messages), /Alex's past uploads/);
+  assert.match(JSON.stringify(claudeCalls.at(-1).messages), /This run so far/, 'short by 2: one refill round, told what was kept and dropped (2026-12-06)');
   const added = Object.values(tables[CONTENT]).filter((r) => r[CF.source] === 'Generated Idea');
   assert.equal(added.length, 1, 'the duplicate of an existing title is skipped');
   assert.equal(added[0][CF.status], 'Review'); assert.equal(added[0][CF.ideaScore], 91); assert.match(String(added[0][CF.ideaKey]), /^sienna:\d{4}-\d{2}-\d{2}:cold-email-deliverability-in-2027$/);
@@ -400,7 +401,10 @@ test('Sienna ideas get enough output room for a big run (2026-12-05: 24 ideas ra
 test('Sienna drops weak ideas (Alex 2026-12-05: "the weak ones sucks")', async () => {
   const { WEAK_IDEA_RULES, Repeats } = await import('../src/agents/sienna.js');
   assert.match(WEAK_IDEA_RULES, /under 1,000 views/); assert.match(WEAK_IDEA_RULES, /generic AI housekeeping tip/); assert.match(WEAK_IDEA_RULES, /hiring, equity/); assert.match(WEAK_IDEA_RULES, /AI slop/);
-  assert.deepEqual(Repeats.parse({ repeats: [1] }), { repeats: [1], weak: [] }, 'an older answer without "weak" still reads');
+  assert.deepEqual(Repeats.parse({ repeats: [1] }), { repeats: [{ n: 1, old: '' }], weak: [] }, 'an older answer without "weak" still reads');
+  assert.deepEqual(Repeats.parse({ repeats: [{ n: 2, old: 'Cold Email Subject Lines That Get Opened' }], weak: [{ n: 3, rule: 'AI slop' }] }).weak, [{ n: 3, rule: 'AI slop' }], 'each mark names its reason (job 18487)');
+  const { REPEAT_RULES } = await import('../src/agents/sienna.js');
+  assert.match(REPEAT_RULES, /NOT a repeat when it shares a subject/); assert.match(REPEAT_RULES, /When unsure, it is not a repeat/);
 });
 
 test('Past uploads: per channel, newest first, no duplicates', async () => {
