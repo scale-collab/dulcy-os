@@ -63,7 +63,7 @@ export const Ideas = z.object({
     angle: z.string().describe('The one point of view Alex takes, from his own experience running his agency'),
     hook: z.string().describe('First 10 seconds, spoken'),
     why_now: z.string().describe('Why people want this now, from the research'),
-    evidence: z.array(z.object({ url: z.string().describe('Alex\'s own video, a creator video/post, Reddit thread, community post or official update URL; or "community:agency-ignition" / "dulcy:prospect-reply" for a question from the data given'), signal: z.string().describe('What shows demand: views, comments, upvotes, date, the question people asked') })),
+    evidence: z.array(z.object({ url: z.string().describe('Alex\'s own video, a creator video/post, Reddit thread, community post or official update URL; or "community:agency-ignition" / "dulcy:prospect-reply" for a question from the data given'), signal: z.string().describe('What shows demand: views, comments, upvotes, date, the question people asked. Start with "Alex\'s own video:" when the URL is one of his uploads') })),
     examples: z.array(z.string()).default([]).describe('Optional: real lines from the Dulcy prospect questions given (anonymized), only when they make the video clearer. Usually empty'),
     pillar: z.enum(['cold outbound', 'agency operations', 'proof and experiments', 'founder lessons', 'AI and modern GTM']),
     level: z.enum(['Beginner', 'Intermediate', 'Expert']).default('Intermediate').describe('Who it teaches, on the learning funnel: Beginner (new to cold email / just starting an agency), Intermediate (running campaigns or clients, fixing results), Expert (scaling, systems, advanced tactics)'),
@@ -80,7 +80,7 @@ export const Repeats = z.object({
 /** What a weak idea is (Alex 2026-12-05: "the weak ones sucks" and "I don't want AI slop"). */
 export const WEAK_IDEA_RULES = `A new idea is WEAK when any of these is true:
 - AI slop: a normal viewer would not get it in one read, or would not learn something new or be able to act on it (tiny or meaningless numbers like "reply rate went from 0.02% to 0.01%", jargon, vague advice);
-- it rests on one small creator video (under 1,000 views) or on a video about a different topic stretched to fit;
+- it rests on one small creator video (under 1,000 views) or on a video about a different topic stretched to fit (Alex's own videos, marked "Alex's own video", are a strong source at any view count: his channels are small);
 - it is a copy of a creator's video (their title or exact angle) or a reaction to one, instead of Alex's own lesson;
 - it is a generic AI housekeeping tip (saving prompts, anonymizing data, picking a model) instead of using AI to win clients or run outreach;
 - it is about hiring, equity, funding or managing staff when nobody in the sources is asking about it.`;
@@ -140,7 +140,10 @@ function knowledge(dir: string): string {
 /** A one-off bigger run (CLI --count=N, Alex 2026-12-04 "double the ideas just this once"): each channel's quota scaled to about N in total. */
 /** Output room for the ideas answer (Alex 2026-12-05: "she's thinking a little too much ... this is not making a
  *  campaign"). The ideas call now runs at medium effort on simpler inputs, so 32k is plenty; over 20k it streams. */
-export function ideasMaxTokens(_want?: number): number { return 32000; }
+export function ideasMaxTokens(want = 0): number { return want > 8 ? 48000 : 32000; }
+/** How many ideas to ask for: the ones wanted plus as many spares, up to 6 (2026-12-06: job 18430 asked 10 for 6;
+ *  5 were repeats and 3 weak, so only 2 were left). Pure. */
+export const ideasAskCount = (want: number) => want + Math.min(Math.max(want, 4), 6);
 
 export function scaledQuota(quota: Record<string, number>, count: number): Record<string, number> {
   const total = Object.values(quota).reduce((a, b) => a + b, 0);
@@ -211,7 +214,7 @@ ${titles.slice(0, 40).map((t) => `- ${t}`).join('\n')}`;
 }
 
 export function ideasAsk(quota: Record<string, number>): string {
-  return `Return ${Object.values(quota).reduce((a, b) => a + b, 0) + 4} ideas, best first, at least: ${Object.entries(quota).map(([c, n]) => `${n} for "${c}"`).join(', ')}.
+  return `Return ${ideasAskCount(Object.values(quota).reduce((a, b) => a + b, 0))} ideas, best first, at least: ${Object.entries(quota).map(([c, n]) => `${n} for "${c}"`).join(', ')}.
 What Alex wants (2026-12-05): videos his real audience finds valuable. After watching, the viewer learned something new or can do something right away. The kind he posts: "I Tested Hyper-Targeted vs Broad Cold Email. Here's What Won", "Best Cold Email Offers for Influencer Agencies" (never one exact client script).
 Sources, in this order:
 1. Alex's own past uploads (both channels). He approved and posted these: make more videos like them, same kinds of topics and the same plain title style. Lean toward topics like his BEST videos and away from his WEAKEST. Never repeat one.
@@ -282,7 +285,8 @@ export const siennaIdeasStage: Stage = async (ctx) => {
       ...up.map((r) => ({ title: v(r.fields[CF.ytTitle]) || v(r.fields[CF.title]), channel: v(r.fields[CF.channel]) }))]);
   } catch (e) { await ctx.log('Past uploads not read', { err: String((e as Error).message) }, 'warn'); }
   const recent = await at.list(CONTENT, `IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-120,'days'))`, [CF.title], 200, { sortField: 'Date', sortDesc: true });
-  const titles = [...posted, ...recent.map((r) => v(r.fields[CF.title])).filter(Boolean)];
+  // Every title made or rejected, in full, to both the ideas call and the repeat check (2026-12-06: the ideas call saw only 100 of them).
+  const titles = [...new Set([...posted, ...recent.map((r) => v(r.fields[CF.title])).filter(Boolean)])].slice(0, 300);
   if (ctx.dryRun) return { message: `Would research and add ${want} ideas (dry run: Claude not called)`, existing: titles.length };
   const claude = createClaude({ tag: { agent: 'Sienna', job: 'content ideas' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
   const research = await ctx.paid({
@@ -298,7 +302,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
       feeds ? `2. ${feeds}` : '',
       research ? `3. Questions people are asking (research notes):\n${research}` : '',
       community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}` : '',
-      `Already made or rejected (do not repeat these topics):\n${titles.slice(0, 100).map((t) => `- ${t}`).join('\n')}`,
+      `Already made or rejected (do not repeat these topics, even with new words):\n${titles.map((t) => `- ${t}`).join('\n')}`,
       dulcy.questions ? `4. Secondary: Dulcy prospect questions, last 60 days (anonymized; use only when one fits):\n${dulcy.questions.split('\n').slice(0, 10).join('\n')}` : '',
     ].filter(Boolean).join('\n\n'), 'medium', ideasMaxTokens(want)),
     dryRunResult: () => ({ ideas: [] }),
@@ -314,7 +318,7 @@ export const siennaIdeasStage: Stage = async (ctx) => {
       const check = await ctx.paid({
         callKey: `sienna-repeats:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
         run: () => claude.structured(Repeats, [], `You check video ideas. A new idea repeats an old one when a viewer would see the same lesson or the same question answered, even with different words. Two new ideas citing the same creator video for the same lesson also repeat.\n${WEAK_IDEA_RULES}`,
-          `Old ideas:\n${titles.slice(0, 200).map((t) => `- ${t}`).join('\n')}\n\nNew ideas (with their sources):\n${ideas.ideas.map((x, n) => `${n}. ${x.title}${x.examples.length ? ' [has real Dulcy examples]' : ''}\n   ${x.evidence.map((e) => `${e.url}: ${e.signal}`).join(' | ').slice(0, 400)}`).join('\n')}\n\nMark repeats (also of an earlier new idea; keep the first) and weak ideas.`, 'low'),
+          `Old ideas:\n${titles.map((t) => `- ${t}`).join('\n')}\n\nNew ideas (with their sources):\n${ideas.ideas.map((x, n) => `${n}. ${x.title}${x.examples.length ? ' [has real Dulcy examples]' : ''}\n   ${x.evidence.map((e) => `${e.url}: ${e.signal}`).join(' | ').slice(0, 400)}`).join('\n')}\n\nMark repeats (also of an earlier new idea; keep the first) and weak ideas.`, 'low'),
         dryRunResult: () => ({ repeats: [] as number[], weak: [] as number[] }),
       });
       for (const n of check.repeats) repeats.add(n);
