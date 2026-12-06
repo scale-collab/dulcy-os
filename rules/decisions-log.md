@@ -504,5 +504,7 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06: **Sienna keeps 3:2:1 levels and spares per channel** (job 18471: 4 of 6, all Beginner; main-channel spares dropped while Raw was short). The level mix Alex set on 2026-12-05 is now enforced in code, not only asked. | Ada
 - 2026-12-06: **One "Replace N domains?" card in Money (Ledger) instead of one card per inbox**; worst first; a number in Request changes picks the N worst. `replace-card` CLI merges the existing 113 cards. | Alex
 - 2026-12-06: **Repeat = same lesson, not same subject; one refill round when short** (job 18487 kept 1 of 12: 8 called repeats, incl. 'Best Cold Email Offers for Web Design Agencies'). Drops now log the old title or weak rule. | Ada
+- 2026-12-06: **Cancelled domains are never replaced**: spam protocol skips inboxes on domains with Purchase Status Cancelled; the replace card leaves them off; ✅ re-checks before ticking. Closes the 113 .info cards with nothing to buy. | Alex
+- 2026-12-06: **Riley fixes, Atlas analyzes**: inbox-health and purchase analysis belong to Atlas; Riley only for broken systems. | Alex
 - 2026-12-06: **Sienna's ideas stay loose; no added format quotas** (Alex declined a weekly "I tested X vs Y" slot after job 18519 kept 6 of 6). | Alex
 - 2026-12-06: **Weekly ideas = videos recorded + 1 spare** (main 3, Raw 5; Raw Videos Per Week 5 → 4). | Alex: approving 5 main + 15 Raw takes too long; Sienna should bring 3-4 to pick from.

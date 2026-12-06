@@ -6,7 +6,7 @@ import type { Db } from '../db/pool.js';
 import type { AirtableClient } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { trackClose } from '../hq/agentTasks.js';
-import { QUEUE, SQ, restTaskKey } from './accountHealth.js';
+import { QUEUE, SQ, restTaskKey, cancelledDomains } from './accountHealth.js';
 
 export const DOMAIN_PRICE = 9.99;
 export interface ReplaceItem { queueId: string; accountId: string; domain: string; email: string; score: number; created: string }
@@ -51,29 +51,33 @@ export function batchInput(raw: unknown): { queueRecordIds: string[]; count: num
  * Bring the one card up to date: every replacement still waiting (one per domain; a domain already approved is left
  * out), the old one-per-inbox cards closed as merged, their per-inbox HQ tasks closed. `count` = Alex's number.
  */
-export async function syncReplaceCard(at: AirtableClient, db: Db | null, opts: { count?: number; dryRun?: boolean } = {}): Promise<{ decision: string; domains: number; take: number; merged: number }> {
+export async function syncReplaceCard(at: AirtableClient, db: Db | null, opts: { count?: number; dryRun?: boolean } = {}): Promise<{ decision: string; domains: number; take: number; merged: number; notOwned: number }> {
   const recent = `IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-90,'days'))`;
   const q = await at.list(QUEUE, recent, Object.values(SQ), 1000);
   const replace = q.filter((r) => v(r.fields[SQ.action]) === 'Replace Domain');
   const domainOf = (r: (typeof q)[number]) => (v(r.fields[SQ.name]).replace(/^Replace Domain — /, '').split('@')[1] ?? '').toLowerCase();
   const done = new Set(replace.filter((r) => r.fields[SQ.approve] || v(r.fields[SQ.status]) !== 'Pending Review').map(domainOf));
-  const items: ReplaceItem[] = replace.filter((r) => !r.fields[SQ.approve] && v(r.fields[SQ.status]) === 'Pending Review' && !done.has(domainOf(r)) && domainOf(r))
+  // Never offer to re-buy a domain Alex already cancelled (Alex 2026-12-06).
+  const cancelled = await cancelledDomains(at);
+  const pending = replace.filter((r) => !r.fields[SQ.approve] && v(r.fields[SQ.status]) === 'Pending Review' && !done.has(domainOf(r)) && domainOf(r));
+  const notOwned = new Set(pending.filter((r) => cancelled.has(domainOf(r))).map(domainOf)).size;
+  const items: ReplaceItem[] = pending.filter((r) => !cancelled.has(domainOf(r)))
     .map((r) => ({ queueId: r.id, accountId: links(r.fields[SQ.account])[0] ?? '', domain: domainOf(r), email: v(r.fields[SQ.name]).replace(/^Replace Domain — /, ''), score: Number(v(r.fields[SQ.score])) || 0, created: v(r.fields[SQ.createdAt]) || r.createdTime || '' }));
   const open = await at.list(DECISIONS, `AND(OR({Status}='Waiting',{Status}='New'),{Action}='Approve Purchase')`, [DF.title, DF.actionInput, DF.status], 500);
   const perInbox = open.filter((d) => /"queueRecordId"/.test(v(d.fields[DF.actionInput])) && /^Replace /.test(v(d.fields[DF.title])));
   const batch = open.find((d) => batchInput(d.fields[DF.actionInput]));
   const prev = batch ? batchInput(batch.fields[DF.actionInput]) : null;
   const card = replaceBatch(items, opts.count ?? (prev && prev.count < prev.queueRecordIds.length ? prev.count : undefined));
-  if (opts.dryRun) return { decision: batch?.id ?? '', domains: card?.domains ?? 0, take: card?.take ?? 0, merged: perInbox.length };
+  if (opts.dryRun) return { decision: batch?.id ?? '', domains: card?.domains ?? 0, take: card?.take ?? 0, merged: perInbox.length, notOwned };
   let decision = batch?.id ?? '';
   if (!card) {
-    if (batch) await at.update(DECISIONS, batch.id, { [DF.status]: 'Done', [DF.result]: 'Nothing left to replace.' });
+    if (batch) await at.update(DECISIONS, batch.id, { [DF.status]: 'Done', [DF.result]: notOwned ? `Nothing to buy: ${notOwned} domain${notOwned === 1 ? ' is' : 's are'} already cancelled.` : 'Nothing left to replace.' });
   } else {
     const fields = { [DF.title]: card.title, [DF.issue]: card.issue, [DF.checked]: card.checked, [DF.fix]: card.fix, [DF.details]: card.details, [DF.actionInput]: JSON.stringify(card.input) };
     if (batch) await at.update(DECISIONS, batch.id, fields);
     else decision = await at.create(DECISIONS, { ...fields, [DF.agent]: 'Ledger', [DF.status]: 'New', [DF.action]: 'Approve Purchase' });
   }
-  for (const d of perInbox) await at.update(DECISIONS, d.id, { [DF.status]: 'Done', [DF.result]: `Merged into one card${card ? `: ${card.title}` : ''}` });
+  for (const d of perInbox) await at.update(DECISIONS, d.id, { [DF.status]: 'Done', [DF.result]: card ? `Merged into one card: ${card.title}` : 'Closed: nothing to buy (domain already cancelled or handled).' });
   if (db) for (const i of items) if (i.accountId) await trackClose(db, restTaskKey(i.accountId), 'On the one "Replace domains" card in Money');
-  return { decision, domains: card?.domains ?? 0, take: card?.take ?? 0, merged: perInbox.length };
+  return { decision, domains: card?.domains ?? 0, take: card?.take ?? 0, merged: perInbox.length, notOwned };
 }

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { replaceBatch, countFromNotes, batchInput, syncReplaceCard, type ReplaceItem } from '../src/stages/replaceBatch.js';
-import { QUEUE, SQ } from '../src/stages/accountHealth.js';
+import { QUEUE, SQ, DOMAINS, DM } from '../src/stages/accountHealth.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 
 const it = (domain: string, score: number, n = 1): ReplaceItem[] => Array.from({ length: n }, (_, k) => ({ queueId: `rec${domain.slice(0, 4).padEnd(4, 'x')}${String(k).padStart(10, '0')}`, accountId: '', domain, email: `a${k}@${domain}`, score, created: `2026-12-05T0${k}:00:00Z` }));
@@ -69,4 +69,31 @@ test('syncReplaceCard: merges per-inbox cards into one Ledger card; an approved 
   // A later run keeps Alex's number.
   await syncReplaceCard(at, null);
   assert.equal(JSON.parse(String(card.fields[DF.actionInput])).count, 1);
+});
+
+// Alex 2026-12-06: the 113 cards were for .info domains he had already cancelled. A cancelled domain is never re-bought.
+test('syncReplaceCard: a domain with Purchase Status Cancelled is left off; all cancelled → no card, old cards closed', async () => {
+  const rec = (n: number) => `recQ${String(n).padStart(13, '0')}`;
+  const queue = [
+    { id: rec(1), fields: { [SQ.name]: 'Replace Domain — a@gone.info', [SQ.action]: 'Replace Domain', [SQ.status]: 'Pending Review', [SQ.score]: 0 } },
+    { id: rec(2), fields: { [SQ.name]: 'Replace Domain — b@gone.info', [SQ.action]: 'Replace Domain', [SQ.status]: 'Pending Review', [SQ.score]: 0 } },
+  ];
+  const domains = [{ id: 'recDOM0000000001', fields: { [DM.name]: 'gone.info', [DM.purchaseStatus]: 'Cancelled' } }, { id: 'recDOM0000000002', fields: { [DM.name]: 'live.com', [DM.purchaseStatus]: 'Provisioned' } }];
+  const decisions: { id: string; fields: Record<string, unknown> }[] = [
+    { id: 'recD000000000001', fields: { [DF.title]: 'Replace gone.info? (a@gone.info failed its retest at 0%)', [DF.status]: 'Waiting', [DF.action]: 'Approve Purchase', [DF.actionInput]: JSON.stringify({ queueRecordId: rec(1) }) } },
+  ];
+  let made = 0;
+  const at: any = {
+    list: async (t: string) => t === QUEUE ? queue : t === DOMAINS ? domains : decisions.filter((d) => ['Waiting', 'New'].includes(String(d.fields[DF.status])) && d.fields[DF.action] === 'Approve Purchase'),
+    create: async () => { made++; return 'recX'; },
+    update: async (_t: string, id: string, f: Record<string, unknown>) => { Object.assign(decisions.find((d) => d.id === id)!.fields, f); },
+  };
+  const x = await syncReplaceCard(at, null);
+  assert.equal(x.domains, 0); assert.equal(x.notOwned, 1); assert.equal(made, 0, 'no purchase card');
+  assert.equal(decisions[0].fields[DF.status], 'Done');
+  assert.match(String(decisions[0].fields[DF.result]), /nothing to buy/);
+  // A live domain still gets its card.
+  queue.push({ id: rec(3), fields: { [SQ.name]: 'Replace Domain — c@live.com', [SQ.action]: 'Replace Domain', [SQ.status]: 'Pending Review', [SQ.score]: 10 } });
+  const y = await syncReplaceCard(at, null);
+  assert.equal(y.domains, 1); assert.equal(made, 1);
 });

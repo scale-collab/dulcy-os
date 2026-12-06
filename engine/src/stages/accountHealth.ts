@@ -78,7 +78,19 @@ export const EA = {
   failedTests: 'flddxhrjtkuW9LDMO', lastAction: 'fldfm2qyk8GoS6aJ8', error: 'fldUz0HiftgoiKp1j', lastTestId: 'fldh26scJnI2X5qEO', queue: 'fldjWXpKngzTrWEQV',
 } as const;
 export const DOMAINS = 'tblJHdcoT1x3vh3DN';
-export const DM = { name: 'fld1CJjKp6bfC9nD8', blacklistStatus: 'fldpv3pjY2BycGXLm', blacklistCount: 'fldIDXl70fdK1wn9S', blacklistsFound: 'fldw6A1GnyKLq9GI6', lastBlacklistCheck: 'fldw3aT7ozv9pI2oQ' } as const;
+/**
+ * 2026-12-06 (Alex): "make sure Atlas knows what domains we own. If I cancel inboxes and domains and then it fails to
+ * test and says replace this, that's money we don't want to spend." Every domain whose Purchase Status is Cancelled
+ * (e.g. the 75 Dulcy .info domains Alex let expire). An inbox on one is skipped: no rest, no retest, no replacement.
+ */
+export async function cancelledDomains(at: { list: (t: string, f: string, fields: string[], max?: number) => Promise<{ fields: Record<string, unknown> }[]> }): Promise<Set<string>> {
+  const rows = await at.list(DOMAINS, "{Purchase Status}='Cancelled'", [DM.name, DM.purchaseStatus], 5000);
+  const s = new Set<string>();
+  for (const r of rows) { const name = v(r.fields[DM.name]).toLowerCase(); if (name && v(r.fields[DM.purchaseStatus]) === 'Cancelled') s.add(name); }
+  return s;
+}
+export const domainOfEmail = (email: string) => (email.split('@')[1] ?? '').trim().toLowerCase();
+export const DM = { name: 'fld1CJjKp6bfC9nD8', purchaseStatus: 'fldjSv1gRrfcAPWwh', blacklistStatus: 'fldpv3pjY2BycGXLm', blacklistCount: 'fldIDXl70fdK1wn9S', blacklistsFound: 'fldw6A1GnyKLq9GI6', lastBlacklistCheck: 'fldw3aT7ozv9pI2oQ' } as const;
 export const QUEUE = 'tblaJZ3ru2TOiHOOM';
 export const SQ = {
   name: 'fldu2RkpFCGwtdAUD', account: 'fldHln6UwRPQPCR2r', domain: 'fldA0Uas1X8cSJpIW', client: 'fldwr2yLg9xMCrvXH', action: 'fldWAjL5wchMXjLrb', reason: 'fldv5olz4qtXneILN',
@@ -213,7 +225,8 @@ export const accountHealthStage: Stage = async (ctx) => {
   const from = String(ctx.job.input.from ?? cfg.accountHealthFrom);
   // LEN(…&'') keeps a real 0% score: Airtable treats 0 as equal to '' (11/28: 30 inboxes at 0% were skipped).
   const tests = await at.list(PLACEMENT, `AND(NOT({Spam Protocol Processed}),IS_AFTER(CREATED_TIME(),'${from}'),LEN({Overall Score}&'')>0)`, Object.values(PT), Number(ctx.job.input.max ?? 300), { sortField: 'Test Date' });
-  const out = { tests: tests.length, rested: [] as string[], recovered: [] as string[], replace: [] as string[], held: 0, ok: 0, failed: [] as string[] };
+  const out = { tests: tests.length, rested: [] as string[], recovered: [] as string[], replace: [] as string[], held: 0, ok: 0, failed: [] as string[], cancelledDomain: 0 };
+  const cancelled = tests.length ? await cancelledDomains(at) : new Set<string>();
 
   for (const t of tests) {
     const tf = t.fields;
@@ -226,6 +239,8 @@ export const accountHealthStage: Stage = async (ctx) => {
       const af = acct.fields;
       // Cancelled inbox (its provider order was cancelled, e.g. CI (8), 2026-12-03): never rest, retest or restore it.
       if (v(af[EA.status]) === 'Cancelled') { if (!ctx.dryRun) await mark('No Action', 'inbox cancelled: skipped'); continue; }
+      // Domain we no longer own (Purchase Status = Cancelled, Alex 2026-12-06): never rest, retest or replace it.
+      if (cancelled.has(domainOfEmail(email || v(af[EA.email])))) { out.cancelledDomain++; if (!ctx.dryRun) await mark('No Action', 'domain cancelled: skipped'); continue; }
       const action = decide({ stage: v(af[EA.stage]), retestDue: v(af[EA.retestDue]) }, { score, at: testAt });
       const clients = links(af[EA.client]), camps = links(af[EA.campaigns]);
       if (ctx.dryRun) { (action === 'rest' ? out.rested : action === 'recover' ? out.recovered : action === 'replace' ? out.replace : []).push(email); continue; }
@@ -326,16 +341,20 @@ async function approveBatch(ctx: JobContext) {
   if (!ids.length || !count) throw new PermanentError('input.queueRecordIds is empty');
   if (ctx.dryRun) return { message: `Dry run: would tick Approve Purchase on ${count} of ${ids.length} replacements` };
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
-  let ticked = 0; const skipped: string[] = [];
+  let ticked = 0; const skipped: string[] = []; const notOwned: string[] = [];
+  // Atlas's last check before any money (Alex 2026-12-06): a domain we already cancelled is never re-bought.
+  const cancelled = await cancelledDomains(at);
   for (const id of ids.slice(0, count)) {
     const q = await at.get(QUEUE, id, [SQ.account, SQ.client, SQ.name, SQ.status, SQ.approve]);
     if (!q || q.fields[SQ.approve] || v(q.fields[SQ.status]) !== 'Pending Review') { skipped.push(id); continue; }
+    const dom = domainOfEmail(v(q.fields[SQ.name]).replace(/^Replace Domain — /, ''));
+    if (cancelled.has(dom)) { notOwned.push(dom); continue; }
     await at.update(QUEUE, id, { [SQ.approve]: true, [SQ.status]: 'Approved' });
     for (const acc of links(q.fields[SQ.account])) await trackClose(ctx.db, restTaskKey(acc), 'Replacement approved: the purchase request is prepared next');
     ticked++;
   }
-  await logActivity(cfg, { event: `Replacements approved: ${ticked} domain${ticked === 1 ? '' : 's'}`, type: 'Approved', agent: 'Alex', details: `${ticked} of ${ids.length} waiting, worst first.${skipped.length ? ` ${skipped.length} had moved on already.` : ''}`, jobId: ctx.job.id });
+  await logActivity(cfg, { event: `Replacements approved: ${ticked} domain${ticked === 1 ? '' : 's'}`, type: 'Approved', agent: 'Alex', details: `${ticked} of ${ids.length} waiting, worst first.${skipped.length ? ` ${skipped.length} had moved on already.` : ''}${notOwned.length ? ` ${notOwned.length} skipped: domain already cancelled (${notOwned.slice(0, 5).join(', ')}).` : ''}`, jobId: ctx.job.id });
   // The ones not covered come back on a new card at once.
   const left = await (await import('./replaceBatch.js')).syncReplaceCard(at, ctx.db).catch(() => null);
-  return { message: `Approve Purchase ticked on ${ticked} domain${ticked === 1 ? '' : 's'} (the card is charged only after the final approval in Buy Domains & Inboxes).${left?.domains ? ` ${left.domains} more wait on a new card.` : ''}` };
+  return { message: `Approve Purchase ticked on ${ticked} domain${ticked === 1 ? '' : 's'} (the card is charged only after the final approval in Buy Domains & Inboxes).${notOwned.length ? ` ${notOwned.length} skipped: domain already cancelled.` : ''}${left?.domains ? ` ${left.domains} more wait on a new card.` : ''}` };
 }
