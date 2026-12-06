@@ -61,10 +61,10 @@ export function newsletterHtml(title: string, body: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f4f1ff;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"><div style="display:none;max-height:0;overflow:hidden">A practical breakdown from Alexander Woung.</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f1ff;padding:34px 14px"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 50px rgba(46,16,101,.12)"><tr><td style="padding:30px 38px;background:linear-gradient(135deg,#6d28d9,#9333ea);color:#fff"><div style="font-size:13px;letter-spacing:2px;text-transform:uppercase;font-weight:800;opacity:.85">Alexander Woung</div><h1 style="margin:14px 0 0;font-size:34px;line-height:1.18;letter-spacing:-1px">${escapeNewsletterHtml(title || 'A practical growth breakdown')}</h1></td></tr><tr><td style="padding:38px">${content || '<p style="font-size:16px;line-height:1.75;color:#334155">Newsletter copy is being prepared.</p>'}<table role="presentation" cellspacing="0" cellpadding="0" style="margin:30px 0"><tr><td style="border-radius:12px;background:#7c3aed"><a href="https://dulcy.io" style="display:inline-block;padding:15px 22px;color:#fff;text-decoration:none;font-weight:800;font-size:15px">Build a predictable outbound system →</a></td></tr></table><p style="margin:28px 0 0;font-size:15px;line-height:1.7;color:#475569">Talk soon,<br><strong>Alex</strong></p></td></tr><tr><td style="padding:24px 38px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.6;color:#64748b">You received this because you subscribed to the Dulcy newsletter.<br><a href="{{unsubscribe_url}}" style="color:#6d28d9">Unsubscribe</a> · Dulcy Media LLC</td></tr></table></td></tr></table></body></html>`;
 }
 /** Where to post a manual draft by hand (the Content Center's "Open X composer / LinkedIn / r/…" link). */
-export function composeUrl(platform: string, body: string, id: string): string {
+export function composeUrl(platform: string, body: string, id: string, community = ''): string {
   if (/twitter|^x$/i.test(platform)) return `https://x.com/intent/post?text=${encodeURIComponent(body.slice(0, 2000))}`;
   if (/linkedin/i.test(platform)) return 'https://www.linkedin.com/feed/';
-  if (/reddit/i.test(platform)) return `https://www.reddit.com/r/${redditCommunityForRecord(id)}/submit?selftext=true`;
+  if (/reddit/i.test(platform)) return `https://www.reddit.com/r/${community || redditCommunityForRecord(id)}/submit?selftext=true`;
   return '';
 }
 /** currentReview, unchanged: the clip's verified review snapshot, or null. */
@@ -345,7 +345,8 @@ export async function contentItemFull(at: Pick<HqAirtable, 'get' | 'list'>, db: 
           drafts: p.drafts.map((x) => {
             const reddit = /reddit/i.test(x.platform);
             const newsletter = /newsletter/i.test(x.outputType) || /newsletter/i.test(x.platform);
-            return { ...x, community: reddit ? redditCommunityForRecord(x.id) : '', composeUrl: composeUrl(x.platform, x.body, x.id), html: newsletter ? newsletterHtml(x.title, x.body) : '' };
+            const community = reddit ? (x.subreddit || redditCommunityForRecord(x.id)) : '';
+            return { ...x, community, composeUrl: composeUrl(x.platform, x.body, x.id, community), html: newsletter ? newsletterHtml(x.title, x.body) : '' };
           }),
         })),
       },
