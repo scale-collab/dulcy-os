@@ -175,6 +175,12 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
 }
 const Row = ({ k, v }: { k: string; v: string }) => <div className="flex items-center justify-between gap-3"><dt className="text-muted">{k}</dt><dd className="text-right font-medium text-fg">{v}</dd></div>;
 
+// Alex 2026-12-06: each "What should change?" option says what it covers, with common examples.
+const CHANGE_HINTS = {
+  'Copy': { text: 'Subject line, email body, messaging or tone.', examples: ['Subject line needs more impact', 'Email body too long', 'Call to action needs improvement'] },
+  'Lead List': { text: 'Target criteria, lead selection or data quality.', examples: ['Wrong industries targeted', 'Company size not right', 'Geographic targeting off'] },
+  'Entire Campaign': { text: 'Both the copy and the targeting need a full review.', examples: ['Complete campaign strategy overhaul needed'] },
+} as const;
 function ReviewForm({ d, focus, pick }: { d: CampaignDetail; focus?: boolean; pick?: { v: string; n: number } }) {
   const ref = useRef<HTMLDivElement>(null);
   // Opened from Home's "Needs you" on a computer: the form is beside the plan, so bring it into view.
@@ -199,7 +205,7 @@ function ReviewForm({ d, focus, pick }: { d: CampaignDetail; focus?: boolean; pi
       <SectionHeader title="Your review" icon="flag" />
       <form onSubmit={submit} className="space-y-4">
         <Choice label="What do you think?" value={f.feedback as never} options={d.choices.feedback as never[]} onChange={(v) => setF({ ...f, feedback: v })} columns={1} />
-        {changes && <Choice label="What should change?" value={f.changes as never} options={d.choices.changes as never[]} onChange={(v) => setF({ ...f, changes: v })} columns={1} />}
+        {changes && <Choice label="What should change?" value={f.changes as never} options={d.choices.changes as never[]} onChange={(v) => setF({ ...f, changes: v })} columns={1} hints={CHANGE_HINTS} />}
         {changes && <Field label="Your notes on the emails"><TextArea value={f.reviewCopy} onChange={set('reviewCopy')} placeholder="What to change, add or remove" /></Field>}
         <details className="rounded-xl border border-line p-3" open={changes}>
           <summary className="min-h-8 cursor-pointer text-sm font-semibold text-fg">Targeting (optional)</summary>
