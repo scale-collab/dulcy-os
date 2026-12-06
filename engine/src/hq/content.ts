@@ -97,7 +97,7 @@ export interface ChannelIdeaSettings { videosPerWeek: number; clipsPerWeek: numb
 /** The Content Center's DEFAULT_IDEA_AUTOMATION_SETTINGS (the fields nextIdeaDates and HQ use). */
 export const DEFAULT_SETTINGS: Record<Channel, ChannelIdeaSettings> = {
   'Alex Woung': { videosPerWeek: 2, clipsPerWeek: 3, minimumSpacingDays: 2 },
-  'Alex Woung Raw': { videosPerWeek: 5, clipsPerWeek: 3, minimumSpacingDays: 1 },
+  'Alex Woung Raw': { videosPerWeek: 4, clipsPerWeek: 3, minimumSpacingDays: 1 },
 };
 /**
  * Content Center settings read: per channel, Number(cell) when finite, else the default. In the
@@ -124,7 +124,7 @@ export const SF_CC = {
 export interface CcChannelSettings { videosPerWeek: number; clipsPerWeek: number; autoScheduleThreshold: number; reviewThreshold: number; minimumSpacingDays: number; minimumClipScore: number }
 export const CC_DEFAULT_SETTINGS: Record<Channel, CcChannelSettings> = {
   'Alex Woung': { videosPerWeek: 2, clipsPerWeek: 3, autoScheduleThreshold: 85, reviewThreshold: 75, minimumSpacingDays: 2, minimumClipScore: 85 },
-  'Alex Woung Raw': { videosPerWeek: 5, clipsPerWeek: 3, autoScheduleThreshold: 80, reviewThreshold: 70, minimumSpacingDays: 1, minimumClipScore: 85 },
+  'Alex Woung Raw': { videosPerWeek: 4, clipsPerWeek: 3, autoScheduleThreshold: 80, reviewThreshold: 70, minimumSpacingDays: 1, minimumClipScore: 85 },
 };
 /** The Content Center's settings load (Number(cell), an empty cell = 0 like the interface; else the default) and each channel's record id. Pure. */
 export function ccSettingsOf(rows: AirtableRecord[]): { settings: Record<Channel, CcChannelSettings>; ids: Record<Channel, string> } {
@@ -347,7 +347,7 @@ export function nextStep(v: Video, clips: Clip[]): NextStep | null {
   if (!v.hasScript && !v.scriptSkipped && !pastRecording) return { title: 'Generate the script or skip it', who: 'Alex', how: 'hq', automation: 'HQ "Generate script": the engine\'s sienna.prep writes this video\'s script now (about a minute); "Skip script" ticks Script Skipped and the video moves on', detail: '' };
   const frameMessage = v.message;
   const recordingSynced = /recorded footage found|recording found|raw video found/i.test(frameMessage);
-  const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)/i.test(frameMessage);
+  const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(frameMessage);
   const shortSubmitted = Boolean(v.shortProjectId || v.shortJobState || v.shortSourceAssetId);
   const sourceMatches = Boolean(v.finalAssetId && v.shortSourceAssetId && v.finalAssetId === v.shortSourceAssetId);
   const shortBlocked = shortSubmitted && (!sourceMatches || !v.shortProjectId || /submitting|error|failed|uncertain/i.test(v.shortJobState));
@@ -499,7 +499,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   const main = v.channel === 'Alex Woung';
   const approved = !needsApproval(v);
   const recordingSynced = /recorded footage found|recording found|raw video found/i.test(v.message);
-  const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)/i.test(v.message);
+  const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(v.message);
   const onYoutube = !!v.youtubeUrl;
   const finished = !!v.finalAssetUrl || onYoutube;
   const recorded = RECORDED_ON.has(v.stage) || recordingSynced || finished;
@@ -580,11 +580,14 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
 
   // 7. Thumbnail (n8n Generate Thumbnail / Revise Thumbnail webhooks; approve = Thumbnail Status "Approved").
   const generating = /generating/i.test(v.thumbnailStatus);
+  // Only once the finished video is in (the flow reads it); "Try again" while generating: HQ refuses it for the
+  // first 15 minutes, then allows it (a failed n8n run never sets Failed; 2026-12-06 bug check).
   add('thumbnail', 'Thumbnail', thumbnailApproved || onYoutube, 'hq',
-    generating ? 'The thumbnail is being made. Refresh in a minute.'
+    !finished ? 'Made once the finished video is in Frame.io (the edit step above).'
+      : generating ? 'The thumbnail is being made (2-5 minutes). Refresh. If nothing shows after 15 minutes, press "Try again".'
       : !v.thumbnailUrl ? `Press "Generate thumbnail": it makes a 16:9 thumbnail from the title and your Frame.io portraits (uses image credits).${busy}`
         : 'Look at it, then approve it, or say what to change and a new one is made.',
-    generating ? [] : !v.thumbnailUrl ? [run('thumbnail', 'Generate thumbnail')]
+    !finished ? [] : generating ? [run('thumbnail', 'Try again')] : !v.thumbnailUrl ? [run('thumbnail', 'Generate thumbnail')]
       : [...(thumb ? [{ kind: 'link' as const, label: 'Open the thumbnail', url: thumb }] : []), run('thumbnailApprove', 'Approve thumbnail'), run('thumbnailRevise', 'Request changes', 'changes')],
     'Thumbnail approved.');
 
@@ -624,7 +627,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
 
   // 12. Distribution: approve each platform's post, post it, record where / when / views, likes, comments (HQ).
   add('approve', 'Approve, post and record the stats', contentComplete(v), 'hq',
-    'Open Distribution below and press "Approve & post everywhere": Instagram and YouTube Shorts go out through OpusClip, X and LinkedIn through Typefully. Reddit and TikTok are by hand. Then record where it went and its views, likes and comments.',
+    'Open Distribution below and press "Approve & post everywhere". Each post gets its day: Instagram and YouTube Shorts through OpusClip (3 a week), X and LinkedIn from your Mac (Mon/Wed/Fri), Reddit by GPT (Mon/Wed/Fri). TikTok is by hand. The video is marked complete by itself once every post is scheduled or posted.',
     [{ kind: 'distribution', label: 'Open Distribution' }], 'Done.');
 
   // The first required step not done is "now"; an optional one before it (Gamma) is "now" too; the rest wait.

@@ -8,15 +8,13 @@ import { SF, XF } from '../src/hq/content.js';
 import { _resetHookCache } from '../src/hq/contentActions.js';
 import { CF_STORIES, FR, SQ, STORY_FRAMES, STORY_SEQ, STORY_SF, decideStory, makeStories, storiesOf, storyDates } from '../src/hq/contentStories.js';
 
-test('stories: the days for each video (6 a week, 2 videos: Mon-Wed and Thu-Sat; Sunday off)', () => {
-  // 2026-12-08 is a Tuesday, 2026-12-10 a Thursday.
-  assert.deepEqual(storyDates('2026-12-08', 6, 2), ['2026-12-07', '2026-12-08', '2026-12-09']);
-  assert.deepEqual(storyDates('2026-12-10', 6, 2), ['2026-12-10', '2026-12-11', '2026-12-12']);
-  assert.deepEqual(storyDates('2026-12-13', 6, 2), ['2026-12-10', '2026-12-11', '2026-12-12'], 'a Sunday video takes the second half');
-  assert.deepEqual(storyDates('2026-12-08', 5, 2), ['2026-12-07', '2026-12-08', '2026-12-09']);
-  assert.deepEqual(storyDates('2026-12-10', 5, 2), ['2026-12-10', '2026-12-11'], '5 a week: 3 + 2, no overlap');
-  assert.deepEqual(storyDates('2026-12-10', 6, 1), ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12'], 'one video a week: Mon-Sat');
-  assert.deepEqual(storyDates('2026-12-10', 9, 1).length, 6, 'never Sunday, never more than 6');
+test('stories: they start on the publish day, take the next free days, Sunday off (changed 2026-12-06)', () => {
+  // 2026-12-08 is a Tuesday, 2026-12-10 a Thursday, 2026-12-12 a Saturday.
+  assert.deepEqual(storyDates('2026-12-08', 6, 2), ['2026-12-08', '2026-12-09', '2026-12-10']);
+  assert.deepEqual(storyDates('2026-12-10', 6, 2, new Set(['2026-12-08', '2026-12-09', '2026-12-10'])), ['2026-12-11', '2026-12-12', '2026-12-14'], 'days the other video uses are skipped, and Sunday');
+  assert.deepEqual(storyDates('2026-12-12', 6, 2), ['2026-12-12', '2026-12-14', '2026-12-15'], 'never before the video is out');
+  assert.deepEqual(storyDates('2026-12-10', 6, 1).length, 6, 'one video a week: 6');
+  assert.deepEqual(storyDates('2026-12-10', 9, 1).length, 6, 'never more than 6');
   assert.deepEqual(storyDates('2026-12-10', 0, 2), []);
   assert.deepEqual(storyDates('Dec 10', 6, 2), []);
 });
@@ -44,7 +42,10 @@ function fake(tables: Record<string, Record<string, Record<string, unknown>>>) {
   let status = 200;
   const fetchImpl = (async (u: string, init?: RequestInit) => { fetches.push({ url: String(u), body: JSON.parse(String(init?.body ?? 'null')) }); return new Response('{}', { status }); }) as unknown as typeof fetch;
   const logs: unknown[][] = [];
-  const db = { query: async (_q: string, p: unknown[]) => { logs.push(p); return { rows: [] }; } };
+  const db = { query: async (q: string, p: unknown[]) => {
+    if (/max\(created_at\)/.test(q)) return { rows: [{ at: logs.length ? new Date() : null }] };
+    logs.push(p); return { rows: [] };
+  } };
   const deps = { at, db: db as any, cfg: { contentHooks: { STORY: 'https://n8n.test/webhook/story' }, contentWebhookBase: '', n8nApiKey: '', n8nBaseUrl: '' }, fetchImpl, by: 'Alex' };
   return { deps, writes, created, fetches, logs, fail: () => { status = 500; } };
 }
@@ -69,6 +70,10 @@ test('stories: a main video gets 3 sequences on its days, each written by the n8
   assert.equal(new Set(f.created.map(([, x]) => x[SQ.framework])).size, 3, 'the frameworks rotate');
   assert.deepEqual(f.fetches.map((x) => [x.url, x.body.recordId]), Array(3).fill(['https://n8n.test/webhook/story', rec('VID')]));
   assert.deepEqual(f.fetches.map((x) => x.body.sequenceId), [rec('SEQ1'), rec('SEQ2'), rec('SEQ3')]);
+  // A second main video the same week: its stories skip the days these use (and Sunday).
+  tables[CONTENT][rec('VID2')] = { [CF.title]: 'Second', [CF.channel]: 'Alex Woung', [XF.publishDate]: '2026-12-10', [CF.script]: 'x' };
+  await makeStories(f.deps, rec('VID2'));
+  assert.deepEqual(f.created.slice(3).map(([, x]) => x[SQ.date]), ['2026-12-14', '2026-12-15', '2026-12-16']);
 });
 
 test('stories: refused for Raw, without a publish date or source, or when they exist; a writer that does not start is marked Failed', async () => {
@@ -131,4 +136,6 @@ test('stories: approve, send back, posted, write again; the HQ list shows frames
   assert.deepEqual([tables[STORY_SEQ][seq][SQ.status], tables[STORY_SEQ][seq][SQ.frameLinks]], ['Generating', []], 'old frames unlinked');
   assert.deepEqual(f.fetches.map((x) => x.body), [{ sequenceId: seq, recordId: rec('VID') }]);
   assert.equal((await decideStory(f.deps, seq, 'rewrite')).status, 409, 'not twice while writing');
+  // Still "Generating" 15+ minutes later (the n8n writer failed): Write again works.
+  assert.equal((await decideStory({ ...f.deps, now: Date.now() + 16 * 60_000 }, seq, 'rewrite')).status, 200, 'stuck: try again');
 });

@@ -123,7 +123,9 @@ function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: 
   const [sure, setSure] = useState(false);
   const [error, setError] = useState('');
   const [out, setOut] = useState<{ message: string; results: PostResult[]; stories?: string } | null>(null);
-  const open = d.distribution.platforms.flatMap((p) => p.drafts).filter((x) => !/^(Scheduled|Publishing|Published)$/.test(x.publishing) && x.approval !== 'Rejected' && !x.postUrl).length;
+  // The same drafts the engine sends (Resource drafts are skipped there, so they are not counted here).
+  const open = d.distribution.platforms.flatMap((p) => p.drafts).filter((x) => !/^(Scheduled|Publishing|Published)$/.test(x.publishing) && x.approval !== 'Rejected' && !x.postUrl
+    && !/resource/i.test(x.outputType) && !/gamma|resource/i.test(x.platform)).length;
   const handCount = byHandOf(d).length;
   if (!open && !out && !handCount) return null;
   const go = async () => {
@@ -139,7 +141,7 @@ function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: 
       {!out && !sure && open > 0 && <Button tone="primary" icon="send" onClick={() => setSure(true)}>Approve & post everywhere ({open})</Button>}
       {!out && sure && (
         <div className="space-y-2">
-          <p className="text-sm text-fg">This approves {open} post{open === 1 ? '' : 's'}. Instagram and YouTube Shorts post through OpusClip (can't be undone). X and LinkedIn post through Typefully when it's connected; until then they go to "Post these by hand" below, with Reddit.</p>
+          <p className="text-sm text-fg">This approves {open} post{open === 1 ? '' : 's'} and gives each its day (random time, 10 AM-4 PM ET). Instagram and YouTube Shorts: OpusClip, 3 a week. X and LinkedIn: your Mac posts them Mon/Wed/Fri. Reddit: GPT posts it Mon/Wed/Fri. Each post's day shows on it below.</p>
           <div className="flex flex-wrap gap-2">
             <Button tone="primary" icon="send" disabled={busy} onClick={() => void go()}>{busy ? 'Posting…' : 'Yes, post them'}</Button>
             <Button disabled={busy} onClick={() => setSure(false)}>Cancel</Button>
@@ -158,9 +160,14 @@ function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: 
   );
 }
 
-/** Approved X / LinkedIn / Reddit posts not out yet (Typefully not used or not connected). */
+/**
+ * Approved X / LinkedIn posts nobody is set to post (not queued for the Mac: still Draft), and any X / LinkedIn /
+ * Reddit post whose automatic posting failed. Reddit is never listed otherwise: GPT posts it, and a hand post too
+ * would post it twice (2026-12-06 bug check).
+ */
 const byHandOf = (d: ContentItemDetail) => d.distribution.platforms.flatMap((p) => p.drafts.map((x) => ({ x, platform: p.platform })))
-  .filter(({ x }) => /reddit|linkedin|twitter|^x$/i.test(x.platform) && x.approval === 'Approved' && !/^(Publishing|Published)$/.test(x.publishing) && !x.postUrl && !x.stats?.url);
+  .filter(({ x }) => x.approval === 'Approved' && !x.postUrl && !x.stats?.url
+    && ((/linkedin|twitter|^x$/i.test(x.platform) && /^(Draft|)$/.test(x.publishing)) || (/reddit|linkedin|twitter|^x$/i.test(x.platform) && /failed/i.test(x.publishing))));
 
 /** The manual route (Alex 2026-12-06): each approved X / LinkedIn / Reddit post with Copy, Open, then Record the post link. */
 function ByHand({ id, d, reload }: { id: string; d: ContentItemDetail; reload: () => void }) {
@@ -169,7 +176,7 @@ function ByHand({ id, d, reload }: { id: string; d: ContentItemDetail; reload: (
   return (
     <div className="mb-3 rounded-xl bg-sunken p-3">
       <p className="text-sm font-semibold text-fg">Post these by hand ({list.length})</p>
-      <p className="text-xs text-muted">Copy, open, paste and post. Then press "Record the post" and paste the link.</p>
+      <p className="text-xs text-muted">Not set to post by themselves (or their automatic post failed: see the error on the post). Copy, open, paste and post. Then press "Record the post" and paste the link.</p>
       <ul className="mt-2 space-y-3">
         {list.map(({ x, platform }) => (
           <li key={x.id} className="rounded-lg border border-line bg-surface p-2.5">
@@ -193,7 +200,7 @@ export function Distribution({ id, d, reload }: { id: string; d: ContentItemDeta
   const left = d.distribution.platforms.filter((p) => p.drafts.length || p.chosen).length;
   return (
     <section id={`distribution-${id}`} className="scroll-mt-4">
-      <Head title="Distribution" icon="send" sub="Read the posts, then press Approve & post everywhere. Anything that can't post by itself yet stays approved for you to post by hand." />
+      <Head title="Distribution" icon="send" sub="Read the posts, then press Approve & post everywhere: each post gets its day and goes out by itself. The video is marked complete once all are scheduled or posted." />
       <Card className="mb-3 p-4 sm:p-5">
         <dl className="grid grid-cols-4 gap-2 text-center">
           {([['Posted', `${d.distribution.posted}/${Math.max(left, d.distribution.posted)}`], ['Views', n(t.views) || '0'], ['Likes', n(t.likes) || '0'], ['Comments', n(t.comments) || '0']] as const).map(([k, v]) => (

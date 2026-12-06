@@ -1251,7 +1251,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const im = p.match(/^\/hq\/api\/content\/items\/(rec[A-Za-z0-9]{14})(?:\/(run|posted|post-all|video-review|gamma|resource))?$/);
         if (im && !im[2] && req.method === 'GET') {
           // Parity (contentItemFull: the Content Center panel's extras) + the final review (clips + full video) and the Gamma box (2026-11-28).
-          const r = await contentItemFull(needAt(), db, im[1]);
+          const r = await contentItemFull(needAt(), db, im[1], user.name);
           if (!('item' in r)) { json(res, r.status, { error: r.error }); return true; }
           json(res, r.status, { ...r.item, ...(await contentReviewDetail(needAt(), im[1], cfg.contentReviewSecret)) });
           return true;
