@@ -528,3 +528,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06: ChopShop copy: Nov 4 style, holiday / New Year timing, proof from chopshop.co closest to the ICP (Burton, Arc'teryx, Timberland, Outside TV, RUX), signed "{SENDER_FULL_NAME}, ChopShop" in the copy (Alex as their BDR, our inboxes), own P.S. kept. | Alex
 - 2026-12-06 — Alex: always explain this simply (short steps, yes/no, what to do now, no code words). Logged in RULES.md.
 - 2026-12-06 — Two open copy cards for one campaign (Hair): a new copy card now closes the older unanswered one ("Replaced by copy round N. Nothing sent."), and the terminal `campaign-copy` refuses while Scribe is still writing (HQ already did). Hair's 3:00 PM card closed by hand the same way.
+- 2026-12-06 — Cheap Inboxes auto-renew is OFF on all 1,015 domains (checked every domain: 0 on). Approved by Alex; only the auto-renew setting was changed.
