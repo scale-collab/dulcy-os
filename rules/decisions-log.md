@@ -520,3 +520,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06: **Unnamed client examples OK in public posts** (no names, no invented results). | Alex: "no thats fine we can say that."
 - 2026-12-06: **Ledger Xero run: 1-hour limit + Friday 3:55 PM Mac wake** (read-only test took ~25 s; Ada proposed 2 h, Alex set 1 h). | Alex: "whatever is best."
 - 2026-12-06: **Posting cadence set** (Reddit/X/LinkedIn 3 a week Mon/Wed/Fri; YouTube main Tue/Thu, Raw 4; clips 3/week/channel; IG Story sequences 5-6 days a week, 5 frames; newsletter/blog 1-2 a week). GPT Reddit poster: Mon/Wed/Fri, max 1 per run. | Alex confirmed the Apr–Jul history pattern.
+- 2026-12-06: **Story sequences built into HQ** (3 per main video on "Approve & post everywhere"; approve / changes / write again / posted on the video page; posted by hand from the phone). | Alex: "yes we need to build that… 6 x 4-5 slides from the two videos."
