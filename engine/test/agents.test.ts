@@ -313,15 +313,19 @@ test('Sienna ideas (2026-12-04): creator, community, official and Dulcy sources 
   assert.match(researchSystem(), /NOT demand/);
   assert.ok(CONTENT_CREATORS.some((c) => /Nowoslawski/.test(c)) && CONTENT_CREATORS.some((c) => /GrowthFlare/.test(c)));
   const ask = ideasAsk({ 'Alex Woung': 4, 'Alex Woung Raw': 8 });
-  assert.match(ask, /everything about cold email/);
-  assert.match(ask, /not cold-email-centric/);
+  assert.match(ask, /AI system and agency operations behind Dulcy/);
+  assert.match(ask, /not cold-email-centric/i);
+  assert.match(ask, /move to the main channel/);
   assert.match(ask, /Never write "\[ALEX/);
-  // Alex 2026-12-05: own uploads first, creators second, public questions third, Dulcy secondary; 3:2:1 levels; no AI slop.
+  // Alex 2026-12-06: high level. What's hot now, our own version with real resources, a title people click.
+  assert.match(ask, /1\. What's hot right now/); assert.match(ask, /2\. Our own version/); assert.match(ask, /3\. A title people click/);
+  assert.match(ask, /never one small tip or one setting/);
+  assert.match(ask, /never an invented result/);
+  assert.doesNotMatch(ask, /not "What I'd\.\.\." or "How I'd\.\.\."/, 'the old plain-title rule is gone');
+  assert.doesNotMatch(ask, /make more videos like them/, 'own uploads are no longer the title style to copy');
   assert.match(ask, /3 Beginner : 2 Intermediate : 1 Expert/);
-  assert.match(ask, /1\. Alex's own past uploads/); assert.match(ask, /4\. Dulcy's own prospect questions: secondary/);
   assert.match(ask, /Inspired by, never copied/);
   assert.match(ask, /No AI slop/); assert.match(ask, /0\.02% to 0\.01%/);
-  assert.match(ask, /learned something new or can do something right away/);
   assert.match(ask, /under 1,000 views/);
   assert.doesNotMatch(ask, /Every Alex Woung \(main\) idea shows at least one real Dulcy example/);
 });
@@ -400,7 +404,7 @@ test('Sienna ideas get enough output room for a big run (2026-12-05: 24 ideas ra
 
 test('Sienna drops weak ideas (Alex 2026-12-05: "the weak ones sucks")', async () => {
   const { WEAK_IDEA_RULES, Repeats } = await import('../src/agents/sienna.js');
-  assert.match(WEAK_IDEA_RULES, /under 1,000 views/); assert.match(WEAK_IDEA_RULES, /generic AI housekeeping tip/); assert.match(WEAK_IDEA_RULES, /hiring, equity/); assert.match(WEAK_IDEA_RULES, /AI slop/);
+  assert.match(WEAK_IDEA_RULES, /under 1,000 views/); assert.match(WEAK_IDEA_RULES, /generic AI housekeeping tip/); assert.match(WEAK_IDEA_RULES, /hiring, equity/); assert.match(WEAK_IDEA_RULES, /AI slop/); assert.match(WEAK_IDEA_RULES, /too narrow: one small tip or one setting/);
   assert.deepEqual(Repeats.parse({ repeats: [1] }), { repeats: [{ n: 1, old: '' }], weak: [] }, 'an older answer without "weak" still reads');
   assert.deepEqual(Repeats.parse({ repeats: [{ n: 2, old: 'Cold Email Subject Lines That Get Opened' }], weak: [{ n: 3, rule: 'AI slop' }] }).weak, [{ n: 3, rule: 'AI slop' }], 'each mark names its reason (job 18487)');
   const { REPEAT_RULES } = await import('../src/agents/sienna.js');
