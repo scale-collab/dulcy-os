@@ -35,6 +35,8 @@ export const DF = {
   parent: 'fldUdKNjcqwvqBzxY', clip: 'fldriLaqCUX3haL1f', platform: 'fldewqlnxtWis5Q5w', outputType: 'fld6lY8PlmVQNZpQS', title: 'fldT93ZRdvNr3rs5H',
   body: 'fldH9ERJJHO2OkMA7', media: 'fldtRc7ET8RnG3N63', approval: 'fld0WhqvYvMkFukhh', publishing: 'fld6epkJRCbu0QAaz', scheduledAt: 'fldMNlwmFKOLBcCUl',
   postUrl: 'fldFZjCNtv9VmPTnI', lastError: 'fldPwxzKoOJL56iv7', channel: 'fld8uc1h8BYjHHjjg', externalId: 'fldZr1Ypb9I9Ik6vg',
+  /** Subreddit (2026-12-06): where GPT's daily Reddit poster posts; HQ shows the same one. */
+  subreddit: 'fldvRBExnX58Gi5Kk',
 } as const;
 /** Content Channels fields only the actions read (beyond content.ts XF). */
 export const AF = { requestedClipCount: 'fldFyh2QYx2W9NXnM', minimumClipScore: 'fldmKqA7cCbgPUiti', youtubeChapters: 'fld7hWhOY2lNk0AfR' } as const;
@@ -317,7 +319,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
 // ---------- Distribution: per platform, review, approve, schedule (explicit), record where / when / stats ----------
 export interface Draft {
   id: string; platform: string; outputType: string; title: string; body: string; media: string; approval: string; publishing: string;
-  scheduledAt: string; postUrl: string; lastError: string; hasClip: boolean; canSchedule: boolean;
+  scheduledAt: string; postUrl: string; lastError: string; hasClip: boolean; canSchedule: boolean; subreddit: string;
 }
 export interface PostStats { slot: string; platform: string; url: string; postedOn: string; views: number | null; likes: number | null; comments: number | null; by: string; at: string }
 const DRAFT_READ = Object.values(DF);
@@ -328,6 +330,7 @@ function draftOf(x: AirtableRecord): Draft & { parents: string[] } {
     id: x.id, platform, outputType: s(f[DF.outputType]), title: s(f[DF.title]).slice(0, 500), body: s(f[DF.body]).slice(0, 20_000), media: /^https:\/\//.test(s(f[DF.media])) ? s(f[DF.media]) : '',
     approval: s(f[DF.approval]), publishing: s(f[DF.publishing]), scheduledAt: s(f[DF.scheduledAt]), postUrl: /^https:\/\//.test(s(f[DF.postUrl])) ? s(f[DF.postUrl]) : '',
     lastError: s(f[DF.lastError]).slice(0, 500), hasClip: ids(f[DF.clip]).length > 0, canSchedule: /^(Instagram|YouTube)$/.test(platform) && ids(f[DF.clip]).length > 0,
+    subreddit: /^[A-Za-z0-9_]{2,21}$/.test(s(f[DF.subreddit])) ? s(f[DF.subreddit]) : '',
     parents: ids(f[DF.parent]),
   };
 }
@@ -516,7 +519,7 @@ export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunRe
         await log(d.db, d.by, 'draft_newsletter_preview', videoId, title, [{ field: `n8n ${HOOKS.newsletter.name}`, from: '', to: `HTTP ${res.status}` }]);
         done(res.ok ? 'Newsletter prepared, not sent (no send path yet).' : 'Newsletter preview could not be prepared.', false);
       } else {
-        done('Approved. Post it by hand (list above), then record the link.', false);
+        done(x.group === 'Reddit' ? 'Approved. GPT posts it at its next 10 AM run and saves the link (or post it by hand).' : 'Approved. Post it by hand (list above), then record the link.', false);
       }
     } catch (e) { done(`Failed: ${(e as Error).message.slice(0, 200)}`, false); }
   }
