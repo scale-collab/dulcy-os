@@ -194,6 +194,19 @@ export function sequenceFields(c: CopyT): Record<string, unknown> {
   return Object.fromEntries(Object.entries(all).filter(([k]) => !review.has(k) && k !== CC.workflow));
 }
 
+/** States a plan reaches only after Alex ✅'d its copy (approval 2). */
+export const COPY_APPROVED_STATES = ['client_review', 'prospect_draft', 'prospect_email', 'prospect_review', 'client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching', 'live', 'done'];
+/**
+ * This client's other campaigns whose copy Alex approved, newest first (Alex 2026-12-06: "match the Private-Pay Medical
+ * structure" failed because Scribe could not see that copy). Same client only: never another client's copy or facts.
+ */
+export async function approvedClientCopy(db: { query: (q: string, v: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }, wsRec: string, planId: number, limit = 3): Promise<string> {
+  if (!wsRec) return '';
+  const rows = (await db.query(`SELECT id, COALESCE(NULLIF(plan->>'campaign_name',''), NULLIF(list_name,''), 'plan ' || id) AS name, copy FROM campaign_plans
+    WHERE ws_rec=$1 AND id<>$2 AND copy IS NOT NULL AND state = ANY($3) ORDER BY updated_at DESC LIMIT $4`, [wsRec, planId, COPY_APPROVED_STATES, limit])).rows;
+  return rows.map((r) => { try { return `## ${String(r.name)}\n${copyText(r.copy as CopyT).slice(0, 6000)}`; } catch { return ''; } }).filter(Boolean).join('\n\n');
+}
+
 /** How the copy reads in Slack for approval 2. */
 export function copyText(c: CopyT): string {
   const e1 = c.email1.map((v, i) => `*Email 1 · Variant ${i + 1} (${v.angle})*\nSubject: ${v.subject}\n${v.body}`).join('\n\n');
@@ -338,12 +351,14 @@ export const scribeCopyStage: Stage = async (ctx) => {
   const claude = createClaude({ tag: { agent: 'Scribe', job: 'campaign copy' }, apiKey: cfg.anthropicApiKey, model: cfg.claudeModel, baseURL: cfg.anthropicBaseUrl });
   const ran = scriptsFor(cfg.knowledgeDir, file?.name ?? row.client) || scriptsFor(cfg.knowledgeDir, row.client);
   const docs = await clientDocsFor(ctx.db, cfg, at, row.ws_rec);
+  const approved = await approvedClientCopy(ctx.db, row.ws_rec, row.id);
   // The client's website (its URL from the AI replier settings), read now so proof on the site can be used.
   const siteUrl = (await loadSettings(at, row.ws_rec)).companyUrl;
   const site = siteUrl ? await clientSiteText(siteUrl) : '';
   const clientBlock = [file ? `# Client file: ${file.name}\n${file.text}` : 'No client file in the repo: use only the offer on the client record and the plan.',
     ...(docs ? [`# Client documents (portal uploads and the Documents table: case studies, proof; client facts, newest first; quote proof from here with its document title as the source)\n${docs}`] : []),
     site ? `# The client's own website, read just now (client facts; cite the page as the source)\n${site}` : `# The client's website: ${siteUrl ? `could not be read (${siteUrl})` : 'no website on file (AI replier settings → Company website)'}`,
+    approved ? `# This client's other campaigns: copy Alex approved, newest first (when a note says "match <campaign>", copy that campaign's structure, length and tone; its proof is this client's, but check it fits this audience)\n${approved}` : '# No other approved copy for this client yet.',
     ran ? `# Every script we already ran for THIS client, with results (build on what worked, don't repeat what failed; re-sent copy fatigues)\n${ran}` : '# No past scripts for this client.'].join('\n\n');
   const draft = await ctx.paid({ callKey: `scribe-draft:${row.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
     run: () => claude.structured(Copy, [scribeSystem(cfg.knowledgeDir, 'writer'), playbook], clientBlock, user, 'high'), dryRunResult: () => ({}) as CopyT });
