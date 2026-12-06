@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { replaceBatch, countFromNotes, batchInput, syncReplaceCard, type ReplaceItem } from '../src/stages/replaceBatch.js';
-import { QUEUE, SQ, DOMAINS, DM } from '../src/stages/accountHealth.js';
+import { QUEUE, SQ, DOMAINS, DM, ACCOUNTS, EA, syncCancelledInboxes } from '../src/stages/accountHealth.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 
 const it = (domain: string, score: number, n = 1): ReplaceItem[] => Array.from({ length: n }, (_, k) => ({ queueId: `rec${domain.slice(0, 4).padEnd(4, 'x')}${String(k).padStart(10, '0')}`, accountId: '', domain, email: `a${k}@${domain}`, score, created: `2026-12-05T0${k}:00:00Z` }));
@@ -96,4 +96,19 @@ test('syncReplaceCard: a domain with Purchase Status Cancelled is left off; all 
   queue.push({ id: rec(3), fields: { [SQ.name]: 'Replace Domain — c@live.com', [SQ.action]: 'Replace Domain', [SQ.status]: 'Pending Review', [SQ.score]: 10 } });
   const y = await syncReplaceCard(at, null);
   assert.equal(y.domains, 1); assert.equal(made, 1);
+});
+
+test('syncCancelledInboxes: inboxes on a cancelled domain become Status Cancelled; ones in a campaign are listed', async () => {
+  const accounts = [
+    { id: 'recA1', fields: { [EA.email]: 'a@gone.info', [EA.status]: 'Spam', [EA.campaigns]: ['recC1'] } },
+    { id: 'recA2', fields: { [EA.email]: 'b@gone.info', [EA.status]: 'At Risk' } },
+    { id: 'recA3', fields: { [EA.email]: 'c@live.com', [EA.status]: 'Healthy' } },
+  ];
+  const domains = [{ id: 'recD1', fields: { [DM.name]: 'gone.info', [DM.purchaseStatus]: 'Cancelled' } }];
+  const at: any = { list: async (t: string) => t === DOMAINS ? domains : t === ACCOUNTS ? accounts : [], update: async (_t: string, id: string, f: Record<string, unknown>) => { Object.assign(accounts.find((a) => a.id === id)!.fields, f); } };
+  const dry = await syncCancelledInboxes(at, { dryRun: true });
+  assert.equal(dry.marked.length, 2); assert.equal(accounts[0].fields[EA.status], 'Spam', 'dry run writes nothing');
+  const r = await syncCancelledInboxes(at);
+  assert.deepEqual(r.marked, ['a@gone.info', 'b@gone.info']); assert.deepEqual(r.inCampaigns, ['a@gone.info']);
+  assert.equal(accounts[0].fields[EA.status], 'Cancelled'); assert.equal(accounts[2].fields[EA.status], 'Healthy');
 });

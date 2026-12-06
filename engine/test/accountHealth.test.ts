@@ -169,7 +169,8 @@ test('a failed retest on a cancelled domain (Purchase Status = Cancelled) is ski
   assert.equal(tables[ACCOUNTS].recAccount0000008.fields[EA.stage], 'Resting 7 Days', 'not moved to Replace Domain');
   assert.equal(Object.keys(tables[QUEUE] ?? {}).length, 0, 'nothing queued to buy');
   assert.equal(Object.keys(tables[DECISIONS] ?? {}).length, 0, 'no purchase card');
-  assert.equal(tables[PLACEMENT][t.id].fields[PT.error], 'domain cancelled: skipped');
+  assert.match(String(tables[PLACEMENT][t.id].fields[PT.error]), /cancelled: skipped/);
+  assert.equal(tables[ACCOUNTS].recAccount0000008.fields[EA.status], 'Cancelled', 'Atlas marks the inbox inactive');
 });
 
 test('retest: better → limit restored; still bad → blacklist read, replacement queued on the one card; ✅ ticks Approve Purchase', { skip }, async () => {

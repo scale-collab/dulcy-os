@@ -843,6 +843,9 @@ async function main() {
       const { createAirtableClient } = await import('./providers/airtable.js');
       const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
       const k = Number(args.find((a) => /^\d+$/.test(a))) || undefined;
+      // Atlas first marks inboxes on cancelled domains inactive (Alex 2026-12-06), then rebuilds the one card.
+      const inactive = await (await import('./stages/accountHealth.js')).syncCancelledInboxes(at, { dryRun: args.includes('--dry-run') });
+      if (inactive.marked.length) console.log(`Marked ${inactive.marked.length} inboxes inactive (Status Cancelled: their domain is cancelled).${inactive.inCampaigns.length ? ` ${inactive.inCampaigns.length} are still attached to a campaign.` : ''}`);
       const x = await (await import('./stages/replaceBatch.js')).syncReplaceCard(at, db, { count: k, dryRun: args.includes('--dry-run') });
       const own = x.notOwned ? ` ${x.notOwned} domain${x.notOwned === 1 ? ' was' : 's were'} left off: already cancelled (we don't own them).` : '';
       console.log((x.domains ? `One card: replace ${x.take} of ${x.domains} domains (worst first)${x.decision ? ` (${x.decision})` : ''}. Merged ${x.merged} old one-per-inbox cards.` : `Nothing to buy. Closed ${x.merged} old cards.`) + own);
