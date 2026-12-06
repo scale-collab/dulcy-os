@@ -97,7 +97,7 @@ export async function callHook(cfg: HookCfg, key: HookKey, body: Record<string, 
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x));
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(s).filter(Boolean) : []);
-const READ = [CF.title, CF.channel, CF.script, CF.scriptSkipped, CF.stage, CF.ideaDecision, CF.ytTitle, CF.description, CF.transcript, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId,
+const READ = [CF.title, CF.channel, CF.script, CF.scriptSkipped, CF.stage, CF.ideaDecision, CF.ytTitle, CF.description, CF.transcript, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId, XF.publishingStatus, XF.youtubePublishedAt, XF.publishDate,
   XF.message, XF.action, XF.editingRoute, XF.thumbnailStatus, XF.finalThumbnailUrl, XF.youtubeUrl, XF.youtubeDescription, XF.shortProjectId, XF.shortSourceAssetId, XF.shortJobState,
   XF.clips, XF.distributionChannels, XF.distributionRecords, XF.distributionStatus, AF.requestedClipCount, AF.minimumClipScore, AF.youtubeChapters];
 
@@ -106,6 +106,7 @@ export interface Rec {
   rawFolder: string; finalFolder: string; finalAsset: string; finalId: string; message: string; action: string; route: string; thumbStatus: string; thumbUrl: string;
   youtubeUrl: string; ytDescription: string; chapters: string; shortProjectId: string; shortSourceId: string; shortState: string; clipIds: string[];
   channels: string[]; distributionIds: string[]; distributionStatus: string; requestedClipCount: number | null; minimumClipScore: number | null;
+  publishing: string; publishedAt: string; publishDate: string;
 }
 export function recOf(r: AirtableRecord): Rec {
   const f = r.fields;
@@ -118,6 +119,7 @@ export function recOf(r: AirtableRecord): Rec {
     ytDescription: s(f[XF.youtubeDescription]), chapters: s(f[AF.youtubeChapters]), shortProjectId: s(f[XF.shortProjectId]), shortSourceId: s(f[XF.shortSourceAssetId]),
     shortState: s(f[XF.shortJobState]), clipIds: ids(f[XF.clips]), channels: names(f[XF.distributionChannels]), distributionIds: ids(f[XF.distributionRecords]),
     distributionStatus: s(f[XF.distributionStatus]), requestedClipCount: n(f[AF.requestedClipCount]), minimumClipScore: n(f[AF.minimumClipScore]),
+    publishing: s(f[XF.publishingStatus]), publishedAt: s(f[XF.youtubePublishedAt]), publishDate: s(f[XF.publishDate]).slice(0, 10),
   };
 }
 /** The Content Center's shortClipJob (all three fields are in this base, so "available" is always true here). Pure. */
@@ -127,7 +129,48 @@ export function shortJob(r: Pick<Rec, 'shortProjectId' | 'shortState' | 'shortSo
   return { submitted, sourceMatches, projectId: r.shortProjectId, blocked: submitted && (!sourceMatches || !r.shortProjectId || /submitting|error|failed|uncertain/i.test(r.shortState)) };
 }
 export const recordingSynced = (message: string) => /recorded footage found|recording found|raw video found/i.test(message);
-export const longFormSubmitted = (message: string) => /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)/i.test(message);
+// "editing pass submitted" (2026-12-06 bug check): n8n writes it before the OpusClip Project ID, so a second
+// "Edit full video" in that gap used to make a second paid OpusClip project.
+export const longFormSubmitted = (message: string) => /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(message);
+
+/**
+ * Stuck automations (2026-12-06 bug check): an n8n flow that fails after "Generating" never sets Failed, so HQ waited
+ * forever. After STUCK_MINUTES since HQ last started it, the same button may be pressed again.
+ */
+export const STUCK_MINUTES = 15;
+export async function minutesSince(db: Db, recordId: string, actions: string[], now = Date.now()): Promise<number> {
+  const q = await db.query(`SELECT max(created_at) AS at FROM hq_content_log WHERE record_id=$1 AND action = ANY($2)`, [recordId, actions]);
+  const at = q.rows?.[0]?.at ? new Date(q.rows[0].at).getTime() : NaN;
+  return Number.isFinite(at) ? (now - at) / 60_000 : Infinity;
+}
+
+/**
+ * Posting days and times (Alex 2026-12-06: X, LinkedIn, Reddit 3 a week Mon/Wed/Fri; clips 3 a week per channel;
+ * "i rather it be like random. not on an exact time"). The next `count` free days on the weekly pattern from
+ * `fromYmd` (New York), skipping days in `taken`, each at a random time between 10:00 and 16:00 New York time
+ * (today only when there is still room 15 minutes from now). Pure apart from `rand`.
+ */
+export const WEEK_DAYS: Record<number, number[]> = { 1: [3], 2: [2, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 4, 5], 6: [1, 2, 3, 4, 5, 6], 7: [0, 1, 2, 3, 4, 5, 6] };
+export function postSlots(fromYmd: string, count: number, taken: ReadonlySet<string>, perWeek = 3, now = Date.now(), rand: () => number = Math.random): { ymd: string; iso: string }[] {
+  const days = WEEK_DAYS[Math.max(1, Math.min(7, Math.round(perWeek) || 3))];
+  const out: { ymd: string; iso: string }[] = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromYmd) || count <= 0) return out;
+  const used = new Set(taken);
+  let t = Date.parse(`${fromYmd}T12:00:00Z`);
+  for (let i = 0; i < 400 && out.length < count; i++, t += 86_400_000) {
+    const ymd = new Date(t).toISOString().slice(0, 10);
+    if (!days.includes(new Date(t).getUTCDay()) || used.has(ymd)) continue;
+    const open = nyWallToUtc(ymd, '10:00').getTime(), close = nyWallToUtc(ymd, '16:00').getTime();
+    const start = Math.max(open, now + 15 * 60_000);
+    if (start >= close) continue;
+    const at = start + Math.floor(rand() * (close - start) / 60_000) * 60_000;
+    out.push({ ymd, iso: new Date(at).toISOString() });
+    used.add(ymd);
+  }
+  return out;
+}
+/** Marks an X / LinkedIn post for the Mac poster (agents/mac-social-poster.md): only rows with this External Post ID are posted. */
+export const MAC_QUEUED = 'mac:queued';
 export const isDavinci = (route: string) => /manual editor|davinci resolve/i.test(route);
 
 // ---------- the Content Center's YouTube template (its fallback when the n8n flow is unavailable), ported as is ----------
@@ -197,6 +240,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
     return { status: 200, message };
   };
   const field = (action: string, message: string) => writeField({ [XF.action]: action }, [{ field: 'Content Automation Action', from: r.action, to: action }], message);
+  const stillWorking = async (actions: string[]) => (await minutesSince(d.db, id, actions, d.now ?? Date.now())) < STUCK_MINUTES;
   const hook = async (hk: HookKey, payload: Record<string, unknown>) => {
     const res = await callHook(d.cfg, hk, payload, d.fetchImpl);
     await log(d.db, d.by, `run_${key}`, id, r.title, [{ field: `n8n ${HOOKS[hk].name}`, from: '', to: `HTTP ${res.status}${res.ok ? '' : ' (not accepted)'}` }]);
@@ -231,7 +275,15 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
     case 'posts':
       if (!clipCount) return refuse('There are no clips yet: create the short clips first.');
       if (!r.channels.length) return refuse('Choose where the posts go first.');
-      return field('Generate Distribution Pack', 'Making the posts (captions, Reddit drafts, newsletter). They come back here for your review; nothing is posted.');
+      {
+        // The pack stops without the video's transcript (2026-12-06 bug check); a DaVinci edit never fills it. The
+        // script is the closest thing: it is copied in when the transcript is empty (logged).
+        const fill = !r.transcript && r.script ? { [CF.transcript]: r.script } : null;
+        if (!r.transcript && !r.script) return refuse('The posts are written from the video\'s transcript, and this video has none (and no script). Paste the transcript into "YouTube Transcript" or ask Sienna, then press Generate posts.');
+        return writeField({ ...(fill ?? {}), [XF.action]: 'Generate Distribution Pack' },
+          [...(fill ? [{ field: 'YouTube Transcript', from: '', to: '(the script)' }] : []), { field: 'Content Automation Action', from: r.action, to: 'Generate Distribution Pack' }],
+          'Making the posts (captions, Reddit drafts, newsletter). They come back here for your review; nothing is posted.');
+      }
     case 'postsBrief': {
       const count = Math.max(1, Math.min(50, Math.round(Number(body.count) || 3)));
       // HQ's "Lowest clip score" box wins when filled (it was ignored before 2026-12-04); empty = the channel's
@@ -271,13 +323,15 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       return writeField({ [CF.scriptSkipped]: false }, [{ field: 'Script Skipped', from: true, to: false }], 'The script step is open again. Press Generate script when you want one.');
     case 'thumbnail': {
       if (r.youtubeUrl) return refuse('The video is already on YouTube; the thumbnail is final.');
-      if (/generating/i.test(r.thumbStatus)) return refuse('A thumbnail is already being made.');
+      // The thumbnail flow reads the finished video: before the edit it started, then failed in n8n (2026-12-06 bug check).
+      if (!r.finalAsset) return refuse('Finish the edit first: the thumbnail is made once the finished video is in Frame.io (Sync Frame.io).');
+      if (/generating/i.test(r.thumbStatus) && await stillWorking(['run_thumbnail', 'run_thumbnailRevise'])) return refuse(`A thumbnail is already being made. If nothing shows ${STUCK_MINUTES} minutes after you pressed it, press Generate thumbnail again.`);
       const res = await hook('thumbnail', { recordId: id, action: 'Generate Thumbnail' });
       return res.ok ? { status: 200, message: 'Thumbnail generation started. It shows here for review when it is ready.' } : { status: 502, error: s(res.data?.message) || `Thumbnail request was not accepted (${res.status}).` };
     }
     case 'thumbnailRevise': {
       if (r.youtubeUrl) return refuse('The video is already on YouTube; the thumbnail is final.');
-      if (/generating/i.test(r.thumbStatus)) return refuse('A thumbnail is already being made.');
+      if (/generating/i.test(r.thumbStatus) && await stillWorking(['run_thumbnail', 'run_thumbnailRevise'])) return refuse('A thumbnail is already being made.');
       if (!r.thumbUrl) return refuse('Generate a thumbnail before requesting changes.');
       const changes = String(body.changes ?? '').trim();
       if (!changes || changes.length > 2000) return { status: 400, error: 'Describe the thumbnail changes (1–2,000 characters).' };
@@ -288,7 +342,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
     }
     case 'thumbnailApprove':
       if (r.youtubeUrl) return refuse('The video is already on YouTube; the thumbnail is final.');
-      if (/generating/i.test(r.thumbStatus)) return refuse('A thumbnail is still being made.');
+      if (/generating/i.test(r.thumbStatus) && await stillWorking(['run_thumbnail', 'run_thumbnailRevise'])) return refuse('A thumbnail is still being made.');
       if (!r.thumbUrl) return refuse('There is no thumbnail to approve yet.');
       return writeField({ [XF.thumbnailStatus]: 'Approved' }, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Approved' }], 'Thumbnail approved. Next: the YouTube title and description.');
     case 'youtubeDetails': {
@@ -312,7 +366,12 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
     case 'youtubeUrl': {
       const url = String(body.url ?? '').trim();
       if (!youtubeId(url)) return { status: 400, error: 'Paste the video\'s YouTube link (youtube.com/watch?v=… or youtu.be/…).' };
-      return writeField({ [XF.youtubeUrl]: url }, [{ field: 'YouTube URL', from: r.youtubeUrl, to: url }], 'YouTube link saved. Next: the short clips.');
+      // Saving the link is the proof it is posted (2026-12-06 bug check: nothing set Publishing Status, so no video ever
+      // counted as posted or complete). Published At = now, unless already set.
+      const fields: Record<string, unknown> = { [XF.youtubeUrl]: url, [XF.publishingStatus]: 'Published' };
+      const changes: Change[] = [{ field: 'YouTube URL', from: r.youtubeUrl, to: url }, { field: 'Publishing Status', from: r.publishing, to: 'Published' }];
+      if (!r.publishedAt) { fields[XF.youtubePublishedAt] = new Date(d.now ?? Date.now()).toISOString(); changes.push({ field: 'YouTube Published At', from: '', to: fields[XF.youtubePublishedAt] }); }
+      return writeField(fields, changes, 'YouTube link saved: the video counts as posted. Next: the short clips.');
     }
   }
   return { status: 400, error: 'unknown action' };
@@ -476,10 +535,14 @@ export async function typefullyPublish(cfg: HookCfg, platform: 'x' | 'linkedin',
 
 /**
  * "Approve & post everywhere" (Alex 2026-12-06: "approve posts everywhere, the same exact ones in the old
- * Content Center"). Alex's one press on a video approves every open draft and sends each where it goes:
- *   Instagram / YouTube Shorts (with a clip) → OpusClip, 10 minutes from now (the Content Center's schedule flow);
- *   X / LinkedIn → Typefully, now;  Blog → the Framer draft;  Newsletter → the branded preview (no send path yet);
- *   Reddit → approved, posted by hand (no Reddit account is connected).
+ * Content Center"). Alex's one press on a video approves every open draft and gives each its place in the week
+ * (fixed 2026-12-06 after the bug check: it used to send every clip out 10 minutes later, all at once):
+ *   Instagram / YouTube Shorts (with a clip) → OpusClip, each on the channel's next free clip day (Clips Per Week,
+ *     3 = Mon/Wed/Fri) from the publish date, at a random time 10 AM-4 PM; one OpusClip call after all are saved;
+ *   X / LinkedIn → Typefully when connected; otherwise queued for the Mac poster (agents/mac-social-poster.md) on the
+ *     next free Mon/Wed/Fri, random time: Publishing Status Scheduled + External Post ID "mac:queued";
+ *   Blog → the Framer draft;  Newsletter → the branded preview (no send path yet);
+ *   Reddit → approved; GPT's Mon/Wed/Fri poster posts it (agents/gpt-reddit-poster.md).
  * A draft already scheduled, publishing, published or rejected is left alone, so a second press never posts twice.
  */
 export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunResult & { results?: { platform: string; title: string; outcome: string; ok: boolean }[] }> {
@@ -491,7 +554,32 @@ export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunRe
     && !/resource/i.test(x.outputType) && !/gamma|resource/i.test(x.platform));
   if (!open.length) return { status: 409, error: drafts.length ? 'Nothing left to post: every draft is already posted, scheduled or rejected.' : 'No posts yet: press "Generate posts" first.' };
   const now = d.now ?? Date.now();
+  const vraw = await d.at.get(CONTENT, videoId, READ);
+  const v = vraw ? recOf(vraw) : null;
+  const channel: Channel = v && (CHANNELS as readonly string[]).includes(v.channel) ? v.channel as Channel : 'Alex Woung';
+  const today = new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const from = v?.publishDate && v.publishDate > today ? v.publishDate : today;
+  const clipsPerWeek = ccSettingsOf(await d.at.list(SETTINGS, 'TRUE()', [SF_CC.channel, SF_CC.clipsPerWeek], 20)).settings[channel].clipsPerWeek;
+  // The days already used, per lane (IG / YT per channel account; X and LinkedIn are one account each).
+  const busy = await d.at.list(DISTRIBUTION, `AND(OR({Publishing Status}='Scheduled',{Publishing Status}='Publishing',{Publishing Status}='Published'),IS_AFTER({Scheduled At},DATEADD(NOW(),-1,'days')))`, [DF.platform, DF.channel, DF.scheduledAt], 1000);
+  const lane = (platform: string, account: string) => (/^(X|LinkedIn)$/.test(platform) ? platform : `${platform}|${account}`);
+  const taken = new Map<string, Set<string>>();
+  for (const b of busy) {
+    const at = Date.parse(s(b.fields[DF.scheduledAt]));
+    if (!Number.isFinite(at)) continue;
+    const k = lane(s(b.fields[DF.platform]), s(b.fields[DF.channel]));
+    (taken.get(k) ?? taken.set(k, new Set()).get(k)!).add(new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }));
+  }
+  const slot = (platform: string, perWeek: number) => {
+    const k = lane(platform, channel);
+    const used = taken.get(k) ?? taken.set(k, new Set()).get(k)!;
+    const next = postSlots(from, 1, used, perWeek, now)[0];
+    if (next) used.add(next.ymd);
+    return next;
+  };
+  const when = (iso: string) => new Date(iso).toLocaleString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
   const results: { platform: string; title: string; outcome: string; ok: boolean }[] = [];
+  let scheduled = 0;
   for (const x of open) {
     const title = `${x.platform} ${x.outputType}: ${x.title}`.slice(0, 200);
     const done = (outcome: string, ok: boolean) => results.push({ platform: x.group, title: x.title.slice(0, 120), outcome, ok });
@@ -501,33 +589,51 @@ export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunRe
         await log(d.db, d.by, 'draft_approve', videoId, title, [{ field: 'Approval Status', from: x.approval, to: 'Approved' }]);
       }
       if (x.canSchedule) {
-        const iso = new Date(now + 10 * 60_000).toISOString();
-        await d.at.update(DISTRIBUTION, x.id, { [DF.scheduledAt]: iso });
-        const res = await callHook(d.cfg, 'schedule', { distributionRecordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
-        await log(d.db, d.by, 'draft_schedule', videoId, title, [{ field: 'Scheduled At', from: x.scheduledAt, to: iso }, { field: `n8n ${HOOKS.schedule.name}`, from: '', to: `HTTP ${res.status}` }]);
-        done(res.ok ? 'Posting through OpusClip in about 10 minutes.' : 'Time saved; the hourly OpusClip scheduler picks it up.', res.ok);
+        const at = slot(x.platform, clipsPerWeek);
+        if (!at) { done('Approved, but no free day was found in the next year: pick a time on the post.', false); continue; }
+        await d.at.update(DISTRIBUTION, x.id, { [DF.scheduledAt]: at.iso });
+        await log(d.db, d.by, 'draft_schedule', videoId, title, [{ field: 'Scheduled At', from: x.scheduledAt, to: at.iso }]);
+        scheduled++;
+        done(`Posts through OpusClip ${when(at.iso)}.`, true);
       } else if (x.group === 'X' || x.group === 'LinkedIn') {
-        const r = await typefullyPublish(d.cfg, x.group === 'X' ? 'x' : 'linkedin', x.body, x.title, d.fetchImpl);
-        if (r.ok) await d.at.update(DISTRIBUTION, x.id, { [DF.publishing]: 'Publishing', [DF.externalId]: `typefully:${r.id}`.slice(0, 100), [DF.lastError]: '' });
-        else if (r.error !== 'Typefully is not connected on the server') await d.at.update(DISTRIBUTION, x.id, { [DF.lastError]: r.error.slice(0, 500) });
-        await log(d.db, d.by, 'draft_typefully', videoId, title, [{ field: 'Typefully', from: '', to: r.ok ? `published ${r.id}` : r.error }]);
-        done(r.ok ? 'Posting now through Typefully.' : r.error === 'Typefully is not connected on the server' ? 'Approved. Typefully is not connected: post it by hand (list above).' : `Not posted: ${r.error}`, r.ok);
+        if (d.cfg.typefullyApiKey && d.cfg.typefullySocialSetId) {
+          const r = await typefullyPublish(d.cfg, x.group === 'X' ? 'x' : 'linkedin', x.body, x.title, d.fetchImpl);
+          if (r.ok) await d.at.update(DISTRIBUTION, x.id, { [DF.publishing]: 'Publishing', [DF.externalId]: `typefully:${r.id}`.slice(0, 100), [DF.lastError]: '' });
+          else await d.at.update(DISTRIBUTION, x.id, { [DF.lastError]: r.error.slice(0, 500) });
+          await log(d.db, d.by, 'draft_typefully', videoId, title, [{ field: 'Typefully', from: '', to: r.ok ? `published ${r.id}` : r.error }]);
+          done(r.ok ? 'Posting now through Typefully.' : `Not posted: ${r.error}`, r.ok);
+          continue;
+        }
+        const at = slot(x.group, 3);
+        if (!at) { done('Approved, but no free Mon/Wed/Fri was found: post it by hand.', false); continue; }
+        await d.at.update(DISTRIBUTION, x.id, { [DF.publishing]: 'Scheduled', [DF.scheduledAt]: at.iso, [DF.externalId]: MAC_QUEUED, [DF.lastError]: '' });
+        await log(d.db, d.by, 'draft_mac_queue', videoId, title, [{ field: 'Publishing Status', from: x.publishing, to: 'Scheduled' }, { field: 'Scheduled At', from: x.scheduledAt, to: at.iso }, { field: 'External Post ID', from: '', to: MAC_QUEUED }]);
+        done(`Your Mac posts it ${when(at.iso)} (Chrome, your logged-in account).`, true);
       } else if (/framer/i.test(x.platform) && /blog/i.test(x.outputType)) {
         const res = await callHook(d.cfg, 'framer', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
         await log(d.db, d.by, 'draft_framer_draft', videoId, title, [{ field: `n8n ${HOOKS.framer.name}`, from: '', to: `HTTP ${res.status}` }]);
-        done(res.ok ? 'Framer blog draft made (publishing it from HQ is not built yet).' : 'Framer draft could not be made.', false);
+        done(res.ok ? 'Framer blog draft made (publish it in Framer, then record the link).' : 'Framer draft could not be made.', false);
       } else if (/newsletter/i.test(x.outputType) || /newsletter/i.test(x.platform)) {
         const res = await callHook(d.cfg, 'newsletter', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
         await log(d.db, d.by, 'draft_newsletter_preview', videoId, title, [{ field: `n8n ${HOOKS.newsletter.name}`, from: '', to: `HTTP ${res.status}` }]);
-        done(res.ok ? 'Newsletter prepared, not sent (no send path yet).' : 'Newsletter preview could not be prepared.', false);
+        done(res.ok ? 'Newsletter prepared, not sent (send it, then record the link).' : 'Newsletter preview could not be prepared.', false);
+      } else if (x.group === 'Reddit') {
+        done('Approved. GPT posts it at its next Mon/Wed/Fri run (1 per run) and saves the link. Don\'t post it by hand.', true);
       } else {
-        done(x.group === 'Reddit' ? 'Approved. GPT posts it at its next Mon/Wed/Fri 10 AM run (1 per run) and saves the link (or post it by hand).' : 'Approved. Post it by hand (list above), then record the link.', false);
+        done('Approved. Post it by hand, then record the link.', false);
       }
     } catch (e) { done(`Failed: ${(e as Error).message.slice(0, 200)}`, false); }
   }
+  // One call to OpusClip's scheduling flow after every time is saved: one call per draft clashed on its lock, and
+  // the drafts it skipped waited an hour (2026-12-06 bug check). The flow takes every approved draft with a time.
+  if (scheduled) {
+    const res = await callHook(d.cfg, 'schedule', { distributionRecordId: open.find((x) => x.canSchedule)?.id ?? '' }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
+    await log(d.db, d.by, 'draft_schedule_run', videoId, `OpusClip scheduling (${scheduled} posts)`, [{ field: `n8n ${HOOKS.schedule.name}`, from: '', to: `HTTP ${res.status}` }]);
+    if (!res.ok) results.push({ platform: 'OpusClip', title: '', outcome: 'The times are saved; OpusClip\'s hourly scheduler picks them up.', ok: false });
+  }
   _resetContentCache();
-  const posted = results.filter((r) => r.ok).length;
-  return { status: 200, message: `${posted} of ${results.length} posts going out automatically.`, results };
+  const going = results.filter((r) => r.ok).length;
+  return { status: 200, message: `${going} of ${results.length} posts are set to go out on their own.`, results };
 }
 
 /** A post URL for the platform (the Content Center checks Reddit, X and LinkedIn this way; HQ adds the others). Pure. */
