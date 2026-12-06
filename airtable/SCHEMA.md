@@ -417,7 +417,12 @@ Full detail (formulas, links, select option IDs): `schema/dulcy-base.schema.json
 | Clients Table | `fldtPAlC0MDPHTWcl` | multipleRecordLinks | → Workspace IDs |
 | domain exclusion | `fldkakude861a1PxU` | formula | `RIGHT({fldVkWkLFCGP9O1Aw}, LEN({fldVkWkLFCGP9O1Aw}) - FIND("@", {fldVkWkLFCGP9O1Aw}))` |
 | Alternative Contact Email | `fld3btiJYts1eLJFa` | aiText |  |
-| Alternative Email: Automation | `fldqGLoQQasBw4Dto` | formula | `IF(   {fld3btiJYts1eLJFa},   {fld3btiJYts1eLJFa},   "No email found" ) ` |
+| Alternative Email: Automation | `fldqGLoQQasBw4Dto` | formula | `IF(
+   {fld3btiJYts1eLJFa},
+   {fld3btiJYts1eLJFa},
+   "No email found"
+ )
+ ` |
 | Email sent to alternative email | `fldp9PPhWuxYKHeNN` | richText |  |
 | Alternative Contact Name | `fldCDGcTRfsZc6zA8` | multilineText |  |
 | Latest Reply Time | `fldb1GEPgDTyJPm2v` | lastModifiedTime |  |
@@ -1277,7 +1282,8 @@ Full detail (formulas, links, select option IDs): `schema/dulcy-base.schema.json
 | Test Date | `fldJRrQ2jtZ8PkiPb` | createdTime |  |
 | Link to Client | `fldACO8xl50dYOjYt` | multipleRecordLinks | → Workspace IDs |
 | Client Name | `fld8STvM2WrF33lZq` | multipleLookupValues |  |
-| How many months ago was the test? | `fld3QBPM458RtbUXh` | formula | `DATETIME_DIFF(TODAY(), {fldJRrQ2jtZ8PkiPb}, 'months') ` |
+| How many months ago was the test? | `fld3QBPM458RtbUXh` | formula | `DATETIME_DIFF(TODAY(), {fldJRrQ2jtZ8PkiPb}, 'months')
+ ` |
 | Spam Protocol Processed | `fldJD138nxBbamCB0` | checkbox |  |
 | Spam Protocol Outcome | `fld3e9lL2t10b1tYG` | singleSelect | No Action, Rest Started, Recovered, Replace Inbox, Replace Domain, Failed |
 | Spam Protocol Error | `fldGYnsHNtyKLnF5i` | multilineText |  |
@@ -1855,6 +1861,7 @@ Full detail (formulas, links, select option IDs): `schema/dulcy-base.schema.json
 | Distribution Action | `fldxUmvtl6DQLDI5Y` | singleSelect | Generate Again, Publish Now, Retry Publishing |
 | Content Channel | `fld8uc1h8BYjHHjjg` | singleSelect | Alex Woung, Alex Woung Raw |
 | Automation Queue Receipt | `fld1BFhcLfquycPTC` | multilineText |  |
+| Subreddit | `fldvRBExnX58Gi5Kk` | singleSelect | Coldemailing, ColdEmailsForLiving, EmailOutreach (added 2026-12-06) |
 
 ## Email Account Bulk Controls
 

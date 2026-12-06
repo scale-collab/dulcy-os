@@ -173,11 +173,17 @@ Format: `- [date] rule. (why / source)`
 ## Ledger checks; Claude in Chrome confirms on Fridays (Alex, 2026-11-25)
 - **Supersedes the "Ledger may write to Xero" rule above.** Ledger runs in **checker mode** (`LEDGER_PREP_WRITE=off`) and never writes to Xero.
 - **Every day,** Ledger compares Mercury with Xero and flags, once in Slack, any line still not in Xero after 3 days.
-- **Every Friday,** reconciling is done by **Claude in Chrome**: Alex says "reconcile Xero". The routine is in `agents/ledger-reconcile-chrome.md`. It clicks OK only on Xero's own clear suggestions and skips anything unclear.
+- **Every Friday,** reconciling is done by **Claude in Chrome**. Since 2026-12-06 it **starts by itself** (see the rule below); Alex no longer says "reconcile Xero". The routine is in `agents/ledger-reconcile-chrome.md`. It clicks OK only on Xero's own clear suggestions and skips anything unclear.
 - **Reason:**
   - Xero's API and the Xero connector cannot read or reconcile the Reconcile screen (Xero policy).
   - Xero auto-reconcile is not available on Dulcy's plan.
   - Ledger writing entries alongside Xero's own suggestions could create duplicates.
+
+## Friday Xero reconcile starts by itself (Alex, 2026-12-06)
+- **Rule:** the reconcile runs automatically every Friday at 4:00 PM (Mac time) from Alex's Mac: launchd job `io.dulcy.ledger.xero-reconcile` → `~/Documents/dulcy-agents/xero-reconcile/run.sh` → `claude -p --chrome` with `prompt.md` (same routine as `agents/ledger-reconcile-chrome.md`, plus: nobody answers, skip when unsure; stop with "BLOCKED: Xero login needed" on a login screen). Result: Mac notification + `logs/latest.log`.
+- **Needs:** Mac on (if asleep at 4 PM it runs on wake), Chrome logged in to Xero.
+- **Reason:** Alex: "i dont want to have to say something. it should start auto." The 2026-12-05 reconcile was missed because nothing started it.
+- **Tested 2026-12-06:** read-only run reached Xero (Dulcy Media) unattended; 0 lines waiting.
 
 ## Friday Xero reconcile: no suggestion means work it out (Alex, 2026-11-25)
 - **Rule:** when Xero has no suggestion for a line, Claude in Chrome works out what it is: the full statement line, how the same payee was coded before, a web lookup of the vendor. It then codes the line using the account guide in `agents/ledger-reconcile-chrome.md`.
@@ -726,3 +732,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
   - Why: 150 .info inboxes on cancelled domains sat as Spam/At Risk/live, 45 still attached to 2 Dulcy campaigns, and Friday's EmailGuard group mixes Dulcy (154), Dulcy Free Campaigns (20) and MJJ (100) tests.
 - **2026-12-06 — When Atlas marks inboxes inactive, Atlas also takes them off every campaign (Alex: "we don't have an automation that removes it from campaigns. Atlas should know that when we update accounts").** Standing OK: no card per removal. Engine job `inbox.off_campaigns` (one per EmailBison workspace): every draft, paused or live campaign with an inbox on a cancelled domain keeps its other inboxes; a live one is paused, changed, checked and resumed. A campaign whose inboxes would ALL go is left alone and named for Alex. The n8n flow only removes accounts from the workspace, not from campaigns.
   - Why: 44 cancelled .info inboxes sat on 2 live Dulcy campaigns (Clutch Lead Magnet, Agency Vista + GoodFirms) until they were removed by hand on 2026-12-06.
+- **2026-12-06 — Unnamed client examples are fine in Alex's public content (Alex: "no thats fine we can say that").** A post may describe real client work without naming the client (e.g. "For one client targeting high-ticket home and garden brands…"). Still never name a client, invent results, or reuse one client's facts as another's.
+  - Why: Ada flagged the LinkedIn post "Personalize for a Purpose" for a client niche; Alex said it is fine.
+- **2026-12-06 — Ledger's Friday Xero run has a 2-hour time limit and the Mac wakes for it.** `run.sh` stops the run after 2 hours (notification "STOPPED after 2 hours"); the Mac is set to wake Fridays 3:55 PM so the 4 PM run starts on time.
+  - Why: a stuck run had no limit and could block later Fridays; the Mac sleeps after 1 minute. Alex: "it doesnt matter to me as long as it runs… whatever is best."
