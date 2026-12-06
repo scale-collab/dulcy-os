@@ -519,3 +519,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06: **Friday Xero reconcile starts by itself** (launchd on Alex's Mac, Fri 4 PM, `claude -p --chrome`; read-only test passed). Friday kept over the Saturday in org-roles (RULES.md wins). | Alex: "i dont want to have to say something. it should start auto."
 - 2026-12-06: **Unnamed client examples OK in public posts** (no names, no invented results). | Alex: "no thats fine we can say that."
 - 2026-12-06: **Ledger Xero run: 1-hour limit + Friday 3:55 PM Mac wake** (read-only test took ~25 s; Ada proposed 2 h, Alex set 1 h). | Alex: "whatever is best."
+- 2026-12-06: **Auto-renew switched off on all Cheap Inboxes sending domains** (740 had it on); only main brand domains (dulcy.io, agencyignition.io, dulcymedia.com) renew. | Alex: "no domain should have autorenew on except for like dulcy.io, agencyignition.io, dulcymedia.com."
