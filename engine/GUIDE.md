@@ -1355,6 +1355,8 @@ If a step fails, the plan stops (`stuck`, the reason shows in `campaign-plans`).
 
 **See plans:** `campaign-plans`. **Rewrite copy:** `campaign-copy <plan id> "<notes>"`.
 
+**Only one copy card at a time (2026-12-06):** if Scribe is still writing a rewrite, `campaign-copy` says so and does nothing (HQ already did). Wait for the new card, then ❌ it with your notes. When a new copy card posts, the older one nobody answered closes itself: "Replaced by copy round N. Nothing sent."
+
 **Switch on:** `ATLAS_CAMPAIGNS=on`, and add `atlas.plan,campaign.pipeline,campaign.plan_approved,campaign.contacts_approved,campaign.ladder_approved,scribe.copy,campaign.copy_approved` to `LIVE_STAGES` (plus `campaign.build` and `campaign.launch`, already live).
 
 

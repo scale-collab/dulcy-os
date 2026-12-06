@@ -630,6 +630,9 @@ async function main() {
       // Rewrite a plan's copy with your notes (after ❌ on approval 2, or any time before the client sees it).
       const id = Number(args[0]); const notes = args.slice(1).filter((a) => !a.startsWith('--')).join(' ').trim();
       if (!id || !notes) throw new Error('usage: campaign-copy <plan id> "<what to change>"');
+      // 2026-12-06 (Alex: a terminal rewrite started while the HQ one was still writing → two copy cards): same rule as HQ.
+      const busy = (await db.query(`SELECT p.copy_round FROM campaign_plans p WHERE p.id=$1 AND p.copy_state='queued' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.request_id = 'scribe-copy:' || p.id || ':' || p.copy_round AND j.status IN ('needs_review','failed','cancelled'))`, [id])).rows[0];
+      if (busy) { console.log(`Plan ${id}: Scribe is already writing round ${busy.copy_round}. Wait for that card, then ❌ it with your notes.`); return; }
       const r = (await db.query(`UPDATE campaign_plans SET copy_state='queued', copy_round=copy_round+1, copy_feedback=right(concat_ws(E'\n\n', NULLIF(copy_feedback, ''), 'Round ' || (copy_round + 1) || ': ' || $2), 8000), state=CASE WHEN state IN ('copy_rejected','approval2') OR (state = 'stuck' AND decision2_rec IS NOT NULL) THEN 'approval2_wait' ELSE state END, plan_error=CASE WHEN state = 'stuck' THEN NULL ELSE plan_error END, updated_at=now() WHERE id=$1 AND NOT list_only RETURNING state, copy_round`, [id, notes])).rows[0];
       if (r) await (await import('./instant/afterJob.js')).planWork(db, cfg); // Scribe starts now
       console.log(r ? `Plan ${id}: Scribe rewrites (round ${r.copy_round}) now; approval 2 comes back to Slack.` : `No plan ${id} with copy (a list-only plan has none)`);

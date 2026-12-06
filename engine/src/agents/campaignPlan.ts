@@ -1604,6 +1604,7 @@ async function postApproval2(ctx: Parameters<Stage>[0], at: AirtableClient, r: P
     await ensureTake(ctx.db, at, ctx.cfg, r, list, (p, c, l) => ctx.paid({ callKey: `atlas-take:${r.id}:${r.copy_round}`, provider: 'anthropic', units: 1, scope: 'record', run: () => writeTake(ctx.cfg, p, c, l), dryRunResult: () => '' })).catch(() => '');
   }
   const a = await approval2Card(ctx.db, at, r, list, ctx.cfg);
+  await retireOpenCopyCard(at, r.decision2_rec, r.copy_round);
   // Campaign cards come to Alex from Atlas (org chart, Alex 2026-11-30): Scribe writes the copy and Scout builds the list for him.
   const dec = await at.create(DECISIONS, { [DF.title]: a.title, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: r.client, [DF.issue]: a.issue, [DF.checked]: a.checked, [DF.fix]: a.fix,
     [DF.details]: a.details, [DF.action]: 'Approve Campaign Copy', [DF.actionInput]: JSON.stringify({ planId: r.id }) });
@@ -1712,6 +1713,17 @@ export async function livePlanCards<T extends LiveCard>(db: Db, cards: T[], cfg:
 // ---------- cards-refresh (Alex 2026-11-30 evening: "existing open cards must show the new format now") ----------
 /** Decision statuses that are still open (posted, not decided). */
 const OPEN_CARD = new Set(['New', 'Waiting']);
+/** 2026-12-06 (Alex: two Hair copy cards were open at once): a new copy card closes the plan's older one that nobody
+ * answered yet, so only the newest copy can be approved. A decided card is left as it is. Never blocks the new card. */
+export async function retireOpenCopyCard(at: Pick<AirtableClient, 'get' | 'update'>, rec: string | null | undefined, round: number): Promise<boolean> {
+  if (!rec || !/^rec[A-Za-z0-9]{14}$/.test(rec)) return false;
+  try {
+    const d = await at.get(DECISIONS, rec, [DF.status, DF.decidedAt]);
+    if (!d || !OPEN_CARD.has(val(d.fields[DF.status])) || val(d.fields[DF.decidedAt])) return false;
+    await at.update(DECISIONS, rec, { [DF.status]: 'Done', [DF.result]: `Replaced by copy round ${round}. Nothing sent.` });
+    return true;
+  } catch { return false; }
+}
 export interface RefreshRow { plan: number; rec: string; kind: 'approval 1' | 'approval 2'; title: string; status: string; result: 'updated' | 'would update' | 'same' | 'skipped'; why?: string; before?: { issue: string }; after?: { issue: string } }
 /**
  * Rebuild the text of every OPEN approval 1 / approval 2 card from its plan and Lead List with the same builders
