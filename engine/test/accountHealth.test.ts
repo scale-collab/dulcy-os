@@ -179,6 +179,8 @@ test('retest: better → limit restored; still bad → blacklist read, replaceme
   tables[ACCOUNTS].recAccount0000002 = { fields: { ...resting, [EA.email]: 'a12@dulcyx.info', [EA.emailId]: 12, [EA.domains]: ['recDomain00000001'] } };
   tables[DOMAINS].recDomain00000001 = { fields: { [DM.name]: 'dulcyx.info', [DM.blacklistStatus]: 'Listed', [DM.blacklistCount]: 1, [DM.blacklistsFound]: 'Spamhaus DBL', [DM.lastBlacklistCheck]: '2026-12-04T09:00:00.000Z' } };
   for (const t of [testRow(11, 88, '2026-12-04T10:00:00.000Z'), testRow(12, 20, '2026-12-04T10:00:00.000Z')]) tables[PLACEMENT][t.id] = { fields: t.fields, createdTime: t.createdTime };
+  // Workspace 2 is sending (a not-sending workspace keeps resting and gets no card: Alex 2026-12-06).
+  (bison as any).campaigns.push({ id: 9901, name: 'Live campaign', status: 'active', team: 2, senders: [] });
   for (const n of [1, 2]) await upsertAgentTask(db, { agent: 'Riley', key: `rest:recAccount000000${n}`, title: `Rest a1${n}@dulcyx.info until its retest`, status: 'in_progress', note: 'Resting', waitingUntil: '2026-12-03T22:00:00.000Z' });
   const j = await run(cfg());
   assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
@@ -209,4 +211,5 @@ test('retest: better → limit restored; still bad → blacklist read, replaceme
   // Run again: the same failed test is not queued twice.
   await run(cfg());
   assert.equal(Object.keys(tables[QUEUE]).length, 1);
+  (bison as any).campaigns = (bison as any).campaigns.filter((c: any) => c.id !== 9901);
 });

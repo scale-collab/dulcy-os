@@ -851,8 +851,9 @@ async function main() {
         const q = await (await import('./stages/offCampaigns.js')).queueOffCampaigns(db, cfg, inactive.workspaces);
         console.log(`Taking them off campaigns: ${q.map((r) => `job ${r.job.id}${r.job.dry_run ? ' (dry run)' : ''}`).join(', ')}.`);
       }
-      const x = await (await import('./stages/replaceBatch.js')).syncReplaceCard(at, db, { count: k, dryRun: args.includes('--dry-run') });
+      const x = await (await import('./stages/replaceBatch.js')).syncReplaceCard(at, db, { count: k, dryRun: args.includes('--dry-run'), cfg });
       const own = x.notOwned ? ` ${x.notOwned} domain${x.notOwned === 1 ? ' was' : 's were'} left off: already cancelled (we don't own them).` : '';
+      if (x.held.length) console.log(`Kept resting (workspace not sending, nothing bought): ${x.held.map((h) => `${h.domain} (${h.workspace})`).join(', ')}.`);
       console.log((x.domains ? `One card: replace ${x.take} of ${x.domains} domains (worst first)${x.decision ? ` (${x.decision})` : ''}. Merged ${x.merged} old one-per-inbox cards.` : `Nothing to buy. Closed ${x.merged} old cards.`) + own);
     } else if (cmd === 'off-campaigns') {
       // off-campaigns <workspaceId…>: take inboxes on cancelled domains off that workspace's campaigns (Atlas, 2026-12-06).
