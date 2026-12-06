@@ -90,6 +90,25 @@ export async function cancelledDomains(at: { list: (t: string, f: string, fields
   return s;
 }
 export const domainOfEmail = (email: string) => (email.split('@')[1] ?? '').trim().toLowerCase();
+/**
+ * 2026-12-06 (Alex: "Atlas should know what accounts are active/inactive"): an inbox on a domain we cancelled is marked
+ * Status = Cancelled in Email Accounts, so capacity, tests and cards only see inboxes we own. Returns how many were
+ * marked and the ones still attached to a campaign (Alex decides about removing them from the campaign).
+ */
+export async function syncCancelledInboxes(at: Pick<AirtableClient, 'list' | 'update'>, opts: { dryRun?: boolean } = {}): Promise<{ marked: string[]; inCampaigns: string[] }> {
+  const cancelled = await cancelledDomains(at);
+  if (!cancelled.size) return { marked: [], inCampaigns: [] };
+  const rows = await at.list(ACCOUNTS, NOT_CANCELLED_INBOX, [EA.email, EA.status, EA.campaigns], 10000);
+  const marked: string[] = [], inCampaigns: string[] = [];
+  for (const r of rows) {
+    const email = v(r.fields[EA.email]);
+    if (v(r.fields[EA.status]) === 'Cancelled' || !cancelled.has(domainOfEmail(email))) continue;
+    if (!opts.dryRun) await at.update(ACCOUNTS, r.id, { [EA.status]: 'Cancelled' });
+    marked.push(email);
+    if (links(r.fields[EA.campaigns]).length) inCampaigns.push(email);
+  }
+  return { marked, inCampaigns };
+}
 export const DM = { name: 'fld1CJjKp6bfC9nD8', purchaseStatus: 'fldjSv1gRrfcAPWwh', blacklistStatus: 'fldpv3pjY2BycGXLm', blacklistCount: 'fldIDXl70fdK1wn9S', blacklistsFound: 'fldw6A1GnyKLq9GI6', lastBlacklistCheck: 'fldw3aT7ozv9pI2oQ' } as const;
 export const QUEUE = 'tblaJZ3ru2TOiHOOM';
 export const SQ = {
@@ -227,6 +246,8 @@ export const accountHealthStage: Stage = async (ctx) => {
   const tests = await at.list(PLACEMENT, `AND(NOT({Spam Protocol Processed}),IS_AFTER(CREATED_TIME(),'${from}'),LEN({Overall Score}&'')>0)`, Object.values(PT), Number(ctx.job.input.max ?? 300), { sortField: 'Test Date' });
   const out = { tests: tests.length, rested: [] as string[], recovered: [] as string[], replace: [] as string[], held: 0, ok: 0, failed: [] as string[], cancelledDomain: 0 };
   const cancelled = tests.length ? await cancelledDomains(at) : new Set<string>();
+  // Atlas keeps Email Accounts honest first: inboxes on cancelled domains become Status = Cancelled.
+  const inactive = ctx.dryRun ? null : await syncCancelledInboxes(at).catch(() => null);
 
   for (const t of tests) {
     const tf = t.fields;
@@ -301,6 +322,7 @@ export const accountHealthStage: Stage = async (ctx) => {
       out.rested.length ? `:zzz: Rested 7 days (under ${PASS_SCORE}%), daily limit 0:\n${list(out.rested)}` : '',
       out.recovered.length ? `:white_check_mark: Recovered, limit restored:\n${list(out.recovered)}` : '',
       out.replace.length ? `:shopping_trolley: Failed the retest, replacement waiting for your ✅ (one card in Decisions → Money):\n${list(out.replace)}` : '',
+      inactive?.marked.length ? `:no_entry: Marked inactive (domain cancelled): ${inactive.marked.length} inbox${inactive.marked.length === 1 ? '' : 'es'}${inactive.inCampaigns.length ? `; ${inactive.inCampaigns.length} still attached to a campaign (remove them in EmailBison on your OK)` : ''}.` : '',
       ...failureLines(out.failed),
     ].filter(Boolean);
     const nFailed = out.failed.length;
