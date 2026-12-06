@@ -16,7 +16,7 @@ import { createServer } from '../src/http.js';
 import { upsertUser } from '../src/hq/auth.js';
 import { CF, CONTENT } from '../src/agents/sienna.js';
 import { XF, _resetContentCache, videoOf, videoSteps } from '../src/hq/content.js';
-import { AF, DF, DISTRIBUTION, HOOKS, _resetHookCache, buildYouTubeDescription, hookUrl, postUrlOk, shortJob } from '../src/hq/contentActions.js';
+import { AF, DF, DISTRIBUTION, HOOKS, _resetHookCache, buildYouTubeDescription, hookUrl, postUrlOk, shortJob, typefullyPosts, typefullyPublish } from '../src/hq/contentActions.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -350,6 +350,54 @@ test('content r5 API: Distribution per platform; Approve never schedules; Schedu
   r = await call(`/hq/api/content/drafts/${drec('NL')}`, { cookie: alex, body: { verdict: 'approve' } });
   assert.equal(r.status, 200, r.text); assert.match(r.body.message, /12 subscribed emails.*Nothing was sent/);
   assert.deepEqual([writes, fetches], [[[DISTRIBUTION, drec('NL'), { [DF.approval]: 'Approved' }]], [{ url: HOOK('NEWSLETTER'), body: { recordId: drec('NL') } }]]);
+});
+
+test('post everywhere: Typefully text split and call (key only in the header); not connected = nothing sent', async () => {
+  assert.deepEqual(typefullyPosts('x', 'short'), [{ text: 'short' }]);
+  const long = `${'a '.repeat(150)}\n\n${'b '.repeat(20)}`;
+  const parts = typefullyPosts('x', long);
+  assert.ok(parts.length >= 2 && parts.every((p) => p.text.length <= 280), 'X: every post fits 280');
+  assert.deepEqual(typefullyPosts('linkedin', long), [{ text: long.trim() }], 'LinkedIn: one post');
+  const seen: { url: string; init: RequestInit }[] = [];
+  const f = (async (u: string, init: RequestInit) => { seen.push({ url: String(u), init }); return new Response(JSON.stringify({ id: 77 }), { status: 201 }); }) as unknown as typeof fetch;
+  const base = { contentHooks: {}, contentWebhookBase: 'https://n8n.example', n8nApiKey: '', n8nBaseUrl: 'http://n8n.local' };
+  assert.equal((await typefullyPublish(base, 'x', 'hi', 'T', f)).ok, false);
+  assert.equal(seen.length, 0, 'no key: nothing sent');
+  const r = await typefullyPublish({ ...base, typefullyApiKey: 'tk_secret', typefullySocialSetId: '185300' }, 'linkedin', 'Hello', 'T', f);
+  assert.deepEqual(r, { ok: true, id: '77', error: '' });
+  assert.equal(seen[0].url, 'https://api.typefully.com/v2/social-sets/185300/drafts');
+  assert.equal((seen[0].init.headers as Record<string, string>).authorization, 'Bearer tk_secret');
+  const body = JSON.parse(String(seen[0].init.body));
+  assert.deepEqual([body.publish_at, body.platforms.linkedin.posts], ['now', [{ text: 'Hello' }]]);
+  assert.ok(!String(seen[0].init.body).includes('tk_secret'), 'the key is never in the body');
+});
+
+test('content API: "Approve & post everywhere" approves every open draft and sends each where it goes; owner only; never twice', { skip }, async () => {
+  fixtures();
+  tables[DISTRIBUTION][drec('LI')] = { [DF.parent]: [rec('CLIPS')], [DF.platform]: 'LinkedIn', [DF.outputType]: 'Post', [DF.title]: 'LI post', [DF.body]: 'Hello LinkedIn', [DF.approval]: 'Needs Review', [DF.publishing]: 'Draft' };
+  (tables[CONTENT][rec('CLIPS')][XF.distributionRecords] as string[]).push(drec('LI'));
+  const josh = await login('josh@dulcy.io');
+  assert.equal((await call(`/hq/api/content/items/${rec('CLIPS')}/post-all`, { cookie: josh, body: {} })).status, 403);
+  const alex = await login('alex@dulcy.io');
+  const r = await call(`/hq/api/content/items/${rec('CLIPS')}/post-all`, { cookie: alex, body: {} });
+  assert.equal(r.status, 200, r.text);
+  const by = Object.fromEntries(r.body.results.map((x: any) => [x.platform, x]));
+  assert.equal(by.Instagram.ok, true, 'Instagram → OpusClip');
+  assert.match(by.Reddit.outcome, /by hand/);
+  assert.match(by.Newsletter.outcome, /not sent/);
+  assert.ok(fetches.some((x) => x.url === HOOK('SCHEDULE') && x.body.distributionRecordId === drec('IG')));
+  assert.ok(!fetches.some((x) => /typefully/.test(x.url)), 'Typefully not set up on this server: nothing sent');
+  const ig = writes.find((w) => w[1] === drec('IG') && w[2][DF.scheduledAt]);
+  const t = Date.parse(String(ig?.[2][DF.scheduledAt]));
+  assert.ok(t > Date.now() + 8 * 60_000 && t < Date.now() + 12 * 60_000, 'about 10 minutes from now');
+  for (const id of [drec('IG'), drec('RD'), drec('NL')]) assert.equal(tables[DISTRIBUTION][id][DF.approval], 'Approved');
+  assert.equal(tables[DISTRIBUTION][drec('ELSE')][DF.approval], 'Needs Review', "another video's draft is untouched");
+  // A second press never re-sends a post that is already going out.
+  tables[DISTRIBUTION][drec('IG')][DF.publishing] = 'Scheduled';
+  fetches = [];
+  const again = await call(`/hq/api/content/items/${rec('CLIPS')}/post-all`, { cookie: alex, body: {} });
+  assert.ok(!fetches.some((x) => x.url === HOOK('SCHEDULE')), 'Instagram not scheduled twice');
+  assert.equal(again.status, 200);
 });
 
 test('content r5 API: "complete distribution stats" — where, when, views, likes, comments per platform', { skip }, async () => {

@@ -3,7 +3,8 @@
 // post to review, Approve, Schedule for Instagram / YouTube Shorts only when Alex presses it, and where /
 // when it was posted with its views, likes and comments). The engine does each button the Content
 // Center's way (contentActions.ts); this file only asks for what a button needs first (a link, the
-// thumbnail changes, where the posts go) and shows the answer. HQ never posts. Everything is escaped text.
+// thumbnail changes, where the posts go) and shows the answer. HQ posts only when Alex presses "Approve &
+// post everywhere" (2026-12-06). Everything is escaped text.
 import { useState } from 'react';
 import { api, type ContentDraft, type ContentItemDetail, type ContentPlatform, type ContentPostStats, type ContentStepButton } from '../../api';
 import { Button, Card, cx, ErrorBox, ExtLink, Icon, Pill } from '../../ui';
@@ -115,13 +116,52 @@ const n = (x: number | null | undefined) => (x === null || x === undefined ? '' 
 const statusTone = (x: ContentDraft) => (x.publishing === 'Published' ? 'good' : x.publishing === 'Scheduled' ? 'info' : /failed/i.test(x.publishing) || x.approval === 'Rejected' ? 'bad' : x.approval === 'Approved' ? 'accent' : 'plain') as 'good' | 'info' | 'bad' | 'accent' | 'plain';
 const statusText = (x: ContentDraft) => (x.publishing === 'Published' ? 'Posted' : x.publishing === 'Scheduled' ? `Scheduled${x.scheduledAt ? ` ${when(x.scheduledAt)}` : ''}` : x.publishing === 'Publishing' ? 'Posting…' : /failed/i.test(x.publishing) ? 'Failed' : x.approval === 'Approved' ? 'Approved, not posted' : x.approval === 'Rejected' ? 'Needs changes' : 'To review');
 
+type PostResult = { platform: string; title: string; outcome: string; ok: boolean };
+/** One press: approve every open post and send each where it goes (engine: postEverywhere). Asks once first. */
+function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [error, setError] = useState('');
+  const [out, setOut] = useState<{ message: string; results: PostResult[] } | null>(null);
+  const open = d.distribution.platforms.flatMap((p) => p.drafts).filter((x) => !/^(Scheduled|Publishing|Published)$/.test(x.publishing) && x.approval !== 'Rejected' && !x.postUrl).length;
+  if (!open && !out) return null;
+  const go = async () => {
+    setBusy(true); setError('');
+    try {
+      const r = await api<{ message: string; results: PostResult[] }>(`/content/items/${id}/post-all`, { body: {} });
+      setOut({ message: r.message, results: r.results ?? [] }); setSure(false); reload();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      {!out && !sure && <Button tone="primary" icon="send" onClick={() => setSure(true)}>Approve & post everywhere ({open})</Button>}
+      {!out && sure && (
+        <div className="space-y-2">
+          <p className="text-sm text-fg">This approves {open} post{open === 1 ? '' : 's'} and posts them: Instagram and YouTube Shorts through OpusClip, X and LinkedIn through Typefully. It can't be undone.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button tone="primary" icon="send" disabled={busy} onClick={() => void go()}>{busy ? 'Posting…' : 'Yes, post them'}</Button>
+            <Button disabled={busy} onClick={() => setSure(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {out && (
+        <div className="space-y-1">
+          <p className="text-sm font-medium text-fg">{out.message}</p>
+          <ul className="space-y-1 text-sm">{out.results.map((r, i) => <li key={i} className={r.ok ? 'text-good' : 'text-fg-2'}><b>{r.platform}</b>: {r.outcome}</li>)}</ul>
+        </div>
+      )}
+      {error && <div className="mt-2"><ErrorBox error={error} /></div>}
+    </div>
+  );
+}
+
 export function Distribution({ id, d, reload }: { id: string; d: ContentItemDetail | null; reload: () => void }) {
   if (!d) return null;
   const t = d.distribution.totals;
   const left = d.distribution.platforms.filter((p) => p.drafts.length || p.chosen).length;
   return (
     <section id={`distribution-${id}`} className="scroll-mt-4">
-      <Head title="Distribution" icon="send" sub="Each platform's post: read it, approve it, post it, then record where it went and how it did. Nothing is posted from HQ." />
+      <Head title="Distribution" icon="send" sub="Read the posts, then press Approve & post everywhere. Anything that can't post by itself yet stays approved for you to post by hand." />
       <Card className="mb-3 p-4 sm:p-5">
         <dl className="grid grid-cols-4 gap-2 text-center">
           {([['Posted', `${d.distribution.posted}/${Math.max(left, d.distribution.posted)}`], ['Views', n(t.views) || '0'], ['Likes', n(t.likes) || '0'], ['Comments', n(t.comments) || '0']] as const).map(([k, v]) => (
@@ -130,6 +170,7 @@ export function Distribution({ id, d, reload }: { id: string; d: ContentItemDeta
         </dl>
         {d.distribution.status && <p className="mt-2 text-center text-xs text-muted">Posts: {d.distribution.status}</p>}
         {d.completion && <p className={cx('mt-2 text-center text-sm', d.completion.complete ? 'text-good' : 'text-fg-2')}>{d.completion.complete ? `Distribution complete: ${d.completion.detail}` : `Not complete yet: ${d.completion.detail}`}</p>}
+        <PostAll id={id} d={d} reload={reload} />
       </Card>
       <div className="space-y-2">
         {d.distribution.platforms.map((p) => <PlatformRow key={p.platform} id={id} p={p} reload={reload} publishDate={d.publishDate ?? ''} clipsPerWeek={d.settings?.clipsPerWeek ?? 3} />)}

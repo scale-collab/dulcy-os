@@ -33,3 +33,5 @@ YouTube long form → YouTube Shorts · Instagram Reels / Story sequence · X gi
 ## Open
 - Agency Ignition = Alex's Discord. Engine reader built; needs a read-only bot token and the channel IDs on the server.
 - Social comments on Alex's own posts: needs YouTube / Instagram access (UNKNOWN).
+
+- **Posting (Alex 2026-12-06):** "Approve & post everywhere" on the video's Distribution posts Instagram + YouTube Shorts (OpusClip) and X + LinkedIn (Typefully). Not automatic yet: blog publish (Framer draft only), newsletter send (preview only), Reddit, TikTok, the long YouTube video.
