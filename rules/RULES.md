@@ -764,3 +764,6 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
   - Why: the 2026-12-06 end-to-end bug check found X/LinkedIn had no working route, and every clip posted at once.
 - **2026-12-06 — A video is marked complete by itself.** Saving the YouTube link sets Publishing Status Published (+ Published At); once every post is scheduled or posted, HQ sets Distribution Status Published. A draft Alex rejected no longer blocks "complete". Stuck thumbnails and story sequences can be retried 15 minutes after they started. Story sequences start on the publish day (never before it) and skip days another video's stories use.
   - Why: bug check: nothing ever set those fields, so no video could reach "complete"; stuck "Generating" had no way out.
+
+## 2026-12-06 — Atlas finds the free-campaign prospect himself (Alex)
+Alex: "atlas should know because we were talking about it and he looked up our emails so he knows." When a free campaign's brief or notes have no prospect email, Atlas looks in Close for the one lead named like the campaign's company (e.g. [ChopShop] → Billy Allen) instead of showing UNKNOWN. Two matching leads or none = still asks (no guess). Why: the ChopShop card said "UNKNOWN prospect" although Billy is in Close and in the Gmail thread.
