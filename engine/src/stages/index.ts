@@ -4,6 +4,7 @@ import { campaignBuildStage } from './campaignBuild.js';
 import { campaignTopupStage } from './campaignTopup.js';
 import { bounceCheckStage } from './bounceCheck.js';
 import { campaignLaunchStage, campaignPauseStage, campaignSendersStage } from './campaignControl.js';
+import { inboxOffCampaignsStage } from './offCampaigns.js';
 import { companySampleStage } from './companySample.js';
 import { companyExpandStage } from './companyExpand.js';
 import { companyRefitStage } from './companyRefit.js';
@@ -168,6 +169,12 @@ export const STAGES: Record<string, StageDef> = {
     deadlineMs: 60 * 60_000,
     maxAttempts: 3,
     description: "Update Senders (Campaign Center): make each EmailBison campaign's inboxes equal the record's Email Accounts (add missing, remove extra). A live campaign is paused, changed and resumed. Inboxes not connected are warnings only.",
+  },
+  'inbox.off_campaigns': {
+    run: inboxOffCampaignsStage,
+    deadlineMs: 60 * 60_000,
+    maxAttempts: 3,
+    description: "Atlas (Alex 2026-12-06): take inboxes on cancelled domains off every EmailBison campaign of one workspace that still has them (a live campaign is paused, changed and resumed). A campaign that would be left with no inbox is left alone and named.",
   },
   'leadlist.sample': {
     run: companySampleStage,
