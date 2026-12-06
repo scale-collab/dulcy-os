@@ -624,7 +624,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
 
   // 12. Distribution: approve each platform's post, post it, record where / when / views, likes, comments (HQ).
   add('approve', 'Approve, post and record the stats', contentComplete(v), 'hq',
-    'Open Distribution below: approve each platform\'s post, post it (Instagram and YouTube Shorts can be scheduled through OpusClip once you approve; Reddit, X, LinkedIn and TikTok by hand), then record where it went and its views, likes and comments.',
+    'Open Distribution below and press "Approve & post everywhere": Instagram and YouTube Shorts go out through OpusClip, X and LinkedIn through Typefully. Reddit and TikTok are by hand. Then record where it went and its views, likes and comments.',
     [{ kind: 'distribution', label: 'Open Distribution' }], 'Done.');
 
   // The first required step not done is "now"; an optional one before it (Gamma) is "now" too; the rest wait.

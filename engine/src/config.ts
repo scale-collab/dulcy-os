@@ -262,6 +262,13 @@ export interface Config {
   contentHooks: Record<string, string>;
   contentWebhookBase: string;
   /**
+   * "Approve & post everywhere" (Alex 2026-12-06): X and LinkedIn posts go out through Typefully.
+   * TYPEFULLY_API_KEY (never logged or shown) and TYPEFULLY_SOCIAL_SET_ID (Alex's set: X + LinkedIn).
+   * Without the key, X and LinkedIn stay "approved, post by hand".
+   */
+  typefullyApiKey: string;
+  typefullySocialSetId: string;
+  /**
    * Final-clip approval from HQ (2026-11-28): CONTENT_REVIEW_SECRET (32+ characters; the same value as the
    * n8n variable of that name). Only used when the engine's Airtable token is not Alex's own login: HQ then
    * signs the Review Intent it wrote (HMAC-SHA256) so the n8n clip-review check can accept it. '' = off.
@@ -751,6 +758,8 @@ export function loadConfig(env = process.env): Config {
     contentHooks: Object.fromEntries(['SCRIPT', 'THUMBNAIL', 'THUMBNAIL_REVISE', 'YOUTUBE', 'DISTRIBUTION', 'SCHEDULE', 'NEWSLETTER', 'FRAMER', 'CLIP_REVIEW']
       .map((k) => [k, (env[`CONTENT_HOOK_${k}`] || '').trim()]).filter(([, v]) => /^https:\/\/[^\s]+$/.test(v))),
     contentWebhookBase: (env.CONTENT_WEBHOOK_BASE || 'https://n8n.dulcy.io').trim().replace(/\/+$/, ''),
+    typefullyApiKey: (env.TYPEFULLY_API_KEY || '').trim(),
+    typefullySocialSetId: /^\d{1,12}$/.test((env.TYPEFULLY_SOCIAL_SET_ID || '').trim()) ? (env.TYPEFULLY_SOCIAL_SET_ID || '').trim() : '',
     contentReviewSecret: (env.CONTENT_REVIEW_SECRET || '').trim().length >= 32 ? (env.CONTENT_REVIEW_SECRET || '').trim() : '',
     bisonSyncWebhookUrl: (env.BISON_SYNC_WEBHOOK_URL ?? 'https://bison-sync-relay.scale-f9d.workers.dev/sync').trim(),
     bisonSenderSyncWebhookUrl: (env.BISON_SENDER_SYNC_WEBHOOK_URL || '').trim(),
