@@ -159,6 +159,19 @@ test('retest skips a cancelled inbox (CI (8) order, 2026-12-03): it stays restin
   assert.equal((bison as any).dailyLimits?.['19'], undefined, 'no limit restored in Bison');
 });
 
+// Alex 2026-12-06: 111 inboxes failed on .info domains he had already cancelled; the engine asked to re-buy them.
+test('a failed retest on a cancelled domain (Purchase Status = Cancelled) is skipped: no replacement, no card', { skip }, async () => {
+  tables[ACCOUNTS].recAccount0000008 = { fields: { [EA.stage]: 'Resting 7 Days', [EA.restStarted]: '2026-11-27T10:00:00.000Z', [EA.retestDue]: '2026-12-03T22:00:00.000Z', [EA.previousLimit]: 15, [EA.dailyLimit]: 0, [EA.workspaceId]: 2, [EA.failedTests]: 1, [EA.email]: 'a18@dulcyx.info', [EA.emailId]: 18 } };
+  tables[DOMAINS].recDomain00000009 = { fields: { [DM.name]: 'dulcyx.info', [DM.purchaseStatus]: 'Cancelled' } };
+  const t = testRow(18, 0, '2026-12-04T10:00:00.000Z'); tables[PLACEMENT][t.id] = { fields: t.fields, createdTime: t.createdTime };
+  const j = await run(cfg());
+  assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+  assert.equal(tables[ACCOUNTS].recAccount0000008.fields[EA.stage], 'Resting 7 Days', 'not moved to Replace Domain');
+  assert.equal(Object.keys(tables[QUEUE] ?? {}).length, 0, 'nothing queued to buy');
+  assert.equal(Object.keys(tables[DECISIONS] ?? {}).length, 0, 'no purchase card');
+  assert.equal(tables[PLACEMENT][t.id].fields[PT.error], 'domain cancelled: skipped');
+});
+
 test('retest: better → limit restored; still bad → blacklist read, replacement queued on the one card; ✅ ticks Approve Purchase', { skip }, async () => {
   const resting = { [EA.stage]: 'Resting 7 Days', [EA.restStarted]: '2026-11-27T10:00:00.000Z', [EA.retestDue]: '2026-12-03T22:00:00.000Z', [EA.previousLimit]: 15, [EA.dailyLimit]: 0, [EA.workspaceId]: 2, [EA.failedTests]: 1 };
   tables[ACCOUNTS].recAccount0000001 = { fields: { ...resting, [EA.email]: 'a11@dulcyx.info', [EA.emailId]: 11 } };
