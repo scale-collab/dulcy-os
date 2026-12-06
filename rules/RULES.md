@@ -756,3 +756,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 ## 2026-12-06 — Explain everything this simply (Alex)
 - Rule: explain in plain words, like the two-card answer: what happened in 2-4 short numbered steps, then a yes/no, then what to do now. No code words (states, fields, queries), no long blocks.
 - Why: Alex said "in the future always explain things this simply so its easier to understand" after the plain retelling of the two Hair cards.
+
+## 2026-12-06 — The copy builder recognizes any sign-off (Alex)
+- Rule: if the copy already ends with a sign-off, in any variation ("Best,", "All the best", "Talk soon!", "Cheers", "Thanks so much", spintax, or just the sender's name at the end), the builder never adds a second signature.
+- Why: ChopShop's copy ends "Best, {SENDER_FULL_NAME}, ChopShop" and would have gone out with two signatures. Alex: "it should know that's the signature, any variation."

@@ -70,8 +70,17 @@ const removeGenericGreeting = (value: string) => value
   .trim();
 
 const footerDetectionText = (body: string) => String(body ?? '').replace(/<br\s*\/?\s*>/gi, '\n').replace(/<\/p>\s*<p[^>]*>/gi, '\n').replace(/<[^>]+>/g, '');
-const hasSignature = (body: string) =>
-  /(?:^|\n)\s*--\s*(?:\n|$)|(?:^|\n)\s*(?:best|kind|warm) regards|(?:^|\n)\s*(?:sincerely|yours truly|best wishes|warm wishes|thank you|thanks|best|cheers|regards)\s*,?\s*(?:\n|$)/i.test(footerDetectionText(body));
+// Alex 2026-12-06: "it should know that's the signature, any variation". The copy already has a sign-off when it
+// names the sender ({SENDER_FULL_NAME} / {SENDER_FIRST_NAME} / {SENDER_NAME}), has a "--" line, or has a short closing
+// line (best, all the best, cheers, thanks so much, talk soon, regards, …, with or without a comma, any case, spintax too).
+const CLOSINGS = 'best|all the best|best regards|kind regards|warm regards|warmest regards|regards|kindest regards|best wishes|warm wishes|with best wishes|cheers|thanks|thank you|thanks so much|thanks again|many thanks|thanks in advance|much appreciated|appreciate it|sincerely|yours truly|yours|warmly|respectfully|take care|talk soon|speak soon|chat soon|have a great day|have a good one|until then|to your success|with gratitude';
+const CLOSING_LINE = new RegExp(`(?:^|\\n)[ \\t]*\\{?(?:${CLOSINGS})(?:[|][^}\\n]*\\})?[ \\t]*[,.!-]?[ \\t]*(?:\\n|$)`, 'i');
+const hasSignature = (body: string) => {
+  const t = footerDetectionText(body);
+  // The sender's name counts only near the end (an intro like "I'm {SENDER_FIRST_NAME} from …" is not a sign-off).
+  const tail = t.split('\n').filter((l) => l.trim()).slice(-4).join('\n');
+  return /(?:^|\n)\s*--\s*(?:\n|$)/.test(t) || /\{SENDER_(?:FULL_|FIRST_)?NAME\}/i.test(tail) || CLOSING_LINE.test(t);
+};
 function splitTrailingPostscript(body: string): { bodyWithoutPostscript: string; customPostscript: string } {
   const raw = String(body ?? '');
   const match = raw.match(/(?:^|((?:\r?\n){2,}|(?:<br\s*\/?\s*>\s*){2,}))([ \t]*\{?p\s*\.\s*s\s*\.?\s*(?::|-)?\s*(?:(?!(?:\r?\n){2,}|(?:<br\s*\/?\s*>\s*){2,})[\s\S])*)$/i);

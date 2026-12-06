@@ -48,6 +48,13 @@ test('output copy: signature and P.S. added once; a custom P.S. is kept; generic
   assert.equal(best[0].body, 'Body.\n\nBest,\n{SENDER_FULL_NAME}\nChopShop\n\nP.S. We made 82 videos.');
   const cheers = outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': 'Body.\n\nCheers,\nAlex' }), 'direct', info);
   assert.equal(cheers[0].body, `Body.\n\nCheers,\nAlex\n\n${PS}`);
+  // Any variation (Alex 2026-12-06): closings with or without a comma, spintax, or just the sender's name at the end.
+  for (const end of ['All the best,\nAlex', 'Talk soon!\nAlex', 'thanks so much\nAlex', 'Warmly,\nAlex', '{Best|Cheers},\nAlex', 'Alex Woung\n{SENDER_FULL_NAME}', '{SENDER_FIRST_NAME}\nChopShop']) {
+    const out = outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': `Body.\n\n${end}` }), 'direct', info)[0].body;
+    assert.equal(out, `Body.\n\n${end}\n\n${PS}`, `no second signature after "${end}"`);
+  }
+  // The sender's name early in the email (an intro) is not a sign-off: the signature is still added.
+  assert.match(outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': "I'm {SENDER_FIRST_NAME} from ChopShop.\n\nWe make videos.\n\nWant one?\n\nWorth a look?\n\nOne more line." }), 'direct', info)[0].body, /\n--\n/);
   // A sentence that only starts with "Best" is not a sign-off.
   assert.match(outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': 'Body.\n\nBest part is it is free.' }), 'direct', info)[0].body, /\{SENDER_FULL_NAME\}/);
   // "(internal)" is dropped from the client name when there is no brand name.
