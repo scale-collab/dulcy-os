@@ -95,19 +95,21 @@ export const domainOfEmail = (email: string) => (email.split('@')[1] ?? '').trim
  * Status = Cancelled in Email Accounts, so capacity, tests and cards only see inboxes we own. Returns how many were
  * marked and the ones still attached to a campaign (Alex decides about removing them from the campaign).
  */
-export async function syncCancelledInboxes(at: Pick<AirtableClient, 'list' | 'update'>, opts: { dryRun?: boolean } = {}): Promise<{ marked: string[]; inCampaigns: string[] }> {
+export async function syncCancelledInboxes(at: Pick<AirtableClient, 'list' | 'update'>, opts: { dryRun?: boolean } = {}): Promise<{ marked: string[]; inCampaigns: string[]; workspaces: number[] }> {
   const cancelled = await cancelledDomains(at);
-  if (!cancelled.size) return { marked: [], inCampaigns: [] };
-  const rows = await at.list(ACCOUNTS, NOT_CANCELLED_INBOX, [EA.email, EA.status, EA.campaigns], 10000);
-  const marked: string[] = [], inCampaigns: string[] = [];
+  if (!cancelled.size) return { marked: [], inCampaigns: [], workspaces: [] };
+  const rows = await at.list(ACCOUNTS, NOT_CANCELLED_INBOX, [EA.email, EA.status, EA.campaigns, EA.workspaceId], 10000);
+  const marked: string[] = [], inCampaigns: string[] = [], workspaces = new Set<number>();
   for (const r of rows) {
     const email = v(r.fields[EA.email]);
     if (v(r.fields[EA.status]) === 'Cancelled' || !cancelled.has(domainOfEmail(email))) continue;
     if (!opts.dryRun) await at.update(ACCOUNTS, r.id, { [EA.status]: 'Cancelled' });
     marked.push(email);
     if (links(r.fields[EA.campaigns]).length) inCampaigns.push(email);
+    if (n(r.fields[EA.workspaceId]) > 0) workspaces.add(n(r.fields[EA.workspaceId]));
   }
-  return { marked, inCampaigns };
+  // The EmailBison workspaces of the inboxes just marked: Atlas takes them off those workspaces' campaigns (inbox.off_campaigns).
+  return { marked, inCampaigns, workspaces: [...workspaces].sort((a, b) => a - b) };
 }
 export const DM = { name: 'fld1CJjKp6bfC9nD8', purchaseStatus: 'fldjSv1gRrfcAPWwh', blacklistStatus: 'fldpv3pjY2BycGXLm', blacklistCount: 'fldIDXl70fdK1wn9S', blacklistsFound: 'fldw6A1GnyKLq9GI6', lastBlacklistCheck: 'fldw3aT7ozv9pI2oQ' } as const;
 export const QUEUE = 'tblaJZ3ru2TOiHOOM';
@@ -248,6 +250,8 @@ export const accountHealthStage: Stage = async (ctx) => {
   const cancelled = tests.length ? await cancelledDomains(at) : new Set<string>();
   // Atlas keeps Email Accounts honest first: inboxes on cancelled domains become Status = Cancelled.
   const inactive = ctx.dryRun ? null : await syncCancelledInboxes(at).catch(() => null);
+  // …and takes them off every campaign that still has them (Alex 2026-12-06), one job per workspace.
+  if (inactive?.workspaces.length) await (await import('./offCampaigns.js')).queueOffCampaigns(ctx.db, cfg, inactive.workspaces).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'off-campaigns not queued', err: String((e as Error).message ?? e).slice(0, 200) })));
 
   for (const t of tests) {
     const tf = t.fields;
@@ -322,7 +326,7 @@ export const accountHealthStage: Stage = async (ctx) => {
       out.rested.length ? `:zzz: Rested 7 days (under ${PASS_SCORE}%), daily limit 0:\n${list(out.rested)}` : '',
       out.recovered.length ? `:white_check_mark: Recovered, limit restored:\n${list(out.recovered)}` : '',
       out.replace.length ? `:shopping_trolley: Failed the retest, replacement waiting for your ✅ (one card in Decisions → Money):\n${list(out.replace)}` : '',
-      inactive?.marked.length ? `:no_entry: Marked inactive (domain cancelled): ${inactive.marked.length} inbox${inactive.marked.length === 1 ? '' : 'es'}${inactive.inCampaigns.length ? `; ${inactive.inCampaigns.length} still attached to a campaign (remove them in EmailBison on your OK)` : ''}.` : '',
+      inactive?.marked.length ? `:no_entry: Marked inactive (domain cancelled): ${inactive.marked.length} inbox${inactive.marked.length === 1 ? '' : 'es'}${inactive.inCampaigns.length ? `; ${inactive.inCampaigns.length} on a campaign: Atlas is taking them off (paused, removed, resumed)` : ''}.` : '',
       ...failureLines(out.failed),
     ].filter(Boolean);
     const nFailed = out.failed.length;

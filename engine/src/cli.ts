@@ -846,9 +846,19 @@ async function main() {
       // Atlas first marks inboxes on cancelled domains inactive (Alex 2026-12-06), then rebuilds the one card.
       const inactive = await (await import('./stages/accountHealth.js')).syncCancelledInboxes(at, { dryRun: args.includes('--dry-run') });
       if (inactive.marked.length) console.log(`Marked ${inactive.marked.length} inboxes inactive (Status Cancelled: their domain is cancelled).${inactive.inCampaigns.length ? ` ${inactive.inCampaigns.length} are still attached to a campaign.` : ''}`);
+      // Atlas takes them off every campaign that still has them (Alex 2026-12-06).
+      if (inactive.workspaces.length && !args.includes('--dry-run')) {
+        const q = await (await import('./stages/offCampaigns.js')).queueOffCampaigns(db, cfg, inactive.workspaces);
+        console.log(`Taking them off campaigns: ${q.map((r) => `job ${r.job.id}${r.job.dry_run ? ' (dry run)' : ''}`).join(', ')}.`);
+      }
       const x = await (await import('./stages/replaceBatch.js')).syncReplaceCard(at, db, { count: k, dryRun: args.includes('--dry-run') });
       const own = x.notOwned ? ` ${x.notOwned} domain${x.notOwned === 1 ? ' was' : 's were'} left off: already cancelled (we don't own them).` : '';
       console.log((x.domains ? `One card: replace ${x.take} of ${x.domains} domains (worst first)${x.decision ? ` (${x.decision})` : ''}. Merged ${x.merged} old one-per-inbox cards.` : `Nothing to buy. Closed ${x.merged} old cards.`) + own);
+    } else if (cmd === 'off-campaigns') {
+      // off-campaigns <workspaceId…>: take inboxes on cancelled domains off that workspace's campaigns (Atlas, 2026-12-06).
+      const ws = args.map(Number).filter((x) => Number.isSafeInteger(x) && x > 0);
+      if (!ws.length) throw new Error('usage: off-campaigns <workspaceId> [workspaceId…]  (Dulcy = 2)');
+      for (const r of await (await import('./stages/offCampaigns.js')).queueOffCampaigns(db, cfg, ws)) console.log(`Job ${r.job.id} (${r.job.dry_run ? 'dry run' : 'live'}, ${r.status}). Check with: docker compose exec engine node dist/src/cli.js job ${r.job.id}`);
     } else if (cmd === 'campaign-plans') {
       for (const p of (await db.query(`SELECT id, client, state, copy_state, copy_round, COALESCE(NULLIF(list_name,''), plan->>'campaign_name') AS name, plan_error, updated_at, list_only, list_cap FROM campaign_plans ORDER BY id DESC LIMIT 20`)).rows) console.log(`${p.id} · ${p.client} · ${p.state}${p.list_only ? ` [list only, cap ${p.list_cap ?? '?'}]` : ''}${p.copy_state ? ` · copy ${p.copy_state} (round ${p.copy_round})` : ''} · ${p.name ?? ''} · ${new Date(p.updated_at).toISOString().slice(0, 16)}${p.plan_error ? `\n    ${String(p.plan_error).slice(0, 200)}` : ''}`);
     } else if (cmd === 'agent') {
