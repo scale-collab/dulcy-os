@@ -122,15 +122,15 @@ function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: 
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
   const [error, setError] = useState('');
-  const [out, setOut] = useState<{ message: string; results: PostResult[] } | null>(null);
+  const [out, setOut] = useState<{ message: string; results: PostResult[]; stories?: string } | null>(null);
   const open = d.distribution.platforms.flatMap((p) => p.drafts).filter((x) => !/^(Scheduled|Publishing|Published)$/.test(x.publishing) && x.approval !== 'Rejected' && !x.postUrl).length;
   const handCount = byHandOf(d).length;
   if (!open && !out && !handCount) return null;
   const go = async () => {
     setBusy(true); setError('');
     try {
-      const r = await api<{ message: string; results: PostResult[] }>(`/content/items/${id}/post-all`, { body: {} });
-      setOut({ message: r.message, results: r.results ?? [] }); setSure(false); reload();
+      const r = await api<{ message: string; results: PostResult[]; stories?: string }>(`/content/items/${id}/post-all`, { body: {} });
+      setOut({ message: r.message, results: r.results ?? [], stories: r.stories ?? '' }); setSure(false); reload();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   return (
@@ -150,6 +150,7 @@ function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: 
         <div className="space-y-1">
           <p className="text-sm font-medium text-fg">{out.message}</p>
           <ul className="space-y-1 text-sm">{out.results.map((r, i) => <li key={i} className={r.ok ? 'text-good' : 'text-fg-2'}><b>{r.platform}</b>: {r.outcome}</li>)}</ul>
+          {out.stories && <p className="text-sm text-fg-2"><b>Instagram stories</b>: {out.stories}</p>}
         </div>
       )}
       {error && <div className="mt-2"><ErrorBox error={error} /></div>}

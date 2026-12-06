@@ -44,7 +44,7 @@ export const AF = { requestedClipCount: 'fldFyh2QYx2W9NXnM', minimumClipScore: '
 export const DISTRIBUTION_CHANNELS = ['Instagram', 'YouTube Shorts', 'Reddit', 'X / Twitter', 'LinkedIn', 'Blog', 'Newsletter'] as const;
 
 // ---------- the n8n webhooks the Content Center calls ----------
-export type HookKey = 'script' | 'thumbnail' | 'thumbnailRevise' | 'youtube' | 'distribution' | 'schedule' | 'newsletter' | 'framer' | 'clipReview';
+export type HookKey = 'script' | 'thumbnail' | 'thumbnailRevise' | 'youtube' | 'distribution' | 'schedule' | 'newsletter' | 'framer' | 'clipReview' | 'story';
 /** Which n8n workflow and webhook node each Content Center fetch() goes to (automations/n8n-live-2026-11-17/INDEX.md). */
 export const HOOKS: Record<HookKey, { env: string; workflow: string; node: string; name: string }> = {
   // Two identical copies of this workflow exist (M6KIF3… and _kaI9…); which one the Content Center calls is UNKNOWN. Both do the same job.
@@ -58,6 +58,8 @@ export const HOOKS: Record<HookKey, { env: string; workflow: string; node: strin
   framer: { env: 'FRAMER', workflow: 'mjM9mwPtY8vumhGioR8cQ', node: 'Framer Draft Webhook', name: '[Content OS] Publish Framer Blog Draft' },
   // Final-clip review (contentReview.ts): the Content Center's "Refresh current preview" / "Approve reviewed copy" / "Reject copy".
   clipReview: { env: 'CLIP_REVIEW', workflow: '1IWw0WOC8gwgWvnVZbeKf', node: 'Current Review Wake', name: '[Content OS] Current Clip Review and Preview' },
+  // Instagram Story sequences (2026-12-06, contentStories.ts): body {sequenceId, recordId}; writes the frames, marks the sequence Needs Review.
+  story: { env: 'STORY', workflow: '2O5ubIH_WhisiQcrqBZlo', node: 'Story Sequence Webhook', name: '[Content OS] Generate Instagram Story Sequence' },
 };
 export type HookCfg = Pick<Config, 'contentHooks' | 'contentWebhookBase' | 'n8nApiKey' | 'n8nBaseUrl'> & Partial<Pick<Config, 'typefullyApiKey' | 'typefullySocialSetId'>>;
 const hookCache = new Map<HookKey, string>();
@@ -519,7 +521,7 @@ export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunRe
         await log(d.db, d.by, 'draft_newsletter_preview', videoId, title, [{ field: `n8n ${HOOKS.newsletter.name}`, from: '', to: `HTTP ${res.status}` }]);
         done(res.ok ? 'Newsletter prepared, not sent (no send path yet).' : 'Newsletter preview could not be prepared.', false);
       } else {
-        done(x.group === 'Reddit' ? 'Approved. GPT posts it at its next 10 AM run and saves the link (or post it by hand).' : 'Approved. Post it by hand (list above), then record the link.', false);
+        done(x.group === 'Reddit' ? 'Approved. GPT posts it at its next Mon/Wed/Fri 10 AM run (1 per run) and saves the link (or post it by hand).' : 'Approved. Post it by hand (list above), then record the link.', false);
       }
     } catch (e) { done(`Failed: ${(e as Error).message.slice(0, 200)}`, false); }
   }
