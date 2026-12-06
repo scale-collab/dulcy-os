@@ -73,10 +73,18 @@ export const Ideas = z.object({
     source: z.string().default('').describe('Where the demand came from: Reddit, Agency Ignition, social comments, client/prospect questions, new update, forum, YouTube, LinkedIn, X'),
   })),
 });
+// Each mark names its reason, so the job log shows why an idea was dropped (2026-12-06: job 18487 dropped 11 of 12 with no way to tell why).
+const RepeatMark = z.union([z.number().int().transform((n) => ({ n, old: '' })), z.object({ n: z.number().int(), old: z.string().describe('The exact old (or earlier new) title it repeats') })]);
+const WeakMark = z.union([z.number().int().transform((n) => ({ n, rule: '' })), z.object({ n: z.number().int(), rule: z.string().describe('Which weak rule, in a few words') })]);
 export const Repeats = z.object({
-  repeats: z.array(z.number().int()).describe('Numbers of the new ideas that repeat an old idea or an earlier new one'),
-  weak: z.array(z.number().int()).default([]).describe('Numbers of the new ideas that are weak (see the rules given)'),
+  repeats: z.array(RepeatMark).describe('New ideas that repeat one specific old idea or an earlier new one'),
+  weak: z.array(WeakMark).default([]).describe('New ideas that are weak by one of the rules given'),
 });
+/** The repeat checker's rules (2026-12-06: job 18487 called 8 of 12 repeats, including "Best Cold Email Offers for Web
+ *  Design Agencies", the kind of video Alex asked for). A repeat is the same lesson, not the same subject. */
+export const REPEAT_RULES = `A new idea REPEATS only when a viewer of the old video would learn nothing new from it: the same lesson or the same question answered, even in other words. Name that one old title.
+It is NOT a repeat when it shares a subject but teaches a different lesson, answers a different question, or is for a different niche, audience or level (a series like "Best Cold Email Offers for Web Design Agencies" after "... for Influencer Agencies" is wanted). When unsure, it is not a repeat.
+Two new ideas with the same lesson: keep the first, mark the second.`;
 /** What a weak idea is (Alex 2026-12-05: "the weak ones sucks" and "I don't want AI slop"). */
 export const WEAK_IDEA_RULES = `A new idea is WEAK when any of these is true:
 - AI slop: a normal viewer would not get it in one read, or would not learn something new or be able to act on it (tiny or meaningless numbers like "reply rate went from 0.02% to 0.01%", jargon, vague advice);
@@ -307,56 +315,71 @@ export const siennaIdeasStage: Stage = async (ctx) => {
     run: () => claude.research(researchSystem(), researchAsk(want, titles), 8),
     dryRunResult: () => '',
   });
-  const ideas = await ctx.paid({
-    callKey: `sienna-ideas:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
-    run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(quota), [
-      uploads ? `1. Alex's past uploads (he approved and posted these; make more like them):\n${uploads}` : '',
-      own ? `How his latest videos did (BEST = lean toward, WEAKEST = avoid):\n${own}` : '',
-      feeds ? `2. ${feeds}` : '',
-      research ? `3. Questions people are asking (research notes):\n${research}` : '',
-      community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}` : '',
-      `Already made or rejected (do not repeat these topics, even with new words):\n${titles.map((t) => `- ${t}`).join('\n')}`,
-      dulcy.questions ? `4. Secondary: Dulcy prospect questions, last 60 days (anonymized; use only when one fits):\n${dulcy.questions.split('\n').slice(0, 10).join('\n')}` : '',
-    ].filter(Boolean).join('\n\n'), 'medium', ideasMaxTokens(want)),
-    dryRunResult: () => ({ ideas: [] }),
-  });
   const friday = nextFriday(now); const made: string[] = [];
   const existingKeys = new Set((await at.list(CONTENT, `LEFT({Idea Source Key},7)='sienna:'`, [CF.ideaKey], 500)).map((r) => v(r.fields[CF.ideaKey])));
   const taken: Record<string, number> = {};
   let dulcyOnly = 0;
-  // Repeats by meaning (Alex 2026-12-05: 8 of 13 ideas repeated kept or archived ones under new words).
-  const repeats = new Set<number>(); const weak = new Set<number>();
-  if (ideas.ideas.length) {
-    try {
-      const check = await ctx.paid({
-        callKey: `sienna-repeats:${etYmd(now)}:${ctx.job.id}`, provider: 'anthropic', units: 1, scope: 'record',
-        run: () => claude.structured(Repeats, [], `You check video ideas. A new idea repeats an old one when a viewer would see the same lesson or the same question answered, even with different words. Two new ideas citing the same creator video for the same lesson also repeat.\n${WEAK_IDEA_RULES}`,
-          `Old ideas:\n${titles.map((t) => `- ${t}`).join('\n')}\n\nNew ideas (with their sources):\n${ideas.ideas.map((x, n) => `${n}. ${x.title}${x.examples.length ? ' [has real Dulcy examples]' : ''}\n   ${x.evidence.map((e) => `${e.url}: ${e.signal}`).join(' | ').slice(0, 400)}`).join('\n')}\n\nMark repeats (also of an earlier new idea; keep the first) and weak ideas.`, 'low'),
-        dryRunResult: () => ({ repeats: [] as number[], weak: [] as number[] }),
-      });
-      for (const n of check.repeats) repeats.add(n);
-      for (const n of check.weak ?? []) weak.add(n);
-    } catch (e) { await ctx.log('Repeat check not run', { err: String((e as Error).message) }, 'warn'); }
-  }
-  const madeTitles: string[] = [];
-  type Cand = Omit<(typeof ideas.ideas)[number], 'evidence'> & { evidence: { url: string; signal: string }[]; ch: string; onlyDulcy: boolean };
+  const sources = [
+    uploads ? `1. Alex's past uploads (he approved and posted these; make more like them):\n${uploads}` : '',
+    own ? `How his latest videos did (BEST = lean toward, WEAKEST = avoid):\n${own}` : '',
+    feeds ? `2. ${feeds}` : '',
+    research ? `3. Questions people are asking (research notes):\n${research}` : '',
+    community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}` : '',
+    `Already made or rejected (do not repeat these lessons, even with new words):\n${titles.map((t) => `- ${t}`).join('\n')}`,
+    dulcy.questions ? `4. Secondary: Dulcy prospect questions, last 60 days (anonymized; use only when one fits):\n${dulcy.questions.split('\n').slice(0, 10).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
+  const madeTitles: string[] = []; const droppedTitles: string[] = [];
+  type Idea = z.infer<typeof Ideas>['ideas'][number];
+  type Cand = Omit<Idea, 'evidence'> & { evidence: { url: string; signal: string }[]; ch: string; onlyDulcy: boolean };
   const byChannel: Record<string, Cand[]> = {};
-  for (const [n, raw] of ideas.ideas.entries()) {
-    if (repeats.has(n) || [...titles, ...madeTitles].some((t) => sameTopic(t, raw.title))) { await ctx.log('Idea dropped: repeats an earlier idea', { title: raw.title }); continue; }
-    if (weak.has(n)) { await ctx.log('Idea dropped: weak (small or stretched source, generic tip, off-topic)', { title: raw.title }); continue; }
-    // Alex 2026-12-04: an idea counts only with real demand (creators, community threads, Dulcy's own data); vendor blogs are dropped.
-    const i = { ...raw, evidence: raw.evidence.filter((e) => evidenceOk(e.url)) };
-    if (!i.evidence.length) { await ctx.log('Idea dropped: no creator, community or Dulcy source', { title: i.title, urls: raw.evidence.map((e) => e.url) }); continue; }
-    // At most half rest only on Dulcy's own data (2026-12-04: a run of only prospect replies was too narrow).
-    const onlyDulcy = i.evidence.every((e) => e.url.startsWith('dulcy:'));
-    if (onlyDulcy && dulcyOnly >= Math.ceil(want / 2)) { await ctx.log('Idea dropped: already half the ideas from Dulcy data only', { title: i.title }); continue; }
-    if (onlyDulcy) dulcyOnly++;
-    const key = `sienna:${friday}:${slug(i.title)}`;
-    if (existingKeys.has(key) || titles.some((t) => slug(t) === slug(i.title))) continue;
-    // Reply and objection topics go on the main (cold email) channel (RULES 2026-12-04).
-    const ch = isReplyTopic(i.title) && quota['Alex Woung'] !== undefined ? 'Alex Woung' : quota[i.channel] !== undefined ? i.channel : channels[0].name;
-    (byChannel[ch] ??= []).push({ ...i, ch, onlyDulcy });
-    madeTitles.push(i.title);
+  // One round: ask, check repeats and weak ones, keep the rest as candidates per channel.
+  const round = async (ask: Record<string, number>, r: number) => {
+    const suffix = r === 1 ? '' : `:r${r}`;
+    const extra = r === 1 ? '' : `\n\nThis run so far. Kept (do not repeat): ${madeTitles.join(' | ') || 'none'}. Dropped as repeats or weak (do not send again, find different lessons): ${droppedTitles.join(' | ') || 'none'}.`;
+    const ideas = await ctx.paid({
+      callKey: `sienna-ideas:${etYmd(now)}:${ctx.job.id}${suffix}`, provider: 'anthropic', units: 1, scope: 'record',
+      run: () => claude.structured(Ideas, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir)], ideasAsk(ask), sources + extra, 'medium', ideasMaxTokens(Object.values(ask).reduce((x, y) => x + y, 0))),
+      dryRunResult: () => ({ ideas: [] as Idea[] }),
+    });
+    const repeats = new Map<number, string>(); const weak = new Map<number, string>();
+    if (ideas.ideas.length) {
+      try {
+        const check = await ctx.paid({
+          callKey: `sienna-repeats:${etYmd(now)}:${ctx.job.id}${suffix}`, provider: 'anthropic', units: 1, scope: 'record',
+          run: () => claude.structured(Repeats, [], `You check video ideas.\n${REPEAT_RULES}\n${WEAK_IDEA_RULES}`,
+            `Old ideas:\n${[...titles, ...madeTitles].map((t) => `- ${t}`).join('\n')}\n\nNew ideas (with their sources):\n${ideas.ideas.map((x, n) => `${n}. ${x.title}${x.examples.length ? ' [has real Dulcy examples]' : ''}\n   ${x.evidence.map((e) => `${e.url}: ${e.signal}`).join(' | ').slice(0, 400)}`).join('\n')}\n\nMark repeats (with the old title) and weak ideas (with the rule).`, 'low'),
+          dryRunResult: () => Repeats.parse({ repeats: [], weak: [] }),
+        });
+        for (const m of check.repeats) repeats.set(m.n, m.old);
+        for (const m of check.weak ?? []) weak.set(m.n, m.rule);
+      } catch (e) { await ctx.log('Repeat check not run', { err: String((e as Error).message) }, 'warn'); }
+    }
+    for (const [n, raw] of ideas.ideas.entries()) {
+      const word = [...titles, ...madeTitles].find((t) => sameTopic(t, raw.title));
+      if (repeats.has(n) || word) { droppedTitles.push(raw.title); await ctx.log('Idea dropped: repeats an earlier idea', { title: raw.title, of: repeats.get(n) || word }); continue; }
+      if (weak.has(n)) { droppedTitles.push(raw.title); await ctx.log('Idea dropped: weak', { title: raw.title, rule: weak.get(n) }); continue; }
+      // Alex 2026-12-04: an idea counts only with real demand (creators, community threads, Dulcy's own data); vendor blogs are dropped.
+      const i = { ...raw, evidence: raw.evidence.filter((e) => evidenceOk(e.url)) };
+      if (!i.evidence.length) { droppedTitles.push(raw.title); await ctx.log('Idea dropped: no creator, community or Dulcy source', { title: i.title, urls: raw.evidence.map((e) => e.url) }); continue; }
+      // At most half rest only on Dulcy's own data (2026-12-04: a run of only prospect replies was too narrow).
+      const onlyDulcy = i.evidence.every((e) => e.url.startsWith('dulcy:'));
+      if (onlyDulcy && dulcyOnly >= Math.ceil(want / 2)) { await ctx.log('Idea dropped: already half the ideas from Dulcy data only', { title: i.title }); continue; }
+      if (onlyDulcy) dulcyOnly++;
+      const key = `sienna:${friday}:${slug(i.title)}`;
+      if (existingKeys.has(key) || titles.some((t) => slug(t) === slug(i.title))) continue;
+      // Reply and objection topics go on the main (cold email) channel (RULES 2026-12-04).
+      const ch = isReplyTopic(i.title) && quota['Alex Woung'] !== undefined ? 'Alex Woung' : quota[i.channel] !== undefined ? i.channel : channels[0].name;
+      (byChannel[ch] ??= []).push({ ...i, ch, onlyDulcy });
+      madeTitles.push(i.title);
+    }
+  };
+  await round(quota, 1);
+  // One refill round for the channels still short (2026-12-06: runs kept 2, 4 and 1 of 6). Bounded: at most one more paid call pair.
+  const short = Object.fromEntries(Object.entries(quota).map(([c, n]) => [c, n - (byChannel[c]?.length ?? 0)]).filter(([, n]) => (n as number) > 0)) as Record<string, number>;
+  if (Object.keys(short).length && !ctx.dryRun) {
+    await ctx.log('Refill round for short channels', { short });
+    // Best effort: a failed refill keeps what the first round found.
+    try { await round(short, 2); } catch (e) { await ctx.log('Refill round failed', { err: String((e as Error).message) }, 'warn'); }
   }
   // Each channel keeps its own count, best first, in the 3:2:1 level mix when the spares allow it.
   const keep: Cand[] = [];
