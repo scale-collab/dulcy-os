@@ -837,6 +837,14 @@ async function main() {
       }
       const n = rows.filter((x) => x.result === 'updated' || x.result === 'would update').length;
       console.log(write ? `${n} open card(s) updated (Issue, Checked, Details only).` : `${n} open card(s) would change. Dry run: nothing written. Run again with --yes to write.`);
+    } else if (cmd === 'replace-card') {
+      // Alex 2026-12-06: merge the one-per-inbox "Replace <domain>?" cards into ONE card in Money (worst first).
+      // replace-card [N] = only the N worst; --dry-run = just count.
+      const { createAirtableClient } = await import('./providers/airtable.js');
+      const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+      const k = Number(args.find((a) => /^\d+$/.test(a))) || undefined;
+      const x = await (await import('./stages/replaceBatch.js')).syncReplaceCard(at, db, { count: k, dryRun: args.includes('--dry-run') });
+      console.log(x.domains ? `One card: replace ${x.take} of ${x.domains} domains (worst first)${x.decision ? ` (${x.decision})` : ''}. Merged ${x.merged} old one-per-inbox cards.` : `Nothing waiting to be replaced. Merged ${x.merged} old cards.`);
     } else if (cmd === 'campaign-plans') {
       for (const p of (await db.query(`SELECT id, client, state, copy_state, copy_round, COALESCE(NULLIF(list_name,''), plan->>'campaign_name') AS name, plan_error, updated_at, list_only, list_cap FROM campaign_plans ORDER BY id DESC LIMIT 20`)).rows) console.log(`${p.id} · ${p.client} · ${p.state}${p.list_only ? ` [list only, cap ${p.list_cap ?? '?'}]` : ''}${p.copy_state ? ` · copy ${p.copy_state} (round ${p.copy_round})` : ''} · ${p.name ?? ''} · ${new Date(p.updated_at).toISOString().slice(0, 16)}${p.plan_error ? `\n    ${String(p.plan_error).slice(0, 200)}` : ''}`);
     } else if (cmd === 'agent') {

@@ -159,7 +159,7 @@ test('retest skips a cancelled inbox (CI (8) order, 2026-12-03): it stays restin
   assert.equal((bison as any).dailyLimits?.['19'], undefined, 'no limit restored in Bison');
 });
 
-test('retest: better → limit restored; still bad → blacklist read, replacement queued + a ✅ decision; ✅ ticks Approve Purchase', { skip }, async () => {
+test('retest: better → limit restored; still bad → blacklist read, replacement queued on the one card; ✅ ticks Approve Purchase', { skip }, async () => {
   const resting = { [EA.stage]: 'Resting 7 Days', [EA.restStarted]: '2026-11-27T10:00:00.000Z', [EA.retestDue]: '2026-12-03T22:00:00.000Z', [EA.previousLimit]: 15, [EA.dailyLimit]: 0, [EA.workspaceId]: 2, [EA.failedTests]: 1 };
   tables[ACCOUNTS].recAccount0000001 = { fields: { ...resting, [EA.email]: 'a11@dulcyx.info', [EA.emailId]: 11 } };
   tables[ACCOUNTS].recAccount0000002 = { fields: { ...resting, [EA.email]: 'a12@dulcyx.info', [EA.emailId]: 12, [EA.domains]: ['recDomain00000001'] } };
@@ -176,20 +176,22 @@ test('retest: better → limit restored; still bad → blacklist read, replaceme
   assert.match(String(q[0][1].fields[SQ.reason]), /blacklist Listed \(1: Spamhaus DBL\)/);
   assert.match(String(q[0][1].fields[SQ.reason]), /1 new \.com domain \(\$9\.99\) \+ 2 Google accounts/);
   assert.equal(q[0][1].fields[SQ.approve], false, 'nothing bought without Alex');
+  // ONE card for all replacements (Alex 2026-12-06), Ledger's, in Money; it lists the queue records worst first.
   const d = Object.values(tables[DECISIONS])[0].fields;
+  assert.equal(Object.keys(tables[DECISIONS]).length, 1);
   assert.equal(d[DF.action], 'Approve Purchase');
-  // HQ: the recovered account's (older, per-inbox) task is done; the failed one waits on Alex's ✅ (linked to its Decision).
+  assert.equal(d[DF.agent], 'Ledger');
+  assert.match(String(d[DF.title]), /^Replace 1 domain\? \(1 inbox failed the spam retest\)/);
+  assert.deepEqual(JSON.parse(String(d[DF.actionInput])), { queueRecordIds: [q[0][0]], count: 1 });
+  // HQ: the recovered account's (older, per-inbox) task is done; the failed one's task points at the one card.
   const task = async (acc: string) => (await db.query(`SELECT status, progress_note, decision_rec FROM hq_agent_tasks WHERE source_key=$1`, [`rest:${acc}`])).rows[0];
   assert.equal((await task('recAccount0000001')).status, 'done');
   assert.match((await task('recAccount0000001')).progress_note, /Recovered: retest 88%/);
-  const waiting = await task('recAccount0000002');
-  assert.equal(waiting.status, 'waiting_alex');
-  assert.equal(waiting.decision_rec, Object.keys(tables[DECISIONS])[0]);
+  assert.match((await task('recAccount0000002')).progress_note, /one "Replace domains" card/);
   // Alex taps ✅ → Approve Purchase is ticked.
   const ok = await run(cfg(), 'account.approve_purchase', JSON.parse(String(d[DF.actionInput])));
   assert.equal(ok.job.status, 'succeeded', ok.job.error ?? '');
   assert.equal(tables[QUEUE][q[0][0]].fields[SQ.approve], true);
-  assert.equal((await task('recAccount0000002')).status, 'done', 'approval closes the task');
   // Run again: the same failed test is not queued twice.
   await run(cfg());
   assert.equal(Object.keys(tables[QUEUE]).length, 1);

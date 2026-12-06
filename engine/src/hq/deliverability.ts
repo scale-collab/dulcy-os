@@ -488,7 +488,7 @@ export function buildDeliverability(src: DelivSource, cfg: Pick<Config, 'airtabl
 
   // Replacements (Spam Remediation Queue) and their decisions.
   const decisionFor = new Map<string, string>();
-  for (const d of src.decisions) { const m = /Spam Remediation Queue record (rec[A-Za-z0-9]{14})/.exec(d.details); if (m) decisionFor.set(m[1], d.id); }
+  for (const d of src.decisions) { if (/Spam Remediation Queue record/.test(d.details)) for (const m of d.details.matchAll(/rec[A-Za-z0-9]{14}/g)) decisionFor.set(m[0], d.id); }
   const replacements: Replacement[] = src.queue.map((q) => {
     const f = q.fields;
     const c = clientOf(links(f[SQ.client]));
@@ -500,7 +500,7 @@ export function buildDeliverability(src: DelivSource, cfg: Pick<Config, 'airtabl
   const replacementOfAccount = new Map<string, Replacement>();
   const replacementOfDomain = new Map<string, Replacement>();
   for (const r of replacements) { r.accountIds.forEach((id) => replacementOfAccount.set(id, r)); r.domainIds.forEach((id) => replacementOfDomain.set(id, r)); }
-  const decisionLink = (r: Replacement | null | undefined): DLink[] => (r && r.status === 'Pending Review' ? [{ label: r.decisionId ? 'Decide' : 'Decisions', href: `decisions/${pileFor('Atlas')}` }] : []);
+  const decisionLink = (r: Replacement | null | undefined): DLink[] => (r && r.status === 'Pending Review' ? [{ label: r.decisionId ? 'Decide' : 'Decisions', href: `decisions/${pileFor('Ledger')}` }] : []);
 
   // Domains.
   const domainById = new Map<string, AirtableRecord>();
@@ -861,7 +861,7 @@ export function domainsView(m: DelivModel, src: Pick<DelivSource, 'purchases' | 
   }).map((p) => ({ ...p, client: clientName.get(p.clientKey) ?? '' })).filter((p) => !client || p.clientKey === client);
   return {
     clients: [...byClient.values()].map((c) => ({ ...c, inboxes: c.domains.reduce((a, d) => a + d.inboxes, 0), notTwo: c.domains.filter((d) => d.id && d.inboxes !== 2).length })).sort((a, b) => a.name.localeCompare(b.name)),
-    replacements: m.replacements.filter((r) => matchClient(r.clientKey, client)).map((r) => ({ ...r, client: clientName.get(r.clientKey) ?? '', link: r.status === 'Pending Review' ? { label: r.decisionId ? 'Decide' : 'Decisions', href: `decisions/${pileFor('Atlas')}` } : null })),
+    replacements: m.replacements.filter((r) => matchClient(r.clientKey, client)).map((r) => ({ ...r, client: clientName.get(r.clientKey) ?? '', link: r.status === 'Pending Review' ? { label: r.decisionId ? 'Decide' : 'Decisions', href: `decisions/${pileFor('Ledger')}` } : null })),
     purchases, notes: m.dataNotes, rule: 'Every domain has 2 inboxes (RULES 2026-11-25).', readAt: m.readAt,
     // Round 3: monthly inbox cost (owner only: money), the renewal-date gap, Cheap Inboxes state.
     costs: owner ? inboxCosts(m, client) : null, costRule: `Inboxes at $${INBOX_MONTHLY_DEFAULT.toFixed(2)} a month.`,

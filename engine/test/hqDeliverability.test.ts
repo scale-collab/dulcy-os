@@ -262,7 +262,7 @@ test('deliverability API: session needed; tiles; Needs attention shows sick + re
   assert.equal(byTitle['dulcy-ok.com'].status, 'risk');
   const x = byTitle['x@dulcy-try.com'];
   assert.equal(x.doing, 'Replacement waiting for your OK in Decisions. The inbox stays at 0/day.');
-  assert.deepEqual(x.links.map((l: any) => l.href), ['decisions/Campaigns'], 'buttons only link to Decisions; no Airtable record links (Alex 2026-11-27)');
+  assert.deepEqual(x.links.map((l: any) => l.href), ['decisions/Money'], 'buttons only link to Decisions; no Airtable record links (Alex 2026-11-27)');
   assert.equal(r.body.replacementsWaiting, 1);
   assert.deepEqual(r.body.engine.runs.map((j: any) => [j.kind, j.message]), [['account.health', '0 placement tests: 0 rested']]);
   assert.equal(r.body.engine.healthLoop.everyMin, 60);
@@ -334,7 +334,7 @@ test('Placement tests: newest per client and domain, worst first, freshness; Dom
   const dc = d.body.clients.find((c: any) => c.key === 'dulcy');
   assert.deepEqual(dc.domains.map((x: any) => [x.name, x.inboxes, x.daysToRenewal]), [['dulcy-ok.com', 2, 10], ['dulcy-try.com', 1, null]]);
   assert.equal(dc.domains[0].status, 'risk');
-  assert.deepEqual(d.body.replacements.map((x: any) => [x.title, x.status, x.score, x.decisionId, x.link.href]), [['x@dulcy-try.com', 'Pending Review', 31, 'recDEC00000000001', 'decisions/Campaigns']], 'completed ones are left out');
+  assert.deepEqual(d.body.replacements.map((x: any) => [x.title, x.status, x.score, x.decisionId, x.link.href]), [['x@dulcy-try.com', 'Pending Review', 31, 'recDEC00000000001', 'decisions/Money']], 'completed ones are left out');
   assert.deepEqual(d.body.purchases.map((x: any) => [x.request, x.status, x.domains, x.mailboxes, x.link?.href]), [['Twenty West: 5 domains', 'Ready for Approval', 5, 10, undefined]]);
   const dt = d.body.clients.find((c: any) => c.key === 'twentywestmedia');
   assert.deepEqual(dt.domains.map((x: any) => x.name), ['listed.com', 'twm-mail.com', 'twm-reach.com']);
