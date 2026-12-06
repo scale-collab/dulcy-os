@@ -147,16 +147,23 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 export function TextArea({ value, onChange, rows = 4, placeholder }: { value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }) {
   return <textarea className={cx(inputCls, 'py-3 leading-6')} rows={rows} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
 }
-export function Choice<K extends string>({ value, options, onChange, label, columns = 2 }: { value: K | ''; options: readonly K[]; onChange: (k: K) => void; label: string; columns?: 1 | 2 | 3 }) {
+export type ChoiceHint = { text: string; examples?: readonly string[] };
+export function Choice<K extends string>({ value, options, onChange, label, columns = 2, hints }: { value: K | ''; options: readonly K[]; onChange: (k: K) => void; label: string; columns?: 1 | 2 | 3; hints?: Partial<Record<string, ChoiceHint>> }) {
   return (
     <fieldset>
       <legend className="text-sm font-medium text-fg-2">{label}</legend>
       <div role="radiogroup" className={cx('mt-1.5 grid gap-2', columns === 1 ? 'grid-cols-1' : columns === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2')}>
         {options.map((o) => (
           <button type="button" key={o} role="radio" aria-checked={value === o} onClick={() => onChange(o)}
-            className={cx('flex min-h-12 items-center gap-2 rounded-xl border px-3 text-left text-[15px] transition', value === o ? 'border-accent bg-accent-soft text-fg font-semibold' : 'border-line-strong bg-surface text-fg-2 hover:bg-hover')}>
+            className={cx('flex min-h-12 gap-2 rounded-xl border px-3', hints?.[o] ? 'items-start [&>span:first-child]:mt-3.5' : 'items-center', 'text-left text-[15px] transition', value === o ? 'border-accent bg-accent-soft text-fg font-semibold' : 'border-line-strong bg-surface text-fg-2 hover:bg-hover')}>
             <span aria-hidden="true" className={cx('grid h-4 w-4 shrink-0 place-items-center rounded-full border', value === o ? 'border-accent bg-accent' : 'border-line-strong')}>{value === o && <span className="h-1.5 w-1.5 rounded-full bg-accent-fg" />}</span>
-            {o}
+            {hints?.[o] ? (
+              <span className="py-2.5">
+                <span className="block">{o}</span>
+                <span className="mt-0.5 block text-sm font-normal text-muted">{hints[o]!.text}</span>
+                {!!hints[o]!.examples?.length && <span className="mt-1.5 block text-xs font-normal text-muted">Common examples: {hints[o]!.examples!.join(' · ')}</span>}
+              </span>
+            ) : o}
           </button>
         ))}
       </div>

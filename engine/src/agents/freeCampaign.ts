@@ -68,14 +68,37 @@ const known = (p: Prospect | null | undefined): p is Prospect => !!p?.email;
 export const prospectLabel = (p: Prospect) => (!known(p) ? 'UNKNOWN prospect' : p.name ? `${p.name} <${p.email}>` : p.email);
 
 /**
+ * The prospect's company from the campaign name: "[ChopShop] US Outdoor…" → "ChopShop";
+ * "[Dulcy Free Campaigns] ChopShop (Billy Allen) - …" → "ChopShop". Empty when none. Pure.
+ */
+export function companyFromCampaign(name: string | null | undefined): string {
+  const m = /^\s*\[([^\]]+)\]\s*(.*)$/.exec(String(name ?? ''));
+  if (!m) return '';
+  if (!/dulcy/i.test(m[1])) return m[1].trim();
+  return (m[2].split(/\s+[-–(]|\s*,/)[0] ?? '').trim();
+}
+
+/** One Close lead whose name is the company (case and punctuation ignored), with its first contact email. Read only. */
+async function prospectInClose(close: NonNullable<ReturnType<typeof createCloseClient>>, company: string): Promise<Prospect | null> {
+  if (!company || !close.searchLeads) return null;
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hits = (await close.searchLeads(company, 5)).filter((l) => norm(l.name) === norm(company) && l.emails.some((e) => !OWN.test(e)));
+  if (hits.length !== 1) return null; // none, or more than one lead with that name: do not guess
+  const email = hits[0].emails.find((e) => !OWN.test(e)) as string;
+  return { name: '', email, company: hits[0].name, source: `Close (lead "${hits[0].name}")` };
+}
+
+/**
  * Where the free campaign's prospect contact lives, in order: one Alex gave on this plan before (his
- * Request changes notes), his notes now, his New campaign brief. A known email is completed from Close
+ * Request changes notes), his notes now, his New campaign brief, then Close: the one lead named like the
+ * campaign's company (Alex 2026-12-06: "Atlas should know"). A known email is completed from Close
  * (the lead's contact name and company) when Close is connected; Close is read only. None = UNKNOWN.
  */
-export async function findProspect(o: { saved?: Prospect | null; notes?: string | null; brief?: string | null; closeApiKey?: string; fetchImpl?: typeof fetch }): Promise<Prospect> {
-  const p = prospectIn(o.notes, 'your notes') ?? (known(o.saved) ? o.saved : null) ?? prospectIn(o.brief, 'your brief');
-  if (!p) return UNKNOWN_PROSPECT;
+export async function findProspect(o: { saved?: Prospect | null; notes?: string | null; brief?: string | null; company?: string | null; closeApiKey?: string; fetchImpl?: typeof fetch }): Promise<Prospect> {
   const close = createCloseClient(o.closeApiKey, o.fetchImpl);
+  let p = prospectIn(o.notes, 'your notes') ?? (known(o.saved) ? o.saved : null) ?? prospectIn(o.brief, 'your brief');
+  if (!p && close && o.company) { try { p = await prospectInClose(close, o.company); } catch { p = null; } }
+  if (!p) return UNKNOWN_PROSPECT;
   if (!close || (p.name && p.company)) return p;
   try {
     const lead = (await close.leadsByEmail(p.email))[0];
@@ -164,7 +187,7 @@ type Ctx = Parameters<Stage>[0];
 /** Draft the prospect email and post its one Decision card; the plan waits on it (prospect_email). */
 export async function draftFreeEmail(ctx: Ctx, at: Pick<AirtableClient, 'get' | 'create'>, r: FreeRow): Promise<{ draft: EmailDraft; decision: string | null }> {
   const notes = String(r.prospect_feedback ?? '').trim();
-  const to = await findProspect({ saved: r.prospect, notes, brief: r.brief, closeApiKey: ctx.cfg.closeApiKey });
+  const to = await findProspect({ saved: r.prospect, notes, brief: r.brief, company: companyFromCampaign(r.plan?.campaign_name), closeApiKey: ctx.cfg.closeApiKey });
   const c = r.campaign_rec ? await at.get(CAMPAIGNS, r.campaign_rec, [...CC.review.flatMap((x): string[] => [x.subject, x.body]), ...Object.values(CC.thread)]) : null;
   const ll = r.lead_list_rec ? await at.get(LEAD_LISTS, r.lead_list_rec, [LL_F.sheetLink, LL_F.leads]) : null;
   const steps = copySteps(CC.review.map((x, i) => ({ subject: val(c?.fields[x.subject]), body: val(c?.fields[x.body]), thread: i > 0 && c?.fields[CC.thread[i + 1]] === true })), r.copy);
