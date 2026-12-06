@@ -5,7 +5,8 @@
 //  - inbox.off_campaigns, one job per EmailBison workspace: reads that workspace's campaigns that are draft, paused or
 //    live, and for each one with an inbox on a cancelled domain runs the campaign.senders steps with the rest of its
 //    inboxes (a live campaign is paused, the inboxes removed, it is checked and resumed; every write has a receipt).
-//  - A campaign whose inboxes are ALL on cancelled domains is left alone (it would have no inbox) and named for a person.
+//  - A campaign whose inboxes are ALL on cancelled domains is left alone (it would have no inbox); named for a person only
+//    if it is sending (queued, launching, active). Paused ones were flagged on every run (Alex 2026-12-06: only live).
 //  - Standing OK from Alex (logged in rules/RULES.md 2026-12-06): no card per removal.
 import type { Stage } from './index.js';
 import { JobContext } from '../context.js';
@@ -16,7 +17,7 @@ import { enqueue, type EnqueueResult } from '../queue.js';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { cancelledDomains, domainOfEmail } from './accountHealth.js';
-import { campaignSendersStage, type ControlTarget } from './campaignControl.js';
+import { campaignSendersStage, LIVE_STATUSES, type ControlTarget } from './campaignControl.js';
 import { logActivity } from '../activity.js';
 
 /** Campaign statuses whose inboxes are cleaned: anything that can still send (not completed / archived). */
@@ -24,7 +25,7 @@ export const CLEAN_STATUSES = ['draft', 'paused', 'queued', 'launching', 'active
 
 export interface OffPlan {
   targets: (ControlTarget & { removing: string[] })[];
-  /** Campaigns whose every inbox is on a cancelled domain: left alone, a person looks. */
+  /** Live campaigns whose every inbox is on a cancelled domain: left alone, a person looks (paused/draft ones: left alone, not named). */
   allCancelled: { campaignId: number; name: string; inboxes: number }[];
 }
 
@@ -39,7 +40,8 @@ export async function offCampaignPlan(bison: Pick<BisonClient, 'listCampaigns' |
     const gone = senders.filter((s) => cancelled.has(domainOfEmail(s.email ?? '')));
     if (!gone.length) continue;
     const keep = senders.filter((s) => !gone.includes(s));
-    if (!keep.length) { plan.allCancelled.push({ campaignId: id, name, inboxes: senders.length }); continue; }
+    // Every inbox cancelled: left as is. Named for Alex only if it is sending; a paused or draft one is not (Alex 2026-12-06).
+    if (!keep.length) { if (LIVE_STATUSES.includes(status)) plan.allCancelled.push({ campaignId: id, name, inboxes: senders.length }); continue; }
     plan.targets.push({ campaignId: id, name, senderEmailIds: keep.map((s) => s.id), removing: gone.map((s) => s.email ?? s.id) });
   }
   return plan;

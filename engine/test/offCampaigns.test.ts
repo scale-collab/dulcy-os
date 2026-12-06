@@ -14,13 +14,14 @@ test('offCampaignPlan: keeps live inboxes, drops cancelled-domain ones; skips co
     { id: 1, name: 'Live', status: 'active', senders: ['a@gone.info', 'b@live.com', 'c@GONE.info'] },
     { id: 2, name: 'Clean', status: 'queued', senders: ['d@live.com'] },
     { id: 3, name: 'Done', status: 'completed', senders: ['e@gone.info', 'f@live.com'] },
-    { id: 4, name: 'Only cancelled', status: 'paused', senders: ['g@gone.info'] },
+    { id: 4, name: 'Only cancelled', status: 'launching', senders: ['g@gone.info'] },
+    { id: 5, name: 'Paused, only cancelled', status: 'paused', senders: ['h@gone.info'] },
   ]);
   const p = await offCampaignPlan(b, new Set(['gone.info']));
   assert.equal(p.targets.length, 1);
   assert.deepEqual(p.targets[0].senderEmailIds, ['101']);
   assert.deepEqual(p.targets[0].removing, ['a@gone.info', 'c@GONE.info']);
-  assert.deepEqual(p.allCancelled, [{ campaignId: 4, name: 'Only cancelled', inboxes: 1 }]);
+  assert.deepEqual(p.allCancelled, [{ campaignId: 4, name: 'Only cancelled', inboxes: 1 }], 'a paused campaign with only cancelled inboxes is not named');
   assert.ok(!CLEAN_STATUSES.includes('completed'));
   assert.deepEqual(await offCampaignPlan(b, new Set()), { targets: [], allCancelled: [] }, 'no cancelled domains: nothing read');
 });
