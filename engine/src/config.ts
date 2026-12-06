@@ -256,7 +256,7 @@ export interface Config {
   /**
    * HQ Content (round 5): the n8n webhooks the Content Center's buttons call. Each is a full URL from
    * CONTENT_HOOK_<NAME> (SCRIPT, THUMBNAIL, THUMBNAIL_REVISE, YOUTUBE, DISTRIBUTION, SCHEDULE,
-   * NEWSLETTER, FRAMER). The paths are secret (the webhooks have no auth), so they are never in the repo.
+   * NEWSLETTER, FRAMER, CLIP_REVIEW, STORY). The paths are secret (the webhooks have no auth), so they are never in the repo.
    * A missing one is read once from n8n (N8N_API_KEY) and joined to CONTENT_WEBHOOK_BASE.
    */
   contentHooks: Record<string, string>;
@@ -755,7 +755,7 @@ export function loadConfig(env = process.env): Config {
     n8nApiKey: env.N8N_API_KEY || '',
     n8nBaseUrl: env.N8N_BASE_URL || 'http://localhost:5678',
     agentFire: fireTargets(env),
-    contentHooks: Object.fromEntries(['SCRIPT', 'THUMBNAIL', 'THUMBNAIL_REVISE', 'YOUTUBE', 'DISTRIBUTION', 'SCHEDULE', 'NEWSLETTER', 'FRAMER', 'CLIP_REVIEW']
+    contentHooks: Object.fromEntries(['SCRIPT', 'THUMBNAIL', 'THUMBNAIL_REVISE', 'YOUTUBE', 'DISTRIBUTION', 'SCHEDULE', 'NEWSLETTER', 'FRAMER', 'CLIP_REVIEW', 'STORY']
       .map((k) => [k, (env[`CONTENT_HOOK_${k}`] || '').trim()]).filter(([, v]) => /^https:\/\/[^\s]+$/.test(v))),
     contentWebhookBase: (env.CONTENT_WEBHOOK_BASE || 'https://n8n.dulcy.io').trim().replace(/\/+$/, ''),
     typefullyApiKey: (env.TYPEFULLY_API_KEY || '').trim(),

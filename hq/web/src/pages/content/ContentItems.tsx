@@ -20,6 +20,7 @@ import type { ReactNode } from 'react';
 import { BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, Pill } from '../../ui';
 import { CHANNEL_OPTIONS, DecideButtons, GammaBlock, Head, IdeaWhy, Select, StatusLine, WHERE, copyText, dateOnly, day, readChannel, saveChannel, shortLabel, type ChannelKey } from './shared';
 import { Distribution, RunButton, YouTubeCopy } from './ContentActions';
+import { Stories } from './ContentStories';
 import { AddIdea, ChannelPicker, DatesEdit, DeleteItem, YouTubeEdit } from './ContentCenterParts';
 import { FinalReview, GammaBox } from './ContentReview';
 
@@ -304,6 +305,9 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
         {detailError && <ErrorBox error={detailError} retry={loadDetail} />}
         {showDistribution && <Distribution id={r.id} d={detail} reload={loadDetail} />}
       </div>
+
+      {/* 4c. Instagram story sequences (2026-12-06): main channel only, 3 per video */}
+      {r.key !== 'raw' && <Stories id={r.id} />}
 
       {/* 5. Schedule */}
       <section>
