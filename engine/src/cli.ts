@@ -446,6 +446,9 @@ async function main() {
         id: j.job.id, kind: j.job.kind, record: j.job.record_id, status: j.job.status, progress: j.job.progress, error: j.job.error,
         result: Object.fromEntries(keep.filter((k) => k in res).map((k) => [k, res[k]])),
         steps: j.steps.map((s: { step_key: string; status: string }) => `${s.step_key}: ${s.status}`),
+        // What the job said while it ran (2026-12-06: job 18430 kept 2 of 6 ideas and the reasons were only in the events table).
+        log: (await db.query(`SELECT level, message, data FROM events WHERE job_id=$1 ORDER BY id LIMIT 60`, [j.job.id])).rows
+          .map((e: { level: string; message: string; data: Record<string, unknown> | null }) => `${e.level === 'info' ? '' : `${e.level}: `}${e.message}${e.data && Object.keys(e.data).length ? ` ${JSON.stringify(e.data).slice(0, 200)}` : ''}`),
       }, null, 2));
     } else if (cmd === 'mv-file-peek') {
       // Free and read-only: shows what MillionVerifier's download of one file looks like (e.g. after a stall stop).
