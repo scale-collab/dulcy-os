@@ -383,7 +383,17 @@ test('Sienna ideas get enough output room for a big run (2026-12-05: 24 ideas ra
   assert.equal(ideasMaxTokens(24), 48000, 'room for the spares on a big run');
   const { ideasAskCount } = await import('../src/agents/sienna.js');
   assert.equal(ideasAskCount(6), 12, '2026-12-06: 6 wanted, 6 spares (job 18430 kept 2 of 10)');
-  assert.equal(ideasAskCount(2), 6);
+  assert.equal(ideasAskCount(2), 4, 'per channel: main 2 wanted → 4 asked');
+  assert.equal(ideasAskCount(4), 8, 'per channel: Raw 4 wanted → 8 asked');
+  const { levelTargets, pickIdeas } = await import('../src/agents/sienna.js');
+  assert.deepEqual(levelTargets(6), { Beginner: 3, Intermediate: 2, Expert: 1 });
+  assert.deepEqual(levelTargets(4), { Beginner: 2, Intermediate: 1, Expert: 1 });
+  assert.deepEqual(levelTargets(2), { Beginner: 1, Intermediate: 1, Expert: 0 });
+  // Job 18471: all Beginner. With spares of other levels, the mix wins; without, the best fill the rest.
+  const c = (t: string, level: string) => ({ title: t, level });
+  assert.deepEqual(pickIdeas([c('a', 'Beginner'), c('b', 'Beginner'), c('d', 'Beginner'), c('e', 'Intermediate'), c('f', 'Expert')], 4).map((x) => x.title), ['a', 'b', 'e', 'f']);
+  assert.deepEqual(pickIdeas([c('a', 'Beginner'), c('b', 'Beginner'), c('d', 'Beginner')], 2).map((x) => x.title), ['a', 'b']);
+  assert.deepEqual(pickIdeas([c('a', 'Beginner'), c('b', 'Beginner'), c('d', 'Beginner'), c('e', 'Beginner')], 4).map((x) => x.title), ['a', 'b', 'd', 'e']);
   assert.equal(ideasAskCount(24), 30);
 });
 

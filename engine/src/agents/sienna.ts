@@ -141,9 +141,22 @@ function knowledge(dir: string): string {
 /** Output room for the ideas answer (Alex 2026-12-05: "she's thinking a little too much ... this is not making a
  *  campaign"). The ideas call now runs at medium effort on simpler inputs, so 32k is plenty; over 20k it streams. */
 export function ideasMaxTokens(want = 0): number { return want > 8 ? 48000 : 32000; }
-/** How many ideas to ask for: the ones wanted plus as many spares, up to 6 (2026-12-06: job 18430 asked 10 for 6;
- *  5 were repeats and 3 weak, so only 2 were left). Pure. */
-export const ideasAskCount = (want: number) => want + Math.min(Math.max(want, 4), 6);
+/** How many ideas to ask for one channel: the ones wanted plus as many spares (at least 2, at most 6). Per channel,
+ *  so a full channel's spares can't leave the other short (2026-12-06: jobs 18430 and 18471 kept 2 and 4 of 6). Pure. */
+export const ideasAskCount = (want: number) => want + Math.min(Math.max(want, 2), 6);
+/** Alex's level mix 3 Beginner : 2 Intermediate : 1 Expert (2026-12-05), as counts for n ideas. Pure. */
+export function levelTargets(n: number): Record<'Beginner' | 'Intermediate' | 'Expert', number> {
+  const b = Math.round(n / 2), i = Math.round(n / 3);
+  return { Beginner: b, Intermediate: i, Expert: Math.max(0, n - b - i) };
+}
+/** The n ideas to keep for one channel, best first, keeping the level mix when the spares allow it; then the best
+ *  of the rest, so a run is never short only because of levels (job 18471: 4 ideas, all Beginner). Pure. */
+export function pickIdeas<T extends { level: string }>(cands: T[], n: number): T[] {
+  const target: Record<string, number> = levelTargets(n); const have: Record<string, number> = {}; const out: T[] = [];
+  for (const c of cands) if (out.length < n && (have[c.level] ?? 0) < (target[c.level] ?? 0)) { out.push(c); have[c.level] = (have[c.level] ?? 0) + 1; }
+  for (const c of cands) if (out.length < n && !out.includes(c)) out.push(c);
+  return cands.filter((c) => out.includes(c));
+}
 
 export function scaledQuota(quota: Record<string, number>, count: number): Record<string, number> {
   const total = Object.values(quota).reduce((a, b) => a + b, 0);
@@ -214,7 +227,7 @@ ${titles.slice(0, 40).map((t) => `- ${t}`).join('\n')}`;
 }
 
 export function ideasAsk(quota: Record<string, number>): string {
-  return `Return ${ideasAskCount(Object.values(quota).reduce((a, b) => a + b, 0))} ideas, best first, at least: ${Object.entries(quota).map(([c, n]) => `${n} for "${c}"`).join(', ')}.
+  return `Return ${Object.values(quota).reduce((a, n) => a + ideasAskCount(n), 0)} ideas, best first: ${Object.entries(quota).map(([c, n]) => `${ideasAskCount(n)} for "${c}"`).join(', ')}.
 What Alex wants (2026-12-05): videos his real audience finds valuable. After watching, the viewer learned something new or can do something right away. The kind he posts: "I Tested Hyper-Targeted vs Broad Cold Email. Here's What Won", "Best Cold Email Offers for Influencer Agencies" (never one exact client script).
 Sources, in this order:
 1. Alex's own past uploads (both channels). He approved and posted these: make more videos like them, same kinds of topics and the same plain title style. Lean toward topics like his BEST videos and away from his WEAKEST. Never repeat one.
@@ -326,6 +339,8 @@ export const siennaIdeasStage: Stage = async (ctx) => {
     } catch (e) { await ctx.log('Repeat check not run', { err: String((e as Error).message) }, 'warn'); }
   }
   const madeTitles: string[] = [];
+  type Cand = Omit<(typeof ideas.ideas)[number], 'evidence'> & { evidence: { url: string; signal: string }[]; ch: string; onlyDulcy: boolean };
+  const byChannel: Record<string, Cand[]> = {};
   for (const [n, raw] of ideas.ideas.entries()) {
     if (repeats.has(n) || [...titles, ...madeTitles].some((t) => sameTopic(t, raw.title))) { await ctx.log('Idea dropped: repeats an earlier idea', { title: raw.title }); continue; }
     if (weak.has(n)) { await ctx.log('Idea dropped: weak (small or stretched source, generic tip, off-topic)', { title: raw.title }); continue; }
@@ -335,11 +350,24 @@ export const siennaIdeasStage: Stage = async (ctx) => {
     // At most half rest only on Dulcy's own data (2026-12-04: a run of only prospect replies was too narrow).
     const onlyDulcy = i.evidence.every((e) => e.url.startsWith('dulcy:'));
     if (onlyDulcy && dulcyOnly >= Math.ceil(want / 2)) { await ctx.log('Idea dropped: already half the ideas from Dulcy data only', { title: i.title }); continue; }
-    // Reply and objection topics go on the main (cold email) channel (RULES 2026-12-04).
-    const ch = isReplyTopic(i.title) && quota['Alex Woung'] !== undefined ? 'Alex Woung' : quota[i.channel] !== undefined ? i.channel : channels[0].name;
-    if ((taken[ch] ?? 0) >= (quota[ch] ?? want) || made.length >= want) continue;
+    if (onlyDulcy) dulcyOnly++;
     const key = `sienna:${friday}:${slug(i.title)}`;
     if (existingKeys.has(key) || titles.some((t) => slug(t) === slug(i.title))) continue;
+    // Reply and objection topics go on the main (cold email) channel (RULES 2026-12-04).
+    const ch = isReplyTopic(i.title) && quota['Alex Woung'] !== undefined ? 'Alex Woung' : quota[i.channel] !== undefined ? i.channel : channels[0].name;
+    (byChannel[ch] ??= []).push({ ...i, ch, onlyDulcy });
+    madeTitles.push(i.title);
+  }
+  // Each channel keeps its own count, best first, in the 3:2:1 level mix when the spares allow it.
+  const keep: Cand[] = [];
+  for (const [ch, n] of Object.entries(quota)) {
+    const all = byChannel[ch] ?? []; const picked = pickIdeas(all, n);
+    for (const x of all) if (!picked.includes(x)) await ctx.log('Idea not kept: spare (channel full)', { title: x.title, channel: ch, level: x.level });
+    if (picked.length < n) await ctx.log('Channel short of ideas', { channel: ch, wanted: n, kept: picked.length }, 'warn');
+    keep.push(...picked);
+  }
+  for (const i of keep) {
+    const ch = i.ch; const key = `sienna:${friday}:${slug(i.title)}`;
     await ctx.step(`idea:${key}`, async () => at.create(CONTENT, {
       [CF.title]: i.title, [CF.status]: 'Review', [CF.ideaDecision]: 'Needs Review', [CF.source]: 'Generated Idea', [CF.channel]: ch, [CF.platform]: ['YouTube'], ...(ch === 'Alex Woung' ? { [CF.style]: 'Long Form' } : {}), [CF.type]: i.type,
       [CF.date]: friday, [CF.ideaScore]: Math.max(0, Math.min(100, Math.round(i.score))), [CF.ideaUrl]: i.evidence.find((e) => /^https?:/.test(e.url))?.url ?? '', [CF.ideaCommunity]: i.source ? `Sienna: ${i.source}` : 'Sienna web research', [CF.ideaKey]: key,
@@ -347,8 +375,6 @@ export const siennaIdeasStage: Stage = async (ctx) => {
       [CF.ideaReason]: ideaReasonText(i.why_now, i.examples.map(stripGreetingNames), i.evidence),
     }));
     taken[ch] = (taken[ch] ?? 0) + 1;
-    if (onlyDulcy) dulcyOnly++;
-    madeTitles.push(i.title);
     made.push(`${ch === 'Alex Woung Raw' ? '[Raw] ' : ''}[${i.level}] ${i.title} (${Math.round(i.score)})`);
   }
   const ideasText = `*Sienna: ${made.length} video ideas for Friday ${friday}* (in the Content Center, Status "Review")\n${made.map((m, n) => `${n + 1}. ${m}`).join('\n')}\nApprove the ones you want in the Content Center with a recording date. Thursday I'll write the scripts for those.`;
