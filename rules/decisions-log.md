@@ -529,3 +529,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06 — Alex: always explain this simply (short steps, yes/no, what to do now, no code words). Logged in RULES.md.
 - 2026-12-06 — Two open copy cards for one campaign (Hair): a new copy card now closes the older unanswered one ("Replaced by copy round N. Nothing sent."), and the terminal `campaign-copy` refuses while Scribe is still writing (HQ already did). Hair's 3:00 PM card closed by hand the same way.
 - 2026-12-06 — Cheap Inboxes auto-renew is OFF on all 1,015 domains (checked every domain: 0 on). Approved by Alex; only the auto-renew setting was changed.
+- 2026-12-06 — Copy builder: a plain "Best," / "Cheers," / "Regards," sign-off counts as a signature, so no second signature is added (ChopShop copy is signed "Best, {SENDER_FULL_NAME}, ChopShop").

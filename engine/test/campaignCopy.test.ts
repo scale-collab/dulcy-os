@@ -43,6 +43,13 @@ test('output copy: signature and P.S. added once; a custom P.S. is kept; generic
   // No P.S. in the copy: the default one is added. An existing sign-off is not doubled.
   const plain = outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': 'Body.\n\nBest regards,\nAlex' }), 'direct', info);
   assert.equal(plain[0].body, `Body.\n\nBest regards,\nAlex\n\n${PS}`);
+  // 2026-12-06 (ChopShop): a plain "Best," / "Cheers," sign-off is a signature too: no second one is added; our own P.S. stays last.
+  const best = outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': 'Body.\n\nBest,\n{SENDER_FULL_NAME}\nChopShop\n\nP.S. We made 82 videos.' }), 'direct', info);
+  assert.equal(best[0].body, 'Body.\n\nBest,\n{SENDER_FULL_NAME}\nChopShop\n\nP.S. We made 82 videos.');
+  const cheers = outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': 'Body.\n\nCheers,\nAlex' }), 'direct', info);
+  assert.equal(cheers[0].body, `Body.\n\nCheers,\nAlex\n\n${PS}`);
+  // A sentence that only starts with "Best" is not a sign-off.
+  assert.match(outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': 'Body.\n\nBest part is it is free.' }), 'direct', info)[0].body, /\{SENDER_FULL_NAME\}/);
   // "(internal)" is dropped from the client name when there is no brand name.
   const internal = outputCopy(readSequence({ 'Campaign Subject 1 Version 1': 's', 'Campaign Body 1 Version 1': 'Body.' }), 'direct', { clientName: 'Dulcy (internal)' });
   assert.match(internal[0].body, /\{SENDER_FULL_NAME\}\nDulcy\n\n/);

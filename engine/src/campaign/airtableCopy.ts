@@ -71,7 +71,7 @@ const removeGenericGreeting = (value: string) => value
 
 const footerDetectionText = (body: string) => String(body ?? '').replace(/<br\s*\/?\s*>/gi, '\n').replace(/<\/p>\s*<p[^>]*>/gi, '\n').replace(/<[^>]+>/g, '');
 const hasSignature = (body: string) =>
-  /(?:^|\n)\s*--\s*(?:\n|$)|(?:^|\n)\s*(?:best|kind|warm) regards|(?:^|\n)\s*(?:sincerely|yours truly|best wishes|warm wishes|thank you|thanks)\s*,?\s*(?:\n|$)/i.test(footerDetectionText(body));
+  /(?:^|\n)\s*--\s*(?:\n|$)|(?:^|\n)\s*(?:best|kind|warm) regards|(?:^|\n)\s*(?:sincerely|yours truly|best wishes|warm wishes|thank you|thanks|best|cheers|regards)\s*,?\s*(?:\n|$)/i.test(footerDetectionText(body));
 function splitTrailingPostscript(body: string): { bodyWithoutPostscript: string; customPostscript: string } {
   const raw = String(body ?? '');
   const match = raw.match(/(?:^|((?:\r?\n){2,}|(?:<br\s*\/?\s*>\s*){2,}))([ \t]*\{?p\s*\.\s*s\s*\.?\s*(?::|-)?\s*(?:(?!(?:\r?\n){2,}|(?:<br\s*\/?\s*>\s*){2,})[\s\S])*)$/i);
