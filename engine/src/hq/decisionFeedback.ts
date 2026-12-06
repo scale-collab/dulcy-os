@@ -162,6 +162,21 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     return { status: 200, routed: 'settings', note: c.note, closed: true, locked: false, feedback: s.feedback };
   }
 
+  // The one "Replace N domains?" card (Alex 2026-12-06: "what if I want to replace 25"): a number narrows it to the N
+  // worst at once (the same card updates, stays open; nothing is bought until ✅).
+  if (card.action === 'Approve Purchase' && d.owner) {
+    const rb = await import('../stages/replaceBatch.js');
+    const k = rb.countFromNotes(text);
+    if (k > 0 && rb.batchInput((r.fields as any)[DF.actionInput])) {
+      const { createAirtableClient } = await import('../providers/airtable.js');
+      const at = createAirtableClient({ apiKey: d.cfg.airtableApiKey, baseId: d.cfg.airtableBaseId, baseUrl: d.cfg.airtableBaseUrl });
+      const x = await rb.syncReplaceCard(at, d.db, { count: k });
+      const note = x.domains ? `The card now covers the ${x.take} worst of ${x.domains} domains. ✅ to replace those; the rest come back on a new card.` : 'Nothing is waiting to be replaced any more.';
+      const s = await save(d.db, id, card.agent || 'Ledger', text, by, 'task', note);
+      return { status: 200, routed: 'task', note, closed: !x.domains, locked: false, feedback: s.feedback };
+    }
+  }
+
   // Atlas's Onboard <client> card (2026-11-29): "Domains: 40" sets the package; Atlas re-quotes (free) and the SAME card
   // updates (it stays open). Any other note goes to Atlas's list like every other card (below).
   if (card.action === 'Approve Onboarding Purchase' && d.owner) {

@@ -252,27 +252,17 @@ export const accountHealthStage: Stage = async (ctx) => {
         const spec = `Replace with 1 new .com domain ($9.99) + 2 Google accounts (Cheap Inboxes). Every domain keeps 2 accounts.`;
         const key = `${acct.id}:${v(tf[PT.testId]) || t.id}:replace`;
         const exists = (await at.list(QUEUE, `{Automation Key}='${key}'`, [SQ.key], 1)).length > 0;
-        let decisionId = '';
+        // One queue record per inbox (the n8n purchase flow reads it); ONE card for all of them (syncReplaceCard below,
+        // Alex 2026-12-06: no more one card per inbox).
         if (!exists) {
-          const qId = await at.create(QUEUE, {
+          await at.create(QUEUE, {
             [SQ.name]: `Replace Domain — ${email}`, [SQ.account]: [acct.id], ...(domainId ? { [SQ.domain]: [domainId] } : {}), ...(clients.length ? { [SQ.client]: clients } : {}),
             [SQ.action]: 'Replace Domain', [SQ.reason]: `${reason}\n${spec}`, [SQ.score]: score, [SQ.failed]: n(af[EA.failedTests]) + 1, [SQ.status]: 'Pending Review',
             [SQ.approve]: false, [SQ.key]: key, [SQ.createdAt]: new Date().toISOString(),
           });
-          decisionId = await at.create(DECISIONS, {
-            [DF.title]: `Replace ${dom}? (${email} failed its retest at ${score}%)`, [DF.agent]: 'Atlas', [DF.status]: 'New',
-            [DF.issue]: reason, [DF.checked]: `${blText}\nThe account stays at 0/day meanwhile.`, [DF.fix]: spec,
-            [DF.details]: `Spam Remediation Queue record ${qId}. ✅ ticks Approve Purchase there; the card is charged only in Buy Domains & Inboxes.`,
-            [DF.action]: 'Approve Purchase', [DF.actionInput]: JSON.stringify({ queueRecordId: qId }),
-          });
         }
         await at.update(ACCOUNTS, acct.id, { [EA.stage]: 'Replace Domain', [EA.status]: 'Spam', [EA.lastScore]: score, [EA.failedTests]: n(af[EA.failedTests]) + 1, [EA.lastAction]: new Date().toISOString() });
         await logActivity(cfg, { event: `Replacement waiting for approval: ${dom}`, type: 'Waiting for approval', agent: 'Atlas', details: `${reason}\n${spec}`, emailAccountRecordIds: [acct.id], clientRecordIds: clients, campaignRecordIds: camps, jobId: ctx.job.id });
-        await trackTask(ctx.db, {
-          agent: 'Atlas', key: restTaskKey(acct.id), title: `Replace ${dom}? (${email} failed its retest)`, status: 'waiting_alex',
-          note: `Failed the retest at ${score}%: replace ${dom} (1 .com + 2 Google accounts)? Waiting for your OK`, link: 'decisions/Campaigns',
-          job: null, waitingUntil: null, ...(decisionId ? { decision: decisionId } : {}),
-        });
         await mark('Replace Domain'); out.replace.push(`${email} (${score}%)`);
       } else {
         if (action === 'hold') out.held++; else out.ok++;
@@ -285,6 +275,8 @@ export const accountHealthStage: Stage = async (ctx) => {
     }
   }
 
+  // The one "Replace N domains?" card in Money (Ledger), replacing one card per inbox (Alex 2026-12-06).
+  if (!ctx.dryRun && out.replace.length) await (await import('./replaceBatch.js')).syncReplaceCard(at, ctx.db).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'replace card not refreshed', err: String((e as Error).message ?? e).slice(0, 200) })));
   // The one "N inboxes resting · next test <day>" task, refreshed once per run (Alex 2026-11-30).
   if (!ctx.dryRun) await syncRestSummary(ctx.db, at).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'rest task not refreshed', err: String((e as Error).message ?? e).slice(0, 200) })));
   if (!ctx.dryRun && (out.rested.length || out.recovered.length || out.replace.length || out.failed.length)) {
@@ -293,7 +285,7 @@ export const accountHealthStage: Stage = async (ctx) => {
       `Account health (Atlas), ${tests.length} placement test${tests.length === 1 ? '' : 's'} read:`,
       out.rested.length ? `:zzz: Rested 7 days (under ${PASS_SCORE}%), daily limit 0:\n${list(out.rested)}` : '',
       out.recovered.length ? `:white_check_mark: Recovered, limit restored:\n${list(out.recovered)}` : '',
-      out.replace.length ? `:shopping_trolley: Failed the retest, replacement waiting for your ✅ (Decisions):\n${list(out.replace)}` : '',
+      out.replace.length ? `:shopping_trolley: Failed the retest, replacement waiting for your ✅ (one card in Decisions → Money):\n${list(out.replace)}` : '',
       ...failureLines(out.failed),
     ].filter(Boolean);
     const nFailed = out.failed.length;
@@ -313,6 +305,8 @@ export const accountHealthStage: Stage = async (ctx) => {
 /** On ✅ of a replacement decision: tick Approve Purchase on the queue record (n8n prepares the purchase request; the card charge still needs approval there). */
 export const approvePurchaseStage: Stage = async (ctx) => {
   const cfg = ctx.cfg;
+  // The one "Replace N domains?" card (Alex 2026-12-06): the first `count` queue records, one per domain, worst first.
+  if (Array.isArray(ctx.job.input.queueRecordIds)) return approveBatch(ctx);
   const id = String(ctx.job.input.queueRecordId ?? '');
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) throw new PermanentError('input.queueRecordId is required');
   if (ctx.dryRun) return { message: `Dry run: would tick Approve Purchase on ${id}` };
@@ -323,3 +317,25 @@ export const approvePurchaseStage: Stage = async (ctx) => {
   for (const acc of links(q?.fields[SQ.account])) await trackClose(ctx.db, restTaskKey(acc), 'Replacement approved: the purchase request is prepared next');
   return { message: 'Approve Purchase ticked: the purchase request is prepared next (the card is charged only after the final approval in Buy Domains & Inboxes).' };
 };
+
+/** ✅ on the one card: tick Approve Purchase on the `count` worst (still waiting), then the card for the rest. */
+async function approveBatch(ctx: JobContext) {
+  const cfg = ctx.cfg;
+  const ids = (ctx.job.input.queueRecordIds as unknown[]).map(String).filter((x) => /^rec[A-Za-z0-9]{14}$/.test(x));
+  const count = Math.max(0, Math.min(Number(ctx.job.input.count) || ids.length, ids.length));
+  if (!ids.length || !count) throw new PermanentError('input.queueRecordIds is empty');
+  if (ctx.dryRun) return { message: `Dry run: would tick Approve Purchase on ${count} of ${ids.length} replacements` };
+  const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  let ticked = 0; const skipped: string[] = [];
+  for (const id of ids.slice(0, count)) {
+    const q = await at.get(QUEUE, id, [SQ.account, SQ.client, SQ.name, SQ.status, SQ.approve]);
+    if (!q || q.fields[SQ.approve] || v(q.fields[SQ.status]) !== 'Pending Review') { skipped.push(id); continue; }
+    await at.update(QUEUE, id, { [SQ.approve]: true, [SQ.status]: 'Approved' });
+    for (const acc of links(q.fields[SQ.account])) await trackClose(ctx.db, restTaskKey(acc), 'Replacement approved: the purchase request is prepared next');
+    ticked++;
+  }
+  await logActivity(cfg, { event: `Replacements approved: ${ticked} domain${ticked === 1 ? '' : 's'}`, type: 'Approved', agent: 'Alex', details: `${ticked} of ${ids.length} waiting, worst first.${skipped.length ? ` ${skipped.length} had moved on already.` : ''}`, jobId: ctx.job.id });
+  // The ones not covered come back on a new card at once.
+  const left = await (await import('./replaceBatch.js')).syncReplaceCard(at, ctx.db).catch(() => null);
+  return { message: `Approve Purchase ticked on ${ticked} domain${ticked === 1 ? '' : 's'} (the card is charged only after the final approval in Buy Domains & Inboxes).${left?.domains ? ` ${left.domains} more wait on a new card.` : ''}` };
+}
