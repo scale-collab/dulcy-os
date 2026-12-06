@@ -752,3 +752,7 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
   - Why: Alex removed it from Vocational on 12/6 and expected it gone everywhere: "why would it still say it if i said to remove that". Scribe had treated the note as one campaign's change.
 - **2026-12-06 — Our own P.S. replaces the default (Alex).** The builder adds "P.S. or tell me to pound sand…" only when the copy has no P.S. of its own; a P.S. written in the copy is kept and the default is not added. Same for the signature: a signature written in the copy ("--" line, "Best,", etc.) replaces the default one. Use this to sign a prospect campaign under the prospect's brand (ChopShop: "{SENDER_FULL_NAME}, ChopShop", sent from our inboxes with Alex as their BDR).
   - Why: Claude told Alex a written P.S. would clash with the default; the builder (engine/src/campaign/airtableCopy.ts outputCopy) already keeps a custom P.S.
+
+## 2026-12-06 — Explain everything this simply (Alex)
+- Rule: explain in plain words, like the two-card answer: what happened in 2-4 short numbered steps, then a yes/no, then what to do now. No code words (states, fields, queries), no long blocks.
+- Why: Alex said "in the future always explain things this simply so its easier to understand" after the plain retelling of the two Hair cards.
