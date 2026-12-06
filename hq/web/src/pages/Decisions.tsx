@@ -377,6 +377,8 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
               <ul className="mt-1 list-disc space-y-0.5 pl-5">{d.revisedFrom.changes.split('\n').filter(Boolean).map((l, i) => <li key={i}>{l}</li>)}</ul></span>}</span></div>}
           <h2 className="text-xl font-semibold leading-snug tracking-tight text-fg sm:text-2xl">{d.title}</h2>
           {d.autoHold && <div className="mt-2 flex items-start gap-2 rounded-xl border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-fg-2" data-testid="auto-hold"><Icon name="alert" size={15} className="mt-0.5 shrink-0 text-warn" /><span className="min-w-0 break-words">{d.autoHold}</span></div>}
+          {/* Request changes in progress: right under the title, above the issue (Alex 2026-12-06). */}
+          {d.revision && <RevisionLock r={d.revision} />}
 
           {d.isReply ? (
             <>
@@ -450,7 +452,6 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
 
           {d.agreed && <AgreedLine d={d} />}
           {!!d.feedback?.length && <FeedbackList items={d.feedback} agent={d.agent || 'Ada'} />}
-          {d.revision && <RevisionLock r={d.revision} />}
 
           {canChange && (
             <div className="mt-5">
