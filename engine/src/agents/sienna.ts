@@ -59,7 +59,7 @@ export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').r
 
 export const Ideas = z.object({
   ideas: z.array(z.object({
-    title: z.string().describe('YouTube title in Alex\'s plain style: specific, no clickbait, no emojis'),
+    title: z.string().describe('YouTube title people click, written like the top videos in this space (under 70 characters, no emojis, no invented results)'),
     angle: z.string().describe('The one point of view Alex takes, from his own experience running his agency'),
     hook: z.string().describe('First 10 seconds, spoken'),
     why_now: z.string().describe('Why people want this now, from the research'),
@@ -69,7 +69,7 @@ export const Ideas = z.object({
     level: z.enum(['Beginner', 'Intermediate', 'Expert']).default('Intermediate').describe('Who it teaches, on the learning funnel: Beginner (new to cold email / just starting an agency), Intermediate (running campaigns or clients, fixing results), Expert (scaling, systems, advanced tactics)'),
     type: z.enum(['Education', 'Value', 'Credibility']),
     score: z.number().int().describe('0-100: demand strength × fit with Dulcy × how well Alex can speak to it'),
-    channel: z.enum(['Alex Woung', 'Alex Woung Raw']).default('Alex Woung').describe('Alex Woung = main channel, everything about cold email. Alex Woung Raw = agency-owner and founder topics (niches, offers, upsells, sales calls, clients, systems, workdays, mindset); may touch cold email but is not about it'),
+    channel: z.enum(['Alex Woung', 'Alex Woung Raw']).default('Alex Woung').describe('Alex Woung = main channel: cold email and outbound, plus the AI system and agency operations behind Dulcy. Alex Woung Raw = looser business and founder content anyone can discover (agency growth, offers, pricing, clients, mindset, workdays); not cold-email-centric'),
     source: z.string().default('').describe('Where the demand came from: Reddit, Agency Ignition, social comments, client/prospect questions, new update, forum, YouTube, LinkedIn, X'),
   })),
 });
@@ -91,7 +91,8 @@ export const WEAK_IDEA_RULES = `A new idea is WEAK when any of these is true:
 - it rests on one small creator video (under 1,000 views) or on a video about a different topic stretched to fit (Alex's own videos, marked "Alex's own video", are a strong source at any view count: his channels are small);
 - it is a copy of a creator's video (their title or exact angle) or a reaction to one, instead of Alex's own lesson;
 - it is a generic AI housekeeping tip (saving prompts, anonymizing data, picking a model) instead of using AI to win clients or run outreach;
-- it is about hiring, equity, funding or managing staff when nobody in the sources is asking about it.`;
+- it is about hiring, equity, funding or managing staff when nobody in the sources is asking about it;
+- it is too narrow: one small tip or one setting (like "turn off open tracking") instead of a whole video a broad audience would click (Alex 2026-12-06).`;
 export const Script = z.object({
   title_options: z.array(z.string()).describe('3 title options'),
   hook_options: z.array(z.string()).describe('3 spoken opening lines (first 3-10 seconds)'),
@@ -236,17 +237,19 @@ ${titles.slice(0, 40).map((t) => `- ${t}`).join('\n')}`;
 
 export function ideasAsk(quota: Record<string, number>): string {
   return `Return ${Object.values(quota).reduce((a, n) => a + ideasAskCount(n), 0)} ideas, best first: ${Object.entries(quota).map(([c, n]) => `${ideasAskCount(n)} for "${c}"`).join(', ')}.
-What Alex wants (2026-12-05): videos his real audience finds valuable. After watching, the viewer learned something new or can do something right away. The kind he posts: "I Tested Hyper-Targeted vs Broad Cold Email. Here's What Won", "Best Cold Email Offers for Influencer Agencies" (never one exact client script).
-Sources, in this order:
-1. Alex's own past uploads (both channels). He approved and posted these: make more videos like them, same kinds of topics and the same plain title style. Lean toward topics like his BEST videos and away from his WEAKEST. Never repeat one.
-2. The creators he models (Nick Abraham, Mitchell Keller and the others listed): take the idea behind what works for them and make it Alex's own lesson. Inspired by, never copied: not their title, not their exact angle.
-3. Questions people ask in public (Reddit, forums, comments, Agency Ignition): turn a real question into a video that answers it.
-4. Dulcy's own prospect questions: secondary, only when one fits.
+How to find ideas (Alex 2026-12-06: keep it high level, "what is currently on the social media space, then our own ideas of that concept with the resources we find"). Three steps:
+1. What's hot right now: the concepts pulling the most views in this space this month (the creators' most viewed videos and the top threads given). A concept is the big idea behind a video (AI builds my lead gen, speedrun from zero, offers signing clients right now, how I'd scale an agency, ranked worst to best, I tested X vs Y), not its exact title.
+2. Our own version: the same concept made with what Alex really has: his AI system that runs Dulcy (HQ, agents, the lead engine), Dulcy's real campaigns and replies, his "Building Dulcy back to $30K/month" story, his own tests. Inspired by, never copied: not their title.
+3. A title people click: written like the top videos in this space, using formats like "I tested X vs Y. Here's what won", "How I'd ...", "Every ... ranked worst to best", "I let AI build my ...", "Speedrunning ...", "... (full walkthrough)", "... right now". Under 70 characters. A number in a title is either Alex's real number from the data given or a number the video itself will show; never an invented result.
+Each idea is a whole video a broad audience would click, never one small tip or one setting (like "turn off open tracking": that belongs inside a video).
+Channels:
+- Alex Woung (main) = cold email and outbound, plus the AI system and agency operations behind Dulcy (walkthroughs of his system go here). This is where people learn what Alex does.
+- Alex Woung Raw = looser business and founder content anyone can discover (growing an agency, offers, pricing, clients, mindset, workdays, his $30K journey). Not cold-email-centric. Viewers find him here, wonder what he does for work, and move to the main channel.
 Level mix for each channel: 3 Beginner : 2 Intermediate : 1 Expert (Beginner = new to cold email or just starting an agency; Intermediate = running campaigns or clients, fixing results; Expert = scaling, systems).
-Channels: Alex Woung (main) = everything about cold email, including replies and objections. Alex Woung Raw = agency owner and founder topics (niches, offers, pricing, sales calls, clients, systems, workdays, mindset); not cold-email-centric.
-No AI slop: every idea makes sense to a normal viewer in one read. No tiny or meaningless numbers (like "reply rate went from 0.02% to 0.01%"), no jargon, no vague advice. Titles: simple, about 8 words, a plain claim or result, not "What I'd..." or "How I'd...".
+No AI slop: every idea makes sense to a normal viewer in one read. No tiny or meaningless numbers (like "reply rate went from 0.02% to 0.01%"), no jargon.
+Alex's past uploads are already made: never repeat one. They show his topics, not a title style to copy (his long videos get few views).
 Skip: ideas that rest on one small video (under 1,000 views) or a stretched source, generic AI housekeeping tips (saving prompts, anonymizing data, picking a model), and hiring, equity or staff topics nobody is asking about.
-Evidence: where it came from (never invent a URL): Alex's own video, a creator video, a thread or post from the notes, "community:agency-ignition", or "dulcy:prospect-reply". Vendor blogs and articles do not count.
+Evidence: the hot video or thread the concept came from (never invent a URL), Alex's own video, "community:agency-ignition", or "dulcy:prospect-reply". Vendor blogs and articles do not count.
 Never repeat a topic in "Already made or rejected", even with new words.
 Never a client's name, product, prices, revenue or other detail that points to one client. Never write "[ALEX: ...]" or any placeholder.`;
 }
@@ -320,13 +323,13 @@ export const siennaIdeasStage: Stage = async (ctx) => {
   const taken: Record<string, number> = {};
   let dulcyOnly = 0;
   const sources = [
-    uploads ? `1. Alex's past uploads (he approved and posted these; make more like them):\n${uploads}` : '',
-    own ? `How his latest videos did (BEST = lean toward, WEAKEST = avoid):\n${own}` : '',
-    feeds ? `2. ${feeds}` : '',
-    research ? `3. Questions people are asking (research notes):\n${research}` : '',
+    feeds ? `What's hot right now (step 1):\n${feeds}` : '',
+    research ? `Questions people are asking (research notes):\n${research}` : '',
+    uploads ? `Alex's past uploads (already made: never repeat; his topics, not a title style to copy):\n${uploads}` : '',
+    own ? `How his latest videos did (his best show what his audience likes):\n${own}` : '',
     community ? `Agency Ignition questions, last 30 days (cite as "community:agency-ignition"):\n${community}` : '',
     `Already made or rejected (do not repeat these lessons, even with new words):\n${titles.map((t) => `- ${t}`).join('\n')}`,
-    dulcy.questions ? `4. Secondary: Dulcy prospect questions, last 60 days (anonymized; use only when one fits):\n${dulcy.questions.split('\n').slice(0, 10).join('\n')}` : '',
+    dulcy.questions ? `Secondary: Dulcy prospect questions, last 60 days (anonymized; use only when one fits):\n${dulcy.questions.split('\n').slice(0, 10).join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
   const madeTitles: string[] = []; const droppedTitles: string[] = [];
   type Idea = z.infer<typeof Ideas>['ideas'][number];
