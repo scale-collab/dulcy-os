@@ -173,11 +173,17 @@ Format: `- [date] rule. (why / source)`
 ## Ledger checks; Claude in Chrome confirms on Fridays (Alex, 2026-11-25)
 - **Supersedes the "Ledger may write to Xero" rule above.** Ledger runs in **checker mode** (`LEDGER_PREP_WRITE=off`) and never writes to Xero.
 - **Every day,** Ledger compares Mercury with Xero and flags, once in Slack, any line still not in Xero after 3 days.
-- **Every Friday,** reconciling is done by **Claude in Chrome**: Alex says "reconcile Xero". The routine is in `agents/ledger-reconcile-chrome.md`. It clicks OK only on Xero's own clear suggestions and skips anything unclear.
+- **Every Friday,** reconciling is done by **Claude in Chrome**. Since 2026-12-06 it **starts by itself** (see the rule below); Alex no longer says "reconcile Xero". The routine is in `agents/ledger-reconcile-chrome.md`. It clicks OK only on Xero's own clear suggestions and skips anything unclear.
 - **Reason:**
   - Xero's API and the Xero connector cannot read or reconcile the Reconcile screen (Xero policy).
   - Xero auto-reconcile is not available on Dulcy's plan.
   - Ledger writing entries alongside Xero's own suggestions could create duplicates.
+
+## Friday Xero reconcile starts by itself (Alex, 2026-12-06)
+- **Rule:** the reconcile runs automatically every Friday at 4:00 PM (Mac time) from Alex's Mac: launchd job `io.dulcy.ledger.xero-reconcile` → `~/Documents/dulcy-agents/xero-reconcile/run.sh` → `claude -p --chrome` with `prompt.md` (same routine as `agents/ledger-reconcile-chrome.md`, plus: nobody answers, skip when unsure; stop with "BLOCKED: Xero login needed" on a login screen). Result: Mac notification + `logs/latest.log`.
+- **Needs:** Mac on (if asleep at 4 PM it runs on wake), Chrome logged in to Xero.
+- **Reason:** Alex: "i dont want to have to say something. it should start auto." The 2026-12-05 reconcile was missed because nothing started it.
+- **Tested 2026-12-06:** read-only run reached Xero (Dulcy Media) unattended; 0 lines waiting.
 
 ## Friday Xero reconcile: no suggestion means work it out (Alex, 2026-11-25)
 - **Rule:** when Xero has no suggestion for a line, Claude in Chrome works out what it is: the full statement line, how the same payee was coded before, a web lookup of the vendor. It then codes the line using the account guide in `agents/ledger-reconcile-chrome.md`.
