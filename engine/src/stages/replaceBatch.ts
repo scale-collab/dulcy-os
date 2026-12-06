@@ -6,10 +6,14 @@ import type { Db } from '../db/pool.js';
 import type { AirtableClient } from '../providers/airtable.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { trackClose } from '../hq/agentTasks.js';
-import { QUEUE, SQ, restTaskKey, cancelledDomains } from './accountHealth.js';
+import { QUEUE, SQ, ACCOUNTS, EA, restTaskKey, cancelledDomains } from './accountHealth.js';
+import type { Config } from '../config.js';
+import { bisonForTeam } from '../providers/emailbison.js';
+import { LIVE_STATUSES } from './campaignControl.js';
+import { WS_T, WSF } from '../agents/ppcBilling.js';
 
 export const DOMAIN_PRICE = 9.99;
-export interface ReplaceItem { queueId: string; accountId: string; domain: string; email: string; score: number; created: string }
+export interface ReplaceItem { queueId: string; accountId: string; domain: string; email: string; score: number; created: string; workspaceId?: number; workspace?: string }
 export interface BatchCard { title: string; issue: string; checked: string; fix: string; details: string; input: { queueRecordIds: string[]; count: number }; domains: number; inboxes: number; take: number }
 
 const v = (x: unknown): string => (Array.isArray(x) ? v(x[0]) : x === undefined || x === null ? '' : typeof x === 'object' ? String((x as any).name ?? (x as any).id ?? '') : String(x)).trim();
@@ -31,7 +35,8 @@ export function replaceBatch(items: ReplaceItem[], count?: number): BatchCard | 
   if (!doms.length) return null;
   const take = Math.max(1, Math.min(count && count > 0 ? count : doms.length, doms.length));
   const all = take === doms.length;
-  const lines = doms.slice(0, 80).map((d, i) => `${i < take ? '✓' : '·'} ${d.domain}: ${d.score}%`);
+  // Each line names the client workspace (Alex 2026-12-06: "I have to know when to replace client domains").
+  const lines = doms.slice(0, 80).map((d, i) => `${i < take ? '✓' : '·'} ${d.domain}: ${d.score}%${d.workspace ? ` (${d.workspace})` : d.workspaceId ? ` (workspace ${d.workspaceId})` : ''}`);
   return {
     title: `Replace ${all ? '' : `${take} of `}${plural(doms.length, 'domain')}? (${plural(items.length, 'inbox')} failed the spam retest)`.replace('inboxs', 'inboxes'),
     issue: `${plural(items.length, 'inbox')} on ${plural(doms.length, 'domain')} failed the 7-day spam retest (under 60% in the inbox). Worst first; ✓ = covered by ✅:\n${lines.join('\n')}${doms.length > 80 ? `\n…and ${doms.length - 80} more` : ''}`,
@@ -51,7 +56,7 @@ export function batchInput(raw: unknown): { queueRecordIds: string[]; count: num
  * Bring the one card up to date: every replacement still waiting (one per domain; a domain already approved is left
  * out), the old one-per-inbox cards closed as merged, their per-inbox HQ tasks closed. `count` = Alex's number.
  */
-export async function syncReplaceCard(at: AirtableClient, db: Db | null, opts: { count?: number; dryRun?: boolean } = {}): Promise<{ decision: string; domains: number; take: number; merged: number; notOwned: number }> {
+export async function syncReplaceCard(at: AirtableClient, db: Db | null, opts: { count?: number; dryRun?: boolean; cfg?: SendCfg; sending?: (ws: number[]) => Promise<Set<number>> } = {}): Promise<{ decision: string; domains: number; take: number; merged: number; notOwned: number; held: { domain: string; workspace: string }[] }> {
   const recent = `IS_AFTER(CREATED_TIME(),DATEADD(NOW(),-90,'days'))`;
   const q = await at.list(QUEUE, recent, Object.values(SQ), 1000);
   const replace = q.filter((r) => v(r.fields[SQ.action]) === 'Replace Domain');
@@ -61,17 +66,26 @@ export async function syncReplaceCard(at: AirtableClient, db: Db | null, opts: {
   const cancelled = await cancelledDomains(at);
   const pending = replace.filter((r) => !r.fields[SQ.approve] && v(r.fields[SQ.status]) === 'Pending Review' && !done.has(domainOf(r)) && domainOf(r));
   const notOwned = new Set(pending.filter((r) => cancelled.has(domainOf(r))).map(domainOf)).size;
-  const items: ReplaceItem[] = pending.filter((r) => !cancelled.has(domainOf(r)))
+  const owned: ReplaceItem[] = pending.filter((r) => !cancelled.has(domainOf(r)))
     .map((r) => ({ queueId: r.id, accountId: links(r.fields[SQ.account])[0] ?? '', domain: domainOf(r), email: v(r.fields[SQ.name]).replace(/^Replace Domain — /, ''), score: Number(v(r.fields[SQ.score])) || 0, created: v(r.fields[SQ.createdAt]) || r.createdTime || '' }));
+  await addWorkspaces(at, owned);
+  // A workspace with no campaign sending keeps resting: nothing is bought for it (Alex 2026-12-06: "we're not sending
+  // right now at all with any of those domains… let it rest"). It stays Pending Review; the weekly retest keeps going.
+  const sending = opts.sending ?? (opts.cfg ? (ws: number[]) => sendingWorkspaces(opts.cfg!, ws) : null);
+  const live = sending ? await sending([...new Set(owned.map((i) => i.workspaceId ?? 0).filter((w) => w > 0))]) : null;
+  const isHeld = (i: ReplaceItem) => !!live && !!i.workspaceId && !live.has(i.workspaceId);
+  const items = owned.filter((i) => !isHeld(i));
+  const held = [...new Map(owned.filter(isHeld).map((i) => [i.domain, { domain: i.domain, workspace: i.workspace || `workspace ${i.workspaceId}` }])).values()];
   const open = await at.list(DECISIONS, `AND(OR({Status}='Waiting',{Status}='New'),{Action}='Approve Purchase')`, [DF.title, DF.actionInput, DF.status], 500);
   const perInbox = open.filter((d) => /"queueRecordId"/.test(v(d.fields[DF.actionInput])) && /^Replace /.test(v(d.fields[DF.title])));
   const batch = open.find((d) => batchInput(d.fields[DF.actionInput]));
   const prev = batch ? batchInput(batch.fields[DF.actionInput]) : null;
   const card = replaceBatch(items, opts.count ?? (prev && prev.count < prev.queueRecordIds.length ? prev.count : undefined));
-  if (opts.dryRun) return { decision: batch?.id ?? '', domains: card?.domains ?? 0, take: card?.take ?? 0, merged: perInbox.length, notOwned };
+  if (opts.dryRun) return { decision: batch?.id ?? '', domains: card?.domains ?? 0, take: card?.take ?? 0, merged: perInbox.length, notOwned, held };
   let decision = batch?.id ?? '';
   if (!card) {
-    if (batch) await at.update(DECISIONS, batch.id, { [DF.status]: 'Done', [DF.result]: notOwned ? `Nothing to buy: ${notOwned} domain${notOwned === 1 ? ' is' : 's are'} already cancelled.` : 'Nothing left to replace.' });
+    const why = [notOwned ? `${notOwned} domain${notOwned === 1 ? ' is' : 's are'} already cancelled` : '', held.length ? `${held.length} kept resting (their workspace is not sending: ${[...new Set(held.map((h) => h.workspace))].join(', ')})` : ''].filter(Boolean).join('; ');
+    if (batch) await at.update(DECISIONS, batch.id, { [DF.status]: 'Done', [DF.result]: why ? `Nothing to buy: ${why}.` : 'Nothing left to replace.' });
   } else {
     const fields = { [DF.title]: card.title, [DF.issue]: card.issue, [DF.checked]: card.checked, [DF.fix]: card.fix, [DF.details]: card.details, [DF.actionInput]: JSON.stringify(card.input) };
     if (batch) await at.update(DECISIONS, batch.id, fields);
@@ -79,5 +93,33 @@ export async function syncReplaceCard(at: AirtableClient, db: Db | null, opts: {
   }
   for (const d of perInbox) await at.update(DECISIONS, d.id, { [DF.status]: 'Done', [DF.result]: card ? `Merged into one card: ${card.title}` : 'Closed: nothing to buy (domain already cancelled or handled).' });
   if (db) for (const i of items) if (i.accountId) await trackClose(db, restTaskKey(i.accountId), 'On the one "Replace domains" card in Money');
-  return { decision, domains: card?.domains ?? 0, take: card?.take ?? 0, merged: perInbox.length, notOwned };
+  return { decision, domains: card?.domains ?? 0, take: card?.take ?? 0, merged: perInbox.length, notOwned, held };
+}
+
+type SendCfg = Pick<Config, 'emailBisonKeys' | 'emailBisonBaseUrl' | 'airtableApiKey' | 'airtableBaseId' | 'airtableBaseUrl'>;
+
+/** Each item's EmailBison workspace (from its Email Accounts record) and the workspace's client name. */
+async function addWorkspaces(at: Pick<AirtableClient, 'list'>, items: ReplaceItem[]): Promise<void> {
+  const ids = [...new Set(items.map((i) => i.accountId).filter(Boolean))];
+  const ws = new Map<string, number>();
+  try {
+    for (let k = 0; k < ids.length; k += 40) {
+      const chunk = ids.slice(k, k + 40);
+      for (const r of await at.list(ACCOUNTS, `OR(${chunk.map((id) => `RECORD_ID()='${id}'`).join(',')})`, [EA.workspaceId], 100)) ws.set(r.id, Number(v(r.fields[EA.workspaceId])) || 0);
+    }
+    const names = new Map((await at.list(WS_T, `{ID}>0`, [WSF.name, WSF.wsId], 1000)).map((r) => [Number(v(r.fields[WSF.wsId])) || -1, v(r.fields[WSF.name])] as [number, string]));
+    for (const i of items) { i.workspaceId = ws.get(i.accountId) || undefined; i.workspace = (i.workspaceId && names.get(i.workspaceId)) || undefined; }
+  } catch { /* the card still works without workspace names */ }
+}
+
+/** Workspaces with a campaign queued, launching or active. A workspace that cannot be read counts as sending (it stays on the card). */
+export async function sendingWorkspaces(cfg: SendCfg, workspaceIds: number[]): Promise<Set<number>> {
+  const out = new Set<number>();
+  for (const ws of workspaceIds) {
+    try {
+      const list = await bisonForTeam(cfg, '', ws).listCampaigns();
+      if (list.some((c) => LIVE_STATUSES.includes(String(c.status ?? '').toLowerCase()))) out.add(ws);
+    } catch { out.add(ws); }
+  }
+  return out;
 }

@@ -170,7 +170,7 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     if (k > 0 && rb.batchInput((r.fields as any)[DF.actionInput])) {
       const { createAirtableClient } = await import('../providers/airtable.js');
       const at = createAirtableClient({ apiKey: d.cfg.airtableApiKey, baseId: d.cfg.airtableBaseId, baseUrl: d.cfg.airtableBaseUrl });
-      const x = await rb.syncReplaceCard(at, d.db, { count: k });
+      const x = await rb.syncReplaceCard(at, d.db, { count: k, cfg: d.cfg });
       const note = x.domains ? `The card now covers the ${x.take} worst of ${x.domains} domains. ✅ to replace those; the rest come back on a new card.` : 'Nothing is waiting to be replaced any more.';
       const s = await save(d.db, id, card.agent || 'Ledger', text, by, 'task', note);
       return { status: 200, routed: 'task', note, closed: !x.domains, locked: false, feedback: s.feedback };

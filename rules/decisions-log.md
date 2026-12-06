@@ -513,3 +513,5 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06: **Typefully kept but not connected (no plan yet); manual route added** ("Post these by hand" list: copy, open, record link for X, LinkedIn, Reddit). | Alex: "keep the typefully route but also add the manual posting route."
 - 2026-12-06: **Atlas takes inactive (cancelled-domain) inboxes off campaigns automatically** (`inbox.off_campaigns`: pause, remove, resume; never empties a campaign). Done by hand today for 44 inboxes on 2 Dulcy campaigns. | Alex: "atlas should know that when we update accounts."
 - 2026-12-06: **Off-campaigns check names only sending campaigns** whose inboxes are all cancelled; paused ones (Product Manufacturers Direct/Generic, ~98% done) are left alone silently. | Alex: "yes make that change."
+- 2026-12-06: **Replace card names each domain's client workspace; not-sending workspaces keep resting (nothing bought)**. dulcyrevenue.com (Dulcy Free Campaigns) held. | Alex: "let it rest just to see if it gets better."
+- 2026-12-06: **No domain should auto-renew** (buy new instead). 740 of 1,015 Cheap Inboxes domains have it on; switching off waits on Alex's OK. | Alex

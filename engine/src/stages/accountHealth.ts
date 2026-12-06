@@ -316,7 +316,7 @@ export const accountHealthStage: Stage = async (ctx) => {
   }
 
   // The one "Replace N domains?" card in Money (Ledger), replacing one card per inbox (Alex 2026-12-06).
-  if (!ctx.dryRun && out.replace.length) await (await import('./replaceBatch.js')).syncReplaceCard(at, ctx.db).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'replace card not refreshed', err: String((e as Error).message ?? e).slice(0, 200) })));
+  if (!ctx.dryRun && out.replace.length) await (await import('./replaceBatch.js')).syncReplaceCard(at, ctx.db, { cfg }).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'replace card not refreshed', err: String((e as Error).message ?? e).slice(0, 200) })));
   // The one "N inboxes resting · next test <day>" task, refreshed once per run (Alex 2026-11-30).
   if (!ctx.dryRun) await syncRestSummary(ctx.db, at).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'rest task not refreshed', err: String((e as Error).message ?? e).slice(0, 200) })));
   if (!ctx.dryRun && (out.rested.length || out.recovered.length || out.replace.length || out.failed.length)) {
@@ -381,6 +381,6 @@ async function approveBatch(ctx: JobContext) {
   }
   await logActivity(cfg, { event: `Replacements approved: ${ticked} domain${ticked === 1 ? '' : 's'}`, type: 'Approved', agent: 'Alex', details: `${ticked} of ${ids.length} waiting, worst first.${skipped.length ? ` ${skipped.length} had moved on already.` : ''}${notOwned.length ? ` ${notOwned.length} skipped: domain already cancelled (${notOwned.slice(0, 5).join(', ')}).` : ''}`, jobId: ctx.job.id });
   // The ones not covered come back on a new card at once.
-  const left = await (await import('./replaceBatch.js')).syncReplaceCard(at, ctx.db).catch(() => null);
+  const left = await (await import('./replaceBatch.js')).syncReplaceCard(at, ctx.db, { cfg: ctx.cfg }).catch(() => null);
   return { message: `Approve Purchase ticked on ${ticked} domain${ticked === 1 ? '' : 's'} (the card is charged only after the final approval in Buy Domains & Inboxes).${notOwned.length ? ` ${notOwned.length} skipped: domain already cancelled.` : ''}${left?.domains ? ` ${left.domains} more wait on a new card.` : ''}` };
 }
