@@ -1971,3 +1971,38 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 CREATE INDEX IF NOT EXISTS ai_usage_at ON ai_usage (at);
 -- 2026-12-04: the portal feedback already on the Campaign when approval 2 sent it to the client (old rounds are not a new answer).
 ALTER TABLE campaign_plans ADD COLUMN IF NOT EXISTS portal_feedback_seen TEXT;
+
+-- Echo reviews every reply at once (Alex 2026-12-06, hq/replyReview.ts): one row per review job, one row per thread.
+CREATE TABLE IF NOT EXISTS echo_reply_reviews (
+  id           BIGSERIAL PRIMARY KEY,
+  job_id       BIGINT UNIQUE,
+  ws_rec       TEXT NOT NULL,
+  ws_id        INTEGER NOT NULL,
+  client       TEXT NOT NULL DEFAULT '',
+  status       TEXT NOT NULL DEFAULT 'running',  -- running | done
+  total        INTEGER NOT NULL DEFAULT 0,       -- threads found (one per prospect)
+  capped       BOOLEAN NOT NULL DEFAULT false,   -- more than the review reads
+  counts       JSONB,
+  by_name      TEXT NOT NULL DEFAULT '',
+  user_id      BIGINT,
+  thread_id    BIGINT,
+  report_id    BIGINT,
+  dry_run      BOOLEAN NOT NULL DEFAULT false,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS echo_reply_reviews_ws ON echo_reply_reviews (ws_id, id DESC);
+CREATE TABLE IF NOT EXISTS echo_reply_review_rows (
+  review_id   BIGINT NOT NULL REFERENCES echo_reply_reviews(id) ON DELETE CASCADE,
+  row_id      TEXT NOT NULL,                      -- Airtable Emails row
+  prospect    TEXT NOT NULL DEFAULT '',
+  company     TEXT NOT NULL DEFAULT '',
+  email       TEXT NOT NULL DEFAULT '',
+  bucket      TEXT NOT NULL,
+  label       TEXT NOT NULL DEFAULT '',           -- only for bucket 'other'
+  reason      TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT 'rule',       -- rule | ai
+  last_sent   TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (review_id, row_id)
+);

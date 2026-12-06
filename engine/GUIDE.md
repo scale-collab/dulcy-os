@@ -2849,3 +2849,14 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 ### 2026-12-05: A failed copy rewrite asks you again; no cost text on buttons
 - If Scribe's copy rewrite stops without new copy, the campaign now shows under **Waiting on you** as "Copy rewrite stopped: needs your notes". Press **Rewrite copy with notes** to run it again. This also works from the campaign's Copy tab.
 - HQ buttons no longer show "Free" or "Spends …". Costs reach you only in Ledger's reports.
+
+### 2026-12-06: Echo reviews every reply at once
+- **Why:** Josh asked Echo to sort about 280 Twenty West replies into buckets. In a chat answer Echo can only read about 50 rows at a time, so it went batch by batch and never gave one total. Now the review runs in the background and covers every thread.
+- **What Josh types to Echo (in his own HQ chat):**
+  1. "Review all Twenty West replies" → Echo starts a background job (`echo.review_all`). One review per client at a time; asking again while it runs says "already running".
+  2. When it is done, Echo posts the totals in "Messages from Echo", and the full report is under Reports (agent Echo). Every thread goes into one bucket: Close to booking, Needs information, Missing asset, Follow-up, Needs review, Other (with a name), No follow-up, Booked.
+  3. "Show the Twenty West reply review" → the total per bucket plus names. "Show the close to booking list" → every name in that bucket.
+  4. "Queue the close to booking bucket for Twenty West" → Echo drafts every thread in that bucket in the background (`echo.queue_bucket`), 100 at a time. Drafts wait in the Inbox for a person's Send. **Nothing is sent.** No follow-up and Booked get no drafts.
+- **What it reads:** every Emails row of the client, one per prospect (the newest), at most 1,000. Threads the inbox rules already stop (unsubscribed, not interested, wrong person, the client handles it, booked or closed, follow-ups finished) are bucketed without AI. The rest get one small AI read each (the light model).
+- **Read only:** the review sends nothing and changes no Emails row. Only the owner and the inbox manager can use it.
+- **Switch it on (Alex, once):** add `echo.review_all,echo.queue_bucket` to `LIVE_STAGES` on the server and redeploy. Until then both run as a dry run: the rule buckets are real, the threads Echo would read show as "Needs review", and queueing a bucket writes nothing.
