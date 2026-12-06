@@ -104,7 +104,7 @@ Last updated: 2026-11-27 (evening)
 ## Done 2026-11-25 (live on the server)
 - **Inbox replier (Echo):** every per-client Reply Agent setting honoured (send modes, confidence, max automatic, always-review types, OOO, nudge, office hours); out-of-office / not-interested first replies only where the client turns them on. All 8 clients still Approval Required.
 - **Dulcy HQ (hq.dulcy.io):** Today, Decisions (reply edit + send), To-do, Team, Chat, reports; redesign, Dulcy logo, Dulcy purple. Slack still on (SLACK_REPORTS / SLACK_DECISIONS) until Alex trusts HQ.
-- **Content (Sienna):** ideas Friday 7 AM for both channels (main 4, Raw 8) from web research, prospect questions and Agency Ignition (Discord bot reads 38 channels; quiet server); scripts/hooks/titles/thumbnail idea/Gamma outline within 30 min of approval; editing style guide + GPT brief; scheduled "Sienna: video editor" every 2 h 8 AM-8 PM (check → fix → reject → Needs Review; never posts).
+- **Content (Sienna):** ideas Friday 7 AM for both channels (main 3, Raw 5) from web research, prospect questions and Agency Ignition (Discord bot reads 38 channels; quiet server); scripts/hooks/titles/thumbnail idea/Gamma outline within 30 min of approval; editing style guide + GPT brief; scheduled "Sienna: video editor" every 2 h 8 AM-8 PM (check → fix → reject → Needs Review; never posts).
 - **LeadMagic:** parallel single Email Finder calls (bulk ran ~19 rows/min; ticket T-1619 sent to the team).
 
 ## Next (proposed order)
