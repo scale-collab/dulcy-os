@@ -2,7 +2,7 @@
 
 Why: Claude in Chrome blocks reddit.com (tested 2026-12-06). Claude writes the Reddit posts; GPT only posts them.
 Setup: paste everything below the line into a ChatGPT scheduled task (daily, e.g. 10:00 ET), with the Airtable connector on.
-Needs first: a `Subreddit` field on Content Distribution (Alex OK pending). Until it exists, GPT stops at step 2.
+Subreddit field: `Subreddit` (`fldvRBExnX58Gi5Kk`) on Content Distribution, added 2026-12-06. Claude fills it when writing a Reddit post.
 
 ---
 
