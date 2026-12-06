@@ -506,7 +506,7 @@ export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunRe
         if (r.ok) await d.at.update(DISTRIBUTION, x.id, { [DF.publishing]: 'Publishing', [DF.externalId]: `typefully:${r.id}`.slice(0, 100), [DF.lastError]: '' });
         else if (r.error !== 'Typefully is not connected on the server') await d.at.update(DISTRIBUTION, x.id, { [DF.lastError]: r.error.slice(0, 500) });
         await log(d.db, d.by, 'draft_typefully', videoId, title, [{ field: 'Typefully', from: '', to: r.ok ? `published ${r.id}` : r.error }]);
-        done(r.ok ? 'Posting now through Typefully.' : r.error === 'Typefully is not connected on the server' ? 'Approved. Typefully is not connected yet: post it by hand.' : `Not posted: ${r.error}`, r.ok);
+        done(r.ok ? 'Posting now through Typefully.' : r.error === 'Typefully is not connected on the server' ? 'Approved. Typefully is not connected: post it by hand (list above).' : `Not posted: ${r.error}`, r.ok);
       } else if (/framer/i.test(x.platform) && /blog/i.test(x.outputType)) {
         const res = await callHook(d.cfg, 'framer', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
         await log(d.db, d.by, 'draft_framer_draft', videoId, title, [{ field: `n8n ${HOOKS.framer.name}`, from: '', to: `HTTP ${res.status}` }]);
@@ -516,7 +516,7 @@ export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunRe
         await log(d.db, d.by, 'draft_newsletter_preview', videoId, title, [{ field: `n8n ${HOOKS.newsletter.name}`, from: '', to: `HTTP ${res.status}` }]);
         done(res.ok ? 'Newsletter prepared, not sent (no send path yet).' : 'Newsletter preview could not be prepared.', false);
       } else {
-        done('Approved. Post it by hand, then save the link.', false);
+        done('Approved. Post it by hand (list above), then record the link.', false);
       }
     } catch (e) { done(`Failed: ${(e as Error).message.slice(0, 200)}`, false); }
   }

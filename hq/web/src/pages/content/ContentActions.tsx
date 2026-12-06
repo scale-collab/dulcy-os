@@ -124,7 +124,8 @@ function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: 
   const [error, setError] = useState('');
   const [out, setOut] = useState<{ message: string; results: PostResult[] } | null>(null);
   const open = d.distribution.platforms.flatMap((p) => p.drafts).filter((x) => !/^(Scheduled|Publishing|Published)$/.test(x.publishing) && x.approval !== 'Rejected' && !x.postUrl).length;
-  if (!open && !out) return null;
+  const handCount = byHandOf(d).length;
+  if (!open && !out && !handCount) return null;
   const go = async () => {
     setBusy(true); setError('');
     try {
@@ -134,10 +135,11 @@ function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: 
   };
   return (
     <div className="mt-3 border-t border-line pt-3">
-      {!out && !sure && <Button tone="primary" icon="send" onClick={() => setSure(true)}>Approve & post everywhere ({open})</Button>}
+      <ByHand id={id} d={d} reload={reload} />
+      {!out && !sure && open > 0 && <Button tone="primary" icon="send" onClick={() => setSure(true)}>Approve & post everywhere ({open})</Button>}
       {!out && sure && (
         <div className="space-y-2">
-          <p className="text-sm text-fg">This approves {open} post{open === 1 ? '' : 's'} and posts them: Instagram and YouTube Shorts through OpusClip, X and LinkedIn through Typefully. It can't be undone.</p>
+          <p className="text-sm text-fg">This approves {open} post{open === 1 ? '' : 's'}. Instagram and YouTube Shorts post through OpusClip (can't be undone). X and LinkedIn post through Typefully when it's connected; until then they go to "Post these by hand" below, with Reddit.</p>
           <div className="flex flex-wrap gap-2">
             <Button tone="primary" icon="send" disabled={busy} onClick={() => void go()}>{busy ? 'Posting…' : 'Yes, post them'}</Button>
             <Button disabled={busy} onClick={() => setSure(false)}>Cancel</Button>
@@ -151,6 +153,35 @@ function PostAll({ id, d, reload }: { id: string; d: ContentItemDetail; reload: 
         </div>
       )}
       {error && <div className="mt-2"><ErrorBox error={error} /></div>}
+    </div>
+  );
+}
+
+/** Approved X / LinkedIn / Reddit posts not out yet (Typefully not used or not connected). */
+const byHandOf = (d: ContentItemDetail) => d.distribution.platforms.flatMap((p) => p.drafts.map((x) => ({ x, platform: p.platform })))
+  .filter(({ x }) => /reddit|linkedin|twitter|^x$/i.test(x.platform) && x.approval === 'Approved' && !/^(Publishing|Published)$/.test(x.publishing) && !x.postUrl && !x.stats?.url);
+
+/** The manual route (Alex 2026-12-06): each approved X / LinkedIn / Reddit post with Copy, Open, then Record the post link. */
+function ByHand({ id, d, reload }: { id: string; d: ContentItemDetail; reload: () => void }) {
+  const list = byHandOf(d);
+  if (!list.length) return null;
+  return (
+    <div className="mb-3 rounded-xl bg-sunken p-3">
+      <p className="text-sm font-semibold text-fg">Post these by hand ({list.length})</p>
+      <p className="text-xs text-muted">Copy, open, paste and post. Then press "Record the post" and paste the link.</p>
+      <ul className="mt-2 space-y-3">
+        {list.map(({ x, platform }) => (
+          <li key={x.id} className="rounded-lg border border-line bg-surface p-2.5">
+            <div className="text-sm font-medium text-fg">{platform}{x.community ? ` · r/${x.community}` : ''}: <span className="font-normal text-fg-2">{x.title}</span></div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              {/reddit/i.test(x.platform) && <CopyLine text={x.title} label="Copy title" />}
+              <CopyLine text={x.body} label="Copy post" />
+              {x.composeUrl && <ExtLink href={x.composeUrl}>{/reddit/i.test(x.platform) ? `Open r/${x.community}` : /linkedin/i.test(x.platform) ? 'Open LinkedIn' : 'Open X'}</ExtLink>}
+            </div>
+            <PostForm id={id} slot={x.id} platform={platform} stats={x.stats} postUrl={x.postUrl} reload={reload} />
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
