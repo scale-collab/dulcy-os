@@ -42,14 +42,14 @@ export function agentByName(x: string): AgentName | null {
 }
 
 /**
- * Which agent an engine job belongs to, by its kind. sean.*, reply.*, decision.send_reply → Echo;
+ * Which agent an engine job belongs to, by its kind. sean.*, reply.*, echo.*, decision.send_reply → Echo;
  * atlas.*, campaign.*, bounce.*, account.* → Atlas; scribe.* → Scribe; leadlist.* → Scout;
  * riley.* → Riley; ledger.* → Ledger; cole.* → Cole; sienna.* → Sienna; ada.* and hq.* → Ada.
  */
 export function agentForJob(kind: string): AgentName | null {
   const k = String(kind ?? '');
   const p = k.split('.')[0];
-  if (p === 'sean' || p === 'reply' || k === 'decision.send_reply' || k === 'calendar.book' || k === 'inbox.reconcile') return 'Echo';
+  if (p === 'sean' || p === 'reply' || p === 'echo' || k === 'decision.send_reply' || k === 'calendar.book' || k === 'inbox.reconcile') return 'Echo';
   if (p === 'atlas' || p === 'campaign' || p === 'bounce' || p === 'account') return 'Atlas';
   if (p === 'scribe') return 'Scribe';
   if (p === 'leadlist') return 'Scout';
@@ -64,7 +64,7 @@ export function agentForJob(kind: string): AgentName | null {
 /** SQL LIKE patterns for an agent's job kinds (the inverse of agentForJob). */
 export function jobPatternsFor(agent: AgentName): string[] {
   switch (agent) {
-    case 'Echo': return ['sean.%', 'reply.%', 'decision.send_reply', 'inbox.reconcile'];
+    case 'Echo': return ['sean.%', 'reply.%', 'echo.%', 'decision.send_reply', 'inbox.reconcile'];
     case 'Atlas': return ['atlas.%', 'campaign.%', 'bounce.%', 'account.%'];
     case 'Scribe': return ['scribe.%'];
     case 'Scout': return ['leadlist.%'];

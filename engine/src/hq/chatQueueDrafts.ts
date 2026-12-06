@@ -32,10 +32,10 @@ export const QUEUE_LIMITS = { rowsPerCall: 100, draftMax: 3000, noteMax: 500, co
 export const QUEUE_AGENTS: AgentName[] = ['Echo'];
 const REC = /^rec[A-Za-z0-9]{14}$/;
 /** The prospect asked to stop (the same words the reply sender refuses on). */
-const STOP = /\b(unsubscribe|remove me|take me off|stop emailing|do not contact)\b/i;
-const NO_FOLLOWUP_STATUS = ['Not Interested', 'Do Not Contact', 'Unsubscribed', 'Wrong Person', 'Bounced', 'Untracked Spam'];
-const NO_FOLLOWUP_INTENT = ['Not Interested', 'Do Not Contact', 'Wrong Person', 'Automatic Reply'];
-const CLOSED_STAGES = ['Booked Meeting', 'Completed Meeting', 'Closed Deal', 'Closed -- Not Moving Forward', 'Lost'];
+export const STOP = /\b(unsubscribe|remove me|take me off|stop emailing|do not contact)\b/i;
+export const NO_FOLLOWUP_STATUS = ['Not Interested', 'Do Not Contact', 'Unsubscribed', 'Wrong Person', 'Bounced', 'Untracked Spam'];
+export const NO_FOLLOWUP_INTENT = ['Not Interested', 'Do Not Contact', 'Wrong Person', 'Automatic Reply'];
+export const CLOSED_STAGES = ['Booked Meeting', 'Completed Meeting', 'Closed Deal', 'Closed -- Not Moving Forward', 'Lost'];
 /** Threads with no follow-up left, or in the sender's hands. */
 const FINISHED_STATES = ['Thread Complete', 'Suppressed', 'Sending', 'Approved'];
 
