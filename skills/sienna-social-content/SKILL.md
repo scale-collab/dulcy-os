@@ -29,11 +29,17 @@ Keep founder voice and company voice separate (see [organic-content.md](referenc
 - **LinkedIn:** operator lessons, founder stories, campaign breakdowns, supported case studies.
 - **X:** short observations, frameworks, screenshots, build notes. Threads only when the idea needs one.
 - **Reels / Shorts / TikTok:** one clear idea, with the hook in the first 1–3 seconds. Cut introductions and repeated context.
-- **Reddit:** no cadence or format set yet (`UNKNOWN`).
+- **Reddit:** discussion posts ("R: …" founder questions), 3 a week Mon/Wed/Fri. Format details beyond that: `UNKNOWN`.
 
 **Repurposing one source (an example, not a weekly quota):** 2 LinkedIn posts · 3–5 X posts (plus a thread if the idea warrants it) · 2 short-video scripts · 1 carousel outline.
 
-**Cadence:** no weekly posting cadence, days or times are set yet (`UNKNOWN`). Don't invent one; ask Alex.
+**Cadence (Alex 2026-12-06, from his Apr–Jul 2026 posting history in Content Channels):**
+- Reddit, X, LinkedIn: 3 a week each, Mon / Wed / Fri.
+- YouTube main: 2 a week (Tue / Thu). YouTube Raw: 4 a week (Settings).
+- Shorts + Reels: 3 clips a week per channel (Settings), each clip to both.
+- Instagram Story sequences: 5-6 days a week (Settings: 6), 4-5 frames each (Settings: 5), main account.
+- Newsletter / blog: 1-2 a week.
+- Instagram feed: no fixed number. Posting times for X / LinkedIn / Reddit: `UNKNOWN`.
 
 **Clips**
 - **Alex Woung Raw:** never split-screen.
@@ -80,7 +86,6 @@ If a Content OS step breaks, hand the error and record ID to **Riley**.
 - Client content needs that client's approval.
 
 ## Open items (UNKNOWN until Alex fills them in)
-- Weekly cadence, days and times per platform.
-- Reddit format and cadence.
+- Posting times for X, LinkedIn and Reddit (days are set; see Cadence).
 - Which platforms are the active priorities right now.
 - Whether the duplicate "Generate Teleprompter Script" workflow is intended.

@@ -129,7 +129,7 @@ Format: `- [date] rule. (why / source)`
 ## Content (Sienna)
 - [2026-11-17] Pillars: cold outbound, agency operations, proof and experiments, founder lessons, AI/modern GTM. Alex's account = first-person lessons and behind-the-scenes decisions; Dulcy's account = systems, frameworks, service education, approved client proof. Never invent results or stories. (Alex)
 - [2026-11-17] Alex Woung Raw clips are never split-screen. Regular Alex Woung clips may be split-screen when showing a screen or demonstrating something. (Alex)
-- [2026-11-17] The repurposing counts (2 LinkedIn, 3-5 X, 2 short scripts, 1 carousel per source) are examples, not a weekly quota. No posting cadence is set yet. (Alex)
+- [2026-11-17] The repurposing counts (2 LinkedIn, 3-5 X, 2 short scripts, 1 carousel per source) are examples, not a weekly quota. No posting cadence is set yet. (Alex) **Superseded 2026-12-06: cadence set, see below.**
 
 ## How to work with Alex
 - [2026-12-02] **Updates start with "What I need from you" (numbered, short).** Then one line on what changed. Build details (tests, file names, internals) go in one collapsed section at the end, or are left out. Why: Alex: "it just makes it harder for me to see what's really important… just tell me simply what do you need from me." (Alex)
@@ -740,3 +740,5 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
   - Why: Ada flagged the LinkedIn post "Personalize for a Purpose" for a client niche; Alex said it is fine.
 - **2026-12-06 — Ledger's Friday Xero run has a 1-hour time limit and the Mac wakes for it.** `run.sh` stops the run after 1 hour (notification "STOPPED after 1 hour"; Alex: "it should be an hour. i think 2 hours is a bit much."); the Mac is set to wake Fridays 3:55 PM so the 4 PM run starts on time.
   - Why: a stuck run had no limit and could block later Fridays; the Mac sleeps after 1 minute. Alex: "it doesnt matter to me as long as it runs… whatever is best."
+- **2026-12-06 — Content posting cadence (Alex: "yes"; stories "5-6 days of the week not all 7"; frames "4-5 is okay"; newsletter/blog "about once/twice a week").** Reddit, X, LinkedIn: 3 a week each, Mon/Wed/Fri. YouTube main 2 a week (Tue/Thu), Raw 4 a week. Clips 3 a week per channel. Instagram Story sequences 5-6 days a week, 4-5 frames (Settings, Alex Woung row: 6 a week, 5 frames). Newsletter/blog 1-2 a week. The GPT Reddit poster runs Mon/Wed/Fri and posts at most 1 per run.
+  - Why: the GPT Reddit poster was set to "daily, max 3 per run" (made up by Claude, up to 21 a week); Alex's real history (Content Channels, Apr–Jul 2026) is 3 a week, and daily story sequences had stopped.
