@@ -200,7 +200,7 @@ One private place instead of many Airtable interfaces, Slack DMs, bots and tools
 ## Agent build (one at a time, Alex approves each)
 - [x] All 13 built 2026-11-17: Ada (main session) + 12 sub-agents in `.claude/agents/`, skills in `skills/`.
 - [x] Closers.io library fully read (198 lessons) → Cole (+ Pixel ads, Harper hiring, Ledger finance pointers). Echo has Dulcy reply history (6 months), creator methods and Drive SOPs. Pixel/Lex/Ledger/Harper expanded from Alex's zip.
-- [ ] Still UNKNOWN: Josh's daily routine and approvals (Echo), Sienna cadence and Reddit format, the 7FSA course beyond 5 docs (Cole).
+- [ ] Still UNKNOWN: Josh's daily routine and approvals (Echo), Reddit format, the 7FSA course beyond 5 docs (Cole).
 - [x] Reply conflicts answered by Alex 2026-11-17 (see RULES). Still open: mock-call interviews yes/no (Harper).
 - [ ] Alex reviews each agent and corrects it.
 
