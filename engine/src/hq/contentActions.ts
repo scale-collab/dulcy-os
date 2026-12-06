@@ -57,7 +57,7 @@ export const HOOKS: Record<HookKey, { env: string; workflow: string; node: strin
   // Final-clip review (contentReview.ts): the Content Center's "Refresh current preview" / "Approve reviewed copy" / "Reject copy".
   clipReview: { env: 'CLIP_REVIEW', workflow: '1IWw0WOC8gwgWvnVZbeKf', node: 'Current Review Wake', name: '[Content OS] Current Clip Review and Preview' },
 };
-export type HookCfg = Pick<Config, 'contentHooks' | 'contentWebhookBase' | 'n8nApiKey' | 'n8nBaseUrl'>;
+export type HookCfg = Pick<Config, 'contentHooks' | 'contentWebhookBase' | 'n8nApiKey' | 'n8nBaseUrl'> & Partial<Pick<Config, 'typefullyApiKey' | 'typefullySocialSetId'>>;
 const hookCache = new Map<HookKey, string>();
 export function _resetHookCache() { hookCache.clear(); }
 const fail = (status: number, error: string) => Object.assign(new Error(error), { status });
@@ -436,6 +436,93 @@ export async function scheduleDraft(d: RunDeps, draftId: string, when: string): 
   _resetContentCache();
   if (!res.ok) return { status: 502, error: 'The time is saved, but the scheduling flow did not confirm. The hourly scheduler picks it up; check it before trying again.' };
   return { status: 200, message: 'Scheduling started in OpusClip for that time.' };
+}
+
+/** X / LinkedIn text → Typefully posts: one post when it fits, else one per paragraph (X: 280 characters a post). Pure. */
+export function typefullyPosts(platform: 'x' | 'linkedin', body: string): { text: string }[] {
+  const t = String(body ?? '').trim();
+  if (!t) return [];
+  if (platform === 'linkedin' || t.length <= 280) return [{ text: t }];
+  const out: string[] = [];
+  for (const para of t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean)) {
+    let rest = para;
+    while (rest.length > 280) { const cut = rest.lastIndexOf(' ', 277); const at = cut > 100 ? cut : 277; out.push(rest.slice(0, at).trim()); rest = rest.slice(at).trim(); }
+    if (rest) out.push(rest);
+  }
+  return out.slice(0, 25).map((text) => ({ text }));
+}
+
+/** Publish one X or LinkedIn post now through Typefully. The key only goes in the Authorization header. */
+export async function typefullyPublish(cfg: HookCfg, platform: 'x' | 'linkedin', body: string, title: string, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; id: string; error: string }> {
+  if (!cfg.typefullyApiKey || !cfg.typefullySocialSetId) return { ok: false, id: '', error: 'Typefully is not connected on the server' };
+  const posts = typefullyPosts(platform, body);
+  if (!posts.length) return { ok: false, id: '', error: 'the post is empty' };
+  try {
+    const r = await fetchImpl(`https://api.typefully.com/v2/social-sets/${cfg.typefullySocialSetId}/drafts`, {
+      method: 'POST', headers: { authorization: `Bearer ${cfg.typefullyApiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ platforms: { [platform]: { enabled: true, posts } }, publish_at: 'now', draft_title: title.slice(0, 200) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data = (await r.json().catch(() => ({}))) as { id?: unknown; detail?: unknown; error?: unknown; message?: unknown };
+    if (!r.ok) return { ok: false, id: '', error: `Typefully HTTP ${r.status}: ${String(data.detail ?? data.error ?? data.message ?? '').slice(0, 200)}` };
+    return { ok: true, id: String(data.id ?? ''), error: '' };
+  } catch (e) { return { ok: false, id: '', error: `Typefully did not answer (${(e as Error).name})` }; }
+}
+
+/**
+ * "Approve & post everywhere" (Alex 2026-12-06: "approve posts everywhere, the same exact ones in the old
+ * Content Center"). Alex's one press on a video approves every open draft and sends each where it goes:
+ *   Instagram / YouTube Shorts (with a clip) → OpusClip, 10 minutes from now (the Content Center's schedule flow);
+ *   X / LinkedIn → Typefully, now;  Blog → the Framer draft;  Newsletter → the branded preview (no send path yet);
+ *   Reddit → approved, posted by hand (no Reddit account is connected).
+ * A draft already scheduled, publishing, published or rejected is left alone, so a second press never posts twice.
+ */
+export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunResult & { results?: { platform: string; title: string; outcome: string; ok: boolean }[] }> {
+  if (!/^rec[A-Za-z0-9]{14}$/.test(videoId)) return { status: 400, error: 'not a content record id' };
+  const detail = await contentItemDetail(d.at, d.db, videoId);
+  if (detail.status !== 200 || !('item' in detail) || !detail.item) return { status: detail.status, error: (detail as { error?: string }).error ?? 'video not found' };
+  const drafts = detail.item.distribution.platforms.flatMap((p) => p.drafts.map((x) => ({ ...x, group: p.platform })));
+  const open = drafts.filter((x) => !/^(Scheduled|Publishing|Published)$/.test(x.publishing) && x.approval !== 'Rejected' && !x.postUrl
+    && !/resource/i.test(x.outputType) && !/gamma|resource/i.test(x.platform));
+  if (!open.length) return { status: 409, error: drafts.length ? 'Nothing left to post: every draft is already posted, scheduled or rejected.' : 'No posts yet: press "Generate posts" first.' };
+  const now = d.now ?? Date.now();
+  const results: { platform: string; title: string; outcome: string; ok: boolean }[] = [];
+  for (const x of open) {
+    const title = `${x.platform} ${x.outputType}: ${x.title}`.slice(0, 200);
+    const done = (outcome: string, ok: boolean) => results.push({ platform: x.group, title: x.title.slice(0, 120), outcome, ok });
+    try {
+      if (x.approval !== 'Approved') {
+        await d.at.update(DISTRIBUTION, x.id, { [DF.approval]: 'Approved' });
+        await log(d.db, d.by, 'draft_approve', videoId, title, [{ field: 'Approval Status', from: x.approval, to: 'Approved' }]);
+      }
+      if (x.canSchedule) {
+        const iso = new Date(now + 10 * 60_000).toISOString();
+        await d.at.update(DISTRIBUTION, x.id, { [DF.scheduledAt]: iso });
+        const res = await callHook(d.cfg, 'schedule', { distributionRecordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
+        await log(d.db, d.by, 'draft_schedule', videoId, title, [{ field: 'Scheduled At', from: x.scheduledAt, to: iso }, { field: `n8n ${HOOKS.schedule.name}`, from: '', to: `HTTP ${res.status}` }]);
+        done(res.ok ? 'Posting through OpusClip in about 10 minutes.' : 'Time saved; the hourly OpusClip scheduler picks it up.', res.ok);
+      } else if (x.group === 'X' || x.group === 'LinkedIn') {
+        const r = await typefullyPublish(d.cfg, x.group === 'X' ? 'x' : 'linkedin', x.body, x.title, d.fetchImpl);
+        if (r.ok) await d.at.update(DISTRIBUTION, x.id, { [DF.publishing]: 'Publishing', [DF.externalId]: `typefully:${r.id}`.slice(0, 100), [DF.lastError]: '' });
+        else if (r.error !== 'Typefully is not connected on the server') await d.at.update(DISTRIBUTION, x.id, { [DF.lastError]: r.error.slice(0, 500) });
+        await log(d.db, d.by, 'draft_typefully', videoId, title, [{ field: 'Typefully', from: '', to: r.ok ? `published ${r.id}` : r.error }]);
+        done(r.ok ? 'Posting now through Typefully.' : r.error === 'Typefully is not connected on the server' ? 'Approved. Typefully is not connected yet: post it by hand.' : `Not posted: ${r.error}`, r.ok);
+      } else if (/framer/i.test(x.platform) && /blog/i.test(x.outputType)) {
+        const res = await callHook(d.cfg, 'framer', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
+        await log(d.db, d.by, 'draft_framer_draft', videoId, title, [{ field: `n8n ${HOOKS.framer.name}`, from: '', to: `HTTP ${res.status}` }]);
+        done(res.ok ? 'Framer blog draft made (publishing it from HQ is not built yet).' : 'Framer draft could not be made.', false);
+      } else if (/newsletter/i.test(x.outputType) || /newsletter/i.test(x.platform)) {
+        const res = await callHook(d.cfg, 'newsletter', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
+        await log(d.db, d.by, 'draft_newsletter_preview', videoId, title, [{ field: `n8n ${HOOKS.newsletter.name}`, from: '', to: `HTTP ${res.status}` }]);
+        done(res.ok ? 'Newsletter prepared, not sent (no send path yet).' : 'Newsletter preview could not be prepared.', false);
+      } else {
+        done('Approved. Post it by hand, then save the link.', false);
+      }
+    } catch (e) { done(`Failed: ${(e as Error).message.slice(0, 200)}`, false); }
+  }
+  _resetContentCache();
+  const posted = results.filter((r) => r.ok).length;
+  return { status: 200, message: `${posted} of ${results.length} posts going out automatically.`, results };
 }
 
 /** A post URL for the platform (the Content Center checks Reddit, X and LinkedIn this way; HQ adds the others). Pure. */

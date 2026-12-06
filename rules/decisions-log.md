@@ -508,3 +508,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-06: **Riley fixes, Atlas analyzes**: inbox-health and purchase analysis belong to Atlas; Riley only for broken systems. | Alex
 - 2026-12-06: **Sienna's ideas stay loose; no added format quotas** (Alex declined a weekly "I tested X vs Y" slot after job 18519 kept 6 of 6). | Alex
 - 2026-12-06: **Weekly ideas = videos recorded + 1 spare** (main 3, Raw 5; Raw Videos Per Week 5 → 4). | Alex: approving 5 main + 15 Raw takes too long; Sienna should bring 3-4 to pick from.
+- 2026-12-06: **Approve & post everywhere** (one press posts Instagram + YouTube Shorts via OpusClip, X + LinkedIn via Typefully; blog/newsletter/Reddit/TikTok not automatic yet). | Alex: "approve posts everywhere, the same exact ones in the old content center."

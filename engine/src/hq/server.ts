@@ -85,7 +85,7 @@ import type { BisonLeadRead } from './portalLeadInfo.js';
 import { bisonForTeam } from '../providers/emailbison.js';
 import { contentSummary, contentView, decideIdea } from './content.js';
 import { readPerformance } from '../agents/sourceFeeds.js';
-import { decideDraft, isRunKey, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
+import { decideDraft, isRunKey, postEverywhere, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
 import { allDeals, dealDetail, nyDay, salesView, _resetSalesCache as _resetSalesCacheR9 } from './sales.js';
@@ -1247,7 +1247,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           return true;
         }
         const runDeps = () => ({ at: needAt(), db, cfg, fetchImpl: deps.fetchImpl, by: user.name, startScript: (vid: string, regenerate?: boolean) => scriptJob(db, cfg, vid, regenerate) });
-        const im = p.match(/^\/hq\/api\/content\/items\/(rec[A-Za-z0-9]{14})(?:\/(run|posted|video-review|gamma|resource))?$/);
+        const im = p.match(/^\/hq\/api\/content\/items\/(rec[A-Za-z0-9]{14})(?:\/(run|posted|post-all|video-review|gamma|resource))?$/);
         if (im && !im[2] && req.method === 'GET') {
           // Parity (contentItemFull: the Content Center panel's extras) + the final review (clips + full video) and the Gamma box (2026-11-28).
           const r = await contentItemFull(needAt(), db, im[1]);
@@ -1285,6 +1285,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           if (!isRunKey(b.action)) { json(res, 400, { error: 'unknown action' }); return true; }
           const r = await runContentAction(runDeps(), im[1], b.action, b);
           json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message });
+          return true;
+        }
+        // "Approve & post everywhere" (Alex 2026-12-06): owner only, it posts in Alex's name.
+        if (im && im[2] === 'post-all' && req.method === 'POST') {
+          if (!owner) { json(res, 403, { error: 'only Alex can post' }); return true; }
+          const r = await postEverywhere(runDeps(), im[1]);
+          json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message, results: r.results });
           return true;
         }
         if (im && im[2] === 'posted' && req.method === 'POST') {
