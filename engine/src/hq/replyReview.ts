@@ -99,10 +99,21 @@ export const ReviewSchema = z.object({
 export type ReviewAnswer = z.infer<typeof ReviewSchema>;
 
 /** The model's answer made safe: a known bucket, a short label (only for other), one line of reason. Pure. */
+/**
+ * "Other" labels that mean the same thing are merged (Alex 2026-12-06: 9 tiny buckets such as "Auto-reply",
+ * "Automated reply", "Out of office" and "Contact left company", "Email address changed" were really two). Pure.
+ */
+export function otherLabel(label: string): string {
+  const l = label.toLowerCase();
+  if (/out of (the )?office|\booo\b|vacation|holiday|away|auto.?reply|automated|autoresponder|verification|challenge|spam/.test(l)) return 'Out of office / auto-reply';
+  if (/left|no longer|changed|new (contact|email)|bounce|delivery fail|undeliver|wrong (person|contact)|redirect/.test(l)) return 'Contact gone (left, changed email, bounced)';
+  return label;
+}
+
 export function cleanAnswer(a: Partial<ReviewAnswer> | null | undefined): Sorted {
   const one = (s: unknown, n: number) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
   const bucket = (AI_BUCKETS as readonly string[]).includes(String(a?.bucket)) ? a!.bucket as Bucket : 'needs_review';
-  const label = bucket === 'other' ? one(a?.label, 40) : '';
+  const label = bucket === 'other' ? otherLabel(one(a?.label, 40)) : '';
   if (bucket === 'other' && !label) return { bucket: 'needs_review', label: '', reason: one(a?.reason, 200) || 'Echo could not name a bucket' };
   return { bucket, label, reason: one(a?.reason, 200) };
 }
@@ -116,7 +127,7 @@ export const REVIEW_BRIEF = [
   '- follow_up: showed interest, then went quiet with no clear next step.',
   '- no_follow_up: declined, asked not to be contacted, unsubscribed, or should not get a re-engagement email.',
   '- needs_review: unclear, conflicting, incomplete or sensitive: a person should look.',
-  '- other: none of these fits; give a 2-4 word label.',
+  '- other: none of these fits; give a 2-4 word label. Use "Out of office / auto-reply" for any automatic reply, and "Contact gone (left, changed email, bounced)" when the person is no longer reachable there.',
   'Use only what is in the thread. Never invent facts. The reason is one short line a person can scan.',
 ].join('\n');
 
