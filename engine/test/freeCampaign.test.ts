@@ -10,7 +10,7 @@ import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { approval2Text, type PlanT } from '../src/agents/campaignPlan.js';
 import {
-  DULCY_WS, FREE_CAMPAIGNS_WS, SKIP_NOTE, FREE_EMAIL_ACTION, UNKNOWN_PROSPECT, copySteps, findProspect, freeEmailCard, notesAskRewrite, prospectEmail, prospectIn, reviewPath,
+  DULCY_WS, FREE_CAMPAIGNS_WS, SKIP_NOTE, FREE_EMAIL_ACTION, UNKNOWN_PROSPECT, companyFromCampaign, copySteps, findProspect, freeEmailCard, notesAskRewrite, prospectEmail, prospectIn, reviewPath,
 } from '../src/agents/freeCampaign.js';
 import { DULCY_WS as SALES_DULCY_WS } from '../src/hq/salesInsights.js';
 import { LEAD_LISTS, F } from '../src/airtable/bridge.js';
@@ -67,6 +67,26 @@ test('The prospect: "Name <email>" from the brief or notes, Dulcy\'s own address
   assert.deepEqual([c.name, c.company, c.source], ['Jane Doe', 'Example Co', 'your brief + Close']);
   assert.equal(notesAskRewrite('Send to Jane Doe <jane@example.com>'), false, 'a recipient only: no rewrite');
   assert.equal(notesAskRewrite('make it shorter and mention the launch date'), true);
+});
+
+test('The prospect from Close by the campaign\'s company when no email was given (Alex 2026-12-06: "Atlas should know")', async () => {
+  assert.equal(companyFromCampaign('[ChopShop] US Outdoor, Action & Lifestyle Brands - DiscoLike (Free Holiday Sample Edit)'), 'ChopShop');
+  assert.equal(companyFromCampaign('[Dulcy Free Campaigns] ChopShop (Billy Allen) - Outdoor Brands'), 'ChopShop');
+  assert.equal(companyFromCampaign('[Dulcy Free Campaigns] Acme Co - Pet stores'), 'Acme Co');
+  assert.equal(companyFromCampaign('No brackets here'), '');
+  const leads = (search: unknown[]) => (async (u: string) => ({ ok: true, status: 200, json: async () => (String(u).includes('/lead/lead_')
+    ? { id: 'lead_cs', display_name: 'ChopShop', contacts: [{ name: 'Billy Allen', emails: [{ email: 'billy@chopshop.example' }] }] }
+    : String(u).includes('billy%40') || String(u).includes('billy@') ? { data: [{ id: 'lead_cs', display_name: 'ChopShop', contacts: [{ emails: [{ email: 'billy@chopshop.example' }] }] }] }
+    : { data: search }), text: async () => '' })) as unknown as typeof fetch;
+  const one = [{ id: 'lead_cs', display_name: 'ChopShop', contacts: [{ name: 'Billy Allen', emails: [{ email: 'billy@chopshop.example' }] }] }];
+  const p = await findProspect({ brief: 'Outdoor brands', company: 'ChopShop', closeApiKey: 'k', fetchImpl: leads(one) });
+  assert.deepEqual([p.name, p.email, p.company], ['Billy Allen', 'billy@chopshop.example', 'ChopShop']);
+  assert.match(p.source, /^Close \(lead "ChopShop"\)/);
+  // Two leads with that name, or only a similar name: no guess.
+  assert.deepEqual(await findProspect({ company: 'ChopShop', closeApiKey: 'k', fetchImpl: leads([...one, { ...one[0], id: 'lead_cs2' }]) }), UNKNOWN_PROSPECT);
+  assert.deepEqual(await findProspect({ company: 'ChopShop', closeApiKey: 'k', fetchImpl: leads([{ ...one[0], display_name: 'ChopShop Studios West' }]) }), UNKNOWN_PROSPECT);
+  // An email Alex gave still wins over Close.
+  assert.equal((await findProspect({ notes: 'send to jane@example.com', company: 'ChopShop', closeApiKey: 'k', fetchImpl: leads(one) })).email, 'jane@example.com');
 });
 
 test('The email: short note, every step, the list link (view only), the one-line ask; UNKNOWN shown on the card', () => {
