@@ -305,6 +305,7 @@ export function startScheduler(db: Db, cfg: Config, signal: AbortSignal): void {
     void salesHistoryTick(db, cfg).catch(err);
     // Content Center in the engine (2026-12-07): OpusClip clips every 10 minutes; the Frame.io login renewed daily.
     if (minutes % 10 === 3) void import('./hq/contentJobs.js').then((m) => m.contentClipsTick(db, cfg)).catch(err);
+    if (minutes % 60 === 17) void import('./hq/contentPosts.js').then((m) => m.contentScheduleTick(db, cfg)).catch(err);
     if (minutes % 60 === 7) void import('./providers/frameio.js').then((m) => m.frameioKeepAlive(db, cfg)).catch(err);
     if (minutes++ % 60 === 0) void pruneHookEvents(db).catch(err);
   };
