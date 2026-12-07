@@ -18,7 +18,9 @@ export const editorKey = (videoId: string) => `edit:${videoId}`;
 export const EDITOR_DETAIL = [
   'Alex pressed "Edit full video" in HQ: edit the full recording in AI Producer by OpusClip (agents/sienna-editor.md step 0; Alex 2026-12-07: AI Producer, not the OpusClip API).',
   'Start an AI Producer project from the recording\'s Frame.io download link, edit it to the editing brief for its channel (Alex\'s style wins over AI Producer\'s default style), export it, upload the export to the record\'s Frame.io Final folder, then press Sync Frame.io (Content Automation Action) and wait until the record shows the Final asset.',
-  'HQ shows Alex a progress bar from your task link: post your steps as you go (for example 1 Project ready, 2 Rough cut, 3 Captions and graphics, 4 Export, 5 Upload to Final and sync) and your estimate ("eta_minutes").',
+  'Speed (Alex 2026-12-07): let AI Producer do the work, you review. Use its automatic tools for the cut (silences, retakes, filler), captions and, on Main only, the AI edit (pop-ups and graphics); do not build the cut by hand. Then check that everything that should be cut is cut, the flow is right, and the pop-ups that belong are there; fix only what is wrong.',
+  'Several videos waiting: start every AI Producer project first, then edit each while the others process. Wait on AI Producer with its own wait (get_task / wait_task with wait_seconds), never with multi-minute sleeps.',
+  'HQ shows Alex a progress bar and an expected finish time from your task link: post your steps as you go (for example 1 Project ready, 2 Auto edit, 3 Review and fixes, 4 Export, 5 Upload to Final and sync) and send "eta_minutes" (minutes left) with every step, so the finish time stays true.',
   'Mark the task done only once the finished video is in Frame.io: HQ then starts the thumbnail and the YouTube title and description by itself.',
   'One AI Producer project per video, never a loop. Never post, publish or upload to YouTube.',
 ].join('\n');

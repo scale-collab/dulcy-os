@@ -164,7 +164,7 @@ export function etaView(t: { agent: string; key: string; status: TaskStatus; sta
     const expected = new Date(roundUp5(at));
     const past = now.getTime() > expected.getTime();
     if (past && t.status === 'waiting_alex') return { text: `Waiting on you (${words})`, tone: 'muted', late: false, medianMs: null, samples: 0, basis, expectedAt: expected.toISOString() };
-    if (past) return { text: `Taking longer than expected (${words})`, tone: 'warn', late: true, medianMs: null, samples: 0, basis, expectedAt: expected.toISOString() };
+    if (past) return { text: `Taking longer than expected (${words}: ${whenText(expected, now)})`, tone: 'warn', late: true, medianMs: null, samples: 0, basis, expectedAt: expected.toISOString() };
     return { text: `${words[0].toUpperCase()}${words.slice(1)} · expected by ${whenText(expected, now)}`, tone: 'muted', late: false, medianMs: null, samples: 0, basis, expectedAt: expected.toISOString() };
   };
   // 1. The agent's own word (its update link: eta_minutes).
