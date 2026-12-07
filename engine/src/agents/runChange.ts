@@ -31,6 +31,14 @@ export const BLOCKED_JOBS = /^(account\.approve_purchase|atlas\.onboard_approve|
 const BLOCKED_BISON_PATH = /switch-workspace|\/api\/users\b|api-tokens|\/tokens?\b|\/api\/workspaces\b(?!\/v1\.1\/stats)/i;
 
 export type AirtableStep = { system: 'airtable'; op: 'create' | 'update' | 'delete'; table: string; record_id?: string; fields?: Record<string, unknown> };
+/** Cards keep an EmailBison body as JSON text; EmailBison needs the object (MJJ warmup card, 2026-12-07: a text body came back 422 "field is required"). */
+export function bisonBody(body: unknown): unknown {
+  if (typeof body !== 'string') return body;
+  const t = body.trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) return body;
+  try { return JSON.parse(t); } catch { return body; }
+}
+
 export type BisonStep = { system: 'emailbison'; workspace: string | number; method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown };
 export type EngineStep = { system: 'engine'; job: string; input?: Record<string, unknown>; record_id?: string };
 export type GoogleChatStep = { system: 'googlechat'; space: string; text: string; thread?: string };
@@ -150,7 +158,7 @@ export const runChangeStage: Stage = async (ctx) => {
         if (s.system === 'emailbison') {
           // An inbox selector the reviser did not fill in is never sent to EmailBison (MJJ warmup card, 2026-12-07).
           if (/"inboxes"\s*:/.test(typeof s.body === 'string' ? s.body : JSON.stringify(s.body ?? null))) throw new PermanentError('step has {"inboxes": …} instead of real inbox ids: press Request changes on the card again so the engine fills them in');
-          const r = await bisonForTeam(cfg, cfg.bounceCheckKey, s.teamId).raw(s.method, s.path, s.body);
+          const r = await bisonForTeam(cfg, cfg.bounceCheckKey, s.teamId).raw(s.method, s.path, bisonBody(s.body));
           return { ok: true, id: r?.data?.id ?? null };
         }
         if (s.system === 'googlechat') {
