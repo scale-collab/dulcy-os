@@ -233,3 +233,26 @@ export const listOnlyStartStage: Stage = async (ctx) => {
   await (await import('../instant/afterJob.js')).planWork(ctx.db, cfg).catch(() => 0);
   return { message: String(body.message ?? 'List only started'), planId: body.planId };
 };
+
+// script_note (Alex 2026-12-07: "why couldn't I just tell Sienna"): Ada and Sienna, Alex's own chat only. The same code
+// path as the video page's "Tell Sienna what you want in this script" box (runContentAction 'script' with a note).
+export const SCRIPT_NOTE_AGENTS = ['Ada', 'Sienna'];
+export const SCRIPT_NOTE_TOOL = {
+  name: 'script_note',
+  description: 'Give Sienna\'s script writer a note for ONE video and write its script again now (about a minute), exactly like the video page\'s "Tell Sienna what you want in this script" box: the note is saved at the end of the video\'s Description and is the writer\'s top priority. ONLY when Alex asks in this chat. video: its title (or part of it) or its record id. note: what Alex wants, in his words (max 4,000 characters).',
+  input_schema: { type: 'object', properties: { video: { type: 'string' }, note: { type: 'string' } }, required: ['video', 'note'], additionalProperties: false },
+};
+export async function runScriptNote(x: { db: Db; cfg: Config; at?: HqAirtable; owner: boolean; asked: boolean; agent: string; by: string; startScript?: (id: string, regenerate?: boolean) => Promise<string> }, input: any): Promise<{ source: string; data: unknown; note: string }> {
+  if (!x.owner || x.asked || !SCRIPT_NOTE_AGENTS.includes(x.agent)) throw new Error('script_note is for Ada and Sienna in Alex\'s own chat only');
+  if (!x.at) throw new Error('The database is not connected on this server (no API key)');
+  const q = String(input?.video ?? '').trim(), note = String(input?.note ?? '').trim();
+  if (!q || !note) throw new Error('give the video (title or record id) and the note');
+  const { cachedContent } = await import('./content.js');
+  const { runContentAction } = await import('./contentActions.js');
+  const hits = /^rec[A-Za-z0-9]{14}$/.test(q) ? [{ id: q, title: q }] : (await cachedContent(x.at, x.db)).videos.filter((v) => v.title.toLowerCase().includes(q.toLowerCase()));
+  if (!hits.length) throw new Error(`no video with "${q.slice(0, 60)}" in its title: ask Alex which video`);
+  if (hits.length > 1) return { source: 'HQ content', data: { started: false, ask_alex: 'Two or more videos match. Nothing was saved: ask Alex which one.', candidates: hits.slice(0, 8).map((v) => v.title) }, note: `${hits.length} videos match: asked which one` };
+  const r = await runContentAction({ at: x.at, db: x.db, cfg: x.cfg, by: `${x.by} via chat (${x.agent})`, startScript: x.startScript }, hits[0].id, 'script', { note });
+  if (r.status !== 200) throw new Error(r.error ?? 'not started');
+  return { source: 'HQ content', data: { saved: true, video: hits[0].title, message: r.message, link: `#/content/items/${hits[0].id}` }, note: `script note saved, script rewriting: ${hits[0].title}` };
+}

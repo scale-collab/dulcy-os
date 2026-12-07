@@ -24,7 +24,7 @@ import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
-import { CF, CONTENT, SETTINGS } from '../agents/sienna.js';
+import { CF, CONTENT, SCRIPT_NOTE_LABEL, SETTINGS } from '../agents/sienna.js';
 import { n8nClient } from '../agents/rileyN8n.js';
 import { nyWallToUtc } from './urgentCalls.js';
 import { CHANNELS, SF_CC, XF, _resetContentCache, ccSettingsOf, ideaNeedsApproval, youtubeId, type Channel } from './content.js';
@@ -255,6 +255,15 @@ async function log(db: Db, by: string, action: string, id: string, title: string
  * One Content Center button on one video, done the same way the Content Center does it. Fresh read of the
  * record first (never the cache); refuses (409) when the Content Center would not offer the button.
  */
+/** Script notes (Alex 2026-12-07): a note Alex gives the script writer lives at the end of the video's Description. */
+export const SCRIPT_NOTE_MAX = 4000;
+export function withScriptNote(description: string, note: string, now: number): string {
+  const day = new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const line = `**${SCRIPT_NOTE_LABEL} (${day}):** ${note.trim()}`;
+  const base = (description ?? '').trimEnd();
+  return base ? `${base}\n\n${line}` : line;
+}
+
 export async function runContentAction(d: RunDeps, id: string, key: RunKey, body: Record<string, unknown> = {}): Promise<RunResult> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a content record id' };
   const raw = await d.at.get(CONTENT, id, READ);
@@ -387,12 +396,20 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
     // (engine sienna.prep, record id = the video); Skip says this video needs none and it moves on; undo reopens it.
     case 'script': {
       // A video with a script: the same button is "Regenerate script" (a fresh one over the old one).
+      // Optional note (Alex 2026-12-07): "Tell Sienna what you want in this script". Saved at the end of the
+      // video's Description (the writer reads it, top priority), then the writer starts at once.
+      const note = String(body.note ?? '').trim();
+      if (note.length > SCRIPT_NOTE_MAX) return { status: 400, error: `The note is ${note.length} characters; keep it under ${SCRIPT_NOTE_MAX.toLocaleString('en-US')}.` };
       if (!d.startScript) return { status: 503, error: 'The script writer is not connected on this server.' };
+      if (note) {
+        await d.at.update(CONTENT, id, { [CF.description]: withScriptNote(r.description, note, d.now ?? Date.now()) });
+        await log(d.db, d.by, 'script_note', id, r.title, [{ field: 'Description', from: '', to: `+ ${SCRIPT_NOTE_LABEL}: ${note.slice(0, 200)}` }]);
+      }
       const started = await d.startScript(id, !!r.script);
       if (started === 'unknown_kind') return { status: 503, error: 'The script writer is not set up on this server.' };
       await log(d.db, d.by, 'run_script', id, r.title, [{ field: 'Sienna script', from: '', to: `queued (${started})` }]);
       _resetContentCache();
-      return { status: 200, message: `Sienna is ${r.script ? 'rewriting' : 'writing'} the script now (about a minute). It shows here when it is ready.` };
+      return { status: 200, message: `${note ? 'Note saved. ' : ''}Sienna is ${r.script ? 'rewriting' : 'writing'} the script now (about a minute). It shows here when it is ready.` };
     }
     case 'skipScript':
       if (r.script) return refuse('This video already has a script.');
