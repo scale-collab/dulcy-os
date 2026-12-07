@@ -154,7 +154,7 @@ before(async () => {
 after(async () => { server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   tables = {}; claudeAnswers = []; claudeCalls = []; paths = [];
-  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans, hq_decision_feedback RESTART IDENTITY CASCADE');
+  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans, hq_decision_feedback, hq_card_revisions RESTART IDENTITY CASCADE');
 });
 function cfg(stage: string): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
