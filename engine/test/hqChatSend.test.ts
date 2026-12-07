@@ -43,7 +43,7 @@ const fakeHttp = (async (u: string, init: any) => {
   if (x.host === 'api.close.com') {
     if (x.pathname.endsWith('/lead/') && method === 'GET') return ok({ data: [{ id: 'lead_p1', display_name: 'Example Co', contacts: [{ emails: [{ email: PROSPECT }] }] }] });
     if (x.pathname.endsWith('/lead/lead_p1/') && method === 'GET') return ok({ id: 'lead_p1', display_name: 'Example Co', contacts: [{ name: 'Pat', emails: [{ email: PROSPECT }], phones: [{ phone: '+16185550143', phone_formatted: '+1 618-555-0143' }] }] });
-    if (x.pathname.endsWith('/phone_number/') && method === 'GET') return ok({ data: [{ number: '+15555550100', supports_sms: true }, { number: '+15555550199', supports_sms: false }] });
+    if (x.pathname.endsWith('/phone_number/') && method === 'GET') return ok({ data: [{ number: '+15555550100', sms_enabled: true }, { number: '+15555550199', sms_enabled: false }] });
     if (x.pathname.endsWith('/activity/sms/') && method === 'POST') { if (failSend) return new Response('{}', { status: 400 }); posted.push(JSON.parse(init.body)); return ok({ id: 'acti_sms1' }); }
     if (x.pathname.endsWith('/activity/email/') && method === 'POST') { if (failSend) return new Response('{}', { status: 400 }); posted.push(JSON.parse(init.body)); return ok({ id: 'acti_sent1' }); }
   }
