@@ -22,6 +22,8 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
   const [channels, setChannels] = useState<string[] | null>(null);
   const [count, setCount] = useState('');
   const [minScore, setMinScore] = useState('');
+  const [vis, setVis] = useState<'public' | 'schedule' | 'private' | 'unlisted'>('public');
+  const [at, setAt] = useState(() => etWall(Date.now() + 86_400_000));
   const brief = detail?.brief;
   const go = async (extra: Record<string, unknown> = {}) => {
     setBusy(true); setError('');
@@ -39,7 +41,45 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
       </>
     );
   }
-  if (!open) return <Button tone={tone} icon={b.input === 'url' ? 'link' : b.input === 'changes' ? 'pen' : 'list'} onClick={() => setOpen(true)}>{b.label}</Button>;
+  if (!open) return <Button tone={tone} icon={b.input === 'url' ? 'link' : b.input === 'changes' ? 'pen' : b.input === 'upload' ? 'film' : 'list'} onClick={() => setOpen(true)}>{b.label}</Button>;
+  if (b.input === 'upload') {
+    const y = detail?.youtube;
+    const ready = !!(y?.title && y?.description && detail?.thumbnail.url && y?.video);
+    const opts: [typeof vis, string][] = [['public', 'Publish now'], ['schedule', 'Schedule'], ['private', 'Private (test)'], ['unlisted', 'Unlisted']];
+    return (
+      <div className="w-full space-y-3 rounded-xl border border-line bg-surface p-3">
+        <p className="text-sm font-medium text-fg">Check everything, then your Mac uploads it in YouTube Studio on the right channel.</p>
+        {!detail && <p className="text-xs text-muted">Loading the title and description…</p>}
+        {y?.title && <div><div className="text-xs font-semibold uppercase tracking-wider text-muted">Title ({y.title.length}/100)</div><p className="mt-1 break-words text-[15px] font-medium text-fg">{y.title}</p></div>}
+        {y?.description && <div><div className="text-xs font-semibold uppercase tracking-wider text-muted">Description ({y.description.length}/5000)</div><div className="mt-1 max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-sunken p-3 text-sm leading-6 text-fg-2">{y.description}</div></div>}
+        <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {detail?.thumbnail.url && <ExtLink href={detail.thumbnail.url}>Open the thumbnail</ExtLink>}
+          {y?.video && <ExtLink href={y.video}>Watch the final video</ExtLink>}
+        </p>
+        <fieldset>
+          <legend className="text-sm font-medium text-fg">When it goes live</legend>
+          <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            {opts.map(([k, l]) => (
+              <label key={k} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-sunken px-3 text-sm text-fg">
+                <input type="radio" name={`vis-${id}`} className="h-5 w-5 accent-[var(--accent)]" checked={vis === k} onChange={() => setVis(k)} />{l}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {vis === 'schedule' && (
+          <label className="block text-sm text-fg-2">Goes live at (New York time)<input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className={cx(field, 'mt-1')} /></label>
+        )}
+        <p className="text-xs text-muted">{vis === 'public' ? 'It goes public on YouTube as soon as your Mac uploads it (next :23 past the hour, 9 AM-9 PM ET).' : vis === 'schedule' ? 'Uploaded as scheduled: YouTube makes it public at that time. At least 3 hours from now.' : 'Only you can see it until you change it in YouTube Studio.'}</p>
+        {error && <ErrorBox error={error} />}
+        <div className="flex flex-wrap gap-2">
+          <Button tone="primary" icon="check" disabled={busy || !ready || (vis === 'schedule' && !at)} onClick={() => void go(vis === 'schedule' ? { visibility: vis, when: at } : { visibility: vis })}>
+            {busy ? 'Queuing…' : vis === 'public' ? 'Upload and publish' : 'Upload to YouTube'}
+          </Button>
+          <Button tone="ghost" onClick={() => { setOpen(false); setError(''); }}>Cancel</Button>
+        </div>
+      </div>
+    );
+  }
   const picked = channels ?? brief?.channels ?? [];
   return (
     <div className="w-full rounded-xl border border-line bg-surface p-3">

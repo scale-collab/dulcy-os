@@ -1,6 +1,6 @@
 # Ledger: Friday reconcile in Xero (Claude in Chrome)
 
-**Runs by itself every Friday 4:00 PM** from Alex's Mac (launchd `io.dulcy.ledger.xero-reconcile`; copy of this routine in `~/Documents/dulcy-agents/xero-reconcile/prompt.md`, keep both in step). To run it by hand instead (about 5–10 min, Mac on):
+**Runs by itself every Friday 4:00 PM** from Alex's Mac (launchd `io.dulcy.ledger.xero-reconcile`; copy of this routine in `~/dulcy-agents/xero-reconcile/prompt.md`, keep both in step). To run it by hand instead (about 5–10 min, Mac on):
 1. In Chrome, log in to Xero and open **Accounting → Bank accounts**.
 2. Open the Claude side panel.
 3. Paste everything below the line. If your Claude in Chrome lets you save it as a shortcut, do that.
