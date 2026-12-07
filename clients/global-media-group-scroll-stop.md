@@ -128,6 +128,7 @@ Numbers from Airtable Campaigns (77 linked records), read 2026-11-17. Sent = ema
 - Use the cal.com link from 2026-11-12. [Slack]
 - Never send creator examples, shortlists, metrics or pricing without Scroll Stop's approved, shareable asset. [Slack 2026-10-12 to 10-15]
 - Dulcy rule: client workspaces are draft-only for the AI replier; Josh or Alex approves every reply. [rules/RULES.md]
+- Inboxes: 5 sender names × 20 inboxes = 100. We run 5 campaigns (one per vertical); each uses the 20 inboxes of the sender name responsible for that department. Only this client works this way. [Alex 2026-12-07]
 - Reporting cadence: `UNKNOWN`. UK time zone matters for proposals ("by tomorrow morning UK time"). [CM 2026-08-19]
 
 ## 9. Open issues and next steps
