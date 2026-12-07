@@ -285,6 +285,14 @@ export async function reviseRunChange(d: ReviseDeps, row: RevisionRow, card: Dec
       steps = ready;
     } catch (e) { problem = String((e as Error)?.message ?? e).slice(0, 400); steps = old; }
   }
+  // An inbox selector already on the card (left by an earlier revision) is filled in too, even when the notes change
+  // no step ("no change needed: the step already targets all 100", MJJ warmup card 2026-12-07).
+  if (!problem && steps.some((st) => st.system === 'emailbison' && /"inboxes"\s*:/.test(typeof (st as any).body === 'string' ? (st as any).body : JSON.stringify((st as any).body ?? null)))) {
+    try {
+      steps = await Promise.all(steps.map(async (st) => (st.system === 'emailbison' && (st as any).body !== undefined
+        ? { ...st, body: expandInboxRefs((st as any).body, await listOf(Number((st as any).teamId)), Number((st as any).teamId)) } as ReadyStep : st)));
+    } catch (e) { problem = String((e as Error)?.message ?? e).slice(0, 400); steps = old; }
+  }
   const same = JSON.stringify(steps) === JSON.stringify(old);
   if (problem) {
     const top = await topLines('nothing: approving runs the same steps as before', [String(out.cant ?? '').trim(), `the new steps were refused (${problem})`].filter(Boolean).join('; '));
