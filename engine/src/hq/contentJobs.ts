@@ -30,7 +30,7 @@ export const JF = { folderName: 'fld0rSelXFRy2hfzq', requestedClipCount: 'fldFyh
 /** Frame.io constants from the n8n Frame.io Sync workflow. */
 export const FRAME_PROJECT = '4dc8ec5f-18e7-4e31-be46-96851ff020c7';
 export const CHANNEL_ROOT: Record<string, string> = { 'Alex Woung': 'e9c7e6dc-030c-4d02-8ec3-c89b014dc2ad', 'Alex Woung Raw': 'fb84e208-9762-4252-995b-2f478a0545b6' };
-export const CONTENT_JOBS = ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh'] as const;
+export const CONTENT_JOBS = ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details'] as const;
 export type ContentJob = (typeof CONTENT_JOBS)[number];
 
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();

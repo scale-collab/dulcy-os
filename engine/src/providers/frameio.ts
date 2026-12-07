@@ -113,9 +113,9 @@ export async function frameioKeepAlive(db: Db, cfg: FrameCfg): Promise<boolean> 
 }
 
 // ---------- the API ----------
-export interface FrameItem { id: string; name: string; type: string; status: string; mediaType: string; viewUrl: string; downloadUrl: string }
+export interface FrameItem { id: string; name: string; type: string; status: string; mediaType: string; viewUrl: string; downloadUrl: string; updatedAt: string }
 const itemOf = (x: any): FrameItem => ({
-  id: String(x?.id ?? ''), name: String(x?.name ?? ''), type: String(x?.type ?? ''), status: String(x?.status ?? ''),
+  id: String(x?.id ?? ''), name: String(x?.name ?? ''), type: String(x?.type ?? ''), status: String(x?.status ?? ''), updatedAt: String(x?.updated_at ?? x?.created_at ?? ''),
   mediaType: String(x?.media_type ?? x?.media_type_name ?? ''), viewUrl: String(x?.view_url ?? ''),
   downloadUrl: String(x?.media_links?.original?.download_url ?? x?.download_url ?? ''),
 });
@@ -177,6 +177,36 @@ export function createFrameio(db: Db, cfg: FrameCfg) {
       const item = itemOf(j?.data ?? j);
       if (!item.id) throw new PermanentError(`Frame.io did not return an ID for the new folder "${name}".`);
       return item;
+    },
+    /** The files of a folder with their download links (thumbnail portraits and style references). */
+    async files(folderId: string): Promise<FrameItem[]> {
+      const a = await this.account();
+      return arr(await call(cfg, await tok(), 'GET', `/accounts/${a}/folders/${folderId}/files?include=media_links.original&page_size=100`)).map(itemOf).map((i) => ({ ...i, type: i.type || 'file' }));
+    },
+    /** One file with its download link. */
+    async file(fileId: string): Promise<FrameItem> {
+      const a = await this.account();
+      const j = await call(cfg, await tok(), 'GET', `/accounts/${a}/files/${fileId}?include=media_links.original`);
+      return itemOf(j?.data ?? j);
+    },
+    /** Upload bytes as a new file in a folder (local_upload, then PUT each part to its presigned URL). Returns the file and its review link. */
+    async upload(folderId: string, name: string, bytes: Uint8Array, mime: string): Promise<{ id: string; viewUrl: string }> {
+      const a = await this.account();
+      const j = await call(cfg, await tok(), 'POST', `/accounts/${a}/folders/${folderId}/files/local_upload`, { data: { name, file_size: bytes.length } });
+      const d = j?.data ?? j;
+      const parts: { url: string; size?: number }[] = Array.isArray(d?.upload_urls) ? d.upload_urls : [];
+      if (!parts.length || !d?.id) throw new PermanentError('Frame.io did not return an upload address for the new file.');
+      let at = 0;
+      for (const p of parts) {
+        const size = Number(p.size) > 0 ? Number(p.size) : bytes.length - at;
+        const chunk = bytes.subarray(at, at + size);
+        at += size;
+        let res: Response;
+        try { res = await f()(String(p.url), { method: 'PUT', headers: { 'x-amz-acl': 'private', 'content-type': mime }, body: Buffer.from(chunk), signal: AbortSignal.timeout(120_000) }); }
+        catch { throw new RetryableError('Frame.io upload did not answer'); }
+        if (!res.ok) throw new PermanentError(`Frame.io upload refused the file (HTTP ${res.status}).`);
+      }
+      return { id: String(d.id), viewUrl: String(d.view_url ?? '') };
     },
     /** A public share link to one file (OpusClip only accepts f.io share links). Returns the short URL. */
     async shareFile(projectId: string, assetId: string, name: string): Promise<string> {

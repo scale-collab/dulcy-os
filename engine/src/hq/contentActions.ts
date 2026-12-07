@@ -39,6 +39,8 @@ export const DF = {
   subreddit: 'fldvRBExnX58Gi5Kk',
 } as const;
 /** Content Channels fields only the actions read (beyond content.ts XF). */
+/** Thumbnail revision claim fields (same as contentThumb.ts TF). */
+const REVISE = { previous: 'fldlQMtp6d4MuiiAn', text: 'fldWZV5X4F5d09bP1', id: 'fld5R18BancvpeqKR' } as const;
 export const AF = { requestedClipCount: 'fldFyh2QYx2W9NXnM', minimumClipScore: 'fldmKqA7cCbgPUiti', youtubeChapters: 'fld7hWhOY2lNk0AfR' } as const;
 /** The Content Center's DISTRIBUTION_CHANNELS. Resource stays off (RESOURCE_AUTOMATION_ENABLED = false: no paid Gamma API yet). */
 export const DISTRIBUTION_CHANNELS = ['Instagram', 'YouTube Shorts', 'Reddit', 'X / Twitter', 'LinkedIn', 'Blog', 'Newsletter'] as const;
@@ -229,13 +231,15 @@ const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.
 // 'script' is not here (2026-12-04): it is the engine's job now, not a Content Automation Action.
 const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
 
-const ENGINE_LABEL: Record<string, string> = { 'content.frame_sync': 'Sync Frame.io', 'content.opus_submit': 'Sending to OpusClip', 'content.opus_refresh': 'Checking OpusClip for clips' };
+const ENGINE_LABEL: Record<string, string> = { 'content.frame_sync': 'Sync Frame.io', 'content.opus_submit': 'Sending to OpusClip', 'content.opus_refresh': 'Checking OpusClip for clips',
+  'content.thumbnail': 'A thumbnail', 'content.youtube_details': 'Writing the YouTube details' };
 /** startScript: queue Sienna's script writer (engine sienna.prep) for one video now (instant/hq.ts scriptJob). */
 /**
  * The Content Center in the engine (Alex 2026-12-07, contentJobs.ts): with CONTENT_ENGINE=on, Sync Frame.io / Edit full video /
  * Create short clips / Check clip status queue engine jobs instead of writing the Content Automation Action field for n8n.
  */
-export interface ContentEngine { start: (kind: 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh', id: string, input?: Record<string, unknown>) => Promise<string>; active: (id: string) => Promise<string | null> }
+export type ContentKind = 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh' | 'content.thumbnail' | 'content.youtube_details';
+export interface ContentEngine { start: (kind: ContentKind, id: string, input?: Record<string, unknown>) => Promise<string>; active: (id: string) => Promise<string | null> }
 export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string>; engine?: ContentEngine }
 export interface RunResult { status: number; error?: string; message?: string; askSienna?: { title: string; detail: string }; startEditor?: { title: string } }
 type Change = { field: string; from: unknown; to: unknown };
@@ -270,9 +274,10 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
   };
   const n8nField = (action: string, message: string) => writeField({ [XF.action]: action }, [{ field: 'Content Automation Action', from: r.action, to: action }], message);
   // Engine path: the same button queues the engine job (the field stays empty, so n8n's automation never starts too).
-  const ENGINE_JOB: Partial<Record<RunKey, { kind: 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh'; input?: Record<string, unknown> }>> = {
+  const ENGINE_JOB: Partial<Record<RunKey, { kind: ContentKind; input?: Record<string, unknown> }>> = {
     setupFrame: { kind: 'content.frame_sync' }, syncFrame: { kind: 'content.frame_sync' }, editFull: { kind: 'content.opus_submit', input: { pass: 'long' } },
     shortClips: { kind: 'content.opus_submit', input: { pass: 'short' } }, refreshClips: { kind: 'content.opus_refresh' },
+    thumbnail: { kind: 'content.thumbnail', input: { mode: 'new' } }, youtubeDetails: { kind: 'content.youtube_details' },
   };
   const field = async (action: string, message: string): Promise<RunResult> => {
     const ej = d.engine ? ENGINE_JOB[key] : undefined;
@@ -373,6 +378,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       // The thumbnail flow reads the finished video: before the edit it started, then failed in n8n (2026-12-06 bug check).
       if (!r.finalAsset) return refuse('Finish the edit first: the thumbnail is made once the finished video is in Frame.io (Sync Frame.io).');
       if (/generating/i.test(r.thumbStatus) && await stillWorking(['run_thumbnail', 'run_thumbnailRevise'])) return refuse(`A thumbnail is already being made. If nothing shows ${STUCK_MINUTES} minutes after you pressed it, press Generate thumbnail again.`);
+      if (d.engine) return field('', 'Thumbnail generation started. It shows here for review when it is ready.');
       const res = await hook('thumbnail', { recordId: id, action: 'Generate Thumbnail' });
       return res.ok ? { status: 200, message: 'Thumbnail generation started. It shows here for review when it is ready.' } : { status: 502, error: s(res.data?.message) || `Thumbnail request was not accepted (${res.status}).` };
     }
@@ -383,6 +389,17 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       const changes = String(body.changes ?? '').trim();
       if (!changes || changes.length > 2000) return { status: 400, error: 'Describe the thumbnail changes (1–2,000 characters).' };
       const requestId = randomUUID();
+      if (d.engine) {
+        // Engine path (step 2): the claim is written now, the job checks it is still current before it saves.
+        const running = await d.engine.active(id);
+        if (running) return refuse(`${ENGINE_LABEL[running] ?? running} is still running for this video. Wait for it to finish (Refresh), then try again.`);
+        await d.at.update(CONTENT, id, { [XF.thumbnailStatus]: 'Generating', [REVISE.previous]: r.thumbUrl, [REVISE.text]: changes, [REVISE.id]: requestId, [XF.error]: '',
+          [XF.message]: 'Thumbnail revision accepted. Your previous image is preserved while a new version is generated.' });
+        const started = await d.engine.start('content.thumbnail', id, { mode: 'revise', requestId });
+        await log(d.db, d.by, 'run_thumbnailRevise', id, r.title, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Generating' }, { field: 'engine content.thumbnail', from: '', to: started }]);
+        _resetContentCache();
+        return { status: 200, message: 'Request accepted. The new thumbnail shows here for review when it is ready.' };
+      }
       const res = await hook('thumbnailRevise', { recordId: id, action: 'Revise Thumbnail', changes, requestId, expectedThumbnailUrl: r.thumbUrl });
       if (res.status !== 202 || res.data?.accepted !== true || res.data?.requestId !== requestId) return { status: 502, error: s(res.data?.message) || `Thumbnail request was not accepted (${res.status}).` };
       return { status: 200, message: 'Request accepted. The new thumbnail shows here for review when it is ready.' };
@@ -393,6 +410,12 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (!r.thumbUrl) return refuse('There is no thumbnail to approve yet.');
       return writeField({ [XF.thumbnailStatus]: 'Approved' }, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Approved' }], 'Thumbnail approved. Next: the YouTube title and description.');
     case 'youtubeDetails': {
+      if (d.engine) {
+        // Engine path (step 2): typed chapters are saved first so the description keeps them.
+        const ch = typeof body.chapters === 'string' ? String(body.chapters).slice(0, 20_000).trim() : '';
+        if (ch && ch !== r.chapters.trim()) await d.at.update(CONTENT, id, { [AF.youtubeChapters]: ch });
+        return field('', 'Writing the YouTube title and description. vidIQ scores and refines them when YouTube Studio opens.');
+      }
       // No webhook set up on this server = nothing sent: use the template below (it used to stop with a 503).
       const ready = await hookUrl(d.cfg, 'youtube', d.fetchImpl).then(() => true, () => false);
       const res = ready ? await hook('youtube', { recordId: id, action: 'Prepare YouTube Details' }) : { ok: false };
