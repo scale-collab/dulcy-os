@@ -11,7 +11,7 @@ import { upsertUser } from '../src/hq/auth.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
 import { _resetLookupSchema } from '../src/hq/chatLookup.js';
 import { aggregate, airtableQuery, whereFormula } from '../src/hq/chatQuery.js';
-import { RUN_CHANGE_ACTION, SYSTEM_ISSUES_TABLE, changeCardFields, checkSteps, followsApproval, issueIdsFromSteps, runChangeStage, stepLine, type ReadyStep } from '../src/agents/runChange.js';
+import { RUN_CHANGE_ACTION, bisonBody, SYSTEM_ISSUES_TABLE, changeCardFields, checkSteps, followsApproval, issueIdsFromSteps, runChangeStage, stepLine, type ReadyStep } from '../src/agents/runChange.js';
 import { ISSUES, IF, approveIssuesFromCard } from '../src/agents/riley.js';
 import { holdReason } from '../src/hq/autoApprove.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
@@ -191,4 +191,12 @@ test('a ✅ card that makes a System Issue approves it and starts Riley (CI (8),
   const done = await approveIssuesFromCard(ctx, ['recISSUE00000000A', 'recISSUE00000000B', 'recISSUE00000000C'], at as any);
   assert.equal(done.length, 2);
   assert.deepEqual(updates, [['recISSUE00000000A', { [IF.status]: 'Approved' }], ['recISSUE00000000B', { [IF.status]: 'Approved' }]]);
+});
+
+test('an EmailBison body kept as JSON text is sent as the object (MJJ warmup 422, 2026-12-07)', () => {
+  assert.deepEqual(bisonBody('{"sender_email_ids":[6942,6943],"daily_limit":30}'), { sender_email_ids: [6942, 6943], daily_limit: 30 });
+  assert.deepEqual(bisonBody({ a: 1 }), { a: 1 });
+  assert.equal(bisonBody('plain text'), 'plain text');
+  assert.equal(bisonBody('{not json'), '{not json');
+  assert.equal(bisonBody(undefined), undefined);
 });
