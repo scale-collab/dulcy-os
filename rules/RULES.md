@@ -812,6 +812,19 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** Every Main edit uses AI Producer's AI edit for pop-ups and graphics (light and useful). A cuts-only Main edit is not finished. Main has **no captions**; captions are for Raw only. Sienna reports the pop-up and graphic count before marking a Main edit done.
 - **Why:** The first Main test came back with 78 cuts and nothing visual, so Alex saw no edits. Alex: "yes it is supposed to" (pop-ups) and "main videos should not have it" (captions).
 
+### Style packs for Main, Raw and Clips edits (Alex, 2026-12-07)
+- **Rule:** Every full edit and every clip follows its style pack in `skills/sienna-social-content/references/style-packs/`: the reference video goes to AI Producer's reference-style skill, the final export is checked against the pack's checklist (score posted on the HQ task), and Alex's review notes are added to the pack after each review. **Main reference:** [OQEaW7qqcy0](https://youtu.be/OQEaW7qqcy0) ("nicely edited by an editor") plus the best performers by views. **Raw:** very simple, modeled on Nik Setting's raw videos (@mrniksetting). Same type of style every time, never the same edit. The monthly creator study (Mitchell Keller, Nick Abraham, Nik Setting) only proposes pack changes; each one needs Alex's OK.
+- **Why:** Alex: "it's very important that we still make sure that we are adhering to the main channel style and as well as the raw channel style ... Same thing for the clips"; "use the best performers as references ideally".
+
+### n8n Content Center workflows go off once the engine path is tested (Alex, 2026-12-07)
+- **Rule:** Once CONTENT_ENGINE is on and a real run of each piece works in the engine, the matching n8n workflows can be turned off (Prepare Newsletter Preview, Generate Instagram Story Sequence, Publish Framer Blog Draft after FRAMER_RELAY_AUTH is set, Frame.io Sync, OpusClip Submit and Refresh, Generate / Revise Thumbnail, Prepare YouTube Details, Generate Distribution Pack, Current Clip Review and Preview). Not before each one is tested.
+- **Why:** Alex: "okay you can turn them off when this is on and tested."
+
+## Captions case, clip layout, AI Producer scripts (Alex, 2026-12-07)
+- **Captions:** long-form Raw = sentence case; Shorts/Reels/clips = ALL CAPS, 1-3 words. Alex: "whatever is best for the video". Why: sentence case is easier to read over a whole video; short caps bursts read at a glance and match his approved clips.
+- **Split-screen clips:** Alex's face on top, the screen below (Alex: "i like my face on top and scereen below"). Replaces "screen on top".
+- **Sienna may clone AI Producer's editing kit and run its helper scripts** (Alex: "yes, add the permission for siennas ai producer scripts"). Only those two commands are allowed in `.claude/settings.json`. Why: the Main test had no pop-ups because the scripts were refused.
+
 ### An approved card must actually run, or say plainly that it did not (Alex, 2026-12-07)
 - **Rule:** When an approved card fails and the tool clearly said no (nothing changed), the card goes back into Alex's queue with "⚠️ Last try failed, nothing changed: <why>" at the top. Approving it again runs it fresh with the current code, never the old failure shown again. A failure that may have partly gone through (timeout, unclear answer, some steps already done) stays Failed, says "check before trying again", and is never retried by itself. Auto-approve never retries a card that came back.
 - **Why:** The MJJ warmup card failed, the code was fixed and deployed, and Alex approved again, but the engine only showed the old failure. Alex: "I'm going to be sitting here clicking approve and being under the impression that it's being worked on ... and if it's not, then it's unfortunate."

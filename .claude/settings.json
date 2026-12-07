@@ -29,7 +29,9 @@
       "Bash(git add:*)",
       "Bash(git commit:*)",
       "Bash(git push -u origin claude/:*)",
-      "Bash(git push origin claude/:*)"
+      "Bash(git push origin claude/:*)",
+      "Bash(git clone --depth 1 https://github.com/opus-pro/ai-producer-plugin:*)",
+      "Bash(python3 -I ai-producer-plugin/plugins/aip/skills/aip/scripts/:*)"
     ]
   }
 }

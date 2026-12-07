@@ -21,7 +21,7 @@ Written 2026-11-25 from: 11 OpusClip clips checked (transcript, tracks, sampled 
 
 ### B. Main channel, Shorts / Reels cut from long-form (9:16)
 - **Layout (default):** single speaker, "Fill", one face, centred, top of head not cropped.
-- **Split-screen:** only while Alex shows a screen. The screen goes on top and his face goes on the bottom. Split for those seconds only, then back to a single face. Both halves must show different things.
+- **Split-screen:** only while Alex shows a screen. **His face goes on top and the screen below** (Alex 2026-12-07: "i like my face on top and scereen below"). Split for those seconds only, then back to a single face. Both halves must show different things.
 - **Captions:** current look (white bold, black outline, 1-3 words, uppercase). Alex approved 20 clips with it. Place captions in the lower-middle band, never over his eyes or over screen text he is pointing at. Keyword highlight off, or one brand colour (open question 4). Emoji off.
 - **Length:** 20-60 s. Up to 75 s only if every second is the lesson. The approved clips ran 19-69 s.
 - **Hook (first 2 s):** Alex says the point or the problem. The clip starts at the start of a sentence. Never open with "So", "Now", "Most of you when it comes to…", "If you don't know who I am…", or mid-sentence. Gp5pYm4hfw opens "more often than not lately…", which fails this rule.
@@ -108,6 +108,6 @@ None of the 5 creators show the same face twice. When they split, the second pan
 2. **Burned-in captions on long-form: only on Alex Woung Raw.** Main-channel long-form uses YouTube captions only (no burned-in text). Shorts/Reels always have burned-in captions.
 3. **Raw:** cut the filler words (um, uh, false starts, retakes) and dead air over 1 s, but keep his natural pace (no jump-cut rhythm, normal pauses stay). `removeFiller: true`. Clips 30-90 s.
 4. **Keyword highlight: off.**
-5. **Caption look: like Nik Setting's videos** (clean, minimal, modern). Before the first edit Sienna studies a few of his recent Shorts and long-form for free (YouTube page, transcript, stills; no vidIQ) and writes the exact look here (case, size, position, font weight, motion). Until then: sentence case, white, subtle shadow, lower-middle, 1-4 words, no emoji.
+5. **Caption look: like Nik Setting's videos** (clean, minimal, modern). Before the first edit Sienna studies a few of his recent Shorts and long-form for free (YouTube page, transcript, stills; no vidIQ) and writes the exact look here (case, size, position, font weight, motion). Until then: sentence case, white, subtle shadow, lower-middle, 1-4 words, no emoji. **Case (Alex 2026-12-07: "whatever is best for the video"):** long-form Raw = sentence case (easier to read over minutes of captions; mixed case reads faster than all caps in longer text). Shorts/Reels/clips = ALL CAPS, 1-3 words (short bursts read at a glance, matches his approved clips and the creators he follows).
 6. **"Alex Woung" OpusClip template: yes.** OpusClip's tools can't create templates, so Sienna writes the exact settings and Alex (or Sienna in the app via Chrome) saves it once; until then she applies the settings per clip.
 7. **No vidIQ** (Alex doesn't pay for it). Study creators from free pages, transcripts and stills.
