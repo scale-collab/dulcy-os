@@ -124,6 +124,14 @@ Totals on the workspace: 59 interested leads, 6 calls booked, 0 deals closed, $0
 - Dulcy rule: client workspaces are draft-only for the AI replier; Josh or Alex approves every reply. [rules/RULES.md]
 - Reporting cadence: `UNKNOWN`.
 
+- **Copy feedback from Zack (Slack, 2026-12-04), and why** [Slack #human-dulcy]:
+  - Product Page Video: do not lead with or promise a video. Pitch a product-page / CRO review instead. Why: Zack records videos only for good-fit leads and will not commit to sending videos to brands that are not a fit.
+  - Add Q1 timing ("Before spend ramps back up in Q1..."). Why: ecommerce ad spend ramps back up in Q1, so the review is timely.
+  - Email 3 openers: no "Wasn't sure if this should go to you" (reads oddly to a founder) and no "you or your marketing lead" (wrong when it lands with a CMO / Head of Marketing). Use "If someone else owns the site at {COMPANY}, happy to send it their way." / "Happy to send it to whoever owns search and site at {COMPANY}." Why: the reader is often the senior person already.
+  - AI Search Scorecard: combine the stakes (the buyer goes to a competitor) with the specifics (20 questions, three AI tools) in one email. Why: stakes alone are vague, specifics alone have no reason to care.
+  - Dedupe across lists so no one gets both offers.
+  - Alex (2026-12-07): apply his feedback as the smallest change; he liked the rest of the approved copy.
+
 ## 9. Open issues and next steps
 - Payment: Ramp invoices submitted Nov 2 (due the 8th) not received as of Nov 17; Billing Ready is false pending eligibility review and INV-0045 receipt. [Slack 2026-11-17; WS Billing Hold Reason]
 - Contract: was the flat-retainer renegotiation (2026-07-24) ever done? Term and notice period? `UNKNOWN`. Ask Alex.

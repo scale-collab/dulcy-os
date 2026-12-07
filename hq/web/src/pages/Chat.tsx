@@ -95,6 +95,12 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   // The address → what is on screen. `route` is a new array on every hashchange (a click or a link),
   // never on our own replaceHash, so this runs once per navigation.
   useEffect(() => {
+    // Chat with no agent in the link (the Chat tab): open the agent you were last talking to, not always Ada (Alex, 2026-12-07).
+    if (/^#?\/?chat\/?(\?.*)?$/.test(window.location.hash)) {
+      let last = '';
+      try { last = localStorage.getItem('hq:chat-agent') ?? ''; } catch { /* private mode */ }
+      if (agents.includes(last)) replaceHash(`chat/${last}${window.location.hash.includes('?') ? window.location.hash.slice(window.location.hash.indexOf('?')) : ''}`);
+    }
     const r = parseChatHash(window.location.hash, agents);
     setError(''); setShowList(false); setReplyOpen(r.threadId ? threadOfHash(window.location.hash) : null);
     // "Ask for an update" (Team) used to leave a draft here: still read once.
@@ -117,6 +123,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
   }, [route]);
 
   const name = view?.agent ?? parseChatHash(hash, agents).agent;
+  useEffect(() => { if (view?.agent) { try { localStorage.setItem('hq:chat-agent', view.agent); } catch { /* private mode */ } } }, [view?.agent]);
   const loadThreads = useCallback(() => {
     api<{ threads: ChatThread[] }>(`/chat/threads?agent=${name}`).then((r) => setThreads(r.threads)).catch(() => undefined);
     if (showArchived) api<{ threads: ChatThread[] }>(`/chat/threads?agent=${name}&archived=1`).then((r) => setArchived(r.threads)).catch(() => undefined);
