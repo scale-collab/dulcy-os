@@ -33,7 +33,8 @@ The rules (in force, `editing-brief.md` and RULES.md 2026-12-07):
 ## How Alex records Main
 - At his desk, seated, facing the camera, mic on an arm, glasses; screen shares of the tools he talks about (seen in the frames above).
 - Recorded on the computer (unnamed OBS recordings, per `editing-brief.md`), 16:9.
-- Camera model, mic, script or teleprompter use: UNKNOWN.
+- **Script (Alex 2026-12-07):** he reads Sienna's script (Script field) on a teleprompter. Each section opens with a MUST HIT line; `[SCREEN: …]` cues say what is on screen. The editor follows those cues (checklist 10).
+- Camera model, mic: UNKNOWN.
 
 ## Checklist (check the exact final export, report the score on the HQ task)
 1. 16:9, full length, nothing real cut out (every point he makes is still there).
@@ -45,6 +46,7 @@ The rules (in force, `editing-brief.md` and RULES.md 2026-12-07):
 7. No shakes, flashes, glitch or whip transitions, no stock B-roll, no music or sound effects.
 8. Opening gets to the point within 30 s; ending stops on his last useful sentence, no end card.
 9. Names and numbers in graphics are right (Alex Woung, Dulcy, EmailBison, DiscoLike, Clay, LeadMagic, MillionVerifier, Smartlead; numbers as digits, only ones he said).
+10. Every `[SCREEN]` cue in the script that he actually covered has its screen, slide or graphic at that moment; report cues used and any skipped.
 
 ## Alex's notes (newest first; add after every review, his words, dated)
 - 2026-12-07: "this was nicely edited by an editor" (OQEaW7qqcy0, chosen as the Main reference).
