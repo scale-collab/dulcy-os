@@ -23,7 +23,7 @@ Seen (3 YouTube auto-frames each):
 
 The rules (in force, `editing-brief.md`, `editing-style.md` section 8, RULES.md):
 - **Cut:** clean cuts only. Remove filler words, false starts, retakes and dead air over 1 s; keep his natural pace (no jump-cut rhythm, normal pauses stay). Cut points natural, never mid-sentence.
-- **Captions: yes**, burned in, matching the real audio (names, numbers as digits, tool names, negations). Caption look per `editing-style.md` section 8 item 5 (Nik Setting look: sentence case, white, subtle shadow, lower middle, 1-4 words). **Open question for Alex:** his published Raw videos use ALL CAPS bold captions; section 8 says sentence case. Section 8 wins until he says otherwise.
+- **Captions: yes**, burned in, matching the real audio (names, numbers as digits, tool names, negations). Caption look per `editing-style.md` section 8 item 5 (Nik Setting look: sentence case, white, subtle shadow, lower middle, 1-4 words). **Case: sentence case on long-form Raw** (Alex 2026-12-07 left it to what reads best; sentence case is easier to read over a whole video).
 - **No** graphics, pop-ups, B-roll, sound effects, music, effect transitions or split-screen. One view of Alex.
 - **Opening:** starts on his first real sentence. **Ending:** stops on his last useful sentence, no end card.
 - **Pace in cuts per minute:** UNKNOWN until AI Producer reads the reference; write it here the first time.

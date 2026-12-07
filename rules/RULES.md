@@ -819,3 +819,8 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### n8n Content Center workflows go off once the engine path is tested (Alex, 2026-12-07)
 - **Rule:** Once CONTENT_ENGINE is on and a real run of each piece works in the engine, the matching n8n workflows can be turned off (Prepare Newsletter Preview, Generate Instagram Story Sequence, Publish Framer Blog Draft after FRAMER_RELAY_AUTH is set, Frame.io Sync, OpusClip Submit and Refresh, Generate / Revise Thumbnail, Prepare YouTube Details, Generate Distribution Pack, Current Clip Review and Preview). Not before each one is tested.
 - **Why:** Alex: "okay you can turn them off when this is on and tested."
+
+## Captions case, clip layout, AI Producer scripts (Alex, 2026-12-07)
+- **Captions:** long-form Raw = sentence case; Shorts/Reels/clips = ALL CAPS, 1-3 words. Alex: "whatever is best for the video". Why: sentence case is easier to read over a whole video; short caps bursts read at a glance and match his approved clips.
+- **Split-screen clips:** Alex's face on top, the screen below (Alex: "i like my face on top and scereen below"). Replaces "screen on top".
+- **Sienna may clone AI Producer's editing kit and run its helper scripts** (Alex: "yes, add the permission for siennas ai producer scripts"). Only those two commands are allowed in `.claude/settings.json`. Why: the Main test had no pop-ups because the scripts were refused.

@@ -23,10 +23,10 @@ Seen (3 YouTube auto-frames each):
 - **HkRoTybwGiY (Raw):** one view of Alex outdoors, small clip-on mic, a hook card (white box, black caps: "HOW I WON OUR FIRST CLIENT IN A NEW NICHE"), captions ALL CAPS white bold, 1-3 words, middle.
 
 Rules in force (`editing-style.md`, these win over what the frames show):
-- One Alex on screen; never the same face twice. Raw clips never split. Main clips split only while a real screen is shown (section 2B says screen on top, face below; the best Main clip had face on top: **open question for Alex**).
+- One Alex on screen; never the same face twice. Raw clips never split. Main clips split only while a real screen is shown (**face on top, screen below**, Alex 2026-12-07).
 - Opens at the start of a sentence with the point in the first 2 s; one point; ends on a complete thought. 20-60 s (Main), 30-90 s (Raw).
 - Hook card optional: at most 8 words, his own words from the first 5 s.
-- Captions correct; keyword highlight off; emoji off; caption look per section 8 item 5 (the clips Alex approved used ALL CAPS: same open question as Raw).
+- Captions correct; keyword highlight off; emoji off; captions ALL CAPS, 1-3 words (Alex 2026-12-07: clips use caps; long-form Raw uses sentence case).
 - No QR / end card, no music tail. Plain titles in his words; 3-5 English, on-topic hashtags.
 - Pace and caption timing: UNKNOWN until AI Producer or OpusClip reads the reference.
 
