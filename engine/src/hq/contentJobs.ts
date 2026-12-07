@@ -251,6 +251,8 @@ export const contentOpusRefreshStage: Stage = (ctx) => {
     const st = forwardStage(r.stage, 'Ready for Clips');
     if (st) fields[CF.stage] = st;
     await at.update(CONTENT, r.id, fields);
+    // Sienna reviews and edits every new batch, clips-only videos included (Alex 2026-12-07). Never blocks the import.
+    await import('./contentEditor.js').then((m) => m.startClipReview(ctx.db, ctx.cfg, { id: r.id, title: r.ytTitle || r.title, count: rows.length, clipsOnly: !r.finalId })).catch(() => null);
     return { message: String(fields[XF.message]), imported: rows.length };
   });
 };
