@@ -127,7 +127,8 @@ export function recOf(r: AirtableRecord): Rec {
 /** The Content Center's shortClipJob (all three fields are in this base, so "available" is always true here). Pure. */
 export function shortJob(r: Pick<Rec, 'shortProjectId' | 'shortState' | 'shortSourceId' | 'finalId'>) {
   const submitted = Boolean(r.shortProjectId || r.shortState || r.shortSourceId);
-  const sourceMatches = Boolean(r.finalId && r.shortSourceId && r.finalId === r.shortSourceId);
+  // Clips only ("Clip this video", 2026-12-07): no finished video, the clips come from the recording.
+  const sourceMatches = r.finalId ? r.finalId === r.shortSourceId : Boolean(r.shortSourceId);
   return { submitted, sourceMatches, projectId: r.shortProjectId, blocked: submitted && (!sourceMatches || !r.shortProjectId || /submitting|error|failed|uncertain/i.test(r.shortState)) };
 }
 // Once the long-form edit is sent, n8n overwrites the message ("Long-form edit project created…"): the recording
@@ -206,7 +207,7 @@ export async function channelMinClipScore(at: Pick<HqAirtable, 'list'>, channel:
 }
 
 // ---------- the video buttons ----------
-export const RUN_KEYS = ['setupFrame', 'syncFrame', 'routeOpus', 'routeDavinci', 'editFull', 'script', 'skipScript', 'unskipScript', 'thumbnail', 'thumbnailRevise', 'thumbnailApprove',
+export const RUN_KEYS = ['setupFrame', 'syncFrame', 'routeOpus', 'routeDavinci', 'editFull', 'clipRecording', 'script', 'skipScript', 'unskipScript', 'thumbnail', 'thumbnailRevise', 'thumbnailApprove',
   'youtubeDetails', 'youtubeUrl', 'youtubeUpload', 'youtubeUploadCancel', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry', 'askEditor'] as const;
 export type RunKey = (typeof RUN_KEYS)[number];
 export const YT_VISIBILITY = ['public', 'private', 'unlisted', 'schedule'] as const;
@@ -231,7 +232,7 @@ export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly strin
 const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.io', syncFrame: 'Sync Frame.io', shortClips: 'Submit to OpusClip', refreshClips: 'Refresh Opus Clips', posts: 'Generate Distribution Pack' };
 /** The Content Center's runAction buttons refuse while another automation runs (the action field is set). */
 // 'script' is not here (2026-12-04): it is the engine's job now, not a Content Automation Action.
-const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
+const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'clipRecording', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
 
 const ENGINE_LABEL: Record<string, string> = { 'content.frame_sync': 'Sync Frame.io', 'content.opus_submit': 'Sending to OpusClip', 'content.opus_refresh': 'Checking OpusClip for clips',
   'content.thumbnail': 'A thumbnail', 'content.youtube_details': 'Writing the YouTube details', 'content.distribution': 'Making the posts' };
@@ -278,7 +279,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
   // Engine path: the same button queues the engine job (the field stays empty, so n8n's automation never starts too).
   const ENGINE_JOB: Partial<Record<RunKey, { kind: ContentKind; input?: Record<string, unknown> }>> = {
     setupFrame: { kind: 'content.frame_sync' }, syncFrame: { kind: 'content.frame_sync' },
-    shortClips: { kind: 'content.opus_submit', input: { pass: 'short' } }, refreshClips: { kind: 'content.opus_refresh' },
+    shortClips: { kind: 'content.opus_submit', input: { pass: 'short' } }, clipRecording: { kind: 'content.opus_submit', input: { pass: 'short', from: 'raw' } }, refreshClips: { kind: 'content.opus_refresh' },
     thumbnail: { kind: 'content.thumbnail', input: { mode: 'new' } }, youtubeDetails: { kind: 'content.youtube_details' }, posts: { kind: 'content.distribution' },
   };
   const field = async (action: string, message: string): Promise<RunResult> => {
@@ -316,8 +317,19 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (r.route !== 'OpusClip') return refuse('Choose OpusClip (AI Producer) as the editing route first.');
       if (!recordingSynced(r.message)) return refuse('Sync Frame.io first so Sienna can find the recording.');
       if (longFormSubmitted(r.message)) return refuse('Sienna is already editing the full video. Press "Ask Sienna to edit it now" if she has not started.');
+      if (job.submitted) return refuse('This video is clips only: its short clips are made from the recording.');
       return { ...(await writeField({ [XF.message]: AIP_MESSAGE }, [{ field: 'Content Automation Message', from: r.message, to: AIP_MESSAGE }],
         'Sienna is editing the full video in AI Producer. Her progress shows here.')), startEditor: { title: r.title } };
+    // "Clip this video" (Alex 2026-12-07: "edit full video like a normal video or clip this video"): short clips straight
+    // from the recording in OpusClip, no full edit and no YouTube upload. The engine job only (n8n would make a long-form project).
+    case 'clipRecording':
+      if (r.finalAsset) return refuse('The finished video is already in Frame.io: use "Create short clips" on the clips step.');
+      if (r.route !== 'OpusClip') return refuse('Choose OpusClip as the editing route first.');
+      if (!recordingSynced(r.message) && !job.submitted) return refuse('Sync Frame.io first so OpusClip can find the recording.');
+      if (longFormSubmitted(r.message)) return refuse('Sienna is already editing the full video; its clips come from the finished video.');
+      if (job.submitted) return refuse('The short clips were already sent to OpusClip. Press "Check clip status".');
+      if (!d.engine) return refuse('"Clip this video" needs the engine (CONTENT_ENGINE=on).');
+      return field('Submit to OpusClip', 'Making short clips from the recording in OpusClip. Sienna checks each clip before it comes to you.');
     // Sienna's editor does the AI Producer edit (2026-12-07: nothing started her after "Edit full video").
     case 'askEditor':
       if (r.finalAsset) return refuse('The finished video is already in Frame.io.');

@@ -109,8 +109,16 @@ export function opusBody(pass: 'long' | 'short', videoUrl: string, jobTitle: str
     renderPref: { layoutAspectRatio: 'portrait', quickstartConfig: { enableRemoveFillerWords: true } } };
 }
 /** Why this pass can't be submitted ('' = it can). The n8n guards. Pure. */
-export function submitRefusal(r: JobRec, pass: 'long' | 'short'): string {
+export function submitRefusal(r: JobRec, pass: 'long' | 'short', fromRaw = false): string {
   if (!(r.ytTitle || r.title)) return 'Add a content title before sending this video to OpusClip.';
+  // "Clip this video" (2026-12-07): short clips straight from the recording, no finished video.
+  if (pass === 'short' && fromRaw) {
+    if (r.finalAsset) return 'The finished video is already in Frame.io: make the short clips from it ("Create short clips").';
+    if (usesDavinci(r.route)) return 'DaVinci Resolve is selected: edit the recording, then make the clips from the finished video.';
+    if (r.shortProjectId || r.shortState) return 'A short-clips job is already recorded. Check its clips instead of submitting again.';
+    if (!r.rawFolder) return 'The Frame.io Raw folder is missing. Run Sync Frame.io first.';
+    return '';
+  }
   if (pass === 'long') {
     if (r.finalAsset) return 'The finished video is already in Frame.io; the full edit is done.';
     if (usesDavinci(r.route)) return 'DaVinci Resolve is selected. Edit the raw recording in DaVinci Resolve, upload it to the Frame.io Final folder, then Sync Frame.io.';
@@ -195,14 +203,16 @@ const notReady = (f: FrameItem | null) => !!f && /uploading|processing|transcodi
 
 export const contentOpusSubmitStage: Stage = (ctx) => {
   const pass: 'long' | 'short' = ctx.job.input?.pass === 'short' ? 'short' : 'long';
+  const fromRaw = pass === 'short' && ctx.job.input?.from === 'raw';
+  const useRaw = pass === 'long' || fromRaw;
   return onVideo(ctx, pass === 'long' ? 'Sending the full video to OpusClip' : 'Making short clips in OpusClip', async ({ at, frame, opus }, r) => {
-    const why = submitRefusal(r, pass);
+    const why = submitRefusal(r, pass, fromRaw);
     if (why) throw new PermanentError(why);
-    const folderId = [...(pass === 'long' ? r.rawFolder : r.finalFolder).matchAll(UUID)].map((m) => m[0]).pop();
-    if (!folderId) throw new PermanentError(`The Frame.io ${pass === 'long' ? 'Raw' : 'Final'} folder link is invalid. Run Sync Frame.io first.`);
+    const folderId = [...(useRaw ? r.rawFolder : r.finalFolder).matchAll(UUID)].map((m) => m[0]).pop();
+    if (!folderId) throw new PermanentError(`The Frame.io ${useRaw ? 'Raw' : 'Final'} folder link is invalid. Run Sync Frame.io first.`);
     const files = await frame.children(folderId);
-    const src = pass === 'long' ? pickVideo(files) : files.find((x) => x.type === 'file' && x.id === r.finalId) ?? null;
-    if (!src) throw new PermanentError(pass === 'long' ? 'No video file is in the Frame.io Raw folder. Upload the recording and wait for Frame.io to finish processing.' : 'The registered finished video is not in the Final folder. Sync Frame.io, then try again.');
+    const src = useRaw ? pickVideo(files) : files.find((x) => x.type === 'file' && x.id === r.finalId) ?? null;
+    if (!src) throw new PermanentError(useRaw ? 'No video file is in the Frame.io Raw folder. Upload the recording and wait for Frame.io to finish processing.' : 'The registered finished video is not in the Final folder. Sync Frame.io, then try again.');
     if (notReady(src)) throw new RetryableError('The video is still processing in Frame.io.');
     const title = r.ytTitle || r.title;
     const jobTitle = `${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`;
@@ -214,7 +224,8 @@ export const contentOpusSubmitStage: Stage = (ctx) => {
     });
     const fields: Record<string, unknown> = pass === 'long'
       ? { [XF.opusProjectId]: projectId, [XF.opusStatus]: 'Processing', [XF.error]: '', [XF.message]: 'Long-form edit project created in OpusClip (16:9, no captions). Complete the full edit, export it, upload it to the Frame.io Final folder, then Sync Frame.io.' }
-      : { [XF.shortProjectId]: projectId, [XF.shortSourceAssetId]: src.id, [XF.shortJobState]: 'Processing', [XF.opusStatus]: 'Processing', [XF.error]: '', [XF.message]: 'Short-clips project created in OpusClip. Waiting for clips.' };
+      : { [XF.shortProjectId]: projectId, [XF.shortSourceAssetId]: src.id, [XF.shortJobState]: 'Processing', [XF.opusStatus]: 'Processing', [XF.error]: '',
+        [XF.message]: fromRaw ? 'Short-clips project created in OpusClip from the recording (clips only, no full edit). Waiting for clips.' : 'Short-clips project created in OpusClip. Waiting for clips.' };
     await at.update(CONTENT, r.id, fields);
     return { message: String(fields[XF.message]), projectId, pass };
   });
@@ -224,7 +235,8 @@ export const contentOpusRefreshStage: Stage = (ctx) => {
   const auto = ctx.job.input?.auto === true;
   return onVideo(ctx, 'Checking OpusClip for clips', async ({ at, opus }, r) => {
     if (!r.shortProjectId) throw new PermanentError('There is no short-clips project yet. Press "Create short clips" first.');
-    if (!r.finalId || r.shortSourceId !== r.finalId) throw new PermanentError('The short-clips project was made from a different video file than the current finished video. Nothing was imported.');
+    // Clips only (no finished video): the clips come from the recording the job was made from.
+    if (r.finalId ? r.shortSourceId !== r.finalId : !r.shortSourceId) throw new PermanentError('The short-clips project was made from a different video file than the current finished video. Nothing was imported.');
     if (r.clipIds.length) throw new PermanentError('This video already has imported clips. Review them; nothing was imported again.');
     const clips = await opus.clips(r.shortProjectId);
     if (!clips.length) {

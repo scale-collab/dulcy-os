@@ -295,11 +295,16 @@ export function normalizedStage(savedStage: string): CcStage {
  * Done = posted with proof and distribution finished. The Content Center's own check also reads the
  * Content Distribution rows, which HQ does not read; this is the same test nextStep uses for "nothing left".
  */
-export const contentComplete = (v: Video) => postedWithProof(v) && (v.distributionStatus === 'Published' || /complete/i.test(v.distributionStatus));
+/**
+ * "Clip this video" (Alex 2026-12-07): short clips made straight from the recording, no full edit and no YouTube
+ * upload. Known from the fields: a short-clips source is set and there is no finished video. Pure.
+ */
+export const clipsOnlyVideo = (v: Pick<Video, 'finalAssetId' | 'shortSourceAssetId'>) => !v.finalAssetId && !!v.shortSourceAssetId;
+export const contentComplete = (v: Video) => (postedWithProof(v) || clipsOnlyVideo(v)) && (v.distributionStatus === 'Published' || /complete/i.test(v.distributionStatus));
 /** The Content Center's displayedContentStage (source.tsx): the stage label it shows on each item. Pure. */
 export function ccStageOf(v: Video): CcStage {
   if (contentComplete(v)) return 'Published';
-  if (v.youtubeUrl) return v.clipIds.length > 0 ? 'Distribute' : 'Clips';
+  if (v.youtubeUrl || clipsOnlyVideo(v)) return v.clipIds.length > 0 ? 'Distribute' : 'Clips';
   if (/approved|complete/i.test(v.thumbnailStatus)) return 'Upload';
   const stage = normalizedStage(v.stage);
   return stage === 'Published' ? 'Distribute' : stage;
@@ -318,7 +323,7 @@ export const scheduleOrder = (a: { recordingDate: string; publishDate: string; t
 export function stageOf(v: Video, clips: Clip[]): StageKey | null {
   if (ideaIsArchived(v.decision)) return null;
   if (needsApproval(v)) return awaitingDecision(v) ? 'idea' : null;
-  if (v.stage === 'Published' || v.status === 'Posted' || postedWithProof(v)) return 'posted';
+  if (v.stage === 'Published' || v.status === 'Posted' || postedWithProof(v) || (clipsOnlyVideo(v) && contentComplete(v))) return 'posted';
   const mine = clips.filter((c) => c.parentId === v.id);
   if (mine.some((c) => c.status === 'Needs Review') || v.thumbnailStatus === 'Needs Review') return 'review';
   if (v.stage === 'Ready to Publish' || v.status === 'Scheduled' || (mine.length > 0 && mine.some((c) => ['Approved', 'Scheduled', 'Published'].includes(c.status)))) return 'final';
@@ -357,17 +362,19 @@ export function nextStep(v: Video, clips: Clip[]): NextStep | null {
   const longFormSubmitted = longFormSubmittedMsg(frameMessage);
   const recordingSynced = recordingSyncedMsg(frameMessage);
   const shortSubmitted = Boolean(v.shortProjectId || v.shortJobState || v.shortSourceAssetId);
-  const sourceMatches = Boolean(v.finalAssetId && v.shortSourceAssetId && v.finalAssetId === v.shortSourceAssetId);
+  const clipsOnly = clipsOnlyVideo(v);
+  const sourceMatches = clipsOnly || Boolean(v.finalAssetId && v.shortSourceAssetId && v.finalAssetId === v.shortSourceAssetId);
   const shortBlocked = shortSubmitted && (!sourceMatches || !v.shortProjectId || /submitting|error|failed|uncertain/i.test(v.shortJobState));
   const thumbnailApproved = /approved|complete/i.test(v.thumbnailStatus);
   const clipCount = clips.filter((c) => c.parentId === v.id).length || v.clipIds.length;
   const distribution = v.distributionStatus.toLowerCase();
   if (!v.rawFolderUrl) return { title: 'Create the recording folder', who: 'Sienna', ...FIELD('Sync Frame.io', 'Frame.io Sync'), detail: 'Sets up the Frame.io folders for this video.' };
+  if (!clipsOnly) {
   if (!v.finalAssetUrl && !v.editingRoute) return { title: 'Choose how it is edited', who: 'Alex', how: 'manual', automation: 'HQ: Use OpusClip / Use DaVinci Resolve (Editing Route)', detail: '' };
   if (!v.finalAssetUrl && /manual editor|davinci resolve/i.test(v.editingRoute)) return { title: 'Edit in DaVinci Resolve', who: 'Alex', how: 'manual', automation: 'By hand: upload the finished video to the Final folder', detail: '' };
   if (!v.finalAssetUrl && v.editingRoute === 'OpusClip' && !recordingSynced) return { title: 'Sync the uploaded recording', who: 'Sienna', ...FIELD('Sync Frame.io', 'Frame.io Sync'), detail: 'Finds the uploaded recording in Frame.io.' };
-  if (!v.finalAssetUrl && v.editingRoute === 'OpusClip' && !longFormSubmitted) return { title: 'Start the full-video edit', who: 'Sienna', ...FIELD('Submit to OpusClip', 'OpusClip Submit and Refresh'), detail: '' };
-  if (!v.finalAssetUrl && v.editingRoute === 'OpusClip') return { title: 'Finish the full-video edit', who: 'Sienna', how: 'manual', automation: 'Sienna\'s editor (scheduled task, agents/sienna-editor.md): edit in OpusClip, export, upload to the Final folder, then Sync Frame.io', detail: '' };
+  if (!v.finalAssetUrl && v.editingRoute === 'OpusClip' && !longFormSubmitted) return { title: 'Edit the full video or clip it', who: 'Alex', how: 'hq', automation: 'HQ: "Edit full video" (Sienna edits it in AI Producer) or "Clip this video" (engine content.opus_submit: short clips from the recording)', detail: '' };
+  if (!v.finalAssetUrl && v.editingRoute === 'OpusClip') return { title: 'Finish the full-video edit', who: 'Sienna', how: 'manual', automation: 'Sienna\'s editor (scheduled task, agents/sienna-editor.md): edit in AI Producer, export, upload to the Final folder, then Sync Frame.io', detail: '' };
   if (!v.thumbnailUrl) return { title: 'Make the thumbnail', who: 'Sienna', ...BUTTON('Generate thumbnail', 'Generate Thumbnail'), detail: '' };
   if (!thumbnailApproved) return { title: 'Approve the thumbnail', who: 'Alex', how: 'manual', automation: 'HQ: Approve thumbnail (Thumbnail Status → Approved), or Request changes → n8n [Content OS] Revise Thumbnail', detail: '' };
   if (!v.youtubeTitle || !v.hasYoutubeDescription) return { title: 'Prepare the YouTube title and description', who: 'Sienna', ...BUTTON('Prepare YouTube details', 'Prepare YouTube Details'), detail: '' };
@@ -375,6 +382,7 @@ export function nextStep(v: Video, clips: Clip[]): NextStep | null {
   if (!v.youtubeUrl && /^uploading/i.test(v.youtubeUpload)) return { title: 'Uploading to YouTube from your Mac', who: 'Sienna', how: 'manual', automation: 'Mac uploader (agents/mac-youtube-uploader.md)', detail: '' };
   if (!v.youtubeUrl) return { title: /^failed:/i.test(v.youtubeUpload) ? 'The YouTube upload failed: check it, then upload again' : 'Review and upload to YouTube', who: 'Alex', how: 'manual', automation: 'HQ: Upload to YouTube (your Mac uploads it), or save the YouTube link by hand', detail: /^failed:/i.test(v.youtubeUpload) ? v.youtubeUpload.slice(0, 300) : '' };
   if (!v.finalAssetId) return { title: 'Sync the final video', who: 'Sienna', ...FIELD('Sync Frame.io', 'Frame.io Sync'), detail: '' };
+  }
   if (shortBlocked) return { title: 'Check the short-clips job', who: 'Riley', how: 'manual', automation: 'The short-clips job needs a check or belongs to another final video; do not submit another', detail: v.shortJobState };
   if (!shortSubmitted) return { title: 'Make the short clips', who: 'Sienna', ...FIELD('Submit to OpusClip', 'OpusClip Submit and Refresh'), detail: '' };
   if (clipCount === 0) return { title: 'Clips are being made', who: 'Sienna', ...FIELD('Refresh Opus Clips', 'OpusClip Submit and Refresh'), detail: '' };
@@ -513,12 +521,13 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   const longFormSubmitted = longFormSubmittedMsg(v.message);
   const recordingSynced = recordingSyncedMsg(v.message);
   const onYoutube = !!v.youtubeUrl;
+  const clipsOnly = clipsOnlyVideo(v);
   const finished = !!v.finalAssetUrl || onYoutube;
-  const recorded = RECORDED_ON.has(v.stage) || recordingSynced || finished;
+  const recorded = RECORDED_ON.has(v.stage) || recordingSynced || finished || clipsOnly;
   const thumbnailApproved = /approved|complete/i.test(v.thumbnailStatus);
   const clipCount = clips.filter((c) => c.parentId === v.id).length || v.clipIds.length;
   const shortSubmitted = Boolean(v.shortProjectId || v.shortJobState || v.shortSourceAssetId);
-  const sourceMatches = Boolean(v.finalAssetId && v.shortSourceAssetId && v.finalAssetId === v.shortSourceAssetId);
+  const sourceMatches = clipsOnly || Boolean(v.finalAssetId && v.shortSourceAssetId && v.finalAssetId === v.shortSourceAssetId);
   const shortBlocked = shortSubmitted && (!sourceMatches || !v.shortProjectId || /submitting|error|failed|uncertain/i.test(v.shortJobState));
   const dist = v.distributionStatus.toLowerCase();
   const drafts = ['drafts ready', 'scheduled', 'published'].includes(dist) || dist.includes('complete') || v.distributionCount > 0;
@@ -581,31 +590,31 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   const editText = !v.editingRoute ? 'Choose how it is edited: OpusClip (Sienna edits it in AI Producer) or DaVinci Resolve (you edit the full video yourself).'
     : davinci ? 'Edit it in DaVinci Resolve (by hand), upload the finished video to the Final folder in Frame.io, then press "Sync Frame.io".'
       : !recordingSynced ? 'Press "Sync Frame.io" so Sienna can find the recording.'
-        : !longFormSubmitted ? 'Press "Edit full video": Sienna edits the full recording in AI Producer, no shorts yet.'
+        : !longFormSubmitted ? 'Pick one. "Edit full video": Sienna edits the full recording in AI Producer for YouTube; short clips come from the finished video after. "Clip this video": short clips straight from the recording in OpusClip (uses OpusClip credits), no full edit and no YouTube upload.'
           : 'In AI Producer now. Sienna edits it, exports it and uploads it to the Final folder; then "Sync Frame.io" picks it up. If she has not started, press "Ask Sienna to edit it now".';
   const editButtons: StepButton[] = !v.editingRoute ? [run('routeOpus', 'Use OpusClip'), run('routeDavinci', 'Use DaVinci Resolve')]
     : davinci ? [...finalLink, run('syncFrame', 'Sync Frame.io'), run('routeOpus', 'Switch to OpusClip')]
       : !recordingSynced ? [run('syncFrame', 'Sync Frame.io'), run('routeDavinci', 'Switch to DaVinci Resolve')]
-        : !longFormSubmitted ? [run('editFull', 'Edit full video'), run('routeDavinci', 'Switch to DaVinci Resolve')]
+        : !longFormSubmitted ? [run('editFull', 'Edit full video'), run('clipRecording', 'Clip this video'), run('routeDavinci', 'Switch to DaVinci Resolve')]
           : [...finalLink, run('askEditor', 'Ask Sienna to edit it now'), run('syncFrame', 'Sync Frame.io')];
-  add('edit', 'Edit the video', finished, davinci ? 'byHand' : inOpus ? 'sienna' : 'hq', editText + busy, editButtons, 'Finished video in Frame.io.');
+  add('edit', 'Edit the video', finished || clipsOnly, davinci ? 'byHand' : inOpus ? 'sienna' : 'hq', editText + busy, editButtons, clipsOnly ? 'Clips only: short clips straight from the recording, no full edit.' : 'Finished video in Frame.io.');
 
   // 7. Thumbnail (n8n Generate Thumbnail / Revise Thumbnail webhooks; approve = Thumbnail Status "Approved").
   const generating = /generating/i.test(v.thumbnailStatus);
   // Only once the finished video is in (the flow reads it); "Try again" while generating: HQ refuses it for the
   // first 15 minutes, then allows it (a failed n8n run never sets Failed; 2026-12-06 bug check).
-  add('thumbnail', 'Thumbnail', thumbnailApproved || onYoutube, 'hq',
+  add('thumbnail', 'Thumbnail', thumbnailApproved || onYoutube || clipsOnly, 'hq',
     !finished ? 'Made once the finished video is in Frame.io (the edit step above).'
       : generating ? 'The thumbnail is being made (2-5 minutes). Refresh. If nothing shows after 15 minutes, press "Try again".'
       : !v.thumbnailUrl ? `Press "Generate thumbnail": it makes a 16:9 thumbnail from the title and your Frame.io portraits.${busy}`
         : 'Look at it, then approve it, or say what to change and a new one is made.',
     !finished ? [] : generating ? [run('thumbnail', 'Try again')] : !v.thumbnailUrl ? [run('thumbnail', 'Generate thumbnail')]
       : [...(thumb ? [{ kind: 'link' as const, label: 'Open the thumbnail', url: thumb }] : []), run('thumbnailApprove', 'Approve thumbnail'), run('thumbnailRevise', 'Request changes', 'changes')],
-    'Thumbnail approved.');
+    clipsOnly ? 'Not needed: clips only.' : 'Thumbnail approved.');
 
   // 8. YouTube title and description (n8n Prepare YouTube Details webhook).
-  add('details', 'YouTube title and description', (!!v.youtubeTitle && v.hasYoutubeDescription) || onYoutube, 'hq',
-    `Press "Prepare YouTube details": it writes the title and description for you to copy into YouTube Studio.${busy}`, [run('youtubeDetails', 'Prepare YouTube details')], 'Ready to copy.');
+  add('details', 'YouTube title and description', (!!v.youtubeTitle && v.hasYoutubeDescription) || onYoutube || clipsOnly, 'hq',
+    `Press "Prepare YouTube details": it writes the title and description for you to copy into YouTube Studio.${busy}`, [run('youtubeDetails', 'Prepare YouTube details')], clipsOnly ? 'Not needed: clips only.' : 'Ready to copy.');
 
   // 9. Post on YouTube (2026-12-07): Alex reviews the title, description, thumbnail and video, then "Upload to YouTube"
   // queues it (YouTube Upload (Mac)); his Mac uploads it in YouTube Studio and saves the link. Pasting the link by hand still works.
@@ -618,19 +627,19 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   const ytButtons: StepButton[] = /^queued:/i.test(up) ? [run('youtubeUploadCancel', 'Cancel the upload')]
     : /^uploading/i.test(up) ? [{ kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url')]
       : [run('youtubeUpload', /^failed:/i.test(up) ? 'Upload again' : 'Upload to YouTube', 'upload'), { kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url')];
-  add('youtube', 'Post on YouTube', onYoutube, /^(queued:|uploading)/i.test(up) ? 'sienna' : 'hq', ytText, ytButtons,
-    x.posted ? `Posted ${slash(x.posted)}.` : 'Posted (no date saved).', yt ? [{ kind: 'link', label: 'Watch on YouTube', url: yt }] : []);
+  add('youtube', 'Post on YouTube', onYoutube || clipsOnly, /^(queued:|uploading)/i.test(up) ? 'sienna' : 'hq', ytText, ytButtons,
+    clipsOnly ? 'Not needed: clips only.' : x.posted ? `Posted ${slash(x.posted)}.` : 'Posted (no date saved).', yt ? [{ kind: 'link', label: 'Watch on YouTube', url: yt }] : []);
 
   // 10. Short clips ("Create short clips" / "Check clip status" → Content Automation Action "Submit to OpusClip" / "Refresh Opus Clips").
   const clipsWaiting = clips.filter((c) => c.parentId === v.id && c.status === 'Needs Review' && siennaPassed(c)).length;
   add('clips', clipsWaiting ? 'Approve the final clip' : 'Short clips', clipCount > 0 && !clipsWaiting, 'hq',
     clipsWaiting ? `${clipsWaiting} final clip${clipsWaiting === 1 ? '' : 's'} waiting for you: watch it in Final review below, then Approve or Request changes.`
       : shortBlocked ? 'The short-clips job needs a check (it may belong to another final video). Don\'t submit another; Riley checks it.'
-      : !v.finalAssetId ? 'Press "Sync Frame.io" so it registers the finished video, then "Create short clips".'
+      : !v.finalAssetId && !clipsOnly ? 'Press "Sync Frame.io" so it registers the finished video, then "Create short clips".'
         : !shortSubmitted ? `Press "Create short clips" (OpusClip; uses credits). Sienna checks each clip before it comes to you.${busy}`
           : `OpusClip is making them. "Check clip status" brings them in.${busy}`,
     // Alex 2026-12-04: while a clip waits on him the only action is in Final review (no "Check clip status" here).
-    clipsWaiting || shortBlocked ? [] : !v.finalAssetId ? [run('syncFrame', 'Sync Frame.io')] : !shortSubmitted ? [run('shortClips', 'Create short clips')] : [run('refreshClips', 'Check clip status')],
+    clipsWaiting || shortBlocked ? [] : !v.finalAssetId && !clipsOnly ? [run('syncFrame', 'Sync Frame.io')] : !shortSubmitted ? [run('shortClips', 'Create short clips')] : [run('refreshClips', 'Check clip status')],
     `${clipCount} clip${clipCount === 1 ? '' : 's'}.`);
 
   // 11. Posts (the repurposing brief, then "Generate posts" → Content Automation Action "Generate Distribution Pack").
