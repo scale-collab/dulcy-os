@@ -657,6 +657,34 @@ CREATE TABLE IF NOT EXISTS hq_portal_writes (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_portal_writes_at ON hq_portal_writes (created_at DESC);
+-- Campaign reviews sent from the portal (2026-12-07): the same answer (client, campaign, decision and the
+-- same notes) sent again within 10 minutes returns the first Campaign Feedback record instead of making a
+-- second one (MJJ Brilliant approved the same campaign twice ~30 s apart). A different decision or new notes
+-- still makes a new record. Keeps a fingerprint (sha256 of the fields), never the notes themselves.
+CREATE TABLE IF NOT EXISTS hq_portal_reviews (
+  id           BIGSERIAL PRIMARY KEY,
+  client_rec   TEXT NOT NULL,
+  campaign_rec TEXT NOT NULL,
+  decision     TEXT NOT NULL,
+  fingerprint  TEXT NOT NULL,
+  record_id    TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_portal_reviews_recent ON hq_portal_reviews (client_rec, campaign_rec, created_at DESC);
+-- Campaign reviews sent from the portal (2026-12-07): the same answer (client, campaign, decision and the
+-- same notes) sent again within 10 minutes returns the first Campaign Feedback record instead of making a
+-- second one (MJJ Brilliant approved the same campaign twice ~30 s apart). A different decision or new notes
+-- still makes a new record. Holds a fingerprint (sha256 of the fields), never the notes themselves.
+CREATE TABLE IF NOT EXISTS hq_portal_reviews (
+  id           BIGSERIAL PRIMARY KEY,
+  client_rec   TEXT NOT NULL,
+  campaign_rec TEXT NOT NULL,
+  decision     TEXT NOT NULL,
+  fingerprint  TEXT NOT NULL,
+  record_id    TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_portal_reviews_recent ON hq_portal_reviews (client_rec, campaign_rec, created_at DESC);
 -- Portal email codes (2026-11-30): a portal sign-up proves its email with a 6-digit code (sent through
 -- Close from Dulcy's mailbox) before it can link itself; "Forgot password" uses a code too. Only the
 -- code's sha256 is kept; 10 minutes, 5 tries, a new code ends the older one.
