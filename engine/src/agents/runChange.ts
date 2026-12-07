@@ -148,6 +148,8 @@ export const runChangeStage: Stage = async (ctx) => {
           await at.remove(s.tableId, s.record_id!); return { id: s.record_id, deleted: true };
         }
         if (s.system === 'emailbison') {
+          // An inbox selector the reviser did not fill in is never sent to EmailBison (MJJ warmup card, 2026-12-07).
+          if (/"inboxes"\s*:/.test(typeof s.body === 'string' ? s.body : JSON.stringify(s.body ?? null))) throw new PermanentError('step has {"inboxes": …} instead of real inbox ids: press Request changes on the card again so the engine fills them in');
           const r = await bisonForTeam(cfg, cfg.bounceCheckKey, s.teamId).raw(s.method, s.path, s.body);
           return { ok: true, id: r?.data?.id ?? null };
         }

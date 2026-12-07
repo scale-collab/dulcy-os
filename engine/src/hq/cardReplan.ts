@@ -156,7 +156,10 @@ function tokens(v: unknown, nums = new Set<number>(), recs = new Set<string>()):
   return { nums, recs };
 }
 /** The sender ids under inbox keys in a body, by key. */
+/** A body stored as JSON text (Run Change), as an object; anything else as it is. Pure. */
+const asObj = (b: unknown): unknown => { if (typeof b !== 'string') return b; try { return JSON.parse(b); } catch { return b; } };
 function senderIds(body: unknown, out: number[] = []): number[] {
+  body = asObj(body);
   if (Array.isArray(body)) body.forEach((x) => senderIds(x, out));
   else if (body && typeof body === 'object') for (const [k, v] of Object.entries(body)) {
     if (SENDER_KEY.test(k)) (Array.isArray(v) ? v : [v]).forEach((x) => out.push(Number(x)));
@@ -166,6 +169,13 @@ function senderIds(body: unknown, out: number[] = []): number[] {
 }
 /** Replace {"inboxes": …} with real ids from the workspace's list. Throws a plain reason. Pure. */
 export function expandInboxRefs(body: unknown, list: InboxLite[] | null, teamId: number): unknown {
+  // Run Change stores an EmailBison body as JSON text: expand inside it and keep it as text (MJJ warmup card, 2026-12-07).
+  if (typeof body === 'string') {
+    if (!body.includes('"inboxes"')) return body;
+    let parsed: unknown;
+    try { parsed = JSON.parse(body); } catch { return body; }
+    return JSON.stringify(expandInboxRefs(parsed, list, teamId));
+  }
   if (Array.isArray(body)) return body.map((x) => expandInboxRefs(x, list, teamId));
   if (body && typeof body === 'object') {
     const o = body as Record<string, unknown>;
@@ -205,7 +215,7 @@ export function idProblem(neu: ReadyStep[], old: ReadyStep[], inboxes: Map<numbe
       if (badSender !== undefined) return `${at}: inbox id ${badSender} is not one of the client's inboxes${list ? '' : ' (the inbox list could not be read)'}`;
       const badPath = (s.path.match(/\d+/g) ?? []).map(Number).find((n) => !known.nums.has(n) && !ok.has(n));
       if (badPath !== undefined) return `${at}: ${badPath} in ${s.path} is not on the card or in your notes`;
-      const p = idKeysOk(s.body, at); if (p) return p;
+      const p = idKeysOk(asObj(s.body), at); if (p) return p;
     } else if (s.system === 'airtable') {
       if (s.record_id && !known.recs.has(s.record_id)) return `${at}: record ${s.record_id} is not on the card or in your notes`;
       const bad = [...tokens(s.fields ?? {}).recs].find((r) => !known.recs.has(r));

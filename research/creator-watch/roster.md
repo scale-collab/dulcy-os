@@ -41,7 +41,7 @@ Also in Core above: Nick Abraham, Daniel Fazio, Mitchell Keller, Cold Email Chri
 - Dr. Jay Feldman / Lead Gen Jay: LinkedIn https://www.linkedin.com/in/dr-jay-feldman · YouTube https://www.youtube.com/@leadgenjay
 
 **Email newsletters in Alex's inbox (Alex, 2026-12-07: "that can go with atlas self learning from the creators shared")**
-Read weekly by the "Atlas: newsletter watch" scheduled task (Gmail, read-only). Search `from:<sender> newer_than:8d`. Same rules as the creators: ideas and claims, never client proof; skip pure sales pitches for the author's paid community.
+Read every Friday by the "Weekly creator + market watch" scheduled task (Gmail, read-only; needs the Gmail connector on that task). Search `from:<sender> newer_than:8d`. Same rules as the creators: ideas and claims, never client proof; skip pure sales pitches for the author's paid community.
 - Mitchell Keller / LeadGrow: newsletter@leadgrow.ai (first one read: "every government vendor", 2026-12-04, notes in Atlas market-watch.md)
 - Any newsletter Alex flags in chat: add the sender here.
 

@@ -58,10 +58,18 @@ test('inbox selectors, the id guard, the steps delta and the generic input check
   assert.throws(() => inboxIds({ inboxes: 'all' }, null, 80), /could not be read/);
   assert.deepEqual(expandInboxRefs({ sender_email_ids: { inboxes: 'resting' }, daily_limit: 30 }, INBOXES, 80), { sender_email_ids: INBOXES.slice(86).map((i) => i.id), daily_limit: 30 });
 
+  // Run Change stores the body as JSON text (the live MJJ card): expanded inside the text, still text.
+  const txt = expandInboxRefs(JSON.stringify({ sender_email_ids: { inboxes: 'all' }, daily_limit: 30 }), INBOXES, 80);
+  assert.equal(typeof txt, 'string');
+  assert.deepEqual(JSON.parse(String(txt)), { sender_email_ids: INBOXES.map((i) => i.id), daily_limit: 30 });
+  assert.equal(expandInboxRefs('{"daily_limit":30}', INBOXES, 80), '{"daily_limit":30}');
   const lists = new Map([[80, INBOXES]]);
   const all = { ...OLD_STEP, body: { sender_email_ids: INBOXES.map((i) => i.id), daily_limit: 30 } } as ReadyStep;
   assert.equal(idProblem([all], [OLD_STEP], lists, 'all 100'), null);
   assert.match(String(idProblem([{ ...OLD_STEP, body: { sender_email_ids: [...SENDING, 5555], daily_limit: 30 } } as ReadyStep], [OLD_STEP], lists, '')), /step 1: inbox id 5555 is not one of the client's inboxes/);
+  const txtOld = { ...OLD_STEP, body: JSON.stringify(OLD_STEP.body) } as ReadyStep;
+  assert.match(String(idProblem([{ ...OLD_STEP, body: JSON.stringify({ sender_email_ids: [...SENDING, 5555], daily_limit: 30 }) } as ReadyStep], [txtOld], lists, '')), /inbox id 5555 is not one of the client's inboxes/, 'text bodies are checked too');
+  assert.deepEqual(stepsDelta([txtOld], [{ ...OLD_STEP, body: String(txt) } as ReadyStep]), ['step 1: 86 → 100 inboxes']);
   assert.match(String(idProblem([{ ...OLD_STEP, teamId: 81 } as ReadyStep], [OLD_STEP], lists, '')), /workspace 81 is not the card's workspace/);
   assert.match(String(idProblem([{ ...OLD_STEP, path: '/api/campaigns/612/pause' } as ReadyStep], [OLD_STEP], lists, '')), /612 in \/api\/campaigns\/612\/pause is not on the card or in your notes/);
   assert.equal(idProblem([{ ...OLD_STEP, path: '/api/campaigns/612/pause' } as ReadyStep], [OLD_STEP], lists, 'also pause 612'), null, 'an id Alex wrote is not invented');
