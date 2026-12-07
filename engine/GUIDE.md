@@ -800,7 +800,7 @@ This covers paused campaigns too, and runs every day of the week. Only records w
 - our side already answered;
 - a [GAP] marker is left in.
 
-When the row's saved message is our own last email (common on follow-ups), the reply goes to the person that email was sent to (fixed 2026-12-07: these failed with "the To address is our own inbox").
+When the row's saved message is our own last email (common on follow-ups), the reply goes to the person that email was sent to (fixed 2026-12-07: these failed with "the To address is our own inbox"). A follow-up is sent under the newest message in the thread, so the quoted history underneath is current.
 
 **After sending:**
 - Interested threads are set to **Scheduled** with a **Due At** (the first follow-up). Not-interested, stop and booked threads show **Sent** and get no follow-ups.

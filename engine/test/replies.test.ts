@@ -181,6 +181,7 @@ test('follow-ups: sent after our own email; prospect wrote again or a person alr
   (bison as any).threads = { 555: { ...thread(), newer_messages: [{ id: 601, from_email_address: 'jane@acme.com', date_received: '2026-11-23T10:00:00.000Z' }, { ...ours, folder: 'Sent' }] } };
   await repliesTick(db, conf, at(), slack); await settle(conf);
   assert.equal((bison as any).repliesSent.length, 3, 'sent: we wrote last');
+  assert.equal((bison as any).repliesSent.at(-1).replyId, 600, 'replies under the newest message, so the quote is current');
   (bison as any).repliesSent.splice(1, 2); // keep the later counts below as they were
   // 4) The close-the-loop note (follow-up 4 of 4) → thread complete.
   await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
