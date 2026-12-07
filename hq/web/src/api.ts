@@ -265,7 +265,7 @@ export interface InboxRow {
   intent: string; at: string; theySaid: string; followup: number; followupType: string; nextFollowUp: string | null; bookedAt: string;
   /** "Follow-up scheduled Tue, Jan 2 (back from OOO)" ('' = none). */
   scheduledLine?: string;
-  state: string; pressed: string; error: string; bookingLink: boolean; gap: boolean;
+  state: string; pressed: string; error: string; note?: string; bookingLink: boolean; gap: boolean;
   /** "Booked: Wed Dec 3, 5:00 PM ET (Google Meet)" + its link, when Echo booked it. */
   bookedLine: string; bookedUrl: string;
   /** "Wed Dec 3, 5:00 PM ET": Send books this time first. */

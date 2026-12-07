@@ -76,6 +76,7 @@ export function FlagTags({ r }: { r: InboxRow }) {
     <>
       {r.pressed && <Tag kind="wait" icon={r.pressed === 'Skip' ? 'x' : 'send'}>{r.pressed === 'Skip' ? 'Skipping…' : 'Sending…'}</Tag>}
       {!r.pressed && r.error && <Tag kind="you" icon="alert">Not sent: send failed</Tag>}
+      {!r.pressed && !r.error && r.note && <Tag kind="info">Replier note</Tag>}
       {r.bookingLink && !r.pressed && <Tag kind="you" icon="link">Draft has link (not 2 times)</Tag>}
       {r.gap && !r.pressed && <Tag kind="you" icon="alert">Draft needs a fact</Tag>}
       {r.echoFailed && <Tag kind="you" icon="alert">Echo couldn't draft</Tag>}
@@ -122,6 +123,7 @@ const LEGEND: { kind: TagKind; title: string; line: string; tags: [string, strin
     ['Unsubscribe', 'They asked us to stop. Never answered.'],
     ['Follow-up 2 due', 'Our next follow-up email. The prospect has not answered yet.'],
     ['From outside the campaign', 'Someone who is not in the campaign wrote to the client.'],
+    ['Replier note', 'A note the old AI replier left (for example "Reply held" or "Out of office"). Nothing failed: read it, then Send, edit or Skip.'],
   ] },
 ];
 /** "What the tags mean": one tap opens it (inline, so it never covers the conversation). */
