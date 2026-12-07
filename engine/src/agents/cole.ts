@@ -85,7 +85,7 @@ export type ReviewT = z.infer<typeof Review>;
 const RULES = `You are Cole, Dulcy's Head of Sales, reviewing a sales call that Alex Woung (Dulcy's founder) ran.
 Review it like Jackson Anderson's call reviews: go through what Alex actually said and when (timestamps), the pacing, where he talked too long or rushed, the questions he asked or skipped, and how each objection was handled, judged against the Closers.io method below.
 Be direct and specific; quote exact words. Praise only what earned it. Every "fix" gives Alex a better line he can say next time, in his own plain voice (no hype).
-Hard rules: never invent prices, guarantees, results or terms that were not said on the call or are not in Dulcy's approved facts; the follow-up email is a DRAFT for Alex to edit and send himself.`;
+Hard rules: never invent prices, guarantees, results or terms that were not said on the call or are not in Dulcy's approved facts; the follow-up email is a DRAFT: it is sent only when Alex asks Cole in HQ and taps Send on the draft card (his Gmail).`;
 
 export function writeReview(m: FathomMeeting, c: z.infer<typeof Classify>, p: Pacing, raw: ReviewT): { main: string; draft: string } {
   const clamp = (n: number) => Math.min(10, Math.max(1, Math.round(n)));
@@ -105,7 +105,7 @@ export function writeReview(m: FathomMeeting, c: z.infer<typeof Classify>, p: Pa
     `*Drill before the next call:* ${r.drill}`,
     '_Follow-up email draft in the thread (not sent)._',
   ].filter(Boolean);
-  return { main: lines.join('\n'), draft: `*Follow-up draft (edit and send yourself):*\n*Subject:* ${r.follow_up_email.subject}\n\n${r.follow_up_email.body}` };
+  return { main: lines.join('\n'), draft: `*Follow-up draft (not sent; ask Cole in HQ to send it: it comes up as a Send card for your Gmail):*\n*Subject:* ${r.follow_up_email.subject}\n\n${r.follow_up_email.body}` };
 }
 
 export const coleReviewStage: Stage = async (ctx) => {

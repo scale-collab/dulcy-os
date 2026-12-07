@@ -33,7 +33,7 @@ export function PlanCard({ p, onDone, compact, short }: { p: PlanR2; onDone: () 
           {!hide && p.reviewNote && <div className="mt-2 text-sm text-fg-2">{p.reviewNote}</div>}
           {!hide && p.prospectEmail && (
             <div className="mt-2 rounded-lg border border-line bg-sunken px-3 py-2 text-sm text-fg-2">
-              <div className="font-semibold text-fg">{p.prospectEmail.status === 'handed_to_alex' ? 'Email for you to send' : 'Draft email'} to {p.prospectEmail.to}</div>
+              <div className="font-semibold text-fg">{p.prospectEmail.status === 'sent' ? 'Sent from your Gmail' : p.prospectEmail.status === 'handed_to_alex' ? 'Handed to you (older plan)' : 'Draft email'} to {p.prospectEmail.to}</div>
               <div className="mt-0.5">Subject: {p.prospectEmail.subject}</div>
               {!compact && <div className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words">{p.prospectEmail.body}</div>}
             </div>

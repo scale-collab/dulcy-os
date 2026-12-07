@@ -657,6 +657,34 @@ CREATE TABLE IF NOT EXISTS hq_portal_writes (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS hq_portal_writes_at ON hq_portal_writes (created_at DESC);
+-- Campaign reviews sent from the portal (2026-12-07): the same answer (client, campaign, decision and the
+-- same notes) sent again within 10 minutes returns the first Campaign Feedback record instead of making a
+-- second one (MJJ Brilliant approved the same campaign twice ~30 s apart). A different decision or new notes
+-- still makes a new record. Keeps a fingerprint (sha256 of the fields), never the notes themselves.
+CREATE TABLE IF NOT EXISTS hq_portal_reviews (
+  id           BIGSERIAL PRIMARY KEY,
+  client_rec   TEXT NOT NULL,
+  campaign_rec TEXT NOT NULL,
+  decision     TEXT NOT NULL,
+  fingerprint  TEXT NOT NULL,
+  record_id    TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_portal_reviews_recent ON hq_portal_reviews (client_rec, campaign_rec, created_at DESC);
+-- Campaign reviews sent from the portal (2026-12-07): the same answer (client, campaign, decision and the
+-- same notes) sent again within 10 minutes returns the first Campaign Feedback record instead of making a
+-- second one (MJJ Brilliant approved the same campaign twice ~30 s apart). A different decision or new notes
+-- still makes a new record. Holds a fingerprint (sha256 of the fields), never the notes themselves.
+CREATE TABLE IF NOT EXISTS hq_portal_reviews (
+  id           BIGSERIAL PRIMARY KEY,
+  client_rec   TEXT NOT NULL,
+  campaign_rec TEXT NOT NULL,
+  decision     TEXT NOT NULL,
+  fingerprint  TEXT NOT NULL,
+  record_id    TEXT NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS hq_portal_reviews_recent ON hq_portal_reviews (client_rec, campaign_rec, created_at DESC);
 -- Portal email codes (2026-11-30): a portal sign-up proves its email with a 6-digit code (sent through
 -- Close from Dulcy's mailbox) before it can link itself; "Forgot password" uses a code too. Only the
 -- code's sha256 is kept; 10 minutes, 5 tries, a new code ends the older one.
@@ -1254,7 +1282,7 @@ CREATE TABLE IF NOT EXISTS hq_deploy_state (
 -- free Cheap Inboxes quote on the Domain Purchase Request Atlas made (dpr_rec); decision_rec = the ONE "Onboard
 -- <client>" card (card_round goes up only when a closed card is reopened for a new quote). package_* = the
 -- domains / inboxes to buy and where that number came from. The mailbox password is NEVER stored here: only the
--- time Atlas set it (password_set_at). reminders = the ready-to-send form reminders (the engine has no send path).
+-- time Atlas set it (password_set_at). reminders = the form reminders (sent from Alex's Gmail on his tap in HQ; alex_email_sends).
 CREATE TABLE IF NOT EXISTS client_onboarding (
   id               SERIAL PRIMARY KEY,
   ws_rec           TEXT NOT NULL UNIQUE,
@@ -2017,4 +2045,23 @@ CREATE TABLE IF NOT EXISTS hq_frameio (
   connected_by  TEXT NOT NULL DEFAULT '',
   connected_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   refreshed_at  TIMESTAMPTZ
+);
+
+-- Every email the engine sends from Alex's own Gmail (Alex 2026-12-07: "make sure the email thing ... is universal";
+-- "be careful not to double send"). One row per email, keyed by what it is (chat-send:<id>, free-campaign:<plan>:<round>,
+-- onboarding-reminder:<id>:<n>, ppc-invoice:<run>): sending → sent | failed. A key already 'sent' is never sent again;
+-- before any send, Alex's Gmail sent mail is checked for the same email (hq/sendAlexEmail.ts).
+CREATE TABLE IF NOT EXISTS alex_email_sends (
+  dedupe_key    TEXT PRIMARY KEY,
+  to_email      TEXT NOT NULL,
+  subject       TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL CHECK (status IN ('sending','sent','failed')),
+  message_id    TEXT,
+  thread_id     TEXT,
+  from_email    TEXT,
+  found_in_sent BOOLEAN NOT NULL DEFAULT false,
+  error         TEXT NOT NULL DEFAULT '',
+  claimed_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at       TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );

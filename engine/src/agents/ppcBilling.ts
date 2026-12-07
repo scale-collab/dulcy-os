@@ -614,7 +614,7 @@ export async function syncRejected(db: Db, at: Pick<At, 'list' | 'update'>): Pro
 }
 
 // ---------- Alex's ✅ (ledger.ppc_send) ----------
-export interface Mailer { from(): Promise<string | null>; send(e: { to: string; cc?: string; subject: string; body: string }): Promise<{ id: string }> }
+export interface Mailer { from(): Promise<string | null>; send(e: { to: string; cc?: string; subject: string; body: string; dedupeKey?: string }): Promise<{ id: string }> }
 export interface SendDeps { db: Db; cfg: Pick<Config, 'ppcCommasAccountCode'>; at: Pick<At, 'update'> | null; xero: PpcXero | null; mail: Mailer | null; now?: Date }
 
 /** The invoice email (plain text, from Alex's Gmail). Pure. */
@@ -686,7 +686,7 @@ export async function ppcSend(d: SendDeps, runId: number, by: string, live: bool
     if (mode === 'email' || (mode === 'commas' && to && from)) {
       const url = await d.xero.onlineUrl(inv.id).catch(() => '');
       const e = invoiceEmail(v, url, mode === 'commas', wise);
-      await d.mail!.send({ to, cc: cc || undefined, subject: e.subject, body: e.body });
+      await d.mail!.send({ to, cc: cc || undefined, subject: e.subject, body: e.body, dedupeKey: `ppc-invoice:${runId}` });
       await d.xero.markSent(inv.id, `ppc-sent:${runId}`).catch(() => {});
       sentAt = (d.now ?? new Date()).toISOString();
       steps.push(`emailed it To ${to}${cc ? `, Cc ${cc}` : ''}${wise ? ' with the Wise link' : ''}`);
@@ -743,7 +743,8 @@ export async function realDeps(db: Db, cfg: Config, now = new Date()): Promise<P
 export function gmailMailer(db: Db, cfg: Config): Mailer {
   return {
     async from() { return (await db.query(`SELECT email FROM hq_gmail WHERE id=1`).catch(() => ({ rows: [] as any[] }))).rows[0]?.email ?? null; },
-    async send(e) { const { sendGmail } = await import('../hq/gmail.js'); return sendGmail(db, cfg, e); },
+    // The one Gmail send (hq/sendAlexEmail.ts): Alex's signature once, never twice (this run's key + his sent mail).
+    async send(e) { const { sendFromAlex } = await import('../hq/sendAlexEmail.js'); const s = await sendFromAlex(db, cfg, { to: e.to, cc: e.cc, subject: e.subject, body: e.body, dedupeKey: e.dedupeKey || `ppc-invoice:${e.subject}` }); return { id: s.messageId }; },
   };
 }
 

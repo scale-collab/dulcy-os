@@ -160,7 +160,7 @@ export interface OnboardingChecklist {
   package: { domains: number; inboxes: number; source: string; isDefault: boolean } | null;
   quote: { dpr: string; status: string; domains: number | null; inboxes: number | null; total?: number | null; monthly?: number | null; at: string; expires: string; names: string[]; error: string; approved: boolean; fresh: boolean } | null;
   warmupEnd: string; decision: string; emails: { thanks: string; portal: string } | null; slackChannel: boolean;
-  reminders: { n: number; due: string; status: 'ready' | 'later' | 'stopped'; text: string }[];
+  reminders: { n: number; due: string; status: 'ready' | 'later' | 'stopped'; text: string; sentAt?: string; messageId?: string }[];
   duplicate: unknown; notes: string[]; updated: string; passwordSet: boolean;
 }
 export interface AgentTask {

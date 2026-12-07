@@ -20,8 +20,9 @@
 //   4. ONE Decision "Onboard <client>": checklist, quote, warm-up end, what ✅ does. ✅ (atlas.onboard_approve) ticks
 //      Approve Purchase for exactly that quote, the same as HQ's Approve. A refreshed quote (24 h expiry, a new
 //      package size) updates the same card. Nothing is bought without it.
-//   5. Form reminders every 3 days (max 4, stop on submit): the engine has no approved way to email a client, so
-//      they wait on the checklist as ready-to-send text (Alex decides the send path).
+//   5. Form reminders every 3 days (max 4, stop on submit): each one waits on the checklist with a Send button; Alex's
+//      tap sends it from his Gmail (hq/sendAlexEmail.ts, the one Gmail send: a reply in his thread with the signer, his
+//      signature, never twice). Nothing is sent without that tap (Alex 2026-12-07: "make sure the email thing is universal").
 //   6. The first campaign: the pipeline's new-client trigger waits for form + call (holdFirstCampaign) and the plan
 //      waits before its inbox step until the warm-up end day (launchGate).
 // Dry run (atlas.onboard_prepare not in LIVE_STAGES): the checklist and Atlas's task are kept (HQ's own tables);
@@ -88,6 +89,8 @@ export const QUOTE_TTL_MS = 24 * 3_600_000;
 /** SOP 146 step 2: a reminder every 3 days until the form is in; at most 4 (Alex's brief). */
 export const REMINDER_EVERY_DAYS = 3;
 export const REMINDER_MAX = 4;
+/** The live switch for sending form reminders (the onboarding agent's own stage). */
+export const REMINDER_STAGE = 'atlas.onboard_prepare';
 /** A Workspace IDs record made in the last N days is a new client (n8n Pt1 makes it at signing). */
 export const ONBOARD_WINDOW_DAYS = 45;
 /** The Onboarding Form automation writes its own (predictable) password on submit: Atlas sets the client's only after this. */
@@ -593,7 +596,7 @@ async function prepareClaimed(d: OnboardDeps, f: Facts, row: OnboardRow, key: st
     actions.push(...await replierSetupForNew(d.db, d.cfg, d.at, [{ ws: f.wsRec, client: f.client }], false));
   }
 
-  // 5. Form reminders (no approved send path: ready-to-send text on the checklist).
+  // 5. Form reminders (each sent from Alex's Gmail on his tap in HQ: onboardingAction 'send_reminder').
   const baseDay = f.paid.at ? nyDay(f.paid.at) : f.paid.ok ? nyDay(row.created_at) : '';
   const reminders = f.paid.ok ? reminderPlan(baseDay, f.formSubmitted, (f.signer.name.split(/\s+/)[0] ?? ''), nyDay(now)) : [];
 
@@ -637,7 +640,7 @@ async function prepareClaimed(d: OnboardDeps, f: Facts, row: OnboardRow, key: st
   const cardWaiting = !!decisionRec && !!quote?.fresh && !quote.approved;
   await d.db.query(`UPDATE client_onboarding SET client=$2, bison_id=$3, checklist=$4, facts=$5, quote=$6, decision_rec=$7, card_round=$8, card_hash=$9, card_preview=$10, reminders=$11, warmup_end=$12::date,
       state=CASE WHEN $13 THEN 'done' WHEN $14 THEN 'duplicate' ELSE 'open' END, updated_at=now() WHERE id=$1`,
-    [row.id, f.client, f.bisonId, JSON.stringify(items), JSON.stringify({ emails: f.emails, slackChannel: f.slackChannel, notes: f.notes, package: pkg, missing, form: f.formSubmitted, call: rowNow && row.call_done_at ? 'done' : f.call.state, paid: f.paid.ok, inboxes: f.accounts?.total ?? null }),
+    [row.id, f.client, f.bisonId, JSON.stringify(items), JSON.stringify({ emails: f.emails, slackChannel: f.slackChannel, notes: f.notes, package: pkg, missing, form: f.formSubmitted, call: rowNow && row.call_done_at ? 'done' : f.call.state, paid: f.paid.ok, inboxes: f.accounts?.total ?? null, signer: f.signer }),
       quote ? JSON.stringify(quote) : null, decisionRec, round, hash, preview ? JSON.stringify(preview) : null, JSON.stringify(reminders), warmEnd || null, allDone, !!f.duplicate]);
   const next = items.find((i) => i.status !== 'done');
   await upsertAgentTask(d.db, {
@@ -799,8 +802,11 @@ export interface OnboardingView {
   package: { domains: number; inboxes: number; source: string; isDefault: boolean } | null;
   quote: Omit<QuoteView, 'total' | 'monthly'> & { total?: number | null; monthly?: number | null } | null;
   warmupEnd: string; decision: string; emails: { thanks: string; portal: string } | null; slackChannel: boolean;
-  reminders: ReturnType<typeof reminderPlan>; duplicate: Facts['duplicate']; notes: string[]; updated: string; passwordSet: boolean;
+  reminders: (ReturnType<typeof reminderPlan>[number] & { sentAt?: string; messageId?: string })[]; duplicate: Facts['duplicate']; notes: string[]; updated: string; passwordSet: boolean;
 }
+/** A form reminder in the one Gmail send log (hq/sendAlexEmail.ts). */
+export const reminderKey = (onboardingId: number, n: number) => `onboarding-reminder:${onboardingId}:${n}`;
+export const REMINDER_SUBJECT = 'Your Dulcy onboarding form';
 /** The client page's checklist. Money (the quote's price) only for the owner. Never a password (none is stored). */
 export async function onboardingView(db: Db, wsRecs: string[], canSeeMoney: boolean): Promise<OnboardingView | null> {
   const r = await onboardingRow(db, wsRecs);
@@ -810,10 +816,13 @@ export async function onboardingView(db: Db, wsRecs: string[], canSeeMoney: bool
   const facts = (r.facts ?? {}) as { emails?: OnboardingView['emails']; slackChannel?: boolean; notes?: string[]; package?: OnboardingView['package'] };
   const q = r.quote ? (canSeeMoney ? r.quote : (({ total: _t, monthly: _m, ...rest }) => rest)(r.quote)) : null;
   const strip = (i: ChecklistItem) => (canSeeMoney ? i : { ...i, text: i.text.replace(/\$[\d,]+(\.\d+)?( today| a month)?/g, '(price: owner only)') });
+  const sent = new Map(((await db.query(`SELECT dedupe_key, message_id, sent_at FROM alex_email_sends WHERE dedupe_key LIKE $1 AND status='sent'`, [`onboarding-reminder:${r.id}:%`])).rows as any[])
+    .map((x) => [String(x.dedupe_key), { sentAt: x.sent_at ? new Date(x.sent_at).toISOString() : '', messageId: String(x.message_id ?? '') }]));
+  const reminders = ((r.reminders ?? []) as ReturnType<typeof reminderPlan>).map((x) => ({ ...x, ...(sent.get(reminderKey(r.id, x.n)) ?? {}) }));
   return {
     id: r.id, client: r.client, state: r.state, step: p.step, total: p.total, next: p.label, items: items.map(strip), package: facts.package ?? null, quote: q,
     warmupEnd: r.warmup_end ? String(r.warmup_end).slice(0, 10) : '', decision: r.decision_rec ?? '', emails: facts.emails ?? null, slackChannel: !!facts.slackChannel,
-    reminders: r.reminders ?? [], duplicate: r.duplicate, notes: facts.notes ?? [], updated: new Date(r.updated_at).toISOString(), passwordSet: !!r.password_set_at,
+    reminders, duplicate: r.duplicate, notes: facts.notes ?? [], updated: new Date(r.updated_at).toISOString(), passwordSet: !!r.password_set_at,
   };
 }
 
@@ -838,7 +847,22 @@ export async function onboardingAction(db: Db, cfg: Config, wsRec: string, body:
     await go();
     return { status: 200, message: 'Onboarding call marked done. The first campaign can start.' };
   }
-  return { status: 400, error: 'action must be start, refresh, package or call_done' };
+  if (action === 'send_reminder') {
+    // Alex's tap (the HQ route is owner only): one form reminder, from his Gmail, at most once (hq/sendAlexEmail.ts).
+    const n = Number(body?.n);
+    const rem = ((row.reminders ?? []) as ReturnType<typeof reminderPlan>).find((x) => x.n === n);
+    if (!rem) return { status: 400, error: 'no such reminder' };
+    if (rem.status !== 'ready') return { status: 409, error: rem.status === 'stopped' ? 'the form is in: reminders stopped' : 'this reminder is not due yet' };
+    const to = String(((row.facts ?? {}) as { signer?: { email?: string } }).signer?.email ?? '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return { status: 409, error: "the signer's email is UNKNOWN (no contract signer): nothing sent" };
+    if (cfg.dryRun && !cfg.liveStages.includes(REMINDER_STAGE)) return { status: 200, message: `Dry run (${REMINDER_STAGE} is not in LIVE_STAGES): would send reminder ${n} to ${to} from your Gmail. Nothing sent.` };
+    const { sendFromAlex } = await import('../hq/sendAlexEmail.js');
+    try {
+      const s = await sendFromAlex(db, cfg, { to, subject: REMINDER_SUBJECT, body: rem.text, replyToThread: true, dedupeKey: reminderKey(row.id, n) });
+      return { status: 200, message: s.status === 'sent' ? `Reminder ${n} sent to ${to} from your Gmail${s.reply ? ' (a reply in your thread)' : ''}.` : `Reminder ${n} was already sent to ${to}: not sent again.` };
+    } catch (e) { return { status: 502, error: `Reminder ${n} not sent: ${String((e as Error).message ?? e).slice(0, 300)}` }; }
+  }
+  return { status: 400, error: 'action must be start, refresh, package, call_done or send_reminder' };
 }
 
 /** Request changes on the Onboard card: "Domains: 40" sets the package (Atlas re-quotes, same card). null = not a package line. Pure. */

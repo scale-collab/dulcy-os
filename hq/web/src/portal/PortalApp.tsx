@@ -71,7 +71,7 @@ export default function PortalApp() {
     // Under Home
     case 'campaigns': body = <Campaigns view="list" />; break;
     case 'calendar': body = <Campaigns view="calendar" />; break;
-    case 'campaign': body = <CampaignPage id={a ?? ''} review={b === 'review'} />; break;
+    case 'campaign': body = <CampaignPage id={a ?? ''} review={b === 'review'} name={session.user.name} />; break;
     case 'email': body = <Email />; break;
     case 'linkedin': body = <Linkedin />; break;
     case 'ai-caller': body = <AiCallerPage />; break;

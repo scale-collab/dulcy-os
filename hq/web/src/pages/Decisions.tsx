@@ -309,7 +309,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
 
   const send = useCallback(async (verdict: Verdict | 'skip') => {
     if (busy) return;
-    if (locked) { setError(`${d.revision?.agent || d.agent || 'The agent'} is making the changes: the revised card replaces this one.`); return; }
+    if (locked) { setError(`${d.revision?.agent || d.agent || 'The agent'} is making the changes: the card updates when they are done.`); return; }
     if (verdict === 'changes') {
       if (notes.trim().length < 3) { setError('Write what should change first.'); notesBox.current?.focus(); return; }
       setBusy(true); setError('');

@@ -6,6 +6,7 @@ import { Button, Card, cx, Empty, ErrorBox, go, Icon, Label, Markdown, SectionHe
 import { CampaignTable, StatePill } from './Results';
 import { BackTo, Choice, Done, Field, HealthPill, niceDate, num, Page, Segmented, TextArea, Updated, useLoad, useReadOnly } from './kit';
 import type { Calendar, CampaignDetail, CampaignGroupRow, CampaignRow } from './types';
+import { answerKey, recentAnswer, reviewThanks, submitGate } from './reviewThanks';
 
 export function Campaigns({ view }: { view: 'list' | 'calendar' }) {
   return (
@@ -69,7 +70,7 @@ function CampaignGroup({ g }: { g: CampaignGroupRow }) {
   );
 }
 
-export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
+export function CampaignPage({ id, review, name }: { id: string; review?: boolean; name?: string }) {
   const s = useLoad<CampaignDetail>(`/portal/campaign/${encodeURIComponent(id)}`);
   // Round 2: the owner viewing another client's portal sees the review, never answers it.
   const ro = useReadOnly();
@@ -163,7 +164,7 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
                   {d.deliverability && <div className="flex items-center justify-between gap-3"><dt className="text-muted">Deliverability</dt><dd><HealthPill h={d.deliverability} /></dd></div>}
                 </dl>
               </Card>
-              {d.canReview && !ro ? <ReviewForm d={d} focus={review} pick={pick} /> : d.answer.feedback ? (
+              {d.canReview && !ro ? <ReviewForm d={d} focus={review} pick={pick} name={name} /> : d.answer.feedback ? (
                 <Card><SectionHeader title="Your answer" icon="check" /><div className="text-[15px] font-semibold text-fg">{d.answer.feedback}</div>{d.answer.changes && <div className="text-sm text-muted">Change: {d.answer.changes}</div>}{d.answer.comments && <p className="mt-2 whitespace-pre-wrap text-sm text-fg-2">{d.answer.comments}</p>}</Card>
               ) : null}
             </aside>
@@ -181,24 +182,38 @@ const CHANGE_HINTS = {
   'Lead List': { text: 'Target criteria, lead selection or data quality.', examples: ['Wrong industries targeted', 'Company size not right', 'Geographic targeting off'] },
   'Entire Campaign': { text: 'Both the copy and the targeting need a full review.', examples: ['Complete campaign strategy overhaul needed'] },
 } as const;
-function ReviewForm({ d, focus, pick }: { d: CampaignDetail; focus?: boolean; pick?: { v: string; n: number } }) {
+function ReviewForm({ d, focus, pick, name }: { d: CampaignDetail; focus?: boolean; pick?: { v: string; n: number }; name?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   // Opened from Home's "Needs you" on a computer: the form is beside the plan, so bring it into view.
   useEffect(() => { if (focus && window.matchMedia('(min-width: 1024px)').matches) ref.current?.scrollIntoView({ block: 'start' }); }, [focus]);
   const [f, setF] = useState({ feedback: '', changes: '', reviewCopy: '', size: '', geo: '', industry: '', title: '', context: '' });
   const [busy, setBusy] = useState(false);
+  const gate = useRef(submitGate());
   const [error, setError] = useState('');
-  const [sent, setSent] = useState('');
+  // Alex 2026-12-07: like a form you submit. After sending, the form is replaced by a thank-you, also when the client
+  // comes back to the page in the next 10 minutes (the campaign stays "waiting" until n8n moves it on, ~1 minute).
+  // Not locked: "Send a different answer" opens the form again.
+  const [sent, setSent] = useState(() => { try { return recentAnswer(sessionStorage.getItem(answerKey(d.key)), Date.now()); } catch { return ''; } });
   const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
   useEffect(() => { if (pick?.v && d.choices.feedback.includes(pick.v)) setF((x) => ({ ...x, feedback: pick.v })); }, [pick?.n, pick?.v, d.choices.feedback]);
   const changes = f.feedback === 'Request Changes';
   const submit = async (e: FormEvent) => {
-    e.preventDefault(); setBusy(true); setError('');
-    try { await api(`/portal/campaign/${d.key}/review`, { body: f }); setSent(f.feedback); }
+    e.preventDefault();
+    if (!gate.current.start()) return; // a second tap while sending does nothing
+    setBusy(true); setError('');
+    try {
+      await api(`/portal/campaign/${d.key}/review`, { body: f });
+      try { sessionStorage.setItem(answerKey(d.key), JSON.stringify({ decision: f.feedback, at: Date.now() })); } catch { /* private mode: the thank-you still shows */ }
+      setSent(f.feedback);
+    }
     catch (err) { setError((err as Error).message); }
-    finally { setBusy(false); }
+    finally { gate.current.end(); setBusy(false); }
   };
-  if (sent) return <Card><Done title={sent === 'Approve Campaign' ? 'Approved. Thank you!' : 'Got it. We will update the campaign.'} sub={sent === 'Approve Campaign' ? 'We take it from here and let you know when it is live.' : 'You will see the new version here for review.'} /></Card>;
+  const again = () => { try { sessionStorage.removeItem(answerKey(d.key)); } catch { /* ignore */ } setSent(''); };
+  if (sent) {
+    const t = reviewThanks(sent, name);
+    return <Card><Done title={t.title} sub={t.sub}><button type="button" onClick={again} className="min-h-11 text-sm font-semibold text-accent-ink hover:underline">Send a different answer</button></Done></Card>;
+  }
   return (
     <div id="review" ref={ref} className="scroll-mt-24">
     <Card className="border-accent/50">

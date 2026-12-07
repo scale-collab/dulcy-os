@@ -312,7 +312,7 @@ test('change: ✅ voids the old one, the new row has the changed terms; the old 
 });
 
 // ---------- Reject and Request changes: like every other card ----------
-test('Reject = nothing written; Request changes locks the card, Cole rebuilds it from the notes ("Changed: …"), the old one closes', { skip }, async () => {
+test('Reject = nothing written; Request changes locks the card, Cole rebuilds it from the notes ("Changed: …") on the SAME card (Alex 2026-12-07)', { skip }, async () => {
   const { requestChanges } = await import('../src/hq/decisionFeedback.js');
   const { revisionTick } = await import('../src/hq/cardRevise.js');
   const c = { ...cfg(), anthropicApiKey: 'sk-test' };
@@ -321,7 +321,7 @@ test('Reject = nothing written; Request changes locks the card, Cole rebuilds it
   const x = await runContractTool(ctx(), 'void_contract', { find: 'qa@dulcy.io' });
   assert.equal((await decide(mem as any, x.card!, 'reject', 'Alex', { canSeeMoney: true, db })).status, 200);
   assert.equal(card(x.card!)[DF.status], 'Rejected'); assert.equal(tables[CONTRACTS_TABLE][TESTC][ACTION_F], undefined);
-  // Request changes: owner only, locks (no Approve meanwhile), one small Claude call, a new card replaces it.
+  // Request changes: owner only, locks (no Approve meanwhile), one small Claude call, the same card is rebuilt.
   const r = await runContractTool(ctx(), 'resend_contract', { find: 'sam@boltplumbing.com' });
   const old = r.card!;
   assert.equal((await requestChanges({ at: mem as any, db, cfg: c, user: { ...ALEX, role: 'member' } as any, owner: false }, old, { text: 'make it 2000 a month' })).status, 403);
@@ -333,11 +333,11 @@ test('Reject = nothing written; Request changes locks the card, Cole rebuilds it
   assert.deepEqual(await revisionTick({ db, cfg: c, at: mem as any, ask }), { done: 1, ended: 0, waiting: 0 });
   assert.match(calls[0], /Mode: resend[\s\S]*Monthly fee: \$1,500[\s\S]*Alex's notes:\nmake it 2000 a month/);
   const neu = (await db.query(`SELECT revised_to FROM hq_card_revisions WHERE decision_rec=$1`, [old])).rows[0].revised_to as string;
-  assert.notEqual(neu, old);
+  assert.equal(neu, old, 'the same card');
   assert.equal(card(neu)[DF.action], 'Change and Resend Contract');
   assert.match(String(card(neu)[DF.issue]), /^Changed: monthly \$1,500 → \$2,000\nChanged: Monthly fee: \$1,500 → \$2,000/);
   assert.match(String(card(neu)[DF.details]), new RegExp(`Revises: ${old}`));
   assert.equal(JSON.parse(String(card(neu)[DF.actionInput])).contractRec, BOLT, 'same contract');
-  assert.equal(card(old)[DF.status], 'Rejected');
+  assert.equal(card(old)[DF.status], 'New', 'still waiting on Alex, not rejected');
   assert.equal(tables[CONTRACTS_TABLE][BOLT][ACTION_F], undefined, 'nothing written before an Approve');
 });

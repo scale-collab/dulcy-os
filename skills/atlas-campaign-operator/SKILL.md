@@ -128,6 +128,9 @@ Use this format internally and expose it when useful:
 
 Reject a thesis that is vague enough to fit almost any company.
 
+### Tip: look for a trigger (Alex, 2026-12-07; advice for future campaigns, not a process change)
+Specific campaigns win. When it fits, hang the campaign on a real, recent event in the prospect's world. Example (creator video): an ad agency targeting roofers emailed cities that just had a hailstorm: "about {N} homes were damaged; how many know to call you?" Another: Mitchell Keller's contract-award emails (notes in references/market-watch.md). Keep the copy this short. Never invent the event or the number.
+
 ## Quality gates
 
 Before recommending launch, verify:
@@ -271,6 +274,8 @@ Do not bury the decision in a long explanation.
 Separate finding an angle, checking repeatability and scaling a supported result. Record audience, offer/frame, exposure, outcome definitions, lag/window and the decision. Use verified reply objections, role corrections and timing as hypotheses for the next test, never as automatic intent labels. Set a bounded experiment allocation and require the current operational approvals; creator sample sizes or PR thresholds are not universal rules.
 
 When applying new creator research, first compare the method with existing guidance and current client/campaign records. Keep a concise supported improvement, replace weaker guidance where justified, and retain source/read-scope details in the reference. For a relevant client, bring a review proposal showing the existing direction, the specific proposed change, client evidence, unresolved terms and a measurable test. Do not create a duplicate campaign or treat a learning update as launch permission. The two existing Drive source banks are one-time incorporated references, not weekly writing destinations.
+
+**Newsletters as idea sources (Alex, 2026-12-07).** When Alex flags an email newsletter in his inbox, read it (Gmail search by sender/subject) and pull out usable campaign ideas: angles, offers, verticals, timing hooks. Note each as an idea with its source, then test it like any other hypothesis. Never copy a newsletter's claims into client copy as proof.
 
 ## Drive SOP source basis
 

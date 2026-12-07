@@ -10,6 +10,7 @@
 // session's OWN rows only (a forged or another client's key finds nothing → 404); the body is
 // checked field by field; the write is logged in hq_portal_writes (who, when, table, record,
 // field IDs, no values). At most 120 writes an hour per login.
+import { createHash } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import { EF, EMAILS, val } from '../agents/emailsFields.js';
 import type { HqAirtable } from './decisions.js';
@@ -58,6 +59,46 @@ export function reviewFields(mine: Mine, key: string, b: any): { campaign?: stri
   if (context) fields[CFB.context] = context;
   if (feedback === 'Request Changes' && !copy && !context) return { error: bad('Tell us what to change, please.') };
   return { campaign: c.id, fields };
+}
+
+/** How long the same review answer counts as a repeat (Alex 2026-12-07: "it should be like a form you submit"). */
+export const REVIEW_REPEAT_MINUTES = 10;
+
+/** The review's fingerprint: sha256 of its fields in a fixed key order (the notes are never stored). Pure. */
+export function reviewFingerprint(fields: Record<string, unknown>): string {
+  const keys = Object.keys(fields).sort();
+  return createHash('sha256').update(JSON.stringify(keys.map((k) => [k, fields[k]]))).digest('hex');
+}
+
+/**
+ * Create the Campaign Feedback record once. The same client sending the same answer (same decision and
+ * the same notes) for the same campaign within REVIEW_REPEAT_MINUTES gets the first record back
+ * (duplicate: true) and nothing new is written to Airtable, so n8n posts it to Slack once. A different
+ * decision or new notes makes a new record (the form is never locked). A lock per client + campaign
+ * makes two requests that arrive together wait for each other.
+ */
+export async function createReviewOnce(db: Db, at: Pick<HqAirtable, 'create'>, clientRec: string, campaign: string, fields: Record<string, unknown>): Promise<{ id: string; duplicate: boolean }> {
+  const decision = String(fields[CFB.feedback] ?? '');
+  const fp = reviewFingerprint(fields);
+  const c = await db.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`portal_review:${clientRec}:${campaign}`]);
+    const prev = await c.query(
+      `SELECT record_id FROM hq_portal_reviews WHERE client_rec=$1 AND campaign_rec=$2 AND decision=$3 AND fingerprint=$4
+         AND created_at > now() - make_interval(mins => $5) ORDER BY id DESC LIMIT 1`,
+      [clientRec, campaign, decision, fp, REVIEW_REPEAT_MINUTES]);
+    if (prev.rows[0]) { await c.query('COMMIT'); return { id: String(prev.rows[0].record_id), duplicate: true }; }
+    const id = await at.create(T.campaignFeedback, fields);
+    await c.query(`INSERT INTO hq_portal_reviews (client_rec, campaign_rec, decision, fingerprint, record_id) VALUES ($1,$2,$3,$4,$5)`, [clientRec, campaign, decision, fp, id]);
+    await c.query('COMMIT');
+    return { id, duplicate: false };
+  } catch (e) {
+    await c.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    c.release();
+  }
 }
 
 /** Call Feedback (Softr /call-feedback-form?prefill_lead=<Emails record>). */
@@ -157,8 +198,10 @@ export async function portalWrite(at: HqAirtable, db: Db, user: HqUser, sub: str
   if (route === 'campaign/review') {
     const r = reviewFields(mine, key, b);
     if (r.error) return r.error;
-    const id = await at.create(T.campaignFeedback, r.fields!);
-    return done('campaign_review', T.campaignFeedback, id, Object.keys(r.fields!));
+    // Sent twice (a second tap, or back to the page before the campaign moved on): the first record, not a second one.
+    const { id, duplicate } = await createReviewOnce(db, at, user.clientRec, r.campaign!, r.fields!);
+    if (duplicate) return { status: 200, body: { ok: true, duplicate: true, feedback: r.fields![CFB.feedback] } };
+    return done('campaign_review', T.campaignFeedback, id, Object.keys(r.fields!), { feedback: r.fields![CFB.feedback] });
   }
   if (route === 'lead/feedback') {
     const r = feedbackFields(mine, key, b);
