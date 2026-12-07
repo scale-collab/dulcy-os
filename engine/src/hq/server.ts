@@ -87,6 +87,7 @@ import { contentSummary, contentView, decideIdea } from './content.js';
 import { readPerformance } from '../agents/sourceFeeds.js';
 import { decideDraft, isRunKey, postEverywhere, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { decideStory, makeStories, storiesOf, type StoryVerdict } from './contentStories.js';
+import { startEditor, onEditDone } from './contentEditor.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
 import { allDeals, dealDetail, nyDay, salesView, _resetSalesCache as _resetSalesCacheR9 } from './sales.js';
@@ -321,6 +322,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const at: HqAirtable | undefined = deps.at ?? (cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : undefined);
   const webDir = deps.webDir ?? cfg.hqWebDir;
   const needAt = () => { if (!at) throw Object.assign(new Error('The database is not connected on this server (no API key)'), { status: 503 }); return at; };
+  // Sienna finished a full-video edit: the thumbnail and YouTube details start by themselves (contentEditor.ts).
+  if (at) onEditDone((vid, key) => runContentAction({ at, db, cfg, fetchImpl: deps.fetchImpl, by: 'Sienna (after the edit)' }, vid, key));
   const home = (req: http.IncomingMessage) => (hostOf(req) === cfg.hqHost ? '/' : '/hq/');
   // Batch 4a: read-only Close / Xero / calendar readers for Sales (tests pass fakes).
   const sales: SalesDeps = deps.sales ?? salesDeps(db, cfg, deps.fetchImpl);
@@ -1286,6 +1289,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           if (!isRunKey(b.action)) { json(res, 400, { error: 'unknown action' }); return true; }
           const r = await runContentAction(runDeps(), im[1], b.action, b);
           if (!r.error) await askSienna(r.askSienna, im[1], 'fixit');
+          if (!r.error && r.startEditor) await startEditor(db, cfg, { id: im[1], title: r.startEditor.title }, user.name);
           json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message });
           return true;
         }

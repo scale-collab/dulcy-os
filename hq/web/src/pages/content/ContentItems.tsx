@@ -15,7 +15,7 @@
 // 2026-11-28: the final review (full video + each final clip: Approve / Request changes, ContentReview.tsx),
 // the Gamma link box, and "Make the resource" (#/content/items/<rec>/resource, ContentResource.tsx).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type ContentCcStage, type ContentCenterView, type ContentItem, type ContentItemDetail, type ContentStep, type ContentStepButton } from '../../api';
+import { api, type AgentTask, type ContentCcStage, type ContentCenterView, type ContentItem, type ContentItemDetail, type ContentStep, type ContentStepButton } from '../../api';
 import type { ReactNode } from 'react';
 import { BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, Pill } from '../../ui';
 import { CHANNEL_OPTIONS, DecideButtons, GammaBlock, Head, IdeaWhy, Select, StatusLine, WHERE, copyText, dateOnly, day, readChannel, saveChannel, shortLabel, type ChannelKey } from './shared';
@@ -23,6 +23,7 @@ import { Distribution, RunButton, YouTubeCopy } from './ContentActions';
 import { Stories } from './ContentStories';
 import { AddIdea, ChannelPicker, DatesEdit, DeleteItem, YouTubeEdit } from './ContentCenterParts';
 import { FinalReview, GammaBox } from './ContentReview';
+import { TaskProgress } from '../AgentWork';
 
 const stageTone = (s: ContentCcStage) => (s === 'Published' ? 'good' : s === 'Idea' ? 'accent' : 'plain') as 'good' | 'accent' | 'plain';
 /** "Record 11/27 · Publish 12/1", or "Posted 11/27" once it is on YouTube. */
@@ -197,6 +198,13 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
     const t = setTimeout(() => { onChanged(); loadDetail(); }, 5000);
     return () => clearTimeout(t);
   }, [r, writing, watchUntil, onChanged, loadDetail]);
+  // Sienna's edit (2026-12-07): while it runs, re-read every minute so the bar moves and the next step shows when she is done.
+  const editing = !!detail?.editor && detail.editor.status !== 'done';
+  useEffect(() => {
+    if (!editing) return;
+    const t = setInterval(() => { loadDetail(); onChanged(); }, 60_000);
+    return () => clearInterval(t);
+  }, [editing, loadDetail, onChanged]);
   const finished = (msg: string) => {
     setDone(msg); loadDetail();
     if (/(writing|rewriting) the script now/.test(msg)) { setWatchUntil(Date.now() + 180_000); onChanged(); }
@@ -234,6 +242,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
               <Pill tone={whereTone(next.where)}>{WHERE[next.where]}</Pill>
             </div>
             <p className="mt-1 break-words text-[15px] leading-relaxed text-fg-2">{next.text}</p>
+            {next.key === 'edit' && detail?.editor && <EditorBar t={detail.editor} />}
             {next.key === 'idea' && idea && <IdeaWhy idea={idea} />}
             {next.buttons.length > 0 && (
               <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -388,5 +397,16 @@ function StepRow({ s, n, buttons }: { s: ContentStep; n: number; buttons?: React
           : <><p className="mt-0.5 break-words text-sm text-fg-2">{s.text}</p>{buttons}</>)}
       </div>
     </li>
+  );
+}
+
+/** Sienna's full-video edit: her steps and estimate, the same bar as Team (2026-12-07). */
+function EditorBar({ t }: { t: AgentTask }) {
+  return (
+    <div className="mt-3 rounded-xl border border-line bg-surface px-3 py-2.5">
+      <div className="text-sm font-semibold text-fg">{t.status === 'open' ? 'Sienna starts the edit soon' : t.status === 'done' ? 'Sienna finished the edit' : 'Sienna is editing'}</div>
+      {t.note && <div className="mt-0.5 break-words text-xs text-fg-2">{t.note}</div>}
+      <TaskProgress t={t} />
+    </div>
   );
 }
