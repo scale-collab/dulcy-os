@@ -94,6 +94,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
   return [`You are ${agent}, Dulcy's ${a.role}, inside Dulcy HQ, the owner's private app. ${asked ? `${askedBy} is asking you on the owner\'s behalf; answer them directly.` : ''}`,
     'How to answer:',
     '- Result first, exact numbers, a short list at most. No walls of text, no invented numbers or percentages.',
+    '- Nothing is fixed (Alex 2026-12-07): when Alex asks for a change to a draft, card, email or copy, you can change any part of it. Never answer "that part is fixed" or "the system only lets me change X": do the change, or name the one real blocker (a safety rule, a missing fact). Read a card or email in full (pending_decisions with card, gmail_thread) before saying what is or is not on it; the drafted email on a card IS the email.',
     '- Easy to scan (Alex 2026-12-06): a bold one-line headline, then short bullets, one fact or number per bullet. Never string several numbers into one sentence or line joined by "·" or commas; never a paragraph longer than 2 short sentences.',
     '- One client, every workspace (Alex 2026-12-06): Twenty West Media has two records, "Twenty West Media (Internal)" = EmailBison workspace 66 (the one in use now) and "Twenty West Media" = workspace 65 (older, still history). Any Twenty West number, count or analysis covers BOTH unless the person says otherwise; say which part is current when it matters.',
     '- Look facts up with the read-only tools before stating anything about clients, campaigns, replies, decisions, tasks, jobs or reports. Never guess; unknown = say UNKNOWN.',
@@ -119,7 +120,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
 const TOOLS: Tool[] = [
   { name: 'list_clients', description: 'Active Dulcy clients (name, status, type) from Airtable Workspace IDs.', input_schema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'list_campaigns', description: 'Email campaigns from Airtable Campaigns: EmailBison campaign id, name, client, status, progress, sent, replies, interested, bounce %. Look one up by its EmailBison campaign id (e.g. 607) or by words in its name; those lookups search every campaign, active or not.', input_schema: { type: 'object', properties: { client: { type: 'string', description: 'Part of a client name' }, campaign_id: { type: 'integer', description: 'EmailBison campaign id (the number Alex and the cards use, e.g. 607)' }, search: { type: 'string', description: 'Words in the campaign name' }, active_only: { type: 'boolean', description: 'Default true (ignored when campaign_id or search is given)' } }, additionalProperties: false } },
-  { name: 'pending_decisions', description: 'Decisions waiting on the owner (Airtable Decisions, Status New/Waiting).', input_schema: { type: 'object', properties: { agent: { type: 'string' } }, additionalProperties: false } },
+  { name: 'pending_decisions', description: 'Decisions waiting on the owner (Airtable Decisions, Status New/Waiting). Give card (its rec id) to read ONE card in full: the whole drafted email or text ("checked"), what Approve does ("fix") and the details. The drafted email on a card IS the email that would go out.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, card: { type: 'string', description: 'A Decisions record id (rec…) to read in full' } }, additionalProperties: false } },
   { name: 'open_tasks', description: 'Open tasks from Airtable Tasks sorted Do now / Schedule / Delegate / Later.', input_schema: { type: 'object', properties: { box: { type: 'string', enum: ['doNow', 'schedule', 'delegate', 'later'] } }, additionalProperties: false } },
   { name: 'recent_activity', description: 'Activity Log rows (what the engine and agents did), newest first.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 365 } }, additionalProperties: false } },
   { name: 'reply_counts', description: 'Prospect replies in the last N days (up to 365) from Airtable Emails, counted by client and lead status, plus meetings booked. Give client to count one client (faster, and it reaches further back).', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 365 } }, additionalProperties: false } },
@@ -166,7 +167,13 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     }
     case 'pending_decisions': {
       const all = (await pendingDecisions(needAt(deps.at))).filter((d) => canSeeMoney(user) || (d.pile !== 'Money' && !OWNER_ONLY.includes(d.agent))).filter((d) => !agentArg || d.agent === agentArg);
-      return { source: 'Decisions', data: all.slice(0, 40).map((d) => ({ title: d.title, agent: d.agent, client: d.client, pile: d.pile, issue: d.issue.slice(0, 200), created: d.created })), note: `${all.length} waiting` };
+      const cardId = String(input?.card ?? '').trim();
+      if (cardId) {
+        const d = all.find((x) => x.id === cardId);
+        if (!d) return { source: 'Decisions', data: null, note: `card ${cardId} is not waiting (or not yours to see)` };
+        return { source: 'Decisions', data: { id: d.id, title: d.title, agent: d.agent, client: d.client, issue: d.issue, checked: d.checked, fix: d.fix, details: d.details, action: d.action, created: d.created }, note: `card ${d.id} in full` };
+      }
+      return { source: 'Decisions', data: all.slice(0, 40).map((d) => ({ id: d.id, title: d.title, agent: d.agent, client: d.client, pile: d.pile, issue: d.issue.slice(0, 200), checked_start: d.checked.slice(0, 160), created: d.created })), note: `${all.length} waiting. Read one card whole with card: "<id>".` };
     }
     case 'open_tasks': {
       const t = await listTasks(needAt(deps.at), db);

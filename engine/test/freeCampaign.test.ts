@@ -10,7 +10,7 @@ import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { approval2Text, type PlanT } from '../src/agents/campaignPlan.js';
 import {
-  DULCY_WS, FREE_CAMPAIGNS_WS, SKIP_NOTE, FREE_EMAIL_ACTION, UNKNOWN_PROSPECT, companyFromCampaign, copySteps, findProspect, freeEmailCard, notesAskRewrite, prospectEmail, prospectIn, reviewPath,
+  DULCY_WS, FREE_CAMPAIGNS_WS, SKIP_NOTE, FREE_EMAIL_ACTION, UNKNOWN_PROSPECT, companyFromCampaign, copySteps, dropGreeting, oneGreeting, findProspect, freeEmailCard, notesAskRewrite, prospectEmail, prospectIn, reviewPath,
 } from '../src/agents/freeCampaign.js';
 import { DULCY_WS as SALES_DULCY_WS } from '../src/hq/salesInsights.js';
 import { LEAD_LISTS, F } from '../src/airtable/bridge.js';
@@ -154,7 +154,7 @@ before(async () => {
 after(async () => { server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   tables = {}; claudeAnswers = []; claudeCalls = []; paths = [];
-  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans, hq_decision_feedback RESTART IDENTITY CASCADE');
+  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans, hq_decision_feedback, hq_card_revisions RESTART IDENTITY CASCADE');
 });
 function cfg(stage: string): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
@@ -306,25 +306,37 @@ test('Free campaign, prospect UNKNOWN: the card says so; ✅ sends nothing and a
   assert.deepEqual(sendPaths(), [], 'nothing sent');
 });
 
-test('Free campaign: Request changes on the wording → Atlas rewrites the note (copy and link untouched); ❌ = nothing sent, the copy waits for notes', { skip }, async () => {
+test('Free campaign: Request changes → Atlas rewrites the WHOLE email (one greeting, the list link kept); ❌ = nothing sent, the copy waits for notes', { skip }, async () => {
   await planAtApproval2(FREE_CAMPAIGNS_WS, 'Dulcy Free Campaigns', '[Dulcy Free Campaigns] Pet Stores - DiscoLike', { brief: 'For Jane Doe <jane@example.com>' });
   await run('campaign.copy_approved', { planId: 1 });
   const rec = (await state()).decision2_rec as string;
   tables[DECISIONS][rec][DF.status] = 'Waiting';
   const r = await requestChanges({ at: at(), db, cfg: cfg('campaign.pipeline'), user: ALEX, owner: true }, rec, { text: 'make it warmer and mention we can launch on Monday' });
   assert.equal(r.status, 200, r.error);
-  claudeAnswers = [{ subject: 'Your free campaign is ready', intro: 'Great talking with you! Here is the free campaign; we can launch on Monday.', ask: 'Reply OK and we launch Monday, or tell me what to change.' }];
+  // The model rewrites everything; it greets twice and drops the link: the engine fixes both.
+  claudeAnswers = [{ subject: 'Your free campaign is ready', body: 'Hi Jane,\n\nHi Jane, great talking with you! We can launch on Monday.\n\nEmail 1, version 1\nSubject: quick idea\n(copy)\n\nWords in {CURLY BRACKETS} are filled in per contact (for example {CATEGORY} = their product category).\n\nReply OK and we launch Monday.\n\nThanks,\nAlex' }];
   await run('campaign.pipeline');
   assert.equal(claudeCalls.length, 1);
   assert.match(JSON.stringify(claudeCalls[0].messages), /make it warmer and mention we can launch on Monday/);
+  assert.match(JSON.stringify(claudeCalls[0]), /Any part may change/, 'free-form: no fixed parts');
   const last = Object.values(tables[DECISIONS]).filter((d) => d[DF.action] === FREE_EMAIL_ACTION).at(-1)!;
-  assert.match(String(last[DF.checked]), /^Subject: Your free campaign is ready\n\nHi Jane,\n\nGreat talking with you!/);
-  assert.match(String(last[DF.checked]), /Email 1, version 1\nSubject: quick idea/, 'the copy is unchanged');
-  assert.match(String(last[DF.checked]), /fakeSheetId000/, 'the link is unchanged');
+  assert.match(String(last[DF.checked]), /^Subject: Your free campaign is ready\n\nHi Jane,\n\nGreat talking with you!/, 'one greeting');
+  assert.doesNotMatch(String(last[DF.checked]), /Hi Jane,[\s\S]*Hi Jane/);
+  assert.match(String(last[DF.checked]), /\{CATEGORY\} = their product category/, 'the brackets example changed as asked');
+  assert.match(String(last[DF.checked]), /fakeSheetId000/, 'the list link is put back');
   // ❌ on the new card: nothing sent, the copy waits for notes.
   const rec2 = (await state()).decision2_rec as string;
   tables[DECISIONS][rec2][DF.status] = 'Rejected';
   await run('campaign.pipeline');
   assert.equal((await state()).state, 'copy_rejected');
   assert.deepEqual(sendPaths(), [], 'nothing sent');
+});
+
+test('one greeting: a note or email that greets twice keeps only the first', () => {
+  assert.equal(dropGreeting("Hi Billy, here's the updated campaign."), "Here's the updated campaign.");
+  assert.equal(oneGreeting("Hi Billy,\n\nHi Billy, here's the update."), "Hi Billy,\n\nHere's the update.");
+  assert.equal(oneGreeting('Hi Billy,\n\nHere it is.'), 'Hi Billy,\n\nHere it is.');
+  const p = { name: 'Billy Allen', email: 'billy@chopshop.co', company: 'ChopShop', source: 'Close' };
+  const d = prospectEmail(p, [], { sheet: 'https://x', leads: 1 }, { subject: 's', intro: "Hi Billy, here's the update.", ask: 'OK?' });
+  assert.equal((d.body.match(/Hi Billy/g) ?? []).length, 1);
 });
