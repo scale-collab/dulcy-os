@@ -86,7 +86,7 @@ export function frameSyncFields(r: Pick<JobRec, 'stage' | 'route' | 'channel'>, 
   const dv = usesDavinci(r.route);
   let stage = 'Scheduled to Record';
   let message = x.created ? `${r.channel} Frame.io folder structure created; upload the recording to Raw.` : 'Frame.io folders are ready; upload the recording to Raw.';
-  if (x.raw) { stage = 'Recorded'; message = dv ? 'Recording found. Edit it in DaVinci Resolve, then upload the finished video to Final.' : 'Recording found. Submit it to OpusClip for the long-form editing pass.'; }
+  if (x.raw) { stage = 'Recorded'; message = dv ? 'Recording found. Edit it in DaVinci Resolve, then upload the finished video to Final.' : 'Recording found. Press "Edit full video": Sienna edits it in AI Producer.'; }
   if (x.final) { stage = 'Ready for Thumbnail'; message = dv ? 'Finished DaVinci Resolve edit found. It is ready for short clips.' : 'Finished Frame.io video found and linked.'; }
   const fields: Record<string, unknown> = {
     [JF.folderName]: x.folderName, [XF.rawFolderUrl]: x.rawUrl, [XF.finalFolderUrl]: x.finalUrl,
