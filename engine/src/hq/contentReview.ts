@@ -134,19 +134,19 @@ export async function videoClips(at: Pick<HqAirtable, 'list'>, videoId: string, 
 }
 
 /** What the video page adds for the final review and the Gamma box (fresh reads; merged into GET /content/items/<rec>). */
-export async function contentReviewDetail(at: Pick<HqAirtable, 'get' | 'list'>, id: string, secret: string) {
+export async function contentReviewDetail(at: Pick<HqAirtable, 'get' | 'list'>, id: string, secret: string, engineOn = false) {
   const r = await at.get(CONTENT, id, [XF.clips, XF.finalAssetUrl, CF.notes, CF.description]);
   if (!r) return null;
   const prep = parsePrep(s(r.fields[CF.notes]), s(r.fields[CF.description]));
   const finalUrl = s(r.fields[XF.finalAssetUrl]);
   return {
-    review: { path: reviewPath(secret), clips: await videoClips(at, id, ids(r.fields[XF.clips])), video: { finalUrl: /^https:\/\//.test(finalUrl) && !/airtable\.com/i.test(finalUrl) ? finalUrl : '' } },
+    review: { path: engineOn ? 'owner' as ReviewPath : reviewPath(secret), clips: await videoClips(at, id, ids(r.fields[XF.clips])), video: { finalUrl: /^https:\/\//.test(finalUrl) && !/airtable\.com/i.test(finalUrl) ? finalUrl : '' } },
     gamma: { url: prep.gammaUrl, outline: !!prep.gamma },
   };
 }
 
 // ---------- the writes ----------
-export interface ReviewDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg & { contentReviewSecret: string }; fetchImpl?: typeof fetch; by: string }
+export interface ReviewDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg & { contentReviewSecret: string; opusclipApiKey?: string; opusclipApiUrl?: string }; fetchImpl?: typeof fetch; by: string; engine?: unknown }
 export interface ReviewResult { status: number; error?: string; message?: string; askSienna?: { title: string; detail: string } }
 async function log(db: Db, by: string, action: string, id: string, title: string, changes: { field: string; from: unknown; to: unknown }[]) {
   await db.query(`INSERT INTO hq_content_log (actor, action, record_id, title, changes) VALUES ($1,$2,$3,$4,$5)`, [by, action, id, title.slice(0, 200), JSON.stringify(changes)]);
@@ -165,6 +165,16 @@ export async function reviewClip(d: ReviewDeps, clipId: string, verb: keyof type
   const note = String(b.note ?? '').trim();
   if (verb === 'changes' && (!note || note.length > 2000)) return { status: 400, error: 'Say what to change (1–2,000 characters).' };
   if (b.finalClipId !== undefined && typeof b.finalClipId !== 'string') return { status: 400, error: 'Choose the exact final clip ID within this original project.' };
+  // Content Center in the engine (step 3, contentPosts.ts): HQ records the decision itself; no n8n, no author check.
+  if (d.engine) {
+    const { reviewClipEngine } = await import('./contentPosts.js');
+    const r = await reviewClipEngine({ at: d.at, cfg: { opusclipApiKey: d.cfg.opusclipApiKey, opusclipApiUrl: d.cfg.opusclipApiUrl ?? 'https://api.opus.pro' }, by: d.by, fetchImpl: d.fetchImpl }, clipId, verb, b.finalClipId as string | undefined);
+    await log(d.db, d.by, `clip_${verb}`, r.parentId || clipId, r.name, [{ field: 'Clip review (engine)', from: '', to: r.error ? `refused: ${r.error}` : `${REVIEW_ACTION[verb]} (copy ${r.finalClipId})` }]);
+    if (r.error) return { status: r.status, error: r.error };
+    const message = verb === 'refresh' ? 'Current copy loaded from OpusClip. Watch it, then approve it. Nothing is scheduled or posted.'
+      : verb === 'approve' ? 'Clip approved. Nothing is scheduled or posted.' : 'Changes requested: this copy is marked rejected, and your note is on Sienna\'s list.';
+    return { status: 200, message, ...(verb === 'changes' ? { askSienna: { title: `Clip changes: "${r.name.slice(0, 120)}"`, detail: `Alex asked for changes to the final clip "${r.name}" (Content Clips ${clipId}, OpusClip copy ${r.finalClipId}):\n${note}\nEdit it in OpusClip, then it comes back to Alex for review in HQ.` } } : {}) };
+  }
   if (reviewPath(d.cfg.contentReviewSecret) === 'blocked') return { status: 409, error: BLOCKED };
   const raw = await d.at.get(CLIPS, clipId, CLIP_READ);
   if (!raw) return { status: 404, error: 'clip not found' };

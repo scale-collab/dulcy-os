@@ -38,6 +38,24 @@ export function createOpusClip(o: OpusClipCfg) {
       if (!id) throw new PermanentError('OpusClip accepted the request but returned no project ID.');
       return id;
     },
+    /** One exportable clip by its full id "<projectId>.<clipId>" (the raw answer: id, text, uriForExport, renderAsVideoFile). */
+    async exportable(fullId: string): Promise<any> {
+      const j = await call('GET', `/api/exportable-clips/${encodeURIComponent(fullId)}`);
+      const d = j?.data ?? j;
+      return Array.isArray(d) ? d[0] ?? null : d;
+    },
+    /** The connected social accounts (postAccountId, subAccountId, platform). */
+    async socialAccounts(): Promise<{ postAccountId: string; subAccountId: string }[]> {
+      const j = await call('GET', '/api/social-accounts?q=mine');
+      const rows = Array.isArray(j?.data) ? j.data : Array.isArray(j) ? j : null;
+      if (!rows) throw new PermanentError('OpusClip did not list the connected social accounts.');
+      return rows.map((x: any) => ({ postAccountId: String(x?.postAccountId ?? ''), subAccountId: String(x?.subAccountId ?? '') })).filter((x: any) => x.postAccountId);
+    },
+    /** POST /api/publish-schedules. Returns the schedule id ('' when OpusClip answered without one). */
+    async schedule(body: Record<string, unknown>): Promise<string> {
+      const j = await call('POST', '/api/publish-schedules', body);
+      return String(j?.data?.scheduleId ?? j?.scheduleId ?? '').trim();
+    },
     /** Every exportable clip of a project (pages of 100, at most 5). */
     async clips(projectId: string): Promise<OpusClip[]> {
       const out: OpusClip[] = [];

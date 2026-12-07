@@ -232,13 +232,13 @@ const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.
 const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
 
 const ENGINE_LABEL: Record<string, string> = { 'content.frame_sync': 'Sync Frame.io', 'content.opus_submit': 'Sending to OpusClip', 'content.opus_refresh': 'Checking OpusClip for clips',
-  'content.thumbnail': 'A thumbnail', 'content.youtube_details': 'Writing the YouTube details' };
+  'content.thumbnail': 'A thumbnail', 'content.youtube_details': 'Writing the YouTube details', 'content.distribution': 'Making the posts' };
 /** startScript: queue Sienna's script writer (engine sienna.prep) for one video now (instant/hq.ts scriptJob). */
 /**
  * The Content Center in the engine (Alex 2026-12-07, contentJobs.ts): with CONTENT_ENGINE=on, Sync Frame.io / Edit full video /
  * Create short clips / Check clip status queue engine jobs instead of writing the Content Automation Action field for n8n.
  */
-export type ContentKind = 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh' | 'content.thumbnail' | 'content.youtube_details';
+export type ContentKind = 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh' | 'content.thumbnail' | 'content.youtube_details' | 'content.distribution' | 'content.schedule';
 export interface ContentEngine { start: (kind: ContentKind, id: string, input?: Record<string, unknown>) => Promise<string>; active: (id: string) => Promise<string | null> }
 export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string>; engine?: ContentEngine }
 export interface RunResult { status: number; error?: string; message?: string; askSienna?: { title: string; detail: string }; startEditor?: { title: string } }
@@ -277,7 +277,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
   const ENGINE_JOB: Partial<Record<RunKey, { kind: ContentKind; input?: Record<string, unknown> }>> = {
     setupFrame: { kind: 'content.frame_sync' }, syncFrame: { kind: 'content.frame_sync' }, editFull: { kind: 'content.opus_submit', input: { pass: 'long' } },
     shortClips: { kind: 'content.opus_submit', input: { pass: 'short' } }, refreshClips: { kind: 'content.opus_refresh' },
-    thumbnail: { kind: 'content.thumbnail', input: { mode: 'new' } }, youtubeDetails: { kind: 'content.youtube_details' },
+    thumbnail: { kind: 'content.thumbnail', input: { mode: 'new' } }, youtubeDetails: { kind: 'content.youtube_details' }, posts: { kind: 'content.distribution' },
   };
   const field = async (action: string, message: string): Promise<RunResult> => {
     const ej = d.engine ? ENGINE_JOB[key] : undefined;
@@ -332,6 +332,10 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
         // script is the closest thing: it is copied in when the transcript is empty (logged).
         const fill = !r.transcript && r.script ? { [CF.transcript]: r.script } : null;
         if (!r.transcript && !r.script) return refuse('The posts are written from the video\'s transcript, and this video has none (and no script). Paste the transcript into "YouTube Transcript" or ask Sienna, then press Generate posts.');
+        if (d.engine) {
+          if (fill) { await d.at.update(CONTENT, id, fill); await log(d.db, d.by, 'run_posts', id, r.title, [{ field: 'YouTube Transcript', from: '', to: '(the script)' }]); }
+          return field('', 'Making the posts (captions, Reddit drafts, newsletter). They come back here for your review; nothing is posted.');
+        }
         return writeField({ ...(fill ?? {}), [XF.action]: 'Generate Distribution Pack' },
           [...(fill ? [{ field: 'YouTube Transcript', from: '', to: '(the script)' }] : []), { field: 'Content Automation Action', from: r.action, to: 'Generate Distribution Pack' }],
           'Making the posts (captions, Reddit drafts, newsletter). They come back here for your review; nothing is posted.');
@@ -347,6 +351,13 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (!channels.length) return { status: 400, error: 'Pick at least one place for the posts.' };
       const fields: Record<string, unknown> = { [AF.requestedClipCount]: count, [AF.minimumClipScore]: minimumScore, [XF.distributionChannels]: [...channels] };
       const changes: Change[] = [{ field: 'Requested Clip Count', from: r.requestedClipCount, to: count }, { field: 'Minimum Clip Score', from: r.minimumClipScore, to: minimumScore }, { field: 'Distribution Channels', from: r.channels.join(', '), to: channels.join(', ') }];
+      if (d.engine) {
+        await d.at.update(CONTENT, id, fields);
+        await log(d.db, d.by, 'run_postsBrief', id, r.title, changes);
+        _resetContentCache();
+        if (clipCount > 0 && !(await d.engine.active(id))) await d.engine.start('content.distribution', id);
+        return { status: 200, message: clipCount > 0 ? `Saved. The posts are being made from clips scoring ${minimumScore} or higher.` : `Saved. Only clips scoring ${minimumScore} or higher will be used once clips are ready.` };
+      }
       if (!r.action && clipCount > 0) { fields[XF.action] = 'Generate Distribution Pack'; changes.push({ field: 'Content Automation Action', from: '', to: 'Generate Distribution Pack' }); }
       return writeField(fields, changes, clipCount > 0 ? `Saved. The posts are being made from clips scoring ${minimumScore} or higher.` : `Saved. Only clips scoring ${minimumScore} or higher will be used once clips are ready.`);
     }
@@ -588,6 +599,13 @@ export async function scheduleDraft(d: RunDeps, draftId: string, when: string): 
   // An empty Publishing Status is a draft too (HQ shows Schedule for it; it used to refuse with "Already in progress").
   if ((x.publishing || 'Draft') !== 'Draft') return { status: 409, error: `Already ${x.publishing.toLowerCase()}.` };
   const iso = new Date(t).toISOString();
+  if (d.engine) {
+    await d.at.update(DISTRIBUTION, draftId, { [DF.scheduledAt]: iso });
+    const started = await d.engine.start('content.schedule', 'opusclip', { draft: draftId });
+    await log(d.db, d.by, 'draft_schedule', x.parents[0] ?? draftId, `${x.platform} ${x.outputType}: ${x.title}`.slice(0, 200), [{ field: 'Scheduled At', from: x.scheduledAt, to: iso }, { field: 'engine content.schedule', from: '', to: started }]);
+    _resetContentCache();
+    return { status: 200, message: started === 'queued' ? 'Sending it to OpusClip for that time. Refresh in a minute to see it Scheduled.' : 'Saved. OpusClip scheduling is already running; this post goes in the next run (within the hour).' };
+  }
   await hookUrl(d.cfg, 'schedule', d.fetchImpl); // not set up on this server = 503 before anything is written
   await d.at.update(DISTRIBUTION, draftId, { [DF.scheduledAt]: iso });
   const res = await callHook(d.cfg, 'schedule', { distributionRecordId: draftId }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
@@ -721,7 +739,10 @@ export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunRe
   }
   // One call to OpusClip's scheduling flow after every time is saved: one call per draft clashed on its lock, and
   // the drafts it skipped waited an hour (2026-12-06 bug check). The flow takes every approved draft with a time.
-  if (scheduled) {
+  if (scheduled && d.engine) {
+    const started = await d.engine.start('content.schedule', 'opusclip', { video: videoId });
+    await log(d.db, d.by, 'draft_schedule_run', videoId, `OpusClip scheduling (${scheduled} posts)`, [{ field: 'engine content.schedule', from: '', to: started }]);
+  } else if (scheduled) {
     const res = await callHook(d.cfg, 'schedule', { distributionRecordId: open.find((x) => x.canSchedule)?.id ?? '' }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
     await log(d.db, d.by, 'draft_schedule_run', videoId, `OpusClip scheduling (${scheduled} posts)`, [{ field: `n8n ${HOOKS.schedule.name}`, from: '', to: `HTTP ${res.status}` }]);
     if (!res.ok) results.push({ platform: 'OpusClip', title: '', outcome: 'The times are saved; OpusClip\'s hourly scheduler picks them up.', ok: false });
