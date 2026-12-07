@@ -223,7 +223,7 @@ test('Cole end to end: internal call skipped without Claude, sales call reviewed
   assert.equal(posts.length, 2);
   assert.match(posts[0].text, /Cole: call review/);
   assert.equal(posts[1].thread, '1.0', 'draft goes in the thread');
-  assert.match(posts[1].text, /Follow-up draft \(edit and send yourself\)/);
+  assert.match(posts[1].text, /Follow-up draft \(not sent; ask Cole in HQ to send it/);
   const again = await run('cole.review');
   assert.match(String(again.job.result.message), /none new to review/);
   assert.equal(claudeCalls.length, 2);

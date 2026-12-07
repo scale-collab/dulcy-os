@@ -1254,7 +1254,7 @@ CREATE TABLE IF NOT EXISTS hq_deploy_state (
 -- free Cheap Inboxes quote on the Domain Purchase Request Atlas made (dpr_rec); decision_rec = the ONE "Onboard
 -- <client>" card (card_round goes up only when a closed card is reopened for a new quote). package_* = the
 -- domains / inboxes to buy and where that number came from. The mailbox password is NEVER stored here: only the
--- time Atlas set it (password_set_at). reminders = the ready-to-send form reminders (the engine has no send path).
+-- time Atlas set it (password_set_at). reminders = the form reminders (sent from Alex's Gmail on his tap in HQ; alex_email_sends).
 CREATE TABLE IF NOT EXISTS client_onboarding (
   id               SERIAL PRIMARY KEY,
   ws_rec           TEXT NOT NULL UNIQUE,
@@ -2017,4 +2017,23 @@ CREATE TABLE IF NOT EXISTS hq_frameio (
   connected_by  TEXT NOT NULL DEFAULT '',
   connected_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   refreshed_at  TIMESTAMPTZ
+);
+
+-- Every email the engine sends from Alex's own Gmail (Alex 2026-12-07: "make sure the email thing ... is universal";
+-- "be careful not to double send"). One row per email, keyed by what it is (chat-send:<id>, free-campaign:<plan>:<round>,
+-- onboarding-reminder:<id>:<n>, ppc-invoice:<run>): sending → sent | failed. A key already 'sent' is never sent again;
+-- before any send, Alex's Gmail sent mail is checked for the same email (hq/sendAlexEmail.ts).
+CREATE TABLE IF NOT EXISTS alex_email_sends (
+  dedupe_key    TEXT PRIMARY KEY,
+  to_email      TEXT NOT NULL,
+  subject       TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL CHECK (status IN ('sending','sent','failed')),
+  message_id    TEXT,
+  thread_id     TEXT,
+  from_email    TEXT,
+  found_in_sent BOOLEAN NOT NULL DEFAULT false,
+  error         TEXT NOT NULL DEFAULT '',
+  claimed_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at       TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );

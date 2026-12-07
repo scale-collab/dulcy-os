@@ -7,9 +7,11 @@
 //   - Dulcy Free Campaigns (its own Workspace IDs record, EmailBison 41: free campaigns Dulcy runs for
 //     prospects as a sales demo): no portal. Atlas drafts ONE email to the prospect (a short note, the
 //     email copy, the lead list link, "reply OK or tell me what to change") and posts one Decision card
-//     "Email the free campaign to <prospect>". Nothing is sent without Alex's ✅. The engine has no
-//     approved way to send from Alex's own mailbox (no Gmail/SMTP; EmailBison only replies inside a cold
-//     thread), so ✅ puts the ready-to-paste email + recipient in the card's result for Alex to send.
+//     "Email the free campaign to <prospect>". Nothing is sent without Alex's ✅. ✅ SENDS it from Alex's
+//     connected Gmail (hq/sendAlexEmail.ts sendFromAlex, the one send every Gmail path uses; Alex 2026-12-07: "it clearly
+//     knows it can send"): a reply in his latest thread with the prospect when there is one, else a new email
+//     with the card's subject; the card's body as written + his signature. Never twice: a plan already marked
+//     sent, or the same email already in his Gmail sent mail (last 14 days), is recorded and not sent again.
 //     The plan then waits for the prospect's answer: Alex marks "Prospect said OK" in HQ (→ spintax,
 //     inboxes, build, launch) or rewrites the copy with their notes. No 48-hour auto-approve (RULES.md has
 //     none for free campaigns).
@@ -27,6 +29,7 @@ import { val } from './emailsFields.js';
 import { LEAD_LISTS, F } from '../airtable/bridge.js';
 import { alexVoice } from './alexVoice.js';
 import { gmailListIds, gmailThreadMessages, threadForChat } from '../hq/gmail.js';
+import { sendFromAlex, type AlexSent } from '../hq/sendAlexEmail.js';
 
 /** Dulcy's own Workspace IDs record (EmailBison workspace 2; clients/dulcy.md [WS-Dulcy]). */
 export const DULCY_WS = 'recJx0WwHsdsvcVIN';
@@ -130,7 +133,9 @@ export function copySteps(review: { subject: string; body: string; thread?: bool
   return out;
 }
 
-export interface EmailDraft { to: Prospect; subject: string; body: string; sheet: string; leads: number; round: number; status: 'draft' | 'handed_to_alex'; handedAt?: string; /** The note words when Atlas rewrote them with Alex's notes (kept on later redrafts). */ words?: EmailWords; /** True once Atlas rewrote the whole email with Alex's notes: later redrafts start from it, never from the template. */ custom?: boolean }
+export interface EmailDraft { to: Prospect; subject: string; body: string; sheet: string; leads: number; round: number; status: 'draft' | 'handed_to_alex' | 'sent'; handedAt?: string;
+  /** Set by ✅ (Alex's Gmail): when it was sent (or found already in his sent mail), Gmail's message and thread ids, the From and subject used. */
+  sentAt?: string; sentMessageId?: string; threadId?: string; sentFrom?: string; sentSubject?: string; foundInSent?: boolean; /** The note words when Atlas rewrote them with Alex's notes (kept on later redrafts). */ words?: EmailWords; /** True once Atlas rewrote the whole email with Alex's notes: later redrafts start from it, never from the template. */ custom?: boolean }
 /** The parts Atlas may rewrite with Alex's notes (never the copy, the link or the ask's meaning). */
 export interface EmailWords { subject: string; intro: string; ask: string }
 export const defaultWords = (p: Prospect): EmailWords => ({
@@ -173,14 +178,12 @@ export function freeEmailCard(d: EmailDraft, campaignName: string, p: { planId: 
     ].join('\n'),
     [DF.checked]: `Subject: ${d.subject}\n\n${d.body}`,
     [DF.fix]: ok
-      ? "✅ = the ready-to-paste email and the recipient go in this card's result: the engine has no approved way to send from your own email, so you send it from your inbox. Then the plan waits for the prospect's answer: mark it in HQ (Campaigns, the plan: Prospect said OK) or Rewrite copy with their notes. Request changes = Atlas redrafts this email. ❌ = nothing is sent; the copy waits for your notes."
+      ? `✅ = sends this email from your Gmail (as a reply in your thread with ${d.to.name || d.to.email} when there is one), with your signature added, once. Then the plan waits for the prospect's answer: mark it in HQ (Campaigns, the plan: Prospect said OK) or Rewrite copy with their notes. Request changes = Atlas redrafts this email. ❌ = nothing is sent; the copy waits for your notes.`
       : "✅ does nothing until the prospect's email is known: press Request changes and write it. ❌ = nothing is sent; the copy waits for your notes.",
-    [DF.details]: `Plan ${p.planId}, Campaign ${p.campaignRec ?? ''}, Lead List ${p.leadListRec ?? ''}. Draft round ${d.round}. The engine does not change the sheet's sharing: check it is "Anyone with the link: Viewer" before you send.`,
+    [DF.details]: `Plan ${p.planId}, Campaign ${p.campaignRec ?? ''}, Lead List ${p.leadListRec ?? ''}. Draft round ${d.round}. The engine does not change the sheet's sharing: check it is "Anyone with the link: Viewer" before your ✅.`,
     [DF.action]: FREE_EMAIL_ACTION, [DF.actionInput]: JSON.stringify({ planId: p.planId }),
   };
 }
-/** What ✅ hands Alex: the recipient and the email, ready to paste. Pure. */
-export const readyToPaste = (d: EmailDraft) => `To: ${prospectLabel(d.to)}\nSubject: ${d.subject}\n\n${d.body}`;
 
 // ---------- Draft + post (approval 2 ✅, and again after Request changes) ----------
 export interface FreeRow { id: number; ws_rec: string; brief?: string | null; campaign_rec: string | null; lead_list_rec: string | null; plan: { campaign_name?: string } | null; copy: CopyT | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
@@ -246,22 +249,42 @@ export async function draftFreeEmail(ctx: Ctx, at: Pick<AirtableClient, 'get' | 
   return { draft, decision };
 }
 
-/** ✅ on "Email the free campaign to <prospect>": hand Alex the ready-to-paste email; the plan waits for the prospect. Sends nothing. */
+/** What the free campaign email is in the one send log (hq/sendAlexEmail.ts): one email per plan and draft round. */
+export const freeEmailKey = (planId: number, round: number) => `free-campaign:${planId}:${round}`;
+
+/**
+ * ✅ on "Email the free campaign to <prospect>": SEND it from Alex's Gmail (Alex 2026-12-07), through the one shared send
+ * (sendFromAlex): a reply in his latest thread with the prospect when there is one, else a new email with the card's
+ * subject; the body exactly as on the card + his signature. Never twice: a plan already marked sent does nothing, and
+ * the same email already in his sent mail (14 days) is recorded, not sent again. Then the plan waits for the prospect.
+ */
 export const freeEmailApprovedStage: Stage = async (ctx) => {
   const cfg = ctx.cfg; const i = ctx.job.input as { planId: number };
   const r = (await ctx.db.query('SELECT * FROM campaign_plans WHERE id=$1', [i.planId])).rows[0] as (FreeRow & { state: string }) | undefined;
   if (!r) throw new PermanentError(`campaign plan ${i.planId} not found`);
-  if (r.state !== 'prospect_email') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
   const d = r.prospect_email;
+  if (d && (d.status === 'sent' || d.sentMessageId)) return { message: `Already sent to ${prospectLabel(d.to)}${d.sentAt ? ` on ${d.sentAt.slice(0, 10)}` : ''} (Gmail message ${d.sentMessageId ?? 'UNKNOWN'}). Nothing sent again.`, to: d.to.email };
+  if (r.state !== 'prospect_email') return { message: `Plan ${r.id} is ${r.state}; nothing to do` };
   if (!d || !known(d.to)) {
-    // No recipient: nothing to hand over. Atlas asks again (a new card) so the email can be given with Request changes.
+    // No recipient: nothing to send. Atlas asks again (a new card) so the email can be given with Request changes.
     if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='prospect_draft', updated_at=now() WHERE id=$1`, [r.id]);
     return { message: "Not sent: the prospect's email is UNKNOWN. Atlas posts the card again: press Request changes and write who it goes to." };
   }
-  if (ctx.dryRun) return { message: `Would hand you the email to ${prospectLabel(d.to)} to send yourself (dry run)` };
-  const handed: EmailDraft = { ...d, status: 'handed_to_alex', handedAt: new Date().toISOString() };
-  await ctx.db.query(`UPDATE campaign_plans SET state='prospect_review', prospect_email=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(handed)]);
+  if (ctx.dryRun) return { message: `Would send the email to ${prospectLabel(d.to)} from your Gmail (a reply in your latest thread with them when there is one, your signature added) (dry run)` };
+  let s: AlexSent;
+  try {
+    s = await sendFromAlex(ctx.db, cfg, { to: d.to.email, subject: d.subject, body: d.body, replyToThread: true, dedupeKey: freeEmailKey(r.id, d.round) });
+  } catch (e) {
+    // Gmail not connected, Gmail refused, or the sent-mail check could not be read: nothing is marked sent.
+    throw new PermanentError(`Not sent to ${prospectLabel(d.to)}: ${String((e as Error).message ?? e).slice(0, 300)} Nothing was marked sent; press ✅ again once it is fixed (it checks your sent mail first, so it never sends twice).`);
+  }
+  const sent: EmailDraft = { ...d, status: 'sent', sentAt: s.sentAt || new Date().toISOString(), sentMessageId: s.messageId, threadId: s.threadId, sentFrom: s.from, sentSubject: s.subject, ...(s.status === 'found_in_sent' ? { foundInSent: true } : {}) };
+  await ctx.db.query(`UPDATE campaign_plans SET state=CASE WHEN state='prospect_email' THEN 'prospect_review' ELSE state END, prospect_email=$2, updated_at=now() WHERE id=$1`, [r.id, JSON.stringify(sent)]);
+  const how = s.status === 'found_in_sent' ? `it was already in your Gmail sent mail (message ${s.messageId}), so it was not sent again`
+    : s.status === 'already_sent' ? `it was already sent (message ${s.messageId}), so it was not sent again`
+      : `sent from ${s.from || 'your Gmail'}${s.reply ? ` as a reply in your thread "${s.subject}"` : ` as a new email "${s.subject}"`} (message ${s.messageId})`;
   const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
-  await logActivity(cfg, { event: `Free campaign email ready for you to send: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `To ${prospectLabel(d.to)}. The engine has no approved send path for your own email: you send it. The plan waits for the prospect's answer (no auto-approve).`, campaignRecordIds: r.campaign_rec ? [r.campaign_rec] : [], jobId: ctx.job.id }, at);
-  return { message: `Send this from your own email (the engine has no approved way to send it for you). Then mark the prospect's answer in HQ.\n\n${readyToPaste(d)}`, to: d.to.email };
+  await logActivity(cfg, { event: `Free campaign email sent from Alex's Gmail: ${r.plan?.campaign_name ?? ''}`, type: 'Step done', agent: 'Atlas', details: `To ${prospectLabel(d.to)}: ${how}. The plan waits for the prospect's answer (no auto-approve).`, campaignRecordIds: r.campaign_rec ? [r.campaign_rec] : [], jobId: ctx.job.id }, at);
+  return { message: `Email to ${prospectLabel(d.to)}: ${how}. The plan waits for their answer: mark it in HQ (Prospect said OK) or Rewrite copy with their notes.`, to: d.to.email, messageId: s.messageId, threadId: s.threadId };
 };
+

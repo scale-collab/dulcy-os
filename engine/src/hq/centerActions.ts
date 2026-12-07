@@ -376,7 +376,7 @@ const planActions = (p: { state: string; ws_rec?: string; copy_state: string | n
   }
   if (p.state === 'prospect_email') {
     const no = p.decision2_rec ? '' : 'The email card is missing: see Decisions.';
-    out.push(a('approve-email', 'Approve email to the prospect', "The engine has no approved way to send from your own email: the ready-to-paste email and recipient go in the card's result, and you send it. Then the plan waits for the prospect's answer (no auto-approve).", no, { tone: 'primary', dryRun: dry(cfg, 'campaign.free_email_approved') }));
+    out.push(a('approve-email', 'Approve email to the prospect', "Sends this email from your Gmail (as a reply in your thread with the prospect when there is one), your signature added, never twice. Then the plan waits for the prospect's answer (no auto-approve).", no, { tone: 'primary', dryRun: dry(cfg, 'campaign.free_email_approved') }));
     out.push(a('reject-email', "Don't email it", 'Nothing is sent: the copy waits for your notes (use Rewrite with notes).', no, { tone: 'danger' }));
   }
   if (p.state === 'prospect_review') {
@@ -569,7 +569,7 @@ const PLAN_DECIDE: Record<string, { state: string; col: 'decision_rec' | 'decisi
   'reject-size': { state: 'approval_ladder', col: 'decision_rec', verdict: 'reject', done: 'List kept at this size: it goes on to the copy and QA.' },
   'approve-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'approve', done: 'Copy + list approved: it goes to the client portal for approval.' },
   'reject-copy': { state: 'approval2', col: 'decision2_rec', verdict: 'reject', done: 'Copy rejected: Atlas holds it for your notes; Scribe rewrites with them.' },
-  'approve-email': { state: 'prospect_email', col: 'decision2_rec', verdict: 'approve', done: "Email approved: the ready-to-paste email and recipient go in the card's result for you to send (the engine sends nothing)." },
+  'approve-email': { state: 'prospect_email', col: 'decision2_rec', verdict: 'approve', done: 'Email approved: it is sent from your Gmail (the card\'s result says when, and the message).' },
   'reject-email': { state: 'prospect_email', col: 'decision2_rec', verdict: 'reject', done: 'Not emailed: the copy waits for your notes.' },
 };
 /** A plan button: approvals go through the plan's own Decisions card (the same decide() as the Decisions screen); a rewrite is the CLI's campaign-copy. */

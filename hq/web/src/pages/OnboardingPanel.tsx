@@ -89,12 +89,13 @@ export function OnboardingPanel({ wsRec, data, owner, reload }: { wsRec: string;
       {ready.length > 0 && (
         <div className="border-t border-line px-5 py-4 text-sm">
           <Label>Form reminders ready to send ({ready.length})</Label>
-          <p className="mt-1 text-xs text-muted">The engine has no approved way to email a client: copy one and send it yourself. They stop when the form is in (every 3 days, at most 4).</p>
+          <p className="mt-1 text-xs text-muted">Send = it goes from your Gmail to the contract signer (a reply in your thread with them when there is one, your signature added, never twice). They stop when the form is in (every 3 days, at most 4).</p>
           {ready.slice(-1).map((r) => (
             <div key={r.n} className="mt-2 rounded-xl bg-sunken px-4 py-3">
               <div className="text-xs text-muted">Reminder {r.n} · due {slashDate(r.due)}</div>
               <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-sm text-fg-2">{r.text}</pre>
-              <Button icon="file" className="mt-2 w-full sm:w-auto" onClick={() => { void navigator.clipboard?.writeText(r.text).then(() => showToast({ text: 'Reminder copied', tone: 'good' })); }}>Copy reminder</Button>
+              {r.sentAt ? <div className="mt-2 text-xs font-semibold text-fg-2">Sent {slashDate(r.sentAt.slice(0, 10))} from your Gmail</div>
+                : owner && <Button icon="check" className="mt-2 w-full sm:w-auto" disabled={!!busy} onClick={() => act('send_reminder', { n: r.n })}>Send from my Gmail</Button>}
             </div>
           ))}
         </div>

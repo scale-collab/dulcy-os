@@ -21,6 +21,8 @@ import { listPlans, pressPlanAction } from '../src/hq/centerActions.js';
 import { requestChanges } from '../src/hq/decisionFeedback.js';
 import { decide } from '../src/hq/decisions.js';
 import { createAirtableClient } from '../src/providers/airtable.js';
+import { ALEX_SIGNATURE, _clearSendAsCache, _setGmailFetch } from '../src/hq/gmail.js';
+import { connectGmail, gmailFake } from './fakes/gmail.js';
 import type { HqUser } from '../src/hq/auth.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -104,7 +106,7 @@ test('The email: short note, every step, the list link (view only), the one-line
   assert.equal(card[DF.title], 'Email the free campaign to Jane Doe <jane@example.com>');
   assert.equal(card[DF.action], FREE_EMAIL_ACTION);
   assert.match(String(card[DF.checked]), /^Subject: Your free campaign/);
-  assert.match(String(card[DF.fix]), /no approved way to send from your own email/);
+  assert.match(String(card[DF.fix]), /^✅ = sends this email from your Gmail \(as a reply in your thread with Jane Doe when there is one\), with your signature added, once\./);
   const u = freeEmailCard(prospectEmail(UNKNOWN_PROSPECT, steps, { sheet: '', leads: 0 }), 'Free x', { planId: 3, campaignRec: null, leadListRec: null });
   assert.equal(u[DF.title], 'Email the free campaign to UNKNOWN prospect');
   assert.match(String(u[DF.issue]), /^To: UNKNOWN\. Who is this free campaign for\? Press Request changes/);
@@ -119,6 +121,7 @@ test('The email: short note, every step, the list link (view only), the one-line
 let db: Db, server: http.Server, base = '';
 let tables: Record<string, Record<string, Record<string, unknown>>> = {};
 let claudeAnswers: unknown[] = []; let claudeCalls: any[] = []; let paths: string[] = [];
+let gm = gmailFake();
 before(async () => {
   server = http.createServer((req, res) => {
     let raw = ''; req.on('data', (c) => (raw += c));
@@ -151,13 +154,14 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as any).port}`;
   if (!skip) { db = createPool(url!); await migrate(db); }
 });
-after(async () => { server.close(); if (!skip) await db.end(); });
+after(async () => { _setGmailFetch(undefined); server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   tables = {}; claudeAnswers = []; claudeCalls = []; paths = [];
-  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans, hq_decision_feedback, hq_card_revisions RESTART IDENTITY CASCADE');
+  gm = gmailFake(); _setGmailFetch(gm.fetchImpl); _clearSendAsCache();
+  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans, hq_decision_feedback, hq_card_revisions, alex_email_sends, hq_gmail RESTART IDENTITY CASCADE');
 });
 function cfg(stage: string): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_GOOGLE_CLIENT_ID: 'gid', HQ_GOOGLE_CLIENT_SECRET: 'gsecret' } as NodeJS.ProcessEnv),
     dryRun: false, liveStages: [stage], campaignPlansMaxOpen: 0, anthropicApiKey: 'sk-test', anthropicBaseUrl: `${base}/c`, airtableApiKey: 'at', airtableBaseUrl: `${base}/a`, closeApiKey: undefined };
 }
 let n = 0;
@@ -221,7 +225,7 @@ test('A normal client still goes to the portal (even with "Free" in the campaign
   assert.equal(Object.values(tables[DECISIONS]).filter((d) => d[DF.action] === FREE_EMAIL_ACTION).length, 0, 'no prospect email');
 });
 
-test('Free campaign: ✅ on approval 2 → one email card for the prospect, nothing sent before ✅; ✅ hands Alex the email; Alex marks the OK in HQ', { skip }, async () => {
+test('Free campaign: ✅ on approval 2 → one email card for the prospect, nothing sent before ✅; ✅ sends it from Alex\'s Gmail once; Alex marks the OK in HQ', { skip }, async () => {
   await planAtApproval2(FREE_CAMPAIGNS_WS, 'Dulcy Free Campaigns', '[Dulcy Free Campaigns] Pet Stores - DiscoLike', { brief: 'Free campaign for Jane Doe <jane@example.com> (Example Pets).' });
   const j = await run('campaign.copy_approved', { planId: 1 });
   assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
@@ -250,15 +254,32 @@ test('Free campaign: ✅ on approval 2 → one email card for the prospect, noth
   assert.equal((await decide(at(), rec, 'approve', 'Josh', { canSeeMoney: false })).status, 403, "only Alex's ✅ (HQ)");
   assert.equal(tables[DECISIONS][rec][DF.status], 'Waiting');
 
-  // ✅: no send path for Alex's own email in the engine → the ready-to-paste email + recipient are the result.
+  // ✅ with Gmail not connected: the stage fails clearly, nothing is sent or marked sent.
+  const no = await run('campaign.free_email_approved', { planId: 1 });
+  assert.equal(no.job.status, 'failed');
+  assert.match(String(no.job.error), /Not sent to Jane Doe <jane@example\.com>: Gmail is not connected/);
+  assert.deepEqual([(await state()).state, (await state()).prospect_email.status, gm.st.sends.length], ['prospect_email', 'draft', 0]);
+
+  // ✅: sent from Alex's Gmail (fake), as a reply in his latest thread with Jane, the card's body + his signature.
+  await connectGmail(db, 'x'.repeat(40));
+  gm.add({ id: 'j1', threadId: 'tJane', from: 'Jane Doe <jane@example.com>', to: 'alex@example.com', subject: 'Free campaign?', messageId: '<j1@mail>', text: 'Sounds good, send it over.', labels: ['INBOX'] });
+  gm.st.threadSearch = ['j1'];
+  const draft = (await state()).prospect_email;
   const ok = await run('campaign.free_email_approved', { planId: 1 });
   assert.equal(ok.job.status, 'succeeded', ok.job.error ?? '');
-  assert.match(String(ok.job.result.message), /^Send this from your own email \(the engine has no approved way to send it for you\)/);
-  assert.match(String(ok.job.result.message), /To: Jane Doe <jane@example\.com>\nSubject: Your free campaign/);
-  assert.match(String(ok.job.result.message), /Hi Jane,/);
+  assert.match(String(ok.job.result.message), /^Email to Jane Doe <jane@example\.com>: sent from alex@example\.com as a reply in your thread "Re: Free campaign\?" \(message gm-sent-1\)/);
+  assert.equal(gm.st.sends.length, 1);
+  const s = gm.st.sends[0];
+  assert.deepEqual([s.threadId, s.headers['in-reply-to'], s.headers.references, s.headers.to], ['tJane', '<j1@mail>', '<j1@mail>', 'jane@example.com']);
+  assert.equal(s.body, `${draft.body}\n\n${ALEX_SIGNATURE}`, 'the body exactly as on the card, signature once');
   p = await state();
-  assert.deepEqual([p.state, p.prospect_email.status], ['prospect_review', 'handed_to_alex']);
-  assert.deepEqual(sendPaths(), [], 'the engine itself sent nothing');
+  assert.deepEqual([p.state, p.prospect_email.status, p.prospect_email.sentMessageId, p.prospect_email.threadId], ['prospect_review', 'sent', 'gm-sent-1', 'tJane']);
+  assert.ok(p.prospect_email.sentAt);
+  // A retry (or a second ✅) sends nothing again.
+  const again = await run('campaign.free_email_approved', { planId: 1 });
+  assert.match(String(again.job.result.message), /^Already sent to Jane Doe <jane@example\.com>.*Nothing sent again/);
+  assert.equal(gm.st.sends.length, 1, 'never twice');
+  assert.deepEqual(sendPaths(), [], 'no other send path was used');
   // No auto-approve: the pipeline leaves it waiting for the prospect.
   await db.query(`UPDATE campaign_plans SET updated_at = now() - interval '10 days'`);
   await run('campaign.pipeline');
@@ -330,6 +351,33 @@ test('Free campaign: Request changes → Atlas rewrites the WHOLE email (one gre
   await run('campaign.pipeline');
   assert.equal((await state()).state, 'copy_rejected');
   assert.deepEqual(sendPaths(), [], 'nothing sent');
+});
+
+test('Free campaign ✅: the email is already in Alex\'s Gmail sent mail (sent by hand) → not sent again, the plan marked sent with that message', { skip }, async () => {
+  await planAtApproval2(FREE_CAMPAIGNS_WS, 'Dulcy Free Campaigns', '[Dulcy Free Campaigns] Pet Stores - DiscoLike', { brief: 'For Jane Doe <jane@example.com>' });
+  await run('campaign.copy_approved', { planId: 1 });
+  const draft = (await state()).prospect_email;
+  await connectGmail(db, 'x'.repeat(40));
+  gm.add({ id: 'byHand', threadId: 'tHand', from: 'alex@example.com', to: 'jane@example.com', subject: draft.subject, messageId: '<h@mail>', text: `${draft.body}\n\n${ALEX_SIGNATURE}`, labels: ['SENT'] });
+  gm.st.sentSearch = ['byHand'];
+  const ok = await run('campaign.free_email_approved', { planId: 1 });
+  assert.equal(ok.job.status, 'succeeded', ok.job.error ?? '');
+  assert.match(String(ok.job.result.message), /already in your Gmail sent mail \(message byHand\), so it was not sent again/);
+  assert.equal(gm.st.sends.length, 0, 'nothing sent');
+  const p = await state();
+  assert.deepEqual([p.state, p.prospect_email.status, p.prospect_email.sentMessageId, p.prospect_email.threadId, p.prospect_email.foundInSent], ['prospect_review', 'sent', 'byHand', 'tHand', true]);
+});
+
+test('Free campaign ✅ as a dry run: says what it would send, sends and records nothing', { skip }, async () => {
+  await planAtApproval2(FREE_CAMPAIGNS_WS, 'Dulcy Free Campaigns', '[Dulcy Free Campaigns] Pet Stores - DiscoLike', { brief: 'For Jane Doe <jane@example.com>' });
+  await run('campaign.copy_approved', { planId: 1 });
+  await connectGmail(db, 'x'.repeat(40));
+  const q = await enqueue(db, { kind: 'campaign.free_email_approved', recordId: `dry-${++n}`, input: { planId: 1 }, dryRun: true, maxAttempts: 1, deadlineMs: 60_000 });
+  for (let i = 0; i < 5; i++) { await runOnce(db, cfg('none')); if ((await getJob(db, q.job.id))!.job.status === 'succeeded') break; }
+  const j = (await getJob(db, q.job.id))!;
+  assert.match(String(j.job.result.message), /^Would send the email to Jane Doe <jane@example\.com> from your Gmail .*\(dry run\)$/);
+  assert.equal(gm.st.sends.length, 0);
+  assert.deepEqual([(await state()).state, (await state()).prospect_email.status], ['prospect_email', 'draft']);
 });
 
 test('one greeting: a note or email that greets twice keeps only the first', () => {

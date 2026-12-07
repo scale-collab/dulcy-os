@@ -5,7 +5,9 @@
 //   (AES-256-GCM, bound to "gmail") into hq_gmail. Never logged or returned; Disconnect deletes it and revokes it at Google.
 //   Read: gmail_search / gmail_thread chat tools (every agent, in the owner's own chats only: Alex 2026-11-30 "it should be
 //   able to read anything").
-//   Send: never by an agent. An agent drafts (chatSend.ts) and only Alex's tap on Send calls sendGmail().
+//   Send: never by an agent on its own, and only through sendAlexEmail.ts (sendFromAlex: Alex's signature once, never twice,
+//   a reply in the thread), on Alex's tap: Send on a chat draft card (chatSend.ts), ✅ on a PPC invoice card (ppcBilling.ts),
+//   ✅ on the "Email the free campaign to <prospect>" card (agents/freeCampaign.ts), Send on an onboarding form reminder.
 import { randomBytes } from 'node:crypto';
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
@@ -247,12 +249,21 @@ export async function gmailThread(db: Db, cfg: GCfg, input: { thread_id?: unknow
   return { source: "Alex's Gmail (live)", note: `${shown.length} messages`, data: { thread_id: id, messages: shown } };
 }
 
+/** Alex's email signature, exactly as he signs (Alex 2026-12-07). The one copy in the engine. */
+export const ALEX_SIGNATURE = '--\nAlexander Woung\nFounder of Dulcy\nO: +1 262-624-1152\nM: +1 908-415-3001\nhttps://www.linkedin.com/in/alexanderwoung/';
+/** The body with Alex's signature at the end, once (a body that already has it is left as is). Pure. */
+export function withSignature(body: string): string {
+  const b = String(body ?? '').replace(/\r/g, '').trimEnd();
+  const squash = (t: string) => t.replace(/\s+/g, ' ').trim();
+  return squash(b).includes(squash(ALEX_SIGNATURE)) ? b : `${b}\n\n${ALEX_SIGNATURE}`;
+}
+
 const encHeader = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`);
 /** The RFC 2822 message Gmail sends (plain text). Pure. */
-export function rawEmail(e: { from: string; to: string; cc?: string; subject: string; body: string; inReplyTo?: string }): string {
+export function rawEmail(e: { from: string; to: string; cc?: string; subject: string; body: string; inReplyTo?: string; references?: string }): string {
   const clean = (x: string) => String(x ?? '').replace(/[\r\n]+/g, ' ').trim();
   const lines = [`From: ${clean(e.from)}`, `To: ${clean(e.to)}`, ...(e.cc ? [`Cc: ${clean(e.cc)}`] : []), `Subject: ${encHeader(clean(e.subject))}`,
-    ...(e.inReplyTo ? [`In-Reply-To: ${clean(e.inReplyTo)}`, `References: ${clean(e.inReplyTo)}`] : []),
+    ...(e.inReplyTo ? [`In-Reply-To: ${clean(e.inReplyTo)}`, `References: ${clean(e.references || e.inReplyTo)}`] : []),
     'MIME-Version: 1.0', 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', Buffer.from(String(e.body ?? '').replace(/\r?\n/g, '\r\n'), 'utf8').toString('base64')];
   return Buffer.from(lines.join('\r\n'), 'utf8').toString('base64url');
 }
@@ -277,8 +288,8 @@ export async function gmailSendAs(db: Db, cfg: GCfg): Promise<SendAs[]> {
   return list;
 }
 
-/** SEND (only from Alex's tap on a draft card). from: one of Gmail's "Send mail as" addresses; none = Gmail's default. */
-export async function sendGmail(db: Db, cfg: GCfg, e: { from?: string; to: string; cc?: string; subject: string; body: string; threadId?: string; inReplyTo?: string }): Promise<{ id: string }> {
+/** SEND. Called only by sendAlexEmail.ts (the one Gmail send; a guard test checks it). from: one of Gmail's "Send mail as" addresses; none = Gmail's default. */
+export async function sendGmail(db: Db, cfg: GCfg, e: { from?: string; to: string; cc?: string; subject: string; body: string; threadId?: string; inReplyTo?: string; references?: string }): Promise<{ id: string; threadId: string; from: string }> {
   const connected = (await db.query(`SELECT email FROM hq_gmail WHERE id=1`)).rows[0]?.email;
   if (!connected) throw new Error('Gmail is not connected');
   let from = String(connected);
@@ -290,7 +301,7 @@ export async function sendGmail(db: Db, cfg: GCfg, e: { from?: string; to: strin
   if (pick) from = pick.name ? `${pick.name} <${pick.email}>` : pick.email;
   const { from: _ignored, ...rest } = e;
   const r = await api(db, cfg, 'POST', '/messages/send', { raw: rawEmail({ ...rest, from }), ...(e.threadId ? { threadId: e.threadId } : {}) });
-  return { id: String(r.id ?? '') };
+  return { id: String(r.id ?? ''), threadId: String(r.threadId ?? e.threadId ?? ''), from };
 }
 
 export const GMAIL_TOOLS = [
