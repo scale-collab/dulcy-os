@@ -455,6 +455,13 @@ export function prepFormula(): string {
 /** A Content row's record id (the one video HQ's "Generate script" names). */
 export const isVideoId = (x: string) => /^rec[A-Za-z0-9]{14}$/.test(x);
 
+/** Alex's script notes (HQ's "Tell Sienna what you want in this script", Alex 2026-12-07) sit in the Description
+ * under this label. When present they lead the prompt and outrank the angle/hook. */
+export const SCRIPT_NOTE_LABEL = "Alex's notes for the script";
+export const scriptNotePriority = (description: string): string => description.includes(SCRIPT_NOTE_LABEL)
+  ? `TOP PRIORITY: the description below has "${SCRIPT_NOTE_LABEL}". Follow them first; where they conflict with the angle, hook or anything else here, the notes win. If there are several, the newest (last) wins.\n\n`
+  : '';
+
 /**
  * Sienna's script writer. Alex 2026-12-04: scripts are on demand and instant, never timed. HQ's "Generate script"
  * queues this job with the video's record id and the worker starts it at once: Sienna writes THAT video's script
@@ -496,7 +503,7 @@ export const siennaPrepStage: Stage = async (ctx) => {
         v(f[CF.channel]) === 'Alex Woung Raw'
           ? 'Format: Raw channel video: unpolished talking head, one point, about 3-6 minutes. Write short talking points in Alex\'s words (not a word-for-word script), one strong opening line, no B-roll cues.'
           : `Format: ${v(f[CF.style]) || 'Long Form'} YouTube video, about 8-12 minutes for Long Form, under 60 seconds for Shorts.`,
-        `Title: ${v(f[CF.title])}\n\n${v(f[CF.description])}\n\nWhy people want it:\n${v(f[CF.ideaReason])}`, 'high'),
+        `${scriptNotePriority(v(f[CF.description]))}Title: ${v(f[CF.title])}\n\n${v(f[CF.description])}\n\nWhy people want it:\n${v(f[CF.ideaReason])}`, 'high'),
       dryRunResult: () => ({}) as z.infer<typeof Script>,
     });
     await ctx.step(`script:${r.id}`, async () => at.update(CONTENT, r.id, {
