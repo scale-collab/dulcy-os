@@ -55,6 +55,7 @@ import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProo
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
+import { campaignSenderState, splitParents } from '../campaign/senderState.js';
 import { onboardingIsOn } from '../instant/jobs.js';
 import { agencyPerf, dropOldRate, perfLines, perfText, pool, cleanOldRates } from '../campaign/perfText.js';
 import { alexVoice } from './alexVoice.js';
@@ -178,6 +179,7 @@ export function thesisText(p: PlanT): string {
 export const HIGH_REPLY_NOTE = `Results are TWO numbers only (Alex 2026-12-02, dead simple): emails per interested reply and emails per meeting booked, e.g. "1 interested per 250 emails · 1 meeting per 1,000 emails" (with the agency's next to them when given). No percentages anywhere in results: no "% interested per email", no "interested % of replies", no reply-rate percentages as results. Judge a campaign by those two numbers; never call it weak, a bust or "below the 15% line" because of a share of replies (with a high reply rate that share only looks low because more people replied).`;
 export const INDUSTRY_NOTES = `List goal, Alex's rules (corrected 2026-11-30): NO fixed number.
 - The engine aims for 2 weeks of THIS campaign's sending: inboxes_for_campaign x daily sends x 10 business days (14 only when it sends on weekends) / sequence steps. YOU decide inboxes_for_campaign (with inboxes_why), like a person would, from the client's healthy inboxes and its running / planned campaigns (given below): the main offer or biggest industry keeps most inboxes, a test or secondary campaign gets a smaller share, never all of them. How Alex thinks (examples, not fixed numbers): Twenty West: most inboxes to home services, the bigger industry; Dulcy: most (2/3+) to marketing agencies and service businesses, a test like B2B Manufacturers 50-100 (never above 100); Scroll Stop: senders are per industry, about 20 each; The Marketing Cartel: 3 similar campaigns = an even split. 0 = no view (even split). Two weeks is the ideal, never a minimum: a good small market that lasts less is fine.
+- How Alex splits inboxes (2026-12-07, said once, follow it exactly): (1) a campaign's MOST inboxes = what its leads keep busy every day: leads ÷ days between steps ÷ each inbox's daily sends (1,000 leads, 2 days apart, 15 a day = 500 a day ÷ 15 = 33 inboxes); more than that means days that do not send the full amount. (2) Campaigns launching together share the client's inboxes in proportion to their leads (1,600 / 600 / 1,400 leads → the biggest gets the most), as even as the math allows, so as many inboxes as possible are sending. (3) 2 to 4 campaigns per 100 inboxes in a round (400 inboxes can carry more). Human Marketing: about 50/50; Dulcy: whatever the numbers give. (4) At least 20 inboxes in every campaign (Alex: "always above that 20 number"; Global Media Group / Scroll Stop has 5 sender names x 20 inboxes, always 5 campaigns going out). (5) Inboxes come from Available first, then Releasing Soon (live campaigns 60%+ sent, most-finished first); Reserved Next inboxes already belong to the next campaign.
 - When the market is smaller, the goal is what the market has. Industry guide when the TAM is not known: vocational schools 2-3K; med spas 3-5K; home services broad up to ~80K; roofers / HVAC ~20K each; agencies ~30K. Set lead_goal (with goal_why) only when the market is small: the industry guide, the list history below or a very targeted list (past interested leads, a narrow niche). Otherwise 0.
 - Lead-maxing clients go as big as the market allows, but only on their proven, defined offer: a NEW offer is never maxed (the engine handles it).
 - Verified-good emails: 60%+ is the target, the 50s are acceptable.`;
@@ -1993,25 +1995,62 @@ const CX = {
   runsOnEngine: 'flds0oKDXF1XgQUeI', processing: 'fldCebt3IMI8ZxdQq', engineAction: 'fldsvWSdSkH8y16wW', engineStatus: 'fldBIuY7HML1wycLr', engineJobId: 'fldx3JS89Nu10OjeT', engineMessage: 'fldtsSMcX9XX4h1Vc',
 } as const;
 const ACCOUNTS = 'tblMSOBJ0wMgxSg4l';
+const CP_NAME = 'fldSsb4QjS9UyvKhj'; const CP_PROGRESS = 'fldGM1f8fNNu6ODo2';
 const AX = { client: 'flduDcGap2GSsqUia', status: 'fldzPjNciWil86nkI', emailStatus: 'fldvyAN2hm6gmfG86', spamStage: 'fldkK0KB2ttWIqKul', campaigns: 'fldJJWRwowtWJhIfg', emailId: 'fldR19WUqSSBVQcPO', warmup: 'fldzAnqlrgiM6iIg5' } as const;
 const SPINTAX_WAIT_MS = 3 * 3_600_000;
 const linkIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeof v === 'string' ? v : String((v as { id?: string })?.id ?? ''))).filter(Boolean) : []);
 
-/** The client's inboxes that are Healthy, At Risk (Alex 2026-12-02: not spam yet, still used; the account health loop watches them) or not yet graded, connected, not resting/being replaced, warmed (70+ when scored), and not sending in another active campaign. */
-export async function freeInboxes(at: Pick<AirtableClient, 'list'>, wsRec: string, thisCampaign: string, onTheWay: Set<string> = new Set()): Promise<string[]> {
+/** The inboxes Atlas may give a new campaign, in the order he takes them (Alex 2026-12-07). */
+export interface InboxPool { ids: string[]; available: number; releasing: number }
+
+/**
+ * The client's inboxes Atlas may give a new campaign, best first (Alex 2026-12-07, "Atlas should know"):
+ *   1. Available: in no live or queued campaign (a campaign at 100% counts as finished).
+ *   2. Releasing Soon: only in live campaigns that are 60%+ sent; the most-finished first (an inbox in two live
+ *      campaigns ranks by the less-finished one). Taking these is how Alex works: they are "Reserved Next" for the
+ *      new campaign while their old one finishes.
+ * Never: in a live campaign under 60% (Sending), already in another queued campaign (Reserved Next: built, launch
+ * ready, uploaded), or picked for a sibling plan / hand-built campaign on its way to live (onTheWay). A split parent
+ * (a main record with " - Direct/Generic Emails" parts) holds nothing: its parts do. Same rules as the HQ sender box
+ * (campaign/senderState.ts). Each inbox: Healthy, At Risk (Alex 2026-12-02: not spam, still used) or ungraded,
+ * connected, not resting/being replaced, warmed (70+ when scored).
+ */
+export async function inboxPool(at: Pick<AirtableClient, 'list'>, wsRec: string, thisCampaign: string, onTheWay: Set<string> = new Set()): Promise<InboxPool> {
   const rows = await at.list(ACCOUNTS, `AND(OR({Status}='Healthy',{Status}='',LOWER({Status})='at risk'),LOWER({email_status})='connected',OR({Spam Protocol Stage}='',{Spam Protocol Stage}='Monitoring',{Spam Protocol Stage}='Recovered'))`,
     [AX.client, AX.status, AX.emailStatus, AX.spamStage, AX.campaigns, AX.emailId, AX.warmup], 3000);
   const mine = rows.filter((r) => linkIds(r.fields[AX.client]).includes(wsRec) && Number(val(r.fields[AX.emailId])) > 0)
     .filter((r) => { const w = Number(val(r.fields[AX.warmup])); return !(w > 0 && w < 70); });
   const linked = [...new Set(mine.flatMap((r) => linkIds(r.fields[AX.campaigns])).filter((id) => id !== thisCampaign))];
-  // Inboxes already picked for another campaign the engine is taking to live (a sibling plan of the same client) are taken too.
-  const busy = new Set<string>(linked.filter((id) => onTheWay.has(id)));
+  const camps: { id: string; name: string; status: string; stage: string; progress: number }[] = [];
   for (let i = 0; i < linked.length; i += 50) {
     const part = linked.slice(i, i + 50);
-    const live = await at.list(CAMPAIGNS, `AND(OR(${part.map((id) => `RECORD_ID()='${id}'`).join(',')}),OR({Campaign Status}='Active',{Campaign Status}='Uploaded'))`, [CX.status], 50);
-    for (const c of live) busy.add(c.id);
+    const got = await at.list(CAMPAIGNS, `OR(${part.map((id) => `RECORD_ID()='${id}'`).join(',')})`, [CP_NAME, CX.status, CC.workflow, CP_PROGRESS], 50);
+    for (const c of got) camps.push({ id: c.id, name: val(c.fields[CP_NAME]), status: val(c.fields[CX.status]), stage: val(c.fields[CC.workflow]), progress: Number(val(c.fields[CP_PROGRESS])) || 0 });
   }
-  return mine.filter((r) => !linkIds(r.fields[AX.campaigns]).some((id) => busy.has(id))).map((r) => r.id);
+  const parents = splitParents(camps);
+  // Per campaign: blocks the inbox (sending, queued, on its way), releases it (rank = progress 0-1), or holds nothing.
+  const hold = new Map<string, { block: boolean; release: number | null }>();
+  for (const c of camps) {
+    if (parents.has(c.id)) continue;
+    const st = campaignSenderState(c);
+    if (onTheWay.has(c.id) || st.sending || st.queued) hold.set(c.id, { block: true, release: null });
+    else if (st.releasing) hold.set(c.id, { block: false, release: c.progress > 1 ? c.progress / 100 : c.progress });
+  }
+  // A linked campaign not found in Airtable but on its way (a sibling) still blocks.
+  for (const id of linked) if (onTheWay.has(id)) hold.set(id, { block: true, release: null });
+  const free: string[] = []; const later: { id: string; rank: number }[] = [];
+  for (const r of mine) {
+    const hs = linkIds(r.fields[AX.campaigns]).map((id) => hold.get(id)).filter((h): h is { block: boolean; release: number | null } => Boolean(h));
+    if (hs.some((h) => h.block)) continue;
+    const rel = hs.filter((h) => h.release !== null).map((h) => h.release as number);
+    if (!rel.length) free.push(r.id); else later.push({ id: r.id, rank: Math.min(...rel) });
+  }
+  later.sort((a, b) => b.rank - a.rank);
+  return { ids: [...free, ...later.map((x) => x.id)], available: free.length, releasing: later.length };
+}
+/** The pool's inbox ids, best first (see inboxPool). */
+export async function freeInboxes(at: Pick<AirtableClient, 'list'>, wsRec: string, thisCampaign: string, onTheWay: Set<string> = new Set()): Promise<string[]> {
+  return (await inboxPool(at, wsRec, thisCampaign, onTheWay)).ids;
 }
 
 /** The inbox count for a plan's campaign: the list's Final Generic / Final Direct leads through inboxTarget. 0 = unknown. */
@@ -2039,6 +2078,8 @@ export interface LaunchItem {
   fallback: Record<string, unknown> | null;
   /** The Activity details when it goes live. */
   liveDetails: string;
+  /** The open "Pick inboxes" card, if any (closed when Atlas finds inboxes himself, Alex 2026-12-07). */
+  card?: string | null;
 }
 /** Where the steps keep their state. Only called outside a dry run. */
 export interface LaunchStore {
@@ -2058,7 +2099,7 @@ function planLaunchItem(r: PlanRowX): LaunchItem {
   return {
     state: r.state, campaignRec: r.campaign_rec!, wsRec: r.ws_rec, client: r.client, name: r.plan?.campaign_name ?? r.campaign_rec!, listRec: r.lead_list_rec,
     launchNotBefore: (r as { launch_not_before?: Date | string | null }).launch_not_before ?? null, ref: `Plan ${r.id}`, resume: 'campaign-plan-retry',
-    fallback: r.copy ? sequenceFields(r.copy) : null, liveDetails: 'Planned, approved twice by Alex, approved by the client, built and launched.',
+    fallback: r.copy ? sequenceFields(r.copy) : null, liveDetails: 'Planned, approved twice by Alex, approved by the client, built and launched.', card: r.state === 'need_inboxes' ? r.decision2_rec : null,
   };
 }
 function planLaunchStore(db: Db, id: number): LaunchStore {
@@ -2150,25 +2191,34 @@ export async function advanceToLive(ctx: Parameters<Stage>[0], at: AirtableClien
       const share = (await readSending(ctx.cfg, at, item.wsRec, { campaignRec: camp, asked: Number(asked?.n) || null, askedWhy: asked?.why ?? null }).catch(() => null))?.share ?? 0;
       const listCap = await target();
       const cap = inboxPick(listCap, share);
-      const pool = linked.length ? linked : await freeInboxes(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp));
+      const found = linked.length ? null : await inboxPool(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp));
+      const pool = linked.length ? linked : found!.ids;
       const chosen = cap > 0 ? pool.slice(0, cap) : pool;
+      // Alex 2026-12-07: say how many came from Releasing Soon (they stay in their old campaign until it finishes).
+      const fromRelease = found ? Math.max(0, chosen.length - found.available) : 0;
       const trimmed = chosen.length < pool.length;
       if (!chosen.length) {
         if (!ctx.dryRun) {
           const dec = await at.create(DECISIONS, { [DF.title]: `Pick inboxes: ${name}`, [DF.agent]: 'Atlas', [DF.status]: 'New', [DF.client]: item.client,
-            [DF.issue]: 'The client approved the copy and spintax is done, but the client has no free healthy inboxes (all are resting, disconnected, or sending in another active campaign).',
-            [DF.checked]: 'Email Accounts for this client: Healthy or ungraded, connected, not resting/replacing, warmup 70+, not in an Active/Uploaded campaign.',
+            [DF.issue]: 'The client approved the copy and spintax is done, but the client has no inbox Atlas may take: none Available and none Releasing Soon (every inbox is resting, disconnected, sending in a live campaign under 60%, or already reserved for another new campaign).',
+            [DF.checked]: 'Email Accounts for this client: Healthy, At Risk or ungraded, connected, not resting/replacing, warmup 70+; Available first, then Releasing Soon (live campaigns 60%+ sent, most-finished first).',
             [DF.fix]: 'Select the inboxes on the Campaign in Campaign Center (Email Accounts). Atlas builds and launches as soon as they are there.', [DF.action]: 'None', [DF.details]: `${item.ref}, Campaign ${camp}.` });
           await store.needInboxes(dec);
         }
-        say('no free healthy inboxes → asked you'); return;
+        say('no available or releasing-soon inboxes → asked you'); return;
       }
       await press('Build Campaign', linked.length && !trimmed ? {} : { [CX.accounts]: chosen });
-      await setState('building'); say(`spintax done → ${chosen.length} inbox(es)${trimmed ? ` (of ${pool.length}; ${share > 0 && cap === share && (listCap <= 0 || share < listCap) ? 'this campaign\'s share of the client\'s inboxes' : 'the most this list can keep busy'})` : ''} → Build Campaign`); return;
+      await setState('building'); say(`spintax done → ${chosen.length} inbox(es)${fromRelease ? ` (${chosen.length - fromRelease} available + ${fromRelease} releasing soon)` : ''}${trimmed ? ` (of ${pool.length}; ${share > 0 && cap === share && (listCap <= 0 || share < listCap) ? 'this campaign\'s share of the client\'s inboxes' : 'the most this list can keep busy'})` : ''} → Build Campaign`); return;
     }
     case 'need_inboxes': {
       const picked = linkIds(c.fields[CX.accounts]);
-      if (!picked.length) return;
+      if (!picked.length) {
+        // Alex 2026-12-07: Atlas looks again (Available, then Releasing Soon); found = the card closes and the pick runs.
+        const again = await inboxPool(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp));
+        if (!again.ids.length) return;
+        if (!ctx.dryRun && item.card) await at.update(DECISIONS, item.card, { [DF.status]: 'Done', [DF.result]: `Atlas found inboxes himself (${again.available} available, ${again.releasing} releasing soon) and picks them. Nothing sent.` }).catch(() => {});
+        await setState('warmup_wait'); say(`inboxes found (${again.available} available, ${again.releasing} releasing soon) → picking`); return;
+      }
       const cap = await target();
       const keep = cap > 0 && picked.length > cap ? picked.slice(0, cap) : picked;
       await press('Build Campaign', keep.length < picked.length ? { [CX.accounts]: keep } : {}); await setState('building');
@@ -2509,7 +2559,7 @@ export async function handBuiltLaunches(ctx: Parameters<Stage>[0], at: AirtableC
     const skipped = String(r.round ?? '').startsWith('skip:');
     const item: LaunchItem = {
       state: r.state, campaignRec: r.campaign_rec, wsRec: r.ws_rec, client: r.client, name: r.name, listRec, launchNotBefore: r.launch_not_before,
-      ref: skipped ? "Hand-built campaign (no Atlas plan), Dulcy's own, Skip client approval" : 'Hand-built campaign (no Atlas plan)', resume: `hand-launch-resume ${r.campaign_rec}`, fallback: null,
+      ref: skipped ? "Hand-built campaign (no Atlas plan), Dulcy's own, Skip client approval" : 'Hand-built campaign (no Atlas plan)', resume: `hand-launch-resume ${r.campaign_rec}`, fallback: null, card: r.state === 'need_inboxes' ? r.decision_rec : null,
       liveDetails: skipped
         ? "Hand-built, Dulcy's own campaign approved by Dulcy (Skip client approval); after the spintax the engine picked the inboxes, built and launched it."
         : 'Hand-built, approved by the client; the engine put the approved copy in the sequence, asked for the spintax, picked the inboxes, built and launched it.',

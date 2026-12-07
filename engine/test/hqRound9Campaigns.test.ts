@@ -153,12 +153,12 @@ test('inbox cap: the old Campaign Center cap per part (401 Direct + 196 Generic 
   assert.equal(inboxCap(0, 300, 2, [])!.total, 10); // 300 / 2 / 15
 });
 
-test('inbox health in the row: one "need attention" count (each inbox once)', () => {
+test('inbox health in the row: "need attention" = in spam only (Alex 2026-12-07)', () => {
   const i = (status: InboxLite['status'], warmupOff = false): InboxLite => ({ status, warmupOff, email: '', dailyLimit: 20, warmupLimit: null, warmup: null, score: null });
   const m = new Map([['a', i('healthy')], ['b', i('spam', true)], ['c', i('risk')], ['d', i('resting')], ['e', i('healthy', true)]]);
   const s = sendingOf(['a', 'b', 'c', 'd', 'e', 'f'], m)!;
   assert.equal(s.total, 6);
-  assert.equal(s.attention, 4);
+  assert.equal(s.attention, 1, 'only the spam inbox; at risk, resting and warm-up off are to watch');
   assert.equal(s.unknown, 1);
 });
 
