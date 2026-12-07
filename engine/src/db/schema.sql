@@ -2065,3 +2065,14 @@ CREATE TABLE IF NOT EXISTS alex_email_sends (
   sent_at       TIMESTAMPTZ,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Cards that came back to Alex's queue after a clear failure (nothing changed). The next approval runs as a fresh job
+-- (request id <base>:try<n>), so a fix made in between is actually used (Alex, 2026-12-07).
+CREATE TABLE IF NOT EXISTS decision_retries (
+  request_id   TEXT PRIMARY KEY,
+  base         TEXT NOT NULL,
+  decision_rec TEXT NOT NULL,
+  error        TEXT,
+  returned_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS decision_retries_base ON decision_retries (base);

@@ -811,3 +811,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### Main videos: AI pop-ups and graphics required, no captions (Alex, 2026-12-07)
 - **Rule:** Every Main edit uses AI Producer's AI edit for pop-ups and graphics (light and useful). A cuts-only Main edit is not finished. Main has **no captions**; captions are for Raw only. Sienna reports the pop-up and graphic count before marking a Main edit done.
 - **Why:** The first Main test came back with 78 cuts and nothing visual, so Alex saw no edits. Alex: "yes it is supposed to" (pop-ups) and "main videos should not have it" (captions).
+
+### An approved card must actually run, or say plainly that it did not (Alex, 2026-12-07)
+- **Rule:** When an approved card fails and the tool clearly said no (nothing changed), the card goes back into Alex's queue with "⚠️ Last try failed, nothing changed: <why>" at the top. Approving it again runs it fresh with the current code, never the old failure shown again. A failure that may have partly gone through (timeout, unclear answer, some steps already done) stays Failed, says "check before trying again", and is never retried by itself. Auto-approve never retries a card that came back.
+- **Why:** The MJJ warmup card failed, the code was fixed and deployed, and Alex approved again, but the engine only showed the old failure. Alex: "I'm going to be sitting here clicking approve and being under the impression that it's being worked on ... and if it's not, then it's unfortunate."

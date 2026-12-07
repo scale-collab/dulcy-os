@@ -199,6 +199,8 @@ export async function autoApproveTick(db: Db, cfg: Config, at: Pick<HqAirtable, 
     // A card Alex sent back with Request changes is locked until its revised card comes back: never approved (2026-12-02).
     const { lockedRecs } = await import('./cardLock.js');
     const locked = await lockedRecs(db);
+    // A card that came back after a failure waits for Alex: auto-approve never retries it (2026-12-07).
+    for (const x of (await db.query(`SELECT DISTINCT decision_rec FROM decision_retries`).catch(() => ({ rows: [] as any[] }))).rows) locked.add(String(x.decision_rec));
     for (const c of await pendingDecisions(at)) {
       const a = on.find((x) => x.agent === c.agent);
       if (!a || c.status !== 'Waiting') continue;
