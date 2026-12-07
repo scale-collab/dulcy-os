@@ -325,7 +325,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const webDir = deps.webDir ?? cfg.hqWebDir;
   const needAt = () => { if (!at) throw Object.assign(new Error('The database is not connected on this server (no API key)'), { status: 503 }); return at; };
   // Sienna finished a full-video edit: the thumbnail and YouTube details start by themselves (contentEditor.ts).
-  if (at) onEditDone((vid, key) => runContentAction({ at, db, cfg, fetchImpl: deps.fetchImpl, by: 'Sienna (after the edit)' }, vid, key));
+  // With the engine on, the automatic thumbnail / YouTube details after Sienna's edit are engine jobs too
+  // (2026-12-07: they went to n8n, whose "Prepare YouTube Details" failed with "invalid syntax").
+  if (at) onEditDone((vid, key) => runContentAction({ at, db, cfg, fetchImpl: deps.fetchImpl, by: 'Sienna (after the edit)',
+    engine: contentEngineOn(cfg) ? { start: (kind: ContentJob, v: string, input?: Record<string, unknown>) => startContentJob(db, kind, v, input ?? {}, 'Sienna (after the edit)'), active: (v: string) => contentJobActive(db, v) } : undefined }, vid, key));
   const home = (req: http.IncomingMessage) => (hostOf(req) === cfg.hqHost ? '/' : '/hq/');
   // Batch 4a: read-only Close / Xero / calendar readers for Sales (tests pass fakes).
   const sales: SalesDeps = deps.sales ?? salesDeps(db, cfg, deps.fetchImpl);
