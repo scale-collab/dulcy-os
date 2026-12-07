@@ -4,6 +4,8 @@ Status: active. Two Airtable/EmailBison workspaces exist:
 - **"Twenty West Media"** (Workspace ID 65): Status **Inactive** in Airtable. Its last campaign was created 2026-06-30. [Airtable Workspace IDs rec reczzwlJfHOwdUNzc, read 2026-11-17]
 - **"Twenty West Media (Internal)"** (Workspace ID 66): Status **Active**. All current sending runs here. [Airtable Workspace IDs rec recynyHPighsOPpjd, read 2026-11-17]
 
+**Every Twenty West count, review or analysis covers BOTH workspaces (65 + 66); 66 (Internal) is the one in use, 65 is older history that still counts (Alex 2026-12-06).**
+
 Both records share Slack channel #twenty-dulcy (C0AQ1FVENSE) and onboarding record #30. [Airtable Workspace IDs, 2026-11-17]
 
 Last updated: 2026-11-25

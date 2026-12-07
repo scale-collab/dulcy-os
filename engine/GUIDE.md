@@ -2855,6 +2855,8 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - **Why:** Josh asked Echo to sort about 280 Twenty West replies into buckets. In a chat answer Echo can only read about 50 rows at a time, so it went batch by batch and never gave one total. Now the review runs in the background and covers every thread.
 - **What Josh types to Echo (in his own HQ chat):**
   1. "Review all Twenty West replies" → Echo starts a background job (`echo.review_all`). One review per client at a time; asking again while it runs says "already running".
+     - **Both workspaces (2026-12-06):** a client with two records (Twenty West Media = workspace 65, its Internal record = 66) is reviewed across both. The first run only read 65 (1,541 rows) and missed 66 (8,968 rows).
+     - **"The last 300 positive replies"** works too: Echo passes `positive_only` (interested, meeting request, info request, cost or process objection) and `latest: 300` (the newest 300 prospects). The report title says what was reviewed.
   2. When it is done, Echo posts the totals in "Messages from Echo", and the full report is under Reports (agent Echo). Every thread goes into one bucket: Close to booking, Needs information, Missing asset, Follow-up, Needs review, Other (with a name), No follow-up, Booked.
   3. "Show the Twenty West reply review" → the total per bucket plus names. "Show the close to booking list" → every name in that bucket.
   4. "Queue the close to booking bucket for Twenty West" → Echo drafts every thread in that bucket in the background (`echo.queue_bucket`), 100 at a time. Drafts wait in the Inbox for a person's Send. **Nothing is sent.** No follow-up and Booked get no drafts.
