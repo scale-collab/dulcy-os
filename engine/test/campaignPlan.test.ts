@@ -180,7 +180,7 @@ before(async () => {
 after(async () => { server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   tables = {}; claudeAnswers = []; claudeCalls = []; takeCalls = []; discoCount = 18_400; discoCalls = [];
-  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans RESTART IDENTITY CASCADE');
+  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, campaign_plans, hq_card_revisions RESTART IDENTITY CASCADE');
 });
 function cfg(stage: string): Config {
   return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x' } as NodeJS.ProcessEnv),
