@@ -416,3 +416,14 @@ test('Past uploads: per channel, newest first, no duplicates', async () => {
   const s = pastUploadLines([{ title: 'Keep Your Free Outreach Offer Simple', channel: 'Alex Woung' }, { title: 'keep your free outreach offer simple', channel: 'Alex Woung' }, { title: "Why 'We Serve Everyone' Loses Clients", channel: 'Alex Woung Raw' }, { title: '', channel: 'Alex Woung' }]);
   assert.equal(s, "Alex Woung (1 uploads):\n- Keep Your Free Outreach Offer Simple\n\nAlex Woung Raw (1 uploads):\n- Why 'We Serve Everyone' Loses Clients");
 });
+
+test('Sienna scripts (Alex 2026-12-07): his voice + how the space talks, Dulcy facts, no obvious questions', async () => {
+  const { SCRIPT_STYLE, DULCY_FACTS, Script } = await import('../src/agents/sienna.js');
+  assert.match(SCRIPT_STYLE, /Alex first/); assert.match(SCRIPT_STYLE, /Nick Abraham/); assert.match(SCRIPT_STYLE, /not a word-for-word read/);
+  assert.match(SCRIPT_STYLE, /worth recording/);
+  assert.match(DULCY_FACTS, /never ask Alex to confirm/); assert.match(DULCY_FACTS, /main domain/); assert.match(DULCY_FACTS, /catch-all counts only when it comes back verified/);
+  assert.match(DULCY_FACTS, /over 4% = the campaign pauses/);
+  const base = { title_options: ['a'], hook_options: ['b'], script: 'c', thumbnail: 'd', gamma_outline: 'e', description: 'f' };
+  assert.ok(Script.safeParse({ ...base, facts_to_check: [] }).success, 'no questions is fine');
+  assert.ok(!Script.safeParse({ ...base, facts_to_check: ['1', '2', '3', '4'] }).success, 'at most 3 questions');
+});
