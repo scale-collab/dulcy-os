@@ -49,6 +49,7 @@ import { REACTION_RULE, reactionContext, reactionsFor, replyCounts, threadPrefac
 // Talk like Alex (2026-11-30) and safe writes (2026-11-30).
 import { alexVoice } from '../agents/alexVoice.js';
 import { WRITE_TOOLS, runWriteTool, writesGuide } from './chatWrites.js';
+import { CONTENT_TOOLS, runContentTool, contentGuide } from './chatContent.js';
 import { QUEUE_AGENTS, QUEUE_DRAFTS_TOOL, queueDrafts, queueDraftsGuide } from './chatQueueDrafts.js';
 import { REVIEW_TOOLS, reviewGuide, runReviewTool } from './replyReview.js';
 
@@ -295,6 +296,10 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       // Echo reviews every reply of a client at once (Alex 2026-12-06): background jobs; nothing is sent.
       return runReviewTool({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId, asked: !!ctx.asked, phone: !!ctx.phone }, name, input ?? {});
     }
+    case 'video_idea': case 'update_video_idea': {
+      if (ctx.asked || ctx.phone) throw new Error('video ideas are changed in the owner\'s own chat only');
+      return runContentTool({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId }, name, input ?? {});
+    }
     case 'update_pm_task': case 'update_my_task': case 'add_note': case 'close_duplicate_alert': case 'undo_write': {
       if (ctx.asked || ctx.phone) throw new Error('safe writes are made in the person\'s own chat only');
       return runWriteTool({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId }, name, input ?? {});
@@ -514,6 +519,8 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     if (C.CONTRACT_AGENTS.includes(t.agent)) { stable[0] = `${stable[0]}\n${C.contractGuide()}`; tools.push(...(C.CONTRACT_TOOLS as unknown as Tool[])); }
   }
   if (queueOn) tools.push(QUEUE_DRAFTS_TOOL as unknown as Tool, ...(REVIEW_TOOLS as unknown as Tool[]));
+  // Video ideas (Alex 2026-12-07): Sienna tweaks an idea from chat, in the owner's own chat only.
+  if (writesOn && t.agent === 'Sienna' && user.role === 'owner') { stable[0] = `${stable[0]}\n${contentGuide()}`; tools.push(...(CONTENT_TOOLS as unknown as Tool[])); }
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };

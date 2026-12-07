@@ -25,6 +25,7 @@ import { TASKS, TF, addDays, nyDate } from './tasks.js';
 import { MF, agentFor, dropTaskCache, isMoneyTask, openTaskRows, portalUsers, viewerIds, type MyTask } from './myTasks.js';
 import { upsertAgentTask, isTaskStatus, TASK_STATUSES } from './agentTasks.js';
 import { logActivity } from '../activity.js';
+import { publishWrite } from './live.js';
 
 /** Airtable as the writes need it. comment / deleteComment are on the real client (providers/airtable.ts). */
 export type WriteAirtable = Pick<AirtableClient, 'list' | 'get' | 'update'> & Partial<Pick<AirtableClient, 'create' | 'comment' | 'deleteComment'>>;
@@ -116,7 +117,7 @@ const needAt = (at?: WriteAirtable): WriteAirtable => { if (!at) throw new Error
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 const owner = (c: WriteCtx) => c.user.role === 'owner';
 
-async function logWrite(c: WriteCtx, w: { action: string; target: string; label: string; before: unknown; after: unknown; undo: UndoSpec | null }): Promise<number> {
+export async function logWrite(c: WriteCtx, w: { action: string; target: string; label: string; before: unknown; after: unknown; undo: UndoSpec | null }): Promise<number> {
   const id = Number((await c.db.query(`INSERT INTO hq_agent_writes (agent, user_id, by_name, thread_id, action, target, label, before, after, undo) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
     [c.agent, c.user.id, c.user.name.slice(0, 80), c.threadId, w.action, w.target.slice(0, 200), w.label.slice(0, 200), JSON.stringify(w.before ?? null), JSON.stringify(w.after ?? null), w.undo ? JSON.stringify(w.undo) : null])).rows[0].id);
   // The Activity Log row (best effort: the HQ log above is the record).
@@ -297,7 +298,7 @@ export async function undoWrite(c: Pick<WriteCtx, 'db' | 'at' | 'user'> & { thre
   const claimed = await c.db.query(`UPDATE hq_agent_writes SET undone_at=now(), undone_by=$2 WHERE id=$1 AND undone_at IS NULL`, [writeId, c.user.name.slice(0, 80)]);
   if (!claimed.rowCount) return { ok: false, error: 'already undone' };
   try {
-    if (u.kind === 'airtable') { await needAt(c.at as WriteAirtable).update(u.table, u.record, u.fields); dropTaskCache(); }
+    if (u.kind === 'airtable') { await needAt(c.at as WriteAirtable).update(u.table, u.record, u.fields); dropTaskCache(); if (u.table === 'tblcSzvicm3wivvhh') publishWrite(`/hq/api/content/${u.record}`); }
     else if (u.kind === 'comment') { const at = needAt(c.at as WriteAirtable); if (!at.deleteComment) throw new Error('no database connection'); await at.deleteComment(u.table, u.record, u.comment); }
     else {
       const row = (await c.db.query(`SELECT agent, title, source_key FROM hq_agent_tasks WHERE id=$1`, [u.id])).rows[0];

@@ -11,6 +11,8 @@
 // No Airtable record links (RULES 2026-11-27). 2026-11-28: the final-clip approval moved into HQ too (on
 // the video's page: Approve / Request changes), and #/content/items/<rec>/resource is the resource document.
 // Everything is rendered as escaped text.
+// 2026-12-07 (Alex): talk to Sienna beside Needs you and Content, like Ledger on Finances. "Ask Sienna" on an idea
+// (or opening one video) pins that video in the box, so a tweak (title, hook, script…) is about that one.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type ContentCenterView, type ContentIdea, type FridayIdea } from '../api';
@@ -24,6 +26,7 @@ import { DecideButtons, GammaBlock, Head, IdeaWhy, Notes, dateOnly, day, shortLa
 import { RunButton } from './content/ContentActions';
 import { AddIdea, ChannelPicker, ContentSettings } from './content/ContentCenterParts';
 import { useLive } from '../live';
+import AgentChatBox, { type ChatAbout } from './AgentChatBox';
 
 const VIEWS = [
   { key: 'needs', label: 'Needs you', short: 'Needs' },
@@ -51,6 +54,12 @@ export default function Content({ a, b, c }: { a?: string; b?: string; c?: strin
   }, [history]);
   useEffect(() => load(), [load]);
   useLive(['content'], load, { delayMs: 1_500 });
+  // The video Sienna's chat is about: picked with "Ask Sienna", or the video page you are on.
+  const [about, setAbout] = useState<ChatAbout | null>(null);
+  const pageVideo = view === 'items' && b && c !== 'resource' ? d?.pipeline.rows.find((r) => r.id === b) : undefined;
+  useEffect(() => { if (pageVideo) setAbout({ id: pageVideo.id, title: pageVideo.title }); }, [pageVideo?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ask = (x: ChatAbout) => { setAbout(x); if (!window.matchMedia('(min-width: 1280px)').matches) document.getElementById('sienna-chat')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const chat = view === 'needs' || view === 'items';
 
   const fri = d?.friday;
   const kicker = fri ? `Recording ${dateOnly(fri.date)} · ${fri.channels.map((x) => `${x.label} ${x.ready}/${x.target} ready`).join(' · ')}` : 'Alex Woung and Alex Woung Raw';
@@ -79,13 +88,18 @@ export default function Content({ a, b, c }: { a?: string; b?: string; c?: strin
       {!d && !error && <div className="mt-4"><PageSkeleton kind="list" /></div>}
       {settings && <div className="mt-5"><ContentSettings /></div>}
       {d && !settings && (
-        <div className="mt-5">
-          {view === 'needs' && <NeedsView d={d} onChanged={() => load(true)} />}
+        <div className={cx('mt-5', chat && 'xl:grid xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start xl:gap-6')}>
+        <div className="min-w-0">
+          {view === 'needs' && <NeedsView d={d} onChanged={() => load(true)} onAsk={ask} />}
           {view === 'items' && (c === 'resource' && b ? <ContentResource id={b} /> : <ContentItems d={d} id={b} onChanged={() => load(true)} history={history} onHistory={setHistory} />)}
           {view === 'calendar' && <ContentCalendar d={d} />}
           {view === 'friday' && <FridayView d={d} channel={b} index={Number(c) || 1} />}
           {view === 'stats' && <ContentPerformanceView />}
           <p className="mt-8 text-xs text-muted">From the Content OS tables, read {timeAgo(d.readAt) || 'just now'}; kept for 1 minute. HQ never posts on its own: it schedules a post only when you press Schedule. A record is deleted only when you type DELETE, and never once the video is posted.</p>
+        </div>
+        {chat && <AgentChatBox id="sienna-chat" agent="Sienna" role="Content" about={about} onClearAbout={() => setAbout(null)}
+          intro={'Ask Sienna about your content, or press "Ask Sienna" on an idea to tweak it: the title, angle, hook, level, script or title options. She makes the change herself (logged, and you can undo it); approving and posting stay on the buttons.'}
+          className="mt-10 h-[34rem] max-h-[calc(100dvh-9rem)] min-h-[26rem] scroll-mt-4 xl:sticky xl:top-6 xl:mt-0 xl:h-[calc(100dvh-14rem)] xl:max-h-[48rem] xl:min-h-[26rem]" />}
         </div>
       )}
     </div>
@@ -93,7 +107,7 @@ export default function Content({ a, b, c }: { a?: string; b?: string; c?: strin
 }
 
 /* ---------- Needs you: Alex's to-do for content, most important first ---------- */
-function NeedsView({ d, onChanged }: { d: ContentCenterView; onChanged: () => void }) {
+function NeedsView({ d, onChanged, onAsk }: { d: ContentCenterView; onChanged: () => void; onAsk: (x: ChatAbout) => void }) {
   const [gone, setGone] = useState<Record<string, string>>({});
   const [adding, setAdding] = useState(false);
   const nIdeas = d.needs.ideas.reduce((a, g) => a + g.items.filter((i) => !gone[i.id]).length, 0);
@@ -132,7 +146,7 @@ function NeedsView({ d, onChanged }: { d: ContentCenterView; onChanged: () => vo
                     <Icon name="chevronDown" size={18} className="shrink-0 text-muted transition group-open:rotate-180" />
                   </summary>
                   <div className="space-y-3 border-t border-line p-3 sm:p-4">
-                    {g.items.map((i) => <IdeaCard key={i.id} idea={i} noChannel={g.key === 'none'} onChanged={onChanged} done={gone[i.id]} onDone={(msg) => setGone((x) => ({ ...x, [i.id]: msg }))} />)}
+                    {g.items.map((i) => <IdeaCard key={i.id} idea={i} noChannel={g.key === 'none'} onChanged={onChanged} onAsk={onAsk} done={gone[i.id]} onDone={(msg) => setGone((x) => ({ ...x, [i.id]: msg }))} />)}
                   </div>
                 </details>
               );
@@ -215,7 +229,7 @@ const LOG_VERB: Record<string, string> = {
 };
 const logVerb = (a: string) => LOG_VERB[a] ?? (a.startsWith('run_') ? `pressed ${a.slice(4)} on` : a.startsWith('draft_') ? 'updated the post' : 'changed');
 
-function IdeaCard({ idea, done, onDone, noChannel, onChanged }: { idea: ContentIdea; done?: string; onDone: (msg: string) => void; noChannel?: boolean; onChanged?: () => void }) {
+function IdeaCard({ idea, done, onDone, noChannel, onChanged, onAsk }: { idea: ContentIdea; done?: string; onDone: (msg: string) => void; noChannel?: boolean; onChanged?: () => void; onAsk?: (x: ChatAbout) => void }) {
   if (done) return <Card className="flex items-start gap-3 py-4"><Icon name="check" size={18} className="mt-0.5 text-good" /><div className="min-w-0"><div className="break-words font-semibold text-fg">{idea.title}</div><div className="text-sm text-fg-2">{done}</div></div></Card>;
   return (
     <Card className="p-4 sm:p-5">
@@ -232,6 +246,7 @@ function IdeaCard({ idea, done, onDone, noChannel, onChanged }: { idea: ContentI
       <IdeaWhy idea={idea} />
       {noChannel && <div className="mt-4"><ChannelPicker id={idea.id} channel="" onDone={() => onChanged?.()} /></div>}
       <DecideButtons id={idea.id} onDone={onDone} className="mt-4" />
+      {onAsk && <button onClick={() => onAsk({ id: idea.id, title: idea.title })} className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-accent-ink transition hover:bg-hover"><Icon name="sparkles" size={15} />Ask Sienna to tweak it</button>}
     </Card>
   );
 }
