@@ -142,6 +142,9 @@ export const replySendStage: Stage = async (ctx) => {
   if (isFollowup ? fromProspect(last) && last !== cur : thread.newer_messages.length) throw await fail(isFollowup ? 'the prospect wrote again; this needs a reply, not a follow-up' : 'there are newer messages in the thread; refresh and redraft');
   if (isFollowup && Number.isFinite(drafted) && thread.newer_messages.some((m: any) => !fromProspect(m) && Date.parse(String(m?.date_received ?? '')) > drafted)) throw await fail('someone already followed up in this thread after the draft');
   if (!emails(to).length) throw await fail('the thread has no prospect address');
+  // Reply under the newest message in the thread, so the quoted history is current (Alex 2026-12-07:
+  // a follow-up quoted a June message because the row still saved it). Replies have no newer messages.
+  const target = Number(last?.id) > 0 ? Number(last.id) : replyId;
   if (sender.email && sender.email === to) throw await fail('the To address is our own inbox');
 
   const wsRec = wsRecordOf(f);
@@ -161,7 +164,7 @@ export const replySendStage: Stage = async (ctx) => {
   await at.update(EMAILS, recId, { [RA.state]: 'Sending', [RA.updatedAt]: new Date().toISOString() });
   const sent = await ctx.paid({
     callKey: `reply:${replyId}`, provider: 'emailbison', units: 0, scope: 'record',
-    run: () => bison.replyTo(replyId, { html: toHtml(body), senderEmailId, to: { name: val(f[EF.leadName]) || String((ours(cur) ? cur.to?.[0]?.name : cur.from_name) ?? ''), email: to }, cc, bcc }),
+    run: () => bison.replyTo(target, { html: toHtml(body), senderEmailId, to: { name: val(f[EF.leadName]) || String((ours(cur) ? cur.to?.[0]?.name : cur.from_name) ?? ''), email: to }, cc, bcc }),
     dryRunResult: () => ({ id: 0, folder: 'dry_run' }),
   });
   if (!(sent.id > 0)) throw new NeedsReviewError('EmailBison accepted the reply but returned no message ID; check the thread in EmailBison before anything else');
