@@ -648,6 +648,20 @@ test('chat: Ada asks Atlas (saved as its own thread); cost guard stops the tool 
   assert.equal(rth.body.thread.askedBy, 'Atlas');
   assert.deepEqual(rth.body.thread.messages.map((m: any) => m.author), ['Atlas', 'Riley']);
 
+  // 2026-12-07 (Alex): a long question (copy + scorecard) reaches the asked agent whole; one over the cap is refused, never cut.
+  const long = 'Review this copy. ' + 'x'.repeat(6000) + ' END-OF-SCORECARD';
+  script = [
+    () => ({ content: [{ type: 'tool_use', id: 'l1', name: 'ask_agent', input: { agent: 'Scribe', question: long } }], stop_reason: 'tool_use' }),
+    () => ({ content: [{ type: 'text', text: 'Reviewed both. Sources: the question' }], stop_reason: 'end_turn' }), // Scribe
+    () => ({ content: [{ type: 'tool_use', id: 'l2', name: 'ask_agent', input: { agent: 'Scribe', question: 'y'.repeat(20_001) } }], stop_reason: 'tool_use' }),
+    () => ({ content: [{ type: 'text', text: 'Done. Sources: Scribe' }], stop_reason: 'end_turn' }), // Atlas
+  ];
+  const lr = await call('POST', '/hq/api/chat', { body: { agent: 'Atlas', message: 'Ask Scribe to review' }, cookie });
+  assert.equal(lr.status, 200, JSON.stringify(lr.body));
+  const lth = await call('GET', `/hq/api/chat/threads/${lr.body.reply.tools[0].threadId}`, { cookie });
+  assert.equal(lth.body.thread.messages[0].text, long, 'the whole question reached Scribe');
+  assert.match(lr.body.reply.tools[1].note, /question too long \(20001 characters, max 20000\)/);
+
   // A model that keeps calling tools is cut off after HQ_CHAT_MAX_ROUNDS (4): the last call has no tools.
   modelCalls = [];
   script = Array.from({ length: 10 }, (_, i) => () => (i < 4 ? { content: [{ type: 'tool_use', id: `x${i}`, name: 'engine_jobs', input: {} }], stop_reason: 'tool_use' } : { content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' }));

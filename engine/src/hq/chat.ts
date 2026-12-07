@@ -68,6 +68,7 @@ const RESULT_CAP = 20_000;
 const MAX_ASKS = 4;
 /** How deep a chain of asks may go: Alex → agent → agent → agent (an asked agent may ask once more). */
 const MAX_ASK_DEPTH = 2;
+export const MAX_ASK_CHARS = 20_000;
 const HISTORY = 20;
 /** Files of the last this-many questions in a chat go to the agent again (within the per-turn bounds). */
 const FILE_TURNS = 3;
@@ -328,8 +329,11 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       const target = agentArg;
       if (!target || target === ctx.agent) throw new Error('unknown agent (ask another agent, not yourself)');
       if (!canTalkTo(user, target)) throw new Error(`${target} is owner-only`);
-      const q = String(input?.question ?? '').trim().slice(0, 2000);
+      // 2026-12-07 (Alex): a long question (copy + scorecard) was cut at 2,000 characters without a word, so
+      // Scribe reviewed half. Now up to 20,000 go through whole; longer is refused (never cut silently).
+      const q = String(input?.question ?? '').trim();
       if (!q) throw new Error('no question');
+      if (q.length > MAX_ASK_CHARS) throw new Error(`question too long (${q.length} characters, max ${MAX_ASK_CHARS}): split it into two asks or point to the records instead of pasting them`);
       ctx.asks++;
       const sub = await chatTurn(deps, { agent: target, message: q, askedBy: ctx.agent, parentId: ctx.threadId, depth: (ctx.depth ?? 0) + 1 });
       return { source: `${target} (asked by ${ctx.agent})`, data: { answer: sub.reply.text, sources: sub.reply.sources }, note: `asked ${target}`, threadId: sub.threadId };
