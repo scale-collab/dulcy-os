@@ -180,7 +180,7 @@ after(async () => { if (!skip) { server.close(); await db.end(); } fs.rmSync(web
 beforeEach(async () => {
   seed(); writes = []; asked = []; _resetPortalCache(); _resetClientsCache(); _resetInboxCache(); _resetPortalUsersCache();
   if (skip) return;
-  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_portal_tokens, hq_portal_resets, hq_portal_writes RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_user_events, hq_portal_tokens, hq_portal_resets, hq_portal_writes, hq_portal_reviews RESTART IDENTITY CASCADE');
   await upsertUser(db, 'alex@dulcy.io', 'owner', PW, 'Alex');
   owner = (await login('alex@dulcy.io', PW)).cookie;
 });
