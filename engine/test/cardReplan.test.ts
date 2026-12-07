@@ -220,6 +220,19 @@ test('Run Change: a text-only note updates the text on the same card and keeps t
   assert.doesNotMatch(String(n[DF.issue]), /Can't do/);
 });
 
+test('Run Change: an inbox selector already on the card is filled in even when the notes change no step (MJJ, 2026-12-07)', { skip }, async () => {
+  const c = cfg();
+  const f = changeCardFields({ agent: 'Atlas', client: 'MJJ', title: 'MJJ (ws 80): warmup daily limit 20 → 30 on all 100 inboxes', why: 'w', checked: 'c',
+    steps: [{ ...OLD_STEP, body: JSON.stringify({ sender_email_ids: { inboxes: 'all' }, daily_limit: 30 }) } as ReadyStep], by: 'Alex' });
+  tables[DECISIONS] = { [REC]: { ...f, [DF.status]: 'Waiting' } };
+  await requestChanges({ at: at(), db, cfg: c, user: ALEX, owner: true }, REC, { text: 'all 100 inboxes' });
+  const { ask } = fakeAsk([{ title: 'MJJ (ws 80): warmup daily limit 20 → 30 on all 100 inboxes', issue: 'i', checked: 'c', steps: '', changed: 'No change needed: the step already targets all 100 inboxes', cant: '' }]);
+  await revisionTick(world(c, ask));
+  const step = JSON.parse(String(dec(REC)[DF.actionInput])).steps[0];
+  assert.equal(typeof step.body, 'string');
+  assert.deepEqual(JSON.parse(step.body), { sender_email_ids: INBOXES.map((i) => i.id), daily_limit: 30 });
+});
+
 test('every engine-revised action is routed to its re-plan (same card); the routines and plan pipelines keep theirs', { skip }, async () => {
   const c = cfg();
   const want: Record<string, string> = {
