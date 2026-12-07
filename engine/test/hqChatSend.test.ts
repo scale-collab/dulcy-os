@@ -16,7 +16,7 @@ import { upsertUser, signValue, OAUTH_COOKIE } from '../src/hq/auth.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
 import { draftEmail, sendDraft } from '../src/hq/chatSend.js';
 import { _setChatCloseFetch } from '../src/hq/chatClose.js';
-import { _clearSendAsCache, _setGmailFetch, gmailClient, gmailConnectFinish, gmailConnectStart, gmailSearch, gmailThread, messageText, rawEmail, threadForChat, type GmailMsg } from '../src/hq/gmail.js';
+import { ALEX_SIGNATURE, _clearSendAsCache, _setGmailFetch, gmailClient, gmailConnectFinish, gmailConnectStart, gmailSearch, gmailThread, messageText, rawEmail, threadForChat, type GmailMsg } from '../src/hq/gmail.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const url = process.env.TEST_DATABASE_URL;
@@ -100,7 +100,7 @@ let ownerId = 0, memberId = 0;
 beforeEach(async () => {
   calls = []; posted = []; failSend = false;
   if (skip) return;
-  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_chat_threads, hq_chat_messages, hq_chat_sends, hq_gmail RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE hq_users, hq_sessions, hq_login_attempts, hq_chat_threads, hq_chat_messages, hq_chat_sends, hq_gmail, alex_email_sends RESTART IDENTITY CASCADE');
   await upsertUser(db, OWNER, 'owner', PW, 'Alex');
   await upsertUser(db, MEMBER, 'member', MEMBER_PW, 'Josh');
   ownerId = Number((await db.query(`SELECT id FROM hq_users WHERE email=$1`, [OWNER])).rows[0].id);
@@ -225,7 +225,11 @@ test('Gmail: connect (owner only, token sealed, never returned), read, send only
   const sent = await call('POST', `/hq/api/chat/sends/${d.card.split(':')[1]}/send`, { cookie: ownerC, body: {} });
   assert.equal(sent.body.status, 'sent');
   assert.equal(posted[0].threadId, 't1');
-  assert.ok(Buffer.from(posted[0].raw, 'base64url').toString('utf8').startsWith(`From: ${OWNER}\r\nTo: ${PROSPECT}\r\nSubject: Re: Proposal\r\nIn-Reply-To: <abc@mail>`));
+  const rawSent = Buffer.from(posted[0].raw, 'base64url').toString('utf8');
+  assert.ok(rawSent.startsWith(`From: ${OWNER}\r\nTo: ${PROSPECT}\r\nSubject: Re: Proposal\r\nIn-Reply-To: <abc@mail>`));
+  // The one Gmail send (sendAlexEmail.ts, 2026-12-07): Alex's signature once, recorded under this draft's key.
+  assert.equal(Buffer.from(rawSent.split('\r\n\r\n')[1], 'base64').toString('utf8').replace(/\r\n/g, '\n'), `Yes, Monday.\n\n${ALEX_SIGNATURE}`);
+  assert.equal((await db.query(`SELECT status FROM alex_email_sends WHERE dedupe_key=$1`, [`chat-send:${d.card.split(':')[1]}`])).rows[0]?.status, 'sent');
   // Choose the sender (Alex 2026-12-03): Gmail's verified "Send mail as" addresses only; the card's pick is used.
   _clearSendAsCache();
   const d2 = await draftEmail(db, c, ctxOf(), { via: 'gmail', to: PROSPECT, subject: 'Hi', body: 'Hello there.' });

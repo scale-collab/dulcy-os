@@ -51,7 +51,7 @@ export default function SalesContract({ id }: { id: string }) {
       .catch((e) => setMsg({ tone: 'bad', text: e.message })).finally(() => setBusy(false));
   };
   const create = () => {
-    if (!saved || !window.confirm('Create this draft in Dulcy Sign? It is NOT sent: you review it there, approve it and send it yourself.')) return;
+    if (!saved || !window.confirm('Create this draft in Dulcy Sign? It is NOT sent: you review it there, approve it and send it from Dulcy Sign.')) return;
     setBusy(true); setMsg(null);
     api<{ saved: SalesSavedDraft; message: string }>(`/sales/${encodeURIComponent(id)}/contract/create`, { body: { draftId: saved.id } })
       .then((r) => { setSaved(r.saved); setMsg({ tone: 'good', text: r.message }); })

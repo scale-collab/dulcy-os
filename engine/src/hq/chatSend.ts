@@ -4,11 +4,13 @@
 // a card with the exact From / To / Subject / Body and Send / Cancel. The agent has no tool that sends. Only the
 // owner's tap (POST /hq/api/chat/sends/<id>/send) sends it, once: draft → sending is one atomic UPDATE, so a double tap
 // or a retry never sends twice. Close: from CLOSE_SEND_FROM through Close's connected mailbox, filed on the lead.
-// Gmail: from Alex's connected Gmail (gmail.ts), in the thread when it is a reply.
+// Gmail: from Alex's connected Gmail through the one shared send (sendAlexEmail.ts: his signature once, never twice),
+// in the thread when it is a reply.
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { chatClose } from './chatClose.js';
-import { gmailSendAs, sendGmail } from './gmail.js';
+import { gmailSendAs } from './gmail.js';
+import { sendFromAlex } from './sendAlexEmail.js';
 import { createSlackClient } from '../providers/slack.js';
 import { cancelPayrollRun, payPayrollCard, payrollMissing, type PayDeps, type PayrollCfg } from './payroll.js';
 import { createAirtableClient } from '../providers/airtable.js';
@@ -169,7 +171,15 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
       if (!p.channel || !/^[CG][A-Z0-9]{6,}$/.test(p.channel)) throw new Error('no Slack channel on this draft');
       ref = (await createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl, fetchImpl: slackFetch, timeoutMs: 15_000 }).post(p.channel, p.body, p.threadTs)).ts;
     }
-    else ref = (await sendGmail(db, cfg, { from: p.from, to: p.to, cc: p.cc, subject: p.subject, body: p.body, threadId: p.threadId, inReplyTo: p.inReplyTo })).id;
+    else {
+      // The one Gmail send (sendAlexEmail.ts): Alex's signature once, never twice (this draft's key + his sent mail).
+      const s = await sendFromAlex(db, cfg, { from: p.from, to: p.to, cc: p.cc, subject: p.subject, body: p.body, replyToThread: p.threadId ? { threadId: p.threadId, inReplyTo: p.inReplyTo } : false, dedupeKey: `chat-send:${id}` });
+      if (s.status !== 'sent') {
+        await db.query(`UPDATE hq_chat_sends SET status='sent', result=$2 WHERE id=$1`, [id, `not sent again: ${s.status === 'found_in_sent' ? 'already in your Gmail sent mail' : 'already sent'} (${s.messageId})`]);
+        return { status: 200, view: await sendView(db, id, cfg) };
+      }
+      ref = s.messageId;
+    }
     await db.query(`UPDATE hq_chat_sends SET status='sent', result=$2 WHERE id=$1`, [id, `sent${ref ? ` (${ref})` : ''}`]);
   } catch (e) {
     // The outcome of a failed call can be unknown: it is never retried by itself; Alex sees why.
