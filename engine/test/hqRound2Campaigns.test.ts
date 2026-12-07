@@ -16,7 +16,7 @@ import { ACCOUNTS, EA } from '../src/stages/accountHealth.js';
 import { EX, _resetDelivCache } from '../src/hq/deliverability.js';
 import { CAMPAIGNS_T, KF, LEAD_LISTS_T, LF, LLF, WORKSPACES_T, _resetCampaignsCache, isTest, newestFirst, sectionOf } from '../src/hq/campaigns.js';
 import { CX, LX, campaignActions, campaignState, filtersLine, listActions, listNextStep, listState, signatureFor, splitVersions, unescapeCopy } from '../src/hq/centerActions.js';
-import { bucketOf, campaignSenderState, isWarming, lastTestByClient, placementOf, sendingBox, sendingByClient, WARMUP_START } from '../src/hq/sendingAccounts.js';
+import { bucketOf, campaignSenderState, isWarming, lastTestByClient, placementOf, sendingBox, splitParents, sendingByClient, WARMUP_START } from '../src/hq/sendingAccounts.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { CC } from '../src/agents/scribe.js';
 import { pollActions } from '../src/airtable/bridge.js';
@@ -460,4 +460,16 @@ test('API: New campaign = a campaign plan; approvals through its Decisions card;
   const center = await call('GET', '/hq/api/campaigns/recCAMPNEW000010A/center', cookie);
   assert.equal(center.body.plan.id, plan.id);
   assert.equal(center.body.plan.actions.find((a: any) => a.key === 'rewrite').why, 'Scribe is already writing it.');
+});
+
+test('sender box: a split parent (its " - Generic/Direct Emails" parts exist) does not reserve the inboxes its live parts use', () => {
+  const rows = [{ id: 'recA', email: 'a@x.com', clientKey: 'mjj', connection: 'Connected', status: 'healthy', dailyLimit: 10 }, { id: 'recB', email: 'b@x.com', clientKey: 'mjj', connection: 'Connected', status: 'healthy', dailyLimit: 10 }] as any;
+  const camps = [
+    { id: 'recP', name: '[MJJ] Brands (Direct Offer)', status: 'Spintax Generated', stage: 'Build Ready', progress: 0, clientKey: 'mjj', accountIds: ['recA', 'recB'] },
+    { id: 'recG', name: '[MJJ] Brands (Direct Offer) - Generic Emails', status: 'Active', progress: 0.99, clientKey: 'mjj', accountIds: ['recA'] },
+    { id: 'recQ', name: '[MJJ] Next (Other Offer)', status: 'Spintax Generated', stage: 'Build Ready', progress: 0, clientKey: 'mjj', accountIds: ['recB'] },
+  ];
+  assert.deepEqual([...splitParents(camps)], ['recP']);
+  const b = sendingBox(rows, camps, { clientKey: 'mjj', client: 'MJJ', activeKeys: new Set() });
+  assert.deepEqual([b.counts.releasing, b.counts.reserved], [1, 1], 'a@ is Releasing Soon (live part at 99%), b@ is Reserved Next for the real next campaign');
 });

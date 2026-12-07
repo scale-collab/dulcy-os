@@ -17,7 +17,9 @@
 // Warming is also a separate label, as in Airtable: its count includes warming inboxes that are already
 // Sending or Reserved Next ("Warming is a separate label and can overlap"). Spam / replace and at risk are
 // not part of this summary (Alex: "that's not the point of this section"); they stay on Deliverability.
-// Not ported: Airtable also reserves a top-up's inboxes while its upload is pending and skips split parents.
+// Split parents are skipped, as Airtable does (Alex 2026-12-07: MJJ showed 100 "Reserved Next" because its two October
+// main records, split into the live " - Generic Emails" / " - Direct Emails" parts, still link every inbox).
+// Not ported: Airtable also reserves a top-up's inboxes while its upload is pending.
 // Daily capacity: the cold daily limits of connected inboxes vs the limits of the inboxes sending now.
 // Read only.
 import type { Db } from '../db/pool.js';
@@ -58,6 +60,13 @@ export interface SendingBox {
   client: string; clientKey: string; total: number; counts: Record<Bucket, number>;
   capacity: { total: number; used: number; free: number; ready: number };
   alert: string; accounts: AccountLine[];
+}
+
+const PART = /\s+-\s+(Direct|Generic) Emails\s*$/i;
+/** A split parent: a main record whose " - Direct Emails" / " - Generic Emails" part exists. Its inboxes belong to its parts. Pure. */
+export function splitParents(campaigns: Pick<AccountCampaign, 'id' | 'name'>[]): Set<string> {
+  const parts = new Set(campaigns.filter((c) => PART.test(c.name)).map((c) => c.name.replace(PART, '').trim().toLowerCase()));
+  return new Set(campaigns.filter((c) => !PART.test(c.name) && parts.has(c.name.trim().toLowerCase())).map((c) => c.id));
 }
 
 /** One campaign as the Airtable screen reads it for its senders. Pure. */
@@ -125,7 +134,9 @@ export function sendingBox(inboxes: InboxRow[], campaigns: AccountCampaign[], op
   const now = opts.now ?? Date.now();
   const mine = inboxes.filter((i) => (opts.clientKey ? i.clientKey === opts.clientKey : opts.activeKeys.has(i.clientKey)));
   const sendingIn = new Map<string, string[]>(); const queuedIn = new Map<string, string[]>(); const releasingIn = new Map<string, string[]>();
+  const parents = splitParents(campaigns);
   for (const c of campaigns) {
+    if (parents.has(c.id)) continue;
     const st = campaignSenderState(c);
     const into = st.sending ? sendingIn : st.queued ? queuedIn : st.releasing ? releasingIn : null;
     if (!into) continue;
