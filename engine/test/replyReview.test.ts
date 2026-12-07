@@ -10,7 +10,7 @@ import { enqueue } from '../src/queue.js';
 import { JobContext } from '../src/context.js';
 import { EMAILS, EF, RA } from '../src/agents/emailsFields.js';
 import {
-  reviewPrefilter, threadsOf, reviewRowsFormula, findClient, otherLabel, cleanAnswer, summarizeReview, bucketBatches, bucketKeyOf, reviewGuard, runReviewTool, reviewAllStage, queueBucketStage,
+  reviewPrefilter, threadsOf, reviewRowsFormula, findClient, otherLabel, reviewMessage, cleanAnswer, summarizeReview, bucketBatches, bucketKeyOf, reviewGuard, runReviewTool, reviewAllStage, queueBucketStage,
   REVIEW_JOB, QUEUE_BUCKET_JOB, type ReviewRow,
 } from '../src/hq/replyReview.js';
 
@@ -22,6 +22,14 @@ test('"Other" labels that mean the same are merged into two (Alex 2026-12-06)', 
   for (const l of ['Out of office', 'Auto-reply only', 'Auto-reply', 'Automated reply', 'Auto-reply verification', 'Spam verification challenge']) assert.equal(otherLabel(l), 'Out of office / auto-reply', l);
   for (const l of ['Contact left company', 'Email address changed', 'Bounced delivery failure', 'New contact email', 'Auto-reply redirect'].slice(0, 4)) assert.equal(otherLabel(l), 'Contact gone (left, changed email, bounced)', l);
   assert.equal(otherLabel('Partnership pitch'), 'Partnership pitch');
+});
+
+test('The "review done" message is a headline + one bucket per line, never one long line (Alex 2026-12-06)', () => {
+  const m = reviewMessage({ counts: [{ key: 'close_to_booking', label: 'Close to booking', n: 5 }, { key: 'other:Out of office / auto-reply', label: 'Other: Out of office / auto-reply', n: 90 }, { key: 'no_follow_up', label: 'No follow-up', n: 814 }] }, { client: 'Twenty West Media (positive replies)', read: 300, total: 640, capped: true });
+  assert.match(m, /^\*\*Reply review done: Twenty West Media \(positive replies\)\*\*\n300 threads read \(the newest 300 of 640\)\./);
+  assert.match(m, /\*\*To act on\*\*\n- Close to booking: \*\*5\*\*\n- Other: Out of office \/ auto-reply: \*\*90\*\*/);
+  assert.match(m, /\*\*Closed\*\*\n- No follow-up: \*\*814\*\*/);
+  assert.doesNotMatch(m, / · /);
 });
 
 test('Twenty West: both workspaces (65 + 66) are reviewed; positive only and the newest N (Alex 2026-12-06)', async () => {

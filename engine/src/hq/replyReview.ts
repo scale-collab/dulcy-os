@@ -168,6 +168,20 @@ export function summarizeReview(rows: ReviewRow[], o: { client: string; total: n
   return { counts, line, text: `${head}${dry}\n\n${totals}\n- **Total: ${read}**\n${lists}` };
 }
 
+/** The "review done" chat message: a headline, then one bucket per line (Alex 2026-12-06: no long paragraph). Pure. */
+export function reviewMessage(sum: { counts: { key: string; label: string; n: number }[] }, o: { client: string; read: number; total: number; capped: boolean; dryRun?: boolean }): string {
+  const closed = new Set(['no_follow_up', 'booked']);
+  const line = (c: { label: string; n: number }) => `- ${c.label}: **${c.n}**`;
+  const open = sum.counts.filter((c) => !closed.has(c.key)); const done = sum.counts.filter((c) => closed.has(c.key));
+  return [
+    `**Reply review done: ${o.client}**${o.dryRun ? ' (dry run)' : ''}`,
+    `${o.read.toLocaleString('en-US')} threads read${o.capped ? ` (the newest ${o.read.toLocaleString('en-US')} of ${o.total.toLocaleString('en-US')})` : ''}.`,
+    open.length ? `\n**To act on**\n${open.map(line).join('\n')}` : '',
+    done.length ? `\n**Closed**\n${done.map(line).join('\n')}` : '',
+    '\nAsk me "show the close to booking list" for names, or "queue the close to booking bucket" to draft them. Nothing is sent until someone presses Send.',
+  ].filter(Boolean).join('\n');
+}
+
 // ---------- the review job ----------
 const READ = [...new Set([EF.leadEmail, EF.leadName, EF.company, EF.campaign, EF.latestReply, EF.history, EF.latestReplyAt, EF.lastSent, EF.leadStatus, EF.stage, EF.workspace, EF.clientHandling, EF.dnc, RA.intent, RA.state, RA.ownership])];
 
@@ -234,8 +248,7 @@ export async function reviewAllStage(ctx: JobContext): Promise<Record<string, un
   await ctx.db.query(`UPDATE echo_reply_reviews SET status='done', counts=$2, report_id=$3, finished_at=now() WHERE id=$1`, [reviewId, JSON.stringify(sum.counts), reportId]);
   await logActivity(cfg, { event: `Echo: reviewed ${saved.length} ${client} reply threads${ctx.dryRun ? ' (dry run)' : ''}`.slice(0, 250), type: 'Info', agent: 'Echo', details: `${sum.line}. Review ${reviewId}, job ${ctx.job.id}. Read only: nothing sent, no Emails row changed.`.slice(0, 2000) }, at).catch(() => undefined);
   const { agentMessageSafe } = await import('./agentMessages.js');
-  const ask = `Ask me "show the close to booking list" for names, or "queue the close to booking bucket" to draft them (nothing is sent until someone presses Send).`;
-  await agentMessageSafe(ctx.db, 'Echo', `Reply review done${ctx.dryRun ? ' (dry run)' : ''}. ${sum.line}.${capped ? ` Only the newest ${saved.length} of ${total} were read.` : ''}\n${ask}`, { kind: 'update', to: Number(i.userId) > 0 ? Number(i.userId) : 'owner', dedupeKey: `echo-review:${reviewId}` });
+  await agentMessageSafe(ctx.db, 'Echo', reviewMessage(sum, { client: label, read: saved.length, total, capped, dryRun: ctx.dryRun }), { kind: 'update', to: Number(i.userId) > 0 ? Number(i.userId) : 'owner', dedupeKey: `echo-review:${reviewId}` });
   return { reviewId, threads: saved.length, total, capped, counts: sum.counts, reportId, dryRun: ctx.dryRun };
 }
 

@@ -772,3 +772,10 @@ Alex: "atlas should know because we were talking about it and he looked up our e
 ## 2026-12-06 — Echo reviews every reply at once (Alex)
 - Rule: when someone asks Echo to review / sort / bucket ALL replies of a client, Echo runs one background review of every thread (one per prospect, at most 1,000) and gives one total per bucket (close to booking, needs information, missing asset, follow-up, needs review, other, no follow-up, booked). Never sort them page by page in chat. Queueing a whole bucket also runs in the background, 100 at a time; drafts wait for a person's Send, nothing is sent.
 - Why: Alex: "If I ask Echo to review all the replies, I should be able to look at all of them ... what is the total number across those batches." Echo had gone batch by batch (~50 threads per answer) and never gave totals for Twenty West's ~280 replies.
+
+## 2026-12-06 — Every agent answer is easy to scan (Alex)
+Alex: "I don't like how it just gives me like one big paragraph of information... make it easy to read." Every agent answer and agent message: a bold one-line headline, then short bullets, one fact or number per bullet. Never several numbers strung into one line joined by "·" or commas. Why: Echo's "Reply review done" message listed 19 buckets in one line.
+
+## 2026-12-06 — Twenty West = both workspaces (Alex)
+Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is the only workspace that we're really using now because the other one's old... I don't want to disregard it from different analytics." "Twenty West Media (Internal)" = EmailBison workspace 66, in use now. "Twenty West Media" = workspace 65, older history. Every Twenty West count, review or analysis covers both. Why: Echo's first reply review read only 65 (1,541 rows) and missed 66 (8,968 rows).
+
