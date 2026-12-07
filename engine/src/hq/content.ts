@@ -40,6 +40,10 @@ import type { HqAirtable } from './decisions.js';
 import { CF, CONTENT, SETTINGS, ideaQuota } from '../agents/sienna.js';
 import type { AgentName } from './agents.js';
 import type { RunKey } from './contentActions.js';
+// The same tests as contentActions.ts (kept here: content.ts must not import contentActions at run time).
+const longFormSubmittedMsg = (m: string) => /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(m);
+// Once the long-form edit is sent, n8n overwrites the message: the recording was found before that (2026-12-07).
+const recordingSyncedMsg = (m: string) => /recorded footage found|recording found|raw video found/i.test(m) || longFormSubmittedMsg(m);
 
 export const CLIPS = 'tblg1Tj9atyxN0piT';
 export const CONTENT_CENTER_PAGE = 'pagacLOPVCIQb1RQt';
@@ -58,6 +62,8 @@ export const XF = {
   action: 'fldwaCz7Bnob2jIqZ', editingRoute: 'fldQYgyv6isqSusXe', opusProjectId: 'fldP1oNGOVEkAeULJ', opusStatus: 'fld5jzGsZAhq5278P',
   shortProjectId: 'fldiiho0E7IRWZbT9', shortSourceAssetId: 'fldXxLLMPqM8T72KV', shortJobState: 'fldqZyPMUzLu0lb2g',
   distributionStatus: 'fldlyDobu5EyzJxqX', distributionRecords: 'fld2YGy5vpKWisE5d', distributionChannels: 'fldgNrmXVNpFFs9jH', youtubeDescription: 'fldoHO3clLWKw2Gns',
+  /** YouTube Upload (Mac), 2026-12-07: HQ writes queued:<visibility>[:<ISO>]; Alex's Mac uploader sets uploading / done: / failed:. */
+  youtubeUpload: 'fld3na3tR1UeHUrsl',
 } as const;
 /** Content Clips field IDs (Content Center cf + airtable/SCHEMA.md). */
 export const KL = {
@@ -214,6 +220,8 @@ export interface Video {
   thumbnailStatus: string; thumbnailUrl: string; clipIds: string[]; message: string; error: string; action: string; editingRoute: string;
   opusStatus: string; shortProjectId: string; shortSourceAssetId: string; shortJobState: string;
   distributionStatus: string; distributionCount: number; distributionChannels: number; youtubeTitle: string; hasYoutubeDescription: boolean;
+  /** YouTube Upload (Mac): '' | queued:… | uploading | done: … | failed: … */
+  youtubeUpload: string;
   /** Where the posts go (Distribution Channels: Instagram, YouTube Shorts, Reddit, X / Twitter, LinkedIn, Blog, Newsletter). */
   platforms: string[];
 }
@@ -233,7 +241,7 @@ export function videoOf(r: AirtableRecord, scripted: Set<string>): Video {
     action: s(f[XF.action]), editingRoute: s(f[XF.editingRoute]), opusStatus: s(f[XF.opusStatus]),
     shortProjectId: s(f[XF.shortProjectId]), shortSourceAssetId: s(f[XF.shortSourceAssetId]), shortJobState: s(f[XF.shortJobState]),
     distributionStatus: s(f[XF.distributionStatus]), distributionCount: ids(f[XF.distributionRecords]).length, distributionChannels: list(f[XF.distributionChannels]).length, platforms: list(f[XF.distributionChannels]).map(String),
-    youtubeTitle: s(f[CF.ytTitle]), hasYoutubeDescription: s(f[XF.youtubeDescription]) !== '',
+    youtubeTitle: s(f[CF.ytTitle]), hasYoutubeDescription: s(f[XF.youtubeDescription]) !== '', youtubeUpload: s(f[XF.youtubeUpload]),
   };
 }
 const needsApproval = (v: Video) => ideaNeedsApproval({ decision: v.decision, stage: v.stage, hasScript: v.hasScript, youtubeUrl: v.youtubeUrl });
@@ -346,8 +354,8 @@ export function nextStep(v: Video, clips: Clip[]): NextStep | null {
   // Alex 2026-12-04: on demand and instant. Alex presses Generate script (the engine's sienna.prep for this video, at once) or Skip script.
   if (!v.hasScript && !v.scriptSkipped && !pastRecording) return { title: 'Generate the script or skip it', who: 'Alex', how: 'hq', automation: 'HQ "Generate script": the engine\'s sienna.prep writes this video\'s script now (about a minute); "Skip script" ticks Script Skipped and the video moves on', detail: '' };
   const frameMessage = v.message;
-  const recordingSynced = /recorded footage found|recording found|raw video found/i.test(frameMessage);
-  const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(frameMessage);
+  const longFormSubmitted = longFormSubmittedMsg(frameMessage);
+  const recordingSynced = recordingSyncedMsg(frameMessage);
   const shortSubmitted = Boolean(v.shortProjectId || v.shortJobState || v.shortSourceAssetId);
   const sourceMatches = Boolean(v.finalAssetId && v.shortSourceAssetId && v.finalAssetId === v.shortSourceAssetId);
   const shortBlocked = shortSubmitted && (!sourceMatches || !v.shortProjectId || /submitting|error|failed|uncertain/i.test(v.shortJobState));
@@ -363,7 +371,9 @@ export function nextStep(v: Video, clips: Clip[]): NextStep | null {
   if (!v.thumbnailUrl) return { title: 'Make the thumbnail', who: 'Sienna', ...BUTTON('Generate thumbnail', 'Generate Thumbnail'), detail: '' };
   if (!thumbnailApproved) return { title: 'Approve the thumbnail', who: 'Alex', how: 'manual', automation: 'HQ: Approve thumbnail (Thumbnail Status → Approved), or Request changes → n8n [Content OS] Revise Thumbnail', detail: '' };
   if (!v.youtubeTitle || !v.hasYoutubeDescription) return { title: 'Prepare the YouTube title and description', who: 'Sienna', ...BUTTON('Prepare YouTube details', 'Prepare YouTube Details'), detail: '' };
-  if (!v.youtubeUrl) return { title: 'Upload the video to YouTube', who: 'Alex', how: 'manual', automation: 'By hand in YouTube Studio, then save the YouTube link in HQ (Sienna never posts)', detail: '' };
+  if (!v.youtubeUrl && /^queued:/i.test(v.youtubeUpload)) return { title: 'Waiting for your Mac to upload it to YouTube', who: 'Sienna', how: 'manual', automation: 'Mac uploader (agents/mac-youtube-uploader.md): :23 past the hour, 9 AM-9 PM ET', detail: '' };
+  if (!v.youtubeUrl && /^uploading/i.test(v.youtubeUpload)) return { title: 'Uploading to YouTube from your Mac', who: 'Sienna', how: 'manual', automation: 'Mac uploader (agents/mac-youtube-uploader.md)', detail: '' };
+  if (!v.youtubeUrl) return { title: /^failed:/i.test(v.youtubeUpload) ? 'The YouTube upload failed: check it, then upload again' : 'Review and upload to YouTube', who: 'Alex', how: 'manual', automation: 'HQ: Upload to YouTube (your Mac uploads it), or save the YouTube link by hand', detail: /^failed:/i.test(v.youtubeUpload) ? v.youtubeUpload.slice(0, 300) : '' };
   if (!v.finalAssetId) return { title: 'Sync the final video', who: 'Sienna', ...FIELD('Sync Frame.io', 'Frame.io Sync'), detail: '' };
   if (shortBlocked) return { title: 'Check the short-clips job', who: 'Riley', how: 'manual', automation: 'The short-clips job needs a check or belongs to another final video; do not submit another', detail: v.shortJobState };
   if (!shortSubmitted) return { title: 'Make the short clips', who: 'Sienna', ...FIELD('Submit to OpusClip', 'OpusClip Submit and Refresh'), detail: '' };
@@ -473,6 +483,8 @@ export function postedOn(v: Video, yt: Map<string, string> = new Map()): { date:
   return y ? { date: y, from: 'YouTube' } : { date: '', from: '' };
 }
 /** "2026-11-27" → "11/27" (dates use slashes, no weekday: RULES 2026-11-27 and round 4). Pure. */
+/** An ISO instant as "Mon 12/8, 1:00 PM ET". Pure. */
+export const etWhen = (iso: string) => { const t = Date.parse(iso); return Number.isFinite(t) ? `${new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })} ET` : iso; };
 export const slash = (ymd: string) => (/^\d{4}-\d{2}-\d{2}/.test(ymd) ? `${Number(ymd.slice(5, 7))}/${Number(ymd.slice(8, 10))}` : '');
 
 // ---------- the video's workflow (round 4, 2026-11-28): the real steps, where each happens, the one next step ----------
@@ -485,7 +497,7 @@ export type StepState = 'done' | 'now' | 'later';
 /** hq = a button in HQ (round 5: also the ones that run an n8n flow) · sienna = Sienna does it automatically · byHand · notAutomated. */
 export type StepWhere = 'hq' | 'sienna' | 'byHand' | 'notAutomated';
 /** run = an HQ button that does what the Content Center's button does (contentActions.ts); input = what it asks for first. */
-export interface StepButton { kind: 'decide' | 'askSienna' | 'openScript' | 'copyGamma' | 'resource' | 'link' | 'run' | 'distribution'; label: string; url?: string; task?: string; run?: RunKey; input?: 'url' | 'changes' | 'brief' }
+export interface StepButton { kind: 'decide' | 'askSienna' | 'openScript' | 'copyGamma' | 'resource' | 'link' | 'run' | 'distribution'; label: string; url?: string; task?: string; run?: RunKey; input?: 'url' | 'changes' | 'brief' | 'upload' }
 export interface VideoStep { key: string; title: string; state: StepState; where: StepWhere; text: string; optional?: boolean; buttons: StepButton[] }
 /** writing: Sienna's script job for this video is queued or running; scriptError: its last run failed (in the last 2 days). */
 export interface StepContext { gamma: string; gammaUrl: string; hasPrep: boolean; writing: boolean; scriptError: string; now: number; posted: string }
@@ -498,8 +510,8 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
     steps.push({ key, title, state: done ? 'done' : 'later', where, text: done ? doneText : text, buttons: done ? doneButtons : buttons, ...(optional ? { optional } : {}) });
   const main = v.channel === 'Alex Woung';
   const approved = !needsApproval(v);
-  const recordingSynced = /recorded footage found|recording found|raw video found/i.test(v.message);
-  const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(v.message);
+  const longFormSubmitted = longFormSubmittedMsg(v.message);
+  const recordingSynced = recordingSyncedMsg(v.message);
   const onYoutube = !!v.youtubeUrl;
   const finished = !!v.finalAssetUrl || onYoutube;
   const recorded = RECORDED_ON.has(v.stage) || recordingSynced || finished;
@@ -570,12 +582,12 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
     : davinci ? 'Edit it in DaVinci Resolve (by hand), upload the finished video to the Final folder in Frame.io, then press "Sync Frame.io".'
       : !recordingSynced ? 'Press "Sync Frame.io" so OpusClip can find the recording.'
         : !longFormSubmitted ? 'Press "Edit full video": it sends the recording to OpusClip for the full edit, no shorts yet (uses OpusClip credits).'
-          : 'In OpusClip now. Sienna\'s editor finishes the edit, exports it and uploads it to the Final folder; then "Sync Frame.io" picks it up.';
+          : 'In OpusClip now. Sienna\'s editor finishes the edit, exports it and uploads it to the Final folder; then "Sync Frame.io" picks it up. If she has not started, press "Ask Sienna to edit it now".';
   const editButtons: StepButton[] = !v.editingRoute ? [run('routeOpus', 'Use OpusClip'), run('routeDavinci', 'Use DaVinci Resolve')]
     : davinci ? [...finalLink, run('syncFrame', 'Sync Frame.io'), run('routeOpus', 'Switch to OpusClip')]
       : !recordingSynced ? [run('syncFrame', 'Sync Frame.io'), run('routeDavinci', 'Switch to DaVinci Resolve')]
         : !longFormSubmitted ? [run('editFull', 'Edit full video'), run('routeDavinci', 'Switch to DaVinci Resolve')]
-          : [...finalLink, run('syncFrame', 'Sync Frame.io')];
+          : [...finalLink, run('askEditor', 'Ask Sienna to edit it now'), run('syncFrame', 'Sync Frame.io')];
   add('edit', 'Edit the video', finished, davinci ? 'byHand' : inOpus ? 'sienna' : 'hq', editText + busy, editButtons, 'Finished video in Frame.io.');
 
   // 7. Thumbnail (n8n Generate Thumbnail / Revise Thumbnail webhooks; approve = Thumbnail Status "Approved").
@@ -595,10 +607,18 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   add('details', 'YouTube title and description', (!!v.youtubeTitle && v.hasYoutubeDescription) || onYoutube, 'hq',
     `Press "Prepare YouTube details": it writes the title and description for you to copy into YouTube Studio.${busy}`, [run('youtubeDetails', 'Prepare YouTube details')], 'Ready to copy.');
 
-  // 9. Post on YouTube (by hand: HQ and Sienna never post), then save the link here (the Content Center's YouTube URL field).
-  add('youtube', 'Post on YouTube', onYoutube, 'byHand',
-    `${v.status === 'Scheduled' ? 'Marked "Scheduled" but no YouTube link is saved. ' : ''}Upload the finished video and thumbnail in YouTube Studio yourself (HQ and Sienna never post), then paste the YouTube link here.`,
-    [{ kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url')],
+  // 9. Post on YouTube (2026-12-07): Alex reviews the title, description, thumbnail and video, then "Upload to YouTube"
+  // queues it (YouTube Upload (Mac)); his Mac uploads it in YouTube Studio and saves the link. Pasting the link by hand still works.
+  const up = v.youtubeUpload;
+  const ytText = /^queued:/i.test(up)
+    ? `Queued (${up.replace(/^queued:/i, '').replace(/^schedule:(.+)$/i, (_m, iso: string) => `scheduled for ${etWhen(iso)}`)}). Your Mac uploads it at the next :23 past the hour, 9 AM-9 PM ET, and saves the YouTube link here. The Mac must be on and awake.`
+    : /^uploading/i.test(up) ? 'Your Mac is uploading it to YouTube now. The link appears here when it is done (a long video can take up to an hour). If this stays for more than 3 hours, check YouTube Studio and paste the link.'
+      : /^failed:/i.test(up) ? `The upload failed: ${up.replace(/^failed:\s*/i, '').slice(0, 300)}${/may have uploaded/i.test(up) ? '' : ' Fix it, then press "Upload to YouTube" again.'}`
+        : `${v.status === 'Scheduled' ? 'Marked "Scheduled" but no YouTube link is saved. ' : ''}Check the title, description, thumbnail and video below, then press "Upload to YouTube": your Mac opens YouTube Studio on the right channel and uploads it. Or upload it yourself and paste the link.`;
+  const ytButtons: StepButton[] = /^queued:/i.test(up) ? [run('youtubeUploadCancel', 'Cancel the upload')]
+    : /^uploading/i.test(up) ? [{ kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url')]
+      : [run('youtubeUpload', /^failed:/i.test(up) ? 'Upload again' : 'Upload to YouTube', 'upload'), { kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url')];
+  add('youtube', 'Post on YouTube', onYoutube, /^(queued:|uploading)/i.test(up) ? 'sienna' : 'hq', ytText, ytButtons,
     x.posted ? `Posted ${slash(x.posted)}.` : 'Posted (no date saved).', yt ? [{ kind: 'link', label: 'Watch on YouTube', url: yt }] : []);
 
   // 10. Short clips ("Create short clips" / "Check clip status" → Content Automation Action "Submit to OpusClip" / "Refresh Opus Clips").

@@ -39,6 +39,8 @@ export const DF = {
   subreddit: 'fldvRBExnX58Gi5Kk',
 } as const;
 /** Content Channels fields only the actions read (beyond content.ts XF). */
+/** Thumbnail revision claim fields (same as contentThumb.ts TF). */
+const REVISE = { previous: 'fldlQMtp6d4MuiiAn', text: 'fldWZV5X4F5d09bP1', id: 'fld5R18BancvpeqKR' } as const;
 export const AF = { requestedClipCount: 'fldFyh2QYx2W9NXnM', minimumClipScore: 'fldmKqA7cCbgPUiti', youtubeChapters: 'fld7hWhOY2lNk0AfR' } as const;
 /** The Content Center's DISTRIBUTION_CHANNELS. Resource stays off (RESOURCE_AUTOMATION_ENABLED = false: no paid Gamma API yet). */
 export const DISTRIBUTION_CHANNELS = ['Instagram', 'YouTube Shorts', 'Reddit', 'X / Twitter', 'LinkedIn', 'Blog', 'Newsletter'] as const;
@@ -99,14 +101,14 @@ const ids = (v: unknown): string[] => (Array.isArray(v) ? v : []).map((x: any) =
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(s).filter(Boolean) : []);
 const READ = [CF.title, CF.channel, CF.script, CF.scriptSkipped, CF.stage, CF.ideaDecision, CF.ytTitle, CF.description, CF.transcript, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId, XF.publishingStatus, XF.youtubePublishedAt, XF.publishDate,
   XF.message, XF.action, XF.editingRoute, XF.thumbnailStatus, XF.finalThumbnailUrl, XF.youtubeUrl, XF.youtubeDescription, XF.shortProjectId, XF.shortSourceAssetId, XF.shortJobState,
-  XF.clips, XF.distributionChannels, XF.distributionRecords, XF.distributionStatus, AF.requestedClipCount, AF.minimumClipScore, AF.youtubeChapters];
+  XF.clips, XF.distributionChannels, XF.distributionRecords, XF.distributionStatus, XF.youtubeUpload, AF.requestedClipCount, AF.minimumClipScore, AF.youtubeChapters];
 
 export interface Rec {
   id: string; title: string; channel: string; script: string; scriptSkipped: boolean; stage: string; decision: string; ytTitle: string; description: string; transcript: string;
   rawFolder: string; finalFolder: string; finalAsset: string; finalId: string; message: string; action: string; route: string; thumbStatus: string; thumbUrl: string;
   youtubeUrl: string; ytDescription: string; chapters: string; shortProjectId: string; shortSourceId: string; shortState: string; clipIds: string[];
   channels: string[]; distributionIds: string[]; distributionStatus: string; requestedClipCount: number | null; minimumClipScore: number | null;
-  publishing: string; publishedAt: string; publishDate: string;
+  publishing: string; publishedAt: string; publishDate: string; youtubeUpload: string;
 }
 export function recOf(r: AirtableRecord): Rec {
   const f = r.fields;
@@ -119,7 +121,7 @@ export function recOf(r: AirtableRecord): Rec {
     ytDescription: s(f[XF.youtubeDescription]), chapters: s(f[AF.youtubeChapters]), shortProjectId: s(f[XF.shortProjectId]), shortSourceId: s(f[XF.shortSourceAssetId]),
     shortState: s(f[XF.shortJobState]), clipIds: ids(f[XF.clips]), channels: names(f[XF.distributionChannels]), distributionIds: ids(f[XF.distributionRecords]),
     distributionStatus: s(f[XF.distributionStatus]), requestedClipCount: n(f[AF.requestedClipCount]), minimumClipScore: n(f[AF.minimumClipScore]),
-    publishing: s(f[XF.publishingStatus]), publishedAt: s(f[XF.youtubePublishedAt]), publishDate: s(f[XF.publishDate]).slice(0, 10),
+    publishing: s(f[XF.publishingStatus]), publishedAt: s(f[XF.youtubePublishedAt]), publishDate: s(f[XF.publishDate]).slice(0, 10), youtubeUpload: s(f[XF.youtubeUpload]),
   };
 }
 /** The Content Center's shortClipJob (all three fields are in this base, so "available" is always true here). Pure. */
@@ -128,7 +130,9 @@ export function shortJob(r: Pick<Rec, 'shortProjectId' | 'shortState' | 'shortSo
   const sourceMatches = Boolean(r.finalId && r.shortSourceId && r.finalId === r.shortSourceId);
   return { submitted, sourceMatches, projectId: r.shortProjectId, blocked: submitted && (!sourceMatches || !r.shortProjectId || /submitting|error|failed|uncertain/i.test(r.shortState)) };
 }
-export const recordingSynced = (message: string) => /recorded footage found|recording found|raw video found/i.test(message);
+// Once the long-form edit is sent, n8n overwrites the message ("Long-form edit project created…"): the recording
+// was found before that, so it counts as synced (2026-12-07 end-to-end test: the page fell back to "Sync Frame.io").
+export const recordingSynced = (message: string) => /recorded footage found|recording found|raw video found/i.test(message) || longFormSubmitted(message);
 // "editing pass submitted" (2026-12-06 bug check): n8n writes it before the OpusClip Project ID, so a second
 // "Edit full video" in that gap used to make a second paid OpusClip project.
 export const longFormSubmitted = (message: string) => /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(message);
@@ -201,8 +205,25 @@ export async function channelMinClipScore(at: Pick<HqAirtable, 'list'>, channel:
 
 // ---------- the video buttons ----------
 export const RUN_KEYS = ['setupFrame', 'syncFrame', 'routeOpus', 'routeDavinci', 'editFull', 'script', 'skipScript', 'unskipScript', 'thumbnail', 'thumbnailRevise', 'thumbnailApprove',
-  'youtubeDetails', 'youtubeUrl', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry'] as const;
+  'youtubeDetails', 'youtubeUrl', 'youtubeUpload', 'youtubeUploadCancel', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry', 'askEditor'] as const;
 export type RunKey = (typeof RUN_KEYS)[number];
+export const YT_VISIBILITY = ['public', 'private', 'unlisted', 'schedule'] as const;
+/** Why "Upload to YouTube" can't be queued now ('' = it can). Pure. YouTube's limits: title 100, description 5000. */
+export function youtubeUploadCheck(r: Pick<Rec, 'youtubeUrl' | 'youtubeUpload' | 'finalAsset' | 'ytTitle' | 'ytDescription' | 'thumbStatus' | 'channel'>): string {
+  if (r.youtubeUrl) return 'It is already on YouTube (a YouTube link is saved).';
+  if (/^queued:/i.test(r.youtubeUpload)) return 'It is already queued for your Mac.';
+  if (/^uploading/i.test(r.youtubeUpload)) return 'Your Mac is uploading it now.';
+  if (/^done:/i.test(r.youtubeUpload)) return 'Your Mac already uploaded it. Check YouTube Studio.';
+  if (r.channel !== 'Alex Woung' && r.channel !== 'Alex Woung Raw') return 'Set the channel first (Alex Woung or Alex Woung Raw).';
+  if (!/^https:\/\//.test(r.finalAsset)) return 'There is no finished video yet. Press "Sync Frame.io" first.';
+  if (!r.ytTitle) return 'There is no YouTube title yet. Press "Prepare YouTube details" first.';
+  if (!r.ytDescription) return 'There is no YouTube description yet. Press "Prepare YouTube details" first.';
+  if (r.ytTitle.length > 100) return `The YouTube title is ${r.ytTitle.length} characters; YouTube allows 100.`;
+  if (r.ytDescription.length > 5000) return `The YouTube description is ${r.ytDescription.length} characters; YouTube allows 5000.`;
+  if (/[<>]/.test(r.ytTitle)) return 'The YouTube title has < or >, which YouTube does not allow.';
+  if (!/approved|complete/i.test(r.thumbStatus)) return 'Approve the thumbnail first.';
+  return '';
+}
 export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly string[]).includes(String(x));
 /** Content Automation Action values (the field's 4 choices). */
 const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.io', syncFrame: 'Sync Frame.io', editFull: 'Submit to OpusClip', shortClips: 'Submit to OpusClip', refreshClips: 'Refresh Opus Clips', posts: 'Generate Distribution Pack' };
@@ -210,9 +231,17 @@ const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.
 // 'script' is not here (2026-12-04): it is the engine's job now, not a Content Automation Action.
 const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
 
+const ENGINE_LABEL: Record<string, string> = { 'content.frame_sync': 'Sync Frame.io', 'content.opus_submit': 'Sending to OpusClip', 'content.opus_refresh': 'Checking OpusClip for clips',
+  'content.thumbnail': 'A thumbnail', 'content.youtube_details': 'Writing the YouTube details' };
 /** startScript: queue Sienna's script writer (engine sienna.prep) for one video now (instant/hq.ts scriptJob). */
-export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string> }
-export interface RunResult { status: number; error?: string; message?: string }
+/**
+ * The Content Center in the engine (Alex 2026-12-07, contentJobs.ts): with CONTENT_ENGINE=on, Sync Frame.io / Edit full video /
+ * Create short clips / Check clip status queue engine jobs instead of writing the Content Automation Action field for n8n.
+ */
+export type ContentKind = 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh' | 'content.thumbnail' | 'content.youtube_details';
+export interface ContentEngine { start: (kind: ContentKind, id: string, input?: Record<string, unknown>) => Promise<string>; active: (id: string) => Promise<string | null> }
+export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string>; engine?: ContentEngine }
+export interface RunResult { status: number; error?: string; message?: string; askSienna?: { title: string; detail: string }; startEditor?: { title: string } }
 type Change = { field: string; from: unknown; to: unknown };
 
 async function log(db: Db, by: string, action: string, id: string, title: string, changes: Change[]) {
@@ -230,6 +259,10 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
   const r = recOf(raw);
   if (ideaNeedsApproval({ decision: r.decision, stage: r.stage, hasScript: !!r.script, youtubeUrl: r.youtubeUrl })) return { status: 409, error: 'Approve the idea first.' };
   if (RUN_ACTION.has(key) && r.action) return { status: 409, error: `"${r.action}" is still running for this video. Wait for it to finish (Refresh), then try again.` };
+  if (RUN_ACTION.has(key) && d.engine) {
+    const running = await d.engine.active(id);
+    if (running) return { status: 409, error: `${ENGINE_LABEL[running] ?? running} is still running for this video. Wait for it to finish (Refresh), then try again.` };
+  }
   const job = shortJob(r);
   const clipCount = r.clipIds.length;
   const refuse = (error: string): RunResult => ({ status: 409, error });
@@ -239,7 +272,21 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
     _resetContentCache();
     return { status: 200, message };
   };
-  const field = (action: string, message: string) => writeField({ [XF.action]: action }, [{ field: 'Content Automation Action', from: r.action, to: action }], message);
+  const n8nField = (action: string, message: string) => writeField({ [XF.action]: action }, [{ field: 'Content Automation Action', from: r.action, to: action }], message);
+  // Engine path: the same button queues the engine job (the field stays empty, so n8n's automation never starts too).
+  const ENGINE_JOB: Partial<Record<RunKey, { kind: ContentKind; input?: Record<string, unknown> }>> = {
+    setupFrame: { kind: 'content.frame_sync' }, syncFrame: { kind: 'content.frame_sync' }, editFull: { kind: 'content.opus_submit', input: { pass: 'long' } },
+    shortClips: { kind: 'content.opus_submit', input: { pass: 'short' } }, refreshClips: { kind: 'content.opus_refresh' },
+    thumbnail: { kind: 'content.thumbnail', input: { mode: 'new' } }, youtubeDetails: { kind: 'content.youtube_details' },
+  };
+  const field = async (action: string, message: string): Promise<RunResult> => {
+    const ej = d.engine ? ENGINE_JOB[key] : undefined;
+    if (!d.engine || !ej) return n8nField(action, message);
+    const started = await d.engine.start(ej.kind, id, ej.input);
+    await log(d.db, d.by, `run_${key}`, id, r.title, [{ field: `engine ${ej.kind}`, from: '', to: started }]);
+    _resetContentCache();
+    return { status: 200, message: started === 'queued' ? message : 'That is already running for this video. Refresh in a minute.' };
+  };
   const stillWorking = async (actions: string[]) => (await minutesSince(d.db, id, actions, d.now ?? Date.now())) < STUCK_MINUTES;
   const hook = async (hk: HookKey, payload: Record<string, unknown>) => {
     const res = await callHook(d.cfg, hk, payload, d.fetchImpl);
@@ -265,7 +312,12 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (r.route !== 'OpusClip') return refuse('Choose OpusClip as the editing route first.');
       if (!recordingSynced(r.message)) return refuse('Sync Frame.io first so OpusClip can find the recording.');
       if (longFormSubmitted(r.message)) return refuse('The full edit was already sent to OpusClip.');
-      return field('Submit to OpusClip', 'Sent to OpusClip for the full-video edit (no shorts yet). Refresh in a minute.');
+      return { ...(await field('Submit to OpusClip', 'Sent to OpusClip for the full-video edit (no shorts yet). Sienna\'s editor starts on it in a few minutes.')), startEditor: { title: r.title } };
+    // Sienna's editor finishes the OpusClip edit (2026-12-07: nothing started her after "Edit full video").
+    case 'askEditor':
+      if (r.finalAsset) return refuse('The finished video is already in Frame.io.');
+      if (r.route !== 'OpusClip' || !longFormSubmitted(r.message)) return refuse('Press "Edit full video" first.');
+      return { status: 200, message: 'Sienna\'s editor is starting on it. Her progress shows here.', startEditor: { title: r.title } };
     case 'shortClips':
       if (!r.finalAsset || !r.finalId || job.blocked || job.submitted) return refuse('Short-clips job identity must be verified before this action. No duplicate project was submitted.');
       return field('Submit to OpusClip', 'Creating short clips in OpusClip. Sienna checks each clip before it comes to you.');
@@ -326,6 +378,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       // The thumbnail flow reads the finished video: before the edit it started, then failed in n8n (2026-12-06 bug check).
       if (!r.finalAsset) return refuse('Finish the edit first: the thumbnail is made once the finished video is in Frame.io (Sync Frame.io).');
       if (/generating/i.test(r.thumbStatus) && await stillWorking(['run_thumbnail', 'run_thumbnailRevise'])) return refuse(`A thumbnail is already being made. If nothing shows ${STUCK_MINUTES} minutes after you pressed it, press Generate thumbnail again.`);
+      if (d.engine) return field('', 'Thumbnail generation started. It shows here for review when it is ready.');
       const res = await hook('thumbnail', { recordId: id, action: 'Generate Thumbnail' });
       return res.ok ? { status: 200, message: 'Thumbnail generation started. It shows here for review when it is ready.' } : { status: 502, error: s(res.data?.message) || `Thumbnail request was not accepted (${res.status}).` };
     }
@@ -336,6 +389,17 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       const changes = String(body.changes ?? '').trim();
       if (!changes || changes.length > 2000) return { status: 400, error: 'Describe the thumbnail changes (1–2,000 characters).' };
       const requestId = randomUUID();
+      if (d.engine) {
+        // Engine path (step 2): the claim is written now, the job checks it is still current before it saves.
+        const running = await d.engine.active(id);
+        if (running) return refuse(`${ENGINE_LABEL[running] ?? running} is still running for this video. Wait for it to finish (Refresh), then try again.`);
+        await d.at.update(CONTENT, id, { [XF.thumbnailStatus]: 'Generating', [REVISE.previous]: r.thumbUrl, [REVISE.text]: changes, [REVISE.id]: requestId, [XF.error]: '',
+          [XF.message]: 'Thumbnail revision accepted. Your previous image is preserved while a new version is generated.' });
+        const started = await d.engine.start('content.thumbnail', id, { mode: 'revise', requestId });
+        await log(d.db, d.by, 'run_thumbnailRevise', id, r.title, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Generating' }, { field: 'engine content.thumbnail', from: '', to: started }]);
+        _resetContentCache();
+        return { status: 200, message: 'Request accepted. The new thumbnail shows here for review when it is ready.' };
+      }
       const res = await hook('thumbnailRevise', { recordId: id, action: 'Revise Thumbnail', changes, requestId, expectedThumbnailUrl: r.thumbUrl });
       if (res.status !== 202 || res.data?.accepted !== true || res.data?.requestId !== requestId) return { status: 502, error: s(res.data?.message) || `Thumbnail request was not accepted (${res.status}).` };
       return { status: 200, message: 'Request accepted. The new thumbnail shows here for review when it is ready.' };
@@ -346,6 +410,12 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (!r.thumbUrl) return refuse('There is no thumbnail to approve yet.');
       return writeField({ [XF.thumbnailStatus]: 'Approved' }, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Approved' }], 'Thumbnail approved. Next: the YouTube title and description.');
     case 'youtubeDetails': {
+      if (d.engine) {
+        // Engine path (step 2): typed chapters are saved first so the description keeps them.
+        const ch = typeof body.chapters === 'string' ? String(body.chapters).slice(0, 20_000).trim() : '';
+        if (ch && ch !== r.chapters.trim()) await d.at.update(CONTENT, id, { [AF.youtubeChapters]: ch });
+        return field('', 'Writing the YouTube title and description. vidIQ scores and refines them when YouTube Studio opens.');
+      }
       // No webhook set up on this server = nothing sent: use the template below (it used to stop with a 503).
       const ready = await hookUrl(d.cfg, 'youtube', d.fetchImpl).then(() => true, () => false);
       const res = ready ? await hook('youtube', { recordId: id, action: 'Prepare YouTube Details' }) : { ok: false };
@@ -372,6 +442,31 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       const changes: Change[] = [{ field: 'YouTube URL', from: r.youtubeUrl, to: url }, { field: 'Publishing Status', from: r.publishing, to: 'Published' }];
       if (!r.publishedAt) { fields[XF.youtubePublishedAt] = new Date(d.now ?? Date.now()).toISOString(); changes.push({ field: 'YouTube Published At', from: '', to: fields[XF.youtubePublishedAt] }); }
       return writeField(fields, changes, 'YouTube link saved: the video counts as posted. Next: the short clips.');
+    }
+    // Upload to YouTube from Alex's Mac (2026-12-07): HQ only queues it after Alex reviewed the title, description,
+    // thumbnail and video here. The Mac uploader (agents/mac-youtube-uploader) picks it up at :23 past the hour, 9 AM-9 PM ET.
+    case 'youtubeUpload': {
+      const check = youtubeUploadCheck(r);
+      if (check) return refuse(check);
+      const vis = String(body.visibility ?? '').trim();
+      if (!(YT_VISIBILITY as readonly string[]).includes(vis)) return { status: 400, error: 'Pick Public, Private, Unlisted or Schedule.' };
+      let value = `queued:${vis}`, note = '';
+      if (vis === 'schedule') {
+        const when = String(body.when ?? '').trim();
+        const wall = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(when);
+        const t = wall ? nyWallToUtc(wall[1], wall[2]).getTime() : Date.parse(when);
+        const now = d.now ?? Date.now();
+        if (!Number.isFinite(t) || t < now + 3 * 3_600_000) return { status: 400, error: 'Pick a publish time at least 3 hours from now (the Mac uploads at :23 past the hour, 9 AM-9 PM).' };
+        if (t > now + 180 * 86_400_000) return { status: 400, error: 'Pick a publish time within the next 180 days.' };
+        value = `queued:schedule:${new Date(t).toISOString()}`;
+        note = ` It goes live ${new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })} ET.`;
+      }
+      return writeField({ [XF.youtubeUpload]: value }, [{ field: 'YouTube Upload (Mac)', from: r.youtubeUpload, to: value }],
+        `Queued: your Mac uploads it at the next :23 past the hour (9 AM-9 PM ET) and saves the YouTube link here.${note}`);
+    }
+    case 'youtubeUploadCancel': {
+      if (!/^queued:/i.test(r.youtubeUpload)) return refuse(/^uploading/i.test(r.youtubeUpload) ? 'It is uploading now and cannot be stopped from HQ.' : 'Nothing is queued.');
+      return writeField({ [XF.youtubeUpload]: '' }, [{ field: 'YouTube Upload (Mac)', from: r.youtubeUpload, to: '' }], 'Upload cancelled. Nothing was sent to YouTube.');
     }
   }
   return { status: 400, error: 'unknown action' };
@@ -428,7 +523,7 @@ export async function contentItemDetail(at: Pick<HqAirtable, 'get' | 'list'>, db
     status: 200,
     item: {
       id, title: r.title, running: r.action,
-      youtube: { title: r.ytTitle, description: r.ytDescription, chapters: r.chapters, url: /^https:\/\//.test(r.youtubeUrl) ? r.youtubeUrl : '' },
+      youtube: { title: r.ytTitle, description: r.ytDescription, chapters: r.chapters, url: /^https:\/\//.test(r.youtubeUrl) ? r.youtubeUrl : '', upload: r.youtubeUpload, video: /^https:\/\//.test(r.finalAsset) ? r.finalAsset : '' },
       thumbnail: { url: /^https:\/\//.test(r.thumbUrl) ? r.thumbUrl : '', status: r.thumbStatus },
       brief: { channels: r.channels.filter((c) => (DISTRIBUTION_CHANNELS as readonly string[]).includes(c)), count: r.requestedClipCount ?? 3, minScore: r.minimumClipScore ?? 85, options: [...DISTRIBUTION_CHANNELS], clips: r.clipIds.length },
       distribution: { status: r.distributionStatus, platforms, posted, totals: totalsOf(stats) },

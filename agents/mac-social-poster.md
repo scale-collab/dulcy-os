@@ -4,12 +4,12 @@ Why (Alex 2026-12-06): Typefully is not paid for; "lets do it the manual way thr
 
 How it fits:
 1. Alex presses **Approve & post everywhere** on a video in HQ. The engine gives each X / LinkedIn post a day: the next free Mon/Wed/Fri, at a random time between 10 AM and 4 PM New York time (Alex: "random. not on an exact time"). It sets Publishing Status = Scheduled, Scheduled At = that time, External Post ID = `mac:queued`.
-2. On Alex's Mac, launchd job `io.dulcy.sienna.social-poster` runs `~/Documents/dulcy-agents/social-poster/run.sh` every day at 10:07, 11:07 … 17:07 (Mac time), so a due post goes out within the hour. Installed and loaded 2026-12-06; first hand run answered `Nothing due`. Each run takes 1-2 minutes; nothing runs between checks. It runs `claude -p --chrome` with the prompt below. Allowed tools: Chrome, ToolSearch, and Airtable list + update only.
+2. On Alex's Mac, launchd job `io.dulcy.sienna.social-poster` runs `~/dulcy-agents/social-poster/run.sh` every day at 10:07, 11:07 … 17:07 (Mac time), so a due post goes out within the hour. Installed and loaded 2026-12-06. **Fix 2026-12-07:** launchd could not read `~/Documents` (macOS privacy), so the scheduled runs never started (exit 127, "can't open input file"); the folder moved to `~/dulcy-agents` (a link stays at `~/Documents/dulcy-agents`) and a launchd test run now exits 0. Each run takes 1-2 minutes; nothing runs between checks. It runs `claude -p --chrome` with the prompt below. Allowed tools: Chrome, ToolSearch, and Airtable list + update only.
 3. It posts what is due, word for word, saves the link, and HQ marks the video complete once every post is scheduled or posted.
 
 Only rows with External Post ID `mac:queued` are ever posted, so the old November rows still marked "Scheduled" are never touched. Nothing is posted that Alex did not approve in HQ. Time limit: 20 minutes a run. Needs: the Mac on (a missed run happens on wake), Chrome logged in to X and LinkedIn.
 
-Logs: `~/Documents/dulcy-agents/social-poster/logs/` (`latest.log`). A Mac notification shows what was posted, failed or blocked (nothing when nothing was due).
+Logs: `~/dulcy-agents/social-poster/logs/` (`latest.log`). A Mac notification shows what was posted, failed or blocked (nothing when nothing was due).
 
 Turn it off: `launchctl unload ~/Library/LaunchAgents/io.dulcy.sienna.social-poster.plist`
 

@@ -27,6 +27,8 @@ import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.j
 // Email drafts from chat (only Alex's tap sends) and Alex's Gmail connection (2026-11-30).
 import { cancelDraft, sendDraft, sendView } from './chatSend.js';
 import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
+import { frameioConnectFinish, frameioConnectStart, frameioDisconnect, frameioStatus } from '../providers/frameio.js';
+import { contentEngineOn, contentJobActive, startContentJob, type ContentJob } from './contentJobs.js';
 import { listTasks, markDone, notYet, nyDate, quickAdd, validNewTask } from './tasks.js';
 import { actOnMyTask, agentAlerts, myTasks, openTaskRows, TASKS_URL } from './myTasks.js';
 import { inboxEmailsPer, inboxStats, parseClient, parsePeriod, type EmailsPer, type InboxStats } from './inboxStats.js';
@@ -87,6 +89,7 @@ import { contentSummary, contentView, decideIdea } from './content.js';
 import { readPerformance } from '../agents/sourceFeeds.js';
 import { decideDraft, isRunKey, postEverywhere, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { decideStory, makeStories, storiesOf, type StoryVerdict } from './contentStories.js';
+import { startEditor, onEditDone } from './contentEditor.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
 import { allDeals, dealDetail, nyDay, salesView, _resetSalesCache as _resetSalesCacheR9 } from './sales.js';
@@ -264,7 +267,7 @@ export function isMoneyRoute(p: string): boolean {
     || p === '/hq/api/sales' || p.startsWith('/hq/api/sales/')
     || p === '/hq/api/deliverability/costs' || p === '/hq/api/deliverability/buy';
 }
-const PUBLIC = new Set(['/hq/api/auth/signup', '/hq/api/auth/login', '/hq/api/auth/config', '/hq/api/auth/google/start', '/hq/api/auth/google/callback', '/hq/api/auth/logout', '/hq/api/auth/forgot', '/hq/api/auth/set-password', '/hq/api/auth/verify', '/hq/api/auth/verify-resend', '/hq/api/auth/reset', '/hq/api/auth/gmail/callback']);
+const PUBLIC = new Set(['/hq/api/auth/signup', '/hq/api/auth/login', '/hq/api/auth/config', '/hq/api/auth/google/start', '/hq/api/auth/google/callback', '/hq/api/auth/logout', '/hq/api/auth/forgot', '/hq/api/auth/set-password', '/hq/api/auth/verify', '/hq/api/auth/verify-resend', '/hq/api/auth/reset', '/hq/api/auth/gmail/callback', '/hq/api/auth/frameio/callback']);
 
 /**
  * Host routing (2026-11-26). On PORTAL_HOST (portal.dulcy.io) only the portal shell (portal.html and
@@ -321,6 +324,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   const at: HqAirtable | undefined = deps.at ?? (cfg.airtableApiKey ? createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }) : undefined);
   const webDir = deps.webDir ?? cfg.hqWebDir;
   const needAt = () => { if (!at) throw Object.assign(new Error('The database is not connected on this server (no API key)'), { status: 503 }); return at; };
+  // Sienna finished a full-video edit: the thumbnail and YouTube details start by themselves (contentEditor.ts).
+  if (at) onEditDone((vid, key) => runContentAction({ at, db, cfg, fetchImpl: deps.fetchImpl, by: 'Sienna (after the edit)' }, vid, key));
   const home = (req: http.IncomingMessage) => (hostOf(req) === cfg.hqHost ? '/' : '/hq/');
   // Batch 4a: read-only Close / Xero / calendar readers for Sales (tests pass fakes).
   const sales: SalesDeps = deps.sales ?? salesDeps(db, cfg, deps.fetchImpl);
@@ -548,6 +553,14 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const g = await gmailConnectFinish(db, cfg, url.searchParams, req.headers.cookie);
         if (!g.ok) console.log(JSON.stringify({ level: 'warn', message: 'gmail connect failed', reason: g.message }));
         redirect(res, `${home(req)}#/notifications?gmail=1&${g.ok ? 'notice' : 'error'}=${encodeURIComponent(g.message)}`, { 'set-cookie': cookie(OAUTH_COOKIE, '', 0, 'Lax') });
+        return true;
+      }
+
+      // Connect Frame.io: Adobe's redirect back (same shape as Gmail's: the signed state cookie names the owner).
+      if (p === '/hq/api/auth/frameio/callback' && req.method === 'GET' && !onPortalHost) {
+        const g = await frameioConnectFinish(db, cfg, url.searchParams, req.headers.cookie);
+        if (!g.ok) console.log(JSON.stringify({ level: 'warn', message: 'frameio connect failed', reason: g.message }));
+        redirect(res, `${home(req)}#/notifications?frameio=1&${g.ok ? 'notice' : 'error'}=${encodeURIComponent(g.message)}`, { 'set-cookie': cookie(OAUTH_COOKIE, '', 0, 'Lax') });
         return true;
       }
 
@@ -1247,7 +1260,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           // An approval writes no script (Alex 2026-12-04): Generate script / Skip script on the video do.
           return true;
         }
-        const runDeps = () => ({ at: needAt(), db, cfg, fetchImpl: deps.fetchImpl, by: user.name, startScript: (vid: string, regenerate?: boolean) => scriptJob(db, cfg, vid, regenerate) });
+        const runDeps = () => ({ at: needAt(), db, cfg, fetchImpl: deps.fetchImpl, by: user.name, startScript: (vid: string, regenerate?: boolean) => scriptJob(db, cfg, vid, regenerate),
+          // Content Center in the engine (2026-12-07): CONTENT_ENGINE=on → Frame.io / OpusClip buttons queue engine jobs.
+          engine: contentEngineOn(cfg) ? { start: (kind: ContentJob, vid: string, input?: Record<string, unknown>) => startContentJob(db, kind, vid, input ?? {}, `HQ ${user.name}`), active: (vid: string) => contentJobActive(db, vid) } : undefined });
         const im = p.match(/^\/hq\/api\/content\/items\/(rec[A-Za-z0-9]{14})(?:\/(run|posted|post-all|video-review|gamma|resource))?$/);
         if (im && !im[2] && req.method === 'GET') {
           // Parity (contentItemFull: the Content Center panel's extras) + the final review (clips + full video) and the Gamma box (2026-11-28).
@@ -1257,7 +1272,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           return true;
         }
         // Sienna's list for a "Request changes" note (the Fix it path: a task only, nothing sent).
-        const askSienna = async (x?: { title: string; detail: string }, id = '') => { if (x) await fixIt(db, user, { agent: 'Sienna', title: x.title, detail: x.detail, link: id ? `content/items/${id}` : '' }, { cfg, how: 'changes' }); };
+        const askSienna = async (x?: { title: string; detail: string }, id = '', how: 'changes' | 'fixit' = 'changes') => { if (x) await fixIt(db, user, { agent: 'Sienna', title: x.title, detail: x.detail, link: id ? `content/items/${id}` : '' }, { cfg, how }); };
         if (im && im[2] === 'resource' && req.method === 'GET') { const r = await contentResource(needAt(), im[1]); json(res, r.status, r.error ? { error: r.error } : r.doc); return true; }
         if (im && im[2] === 'gamma' && req.method === 'POST') {
           const r = await saveGammaLink(runDeps(), im[1], (await readJson(req, 2_000)).url);
@@ -1285,6 +1300,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           const b = await readJson(req, 5_000);
           if (!isRunKey(b.action)) { json(res, 400, { error: 'unknown action' }); return true; }
           const r = await runContentAction(runDeps(), im[1], b.action, b);
+          if (!r.error) await askSienna(r.askSienna, im[1], 'fixit');
+          if (!r.error && r.startEditor) await startEditor(db, cfg, { id: im[1], title: r.startEditor.title }, user.name);
           json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message });
           return true;
         }
@@ -1648,6 +1665,18 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         if (m[2] === 'send' && req.method === 'POST') { const b = await readJson(req, 40_000); const r = await sendDraft(db, cfg, id, user.name, { subject: b.subject, body: b.body, from: b.from }); json(res, r.status, r.error ? { error: r.error } : r.view); return true; }
         if (m[2] === 'cancel' && req.method === 'POST') { const ok = await cancelDraft(db, id, user.name); json(res, ok ? 200 : 409, ok ? await sendView(db, id, cfg) : { error: 'not a draft any more' }); return true; }
         json(res, 405, { error: 'method not allowed' }); return true;
+      }
+      // Frame.io (owner, 2026-12-07): status, connect (to Adobe's sign-in), disconnect. The Content Center's Frame.io jobs use it.
+      if (p.startsWith('/hq/api/frameio/')) {
+        if (!owner) { json(res, 403, { error: 'Frame.io is connected by the owner.' }); return true; }
+        if (p === '/hq/api/frameio/status' && req.method === 'GET') { json(res, 200, { ...(await frameioStatus(db, cfg)), engine: contentEngineOn(cfg), opusclip: !!cfg.opusclipApiKey }); return true; }
+        if (p === '/hq/api/frameio/connect' && req.method === 'GET') {
+          try { const g = frameioConnectStart(cfg, user.id); redirect(res, g.location, { 'set-cookie': g.setCookie }); }
+          catch (e) { json(res, (e as any).status ?? 400, { error: (e as Error).message }); }
+          return true;
+        }
+        if (p === '/hq/api/frameio/disconnect' && req.method === 'POST') { await frameioDisconnect(db); json(res, 200, await frameioStatus(db, cfg)); return true; }
+        json(res, 404, { error: 'not found' }); return true;
       }
       // Alex's Gmail (owner): status, connect (to Google's consent screen), disconnect.
       if (p.startsWith('/hq/api/gmail/')) {

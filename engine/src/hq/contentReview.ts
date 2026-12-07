@@ -255,6 +255,13 @@ const pointOf = (t: string): ResourcePoint => {
   const m = /^([^:]{2,48}):\s+(.+)$/.exec(t);
   return m && !/https?$/i.test(m[1]) ? { title: m[1].trim(), body: m[2].trim() } : { title: '', body: t };
 };
+/** The closing text of Alex's Gamma video decks, verbatim (one paragraph per entry). */
+export const DULCY_CTA = [
+  'If you are a B2B Service based business and want qualified sales calls booked on your calendar: Let\'s set up a free outbound strategy audit.',
+  'We’re the only agency with a unified platform across cold email, LinkedIn, calling, and SMS, giving you the highest possible opportunity to convert a prospect.',
+  'We’ll review your business, discuss acquisition strategies, and share the exact outreach ideas we’d use for you.',
+  'Worst case, you walk away with invaluable advice; best case, we fill your calendar with a series of new sales opportunities.',
+];
 /** A short topic for the top bar: the title up to a colon or dash, at most ~44 characters on a word boundary. Pure. */
 export function shortTopic(title: string): string {
   let t = title.split(/:\s|\s[–—-]\s/)[0].replace(/[“”"]/g, '').trim();
@@ -293,7 +300,8 @@ export function resourceDoc(v: { id: string; title: string; channel: string; you
   });
   const topic = shortTopic(v.title);
   const videoUrl = /^https:\/\//.test(v.youtubeUrl) ? v.youtubeUrl : '';
-  const cta = { label: 'Want it done for you?', text: 'Dulcy runs done-for-you cold email for B2B service businesses.', url: 'https://dulcy.io', video: v.title, videoUrl };
+  // Alex's own closing slide from his Gamma video decks (e.g. "Spintax in Cold Email"), word for word.
+  const cta = { label: 'Want your outbound done for you so you get more sales calls?', text: DULCY_CTA.join('\n\n'), url: 'https://dulcy.io', video: v.title, videoUrl };
   const doc: ResourceDoc = {
     id: v.id, title: v.title, topic, channel: v.channel,
     cover: { headline: first.headline || v.title, subtitle: first.rest.join(' '), pill: sections.length ? `${sections.length}-part guide` : 'Free resource', footnote: `A companion to the video "${v.title}" on YouTube (${v.channel || 'Alex Woung'}).` },
@@ -302,7 +310,7 @@ export function resourceDoc(v: { id: string; title: string; channel: string; you
   doc.text = [
     doc.cover.headline, doc.cover.subtitle, '',
     ...sections.flatMap((x) => [`${x.n}. ${x.headline}`, ...x.points.map((p) => `- ${p.title ? `${p.title}: ` : ''}${p.body}`), '']),
-    `${cta.label} ${cta.text} ${cta.url}`, videoUrl ? `Watch the video: ${videoUrl}` : '',
+    cta.label, cta.text, cta.url, videoUrl ? `Watch the video: ${videoUrl}` : '',
   ].filter((x, i, a) => !(x === '' && a[i - 1] === '')).join('\n').trim();
   return doc;
 }

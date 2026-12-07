@@ -248,6 +248,20 @@ export interface Config {
   n8nApiKey: string;
   n8nBaseUrl: string;
   /**
+   * Content Center in the engine (Alex 2026-12-07: "move this in the engine now same for the whole content center").
+   * CONTENT_ENGINE=on: HQ's Sync Frame.io / Edit full video / Create short clips / Check clip status run as engine jobs
+   * (hq/contentJobs.ts) instead of the n8n workflows. Off (default) = the n8n path, unchanged.
+   */
+  contentEngine: boolean;
+  /** OpusClip API key (OPUSCLIP_API_KEY) and address (OPUSCLIP_API_URL, default https://api.opus.pro). */
+  opusclipApiKey?: string;
+  opusclipApiUrl: string;
+  /** Frame.io V4 through Adobe IMS (FRAMEIO_CLIENT_ID / FRAMEIO_CLIENT_SECRET: an "OAuth Web App" credential in the Adobe Developer Console). */
+  frameioClientId?: string;
+  frameioClientSecret?: string;
+  frameioImsUrl: string;
+  frameioApiUrl: string;
+  /**
    * Agents start instantly (Alex 2026-11-28): each agent's Claude Code routine API trigger, from
    * <AGENT>_FIRE_URL + <AGENT>_FIRE_TOKEN (e.g. RILEY_FIRE_URL / RILEY_FIRE_TOKEN). Keyed by the agent
    * name ('Riley'). An agent without both runs only when started by hand. The token is never logged.
@@ -754,6 +768,13 @@ export function loadConfig(env = process.env): Config {
     todayRefreshMin: num('TODAY_REFRESH_MIN', 3, env),
     n8nApiKey: env.N8N_API_KEY || '',
     n8nBaseUrl: env.N8N_BASE_URL || 'http://localhost:5678',
+    contentEngine: (env.CONTENT_ENGINE || 'off').trim().toLowerCase() === 'on',
+    opusclipApiKey: (env.OPUSCLIP_API_KEY || '').trim() || undefined,
+    opusclipApiUrl: (env.OPUSCLIP_API_URL || 'https://api.opus.pro').trim().replace(/\/+$/, ''),
+    frameioClientId: (env.FRAMEIO_CLIENT_ID || '').trim() || undefined,
+    frameioClientSecret: (env.FRAMEIO_CLIENT_SECRET || '').trim() || undefined,
+    frameioImsUrl: (env.FRAMEIO_IMS_URL || 'https://ims-na1.adobelogin.com').trim().replace(/\/+$/, ''),
+    frameioApiUrl: (env.FRAMEIO_API_URL || 'https://api.frame.io/v4').trim().replace(/\/+$/, ''),
     agentFire: fireTargets(env),
     contentHooks: Object.fromEntries(['SCRIPT', 'THUMBNAIL', 'THUMBNAIL_REVISE', 'YOUTUBE', 'DISTRIBUTION', 'SCHEDULE', 'NEWSLETTER', 'FRAMER', 'CLIP_REVIEW', 'STORY']
       .map((k) => [k, (env[`CONTENT_HOOK_${k}`] || '').trim()]).filter(([, v]) => /^https:\/\/[^\s]+$/.test(v))),
@@ -818,7 +839,9 @@ export function loadConfig(env = process.env): Config {
     googleImpersonateUser: env.GOOGLE_IMPERSONATE_USER || undefined,
     googleSheetsBaseUrl: env.GOOGLE_SHEETS_BASE_URL || 'https://sheets.googleapis.com',
     googleScope: env.GOOGLE_SCOPE || 'https://www.googleapis.com/auth/spreadsheets',
-    liveStages: (env.LIVE_STAGES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    // CONTENT_ENGINE=on is the one switch for the Content Center jobs (2026-12-07): Alex's press is the approval, so they run live.
+    liveStages: [...(env.LIVE_STAGES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+      ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details'] : [])],
     emailBisonKeys: Object.fromEntries(Object.entries(env)
       .filter(([k, v]) => k.startsWith('EMAILBISON_KEY_') && v)
       .map(([k, v]) => [k.slice('EMAILBISON_KEY_'.length).toLowerCase(), String(v)])),

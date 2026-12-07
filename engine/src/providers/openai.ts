@@ -30,6 +30,22 @@ export function createOpenAIClient(o: OpenAIOptions) {
       if (!res.ok) throw new PermanentError(`OpenAI refused the request: HTTP ${res.status} ${body.replace(/\s+/g, ' ').slice(0, 300)}`);
       try { return String(JSON.parse(body)?.choices?.[0]?.message?.content ?? ''); } catch { throw new RetryableError('OpenAI: answer was not JSON'); }
     },
+    /**
+     * One Responses API call (the Content Center's thumbnail and YouTube details, moved from n8n 2026-12-07): the body as
+     * given (model, input, tools…); the whole answer back. Long timeout: an image generation takes minutes.
+     */
+    async responses(body: Record<string, unknown>, timeoutMs = 600_000): Promise<any> {
+      if (!o.apiKey) throw new PermanentError('no OpenAI API key on the server (OPENAI_API_KEY)');
+      let res: Response;
+      try {
+        res = await f(`${base}/v1/responses`, { method: 'POST', headers: { authorization: `Bearer ${o.apiKey}`, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+      } catch { throw new RetryableError('OpenAI: network error or timeout'); }
+      const text = await res.text();
+      if (res.status === 429 || res.status >= 500) throw new RetryableError(`OpenAI: HTTP ${res.status}`);
+      if (res.status === 401 || res.status === 403) throw new PermanentError(`OpenAI refused the key (HTTP ${res.status})`);
+      if (!res.ok) throw new PermanentError(`OpenAI refused the request: HTTP ${res.status} ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
+      try { return JSON.parse(text); } catch { throw new RetryableError('OpenAI: answer was not JSON'); }
+    },
     /** One chat call that must answer with a JSON object. */
     async json(system: string, user: string): Promise<Record<string, unknown>> {
       if (!o.apiKey) throw new PermanentError('no OpenAI API key on the server (OPENAI_API_KEY)');

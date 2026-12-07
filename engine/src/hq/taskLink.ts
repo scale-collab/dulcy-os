@@ -12,6 +12,7 @@
 //   • only status, steps (0 ≤ step ≤ total ≤ 50) and the one-line note (≤ 300) can change: never the
 //     title, agent, client or link; at most 30 updates per task per hour;
 //   • answers {ok, status}; logs no link, no signature; the open HQ pages move at once (SSE).
+import { afterEdit } from './contentEditor.js';
 import type http from 'node:http';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Db } from '../db/pool.js';
@@ -98,6 +99,9 @@ export async function applyTaskLink(db: Db, id: number, agent: string, body: unk
   });
   if ('error' in r) return { status: 400, body: { ok: false, error: r.error } };
   await db.query(`INSERT INTO hq_agent_task_link_updates (task_id, at) VALUES ($1, $2)`, [id, now]);
+  // Sienna finished a full-video edit (2026-12-07): the thumbnail and the YouTube details start by themselves.
+  const vid = /^edit:(rec[A-Za-z0-9]{14})$/.exec(String(t.source_key))?.[1];
+  if (vid && u.status === 'done' && t.status !== 'done') await afterEdit(vid);
   return { status: 200, body: { ok: true, status: r.status } };
 }
 

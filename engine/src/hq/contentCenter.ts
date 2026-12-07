@@ -15,6 +15,7 @@
 // The clip review buttons themselves are contentReview.ts (Final review); the shortlist here is read only.
 // Owner only; same-origin
 // writes (server.ts). Every write is logged in hq_content_log. Nothing here posts, schedules or calls n8n.
+import { editorView } from './contentEditor.js';
 import type { Db } from '../db/pool.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
@@ -348,6 +349,7 @@ export async function contentItemFull(at: Pick<HqAirtable, 'get' | 'list'> & Par
       brief: { ...item.brief, minScore: set.minimumClipScore },
       settings: { clipsPerWeek: set.clipsPerWeek, minimumClipScore: set.minimumClipScore },
       completion: { complete: completion.complete, detail: completion.complete ? `${completedNow ? 'Marked complete just now. ' : ''}${completionDetail(completion)}` : completion.reason },
+      editor: await editorView(db, id),
       clips, opusUrl: project && /^[A-Za-z0-9_-]+$/.test(project) ? `https://clip.opus.pro/clip/${encodeURIComponent(project)}` : '',
       distribution: {
         ...item.distribution,

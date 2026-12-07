@@ -1,0 +1,66 @@
+// Sienna edits the full video by herself, with a progress bar, then the rest starts (Alex 2026-12-07: "while she
+// edits the video, I shouldn't really need to click a button to sync frame.io ... a progress bar ... a rough
+// estimate ... when it hits 100% and then it syncs back, and then it could probably do all the rest, start the
+// thumbnail, title, description").
+//
+//   startEditor   "Edit full video" (or "Ask Sienna to edit it now"): a task on Sienna's list, key edit:<rec>, and
+//                 her editor routine starts (agents/sienna-editor.md step 0). She posts her steps and an estimate
+//                 through the task link, presses Sync Frame.io herself and marks the task done.
+//   editorView    that task with its bar and estimate, for the video page.
+//   afterEdit     when she marks it done and the finished video is in Frame.io: Generate thumbnail and the YouTube
+//                 title / description start by themselves (both were buttons). Nothing is posted or uploaded.
+import type { Db } from '../db/pool.js';
+import { toTaskRow, upsertAgentTask, withProgress, type AgentTask } from './agentTasks.js';
+import { etaStats } from './taskProgress.js';
+import { fireAgentSoon, type FireCfg } from '../agents/fire.js';
+
+export const editorKey = (videoId: string) => `edit:${videoId}`;
+export const EDITOR_DETAIL = [
+  'Alex pressed "Edit full video" in HQ: the recording is in OpusClip for the long-form edit (agents/sienna-editor.md step 0).',
+  'Edit it to the editing brief, export it, check it, upload it to the record\'s Frame.io Final folder, then press Sync Frame.io (Content Automation Action) and wait until the record shows the Final asset.',
+  'HQ shows Alex a progress bar from your task link: post your steps as you go (for example 1 Cut, 2 Captions and graphics, 3 Export, 4 Check, 5 Upload to Final and sync) and your estimate ("eta_minutes").',
+  'Mark the task done only once the finished video is in Frame.io: HQ then starts the thumbnail and the YouTube title and description by itself.',
+  'If the record has no Opus Project ID yet, the engine (or n8n) is still making the project: wait 2-3 minutes and read the record again. Never post, publish or upload to YouTube.',
+].join('\n');
+
+/** Put the full edit on Sienna's list and start her editor. A task already being worked keeps its status. */
+export async function startEditor(db: Db, cfg: FireCfg, v: { id: string; title: string }, by: string): Promise<number | null> {
+  const key = editorKey(v.id);
+  const old = (await db.query(`SELECT status FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0];
+  const r = await upsertAgentTask(db, {
+    agent: 'Sienna', key, title: `Finish the full-video edit: ${v.title}`.slice(0, 200), details: EDITOR_DETAIL, priority: 'high', link: `content/items/${v.id}`,
+    ...(!old || old.status === 'done' ? { status: 'open' as const, note: `Asked in HQ by ${by}: Edit full video` } : {}),
+  });
+  if ('error' in r) return null;
+  fireAgentSoon(db, cfg, 'Sienna', `${by} pressed Edit full video: Finish the full-video edit: ${v.title} (HQ task #${r.id})`,
+    `${EDITOR_DETAIL}\nHQ link: content/items/${v.id}\nDo this now and say in your report what you did and what is left (HQ task #${r.id}).`, `editor:${v.id}`);
+  return r.id;
+}
+
+/** Sienna's edit task for this video with its bar and estimate, or null when there is none. */
+export async function editorView(db: Db, videoId: string, now = new Date()): Promise<AgentTask | null> {
+  const x = (await db.query(`SELECT *, to_char(due_date,'YYYY-MM-DD') AS due FROM hq_agent_tasks WHERE source_key=$1`, [editorKey(videoId)])).rows[0];
+  if (!x) return null;
+  return withProgress(toTaskRow(x), await etaStats(db, now), now);
+}
+
+/** The steps that start once the finished video is in (each one of the video's own HQ buttons). */
+export type AfterEditRun = (videoId: string, key: 'thumbnail' | 'youtubeDetails') => Promise<{ status: number; error?: string; message?: string }>;
+const afterEditHandlers: AfterEditRun[] = [];
+/** HQ registers how to press the video's buttons (it holds Airtable and the n8n hooks). */
+export function onEditDone(run: AfterEditRun): void { afterEditHandlers.length = 0; afterEditHandlers.push(run); }
+
+/** Sienna marked edit:<rec> done: start the thumbnail and the YouTube details. Errors are logged, never thrown. */
+export async function afterEdit(videoId: string): Promise<string[]> {
+  const run = afterEditHandlers[0];
+  if (!run) return ['no HQ on this server'];
+  const out: string[] = [];
+  for (const key of ['thumbnail', 'youtubeDetails'] as const) {
+    try {
+      const r = await run(videoId, key);
+      out.push(`${key}: ${r.error ?? r.message ?? r.status}`);
+    } catch (e) { out.push(`${key}: ${String((e as Error).message ?? e).slice(0, 200)}`); }
+  }
+  console.log(JSON.stringify({ level: 'info', message: 'content after edit', videoId, results: out }));
+  return out;
+}

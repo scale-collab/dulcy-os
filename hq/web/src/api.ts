@@ -738,8 +738,8 @@ export interface ContentItemFacts {
 export type ContentStepWhere = 'hq' | 'sienna' | 'byHand' | 'notAutomated';
 /** Round 5: the Content Center's buttons, as HQ buttons (engine contentActions.ts RUN_KEYS). */
 export type ContentRunKey = 'setupFrame' | 'syncFrame' | 'routeOpus' | 'routeDavinci' | 'editFull' | 'script' | 'skipScript' | 'unskipScript' | 'thumbnail' | 'thumbnailRevise' | 'thumbnailApprove'
-  | 'youtubeDetails' | 'youtubeUrl' | 'shortClips' | 'refreshClips' | 'posts' | 'postsBrief' | 'postsRetry';
-export interface ContentStepButton { kind: 'decide' | 'askSienna' | 'openScript' | 'copyGamma' | 'resource' | 'link' | 'run' | 'distribution'; label: string; url?: string; task?: string; run?: ContentRunKey; input?: 'url' | 'changes' | 'brief' }
+  | 'youtubeDetails' | 'youtubeUrl' | 'youtubeUpload' | 'youtubeUploadCancel' | 'shortClips' | 'refreshClips' | 'posts' | 'postsBrief' | 'postsRetry' | 'askEditor';
+export interface ContentStepButton { kind: 'decide' | 'askSienna' | 'openScript' | 'copyGamma' | 'resource' | 'link' | 'run' | 'distribution'; label: string; url?: string; task?: string; run?: ContentRunKey; input?: 'url' | 'changes' | 'brief' | 'upload' }
 export interface ContentStep { key: string; title: string; state: 'done' | 'now' | 'later'; where: ContentStepWhere; text: string; optional?: boolean; buttons: ContentStepButton[] }
 export interface ContentPrep { script: string; titles: string[]; hooks: string[]; thumbnail: string; gamma: string; gammaUrl: string; youtube: string; checks: string[] }
 export interface ContentItem extends ContentPipelineRow {
@@ -766,8 +766,11 @@ export interface ContentChannelSettings { channel: string; found: boolean; fixed
 export interface ContentSettingsView { channels: ContentChannelSettings[] }
 export interface ContentPlatform { platform: string; drafts: ContentDraft[]; manual: ContentPostStats | null; chosen: boolean }
 export interface ContentItemDetail {
+  /** Sienna's full-video edit task (2026-12-07): its bar and estimate; null when she has none. */
+  editor?: AgentTask | null;
   id: string; title: string; running: string;
-  youtube: { title: string; description: string; chapters: string; url: string };
+  /** upload: YouTube Upload (Mac) state; video: the finished video's Frame.io link. */
+  youtube: { title: string; description: string; chapters: string; url: string; upload?: string; video?: string };
   thumbnail: { url: string; status: string; previousUrl?: string };
   brief: { channels: string[]; count: number; minScore: number; options: string[]; clips: number };
   /** Parity 2026-11-28 (contentCenter.ts contentItemFull). */
