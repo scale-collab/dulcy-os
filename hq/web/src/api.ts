@@ -766,6 +766,8 @@ export interface ContentChannelSettings { channel: string; found: boolean; fixed
 export interface ContentSettingsView { channels: ContentChannelSettings[] }
 export interface ContentPlatform { platform: string; drafts: ContentDraft[]; manual: ContentPostStats | null; chosen: boolean }
 export interface ContentItemDetail {
+  /** Sienna's full-video edit task (2026-12-07): its bar and estimate; null when she has none. */
+  editor?: AgentTask | null;
   id: string; title: string; running: string;
   youtube: { title: string; description: string; chapters: string; url: string };
   thumbnail: { url: string; status: string; previousUrl?: string };

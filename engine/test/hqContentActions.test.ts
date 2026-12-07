@@ -13,6 +13,8 @@ import type { AddressInfo } from 'node:net';
 import { createPool, migrate, type Db } from '../src/db/pool.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createServer } from '../src/http.js';
+import { applyTaskLink } from '../src/hq/taskLink.js';
+import { editorView } from '../src/hq/contentEditor.js';
 import { upsertUser } from '../src/hq/auth.js';
 import { CF, CONTENT } from '../src/agents/sienna.js';
 import { XF, _resetContentCache, videoOf, videoSteps } from '../src/hq/content.js';
@@ -303,6 +305,19 @@ test('content r5 API: the Content Center\'s guards — one automation at a time,
   assert.equal(task.length, 1);
   assert.deepEqual([task[0].agent, task[0].status], ['Sienna', 'open']);
   assert.equal((await runIt(alex, rec('NEW'), 'askEditor')).status, 409, 'not sent to OpusClip yet');
+  // Progress bar + the rest by itself (Alex 2026-12-07): Sienna's edit task is edit:<rec>, with a 45-minute first estimate;
+  // when she marks it done (task link) the thumbnail and the YouTube details start by themselves.
+  const ed = await editorView(db, rec('SYNCED'));
+  assert.ok(ed && ed.key === `edit:${rec('SYNCED')}` && ed.agent === 'Sienna' && ed.link === `content/items/${rec('SYNCED')}`);
+  await db.query(`INSERT INTO hq_agent_tasks (agent, source_key, title, status) VALUES ('Sienna', $1, 'Finish the full-video edit: F', 'in_progress')`, [`edit:${rec('FINAL')}`]);
+  const tid = Number((await db.query(`SELECT id FROM hq_agent_tasks WHERE source_key=$1`, [`edit:${rec('FINAL')}`])).rows[0].id);
+  fetches = [];
+  assert.equal((await applyTaskLink(db, tid, 'Sienna', { status: 'done' })).status, 200);
+  assert.ok(fetches.some((f) => f.url === HOOK('THUMBNAIL') && f.body.recordId === rec('FINAL')), `thumbnail started: ${JSON.stringify(fetches.map((f) => f.url))}`);
+  assert.ok(fetches.some((f) => f.url === HOOK('YOUTUBE') && f.body.recordId === rec('FINAL')), 'YouTube details started');
+  fetches = [];
+  assert.equal((await applyTaskLink(db, tid, 'Sienna', { status: 'done' })).status, 200);
+  assert.deepEqual(fetches, [], 'only once');
   // A server without the webhook set up (and no n8n key): 503, nothing sent.
   const bare = createServer(db, { ...cfg(), contentHooks: {} }, { at: at as any, webDir, fetchImpl: fakeFetch });
   await new Promise<void>((r) => bare.listen(0, '127.0.0.1', () => r()));

@@ -239,6 +239,7 @@ export interface TaskProgress { progress: ProgressView; eta: EtaView }
 export interface TaskFlags { overdue: boolean; stalled: boolean; daysLate: number; daysQuiet: number }
 export type AgentTask = AgentTaskRow & TaskFlags & TaskProgress;
 
+export const toTaskRow = (x: any): AgentTaskRow => toRow(x);
 const toRow = (x: any): AgentTaskRow => ({
   id: Number(x.id), key: String(x.source_key ?? ''), agent: String(x.agent), title: String(x.title), due: x.due ?? null, status: x.status,
   client: String(x.client ?? ''), note: String(x.progress_note || ''), notes: String(x.notes ?? ''), link: x.link ?? null, priority: (x.priority ?? 'normal') as TaskPriority,

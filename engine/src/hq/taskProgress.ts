@@ -32,6 +32,8 @@ export const DEFAULT_ETA_MS: Record<string, number> = {
   plan: 2 * 3_600_000, 'plan-next': 3_600_000, onboard: 2 * 3_600_000, 'scribe-copy': 3_600_000,
   fixit: 2 * 3_600_000, bounce: 2 * 3_600_000, 'riley-retry': 30 * 60_000,
   ramp: 24 * 3_600_000, rest: 3 * 86_400_000,
+  // Sienna's full-video edit in OpusClip (2026-12-07): about 45 minutes until she states her own estimate.
+  edit: 45 * 60_000,
 };
 export const DEFAULT_ETA_OTHER_MS = 2 * 3_600_000;
 /** Kinds whose time is calendar time: their history is used as it is. */
