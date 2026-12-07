@@ -224,7 +224,12 @@ export function bounceOffFromFields(f: Record<string, unknown>): boolean {
 /** The Email Accounts fields bounceOffFromFields reads (plus the email and client, for Atlas's task). */
 export const BOUNCE_OFF_FIELDS = [EA.email, EA.client, EA.stage, EA.status, EA.dailyLimit, EA.previousLimit, EX.warmupOn, EX.lastWarmupCheck, EX.warmupDisable];
 
-/** An inbox's own reasons (not its domain's). Pure. */
+/**
+ * An inbox's own reasons (not its domain's). Pure.
+ * Alex 2026-12-07: the placement test is the source of truth. "Spam" = placement under 60% (or the
+ * spam protocol's failed retest / Manual Review, which come from placement). Disconnected, bounces (a
+ * campaign-level rule), warm-up, a blacklist, expiry and Airtable's own Spam mark are At risk.
+ */
 export function inboxReasons(a: InboxFacts): Reason[] {
   const out: Reason[] = [];
   const stage = a.stage;
@@ -234,18 +239,18 @@ export function inboxReasons(a: InboxFacts): Reason[] {
     if (a.score < LIMITS.placementRest) out.push({ code: 'placement', level: 'spam', owner: 'Atlas', text: `Placement ${a.score}%${a.scoreAt ? ` (${md(a.scoreAt)})` : ''}` });
     else if (a.score < LIMITS.placementWatch) out.push({ code: 'placement', level: 'risk', owner: 'Atlas', text: `Placement ${a.score}%${a.scoreAt ? ` (${md(a.scoreAt)})` : ''}` });
   }
-  if (a.connection && a.connection.toLowerCase() !== 'connected') out.push({ code: 'disconnected', level: 'spam', owner: 'Riley', text: /^disconnected$/i.test(a.connection) ? 'Disconnected' : `Disconnected (${a.connection})` });
-  if (/causing bounces/i.test(a.warmupDisable)) out.push({ code: 'warmup', level: 'spam', owner: 'Atlas', text: 'Warm-up stopped: it caused bounces' });
+  if (a.connection && a.connection.toLowerCase() !== 'connected') out.push({ code: 'disconnected', level: 'risk', owner: 'Riley', text: /^disconnected$/i.test(a.connection) ? 'Disconnected' : `Disconnected (${a.connection})` });
+  if (/causing bounces/i.test(a.warmupDisable)) out.push({ code: 'warmup', level: 'risk', owner: 'Atlas', text: 'Warm-up stopped: it caused bounces' });
   else if (a.warmupDisable) out.push({ code: 'warmup', level: 'risk', owner: 'Atlas', text: 'Warm-up paused: it received bounces' });
   else if (a.warmupOn === false && warmupOffWhy(a) === 'unexpected') out.push({ code: 'warmupOff', level: 'risk', owner: 'Atlas', text: 'Warm-up OFF: turn it back on' });
   if (a.warmupScore !== null && !out.some((r) => r.code === 'warmup' && r.level === 'spam')) {
-    if (a.warmupScore < LIMITS.warmupSick) out.push({ code: 'warmupScore', level: 'spam', owner: 'Atlas', text: `Warm-up score ${a.warmupScore}` });
+    if (a.warmupScore < LIMITS.warmupSick) out.push({ code: 'warmupScore', level: 'risk', owner: 'Atlas', text: `Warm-up score ${a.warmupScore} (very at risk)` });
     else if (a.warmupScore < LIMITS.warmupWatch) out.push({ code: 'warmupScore', level: 'risk', owner: 'Atlas', text: `Warm-up score ${a.warmupScore}` });
   }
   const rate = a.contacted >= LIMITS.bounceMinContacted ? Math.round((a.bounced / a.contacted) * 1000) / 10 : null;
-  if (rate !== null && rate > LIMITS.bounceSick) out.push({ code: 'bounce', level: 'spam', owner: 'Atlas', text: `Bounce ${rate}% (${a.bounced} of ${a.contacted.toLocaleString('en-US')})` });
+  if (rate !== null && rate > LIMITS.bounceSick) out.push({ code: 'bounce', level: 'risk', owner: 'Atlas', text: `Bounce ${rate}% (${a.bounced} of ${a.contacted.toLocaleString('en-US')})` });
   else if (rate !== null && rate > LIMITS.bounceWatch) out.push({ code: 'bounce', level: 'risk', owner: 'Atlas', text: `Bounce ${rate}% (${a.bounced} of ${a.contacted.toLocaleString('en-US')})` });
-  if (a.airtableStatus === 'Spam' && !out.some((r) => r.level === 'spam')) out.push({ code: 'airtable', level: 'spam', owner: 'Atlas', text: 'Marked Spam' });
+  if (a.airtableStatus === 'Spam' && !out.some((r) => r.level === 'spam')) out.push({ code: 'airtable', level: 'risk', owner: 'Atlas', text: 'Marked Spam' });
   else if (a.airtableStatus === 'At Risk' && !out.length) out.push({ code: 'airtable', level: 'risk', owner: 'Atlas', text: 'Marked At Risk' });
   if (a.protocolError) out.push({ code: 'loopError', level: 'risk', owner: 'Riley', text: `Health loop error: ${a.protocolError.slice(0, 120)}` });
   if (a.test && a.test.outcome === 'Failed') out.push({ code: 'loopError', level: 'risk', owner: 'Riley', text: `Health loop could not read its test: ${(a.test.error || 'no reason given').slice(0, 120)}` });
@@ -263,7 +268,7 @@ export function domainReasons(d: DomainFacts, now: Date): Reason[] {
   if (d.health === 'At Risk' && !out.some((r) => r.code === 'blacklist')) out.push({ code: 'domainHealth', level: 'risk', owner: 'Atlas', text: 'Domain Health: At Risk' });
   if (d.renewal && d.purchaseStatus !== 'Cancelled') {
     const days = daysBetween(nyDate(now), d.renewal.slice(0, 10));
-    if (days < 0) out.push({ code: 'expired', level: 'spam', owner: 'Atlas', text: `Expired ${md(d.renewal)}` });
+    if (days < 0) out.push({ code: 'expired', level: 'risk', owner: 'Atlas', text: `Expired ${md(d.renewal)}` });
     else if (days <= LIMITS.expirySoonDays) out.push({ code: 'expiring', level: 'risk', owner: 'Atlas', text: `Expires in ${days} day${days === 1 ? '' : 's'} (${md(d.renewal)})` });
   }
   return out;
