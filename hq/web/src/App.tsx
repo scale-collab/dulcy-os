@@ -45,7 +45,7 @@ const TABS: { key: string; label: string; icon: string; count: string; ownerOnly
   { key: 'agents', label: 'Team', icon: 'users', count: '' },
   // Unread agent messages (2026-11-30: agents message you in chat).
   { key: 'chat', label: 'Chat', icon: 'message', count: 'chat' },
-  // Content is Alex-only (members get 403). On the phone it is a card on Today, not a 7th header icon.
+  // Content is Alex-only (members get 403). Phone: camera icon in the top bar (Alex, 2026-12-07).
   { key: 'content', label: 'Content', icon: 'film', count: 'content', ownerOnly: true },
 ];
 // Phone bottom bar, in order (Round 7, Alex 2026-11-28: Campaigns where Inbox was; Inbox is in the top bar).
@@ -233,7 +233,7 @@ function Sidebar({ active, user, onSignOut, viewing }: { active: string; user: U
   );
 }
 
-// Round 7 phone (Alex, 2026-11-28): the header keeps Inbox (moved up from the bottom bar), Team and Deliverability.
+// Round 7 phone (Alex, 2026-11-28): the header keeps Inbox (moved up from the bottom bar), Team and Deliverability; Content (owner) added 2026-12-07.
 // Users, Notifications, Theme and Sign out moved into the profile sheet the Dulcy logo opens. Desktop unchanged.
 function MobileHeader({ onSignOut, user, viewing, active }: { onSignOut: () => void; user: User; viewing: boolean; active: string }) {
   const c = useCounts();
@@ -257,6 +257,8 @@ function MobileHeader({ onSignOut, user, viewing, active }: { onSignOut: () => v
           </span>
           <IconButton icon="users" label="Team" active={active === 'agents'} onClick={() => go('agents')} />
           <IconButton icon="mail" label={c.deliverability ? `Deliverability: ${c.deliverability} need attention` : 'Deliverability'} active={active === 'deliverability'} onClick={() => go('deliverability')} />
+          {/* Content Center (Alex, 2026-12-07): there was no way to open it on the phone. Owner only. */}
+          {owner && <IconButton icon="film" label="Content Center" active={active === 'content'} onClick={() => go('content')} />}
         </div>
       </div>
       {open && <ProfileSheet user={user} viewing={viewing} active={active} onSignOut={onSignOut} onClose={() => setOpen(false)} />}
