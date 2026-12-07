@@ -2006,3 +2006,15 @@ CREATE TABLE IF NOT EXISTS echo_reply_review_rows (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (review_id, row_id)
 );
+
+-- Frame.io (Content Center in the engine, Alex 2026-12-07): one row, the Adobe IMS refresh token of Alex's Frame.io
+-- login, sealed with ENGINE_SECRET (AES-256-GCM, bound to "frameio"). Connected once in HQ; Adobe may rotate it on refresh.
+CREATE TABLE IF NOT EXISTS hq_frameio (
+  id            INTEGER PRIMARY KEY CHECK (id = 1),
+  sealed_token  TEXT NOT NULL,
+  account_id    TEXT NOT NULL DEFAULT '',
+  account_name  TEXT NOT NULL DEFAULT '',
+  connected_by  TEXT NOT NULL DEFAULT '',
+  connected_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  refreshed_at  TIMESTAMPTZ
+);
