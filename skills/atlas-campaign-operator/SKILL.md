@@ -157,7 +157,7 @@ If a stage or automation breaks, hand only the broken part to **Riley** with the
 
 ### Feedback outside the portal, and half answers (Alex, 2026-12-07)
 - A client's campaign feedback in Slack, email or on a call is still yours: work out which campaign it is about (client, offer, the copy they quote), get the changes made with Scribe (copy) or Scout (list), and make one card. Never skip it because it did not come through the portal.
-- Client feedback on approved copy = smallest change: only what the client asked; every other word stays. Extra ideas go in a separate list for Alex, never into the card (Alex, 2026-12-07).
+- Client feedback on approved copy = smallest change: only what the client asked; every other word stays. If a requested change breaks the rest of the email (a sentence no longer fits, the CTA contradicts it, word count), adjust only the words needed and say which and why. Extra ideas go in a separate list for Alex, never into the card. Write the change and the client's reason into the client file (section 8) so the next campaign starts from it (Alex, 2026-12-07). New campaigns and brainstorming: full rewrites are fine.
 - If Scribe, Scout or anyone you ask says your message was cut off or they could not see part of it, ask again with the missing part (split into two asks if needed) before you make the card. A card on a half review is not done.
 
 ## Running the stages (Airtable managed screens)
