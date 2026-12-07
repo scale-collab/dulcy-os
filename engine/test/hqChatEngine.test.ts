@@ -183,3 +183,29 @@ test('chat: who gets which tool (Alex 2026-12-02: every agent reads the engine a
   assert.ok(!rileyAlex.some((t) => CONTRACT_TOOL_NAMES.includes(t)), 'only Cole has the contract tools');
   assert.ok(![...rileyAlex, ...cole].filter((t) => !WRITE_TOOL_NAMES.includes(t) && !CONTRACT_TOOL_NAMES.includes(t)).some((t) => /send|update|create|write|delete/.test(t)), 'no write tools among the read tools (beyond the safe writes, 2026-11-30)');
 });
+
+test('chat: a long answer cut by the length limit is continued, not returned cut off (Alex 2026-12-07)', { skip }, async () => {
+  await upsertUser(db, 'alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex');
+  const id = Number((await db.query(`SELECT id FROM hq_users WHERE email='alex@dulcy.io'`)).rows[0].id);
+  const alex = { id, email: 'alex@dulcy.io', name: 'Alex', role: 'owner' as const };
+  const at = { list: async () => [] } as any;
+  const run = async (chunks: string[]) => {
+    let i = 0; const asks: string[] = [];
+    const model: ChatModel = async (_s, _v, m) => {
+      const last = m.at(-1); asks.push(JSON.stringify(last?.content ?? ''));
+      const t = chunks[i++] ?? '';
+      return { content: [{ type: 'text', text: t }], stop_reason: i < chunks.length ? 'max_tokens' : 'end_turn' } as any;
+    };
+    const r = await chatTurn({ db, cfg: cfg(), at, model, user: alex }, { agent: 'Scribe', message: 'rewrite both campaigns' });
+    return { text: r.reply.text, asks };
+  };
+  const a = await run(['Email 1: Hey there,\n', 'Email 2: here is ', 'the rest.']);
+  assert.equal(a.text, 'Email 1: Hey there,\nEmail 2: here is the rest.');
+  assert.match(a.asks[1], /Continue exactly where you stopped/);
+  assert.doesNotMatch(a.text, /cut short/);
+  // Still cut after MAX_CONTINUES: it says so plainly.
+  const { MAX_CONTINUES } = await import('../src/hq/chat.js');
+  const b = await run(Array.from({ length: MAX_CONTINUES + 2 }, (_, k) => `part${k} `));
+  assert.match(b.text, /^part0 part1 part2 part3\n/);
+  assert.match(b.text, /cut short: the length limit was reached even after continuing/);
+});
