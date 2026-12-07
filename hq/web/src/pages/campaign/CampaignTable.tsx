@@ -92,7 +92,7 @@ export function InboxChips({ n, s, live, clientKey, rowId }: { n: number; s: Sen
   if (!n) return <span className={cx('text-xs', live ? 'font-semibold text-warn' : 'text-muted')}>{live ? 'No inboxes' : 'No inboxes yet'}</span>;
   const count = <span className="inline-flex items-center gap-1 text-xs text-muted"><Icon name="mail" size={13} /><span className="tabular font-semibold text-fg-2">{num(n)}</span> inbox{n === 1 ? '' : 'es'}</span>;
   if (!s) return count;
-  const attention = s.attention ?? (s.spam + s.risk + s.resting);
+  const attention = s.spam; // Alex 2026-12-07: only inboxes in spam need attention; at risk stays in the popover to watch
   const red = s.spam > 0 || s.warmupOff > 0;
   const parts = ([
     [s.spam, 'in spam', 'text-bad'], [s.warmupOff, 'warm-up off', 'text-bad'], [s.risk, 'at risk', 'text-warn'], [s.resting, 'resting (rested for a week)', 'text-info'],
@@ -101,14 +101,14 @@ export function InboxChips({ n, s, live, clientKey, rowId }: { n: number; s: Sen
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
       {count}
-      {attention > 0 ? (
-        <ChipPopover id={`inbox-${rowId ?? 'x'}`} cls={red ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}
-          title={`${attention} of ${n} inboxes need attention: ${parts.map(([k, t]) => `${k} ${t}`).join(', ')}`} label={<span className="tabular">{num(attention)} need attention</span>}>
-          <div className="text-sm font-semibold text-fg">{num(attention)} of {num(n)} inboxes need attention</div>
+      {attention > 0 || s.risk + s.resting + s.warmupOff > 0 ? (
+        <ChipPopover id={`inbox-${rowId ?? 'x'}`} cls={attention > 0 ? 'bg-bad-soft text-bad' : red ? 'bg-warn-soft text-warn' : 'border border-line bg-sunken text-fg-2'}
+          title={`${attention} of ${n} inboxes in spam${parts.length ? `: ${parts.map(([k, t]) => `${k} ${t}`).join(', ')}` : ''}`} label={<span className="tabular">{attention > 0 ? `${num(attention)} in spam` : 'none in spam'}</span>}>
+          <div className="text-sm font-semibold text-fg">{attention > 0 ? `${num(attention)} of ${num(n)} inboxes in spam` : `None of ${num(n)} inboxes in spam`}</div>
           <ul className="mt-2 space-y-1 text-sm">
             {parts.map(([k, t, c]) => <li key={t} className="flex justify-between gap-3"><span className="text-fg-2">{t}</span><span className={cx('tabular font-semibold', c)}>{num(k)}</span></li>)}
           </ul>
-          <p className="mt-2 text-xs text-muted">An inbox counts once, even with two problems (warm-up can be off on a healthy inbox).</p>
+          <p className="mt-2 text-xs text-muted">Only spam (placement under 60%) needs attention. At risk, resting and warm-up off are to watch.</p>
           <button type="button" onClick={() => go(`deliverability/attention${clientKey ? `/${encodeURIComponent(clientKey)}` : ''}`)} className="mt-2.5 inline-flex min-h-9 items-center gap-1 text-sm font-semibold text-accent-ink hover:underline">See them in Deliverability <Icon name="chevronRight" size={14} /></button>
         </ChipPopover>
       ) : s.unknown === 0 ? <span className="inline-flex whitespace-nowrap rounded-full bg-good-soft px-1.5 py-px text-[11px] font-semibold leading-4 text-good" title="Every inbox is healthy with warm-up on">all healthy</span> : null}

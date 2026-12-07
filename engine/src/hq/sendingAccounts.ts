@@ -27,6 +27,9 @@ import type { HqAirtable } from './decisions.js';
 import type { AirtableRecord } from '../providers/airtable.js';
 import { buildDeliverability, cachedDeliv, EX, placementRun, TEST_WINDOW_DAYS, type InboxRow } from './deliverability.js';
 import { cachedCampaigns, clientIndex, factsOf, type InboxLite } from './campaigns.js';
+import { RELEASE_AT, campaignSenderState, splitParents } from '../campaign/senderState.js';
+
+export { RELEASE_AT, campaignSenderState, splitParents };
 
 export type Bucket = 'available' | 'resting' | 'sending' | 'releasing' | 'reserved' | 'disconnected' | 'warming';
 export const BUCKETS: { key: Bucket; label: string; help: string }[] = [
@@ -40,8 +43,6 @@ export const BUCKETS: { key: Bucket; label: string; help: string }[] = [
 ];
 /** Airtable: warming = warm-up started under 14 days ago. */
 export const WARMING_DAYS = 14;
-/** Airtable: a live campaign at 60%+ sent is "Releasing Soon". */
-export const RELEASE_AT = 0.6;
 /** Email Accounts → Warmup Start Date. */
 export const WARMUP_START = EX.warmupStart;
 const DAY = 86_400_000;
@@ -60,23 +61,6 @@ export interface SendingBox {
   client: string; clientKey: string; total: number; counts: Record<Bucket, number>;
   capacity: { total: number; used: number; free: number; ready: number };
   alert: string; accounts: AccountLine[];
-}
-
-const PART = /\s+-\s+(Direct|Generic) Emails\s*$/i;
-/** A split parent: a main record whose " - Direct Emails" / " - Generic Emails" part exists. Its inboxes belong to its parts. Pure. */
-export function splitParents(campaigns: Pick<AccountCampaign, 'id' | 'name'>[]): Set<string> {
-  const parts = new Set(campaigns.filter((c) => PART.test(c.name)).map((c) => c.name.replace(PART, '').trim().toLowerCase()));
-  return new Set(campaigns.filter((c) => !PART.test(c.name) && parts.has(c.name.trim().toLowerCase())).map((c) => c.id));
-}
-
-/** One campaign as the Airtable screen reads it for its senders. Pure. */
-export function campaignSenderState(c: Pick<AccountCampaign, 'status' | 'stage' | 'progress'>): { finished: boolean; sending: boolean; releasing: boolean; queued: boolean } {
-  const status = c.status.trim().toLowerCase(); const stage = (c.stage ?? '').trim().toLowerCase();
-  const p = c.progress ?? 0; const progress = p > 1 ? p / 100 : p;
-  const finished = progress >= 1 || ['complete', 'completed', 'inactive', 'finished', 'ended'].includes(status);
-  const operational = !finished && (['active', 'live', 'running', 'paused'].includes(status) || ['live', 'running', 'paused'].includes(stage));
-  const queued = !finished && !operational && (['uploaded', 'scheduled'].includes(status) || ['launch ready', 'build ready', 'uploaded', 'scheduled', 'queued', 'waiting for senders'].includes(stage));
-  return { finished, sending: operational && progress < RELEASE_AT, releasing: operational && progress >= RELEASE_AT, queued };
 }
 
 const connected = (c: string) => /^connected$/i.test(c.trim());

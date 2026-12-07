@@ -15,7 +15,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { createAirtableClient } from '../src/providers/airtable.js';
-import { ACTIVE, CP, freeInboxes, type PlanT } from '../src/agents/campaignPlan.js';
+import { ACTIVE, CP, freeInboxes, inboxPool, type PlanT } from '../src/agents/campaignPlan.js';
 import { IN_PROGRESS, campaignsOnTheWay, capRefusal, siblingDomains } from '../src/campaign/siblings.js';
 import { createPlan } from '../src/hq/centerActions.js';
 import { _resetCampaignsCache, clientIndex } from '../src/hq/campaigns.js';
@@ -194,6 +194,35 @@ test('inboxes: an inbox already picked for a sibling plan on its way to live is 
   // A hand-built campaign on its way to live holds its inboxes the same way.
   await db.query(`INSERT INTO hq_auto_launch (campaign_rec, state) VALUES ('recCH000000000001','building')`);
   assert.ok((await campaignsOnTheWay(db, 'recCB000000000001')).has('recCH000000000001'));
+});
+
+// ---------- Inboxes: Available first, then Releasing Soon (Alex 2026-12-07) ----------
+test('inboxes: Available first, then Releasing Soon most-finished first; never Sending, Reserved Next or a split parent\'s hold', { skip }, async () => {
+  const inbox = (campaigns: string[]) => ({ [AX.client]: [ACME], [AX.status]: 'Healthy', [AX.emailStatus]: 'connected', [AX.campaigns]: campaigns, [AX.emailId]: 1, [AX.warmup]: 90 });
+  const NAME = 'fldSsb4QjS9UyvKhj'; const PROG = 'fldGM1f8fNNu6ODo2'; const STAGE = 'fldOVJmlGWxW1dveo';
+  tables[ACCOUNTS] = {
+    recI0000000000001: inbox(['recC70000000000001']), // releasing (70%)
+    recI0000000000002: inbox(['recC99000000000001']), // releasing (99%): before the 70% one
+    recI0000000000003: inbox([]), // available
+    recI0000000000004: inbox(['recCSEND000000001']), // sending (30%): never
+    recI0000000000005: inbox(['recCRES0000000001']), // reserved next (Build Ready): never
+    recI0000000000006: inbox(['recCDONE000000001']), // live but 100%: finished = available
+    recI0000000000007: inbox(['recCPAR0000000001', 'recCPART000000001']), // split parent (Build Ready) + its 80% live part
+    recI0000000000008: inbox(['recC99000000000001', 'recCSEND000000001']), // one 99% + one 30%: still sending
+  };
+  tables[CAMPAIGNS] = {
+    recC70000000000001: { [NAME]: 'A', [CSTATUS]: 'Active', [PROG]: 0.7 },
+    recC99000000000001: { [NAME]: 'B', [CSTATUS]: 'Active', [PROG]: 0.99 },
+    recCSEND000000001: { [NAME]: 'C', [CSTATUS]: 'Active', [PROG]: 0.3 },
+    recCRES0000000001: { [NAME]: 'D', [CSTATUS]: 'Draft', [STAGE]: 'Build Ready' },
+    recCDONE000000001: { [NAME]: 'E', [CSTATUS]: 'Active', [PROG]: 1 },
+    recCPAR0000000001: { [NAME]: 'MJJ FL', [CSTATUS]: 'Draft', [STAGE]: 'Build Ready' },
+    recCPART000000001: { [NAME]: 'MJJ FL - Generic Emails', [CSTATUS]: 'Active', [PROG]: 0.8 },
+  };
+  const p = await inboxPool(at(), ACME, 'recCNEW0000000001');
+  assert.deepEqual(p.ids, ['recI0000000000003', 'recI0000000000006', 'recI0000000000002', 'recI0000000000007', 'recI0000000000001']);
+  assert.deepEqual([p.available, p.releasing], [2, 3]);
+  assert.deepEqual(await freeInboxes(at(), ACME, 'recCNEW0000000001'), p.ids, 'the same list');
 });
 
 // ---------- start_plan from chat ----------

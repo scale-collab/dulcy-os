@@ -182,6 +182,23 @@ test('hand-built: no free healthy inbox → the "Pick inboxes" card (once); it b
   assert.equal(await state(), 'building');
 });
 
+test('hand-built: waiting on "Pick inboxes" and inboxes free up = Atlas closes the card and picks them himself (Alex 2026-12-07)', { skip }, async () => {
+  for (const a of Object.values(tables[ACCOUNTS])) a[AX.warmup] = 30;
+  await pipeline();
+  C()[K.status] = 'Spintax Generated';
+  await pipeline();
+  assert.equal(await state(), 'need_inboxes');
+  const card = Object.keys(tables[DECISIONS])[0];
+  for (const a of Object.values(tables[ACCOUNTS])) a[AX.warmup] = 95; // warmed up: available now
+  await pipeline();
+  assert.equal(tables[DECISIONS][card][DF.status], 'Done');
+  assert.match(String(tables[DECISIONS][card][DF.result]), /Atlas found inboxes himself \(4 available, 0 releasing soon\)/);
+  await pipeline();
+  assert.equal(C()[K.action], 'Build Campaign');
+  assert.equal(await state(), 'building');
+  assert.equal(Object.keys(tables[DECISIONS]).length, 1, 'no second card');
+});
+
 test('hand-built: built by hand first = left alone; back in review = paused until the next approval; a dry run writes nothing', { skip }, async () => {
   // Dry run: nothing prepared, no launch steps.
   const dry = await pipeline({ dryRun: true, liveStages: [] });

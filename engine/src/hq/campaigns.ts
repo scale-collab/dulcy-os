@@ -321,7 +321,7 @@ export const isTest = (name: string) => /\b(test|testing|tests)\b|engine test|br
 /** The campaign's sending inboxes by status (from Deliverability), when that read is there. */
 export interface SendingSummary {
   total: number; healthy: number; risk: number; spam: number; resting: number; warmupOff: number; unknown: number;
-  /** Round 9: inboxes that need attention (spam, at risk, resting or warm-up off; each inbox once). */
+  /** Inboxes that need attention = in spam (Alex 2026-12-07: at risk is watched, not "attention"; placement is the truth). */
   attention: number;
 }
 export interface InboxLite {
@@ -335,7 +335,7 @@ export function sendingOf(accountIds: string[], inboxes?: Map<string, InboxLite>
   for (const id of accountIds) {
     const i = inboxes.get(id); if (!i) { out.unknown++; continue; }
     out[i.status]++; if (i.warmupOff) out.warmupOff++;
-    if (i.status !== 'healthy' || i.warmupOff) out.attention++;
+    if (i.status === 'spam') out.attention++;
   }
   return out;
 }

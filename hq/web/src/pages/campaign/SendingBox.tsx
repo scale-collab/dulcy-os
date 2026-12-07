@@ -13,7 +13,9 @@ import { num } from './shared';
 const TONE: Record<BucketR2, string> = {
   available: 'text-good', resting: 'text-faint', sending: 'text-warn', releasing: 'text-info', reserved: 'text-accent-ink', disconnected: 'text-bad', warming: 'text-warn',
 };
-const ORDER: BucketR2[] = ['available', 'resting', 'sending', 'releasing', 'reserved', 'disconnected', 'warming'];
+// Alex 2026-12-07: Resting after Reserved Next; Disconnected and Warming only when there are any (warming is the first 14 days only).
+const ORDER: BucketR2[] = ['available', 'sending', 'releasing', 'reserved', 'resting', 'disconnected', 'warming'];
+const SHOW_WHEN_ANY: BucketR2[] = ['disconnected', 'warming'];
 
 export function SendingBox({ client, refresh, onPick }: { client: string; refresh: number; onPick: (key: string) => void }) {
   const [d, setD] = useState<SendingBoxR2 | null>(null);
@@ -40,7 +42,7 @@ export function SendingBox({ client, refresh, onPick }: { client: string; refres
       </div>
       {d.alert && <div role="status" className="mx-4 mt-2 flex items-start gap-2 rounded-xl bg-warn-soft px-3 py-2 text-sm font-medium text-warn sm:mx-5"><Icon name="alert" size={16} className="mt-0.5 shrink-0" />{d.alert}</div>}
       <div className="mt-2 grid grid-cols-3 border-y border-line sm:grid-cols-8">
-        {ORDER.map((k) => <Tile key={k} label={label(k)} n={d.counts[k]} tone={TONE[k]} active={open === k} onClick={() => toggle(k)} help={help(k)} />)}
+        {ORDER.filter((k) => !SHOW_WHEN_ANY.includes(k) || d.counts[k] > 0).map((k) => <Tile key={k} label={label(k)} n={d.counts[k]} tone={TONE[k]} active={open === k} onClick={() => toggle(k)} help={help(k)} />)}
         <Tile label="Total senders" n={d.total} active={open === 'all'} onClick={() => toggle('all')} help="Every unique sender account of these clients. Warming overlaps the others, so the counts can add up to more." />
       </div>
       <div className="px-4 py-2.5 sm:px-5">
