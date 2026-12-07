@@ -597,7 +597,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
   add('thumbnail', 'Thumbnail', thumbnailApproved || onYoutube, 'hq',
     !finished ? 'Made once the finished video is in Frame.io (the edit step above).'
       : generating ? 'The thumbnail is being made (2-5 minutes). Refresh. If nothing shows after 15 minutes, press "Try again".'
-      : !v.thumbnailUrl ? `Press "Generate thumbnail": it makes a 16:9 thumbnail from the title and your Frame.io portraits (uses image credits).${busy}`
+      : !v.thumbnailUrl ? `Press "Generate thumbnail": it makes a 16:9 thumbnail from the title and your Frame.io portraits.${busy}`
         : 'Look at it, then approve it, or say what to change and a new one is made.',
     !finished ? [] : generating ? [run('thumbnail', 'Try again')] : !v.thumbnailUrl ? [run('thumbnail', 'Generate thumbnail')]
       : [...(thumb ? [{ kind: 'link' as const, label: 'Open the thumbnail', url: thumb }] : []), run('thumbnailApprove', 'Approve thumbnail'), run('thumbnailRevise', 'Request changes', 'changes')],
