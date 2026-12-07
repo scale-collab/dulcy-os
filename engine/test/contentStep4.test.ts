@@ -1,0 +1,262 @@
+// The Content Center in the engine, step 4: newsletter preview, Framer blog draft, Instagram Story sequences,
+// Sienna's Sync Frame.io from her task link (contentPublish.ts, contentStoryJob.ts, contentStories.ts, taskLink.ts).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createPool, migrate, type Db } from '../src/db/pool.js';
+import { loadConfig, type Config } from '../src/config.js';
+import { JobContext } from '../src/context.js';
+import type { Job } from '../src/queue.js';
+import { CF, CONTENT } from '../src/agents/sienna.js';
+import { DF, DISTRIBUTION, decideDraft } from '../src/hq/contentActions.js';
+import { CLOSE_NEWSLETTER_FIELD, framerBody, framerDraft, newsletterPreview, relayHeader, subscriberEmails } from '../src/hq/contentPublish.js';
+import { FR_PARENT, STORY_LIBRARY, assignFrames, contentStoryStage, nyIso, parseStoryPlan, storyPhotos, storyPrompt, storyWeek } from '../src/hq/contentStoryJob.js';
+import { FR, SQ, STORY_FRAMES, STORY_SEQ, decideStory } from '../src/hq/contentStories.js';
+import { checkTaskUpdate } from '../src/hq/taskLink.js';
+import { onFrameSyncRequest, requestFrameSync } from '../src/hq/contentEditor.js';
+import { _setFrameioFetch } from '../src/providers/frameio.js';
+import { sealSecret } from '../src/instant/secrets.js';
+
+const url = process.env.TEST_DATABASE_URL;
+const skip = !url ? 'TEST_DATABASE_URL not set' : false;
+const DRAFT = 'recDRAFT000000001';
+const VID = 'recVIDEO000000001';
+const SEQ = 'recSEQ00000000001';
+const P = '4dc8ec5f-18e7-4e31-be46-96851ff020c7';
+const noN8n = (async () => { throw new Error('no n8n webhook may be called'); }) as unknown as typeof fetch;
+
+test('config: CONTENT_ENGINE=on runs content.story live; the Framer relay defaults to n8n\'s network', () => {
+  const c = loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://x', CONTENT_ENGINE: 'on' } as NodeJS.ProcessEnv);
+  assert.ok(c.liveStages.includes('content.story'));
+  assert.equal(c.framerRelayUrl, 'http://framer-blog-relay:8787');
+  assert.equal(c.framerRelayAuth, undefined);
+});
+
+// ---------- pure ----------
+test('stories: the week, the New York times, the plan and the photo pick match n8n', () => {
+  assert.deepEqual(storyWeek('2026-12-09'), { start: '2026-12-07', end: '2026-12-13' });
+  assert.deepEqual(storyWeek('2026-12-13'), { start: '2026-12-07', end: '2026-12-13' }, 'Sunday is the end of its week');
+  assert.equal(nyIso('2026-12-09', 9, 0), '2026-12-09T14:00:00.000Z');
+  assert.equal(nyIso('2026-07-09', 11, 30), '2026-07-09T15:30:00.000Z', 'summer time');
+  assert.match(storyPrompt({ count: 5, mode: 'Evergreen', framework: 'RAPIR', title: 'T', brief: '', source: 'x'.repeat(20000) }), /Use 5 frames\. Mode: Evergreen\. Framework: RAPIR\./);
+  assert.throws(() => parseStoryPlan({ output_text: 'nope' }, 5, 'T'), /valid story JSON/);
+  assert.throws(() => parseStoryPlan({ output_text: JSON.stringify({ frames: [{}, {}, {}] }) }, 5, 'T'), /fewer than four/);
+  assert.equal(parseStoryPlan({ output_text: JSON.stringify({ frames: Array(7).fill({}) }) }, 5, 'T').frames.length, 5);
+  const photos = storyPhotos([
+    { id: 'A', name: 'laptop desk.jpg', type: 'file', status: '', mediaType: 'image/jpeg', viewUrl: '', downloadUrl: '', updatedAt: '2026-01-01' },
+    { id: 'B', name: 'gym.png', type: 'file', status: '', mediaType: '', viewUrl: 'https://next.frame.io/project/x/view/B', downloadUrl: '', updatedAt: '2026-02-01' },
+    { id: 'V', name: 'clip.mp4', type: 'file', status: '', mediaType: 'video/mp4', viewUrl: '', downloadUrl: '', updatedAt: '' },
+    { id: 'F', name: 'Folder', type: 'folder', status: '', mediaType: '', viewUrl: '', downloadUrl: '', updatedAt: '' },
+  ]);
+  assert.deepEqual(photos.map((p) => [p.id, p.url]), [['A', `https://next.frame.io/project/${P}/A`], ['B', 'https://next.frame.io/project/x/view/B']]);
+  const frames = [{ copy: 'my laptop setup', visualPrompt: 'desk with laptop' }, { copy: 'workout' }, { copy: 'c' }, { copy: 'd' }];
+  const pool = [...photos, { id: 'C', name: 'c.jpg', url: 'https://c', updated: '2026-03-01' }, { id: 'D', name: 'd.jpg', url: 'https://d', updated: '2026-04-01' }, { id: 'E', name: 'e.jpg', url: 'https://e', updated: '2026-05-01' }];
+  const out = assignFrames(frames, pool, new Set(['https://e']), '2026-12-09', storyWeek('2026-12-09'));
+  assert.equal(out[0].photo.id, 'A', 'the best name match');
+  assert.equal(new Set(out.map((x) => x.photo.id)).size, 4, 'never the same photo twice');
+  assert.ok(!out.some((x) => x.photo.id === 'E'), 'a photo used this week is skipped');
+  assert.deepEqual(out.map((x) => x.at), ['2026-12-09T14:00:00.000Z', '2026-12-09T16:30:00.000Z', '2026-12-09T18:00:00.000Z', '2026-12-09T20:30:00.000Z']);
+  assert.deepEqual([out[0].role, out[3].role, out[1].interactive], ['Hook / Poll', 'CTA', 'None']);
+  assert.throws(() => assignFrames(frames, pool.slice(0, 3), new Set(), '2026-12-09', storyWeek('2026-12-09')), /Only 3 unused approved Frame\.io photos remain for 2026-12-07 through 2026-12-13/);
+});
+
+test('newsletter and Framer: the n8n body, slug, description and audience', () => {
+  const b = framerBody('Cold Email: Ünïcode & More!', '# Heading\n\n**Bold** text [link](x) ' + 'word '.repeat(80), new Date('2026-12-07T00:00:00Z'));
+  assert.equal(b.slug, 'cold-email-unicode-more');
+  assert.ok(b.description.length <= 240 && !/[#*[\]()]/.test(b.description));
+  assert.equal(b.date, '2026-12-07T00:00:00.000Z');
+  assert.equal(b.author, 'Alexander Woung');
+  assert.deepEqual(relayHeader('X-Relay-Token: abc def'), ['X-Relay-Token', 'abc def']);
+  assert.equal(relayHeader('no colon'), null);
+  assert.deepEqual(subscriberEmails([{ contacts: [{ emails: [{ email: 'A@x.com' }, { email: 'b@x.com' }] }] }, { contacts: [{ emails: [{ email: 'a@x.com' }] }] }]), ['a@x.com', 'b@x.com']);
+});
+
+// ---------- HQ: newsletter / Framer through the engine ----------
+function draftAt(fields: Record<string, unknown>) {
+  const writes: Record<string, unknown>[] = [];
+  const at = { async get() { return { id: DRAFT, fields: { ...fields } }; }, async update(_t: string, _i: string, f: Record<string, unknown>) { writes.push(f); Object.assign(fields, f); }, async list() { return []; } };
+  return { at, writes };
+}
+const memDb = { query: async () => ({ rows: [] }) } as unknown as Db;
+const engine = { start: async () => 'queued', active: async () => null };
+
+test('newsletter: approved in HQ, the audience is read from Close (every page), nothing sent, no n8n', async () => {
+  const { at } = draftAt({ [DF.platform]: 'Newsletter', [DF.outputType]: 'Dulcy Newsletter', [DF.approval]: 'Needs Review', [DF.title]: 'T', [DF.body]: 'Hello\n\nWorld' });
+  const calls: any[] = [];
+  const fetchImpl = (async (u: string, init: any) => {
+    assert.equal(u, 'https://api.close.com/api/v1/data/search/');
+    const b = JSON.parse(init.body); calls.push(b);
+    assert.equal(b.query.queries[1].field.custom_field_id, CLOSE_NEWSLETTER_FIELD);
+    assert.match(init.headers.authorization, /^Basic /);
+    return new Response(JSON.stringify(b.cursor
+      ? { data: [{ id: 'l2', contacts: [{ emails: [{ email: 'c@x.com' }, { email: 'A@x.com' }] }] }], cursor: null }
+      : { data: [{ id: 'l1', contacts: [{ emails: [{ email: 'a@x.com' }, { email: 'b@x.com' }] }] }], cursor: 'NEXT' }));
+  }) as unknown as typeof fetch;
+  const r = await decideDraft({ at, db: memDb, cfg: { closeApiKey: 'ck' } as any, by: 'Alex', engine, fetchImpl }, DRAFT, 'approve');
+  assert.equal(r.status, 200, r.error);
+  assert.equal(r.message, 'Approved: branded HTML prepared for 3 subscribed emails from Close. Nothing was sent.');
+  assert.equal(calls.length, 2, 'the second page was read');
+  assert.equal(calls[1].cursor, 'NEXT');
+  // No Close key: refused before anything is written.
+  const x = draftAt({ [DF.platform]: 'Newsletter', [DF.outputType]: 'Dulcy Newsletter', [DF.approval]: 'Needs Review', [DF.title]: 'T', [DF.body]: 'B' });
+  const no = await decideDraft({ at: x.at, db: memDb, cfg: {} as any, by: 'Alex', engine, fetchImpl: noN8n }, DRAFT, 'approve');
+  assert.equal(no.status, 503);
+  assert.match(String(no.error), /CLOSE_API_KEY/);
+  assert.equal(x.writes.length, 0);
+  assert.equal((await newsletterPreview({ at: draftAt({ [DF.platform]: 'Newsletter', [DF.approval]: 'Needs Review', [DF.title]: 'T', [DF.body]: 'B' }).at, cfg: { closeApiKey: 'k' } }, DRAFT) as any).error, 'Approve the newsletter draft before preparing its audience.');
+});
+
+test('Framer: with FRAMER_RELAY_AUTH the engine calls the relay with the header and saves the item id; without it, n8n', async () => {
+  const fields = { [DF.platform]: 'Framer', [DF.outputType]: 'Blog Post', [DF.approval]: 'Needs Review', [DF.title]: 'My Post', [DF.body]: 'Body text' };
+  const { at, writes } = draftAt({ ...fields });
+  const sent: any[] = [];
+  const fetchImpl = (async (u: string, init: any) => { sent.push({ u, headers: init.headers, body: JSON.parse(init.body) }); return new Response(JSON.stringify({ itemId: 'ITEM1', slug: 'my-post' })); }) as unknown as typeof fetch;
+  const cfg = { framerRelayUrl: 'http://relay.test', framerRelayAuth: 'X-Relay-Key: secret' } as any;
+  const r = await decideDraft({ at, db: memDb, cfg, by: 'Alex', engine, fetchImpl }, DRAFT, 'approve');
+  assert.equal(r.status, 200, r.error);
+  assert.equal(sent[0].u, 'http://relay.test/v1/blog-drafts');
+  assert.equal(sent[0].headers['X-Relay-Key'], 'secret');
+  assert.equal(sent[0].body.slug, 'my-post');
+  assert.deepEqual(writes.at(-1), { [DF.externalId]: 'ITEM1', [DF.lastError]: '' });
+  const bad = await framerDraft({ at: draftAt({ ...fields, [DF.platform]: 'Blog' }).at, cfg }, DRAFT);
+  assert.equal((bad as any).error, 'This action only supports Framer distribution items.');
+  // No auth on the server: the n8n flow is still used (and the log says why).
+  const logs: unknown[][] = [];
+  const db = { query: async (_q: string, p: unknown[]) => { logs.push(p); return { rows: [] }; } } as unknown as Db;
+  const n8n: string[] = [];
+  const viaN8n = (async (u: string) => { n8n.push(String(u)); return new Response(JSON.stringify({ success: true })); }) as unknown as typeof fetch;
+  const r2 = await decideDraft({ at: draftAt({ ...fields }).at, db, cfg: { contentHooks: { FRAMER: 'https://n8n.test/webhook/framer' }, contentWebhookBase: '', n8nApiKey: '', n8nBaseUrl: '' } as any, by: 'Alex', engine, fetchImpl: viaN8n }, DRAFT, 'approve');
+  assert.equal(r2.status, 200);
+  assert.deepEqual(n8n, ['https://n8n.test/webhook/framer']);
+  assert.ok(JSON.stringify(logs).includes('FRAMER_RELAY_AUTH not set'));
+  assert.ok(!JSON.stringify(logs).includes('secret'));
+});
+
+// ---------- HQ: stories start the engine job ----------
+test('stories: "Write again" queues content.story (no n8n); the engine off still calls n8n', async () => {
+  const seq: Record<string, unknown> = { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.status]: 'Needs Changes', [SQ.frameLinks]: [] };
+  const at = { async get() { return { id: SEQ, fields: { ...seq } }; }, async update(_t: string, _i: string, f: Record<string, unknown>) { Object.assign(seq, f); }, async list() { return []; }, async create() { return 'recX'; } };
+  const started: unknown[][] = [];
+  const eng = { start: async (...a: unknown[]) => { started.push(a); return 'queued'; }, active: async () => null };
+  const r = await decideStory({ at, db: memDb, cfg: {} as any, by: 'Alex', engine: eng as any, fetchImpl: noN8n }, SEQ, 'rewrite');
+  assert.equal(r.status, 200, r.error);
+  assert.deepEqual(started, [['content.story', SEQ, { video: VID }]]);
+  assert.equal(seq[SQ.status], 'Generating');
+});
+
+// ---------- Sienna's Sync Frame.io by link ----------
+test('task link: sync_frameio is the only action; it runs the engine job, and is refused when the engine is off', async () => {
+  assert.deepEqual(checkTaskUpdate({ action: 'sync_frameio' }), { action: 'sync_frameio' });
+  assert.match((checkTaskUpdate({ action: 'delete' }) as any).error, /sync_frameio/);
+  onFrameSyncRequest(async () => 'engine_off');
+  assert.equal((await requestFrameSync(VID)).ok, false);
+  const asked: string[] = [];
+  onFrameSyncRequest(async (v) => { asked.push(v); return 'queued'; });
+  assert.deepEqual(await requestFrameSync(VID), { ok: true, message: 'Frame.io sync started' });
+  assert.deepEqual(asked, [VID]);
+});
+
+// ---------- content.story end to end, with fakes ----------
+let db: Db;
+let air: http.Server;
+let airUrl = '';
+let tables: Record<string, Record<string, Record<string, unknown>>>;
+let created: Record<string, unknown>[];
+before(async () => {
+  if (skip) return;
+  db = createPool(url!);
+  await migrate(db);
+  air = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const u = new URL(req.url!, 'http://x');
+      const t = u.pathname.split('/').filter(Boolean)[2];
+      const body = raw ? JSON.parse(raw) : null;
+      res.setHeader('content-type', 'application/json');
+      if (req.method === 'PATCH') { for (const r of body.records) Object.assign(tables[t][r.id], r.fields); res.end(JSON.stringify({ records: body.records })); return; }
+      if (req.method === 'POST') { const rid = `recNEW${String(created.length).padStart(11, '0')}`; created.push(body.records[0].fields); tables[t][rid] = { ...body.records[0].fields }; res.end(JSON.stringify({ records: [{ id: rid, fields: body.records[0].fields }] })); return; }
+      const only = (u.searchParams.get('filterByFormula') ?? '').match(/RECORD_ID\(\)='(rec[A-Za-z0-9]{14})'/)?.[1];
+      const rows = only ? (tables[t]?.[only] ? [[only, tables[t][only]]] : []) : Object.entries(tables[t] ?? {});
+      res.end(JSON.stringify({ records: rows.map(([id, fields]) => ({ id, fields })) }));
+    });
+  });
+  await new Promise<void>((r) => air.listen(0, '127.0.0.1', () => r()));
+  airUrl = `http://127.0.0.1:${(air.address() as AddressInfo).port}`;
+});
+after(async () => { _setFrameioFetch(undefined); if (skip) return; air.close(); await db.end(); });
+
+function cfg(): Config {
+  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', CONTENT_ENGINE: 'on', AIRTABLE_API_KEY: 'k', AIRTABLE_BASE_URL: airUrl, OPENAI_API_KEY: 'sk-test',
+    OPENAI_BASE_URL: 'https://openai.test', FRAMEIO_CLIENT_ID: 'cid', FRAMEIO_CLIENT_SECRET: 'csec', FRAMEIO_IMS_URL: 'https://ims.test', FRAMEIO_API_URL: 'https://frame.test/v4' } as NodeJS.ProcessEnv) };
+}
+async function ctxFor() {
+  await db.query(`DELETE FROM jobs WHERE kind='content.story' AND record_id=$1`, [SEQ]);
+  const job = (await db.query(`INSERT INTO jobs (kind, record_id, input, dry_run, status, attempts, max_attempts) VALUES ('content.story',$1,$2,false,'running',1,1) RETURNING *`, [SEQ, { video: VID }])).rows[0] as Job;
+  return new JobContext(db, cfg(), job);
+}
+function fakes(photoCount: number, plan: unknown) {
+  const ai: any[] = [];
+  const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
+  _setFrameioFetch((async (u: string) => {
+    const s = String(u);
+    if (s.startsWith('https://ims.test/ims/token/v3')) return ok({ access_token: 'at1', expires_in: 3600, refresh_token: 'rt-2' });
+    if (s.includes(`/folders/${STORY_LIBRARY}/children`)) return ok({ data: [{ id: 'SUB1', name: 'Office', type: 'folder' }, { id: 'loose', name: 'x.jpg', type: 'file', media_type: 'image/jpeg' }], links: {} });
+    if (s.includes('/folders/SUB1/children')) {
+      const page2 = s.includes('after=2');
+      const all = Array.from({ length: photoCount }, (_, i) => ({ id: `PH${i}`, name: `photo ${i}.jpg`, type: 'file', media_type: 'image/jpeg', updated_at: `2026-0${(i % 9) + 1}-01` }));
+      return ok(page2 ? { data: all.slice(2), links: {} } : { data: all.slice(0, 2), links: all.length > 2 ? { next: '/v4/accounts/ACC/folders/SUB1/children?after=2' } : {} });
+    }
+    return new Response('{}', { status: 404 });
+  }) as unknown as typeof fetch);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: any, init?: any) => {
+    const s = String(u);
+    if (s.startsWith('https://openai.test')) { ai.push(JSON.parse(String(init.body))); return ok({ output_text: JSON.stringify(plan) }); }
+    return realFetch(u, init);
+  }) as typeof fetch;
+  return { ai, restore: () => { globalThis.fetch = realFetch; } };
+}
+const plan = { sequenceTitle: 'Week story', frames: [1, 2, 3, 4].map((n) => ({ frameNumber: n, role: n === 1 ? 'Hook / Poll' : 'Value', copy: `copy ${n}`, interactiveElement: n === 1 ? 'Poll' : 'None', cta: '', visualPrompt: 'office' })) };
+
+test('content.story: plans with OpenAI, picks photos from every page, writes 4 Draft frames, sequence Needs Review', { skip }, async () => {
+  await db.query(`INSERT INTO hq_frameio (id, sealed_token, account_id, account_name) VALUES (1,$1,'ACC','Alexander Woung') ON CONFLICT (id) DO UPDATE SET sealed_token=EXCLUDED.sealed_token, account_id='ACC'`, [sealSecret('x'.repeat(40), 'frameio', 'rt-1')]);
+  created = [];
+  tables = {
+    [STORY_SEQ]: { [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true } },
+    [CONTENT]: { [VID]: { [CF.title]: 'My video', [CF.transcript]: 'the words' } },
+    [STORY_FRAMES]: { recOLDFRAME000001: { [FR.photo]: `https://next.frame.io/project/${P}/PH4`, [FR.at]: '2026-12-08T14:00:00.000Z' } },
+  };
+  const net = fakes(6, plan);
+  try {
+    const out = await contentStoryStage(await ctxFor());
+    assert.equal((out as any).frames, 4);
+    assert.equal(net.ai.length, 1);
+    assert.equal(net.ai[0].model, 'gpt-5');
+    assert.deepEqual(net.ai[0].text, { format: { type: 'json_object' } });
+    assert.equal(created.length, 4);
+    assert.deepEqual(created.map((f) => f[FR.status]), Array(4).fill('Draft'));
+    assert.deepEqual(created[0][FR.sequence], [SEQ]);
+    assert.deepEqual(created[0][FR_PARENT], [VID]);
+    assert.ok(!created.some((f) => String(f[FR.photo]).endsWith('/PH4')), 'the photo used this week is not used again');
+    assert.equal(new Set(created.map((f) => f[FR.photo])).size, 4);
+    const s = tables[STORY_SEQ][SEQ];
+    assert.equal(s[SQ.status], 'Needs Review');
+    assert.equal(s[SQ.generate], false);
+    assert.equal(s[SQ.error], '');
+  } finally { net.restore(); }
+});
+
+test('content.story: too few photos sets the sequence Failed with the reason (n8n left it Generating)', { skip }, async () => {
+  created = [];
+  tables[STORY_SEQ][SEQ] = { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true };
+  tables[STORY_FRAMES] = {};
+  const net = fakes(2, plan);
+  try {
+    await assert.rejects(contentStoryStage(await ctxFor()), /Only 2 unused approved Frame\.io photos remain/);
+    assert.equal(tables[STORY_SEQ][SEQ][SQ.status], 'Failed');
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.error]), /Only 2 unused/);
+    assert.equal(created.length, 0);
+  } finally { net.restore(); }
+});

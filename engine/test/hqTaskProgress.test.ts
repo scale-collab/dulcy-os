@@ -273,7 +273,7 @@ test('Link: signature accepted; bad, expired, too far ahead or for another agent
 test('Link: only status, step/total/label and a ≤ 300 note; never title, agent, client or link', () => {
   assert.deepEqual(checkTaskUpdate({ status: 'in_progress' }), { status: 'in_progress' });
   assert.deepEqual(checkTaskUpdate({ step: 2, total: 5, label: 'Testing' }), { steps: { step: 2, total: 5, label: 'Testing' } });
-  for (const k of ['title', 'agent', 'client', 'link', 'due']) assert.match(String((checkTaskUpdate({ [k]: 'x', status: 'done' }) as any).error), /only status, step, total, label, note and eta_minutes/);
+  for (const k of ['title', 'agent', 'client', 'link', 'due']) assert.match(String((checkTaskUpdate({ [k]: 'x', status: 'done' }) as any).error), /only status, step, total, label, note, eta_minutes and action/);
   assert.match(String((checkTaskUpdate({ status: 'open' }) as any).error), /in_progress, waiting_alex, done or failed/);
   assert.match(String((checkTaskUpdate({ step: 7, total: 5 }) as any).error), /step must be 0 to total/);
   assert.match(String((checkTaskUpdate({ step: 1, total: 51 }) as any).error), /total must be 1 to 50/);

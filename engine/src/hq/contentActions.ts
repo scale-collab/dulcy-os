@@ -63,7 +63,7 @@ export const HOOKS: Record<HookKey, { env: string; workflow: string; node: strin
   // Instagram Story sequences (2026-12-06, contentStories.ts): body {sequenceId, recordId}; writes the frames, marks the sequence Needs Review.
   story: { env: 'STORY', workflow: '2O5ubIH_WhisiQcrqBZlo', node: 'Story Sequence Webhook', name: '[Content OS] Generate Instagram Story Sequence' },
 };
-export type HookCfg = Pick<Config, 'contentHooks' | 'contentWebhookBase' | 'n8nApiKey' | 'n8nBaseUrl'> & Partial<Pick<Config, 'typefullyApiKey' | 'typefullySocialSetId'>>;
+export type HookCfg = Pick<Config, 'contentHooks' | 'contentWebhookBase' | 'n8nApiKey' | 'n8nBaseUrl'> & Partial<Pick<Config, 'typefullyApiKey' | 'typefullySocialSetId' | 'closeApiKey' | 'framerRelayUrl' | 'framerRelayAuth'>>;
 const hookCache = new Map<HookKey, string>();
 export function _resetHookCache() { hookCache.clear(); }
 const fail = (status: number, error: string) => Object.assign(new Error(error), { status });
@@ -241,7 +241,7 @@ const ENGINE_LABEL: Record<string, string> = { 'content.frame_sync': 'Sync Frame
  * The Content Center in the engine (Alex 2026-12-07, contentJobs.ts): with CONTENT_ENGINE=on, Sync Frame.io / Edit full video /
  * Create short clips / Check clip status queue engine jobs instead of writing the Content Automation Action field for n8n.
  */
-export type ContentKind = 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh' | 'content.thumbnail' | 'content.youtube_details' | 'content.distribution' | 'content.schedule';
+export type ContentKind = 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh' | 'content.thumbnail' | 'content.youtube_details' | 'content.distribution' | 'content.schedule' | 'content.story';
 export interface ContentEngine { start: (kind: ContentKind, id: string, input?: Record<string, unknown>) => Promise<string>; active: (id: string) => Promise<string | null> }
 export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string>; engine?: ContentEngine }
 export interface RunResult { status: number; error?: string; message?: string; askSienna?: { title: string; detail: string }; startEditor?: { title: string } }
@@ -574,12 +574,30 @@ export async function decideDraft(d: RunDeps, draftId: string, verdict: 'approve
   const to = verdict === 'approve' ? 'Approved' : 'Rejected';
   const newsletter = /newsletter/i.test(x.outputType) || /newsletter/i.test(x.platform);
   const framer = /framer/i.test(x.platform) && /blog/i.test(x.outputType);
-  if (verdict === 'approve' && (newsletter || framer)) await hookUrl(d.cfg, newsletter ? 'newsletter' : 'framer', d.fetchImpl); // 503 before any write
+  // Content Center step 4 (2026-12-07): with the engine on, HQ prepares the newsletter (Close) and the Framer draft (the
+  // relay) itself; the Framer draft still goes through n8n until FRAMER_RELAY_AUTH is set.
+  const pub = await import('./contentPublish.js');
+  const ownNews = newsletter && !!d.engine, ownFramer = framer && !!d.engine && pub.framerReady(d.cfg);
+  if (verdict === 'approve' && ownNews && !d.cfg.closeApiKey) return { status: 503, error: 'Close is not connected on this server (CLOSE_API_KEY): the newsletter audience comes from Close. Nothing was changed.' };
+  if (verdict === 'approve' && ((newsletter && !ownNews) || (framer && !ownFramer))) await hookUrl(d.cfg, newsletter ? 'newsletter' : 'framer', d.fetchImpl); // 503 before any write
   await d.at.update(DISTRIBUTION, draftId, { [DF.approval]: to });
   await log(d.db, d.by, verdict === 'approve' ? 'draft_approve' : 'draft_changes', x.parents[0] ?? draftId, `${x.platform} ${x.outputType}: ${x.title}`.slice(0, 200), [{ field: 'Approval Status', from: x.approval, to }]);
   _resetContentCache();
   if (verdict !== 'approve') return { status: 200, message: 'Saved: this draft needs changes.' };
   // The Content Center's approve for a newsletter / Framer blog: a preview or an unpublished draft. Nothing is sent or published.
+  if (ownNews) {
+    const r = await pub.newsletterPreview({ at: d.at, cfg: d.cfg, fetchImpl: d.fetchImpl }, draftId);
+    await log(d.db, d.by, 'draft_newsletter_preview', x.parents[0] ?? draftId, x.title.slice(0, 200), [{ field: 'Newsletter preview (engine)', from: '', to: r.ok ? `${r.subscriberCount} subscribers` : r.error }]);
+    if (!r.ok) return { status: 502, error: r.error };
+    const n = r.subscriberCount ?? 0;
+    return { status: 200, message: `Approved: branded HTML prepared for ${n} subscribed email${n === 1 ? '' : 's'} from Close. Nothing was sent.` };
+  }
+  if (ownFramer) {
+    const r = await pub.framerDraft({ at: d.at, cfg: d.cfg, fetchImpl: d.fetchImpl }, draftId);
+    await log(d.db, d.by, 'draft_framer_draft', x.parents[0] ?? draftId, x.title.slice(0, 200), [{ field: 'Framer draft (engine)', from: '', to: r.ok ? `item ${r.itemId}` : r.error }]);
+    if (!r.ok) return { status: 502, error: 'Approved, but its Framer draft could not be created.' };
+    return { status: 200, message: 'Approved: an unpublished Framer draft was created for your final review.' };
+  }
   if (newsletter) {
     const res = await callHook(d.cfg, 'newsletter', { recordId: draftId }, d.fetchImpl);
     await log(d.db, d.by, 'draft_newsletter_preview', x.parents[0] ?? draftId, x.title.slice(0, 200), [{ field: `n8n ${HOOKS.newsletter.name}`, from: '', to: `HTTP ${res.status}` }]);
@@ -589,7 +607,7 @@ export async function decideDraft(d: RunDeps, draftId: string, verdict: 'approve
   }
   if (framer) {
     const res = await callHook(d.cfg, 'framer', { recordId: draftId }, d.fetchImpl);
-    await log(d.db, d.by, 'draft_framer_draft', x.parents[0] ?? draftId, x.title.slice(0, 200), [{ field: `n8n ${HOOKS.framer.name}`, from: '', to: `HTTP ${res.status}` }]);
+    await log(d.db, d.by, 'draft_framer_draft', x.parents[0] ?? draftId, x.title.slice(0, 200), [{ field: `n8n ${HOOKS.framer.name}${d.engine ? ' (FRAMER_RELAY_AUTH not set)' : ''}`, from: '', to: `HTTP ${res.status}` }]);
     if (!res.ok) return { status: 502, error: 'Approved, but its Framer draft could not be created.' };
     return { status: 200, message: 'Approved: an unpublished Framer draft was created for your final review.' };
   }
@@ -740,13 +758,26 @@ export async function postEverywhere(d: RunDeps, videoId: string): Promise<RunRe
         await log(d.db, d.by, 'draft_mac_queue', videoId, title, [{ field: 'Publishing Status', from: x.publishing, to: 'Scheduled' }, { field: 'Scheduled At', from: x.scheduledAt, to: at.iso }, { field: 'External Post ID', from: '', to: MAC_QUEUED }]);
         done(`Your Mac posts it ${when(at.iso)} (Chrome, your logged-in account).`, true);
       } else if (/framer/i.test(x.platform) && /blog/i.test(x.outputType)) {
-        const res = await callHook(d.cfg, 'framer', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
-        await log(d.db, d.by, 'draft_framer_draft', videoId, title, [{ field: `n8n ${HOOKS.framer.name}`, from: '', to: `HTTP ${res.status}` }]);
-        done(res.ok ? 'Framer blog draft made (publish it in Framer, then record the link).' : 'Framer draft could not be made.', false);
+        const pub = await import('./contentPublish.js');
+        if (d.engine && pub.framerReady(d.cfg)) {
+          const r = await pub.framerDraft({ at: d.at, cfg: d.cfg, fetchImpl: d.fetchImpl }, x.id);
+          await log(d.db, d.by, 'draft_framer_draft', videoId, title, [{ field: 'Framer draft (engine)', from: '', to: r.ok ? `item ${r.itemId}` : r.error }]);
+          done(r.ok ? 'Framer blog draft made (publish it in Framer, then record the link).' : 'Framer draft could not be made.', false);
+        } else {
+          const res = await callHook(d.cfg, 'framer', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
+          await log(d.db, d.by, 'draft_framer_draft', videoId, title, [{ field: `n8n ${HOOKS.framer.name}${d.engine ? ' (FRAMER_RELAY_AUTH not set)' : ''}`, from: '', to: `HTTP ${res.status}` }]);
+          done(res.ok ? 'Framer blog draft made (publish it in Framer, then record the link).' : 'Framer draft could not be made.', false);
+        }
       } else if (/newsletter/i.test(x.outputType) || /newsletter/i.test(x.platform)) {
-        const res = await callHook(d.cfg, 'newsletter', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
-        await log(d.db, d.by, 'draft_newsletter_preview', videoId, title, [{ field: `n8n ${HOOKS.newsletter.name}`, from: '', to: `HTTP ${res.status}` }]);
-        done(res.ok ? 'Newsletter prepared, not sent (send it, then record the link).' : 'Newsletter preview could not be prepared.', false);
+        if (d.engine) {
+          const r = await (await import('./contentPublish.js')).newsletterPreview({ at: d.at, cfg: d.cfg, fetchImpl: d.fetchImpl }, x.id);
+          await log(d.db, d.by, 'draft_newsletter_preview', videoId, title, [{ field: 'Newsletter preview (engine)', from: '', to: r.ok ? `${r.subscriberCount} subscribers` : r.error }]);
+          done(r.ok ? `Newsletter prepared for ${r.subscriberCount} subscribers, not sent (send it, then record the link).` : `Newsletter preview could not be prepared: ${r.error}`, false);
+        } else {
+          const res = await callHook(d.cfg, 'newsletter', { recordId: x.id }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
+          await log(d.db, d.by, 'draft_newsletter_preview', videoId, title, [{ field: `n8n ${HOOKS.newsletter.name}`, from: '', to: `HTTP ${res.status}` }]);
+          done(res.ok ? 'Newsletter prepared, not sent (send it, then record the link).' : 'Newsletter preview could not be prepared.', false);
+        }
       } else if (x.group === 'Reddit') {
         done('Approved. GPT posts it at its next Mon/Wed/Fri run (1 per run) and saves the link. Don\'t post it by hand.', true);
       } else {

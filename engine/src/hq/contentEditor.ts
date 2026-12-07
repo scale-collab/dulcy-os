@@ -17,7 +17,7 @@ import { fireAgentSoon, type FireCfg } from '../agents/fire.js';
 export const editorKey = (videoId: string) => `edit:${videoId}`;
 export const EDITOR_DETAIL = [
   'Alex pressed "Edit full video" in HQ: edit the full recording in AI Producer by OpusClip (agents/sienna-editor.md step 0; Alex 2026-12-07: AI Producer, not the OpusClip API).',
-  'Start an AI Producer project from the recording\'s Frame.io download link, edit it to the editing brief for its channel (Alex\'s style wins over AI Producer\'s default style), export it, upload the export to the record\'s Frame.io Final folder, then press Sync Frame.io (Content Automation Action) and wait until the record shows the Final asset.',
+  'Start an AI Producer project from the recording\'s Frame.io download link, edit it to the editing brief for its channel (Alex\'s style wins over AI Producer\'s default style), export it, upload the export to the record\'s Frame.io Final folder, then sync Frame.io by POSTing {"action":"sync_frameio"} to your HQ task update link (the engine syncs it; never write the Content Automation Action field, that goes to n8n) and wait until the record shows the Final asset.',
   'Speed (Alex 2026-12-07): let AI Producer do the work, you review. Use its automatic tools for the cut (silences, retakes, filler), captions and, on Main only, the AI edit (pop-ups and graphics); do not build the cut by hand. Then check that everything that should be cut is cut, the flow is right, and the pop-ups that belong are there; fix only what is wrong.',
   'Several videos waiting: start every AI Producer project first, then edit each while the others process. Wait on AI Producer with its own wait (get_task / wait_task with wait_seconds), never with multi-minute sleeps.',
   'HQ shows Alex a progress bar and an expected finish time from your task link: post your steps as you go (for example 1 Project ready, 2 Auto edit, 3 Review and fixes, 4 Export, 5 Upload to Final and sync) and send "eta_minutes" (minutes left) with every step, so the finish time stays true.',
@@ -43,6 +43,7 @@ export const clipReviewKey = (videoId: string) => `clips:${videoId}`;
 export const CLIP_REVIEW_DETAIL = [
   'New short clips came in from OpusClip for this video (agents/sienna-editor.md steps 1-6).',
   'Check each clip with the 17-point checklist (real frames, captions, opening, end card), fix what can be fixed in OpusClip, reject what cannot, keep the best in Needs Review, and post one Decisions row when they are ready for Alex.',
+  'After you fix clips in OpusClip, sync with {"action":"sync_frameio"} on your HQ task update link only if a Frame.io file changed; never write the Content Automation Action field (that goes to n8n).',
   'Clips-only videos (Alex 2026-12-07: "Clip this video") have no full edit or thumbnail: the clips are the whole deliverable, so review and edit them the same way. YouTube Shorts and Instagram are posted from OpusClip after Alex approves. Never post, schedule or publish.',
 ].join('\n');
 /** New clips were imported: put the review on Sienna's list and start her (Alex 2026-12-07: she reviews and edits the clips). */
@@ -84,4 +85,18 @@ export async function afterEdit(videoId: string): Promise<string[]> {
   }
   console.log(JSON.stringify({ level: 'info', message: 'content after edit', videoId, results: out }));
   return out;
+}
+
+/**
+ * Sienna's "Sync Frame.io" without n8n (step 4, 2026-12-07): her task link takes {"action":"sync_frameio"} on an
+ * edit:<rec> or clips:<rec> task. HQ registers the engine job here; nothing registered (or the engine off) = refused.
+ */
+export type FrameSyncRun = (videoId: string) => Promise<'queued' | 'already_active' | 'engine_off'>;
+const frameSyncHandlers: FrameSyncRun[] = [];
+export function onFrameSyncRequest(run: FrameSyncRun): void { frameSyncHandlers.length = 0; frameSyncHandlers.push(run); }
+export async function requestFrameSync(videoId: string): Promise<{ ok: boolean; message: string }> {
+  const run = frameSyncHandlers[0];
+  const r = run ? await run(videoId).catch(() => 'engine_off' as const) : 'engine_off';
+  if (r === 'engine_off') return { ok: false, message: 'The engine does not run Frame.io sync on this server (CONTENT_ENGINE is off): press "Sync Frame.io" in HQ instead.' };
+  return { ok: true, message: r === 'queued' ? 'Frame.io sync started' : 'Frame.io sync already running' };
 }
