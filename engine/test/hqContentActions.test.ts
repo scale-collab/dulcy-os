@@ -289,6 +289,46 @@ test('content r5 API: webhook buttons call the Content Center\'s n8n webhook wit
   assert.equal((await runIt(alex, rec('NEW'), 'script')).status, 200, 'a script exists: Regenerate script');
   assert.deepEqual((await db.query(`SELECT input FROM jobs WHERE kind='sienna.prep' ORDER BY id DESC LIMIT 1`)).rows[0].input, { regenerate: true }, 'a fresh script over the old one');
   assert.equal((await runIt(alex, rec('NEW'), 'skipScript')).status, 409, 'a script exists: nothing to skip');
+  // Script note (Alex 2026-12-07: "why couldn't I just tell Sienna"): saved at the end of the Description, then the writer starts.
+  await db.query(`DELETE FROM jobs WHERE kind='sienna.prep'`);
+  tables[CONTENT][rec('NEW')][CF.description] = 'Old angle.';
+  writes = [];
+  const noted = await runIt(alex, rec('NEW'), 'script', { note: '  Rewrite 3-5 bad cold emails live  ' });
+  assert.equal(noted.status, 200, noted.text);
+  assert.match(noted.text, /Note saved/);
+  assert.equal(writes.length, 1);
+  assert.match(String(tables[CONTENT][rec('NEW')][CF.description]), /^Old angle\.\n\n\*\*Alex's notes for the script \(\d{4}-\d{2}-\d{2}\):\*\* Rewrite 3-5 bad cold emails live$/, 'kept the old text, note last');
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs WHERE kind='sienna.prep' AND status='queued'`)).rows[0].n, 1, 'the writer started at once');
+  assert.ok((await db.query(`SELECT 1 FROM hq_content_log WHERE action='script_note' AND record_id=$1`, [rec('NEW')])).rowCount, 'logged');
+  // Empty note: exactly the old button (no write, writer starts).
+  await db.query(`DELETE FROM jobs WHERE kind='sienna.prep'`);
+  writes = [];
+  assert.equal((await runIt(alex, rec('NEW'), 'script', { note: '   ' })).status, 200);
+  assert.deepEqual(writes, [], 'empty note: nothing saved');
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs WHERE kind='sienna.prep' AND status='queued'`)).rows[0].n, 1);
+  // Too long: refused with a clear message, nothing saved, nothing started.
+  await db.query(`DELETE FROM jobs WHERE kind='sienna.prep'`);
+  writes = [];
+  const long = await runIt(alex, rec('NEW'), 'script', { note: 'x'.repeat(4001) });
+  assert.equal(long.status, 400);
+  assert.match(long.text, /4001 characters; keep it under 4,000/);
+  assert.deepEqual(writes, []);
+  assert.equal((await db.query(`SELECT count(*)::int AS n FROM jobs WHERE kind='sienna.prep' AND status='queued'`)).rows[0].n, 0);
+  // Chat tool script_note (Ada / Sienna, Alex's own chat): the same path, found by title.
+  const { runScriptNote } = await import('../src/hq/chatPlan.js');
+  const started: string[] = [];
+  const cx = (agent: string, asked = false) => ({ db, cfg: {} as Config, at: at as any, owner: true, asked, agent, by: 'Alex', startScript: async (v: string) => { started.push(v); return 'job 1'; } });
+  await assert.rejects(runScriptNote(cx('Atlas'), { video: 'no folder', note: 'x' }), /Ada and Sienna/);
+  await assert.rejects(runScriptNote(cx('Sienna', true), { video: 'no folder', note: 'x' }), /own chat only/);
+  _resetContentCache();
+  const many = await runScriptNote(cx('Sienna'), { video: 'o', note: 'x' }) as any;
+  assert.equal(many.data.started, false, 'two or more titles match: ask, save nothing');
+  tables[CONTENT][rec('NEW')][CF.description] = 'Angle.';
+  const ok = await runScriptNote(cx('Sienna'), { video: 'NO FOLDER', note: 'Use real spam emails' }) as any;
+  assert.equal(ok.data.saved, true);
+  assert.deepEqual(started, [rec('NEW')], 'the writer started for that video');
+  assert.match(String(tables[CONTENT][rec('NEW')][CF.description]), /^Angle\.\n\n\*\*Alex's notes for the script \(.+\):\*\* Use real spam emails$/);
+  tables[CONTENT][rec('NEW')][CF.description] = undefined;
   tables[CONTENT][rec('NEW')][CF.script] = 'the script';
   tables[CONTENT][rec('FINAL')][XF.finalThumbnailUrl] = undefined;
   assert.deepEqual(await hook(rec('FINAL'), 'thumbnail'), [{ url: HOOK('THUMBNAIL'), body: { recordId: rec('FINAL'), action: 'Generate Thumbnail' } }]);
@@ -521,4 +561,16 @@ test('posting days: Mon/Wed/Fri (3 a week), random time 10 AM-4 PM New York, ski
   }
   assert.deepEqual(postSlots('soon', 1, new Set()), []);
   assert.ok(longFormSubmitted('Long-form editing pass submitted to OpusClip.'), 'the n8n message that comes before the project id');
+});
+
+test('script note (Alex 2026-12-07): appended last with the NY date; the writer\'s prompt puts it first', async () => {
+  const { withScriptNote } = await import('../src/hq/contentActions.js');
+  const { scriptNotePriority } = await import('../src/agents/sienna.js');
+  const now = Date.parse('2026-12-08T03:00:00Z'); // 10 PM Dec 7 in New York
+  const one = withScriptNote('Angle.  \n', 'Use real spam emails', now);
+  assert.equal(one, "Angle.\n\n**Alex's notes for the script (2026-12-07):** Use real spam emails");
+  assert.equal(withScriptNote('', 'x', now), "**Alex's notes for the script (2026-12-07):** x", 'empty description: just the note');
+  assert.match(withScriptNote(one, 'Second', now), /real spam emails\n\n\*\*Alex's notes for the script \(2026-12-07\):\*\* Second$/, 'newest last');
+  assert.match(scriptNotePriority(one), /^TOP PRIORITY: .*notes win/);
+  assert.equal(scriptNotePriority('Angle only.'), '', 'no note: the prompt is unchanged');
 });

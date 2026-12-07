@@ -41,7 +41,7 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
       </>
     );
   }
-  if (!open) return <Button tone={tone} icon={b.input === 'url' ? 'link' : b.input === 'changes' ? 'pen' : b.input === 'upload' ? 'film' : 'list'} onClick={() => setOpen(true)}>{b.label}</Button>;
+  if (!open) return <Button tone={tone} icon={b.input === 'url' ? 'link' : b.input === 'changes' || b.input === 'note' ? 'pen' : b.input === 'upload' ? 'film' : 'list'} onClick={() => setOpen(true)}>{b.label}</Button>;
   if (b.input === 'upload') {
     const y = detail?.youtube;
     const ready = !!(y?.title && y?.description && detail?.thumbnail.url && y?.video);
@@ -91,6 +91,11 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
         <label className="block"><span className="text-sm font-medium text-fg">What should change in the thumbnail?</span>
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={2000} placeholder="e.g. bigger text, use the red inbox photo" className={cx(field, 'mt-1')} /></label>
       )}
+      {b.input === 'note' && (
+        <label className="block"><span className="text-sm font-medium text-fg">Tell Sienna what you want in this script (optional)</span>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} maxLength={4000} placeholder="e.g. rewrite 3 to 5 bad cold emails from different industries live, then show the fixed versions" className={cx(field, 'mt-1')} />
+          <span className="mt-1 block text-xs text-muted">Saved to the video's description, then Sienna writes the script now. Leave it empty to just write it.</span></label>
+      )}
       {b.input === 'brief' && (
         <fieldset>
           <legend className="text-sm font-medium text-fg">Where the posts go</legend>
@@ -110,9 +115,9 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
       )}
       {error && <div className="mt-2"><ErrorBox error={error} /></div>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button tone="primary" icon="check" disabled={busy || (b.input !== 'brief' && !text.trim()) || (b.input === 'brief' && !picked.length)}
-          onClick={() => void go(b.input === 'url' ? { url: text.trim() } : b.input === 'changes' ? { changes: text.trim() } : { channels: picked, count: Number(count || brief?.count || 3), minScore: Number(minScore || brief?.minScore || 85) })}>
-          {busy ? 'Saving…' : b.input === 'changes' ? 'Send' : 'Save'}
+        <Button tone="primary" icon="check" disabled={busy || (b.input !== 'brief' && b.input !== 'note' && !text.trim()) || (b.input === 'brief' && !picked.length)}
+          onClick={() => void go(b.input === 'url' ? { url: text.trim() } : b.input === 'changes' ? { changes: text.trim() } : b.input === 'note' ? (text.trim() ? { note: text.trim() } : {}) : { channels: picked, count: Number(count || brief?.count || 3), minScore: Number(minScore || brief?.minScore || 85) })}>
+          {busy ? 'Saving…' : b.input === 'changes' ? 'Send' : b.input === 'note' ? 'Write script' : 'Save'}
         </Button>
         <Button tone="ghost" onClick={() => { setOpen(false); setError(''); }}>Cancel</Button>
       </div>

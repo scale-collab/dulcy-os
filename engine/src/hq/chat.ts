@@ -27,7 +27,7 @@ import { ATTACH_TOOL, AGENT_FILE, agentFile, attachToMessage, filesForMessages, 
 import { CARD_TOOLS, cardGuide, runCardTool } from './cardChat.js';
 // Start a campaign plan from chat (Alex 2026-11-30): Ada and Atlas, owner chats only, only when Alex asks.
 // A list-only lead list from chat (Alex 2026-12-02): start_list makes a Decision card; only Alex's Approve starts it.
-import { PLAN_AGENTS, START_LIST_TOOL, START_PLAN_TOOL, listGuide, planGuide, runStartList, runStartPlan } from './chatPlan.js';
+import { PLAN_AGENTS, SCRIPT_NOTE_AGENTS, SCRIPT_NOTE_TOOL, START_LIST_TOOL, START_PLAN_TOOL, listGuide, planGuide, runScriptNote, runStartList, runStartPlan } from './chatPlan.js';
 // Agents message Alex in chat (Alex 2026-11-30): unread until he opens the chat.
 import { markThreadRead, unreadByThread } from './agentMessages.js';
 // Look up anything (Alex 2026-11-30: "it's supposed to be a smart system that has access to all the data it needs").
@@ -319,6 +319,10 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       return runWriteTool({ db, at: deps.at, cfg: deps.cfg, user, agent: ctx.agent, threadId: ctx.threadId }, name, input ?? {});
     }
     case 'start_plan': return runStartPlan({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent }, input);
+    case 'script_note': {
+      const { scriptJob } = await import('../instant/hq.js');
+      return runScriptNote({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent, by: user.name, startScript: (v, re) => scriptJob(db, deps.cfg, v, re) }, input);
+    }
     case 'start_list': return runStartList({ db, cfg: deps.cfg, at: deps.at, owner: user.role === 'owner', asked: !!ctx.asked, agent: ctx.agent, threadId: ctx.threadId, by: user.name }, input);
     case 'resend_contract': case 'void_contract': case 'change_and_resend_contract': {
       if (ctx.asked || ctx.phone) throw new Error('contracts are handled in the owner\'s own chat only');
@@ -529,7 +533,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   ] as unknown as Tool[];
   if (owner && !asked && !phone && SEND_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SEND_GUIDE}${t.agent === 'Atlas' ? `\n${SLACK_SEND_GUIDE}` : ''}`;
   if (owner && !asked && !phone && SLACK_POST_AGENTS.includes(t.agent)) stable[0] = `${stable[0]}\n${SLACK_POST_GUIDE}`;
-  const tools = phone ? [...TOOLS] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...((t.depth ?? 0) < MAX_ASK_DEPTH && !phone ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : [])];
+  const tools = phone ? [...TOOLS] : [...TOOLS, PROPOSE_CHANGE_TOOL, ...extraTools, ...(writesOn ? WRITE_TOOLS as unknown as Tool[] : []), ...((t.depth ?? 0) < MAX_ASK_DEPTH && !phone ? [ASK_TOOL] : []), ...(canAttach ? [ATTACH_TOOL as unknown as Tool] : []), ...(cardsOn ? CARD_TOOLS as unknown as Tool[] : []), ...(plansOn ? [START_PLAN_TOOL as unknown as Tool, START_LIST_TOOL as unknown as Tool] : []), ...(cardsOn && SCRIPT_NOTE_AGENTS.includes(t.agent) ? [SCRIPT_NOTE_TOOL as unknown as Tool] : [])];
   // Contracts (Alex 2026-12-03): Cole, in Alex's own chat: resend / void / change and resend, each ONE card.
   if (cardsOn) {
     const C = await import('./contractActions.js'); // loaded on use: contracts.ts → sales → … → chat.ts would be a cycle

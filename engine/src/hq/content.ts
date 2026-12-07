@@ -505,7 +505,7 @@ export type StepState = 'done' | 'now' | 'later';
 /** hq = a button in HQ (round 5: also the ones that run an n8n flow) · sienna = Sienna does it automatically · byHand · notAutomated. */
 export type StepWhere = 'hq' | 'sienna' | 'byHand' | 'notAutomated';
 /** run = an HQ button that does what the Content Center's button does (contentActions.ts); input = what it asks for first. */
-export interface StepButton { kind: 'decide' | 'askSienna' | 'openScript' | 'copyGamma' | 'resource' | 'link' | 'run' | 'distribution'; label: string; url?: string; task?: string; run?: RunKey; input?: 'url' | 'changes' | 'brief' | 'upload' }
+export interface StepButton { kind: 'decide' | 'askSienna' | 'openScript' | 'copyGamma' | 'resource' | 'link' | 'run' | 'distribution'; label: string; url?: string; task?: string; run?: RunKey; input?: 'url' | 'changes' | 'brief' | 'upload' | 'note' }
 export interface VideoStep { key: string; title: string; state: StepState; where: StepWhere; text: string; optional?: boolean; buttons: StepButton[] }
 /** writing: Sienna's script job for this video is queued or running; scriptError: its last run failed (in the last 2 days). */
 export interface StepContext { gamma: string; gammaUrl: string; hasPrep: boolean; writing: boolean; scriptError: string; now: number; posted: string }
@@ -547,9 +547,9 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
       : `Press Generate script and Sienna writes it now (about a minute), with ${extras}. Not every video needs one: Skip script moves it on.`;
   const skipped = v.scriptSkipped && !v.hasScript;
   add('script', 'Script', v.hasScript || recorded || skipped, 'hq', scriptText,
-    x.writing ? [] : [{ kind: 'run', run: 'script', label: 'Generate script' }, { kind: 'run', run: 'skipScript', label: 'Skip script' }],
+    x.writing ? [] : [{ kind: 'run', run: 'script', label: 'Generate script', input: 'note' }, { kind: 'run', run: 'skipScript', label: 'Skip script' }],
     v.hasScript ? (x.hasPrep ? 'Script ready.' : 'Script written (in the Content Center).') : skipped && !recorded ? 'Skipped: no script for this video.' : 'Recorded without a script.',
-    v.hasScript && x.hasPrep ? [{ kind: 'openScript', label: 'Open script' }] : skipped && !recorded ? [{ kind: 'run', run: 'unskipScript', label: 'Write a script anyway' }] : []);
+    v.hasScript && x.hasPrep ? [{ kind: 'openScript', label: 'Open script' }, ...(x.writing ? [] : [{ kind: 'run' as const, run: 'script' as const, label: 'Rewrite script with a note', input: 'note' as const }])] : skipped && !recorded ? [{ kind: 'run', run: 'unskipScript', label: 'Write a script anyway' }] : []);
 
   // 3. Gamma (Alex Woung only: the slides on screen). The outline is automatic. 2026-11-28: Gamma's API needs a
   // paid plan, so "Make the resource" turns the outline into a branded document in HQ (print to PDF); a Gamma
