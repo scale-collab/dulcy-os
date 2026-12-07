@@ -12,7 +12,7 @@
 //   • only status, steps (0 ≤ step ≤ total ≤ 50) and the one-line note (≤ 300) can change: never the
 //     title, agent, client or link; at most 30 updates per task per hour;
 //   • answers {ok, status}; logs no link, no signature; the open HQ pages move at once (SSE).
-import { afterEdit } from './contentEditor.js';
+import { afterEdit, requestFrameSync } from './contentEditor.js';
 import type http from 'node:http';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Db } from '../db/pool.js';
@@ -23,7 +23,9 @@ import { checkSteps } from './taskProgress.js';
 
 export const TASK_LINK = { ttlMs: 72 * 3_600_000, perHour: 30, noteMax: 300, bodyMax: 4_000 } as const;
 const STATUSES = new Set(['in_progress', 'waiting_alex', 'done', 'failed']);
-const ALLOWED = new Set(['status', 'step', 'total', 'label', 'note', 'eta_minutes']);
+const ALLOWED = new Set(['status', 'step', 'total', 'label', 'note', 'eta_minutes', 'action']);
+/** Actions a link may ask for (2026-12-07): sync_frameio = Sienna's Sync Frame.io on her edit / clips task. */
+const ACTIONS = new Set(['sync_frameio']);
 export const ETA_MINUTES_MAX = 20_160;
 
 const linkKey = (cfg: Pick<Config, 'engineSecret'>) => createHash('sha256').update(`agent-task-link:${cfg.engineSecret}`).digest();
@@ -50,13 +52,13 @@ export function taskLinkOk(cfg: Pick<Config, 'engineSecret'>, id: number, a: str
 export const taskLinkHowTo = (link: string) =>
   `Update this task as you work: POST {status:'in_progress', eta_minutes, step:0, total} at start, {step,total,label,note} after each step, {status:'done', note} at the end ({status:'failed', note:'why'} if it cannot be done) (curl -X POST -H 'content-type: application/json' -d '{...}' '${link}')`;
 
-export type TaskUpdate = { status?: 'in_progress' | 'waiting_alex' | 'done' | 'failed'; steps?: { step: number; total: number; label?: string }; note?: string; etaMinutes?: number };
+export type TaskUpdate = { status?: 'in_progress' | 'waiting_alex' | 'done' | 'failed'; steps?: { step: number; total: number; label?: string }; note?: string; etaMinutes?: number; action?: 'sync_frameio' };
 /** Check a body: only status / step / total / label / note. Pure. */
 export function checkTaskUpdate(b: unknown): TaskUpdate | { error: string } {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'send a JSON object' };
   const o = b as Record<string, unknown>;
   const bad = Object.keys(o).filter((k) => !ALLOWED.has(k));
-  if (bad.length) return { error: `only status, step, total, label, note and eta_minutes can change (not ${bad.slice(0, 5).join(', ')})` };
+  if (bad.length) return { error: `only status, step, total, label, note, eta_minutes and action can be sent (not ${bad.slice(0, 5).join(', ')})` };
   const out: TaskUpdate = {};
   if (o.status !== undefined) { if (typeof o.status !== 'string' || !STATUSES.has(o.status)) return { error: 'status must be in_progress, waiting_alex, done or failed' }; out.status = o.status as TaskUpdate['status']; }
   if (o.eta_minutes !== undefined) {
@@ -74,8 +76,9 @@ export function checkTaskUpdate(b: unknown): TaskUpdate | { error: string } {
     if (n.length > TASK_LINK.noteMax) return { error: `note at most ${TASK_LINK.noteMax} characters` };
     out.note = n;
   }
+  if (o.action !== undefined) { if (typeof o.action !== 'string' || !ACTIONS.has(o.action)) return { error: 'action must be sync_frameio' }; out.action = o.action as 'sync_frameio'; }
   if (out.status === 'failed' && !out.note) return { error: 'a failed task needs a note: why' };
-  if (!out.status && !out.steps && out.note === undefined && out.etaMinutes === undefined) return { error: 'nothing to change: status, step + total, note or eta_minutes' };
+  if (!out.status && !out.steps && out.note === undefined && out.etaMinutes === undefined && !out.action) return { error: 'nothing to change: status, step + total, note, eta_minutes or action' };
   return out;
 }
 
@@ -89,6 +92,18 @@ export async function applyTaskLink(db: Db, id: number, agent: string, body: unk
   await db.query(`DELETE FROM hq_agent_task_link_updates WHERE at < $1::timestamptz - interval '1 day'`, [now]);
   const n = Number((await db.query(`SELECT count(*)::int AS n FROM hq_agent_task_link_updates WHERE task_id=$1 AND at > $2::timestamptz - interval '1 hour'`, [id, now])).rows[0].n);
   if (n >= TASK_LINK.perHour) return { status: 429, body: { ok: false, error: `at most ${TASK_LINK.perHour} updates per task per hour` } };
+  // Sienna's Sync Frame.io (2026-12-07): only on her edit:<rec> / clips:<rec> task, only with the engine on.
+  let synced: { ok: boolean; message: string } | null = null;
+  if (u.action === 'sync_frameio') {
+    const vid = /^(?:edit|clips):(rec[A-Za-z0-9]{14})$/.exec(String(t.source_key))?.[1];
+    if (!vid) return { status: 409, body: { ok: false, error: 'sync_frameio works only on a video edit or clips task' } };
+    synced = await requestFrameSync(vid);
+    if (!synced.ok) return { status: 409, body: { ok: false, error: synced.message } };
+    if (!u.status && !u.steps && u.note === undefined && u.etaMinutes === undefined) {
+      await db.query(`INSERT INTO hq_agent_task_link_updates (task_id, at) VALUES ($1, $2)`, [id, now]);
+      return { status: 200, body: { ok: true, status: t.status, sync: synced.message } };
+    }
+  }
   const r = await upsertAgentTask(db, {
     agent: t.agent, key: t.source_key, title: t.title,
     // "failed" is shown as Failed (the note says why): still not done, so it stays on the list for a person.
@@ -102,7 +117,7 @@ export async function applyTaskLink(db: Db, id: number, agent: string, body: unk
   // Sienna finished a full-video edit (2026-12-07): the thumbnail and the YouTube details start by themselves.
   const vid = /^edit:(rec[A-Za-z0-9]{14})$/.exec(String(t.source_key))?.[1];
   if (vid && u.status === 'done' && t.status !== 'done') await afterEdit(vid);
-  return { status: 200, body: { ok: true, status: r.status } };
+  return { status: 200, body: { ok: true, status: r.status, ...(synced ? { sync: synced.message } : {}) } };
 }
 
 async function readSmall(req: http.IncomingMessage, limit: number): Promise<string | null> {

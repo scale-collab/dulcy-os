@@ -4,7 +4,8 @@
 // They start on the publish day and take the next free days (Sunday off; days another video's stories use are skipped).
 // Making them: one Content Story Sequences row per day (Draft → Generating), then the existing n8n
 // "[Content OS] Generate Instagram Story Sequence" webhook writes the frames (copy, time, an approved
-// Frame.io photo not reused that week) and marks the sequence Needs Review. Alex approves each one in HQ
+// Frame.io photo not reused that week) and marks the sequence Needs Review. With CONTENT_ENGINE=on the engine job
+// content.story does it instead (contentStoryJob.ts, step 4 of the move, 2026-12-07). Alex approves each one in HQ
 // and posts it from his phone (Instagram has no story posting for us), then presses "Posted".
 // When: "Approve & post everywhere" on a main video makes them (once), or the "Make story sequences" button.
 // Nothing here posts anything.
@@ -13,7 +14,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
 import { CF, CONTENT, SETTINGS } from '../agents/sienna.js';
 import { SF, XF, _resetContentCache } from './content.js';
-import { STUCK_MINUTES, callHook, minutesSince, type HookCfg } from './contentActions.js';
+import { STUCK_MINUTES, callHook, minutesSince, type ContentEngine, type HookCfg } from './contentActions.js';
 
 export const STORY_SEQ = 'tblB0cnjeIlhW2sSj';
 export const STORY_FRAMES = 'tblRks0M8xnNa3XPr';
@@ -92,7 +93,19 @@ export async function storiesOf(at: Pick<HqAirtable, 'get' | 'list'>, videoId: s
   return seqs.map((x) => seqOf(x, frames)).filter((x) => !/^test\b|\btest$/i.test(x.name)).sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export interface StoryDeps { at: Pick<HqAirtable, 'get' | 'list' | 'create' | 'update'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number }
+export interface StoryDeps { at: Pick<HqAirtable, 'get' | 'list' | 'create' | 'update'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; engine?: ContentEngine }
+/**
+ * Start the writer for one sequence: the engine job content.story when CONTENT_ENGINE=on (step 4, 2026-12-07),
+ * else the n8n webhook. ok = it started.
+ */
+async function startWriter(d: StoryDeps, seqId: string, videoId: string): Promise<{ ok: boolean; status: number; via: string }> {
+  if (d.engine) {
+    const r = await d.engine.start('content.story', seqId, { video: videoId }).catch(() => 'failed');
+    return { ok: r === 'queued' || r === 'already_active', status: r === 'queued' || r === 'already_active' ? 200 : 0, via: `engine content.story: ${r}` };
+  }
+  const res = await callHook(d.cfg, 'story', { sequenceId: seqId, recordId: videoId }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
+  return { ok: res.ok, status: res.status, via: `n8n HTTP ${res.status}` };
+}
 export interface StoryResult { status: number; error?: string; message?: string; created?: number }
 async function log(db: Db, by: string, action: string, id: string, title: string, changes: { field: string; from: unknown; to: unknown }[]) {
   await db.query(`INSERT INTO hq_content_log (actor, action, record_id, title, changes) VALUES ($1,$2,$3,$4,$5)`, [by, action, id, title.slice(0, 200), JSON.stringify(changes)]);
@@ -136,7 +149,7 @@ export async function makeStories(d: StoryDeps, videoId: string, o: { auto?: boo
       [SQ.mode]: 'Evergreen', [SQ.framework]: framework, [SQ.frames]: set.frames, [SQ.status]: 'Generating', [SQ.generate]: true,
     });
     made.push(seqId);
-    const res = await callHook(d.cfg, 'story', { sequenceId: seqId, recordId: videoId }, d.fetchImpl).catch((e) => ({ status: 0, ok: false, data: String((e as Error).message ?? '') }));
+    const res = await startWriter(d, seqId, videoId);
     if (res.ok) started++;
     else await d.at.update(STORY_SEQ, seqId, { [SQ.status]: 'Failed', [SQ.generate]: false, [SQ.error]: `The story writer did not start (HTTP ${res.status}). Press "Write again".`.slice(0, 500) });
   }
@@ -181,7 +194,7 @@ export async function decideStory(d: StoryDeps, seqId: string, verdict: StoryVer
       // The writer adds new frames; the old ones are unlinked so the sequence shows only the new set.
       await d.at.update(STORY_SEQ, seqId, { [SQ.frameLinks]: [], [SQ.status]: 'Generating', [SQ.generate]: true, [SQ.approve]: false, [SQ.error]: '' });
       for (const id of frameIds.slice(0, 10)) await d.at.update(STORY_FRAMES, id, { [FR.status]: 'Needs Changes' });
-      const res = await callHook(d.cfg, 'story', { sequenceId: seqId, recordId: parent }, d.fetchImpl).catch(() => ({ status: 0, ok: false, data: null }));
+      const res = await startWriter(d, seqId, parent);
       if (!res.ok) await d.at.update(STORY_SEQ, seqId, { [SQ.status]: 'Failed', [SQ.generate]: false, [SQ.error]: `The story writer did not start (HTTP ${res.status}).` });
       await log(d.db, d.by, 'story_rewrite', parent, seq.name, [{ field: 'Story status', from: seq.status, to: res.ok ? 'Generating' : 'Failed' }]);
       return res.ok ? { status: 200, message: 'Being written again. Refresh in a minute.' } : { status: 502, error: 'The story writer did not start. Try again later.' };

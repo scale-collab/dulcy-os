@@ -807,3 +807,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### Sienna's full-video edit: AI Producer does the work, she reviews (Alex, 2026-12-07)
 - **Rule:** AI Producer's automatic tools do the cut, captions and (Main only) the AI edit with pop-ups. Sienna reviews: cuts complete, flow right, pop-ups present; she fixes only what is wrong. Several videos start in parallel. Every progress step re-sends `eta_minutes`, and HQ shows the expected finish time, including when it runs late.
 - **Why:** The first AI Producer test took about 50 minutes for one video, one video at a time, with 5-minute sleeps between checks. Alex: "she just has to review it".
+
+### Main videos: AI pop-ups and graphics required, no captions (Alex, 2026-12-07)
+- **Rule:** Every Main edit uses AI Producer's AI edit for pop-ups and graphics (light and useful). A cuts-only Main edit is not finished. Main has **no captions**; captions are for Raw only. Sienna reports the pop-up and graphic count before marking a Main edit done.
+- **Why:** The first Main test came back with 78 cuts and nothing visual, so Alex saw no edits. Alex: "yes it is supposed to" (pop-ups) and "main videos should not have it" (captions).

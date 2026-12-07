@@ -89,7 +89,7 @@ import { contentSummary, contentView, decideIdea } from './content.js';
 import { readPerformance } from '../agents/sourceFeeds.js';
 import { decideDraft, isRunKey, postEverywhere, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { decideStory, makeStories, storiesOf, type StoryVerdict } from './contentStories.js';
-import { startEditor, onEditDone } from './contentEditor.js';
+import { startEditor, onEditDone, onFrameSyncRequest } from './contentEditor.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
 import { allDeals, dealDetail, nyDay, salesView, _resetSalesCache as _resetSalesCacheR9 } from './sales.js';
@@ -329,6 +329,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   // (2026-12-07: they went to n8n, whose "Prepare YouTube Details" failed with "invalid syntax").
   if (at) onEditDone((vid, key) => runContentAction({ at, db, cfg, fetchImpl: deps.fetchImpl, by: 'Sienna (after the edit)',
     engine: contentEngineOn(cfg) ? { start: (kind: ContentJob, v: string, input?: Record<string, unknown>) => startContentJob(db, kind, v, input ?? {}, 'Sienna (after the edit)'), active: (v: string) => contentJobActive(db, v) } : undefined }, vid, key));
+  // Sienna's "Sync Frame.io" from her task link (step 4): the engine job, never n8n.
+  onFrameSyncRequest(async (vid) => (contentEngineOn(cfg) ? startContentJob(db, 'content.frame_sync', vid, {}, 'Sienna (task link)') : 'engine_off'));
   const home = (req: http.IncomingMessage) => (hostOf(req) === cfg.hqHost ? '/' : '/hq/');
   // Batch 4a: read-only Close / Xero / calendar readers for Sales (tests pass fakes).
   const sales: SalesDeps = deps.sales ?? salesDeps(db, cfg, deps.fetchImpl);

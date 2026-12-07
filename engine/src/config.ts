@@ -274,6 +274,14 @@ export interface Config {
    * A missing one is read once from n8n (N8N_API_KEY) and joined to CONTENT_WEBHOOK_BASE.
    */
   contentHooks: Record<string, string>;
+  /**
+   * Content Center step 4 (2026-12-07): the Framer blog relay the n8n flow "Publish Framer Blog Draft" called, now called by
+   * the engine (it is on n8n's docker network). FRAMER_RELAY_URL (default http://framer-blog-relay:8787) and
+   * FRAMER_RELAY_AUTH = "Header-Name: value" (the same header the n8n credential sends; never logged). Without the auth
+   * the Framer draft still goes through n8n.
+   */
+  framerRelayUrl: string;
+  framerRelayAuth?: string;
   contentWebhookBase: string;
   /**
    * "Approve & post everywhere" (Alex 2026-12-06): X and LinkedIn posts go out through Typefully.
@@ -769,6 +777,8 @@ export function loadConfig(env = process.env): Config {
     n8nApiKey: env.N8N_API_KEY || '',
     n8nBaseUrl: env.N8N_BASE_URL || 'http://localhost:5678',
     contentEngine: (env.CONTENT_ENGINE || 'off').trim().toLowerCase() === 'on',
+    framerRelayUrl: (env.FRAMER_RELAY_URL || 'http://framer-blog-relay:8787').trim().replace(/\/+$/, ''),
+    framerRelayAuth: (env.FRAMER_RELAY_AUTH || '').trim() || undefined,
     opusclipApiKey: (env.OPUSCLIP_API_KEY || '').trim() || undefined,
     opusclipApiUrl: (env.OPUSCLIP_API_URL || 'https://api.opus.pro').trim().replace(/\/+$/, ''),
     frameioClientId: (env.FRAMEIO_CLIENT_ID || '').trim() || undefined,
@@ -841,7 +851,7 @@ export function loadConfig(env = process.env): Config {
     googleScope: env.GOOGLE_SCOPE || 'https://www.googleapis.com/auth/spreadsheets',
     // CONTENT_ENGINE=on is the one switch for the Content Center jobs (2026-12-07): Alex's press is the approval, so they run live.
     liveStages: [...(env.LIVE_STAGES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
-      ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details', 'content.distribution', 'content.schedule'] : [])],
+      ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details', 'content.distribution', 'content.schedule', 'content.story'] : [])],
     emailBisonKeys: Object.fromEntries(Object.entries(env)
       .filter(([k, v]) => k.startsWith('EMAILBISON_KEY_') && v)
       .map(([k, v]) => [k.slice('EMAILBISON_KEY_'.length).toLowerCase(), String(v)])),
