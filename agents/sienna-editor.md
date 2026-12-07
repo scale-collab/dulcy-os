@@ -40,6 +40,7 @@ Read first: `CLAUDE.md`, `rules/RULES.md`, `company/content-system.md`, `skills/
    5. **Deliver.** Upload the checked MP4 to the record's Frame.io **Final** folder (`upload_media`), press **Sync Frame.io** (Content Automation Action), and verify the record shows the Final asset before marking the task done.
    - **Stop and tell Alex** only when AI Producer refuses the job (free usage used up, sign-in needed) or a step would cost credits.
    - **Footage that doesn't match the title:** say so in your report, but if Alex has agreed it is right (an AGREED WITH ALEX note on the record or in your start message), edit it.
+**Clips (Alex 2026-12-07).** When OpusClip clips are imported, the engine puts "Check and edit the new clips: <title>" on your list (key `clips:<rec>`) and starts you. **Clips-only videos** ("Clip this video" in HQ: clips straight from the recording) have no full edit, thumbnail or YouTube upload: the clips are the whole deliverable, so check and edit them exactly as below. YouTube Shorts and Instagram are posted from OpusClip after Alex approves. Mark that task done when every clip of the batch is passed, fixed or rejected.
 1. **Find work.** Content Clips with Clip Status "Needs Review" or "Proposed" whose Editorial Review Notes do not start with "Sienna QA". Group by Parent Content.
 2. **Check each clip** with the 17-point checklist (editing-style.md section 4):
    - text checks from transcript, tracks and describe_clip;

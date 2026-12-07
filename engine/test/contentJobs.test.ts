@@ -42,6 +42,11 @@ test('content jobs: the n8n guards, and the stage only moves forward', () => {
   assert.match(submitRefusal(r, 'short'), /Sync Frame.io/);
   assert.equal(submitRefusal({ ...r, finalAsset: 'https://x', finalId: 'F', finalFolder: 'https://x/f' }, 'short'), '');
   assert.match(submitRefusal({ ...r, finalAsset: 'https://x', finalId: 'F', finalFolder: 'https://x/f', shortState: 'Processing' }, 'short'), /already recorded/);
+  // "Clip this video" (2026-12-07): short clips from the recording, no finished video needed.
+  assert.equal(submitRefusal(r, 'short', true), '');
+  assert.match(submitRefusal({ ...r, finalAsset: 'https://x', finalId: 'F' }, 'short', true), /Create short clips/);
+  assert.match(submitRefusal({ ...r, shortProjectId: 'P1' }, 'short', true), /already recorded/);
+  assert.match(submitRefusal({ ...r, route: 'Manual Editor' }, 'short', true), /DaVinci/);
   assert.equal(forwardStage('Recorded', 'Ready for Thumbnail'), 'Ready for Thumbnail');
   assert.equal(forwardStage('Published', 'Ready for Thumbnail'), null, 'n8n moved a published video back');
   assert.equal(forwardStage('Blocked', 'Recorded'), 'Recorded');
@@ -115,6 +120,12 @@ test('content buttons: with the engine on, the job is queued and the n8n field s
   assert.deepEqual(started, [['content.frame_sync', REC, undefined]], 'Edit full video makes no OpusClip API project: Sienna edits in AI Producer (2026-12-07)');
   assert.deepEqual(writes, [{ [XF.message]: AIP_MESSAGE }], 'only the "submitted to AI Producer" note: no Content Automation Action, so n8n never starts');
   writes.length = 0;
+  started.length = 0;
+  const clip = await runContentAction(deps(engine), REC, 'clipRecording');
+  assert.equal(clip.status, 200, String(clip.error));
+  assert.deepEqual(started, [['content.opus_submit', REC, { pass: 'short', from: 'raw' }]], 'Clip this video: short clips from the recording');
+  assert.equal(writes.length, 0);
+  assert.equal((await runContentAction(deps(), REC, 'clipRecording')).status, 409, 'n8n path: refused (n8n would make a long-form project)');
   active = 'content.opus_submit';
   const busy = await runContentAction(deps(engine), REC, 'syncFrame');
   assert.equal(busy.status, 409);

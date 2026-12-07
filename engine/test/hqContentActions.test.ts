@@ -37,7 +37,13 @@ test('content r5: each step\'s button is the HQ version of the Content Center bu
   const base = { [XF.rawFolderUrl]: 'https://f.io/raw', [XF.finalFolderUrl]: 'https://f.io/final' };
   assert.deepEqual(next({}), ['folder', 'hq', ['setupFrame']]);
   assert.deepEqual(next(base), ['record', 'byHand', ['syncFrame', 'routeOpus', 'routeDavinci']]);
-  assert.deepEqual(next({ ...base, [XF.editingRoute]: 'OpusClip', [XF.message]: 'Recording found' }), ['edit', 'hq', ['editFull', 'routeDavinci']]);
+  assert.deepEqual(next({ ...base, [XF.editingRoute]: 'OpusClip', [XF.message]: 'Recording found' }), ['edit', 'hq', ['editFull', 'clipRecording', 'routeDavinci']], 'two choices: edit the full video, or clip it (2026-12-07)');
+  // "Clip this video": clips straight from the recording; the full-edit and YouTube steps are not needed.
+  const clipsOnly = { ...base, [XF.editingRoute]: 'OpusClip', [CF.stage]: 'Recorded', [XF.shortProjectId]: 'P9', [XF.shortSourceAssetId]: 'RAW1', [XF.shortJobState]: 'Processing', [XF.message]: 'Short-clips project created in OpusClip from the recording (clips only, no full edit). Waiting for clips.' };
+  assert.deepEqual(next(clipsOnly), ['clips', 'hq', ['refreshClips']]);
+  const done = steps(clipsOnly);
+  for (const k of ['edit', 'thumbnail', 'details', 'youtube']) assert.equal(done.find((x) => x.key === k)!.state, 'done', `${k}: not needed when clips only`);
+  assert.match(done.find((x) => x.key === 'youtube')!.text, /Not needed: clips only/);
   // 2026-12-07 end-to-end test: n8n overwrites "Recording found" once the project is made; the page used to go back to "Sync Frame.io".
   assert.deepEqual(next({ ...base, [XF.editingRoute]: 'OpusClip', [CF.stage]: 'Recorded', [XF.message]: 'Long-form edit project created in OpusClip. Complete the full edit, export it, upload it to the Frame.io Final folder, then Sync Frame.io.' }),
     ['edit', 'sienna', ['askEditor', 'syncFrame']]);
