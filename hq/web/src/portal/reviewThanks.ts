@@ -2,19 +2,24 @@
 // submit — request changes or approval … a 'thank you for submitting the feedback, you'll receive the edits in
 // xyz' like the old Softr message said"). Pure and import-free: engine/test/portalReviewOnce.test.ts loads it as it ships.
 //
-// The old Softr success text could not be read (Softr's tools do not show a form block's success message) and no
-// edit turnaround is defined in rules/RULES.md or engine/GUIDE.md, so the time is UNKNOWN and left out. When Alex
-// gives it, set EDIT_TURNAROUND (e.g. 'within 2 business days') and the sentence carries it.
-export const EDIT_TURNAROUND = '';
+// Request changes wording: Alex, 2026-12-07 (48-hour turnaround, logged in rules/RULES.md). The greeting uses the
+// signed-in client's first name; without one it says "Hi there".
+export const EDIT_TURNAROUND = 'within 48 hours';
+
+/** First word of a person's name, or '' (pure). */
+export const firstNameOf = (name: string | undefined | null): string => (name ?? '').trim().split(/\s+/)[0] ?? '';
 
 /** How long the portal remembers an answer it just sent (matches the server's 10-minute repeat window). */
 export const REMEMBER_MS = 10 * 60_000;
 
 /** The thank-you shown in place of the form. Pure. */
-export function reviewThanks(decision: string, turnaround: string = EDIT_TURNAROUND): { title: string; sub: string } {
+export function reviewThanks(decision: string, name: string = ''): { title: string; sub: string } {
   if (decision === 'Approve Campaign') return { title: 'Thanks for approving.', sub: "We'll launch your campaign and let you know when it's live." };
-  const when = turnaround.trim();
-  return { title: 'Thanks for your feedback.', sub: `You'll receive the edits here in your portal${when ? ` ${when}` : ''}, ready for your review.` };
+  const hi = firstNameOf(name) || 'there';
+  return {
+    title: 'Thanks for your feedback.',
+    sub: `Hi ${hi}, we'll make the requested changes and submit a new version ${EDIT_TURNAROUND} for you to review. Our team will implement your feedback, revise the campaign, and you'll receive another review notification in Slack. Thank you!`,
+  };
 }
 
 /** One send at a time: a second tap while the first is still sending does nothing. */

@@ -70,7 +70,7 @@ function CampaignGroup({ g }: { g: CampaignGroupRow }) {
   );
 }
 
-export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
+export function CampaignPage({ id, review, name }: { id: string; review?: boolean; name?: string }) {
   const s = useLoad<CampaignDetail>(`/portal/campaign/${encodeURIComponent(id)}`);
   // Round 2: the owner viewing another client's portal sees the review, never answers it.
   const ro = useReadOnly();
@@ -164,7 +164,7 @@ export function CampaignPage({ id, review }: { id: string; review?: boolean }) {
                   {d.deliverability && <div className="flex items-center justify-between gap-3"><dt className="text-muted">Deliverability</dt><dd><HealthPill h={d.deliverability} /></dd></div>}
                 </dl>
               </Card>
-              {d.canReview && !ro ? <ReviewForm d={d} focus={review} pick={pick} /> : d.answer.feedback ? (
+              {d.canReview && !ro ? <ReviewForm d={d} focus={review} pick={pick} name={name} /> : d.answer.feedback ? (
                 <Card><SectionHeader title="Your answer" icon="check" /><div className="text-[15px] font-semibold text-fg">{d.answer.feedback}</div>{d.answer.changes && <div className="text-sm text-muted">Change: {d.answer.changes}</div>}{d.answer.comments && <p className="mt-2 whitespace-pre-wrap text-sm text-fg-2">{d.answer.comments}</p>}</Card>
               ) : null}
             </aside>
@@ -182,7 +182,7 @@ const CHANGE_HINTS = {
   'Lead List': { text: 'Target criteria, lead selection or data quality.', examples: ['Wrong industries targeted', 'Company size not right', 'Geographic targeting off'] },
   'Entire Campaign': { text: 'Both the copy and the targeting need a full review.', examples: ['Complete campaign strategy overhaul needed'] },
 } as const;
-function ReviewForm({ d, focus, pick }: { d: CampaignDetail; focus?: boolean; pick?: { v: string; n: number } }) {
+function ReviewForm({ d, focus, pick, name }: { d: CampaignDetail; focus?: boolean; pick?: { v: string; n: number }; name?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   // Opened from Home's "Needs you" on a computer: the form is beside the plan, so bring it into view.
   useEffect(() => { if (focus && window.matchMedia('(min-width: 1024px)').matches) ref.current?.scrollIntoView({ block: 'start' }); }, [focus]);
@@ -211,7 +211,7 @@ function ReviewForm({ d, focus, pick }: { d: CampaignDetail; focus?: boolean; pi
   };
   const again = () => { try { sessionStorage.removeItem(answerKey(d.key)); } catch { /* ignore */ } setSent(''); };
   if (sent) {
-    const t = reviewThanks(sent);
+    const t = reviewThanks(sent, name);
     return <Card><Done title={t.title} sub={t.sub}><button type="button" onClick={again} className="min-h-11 text-sm font-semibold text-accent-ink hover:underline">Send a different answer</button></Done></Card>;
   }
   return (

@@ -94,9 +94,9 @@ test('web: the thank-you replaces the form, in the old Softr form-message style'
   assert.deepEqual(web.reviewThanks('Approve Campaign'), { title: 'Thanks for approving.', sub: "We'll launch your campaign and let you know when it's live." });
   const rc = web.reviewThanks('Request Changes');
   assert.equal(rc.title, 'Thanks for your feedback.');
-  assert.match(rc.sub, /^You'll receive the edits here in your portal, ready for your review\.$/, 'no made-up time while the turnaround is UNKNOWN');
-  assert.equal(web.EDIT_TURNAROUND, '');
-  assert.equal(web.reviewThanks('Request Changes', 'within 2 business days').sub, "You'll receive the edits here in your portal within 2 business days, ready for your review.");
+  assert.equal(rc.sub, "Hi there, we'll make the requested changes and submit a new version within 48 hours for you to review. Our team will implement your feedback, revise the campaign, and you'll receive another review notification in Slack. Thank you!");
+  assert.equal(web.EDIT_TURNAROUND, 'within 48 hours');
+  assert.match(web.reviewThanks('Request Changes', 'Chris Awad').sub, /^Hi Chris, we'll make/);
 });
 
 test('web: one send at a time', () => {

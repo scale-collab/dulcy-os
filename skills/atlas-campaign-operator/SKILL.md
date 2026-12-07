@@ -272,6 +272,8 @@ Separate finding an angle, checking repeatability and scaling a supported result
 
 When applying new creator research, first compare the method with existing guidance and current client/campaign records. Keep a concise supported improvement, replace weaker guidance where justified, and retain source/read-scope details in the reference. For a relevant client, bring a review proposal showing the existing direction, the specific proposed change, client evidence, unresolved terms and a measurable test. Do not create a duplicate campaign or treat a learning update as launch permission. The two existing Drive source banks are one-time incorporated references, not weekly writing destinations.
 
+**Newsletters as idea sources (Alex, 2026-12-07).** When Alex flags an email newsletter in his inbox, read it (Gmail search by sender/subject) and pull out usable campaign ideas: angles, offers, verticals, timing hooks. Note each as an idea with its source, then test it like any other hypothesis. Never copy a newsletter's claims into client copy as proof.
+
 ## Drive SOP source basis
 
 Read [drive-sop-basis.md](references/drive-sop-basis.md) when applying the company’s documented procedures, reviewing a source conflict or grounding a recommendation. It records the relevant reviewed methods and their limits. Current explicit instructions, approved client facts, actual promises, live selected settings and managed stage gates take precedence over historical examples. Ada's `skills/ada-router/references/drive-source-catalog.md` records all 184 bounded-inventory sources, duplicates and precise read scope; linked but unread media is not integrated knowledge.
