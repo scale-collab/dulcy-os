@@ -26,6 +26,7 @@ import { CC, parseVariants, type CopyT } from './scribe.js';
 import { val } from './emailsFields.js';
 import { LEAD_LISTS, F } from '../airtable/bridge.js';
 import { alexVoice } from './alexVoice.js';
+import { gmailListIds, gmailThreadMessages, threadForChat } from '../hq/gmail.js';
 
 /** Dulcy's own Workspace IDs record (EmailBison workspace 2; clients/dulcy.md [WS-Dulcy]). */
 export const DULCY_WS = 'recJx0WwHsdsvcVIN';
@@ -129,7 +130,7 @@ export function copySteps(review: { subject: string; body: string; thread?: bool
   return out;
 }
 
-export interface EmailDraft { to: Prospect; subject: string; body: string; sheet: string; leads: number; round: number; status: 'draft' | 'handed_to_alex'; handedAt?: string; /** The note words when Atlas rewrote them with Alex's notes (kept on later redrafts). */ words?: EmailWords }
+export interface EmailDraft { to: Prospect; subject: string; body: string; sheet: string; leads: number; round: number; status: 'draft' | 'handed_to_alex'; handedAt?: string; /** The note words when Atlas rewrote them with Alex's notes (kept on later redrafts). */ words?: EmailWords; /** True once Atlas rewrote the whole email with Alex's notes: later redrafts start from it, never from the template. */ custom?: boolean }
 /** The parts Atlas may rewrite with Alex's notes (never the copy, the link or the ask's meaning). */
 export interface EmailWords { subject: string; intro: string; ask: string }
 export const defaultWords = (p: Prospect): EmailWords => ({
@@ -137,6 +138,10 @@ export const defaultWords = (p: Prospect): EmailWords => ({
   intro: `As promised, here is the free campaign we built for ${p.company || 'you'}. Before anything goes out, have a quick look at the emails and the list below.`,
   ask: "Just reply OK and we'll launch it, or tell me what you'd like changed.",
 });
+/** One greeting only (Alex 2026-12-07: "Hi Billy, / Hi Billy, here's…"): a note that opens with its own "Hi X," loses it. Pure. */
+export const dropGreeting = (t: string) => String(t ?? '').replace(/^\s*(hi|hey|hello|dear)\b[^,\n]{0,40},\s*/i, '').replace(/^./, (c) => c.toUpperCase());
+/** The same for a whole email: a repeated greeting line right after the first is removed. Pure. */
+export const oneGreeting = (body: string) => String(body ?? '').replace(/^(\s*(?:hi|hey|hello|dear)\b[^,\n]{0,40},\s*\n+)\s*(?:hi|hey|hello|dear)\b[^,\n]{0,40},\s*(.)/i, (_m, g: string, c: string) => g + c.toUpperCase());
 const firstName = (p: Prospect) => (p.name.split(/\s+/)[0] ?? '').replace(/[^A-Za-z'-]/g, '');
 /** The full email: greeting, note, every step of the copy, the lead list link (view only), the one-line ask. Pure. */
 export function prospectEmail(p: Prospect, steps: CopyStep[], list: { sheet: string; leads: number }, words: EmailWords = defaultWords(p), round = 1): EmailDraft {
@@ -144,7 +149,7 @@ export function prospectEmail(p: Prospect, steps: CopyStep[], list: { sheet: str
   const emails = steps.map((s) => [`${s.label}${s.thread ? ' (a reply in the same thread)' : ''}`, s.subject && !s.thread ? `Subject: ${s.subject}` : '', s.body].filter(Boolean).join('\n')).join('\n\n');
   const body = [
     `Hi ${firstName(p) || 'there'},`,
-    words.intro,
+    dropGreeting(words.intro),
     `The emails (${steps.length} in the sequence):`,
     emails || 'UNKNOWN: no copy found on the campaign',
     vars ? 'Words in {CURLY BRACKETS} are filled in for each contact (for example {FIRST_NAME} = their first name).' : '',
@@ -179,7 +184,24 @@ export const readyToPaste = (d: EmailDraft) => `To: ${prospectLabel(d.to)}\nSubj
 
 // ---------- Draft + post (approval 2 ✅, and again after Request changes) ----------
 export interface FreeRow { id: number; ws_rec: string; brief?: string | null; campaign_rec: string | null; lead_list_rec: string | null; plan: { campaign_name?: string } | null; copy: CopyT | null; prospect?: Prospect | null; prospect_email?: EmailDraft | null; prospect_feedback?: string | null }
-const Words = z.object({ subject: z.string(), intro: z.string().describe('1-3 short sentences'), ask: z.string().describe('One line: reply OK or say what to change') });
+const FullEmail = z.object({ subject: z.string(), body: z.string().describe('The whole email, greeting to sign-off, plain text') });
+/** Atlas rewrites the WHOLE email with Alex's notes: nothing is a fixed part (Alex 2026-12-07). */
+export const REWRITE_BRIEF = [
+  "You are Atlas at Dulcy. Rewrite Alex's email to a prospect so it does EVERYTHING his notes ask. Any part may change: subject, greeting, intro, the explanation lines, the order, the ask, the sign-off.",
+  '- One greeting only, at the top. Sign off as Alex.',
+  "- If the prospect asked something in their latest emails, answer it briefly and first, from the facts given only. If you lack a fact, say Alex will follow up on it; never invent results, prices, dates or promises.",
+  "- Keep each campaign email's own text exactly as written unless the notes ask to change the copy itself: it is what will launch. Explanations around it (for example which {CURLY BRACKET} variable is used as the example) are yours to change.",
+  '- Keep the lead list link unchanged. Plain text, short, friendly, in Alex\'s voice. No markdown.',
+].join('\n');
+/** The prospect's latest email thread with Alex, from the connected Gmail, ready for the prompt ('' when none). */
+async function prospectThread(ctx: Ctx, email: string): Promise<string> {
+  try {
+    const ids = await gmailListIds(ctx.db, ctx.cfg as any, `from:${email} OR to:${email}`, 5);
+    if (!ids[0]?.threadId) return '';
+    const msgs = await gmailThreadMessages(ctx.db, ctx.cfg as any, ids[0].threadId);
+    return threadForChat(msgs.slice(-8), 6000).map((m: any) => `${m.date} ${m.from}:\n${m.text}`).join('\n\n');
+  } catch { return ''; }
+}
 /** Notes that are only a recipient ("send to Jane Doe <jane@acme.com>") need no rewrite. Pure. */
 export const notesAskRewrite = (notes: string) => String(notes ?? '').replace(EMAIL, ' ').replace(/[<>()]/g, ' ').replace(/\b(send|it|to|email|is|the|prospect|their|her|his|address|use|please|for)\b/gi, ' ').split(/\s+/).filter((w) => /[a-z]{2,}/i.test(w) && !/^[A-Z]/.test(w)).length >= 3;
 
@@ -192,18 +214,32 @@ export async function draftFreeEmail(ctx: Ctx, at: Pick<AirtableClient, 'get' | 
   const ll = r.lead_list_rec ? await at.get(LEAD_LISTS, r.lead_list_rec, [LL_F.sheetLink, LL_F.leads]) : null;
   const steps = copySteps(CC.review.map((x, i) => ({ subject: val(c?.fields[x.subject]), body: val(c?.fields[x.body]), thread: i > 0 && c?.fields[CC.thread[i + 1]] === true })), r.copy);
   const round = Number(r.prospect_email?.round ?? 0) + 1;
-  let words = r.prospect_email?.words ?? defaultWords(to);
+  const words = r.prospect_email?.words ?? defaultWords(to);
+  const list = { sheet: val(ll?.fields[LL_F.sheetLink]), leads: Number(val(ll?.fields[LL_F.leads])) || 0 };
+  const base = prospectEmail(to, steps, list, words, round);
+  // A whole email Atlas already rewrote stays the starting point (a recipient-only note keeps it as is).
+  const current: { subject: string; body: string } = r.prospect_email?.custom ? { subject: r.prospect_email.subject, body: r.prospect_email.body } : { subject: base.subject, body: base.body };
+  let draft: EmailDraft = r.prospect_email?.custom ? { ...base, subject: current.subject, body: current.body, custom: true } : base;
   if (notes && notesAskRewrite(notes)) {
+    // Free-form (Alex 2026-12-07): Atlas may change ANY part of the email his notes ask for, reads the
+    // prospect's latest emails with Alex (Gmail) so he can answer them, and greets once.
+    const thread = known(to) ? await prospectThread(ctx, to.email) : '';
     const claude = createClaude({ tag: { agent: 'Atlas', job: 'free-campaign email' }, apiKey: ctx.cfg.anthropicApiKey, model: ctx.cfg.lightModel, baseURL: ctx.cfg.anthropicBaseUrl });
-    const prev: EmailWords = { ...words, subject: r.prospect_email?.subject ?? words.subject };
-    words = await ctx.paid({
+    const out = await ctx.paid({
       callKey: `free-email:${r.id}:${round}`, provider: 'anthropic', units: 1, scope: 'record',
-      run: () => claude.structured(Words, [`You are Atlas at Dulcy. Rewrite only the subject, the short note and the one-line ask of Alex's email to a prospect, exactly as his notes say. Friendly, plain, short; Alex's voice. Never invent results, prices or promises. Do not mention the campaign copy or the list link (they are added below your text).\n\n${alexVoice(ctx.cfg.knowledgeDir)}`], '',
-        `The current words:\n${JSON.stringify(prev)}\n\nProspect: ${to.name || 'UNKNOWN name'}${to.company ? ` at ${to.company}` : ''}.\n\nAlex's notes:\n${notes}`, 'low'),
-      dryRunResult: () => prev,
+      run: () => claude.structured(FullEmail, [REWRITE_BRIEF + `\n\n${alexVoice(ctx.cfg.knowledgeDir)}`], '',
+        [`The current email (subject + body):\nSubject: ${current.subject}\n\n${current.body}`,
+          `The lead list link (must stay in the email, unchanged): ${list.sheet || 'UNKNOWN'}`,
+          `Prospect: ${to.name || 'UNKNOWN name'}${to.company ? ` at ${to.company}` : ''} <${to.email || 'UNKNOWN'}>.`,
+          thread ? `The prospect's latest emails with Alex (newest last; answer what they asked, using only facts in this thread, the campaign and the list):\n${thread}` : 'No email thread with the prospect was found (Gmail not connected or no messages): do not pretend to answer one.',
+          `Alex's notes (do every one of them):\n${notes}`].join('\n\n'), 'medium'),
+      dryRunResult: () => ({ subject: current.subject, body: current.body }),
     });
-  }
-  const draft = prospectEmail(to, steps, { sheet: val(ll?.fields[LL_F.sheetLink]), leads: Number(val(ll?.fields[LL_F.leads])) || 0 }, words, round);
+    const body = oneGreeting(String(out.body ?? '').trim());
+    // The list link is the point of the email: if the rewrite lost it, it goes back in.
+    const withLink = list.sheet && !body.includes(list.sheet) ? `${body}\n\nThe lead list${list.leads ? ` (${list.leads.toLocaleString('en-US')} contacts)` : ''}, view only: ${list.sheet}` : body;
+    draft = { ...base, subject: String(out.subject ?? '').trim() || current.subject, body: withLink || current.body, custom: true };
+  } else draft = { ...draft, body: oneGreeting(draft.body) };
   if (ctx.dryRun) return { draft, decision: null };
   const decision = await at.create(DECISIONS, freeEmailCard(draft, r.plan?.campaign_name ?? `campaign plan ${r.id}`, { planId: r.id, campaignRec: r.campaign_rec, leadListRec: r.lead_list_rec }));
   await ctx.db.query(`UPDATE campaign_plans SET state='prospect_email', decision2_rec=$2, prospect=$3, prospect_email=$4, prospect_feedback=NULL, updated_at=now() WHERE id=$1`, [r.id, decision, known(to) ? JSON.stringify(to) : (r.prospect ? JSON.stringify(r.prospect) : null), JSON.stringify(draft)]);
