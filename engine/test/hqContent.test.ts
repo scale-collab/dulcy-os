@@ -117,7 +117,7 @@ test('content: next step follows the Content Center order and names the automati
   const base = { [CF.script]: 'x', [XF.rawFolderUrl]: 'https://f.io/raw', [XF.finalAssetUrl]: 'https://f.io/final' };
   assert.match(ns(base)!.automation, /Generate thumbnail.*Generate Thumbnail/);
   assert.deepEqual([ns({ ...base, [XF.finalThumbnailUrl]: 'https://t' })!.title, ns({ ...base, [XF.finalThumbnailUrl]: 'https://t' })!.who], ['Approve the thumbnail', 'Alex']);
-  assert.match(ns({ ...base, [XF.finalThumbnailUrl]: 'https://t', [XF.thumbnailStatus]: 'Approved', [CF.ytTitle]: 'T', [XF.youtubeDescription]: 'D' })!.automation, /YouTube Studio.*never posts/);
+  assert.match(ns({ ...base, [XF.finalThumbnailUrl]: 'https://t', [XF.thumbnailStatus]: 'Approved', [CF.ytTitle]: 'T', [XF.youtubeDescription]: 'D' })!.automation, /Upload to YouTube \(your Mac uploads it\)/, 'HQ queues it for the Mac uploader (2026-12-07)');
 });
 
 test('content: Friday view = approved ideas for this Friday per channel, in recording order, count vs target', () => {
@@ -343,10 +343,10 @@ test('content (round 4): each video\'s steps, the one Next step, and where each 
   // Recorded on OpusClip, full edit submitted: Sienna's editor finishes it.
   const ed = steps({ [CF.script]: 'x', [XF.rawFolderUrl]: 'https://f.io/r', [XF.editingRoute]: 'OpusClip', [XF.message]: 'Recording found. Long-form edit submitted' });
   assert.deepEqual([nowKeys(ed), ed.find((s) => s.key === 'edit')!.where], [['edit'], 'sienna']);
-  // Finished, thumbnail approved, details ready: post on YouTube by hand (HQ never posts).
+  // Finished, thumbnail approved, details ready: review it, then Upload to YouTube (the Mac uploads it, 2026-12-07).
   const up = steps({ [CF.script]: 'x', [XF.rawFolderUrl]: 'https://f.io/r', [XF.finalAssetUrl]: 'https://f.io/f', [XF.finalThumbnailUrl]: 'https://f.io/t', [XF.thumbnailStatus]: 'Approved', [CF.ytTitle]: 'T', [XF.youtubeDescription]: 'D' });
   const y = up.find((s) => s.key === 'youtube')!;
-  assert.deepEqual([nowKeys(up), y.where, y.buttons[0].url], [['youtube'], 'byHand', 'https://studio.youtube.com/']);
+  assert.deepEqual([nowKeys(up), y.where, y.buttons[0].run, y.buttons[0].input, y.buttons[1].url], [['youtube'], 'hq', 'youtubeUpload', 'upload', 'https://studio.youtube.com/']);
   // Posted (Outbound Funnel Math): everything up to YouTube done, clips next; the stale "Script" stage is ignored.
   const posted = steps({ [CF.stage]: 'Script', [XF.youtubeUrl]: 'https://youtu.be/KYb_fCs1klg', [XF.publishingStatus]: 'Published' }, { posted: '2026-11-27' });
   assert.deepEqual(nowKeys(posted), ['clips']);

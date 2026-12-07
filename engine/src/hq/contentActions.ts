@@ -99,14 +99,14 @@ const ids = (v: unknown): string[] => (Array.isArray(v) ? v : []).map((x: any) =
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(s).filter(Boolean) : []);
 const READ = [CF.title, CF.channel, CF.script, CF.scriptSkipped, CF.stage, CF.ideaDecision, CF.ytTitle, CF.description, CF.transcript, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId, XF.publishingStatus, XF.youtubePublishedAt, XF.publishDate,
   XF.message, XF.action, XF.editingRoute, XF.thumbnailStatus, XF.finalThumbnailUrl, XF.youtubeUrl, XF.youtubeDescription, XF.shortProjectId, XF.shortSourceAssetId, XF.shortJobState,
-  XF.clips, XF.distributionChannels, XF.distributionRecords, XF.distributionStatus, AF.requestedClipCount, AF.minimumClipScore, AF.youtubeChapters];
+  XF.clips, XF.distributionChannels, XF.distributionRecords, XF.distributionStatus, XF.youtubeUpload, AF.requestedClipCount, AF.minimumClipScore, AF.youtubeChapters];
 
 export interface Rec {
   id: string; title: string; channel: string; script: string; scriptSkipped: boolean; stage: string; decision: string; ytTitle: string; description: string; transcript: string;
   rawFolder: string; finalFolder: string; finalAsset: string; finalId: string; message: string; action: string; route: string; thumbStatus: string; thumbUrl: string;
   youtubeUrl: string; ytDescription: string; chapters: string; shortProjectId: string; shortSourceId: string; shortState: string; clipIds: string[];
   channels: string[]; distributionIds: string[]; distributionStatus: string; requestedClipCount: number | null; minimumClipScore: number | null;
-  publishing: string; publishedAt: string; publishDate: string;
+  publishing: string; publishedAt: string; publishDate: string; youtubeUpload: string;
 }
 export function recOf(r: AirtableRecord): Rec {
   const f = r.fields;
@@ -119,7 +119,7 @@ export function recOf(r: AirtableRecord): Rec {
     ytDescription: s(f[XF.youtubeDescription]), chapters: s(f[AF.youtubeChapters]), shortProjectId: s(f[XF.shortProjectId]), shortSourceId: s(f[XF.shortSourceAssetId]),
     shortState: s(f[XF.shortJobState]), clipIds: ids(f[XF.clips]), channels: names(f[XF.distributionChannels]), distributionIds: ids(f[XF.distributionRecords]),
     distributionStatus: s(f[XF.distributionStatus]), requestedClipCount: n(f[AF.requestedClipCount]), minimumClipScore: n(f[AF.minimumClipScore]),
-    publishing: s(f[XF.publishingStatus]), publishedAt: s(f[XF.youtubePublishedAt]), publishDate: s(f[XF.publishDate]).slice(0, 10),
+    publishing: s(f[XF.publishingStatus]), publishedAt: s(f[XF.youtubePublishedAt]), publishDate: s(f[XF.publishDate]).slice(0, 10), youtubeUpload: s(f[XF.youtubeUpload]),
   };
 }
 /** The Content Center's shortClipJob (all three fields are in this base, so "available" is always true here). Pure. */
@@ -203,8 +203,25 @@ export async function channelMinClipScore(at: Pick<HqAirtable, 'list'>, channel:
 
 // ---------- the video buttons ----------
 export const RUN_KEYS = ['setupFrame', 'syncFrame', 'routeOpus', 'routeDavinci', 'editFull', 'script', 'skipScript', 'unskipScript', 'thumbnail', 'thumbnailRevise', 'thumbnailApprove',
-  'youtubeDetails', 'youtubeUrl', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry', 'askEditor'] as const;
+  'youtubeDetails', 'youtubeUrl', 'youtubeUpload', 'youtubeUploadCancel', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry', 'askEditor'] as const;
 export type RunKey = (typeof RUN_KEYS)[number];
+export const YT_VISIBILITY = ['public', 'private', 'unlisted', 'schedule'] as const;
+/** Why "Upload to YouTube" can't be queued now ('' = it can). Pure. YouTube's limits: title 100, description 5000. */
+export function youtubeUploadCheck(r: Pick<Rec, 'youtubeUrl' | 'youtubeUpload' | 'finalAsset' | 'ytTitle' | 'ytDescription' | 'thumbStatus' | 'channel'>): string {
+  if (r.youtubeUrl) return 'It is already on YouTube (a YouTube link is saved).';
+  if (/^queued:/i.test(r.youtubeUpload)) return 'It is already queued for your Mac.';
+  if (/^uploading/i.test(r.youtubeUpload)) return 'Your Mac is uploading it now.';
+  if (/^done:/i.test(r.youtubeUpload)) return 'Your Mac already uploaded it. Check YouTube Studio.';
+  if (r.channel !== 'Alex Woung' && r.channel !== 'Alex Woung Raw') return 'Set the channel first (Alex Woung or Alex Woung Raw).';
+  if (!/^https:\/\//.test(r.finalAsset)) return 'There is no finished video yet. Press "Sync Frame.io" first.';
+  if (!r.ytTitle) return 'There is no YouTube title yet. Press "Prepare YouTube details" first.';
+  if (!r.ytDescription) return 'There is no YouTube description yet. Press "Prepare YouTube details" first.';
+  if (r.ytTitle.length > 100) return `The YouTube title is ${r.ytTitle.length} characters; YouTube allows 100.`;
+  if (r.ytDescription.length > 5000) return `The YouTube description is ${r.ytDescription.length} characters; YouTube allows 5000.`;
+  if (/[<>]/.test(r.ytTitle)) return 'The YouTube title has < or >, which YouTube does not allow.';
+  if (!/approved|complete/i.test(r.thumbStatus)) return 'Approve the thumbnail first.';
+  return '';
+}
 export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly string[]).includes(String(x));
 /** Content Automation Action values (the field's 4 choices). */
 const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.io', syncFrame: 'Sync Frame.io', editFull: 'Submit to OpusClip', shortClips: 'Submit to OpusClip', refreshClips: 'Refresh Opus Clips', posts: 'Generate Distribution Pack' };
@@ -380,6 +397,31 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (!r.publishedAt) { fields[XF.youtubePublishedAt] = new Date(d.now ?? Date.now()).toISOString(); changes.push({ field: 'YouTube Published At', from: '', to: fields[XF.youtubePublishedAt] }); }
       return writeField(fields, changes, 'YouTube link saved: the video counts as posted. Next: the short clips.');
     }
+    // Upload to YouTube from Alex's Mac (2026-12-07): HQ only queues it after Alex reviewed the title, description,
+    // thumbnail and video here. The Mac uploader (agents/mac-youtube-uploader) picks it up at :23 past the hour, 9 AM-9 PM ET.
+    case 'youtubeUpload': {
+      const check = youtubeUploadCheck(r);
+      if (check) return refuse(check);
+      const vis = String(body.visibility ?? '').trim();
+      if (!(YT_VISIBILITY as readonly string[]).includes(vis)) return { status: 400, error: 'Pick Public, Private, Unlisted or Schedule.' };
+      let value = `queued:${vis}`, note = '';
+      if (vis === 'schedule') {
+        const when = String(body.when ?? '').trim();
+        const wall = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(when);
+        const t = wall ? nyWallToUtc(wall[1], wall[2]).getTime() : Date.parse(when);
+        const now = d.now ?? Date.now();
+        if (!Number.isFinite(t) || t < now + 3 * 3_600_000) return { status: 400, error: 'Pick a publish time at least 3 hours from now (the Mac uploads at :23 past the hour, 9 AM-9 PM).' };
+        if (t > now + 180 * 86_400_000) return { status: 400, error: 'Pick a publish time within the next 180 days.' };
+        value = `queued:schedule:${new Date(t).toISOString()}`;
+        note = ` It goes live ${new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })} ET.`;
+      }
+      return writeField({ [XF.youtubeUpload]: value }, [{ field: 'YouTube Upload (Mac)', from: r.youtubeUpload, to: value }],
+        `Queued: your Mac uploads it at the next :23 past the hour (9 AM-9 PM ET) and saves the YouTube link here.${note}`);
+    }
+    case 'youtubeUploadCancel': {
+      if (!/^queued:/i.test(r.youtubeUpload)) return refuse(/^uploading/i.test(r.youtubeUpload) ? 'It is uploading now and cannot be stopped from HQ.' : 'Nothing is queued.');
+      return writeField({ [XF.youtubeUpload]: '' }, [{ field: 'YouTube Upload (Mac)', from: r.youtubeUpload, to: '' }], 'Upload cancelled. Nothing was sent to YouTube.');
+    }
   }
   return { status: 400, error: 'unknown action' };
 }
@@ -435,7 +477,7 @@ export async function contentItemDetail(at: Pick<HqAirtable, 'get' | 'list'>, db
     status: 200,
     item: {
       id, title: r.title, running: r.action,
-      youtube: { title: r.ytTitle, description: r.ytDescription, chapters: r.chapters, url: /^https:\/\//.test(r.youtubeUrl) ? r.youtubeUrl : '' },
+      youtube: { title: r.ytTitle, description: r.ytDescription, chapters: r.chapters, url: /^https:\/\//.test(r.youtubeUrl) ? r.youtubeUrl : '', upload: r.youtubeUpload, video: /^https:\/\//.test(r.finalAsset) ? r.finalAsset : '' },
       thumbnail: { url: /^https:\/\//.test(r.thumbUrl) ? r.thumbUrl : '', status: r.thumbStatus },
       brief: { channels: r.channels.filter((c) => (DISTRIBUTION_CHANNELS as readonly string[]).includes(c)), count: r.requestedClipCount ?? 3, minScore: r.minimumClipScore ?? 85, options: [...DISTRIBUTION_CHANNELS], clips: r.clipIds.length },
       distribution: { status: r.distributionStatus, platforms, posted, totals: totalsOf(stats) },

@@ -16,6 +16,7 @@ import { createServer } from '../src/http.js';
 import { applyTaskLink } from '../src/hq/taskLink.js';
 import { editorView } from '../src/hq/contentEditor.js';
 import { upsertUser } from '../src/hq/auth.js';
+import { nyWallToUtc } from '../src/hq/urgentCalls.js';
 import { CF, CONTENT } from '../src/agents/sienna.js';
 import { XF, _resetContentCache, videoOf, videoSteps } from '../src/hq/content.js';
 import { AF, DF, DISTRIBUTION, HOOKS, _resetHookCache, buildYouTubeDescription, hookUrl, longFormSubmitted, postSlots, postUrlOk, shortJob, typefullyPosts, typefullyPublish } from '../src/hq/contentActions.js';
@@ -46,7 +47,13 @@ test('content r5: each step\'s button is the HQ version of the Content Center bu
   assert.deepEqual(next({ ...fin, [XF.finalThumbnailUrl]: 'https://f.io/t', [XF.thumbnailStatus]: 'Needs Review' }), ['thumbnail', 'hq', ['thumbnailApprove', 'thumbnailRevise']]);
   const thumbOk = { ...fin, [XF.finalThumbnailUrl]: 'https://f.io/t', [XF.thumbnailStatus]: 'Approved' };
   assert.deepEqual(next(thumbOk), ['details', 'hq', ['youtubeDetails']]);
-  assert.deepEqual(next({ ...thumbOk, [CF.ytTitle]: 'T', [XF.youtubeDescription]: 'D' }), ['youtube', 'byHand', ['youtubeUrl']]);
+  const details = { ...thumbOk, [CF.ytTitle]: 'T', [XF.youtubeDescription]: 'D' };
+  assert.deepEqual(next(details), ['youtube', 'hq', ['youtubeUpload', 'youtubeUrl']], 'review, then Upload to YouTube (2026-12-07)');
+  assert.deepEqual(next({ ...details, [XF.youtubeUpload]: 'queued:public' }), ['youtube', 'sienna', ['youtubeUploadCancel']]);
+  assert.deepEqual(next({ ...details, [XF.youtubeUpload]: 'uploading' }), ['youtube', 'sienna', ['youtubeUrl']]);
+  const failed = steps({ ...details, [XF.youtubeUpload]: 'failed: BLOCKED login' }).find((x) => x.key === 'youtube')!;
+  assert.deepEqual([failed.buttons[0].label, failed.text.includes('BLOCKED login')], ['Upload again', true]);
+  assert.match(steps({ ...details, [XF.youtubeUpload]: 'queued:schedule:2099-01-05T18:00:00.000Z' }).find((x) => x.key === 'youtube')!.text, /scheduled for Mon, 1\/5, 1:00 PM ET/);
   const onYt = { ...thumbOk, [XF.youtubeUrl]: 'https://youtu.be/KYb_fCs1klg', [XF.publishingStatus]: 'Published' };
   assert.deepEqual(next(onYt), ['clips', 'hq', ['syncFrame']], 'no final asset id yet: Sync Frame.io first');
   assert.deepEqual(next({ ...onYt, [XF.finalAssetId]: 'A1' }), ['clips', 'hq', ['shortClips']]);
@@ -223,12 +230,28 @@ test('content r5 API: field buttons write the Content Center\'s exact values (Co
   tables[CONTENT][rec('CLIPS')][XF.action] = undefined;
   assert.deepEqual(await one(rec('CLIPS'), 'postsBrief', { channels: ['Reddit', 'Resource', 'Instagram', 'Nope'], count: 4, minScore: 90 }),
     [[CONTENT, rec('CLIPS'), { [AF.requestedClipCount]: 4, [AF.minimumClipScore]: 90, [XF.distributionChannels]: ['Instagram', 'Reddit'], [XF.action]: 'Generate Distribution Pack' }]], 'the repurposing brief (Resource stays off; the typed score wins, 2026-12-04), then the pack');
+  // Upload to YouTube (2026-12-07): refused until the thumbnail is approved and the details exist; queues for the Mac; cancel clears it.
+  const F = tables[CONTENT][rec('FINAL')];
+  assert.equal((await runIt(alex, rec('FINAL'), 'youtubeUpload', { visibility: 'private' })).status, 409, 'thumbnail not approved, no details');
+  Object.assign(F, { [XF.thumbnailStatus]: 'Approved', [CF.ytTitle]: 'The title', [XF.youtubeDescription]: 'The description' });
+  assert.equal((await runIt(alex, rec('FINAL'), 'youtubeUpload', { visibility: 'everyone' })).status, 400, 'unknown visibility');
+  assert.equal((await runIt(alex, rec('FINAL'), 'youtubeUpload', { visibility: 'schedule', when: '2020-01-01T09:00' })).status, 400, 'a past time');
+  assert.deepEqual(await one(rec('FINAL'), 'youtubeUpload', { visibility: 'private' }), [[CONTENT, rec('FINAL'), { [XF.youtubeUpload]: 'queued:private' }]]);
+  assert.equal((await runIt(alex, rec('FINAL'), 'youtubeUpload', { visibility: 'public' })).status, 409, 'already queued');
+  assert.deepEqual(await one(rec('FINAL'), 'youtubeUploadCancel'), [[CONTENT, rec('FINAL'), { [XF.youtubeUpload]: '' }]]);
+  assert.equal((await runIt(alex, rec('FINAL'), 'youtubeUploadCancel')).status, 409, 'nothing queued');
+  const day30 = new Date(Date.now() + 30 * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const sched = await one(rec('FINAL'), 'youtubeUpload', { visibility: 'schedule', when: `${day30}T13:00` });
+  assert.deepEqual(sched, [[CONTENT, rec('FINAL'), { [XF.youtubeUpload]: `queued:schedule:${nyWallToUtc(day30, '13:00').toISOString()}` }]], 'New York wall time → ISO');
+  F[XF.youtubeUpload] = 'uploading';
+  assert.equal((await runIt(alex, rec('FINAL'), 'youtubeUploadCancel')).status, 409, 'cannot stop an upload in progress');
+  F[XF.youtubeUpload] = '';
   // Saving the YouTube link also marks the long video Published, with Published At now (2026-12-06 bug check).
   const yw = await one(rec('FINAL'), 'youtubeUrl', { url: 'https://www.youtube.com/watch?v=KYb_fCs1klg' });
   assert.deepEqual([yw.length, yw[0][2][XF.youtubeUrl], yw[0][2][XF.publishingStatus]], [1, 'https://www.youtube.com/watch?v=KYb_fCs1klg', 'Published']);
   assert.ok(Math.abs(Date.parse(String(yw[0][2][XF.youtubePublishedAt])) - Date.now()) < 60_000, 'Published At = now');
   const log = (await db.query(`SELECT action, changes FROM hq_content_log ORDER BY id`)).rows;
-  assert.equal(log.length, 11, 'every write is logged');
+  assert.equal(log.length, 14, 'every write is logged');
   assert.deepEqual(log[0].changes, [{ field: 'Content Automation Action', from: '', to: 'Sync Frame.io' }]);
 });
 
