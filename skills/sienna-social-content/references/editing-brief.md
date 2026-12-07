@@ -5,7 +5,7 @@ Order of authority: Alex's chat decisions (editing-style.md section 8) > this br
 ## Two founder styles (never interchangeable)
 - **Alex Woung Main:** polished full-length founder videos. References: Mitchell Keller, Nick Abraham and **Nik Setting** (Alex confirmed 2026-11-25; "Nick Seddon" in the old brief was a misspelling). Alex's own first Main batch he liked is the closest reference. Borrow clarity, pacing, visual explanation; never another creator's voice or branding.
   - Keep his voice: direct, conversational. Trim false starts, retakes, empty pauses, tangents, glitches, repeated points, awkward transitions; keep the setup an example needs.
-  - Visuals light and useful, made with **OpusClip's own long-form Graphics/Text / motion graphics** (not Picsart, not generic AI B-roll): a small label, a simple diagram, a real example, a readable crop of a real screen share. The web editor may have controls the connector lacks: check the native editor before saying a feature doesn't exist.
+  - Visuals light and useful, made in **AI Producer by OpusClip** (Alex 2026-12-07; was OpusClip's long-form Graphics/Text) (not Picsart, not generic AI B-roll): a small label, a simple diagram, a real example, a readable crop of a real screen share. The web editor may have controls the connector lacks: check the native editor before saying a feature doesn't exist.
   - Keep genuine demos (spreadsheet, page). On Main portrait Shorts a split is fine when it is **one speaker + a real screen share**; never two copies of the same face or slide.
   - The deliverable is the **full 16:9 video**. Fix the full cut first; a short, a preview or a rough assembly is never "YouTube-ready".
 - **Alex Woung Raw:** clean cuts + captions only, matching his existing Raw uploads. No Main graphics, AI B-roll or effect transitions. **No split-screen.** Portrait: one view of Alex, top of his head in frame, crop follows him, captions readable. Cut points natural, never mid-sentence. Captions match the real audio (proper nouns, meaning, figures, negations, tool names); never stack a new caption track on an old burned-in one. Simpler beats Main-like. Keep the original record/channel identity (titles alone don't prove a match).
@@ -25,7 +25,7 @@ Order of authority: Alex's chat decisions (editing-style.md section 8) > this br
 - Titles, descriptions, chapters, CTAs come from the actual video; verify links and chapter times against the uploaded cut. Client evidence approved or anonymised. Thumbnail approval and publish approval are separate.
 
 ## Post-edit SOP: OpusClip → Frame.io → Airtable Content Center
-1. Edit in OpusClip (DaVinci is in the toolkit, but Main uses OpusClip's visuals; OBS is a recording source; no Picsart).
+1. Edit the full video in AI Producer by OpusClip (Alex 2026-12-07: the OpusClip API's editing is not good enough); short clips stay in OpusClip. DaVinci is in the toolkit; OBS is a recording source; no Picsart.
 2. Find the exact Content Center item (check title, content, source identity, channel Main vs Raw) before any record action; create a new one only after checking.
 3. Use that item's Frame.io setup; upload the latest correct full-length export to its private **Final** folder; press the record's **Sync Frame.io**; verify the final asset link and the real next stage. Never fake a status.
 4. Thumbnail: generate/locate on the same record, inspect the exact image, get Alex's approval.
