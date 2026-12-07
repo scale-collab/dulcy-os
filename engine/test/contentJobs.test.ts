@@ -21,7 +21,7 @@ import { PermanentError } from '../src/errors.js';
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
 const REC = 'recVIDEO000000001';
-const item = (id: string, name: string, type = 'folder', extra: Record<string, unknown> = {}) => ({ id, name, type, status: '', mediaType: '', viewUrl: '', downloadUrl: '', ...extra });
+const item = (id: string, name: string, type = 'folder', extra: Record<string, unknown> = {}) => ({ id, name, type, status: '', mediaType: '', viewUrl: '', downloadUrl: '', updatedAt: '', ...extra });
 
 // ---------- pure ----------
 test('content jobs: the full-video pass asks OpusClip for 16:9, no captions; shorts stay vertical', () => {
