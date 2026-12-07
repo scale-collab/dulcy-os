@@ -35,6 +35,9 @@ test('content r5: each step\'s button is the HQ version of the Content Center bu
   assert.deepEqual(next({}), ['folder', 'hq', ['setupFrame']]);
   assert.deepEqual(next(base), ['record', 'byHand', ['syncFrame', 'routeOpus', 'routeDavinci']]);
   assert.deepEqual(next({ ...base, [XF.editingRoute]: 'OpusClip', [XF.message]: 'Recording found' }), ['edit', 'hq', ['editFull', 'routeDavinci']]);
+  // 2026-12-07 end-to-end test: n8n overwrites "Recording found" once the project is made; the page used to go back to "Sync Frame.io".
+  assert.deepEqual(next({ ...base, [XF.editingRoute]: 'OpusClip', [CF.stage]: 'Recorded', [XF.message]: 'Long-form edit project created in OpusClip. Complete the full edit, export it, upload it to the Frame.io Final folder, then Sync Frame.io.' }),
+    ['edit', 'sienna', ['askEditor', 'syncFrame']]);
   assert.deepEqual(next({ ...base, [XF.editingRoute]: 'Manual Editor', [CF.stage]: 'Recorded' }), ['edit', 'byHand', ['syncFrame', 'routeOpus']], 'DaVinci route: by hand, then Sync Frame.io');
   const fin = { ...base, [XF.finalAssetUrl]: 'https://f.io/v', [CF.stage]: 'Editing' };
   assert.deepEqual(next(fin), ['thumbnail', 'hq', ['thumbnail']]);
@@ -291,6 +294,15 @@ test('content r5 API: the Content Center\'s guards — one automation at a time,
   tables[CONTENT][rec('SYNCED')][XF.message] = 'Long-form editing pass submitted to OpusClip.';
   assert.equal((await runIt(alex, rec('SYNCED'), 'editFull')).status, 409, 'n8n\'s "editing pass submitted" counts as sent: no second paid project');
   assert.deepEqual([writes, fetches], [[], []], 'a refusal writes and sends nothing');
+  // "Ask Sienna to edit it now" (2026-12-07): puts the full edit on Sienna's list; writes nothing on the video.
+  writes = [];
+  const ask = await runIt(alex, rec('SYNCED'), 'askEditor');
+  assert.equal(ask.status, 200, ask.text);
+  assert.deepEqual(writes, []);
+  const task = (await db.query(`SELECT agent, title, status FROM hq_agent_tasks WHERE title LIKE 'Finish the full-video edit:%'`)).rows;
+  assert.equal(task.length, 1);
+  assert.deepEqual([task[0].agent, task[0].status], ['Sienna', 'open']);
+  assert.equal((await runIt(alex, rec('NEW'), 'askEditor')).status, 409, 'not sent to OpusClip yet');
   // A server without the webhook set up (and no n8n key): 503, nothing sent.
   const bare = createServer(db, { ...cfg(), contentHooks: {} }, { at: at as any, webDir, fetchImpl: fakeFetch });
   await new Promise<void>((r) => bare.listen(0, '127.0.0.1', () => r()));

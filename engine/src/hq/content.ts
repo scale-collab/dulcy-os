@@ -40,6 +40,10 @@ import type { HqAirtable } from './decisions.js';
 import { CF, CONTENT, SETTINGS, ideaQuota } from '../agents/sienna.js';
 import type { AgentName } from './agents.js';
 import type { RunKey } from './contentActions.js';
+// The same tests as contentActions.ts (kept here: content.ts must not import contentActions at run time).
+const longFormSubmittedMsg = (m: string) => /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(m);
+// Once the long-form edit is sent, n8n overwrites the message: the recording was found before that (2026-12-07).
+const recordingSyncedMsg = (m: string) => /recorded footage found|recording found|raw video found/i.test(m) || longFormSubmittedMsg(m);
 
 export const CLIPS = 'tblg1Tj9atyxN0piT';
 export const CONTENT_CENTER_PAGE = 'pagacLOPVCIQb1RQt';
@@ -346,8 +350,8 @@ export function nextStep(v: Video, clips: Clip[]): NextStep | null {
   // Alex 2026-12-04: on demand and instant. Alex presses Generate script (the engine's sienna.prep for this video, at once) or Skip script.
   if (!v.hasScript && !v.scriptSkipped && !pastRecording) return { title: 'Generate the script or skip it', who: 'Alex', how: 'hq', automation: 'HQ "Generate script": the engine\'s sienna.prep writes this video\'s script now (about a minute); "Skip script" ticks Script Skipped and the video moves on', detail: '' };
   const frameMessage = v.message;
-  const recordingSynced = /recorded footage found|recording found|raw video found/i.test(frameMessage);
-  const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(frameMessage);
+  const longFormSubmitted = longFormSubmittedMsg(frameMessage);
+  const recordingSynced = recordingSyncedMsg(frameMessage);
   const shortSubmitted = Boolean(v.shortProjectId || v.shortJobState || v.shortSourceAssetId);
   const sourceMatches = Boolean(v.finalAssetId && v.shortSourceAssetId && v.finalAssetId === v.shortSourceAssetId);
   const shortBlocked = shortSubmitted && (!sourceMatches || !v.shortProjectId || /submitting|error|failed|uncertain/i.test(v.shortJobState));
@@ -498,8 +502,8 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
     steps.push({ key, title, state: done ? 'done' : 'later', where, text: done ? doneText : text, buttons: done ? doneButtons : buttons, ...(optional ? { optional } : {}) });
   const main = v.channel === 'Alex Woung';
   const approved = !needsApproval(v);
-  const recordingSynced = /recorded footage found|recording found|raw video found/i.test(v.message);
-  const longFormSubmitted = /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(v.message);
+  const longFormSubmitted = longFormSubmittedMsg(v.message);
+  const recordingSynced = recordingSyncedMsg(v.message);
   const onYoutube = !!v.youtubeUrl;
   const finished = !!v.finalAssetUrl || onYoutube;
   const recorded = RECORDED_ON.has(v.stage) || recordingSynced || finished;
@@ -570,12 +574,12 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
     : davinci ? 'Edit it in DaVinci Resolve (by hand), upload the finished video to the Final folder in Frame.io, then press "Sync Frame.io".'
       : !recordingSynced ? 'Press "Sync Frame.io" so OpusClip can find the recording.'
         : !longFormSubmitted ? 'Press "Edit full video": it sends the recording to OpusClip for the full edit, no shorts yet (uses OpusClip credits).'
-          : 'In OpusClip now. Sienna\'s editor finishes the edit, exports it and uploads it to the Final folder; then "Sync Frame.io" picks it up.';
+          : 'In OpusClip now. Sienna\'s editor finishes the edit, exports it and uploads it to the Final folder; then "Sync Frame.io" picks it up. If she has not started, press "Ask Sienna to edit it now".';
   const editButtons: StepButton[] = !v.editingRoute ? [run('routeOpus', 'Use OpusClip'), run('routeDavinci', 'Use DaVinci Resolve')]
     : davinci ? [...finalLink, run('syncFrame', 'Sync Frame.io'), run('routeOpus', 'Switch to OpusClip')]
       : !recordingSynced ? [run('syncFrame', 'Sync Frame.io'), run('routeDavinci', 'Switch to DaVinci Resolve')]
         : !longFormSubmitted ? [run('editFull', 'Edit full video'), run('routeDavinci', 'Switch to DaVinci Resolve')]
-          : [...finalLink, run('syncFrame', 'Sync Frame.io')];
+          : [...finalLink, run('askEditor', 'Ask Sienna to edit it now'), run('syncFrame', 'Sync Frame.io')];
   add('edit', 'Edit the video', finished, davinci ? 'byHand' : inOpus ? 'sienna' : 'hq', editText + busy, editButtons, 'Finished video in Frame.io.');
 
   // 7. Thumbnail (n8n Generate Thumbnail / Revise Thumbnail webhooks; approve = Thumbnail Status "Approved").
