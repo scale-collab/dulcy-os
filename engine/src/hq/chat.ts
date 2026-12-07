@@ -133,6 +133,8 @@ const TOOLS: Tool[] = [
   ...(BISON_TOOLS as unknown as Tool[]),
 ];
 const PROPOSE_CHANGE_TOOL = PROPOSE_CHANGE_DEF as unknown as Tool;
+/** How many times a long answer cut by the length limit is continued before it says it was cut short. */
+export const MAX_CONTINUES = 3;
 const ASK_TOOL: Tool = { name: 'ask_agent', description: 'Ask another agent a question or for their part of the work; their answer comes back and the conversation is saved for the owner to read.', input_schema: { type: 'object', properties: { agent: { type: 'string', enum: AGENT_NAMES as unknown as string[] }, question: { type: 'string' } }, required: ['agent', 'question'], additionalProperties: false } };
 
 const s = (v: unknown) => val(v);
@@ -538,6 +540,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   const maxRounds = phone ? Math.min(2, Math.max(0, cfg.hqChatMaxRounds)) : Math.max(0, cfg.hqChatMaxRounds);
   // An empty reply is asked for once more (Alex 2026-12-02: Atlas answered "No answer." after reading the GMG tasks).
   let nudged = false;
+  // A long answer (e.g. Scribe rewriting two campaigns) that hits the length limit is continued, up to MAX_CONTINUES
+  // times, instead of coming back cut off (Alex 2026-12-07: "why are we still getting the cut off error?").
+  const parts: string[] = []; let continues = 0;
   for (let round = 0; ; round++) {
     const lastRound = round >= maxRounds || nudged;
     let streamed = false;
@@ -556,6 +561,12 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     if (live?.onText && !streamed && textNow) live.onText(textNow);
     live?.onRoundEnd?.();
     const calls = res.content.filter((b) => b.type === 'tool_use');
+    if (res.stop_reason === 'max_tokens' && textNow && continues < MAX_CONTINUES) {
+      continues++; parts.push(res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trimStart()); round--; // not a tool round
+      messages.push({ role: 'assistant', content: [{ type: 'text', text: textNow }] as any });
+      messages.push({ role: 'user', content: [{ type: 'text', text: 'Your answer was cut by the length limit. Continue exactly where you stopped: do not repeat anything and add no intro.' }] as any });
+      continue;
+    }
     if (res.stop_reason !== 'tool_use' || !calls.length || lastRound) {
       if (!textNow && res.stop_reason !== 'max_tokens' && !nudged) {
         // No words at the end (e.g. it ended right after its look-ups): ask once, with no tools, for the answer itself.
@@ -568,7 +579,8 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
       }
       // Still nothing: the last words it wrote next to a look-up are the answer, before "No answer.".
       finalText = textNow || (res.stop_reason === 'max_tokens' ? '' : (!(t.voice && live?.onText) && saidBefore.at(-1)) || 'No answer.');
-      if (res.stop_reason === 'max_tokens') finalText = `${finalText}\n\n(Answer cut short: the length limit was reached. Ask a narrower question.)`.trim();
+      if (parts.length) finalText = [...parts, finalText].reduce((a, b) => (!b ? a : /\s$/.test(a) || /^\s/.test(b) ? a + b : `${a} ${b}`));
+      if (res.stop_reason === 'max_tokens') finalText = `${finalText}\n\n(Answer cut short: the length limit was reached even after continuing. Ask a narrower question.)`.trim();
       if (t.voice && live?.onText && saidBefore.length) finalText = [...saidBefore, finalText].join('\n\n');
       break;
     }
