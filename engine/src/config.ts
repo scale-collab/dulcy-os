@@ -841,7 +841,7 @@ export function loadConfig(env = process.env): Config {
     googleScope: env.GOOGLE_SCOPE || 'https://www.googleapis.com/auth/spreadsheets',
     // CONTENT_ENGINE=on is the one switch for the Content Center jobs (2026-12-07): Alex's press is the approval, so they run live.
     liveStages: [...(env.LIVE_STAGES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
-      ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details'] : [])],
+      ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details', 'content.distribution', 'content.schedule'] : [])],
     emailBisonKeys: Object.fromEntries(Object.entries(env)
       .filter(([k, v]) => k.startsWith('EMAILBISON_KEY_') && v)
       .map(([k, v]) => [k.slice('EMAILBISON_KEY_'.length).toLowerCase(), String(v)])),

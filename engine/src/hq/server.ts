@@ -1268,7 +1268,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           // Parity (contentItemFull: the Content Center panel's extras) + the final review (clips + full video) and the Gamma box (2026-11-28).
           const r = await contentItemFull(needAt(), db, im[1], user.name);
           if (!('item' in r)) { json(res, r.status, { error: r.error }); return true; }
-          json(res, r.status, { ...r.item, ...(await contentReviewDetail(needAt(), im[1], cfg.contentReviewSecret)) });
+          json(res, r.status, { ...r.item, ...(await contentReviewDetail(needAt(), im[1], cfg.contentReviewSecret, contentEngineOn(cfg))) });
           return true;
         }
         // Sienna's list for a "Request changes" note (the Fix it path: a task only, nothing sent).
