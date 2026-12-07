@@ -19,7 +19,7 @@ import { upsertUser } from '../src/hq/auth.js';
 import { nyWallToUtc } from '../src/hq/urgentCalls.js';
 import { CF, CONTENT } from '../src/agents/sienna.js';
 import { XF, _resetContentCache, videoOf, videoSteps } from '../src/hq/content.js';
-import { AF, DF, DISTRIBUTION, HOOKS, _resetHookCache, buildYouTubeDescription, hookUrl, longFormSubmitted, postSlots, postUrlOk, shortJob, typefullyPosts, typefullyPublish } from '../src/hq/contentActions.js';
+import { AF, DF, DISTRIBUTION, HOOKS, _resetHookCache, buildYouTubeDescription, hookUrl, longFormSubmitted, postSlots, recordingSynced, AIP_MESSAGE, postUrlOk, shortJob, typefullyPosts, typefullyPublish } from '../src/hq/contentActions.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -221,7 +221,9 @@ test('content r5 API: field buttons write the Content Center\'s exact values (Co
   assert.deepEqual(await one(rec('NEW'), 'syncFrame'), [[CONTENT, rec('NEW'), { [XF.action]: 'Sync Frame.io' }]]);
   assert.deepEqual(await one(rec('SYNCED'), 'routeDavinci'), [[CONTENT, rec('SYNCED'), { [XF.editingRoute]: 'Manual Editor' }]], 'DaVinci = the field\'s "Manual Editor" choice');
   assert.deepEqual(await one(rec('SYNCED'), 'routeOpus'), [[CONTENT, rec('SYNCED'), { [XF.editingRoute]: 'OpusClip' }]]);
-  assert.deepEqual(await one(rec('SYNCED'), 'editFull'), [[CONTENT, rec('SYNCED'), { [XF.action]: 'Submit to OpusClip' }]], 'Edit full video');
+  assert.deepEqual(await one(rec('SYNCED'), 'editFull'), [[CONTENT, rec('SYNCED'), { [XF.message]: AIP_MESSAGE }]], 'Edit full video: AI Producer via Sienna, no OpusClip API project (2026-12-07)');
+  assert.ok(longFormSubmitted(AIP_MESSAGE) && recordingSynced(AIP_MESSAGE), 'a second press is refused; the recording still counts as synced');
+  tables[CONTENT][rec('SYNCED')][XF.message] = 'Recording found';
   assert.deepEqual(await one(rec('FINAL'), 'thumbnailApprove'), [[CONTENT, rec('FINAL'), { [XF.thumbnailStatus]: 'Approved' }]]);
   assert.deepEqual(await one(rec('FINAL'), 'shortClips'), [[CONTENT, rec('FINAL'), { [XF.action]: 'Submit to OpusClip' }]], 'Create short clips');
   assert.deepEqual(await one(rec('CLIPS'), 'refreshClips'), [[CONTENT, rec('CLIPS'), { [XF.action]: 'Refresh Opus Clips' }]], 'Check clip status');

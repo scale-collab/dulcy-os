@@ -135,6 +135,8 @@ export function shortJob(r: Pick<Rec, 'shortProjectId' | 'shortState' | 'shortSo
 export const recordingSynced = (message: string) => /recorded footage found|recording found|raw video found/i.test(message) || longFormSubmitted(message);
 // "editing pass submitted" (2026-12-06 bug check): n8n writes it before the OpusClip Project ID, so a second
 // "Edit full video" in that gap used to make a second paid OpusClip project.
+/** What "Edit full video" writes on the video (matches longFormSubmitted, so a second press is refused). */
+export const AIP_MESSAGE = 'Long-form edit submitted to AI Producer: Sienna is editing the full video, then uploads it to the Frame.io Final folder and syncs.';
 export const longFormSubmitted = (message: string) => /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(message);
 
 /**
@@ -226,7 +228,7 @@ export function youtubeUploadCheck(r: Pick<Rec, 'youtubeUrl' | 'youtubeUpload' |
 }
 export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly string[]).includes(String(x));
 /** Content Automation Action values (the field's 4 choices). */
-const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.io', syncFrame: 'Sync Frame.io', editFull: 'Submit to OpusClip', shortClips: 'Submit to OpusClip', refreshClips: 'Refresh Opus Clips', posts: 'Generate Distribution Pack' };
+const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.io', syncFrame: 'Sync Frame.io', shortClips: 'Submit to OpusClip', refreshClips: 'Refresh Opus Clips', posts: 'Generate Distribution Pack' };
 /** The Content Center's runAction buttons refuse while another automation runs (the action field is set). */
 // 'script' is not here (2026-12-04): it is the engine's job now, not a Content Automation Action.
 const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
@@ -275,7 +277,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
   const n8nField = (action: string, message: string) => writeField({ [XF.action]: action }, [{ field: 'Content Automation Action', from: r.action, to: action }], message);
   // Engine path: the same button queues the engine job (the field stays empty, so n8n's automation never starts too).
   const ENGINE_JOB: Partial<Record<RunKey, { kind: ContentKind; input?: Record<string, unknown> }>> = {
-    setupFrame: { kind: 'content.frame_sync' }, syncFrame: { kind: 'content.frame_sync' }, editFull: { kind: 'content.opus_submit', input: { pass: 'long' } },
+    setupFrame: { kind: 'content.frame_sync' }, syncFrame: { kind: 'content.frame_sync' },
     shortClips: { kind: 'content.opus_submit', input: { pass: 'short' } }, refreshClips: { kind: 'content.opus_refresh' },
     thumbnail: { kind: 'content.thumbnail', input: { mode: 'new' } }, youtubeDetails: { kind: 'content.youtube_details' }, posts: { kind: 'content.distribution' },
   };
@@ -307,13 +309,16 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       const route = key === 'routeOpus' ? 'OpusClip' : 'Manual Editor'; // the field's choices: OpusClip, Manual Editor (= DaVinci Resolve)
       return writeField({ [XF.editingRoute]: route }, [{ field: 'Editing Route', from: r.route, to: route }], `${key === 'routeOpus' ? 'OpusClip' : 'DaVinci Resolve'} selected.`);
     }
+    // AI Producer does the full-video edit (Alex 2026-12-07: "it should be the producer because the editing is not that
+    // good on the api"). No OpusClip API project any more: the button marks the video and starts Sienna's editor.
     case 'editFull':
       if (r.finalAsset) return refuse('The finished video is already in Frame.io.');
-      if (r.route !== 'OpusClip') return refuse('Choose OpusClip as the editing route first.');
-      if (!recordingSynced(r.message)) return refuse('Sync Frame.io first so OpusClip can find the recording.');
-      if (longFormSubmitted(r.message)) return refuse('The full edit was already sent to OpusClip.');
-      return { ...(await field('Submit to OpusClip', 'Sent to OpusClip for the full-video edit (no shorts yet). Sienna\'s editor starts on it in a few minutes.')), startEditor: { title: r.title } };
-    // Sienna's editor finishes the OpusClip edit (2026-12-07: nothing started her after "Edit full video").
+      if (r.route !== 'OpusClip') return refuse('Choose OpusClip (AI Producer) as the editing route first.');
+      if (!recordingSynced(r.message)) return refuse('Sync Frame.io first so Sienna can find the recording.');
+      if (longFormSubmitted(r.message)) return refuse('Sienna is already editing the full video. Press "Ask Sienna to edit it now" if she has not started.');
+      return { ...(await writeField({ [XF.message]: AIP_MESSAGE }, [{ field: 'Content Automation Message', from: r.message, to: AIP_MESSAGE }],
+        'Sienna is editing the full video in AI Producer. Her progress shows here.')), startEditor: { title: r.title } };
+    // Sienna's editor does the AI Producer edit (2026-12-07: nothing started her after "Edit full video").
     case 'askEditor':
       if (r.finalAsset) return refuse('The finished video is already in Frame.io.');
       if (r.route !== 'OpusClip' || !longFormSubmitted(r.message)) return refuse('Press "Edit full video" first.');
