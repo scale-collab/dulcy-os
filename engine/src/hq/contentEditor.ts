@@ -37,6 +37,25 @@ export async function startEditor(db: Db, cfg: FireCfg, v: { id: string; title: 
   return r.id;
 }
 
+export const clipReviewKey = (videoId: string) => `clips:${videoId}`;
+export const CLIP_REVIEW_DETAIL = [
+  'New short clips came in from OpusClip for this video (agents/sienna-editor.md steps 1-6).',
+  'Check each clip with the 17-point checklist (real frames, captions, opening, end card), fix what can be fixed in OpusClip, reject what cannot, keep the best in Needs Review, and post one Decisions row when they are ready for Alex.',
+  'Clips-only videos (Alex 2026-12-07: "Clip this video") have no full edit or thumbnail: the clips are the whole deliverable, so review and edit them the same way. YouTube Shorts and Instagram are posted from OpusClip after Alex approves. Never post, schedule or publish.',
+].join('\n');
+/** New clips were imported: put the review on Sienna's list and start her (Alex 2026-12-07: she reviews and edits the clips). */
+export async function startClipReview(db: Db, cfg: FireCfg, v: { id: string; title: string; count: number; clipsOnly: boolean }): Promise<number | null> {
+  const key = clipReviewKey(v.id);
+  const r = await upsertAgentTask(db, {
+    agent: 'Sienna', key, title: `Check and edit the new clips: ${v.title}`.slice(0, 200), details: CLIP_REVIEW_DETAIL, priority: 'high', link: `content/items/${v.id}`,
+    status: 'open', note: `${v.count} clip${v.count === 1 ? '' : 's'} imported from OpusClip${v.clipsOnly ? ' (clips only)' : ''}`,
+  });
+  if ('error' in r) return null;
+  fireAgentSoon(db, cfg, 'Sienna', `New clips to check: ${v.title} (${v.count}, HQ task #${r.id})`,
+    `${CLIP_REVIEW_DETAIL}\nHQ link: content/items/${v.id}\nDo this now and say in your report what you did and what is left (HQ task #${r.id}).`, `clips:${v.id}`);
+  return r.id;
+}
+
 /** Sienna's edit task for this video with its bar and estimate, or null when there is none. */
 export async function editorView(db: Db, videoId: string, now = new Date()): Promise<AgentTask | null> {
   const x = (await db.query(`SELECT *, to_char(due_date,'YYYY-MM-DD') AS due FROM hq_agent_tasks WHERE source_key=$1`, [editorKey(videoId)])).rows[0];
