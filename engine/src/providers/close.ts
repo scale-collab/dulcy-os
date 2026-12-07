@@ -77,6 +77,13 @@ export interface CloseClient {
    * (POST activity/email/, status "outbox"). Close files every email on a lead: the caller passes one fixed lead.
    */
   sendEmail(e: { leadId: string; sender: string; to: string; subject: string; text: string }): Promise<{ id: string }>;
+  /** The org's Close phone numbers that can text (read only; 2026-12-07, texts from chat). */
+  smsNumbers?(): Promise<string[]>;
+  /**
+   * WRITE (2026-12-07, Alex: "agents can also text with Close", only on his tap of a chat card): send ONE text from a
+   * Close number to one number on one lead (POST activity/sms/, status "outbox"). Filed on the lead by Close.
+   */
+  sendSms?(m: { leadId: string; localPhone: string; remotePhone: string; text: string }): Promise<{ id: string }>;
   /** Cole's no-show watch (2026-12-01): the lead and contact that have exactly this email (read only; null = none). */
   findContact?(email: string): Promise<{ leadId: string; contactId: string; name: string } | null>;
   /** Sequence subscriptions of one lead, or of one sequence (newest first; read only). */
@@ -184,6 +191,17 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
     async sendEmail(e) {
       if (!leadOk(e.leadId)) throw new PermanentError('Close sendEmail: not a lead id');
       const j = await get('activity/email/', {}, 'POST', { lead_id: e.leadId, direction: 'outgoing', status: 'outbox', sender: e.sender, to: [e.to], subject: e.subject, body_text: e.text });
+      return { id: str(j?.id) };
+    },
+    async smsNumbers() {
+      const j = await get('phone_number/', { _limit: 100 });
+      const rows: any[] = Array.isArray(j?.data) ? j.data : [];
+      return [...new Set(rows.filter((r) => r?.supports_sms !== false && r?.is_verified !== false).map((r) => str(r?.number)).filter((n) => /^\+\d{8,15}$/.test(n)))];
+    },
+    async sendSms(m) {
+      if (!leadOk(m.leadId)) throw new PermanentError('Close sendSms: not a lead id');
+      if (!/^\+\d{8,15}$/.test(m.localPhone) || !/^\+\d{8,15}$/.test(m.remotePhone)) throw new PermanentError('Close sendSms: phone numbers must be +<digits>');
+      const j = await get('activity/sms/', {}, 'POST', { lead_id: m.leadId, direction: 'outbound', status: 'outbox', local_phone: m.localPhone, remote_phone: m.remotePhone, text: m.text });
       return { id: str(j?.id) };
     },
     async opportunities(opts = {}) {

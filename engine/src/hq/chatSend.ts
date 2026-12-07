@@ -88,6 +88,55 @@ export async function draftEmail(db: Db, cfg: Pick<Config, 'closeApiKey' | 'clos
   };
 }
 
+/** A US / international phone as +<digits> (10 digits = US), or '' when it is not one. */
+export function e164(x: unknown): string {
+  const raw = String(x ?? '').trim();
+  const d = raw.replace(/\D/g, '');
+  if (raw.startsWith('+')) return /^\d{8,15}$/.test(d) ? `+${d}` : '';
+  if (d.length === 10) return `+1${d}`;
+  if (d.length === 11 && d.startsWith('1')) return `+${d}`;
+  return '';
+}
+
+/**
+ * Texts from chat (Alex 2026-12-07: "make sure same way we have for sending the email that agents can also text with
+ * Close"). The agent's draft is checked and saved; nothing is sent. The number must be on the Close lead (a contact's
+ * phone), so a text only goes to someone in Close. From: CLOSE_SMS_FROM, else the org's Close texting numbers.
+ */
+export async function draftText(db: Db, cfg: Pick<Config, 'closeApiKey' | 'closeSmsFrom'>, ctx: { agent: string; threadId: number; userId: number; owner: boolean; asked: boolean }, input: any) {
+  if (!ctx.owner || ctx.asked) throw new Error('text drafts are made in Alex\'s own chat only');
+  if (!SEND_AGENTS.includes(ctx.agent)) throw new Error('text drafts are Ada\'s, Cole\'s, Echo\'s and Atlas\'s');
+  const to = e164(input?.to);
+  if (!to) throw new Error('to: one phone number, e.g. +1 618-201-4143');
+  const body = String(input?.text ?? '').replace(/\r/g, '').trim().slice(0, 1000);
+  if (body.length < 2) throw new Error('text is needed');
+  const close = chatClose(cfg);
+  if (!close.sendSms || !close.smsNumbers) throw new Error('this Close connection cannot text');
+  const onLead = async (id: string) => { const d = await close.leadDetail(id); return d && d.contacts.some((c) => c.phones.some((ph) => e164(ph) === to)) ? d : null; };
+  let leadId = one(input?.lead_id, 60), leadName = '';
+  if (leadId) {
+    if (!/^lead_[A-Za-z0-9]+$/.test(leadId)) throw new Error('lead_id looks like lead_…');
+    const d = await onLead(leadId);
+    if (!d) throw new Error(`${to} is not a phone number on that Close lead: add it to the contact in Close first`);
+    leadName = d.name;
+  } else {
+    const hits = [];
+    for (const l of (await (close.searchLeads?.(to.slice(-10)) ?? Promise.resolve([]))).slice(0, 5)) { const d = await onLead(l.id); if (d) hits.push(d); }
+    if (!hits.length) throw new Error(`no Close lead has ${to}: give lead_id (and add the number to the contact in Close)`);
+    if (hits.length > 1) throw new Error(`${hits.length} Close leads have ${to} (${hits.map((h) => `${h.name} ${h.id}`).join(', ')}): give lead_id`);
+    leadId = hits[0].id; leadName = hits[0].name;
+  }
+  const numbers = cfg.closeSmsFrom ? [cfg.closeSmsFrom] : await close.smsNumbers();
+  if (!numbers.length) throw new Error('Close has no phone number that can text: add one in Close (Settings → Phone numbers) or set CLOSE_SMS_FROM');
+  const p: SendPayload = { to, subject: '', body, from: numbers[0], fromOptions: numbers, leadId, leadName };
+  const id = Number((await db.query(`INSERT INTO hq_chat_sends (thread_id, agent, channel, payload, created_by) VALUES ($1,$2,'sms',$3,$4) RETURNING id`,
+    [ctx.threadId, ctx.agent, JSON.stringify(p), ctx.userId])).rows[0].id);
+  return {
+    source: 'Close text (draft, not sent)', card: `send:${id}`, note: `text draft #${id} ready: Alex taps Send`,
+    data: { draft: id, via: 'sms', from: p.from, to, lead: leadName, sent: false, note: 'The text is shown in this chat with Send and Cancel. Nothing is sent until Alex taps Send. Tell him that.' },
+  };
+}
+
 /**
  * Atlas redrafts a Slack reply in a chat that already has one (Alex: "make it shorter"). Only the channel / thread of
  * the last Slack draft in this chat (the client's channel Atlas watched), never another; nothing is posted.
@@ -140,6 +189,10 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
   const p: SendPayload = { ...cur.email };
   if (edits.subject !== undefined) p.subject = one(edits.subject, 200);
   if (edits.body !== undefined) p.body = String(edits.body ?? '').replace(/\r/g, '').trim().slice(0, 10_000);
+  if (edits.from !== undefined && cur.via === 'sms') {
+    const f = e164(edits.from);
+    if (f && f !== p.from) { if (!(p.fromOptions ?? []).includes(f)) return { status: 400, error: `${String(edits.from)} is not one of your Close texting numbers` }; p.from = f; }
+  }
   if (edits.from !== undefined && (cur.via === 'gmail' || cur.via === 'close')) {
     const f = one(edits.from, 200);
     if (f && f.toLowerCase() !== String(p.from ?? '').toLowerCase()) {
@@ -148,7 +201,9 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
       p.from = ok;
     }
   }
-  if (cur.via === 'slack' || cur.via === 'slack_post' ? p.body.length < 2 : (!p.subject || p.body.length < 2)) return { status: 400, error: cur.via === 'slack' || cur.via === 'slack_post' ? 'the message is empty' : 'subject and body are needed' };
+  const noSubject = cur.via === 'slack' || cur.via === 'slack_post' || cur.via === 'sms';
+  if (cur.via === 'sms') p.body = p.body.slice(0, 1000);
+  if (noSubject ? p.body.length < 2 : (!p.subject || p.body.length < 2)) return { status: 400, error: noSubject ? 'the message is empty' : 'subject and body are needed' };
   const claimed = await db.query(`UPDATE hq_chat_sends SET status='sending', payload=$2, decided_by=$3, decided_at=now() WHERE id=$1 AND status='draft'`, [id, JSON.stringify(p), by.slice(0, 80)]);
   if (!claimed.rowCount) return { status: 409, error: 'this email is already being sent' };
   if (cur.via === 'slack_post') {
@@ -167,6 +222,11 @@ export async function sendDraft(db: Db, cfg: Config, id: number, by: string, edi
   try {
     let ref = '';
     if (cur.via === 'close') ref = (await chatClose(cfg).sendEmail({ leadId: p.leadId!, sender: p.from!, to: p.to, subject: p.subject, text: p.body })).id;
+    else if (cur.via === 'sms') {
+      const c = chatClose(cfg);
+      if (!c.sendSms) throw new Error('this Close connection cannot text');
+      ref = (await c.sendSms({ leadId: p.leadId!, localPhone: p.from!, remotePhone: p.to, text: p.body })).id;
+    }
     else if (cur.via === 'slack') {
       if (!p.channel || !/^[CG][A-Z0-9]{6,}$/.test(p.channel)) throw new Error('no Slack channel on this draft');
       ref = (await createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl, fetchImpl: slackFetch, timeoutMs: 15_000 }).post(p.channel, p.body, p.threadTs)).ts;
@@ -207,10 +267,19 @@ export const DRAFT_EMAIL_TOOL = {
     required: ['via', 'to', 'subject', 'body'], additionalProperties: false,
   },
 } as const;
+export const DRAFT_TEXT_TOOL = {
+  name: 'draft_text',
+  description: 'Draft a text message (SMS) for Alex to send from his Close phone number (it is NOT sent). The number must be on the Close lead (a contact\'s phone); the lead is found by the number, or give lead_id. The draft appears in this chat as a card with the exact From, To and text and a Send button; only Alex\'s tap sends it, once, filed on the lead. Use only when Alex asks you to text someone.',
+  input_schema: {
+    type: 'object',
+    properties: { to: { type: 'string', description: 'The phone number, e.g. +1 618-201-4143' }, text: { type: 'string', description: 'Plain text, short (one SMS is 160 characters; at most 1,000)' }, lead_id: { type: 'string' } },
+    required: ['to', 'text'], additionalProperties: false,
+  },
+} as const;
 export const DRAFT_SLACK_TOOL = {
   name: 'draft_slack',
   description: 'Redraft the Slack reply to the client in this chat (only a chat where you already suggested one; same channel and thread). It is NOT posted: it shows as a card with Send, and only Alex\'s tap posts it.',
   input_schema: { type: 'object', properties: { text: { type: 'string', description: 'The whole new reply, plain text' } }, required: ['text'], additionalProperties: false },
 } as const;
 export const SLACK_SEND_GUIDE = '- Slack replies to a client: you never post. When Alex asks to change a reply you suggested in this chat, write the new one with draft_slack; only his tap on Send posts it.';
-export const SEND_GUIDE = '- Emails: you never send. When Alex asks you to email someone, write it with draft_email; it shows in this chat as a card with Send, and only his tap sends it. Never say an email was sent unless the card says Sent.';
+export const SEND_GUIDE = '- Emails and texts: you never send. When Alex asks you to email someone, write it with draft_email; to text someone, write it with draft_text (from his Close number). Each shows in this chat as a card with Send, and only his tap sends it. Never say you cannot text: draft it. Never say an email or text was sent unless the card says Sent.';

@@ -14,7 +14,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { createServer } from '../src/http.js';
 import { upsertUser, signValue, OAUTH_COOKIE } from '../src/hq/auth.js';
 import { chatTurn, type ChatModel } from '../src/hq/chat.js';
-import { draftEmail, sendDraft } from '../src/hq/chatSend.js';
+import { draftEmail, draftText, e164, sendDraft } from '../src/hq/chatSend.js';
 import { _setChatCloseFetch } from '../src/hq/chatClose.js';
 import { ALEX_SIGNATURE, _clearSendAsCache, _setGmailFetch, gmailClient, gmailConnectFinish, gmailConnectStart, gmailSearch, gmailThread, messageText, rawEmail, threadForChat, type GmailMsg } from '../src/hq/gmail.js';
 
@@ -42,6 +42,9 @@ const fakeHttp = (async (u: string, init: any) => {
   const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
   if (x.host === 'api.close.com') {
     if (x.pathname.endsWith('/lead/') && method === 'GET') return ok({ data: [{ id: 'lead_p1', display_name: 'Example Co', contacts: [{ emails: [{ email: PROSPECT }] }] }] });
+    if (x.pathname.endsWith('/lead/lead_p1/') && method === 'GET') return ok({ id: 'lead_p1', display_name: 'Example Co', contacts: [{ name: 'Pat', emails: [{ email: PROSPECT }], phones: [{ phone: '+16185550143', phone_formatted: '+1 618-555-0143' }] }] });
+    if (x.pathname.endsWith('/phone_number/') && method === 'GET') return ok({ data: [{ number: '+15555550100', supports_sms: true }, { number: '+15555550199', supports_sms: false }] });
+    if (x.pathname.endsWith('/activity/sms/') && method === 'POST') { if (failSend) return new Response('{}', { status: 400 }); posted.push(JSON.parse(init.body)); return ok({ id: 'acti_sms1' }); }
     if (x.pathname.endsWith('/activity/email/') && method === 'POST') { if (failSend) return new Response('{}', { status: 400 }); posted.push(JSON.parse(init.body)); return ok({ id: 'acti_sent1' }); }
   }
   if (x.host === 'oauth2.googleapis.com' && x.pathname === '/token') {
@@ -263,4 +266,37 @@ test('gmail thread for the chat (Alex 2026-12-04 "why do agents say emails get c
   assert.equal(out[3].shortened, undefined);
   assert.ok(out.some((m) => m.shortened && m.shortened.includes('message_id')), 'an older message that does not fit says how to read it whole');
   assert.ok(JSON.stringify(out).length < 12_000);
+});
+
+
+test('texts from Close (Alex 2026-12-07): drafted like an email, sent only by the tap, once, to a number on the lead', { skip }, async () => {
+  const c = cfg();
+  assert.equal(e164('+1 618-555-0143'), '+16185550143'); assert.equal(e164('(618) 555-0143'), '+16185550143'); assert.equal(e164('555-0143'), '');
+  const d = await draftText(db, c, ctxOf(), { to: '618-555-0143', text: 'Hey Pat, quick follow-up.' });
+  assert.equal(d.card, 'send:1'); assert.equal(posted.length, 0, 'drafting sends nothing');
+  assert.equal((d.data as any).from, '+15555550100', 'from the Close number that can text');
+  await assert.rejects(draftText(db, c, ctxOf({ owner: false }), { to: '+16185550143', text: 'hi there' }), /Alex's own chat/);
+  await assert.rejects(draftText(db, c, ctxOf({ asked: true }), { to: '+16185550143', text: 'hi there' }), /Alex's own chat/);
+  await assert.rejects(draftText(db, c, ctxOf({ agent: 'Scribe' }), { to: '+16185550143', text: 'hi there' }), /Ada's, Cole's, Echo's and Atlas's/);
+  await assert.rejects(draftText(db, c, ctxOf(), { to: '+16185550999', text: 'hi there' }), /no Close lead has \+16185550999/, 'only a number on a Close lead');
+  await assert.rejects(draftText(db, c, ctxOf(), { to: '+16185550999', text: 'hi there', lead_id: 'lead_p1' }), /not a phone number on that Close lead/);
+  await assert.rejects(draftText(db, c, ctxOf(), { to: 'call me', text: 'hi there' }), /one phone number/);
+
+  const ownerC = await login(OWNER, PW); const memberC = await login(MEMBER, MEMBER_PW);
+  assert.equal((await call('POST', '/hq/api/chat/sends/1/send', { cookie: memberC, body: {} })).status, 403, 'a member cannot send');
+  const v = await call('GET', '/hq/api/chat/sends/1', { cookie: ownerC });
+  assert.equal(v.body.via, 'sms'); assert.equal(v.body.email.to, '+16185550143'); assert.equal(v.body.email.leadName, 'Example Co');
+  const s = await call('POST', '/hq/api/chat/sends/1/send', { cookie: ownerC, body: { subject: '', body: 'Hey Pat, quick follow-up on the agreement.' } });
+  assert.equal(s.status, 200, JSON.stringify(s.body)); assert.equal(s.body.status, 'sent');
+  assert.deepEqual(posted, [{ lead_id: 'lead_p1', direction: 'outbound', status: 'outbox', local_phone: '+15555550100', remote_phone: '+16185550143', text: 'Hey Pat, quick follow-up on the agreement.' }]);
+  assert.equal((await call('POST', '/hq/api/chat/sends/1/send', { cookie: ownerC, body: {} })).status, 409, 'sent once');
+  assert.equal(posted.length, 1);
+  // A From that is not one of the Close texting numbers is refused.
+  await draftText(db, c, ctxOf(), { to: '+16185550143', text: 'Second one.' });
+  assert.equal((await call('POST', '/hq/api/chat/sends/2/send', { cookie: ownerC, body: { body: 'Second one.', from: '+15555550199' } })).status, 400);
+  // A failed text says why and is never retried by itself.
+  failSend = true;
+  const f = await sendDraft(db, c, 2, 'Alex');
+  assert.equal((f.view as any).status, 'failed'); assert.match((f.view as any).result, /HTTP 400/);
+  assert.equal((await sendDraft(db, c, 2, 'Alex')).status, 409);
 });
