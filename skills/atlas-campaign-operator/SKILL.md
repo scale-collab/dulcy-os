@@ -155,6 +155,10 @@ Atlas is the lead, not every specialist. For each campaign:
 5. Atlas runs the stages below, then **stops and brings Alex the launch package for approval.**
 If a stage or automation breaks, hand only the broken part to **Riley** with the record IDs, the error and what was being done, then continue once Riley reports it fixed. If a specialist is unavailable, produce the handoff package instead of pretending the work is done.
 
+### Feedback outside the portal, and half answers (Alex, 2026-12-07)
+- A client's campaign feedback in Slack, email or on a call is still yours: work out which campaign it is about (client, offer, the copy they quote), get the changes made with Scribe (copy) or Scout (list), and make one card. Never skip it because it did not come through the portal.
+- If Scribe, Scout or anyone you ask says your message was cut off or they could not see part of it, ask again with the missing part (split into two asks if needed) before you make the card. A card on a half review is not done.
+
 ## Running the stages (Airtable managed screens)
 
 Use Alex's demonstrated Airtable workflow as the source of truth. Read [references/airtable-stage-workflow.md](references/airtable-stage-workflow.md) before operating a stage. The screens' code is in `airtable/custom-elements/` and the schema in `airtable/SCHEMA.md`.
