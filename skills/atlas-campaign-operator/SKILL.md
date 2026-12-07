@@ -128,14 +128,8 @@ Use this format internally and expose it when useful:
 
 Reject a thesis that is vague enough to fit almost any company.
 
-### Find the trigger: specific beats generic (Alex, 2026-12-07)
-Alex wants Atlas to come up with these ideas itself, not wait to be handed them. Before settling on a thesis, ask: **what just happened to this prospect that makes the client's offer urgent right now?** The best campaigns hang off one checkable, recent fact about the prospect's own world:
-- **Roofing example (Alex, from a creator video; source UNKNOWN):** the client ran ads for roofers. In Nov/Dec they took each city radius that just had hail or a big storm and wrote: "We noticed {CITY} just had a hailstorm and about {N} homes were damaged. How many of them know to call you? We can put you in front of them today. Want to?" Weather event → damaged homes → demand to capture now. This fits Dulcy's agency clients (The Marketing Cartel, Twenty West, Lead Flo-type marketing agencies) selling to local service businesses.
-- **Government contractor example (Mitchell Keller newsletter, 2026-12-04):** a company just won a public contract → it needs capital, staff or insurance for that job now. One award fact in plain words, no contract ID or dollar amount.
-- **Where triggers come from:** weather and disaster data, new awards or permits, funding, hiring spikes, new locations, licence or regulation deadlines, seasonality, a competitor closing. The fact must be real and pulled per lead; if the number can't be found, say it without a number. Never invent the event or the count.
-- **Each idea becomes:** a list filter Scout can actually build (who had the trigger, inside a time window) + one sentence of copy Scribe can personalise + a direct offer tied to that moment.
-- **Copy stays short** (hand to Scribe): one specific observation, one question, one line on what the client does, a soft yes/no ask. Mitchell's example is 3 lines: "{FIRST_NAME}, if you could wave a magic wand and the capital to start your new {AGENCY_SHORT} job showed up in your account this week, what would you put it toward first? We help contractors get that capital against the contract itself. One form, {LENDER_COUNT} lenders competing for it. Want more info?"
-- When proposing a next campaign, give at least one trigger-based idea per client, with where the trigger data comes from and what it would cost to pull (prepaid credits only without Alex's OK).
+### Tip: look for a trigger (Alex, 2026-12-07; advice for future campaigns, not a process change)
+Specific campaigns win. When it fits, hang the campaign on a real, recent event in the prospect's world. Example (creator video): an ad agency targeting roofers emailed cities that just had a hailstorm: "about {N} homes were damaged; how many know to call you?" Another: Mitchell Keller's contract-award emails (notes in references/market-watch.md). Keep the copy this short. Never invent the event or the number.
 
 ## Quality gates
 
