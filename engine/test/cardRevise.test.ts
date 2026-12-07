@@ -166,7 +166,7 @@ test('a locked card refuses Approve and Reject (HQ, chat, Campaign Center path),
 });
 
 // ---------- the list card ----------
-test('Request changes on a "Start List Only" card: Atlas revises it ("make it 500 leads"), a new card replaces it, the old one closes and links to it; the chat card follows', { skip }, async () => {
+test('Request changes on a "Start List Only" card: Atlas revises it ("make it 500 leads") ON THE SAME card (Alex 2026-12-07): input, text and the "revised" mark; the chat card shows it', { skip }, async () => {
   const c = cfg();
   await upsertUser(db, 'Alex@dulcy.io', 'owner', 'correct horse battery staple', 'Alex');
   const thread = Number((await db.query(`INSERT INTO hq_chat_threads (user_id, agent, asked_by, title) VALUES (1,'Atlas','user','x') RETURNING id`)).rows[0].id);
@@ -188,29 +188,26 @@ test('Request changes on a "Start List Only" card: Atlas revises it ("make it 50
 
   const rev = (await db.query(`SELECT state, revised_to, finished_at FROM hq_card_revisions WHERE decision_rec=$1`, [old])).rows[0];
   assert.equal(rev.state, 'done'); assert.ok(rev.finished_at);
-  const neu = rev.revised_to as string;
-  assert.notEqual(neu, old);
-  const ni = JSON.parse(String(dec(neu)[DF.actionInput]));
+  assert.equal(rev.revised_to, old, 'the same card');
+  assert.equal(Object.keys(tables[DECISIONS]).length, 1, 'no second card');
+  const ni = JSON.parse(String(dec(old)[DF.actionInput]));
   assert.deepEqual([ni.leads, ni.companies, ni.name, ni.clientName, ni.threadId], [500, 1000, '[XLR8] US Plumbers - DiscoLike', 'Dulcy', thread], 'the notes applied, capped at the max');
-  assert.equal(dec(neu)[DF.action], START_LIST_ACTION); assert.equal(dec(neu)[DF.status], 'New'); assert.equal(dec(neu)[DF.agent], 'Atlas');
-  assert.match(String(dec(neu)[DF.checked]), /Goal: 500 verified leads ≈ 3,410 companies, capped at 1,000 companies[\s\S]*Revised with your notes: make it 500 leads/);
-  assert.match(String(dec(neu)[DF.details]), new RegExp(`Revises: ${old}`));
-  // The old card: closed like a plan card ("Changes requested: …"), linked to the new one.
-  assert.equal(dec(old)[DF.status], 'Rejected'); assert.equal(dec(old)[DF.decidedBy], 'Alex');
-  assert.equal(dec(old)[DF.result], `Changes requested by Alex: make it 500 leads (revised card: ${neu})`);
-  // Decisions shows the new card (marked revised), not the old one; the chat card follows old → new.
+  assert.equal(dec(old)[DF.action], START_LIST_ACTION); assert.equal(dec(old)[DF.status], 'New'); assert.equal(dec(old)[DF.agent], 'Atlas');
+  assert.match(String(dec(old)[DF.checked]), /Goal: 500 verified leads ≈ 3,410 companies, capped at 1,000 companies[\s\S]*Revised with your notes: make it 500 leads/);
+  assert.equal(dec(old)[DF.decidedBy], undefined, 'not rejected');
+  // Decisions shows the same card, marked revised with the notes and what changed; the chat card too.
   const cards = await withRevisions(db, await pendingDecisions(at()));
-  assert.deepEqual(cards.map((x) => x.id), [neu]);
+  assert.deepEqual(cards.map((x) => x.id), [old]);
   assert.deepEqual(cards[0].revisedFrom, { id: old, notes: 'make it 500 leads', changes: 'Changed: leads 100 → 500' }); // shown under the notes (Alex 2026-12-04)
+  assert.equal(cards[0].revision, undefined, 'unlocked');
   const view = await chatCardView(db, at(), old);
-  assert.equal((view.body as any).card.id, neu); assert.equal((view.body as any).revisedFrom, old); assert.equal((view.body as any).card.pending, true);
-  assert.equal((await db.query(`SELECT count(*)::int AS n FROM hq_card_links WHERE decision_rec=$1 AND thread_id=$2`, [neu, thread])).rows[0].n, 1, 'the chat is linked to the new card');
-  // The new card approves normally.
-  assert.equal((await decide(at(), neu, 'approve', 'Alex', { canSeeMoney: true, db })).status, 200);
+  assert.equal((view.body as any).card.id, old); assert.equal((view.body as any).revisedFrom, old); assert.equal((view.body as any).card.pending, true);
+  // The card approves normally, with the new input.
+  assert.equal((await decide(at(), old, 'approve', 'Alex', { canSeeMoney: true, db })).status, 200);
 });
 
 // ---------- every other card ----------
-test('generic reviser: the text is rewritten from the notes, Action and Action Input are kept byte for byte; a failing reviser unlocks after 3 tries', { skip }, async () => {
+test('generic reviser: the text is rewritten from the notes ON THE SAME card; a text-only note keeps the Action Input byte for byte; a failing reviser unlocks after 3 tries', { skip }, async () => {
   const c = cfg();
   const input = '{"lead":"Sam","steps":[1,2,3]}';
   tables[DECISIONS] = {
@@ -225,14 +222,15 @@ test('generic reviser: the text is rewritten from the notes, Action and Action I
   ]);
   const t1 = await revisionTick({ db, cfg: c, at: at(), ask });
   assert.deepEqual(t1, { done: 1, ended: 0, waiting: 1 });
-  assert.match(calls[0].user, /On approve: runs "Start No Show Sequence" with the same input as now \(cannot change\)/);
+  assert.match(calls[0].user, /On approve: runs "Start No Show Sequence" with this Action Input: \{"lead":"Sam","steps":\[1,2,3\]\}/);
+  assert.doesNotMatch(calls[0].system + calls[0].user, /cannot change|same input/);
   const neu = (await db.query(`SELECT revised_to FROM hq_card_revisions WHERE decision_rec='recD0000000000020'`)).rows[0].revised_to;
+  assert.equal(neu, 'recD0000000000020', 'the same card');
   const n = dec(neu);
   assert.equal(n[DF.action], 'Start No Show Sequence'); assert.equal(n[DF.actionInput], input, 'Action Input unchanged, byte for byte');
   assert.equal(n[DF.title], 'Cole: no-show follow-up for Sam (Thursday 2 pm)'); assert.equal(n[DF.fix], 'Send the no-show sequence; it offers Thursday 2 pm.');
   assert.equal(n[DF.agent], 'Cole'); assert.equal(n[DF.client], 'Dulcy'); assert.equal(n[DF.status], 'New');
-  assert.match(String(n[DF.details]), /^Rebook link in touch 1\.\nOn approve: runs "Start No Show Sequence" with the same input as the card you sent back\.\nRevises: recD0000000000020 \(your notes: Mention Thursday 2 pm as the new time\.\)$/);
-  assert.equal(dec('recD0000000000020')[DF.status], 'Rejected');
+  assert.equal(n[DF.details], 'Rebook link in touch 1.\nRevised with your notes: Mention Thursday 2 pm as the new time.');
 
   // The other card's reviser fails: retried (the claim waits 2 min), then failed after 3 tries and unlocked with the reason.
   const later = (min: number) => () => new Date(Date.now() + min * 60_000);

@@ -14,12 +14,15 @@
 //                         the plan (decision_rec / decision2_rec moves on). No timeout unlock: there is nothing to approve.
 //   settings              Atlas's AI reply settings: the new card is made at once (done immediately, linked).
 //   list                  "Start List Only": one small Claude call rewrites client / name / brief / leads from the notes
-//                         (same limits as start_list), then a new card exactly as start_list makes it.
+//                         (same limits as start_list), then the card is rebuilt exactly as start_list makes it, ON THE SAME
+//                         record (Alex 2026-12-07: update the card, never reject and ask again).
 //   contract              Cole's "Resend / Void / Change and Resend Contract" (Alex 2026-12-03): one small Claude call reads
 //                         the notes as a mode (resend / void / change) and term changes; the card is rebuilt exactly as
-//                         Cole's tool makes it (same checks, "Changed: old → new" lines), for the same contract.
-//   generic               every other card: one Claude call rewrites Title / Issue / Checked / Fix / Details from the
-//                         notes; Action and Action Input are copied UNCHANGED (approving does what the old card did).
+//                         Cole's tool makes it (same checks, "Changed: old → new" lines), for the same contract, same record.
+//   change / bounce / ladder / purchase / onboard   cardReplan.ts (Alex 2026-12-07): what approving RUNS is re-planned
+//                         from the notes and fresh data, checked like at creation, and written on the same card.
+//   generic               every other card: one Claude call rewrites the text AND the Action Input (cardReplan.ts
+//                         genericInputProblem checks it); the same card is updated.
 //   routine               an agent with its own routine and an action that must be redone (Riley's n8n patch): the task
 //                         + routine start as before; the card stays locked until that agent posts its next card for the
 //                         same issue ("Revises: rec…" in Details, or the same title), or edits this one in place.
@@ -39,13 +42,13 @@ import { planBrief } from './centerActions.js';
 import { DEFAULT_LEADS_PER_COMPANY, LIST_LEADS_DEFAULT, LIST_LEADS_MAX, leadsFromCompanies, leadsGoal } from './listSize.js';
 import { PHONES_KINDS, phonesKind, wantsBusiness, wantsMobile, type PhonesKind } from '../leadlist/phones.js';
 
-export type RevKind = 'plan' | 'copy' | 'email' | 'settings' | 'list' | 'contract' | 'generic' | 'routine' | 'inplace';
+export type RevKind = 'plan' | 'copy' | 'email' | 'settings' | 'list' | 'contract' | 'generic' | 'routine' | 'inplace' | 'change' | 'bounce' | 'ladder' | 'purchase' | 'onboard';
 /** The estimate before a kind has any history (Alex: "the bar need not be exact"). */
-export const DEFAULT_MS: Record<RevKind, number> = { plan: 2 * 60_000, copy: 3 * 60_000, email: 60_000, settings: 60_000, list: 60_000, contract: 60_000, generic: 60_000, routine: 10 * 60_000, inplace: 60_000 };
+export const DEFAULT_MS: Record<RevKind, number> = { plan: 2 * 60_000, copy: 3 * 60_000, email: 60_000, settings: 60_000, list: 60_000, contract: 60_000, generic: 60_000, routine: 10 * 60_000, inplace: 60_000, change: 60_000, bounce: 60_000, ladder: 60_000, purchase: 60_000, onboard: 60_000 };
 /** Kinds whose old card is closed at once (a new card comes from the plan's own pipeline). */
 export const CLOSED_KINDS: RevKind[] = ['plan', 'copy', 'email', 'settings'];
 /** Kinds the engine revises itself with one Claude call. */
-export const CLAUDE_KINDS: RevKind[] = ['list', 'contract', 'generic'];
+export const CLAUDE_KINDS: RevKind[] = ['list', 'contract', 'generic', 'change', 'bounce', 'ladder', 'purchase', 'onboard'];
 /** An open card unlocks when nothing came back in this time. */
 export const WAIT_MS = 30 * 60_000;
 /** A closed card's revision stops showing after this (the plan's own screens say what went wrong). */
@@ -164,7 +167,13 @@ export async function withRevisions<T extends DecisionCard>(db: Db, cards: T[]):
 
 // ---------- the Claude revisers ----------
 export type ReviseAsk = <S extends z.ZodType>(schema: S, system: string, user: string) => Promise<z.infer<S>>;
-export interface ReviseDeps { db: Db; cfg: Config; at: HqAirtable; ask?: ReviseAsk | null; now?: () => Date }
+export interface ReviseDeps {
+  db: Db; cfg: Config; at: HqAirtable; ask?: ReviseAsk | null; now?: () => Date;
+  /** A client's inboxes in one EmailBison workspace (default: the Email Accounts data the inbox limits edit reads). */
+  inboxes?: import('./cardReplan.js').InboxLoader;
+  /** Overrides for the Run Change step check (tests). */
+  checkDeps?: Partial<import('../agents/runChange.js').CheckDeps>;
+}
 /** The chat model, one short structured answer. null = no ANTHROPIC_API_KEY on the server. */
 export function defaultAsk(cfg: Config): ReviseAsk | null {
   if (!cfg.anthropicApiKey) return null;
@@ -192,11 +201,12 @@ changed: one short line, e.g. "+ mobile numbers", "+ business numbers", "leads 1
 
 export const CardOut = z.object({
   title: z.string(), issue: z.string(), checked: z.string(), fix: z.string(), details: z.string(),
+  input: z.string().describe('The FULL new Action Input as a JSON object (same keys) when the notes change what approving runs; "" when they change only the text'),
   changed: z.string().describe('One short line: what you changed'),
-  cant: z.string().describe('Empty when every requested change was made. Else one short line: what approving this card cannot do and why'),
+  cant: z.string().describe('Empty when every requested change was made. Else one short line: what could not be done and why'),
 });
-export const CARD_SYSTEM = `You revise a Decision card for Alex (Dulcy, a cold email growth agency). Alex sent the card back with notes. Rewrite the card's Title, Issue, Checked, Fix (what is proposed) and Details so the card does what his notes ask; keep everything else from the original card.
-Rules: short lines, one fact per line, numbers as digits. Never invent client results, prices, numbers, dates or promises; what you do not know is UNKNOWN. What approving the card RUNS cannot change: it runs the same action with the same input as before. If his notes ask for something approving cannot do, put it in cant (one line: what, and why) and say in Fix what to do instead; cant is empty when every change was made. changed: one short line, what you changed. Do not repeat changed or cant in Issue: the engine puts them on top.`;
+export const CARD_SYSTEM = `You revise a Decision card for Alex (Dulcy, a cold email growth agency). Alex sent the card back with notes. Update the card so it does what his notes ask: its Title, Issue, Checked, Fix (what is proposed) and Details, AND its Action Input (what approving runs) when the notes change that; keep everything else from the original card.
+Rules: short lines, one fact per line, numbers as digits. Never invent client results, prices, numbers, dates or promises; what you do not know is UNKNOWN. input: the full new Action Input JSON with the same keys; ids stay exactly as they are; a new number or email only when it is on the card or in his notes; "" when only the text changes. If his notes ask for something this card's action cannot do at all, put it in cant (one line: what, and why) and say in Fix what to do instead; cant is empty when every change was made. changed: one short line, what you changed. Do not repeat changed or cant in Issue: the engine puts them on top.`;
 
 /** The card's Action Input as stored (a JSON object), or {}. Pure. */
 export function inputOf(fields: Record<string, unknown>): Record<string, unknown> {
@@ -238,7 +248,8 @@ async function reviseList(d: ReviseDeps, row: RevisionRow, card: DecisionCard, f
   const threadId = Number(i.threadId) || null;
   const phones = out.phones === undefined ? oldPhones : phonesKind(out.phones);
   const changed = changedLine(String(out.changed ?? ''), { leads: [oldLeads, leads], phones: [oldPhones, phones], name: [String(i.name ?? ''), name], client: [String(i.clientName ?? card.client), client.name] });
-  const { rec } = await createListCard({ db: d.db, cfg: d.cfg, at: d.at, agent: card.agent || 'Atlas', client, name, brief, leads, phones, threadId,
+  const { inPlaceAt } = await import('./cardReplan.js');
+  const { rec } = await createListCard({ db: d.db, cfg: d.cfg, at: inPlaceAt(d.at, row.decision_rec), agent: card.agent || 'Atlas', client, name, brief, leads, phones, threadId,
     revises: { rec: row.decision_rec, notes: row.notes, changed, cant: String(out.cant ?? '') } });
   return rec;
 }
@@ -292,7 +303,8 @@ async function reviseContract(d: ReviseDeps, row: RevisionRow, card: DecisionCar
   const mode = out.mode === 'change' && !(out.changes ?? []).length ? oldMode : out.mode;
   const changes = mode === 'change' ? contractChangesFrom(out.changes ?? []) : undefined;
   const { nyDay } = await import('./sales.js');
-  const { rec } = await C.createContractCard({ db: d.db, at: d.at, agent: card.agent || 'Cole', mode, row: contract, changes, why: typeof i.why === 'string' ? i.why : undefined,
+  const { inPlaceAt } = await import('./cardReplan.js');
+  const { rec } = await C.createContractCard({ db: d.db, at: inPlaceAt(d.at, row.decision_rec), agent: card.agent || 'Cole', mode, row: contract, changes, why: typeof i.why === 'string' ? i.why : undefined,
     threadId: Number(i.threadId) || null, by: row.by_name || 'Alex', today: nyDay(Date.now()), revises: { rec: row.decision_rec, notes: row.notes, changed: String(out.changed ?? ''), cant: String(out.cant ?? '') } });
   return rec;
 }
@@ -320,28 +332,37 @@ export function changedLine(said: string, d: { leads: [number, number]; phones: 
 async function reviseGeneric(d: ReviseDeps, row: RevisionRow, card: DecisionCard, fields: Record<string, unknown>): Promise<string> {
   const ask = askOf(d);
   if (!ask) throw new Error('no ANTHROPIC_API_KEY on the server');
+  const R = await import('./cardReplan.js');
   const action = card.action && card.action !== 'None' ? card.action : '';
+  const rawInput = textOf(fields[DF.actionInput]);
+  const old = inputOf(fields);
   const user = [
     `Agent: ${card.agent || 'Ada'}${card.client ? ` · Client: ${card.client}` : ''}`,
-    `On approve: ${action ? `runs "${action}" with the same input as now (cannot change)` : `${card.agent || 'Ada'} does what Fix says (it goes on their list)`}`,
+    `On approve: ${action ? `runs "${action}" with this Action Input: ${rawInput || '{}'}` : `${card.agent || 'Ada'} does what Fix says (it goes on their list)${rawInput ? `; Action Input: ${rawInput}` : ''}`}`,
     '', 'The card as it stands:',
-    `Title: ${card.title}`, `Issue: ${clip(card.issue, 1_500)}`, `Checked: ${clip(card.checked, 1_500)}`, `Fix: ${clip(card.fix, 2_000)}`, `Details: ${clip(card.details, 2_000)}`,
+    `Title: ${card.title}`, `Issue: ${clip(R.baseIssue(card.issue), 1_500)}`, `Checked: ${clip(card.checked, 1_500)}`, `Fix: ${clip(card.fix, 2_000)}`, `Details: ${clip(card.details, 2_000)}`,
     '', 'Alex\'s notes:', row.notes,
   ].join('\n');
   const out = await ask(CardOut, CARD_SYSTEM, user);
-  const details = [clip(out.details, 4_000),
-    action ? `On approve: runs "${action}" with the same input as the card you sent back.` : '',
-    `Revises: ${row.decision_rec} (your notes: ${oneLine(row.notes, 300)})`].filter(Boolean).join('\n');
+  // The new input: checked (same keys and types, ids kept, new numbers / emails only from the card or the notes).
+  let input = rawInput, problem = '';
+  const raw = String(out.input ?? '').trim();
+  if (raw && rawInput) {
+    let neu: unknown = null;
+    try { neu = JSON.parse(raw); } catch { problem = 'the new input was not valid JSON'; }
+    if (!problem) problem = R.genericInputProblem(old, neu, [row.notes, card.title, card.issue, card.checked, card.fix, card.details, rawInput].join('\n')) ?? '';
+    if (!problem && JSON.stringify(neu) !== JSON.stringify(old)) input = JSON.stringify(neu);
+  }
   const { revisedLines } = await import('./chatPlan.js');
-  const top = revisedLines({ changed: String(out.changed ?? '').trim() || 'the card text, from your notes', cant: String(out.cant ?? '') });
+  const cant = [String(out.cant ?? '').trim(), problem ? `the new input was refused (${problem}); approving runs the input as before` : ''].filter(Boolean).join('; ');
+  const top = revisedLines({ changed: String(out.changed ?? '').trim() || 'the card text, from your notes', cant });
   const f: Record<string, unknown> = {
-    [DF.title]: oneLine(out.title, 200) || card.title, [DF.agent]: textOf(fields[DF.agent]) || card.agent, [DF.status]: 'New',
-    [DF.issue]: [...top, clip(out.issue, 4_000) || card.issue].join('\n'), [DF.checked]: clip(out.checked, 4_000), [DF.fix]: clip(out.fix, 6_000) || card.fix, [DF.details]: details,
+    [DF.title]: oneLine(out.title, 200) || card.title,
+    [DF.issue]: [...top, clip(R.baseIssue(out.issue), 4_000) || R.baseIssue(card.issue)].join('\n'), [DF.checked]: clip(out.checked, 4_000), [DF.fix]: clip(out.fix, 6_000) || card.fix,
+    [DF.details]: R.revisedDetails(clip(out.details, 4_000), row.notes),
   };
-  if (textOf(fields[DF.client])) f[DF.client] = textOf(fields[DF.client]);
-  if (textOf(fields[DF.action])) f[DF.action] = textOf(fields[DF.action]);
-  if (textOf(fields[DF.actionInput])) f[DF.actionInput] = textOf(fields[DF.actionInput]); // unchanged, byte for byte
-  return d.at.create(DECISIONS, f);
+  if (input !== rawInput) f[DF.actionInput] = input;
+  return R.writeInPlace(d, row.decision_rec, f);
 }
 
 // ---------- finishing ----------
@@ -402,7 +423,7 @@ async function endRevision(db: Db, id: number, state: 'timeout' | 'failed', erro
   await publishSoon();
 }
 
-/** One Claude revision (list / generic): claim it, make the new card, finish. Retried by the tick up to MAX_ATTEMPTS. */
+/** One Claude revision (list / contract / change / … / generic): claim it, revise the card (in place), finish. Retried by the tick up to MAX_ATTEMPTS. */
 export async function runRevision(d: ReviseDeps, id: number): Promise<'done' | 'busy' | 'retry' | 'failed'> {
   const now = d.now?.() ?? new Date();
   const row = (await d.db.query(`UPDATE hq_card_revisions SET claimed_at=$2, attempts=attempts+1 WHERE id=$1 AND state='working' AND kind = ANY($3)
@@ -414,7 +435,12 @@ export async function runRevision(d: ReviseDeps, id: number): Promise<'done' | '
     if (!r) { await endRevision(d.db, row.id, 'failed', 'the card is gone', now); return 'failed'; }
     const card = toCard(r);
     if (!PENDING.includes(card.status)) { await endRevision(d.db, row.id, 'failed', `the card was ${card.status || 'decided'} meanwhile`, now); return 'failed'; }
-    const to = row.kind === 'list' ? await reviseList(d, row, card, r.fields) : row.kind === 'contract' ? await reviseContract(d, row, card, r.fields) : await reviseGeneric(d, row, card, r.fields);
+    const R = await import('./cardReplan.js');
+    const to = row.kind === 'list' ? await reviseList(d, row, card, r.fields) : row.kind === 'contract' ? await reviseContract(d, row, card, r.fields)
+      : row.kind === 'change' ? await R.reviseRunChange(d, row, card, r.fields) : row.kind === 'bounce' ? await R.reviseBounce(d, row, card, r.fields)
+      : row.kind === 'ladder' ? await R.reviseLadder(d, row, card, r.fields) : row.kind === 'purchase' ? await R.revisePurchase(d, row, card)
+      : row.kind === 'onboard' ? await R.reviseOnboard(d, row, card, r.fields) : await reviseGeneric(d, row, card, r.fields);
+    if (to === null) return 'retry'; // handed over (onboarding: the re-quote updates the card; the in-place watch finishes it)
     await finishRevision(d, row, to);
     return 'done';
   } catch (e) {

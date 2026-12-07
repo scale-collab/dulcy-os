@@ -149,7 +149,8 @@ export async function chatCardView(db: Db, at: Pick<HqAirtable, 'get'>, rec: str
       agreed: agreed.get(shown) ?? null,
       chats: links.rows.map((x) => ({ threadId: Number(x.thread_id), agent: String(x.agent) })),
       revision: showRev ? viewOf(rv!, await estimateMs(db, rv!.kind)) : null,
-      revisedFrom: shown !== rec ? rec : null,
+      // Revised in place (2026-12-07): the same card, marked revised.
+      revisedFrom: shown !== rec ? rec : rv?.state === 'done' && rv.revised_to === rec ? rec : null,
     },
   };
 }

@@ -25,6 +25,10 @@
 // Every card works the same since 2026-12-02 (Alex: "they should all just work the same"): the card is LOCKED from the
 // moment the notes are sent (no Approve / Reject, server-side too: cardLock.ts) and shows "<agent> is making the
 // changes…" with a time left; the revised card then replaces it (old → new link, hq_card_revisions; cardRevise.ts).
+// Since 2026-12-07 (Alex: "why can't it just update the card … make sure the card change is universal") every card
+// action has a revise path that re-plans what approving RUNS (cardReplan.ts ACTION_REVISE); the engine revisers update
+// the SAME card (text and Action Input); only the plan / copy / email / settings pipelines and the routines that must
+// re-read live systems (Riley's n8n, Ledger's Xero billing) come back as a new card.
 // Nothing is sent, launched or spent by pressing it, beyond the re-plan / rewrite AI calls.
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
@@ -38,13 +42,11 @@ import { SETUP_ACTION, replierChanges } from '../agents/replierSetup.js';
 import { fireConfigured } from '../agents/fire.js';
 import { lockedText } from './cardLock.js';
 import { DEFAULT_MS, defaultAsk, estimateMs, startRevision, viewOf, workingRevision, type RevKind, type RevisionView } from './cardRevise.js';
-import { CONTRACT_CARD_ACTION_NAMES } from './contractGuard.js';
+import { ACTION_REVISE as ACTION_WAYS, reviseWayFor } from './cardReplan.js';
 
 export const FEEDBACK_MIN = 3;
 export const FEEDBACK_MAX = 4_000;
 const PENDING = ['New', 'Waiting'];
-/** The list-only card's action (hq/chatPlan.ts START_LIST_ACTION; literal to avoid an import loop). */
-const START_LIST_ACTION = 'Start List Only';
 const isRec = (x: unknown): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x);
 
 export type Routed = 'plan' | 'copy' | 'task' | 'settings' | 'email' | 'revise';
@@ -112,12 +114,12 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
   };
 
   // Atlas's plan (approval 1) or Scribe's copy (approval 2): the plan's own way back.
-  const plan = (await d.db.query(`SELECT id, state, decision_rec, decision2_rec FROM campaign_plans WHERE (decision_rec=$1 AND state='approval1') OR (decision2_rec=$1 AND state='approval2') ORDER BY id DESC LIMIT 1`, [id])).rows[0];
+  const plan = (await d.db.query(`SELECT id, state, decision_rec, decision2_rec FROM campaign_plans WHERE (decision_rec=$1 AND state IN ('approval1','approval_contacts')) OR (decision2_rec=$1 AND state='approval2') ORDER BY id DESC LIMIT 1`, [id])).rows[0];
   if (plan) {
     if (!d.owner) return { status: 403, error: 'only the owner changes campaign plans and copy' };
-    if (plan.state === 'approval1') {
+    if (plan.state === 'approval1' || plan.state === 'approval_contacts') {
       // The plan first (so the pipeline never reads the closed card as a ❌), then the card.
-      const u = await d.db.query(`UPDATE campaign_plans SET state='planning', plan_round=plan_round+1, plan_feedback=right(concat_ws(E'\n\n', NULLIF(plan_feedback, ''), 'Round ' || (plan_round + 1) || ': ' || $2), 8000), plan_error=NULL, updated_at=now() WHERE id=$1 AND state='approval1' AND decision_rec=$3 RETURNING plan_round`, [plan.id, text, id]);
+      const u = await d.db.query(`UPDATE campaign_plans SET state='planning', plan_round=plan_round+1, plan_feedback=right(concat_ws(E'\n\n', NULLIF(plan_feedback, ''), 'Round ' || (plan_round + 1) || ': ' || $2), 8000), plan_error=NULL, updated_at=now() WHERE id=$1 AND state IN ('approval1','approval_contacts') AND decision_rec=$3 RETURNING plan_round`, [plan.id, text, id]);
       if (!u.rowCount) return { status: 409, error: 'The plan moved on meanwhile: reload.' };
       const note = `Atlas re-plans with your changes (round ${u.rows[0].plan_round}); the revised plan and a new first-100 sample come back as a new card.`;
       await d.at.update(DECISIONS, id, { [DF.status]: 'Rejected', [DF.decidedBy]: by, [DF.decidedAt]: now.toISOString(), [DF.result]: result(text) });
@@ -193,35 +195,26 @@ export async function requestChanges(d: { at: HqAirtable; db: Db; cfg: Config; u
     }
   }
 
-  // "Start List Only" (Alex 2026-12-02): Atlas revises the card with one small Claude call; a new card replaces it.
+  // Every other card (Alex 2026-12-07: universal): the registry says how its input is re-planned (cardReplan.ts).
   const agent = card.agent || 'Ada';
   const ask = defaultAsk(d.cfg);
-  if (card.action === START_LIST_ACTION) {
-    if (!d.owner) return { status: 403, error: 'only Alex changes a list asked for in chat' };
-    if (ask) {
-      const note = `${agent} revises the list card with your notes; the revised card replaces this one. Nothing starts until you approve it.`;
-      const s = await save(d.db, id, agent, text, by, 'revise', note);
-      return { status: 200, routed: 'revise', note, closed: false, ...(await lock('list', agent)), feedback: s.feedback };
-    }
-  }
-  // Cole's contract cards (Alex 2026-12-03): Cole rebuilds the card from the notes (one small Claude call, the same checks
-  // as his chat tool); the revised card replaces this one. Nothing is written to the contract until Alex approves it.
-  if (CONTRACT_CARD_ACTION_NAMES.includes(card.action)) {
-    if (!d.owner) return { status: 403, error: 'only Alex changes a contract card' };
-    if (ask) {
-      const note = `${agent} revises the contract card with your notes; the revised card replaces this one. Nothing is written to the contract until you approve it.`;
-      const s = await save(d.db, id, agent, text, by, 'revise', note);
-      return { status: 200, routed: 'revise', note, closed: false, ...(await lock('contract', agent)), feedback: s.feedback };
-    }
-  }
-  // An agent whose routine must redo the work (its card runs an action, e.g. Riley's n8n patch): the task and the routine
-  // as before; the card stays locked until that agent posts the revised card. Any other card: the text is revised here.
-  const runs = !!card.action && card.action !== 'None';
-  const routine = (runs && card.action !== START_LIST_ACTION && !CONTRACT_CARD_ACTION_NAMES.includes(card.action) && fireConfigured(d.cfg, agent)) || !ask;
-  if (!routine) {
-    const note = `${agent} revises the card with your notes; the revised card replaces this one.${runs ? ` Approving it still runs "${card.action}" as before.` : ''}`;
+  const way = reviseWayFor(card.action);
+  if (way === 'list' && !d.owner) return { status: 403, error: 'only Alex changes a list asked for in chat' };
+  if (way === 'contract' && !d.owner) return { status: 403, error: 'only Alex changes a contract card' };
+  if (way === 'reply') return { status: 400, error: 'For a reply, change the text under "Your reply" and send it, or skip it.' };
+  const ENGINE: Partial<Record<typeof way, { kind: RevKind; what: string }>> = {
+    list: { kind: 'list', what: 'the list card (who, how many, phones)' }, contract: { kind: 'contract', what: 'the contract card (mode and terms)' },
+    change: { kind: 'change', what: 'the card and the steps approving runs' }, bounce: { kind: 'bounce', what: 'the card and which inboxes are removed before the resume' },
+    ladder: { kind: 'ladder', what: 'the list size approving asks for' }, purchase: { kind: 'purchase', what: 'how many domains approving buys' },
+    onboard: { kind: 'onboard', what: 'the package approving buys' }, generic: { kind: 'generic', what: 'the card and what approving runs' },
+  };
+  const e = ENGINE[way];
+  // A generic card whose agent has its own routine (a card added outside the registry): the routine redoes it, as before.
+  const routineFirst = way === 'routine' || (way === 'generic' && !(card.action in ACTION_WAYS) && !!card.action && card.action !== 'None' && fireConfigured(d.cfg, agent));
+  if (e && ask && !routineFirst) {
+    const note = `${agent} updates ${e.what} from your notes, on this same card. Nothing runs until you approve it.`;
     const s = await save(d.db, id, agent, text, by, 'revise', note);
-    return { status: 200, routed: 'revise', note, closed: false, ...(await lock('generic', agent)), feedback: s.feedback };
+    return { status: 200, routed: 'revise', note, closed: false, ...(await lock(e.kind, agent)), feedback: s.feedback };
   }
   // The owning agent's HQ task list (and its routine starts now, when it has one).
   const prev = Number((await d.db.query(`SELECT count(*)::int AS n FROM hq_decision_feedback WHERE decision_rec=$1`, [id])).rows[0].n);
