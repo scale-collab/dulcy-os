@@ -167,6 +167,21 @@ test('follow-ups: sent after our own email; prospect wrote again or a person alr
   await repliesTick(db, conf, at(), slack); await settle(conf);
   assert.equal((bison as any).repliesSent.length, 1);
   assert.match(String(tables[EMAILS].recCCCCCCCCCCCCCC[RA.lastError]), /already followed up/);
+  // 3b) The row's message is OUR last email (Josh 2026-12-07): sent to the prospect, not "our own inbox".
+  await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
+  tables[EMAILS] = { recEEEEEEEEEEEEEE: fu() };
+  (bison as any).threads = { 555: thread({ from_email_address: 'inbox77@dulcy-mail.com', folder: 'Sent', type: 'Outgoing Email', primary_to_email_address: 'jane@acme.com', to: [{ name: 'Jane', address: 'jane@acme.com' }] }) };
+  await repliesTick(db, conf, at(), slack); await settle(conf);
+  assert.equal((bison as any).repliesSent.length, 2, 'sent');
+  assert.match(JSON.stringify((bison as any).repliesSent.at(-1)), /jane@acme\.com/);
+  assert.ok(!tables[EMAILS].recEEEEEEEEEEEEEE[RA.lastError], 'no error');
+  // 3c) The prospect wrote after the row's message but we answered after that: a follow-up is fine.
+  await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
+  tables[EMAILS] = { recFFFFFFFFFFFFFF: fu() };
+  (bison as any).threads = { 555: { ...thread(), newer_messages: [{ id: 601, from_email_address: 'jane@acme.com', date_received: '2026-11-23T10:00:00.000Z' }, { ...ours, folder: 'Sent' }] } };
+  await repliesTick(db, conf, at(), slack); await settle(conf);
+  assert.equal((bison as any).repliesSent.length, 3, 'sent: we wrote last');
+  (bison as any).repliesSent.splice(1, 2); // keep the later counts below as they were
   // 4) The close-the-loop note (follow-up 4 of 4) → thread complete.
   await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
   tables[EMAILS] = { recDDDDDDDDDDDDDD: fu({ [RA.policy]: JSON.stringify({ agent: 'sean', kind: 'followup', followupType: 'No Response', seanFollowupsSent: 3 }) }) };

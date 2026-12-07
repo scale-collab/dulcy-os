@@ -126,15 +126,22 @@ export const replySendStage: Stage = async (ctx) => {
   const thread = await bison.conversationThread(replyId);
   const cur = thread.current_reply;
   if (!cur || Number(cur.id) !== replyId) throw await fail('EmailBison thread does not match this row');
-  const to = String(cur.from_email_address ?? '').trim().toLowerCase();
-  // A reply answers the prospect's latest message: nothing may follow it. A follow-up comes after
-  // our own emails, so only a newer message from the prospect stops it.
-  const fromProspect = (m: any) => String(m?.from_email_address ?? '').trim().toLowerCase() === to;
-  if (isFollowup ? thread.newer_messages.some(fromProspect) : thread.newer_messages.length) throw await fail(isFollowup ? 'the prospect wrote again; this needs a reply, not a follow-up' : 'there are newer messages in the thread; refresh and redraft');
-  if (isFollowup && Number.isFinite(drafted) && thread.newer_messages.some((m: any) => !fromProspect(m) && Date.parse(String(m?.date_received ?? '')) > drafted)) throw await fail('someone already followed up in this thread after the draft');
   const senderEmailId = Number(cur.sender_email_id ?? val(f[RA.emailStatsId]) ?? 0);
-  if (!emails(to).length || !(senderEmailId > 0)) throw await fail('the thread has no prospect address or sending inbox');
+  if (!(senderEmailId > 0)) throw await fail('the thread has no sending inbox');
   const sender = await bison.senderEmail(senderEmailId);
+  const addr = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  // The row's message can be OUR last email (a follow-up row synced after we wrote): then the prospect
+  // is who it was sent to, not who sent it (Josh 2026-12-07: follow-ups failed "To is our own inbox").
+  const ours = (m: any) => m?.folder === 'Sent' || /^outgoing/i.test(String(m?.type ?? '')) || (!!sender.email && addr(m?.from_email_address) === sender.email);
+  const to = ours(cur) ? addr(cur.primary_to_email_address ?? cur.to?.[0]?.address) : addr(cur.from_email_address);
+  // A reply answers the prospect's latest message: nothing may follow it. A follow-up comes after
+  // our own emails, so only the prospect writing last stops it.
+  const fromProspect = (m: any) => !ours(m) && addr(m?.from_email_address) === to;
+  // Follow-up: blocked only when the prospect wrote LAST (a newer message we already answered is fine).
+  const last = [cur, ...thread.newer_messages].at(-1);
+  if (isFollowup ? fromProspect(last) && last !== cur : thread.newer_messages.length) throw await fail(isFollowup ? 'the prospect wrote again; this needs a reply, not a follow-up' : 'there are newer messages in the thread; refresh and redraft');
+  if (isFollowup && Number.isFinite(drafted) && thread.newer_messages.some((m: any) => !fromProspect(m) && Date.parse(String(m?.date_received ?? '')) > drafted)) throw await fail('someone already followed up in this thread after the draft');
+  if (!emails(to).length) throw await fail('the thread has no prospect address');
   if (sender.email && sender.email === to) throw await fail('the To address is our own inbox');
 
   const wsRec = wsRecordOf(f);
@@ -154,7 +161,7 @@ export const replySendStage: Stage = async (ctx) => {
   await at.update(EMAILS, recId, { [RA.state]: 'Sending', [RA.updatedAt]: new Date().toISOString() });
   const sent = await ctx.paid({
     callKey: `reply:${replyId}`, provider: 'emailbison', units: 0, scope: 'record',
-    run: () => bison.replyTo(replyId, { html: toHtml(body), senderEmailId, to: { name: val(f[EF.leadName]) || String(cur.from_name ?? ''), email: to }, cc, bcc }),
+    run: () => bison.replyTo(replyId, { html: toHtml(body), senderEmailId, to: { name: val(f[EF.leadName]) || String((ours(cur) ? cur.to?.[0]?.name : cur.from_name) ?? ''), email: to }, cc, bcc }),
     dryRunResult: () => ({ id: 0, folder: 'dry_run' }),
   });
   if (!(sent.id > 0)) throw new NeedsReviewError('EmailBison accepted the reply but returned no message ID; check the thread in EmailBison before anything else');
