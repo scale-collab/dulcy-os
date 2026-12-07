@@ -40,7 +40,7 @@ export function RevisionLock({ r, compact }: { r: CardRevision; compact?: boolea
       </div>
       <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs text-muted">
         <span className="tabular">{t.text}</span>
-        <span>Locked: the revised card replaces this one.</span>
+        <span>Locked until the changes are on the card.</span>
       </div>
       {r.notes && !compact && <div className="mt-2 line-clamp-3 whitespace-pre-wrap break-words text-xs text-fg-2"><span className="font-semibold">Your notes: </span>{r.notes}</div>}
     </div>

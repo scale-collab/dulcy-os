@@ -57,7 +57,7 @@ export function stepLine(s: ReadyStep, i: number): string {
   return `${i + 1}. Engine: run ${s.job}${s.record_id ? ` on ${s.record_id}` : ''}${Object.keys(s.input).length ? ` with ${short(s.input)}` : ''}`;
 }
 
-interface CheckDeps { at: LookupAirtable; knowledgeDir: string; workspace: (want: string) => Promise<{ teamId: number; client: string }>; jobKinds: string[] }
+export interface CheckDeps { at: LookupAirtable; knowledgeDir: string; workspace: (want: string) => Promise<{ teamId: number; client: string }>; jobKinds: string[] }
 
 /** Check every step and resolve names to IDs. Throws a plain message (shown to the agent) when one may not run. */
 export async function checkSteps(steps: unknown, d: CheckDeps): Promise<ReadyStep[]> {
