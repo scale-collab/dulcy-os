@@ -100,7 +100,7 @@ export const Script = z.object({
   thumbnail: z.string().describe('Thumbnail idea: image + 2-4 words of text'),
   gamma_outline: z.string().describe('Slide-by-slide outline for a Gamma doc to show on screen (5-8 slides)'),
   description: z.string().describe('YouTube description, first 2 lines strongest'),
-  facts_to_check: z.array(z.string()).describe('Any number, result or claim in the script Alex must confirm before recording'),
+  facts_to_check: z.array(z.string()).max(3).describe('At most 3, often none: only a real Dulcy number, result, story or client detail Alex must confirm. Never standard best practice or anything in the Dulcy facts given (Alex 2026-12-07: "no need to ask me that question")'),
 });
 
 const VOICE = `You are Sienna, content lead for Alex Woung (founder of Dulcy, a B2B growth agency: AI omnichannel outreach, cold email first).
@@ -137,6 +137,25 @@ export function ideaReasonText(why: string, examples: string[], evidence: { url:
   return [why.trim(), examples.length ? `Real Dulcy examples:\n${examples.map((e) => `- ${e.replace(/\s+/g, ' ').trim()}`).join('\n')}` : '',
     `Evidence:\n${evidence.map((e) => `- ${e.url}: ${e.signal.replace(/\s+/g, ' ').trim()}`).join('\n')}`].filter(Boolean).join('\n\n');
 }
+
+/** How a script sounds (Alex 2026-12-07): his voice mixed with how the top creators in his space talk on camera.
+ *  A guide he talks from, not a word-for-word read; it must be good enough to be worth his time. */
+export const SCRIPT_STYLE = `How the script sounds (Alex 2026-12-07: "I don't want it to not sound like me", and it must match how the other creators in the space sound):
+- Alex first: use "How Alex actually talks" and his voice profile. His words, his rhythm, first person, real stories from running Dulcy.
+- Mixed with the top creators in his space on camera: Nick Abraham's dead-simple delivery (one idea per line, plain words), and the casual, direct style of Eric Nowoslawski, Matt Lucero and Daniel Fazio ("here's exactly what I do", "let me show you", show the screen, real numbers, quick payoff).
+- Spoken, not written: contractions, "you", "so", "here's the thing". No essay phrasing, no corporate words.
+- The first 10 seconds deliver the title's promise. Show something real early (screen, system, example). Deliver exactly what the title promised. Short recap, one call to action.
+- A guide Alex talks from, not a word-for-word read: each section opens with the one line he must hit, then the points in his words.
+- It has to be worth recording: if a section is generic advice any creator could say, replace it with how Dulcy actually does it (the Dulcy facts below).`;
+
+/** What Dulcy really does (rules/RULES.md, engine/PLAN.md launch checks). Scripts use these instead of generic advice and never ask Alex to confirm them. */
+export const DULCY_FACTS = `Dulcy facts (true; use them, never ask Alex to confirm them):
+- Cold email never goes from the main domain: separate sending domains, SPF, DKIM and DMARC set up and passing.
+- A campaign launches only when every launch check passes; if one fails, nothing sends and the system shows which check failed.
+- Launch checks: the client approved the copy; every claim in the copy is in the client's approved proof (no invented results); the lead list is verified and QA'd (a catch-all counts only when it comes back verified); the lead count matches with every variable filled; the spam check passes; senders, schedule, time zone, daily limits and days between emails (default 2) are set; the client is active and within its spend caps.
+- Bounce over 2.5% = watch; over 4% = the campaign pauses and is investigated.
+- An inbox manager owns the replies and moves every one toward a booked meeting. The goal is booked meetings, not replies.
+- Channels: cold email works now; LinkedIn, direct mail and the AI caller are being fixed or rethought. Never claim a client count or results not given.`;
 
 /** Sienna's instructions with Alex's voice profile (Talk like Alex, 2026-11-30): scripts and posts in his speech pattern. */
 export const siennaSystem = (dir: string) => `${VOICE}\n\n${alexVoice(dir)}`;
@@ -472,7 +491,7 @@ export const siennaPrepStage: Stage = async (ctx) => {
     const s = await ctx.paid({
       // One press = one fresh script (the job id is in the key); a retry of the same job reuses its answer.
       callKey: one ? `sienna-script:${r.id}:${ctx.job.id}` : `sienna-script:${r.id}`, provider: 'anthropic', units: 1, scope: 'record',
-      run: () => claude.structured(Script, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir), samples ? `# How Alex actually talks (recent videos)\n${samples}` : '',
+      run: () => claude.structured(Script, [siennaSystem(cfg.knowledgeDir), knowledge(cfg.knowledgeDir), SCRIPT_STYLE, DULCY_FACTS, samples ? `# How Alex actually talks (recent videos)\n${samples}` : '',
         dulcy.examples ? `# Real Dulcy prospect replies, last 60 days (anonymized; the only source of real examples; show them on screen as [SCREEN] cues)\n${dulcy.examples}` : ''],
         v(f[CF.channel]) === 'Alex Woung Raw'
           ? 'Format: Raw channel video: unpolished talking head, one point, about 3-6 minutes. Write short talking points in Alex\'s words (not a word-for-word script), one strong opening line, no B-roll cues.'
