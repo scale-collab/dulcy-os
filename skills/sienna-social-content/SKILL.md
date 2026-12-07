@@ -50,6 +50,7 @@ Keep founder voice and company voice separate (see [organic-content.md](referenc
 2. Plan from the pillars in [organic-content-content-strategy.md](references/organic-content-content-strategy.md): Credibility, Value and Education.
 3. Write the piece to each platform's rules in [organic-content-platform-playbook.md](references/organic-content-platform-playbook.md).
 4. Repurpose one recording into many outputs: long-form → Shorts/Reels → posts → newsletter → blog.
+   Every edit follows its **style pack** ([style-packs/](references/style-packs/README.md): Main, Raw, Clips): its reference video, its checklist, and Alex's notes from past reviews. Same type of style every time, never the same edit (Alex 2026-12-07).
 5. Review performance and feed what worked into the next plan.
 **Never invent results, client proof or numbers in content.** Client wins need that client's approval.
 

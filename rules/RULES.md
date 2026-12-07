@@ -811,3 +811,11 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### Main videos: AI pop-ups and graphics required, no captions (Alex, 2026-12-07)
 - **Rule:** Every Main edit uses AI Producer's AI edit for pop-ups and graphics (light and useful). A cuts-only Main edit is not finished. Main has **no captions**; captions are for Raw only. Sienna reports the pop-up and graphic count before marking a Main edit done.
 - **Why:** The first Main test came back with 78 cuts and nothing visual, so Alex saw no edits. Alex: "yes it is supposed to" (pop-ups) and "main videos should not have it" (captions).
+
+### Style packs for Main, Raw and Clips edits (Alex, 2026-12-07)
+- **Rule:** Every full edit and every clip follows its style pack in `skills/sienna-social-content/references/style-packs/`: the reference video goes to AI Producer's reference-style skill, the final export is checked against the pack's checklist (score posted on the HQ task), and Alex's review notes are added to the pack after each review. **Main reference:** [OQEaW7qqcy0](https://youtu.be/OQEaW7qqcy0) ("nicely edited by an editor") plus the best performers by views. **Raw:** very simple, modeled on Nik Setting's raw videos (@mrniksetting). Same type of style every time, never the same edit. The monthly creator study (Mitchell Keller, Nick Abraham, Nik Setting) only proposes pack changes; each one needs Alex's OK.
+- **Why:** Alex: "it's very important that we still make sure that we are adhering to the main channel style and as well as the raw channel style ... Same thing for the clips"; "use the best performers as references ideally".
+
+### n8n Content Center workflows go off once the engine path is tested (Alex, 2026-12-07)
+- **Rule:** Once CONTENT_ENGINE is on and a real run of each piece works in the engine, the matching n8n workflows can be turned off (Prepare Newsletter Preview, Generate Instagram Story Sequence, Publish Framer Blog Draft after FRAMER_RELAY_AUTH is set, Frame.io Sync, OpusClip Submit and Refresh, Generate / Revise Thumbnail, Prepare YouTube Details, Generate Distribution Pack, Current Clip Review and Preview). Not before each one is tested.
+- **Why:** Alex: "okay you can turn them off when this is on and tested."
