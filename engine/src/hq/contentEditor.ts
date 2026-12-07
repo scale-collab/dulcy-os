@@ -4,7 +4,7 @@
 // thumbnail, title, description").
 //
 //   startEditor   "Edit full video" (or "Ask Sienna to edit it now"): a task on Sienna's list, key edit:<rec>, and
-//                 her editor routine starts (agents/sienna-editor.md step 0). She posts her steps and an estimate
+//                 her editor routine starts (she edits in AI Producer, 2026-12-07) (agents/sienna-editor.md step 0). She posts her steps and an estimate
 //                 through the task link, presses Sync Frame.io herself and marks the task done.
 //   editorView    that task with its bar and estimate, for the video page.
 //   afterEdit     when she marks it done and the finished video is in Frame.io: Generate thumbnail and the YouTube
@@ -16,11 +16,11 @@ import { fireAgentSoon, type FireCfg } from '../agents/fire.js';
 
 export const editorKey = (videoId: string) => `edit:${videoId}`;
 export const EDITOR_DETAIL = [
-  'Alex pressed "Edit full video" in HQ: the recording is in OpusClip for the long-form edit (agents/sienna-editor.md step 0).',
-  'Edit it to the editing brief, export it, check it, upload it to the record\'s Frame.io Final folder, then press Sync Frame.io (Content Automation Action) and wait until the record shows the Final asset.',
-  'HQ shows Alex a progress bar from your task link: post your steps as you go (for example 1 Cut, 2 Captions and graphics, 3 Export, 4 Check, 5 Upload to Final and sync) and your estimate ("eta_minutes").',
+  'Alex pressed "Edit full video" in HQ: edit the full recording in AI Producer by OpusClip (agents/sienna-editor.md step 0; Alex 2026-12-07: AI Producer, not the OpusClip API).',
+  'Start an AI Producer project from the recording\'s Frame.io download link, edit it to the editing brief for its channel (Alex\'s style wins over AI Producer\'s default style), export it, upload the export to the record\'s Frame.io Final folder, then press Sync Frame.io (Content Automation Action) and wait until the record shows the Final asset.',
+  'HQ shows Alex a progress bar from your task link: post your steps as you go (for example 1 Project ready, 2 Rough cut, 3 Captions and graphics, 4 Export, 5 Upload to Final and sync) and your estimate ("eta_minutes").',
   'Mark the task done only once the finished video is in Frame.io: HQ then starts the thumbnail and the YouTube title and description by itself.',
-  'If the record has no Opus Project ID yet, the engine (or n8n) is still making the project: wait 2-3 minutes and read the record again. Never post, publish or upload to YouTube.',
+  'One AI Producer project per video, never a loop. Never post, publish or upload to YouTube.',
 ].join('\n');
 
 /** Put the full edit on Sienna's list and start her editor. A task already being worked keeps its status. */

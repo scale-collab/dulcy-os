@@ -574,15 +574,15 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
     [...(raw ? [{ kind: 'link' as const, label: 'Upload to the Raw folder', url: raw }] : []), run('syncFrame', 'Sync Frame.io'),
       ...(v.editingRoute ? [] : [run('routeOpus', 'Use OpusClip'), run('routeDavinci', 'Use DaVinci Resolve')])], 'Recording found.');
 
-  // 6. Edit (OpusClip "Edit full video" → Content Automation Action "Submit to OpusClip"; or DaVinci Resolve by hand).
+  // 6. Edit ("Edit full video" → Sienna edits it in AI Producer (2026-12-07); or DaVinci Resolve by hand).
   const davinci = /manual editor|davinci resolve/i.test(v.editingRoute);
   const inOpus = v.editingRoute === 'OpusClip' && recordingSynced && longFormSubmitted;
   const finalLink = final && (davinci || longFormSubmitted) ? [{ kind: 'link' as const, label: 'Open the Final folder', url: final }] : [];
-  const editText = !v.editingRoute ? 'Choose how it is edited: OpusClip (automatic path) or DaVinci Resolve (you edit the full video yourself).'
+  const editText = !v.editingRoute ? 'Choose how it is edited: OpusClip (Sienna edits it in AI Producer) or DaVinci Resolve (you edit the full video yourself).'
     : davinci ? 'Edit it in DaVinci Resolve (by hand), upload the finished video to the Final folder in Frame.io, then press "Sync Frame.io".'
-      : !recordingSynced ? 'Press "Sync Frame.io" so OpusClip can find the recording.'
-        : !longFormSubmitted ? 'Press "Edit full video": it sends the recording to OpusClip for the full edit, no shorts yet (uses OpusClip credits).'
-          : 'In OpusClip now. Sienna\'s editor finishes the edit, exports it and uploads it to the Final folder; then "Sync Frame.io" picks it up. If she has not started, press "Ask Sienna to edit it now".';
+      : !recordingSynced ? 'Press "Sync Frame.io" so Sienna can find the recording.'
+        : !longFormSubmitted ? 'Press "Edit full video": Sienna edits the full recording in AI Producer, no shorts yet.'
+          : 'In AI Producer now. Sienna edits it, exports it and uploads it to the Final folder; then "Sync Frame.io" picks it up. If she has not started, press "Ask Sienna to edit it now".';
   const editButtons: StepButton[] = !v.editingRoute ? [run('routeOpus', 'Use OpusClip'), run('routeDavinci', 'Use DaVinci Resolve')]
     : davinci ? [...finalLink, run('syncFrame', 'Sync Frame.io'), run('routeOpus', 'Switch to OpusClip')]
       : !recordingSynced ? [run('syncFrame', 'Sync Frame.io'), run('routeDavinci', 'Switch to DaVinci Resolve')]
