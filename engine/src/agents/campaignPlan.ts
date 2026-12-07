@@ -106,7 +106,7 @@ export function recommendMove(client: CampaignStat[], all: CampaignStat[], locke
 export const Plan = z.object({
   move: z.enum(['first_campaign', 'top_off', 'new_vertical', 'new_offer_or_copy_test']).describe('Use the recommended move unless the evidence clearly says otherwise; then say why in why_move'),
   why_move: z.string().describe('Plain words, with the numbers'),
-  campaign_name: z.string().describe('Format: [CLIENT] ICP - FILTERS - SOURCE (ANGLE), e.g. "[Lead Flo] US Landscaping Cos, 11-200 Empl - DiscoLike (Missed Calls)"'),
+  campaign_name: z.string().describe('Format: [CLIENT] ICP - FILTERS - SOURCE (ANGLE), e.g. "[Lead Flo] US Landscaping Cos, 11-200 Empl - DiscoLike (Missed Calls)". Never "Direct Only" / "Generic" in the name: the build adds " - Direct Emails" / " - Generic Emails" when it splits (Alex 2026-12-07); say direct-only in targeting.'),
   icp: z.string().describe('Who exactly: industry, size, geography, situation'),
   targeting: z.string().describe('One sentence for the DiscoLike filter generator: which companies qualify and which to exclude'),
   persona: z.string().describe('Titles to keep and to cut. Always keep owners, founders, partners, C-suite, presidents, and VPs / directors / heads of marketing AND of sales or business development (they can refer us to the owner, Alex 2026-12-04), unless the client asked to cut a role; cut entry / mid level and generic inboxes'),
@@ -155,7 +155,7 @@ export const Plan = z.object({
  * Claude's API refuses a structured form with many optional fields ("Schema is too complex", 2026-12-01 ET 11-30
  * night, plans 17+ failed). Saved plans keep the optional shape (Plan), so older plans still read. */
 export const PlanAsk = Plan.required({ requirements: true, offer: true, goal_why: true, inboxes_for_campaign: true, inboxes_why: true, learned: true, move_why: true, thesis_why: true, who_plain: true, opportunity: true, offer_why: true, success: true, tests: true, comparables: true, thin: true, timing: true, take: true });
-export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null };
+export type PlanT = z.infer<typeof Plan> & { numbers?: string[]; lead_max?: boolean; proof_looked?: string[]; destination?: string; why_market?: string[]; sizing?: SendCapacity | null; direct_only?: boolean };
 
 export function thesisText(p: PlanT): string {
   p = shownPlan(p);
@@ -295,9 +295,23 @@ interface PlanRowX extends PlanRow { decision2_rec: string | null; portal_feedba
  * the list, so the build makes no Generic campaign (Alex 2026-12-04: the Direct Only MJJ and Cartel lists still had
  * Include Generic on).
  */
-export function directOnly(p: Pick<PlanT, 'campaign_name' | 'targeting'>, alexText = ''): boolean {
+export function directOnly(p: Pick<PlanT, 'campaign_name' | 'targeting'> & { direct_only?: boolean }, alexText = ''): boolean {
   const re = /\bdirect[\s-]*(?:emails?\s+|contacts?\s+|inboxes?\s+)?only\b|\bno\s+generic\b|\bexclude\s+generic\b|\bwithout\s+generic\b/i;
-  return [p.campaign_name, p.targeting, alexText].some((t) => re.test(String(t ?? '')));
+  return Boolean(p.direct_only) || [p.campaign_name, p.targeting, alexText].some((t) => re.test(String(t ?? '')));
+}
+const SPLIT_WORDS = /\s*[,;]?\s*\b(?:(?:direct|generic)(?:\s+(?:emails?|contacts?|inboxes?))?\s+only|no\s+generic)\b/gi;
+/**
+ * Alex 2026-12-07: a campaign's name never says "Direct Only" / "Generic": the build adds " - Direct Emails" /
+ * " - Generic Emails" when it splits it into two EmailBison campaigns. Pure.
+ */
+export function cleanCampaignName(name: string): string {
+  return name.replace(SPLIT_WORDS, '').replace(/\(\s*\)/g, '').replace(/\s+,/g, ',').replace(/,\s*-/g, ' -').replace(/\s{2,}/g, ' ').trim();
+}
+/** Takes the direct-only signal out of the name into the plan (so the list still turns Generic off), then cleans the name. */
+export function cleanPlanName<T extends Pick<PlanT, 'campaign_name' | 'targeting'> & { direct_only?: boolean }>(p: T): T {
+  if (directOnly(p)) p.direct_only = true;
+  p.campaign_name = cleanCampaignName(p.campaign_name ?? '');
+  return p;
 }
 /**
  * Lead list record fields for a plan (the same fields Alex fills on the Lead List Center screen). `alexText` = Alex's
@@ -508,6 +522,7 @@ export const atlasPlanStage: Stage = async (ctx) => {
       if (plan.thin) plan.thin = dropCutNotes(plan.thin);
     }
   }
+  cleanPlanName(plan);
   plan.sizing = withPlanShare(sizing, plan);
   // A retry reuses the Campaign record an earlier attempt already made (same plan, same name, same client).
   const campaignRec = await ctx.step('campaign', async () => {
@@ -568,6 +583,7 @@ async function planListOnly(ctx: Parameters<Stage>[0], at: AirtableClient, row: 
     dryRunResult: () => ({}) as PlanT,
   });
   plan.campaign_name = name;
+  cleanPlanName(plan);
   plan.angles = (plan.angles ?? []).slice(0, 2);
   plan.lead_goal = 0;
   const standing = await standingFor(cfg, at, row.ws_rec);
