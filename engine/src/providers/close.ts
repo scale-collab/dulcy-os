@@ -196,7 +196,7 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
     async smsNumbers() {
       const j = await get('phone_number/', { _limit: 100 });
       const rows: any[] = Array.isArray(j?.data) ? j.data : [];
-      return [...new Set(rows.filter((r) => r?.supports_sms !== false && r?.is_verified !== false).map((r) => str(r?.number)).filter((n) => /^\+\d{8,15}$/.test(n)))];
+      return [...new Set(rows.filter((r) => r?.sms_enabled !== false && r?.supports_sms !== false).map((r) => str(r?.number)).filter((n) => /^\+\d{8,15}$/.test(n)))];
     },
     async sendSms(m) {
       if (!leadOk(m.leadId)) throw new PermanentError('Close sendSms: not a lead id');
