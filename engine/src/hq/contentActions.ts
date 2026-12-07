@@ -128,7 +128,9 @@ export function shortJob(r: Pick<Rec, 'shortProjectId' | 'shortState' | 'shortSo
   const sourceMatches = Boolean(r.finalId && r.shortSourceId && r.finalId === r.shortSourceId);
   return { submitted, sourceMatches, projectId: r.shortProjectId, blocked: submitted && (!sourceMatches || !r.shortProjectId || /submitting|error|failed|uncertain/i.test(r.shortState)) };
 }
-export const recordingSynced = (message: string) => /recorded footage found|recording found|raw video found/i.test(message);
+// Once the long-form edit is sent, n8n overwrites the message ("Long-form edit project created…"): the recording
+// was found before that, so it counts as synced (2026-12-07 end-to-end test: the page fell back to "Sync Frame.io").
+export const recordingSynced = (message: string) => /recorded footage found|recording found|raw video found/i.test(message) || longFormSubmitted(message);
 // "editing pass submitted" (2026-12-06 bug check): n8n writes it before the OpusClip Project ID, so a second
 // "Edit full video" in that gap used to make a second paid OpusClip project.
 export const longFormSubmitted = (message: string) => /long-form edit project (?:created|submitted)|long-form edit (?:submitted|processing)|editing pass submitted|submitted to opusclip/i.test(message);
@@ -199,9 +201,15 @@ export async function channelMinClipScore(at: Pick<HqAirtable, 'list'>, channel:
   return ccSettingsOf(rows).settings[ch].minimumClipScore;
 }
 
+/** The task that starts Sienna's editor on a full-video OpusClip edit (agents/sienna-editor.md step 0). */
+export const editorTask = (title: string) => ({
+  title: `Finish the full-video edit: ${title}`.slice(0, 200),
+  detail: 'Alex pressed "Edit full video" in HQ: the recording is in OpusClip for the long-form edit (agents/sienna-editor.md step 0). Edit it to the editing brief, export it, check it, upload it to the record\'s Frame.io Final folder, then press Sync Frame.io (Content Automation Action) and verify the stage. If the record has no Opus Project ID yet, n8n is still making the project: wait 2-3 minutes and read the record again. Never post or publish.',
+});
+
 // ---------- the video buttons ----------
 export const RUN_KEYS = ['setupFrame', 'syncFrame', 'routeOpus', 'routeDavinci', 'editFull', 'script', 'skipScript', 'unskipScript', 'thumbnail', 'thumbnailRevise', 'thumbnailApprove',
-  'youtubeDetails', 'youtubeUrl', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry'] as const;
+  'youtubeDetails', 'youtubeUrl', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry', 'askEditor'] as const;
 export type RunKey = (typeof RUN_KEYS)[number];
 export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly string[]).includes(String(x));
 /** Content Automation Action values (the field's 4 choices). */
@@ -212,7 +220,7 @@ const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFram
 
 /** startScript: queue Sienna's script writer (engine sienna.prep) for one video now (instant/hq.ts scriptJob). */
 export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string> }
-export interface RunResult { status: number; error?: string; message?: string }
+export interface RunResult { status: number; error?: string; message?: string; askSienna?: { title: string; detail: string } }
 type Change = { field: string; from: unknown; to: unknown };
 
 async function log(db: Db, by: string, action: string, id: string, title: string, changes: Change[]) {
@@ -265,7 +273,12 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (r.route !== 'OpusClip') return refuse('Choose OpusClip as the editing route first.');
       if (!recordingSynced(r.message)) return refuse('Sync Frame.io first so OpusClip can find the recording.');
       if (longFormSubmitted(r.message)) return refuse('The full edit was already sent to OpusClip.');
-      return field('Submit to OpusClip', 'Sent to OpusClip for the full-video edit (no shorts yet). Refresh in a minute.');
+      return { ...(await field('Submit to OpusClip', 'Sent to OpusClip for the full-video edit (no shorts yet). Sienna\'s editor starts on it in a few minutes.')), askSienna: editorTask(r.title) };
+    // Sienna's editor finishes the OpusClip edit (2026-12-07: nothing started her after "Edit full video").
+    case 'askEditor':
+      if (r.finalAsset) return refuse('The finished video is already in Frame.io.');
+      if (r.route !== 'OpusClip' || !longFormSubmitted(r.message)) return refuse('Press "Edit full video" first.');
+      return { status: 200, message: 'Sienna\'s editor is starting on it (on her list in Team).', askSienna: editorTask(r.title) };
     case 'shortClips':
       if (!r.finalAsset || !r.finalId || job.blocked || job.submitted) return refuse('Short-clips job identity must be verified before this action. No duplicate project was submitted.');
       return field('Submit to OpusClip', 'Creating short clips in OpusClip. Sienna checks each clip before it comes to you.');

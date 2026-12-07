@@ -1257,7 +1257,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           return true;
         }
         // Sienna's list for a "Request changes" note (the Fix it path: a task only, nothing sent).
-        const askSienna = async (x?: { title: string; detail: string }, id = '') => { if (x) await fixIt(db, user, { agent: 'Sienna', title: x.title, detail: x.detail, link: id ? `content/items/${id}` : '' }, { cfg, how: 'changes' }); };
+        const askSienna = async (x?: { title: string; detail: string }, id = '', how: 'changes' | 'fixit' = 'changes') => { if (x) await fixIt(db, user, { agent: 'Sienna', title: x.title, detail: x.detail, link: id ? `content/items/${id}` : '' }, { cfg, how }); };
         if (im && im[2] === 'resource' && req.method === 'GET') { const r = await contentResource(needAt(), im[1]); json(res, r.status, r.error ? { error: r.error } : r.doc); return true; }
         if (im && im[2] === 'gamma' && req.method === 'POST') {
           const r = await saveGammaLink(runDeps(), im[1], (await readJson(req, 2_000)).url);
@@ -1285,6 +1285,7 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           const b = await readJson(req, 5_000);
           if (!isRunKey(b.action)) { json(res, 400, { error: 'unknown action' }); return true; }
           const r = await runContentAction(runDeps(), im[1], b.action, b);
+          if (!r.error) await askSienna(r.askSienna, im[1], 'fixit');
           json(res, r.status, r.error ? { error: r.error } : { ok: true, message: r.message });
           return true;
         }
