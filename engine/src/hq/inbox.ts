@@ -195,7 +195,7 @@ export interface InboxRow {
   intent: string; at: string; theySaid: string; followup: number; followupType: string; nextFollowUp: string | null; bookedAt: string;
   /** "Follow-up scheduled Tue, Jan 2 (back from OOO)": an out-of-office / check-back-later thread with no reply ('' = none). */
   scheduledLine: string;
-  state: string; pressed: string; error: string; bookingLink: boolean; gap: boolean;
+  state: string; pressed: string; error: string; note: string; bookingLink: boolean; gap: boolean;
   /** Echo booked it: "Booked: Wed Dec 3, 5:00 PM ET (Google Meet)" and the event / meeting link ('' = none). */
   bookedLine: string; bookedUrl: string;
   /** Echo will book this on approve: "Wed Dec 3, 5:00 PM ET" ('' = no booking on this draft). */
@@ -280,7 +280,7 @@ export function toRow(r: AirtableRecord, names: WorkspaceName, any = false): Inb
     client: wsName ? shortClient(wsName) : (val(f[EF.workspace]) ? `Workspace ${val(f[EF.workspace])}` : 'UNKNOWN client'), clientKey: key, wsRec,
     intent, at: val(f[EF.latestReplyAt]), theySaid, followup: followupN, followupType, nextFollowUp, scheduledLine,
     bookedAt: val(f[XF.meetingBookedAt]) || val(f[XF.callBookedAt]),
-    state: val(f[RA.state]), pressed, error: val(f[RA.lastError]), bookingLink, gap,
+    state: val(f[RA.state]), pressed, error: isOldReplierNote(val(f[RA.lastError])) ? '' : val(f[RA.lastError]), note: isOldReplierNote(val(f[RA.lastError])) ? val(f[RA.lastError]) : '', bookingLink, gap,
     bookedLine: bookedLine(booking), bookedUrl: booking?.status === 'booked' ? String(booking.meetLink || booking.htmlLink || '') : '',
     booksAt,
     kind: kind ? 'followup' : 'reply', lastSentByUs: val(f[EF.lastSent]) === 'Last Email Sent By Dulcy', answeredOutside: byHand,
@@ -323,6 +323,10 @@ export function inboxSoon(at: HqAirtable, waitMs = 800): Promise<Source | null> 
   const late = new Promise<null>((res) => { t = setTimeout(() => res(null), waitMs); t.unref?.(); });
   return Promise.race([read, late]).finally(() => clearTimeout(t));
 }
+
+/** A note the old Reply Agent left in Last Error ("Reply held", "Out of office", …): not a failed send (Alex 2026-12-07). */
+export const OLD_REPLIER_NOTE = /^\s*(Reply held|Out of office|No sendable draft|Draft-only preview|Reply requires review|Historical reply link)\b/i;
+export const isOldReplierNote = (msg: string) => OLD_REPLIER_NOTE.test(msg);
 
 /** The notes above a tab, Problem → Data → Fix. Pure. */
 export function inboxNotes(tab: InboxTab, rows: InboxRow[], now = Date.now()): Note[] {
@@ -646,7 +650,9 @@ export async function threadDetail(at: HqAirtable, id: string) {
   const uuid = val(f[EF.replyUuid]);
   const notes: Note[] = [];
   if (byHand) notes.push({ problem: 'Answered in EmailBison', data: 'Someone replied to this thread from our inbox in EmailBison after Echo drafted, so Echo\'s draft is out of date.', fix: 'Nothing to do: HQ updated by itself. The draft is not sent.' });
-  if (val(f[RA.lastError]) && canAct) notes.push({ problem: 'Not sent last time', data: val(f[RA.lastError]).slice(0, 300), fix: 'Fix the draft below, then Send edited.' });
+  if (val(f[RA.lastError]) && canAct) notes.push(isOldReplierNote(val(f[RA.lastError]))
+    ? { problem: 'Note from the old replier', data: val(f[RA.lastError]).slice(0, 300), fix: 'Nothing failed. Read the note, then Send, edit or Skip.' }
+    : { problem: 'Not sent last time', data: val(f[RA.lastError]).slice(0, 300), fix: 'Fix the draft below, then Send edited.' });
   if (links.length && canAct) notes.push({ problem: 'Booking link instead of two times', data: `${links[0].replace(/^https?:\/\//, '').slice(0, 60)}${times.length ? '' : ' · no open times were read from the client\'s calendar'}`, fix: 'Replace it with two specific times (RULES 2026-11-25), or send as is if the prospect asked for a link.' });
   if (/\[GAP|\{\{/.test(draft) && canAct) notes.push({ problem: 'The draft has a gap', data: (/\[GAP[^\]]*\]/.exec(draft)?.[0] ?? 'a {{placeholder}}').slice(0, 200), fix: 'Fill it in and press Send edited (the sender refuses a [GAP]).' });
   const booking = bookingOf(p);
