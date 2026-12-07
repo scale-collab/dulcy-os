@@ -7,6 +7,7 @@
 // (UrgentCalls below; the server is engine/src/hq/urgentCalls.ts). Never shows a phone number or key.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GmailConnect } from './gmailConnect';
+import { FrameioConnect } from './frameioConnect';
 import { api, viewingAsMember, type User } from './api';
 import { Button, Card, cx, ErrorBox, Icon, PageSkeleton, PageTitle, Pill, SectionHeader, showToast, timeAgo } from './ui';
 // Desktop alerts (Alex 2026-11-30): the browser's own notification on a computer, for every kind switched on above.
@@ -275,6 +276,7 @@ export default function Notifications({ user }: { user: User }) {
       {role === 'owner' && <UrgentCalls readOnly={readOnly} />}
 
       {role === 'owner' && <GmailConnect readOnly={readOnly} />}
+      {role === 'owner' && <FrameioConnect readOnly={readOnly} />}
 
       <Card className="p-0">
         <div className="px-5 pt-5"><SectionHeader title="Your devices" icon="monitor" right={<span className="text-sm text-muted">{data.devices.length}</span>} /></div>

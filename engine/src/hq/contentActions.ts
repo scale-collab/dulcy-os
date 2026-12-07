@@ -229,8 +229,14 @@ const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.
 // 'script' is not here (2026-12-04): it is the engine's job now, not a Content Automation Action.
 const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
 
+const ENGINE_LABEL: Record<string, string> = { 'content.frame_sync': 'Sync Frame.io', 'content.opus_submit': 'Sending to OpusClip', 'content.opus_refresh': 'Checking OpusClip for clips' };
 /** startScript: queue Sienna's script writer (engine sienna.prep) for one video now (instant/hq.ts scriptJob). */
-export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string> }
+/**
+ * The Content Center in the engine (Alex 2026-12-07, contentJobs.ts): with CONTENT_ENGINE=on, Sync Frame.io / Edit full video /
+ * Create short clips / Check clip status queue engine jobs instead of writing the Content Automation Action field for n8n.
+ */
+export interface ContentEngine { start: (kind: 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh', id: string, input?: Record<string, unknown>) => Promise<string>; active: (id: string) => Promise<string | null> }
+export interface RunDeps { at: Pick<HqAirtable, 'get' | 'update' | 'list'>; db: Db; cfg: HookCfg; fetchImpl?: typeof fetch; by: string; now?: number; startScript?: (videoId: string, regenerate?: boolean) => Promise<string>; engine?: ContentEngine }
 export interface RunResult { status: number; error?: string; message?: string; askSienna?: { title: string; detail: string }; startEditor?: { title: string } }
 type Change = { field: string; from: unknown; to: unknown };
 
@@ -249,6 +255,10 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
   const r = recOf(raw);
   if (ideaNeedsApproval({ decision: r.decision, stage: r.stage, hasScript: !!r.script, youtubeUrl: r.youtubeUrl })) return { status: 409, error: 'Approve the idea first.' };
   if (RUN_ACTION.has(key) && r.action) return { status: 409, error: `"${r.action}" is still running for this video. Wait for it to finish (Refresh), then try again.` };
+  if (RUN_ACTION.has(key) && d.engine) {
+    const running = await d.engine.active(id);
+    if (running) return { status: 409, error: `${ENGINE_LABEL[running] ?? running} is still running for this video. Wait for it to finish (Refresh), then try again.` };
+  }
   const job = shortJob(r);
   const clipCount = r.clipIds.length;
   const refuse = (error: string): RunResult => ({ status: 409, error });
@@ -258,7 +268,20 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
     _resetContentCache();
     return { status: 200, message };
   };
-  const field = (action: string, message: string) => writeField({ [XF.action]: action }, [{ field: 'Content Automation Action', from: r.action, to: action }], message);
+  const n8nField = (action: string, message: string) => writeField({ [XF.action]: action }, [{ field: 'Content Automation Action', from: r.action, to: action }], message);
+  // Engine path: the same button queues the engine job (the field stays empty, so n8n's automation never starts too).
+  const ENGINE_JOB: Partial<Record<RunKey, { kind: 'content.frame_sync' | 'content.opus_submit' | 'content.opus_refresh'; input?: Record<string, unknown> }>> = {
+    setupFrame: { kind: 'content.frame_sync' }, syncFrame: { kind: 'content.frame_sync' }, editFull: { kind: 'content.opus_submit', input: { pass: 'long' } },
+    shortClips: { kind: 'content.opus_submit', input: { pass: 'short' } }, refreshClips: { kind: 'content.opus_refresh' },
+  };
+  const field = async (action: string, message: string): Promise<RunResult> => {
+    const ej = d.engine ? ENGINE_JOB[key] : undefined;
+    if (!d.engine || !ej) return n8nField(action, message);
+    const started = await d.engine.start(ej.kind, id, ej.input);
+    await log(d.db, d.by, `run_${key}`, id, r.title, [{ field: `engine ${ej.kind}`, from: '', to: started }]);
+    _resetContentCache();
+    return { status: 200, message: started === 'queued' ? message : 'That is already running for this video. Refresh in a minute.' };
+  };
   const stillWorking = async (actions: string[]) => (await minutesSince(d.db, id, actions, d.now ?? Date.now())) < STUCK_MINUTES;
   const hook = async (hk: HookKey, payload: Record<string, unknown>) => {
     const res = await callHook(d.cfg, hk, payload, d.fetchImpl);

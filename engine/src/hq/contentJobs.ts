@@ -1,0 +1,273 @@
+// The Content Center's Frame.io and OpusClip work, in the engine (Alex 2026-12-07: "move this in the engine now same for
+// the whole content center"). Step 1 of the move: these three jobs replace two n8n workflows
+//   content.frame_sync    ← [Content OS] Frame.io Sync (N-QploD9FrfG9ge7iRxWp)
+//   content.opus_submit   ← [Content OS] OpusClip Submit and Refresh (AFPqjEesgCtbunQu69Twt), "Submit to OpusClip"
+//   content.opus_refresh  ← the same workflow, "Refresh Opus Clips"
+// Same fields, same messages (HQ's step logic reads them), with these fixes over the n8n flows:
+//   - the full-video (long-form) pass asks OpusClip for 16:9, no captions, filler words removed (n8n sent no shape, so
+//     OpusClip used its vertical default and Sienna had to redo it, 2026-12-07);
+//   - a failure is written on the video (Automation Error + Last Automation Message), never only emailed;
+//   - Production Stage only moves forward (n8n could move a later video back to "Ready for Thumbnail");
+//   - a share link is made only when submitting (n8n made a new public link on every refresh too);
+//   - folder listings follow Frame.io's pages (n8n read only the first 100 items);
+//   - OpusClip is paid once per video pass: the call's receipt is kept per video and source file.
+// CONTENT_ENGINE=on switches HQ's buttons to these jobs (contentActions.ts); off = the n8n path, unchanged.
+import type { Db } from '../db/pool.js';
+import type { Config } from '../config.js';
+import type { Stage } from '../stages/index.js';
+import { PermanentError, RetryableError } from '../errors.js';
+import { createAirtableClient, type AirtableRecord } from '../providers/airtable.js';
+import { createFrameio, type FrameItem, type Frameio } from '../providers/frameio.js';
+import { createOpusClip, type OpusClip } from '../providers/opusclip.js';
+import { enqueue } from '../queue.js';
+import { STAGES } from '../stages/index.js';
+import { CF, CONTENT } from '../agents/sienna.js';
+import { XF, KL, _resetContentCache } from './content.js';
+
+export const CLIPS = 'tblg1Tj9atyxN0piT';
+/** Fields the jobs read beyond CF / XF. */
+export const JF = { folderName: 'fld0rSelXFRy2hfzq', requestedClipCount: 'fldFyh2QYx2W9NXnM', minimumClipScore: 'fldmKqA7cCbgPUiti', clipTranscript: 'fldL2TMrJ9rnwXltx' } as const;
+/** Frame.io constants from the n8n Frame.io Sync workflow. */
+export const FRAME_PROJECT = '4dc8ec5f-18e7-4e31-be46-96851ff020c7';
+export const CHANNEL_ROOT: Record<string, string> = { 'Alex Woung': 'e9c7e6dc-030c-4d02-8ec3-c89b014dc2ad', 'Alex Woung Raw': 'fb84e208-9762-4252-995b-2f478a0545b6' };
+export const CONTENT_JOBS = ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh'] as const;
+export type ContentJob = (typeof CONTENT_JOBS)[number];
+
+const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const READ = [CF.title, CF.date, CF.channel, CF.stage, CF.ytTitle, JF.folderName, XF.editingRoute, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId,
+  XF.opusProjectId, XF.opusStatus, XF.shortProjectId, XF.shortSourceAssetId, XF.shortJobState, XF.message, XF.error, XF.clips, JF.requestedClipCount, JF.minimumClipScore];
+
+export interface JobRec {
+  id: string; title: string; ytTitle: string; date: string; channel: string; stage: string; folderName: string; route: string; rawFolder: string; finalFolder: string;
+  finalAsset: string; finalId: string; opusProjectId: string; opusStatus: string; shortProjectId: string; shortSourceId: string; shortState: string; message: string; error: string;
+  clipIds: string[]; requested: number | null; minimum: number | null;
+}
+export function jobRecOf(r: AirtableRecord): JobRec {
+  const f = r.fields;
+  const n = (x: unknown) => { const v = Number(s(x)); return s(x) !== '' && Number.isFinite(v) ? v : null; };
+  return {
+    id: r.id, title: s(f[CF.title]), ytTitle: s(f[CF.ytTitle]), date: s(f[CF.date]).slice(0, 10), channel: s(f[CF.channel]), stage: s(f[CF.stage]), folderName: s(f[JF.folderName]),
+    route: s(f[XF.editingRoute]) || 'OpusClip', rawFolder: s(f[XF.rawFolderUrl]), finalFolder: s(f[XF.finalFolderUrl]), finalAsset: s(f[XF.finalAssetUrl]), finalId: s(f[XF.finalAssetId]),
+    opusProjectId: s(f[XF.opusProjectId]), opusStatus: s(f[XF.opusStatus]), shortProjectId: s(f[XF.shortProjectId]), shortSourceId: s(f[XF.shortSourceAssetId]), shortState: s(f[XF.shortJobState]),
+    message: s(f[XF.message]), error: s(f[XF.error]), clipIds: Array.isArray(f[XF.clips]) ? (f[XF.clips] as unknown[]).map(s).filter(Boolean) : [],
+    requested: n(f[JF.requestedClipCount]), minimum: n(f[JF.minimumClipScore]),
+  };
+}
+export const usesDavinci = (route: string) => { const r = route.toLowerCase(); return r === 'manual editor' || r.includes('davinci'); };
+
+// ---------- Frame.io sync (pure parts) ----------
+/** n8n's folder name: Frame.io Folder Name, else "<date> - <title>". */
+export const folderNameOf = (r: Pick<JobRec, 'folderName' | 'date' | 'title'>) => r.folderName || [r.date, r.title].filter(Boolean).join(' - ');
+const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** The one folder child named `name` (normalized, or exact case-insensitive); null when none; throws on duplicates. Pure. */
+export function matchFolder(items: FrameItem[], name: string, exact = false): FrameItem | null {
+  const want = exact ? name.toLowerCase() : norm(name);
+  const hits = items.filter((i) => i.type === 'folder' && (exact ? i.name.toLowerCase() === want : norm(i.name) === want));
+  if (hits.length > 1) throw new PermanentError(exact ? `Multiple ${name} folders exist inside this video's Frame.io folder. Remove the duplicate, then sync again.` : `Multiple Frame.io video folders match "${name}". Rename the duplicates, then sync again.`);
+  return hits[0] ?? null;
+}
+/** The first video file in a folder, else the first file. Pure. */
+export function pickVideo(items: FrameItem[]): FrameItem | null {
+  const files = items.filter((i) => i.type === 'file');
+  return files.find((i) => i.mediaType.startsWith('video/')) ?? files[0] ?? null;
+}
+export const STAGE_ORDER = ['Idea Approved', 'Script', 'Script Ready', 'Scheduled to Record', 'Recorded', 'Editing', 'Ready for Thumbnail', 'Ready for Clips', 'Ready to Publish', 'Published'];
+/** The stage to write: `want` only when it moves the video forward (or the current one is unknown / Blocked). Pure. */
+export function forwardStage(current: string, want: string): string | null {
+  const c = STAGE_ORDER.indexOf(current), w = STAGE_ORDER.indexOf(want);
+  if (w < 0) return null;
+  if (c < 0) return want;
+  return w > c ? want : null;
+}
+export const folderUrl = (folderId: string, viewUrl = '') => viewUrl || `https://next.frame.io/project/${FRAME_PROJECT}/${folderId}`;
+/** The fields Frame.io Sync writes (n8n "Prepare Frame Update", stage forward only). Pure. */
+export function frameSyncFields(r: Pick<JobRec, 'stage' | 'route' | 'channel'>, x: { folderName: string; rawUrl: string; finalUrl: string; created: boolean; raw: FrameItem | null; final: FrameItem | null }): Record<string, unknown> {
+  const dv = usesDavinci(r.route);
+  let stage = 'Scheduled to Record';
+  let message = x.created ? `${r.channel} Frame.io folder structure created; upload the recording to Raw.` : 'Frame.io folders are ready; upload the recording to Raw.';
+  if (x.raw) { stage = 'Recorded'; message = dv ? 'Recording found. Edit it in DaVinci Resolve, then upload the finished video to Final.' : 'Recording found. Submit it to OpusClip for the long-form editing pass.'; }
+  if (x.final) { stage = 'Ready for Thumbnail'; message = dv ? 'Finished DaVinci Resolve edit found. It is ready for short clips.' : 'Finished Frame.io video found and linked.'; }
+  const fields: Record<string, unknown> = {
+    [JF.folderName]: x.folderName, [XF.rawFolderUrl]: x.rawUrl, [XF.finalFolderUrl]: x.finalUrl,
+    [XF.finalAssetId]: x.final?.id || null, [XF.finalAssetUrl]: x.final ? (x.final.downloadUrl || x.final.viewUrl || null) : null,
+    [XF.message]: message, [XF.error]: '',
+  };
+  const st = forwardStage(r.stage, stage);
+  if (st) fields[CF.stage] = st;
+  return fields;
+}
+
+// ---------- OpusClip (pure parts) ----------
+/** The OpusClip job body. Long form = the full-video edit: 16:9, no captions, filler words removed. Pure. */
+export function opusBody(pass: 'long' | 'short', videoUrl: string, jobTitle: string): Record<string, unknown> {
+  if (pass === 'long') {
+    return { videoUrl, uploadedVideoAttr: { title: jobTitle }, curationPref: { skipCurate: true },
+      renderPref: { layoutAspectRatio: 'landscape', enableCaption: false, enableEmoji: false, quickstartConfig: { enableRemoveFillerWords: true } } };
+  }
+  return { videoUrl, uploadedVideoAttr: { title: jobTitle }, curationPref: { model: 'ClipBasic', genre: 'Auto', enableAutoHook: true },
+    renderPref: { layoutAspectRatio: 'portrait', quickstartConfig: { enableRemoveFillerWords: true } } };
+}
+/** Why this pass can't be submitted ('' = it can). The n8n guards. Pure. */
+export function submitRefusal(r: JobRec, pass: 'long' | 'short'): string {
+  if (!(r.ytTitle || r.title)) return 'Add a content title before sending this video to OpusClip.';
+  if (pass === 'long') {
+    if (r.finalAsset) return 'The finished video is already in Frame.io; the full edit is done.';
+    if (usesDavinci(r.route)) return 'DaVinci Resolve is selected. Edit the raw recording in DaVinci Resolve, upload it to the Frame.io Final folder, then Sync Frame.io.';
+    if (r.opusProjectId) return 'A long-form project already exists in OpusClip. Reuse it instead of submitting again.';
+    if (!r.rawFolder) return 'The Frame.io Raw folder is missing. Run Sync Frame.io first.';
+    return '';
+  }
+  if (!r.finalAsset || !r.finalId) return 'Sync Frame.io to register the finished video before making short clips.';
+  if (r.shortProjectId || r.shortState) return 'A short-clips job is already recorded. Check its clips instead of submitting again.';
+  if (!r.finalFolder) return 'The Frame.io Final folder is missing. Run Sync Frame.io first.';
+  return '';
+}
+/** The Content Clips rows to create from a project's clips (n8n "Build Airtable Clip Batches"). Pure. */
+export function clipRows(parentId: string, projectId: string, clips: OpusClip[], requested: number | null, minimum: number | null): { rows: Record<string, unknown>[]; qualifying: number; min: number } {
+  const want = Math.max(1, Math.min(50, Math.round(requested ?? 5)));
+  const min = minimum ?? 85;
+  for (const c of clips) {
+    if (!/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$/.test(c.id)) throw new PermanentError('OpusClip returned a clip ID in an unexpected format; nothing was imported.');
+    if (c.projectId && c.projectId !== projectId) throw new PermanentError('An OpusClip clip does not belong to this video\'s short-clips project; nothing was imported.');
+  }
+  const seen = new Set<string>();
+  const good = clips.filter((c) => (c.score ?? -1) >= min).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+  const rows = good.slice(0, want).map((c) => ({
+    [KL.name]: c.title || c.id, [KL.opusId]: c.id, [KL.media]: c.url || null, [KL.score]: c.score, [KL.hook]: c.text, [JF.clipTranscript]: c.text,
+    [KL.caption]: [c.description, c.hashtags].filter(Boolean).join('\n\n'), [KL.status]: 'Needs Review', [KL.parent]: [parentId],
+  }));
+  return { rows, qualifying: good.length, min };
+}
+
+// ---------- the jobs ----------
+function deps(ctx: Parameters<Stage>[0]) {
+  const cfg = ctx.cfg;
+  if (!cfg.airtableApiKey) throw new PermanentError('no AIRTABLE_API_KEY on the server');
+  const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  return { at, frame: createFrameio(ctx.db, cfg), opus: createOpusClip({ apiKey: cfg.opusclipApiKey, baseUrl: cfg.opusclipApiUrl }) };
+}
+async function load(at: ReturnType<typeof createAirtableClient>, id: string): Promise<JobRec> {
+  if (!/^rec[A-Za-z0-9]{14}$/.test(id)) throw new PermanentError(`not a content record id: ${id}`);
+  const r = await at.get(CONTENT, id, READ);
+  if (!r) throw new PermanentError(`video ${id} not found in Content`);
+  return jobRecOf(r);
+}
+/** Run one job; any failure is written on the video (Automation Error + message) before the job fails. */
+async function onVideo(ctx: Parameters<Stage>[0], what: string, body: (d: ReturnType<typeof deps>, r: JobRec) => Promise<Record<string, unknown>>, extra: Record<string, unknown> = {}) {
+  const d = deps(ctx);
+  const r = await load(d.at, String(ctx.job.record_id));
+  // Dry run (CONTENT_ENGINE off, e.g. the CLI): read only, nothing made, sent or written.
+  if (ctx.dryRun) return { message: `${what}: dry run (CONTENT_ENGINE is off), nothing done`, title: r.title };
+  try {
+    const out = await body(d, r);
+    _resetContentCache();
+    return out;
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e).slice(0, 500);
+    // A retryable failure with attempts left says nothing yet: the next attempt may work.
+    const last = !(e instanceof RetryableError) || ctx.job.attempts >= ctx.job.max_attempts;
+    if (last) await d.at.update(CONTENT, r.id, { [XF.error]: `${what} failed: ${msg}`, [XF.message]: `${what} failed: ${msg}`, ...extra }).catch(() => {});
+    _resetContentCache();
+    throw e;
+  }
+}
+
+export const contentFrameSyncStage: Stage = (ctx) => onVideo(ctx, 'Sync Frame.io', async ({ at, frame }, r) => {
+  const root = CHANNEL_ROOT[r.channel];
+  if (!root) throw new PermanentError('Choose Alex Woung or Alex Woung Raw as the channel before syncing Frame.io.');
+  const folderName = folderNameOf(r);
+  if (!folderName) throw new PermanentError('A Frame.io folder name, or a date and title, is needed before syncing.');
+  let created = false;
+  let video = matchFolder(await frame.children(root), folderName);
+  if (!video) { video = await frame.createFolder(root, folderName); created = true; }
+  const kids = await frame.children(video.id);
+  let raw = matchFolder(kids, 'Raw', true), fin = matchFolder(kids, 'Final', true);
+  if (!raw) { raw = await frame.createFolder(video.id, 'Raw'); created = true; }
+  if (!fin) { fin = await frame.createFolder(video.id, 'Final'); created = true; }
+  const [rawFiles, finalFiles] = await Promise.all([frame.children(raw.id), frame.children(fin.id)]);
+  const fields = frameSyncFields(r, { folderName, rawUrl: folderUrl(raw.id, raw.viewUrl), finalUrl: folderUrl(fin.id, fin.viewUrl), created, raw: pickVideo(rawFiles), final: pickVideo(finalFiles) });
+  await at.update(CONTENT, r.id, fields);
+  return { message: String(fields[XF.message]), created, raw: !!pickVideo(rawFiles), final: !!pickVideo(finalFiles) };
+});
+
+const notReady = (f: FrameItem | null) => !!f && /uploading|processing|transcoding/i.test(f.status);
+
+export const contentOpusSubmitStage: Stage = (ctx) => {
+  const pass: 'long' | 'short' = ctx.job.input?.pass === 'short' ? 'short' : 'long';
+  return onVideo(ctx, pass === 'long' ? 'Sending the full video to OpusClip' : 'Making short clips in OpusClip', async ({ at, frame, opus }, r) => {
+    const why = submitRefusal(r, pass);
+    if (why) throw new PermanentError(why);
+    const folderId = [...(pass === 'long' ? r.rawFolder : r.finalFolder).matchAll(UUID)].map((m) => m[0]).pop();
+    if (!folderId) throw new PermanentError(`The Frame.io ${pass === 'long' ? 'Raw' : 'Final'} folder link is invalid. Run Sync Frame.io first.`);
+    const files = await frame.children(folderId);
+    const src = pass === 'long' ? pickVideo(files) : files.find((x) => x.type === 'file' && x.id === r.finalId) ?? null;
+    if (!src) throw new PermanentError(pass === 'long' ? 'No video file is in the Frame.io Raw folder. Upload the recording and wait for Frame.io to finish processing.' : 'The registered finished video is not in the Final folder. Sync Frame.io, then try again.');
+    if (notReady(src)) throw new RetryableError('The video is still processing in Frame.io.');
+    const title = r.ytTitle || r.title;
+    const jobTitle = `${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`;
+    // One paid project per video pass and source file: a retry or a second press reuses the first answer.
+    const projectId = await ctx.paid({
+      callKey: `${pass}:${src.id}`, provider: 'opusclip', units: 1, scope: 'record',
+      run: async () => opus.submit(opusBody(pass, await frame.shareFile(FRAME_PROJECT, src.id, `OpusClip - ${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`), jobTitle)),
+      dryRunResult: () => 'DRYRUN',
+    });
+    const fields: Record<string, unknown> = pass === 'long'
+      ? { [XF.opusProjectId]: projectId, [XF.opusStatus]: 'Processing', [XF.error]: '', [XF.message]: 'Long-form edit project created in OpusClip (16:9, no captions). Complete the full edit, export it, upload it to the Frame.io Final folder, then Sync Frame.io.' }
+      : { [XF.shortProjectId]: projectId, [XF.shortSourceAssetId]: src.id, [XF.shortJobState]: 'Processing', [XF.opusStatus]: 'Processing', [XF.error]: '', [XF.message]: 'Short-clips project created in OpusClip. Waiting for clips.' };
+    await at.update(CONTENT, r.id, fields);
+    return { message: String(fields[XF.message]), projectId, pass };
+  });
+};
+
+export const contentOpusRefreshStage: Stage = (ctx) => {
+  const auto = ctx.job.input?.auto === true;
+  return onVideo(ctx, 'Checking OpusClip for clips', async ({ at, opus }, r) => {
+    if (!r.shortProjectId) throw new PermanentError('There is no short-clips project yet. Press "Create short clips" first.');
+    if (!r.finalId || r.shortSourceId !== r.finalId) throw new PermanentError('The short-clips project was made from a different video file than the current finished video. Nothing was imported.');
+    if (r.clipIds.length) throw new PermanentError('This video already has imported clips. Review them; nothing was imported again.');
+    const clips = await opus.clips(r.shortProjectId);
+    if (!clips.length) {
+      // Still being made: the automatic check stays quiet; a press says so.
+      if (!auto) await at.update(CONTENT, r.id, { [XF.message]: 'OpusClip is still making the clips. They are checked again automatically.', [XF.error]: '' });
+      return { message: 'no clips yet', imported: 0 };
+    }
+    const { rows, qualifying, min } = clipRows(r.id, r.shortProjectId, clips, r.requested, r.minimum);
+    if (!rows.length) throw new PermanentError(`No clip scores ${min} or higher (${clips.length} made). Lower the minimum clip score, or keep the project; do not resubmit.`);
+    for (const row of rows) await at.create(CLIPS, row);
+    const fields: Record<string, unknown> = { [XF.opusStatus]: 'Clips Ready', [XF.shortJobState]: 'Clips Ready', [XF.error]: '', [XF.message]: `${qualifying} qualifying OpusClip clips available for review; ${rows.length} newly imported.` };
+    const st = forwardStage(r.stage, 'Ready for Clips');
+    if (st) fields[CF.stage] = st;
+    await at.update(CONTENT, r.id, fields);
+    return { message: String(fields[XF.message]), imported: rows.length };
+  });
+};
+
+// ---------- starting them ----------
+/** HQ uses these jobs instead of n8n: CONTENT_ENGINE=on and the keys a job needs are set. */
+export function contentEngineOn(cfg: Pick<Config, 'contentEngine' | 'airtableApiKey'>): boolean { return !!cfg.contentEngine && !!cfg.airtableApiKey; }
+/** A job of this kind is queued or running for this video. */
+export async function contentJobActive(db: Db, id: string): Promise<string | null> {
+  const r = (await db.query(`SELECT kind FROM jobs WHERE kind = ANY($1) AND record_id=$2 AND status IN ('queued','running') LIMIT 1`, [[...CONTENT_JOBS], id])).rows[0];
+  return r ? String(r.kind) : null;
+}
+/** Queue one content job for one video now (HQ press or the automatic clip check). Live: the press is the approval. */
+export async function startContentJob(db: Db, kind: ContentJob, id: string, input: Record<string, unknown> = {}, reason = 'HQ'): Promise<'queued' | 'already_active'> {
+  const def = STAGES[kind];
+  const r = await enqueue(db, { kind, recordId: id, input: { ...input, reason }, dryRun: false, maxAttempts: def.maxAttempts, deadlineMs: def.deadlineMs, requestId: `content:${kind}:${id}:${Date.now()}` });
+  return r.status === 'queued' ? 'queued' : 'already_active';
+}
+
+/**
+ * Every 10 minutes (CONTENT_ENGINE=on): short-clips projects still Processing with no clips and no error get checked,
+ * so clips arrive without a press (OpusClip's callback went nowhere in n8n). One check per video at a time.
+ */
+export async function contentClipsTick(db: Db, cfg: Config): Promise<number> {
+  if (!contentEngineOn(cfg) || !cfg.opusclipApiKey) return 0;
+  const at = createAirtableClient({ apiKey: cfg.airtableApiKey!, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  const rows = await at.list(CONTENT, `AND({OpusClip Short Job State}='Processing',{OpusClip Short Project ID}!='',{Automation Error}='',{Content Clips}='')`, [XF.shortProjectId], 20).catch(() => []);
+  let n = 0;
+  for (const row of rows) if ((await startContentJob(db, 'content.opus_refresh', row.id, { auto: true }, 'automatic clip check')) === 'queued') n++;
+  return n;
+}
+export type { Frameio };

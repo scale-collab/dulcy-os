@@ -20,7 +20,7 @@ export const EDITOR_DETAIL = [
   'Edit it to the editing brief, export it, check it, upload it to the record\'s Frame.io Final folder, then press Sync Frame.io (Content Automation Action) and wait until the record shows the Final asset.',
   'HQ shows Alex a progress bar from your task link: post your steps as you go (for example 1 Cut, 2 Captions and graphics, 3 Export, 4 Check, 5 Upload to Final and sync) and your estimate ("eta_minutes").',
   'Mark the task done only once the finished video is in Frame.io: HQ then starts the thumbnail and the YouTube title and description by itself.',
-  'If the record has no Opus Project ID yet, n8n is still making the project: wait 2-3 minutes and read the record again. Never post, publish or upload to YouTube.',
+  'If the record has no Opus Project ID yet, the engine (or n8n) is still making the project: wait 2-3 minutes and read the record again. Never post, publish or upload to YouTube.',
 ].join('\n');
 
 /** Put the full edit on Sienna's list and start her editor. A task already being worked keeps its status. */
