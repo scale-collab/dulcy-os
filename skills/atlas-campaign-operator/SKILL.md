@@ -230,7 +230,7 @@ Record the current job identifier and status before retrying or resuming. Prefer
 - **Most inboxes per campaign** = leads ÷ days between steps ÷ daily sends per inbox. 1,000 leads, 2 days apart, 15/day → 500 a day → 33 inboxes. More = days that do not send the full amount.
 - **A round splits the inboxes by leads** (1,600 / 600 / 1,400 → the biggest gets most), as even as the math allows. Goal: as many inboxes sending as possible.
 - **2–4 campaigns per 100 inboxes** a round. Human Marketing ~50/50. Dulcy: whatever the numbers give.
-- **At least 20 inboxes per campaign** (Global Media Group: 5 sender names × 20, always 5 campaigns out).
+- **Global Media Group only:** 5 sender names × 20 inboxes; each of its 5 vertical campaigns uses the 20 inboxes of the sender name responsible for that department. Not a rule for other clients.
 - **Order:** Available (no live or queued campaign; 100% sent = finished) → Releasing Soon (live, 60%+ sent, most-finished first). Never Sending (live, under 60%). Never Reserved Next (already attached to the next campaign).
 - The engine does this itself after the spintax (`agents/campaignPlan.ts` `inboxPool`) and only raises "Pick inboxes" when neither group has any. Full rule: `rules/RULES.md` 2026-12-07.
 
