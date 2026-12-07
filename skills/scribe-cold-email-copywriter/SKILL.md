@@ -88,3 +88,6 @@ Scribe's drafts carry no spintax. When reviewing spintax added later (after clie
 ## Drive SOP source basis
 
 Read [drive-sop-basis.md](references/drive-sop-basis.md) when applying the company’s documented procedures, reviewing a source conflict or grounding a recommendation. It records the relevant reviewed methods and their limits. Current explicit instructions, approved client facts, actual promises, live selected settings and managed stage gates take precedence over historical examples. Ada's `skills/ada-router/references/drive-source-catalog.md` records all 184 bounded-inventory sources, duplicates and precise read scope; linked but unread media is not integrated knowledge.
+
+## Client feedback on approved copy (Alex, 2026-12-07)
+- Client feedback on approved copy = smallest change: only what the client asked; every other word stays. Extra ideas go in a separate list for Alex, never into the card (Alex, 2026-12-07).
