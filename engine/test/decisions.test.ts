@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createPool, migrate, type Db } from '../src/db/pool.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { runOnce } from '../src/worker.js';
-import { decisionsTick, decisionMessage } from '../src/decisions/loop.js';
+import { decisionsTick, decisionMessage, retrySafe } from '../src/decisions/loop.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
 import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
@@ -46,7 +46,7 @@ before(async () => { bison = await startFakeBison(); if (skip) return; db = crea
 after(async () => { bison.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   rows = {}; posts = []; reacts = {}; botReacts = []; (bison as any).repliesSent = [];
-  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
+  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, decision_retries RESTART IDENTITY CASCADE');
 });
 
 test('message: blank line between facts, reply drafts quoted, action named, details not in the main message', () => {
@@ -133,13 +133,44 @@ test('bad Action Input and no-action decisions', { skip }, async () => {
   assert.match(String(rows.none[DF.result]), /no automatic action/);
 });
 
-test('missing replyId fails clearly', { skip }, async () => {
+test('missing replyId fails clearly; nothing changed, so the card comes back and approving again runs fresh (Alex 2026-12-07)', { skip }, async () => {
   rows.rec1 = reply({ [DF.status]: 'Approved', [DF.actionInput]: JSON.stringify({ workspaceId: 66, message: 'hi' }) });
   await decisionsTick(db, cfg(), at as any, slack as any);
   await settle(cfg());
   await decisionsTick(db, cfg(), at as any, slack as any);
-  assert.equal(rows.rec1[DF.status], 'Failed');
+  assert.equal(rows.rec1[DF.status], 'Waiting', 'back in the queue, not a dead Failed card');
   assert.match(String(rows.rec1[DF.result]), /needs workspaceId, replyId and message/);
+  assert.match(String(rows.rec1[DF.issue]), /^⚠️ Last try failed, nothing changed: .*needs workspaceId/);
+  assert.match(String(rows.rec1[DF.issue]), /Jane asked for times$/, 'the original issue is kept under the warning');
+
+  // Fixed, then approved again: a NEW job runs with the fixed input (not the old failure shown again).
+  rows.rec1[DF.actionInput] = JSON.stringify({ workspaceId: 66, replyId: 123, message: 'hi' });
+  rows.rec1[DF.status] = 'Approved';
+  await decisionsTick(db, cfg(), at as any, slack as any);
+  await settle(cfg());
+  await decisionsTick(db, cfg(), at as any, slack as any);
+  assert.equal(rows.rec1[DF.status], 'Done');
+  assert.match(String(rows.rec1[DF.result]), /Dry run/);
+  const ids = (await db.query(`SELECT request_id FROM jobs ORDER BY id`)).rows.map((x) => x.request_id);
+  assert.deepEqual(ids, ['decision:rec1', 'decision:rec1:try2']);
+
+  // Failing twice keeps one warning line, not a pile of them.
+  rows.rec2 = reply({ [DF.status]: 'Approved', [DF.actionInput]: JSON.stringify({ workspaceId: 66, message: 'hi' }) });
+  for (let i = 0; i < 2; i++) {
+    await decisionsTick(db, cfg(), at as any, slack as any); await settle(cfg()); await decisionsTick(db, cfg(), at as any, slack as any);
+    assert.equal(rows.rec2[DF.status], 'Waiting');
+    rows.rec2[DF.status] = 'Approved';
+  }
+  assert.equal((String(rows.rec2[DF.issue]).match(/Last try failed/g) ?? []).length, 1);
+});
+
+test('retrySafe: only a clear "no" is retried; an unclear or partial run never is', () => {
+  assert.equal(retrySafe('Stopped at 1. EmailBison ...\nWhy: EmailBison PATCH /x refused: HTTP 422 {"message":"required"}'), true);
+  assert.equal(retrySafe('EmailBison POST /x: network error or timeout; outcome unknown'), false);
+  assert.equal(retrySafe('EmailBison PATCH /x: HTTP 502; outcome unknown'), false);
+  assert.equal(retrySafe('Done:\n1. Airtable update\nStopped at 2. ...'), false);
+  assert.equal(retrySafe('deadline exceeded'), false);
+  assert.equal(retrySafe(''), false);
 });
 
 test('Reaction polling: fresh decisions every tick, older ones less often (Slack allows ~50 reads a minute)', async () => {

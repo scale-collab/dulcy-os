@@ -187,7 +187,10 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
     // Action Input: each round is its own run. Every other card: one run per Decision, as before.
     let round = 0;
     try { round = Number(JSON.parse(text(r.fields[DF.actionInput]) || '{}')?.round) || 0; } catch { round = 0; }
-    const requestId = round > 1 ? `decision:${r.id}:r${round}` : `decision:${r.id}`;
+    const base = round > 1 ? `decision:${r.id}:r${round}` : `decision:${r.id}`;
+    // A card that came back after a clear failure (nothing changed) runs fresh on the next approval (Alex 2026-12-07).
+    const tries = Number((await db.query(`SELECT count(*)::int AS n FROM decision_retries WHERE base=$1`, [base]).catch(() => ({ rows: [{ n: 0 }] }))).rows[0]?.n ?? 0);
+    const requestId = tries ? `${base}:try${tries + 1}` : base;
     const job = (await db.query(`SELECT id, status, result, error FROM jobs WHERE request_id=$1`, [requestId])).rows[0];
     if (!job) {
       let input: Record<string, unknown>;
@@ -206,9 +209,33 @@ export async function decisionsTick(db: Db, cfg: Config, at: Pick<AirtableClient
     if (!['succeeded', 'failed', 'needs_review'].includes(job.status)) continue;
     const ok = job.status === 'succeeded';
     const msg = ok ? String(job.result?.message ?? 'Done') : `${job.status === 'needs_review' ? 'Needs review' : 'Failed'}: ${job.error ?? 'unknown error'}`;
-    await at.update(DECISIONS, r.id, { [DF.status]: ok ? 'Done' : 'Failed', [DF.result]: msg });
-    await say(`${ok ? ':white_check_mark:' : ':x:'} ${msg}`);
+    // Alex 2026-12-07: "I'm sitting here clicking approve under the impression it's working." A clear failure (the tool
+    // said no, nothing changed) puts the card back in his queue with the reason on it; approving again runs it fresh.
+    // A failure that may have gone through stays Failed and says to check first: never repeated by itself.
+    if (job.status === 'failed' && retrySafe(String(job.error ?? ''))) {
+      const why = String(job.error ?? 'unknown error').replace(/\s+/g, ' ').slice(0, 400);
+      await db.query(`INSERT INTO decision_retries (request_id, base, decision_rec, error) VALUES ($1,$2,$3,$4) ON CONFLICT (request_id) DO NOTHING`, [requestId, base, r.id, why]);
+      const issue = text(r.fields[DF.issue]).replace(/^⚠️ Last try failed[^\n]*\n\n/, '');
+      await at.update(DECISIONS, r.id, { [DF.status]: 'Waiting', [DF.result]: `Failed, nothing changed: ${why}. Back in your queue: approve again to retry.`, [DF.issue]: `⚠️ Last try failed, nothing changed: ${why}. Approve again to retry (once it is fixed), or reject.\n\n${issue}` });
+      await say(`:x: Failed, nothing changed: ${why}\nThe card is back in your queue: approve again to retry, or reject.`);
+      finished++;
+      continue;
+    }
+    const unsure = !ok && !retrySafe(String(job.error ?? ''));
+    await at.update(DECISIONS, r.id, { [DF.status]: ok ? 'Done' : 'Failed', [DF.result]: unsure ? `${msg}\nMay have partly gone through: check before trying again. Not retried by itself.` : msg });
+    await say(`${ok ? ':white_check_mark:' : ':x:'} ${msg}${unsure ? '\n:warning: This may have partly gone through: check it before trying again. It is not retried by itself.' : ''}`);
     finished++;
   }
   return { posted, decided, started, finished };
+}
+
+/**
+ * A failure that is safe to run again on the next approval: the tool clearly said no and nothing was written. Not safe:
+ * an unclear outcome (timeout, network error, server error on a write) or a run that already did some steps ("Done:").
+ */
+export function retrySafe(error: string): boolean {
+  if (!error.trim()) return false;
+  if (/^Done:/m.test(error)) return false;
+  if (/outcome unknown|may have|not sure|unclear|timed? ?out|timeout|deadline/i.test(error)) return false;
+  return true;
 }
