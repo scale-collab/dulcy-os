@@ -419,7 +419,7 @@ function DomainGroup({ g, showClient, canEdit, live, onSaved, pick }: { g: Inbox
         <StatusDot tone={STATUS[g.status].tone} label={STATUS[g.status].label} />
         <span className="min-w-0 break-all font-semibold text-fg">{g.domain}</span>
         {showClient && <Pill>{g.client}</Pill>}
-        {g.blacklist === 'Listed' && <Pill tone="bad">Blacklisted</Pill>}
+        {g.blacklist === 'Listed' && <Pill tone="warn">Blacklisted (watch)</Pill>}
         {g.renewal && <span className="ml-auto text-xs text-muted">renews {md(g.renewal)}</span>}
       </div>
       <div className="hidden md:block">

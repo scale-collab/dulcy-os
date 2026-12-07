@@ -255,8 +255,9 @@ export function inboxReasons(a: InboxFacts): Reason[] {
 /** A domain's reasons (blacklist, monitoring, expiry). Pure. */
 export function domainReasons(d: DomainFacts, now: Date): Reason[] {
   const out: Reason[] = [];
-  if (d.blacklist === 'Listed' || d.blacklistCount > 0) out.push({ code: 'blacklist', level: 'spam', owner: 'Atlas', text: `Blacklisted${d.blacklistCount ? ` on ${d.blacklistCount}` : ''}${d.found ? `: ${d.found.replace(/\s+/g, ' ').slice(0, 80)}` : ''}` });
-  else if (d.health === 'Blacklisted') out.push({ code: 'blacklist', level: 'spam', owner: 'Atlas', text: 'Blacklisted (Domain Health)' });
+  // Alex 2026-12-07: a blacklist is not spam. Only a placement test under 60% is. Blacklists are watched (At risk).
+  if (d.blacklist === 'Listed' || d.blacklistCount > 0) out.push({ code: 'blacklist', level: 'risk', owner: 'Atlas', text: `Blacklisted${d.blacklistCount ? ` on ${d.blacklistCount}` : ''}${d.found ? `: ${d.found.replace(/\s+/g, ' ').slice(0, 80)}` : ''}` });
+  else if (d.health === 'Blacklisted') out.push({ code: 'blacklist', level: 'risk', owner: 'Atlas', text: 'Blacklisted (Domain Health)' });
   else if (d.blacklist === 'Check Failed') out.push({ code: 'blacklistCheck', level: 'risk', owner: 'Riley', text: 'Blacklist check failed' });
   if (['Error', 'Needs Attention'].includes(d.monitoring)) out.push({ code: 'monitoring', level: 'risk', owner: 'Riley', text: `EmailGuard monitoring: ${d.monitoring}` });
   if (d.health === 'At Risk' && !out.some((r) => r.code === 'blacklist')) out.push({ code: 'domainHealth', level: 'risk', owner: 'Atlas', text: 'Domain Health: At Risk' });
@@ -315,7 +316,7 @@ export function domainDoing(reasons: Reason[], replacement: Replacement | null):
   if (replacement) return replacement.status === 'Pending Review' ? 'Replacement waiting for your OK in Decisions.' : `Replacement ${replacement.status.toLowerCase()}.`;
   const top = reasons.find((r) => r.level === 'spam') ?? reasons[0];
   if (!top) return '';
-  if (top.code === 'blacklist') return 'Nothing automatic: the health loop re-reads the blacklist only when an inbox fails its retest.';
+  if (top.code === 'blacklist') return 'Watch it: not spam while its placement tests pass (60%+). Keep links to our sending domains out of the emails.';
   if (top.code === 'expired' || top.code === 'expiring') return 'Nothing automatic: renew it or let it go.';
   if (top.code === 'blacklistCheck' || top.code === 'monitoring') return 'Nothing automatic: the EmailGuard check needs a look.';
   return 'Nothing automatic yet.';

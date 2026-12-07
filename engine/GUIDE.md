@@ -1903,9 +1903,9 @@ Alex (a sample finished at 3:51, the next step posted at 4:00): "Throughout the 
      - A domain problem (blacklisted, expiring) is one line for the domain, not one per inbox.
      - Sick and resting show; **Watch** is folded underneath.
    - **When is an inbox sick?**
-     - Sick: placement under 60% (the rest line), disconnected (Riley), warm-up stopped for causing bounces, warm-up score under 50, bounce over 4% (100+ contacted), its domain blacklisted or expired, failed its retest (replacement), Manual Review, or marked Spam in Airtable.
-     - Watch: placement 60-74%, warm-up off or paused, warm-up score 50-69 (new campaigns need 70+), bounce over 2.5%, domain expiring within 30 days, a failed blacklist check or EmailGuard error (Riley), a health-loop error (Riley).
-     - Resting: the health loop or the bounce agent rested it (Spam Protocol Stage "Resting 7 Days"). While it rests, its bad score or bounce doesn't count as sick (the rest is the fix); a disconnect or a blacklist still does.
+     - Sick: placement under 60% (the rest line), disconnected (Riley), warm-up stopped for causing bounces, warm-up score under 50, bounce over 4% (100+ contacted), its domain expired, failed its retest (replacement), Manual Review, or marked Spam in Airtable.
+     - Watch: **its domain on a blacklist (e.g. SURBL)** (Alex 2026-12-07: a blacklist alone is not spam; only a placement test under 60% means the inbox lands in spam; blacklists are important to watch, so keep links to our sending domains out of the emails), placement 60-74%, warm-up off or paused, warm-up score 50-69 (new campaigns need 70+), bounce over 2.5%, domain expiring within 30 days, a failed blacklist check or EmailGuard error (Riley), a health-loop error (Riley).
+     - Resting: the health loop or the bounce agent rested it (Spam Protocol Stage "Resting 7 Days"). While it rests, its bad score or bounce doesn't count as sick (the rest is the fix); a disconnect still does.
      - The 60% / 4% / 2.5% lines are your rules. The watch lines (75%, 70, 30 days) are HQ's display choices, taken from the Airtable screens it replaces; say if you want them changed.
    - **All inboxes:** search (inbox, domain or client), status chips, grouped by domain, worst first. Each inbox shows placement, warm-up, bounce and daily limit, and the Airtable link.
    - **Placement tests:** the newest test per client and domain (the worst inbox is the domain's score; tap a domain for each inbox and Google / Outlook), and how fresh the scores are:

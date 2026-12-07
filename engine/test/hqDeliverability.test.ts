@@ -117,7 +117,7 @@ test('domain rules: blacklisted sick, check failed / monitoring error (Riley) wa
   const d = { blacklist: 'Clean', blacklistCount: 0, found: '', monitoring: 'Active', health: 'Healthy', renewal: '', purchaseStatus: 'Provisioned' };
   const c = (f: Partial<typeof d>) => domainReasons({ ...d, ...f }, now).map((r) => `${r.code}:${r.level}:${r.owner}`);
   assert.deepEqual(c({}), []);
-  assert.deepEqual(c({ blacklist: 'Listed', blacklistCount: 2, found: 'spamhaus\nbarracuda' }), ['blacklist:spam:Atlas']);
+  assert.deepEqual(c({ blacklist: 'Listed', blacklistCount: 2, found: 'spamhaus\nbarracuda' }), ['blacklist:risk:Atlas']);
   assert.match(domainReasons({ ...d, blacklist: 'Listed', blacklistCount: 2, found: 'spamhaus\nbarracuda' }, now)[0].text, /^Blacklisted on 2: spamhaus barracuda$/);
   assert.deepEqual(c({ blacklist: 'Check Failed' }), ['blacklistCheck:risk:Riley']);
   assert.deepEqual(c({ monitoring: 'Error' }), ['monitoring:risk:Riley']);
@@ -244,14 +244,14 @@ test('deliverability API: session needed; tiles; Needs attention shows sick + re
   const cookie = await login();
   const r = await call('GET', '/hq/api/deliverability', cookie);
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(r.body.tiles, { healthy: 1, risk: 1, spam: 6, resting: 1, total: 9 }, 'Lead Flo (inactive) is left out; the Twenty West pair counts once');
+  assert.deepEqual(r.body.tiles, { healthy: 1, risk: 3, spam: 4, resting: 1, total: 9 }, 'Lead Flo (inactive) is left out; the Twenty West pair counts once');
   assert.equal(r.body.hidden.inactiveInboxes, 1);
   const twm = r.body.clients.find((c: any) => c.key === 'twentywestmedia');
-  assert.deepEqual([twm.name, twm.tiles.total, twm.tiles.spam, twm.tiles.resting, twm.tiles.risk], ['Twenty West', 6, 4, 1, 1], 'c@ is on the old Twenty West record and still counts here');
+  assert.deepEqual([twm.name, twm.tiles.total, twm.tiles.spam, twm.tiles.resting, twm.tiles.risk], ['Twenty West', 6, 2, 1, 3], 'c@ is on the old Twenty West record and still counts here');
   const byTitle = Object.fromEntries(r.body.items.map((i: any) => [i.title, i]));
   assert.deepEqual(Object.keys(byTitle).sort(), ['a@twm-mail.com', 'b@twm-mail.com', 'c@twm-reach.com', 'd@twm-reach.com', 'dulcy-ok.com', 'h@dulcy-ok.com', 'listed.com', 'x@dulcy-try.com'],
     'listed.com is one line (its 2 inboxes are not repeated); healthy inboxes are not listed');
-  assert.deepEqual(r.body.items.map((i: any) => i.status), ['spam', 'spam', 'spam', 'spam', 'spam', 'resting', 'risk', 'risk'], 'spam, then resting, then at risk');
+  assert.deepEqual(r.body.items.map((i: any) => i.status), ['spam', 'spam', 'spam', 'spam', 'resting', 'risk', 'risk', 'risk'], 'spam, then resting, then at risk');
   assert.deepEqual([byTitle['listed.com'].kind, byTitle['listed.com'].inboxes, byTitle['listed.com'].reason], ['domain', 2, 'Blacklisted on 2: spamhaus barracuda']);
   assert.deepEqual([byTitle['a@twm-mail.com'].reason, byTitle['a@twm-mail.com'].owner], ['Placement 45% (11/21)', 'Atlas']);
   assert.match(byTitle['a@twm-mail.com'].doing, /before the health loop started/);
@@ -285,9 +285,9 @@ test('deliverability API: read only, batched (no per-row calls), no passwords, c
   assert.ok(!lists.some((l) => l.fields.includes(LOGIN_PASSWORD_FIELD) || l.fields.includes('fldXadpWkyEanTp1t')), 'password fields are never asked for');
   // Cached: a change shows only after 60 seconds (or the cache is cleared).
   (tables[ACCOUNTS].recACCD0000000001 as any)[EX.warmupScore] = 95;
-  assert.equal((await call('GET', '/hq/api/deliverability', cookie)).body.tiles.risk, 1, 'still the cached copy');
+  assert.equal((await call('GET', '/hq/api/deliverability', cookie)).body.tiles.risk, 3, 'still the cached copy');
   _resetDelivCache();
-  assert.equal((await call('GET', '/hq/api/deliverability', cookie)).body.tiles.risk, 0);
+  assert.equal((await call('GET', '/hq/api/deliverability', cookie)).body.tiles.risk, 2);
   // Members (Josh) read it too.
   await upsertUser(db, 'josh@dulcy.io', 'member', 'josh long password 1', 'Josh');
   assert.equal((await call('GET', '/hq/api/deliverability', await login('josh@dulcy.io', 'josh long password 1'))).status, 200);
@@ -299,10 +299,10 @@ test('All inboxes: grouped by domain (worst first), search, client filter, statu
   const r = await call('GET', '/hq/api/deliverability/inboxes', cookie);
   assert.equal(r.body.total, 9);
   assert.deepEqual(r.body.groups.map((g: any) => [g.domain, g.status, g.inboxes.length]), [
-    ['dulcy-ok.com', 'spam', 2], ['dulcy-try.com', 'spam', 1], ['listed.com', 'spam', 2], ['twm-mail.com', 'spam', 2], ['twm-reach.com', 'spam', 2],
+    ['dulcy-ok.com', 'spam', 2], ['dulcy-try.com', 'spam', 1], ['twm-mail.com', 'spam', 2], ['twm-reach.com', 'spam', 2], ['listed.com', 'risk', 2],
   ]);
   assert.deepEqual(r.body.groups[0].inboxes.map((i: any) => i.email), ['h@dulcy-ok.com', 'g@dulcy-ok.com'], 'worst inbox first');
-  assert.equal(r.body.groups[2].inboxes[0].reasons[0].fromDomain, true, 'a listed domain makes its inboxes Spam too');
+  assert.deepEqual([r.body.groups[4].inboxes[0].status, r.body.groups[4].inboxes[0].reasons[0].fromDomain], ['risk', true], 'a listed domain makes its inboxes At risk (watch), not Spam (Alex 2026-12-07)');
   assert.deepEqual(r.body.clients.map((c: any) => c.key).sort(), ['dulcy', 'twentywestmedia'], 'one chip for the Twenty West pair');
   const q = await call('GET', '/hq/api/deliverability/inboxes?q=REACH', cookie);
   assert.deepEqual(q.body.groups.map((g: any) => g.domain), ['twm-reach.com']);
