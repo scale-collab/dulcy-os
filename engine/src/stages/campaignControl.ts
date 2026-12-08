@@ -15,6 +15,7 @@ import { NeedsReviewError, PermanentError, WaitError } from '../errors.js';
 import { bisonFor, type BisonClient } from '../providers/emailbison.js';
 import { alert, alertUrl } from '../log.js';
 import { saveReport } from '../hq/reports.js';
+import { sequenceCopyProblems } from '../campaign/copyLint.js';
 
 export interface ControlTarget { campaignId: number; recordId?: string; name?: string; outputType?: 'direct' | 'generic'; senderEmailIds?: string[] }
 interface ControlInput { campaignRecordId?: string; name?: string; workspace: string; workspaceId?: number; targets: ControlTarget[] }
@@ -121,8 +122,12 @@ async function emailBisonCheck(bison: BisonClient, id: number): Promise<{ check:
   if (![...LAUNCHABLE, ...LIVE_STATUSES].includes(status)) problems.push(`status is "${status || 'unknown'}" (a launch needs draft, paused or already live)`);
   const leads = await bison.campaignLeadTotal(id);
   if (!(leads > 0)) problems.push('it has no leads');
-  const steps = (await bison.getSteps(id)).filter((s) => !s.variant);
+  const all = await bison.getSteps(id);
+  const steps = all.filter((s) => !s.variant);
   if (steps.length === 0) problems.push('it has no sequence steps');
+  // Atlas's final copy review, on the copy exactly as EmailBison will send it (Alex, 2026-12-08).
+  const copy = sequenceCopyProblems(all);
+  if (copy.length) problems.push(`copy problems: ${copy.join('; ')}`);
   const senders = await bison.campaignSenders(id);
   const off = senders.filter((s) => s.status && s.status !== 'connected');
   if (senders.length === 0) problems.push('it has no senders');

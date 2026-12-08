@@ -857,3 +857,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ## 2026-12-08 — The Marketing Cartel Hair campaign = hair restoration only, no salons (Alex)
 - Rule: Cartel's Hair campaign (list and copy) targets hair restoration / transplant businesses only. No hair salons.
 - Why: Alex: "We have to change hair salon for hair restoration. Like, it's specifically only restoration, no salons."
+
+## 2026-12-08 — Atlas's final review reads the copy in EmailBison, and blocks the launch on anything a prospect must never see (Alex)
+- Rule: before any launch, Atlas checks every email and variant as it sits in EmailBison (not Airtable): no "Variant N:"/"Version A" labels, "Subject:" prefixes, "Re: Re:", [placeholders], {{ }}, TODO/draft notes, broken spintax, or empty subjects/bodies. Any hit = launch refused, with the exact email named. Built into the engine launch gate; Atlas checks hand-built campaigns himself.
+- Why: 5 live campaigns went out with "Variant 1:" in the subject; Ike (MJJ) noticed. Alex: "Atlas should have caught that in the final review in EmailBison."

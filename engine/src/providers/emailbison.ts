@@ -28,7 +28,7 @@ export const noOwnKeyError = (teamId: number | string | undefined) =>
 const WRONG_WORKSPACE = /switch to the workspace|this action is unauthorized/i;
 
 export interface BisonCampaign { id: number; name: string; status?: string; created_at?: string }
-export interface BisonStep { id: number; order: number; email_subject?: string; variant?: boolean; variant_from_step_id?: number | null }
+export interface BisonStep { id: number; order: number; email_subject?: string; email_body?: string; thread_reply?: boolean; variant?: boolean; variant_from_step_id?: number | null }
 export interface BisonLeadList { id: number; name?: string; status?: string; leads_processed?: number; leads_succeeded?: number; leads_failed?: number; error_messages?: unknown }
 export interface BisonSender { id: string; status: string; email?: string }
 
