@@ -41,6 +41,13 @@ The rules (in force, `editing-brief.md`, `editing-style.md` section 8, RULES.md)
 6. One view of Alex, head and chin in frame.
 7. Starts on his first real sentence; ends on his last useful sentence, no end card or black tail.
 
+## Sienna's edit notes (what worked in AI Producer; not Alex's rules)
+- 2026-12-08 (How I Pay Myself as an Agency Owner, IMG_0513, project C1NHG987QFFX):
+  - Walking selfie shots in a white shirt: AI Producer's plain caption look (white, soft shadow) is hard to read on the shirt. A 3px dark outline (`-webkit-text-stroke`, `paint-order: stroke fill`) fixed it and matches the outlined captions on his own Raw uploads.
+  - `build_captions` picks emphasis words even when given none (italic serif); set every word's `"emphasis"` to false and neutralise the `data-emph` rule (keyword highlight is off, editing-style.md section 8.4).
+  - Starting a project from the Frame.io link stalled on a 2.1 GB 4K .mov (empty project, no task). Download it with curl, then `sign_upload` + PUT + `start_transcribe_project` worked. Preparing the 4K HDR source then took about 38 min.
+  - Clean-up cut: only um/uh, false starts, repeated restarts and pauses over 1 s; "you know" kept. 9:05 → 8:39.
+
 ## Alex's notes (newest first; add after every review, his words, dated)
 - 2026-12-07: "for raw theyre very simple. they were modeled after the nik setting style of raw videos."
 - 2026-12-07 (first AI Producer test, C1NHDV2S9GH6): "the raw looks okay".
