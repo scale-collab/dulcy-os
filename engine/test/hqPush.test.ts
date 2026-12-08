@@ -183,6 +183,9 @@ test('a tap opens the exact item: waiting tasks, asks, failed runs (pure)', () =
   assert.deepEqual([job.url, job.title, job.body, job.dedupeKey], ['agents/Riley/runs/riley.apply', 'Riley: riley.apply failed (2 runs)', 'n8n answered 500.', 'job:riley.apply:2026-12-02']);
   assert.equal(pushUrl(job.url), '#/agents/Riley/runs/riley.apply');
   assert.equal(jobEvent({ kind: 'x.y', n: 1, review: true, error: null, key: 'x.y:d' }).body, 'A run did not finish.');
+  const stopped = jobEvent({ kind: 'reply.send', n: 1, review: true, error: 'the prospect wrote again; this needs a reply, not a follow-up', key: 'reply.send:d' });
+  assert.deepEqual([stopped.type, stopped.audience], ['reply', 'team'], 'a stopped reply send follows the New replies switch (off for the owner)');
+  assert.deepEqual([job.type, job.audience], ['error', 'owner'], 'other failed runs stay run-failure pushes');
 
   assert.equal(needsFocus(['ask:1', 'task:2', 'ask:1', 'decision:recX', 'ask:x']), 'needs?focus=ask%3A1%2Ctask%3A2');
   assert.equal(needsFocus([]), 'needs');
