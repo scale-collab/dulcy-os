@@ -66,6 +66,8 @@ export function sequenceCopyProblems(steps: SentStepLike[]): string[] {
       if (sq) bad(where, `has an unfilled placeholder "${sq[0]}"`);
       const note = DRAFT_NOTE.exec(text);
       if (note) bad(where, `has a draft note "${note[0]}"`);
+      const esc = /\{[^{}\n]*\\[^{}\n]*\}/.exec(text);
+      if (esc) bad(where, `has a broken variable "${esc[0]}" (a backslash inside { })`);
       const brace = braceProblem(text);
       if (brace) bad(where, `spintax/variable braces are broken (${brace})`);
     }

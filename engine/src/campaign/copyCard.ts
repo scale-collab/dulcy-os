@@ -22,6 +22,15 @@ const THREAD = (step: number) => CC.thread[step] ?? CAMPAIGN_FIELDS[`Thread Repl
 export const COPY_FIELD_IDS = [...new Set([...REVIEW_IDS, ...SEQ_IDS])];
 const READ_IDS = [...new Set([NAME, ...COPY_FIELD_IDS, ...[2, 3, 4].map(THREAD), ...CC.variants])].filter(Boolean);
 
+/**
+ * A copy value with chat markdown escapes taken out of its variables: "{FIRST\\_NAME}" → "{FIRST_NAME}" (Human card,
+ * 2026-12-08: the sequence fields got "{FIRST\\_NAME}", which EmailBison would send as-is). Only inside { }. Pure.
+ */
+export const cleanCopyValue = (v: unknown): unknown => (typeof v === 'string' ? v.replace(/\{([^{}\n]*\\[^{}\n]*)\}/g, (_m, inner: string) => `{${inner.replace(/\\([_*~`\\])/g, '$1')}}`) : v);
+/** Every copy field of a Campaigns write cleaned (other fields as they are). Pure. */
+export const cleanCopyFields = (tableId: string | undefined, fields: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
+  tableId !== CAMPAIGNS_TABLE || !fields ? fields : Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, COPY_FIELD_IDS.includes(k) ? cleanCopyValue(v) : v]));
+
 type AirStep = { system: string; op?: string; tableId?: string; record_id?: string; fields?: Record<string, unknown>; label?: string };
 /** An Airtable update of a Campaign that writes copy. Pure. */
 export const isCopyStep = (s: AirStep): boolean =>
