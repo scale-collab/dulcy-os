@@ -124,7 +124,7 @@ const HEADER = ['Email', 'Verification Status', 'First Name', 'Last Name', 'Comp
 const TAB = [HEADER, ['new1@a.com', 'Good', 'Ann', 'Lee', 'A'], ['new2@b.com', 'Good', 'Bo', 'Ng', 'B'], ['old@c.com', 'Good', 'Cy', 'Ra', 'C']];
 const bisonCampaign = (id: number, over: Record<string, unknown> = {}) => ({
   id, name: `C${id}`, leads: new Set(['old@c.com']), senders: ['11', '12'], status: 'draft',
-  steps: [{ id: 9000 + id, order: 1, email_subject: 'quick one', variant: false }], ...over,
+  steps: [{ id: 9000 + id, order: 1, email_subject: 'quick one', email_body: 'Hi {FIRST_NAME}, {quick|short} note.', variant: false }], ...over,
 });
 
 beforeEach(async () => {
@@ -281,6 +281,14 @@ test('launch refused: EmailBison campaign has no leads, or a sender is not conne
   bison.senderStatus = () => 'connected';
   bison.campaigns[0].steps = [];
   await refused(/no sequence steps/);
+});
+
+test('launch refused: Atlas final copy review finds a "Variant 1:" label in EmailBison (Alex, 2026-12-08)', { skip }, async () => {
+  bison.campaigns[0].steps = [
+    { id: 9501, order: 1, email_subject: 'Variant 1: quick one', email_body: 'Hi {FIRST_NAME}', variant: false },
+    { id: 9502, order: 1, email_subject: 'Variant 2: quick two', email_body: 'Hello {FIRST_NAME}', variant: true, variant_from_step_id: 9501 },
+  ];
+  await refused(/copy problems: email 1 subject: has a "Variant 1:" label; email 1 variant 2 subject: has a "Variant 2:" label/);
 });
 
 test('launch refused: client cancelled', { skip }, async () => {

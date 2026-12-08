@@ -142,6 +142,7 @@ Before recommending launch, verify:
 - The list plan includes QA rather than trusting a database pull blindly.
 - No campaign is mixing multiple unrelated offer types or several competing ideas.
 - Existing winning campaigns are not being rebuilt simply for novelty.
+- **Final review in EmailBison (Alex, 2026-12-08):** read every email and variant as EmailBison will send it, not as Airtable shows it. Nothing a prospect must never see: no "Variant 1:" / "Version A" labels, no "Subject:" prefix, no "Re: Re:", no [placeholders] or {{ }}, no TODO/notes, no broken { } spintax, no empty subject on a first email. The engine's launch gate does this check automatically and refuses the launch if it finds one (`campaign/copyLint.ts`); check it yourself on any campaign built by hand.
 
 If any gate fails, state the exact missing input or conflict and fix that before launch.
 
