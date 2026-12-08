@@ -868,7 +868,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ## Video PDF guides: real examples, no live rewrites, Agency Ignition slide, varied looks (Alex, 2026-12-08)
 - When a video reviews real examples (emails, scripts, pages), the PDF shows the full anonymized original, what's wrong and the lesson. Why: "the email is not in the pdf".
 - Never put the rewritten "After" version in the PDF or the outline. Alex writes it live on camera. Why: "dont put the after scripts in the pdf because ill write that live".
-- Every PDF ends with an Agency Ignition join slide before the Dulcy slide. The Apprentice plan is shown as Free; no paid price is shown (none confirmed). Join link: agencyignition.io. Why: "add the slide for agency ignition to have people join… the apprentice plan is free now".
+- Every PDF ends with an Agency Ignition join slide before the Dulcy slide: the Apprentice plan (Free) and the Strategist plan ($197/mo, 7-day free trial), with features from agencyignition.io. Partnerships are a Strategist feature, not Apprentice (Alex, 2026-12-08: "its called Strategiest plan… the partnerships were moved to the paid plan"). Join link: agencyignition.io. Why: "add the slide for agency ignition to have people join… the apprentice plan is free now".
 - Each PDF gets one of 5 colour themes, rotating by publish date, so back-to-back videos don't look the same. Why: "make sure that each pdf doesnt look exactly the same each time".
 
 ## 2026-12-08 — Every card that changes copy shows it in the normal campaign copy card format (Alex)

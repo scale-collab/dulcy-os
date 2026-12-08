@@ -266,16 +266,16 @@ export interface ResourceDoc {
 }
 /**
  * The Agency Ignition slide on every video PDF (Alex 2026-12-08: "add the slide for agency ignition to have people
- * join… take my old gamma but just know the apprentice plan is free now"). From his Gamma decks "Agency Ignition |
- * YouTube Funnel" and "Best Ways To Grow An Online Business As A BEGINNER": the $197 plan is the Apprentice plan,
- * now free. No paid price is shown (not confirmed for now).
+ * join… the apprentice plan is free now"). Plans, features and price from https://agencyignition.io (read 2026-12-08):
+ * Apprentice is free, the paid plan is called Strategist ($197/m, 7-day free trial). Alex 2026-12-08: "its called
+ * Strategiest plan… the partnerships were moved to the paid plan".
  */
 export const AGENCY_IGNITION = {
   label: 'Want to learn to do this yourself? Join Agency Ignition.',
   intro: 'The community, coaching and tools I use to run cold outbound. Start on the free Apprentice plan.',
   plans: [
-    { name: 'Apprentice plan', price: 'Free', points: ['Agency Ignition community', '1 weekly group coaching call', 'Base curriculum', 'Partnerships: leads, coaching, hiring, automations, inboxes, deliverability', 'Lifetime deals from the Dulcy team', 'Help with your scripts and deliverability'] },
-    { name: 'Full membership', price: '', points: ['50+ hours of training', '25+ lead scrapers (BuiltWith, Storeleads, Clutch, Google My Business, G2 and more)', '3 weekly group coaching calls', 'Templates: real sales calls, VSL, landing page, contracts, hiring', 'Tools: CSV breaker, waterfall sequencer, deliverability tester', 'Everything in the Apprentice plan'] },
+    { name: 'Apprentice plan', price: 'Free', points: ['Full Agency Ignition curriculum', '1 weekly group coaching call', 'Private Agency Ignition community', 'Templates and scripts: offers, cold email, VSLs', 'Campaign help and live feedback'] },
+    { name: 'Strategist plan', price: '$197/mo', points: ['7-day free trial', 'Everything in the Apprentice plan', '3 weekly group calls', 'Unlimited scraping and 25+ tools', 'Real sales and onboarding call recordings', 'Landing page, AI employee, Clay prompt, hiring and sales script templates', 'Priority access to our team and the Strategist community', 'Partnerships: leads, coaching, hiring, automations, inboxes, deliverability'] },
   ],
   url: 'https://agencyignition.io',
 } as const;
