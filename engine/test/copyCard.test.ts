@@ -38,9 +38,9 @@ test('the copy after the change, in the approval 2 format: emails grouped, varia
 test('step line: campaign name, which emails, no record ID or raw fields', () => {
   const s = { ...step(change), label: 'Human Marketing - Product Page Video', changedEmails: [1] } as ReadyStep;
   assert.ok(isCopyStep(s));
-  assert.equal(stepLine(s, 0), '1. Save the new copy shown above to "Human Marketing - Product Page Video" (Email 1)');
+  assert.equal(stepLine(s, 0), '1. Save the new copy shown above to "Human Marketing - Product Page Video" (Email 1). If it is waiting on the client\'s approval, it goes back to them: they get the review email and a new 48-hour clock');
   const withCount = { ...step({ ...change, [CC.variants[0]]: '1' }), label: 'X', changedEmails: [1, 2, 3] } as ReadyStep;
-  assert.equal(stepLine(withCount, 1), '2. Save the new copy shown above to "X" (Emails 1, 2 and 3); also Number of variants - Step 1 = 1');
+  assert.equal(stepLine(withCount, 1), '2. Save the new copy shown above to "X" (Emails 1, 2 and 3); also Number of variants - Step 1 = 1. If it is waiting on the client\'s approval, it goes back to them: they get the review email and a new 48-hour clock');
   assert.equal(emailList([2]), 'Email 2');
 });
 
@@ -77,7 +77,7 @@ test('open copy cards made before today are redrawn once; Action Input never cha
   assert.equal(updates.length, 1);
   assert.deepEqual(Object.keys(updates[0].f).sort(), [DF.checked, DF.fix].sort());
   assert.match(String(updates[0].f[DF.checked]), /^Only his 5 points\.\n\n### Human Marketing - Product Page Video\n\*Email 1 · changed\*/);
-  assert.match(String(updates[0].f[DF.fix]), /\n1\. Save the new copy shown above to "Human Marketing - Product Page Video" \(Email 1\)$/);
+  assert.match(String(updates[0].f[DF.fix]), /\n1\. Save the new copy shown above to "Human Marketing - Product Page Video" \(Email 1\)\. If it is waiting on the client's approval, it goes back to them/);
   assert.equal(beforeCopy(String(updates[0].f[DF.checked])), 'Only his 5 points.');
 });
 
@@ -87,4 +87,31 @@ test('"{FIRST\\_NAME}" (a chat markdown escape) is cleaned out of copy before it
   const body = CAMPAIGN_FIELDS['Campaign Body 1 Version 1'];
   assert.deepEqual(cleanCopyFields(CAMPAIGNS_TABLE, { [body]: 'Hi {FIRST\\_NAME}', [NAME]: 'x\\_y' }), { [body]: 'Hi {FIRST_NAME}', [NAME]: 'x\\_y' });
   assert.deepEqual(cleanCopyFields('tblOther0000000000', { a: '{X\\_Y}' }), { a: '{X\\_Y}' });
+});
+
+test('✅ on a copy card sends a campaign waiting on the client back for approval (Alex 2026-12-08); others are left alone', async () => {
+  const { resubmitToClient, resubmitFields, copyCampaigns, RESUBMIT_NOTE } = await import('../src/campaign/copyCard.js');
+  const REC2 = 'recjZxOMCaTczXIwm', REC3 = 'recAAAAAAAAAAAAAA';
+  const stages: Record<string, string> = { [REC]: 'Client Review', [REC2]: 'Changes Requested', [REC3]: 'Client Approved' };
+  const writes: [string, Record<string, unknown>][] = [];
+  const at = { get: async (_t: string, id: string) => ({ fields: { [CC.workflow]: stages[id] } }), update: async (_t: string, id: string, f: Record<string, unknown>) => { writes.push([id, f]); } };
+  const s = (rec: string, label: string) => ({ ...step(change), record_id: rec, label });
+  const steps = [s(REC, 'Product Page Video'), s(REC, 'Product Page Video'), s(REC2, 'AI Search Scorecard'), s(REC3, 'Old one')];
+  assert.deepEqual(copyCampaigns(steps), [REC, REC2, REC3]);
+  const now = new Date('2026-12-08T17:00:00Z'); // Tuesday
+  const lines = await resubmitToClient(at, steps, now);
+  assert.deepEqual(writes.map((w) => w[0]), [REC, REC2]);
+  assert.deepEqual(writes[0][1], resubmitFields(now));
+  assert.equal(writes[0][1][CC.workflow], 'Client Review');
+  assert.equal(writes[0][1][CC.submittedAt], '2026-12-08T17:00:00.000Z');
+  assert.equal(writes[0][1][CC.autoApproveAt], '2026-12-10T17:00:00.000Z');
+  assert.equal(writes[0][1][CC.approvalSource], '');
+  assert.match(lines[0], /"Product Page Video" sent back to the client/);
+  assert.match(lines[2], /"Old one" is not waiting on the client \(Client Approved\)/);
+  assert.match(stepLine({ ...step(change), label: 'X', changedEmails: [1] } as ReadyStep, 0), new RegExp(RESUBMIT_NOTE.slice(0, 30)));
+  // A Friday submission skips the weekend.
+  assert.equal(resubmitFields(new Date('2026-12-11T17:00:00Z'))[CC.autoApproveAt], '2026-12-15T17:00:00.000Z');
+  // One campaign failing never stops the others.
+  const bad = { get: async () => { throw new Error('Airtable busy'); }, update: async () => undefined };
+  assert.match((await resubmitToClient(bad, [s(REC, 'P')], now))[0], /NOT sent back to the client: Airtable busy/);
 });

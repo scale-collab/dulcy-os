@@ -875,5 +875,11 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Rule: any card that changes campaign copy (whoever makes it, however the feedback came in: portal, Slack, chat) shows the copy like approval 2: the campaign's name, one block per email, variants A/B with their subjects, the full text, changed emails marked. No record IDs, no raw field names, no cut-off text.
 - Why: Atlas's "Human Marketing: Zack's 5 copy points" card showed raw Airtable writes (record IDs, bodies cut at 160 characters). Alex: "any copy or whatever should just use the format of the normal campaign process card so I can cleanly read the script and call it a day there."
 
+
+## 2026-12-08 — Approving a copy change for a campaign waiting on the client sends it back to them (Alex)
+- When a client asks for copy changes and Atlas's change card is approved (✅), the engine saves the copy AND, if the campaign is waiting on the client (Workflow Stage Client Review or Changes Requested), sends it back for approval: the same as "Send for approval" (Client Review, new Submitted At, 48 weekday-hour Auto Approve At, approval source cleared). The client gets the review email once; Alex does not resubmit by hand.
+- Client feedback normally comes through the portal; this covers feedback given another way (Zack, Human Marketing, in Slack).
+- A campaign the client already approved is never sent back by this.
+- Why (Alex): "when a client requests changes ... when I click approve, it should also resubmit it to him."
 ## Video PDF example emails keep their spacing (Alex, 2026-12-08)
 - Example emails in the PDF keep their real spacing: greeting, paragraphs, list items and sign-off on their own lines (" // " between them in the outline). Long emails get smaller text so the whole email fits. Why: Alex, 2026-12-08: "was the spacing of all 4 of those emails 1 big paragraph?"

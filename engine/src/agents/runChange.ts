@@ -20,7 +20,7 @@ import type { Stage } from '../stages/index.js';
 import { allowedField, fieldByName, findLookupTable, loadSchema, type LookupAirtable, type SchemaTable } from '../hq/chatLookup.js';
 // Contracts (Alex 2026-12-03): Action / Review Status only through Cole's approved contract cards; Status, Contract ID, PDF never.
 import { CONTRACTS_TABLE, contractWriteProblem } from '../hq/contractGuard.js';
-import { COPY_FIELD_IDS, cleanCopyFields, emailList, isCopyStep } from '../campaign/copyCard.js';
+import { COPY_FIELD_IDS, RESUBMIT_NOTE, cleanCopyFields, emailList, isCopyStep, resubmitToClient } from '../campaign/copyCard.js';
 
 export const RUN_CHANGE_ACTION = 'Run Change';
 export const RUN_CHANGE_KIND = 'agent.run_change';
@@ -60,7 +60,7 @@ export function stepLine(s: ReadyStep, i: number): string {
     // Copy on a Campaign (Alex 2026-12-08): the card shows the emails above, like the copy card; this line just says where.
     if (isCopyStep(s)) {
       const rest = Object.entries(s.names ?? {}).filter(([id]) => !COPY_FIELD_IDS.includes(id)).map(([id, name]) => `${name} = ${short(s.fields![id])}`).join('; ');
-      return `${i + 1}. Save the new copy shown above to "${s.label || 'the campaign'}" (${emailList(s.changedEmails ?? [])})${rest ? `; also ${rest}` : ''}`;
+      return `${i + 1}. Save the new copy shown above to "${s.label || 'the campaign'}" (${emailList(s.changedEmails ?? [])})${rest ? `; also ${rest}` : ''}. ${RESUBMIT_NOTE}`;
     }
     const what = s.op === 'delete' ? `DELETE record ${s.record_id} from ${s.table}` : s.op === 'create' ? `Create a record in ${s.table}` : `Update record ${s.record_id} in ${s.table}`;
     const fields = s.fields ? Object.entries(s.names ?? {}).map(([id, name]) => `${name} = ${short(s.fields![id])}`).join('; ') : '';
@@ -187,6 +187,13 @@ export const runChangeStage: Stage = async (ctx) => {
       throw new PermanentError(`${done.length ? `Done:\n${done.join('\n')}\n` : ''}Stopped at ${line}\nWhy: ${msg}${steps.length > i + 1 ? `\nNot run: ${steps.length - i - 1} step(s) after it` : ''}`);
     }
   }
+  // Copy saved on a campaign waiting on the client = it goes back to them for approval (Alex 2026-12-08).
+  let resubmit = '';
+  if (steps.some((s) => s.system === 'airtable' && isCopyStep(s)) && cfg.airtableApiKey) {
+    const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+    const lines = await ctx.step('resubmit', async () => ({ lines: await resubmitToClient(at, steps.filter((s) => s.system === 'airtable') as any) }));
+    if ((lines as any)?.lines?.length) resubmit = `\n${(lines as any).lines.join('\n')}`;
+  }
   // A step that creates or updates a System Issue: Alex's ✅ on this card approves it and starts Riley now (Alex 2026-12-04).
   const issueIds = issueIdsFromSteps(steps, created);
   let riley = '';
@@ -197,7 +204,7 @@ export const runChangeStage: Stage = async (ctx) => {
       if (a.length) riley = `\nApproved for Riley and started him: ${a.join(' | ')}`;
     } catch (e) { riley = `\nRiley NOT started: ${String((e as Error).message ?? e).slice(0, 300)}`; }
   }
-  return { message: `Done, ${done.length} step${done.length === 1 ? '' : 's'}:\n${done.join('\n')}${riley}` };
+  return { message: `Done, ${done.length} step${done.length === 1 ? '' : 's'}:\n${done.join('\n')}${resubmit}${riley}` };
 };
 
 /** System Issue records this card created or updated (their ids), in step order. Pure. */

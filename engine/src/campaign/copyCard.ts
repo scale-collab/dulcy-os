@@ -139,3 +139,48 @@ export async function refreshCopyChangeCards(at: { list: (table: string, formula
   }
   return done;
 }
+
+// ---------- Back to the client on ✅ (Alex, 2026-12-08) ----------
+// "When a client requests changes ... when I click approve, it should also resubmit it to him." A copy card on a campaign
+// that is waiting on the client (Workflow Stage Client Review or Changes Requested, e.g. Zack's notes given in Slack, not
+// the portal) saves the copy AND sends the campaign back for approval: the same fields as "Send for approval"
+// (centerParity send-review / campaignPlan copyApprovedStage). The new Submitted At is a new submission, so the engine's
+// review notice (hq/reviewNotice.ts) emails the client the review link once, and the 48 weekday-hour clock restarts.
+
+/** Workflow Stages that mean the campaign is waiting on the client. */
+export const WAITING_ON_CLIENT = ['Client Review', 'Changes Requested'];
+/** What the card says after the copy line (also what Alex reads before ✅). */
+export const RESUBMIT_NOTE = 'If it is waiting on the client\'s approval, it goes back to them: they get the review email and a new 48-hour clock';
+
+/** Weekday hours from `start` (the Campaign Center's 48-hour clock; same as campaignPlan.addWeekdayHours). Pure. */
+export function addWeekdayHours(start: Date, hours: number): Date {
+  const d = new Date(start); let left = hours;
+  while (left > 0) { d.setUTCHours(d.getUTCHours() + 1); const day = d.getUTCDay(); if (day !== 0 && day !== 6) left--; }
+  return d;
+}
+/** The "Send for approval" write. Pure. */
+export const resubmitFields = (now: Date): Record<string, unknown> => ({
+  [CC.workflow]: 'Client Review', [CC.submittedAt]: now.toISOString(), [CC.autoApproveAt]: addWeekdayHours(now, 48).toISOString(), [CC.approvalSource]: '',
+});
+/** The campaigns a card's copy steps saved to (each once, in order). Pure. */
+export const copyCampaigns = (steps: AirStep[]): string[] =>
+  [...new Set(steps.filter(isCopyStep).map((s) => String(s.record_id ?? '')).filter((r) => /^rec[A-Za-z0-9]{14}$/.test(r)))];
+
+/**
+ * After a copy card's steps ran: each of its campaigns that is waiting on the client is sent back for approval.
+ * Returns one line per campaign (sent back, or why not). Never throws for one campaign; the copy is already saved.
+ */
+export async function resubmitToClient(at: { get: (t: string, id: string, f: string[]) => Promise<{ fields: Record<string, unknown> } | null>; update: (t: string, id: string, f: Record<string, unknown>) => Promise<unknown> }, steps: AirStep[], now = new Date()): Promise<string[]> {
+  const out: string[] = [];
+  for (const rec of copyCampaigns(steps)) {
+    const label = steps.find((s) => s.record_id === rec)?.label || 'the campaign';
+    try {
+      const c = await at.get(CAMPAIGNS_TABLE, rec, [CC.workflow, NAME]);
+      const stage = txt(c?.fields[CC.workflow]);
+      if (!WAITING_ON_CLIENT.includes(stage)) { out.push(`"${label}" is not waiting on the client (${stage || 'no stage'}): not sent back`); continue; }
+      await at.update(CAMPAIGNS_TABLE, rec, resubmitFields(now));
+      out.push(`"${label}" sent back to the client for approval (review email goes out, auto-approves ${addWeekdayHours(now, 48).toISOString().slice(0, 16).replace('T', ' ')} UTC)`);
+    } catch (e) { out.push(`"${label}" NOT sent back to the client: ${String((e as Error).message ?? e).slice(0, 200)}`); }
+  }
+  return out;
+}
