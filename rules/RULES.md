@@ -857,3 +857,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ## 2026-12-08 — The Marketing Cartel Hair campaign = hair restoration only, no salons (Alex)
 - Rule: Cartel's Hair campaign (list and copy) targets hair restoration / transplant businesses only. No hair salons.
 - Why: Alex: "We have to change hair salon for hair restoration. Like, it's specifically only restoration, no salons."
+
+## Sienna's chat hands script rewrites to the script writer (Alex, 2026-12-08)
+- In chat, any change to what a video's script, outline or YouTube description says goes through `script_note` (the writer rewrites them in about a minute). Sienna never writes the whole script in a chat answer.
+- Why: Alex asked Sienna in chat to rewrite "I Rewrote Bad Cold Emails" with his 4 real emails; she tried to write the full script herself, hit the length limit and saved nothing ("i gave it the info to sienna but she didnt do it?").

@@ -592,7 +592,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
       // Still nothing: the last words it wrote next to a look-up are the answer, before "No answer.".
       finalText = textNow || (res.stop_reason === 'max_tokens' ? '' : (!(t.voice && live?.onText) && saidBefore.at(-1)) || 'No answer.');
       if (parts.length) finalText = [...parts, finalText].reduce((a, b) => (!b ? a : /\s$/.test(a) || /^\s/.test(b) ? a + b : `${a} ${b}`));
-      if (res.stop_reason === 'max_tokens') finalText = `${finalText}\n\n(Answer cut short: the length limit was reached even after continuing. Ask a narrower question.)`.trim();
+      if (res.stop_reason === 'max_tokens') finalText = calls.length && !textNow
+        ? `${finalText}\n\n(Nothing was saved: the change was too long to write in one chat answer. For a script, use the video's "Rewrite script with a note" box, or ask again in fewer words.)`.trim()
+        : `${finalText}\n\n(Answer cut short: the length limit was reached even after continuing. Ask a narrower question.)`.trim();
       if (t.voice && live?.onText && saidBefore.length) finalText = [...saidBefore, finalText].join('\n\n');
       break;
     }
