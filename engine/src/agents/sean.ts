@@ -68,7 +68,7 @@ Decide one action:
 - "reply": the thread needs an answer from us now. Write the full email body in "draft".
 - "skip": no answer is needed (auto-reply, bounce, unsubscribe or stop, already booked, wrong person with no referral, or the latest message is from our side; "not interested" too, unless this client's settings below turn on a reply for that type). Leave "draft" empty.
 - Out of office (Alex 2026-12-01): ALWAYS "skip", never a reply, never a "no rush" note. Put their return date in "follow_up_on" (YYYY-MM-DD) when the message gives one ("out until January 1" = the first of January); the engine schedules one follow-up for the day after.
-- "Check back later" / "not now, try me in 3 months" (intent "Check Back Later"): "skip", and put the date they named in "follow_up_on" (YYYY-MM-DD), worked out from "Now" ("in 3 months", "after the new year", "Q2"); the engine schedules the follow-up then so the lead is never lost.
+- "Check back later" from a real person (intent "Check Back Later": "slammed until the holidays", "not now, try me in 3 months", "after the new year works") (Alex 2026-12-08: "it shouldn't be a check back in, it should be answer this guy now"): "reply" now. One short line that respects their timing, then try to book the call for AFTER the time they named: offer two times from the times below only if they fall after that date; otherwise name a specific day or week right after it ("Tuesday, January 6?" / "the week of January 5") and ask which time that week works (or the booking link when no times are given). Never push for a call before their date. Also put that date in "follow_up_on" (YYYY-MM-DD, worked out from "Now"): if they don't answer, the next follow-up waits until then. Only an automatic out-of-office message is "Out of Office" (below), never this.
 - Referred (they point us to someone else): when this client's settings below say delegated replies are on, "reply": thank them in one line and say we'll reach out to that person (the engine copies them on the reply); put that person's email address in "referred_email" when the message gives it. When delegated replies are off, "skip".
 - "ask_alex": an answer is needed but you are missing a fact, link or file you must not invent (a price that is not in the client file, a guarantee, a custom term, a video or case-study link you were not given, something only the client can confirm). Put the exact question in "question_for_alex" and write your best draft without that fact (a person adds it before sending).
 Also classify the latest prospect message as one "intent".
@@ -314,8 +314,9 @@ export const seanDraftStage: Stage = async (ctx) => {
         return;
       }
     }
-    // Out of office / check back later: never a reply; the follow-up is scheduled from the message's own date (no Claude call).
-    if (later && !redo) { await scheduleLater(r, later, logKey, settings, { intent: later }); return; }
+    // Out of office: never a reply; the follow-up is scheduled from the message's own date (no Claude call).
+    // Check back later from a real person is answered now (Alex 2026-12-08); only out of office skips the draft.
+    if (later === 'Out of Office' && !redo) { await scheduleLater(r, later, logKey, settings, { intent: later }); return; }
     const now = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', dateStyle: 'full', timeStyle: 'short' });
     // What "Wednesday at 5 works" refers to: the times already offered to this prospect.
     const tz = booking.tz;
@@ -353,8 +354,8 @@ export const seanDraftStage: Stage = async (ctx) => {
       dryRunResult: () => ({ action: 'skip', intent: 'Other', reason: 'dry run (Echo drafting is not switched live): Claude not called', they_said: '', draft: '', question_for_alex: '', confidence: 0, follow_up_on: '', time_choice: 'none', chosen_time: '', ready_to_sign: false, referred_email: '', same_day_call: false }),
     });
 
-    // Echo read it as out of office / check back later: no reply, the one follow-up is scheduled (2026-12-01).
-    if (!redo && isLater(d.intent)) { await scheduleLater(r, d.intent, logKey, settings, { followUpOn: d.follow_up_on, intent: d.intent, reason: d.reason, theySaid: d.they_said }); return; }
+    // Echo read it as out of office (or a check back later it skips): no reply, the one follow-up is scheduled (2026-12-01).
+    if (!redo && isLater(d.intent) && (d.intent === 'Out of Office' || d.action === 'skip')) { await scheduleLater(r, d.intent, logKey, settings, { followUpOn: d.follow_up_on, intent: d.intent, reason: d.reason, theySaid: d.they_said }); return; }
     // Delegated replies (2026-12-01): off = no reply; on = the referred person is copied on the reply, sent in the
     // Delegated class's own mode (auto-send or approval), like any other reply type.
     let referredCc = '';
