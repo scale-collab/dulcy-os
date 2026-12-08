@@ -43,11 +43,11 @@ test('thumbnail rotation (Alex 2026-12-08): neighbours differ on background, fac
   assert.deepEqual(['recA', 'recB', 'recC'].map((x) => lookIndex(vids, x)), [0, 1, 2], 'same-minute videos still get different looks');
   assert.equal(lookIndex(vids, 'recNew'), 3);
 });
-test('thumbnail text: Sienna\'s "Text:" from Notes, else the title\'s first 4 words', () => {
+test('thumbnail text: Sienna\'s "Text:" from Notes, else the image model picks a whole phrase', () => {
   const notes = '**Title options**\n- x\n\n**Thumbnail:** Alex holding a phone, shocked. Text: "Run the Test"\n\n**Gamma outline**\n- y';
   assert.equal(thumbText('Whatever Title Here Now Yes', notes), 'RUN THE TEST');
-  assert.equal(thumbText('Bigger Agencies Are Not Safer At All', ''), 'BIGGER AGENCIES ARE NOT');
-  assert.equal(thumbText('Short', '**Thumbnail:** an idea with no text line'), 'SHORT');
+  assert.equal(thumbText('Bigger Agencies Are Not Safer At All', ''), '', 'no Sienna text: the image model picks a whole phrase');
+  assert.equal(thumbText('Short', '**Thumbnail:** an idea with no text line'), '');
 });
 
 test('thumbnail: the text, the file name and the reference picks match n8n', () => {
@@ -200,8 +200,9 @@ test('content.thumbnail: the portrait and PORTFOLIO.jpg go to OpenAI, the PNG go
     assert.equal(out.file, 'NEWTHUMB');
     assert.equal(f.ai.length, 1);
     const content = f.ai[0].input[0].content;
-    assert.match(content[0].text, /Thumbnail text must be exactly: "THE AI SYSTEM THAT"/);
-    assert.match(content[0].text, /This thumbnail's look .*background: a dark background with one strong accent light/, 'no thumbnails made yet → look #0');
+    assert.match(content[0].text, /Thumbnail text: choose 2-4 words that sum up the title as a complete phrase/);
+    assert.match(content[0].text, /never cover any letter of the text/);
+    assert.match(content[0].text, /REQUIRED LOOK .*background: a dark background with one strong accent light/, 'no thumbnails made yet → look #0');
     assert.match(content[0].text, /one real, physical object/);
     assert.match(content[1].text, /^IDENTITY REFERENCE/);
     assert.match(content[3].text, /^STYLE REFERENCE 1/);
