@@ -128,8 +128,11 @@ export interface JobFailFacts { kind: string; n: number; review: boolean; error:
 /** Failed or needs-review runs of one kind → the push: a tap opens those runs on the agent's page. Owner only. Pure. */
 export function jobEvent(r: JobFailFacts): PushEvent {
   const agent = agentForJob(r.kind) ?? 'Riley';
+  // A stopped reply send ("the prospect wrote again") is inbox work, not a broken system: it follows the
+  // New replies switch (off for the owner, on for the inbox manager), not run failures (Alex 2026-12-08).
+  const inbox = r.kind.startsWith('reply.');
   return {
-    type: 'error', audience: 'owner', agent, money: agent === 'Ledger',
+    type: inbox ? 'reply' : 'error', audience: inbox ? 'team' : 'owner', agent, money: agent === 'Ledger',
     title: `${agent}: ${r.kind} ${r.review ? 'needs review' : 'failed'}${r.n > 1 ? ` (${r.n} runs)` : ''}`, body: firstSentence(r.error ?? '', 200) || 'A run did not finish.',
     url: runsRoute(agent, r.kind), dedupeKey: `job:${r.key}`,
   };
