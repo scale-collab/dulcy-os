@@ -12,7 +12,7 @@ import { XF } from '../src/hq/content.js';
 import { runContentAction } from '../src/hq/contentActions.js';
 import { _setFrameioFetch } from '../src/providers/frameio.js';
 import { sealSecret } from '../src/instant/secrets.js';
-import { PORTRAIT_FOLDER, REQUIRED_STYLE, STYLE_FOLDER, TF, contentThumbnailStage, contentYoutubeDetailsStage, newestImage, shortText, slug, styleRefs, thumbnailPng, youtubeDescription, youtubeJson } from '../src/hq/contentThumb.js';
+import { PORTRAIT_FOLDER, REQUIRED_STYLE, STYLE_FOLDER, TF, contentThumbnailStage, contentYoutubeDetailsStage, newestImage, pickLook, shortText, thumbText, slug, styleRefs, thumbnailPng, youtubeDescription, youtubeJson } from '../src/hq/contentThumb.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -30,6 +30,23 @@ function png(w: number, h: number): Buffer {
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
 // ---------- pure ----------
+test('thumbnail rotation (Alex 2026-12-08): neighbours differ on background, face and layout; no repeat for 60', () => {
+  const seen = new Set<string>();
+  for (let n = 0; n < 60; n++) {
+    const a = pickLook(n), b = pickLook(n + 1);
+    assert.notEqual(a.background, b.background); assert.notEqual(a.face, b.face); assert.notEqual(a.layout, b.layout);
+    seen.add(JSON.stringify(a));
+  }
+  assert.equal(seen.size, 60);
+  assert.deepEqual(pickLook(-3), pickLook(0));
+});
+test('thumbnail text: Sienna\'s "Text:" from Notes, else the title\'s first 4 words', () => {
+  const notes = '**Title options**\n- x\n\n**Thumbnail:** Alex holding a phone, shocked. Text: "Run the Test"\n\n**Gamma outline**\n- y';
+  assert.equal(thumbText('Whatever Title Here Now Yes', notes), 'RUN THE TEST');
+  assert.equal(thumbText('Bigger Agencies Are Not Safer At All', ''), 'BIGGER AGENCIES ARE NOT');
+  assert.equal(thumbText('Short', '**Thumbnail:** an idea with no text line'), 'SHORT');
+});
+
 test('thumbnail: the text, the file name and the reference picks match n8n', () => {
   assert.equal(shortText('The AI System That Runs My Agency (Full Walkthrough)'), 'THE AI SYSTEM THAT RUNS');
   assert.equal(slug('The AI System: Runs!'), 'the-ai-system-runs');
@@ -180,7 +197,9 @@ test('content.thumbnail: the portrait and PORTFOLIO.jpg go to OpenAI, the PNG go
     assert.equal(out.file, 'NEWTHUMB');
     assert.equal(f.ai.length, 1);
     const content = f.ai[0].input[0].content;
-    assert.match(content[0].text, /Thumbnail text must be exactly: "THE AI SYSTEM THAT RUNS"/);
+    assert.match(content[0].text, /Thumbnail text must be exactly: "THE AI SYSTEM THAT"/);
+    assert.match(content[0].text, /This thumbnail's look .*background: a dark background with one strong accent light/, 'no thumbnails made yet → look #0');
+    assert.match(content[0].text, /one real, physical object/);
     assert.match(content[1].text, /^IDENTITY REFERENCE/);
     assert.match(content[3].text, /^STYLE REFERENCE 1/);
     assert.ok(String(content[2].image_url).startsWith('data:image/jpeg;base64,'));
