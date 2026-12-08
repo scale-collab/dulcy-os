@@ -307,3 +307,22 @@ export function cardSegments(text: string): CardSegment[] {
 /** A list longer than BULLETS_COLLAPSE shows BULLETS_SHOWN bullets, then "Show N more" (a short card shows all). */
 export const BULLETS_SHOWN = 6;
 export const BULLETS_COLLAPSE = 8;
+
+/** A copy-change card (Alex 2026-12-08: "any copy should just use the format of the normal campaign process card"). */
+export interface CopyChangeView { rest: string; campaigns: { name: string; emails: CopyEmail[] }[] }
+/**
+ * A Run Change card whose Checked holds "### <campaign>" sections of email blocks (engine campaign/copyCard.ts):
+ * the agent's own text before them, then each campaign's emails parsed like approval 2. null when there are none. Pure.
+ */
+export function copyChangeView(checked: string): CopyChangeView | null {
+  const lines = String(checked ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const starts = lines.map((l, i) => (/^### /.test(l.trim()) ? i : -1)).filter((i) => i >= 0);
+  if (!starts.length) return null;
+  const campaigns: CopyChangeView['campaigns'] = [];
+  starts.forEach((s, k) => {
+    const body = lines.slice(s + 1, starts[k + 1] ?? lines.length).join('\n');
+    const v = approval2View('', body);
+    if (v?.emails.length) campaigns.push({ name: lines[s].trim().replace(/^###\s*/, ''), emails: v.emails });
+  });
+  return campaigns.length ? { rest: lines.slice(0, starts[0]).join('\n').trim(), campaigns } : null;
+}

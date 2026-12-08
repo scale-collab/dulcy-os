@@ -870,3 +870,8 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Never put the rewritten "After" version in the PDF or the outline. Alex writes it live on camera. Why: "dont put the after scripts in the pdf because ill write that live".
 - Every PDF ends with an Agency Ignition join slide before the Dulcy slide. The Apprentice plan is shown as Free; no paid price is shown (none confirmed). Join link: agencyignition.io. Why: "add the slide for agency ignition to have people join… the apprentice plan is free now".
 - Each PDF gets one of 5 colour themes, rotating by publish date, so back-to-back videos don't look the same. Why: "make sure that each pdf doesnt look exactly the same each time".
+
+## 2026-12-08 — Every card that changes copy shows it in the normal campaign copy card format (Alex)
+- Rule: any card that changes campaign copy (whoever makes it, however the feedback came in: portal, Slack, chat) shows the copy like approval 2: the campaign's name, one block per email, variants A/B with their subjects, the full text, changed emails marked. No record IDs, no raw field names, no cut-off text.
+- Why: Atlas's "Human Marketing: Zack's 5 copy points" card showed raw Airtable writes (record IDs, bodies cut at 160 characters). Alex: "any copy or whatever should just use the format of the normal campaign process card so I can cleanly read the script and call it a day there."
+

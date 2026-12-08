@@ -257,8 +257,13 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
       if (title.length < 5 || why.length < 5) throw new Error('title and why: one line each, in plain words');
       const { checkSteps, createChangeCard } = await import('../agents/runChange.js');
       const { STAGES } = await import('../stages/index.js');
-      const steps = await checkSteps(input?.steps, { at: at as any, knowledgeDir: deps.cfg.knowledgeDir, workspace: (w) => bisonWorkspace(at, w), jobKinds: Object.keys(STAGES) });
-      const rec = await createChangeCard(at as any, { agent: ctx.agent, client: String(input?.client ?? '').trim() || undefined, title, why, checked: String(input?.checked ?? '').trim() || undefined, steps, by: user.name, follows: String(input?.follows ?? '').trim() || undefined });
+      const checkedSteps = await checkSteps(input?.steps, { at: at as any, knowledgeDir: deps.cfg.knowledgeDir, workspace: (w) => bisonWorkspace(at, w), jobKinds: Object.keys(STAGES) });
+      // Copy changes show the emails like the normal copy card (Alex 2026-12-08).
+      const { copyPreview } = await import('../campaign/copyCard.js');
+      const pv = await copyPreview(at as any, checkedSteps);
+      const steps = pv.steps;
+      const checked = [String(input?.checked ?? '').trim(), pv.checked].filter(Boolean).join('\n\n') || undefined;
+      const rec = await createChangeCard(at as any, { agent: ctx.agent, client: String(input?.client ?? '').trim() || undefined, title, why, checked, steps, by: user.name, follows: String(input?.follows ?? '').trim() || undefined });
       if (!ctx.asked && user.role === 'owner') await linkCard(db, { rec, threadId: ctx.threadId, agent: ctx.agent, by: user.name }).catch(() => undefined);
       return { source: 'Decisions', note: `card ${rec}: ${steps.length} step(s), waiting for Alex`, data: { card: rec, waiting_for: 'Alex\'s Approve on Decisions', steps: steps.length, said: 'Made a Run Change card. Nothing has run yet: it runs on Alex\'s ✅.' }, card: rec };
     }

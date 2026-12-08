@@ -302,9 +302,14 @@ export async function reviseRunChange(d: ReviseDeps, row: RevisionRow, card: Dec
   const changed = [said, ...stepsDelta(old, steps).filter((l) => !said.includes(l.replace(/^step \d+: /, '')))].filter(Boolean).join('; ') || 'the card text, from your notes';
   const top = await topLines(changed, String(out.cant ?? ''));
   const title = oneLine(out.title, 200) || card.title;
+  // Copy changes: the emails as the copy card shows them, from the campaign now (Alex 2026-12-08).
+  const { copyPreview, beforeCopy } = await import('../campaign/copyCard.js');
+  const pv = await copyPreview(d.at as any, steps).catch(() => ({ steps, checked: '' }));
+  steps = pv.steps as ReadyStep[];
   const f = R.changeCardFields({ agent: card.agent || 'Ada', title, why: '', steps, by: typeof input.by === 'string' ? input.by : undefined, follows: typeof input.follows === 'string' ? input.follows : undefined });
+  const ownChecked = pv.checked ? clip(beforeCopy(String(out.checked ?? '')), 2_000) : '';
   return writeInPlace(d, row.decision_rec, {
-    [DF.title]: title, [DF.issue]: [...top, clip(baseIssue(out.issue), 3_000) || baseIssue(card.issue)].join('\n').slice(0, 5_000), [DF.checked]: clip(out.checked, 2_000) || card.checked,
+    [DF.title]: title, [DF.issue]: [...top, clip(baseIssue(out.issue), 3_000) || baseIssue(card.issue)].join('\n').slice(0, 5_000), [DF.checked]: pv.checked ? [ownChecked, pv.checked].filter(Boolean).join('\n\n').slice(0, 30_000) : clip(out.checked, 2_000) || card.checked,
     [DF.fix]: f[DF.fix], [DF.details]: revisedDetails(card.details, row.notes),
     // Unchanged steps keep the stored input byte for byte.
     [DF.actionInput]: same ? textOf(fields[DF.actionInput]) : f[DF.actionInput],

@@ -57,6 +57,13 @@ startTaskWaits(db, cfg, stop.signal, cfg.airtableApiKey ? createAirtableClient({
 // Request changes (2026-12-02): every 20 s the locked cards' revisions move on (the revised card replaces the old one,
 // or the wait runs out and the card unlocks) (hq/cardRevise.ts).
 startCardRevisions(db, cfg, stop.signal);
+// Copy-change cards drawn like the copy card (Alex 2026-12-08): open ones made earlier are redrawn once at start.
+if (cfg.airtableApiKey) {
+  const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+  void import('./campaign/copyCard.js').then((m) => m.refreshCopyChangeCards(at as any))
+    .then((t) => { if (t.length) console.log(JSON.stringify({ level: 'info', message: 'copy cards redrawn', cards: t })); })
+    .catch((e) => console.error(JSON.stringify({ level: 'error', message: 'copy cards not redrawn', err: String(e) })));
+}
 
 // A deploy (SIGTERM): take no new job, let the running one finish (at most SHUTDOWN_WAIT_MS, 2.5 min; worker.ts drain),
 // keep HQ answering meanwhile, then stop. docker-compose.yml stop_grace_period (3 min) is the backstop.
