@@ -20,7 +20,7 @@ import type { Stage } from '../stages/index.js';
 import { allowedField, fieldByName, findLookupTable, loadSchema, type LookupAirtable, type SchemaTable } from '../hq/chatLookup.js';
 // Contracts (Alex 2026-12-03): Action / Review Status only through Cole's approved contract cards; Status, Contract ID, PDF never.
 import { CONTRACTS_TABLE, contractWriteProblem } from '../hq/contractGuard.js';
-import { COPY_FIELD_IDS, emailList, isCopyStep } from '../campaign/copyCard.js';
+import { COPY_FIELD_IDS, cleanCopyFields, emailList, isCopyStep } from '../campaign/copyCard.js';
 
 export const RUN_CHANGE_ACTION = 'Run Change';
 export const RUN_CHANGE_KIND = 'agent.run_change';
@@ -104,7 +104,7 @@ export async function checkSteps(steps: unknown, d: CheckDeps): Promise<ReadySte
         const guard = t.id === CONTRACTS_TABLE ? contractWriteProblem(fields) : null;
         if (guard) throw new Error(`${at}: ${guard}`);
       }
-      out.push({ system: 'airtable', op: s.op, table: t.name, tableId: t.id, ...(s.record_id ? { record_id: String(s.record_id) } : {}), ...(s.op !== 'delete' ? { fields, names } : {}) });
+      out.push({ system: 'airtable', op: s.op, table: t.name, tableId: t.id, ...(s.record_id ? { record_id: String(s.record_id) } : {}), ...(s.op !== 'delete' ? { fields: cleanCopyFields(t.id, fields), names } : {}) });
     } else if (s?.system === 'emailbison') {
       const method = String(s.method ?? '').toUpperCase() as BisonStep['method'];
       if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new Error(`${at}: method must be POST, PUT, PATCH or DELETE (reads use emailbison_get)`);
@@ -158,8 +158,10 @@ export const runChangeStage: Stage = async (ctx) => {
           const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
           const guard = s.tableId === CONTRACTS_TABLE && s.op !== 'delete' ? contractWriteProblem(s.fields ?? {}) : null;
           if (guard) throw new PermanentError(guard);
-          if (s.op === 'create') return { id: await at.create(s.tableId, s.fields ?? {}) };
-          if (s.op === 'update') { await at.update(s.tableId, s.record_id!, s.fields ?? {}); return { id: s.record_id }; }
+          // Copy goes in clean: "{FIRST\\_NAME}" never reaches a campaign (cards made before 2026-12-08 too).
+          const fields = cleanCopyFields(s.tableId, s.fields) ?? {};
+          if (s.op === 'create') return { id: await at.create(s.tableId, fields) };
+          if (s.op === 'update') { await at.update(s.tableId, s.record_id!, fields); return { id: s.record_id }; }
           await at.remove(s.tableId, s.record_id!); return { id: s.record_id, deleted: true };
         }
         if (s.system === 'emailbison') {

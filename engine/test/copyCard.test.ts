@@ -80,3 +80,11 @@ test('open copy cards made before today are redrawn once; Action Input never cha
   assert.match(String(updates[0].f[DF.fix]), /\n1\. Save the new copy shown above to "Human Marketing - Product Page Video" \(Email 1\)$/);
   assert.equal(beforeCopy(String(updates[0].f[DF.checked])), 'Only his 5 points.');
 });
+
+test('"{FIRST\\_NAME}" (a chat markdown escape) is cleaned out of copy before it is saved; other fields untouched', async () => {
+  const { cleanCopyValue, cleanCopyFields } = await import('../src/campaign/copyCard.js');
+  assert.equal(cleanCopyValue('Hey {FIRST\\_NAME}, {HERO\\_PRODUCT} at {COMPANY}. Keep a\\_b outside braces.'), 'Hey {FIRST_NAME}, {HERO_PRODUCT} at {COMPANY}. Keep a\\_b outside braces.');
+  const body = CAMPAIGN_FIELDS['Campaign Body 1 Version 1'];
+  assert.deepEqual(cleanCopyFields(CAMPAIGNS_TABLE, { [body]: 'Hi {FIRST\\_NAME}', [NAME]: 'x\\_y' }), { [body]: 'Hi {FIRST_NAME}', [NAME]: 'x\\_y' });
+  assert.deepEqual(cleanCopyFields('tblOther0000000000', { a: '{X\\_Y}' }), { a: '{X\\_Y}' });
+});

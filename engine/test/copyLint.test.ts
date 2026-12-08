@@ -50,3 +50,7 @@ test('an empty subject on a first email (not a thread reply) is a problem', () =
 test('normal words are not labels ("version 2 of our app", "option to ship")', () => {
   assert.deepEqual(sequenceCopyProblems([{ id: 1, ...ok, email_subject: 'quick question', email_body: 'We launched version 2 of our app and an option to ship it.' }]), []);
 });
+
+test('a backslash inside a variable ("{FIRST\\_NAME}") is a broken variable', () => {
+  assert.deepEqual(sequenceCopyProblems([{ id: 1, order: 1, email_subject: 'hi', email_body: 'Hey {FIRST\\_NAME},', variant: false }]), ['email 1 body: has a broken variable "{FIRST\\_NAME}" (a backslash inside { })']);
+});
