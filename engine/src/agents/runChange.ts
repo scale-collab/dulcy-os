@@ -20,6 +20,7 @@ import type { Stage } from '../stages/index.js';
 import { allowedField, fieldByName, findLookupTable, loadSchema, type LookupAirtable, type SchemaTable } from '../hq/chatLookup.js';
 // Contracts (Alex 2026-12-03): Action / Review Status only through Cole's approved contract cards; Status, Contract ID, PDF never.
 import { CONTRACTS_TABLE, contractWriteProblem } from '../hq/contractGuard.js';
+import { COPY_FIELD_IDS, emailList, isCopyStep } from '../campaign/copyCard.js';
 
 export const RUN_CHANGE_ACTION = 'Run Change';
 export const RUN_CHANGE_KIND = 'agent.run_change';
@@ -45,7 +46,7 @@ export type GoogleChatStep = { system: 'googlechat'; space: string; text: string
 export type ChangeStep = AirtableStep | BisonStep | EngineStep | GoogleChatStep;
 /** A step checked and resolved to IDs, as stored on the card (Action Input). */
 export type ReadyStep =
-  | { system: 'airtable'; op: 'create' | 'update' | 'delete'; table: string; tableId: string; record_id?: string; fields?: Record<string, unknown>; names?: Record<string, string> }
+  | { system: 'airtable'; op: 'create' | 'update' | 'delete'; table: string; tableId: string; record_id?: string; fields?: Record<string, unknown>; names?: Record<string, string>; label?: string; changedEmails?: number[] }
   | { system: 'emailbison'; teamId: number; client: string; method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown }
   | { system: 'engine'; job: string; input: Record<string, unknown>; record_id?: string }
   | { system: 'googlechat'; space: string; text: string; thread?: string };
@@ -56,6 +57,11 @@ const short = (v: unknown) => { const s = typeof v === 'string' ? v : JSON.strin
 /** The step in plain words, as the card shows it (and auto-approve reads it). Pure. */
 export function stepLine(s: ReadyStep, i: number): string {
   if (s.system === 'airtable') {
+    // Copy on a Campaign (Alex 2026-12-08): the card shows the emails above, like the copy card; this line just says where.
+    if (isCopyStep(s)) {
+      const rest = Object.entries(s.names ?? {}).filter(([id]) => !COPY_FIELD_IDS.includes(id)).map(([id, name]) => `${name} = ${short(s.fields![id])}`).join('; ');
+      return `${i + 1}. Save the new copy shown above to "${s.label || 'the campaign'}" (${emailList(s.changedEmails ?? [])})${rest ? `; also ${rest}` : ''}`;
+    }
     const what = s.op === 'delete' ? `DELETE record ${s.record_id} from ${s.table}` : s.op === 'create' ? `Create a record in ${s.table}` : `Update record ${s.record_id} in ${s.table}`;
     const fields = s.fields ? Object.entries(s.names ?? {}).map(([id, name]) => `${name} = ${short(s.fields![id])}`).join('; ') : '';
     return `${i + 1}. Airtable: ${what}${fields ? `: ${fields}` : ''}`;
@@ -126,7 +132,8 @@ export function changeCardFields(p: { agent: string; client?: string; title: str
   return {
     [DF.title]: p.title.slice(0, 200), [DF.agent]: p.agent, [DF.status]: 'New', ...(p.client ? { [DF.client]: p.client } : {}),
     [DF.issue]: p.why.slice(0, 2000),
-    ...(p.checked ? { [DF.checked]: p.checked.slice(0, 2000) } : {}),
+    // Copy cards hold the whole copy in Checked (Alex 2026-12-08), so it is not cut at 2,000 characters.
+    ...(p.checked ? { [DF.checked]: p.checked.slice(0, p.checked.includes('\n*Email ') ? 30_000 : 2000) } : {}),
     [DF.fix]: `On ✅ the engine runs exactly these ${p.steps.length} step${p.steps.length === 1 ? '' : 's'}, in order (it stops at the first failure):\n${p.steps.map(stepLine).join('\n')}`.slice(0, 5000),
     [DF.action]: RUN_CHANGE_ACTION,
     [DF.actionInput]: JSON.stringify({ steps: p.steps, ...(p.by ? { by: p.by } : {}), ...(p.follows && isRec(p.follows) ? { follows: p.follows } : {}) }),

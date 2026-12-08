@@ -7,7 +7,7 @@ import { Avatar, BackLink, Button, Card, clientKey, cx, Empty, ErrorBox, ExtLink
 import { CardText, EmailBlock, Readable, ThesisView } from '../readable';
 import { useLive } from '../live';
 import { DictateButton } from './dictate';
-import { approval1View, approval2View, isApproval1, isApproval2, type Approval2View } from '../cardText';
+import { approval1View, approval2View, copyChangeView, isApproval1, isApproval2, type Approval2View, type CopyChangeView } from '../cardText';
 import { isLocked, RevisedNotes, RevisionLock, revisedNotes } from './revisionLock';
 
 // The piles (Alex, 2026-11-27): no "Other". Money and Content are owner-only (the server leaves them out for members).
@@ -306,6 +306,8 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
   // results and the SOP reasoning are "Details for the team" (older cards too).
   const a1 = useMemo(() => (!d.isReply && !a2 && isApproval1(d) ? approval1View(d.issue, d.checked, details) : null), [d, details, a2]);
   const team = a2?.team ?? a1?.team ?? null;
+  // A card that changes campaign copy shows the emails like approval 2 (Alex 2026-12-08).
+  const cc = useMemo(() => (!d.isReply && !a2 && !a1 ? copyChangeView(d.checked) : null), [d, a2, a1]);
 
   const send = useCallback(async (verdict: Verdict | 'skip') => {
     if (busy) return;
@@ -436,7 +438,7 @@ function DecisionDeckCard({ d, decide, position, onMove }: { d: Decision; decide
                   {/* A revised card says what changed, on top (Alex 2026-12-02). */}
                   <RevisedNotes {...revisedNotes(d.issue)} />
                   <Block label="Issue" text={revisedNotes(d.issue).rest} />
-                  <Block label="Checked" text={d.checked} />
+                  {cc ? <CopyChange v={cc} /> : <Block label="Checked" text={d.checked} />}
                 </>
               )}
               <Block label="Proposed" text={d.fix} strong marks={holes} />
@@ -603,6 +605,23 @@ function CopyAndList({ v }: { v: Approval2View }) {
           {v.emails.map((e, i) => <EmailBlock key={i} email={e} />)}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The copy a change card saves, one campaign at a time, in the same email blocks as approval 2. */
+function CopyChange({ v }: { v: CopyChangeView }) {
+  return (
+    <div className="space-y-4" data-testid="copy-change">
+      {v.rest && <Block label="Checked" text={v.rest} />}
+      {v.campaigns.map((c, k) => (
+        <div key={k}>
+          <Label>{`The copy · ${c.name}`}</Label>
+          <div className="mt-2 space-y-3">
+            {c.emails.map((e, i) => <EmailBlock key={i} email={e} />)}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
