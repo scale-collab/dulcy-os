@@ -292,7 +292,7 @@ export default function ContentResource({ id }: { id: string }) {
               <Button tone="primary" icon="file" onClick={() => window.print()}>Download PDF</Button>
               <Button tone="quiet" icon="layers" onClick={() => void copy()}>Copy as text</Button>
             </div>
-            <p className="mt-2 text-xs text-muted">Download PDF opens your browser's print window: choose "Save as PDF". The pages are already 16:9.</p>
+            <p className="mt-2 text-xs text-muted">Download PDF opens Chrome's print window. Set Destination to "Save as PDF", then Save. Don't use "Open in Preview" or "Print using system dialog": those switch to Letter paper, which adds white borders and turns pages sideways.</p>
             {copied && <p role="status" className="mt-1 text-sm text-good">{copied}</p>}
           </Card>
           <div className="rs-screen"><Deck d={d} /></div>
