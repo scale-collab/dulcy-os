@@ -37,6 +37,19 @@ const firstOf = (r: Cells, ...names: string[]): unknown => {
 
 interface Copy { subject: string; body: string; threadReply: boolean }
 
+const SUBJECT_LABEL = /(?:^|\s+)\[?variant[ \t]+(?:10|[1-9]|[A-J])\]?[ \t]*[:\-–—][ \t]*/gi;
+/**
+ * A subject with Scribe's review labels ("Variant 1: x Variant 2: y", one line or several) → this variant's own
+ * subject, label removed ("x" for variant 1, "y" for variant 2). A labelled subject must never reach a prospect
+ * (MJJ 2026-12-08: "Re: Variant 1: Mexico production" was sent). A subject without labels is returned as is. Pure.
+ */
+export function cleanSubject(raw: string, variant = 1): string {
+  const s = String(raw ?? '').trim();
+  if (!new RegExp(SUBJECT_LABEL.source, 'i').test(s)) return s;
+  const parts = s.split(new RegExp(SUBJECT_LABEL.source, 'gi')).map((x) => x.trim()).filter(Boolean);
+  return parts[variant - 1] ?? parts[0] ?? '';
+}
+
 /** The final sequence, before output-specific changes (old "Build the final sequence"). */
 export function readSequence(r: Cells): Copy[][] {
   const variants: Copy[][] = [];
@@ -49,7 +62,7 @@ export function readSequence(r: Cells): Copy[][] {
       const bodyNames = [`Campaign Body ${step} Version ${variant}`, `Campaign Email ${step} Body Spintax ${variant}`, ...(variant === 1 ? [`Campaign Email ${step} Body`] : [])];
       const source = variants[0]?.[variant - 1] ?? variants[0]?.[0];
       const sourceStepOneSubject = text(source?.subject).replace(/^(?:re:\s*)+/i, '');
-      const subject = threadReply && sourceStepOneSubject ? sourceStepOneSubject : text(firstOf(r, ...subjectNames));
+      const subject = threadReply && sourceStepOneSubject ? sourceStepOneSubject : cleanSubject(text(firstOf(r, ...subjectNames)), variant);
       const body = text(firstOf(r, ...bodyNames));
       if (!subject && !body && variant === 1) break;
       if (!subject && !body && variant > 1) continue;

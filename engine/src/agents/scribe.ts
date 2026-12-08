@@ -169,10 +169,18 @@ export function parseVariants(raw: string): string[] {
     return (inline ? `${inline}\n${rest}` : rest).trim();
   });
 }
+/** Review subjects → one per variant, labels removed, inline or line-start ("Variant 1: x Variant 2: y" → [x, y]). Pure. */
+export function parseSubjects(raw: string): string[] {
+  const s = String(raw ?? '').trim();
+  if (!s) return [];
+  const parts = s.split(/(?:^|\s+)\[?variant[ \t]+(?:10|[1-9]|[A-J])\]?[ \t]*[:\-–—][ \t]*/i).map((x) => x.trim()).filter(Boolean);
+  return parts.length ? parts : [s];
+}
 export function reviewSequenceFields(review: { subject: string; body: string }[]): { fields: Record<string, unknown>; counts: number[] } {
   const fields: Record<string, unknown> = {}; const counts: number[] = [];
   review.forEach((r, i) => {
-    const step = i + 1; const bodies = parseVariants(r.body); const subjects = parseVariants(r.subject);
+    // Subjects: Airtable keeps the review subject on one line ("Variant 1: x Variant 2: y"), so split inline labels too.
+    const step = i + 1; const bodies = parseVariants(r.body); const subjects = parseSubjects(r.subject);
     if (!bodies.length) return;
     const n = Math.min(10, bodies.length);
     for (let v = 1; v <= n; v++) {

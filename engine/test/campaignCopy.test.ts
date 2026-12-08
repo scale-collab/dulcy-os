@@ -2,7 +2,7 @@
 // generic first-name removal, signature + P.S., settings defaults, inbox split.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { campaignSettings, outputCopy, readSequence, sendingLimits } from '../src/campaign/airtableCopy.js';
+import { campaignSettings, cleanSubject, outputCopy, readSequence, sendingLimits } from '../src/campaign/airtableCopy.js';
 import { checkSenderCaps, splitSenders } from '../src/airtable/campaignBuild.js';
 import { validateCopy } from '../src/campaign/rules.js';
 
@@ -109,4 +109,19 @@ test('Build Campaign: too many inboxes for the leads is refused at press time', 
   assert.throws(() => checkSenderCaps({ generic: 0, direct: 105 }, { generic: 0, direct: 401 }, 2, 15), /direct: 105 inboxes for 401 leads, at most 14\); select at most 14 inboxes/);
   assert.doesNotThrow(() => checkSenderCaps({ generic: 0, direct: 14 }, { generic: 0, direct: 401 }, 2, 15));
   assert.throws(() => checkSenderCaps({ generic: 50, direct: 55 }, { generic: 300, direct: 401 }, 2, 15), /generic: 50 inboxes for 300 leads, at most 10; direct: 55 inboxes for 401 leads, at most 14\); select at most 24 inboxes/);
+});
+
+test('a review-labelled subject never reaches a prospect (MJJ 2026-12-08: "Re: Variant 1: Mexico production")', () => {
+  assert.equal(cleanSubject('Variant 1: Mexico production'), 'Mexico production');
+  assert.equal(cleanSubject('Variant 1: new buyers Variant 2: new buyers', 2), 'new buyers');
+  assert.equal(cleanSubject('Variant 1: minimum orders Variant 2: import duty', 2), 'import duty');
+  assert.equal(cleanSubject('quick question about variants'), 'quick question about variants');
+  const seq = readSequence({
+    'Number of variants - Step 1': '2', 'Thread Reply - Step 2': true,
+    'Campaign Subject 1 Version 1': 'Variant 1: Mexico production Variant 2: made to order', 'Campaign Body 1 Version 1': 'a',
+    'Campaign Subject 1 Version 2': 'Variant 2: made to order', 'Campaign Body 1 Version 2': 'b',
+    'Campaign Body 2 Version 1': 'follow up',
+  });
+  assert.deepEqual(seq[0].map((c) => c.subject), ['Mexico production', 'made to order']);
+  assert.equal(seq[1][0].subject, 'Mexico production', 'the thread reply re-uses the clean subject');
 });

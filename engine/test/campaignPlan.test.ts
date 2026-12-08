@@ -13,7 +13,8 @@ import { recommendMove, leadListFields, approvalText, CP, type CampaignStat, typ
 import { LEAD_LISTS, F } from '../src/airtable/bridge.js';
 import { CAMPAIGNS, LL } from '../src/airtable/campaignBuild.js';
 import { DECISIONS, DF } from '../src/decisions/fields.js';
-import { lintCopy, copyFields, words, CC, parseVariants, reviewSequenceFields, type CopyT } from '../src/agents/scribe.js';
+import { lintCopy, copyFields, words, CC, parseVariants, parseSubjects, reviewSequenceFields, type CopyT } from '../src/agents/scribe.js';
+import { CAMPAIGN_FIELDS } from '../src/campaign/campaignFields.js';
 import { addWeekdayHours, alexInput } from '../src/agents/campaignPlan.js';
 import { createPlan, listPlans, planBrief } from '../src/hq/centerActions.js';
 import { requestChanges, withFeedback } from '../src/hq/decisionFeedback.js';
@@ -121,6 +122,13 @@ test('Scribe writes the Campaign Center format: Email 1 as Variant 1 / Variant 2
 test('Refresh copy: any number of review variants (3 here), labels stripped, counts set; plain copy = 1 variant', () => {
   assert.deepEqual(parseVariants('Variant 1\nfirst\n\nVariant 2: second\n\nVariant 3 - third'), ['first', 'second', 'third']);
   assert.deepEqual(parseVariants('just one email, mentions a variant 2 in passing'), ['just one email, mentions a variant 2 in passing']);
+  // MJJ 2026-12-08: Airtable kept the review subject on one line and "Variant 1: Mexico production" was sent.
+  assert.deepEqual(parseSubjects('Variant 1: Mexico production Variant 2: made to order'), ['Mexico production', 'made to order']);
+  assert.deepEqual(parseSubjects('Variant 1: a\nVariant 2: b'), ['a', 'b']);
+  assert.deepEqual(parseSubjects('quick question'), ['quick question']);
+  const one = reviewSequenceFields([{ subject: 'Variant 1: Mexico production Variant 2: made to order', body: 'Variant 1\nx\n\nVariant 2\ny' }, { subject: '', body: '' }, { subject: '', body: '' }, { subject: '', body: '' }]);
+  assert.equal(one.fields[CAMPAIGN_FIELDS['Campaign Subject 1 Version 1']], 'Mexico production');
+  assert.equal(one.fields[CAMPAIGN_FIELDS['Campaign Subject 1 Version 2']], 'made to order');
   const r = reviewSequenceFields([{ subject: 'Variant 1: a\nVariant 2: b\nVariant 3: c', body: 'Variant 1\nx\n\nVariant 2\ny\n\nVariant 3\nz' }, { subject: '', body: 'follow up' }, { subject: '', body: '' }, { subject: '', body: '' }]);
   assert.deepEqual(r.counts.slice(1, 3), [3, 1]);
   assert.equal(r.fields.fldaioqEyiX4R0cFe, 'c', 'Campaign Subject 1 Version 3'); assert.equal(r.fields.fldYltiXCNiZ4hY7c, 'z', 'Campaign Body 1 Version 3');
