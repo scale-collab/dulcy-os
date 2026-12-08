@@ -22,8 +22,17 @@ test('canned follow-up phrases are caught', () => {
 test('single-line drafts get paragraphs; spaced drafts stay as written', () => {
   const flat = 'Hi Polly and Luis,\nHere are the creator options.\nWant me to send the brief?\nBest,\nJack Morgan\nScroll Stop';
   assert.equal(withParagraphs(flat), 'Hi Polly and Luis,\n\nHere are the creator options.\n\nWant me to send the brief?\n\nBest,\nJack Morgan\nScroll Stop');
-  assert.equal(toHtml(flat), '<p>Hi Polly and Luis,</p><p>Here are the creator options.</p><p>Want me to send the brief?</p><p>Best,<br>Jack Morgan<br>Scroll Stop</p>');
+  assert.equal(toHtml(flat), '<div>Hi Polly and Luis,<br><br>Here are the creator options.<br><br>Want me to send the brief?<br><br>Best,<br>Jack Morgan<br>Scroll Stop</div>');
   const spaced = 'Hi Polly,\n\nLine one\nline two\n\nBest,\nJack';
   assert.equal(withParagraphs(spaced), spaced);
-  assert.equal(toHtml('One line only'), '<p>One line only</p>');
+  assert.equal(toHtml('One line only'), '<div>One line only</div>');
+});
+
+test('Cosmic Tresses reply (Josh 2026-12-08): a blank line between greeting, body and question in the sent email, no <p> tags', () => {
+  const draft = 'Hi Yuki,\n\nHappy to do Friday. We help brands like Cosmic Tresses show up when people search Google.\n\nWould Friday, December 11 at 7:30 AM or 8:00 AM PST work for you?';
+  const html = toHtml(draft);
+  assert.equal(html, '<div>Hi Yuki,<br><br>Happy to do Friday. We help brands like Cosmic Tresses show up when people search Google.<br><br>Would Friday, December 11 at 7:30 AM or 8:00 AM PST work for you?</div>');
+  assert.doesNotMatch(html, /<p>/);
+  // Written with single line breaks: still spaced.
+  assert.equal(toHtml(draft.replace(/\n\n/g, '\n')), html);
 });
