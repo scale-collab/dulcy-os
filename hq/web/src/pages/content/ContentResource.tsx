@@ -102,7 +102,8 @@ export const CSS = `
 .rs-link b{color:var(--acc);font-weight:700}
 .rs-link.solid{background:var(--acc);border-color:var(--acc);color:#16132f}
 .rs-link.solid b{color:#16132f}
-#resource-print-root{display:none}
+#resource-print-root{position:fixed;left:-20000px;top:0;width:1600px;pointer-events:none}
+#resource-print-root .rs-slide{border-radius:0;box-shadow:none}
 `;
 // While the page is open: Letter-free 16:9 pages, and only the deck prints (HQ's menus never do).
 export const PRINT_CSS = `
@@ -118,6 +119,33 @@ export const PRINT_CSS = `
 `;
 
 const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * One-click PDF (Alex 2026-12-08: "easier to have it on a chrome version so i dont have to go through the print step").
+ * Each slide of the hidden 1600px copy becomes a 16:9 page image; the link pills stay clickable.
+ */
+export async function downloadPdf(title: string, onPage: (n: number, of: number) => void): Promise<void> {
+  const [{ toJpeg }, { jsPDF }] = await Promise.all([import('html-to-image'), import('jspdf')]);
+  const slides = Array.from(document.querySelectorAll<HTMLElement>('#resource-print-root .rs-slide'));
+  if (!slides.length) throw new Error('The slides are not ready yet. Try again in a moment.');
+  const W = 960, H = 540;
+  const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt', format: [W, H], compress: true });
+  for (let i = 0; i < slides.length; i++) {
+    onPage(i + 1, slides.length);
+    const el = slides[i];
+    const box = el.getBoundingClientRect();
+    const img = await toJpeg(el, { quality: 0.92, pixelRatio: 2, skipFonts: true, backgroundColor: '#0a0919' });
+    if (i) pdf.addPage([W, H], 'landscape');
+    pdf.addImage(img, 'JPEG', 0, 0, W, H);
+    const k = W / box.width;
+    el.querySelectorAll<HTMLElement>('[data-href]').forEach((a) => {
+      const r = a.getBoundingClientRect();
+      pdf.link((r.left - box.left) * k, (r.top - box.top) * k, r.width * k, r.height * k, { url: a.dataset.href! });
+    });
+  }
+  const name = title.replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 80) || 'guide';
+  pdf.save(`${name}.pdf`);
+}
 type Point = ContentResourceDoc['sections'][number]['points'][number];
 
 function Top({ d, label }: { d: ContentResourceDoc; label: string }) {
@@ -240,7 +268,7 @@ export function Deck({ d }: { d: ContentResourceDoc }) {
               ))}
             </div>
             <div className="rs-links" style={{ paddingTop: '1.6cqw' }}>
-              <span className="rs-link solid"><b>Join free: {d.join.url.replace(/^https:\/\//, '')}</b></span>
+              <span className="rs-link solid" data-href={d.join.url}><b>Join free: {d.join.url.replace(/^https:\/\//, '')}</b></span>
             </div>
           </div>
         </section>
@@ -251,8 +279,8 @@ export function Deck({ d }: { d: ContentResourceDoc }) {
           <h2 className="rs-cta-h">{d.cta.label}</h2>
           <div className="rs-cta-p">{d.cta.text.split(/\n{2,}/).map((t, k) => <p key={k} style={{ margin: 0 }}>{t}</p>)}</div>
           <div className="rs-links">
-            <span className="rs-link solid"><b>{d.cta.url.replace(/^https:\/\//, '')}</b></span>
-            <span className="rs-link"><b>Watch the video:</b> {d.cta.videoUrl.replace(/^https:\/\/(www\.)?/, '') || channelUrl}</span>
+            <span className="rs-link solid" data-href={d.cta.url}><b>{d.cta.url.replace(/^https:\/\//, '')}</b></span>
+            <span className="rs-link" data-href={d.cta.videoUrl || undefined}><b>Watch the video:</b> {d.cta.videoUrl.replace(/^https:\/\/(www\.)?/, '') || channelUrl}</span>
           </div>
         </div>
       </section>
@@ -276,6 +304,12 @@ export default function ContentResource({ id }: { id: string }) {
     setRoot(el);
     return () => { el.remove(); st.remove(); };
   }, []);
+  const [saving, setSaving] = useState('');
+  const save = async () => {
+    if (!d || saving) return;
+    try { await downloadPdf(d.title, (n, of) => setSaving(`Making page ${n} of ${of}…`)); setSaving(''); setCopied('PDF saved to your Downloads.'); }
+    catch (e) { setSaving(''); setCopied(`The PDF did not save: ${(e as Error).message}`); }
+  };
   const copy = async () => setCopied(d && (await copyText(d.text)) ? 'Copied as text.' : 'Copy did not work here.');
   return (
     <div>
@@ -289,10 +323,10 @@ export default function ContentResource({ id }: { id: string }) {
             <h2 className="break-words text-lg font-bold text-fg">{d.title}</h2>
             <p className="mt-1 text-sm text-fg-2">Made from Sienna's slide outline: {d.sections.length + (d.join ? 3 : 2)} pages. Read it through before you share it. Nothing is saved or sent.</p>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:flex">
-              <Button tone="primary" icon="file" onClick={() => window.print()}>Download PDF</Button>
+              <Button tone="primary" icon="file" onClick={() => void save()} disabled={!!saving}>{saving || 'Download PDF'}</Button>
               <Button tone="quiet" icon="layers" onClick={() => void copy()}>Copy as text</Button>
             </div>
-            <p className="mt-2 text-xs text-muted">Download PDF opens Chrome's print window. Set Destination to "Save as PDF", then Save. Don't use "Open in Preview" or "Print using system dialog": those switch to Letter paper, which adds white borders and turns pages sideways.</p>
+            <p className="mt-2 text-xs text-muted">Download PDF saves a 16:9 PDF straight to your Downloads. The links on the last slides stay clickable.</p>
             {copied && <p role="status" className="mt-1 text-sm text-good">{copied}</p>}
           </Card>
           <div className="rs-screen"><Deck d={d} /></div>
