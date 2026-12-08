@@ -149,8 +149,24 @@ export async function refreshCopyChangeCards(at: { list: (table: string, formula
 
 /** Workflow Stages that mean the campaign is waiting on the client. */
 export const WAITING_ON_CLIENT = ['Client Review', 'Changes Requested'];
+/**
+ * Approved but not sending yet (Human Marketing, 2026-12-08: Zack's notes came in Slack, so the 48-hour clock
+ * auto-approved the OLD copy before Alex's ✅). The client never approved the new copy, so it goes back to them too;
+ * Client Review also stops the engine's build and launch of the old copy (campaignPlan BACK_IN_REVIEW).
+ */
+export const APPROVED_NOT_LIVE = ['Approved', 'Spintax in Progress', 'Build Ready', 'Launch Ready'];
+/** Campaign Status values that mean it is in EmailBison and sending (or done): never sent back by a copy card. */
+export const SENDING_STATUS = ['Uploaded', 'Active', 'Paused', 'Completed', 'Inactive'];
+const STATUS = CAMPAIGN_FIELDS['Campaign Status'];
+/** Should ✅ on a copy card send this campaign back to the client? '' = yes, else why not. Pure. */
+export function notBackWhy(stage: string, status: string): string {
+  if (WAITING_ON_CLIENT.includes(stage)) return '';
+  if (APPROVED_NOT_LIVE.includes(stage) && !SENDING_STATUS.includes(status)) return '';
+  if (SENDING_STATUS.includes(status)) return `it is already in EmailBison (${status})`;
+  return `it is not waiting on the client (${stage || 'no stage'})`;
+}
 /** What the card says after the copy line (also what Alex reads before ✅). */
-export const RESUBMIT_NOTE = 'If it is waiting on the client\'s approval, it goes back to them: they get the review email and a new 48-hour clock';
+export const RESUBMIT_NOTE = 'If the client has not approved this copy yet (waiting on them, or approved but not sending yet), it goes back to them: they get the review email and a new 48-hour clock, and nothing is built or sent until they approve';
 
 /** Weekday hours from `start` (the Campaign Center's 48-hour clock; same as campaignPlan.addWeekdayHours). Pure. */
 export function addWeekdayHours(start: Date, hours: number): Date {
@@ -175,9 +191,9 @@ export async function resubmitToClient(at: { get: (t: string, id: string, f: str
   for (const rec of copyCampaigns(steps)) {
     const label = steps.find((s) => s.record_id === rec)?.label || 'the campaign';
     try {
-      const c = await at.get(CAMPAIGNS_TABLE, rec, [CC.workflow, NAME]);
-      const stage = txt(c?.fields[CC.workflow]);
-      if (!WAITING_ON_CLIENT.includes(stage)) { out.push(`"${label}" is not waiting on the client (${stage || 'no stage'}): not sent back`); continue; }
+      const c = await at.get(CAMPAIGNS_TABLE, rec, [CC.workflow, NAME, STATUS]);
+      const why = notBackWhy(txt(c?.fields[CC.workflow]), txt(c?.fields[STATUS]));
+      if (why) { out.push(`"${label}" not sent back to the client: ${why}`); continue; }
       await at.update(CAMPAIGNS_TABLE, rec, resubmitFields(now));
       out.push(`"${label}" sent back to the client for approval (review email goes out, auto-approves ${addWeekdayHours(now, 48).toISOString().slice(0, 16).replace('T', ' ')} UTC)`);
     } catch (e) { out.push(`"${label}" NOT sent back to the client: ${String((e as Error).message ?? e).slice(0, 200)}`); }

@@ -38,9 +38,9 @@ test('the copy after the change, in the approval 2 format: emails grouped, varia
 test('step line: campaign name, which emails, no record ID or raw fields', () => {
   const s = { ...step(change), label: 'Human Marketing - Product Page Video', changedEmails: [1] } as ReadyStep;
   assert.ok(isCopyStep(s));
-  assert.equal(stepLine(s, 0), '1. Save the new copy shown above to "Human Marketing - Product Page Video" (Email 1). If it is waiting on the client\'s approval, it goes back to them: they get the review email and a new 48-hour clock');
+  assert.equal(stepLine(s, 0), '1. Save the new copy shown above to "Human Marketing - Product Page Video" (Email 1). If the client has not approved this copy yet (waiting on them, or approved but not sending yet), it goes back to them: they get the review email and a new 48-hour clock, and nothing is built or sent until they approve');
   const withCount = { ...step({ ...change, [CC.variants[0]]: '1' }), label: 'X', changedEmails: [1, 2, 3] } as ReadyStep;
-  assert.equal(stepLine(withCount, 1), '2. Save the new copy shown above to "X" (Emails 1, 2 and 3); also Number of variants - Step 1 = 1. If it is waiting on the client\'s approval, it goes back to them: they get the review email and a new 48-hour clock');
+  assert.equal(stepLine(withCount, 1), '2. Save the new copy shown above to "X" (Emails 1, 2 and 3); also Number of variants - Step 1 = 1. If the client has not approved this copy yet (waiting on them, or approved but not sending yet), it goes back to them: they get the review email and a new 48-hour clock, and nothing is built or sent until they approve');
   assert.equal(emailList([2]), 'Email 2');
 });
 
@@ -77,7 +77,7 @@ test('open copy cards made before today are redrawn once; Action Input never cha
   assert.equal(updates.length, 1);
   assert.deepEqual(Object.keys(updates[0].f).sort(), [DF.checked, DF.fix].sort());
   assert.match(String(updates[0].f[DF.checked]), /^Only his 5 points\.\n\n### Human Marketing - Product Page Video\n\*Email 1 · changed\*/);
-  assert.match(String(updates[0].f[DF.fix]), /\n1\. Save the new copy shown above to "Human Marketing - Product Page Video" \(Email 1\)\. If it is waiting on the client's approval, it goes back to them/);
+  assert.match(String(updates[0].f[DF.fix]), /\n1\. Save the new copy shown above to "Human Marketing - Product Page Video" \(Email 1\)\. If the client has not approved this copy yet/);
   assert.equal(beforeCopy(String(updates[0].f[DF.checked])), 'Only his 5 points.');
 });
 
@@ -93,8 +93,9 @@ test('✅ on a copy card sends a campaign waiting on the client back for approva
   const { resubmitToClient, resubmitFields, copyCampaigns, RESUBMIT_NOTE } = await import('../src/campaign/copyCard.js');
   const REC2 = 'recjZxOMCaTczXIwm', REC3 = 'recAAAAAAAAAAAAAA';
   const stages: Record<string, string> = { [REC]: 'Client Review', [REC2]: 'Changes Requested', [REC3]: 'Client Approved' };
+  const status: Record<string, string> = {};
   const writes: [string, Record<string, unknown>][] = [];
-  const at = { get: async (_t: string, id: string) => ({ fields: { [CC.workflow]: stages[id] } }), update: async (_t: string, id: string, f: Record<string, unknown>) => { writes.push([id, f]); } };
+  const at = { get: async (_t: string, id: string) => ({ fields: { [CC.workflow]: stages[id], [CAMPAIGN_FIELDS['Campaign Status']]: status[id] ?? '' } }), update: async (_t: string, id: string, f: Record<string, unknown>) => { writes.push([id, f]); } };
   const s = (rec: string, label: string) => ({ ...step(change), record_id: rec, label });
   const steps = [s(REC, 'Product Page Video'), s(REC, 'Product Page Video'), s(REC2, 'AI Search Scorecard'), s(REC3, 'Old one')];
   assert.deepEqual(copyCampaigns(steps), [REC, REC2, REC3]);
@@ -107,7 +108,16 @@ test('✅ on a copy card sends a campaign waiting on the client back for approva
   assert.equal(writes[0][1][CC.autoApproveAt], '2026-12-10T17:00:00.000Z');
   assert.equal(writes[0][1][CC.approvalSource], '');
   assert.match(lines[0], /"Product Page Video" sent back to the client/);
-  assert.match(lines[2], /"Old one" is not waiting on the client \(Client Approved\)/);
+  assert.match(lines[2], /"Old one" not sent back to the client: it is not waiting on the client \(Client Approved\)/);
+  // Human Marketing 2026-12-08: auto-approved (Build Ready, spintax done) but not in EmailBison yet = sent back.
+  const { notBackWhy } = await import('../src/campaign/copyCard.js');
+  assert.equal(notBackWhy('Build Ready', 'Spintax Generated'), '');
+  assert.equal(notBackWhy('Approved', ''), '');
+  assert.equal(notBackWhy('Launch Ready', 'Active'), 'it is already in EmailBison (Active)');
+  assert.equal(notBackWhy('Live', 'Active'), 'it is already in EmailBison (Active)');
+  stages[REC3] = 'Build Ready'; status[REC3] = 'Spintax Generated'; writes.length = 0;
+  await resubmitToClient(at, [s(REC3, 'Old one')], now);
+  assert.equal(writes[0]?.[1][CC.workflow], 'Client Review');
   assert.match(stepLine({ ...step(change), label: 'X', changedEmails: [1] } as ReadyStep, 0), new RegExp(RESUBMIT_NOTE.slice(0, 30)));
   // A Friday submission skips the weekend.
   assert.equal(resubmitFields(new Date('2026-12-11T17:00:00Z'))[CC.autoApproveAt], '2026-12-15T17:00:00.000Z');
