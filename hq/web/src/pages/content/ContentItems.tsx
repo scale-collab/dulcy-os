@@ -262,7 +262,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
         {(r.prep || fri) && (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-accent/20 pt-3">
             {r.prep && <Button icon="file" onClick={openScript}>Open script</Button>}
-            {r.prep && !r.awaiting && <RunButton id={r.id} b={{ kind: 'run', run: 'script', label: 'Regenerate script' }} onDone={finished} />}
+            {r.prep && !r.awaiting && <RunButton id={r.id} b={{ kind: 'run', run: 'script', label: 'Rewrite script with a note', input: 'note' }} onDone={finished} />}
             {fri && <Button icon="film" onClick={() => go(`content/friday/${fri.c.key}/${fri.n + 1}`)}>Open on Friday (teleprompter)</Button>}
           </div>
         )}
