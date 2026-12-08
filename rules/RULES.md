@@ -889,3 +889,8 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Only an automatic out-of-office message stays "no reply, one follow-up when they're back" (2026-12-01 rule, unchanged for OOO).
 - Replaces the 2026-12-01 "check back later = no reply" part.
 - Why (Alex): "It shouldn't be a check back in. It should be answer this guy now. But if it's a regular out of office ... that's a little different." (Chris Parsons, Twenty West.)
+## Thumbnail rotation (Alex, 2026-12-08)
+- Keep across every thumbnail: Alex's face, the bold font, 2-4 big words (Sienna's "Text:" from Notes, else the title's first 4 words).
+- Rotate on every new thumbnail: background (dark with one accent / bright / real setting / bold colour), expression and pose (surprised / pointing / arms crossed / holding the object / big close-up), layout (left / right / centre). Neighbours differ on all three; no combination repeats for 60 videos per channel.
+- Use one real object instead of glowing icons; no default dark navy + neon look.
+- Why: 12 Raw thumbnails checked: same dark navy glow, same calm face (9 of 12 no gesture), long small text. Alex: "do you feel that all my thumbnaisl look the same looking at the raw" → "yes add the rotation rule".
