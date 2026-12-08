@@ -292,9 +292,11 @@ export function resourceTheme(id: string, publishDate = ''): number {
   return h % RESOURCE_THEMES;
 }
 const sentences = (t: string) => t.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=["“(\[]?[A-Z0-9])/).map((x) => x.trim()).filter(Boolean);
+/** " // " inside a bullet is a line break, so a real email keeps its paragraphs (Alex 2026-12-08: "was the spacing of all 4 of those emails 1 big paragraph?"). */
+const lines = (t: string) => t.split(/\s+\/\/\s+/).map((x) => x.trim()).filter(Boolean).join('\n');
 const pointOf = (t: string): ResourcePoint => {
   const m = /^([^:]{2,48}):\s+(.+)$/.exec(t);
-  return m && !/https?$/i.test(m[1]) ? { title: m[1].trim(), body: m[2].trim() } : { title: '', body: t };
+  return m && !/https?$/i.test(m[1]) ? { title: m[1].trim(), body: lines(m[2]) } : { title: '', body: lines(t) };
 };
 /** The closing text of Alex's Gamma video decks, verbatim (one paragraph per entry). */
 export const DULCY_CTA = [

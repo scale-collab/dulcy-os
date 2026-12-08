@@ -30,6 +30,10 @@ export const CSS = `
 .rs-mail.good{border-color:var(--acc);background:rgba(var(--acc-rgb),.08)}
 .rs-mail-k{font-family:"Prompt","Avenir Next","Montserrat","Futura","Century Gothic","Segoe UI",system-ui,sans-serif;color:var(--acc);font-size:1.35cqw;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
 .rs-mail-b{margin-top:.8cqw;font-size:1.22cqw;line-height:1.42;overflow-wrap:break-word}
+.rs-ln{margin:0 0 .5cqw}.rs-ln:last-child{margin-bottom:0}
+.rs-mail-b.sm{font-size:1.06cqw;line-height:1.36}.rs-mail-b.sm .rs-ln{margin-bottom:.35cqw}
+.rs-mail-b.xs{font-size:1cqw;line-height:1.32}.rs-mail-b.xs .rs-ln{margin-bottom:.22cqw}
+.rs-feat.wide{grid-template-columns:1.9fr 1fr}
 .rs-meta{display:flex;flex-wrap:wrap;gap:.4cqw 2.4cqw;margin-bottom:1.2cqw;font-size:1.25cqw;line-height:1.35}
 .rs-meta b{color:var(--acc)}
 .rs-notes{display:flex;flex-direction:column;gap:.7cqw;margin-top:1.3cqw;font-size:1.3cqw;line-height:1.38}
@@ -122,8 +126,18 @@ function Top({ d, label }: { d: ContentResourceDoc; label: string }) {
 function Foot({ d, page }: { d: ContentResourceDoc; page: number }) {
   return <div className="rs-foot"><span>{d.cover.footnote}</span><span>{pad(page)}</span></div>;
 }
+/** Long emails get smaller text so a whole real email fits its box (Alex 2026-12-08). */
+function fit(t: string): string {
+  const rows = t.split('\n').reduce((n, x) => n + Math.max(1, Math.ceil(x.length / 80)), 0);
+  return rows > 20 ? ' xs' : rows > 13 ? ' sm' : '';
+}
+/** A body with line breaks (" // " in the outline) shows as separate lines, e.g. a real email's paragraphs. */
+function Lines({ t }: { t: string }) {
+  const ls = t.split('\n');
+  return ls.length < 2 ? <>{t}</> : <>{ls.map((x, i) => <p key={i} className="rs-ln">{x}</p>)}</>;
+}
 function Text({ p }: { p: Point }) {
-  return p.title ? <><div className="rs-ct">{p.title}</div><div className="rs-cb">{p.body}</div></> : <div className="rs-cb solo">{p.body}</div>;
+  return p.title ? <><div className="rs-ct">{p.title}</div><div className="rs-cb"><Lines t={p.body} /></div></> : <div className="rs-cb solo"><Lines t={p.body} /></div>;
 }
 
 /** The slides: cover, one page per outline slide, and Alex's closing slide. */
@@ -180,8 +194,8 @@ export function Deck({ d }: { d: ContentResourceDoc }) {
                   <>
                     {top.length > 0 && <div className="rs-meta">{top.map((p, k) => <span key={k}><b>{p.title}:</b> {p.body}</span>)}</div>}
                     <div className="rs-cmp">
-                      <div className="rs-mail"><div className="rs-mail-k">Before</div><div className="rs-mail-b">{before.body}</div></div>
-                      <div className="rs-mail good"><div className="rs-mail-k">After</div><div className="rs-mail-b">{after.body}</div></div>
+                      <div className="rs-mail"><div className="rs-mail-k">Before</div><div className={`rs-mail-b${fit(before.body)}`}><Lines t={before.body} /></div></div>
+                      <div className="rs-mail good"><div className="rs-mail-k">After</div><div className={`rs-mail-b${fit(after.body)}`}><Lines t={after.body} /></div></div>
                     </div>
                     {rest.length > 0 && <div className="rs-notes">{rest.map((p, k) => <div key={k}>{p.title ? <><b>{p.title}:</b> {p.body}</> : p.body}</div>)}</div>}
                   </>
@@ -194,8 +208,8 @@ export function Deck({ d }: { d: ContentResourceDoc }) {
                 return (
                   <>
                     {top.length > 0 && <div className="rs-meta">{top.map((p, k) => <span key={k}><b>{p.title}:</b> {p.body}</span>)}</div>}
-                    <div className="rs-feat">
-                      <div className="rs-mail good">{long.title && <div className="rs-mail-k">{long.title}</div>}<div className="rs-mail-b">{long.body}</div></div>
+                    <div className={`rs-feat${fit(long.body) === ' xs' ? ' wide' : ''}`}>
+                      <div className="rs-mail good">{long.title && <div className="rs-mail-k">{long.title}</div>}<div className={`rs-mail-b${fit(long.body)}`}><Lines t={long.body} /></div></div>
                       <div className="rs-side">{rest.map((p, k) => <div key={k}>{p.title && <b>{p.title}</b>}{p.body}</div>)}</div>
                     </div>
                   </>
