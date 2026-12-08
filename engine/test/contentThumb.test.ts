@@ -12,7 +12,7 @@ import { XF } from '../src/hq/content.js';
 import { runContentAction } from '../src/hq/contentActions.js';
 import { _setFrameioFetch } from '../src/providers/frameio.js';
 import { sealSecret } from '../src/instant/secrets.js';
-import { PORTRAIT_FOLDER, REQUIRED_STYLE, STYLE_FOLDER, TF, contentThumbnailStage, contentYoutubeDetailsStage, newestImage, pickLook, shortText, thumbText, slug, styleRefs, thumbnailPng, youtubeDescription, youtubeJson } from '../src/hq/contentThumb.js';
+import { PORTRAIT_FOLDER, REQUIRED_STYLE, STYLE_FOLDER, TF, contentThumbnailStage, contentYoutubeDetailsStage, lookIndex, newestImage, pickLook, shortText, thumbText, slug, styleRefs, thumbnailPng, youtubeDescription, youtubeJson } from '../src/hq/contentThumb.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -39,6 +39,9 @@ test('thumbnail rotation (Alex 2026-12-08): neighbours differ on background, fac
   }
   assert.equal(seen.size, 60);
   assert.deepEqual(pickLook(-3), pickLook(0));
+  const vids = [{ id: 'recC', createdTime: '2026-12-06T23:28:07Z' }, { id: 'recA', createdTime: '2026-11-01T00:00:00Z' }, { id: 'recB', createdTime: '2026-12-06T23:28:07Z' }];
+  assert.deepEqual(['recA', 'recB', 'recC'].map((x) => lookIndex(vids, x)), [0, 1, 2], 'same-minute videos still get different looks');
+  assert.equal(lookIndex(vids, 'recNew'), 3);
 });
 test('thumbnail text: Sienna\'s "Text:" from Notes, else the title\'s first 4 words', () => {
   const notes = '**Title options**\n- x\n\n**Thumbnail:** Alex holding a phone, shocked. Text: "Run the Test"\n\n**Gamma outline**\n- y';
