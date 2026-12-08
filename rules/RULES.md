@@ -853,3 +853,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Before editing a Main video, Sienna reads its Script field. Each section's MUST HIT line and its `[SCREEN: …]` / `[B-ROLL]` cues are the edit plan: that screen, slide or graphic goes on at the moment Alex says that part (matched by the transcript, not the script's times). No matching footage: a simple pop-up of what he says; nothing invented.
 - Why: Alex records from the script on a teleprompter and likes its format ("Screen, bad email one on screen, full view… I want to make sure that she just knows that… when she's editing").
 - **2026-12-07 addition (read-through):** Atlas's card had Scorecard Email 3 saying "Happy to send it…" twice (Zack's new first line plus the old line below). The agent must catch that itself. Alex: "why is Atlas not picking that up ... why would it not realize, like, oh, that's weird, let me change it."
+
+## 2026-12-08 — The Marketing Cartel Hair campaign = hair restoration only, no salons (Alex)
+- Rule: Cartel's Hair campaign (list and copy) targets hair restoration / transplant businesses only. No hair salons.
+- Why: Alex: "We have to change hair salon for hair restoration. Like, it's specifically only restoration, no salons."
