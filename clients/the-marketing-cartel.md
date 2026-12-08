@@ -210,6 +210,7 @@ What worked / what didn't:
 
 ## 9. Open issues and next steps
 - Bounce: all 5 sending campaigns are over 4% (4.42%–7.44%). Under the rules they must be paused and investigated. Only Rehab Generic shows Inactive. Owner: Atlas / Riley. Needs Alex's decision.
+- **Hair campaign = hair restoration / transplant only, no hair salons** (Alex, 2026-12-08). Change the list and copy before the next round.
 - ~~Unverified proof in the Email 1 P.S. lines~~ **Resolved: Alex confirmed with the client that the P.S. lines (ITI "doubled enrollments", hair 15 to 24, rehab 31 to 46) are OK to use** (Alex, 2026-11-25).
 - Downtime credit amount and the failed renewal charge: `UNKNOWN`. Owner: Ledger, then Alex.
 - PPC billing: Billing Ready is false. The first billable call was a No Show; whether it is billable is `UNKNOWN`. The agreement's billable definition is "booked from approved list unless disputed with video".

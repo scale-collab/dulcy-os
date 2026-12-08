@@ -1,5 +1,14 @@
 # Where we are (update this at the end of every session)
 
+## FIRST THING 2026-12-09 (Alex, 12-08)
+1. **Twenty West: retarget old interested leads.** New campaign for every Interested lead older than 60 days, sent from Twenty West's accounts while they still work (about 11 days left, until ~12/19 when Twenty West goes Inactive). Atlas builds it; Alex approves before launch.
+2. **Cartel: Hair campaign = hair RESTORATION only, no salons.** Alex talks to Atlas tomorrow; change the targeting and copy. Client (Marketing Cartel) said he will look at the current version.
+3. **Human Marketing:** Alex approves "Zack's 5 copy points only" card, then Atlas removes the repeated "Happy to send it to whoever should see it." line in Scorecard Email 3; dedupe + {HERO_PRODUCT}/{PRODUCT_CATEGORY} check (Atlas ran it 12-08 night). Then resubmit both to Zack.
+4. **Sending at full speed?** Check daily sends:
+   - Dulcy (12-07): 2,688 sent (12-01: 992). 3 active campaigns incl. the new US B2B Manufacturers (Free Buyer List).
+   - Global Media Group (12-07): 966 sent from 100 inboxes (cap 15/day each = 1,500). Some inboxes still at 0/day; Alex thinks the 48-hour hold ends 12-09. Check they're back to 15.
+   - MJJ: 6 new campaigns launched 12-07: 1,140 sent, 29 replies, 5 interested, 3 bounces (0.3%).
+
 ## NEXT FOCUS (Alex, 2026-12-04): more lead sources per list. Not now, next.
 - Problem: lists end small (MJJ #33 857, #34 543 even after generic on + LeadMagic recovery; target ~1,000 per campaign). DiscoLike stays the base; pair it with other tools for bigger lists.
 - Data to start from: both MJJ lists are near market size (2,592 and 2,072 usable companies), so the gap is contacts per company, not companies. The Custom Mail Server filter also cuts 419 and 329 leads (kept on purpose: SURBL, custom/small servers took 86% of MJJ spam bounces).
