@@ -98,7 +98,7 @@ test('CC/BCC rules and the HTML body', () => {
   assert.deepEqual(workspaceCopies('{"ccEnabled":true,"cc":"a@x.com","ccScope":"selected","ccTypes":["Interested"]}', 'Out of Office'), { cc: [], bcc: [] });
   assert.deepEqual(workspaceCopies('', 'Interested'), { cc: [], bcc: [] });
   assert.throws(() => workspaceCopies('{"bccEnabled":true}', 'Interested'), /no address/);
-  assert.equal(toHtml('Hi <Jane>,\n\nLine one\nLine two'), '<p>Hi &lt;Jane&gt;,</p><p>Line one<br>Line two</p>');
+  assert.equal(toHtml('Hi <Jane>,\n\nLine one\nLine two'), '<div>Hi &lt;Jane&gt;,<br><br>Line one<br>Line two</div>');
 });
 
 test('approve in Airtable → sent once with client CC; row, learning and Slack updated', { skip }, async () => {
@@ -114,7 +114,7 @@ test('approve in Airtable → sent once with client CC; row, learning and Slack 
   assert.deepEqual(sent[0].to_emails, [{ name: 'Jane', email_address: 'jane@acme.com' }]);
   assert.deepEqual(sent[0].cc_emails, [{ name: '', email_address: 'owner@client.com' }]);
   assert.equal(sent[0].sender_email_id, 77);
-  assert.match(sent[0].message, /<p>Hi Jane,<\/p><p>Tue 2pm ET/);
+  assert.match(sent[0].message, /<div>Hi Jane,<br><br>Tue 2pm ET/);
   const r = tables[EMAILS].recAAAAAAAAAAAAAA;
   assert.equal(r[RA.state], 'Scheduled', 'interested thread: first follow-up armed'); assert.equal(r[RA.followupType], 'No Response'); assert.ok(r[RA.dueAt]); assert.equal(r[RA.humanAction], 'None'); assert.equal(r[EF.lastSent], 'Last Email Sent By Dulcy'); assert.equal(r[EF.stage], 'In Conversation');
   const learn = Object.values(tables[REPLY_LEARNING])[0];

@@ -40,7 +40,11 @@ export function withParagraphs(text: string): string {
   const sign = signAt >= 0 ? lines.slice(signAt).join('\n') : '';
   return [...body.filter((l) => l.trim()), ...(sign ? [sign] : [])].join('\n\n');
 }
-export const toHtml = (text: string) => withParagraphs(text).split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+/**
+ * The sent HTML: paragraphs joined by a blank line (<br><br>), lines inside one by <br>. Not <p> tags: EmailBison and
+ * several inboxes show <p> with no gap (Josh 2026-12-08, Cosmic Tresses: "Hi Yuki," and the body stuck together). Pure.
+ */
+export const toHtml = (text: string) => `<div>${withParagraphs(text).split(/\n{2,}/).map((p) => esc(p).replace(/\n/g, '<br>')).join('<br><br>')}</div>`;
 const emails = (v: unknown) => String(v ?? '').split(/[;,\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(x));
 
 /** CC/BCC from the workspace's "CC BCC Settings JSON" (same rules as the Airtable button). */
