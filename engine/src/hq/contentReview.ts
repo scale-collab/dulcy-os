@@ -254,11 +254,42 @@ export async function saveGammaLink(d: Pick<ReviewDeps, 'at' | 'db' | 'by'>, id:
 
 // ---------- the resource document (from Sienna's Gamma outline; nothing saved) ----------
 export interface ResourcePoint { title: string; body: string }
-export interface ResourceSection { n: number; headline: string; points: ResourcePoint[]; layout: 'statement' | 'callout' | 'cards' | 'grid' | 'list' }
+export interface ResourceSection { n: number; headline: string; points: ResourcePoint[]; layout: 'statement' | 'callout' | 'cards' | 'grid' | 'list' | 'compare' | 'feature' }
 export interface ResourceDoc {
   id: string; title: string; topic: string; channel: string;
   cover: { headline: string; subtitle: string; pill: string; footnote: string };
   sections: ResourceSection[]; cta: { label: string; text: string; url: string; video: string; videoUrl: string }; footer: string; text: string;
+  /** Agency Ignition join slide, before the Dulcy slide (Alex 2026-12-08). */
+  join: typeof AGENCY_IGNITION;
+  /** Colour theme 0..RESOURCE_THEMES-1, fixed per video, so each PDF looks different (Alex 2026-12-08). */
+  theme: number;
+}
+/**
+ * The Agency Ignition slide on every video PDF (Alex 2026-12-08: "add the slide for agency ignition to have people
+ * join… take my old gamma but just know the apprentice plan is free now"). From his Gamma decks "Agency Ignition |
+ * YouTube Funnel" and "Best Ways To Grow An Online Business As A BEGINNER": the $197 plan is the Apprentice plan,
+ * now free. No paid price is shown (not confirmed for now).
+ */
+export const AGENCY_IGNITION = {
+  label: 'Want to learn to do this yourself? Join Agency Ignition.',
+  intro: 'The community, coaching and tools I use to run cold outbound. Start on the free Apprentice plan.',
+  plans: [
+    { name: 'Apprentice plan', price: 'Free', points: ['Agency Ignition community', '1 weekly group coaching call', 'Base curriculum', 'Partnerships: leads, coaching, hiring, automations, inboxes, deliverability', 'Lifetime deals from the Dulcy team', 'Help with your scripts and deliverability'] },
+    { name: 'Full membership', price: '', points: ['50+ hours of training', '25+ lead scrapers (BuiltWith, Storeleads, Clutch, Google My Business, G2 and more)', '3 weekly group coaching calls', 'Templates: real sales calls, VSL, landing page, contracts, hiring', 'Tools: CSV breaker, waterfall sequencer, deliverability tester', 'Everything in the Apprentice plan'] },
+  ],
+  url: 'https://agencyignition.io',
+} as const;
+export const RESOURCE_THEMES = 5;
+/**
+ * The video's colour theme, fixed per video. With a publish date it rotates by the day (videos a few days apart get
+ * different themes); without one it comes from the record id. Pure.
+ */
+export function resourceTheme(id: string, publishDate = ''): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(publishDate);
+  if (m) return Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86_400_000) % RESOURCE_THEMES;
+  let h = 0x811c9dc5;
+  for (const c of String(id)) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h % RESOURCE_THEMES;
 }
 const sentences = (t: string) => t.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=["“(\[]?[A-Z0-9])/).map((x) => x.trim()).filter(Boolean);
 const pointOf = (t: string): ResourcePoint => {
@@ -283,7 +314,7 @@ export function shortTopic(title: string): string {
  * "-" bullets) → a cover plus one page per slide: the first sentence is the headline, the rest are the
  * points. Lines before the first slide (Sienna's notes to Alex, e.g. "Note: …") are left out. Pure.
  */
-export function resourceDoc(v: { id: string; title: string; channel: string; youtubeUrl: string }, outline: string): ResourceDoc | null {
+export function resourceDoc(v: { id: string; title: string; channel: string; youtubeUrl: string; publishDate?: string }, outline: string): ResourceDoc | null {
   const slides: { head: string; extra: string[]; bullets: string[] }[] = [];
   for (const raw of String(outline ?? '').replace(/\r\n/g, '\n').split('\n')) {
     const line = raw.replace(/\*\*/g, '').trim();
@@ -305,7 +336,13 @@ export function resourceDoc(v: { id: string; title: string; channel: string; you
     const { headline, rest } = split(x);
     const points = rest.map(pointOf);
     const chars = rest.join(' ').length;
-    const layout: ResourceSection['layout'] = !points.length ? 'statement' : points.length === 1 && chars <= 300 ? 'callout' : points.length <= 4 && chars <= 440 ? 'cards' : points.length <= 6 && chars <= 620 ? 'grid' : 'list';
+    const titled = (t: string) => points.some((p) => p.title.toLowerCase() === t);
+    // Before/after slides (an email and its rewrite) and slides with one long example get their own layouts
+    // (Alex 2026-12-08: "the email is not in the pdf").
+    const layout: ResourceSection['layout'] = !points.length ? 'statement'
+      : titled('before') && titled('after') ? 'compare'
+        : points.some((p) => p.body.length > 300) ? 'feature'
+          : points.length === 1 && chars <= 300 ? 'callout' : points.length <= 4 && chars <= 440 ? 'cards' : points.length <= 6 && chars <= 620 ? 'grid' : 'list';
     return { n: i + 1, headline, points, layout };
   });
   const topic = shortTopic(v.title);
@@ -315,11 +352,14 @@ export function resourceDoc(v: { id: string; title: string; channel: string; you
   const doc: ResourceDoc = {
     id: v.id, title: v.title, topic, channel: v.channel,
     cover: { headline: first.headline || v.title, subtitle: first.rest.join(' '), pill: sections.length ? `${sections.length}-part guide` : 'Free resource', footnote: `A companion to the video "${v.title}" on YouTube (${v.channel || 'Alex Woung'}).` },
-    sections, cta, footer: `Alex Woung · ${topic}`, text: '',
+    sections, cta, footer: `Alex Woung · ${topic}`, text: '', join: AGENCY_IGNITION, theme: resourceTheme(v.id, v.publishDate),
   };
   doc.text = [
     doc.cover.headline, doc.cover.subtitle, '',
     ...sections.flatMap((x) => [`${x.n}. ${x.headline}`, ...x.points.map((p) => `- ${p.title ? `${p.title}: ` : ''}${p.body}`), '']),
+    AGENCY_IGNITION.label, AGENCY_IGNITION.intro,
+    ...AGENCY_IGNITION.plans.flatMap((p) => [`${p.name}${p.price ? ` (${p.price})` : ''}:`, ...p.points.map((x) => `- ${x}`)]),
+    AGENCY_IGNITION.url, '',
     cta.label, cta.text, cta.url, videoUrl ? `Watch the video: ${videoUrl}` : '',
   ].filter((x, i, a) => !(x === '' && a[i - 1] === '')).join('\n').trim();
   return doc;
@@ -327,10 +367,10 @@ export function resourceDoc(v: { id: string; title: string; channel: string; you
 /** GET /content/items/<rec>/resource: fresh read of the video's Notes; nothing is saved. */
 export async function contentResource(at: Pick<HqAirtable, 'get'>, id: string): Promise<{ status: number; error?: string; doc?: ResourceDoc }> {
   if (!REC.test(id)) return { status: 400, error: 'not a content record id' };
-  const r = await at.get(CONTENT, id, [CF.title, CF.channel, CF.notes, CF.description, XF.youtubeUrl]);
+  const r = await at.get(CONTENT, id, [CF.title, CF.channel, CF.notes, CF.description, XF.youtubeUrl, XF.publishDate]);
   if (!r) return { status: 404, error: 'video not found' };
   const prep = parsePrep(s(r.fields[CF.notes]), s(r.fields[CF.description]));
   if (!prep.gamma) return { status: 409, error: 'There is no Gamma outline for this video yet. Sienna writes it with the script; ask her for one on the video\'s page.' };
-  const doc = resourceDoc({ id, title: s(r.fields[CF.title]) || 'Untitled', channel: s(r.fields[CF.channel]), youtubeUrl: s(r.fields[XF.youtubeUrl]) }, prep.gamma);
+  const doc = resourceDoc({ id, title: s(r.fields[CF.title]) || 'Untitled', channel: s(r.fields[CF.channel]), youtubeUrl: s(r.fields[XF.youtubeUrl]), publishDate: s(r.fields[XF.publishDate]) }, prep.gamma);
   return doc ? { status: 200, doc } : { status: 409, error: 'The Gamma outline has no slides to turn into a document.' };
 }

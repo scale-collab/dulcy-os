@@ -98,7 +98,7 @@ export const Script = z.object({
   hook_options: z.array(z.string()).describe('3 spoken opening lines (first 3-10 seconds)'),
   script: z.string().describe('Full teleprompter script in Alex\'s voice, short lines, with [B-ROLL] / [SCREEN] cues where a demo helps'),
   thumbnail: z.string().describe('Thumbnail idea: image + 2-4 words of text'),
-  gamma_outline: z.string().describe('Slide-by-slide outline for a Gamma doc to show on screen (5-8 slides)'),
+  gamma_outline: z.string().describe('Slide-by-slide outline for the video\'s PDF guide (5-8 slides): "Slide N: Headline." then "- Label: text" bullets. When the video reviews real examples (emails, scripts, pages), put the full anonymized original on its slide ("- Subject: …", "- Before: …" or "- The email: …", "- What\'s wrong: …", "- Lesson: …"). Never put the rewritten version ("After") on a slide: Alex writes it live on camera (Alex 2026-12-08)'),
   description: z.string().describe('YouTube description, first 2 lines strongest'),
   facts_to_check: z.array(z.string()).max(3).describe('At most 3, often none: only a real Dulcy number, result, story or client detail Alex must confirm. Never standard best practice or anything in the Dulcy facts given (Alex 2026-12-07: "no need to ask me that question")'),
 });

@@ -788,8 +788,10 @@ export interface ContentReviewClip { id: string; name: string; status: string; s
 export interface ContentResourceDoc {
   id: string; title: string; topic: string; channel: string;
   cover: { headline: string; subtitle: string; pill: string; footnote: string };
-  sections: { n: number; headline: string; points: { title: string; body: string }[]; layout: 'statement' | 'callout' | 'cards' | 'grid' | 'list' }[];
+  sections: { n: number; headline: string; points: { title: string; body: string }[]; layout: 'statement' | 'callout' | 'cards' | 'grid' | 'list' | 'compare' | 'feature' }[];
   cta: { label: string; text: string; url: string; video: string; videoUrl: string }; footer: string; text: string;
+  join?: { label: string; intro: string; plans: readonly { name: string; price: string; points: readonly string[] }[]; url: string };
+  theme?: number;
 }
 export type ContentCenterView = Omit<ContentView, 'pipeline'> & { pipeline: { stages: ContentView['pipeline']['stages']; ccStages: ContentCcStage[]; rows: ContentItem[]; leftOut: number; history?: boolean } };
 
