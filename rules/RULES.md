@@ -881,3 +881,5 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Client feedback normally comes through the portal; this covers feedback given another way (Zack, Human Marketing, in Slack).
 - A campaign the client already approved is never sent back by this.
 - Why (Alex): "when a client requests changes ... when I click approve, it should also resubmit it to him."
+## Video PDF example emails keep their spacing (Alex, 2026-12-08)
+- Example emails in the PDF keep their real spacing: greeting, paragraphs, list items and sign-off on their own lines (" // " between them in the outline). Long emails get smaller text so the whole email fits. Why: Alex, 2026-12-08: "was the spacing of all 4 of those emails 1 big paragraph?"
