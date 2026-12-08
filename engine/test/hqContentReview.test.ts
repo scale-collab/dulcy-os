@@ -115,6 +115,8 @@ test('gamma link and resource document (pure)', () => {
   // Before/After emails get the side-by-side layout; one long email gets the feature layout (Alex 2026-12-08)
   const mails = resourceDoc({ id: VIDEO, title: 'T', channel: '', youtubeUrl: '' }, `Slide 1: Cover.\n\nSlide 2: Email 1.\n- Subject: "Hi"\n- Before: ${'x'.repeat(200)}\n- After: Short.\n- Lesson: One line.\n\nSlide 3: Email 2.\n- The email: ${'y'.repeat(400)}\n- One claim: Short.`)!;
   assert.deepEqual(mails.sections.map((x) => x.layout), ['compare', 'feature']);
+  const spaced = resourceDoc({ id: VIDEO, title: 'T', channel: '', youtubeUrl: '' }, 'Slide 1: Cover.\n\nSlide 2: Email.\n- Before: Hi Alex, // First paragraph. // Best, // Name\n- Lesson: One.')!;
+  assert.equal(spaced.sections[0].points[0].body, 'Hi Alex,\nFirst paragraph.\nBest,\nName', '" // " keeps an email\'s line breaks');
   // Agency Ignition join slide: Apprentice plan is free (Alex 2026-12-08)
   assert.equal(doc.join.plans[0].price, 'Free');
   assert.match(doc.text, /Agency Ignition[\s\S]*Apprentice plan \(Free\)[\s\S]*agencyignition\.io/);
