@@ -885,7 +885,8 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Example emails in the PDF keep their real spacing: greeting, paragraphs, list items and sign-off on their own lines (" // " between them in the outline). Long emails get smaller text so the whole email fits. Why: Alex, 2026-12-08: "was the spacing of all 4 of those emails 1 big paragraph?"
 
 ## Thumbnail rotation (Alex, 2026-12-08)
-- Keep across every thumbnail: Alex's face, the bold font, 2-4 big words (Sienna's "Text:" from Notes, else the title's first 4 words).
+- Keep across every thumbnail: Alex's face, the bold font, 2-4 big words (Sienna's "Text:" from Notes, else the image model picks a complete phrase; never a cut-off phrase like "HOW TO START AN"). His head never covers the text.
 - Rotate on every new thumbnail: background (dark with one accent / bright / real setting / bold colour), expression and pose (surprised / pointing / arms crossed / holding the object / big close-up), layout (left / right / centre). Neighbours differ on all three; no combination repeats for 60 videos per channel.
-- Use one real object instead of glowing icons; no default dark navy + neon look.
+- Use one real object picked from the topic (not an envelope unless it is about mail) instead of glowing icons; no default dark navy + neon look. The look is required and overrides the style references.
+- The look is picked by the video's place among its channel's finished videos (oldest first).
 - Why: 12 Raw thumbnails checked: same dark navy glow, same calm face (9 of 12 no gesture), long small text. Alex: "do you feel that all my thumbnaisl look the same looking at the raw" → "yes add the rotation rule".
