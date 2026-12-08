@@ -112,6 +112,16 @@ test('gamma link and resource document (pure)', () => {
   assert.equal(resourceDoc({ id: VIDEO, title: 'T', channel: '', youtubeUrl: '' }, 'Just a note, no slides'), null);
   const numbered = resourceDoc({ id: VIDEO, title: 'T', channel: '', youtubeUrl: '' }, '1. The problem\n2. The 3 fixes\n- One\n- Two')!;
   assert.deepEqual([numbered.cover.headline, numbered.sections[0].headline, numbered.sections[0].points.map((p) => p.body)], ['The problem', 'The 3 fixes', ['One', 'Two']]);
+  // Before/After emails get the side-by-side layout; one long email gets the feature layout (Alex 2026-12-08)
+  const mails = resourceDoc({ id: VIDEO, title: 'T', channel: '', youtubeUrl: '' }, `Slide 1: Cover.\n\nSlide 2: Email 1.\n- Subject: "Hi"\n- Before: ${'x'.repeat(200)}\n- After: Short.\n- Lesson: One line.\n\nSlide 3: Email 2.\n- The email: ${'y'.repeat(400)}\n- One claim: Short.`)!;
+  assert.deepEqual(mails.sections.map((x) => x.layout), ['compare', 'feature']);
+  // Agency Ignition join slide: Apprentice plan is free (Alex 2026-12-08)
+  assert.equal(doc.join.plans[0].price, 'Free');
+  assert.match(doc.text, /Agency Ignition[\s\S]*Apprentice plan \(Free\)[\s\S]*agencyignition\.io/);
+  // Theme rotates by publish date so PDFs don't all look the same
+  const t = (d: string) => resourceDoc({ id: VIDEO, title: 'T', channel: '', youtubeUrl: '', publishDate: d }, outline)!.theme;
+  assert.notEqual(t('2026-12-14'), t('2026-12-16'));
+  assert.ok(t('2026-12-14') >= 0 && t('2026-12-14') < 5);
 });
 
 // ---------- the API ----------
