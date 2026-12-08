@@ -120,13 +120,16 @@ export default function App() {
   const active = page === 'notifications' ? 'notifications' : page === 'report' ? 'today' : page === 'thread' ? 'inbox' : page === 'users' ? 'users' : page === 'tasks' ? 'needs' : TABS.some((t) => t.key === page) ? page : 'today';
   const viewKey = page === 'agents' || page === 'clients' || page === 'thread' || page === 'campaigns' || page === 'sales' || page === 'finances' ? `${page}/${a ?? ''}` : page === 'report' ? `report/${a}` : page;
   return (
-    <div className="min-h-dvh">
+    // Phone (Alex, 2026-12-08): a fixed frame, top bar · #scroller · bottom bar. Only #scroller scrolls, so the bottom
+    // bar is part of the layout and iOS can never leave it mid-screen. It reaches the real bottom even when iOS keeps a
+    // stale layout height (--vv-gap, viewportGuard.ts). Computers: the window scrolls, as before.
+    <div className="fixed inset-x-0 top-0 bottom-[calc(0px-var(--vv-gap,0px))] flex flex-col md:static md:block md:min-h-dvh">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:shadow-pop">Skip to content</a>
       <Sidebar active={active} user={user} onSignOut={signOut} viewing={viewing} />
       <MobileHeader onSignOut={signOut} user={user} viewing={viewing} active={active} />
-      <div className="md:pl-64">
+      <div id="scroller" className="min-h-0 flex-1 overflow-y-auto overscroll-contain md:overflow-visible md:pl-64">
         {viewing && <ViewingBanner />}
-        <main id="main" className={cx('mx-auto w-full px-4', page === 'chat' ? 'max-w-[1600px]' : 'max-w-6xl', 'pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 md:pb-14 md:pt-10 lg:px-10')}>
+        <main id="main" className={cx('mx-auto w-full px-4', page === 'chat' ? 'max-w-[1600px]' : 'max-w-6xl', 'pb-8 pt-5 sm:px-6 md:pb-14 md:pt-10 lg:px-10')}>
           <div key={viewKey} className="anim-in">{body}</div>
         </main>
       </div>
@@ -168,7 +171,7 @@ function useLiveChannel(on: boolean) {
 function ViewingBanner() {
   const who = viewingAsWho();
   return (
-    <div role="status" className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 border-b border-warn/40 bg-warn-soft md:top-0">
+    <div role="status" className="sticky top-0 z-20 border-b border-warn/40 bg-warn-soft">
       <div className="mx-auto flex w-full max-w-6xl items-center gap-3 px-4 py-2 sm:px-6 lg:px-10">
         <Icon name="user" size={17} className="shrink-0 text-warn" />
         <span className="min-w-0 flex-1 text-sm font-medium text-fg">Viewing as {who.name} ({who.role}). Read only.</span>
@@ -242,7 +245,7 @@ function MobileHeader({ onSignOut, user, viewing, active }: { onSignOut: () => v
   const dot = owner && !!c.signups; // sign-ups wait behind the logo now (the Users row)
   const inbox = c.inbox ?? 0;
   return (
-    <header className="sticky top-0 z-20 border-b border-line bg-bg/85 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden">
+    <header className="z-20 shrink-0 border-b border-line bg-bg/85 pt-[env(safe-area-inset-top)] backdrop-blur-md md:hidden">
       <div className="flex h-14 items-center justify-between pl-2 pr-2">
         <button onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}
           aria-label={dot ? `Profile and settings: ${c.signups} sign-up${c.signups === 1 ? '' : 's'} waiting` : 'Profile and settings'}
@@ -348,7 +351,7 @@ function ProfileSheet({ user, viewing, active, onSignOut, onClose }: { user: Use
 function TabBar({ active }: { active: string }) {
   const c = useCounts();
   return (
-    <nav aria-label="Main" className="vv-shift kb-hide safe-bottom fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur-md md:hidden">
+    <nav aria-label="Main" className="kb-hide safe-bottom z-20 shrink-0 border-t border-line bg-surface/90 backdrop-blur-md md:hidden">
       <div className="mx-auto grid max-w-lg grid-cols-6">
         {/* Phone: Inbox, Team and Deliverability are icons in the top bar (six tabs fit). Round 7 (Alex, 2026-11-28): Campaigns took Inbox's slot. */}
         {BAR.map((k) => TABS.find((t) => t.key === k)!).map((t) => {

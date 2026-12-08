@@ -297,7 +297,7 @@ function FridayView({ d, channel, index }: { d: ContentCenterView; channel?: str
             </div>
           )}
           <FridayCard key={it.id} it={it} n={i} of={items.length} raw={ch.key === 'raw'} onNextIdea={i < items.length ? () => to(i + 1) : undefined} />
-          <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-10 mt-4 grid grid-cols-2 gap-2 rounded-2xl border border-line bg-surface/95 p-2 shadow-pop backdrop-blur md:bottom-4">
+          <div className="sticky bottom-3 z-10 mt-4 grid grid-cols-2 gap-2 rounded-2xl border border-line bg-surface/95 p-2 shadow-pop backdrop-blur md:bottom-4">
             <Button size="lg" icon="arrowLeft" disabled={i <= 1} onClick={() => to(i - 1)}>Previous</Button>
             <Button size="lg" tone="primary" disabled={i >= items.length} onClick={() => to(i + 1)}>Next<Icon name="arrowRight" size={19} strokeWidth={2.1} /></Button>
           </div>

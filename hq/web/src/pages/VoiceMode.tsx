@@ -19,6 +19,7 @@
 // voice-call-check.mjs (iPhone 13, slow Today, the microphone prompt up for 1.5 s, then allowed or denied).
 // The greeting (2026-11-29): the agent greets first ("Good afternoon, Alexander. What can I do for you?"),
 // see voiceSession.ts and engine/src/hq/voiceGreeting.ts; prepareGreeting() makes its sound ahead.
+import { scrollEl, scrollToY, scrollY, viewH } from '../scroller';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { api, viewingAsMember } from '../api';
@@ -53,20 +54,21 @@ function startCall(): AudioContext | null {
  */
 function holdPage(): () => void {
   const body = document.body.style;
-  const prev = body.overflow; const x = window.scrollX; const y = window.scrollY;
+  const prev = body.overflow; const y = scrollY();
   body.overflow = 'hidden';
   return () => {
     body.overflow = prev;
-    // A 1 px nudge and back: a real scroll, so iPhone re-lays the fixed bottom bar at the screen's bottom.
+    // A 1 px nudge and back: a real scroll, so iPhone re-measures (the phone scrolls #scroller, a computer the window).
     const settle = (want: number) => {
-      const to = Math.min(want, Math.max(0, document.documentElement.scrollHeight - window.innerHeight));
-      window.scrollTo(x, to > 0 ? to - 1 : to + 1); window.scrollTo(x, to);
+      const el = scrollEl();
+      const to = Math.min(want, Math.max(0, el.scrollHeight - viewH()));
+      scrollToY(to > 0 ? to - 1 : to + 1); scrollToY(to);
     };
     settle(y); // where the page was
     // Again after iPhone's own keyboard / toolbar animation, where the page is then (Chat may have
     // scrolled to the new answers meanwhile).
-    requestAnimationFrame(() => settle(window.scrollY));
-    window.setTimeout(() => settle(window.scrollY), 350);
+    requestAnimationFrame(() => settle(scrollY()));
+    window.setTimeout(() => settle(scrollY()), 350);
   };
 }
 

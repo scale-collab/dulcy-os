@@ -7,14 +7,15 @@
 //   - your own message always takes you back to the bottom.
 // The reply box sits after the list in the page, so the bottom of the page is the last message just above it.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { scrollEl, scrollTarget, scrollToY, scrollY, viewH } from '../scroller';
 
 /** Within this many px of the end counts as "at the bottom" (a finger never lands on exactly 0). */
 export const NEAR_BOTTOM_PX = 120;
 
 /** Pixels between what is on screen and the end of the page. */
 export function gapToBottom(): number {
-  const el = document.scrollingElement ?? document.documentElement;
-  return el.scrollHeight - (window.scrollY + window.innerHeight);
+  // The phone scrolls #scroller (scroller.ts), a computer the window.
+  return scrollEl().scrollHeight - (scrollY() + viewH());
 }
 
 export function useStickToBottom(list: RefObject<HTMLElement | null>, resetKey: string) {
@@ -25,9 +26,8 @@ export function useStickToBottom(list: RefObject<HTMLElement | null>, resetKey: 
 
   const toBottom = useCallback((smooth = false) => {
     stuck.current = true; setUnseen(false);
-    const el = document.scrollingElement ?? document.documentElement;
     if (smooth) ownUntil.current = Date.now() + 900;
-    window.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    scrollToY(scrollEl().scrollHeight, smooth);
   }, []);
 
   // A new chat on screen: start at the bottom, before the first paint, and again on the next frames (fonts, cards).
@@ -47,8 +47,9 @@ export function useStickToBottom(list: RefObject<HTMLElement | null>, resetKey: 
       stuck.current = near;
       if (near) setUnseen(false);
     };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    const t = scrollTarget();
+    t.addEventListener('scroll', onScroll, { passive: true });
+    return () => t.removeEventListener('scroll', onScroll);
   }, []);
 
   // Anything in the list grows (a message, streamed text, an image or card rendering late): follow it, or flag it.

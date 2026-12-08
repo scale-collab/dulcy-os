@@ -309,13 +309,13 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
           Phone (Alex 2026-11-30: a new chat had a gap above the agent row and under the reply box): the column cancels the
           page's top padding and is at least the screen minus the top menu, so the agent row sits under the menu and the
           reply box sits on the bottom bar even before the first message. */}
-      <div ref={columnRef} className="-mb-[calc(6.5rem+env(safe-area-inset-bottom))] -mt-5 flex min-h-[calc(100dvh-3.5rem-env(safe-area-inset-top))] min-w-0 flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:mb-0 md:mt-0 md:min-h-[calc(100dvh-6rem)] md:pb-0"
+      <div ref={columnRef} className="-mb-8 -mt-5 flex min-h-[calc(100dvh-7.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] min-w-0 flex-col md:mb-0 md:mt-0 md:min-h-[calc(100dvh-6rem)] md:pb-0"
         onDragOver={owner && !readOnly ? (e) => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } } : undefined}
         onDragLeave={owner ? (e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); } : undefined}
         onDrop={owner && !readOnly ? (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); setDragging(false); void att.add(e.dataTransfer.files); input.current?.focus(); } : undefined}>
         {/* Phone and tablet (Alex 2026-11-29; the computer keeps its side rail and this row as before): pinned under the top menu: who you are talking to, the
             agent picker, Chats, Archive and New stay one tap away however far down the conversation is. */}
-        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-40 -mx-4 mb-4 border-b border-line bg-bg/90 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 md:top-0 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pb-4 lg:pt-0 lg:backdrop-blur-none">
+        <div className="sticky top-0 z-40 -mx-4 mb-4 border-b border-line bg-bg/90 px-4 py-2 backdrop-blur-md sm:-mx-6 sm:px-6 md:top-0 lg:static lg:mx-0 lg:bg-transparent lg:px-0 lg:pb-4 lg:pt-0 lg:backdrop-blur-none">
           <div className="flex items-center justify-between gap-2">
             <button onClick={() => { setShowAgents((v) => !v); setShowList(false); }} aria-haspopup="listbox" aria-expanded={showAgents}
               aria-label={`Talking to ${shownAgent}. Switch agent`}
@@ -413,7 +413,7 @@ export default function Chat({ user }: { user: User; agent?: string; threadId?: 
         {stick.unseen && (readOnly || !view) && <NewMessagesButton onClick={() => stick.toBottom(true)} className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 md:bottom-8" />}
 
         {!readOnly && view && (
-          <form ref={composerRef} onSubmit={send} data-testid="chat-composer" className="vv-shift vv-kb sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
+          <form ref={composerRef} onSubmit={send} data-testid="chat-composer" className="sticky bottom-0 z-40 -mx-4 mt-6 bg-gradient-to-t from-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 md:bottom-0 md:mx-0 md:px-0 md:pb-5">
             {stick.unseen && <NewMessagesButton onClick={() => stick.toBottom(true)} className="absolute bottom-full left-1/2 -translate-x-1/2" />}
             <div className={cx('rounded-2xl border border-line-strong bg-surface p-1.5 shadow-pop transition focus-within:border-accent focus-within:ring-4 focus-within:ring-accent-soft', owner ? 'pl-1.5' : 'pl-4', dragging && 'border-accent ring-4 ring-accent-soft')}>
               {owner && <AttachmentChips items={att.items} onRemove={att.remove} />}
