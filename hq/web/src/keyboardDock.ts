@@ -11,6 +11,7 @@
  * every style goes back exactly as it was. Computers (wider than 767 px) are never touched.
  */
 import { useEffect, type RefObject } from 'react';
+import { scrollEl, scrollToY } from './scroller';
 
 const PHONE = '(max-width: 767px)';
 
@@ -73,7 +74,7 @@ export function useKeyboardDock(box: RefObject<HTMLElement | null>, active = tru
       saved.clear();
       root.classList.remove('kb-open');
       // Back to the page: the end of the conversation, as before typing.
-      window.scrollTo({ top: (document.scrollingElement ?? document.documentElement).scrollHeight });
+      scrollToY(scrollEl().scrollHeight);
     };
     const isField = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !['button', 'submit', 'checkbox', 'radio', 'file'].includes((t as HTMLInputElement).type)) || t.isContentEditable);
     const onIn = (e: FocusEvent) => { if (isField(e.target)) enter(); };
