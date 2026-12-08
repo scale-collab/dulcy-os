@@ -858,6 +858,10 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Rule: Cartel's Hair campaign (list and copy) targets hair restoration / transplant businesses only. No hair salons.
 - Why: Alex: "We have to change hair salon for hair restoration. Like, it's specifically only restoration, no salons."
 
+## Sienna's chat hands script rewrites to the script writer (Alex, 2026-12-08)
+- In chat, any change to what a video's script, outline or YouTube description says goes through `script_note` (the writer rewrites them in about a minute). Sienna never writes the whole script in a chat answer.
+- Why: Alex asked Sienna in chat to rewrite "I Rewrote Bad Cold Emails" with his 4 real emails; she tried to write the full script herself, hit the length limit and saved nothing ("i gave it the info to sienna but she didnt do it?").
+
 ## 2026-12-08 — Atlas's final review reads the copy in EmailBison, and blocks the launch on anything a prospect must never see (Alex)
 - Rule: before any launch, Atlas checks every email and variant as it sits in EmailBison (not Airtable): no "Variant N:"/"Version A" labels, "Subject:" prefixes, "Re: Re:", [placeholders], {{ }}, TODO/draft notes, broken spintax, or empty subjects/bodies. Any hit = launch refused, with the exact email named. Built into the engine launch gate; Atlas checks hand-built campaigns himself.
 - Why: 5 live campaigns went out with "Variant 1:" in the subject; Ike (MJJ) noticed. Alex: "Atlas should have caught that in the final review in EmailBison."

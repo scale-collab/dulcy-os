@@ -26,7 +26,7 @@ export const CONTENT_TOOLS = [
   },
   {
     name: 'update_video_idea',
-    description: 'Change a video idea yourself when Alex asks for a tweak: the title, angle, hook, level, the full script or the notes (title options, hook options, thumbnail, Gamma outline, description). Read it first with video_idea; send only what changes, each field complete (the script and notes replace the old text). Not for a video already on YouTube. Logged and undoable.',
+    description: 'Change a video idea yourself when Alex asks for a small tweak: the title, angle, hook, level, or a short fix to the script or notes (title options, hook options, thumbnail). Read it first with video_idea; send only what changes, each field complete (the script and notes replace the old text). To rewrite the script, outline or description, use script_note instead (the script writer does it). Not for a video already on YouTube. Logged and undoable.',
     input_schema: {
       type: 'object',
       properties: {
@@ -45,7 +45,8 @@ export const CONTENT_TOOLS = [
 export const CONTENT_TOOL_NAMES: string[] = CONTENT_TOOLS.map((t) => t.name);
 
 export const contentGuide = (): string => ['Video ideas (Content Center):',
-  '- When Alex wants to tweak a video idea (title, angle, hook, level, script, title options, thumbnail), read it with video_idea, make the change with update_video_idea, then say in one line what changed. No card: it is internal and undoable.',
+  '- When Alex wants to tweak a video idea (title, angle, hook, level, title options, thumbnail), read it with video_idea, make the change with update_video_idea, then say in one line what changed. No card: it is internal and undoable.',
+  '- Any change to what the script or its outline and YouTube description say (which examples, what to add or remove, the format): call script_note with his words as the note. The script writer rewrites the script, outline and description in about a minute. Never write the whole script or notes yourself: it is too long for one chat answer and gets cut off with nothing saved (Alex 2026-12-08).',
   '- A message that starts "About the video …" is about that video: use its id.',
   '- Approving, rejecting, scheduling and posting stay on HQ\'s buttons; a video already on YouTube is not changed here.'].join('\n');
 
