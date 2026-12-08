@@ -597,3 +597,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 
 - 2026-12-08: Agency Ignition PDF slide corrected: paid plan is the Strategist plan ($197/mo, 7-day free trial), features taken from agencyignition.io, partnerships moved from Apprentice to Strategist. | Alex: "its called Strategiest plan… the partnerships were moved to the paid plan".
 - 2026-12-08: Copy saved by a change card is cleaned of chat escapes inside variables ("{FIRST\_NAME}" → "{FIRST_NAME}"), and the launch check blocks a broken variable. Why: the Human Marketing card would have written "{FIRST\_NAME}" into the build fields EmailBison sends from.
+- 2026-12-08: ✅ on a copy change card also sends a campaign that is waiting on the client back to them for approval (review email, new 48-hour clock). | Alex: "when I click approve, it should also resubmit it to him." Why: no extra manual resubmit step when client feedback comes outside the portal (Zack in Slack).
