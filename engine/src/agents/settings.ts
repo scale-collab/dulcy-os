@@ -157,7 +157,10 @@ export function settingsBlock(s: ClientSettings, kind: 'reply' | 'followup'): st
 /** A reply type switched off in the settings → the draft becomes a skip. */
 export function typeAllowed(s: ClientSettings, intent: string): boolean {
   if (s.routes[intent] === 'Do Not Reply') return false;
-  if (intent === 'Out of Office' || intent === 'Check Back Later') return false; // never answered: a follow-up is scheduled (2026-12-01)
+  if (intent === 'Out of Office') return false; // never answered: a follow-up is scheduled (2026-12-01)
+  // A real person's "not now / after the holidays" is answered now, aiming to book after that date (Alex 2026-12-08):
+  // on whenever interested replies are answered.
+  if (intent === 'Check Back Later') return !s.replyTypes.length || s.replyTypes.includes('Check Back Later') || s.replyTypes.includes('Interested');
   if (intent === 'Referred' && s.found && !s.delegated.enabled) return false;
   if (intent === 'Not Interested') return s.notInterested.enabled && (!s.replyTypes.length || s.replyTypes.includes('Not Interested'));
   return !s.replyTypes.length || s.replyTypes.includes(intent) || !REPLY_TYPES.includes(intent);

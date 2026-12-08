@@ -339,6 +339,21 @@ test('5b: "check back in 3 months" → no reply, follow-up scheduled on that dat
   assert.equal(r.nextFollowUp, row[RA.dueAt]);
 });
 
+test('5b2: an engaged "slammed until the holidays" is answered now and tries to book after (Alex 2026-12-08, Chris Parsons)', { skip }, async () => {
+  // Already tagged Check Back Later by the intake: it still goes to Echo (only out of office skips the draft).
+  tables[EMAILS][ROW] = thread({ [RA.intent]: 'Check Back Later', [EF.latestReply]: "Watched the video, interested. I'm slammed until the holidays though, can't commit for two weeks." });
+  let asked = 0;
+  claude.answer = () => { asked++; return reply('Hi Jane,\n\nNo stress, that makes sense.\n\nHow about the week of January 5? Would Tuesday the 6th work?', { intent: 'Check Back Later', follow_up_on: '2027-01-05' }); };
+  const j = await run('sean.draft', {});
+  assert.equal(j.job.status, 'succeeded', j.job.error ?? '');
+  assert.equal(asked, 1, 'Echo drafted it (not scheduled without a draft)');
+  const row = tables[EMAILS][ROW];
+  assert.equal(row[RA.state], 'Needs Approval', String(row[RA.seanReason]));
+  assert.match(String(row[RA.draft]), /January 5/);
+  assert.notEqual(row[RA.followupType], 'Check Back Later', 'not parked as a later follow-up');
+  assert.equal(JSON.parse(String(row[RA.policy])).followUpOn, '2027-01-05', 'if he does not answer, the next follow-up waits until then');
+});
+
 test('5c: not interested follows the replier "Not interested" switch', { skip }, async () => {
   const ni = thread({ [RA.intent]: 'Not Interested', [EF.leadStatus]: 'Not Interested', [EF.latestReply]: 'Not interested, thanks.' });
   tables[EMAILS][ROW] = { ...ni };

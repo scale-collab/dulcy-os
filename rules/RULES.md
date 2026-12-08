@@ -883,3 +883,9 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Why (Alex): "when a client requests changes ... when I click approve, it should also resubmit it to him."
 ## Video PDF example emails keep their spacing (Alex, 2026-12-08)
 - Example emails in the PDF keep their real spacing: greeting, paragraphs, list items and sign-off on their own lines (" // " between them in the outline). Long emails get smaller text so the whole email fits. Why: Alex, 2026-12-08: "was the spacing of all 4 of those emails 1 big paragraph?"
+
+## 2026-12-08 — "Not now / after the holidays" from a real person is answered now, not parked (Alex)
+- An engaged prospect who writes "slammed until the holidays", "try me in 6 months", "after the new year works" gets a reply card from Echo right away: one line that respects their timing, then an attempt to book the call for AFTER the time they named (two times after that date when the calendar has them, otherwise a specific day/week right after it). If they don't answer, the next follow-up waits until that date.
+- Only an automatic out-of-office message stays "no reply, one follow-up when they're back" (2026-12-01 rule, unchanged for OOO).
+- Replaces the 2026-12-01 "check back later = no reply" part.
+- Why (Alex): "It shouldn't be a check back in. It should be answer this guy now. But if it's a regular out of office ... that's a little different." (Chris Parsons, Twenty West.)
