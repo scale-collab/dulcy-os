@@ -136,7 +136,8 @@ export async function autoAfterEdit(d: { at: Pick<HqAirtable, 'get'>; db: Db }, 
  * EmailBison, DiscoLike, LeadMagic, MillionVerifier, Smartlead). Returns the wrong spellings found. Pure.
  */
 const SPELLING: { re: RegExp; right: string }[] = [
-  { re: /\b(?:dulcey|dulsey|dulsy|dulsie|dulci|dulcie|dulcee|dulcey's|dulcie's)\b/gi, right: 'Dulcy' },
+  { re: /\b(?:dulcey|dulsey|dulsy|dulsie|dulci|dulcie|dulcee|dulce|dulcey's|dulcie's|dulce's)\b/gi, right: 'Dulcy' },
+  { re: /\bagency ignitions?(?!['’])\b|\bAgency Ignitions\b/gi, right: 'Agency Ignition' },
   { re: /\bAlex (?:Wong|Wang|Woong|Wung|Whong)\b/gi, right: 'Alex Woung' },
   { re: /\b(?:Email Bison|Email Bisson|EmailBisson|E-mail Bison)\b/g, right: 'EmailBison' },
   { re: /\b(?:Disco Like|DiscoLite|Disco Lite|Disko Like)\b/g, right: 'DiscoLike' },
@@ -144,6 +145,18 @@ const SPELLING: { re: RegExp; right: string }[] = [
   { re: /\bMillion Verifier\b/g, right: 'MillionVerifier' },
   { re: /\bSmart Lead\b/g, right: 'Smartlead' },
 ];
+/** The same names written right (Alex 2026-12-09: transcripts, chapters and YouTube details never misspell Dulcy or Agency Ignition). Pure. */
+export function fixNames(text: string): string {
+  let t = String(text ?? '');
+  for (const { re, right } of SPELLING) {
+    t = t.replace(re, (m) => {
+      if (right === 'Dulcy') return /['’]s$/i.test(m) ? "Dulcy's" : 'Dulcy';
+      if (right === 'Agency Ignition') return /ignitions$/i.test(m) ? "Agency Ignition's" : 'Agency Ignition';
+      return right;
+    });
+  }
+  return t;
+}
 export function captionSpelling(text: string): string[] {
   const out = new Set<string>();
   for (const { re, right } of SPELLING) for (const m of String(text ?? '').matchAll(re)) out.add(`"${m[0]}" (${right})`);

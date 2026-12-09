@@ -42,5 +42,12 @@ The rules (in force, `editing-brief.md`, `editing-style.md` section 8, RULES.md)
 7. Starts on his first real sentence; ends on his last useful sentence, no end card or black tail.
 
 ## Alex's notes (newest first; add after every review, his words, dated)
+- 2026-12-09 (review of the first 4 Raw edits: Pay Myself, 5 Things, Learn Any Skill, Full-Time Job): "i love the editing format i think its good." "it's not going to be perfect." What he wants from it:
+  - **Keep** the personality: funny bloopers (the mud slip in Learn Any Skill), real-life asides while walking (the Corvette), swearing (the F-word in 5 Things is fine). Small stumbles and restarts are OK on Raw.
+  - **Cut** asides that break the point mid-explanation ("the point of what I'm trying to say… my arm's tired").
+  - **Cut** a repeated label that confuses the structure (e.g. "that's number one" said 3 times: keep the real one).
+  - **Hook:** the first 30 s say what the video gives (e.g. "I'll give you five things"); cut hedging/tidbits before it.
+  - **Never cut him off mid-sentence**, and cut a sentence that trails off into nothing.
+  - **Names are always spelled right** in captions, transcript, titles and descriptions: Dulcy, Agency Ignition, Alex Woung. "Dulcie/Dulce" is never acceptable.
 - 2026-12-07: "for raw theyre very simple. they were modeled after the nik setting style of raw videos."
 - 2026-12-07 (first AI Producer test, C1NHDV2S9GH6): "the raw looks okay".

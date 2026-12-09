@@ -16,6 +16,7 @@ import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache, parsePrep } from './content.js';
 import { FRAME_PROJECT, contentJobActive, startContentJob, type ContentJob } from './contentJobs.js';
 import { AUTOPILOT, buildYouTubeDescription, sheDoesTheRest } from './contentActions.js';
+import { fixNames } from './contentAutopilot.js';
 
 /** Fields beyond CF / XF. */
 export const TF = { videoId: 'fldrfTQx4AF0jRQkB', previousThumb: 'fldlQMtp6d4MuiiAn', revisionText: 'fldWZV5X4F5d09bP1', revisionId: 'fld5R18BancvpeqKR', chapters: 'fld7hWhOY2lNk0AfR' } as const;
@@ -312,6 +313,8 @@ export const contentYoutubeDetailsStage: Stage = async (ctx) => {
       description = youtubeDescription(channel, j.bridgeSentence, j.summary, chapters);
       message = `AI wrote the YouTube title and description from ${from}${chapters ? ', with the chapters' : ', no chapters saved'}. Review them before uploading.`;
     }
+    // Names spelled right (Alex 2026-12-09: Dulcy, Agency Ignition).
+    title = fixNames(title); description = fixNames(description);
     await at.update(CONTENT, id, { [CF.ytTitle]: title, [XF.youtubeDescription]: description, [XF.message]: message, [XF.error]: '' });
     _resetContentCache();
     // Edit and thumbnail already approved: Sienna schedules the upload now (Alex 2026-12-09).
