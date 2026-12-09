@@ -12,7 +12,9 @@ import { XF } from '../src/hq/content.js';
 import { runContentAction } from '../src/hq/contentActions.js';
 import { _setFrameioFetch } from '../src/providers/frameio.js';
 import { sealSecret } from '../src/instant/secrets.js';
-import { PORTRAIT_FOLDER, REQUIRED_STYLE, STYLE_FOLDER, TF, contentThumbnailStage, contentYoutubeDetailsStage, lookIndex, newestImage, pickLook, shortText, thumbText, slug, styleRefs, thumbnailPng, youtubeDescription, youtubeJson } from '../src/hq/contentThumb.js';
+import { PORTRAIT_FOLDER, REQUIRED_STYLE, STYLE_FOLDER, TF, contentThumbnailStage, contentYoutubeDetailsStage, lookIndex, newestImage, pickLook, shortText, thumbText, slug, styleRefs, thumbnailPng, youtubeDescription, youtubeJson, youtubePrompt, youtubeSource } from '../src/hq/contentThumb.js';
+import { checkChapters } from '../src/hq/contentEditor.js';
+import { checkTaskUpdate } from '../src/hq/taskLink.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -74,7 +76,8 @@ test('youtube details: the channel templates, chapters kept, strict JSON', () =>
   const main = youtubeDescription('Alex Woung', 'Watch this next:', 'What you learn.', '0:00 Intro');
   assert.ok(main.startsWith('Watch this next: https://www.youtube.com/watch?v=PhPoRP3eyMc'));
   assert.match(main, /https:\/\/dulcy\.io/);
-  assert.match(main, /What you learn\.\n\n\*\*\*\n\nChapters:\n0:00 Intro/);
+  assert.match(main, /What you learn\.\n\n———\n\nChapters:\n0:00 Intro/);
+  assert.ok(!main.includes('***'), 'no *** (Airtable rich text stores it as \\*\\*\\*, 2026-12-09)');
   const raw = youtubeDescription('Alex Woung Raw', 'ignored', 'Summary.');
   assert.ok(raw.startsWith('Summary.'));
   assert.ok(!raw.includes('dulcy.io') && !raw.includes('Chapters'));
@@ -84,6 +87,33 @@ test('youtube details: the channel templates, chapters kept, strict JSON', () =>
 });
 
 // ---------- HQ buttons: engine path ----------
+test('youtube details (Alex 2026-12-09): written from the transcript first, first person, nothing invented', () => {
+  assert.deepEqual(youtubeSource({ transcript: '[00:00] Hi', script: 'S', description: 'D' }), { text: '[00:00] Hi', kind: 'transcript' });
+  assert.equal(youtubeSource({ transcript: ' ', script: 'S', description: 'D' }).kind, 'script');
+  assert.equal(youtubeSource({ description: 'Angle: x' }).kind, 'idea');
+  assert.equal(youtubeSource({}).kind, 'none');
+  const p = youtubePrompt('Alex Woung Raw', 'How I pay myself', '[00:00] I split it 40%', 'transcript');
+  assert.match(p, /transcript of the finished video/);
+  assert.match(p, /\[00:00\] I split it 40%/);
+  assert.match(p, /Never invent numbers, steps, schedules/);
+  assert.match(p, /first person/);
+  assert.match(p, /under 70 characters/);
+  assert.match(youtubePrompt('Alex Woung', 'T', 'Angle: x', 'idea'), /only the idea notes/);
+});
+
+test('chapters: YouTube rules (00:00 first, 3+, 10 seconds apart) and the save_transcript link body', () => {
+  assert.equal(checkChapters('00:00 Intro\n00:28 Part one\n1:02:05 Late part'), '00:00 Intro\n00:28 Part one\n1:02:05 Late part');
+  assert.deepEqual(checkChapters('00:00 A\n00:30 B'), { error: 'chapters: at least 3 lines' });
+  assert.match((checkChapters('00:05 A\n00:30 B\n01:00 C') as { error: string }).error, /start at 00:00/);
+  assert.match((checkChapters('00:00 A\n00:05 B\n01:00 C') as { error: string }).error, /less than 10 seconds/);
+  assert.match((checkChapters('00:00 A\nB\n01:00 C') as { error: string }).error, /line 2/);
+  const ok = checkTaskUpdate({ action: 'save_transcript', transcript: '[00:00] Hello', chapters: '00:00 A\n00:30 B\n01:00 C' });
+  assert.ok(!('error' in ok) && ok.action === 'save_transcript' && ok.chapters === '00:00 A\n00:30 B\n01:00 C');
+  assert.ok('error' in checkTaskUpdate({ action: 'save_transcript', chapters: '00:00 A\n00:30 B\n01:00 C' }));
+  assert.ok('error' in checkTaskUpdate({ action: 'save_transcript', transcript: 'x', chapters: '00:00 A' }));
+  assert.ok('error' in checkTaskUpdate({ status: 'done', transcript: 'x' }));
+});
+
 test('content buttons: thumbnail, changes and YouTube details queue engine jobs; the change request is claimed first', async () => {
   const fields: Record<string, unknown> = { [CF.title]: 'T', [CF.ideaDecision]: 'Approved', [CF.script]: 'x', [XF.finalAssetUrl]: 'https://fin', [XF.finalThumbnailUrl]: `https://next.frame.io/project/${P}/view/aaaaaaaa-0000-0000-0000-000000000001`, [XF.thumbnailStatus]: 'Needs Review' };
   const writes: Record<string, unknown>[] = [];
@@ -105,6 +135,19 @@ test('content buttons: thumbnail, changes and YouTube details queue engine jobs;
   assert.equal(claim[TF.revisionId], started[1][2].requestId, 'the job carries the claimed request id');
   assert.deepEqual(writes[1], { [TF.chapters]: '0:00 Intro' }, 'typed chapters are saved before the job');
   assert.ok(!writes.some((w) => XF.action in w), 'no Content Automation Action write: n8n never starts too');
+});
+
+test('after the edit (2026-12-09): the YouTube details start while the thumbnail runs; a press by hand still waits', async () => {
+  const fields: Record<string, unknown> = { [CF.title]: 'T', [CF.ideaDecision]: 'Approved', [CF.script]: 'x', [XF.finalAssetUrl]: 'https://fin' };
+  const at = { async get() { return { id: REC, fields: { ...fields } }; }, async update() {}, async list() { return []; } };
+  const db = { query: async () => ({ rows: [] }) } as unknown as Db;
+  const started: string[] = [];
+  const engine = { start: async (k: any) => { started.push(k); return 'queued'; }, active: async () => 'content.thumbnail' };
+  const deps = { at, db, cfg: {} as any, by: 'Sienna (after the edit)', engine };
+  assert.equal((await runContentAction(deps, REC, 'youtubeDetails', { afterEdit: true })).status, 200);
+  assert.deepEqual(started, ['content.youtube_details']);
+  assert.equal((await runContentAction(deps, REC, 'youtubeDetails')).status, 409, 'a hand press still waits for the thumbnail');
+  assert.equal((await runContentAction(deps, REC, 'thumbnail', { afterEdit: true })).status, 409, 'only the details may run beside it');
 });
 
 test('config: CONTENT_ENGINE=on also runs the thumbnail and YouTube details live', () => {

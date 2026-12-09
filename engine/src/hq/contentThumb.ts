@@ -138,20 +138,31 @@ export function thumbnailPng(answer: any): Uint8Array {
 }
 /** n8n's channel descriptions, with the video's chapters after the summary (as HQ's template). Pure. */
 export function youtubeDescription(channel: string, bridge: string, summary: string, chapters = ''): string {
-  const ch = chapters.trim() ? `\n\n***\n\nChapters:\n${chapters.trim()}` : '';
+  const ch = chapters.trim() ? `\n\n———\n\nChapters:\n${chapters.trim()}` : '';
   if (channel === 'Alex Woung Raw') {
-    return `${summary}${ch}\n\n***\n\nConnect with me:\n\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/\nYoutube Main: https://www.youtube.com/@alexwoung`;
+    return `${summary}${ch}\n\n———\n\nConnect with me:\n\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/\nYoutube Main: https://www.youtube.com/@alexwoung`;
   }
-  return `${bridge} https://www.youtube.com/watch?v=PhPoRP3eyMc\n\n***\n\nDo you want done-for-you cold email:\nhttps://dulcy.io\n\nJoin Agency Ignition:\nhttps://agencyignition.io/ (7-day free trial)\n\nWant help to hit a $100k/mo (1:1):\nhttps://dealflux.io/\n\n***\n\n${summary}${ch}\n\n***\n\nConnect with me:\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/`;
+  return `${bridge} https://www.youtube.com/watch?v=PhPoRP3eyMc\n\n———\n\nDo you want done-for-you cold email:\nhttps://dulcy.io\n\nJoin Agency Ignition:\nhttps://agencyignition.io/ (7-day free trial)\n\nWant help to hit a $100k/mo (1:1):\nhttps://dealflux.io/\n\n———\n\n${summary}${ch}\n\n———\n\nConnect with me:\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/`;
 }
-export function youtubePrompt(channel: string, topic: string, source: string): string {
+/** What the details are written from (2026-12-09): the cut transcript Sienna saves, else the script, else the idea. */
+export function youtubeSource(f: { transcript?: string; script?: string; description?: string }): { text: string; kind: 'transcript' | 'script' | 'idea' | 'none' } {
+  const t = (f.transcript ?? '').trim(), sc = (f.script ?? '').trim(), d = (f.description ?? '').trim();
+  return t ? { text: t, kind: 'transcript' } : sc ? { text: sc, kind: 'script' } : d ? { text: d, kind: 'idea' } : { text: '', kind: 'none' };
+}
+export function youtubePrompt(channel: string, topic: string, source: string, kind: 'transcript' | 'script' | 'idea' | 'none' = 'transcript'): string {
+  const what = kind === 'transcript' ? 'the transcript of the finished video (what Alex actually says)'
+    : kind === 'script' ? 'the script Alex recorded from (he says it his own way, so stay general where the script is specific)'
+      : 'only the idea notes (no transcript yet): stay general and name nothing the notes do not';
   return [
     `Prepare YouTube metadata for Alexander Woung's ${channel} channel.`,
     `Topic: ${topic}`,
-    `Video context: ${source.slice(0, 10_000) || 'No transcript is available. Stay factual and do not invent specifics.'}`,
-    'Use web search to study current title phrasing and search intent for this exact topic. Do not copy another creator.',
-    'Match Alexander Woung title style: direct, specific, practical, often using How To, Full Tutorial, Step-by-Step, a current year only when natural, or a strong concrete outcome. Avoid hype, vague claims, emojis, hashtags, and clickbait that the video cannot fulfill.',
-    'Return strict JSON only with keys title, bridgeSentence, summary. title must be under 90 characters. bridgeSentence must connect this lesson to the broader business-growth system and naturally recommend watching The Best Way To Grow An Online Business As A Beginner. summary must be one concise paragraph explaining what viewers learn, the immediate benefit, and the benefit of that benefit. Do not include links, offers, social profiles, chapters, markdown, or quotation marks around the JSON.',
+    `Source, ${what}:\n${source.slice(0, 40_000) || 'Nothing. Stay factual and do not invent specifics.'}`,
+    // Alex 2026-12-09: the first descriptions invented schedules, sprints and pricing he never said, and spoke of him as "Alex".
+    'Write ONLY from the source. Never invent numbers, steps, schedules, hours, prices, results, tools or stories that are not in it. Numbers he says himself may be used exactly. Never name a client.',
+    'Use web search only to study current title phrasing and search intent for this exact topic. Do not copy another creator.',
+    'Match Alexander Woung title style: direct, specific, practical, often using How To, Step-by-Step, or a strong concrete outcome that the video delivers. Avoid hype, vague claims, emojis, hashtags, and clickbait that the video cannot fulfill.',
+    'Write in the first person, as Alex ("I", "my"), never "Alex" or "he".',
+    'Return strict JSON only with keys title, bridgeSentence, summary. title must be under 70 characters. bridgeSentence must connect this lesson to the broader business-growth system and naturally recommend watching The Best Way To Grow An Online Business As A Beginner. summary is one or two short paragraphs on what the video covers and why it helps, in plain words. Do not include links, offers, social profiles, chapters, markdown, asterisks, or quotation marks around the JSON.',
   ].join('\n\n');
 }
 /** The JSON the YouTube call returned. Pure. */
@@ -280,8 +291,9 @@ export const contentYoutubeDetailsStage: Stage = async (ctx) => {
     const topic = s(f[CF.title]);
     if (!topic) throw new PermanentError('The video needs a title first.');
     const channel = s(f[CF.channel]) || 'Alex Woung';
-    const source = s(f[CF.transcript]) || s(f[CF.script]) || s(f[CF.description]);
+    const src = youtubeSource({ transcript: s(f[CF.transcript]), script: s(f[CF.script]), description: s(f[CF.description]) });
     const chapters = s(f[TF.chapters]);
+    const from = src.kind === 'transcript' ? 'the video transcript' : src.kind === 'script' ? 'the script (no transcript saved)' : 'the idea only (no transcript or script: check it closely)';
     let title: string, description: string, message: string;
     if (!ai.configured) {
       // HQ's old fallback: the channel's own template.
@@ -291,14 +303,14 @@ export const contentYoutubeDetailsStage: Stage = async (ctx) => {
     } else {
       const answer = await ctx.paid({
         callKey: 'details', provider: 'openai', units: 1,
-        run: () => ai.responses({ model: MODEL, input: youtubePrompt(channel, topic, source), tools: [{ type: 'web_search' }],
+        run: () => ai.responses({ model: MODEL, input: youtubePrompt(channel, topic, src.text, src.kind), tools: [{ type: 'web_search' }],
           text: { format: { type: 'json_schema', name: 'youtube_metadata', strict: true, schema: { type: 'object', properties: { title: { type: 'string' }, bridgeSentence: { type: 'string' }, summary: { type: 'string' } }, required: ['title', 'bridgeSentence', 'summary'], additionalProperties: false } } } }, 300_000),
         dryRunResult: () => ({}),
       });
       const j = youtubeJson(answer);
       title = (j.title || topic).trim().slice(0, 100);
       description = youtubeDescription(channel, j.bridgeSentence, j.summary, chapters);
-      message = 'AI prepared the YouTube title and channel-specific description. Review them with vidIQ in YouTube Studio.';
+      message = `AI wrote the YouTube title and description from ${from}${chapters ? ', with the chapters' : ', no chapters saved'}. Review them before uploading.`;
     }
     await at.update(CONTENT, id, { [CF.ytTitle]: title, [XF.youtubeDescription]: description, [XF.message]: message, [XF.error]: '' });
     _resetContentCache();

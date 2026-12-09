@@ -24,7 +24,8 @@ export const EDITOR_DETAIL = [
   'Script cues (Alex 2026-12-07): read the video\'s Script field (fldFj3EasjFxxkwCn) before editing. Alex records from it on a teleprompter: each section opens with a MUST HIT line and has [SCREEN] / [B-ROLL] cues (for example "[SCREEN: Bad email #1 on screen, full view]"). Use the cues as the edit plan: put that screen, slide or graphic at the moment he says that part, matched by the transcript (he says the points his own way, so match the words, not the script\'s times). Where a cue has no matching recording, use a simple pop-up of what he says; never invent content.',
   'Several videos waiting: start every AI Producer project first, then edit each while the others process. Wait on AI Producer with its own wait (get_task / wait_task with wait_seconds), never with multi-minute sleeps.',
   'HQ shows Alex a progress bar and an expected finish time from your task link: post your steps as you go (for example 1 Project ready, 2 Auto edit, 3 Review and fixes, 4 Export, 5 Upload to Final and sync) and send "eta_minutes" (minutes left) with every step, so the finish time stays true.',
-  'Mark the task done only once the finished video is in Frame.io: HQ then starts the thumbnail and the YouTube title and description by itself.',
+  'Transcript and chapters (Alex 2026-12-09: the YouTube details must come from what he actually said, with chapters): after the export, read the cut transcript in AI Producer (get_transcript, detail segments, every page; use timeline_in_ms, the cut timeline, and skip segments cut out). POST to your task link {"action":"save_transcript","transcript":"…","chapters":"…"}: transcript = the spoken words in plain paragraphs, each starting with its cut time as [mm:ss], exact words, Dulcy spelled Dulcy; chapters = one "mm:ss Label" per line, first 00:00, at least 3, at least 10 seconds apart, short labels at real topic shifts. Do it BEFORE marking the task done: done starts the YouTube details, which are written from this transcript.',
+  'Mark the task done only once the finished video is in Frame.io and the transcript is saved: HQ then starts the thumbnail and the YouTube title and description by itself.',
   'One AI Producer project per video, never a loop. Never post, publish or upload to YouTube.',
 ].join('\n');
 
@@ -70,7 +71,7 @@ export async function editorView(db: Db, videoId: string, now = new Date()): Pro
 }
 
 /** The steps that start once the finished video is in (each one of the video's own HQ buttons). */
-export type AfterEditRun = (videoId: string, key: 'thumbnail' | 'youtubeDetails') => Promise<{ status: number; error?: string; message?: string }>;
+export type AfterEditRun = (videoId: string, key: 'thumbnail' | 'youtubeDetails', body?: Record<string, unknown>) => Promise<{ status: number; error?: string; message?: string }>;
 const afterEditHandlers: AfterEditRun[] = [];
 /** HQ registers how to press the video's buttons (it holds Airtable and the n8n hooks). */
 export function onEditDone(run: AfterEditRun): void { afterEditHandlers.length = 0; afterEditHandlers.push(run); }
@@ -82,7 +83,9 @@ export async function afterEdit(videoId: string): Promise<string[]> {
   const out: string[] = [];
   for (const key of ['thumbnail', 'youtubeDetails'] as const) {
     try {
-      const r = await run(videoId, key);
+      // afterEdit: true lets the YouTube details start while the thumbnail it just started is still running
+      // (2026-12-09: they were refused "A thumbnail is still running", so 3 videos got no title or description).
+      const r = await run(videoId, key, { afterEdit: true });
       out.push(`${key}: ${r.error ?? r.message ?? r.status}`);
     } catch (e) { out.push(`${key}: ${String((e as Error).message ?? e).slice(0, 200)}`); }
   }
@@ -102,4 +105,35 @@ export async function requestFrameSync(videoId: string): Promise<{ ok: boolean; 
   const r = run ? await run(videoId).catch(() => 'engine_off' as const) : 'engine_off';
   if (r === 'engine_off') return { ok: false, message: 'The engine does not run Frame.io sync on this server (CONTENT_ENGINE is off): press "Sync Frame.io" in HQ instead.' };
   return { ok: true, message: r === 'queued' ? 'Frame.io sync started' : 'Frame.io sync already running' };
+}
+
+/**
+ * Sienna saves the cut transcript and chapters from her edit task link (2026-12-09): {"action":"save_transcript",
+ * "transcript", "chapters"}. HQ registers the Airtable write here; nothing registered = refused.
+ */
+export const TRANSCRIPT_MAX = 150_000;
+/** YouTube's chapter rules: "mm:ss Label" lines (h:mm:ss too), the first at 00:00, at least 3, 10+ seconds apart. Pure. */
+export function checkChapters(text: string): string | { error: string } {
+  const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length < 3) return { error: 'chapters: at least 3 lines' };
+  let last = -10; const out: string[] = [];
+  for (const [i, l] of lines.entries()) {
+    const m = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\s+(\S.{0,99})$/.exec(l);
+    if (!m) return { error: `chapters line ${i + 1} must be "mm:ss Label"` };
+    const sec = Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    if (Number(m[3]) > 59) return { error: `chapters line ${i + 1}: seconds over 59` };
+    if (i === 0 && sec !== 0) return { error: 'chapters must start at 00:00' };
+    if (i > 0 && sec - last < 10) return { error: `chapters line ${i + 1} is less than 10 seconds after the one before` };
+    last = sec; out.push(l);
+  }
+  return out.join('\n');
+}
+export type TranscriptSaveRun = (videoId: string, transcript: string, chapters: string) => Promise<void>;
+const transcriptHandlers: TranscriptSaveRun[] = [];
+export function onTranscriptSave(run: TranscriptSaveRun): void { transcriptHandlers.length = 0; transcriptHandlers.push(run); }
+export async function saveTranscript(videoId: string, transcript: string, chapters: string): Promise<{ ok: boolean; message: string }> {
+  const run = transcriptHandlers[0];
+  if (!run) return { ok: false, message: 'This server cannot save the transcript (no database connected).' };
+  try { await run(videoId, transcript, chapters); return { ok: true, message: 'Transcript and chapters saved' }; }
+  catch (e) { return { ok: false, message: `Saving the transcript failed: ${String((e as Error)?.message ?? e).slice(0, 200)}` }; }
 }
