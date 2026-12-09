@@ -15,7 +15,7 @@ const field = 'min-h-11 w-full rounded-xl border border-line bg-surface px-3 py-
 const statusTone = (s: string) => (/approved|scheduled|published/i.test(s) ? 'good' : /rejected/i.test(s) ? 'bad' : /needs review/i.test(s) ? 'accent' : 'plain') as 'good' | 'bad' | 'accent' | 'plain';
 
 /** Approve / Request changes (with a note). `send` does the request and returns the engine's message. */
-function Decide({ send, approveLabel = 'Approve', disabled, hint }: { send: (verdict: 'approve' | 'changes', note: string) => Promise<string>; approveLabel?: string; disabled?: boolean; hint?: string }) {
+export function Decide({ send, approveLabel = 'Approve', disabled, hint }: { send: (verdict: 'approve' | 'changes', note: string) => Promise<string>; approveLabel?: string; disabled?: boolean; hint?: string }) {
   const [busy, setBusy] = useState<'' | 'approve' | 'changes'>('');
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
