@@ -375,3 +375,16 @@ test('Close inbound watch: first look records, then each new incoming touch is o
   assert.deepEqual([r.fresh, r.messages], [1, 1], 'the SMS only');
   assert.match((await db.query(`SELECT text FROM hq_chat_messages ORDER BY id DESC LIMIT 1`)).rows[0].text, /sent an SMS[\s\S]*Call me\?/);
 });
+
+// 2026-12-09 (Alex): a text from a lead with no open deal never popped up in Cole. Any lead's incoming text now does.
+test('Close inbound watch: a text from ANY lead (no open deal) pops up in Cole', { skip }, async () => {
+  let extra: { leadId: string; leadName: string; a: CloseActivity }[] = [];
+  const close = { async opportunities() { return []; }, async activities() { return []; }, async recentInbound() { return extra; } } as unknown as CloseClient;
+  const c = cfg({ closeApiKey: 'k' });
+  const t = new Date('2026-12-09T15:00:00Z');
+  await closeInboundWatch(db, c, { close, draft: null, gmailOn: false }, t);
+  extra = [{ leadId: 'lead_9', leadName: 'Alex Rivera', a: { id: 'acti_any', type: 'SMS', at: '2026-12-09T15:05:00Z', direction: 'incoming', subject: '', text: 'Got a minute today?', status: '', disposition: '', durationSec: null, userName: '' } }];
+  const r = await closeInboundWatch(db, c, { close, draft: null, gmailOn: false }, new Date('2026-12-09T15:10:00Z'));
+  assert.equal(r.messages, 1);
+  assert.match((await db.query(`SELECT text FROM hq_chat_messages ORDER BY id DESC LIMIT 1`)).rows[0].text, /\*\*Alex Rivera\*\* sent an SMS in Close\.[\s\S]*Got a minute today\?/);
+});

@@ -35,6 +35,7 @@ import { AIRTABLE_LOOKUP_TOOL, airtableLookup } from './chatLookup.js';
 import { AIRTABLE_QUERY_TOOL, airtableQuery } from './chatQuery.js';
 import { SLACK_READ_TOOL, slackRead } from './chatSlackRead.js';
 import { FATHOM_TOOL, fathomMeetings } from './chatFathom.js';
+import { apiRead, apiReadTool } from './chatApi.js';
 import { GOOGLE_CHAT_READ_TOOL, googleChatRead } from './googleChat.js';
 import { linkCard } from './cardChat.js';
 import { PROPOSE_CHANGE_TOOL as PROPOSE_CHANGE_DEF } from '../agents/runChange.js';
@@ -116,7 +117,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     agent === 'Ada' && !asked ? '- You run the team. When a question is clearly another agent\'s area, ask them with ask_agent (at most 2 per answer), then give one short answer and say who answered. They do not see attached files: put what matters from a file in your question.' : '',
     !asked ? '- If an agent you asked says your message was cut off or they could not see part of it, ask again with the missing part (split it into two asks if needed) before you act or make a card. Never make a card on a half review (Alex, 2026-12-07).' : '',
     agent !== 'Ada' && !asked ? '- When part of the request is another agent\'s area (Riley: n8n / Make / Airtable automations; Atlas: campaigns and client accounts; Echo: replies; Ledger: money; Cole: sales; Scout: lists; Scribe: copy; Sienna: content; Ada: anything across the team), ask them with ask_agent (at most 2 per answer) and give the owner one short answer saying who answered. Like coworkers: never tell the owner to go ask someone you can ask yourself. They do not see attached files: put what matters in your question.' : '',
-    '- You have full read access to Dulcy\'s systems and ALL their history (Alex 2026-12-02: "agents work like employees"). Answer from the data, never "I don\'t know" or "we would need to run a test" before you have looked: use airtable_query to count / sum / compare over every row (any date range), airtable_lookup to read rows, emailbison_get for anything in EmailBison (campaign copy: /api/campaigns/{id}/sequence-steps), slack_read for what clients said in Slack, fathom_meetings for recorded calls (links, summaries, transcripts: search it before saying a call has no recording), close_lookup for sales. When no field labels what was asked, work it out from the data and say how: e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable ({KEYWORD}, {HERO_PRODUCT}, any {VAR} other than {FIRST_NAME}/{COMPANY}) vs not, comparing their replies and interested per email sent. Give the numbers, how you split them, and how sure you are.',
+    '- You have full read access to Dulcy\'s systems and ALL their history (Alex 2026-12-02: "agents work like employees"). Answer from the data, never "I don\'t know" or "we would need to run a test" before you have looked: use airtable_query to count / sum / compare over every row (any date range), airtable_lookup to read rows, emailbison_get for anything in EmailBison (campaign copy: /api/campaigns/{id}/sequence-steps), slack_read for what clients said in Slack, fathom_meetings for recorded calls (links, summaries, transcripts: search it before saying a call has no recording), close_lookup for sales, and api_read for ANYTHING else in any connected system (Close texts and calls, Xero, Mercury, Google, DiscoLike, LeadMagic, MillionVerifier, Cheap Inboxes, OpusClip, Frame.io, Typefully). If a system is connected, you can use it: never say you don\'t have access to it. When no field labels what was asked, work it out from the data and say how: e.g. "hyper-personalized vs regular" = campaigns whose Email 1 uses an enrichment variable ({KEYWORD}, {HERO_PRODUCT}, any {VAR} other than {FIRST_NAME}/{COMPANY}) vs not, comparing their replies and interested per email sent. Give the numbers, how you split them, and how sure you are.',
     !asked ? '- To CHANGE anything (create / update / delete an Airtable record, any EmailBison write such as resume, pause or add leads, or start an engine job such as verifying a list), use propose_change with the exact steps: it makes ONE card that runs on Alex\'s ✅. Never say you cannot do something your systems can do; never ask Alex to click through it himself; never leave an approved card with nothing to run. Work like an employee with full access: if a tool you have can get it done, do it; do not stop at "I can\'t". Campaign actions go through the engine buttons, so every guard runs: on the Campaigns row set "Runs on Engine" = true and "Engine Action" = "Pause Campaign" / "Launch Campaign" / "Update Senders" (after setting Email Accounts); a client approval in Client Review is "Campaign Approval Source" = "Client approved".' : '',
     !asked ? '- Say exactly what happened. Never write "sent", "asked", "done" or "moved" unless a tool you called in this answer did it and said so. A note written on a record is "I left a note on …", not "I sent it". If nothing you have can do it, say "I can\'t do X" and who or what can.' : '',
     `Team (all report to Ada; Atlas manages Scribe and Scout):\n${roster}`].filter(Boolean).join('\n');
@@ -136,6 +137,7 @@ const TOOLS: Tool[] = [
   AIRTABLE_QUERY_TOOL as unknown as Tool,
   SLACK_READ_TOOL as unknown as Tool,
   FATHOM_TOOL as unknown as Tool,
+  apiReadTool() as unknown as Tool,
   ...(BISON_TOOLS as unknown as Tool[]),
 ];
 const PROPOSE_CHANGE_TOOL = PROPOSE_CHANGE_DEF as unknown as Tool;
@@ -251,6 +253,7 @@ async function runTool(deps: ChatDeps, name: string, input: any, ctx: ToolCtx): 
     case 'emailbison_get': return bisonGet(needAt(deps.at), deps.cfg, input ?? {});
     case 'slack_read': return slackRead(deps.cfg, deps.at, input ?? {});
     case 'fathom_meetings': return fathomMeetings(deps.cfg, input ?? {});
+    case 'api_read': return apiRead(db, deps.cfg, { owner: canSeeMoney(user), asked: !!ctx.asked }, input ?? {});
     case 'googlechat_read': if (user.role !== 'owner') throw new Error('Google Chat is read in the owner\'s chats only (it is Alex\'s account)'); return googleChatRead(db, deps.cfg as any, input ?? {});
     case 'propose_change': {
       // Any change in any connected system, as ONE card Alex approves (Alex 2026-12-02: "as long as I approve it, it can do it").

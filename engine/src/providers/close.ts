@@ -56,6 +56,9 @@ export interface CloseClient {
   statusChanges(sinceIso: string, maxPages?: number): Promise<{ changes: CloseStatusChange[]; truncated: boolean }>;
   /** Leads whose contacts have exactly this email (search, then checked). */
   leadsByEmail(email: string): Promise<CloseLeadLite[]>;
+  /** Incoming texts and calls on ANY lead since an ISO time, with the lead's name (Alex 2026-12-09: a text from a lead
+   *  with no open deal never popped up). Bounded: 100 of each. */
+  recentInbound?(sinceIso: string): Promise<{ leadId: string; leadName: string; a: CloseActivity }[]>;
   /** Leads matching words (company, contact name or email), read only (HQ chat close_lookup, 2026-11-30). */
   searchLeads?(query: string, limit?: number): Promise<(CloseLeadLite & { status: string; contacts: string[] })[]>;
   /** One lead's opportunities. */
@@ -214,6 +217,21 @@ export function createCloseClient(apiKey: string | undefined, f: typeof fetch = 
         if (!j?.has_more || rows.length < 100) break;
       }
       return out.filter((o) => o.id && leadOk(o.leadId));
+    },
+    async recentInbound(sinceIso) {
+      const out: { leadId: string; leadName: string; a: CloseActivity }[] = [];
+      const names = new Map<string, string>();
+      for (const [path, type] of [['activity/sms/', 'SMS'], ['activity/call/', 'Call']] as const) {
+        const j = await get(path, { date_created__gt: sinceIso, _limit: 100, _order_by: '-date_created' }).catch(() => null);
+        for (const r of Array.isArray(j?.data) ? j.data : []) {
+          const a = toActivity({ _type: type, ...r });
+          const leadId = str(r?.lead_id);
+          if (a.direction !== 'incoming' || !a.id || !leadOk(leadId) || Date.parse(a.at) <= Date.parse(sinceIso)) continue;
+          if (!names.has(leadId)) names.set(leadId, str((await get(`lead/${leadId}/`, { _fields: 'display_name' }).catch(() => null))?.display_name) || 'A lead');
+          out.push({ leadId, leadName: names.get(leadId)!, a });
+        }
+      }
+      return out;
     },
     async activities(leadId, limit = 30) {
       if (!leadOk(leadId)) return [];

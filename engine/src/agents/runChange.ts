@@ -20,6 +20,7 @@ import type { Stage } from '../stages/index.js';
 import { allowedField, fieldByName, findLookupTable, loadSchema, type LookupAirtable, type SchemaTable } from '../hq/chatLookup.js';
 // Contracts (Alex 2026-12-03): Action / Review Status only through Cole's approved contract cards; Status, Contract ID, PDF never.
 import { CONTRACTS_TABLE, contractWriteProblem } from '../hq/contractGuard.js';
+import { SERVICES, SERVICE_NAMES, callService, cleanPath } from '../hq/connected.js';
 import { COPY_FIELD_IDS, RESUBMIT_NOTE, cleanCopyFields, emailList, isCopyStep, resubmitToClient } from '../campaign/copyCard.js';
 
 export const RUN_CHANGE_ACTION = 'Run Change';
@@ -43,13 +44,15 @@ export function bisonBody(body: unknown): unknown {
 export type BisonStep = { system: 'emailbison'; workspace: string | number; method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown };
 export type EngineStep = { system: 'engine'; job: string; input?: Record<string, unknown>; record_id?: string };
 export type GoogleChatStep = { system: 'googlechat'; space: string; text: string; thread?: string };
-export type ChangeStep = AirtableStep | BisonStep | EngineStep | GoogleChatStep;
+export type ApiStep = { system: 'api'; service: string; method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown };
+export type ChangeStep = AirtableStep | BisonStep | EngineStep | GoogleChatStep | ApiStep;
 /** A step checked and resolved to IDs, as stored on the card (Action Input). */
 export type ReadyStep =
   | { system: 'airtable'; op: 'create' | 'update' | 'delete'; table: string; tableId: string; record_id?: string; fields?: Record<string, unknown>; names?: Record<string, string>; label?: string; changedEmails?: number[] }
   | { system: 'emailbison'; teamId: number; client: string; method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown }
   | { system: 'engine'; job: string; input: Record<string, unknown>; record_id?: string }
-  | { system: 'googlechat'; space: string; text: string; thread?: string };
+  | { system: 'googlechat'; space: string; text: string; thread?: string }
+  | { system: 'api'; service: string; method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; body?: unknown };
 
 const isRec = (x: unknown) => /^rec[A-Za-z0-9]{14}$/.test(String(x ?? ''));
 const short = (v: unknown) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > 160 ? `${s.slice(0, 157)}…` : s; };
@@ -68,6 +71,7 @@ export function stepLine(s: ReadyStep, i: number): string {
   }
   if (s.system === 'emailbison') return `${i + 1}. EmailBison (${s.client || `workspace ${s.teamId}`}): ${s.method === 'DELETE' ? 'DELETE' : s.method} ${s.path}${s.body !== undefined ? ` with ${short(s.body)}` : ''}`;
   if (s.system === 'googlechat') return `${i + 1}. Google Chat (${s.space}), as Alex: "${short(s.text)}"`;
+  if (s.system === 'api') return `${i + 1}. ${SERVICES[s.service]?.label ?? s.service}: ${s.method} ${s.path}${s.body !== undefined ? ` with ${short(s.body)}` : ''}`;
   return `${i + 1}. Engine: run ${s.job}${s.record_id ? ` on ${s.record_id}` : ''}${Object.keys(s.input).length ? ` with ${short(s.input)}` : ''}`;
 }
 
@@ -122,7 +126,17 @@ export async function checkSteps(steps: unknown, d: CheckDeps): Promise<ReadySte
       if (!String(s.space ?? '').trim() || !text) throw new Error(`${at}: space (e.g. "Dulcy Outbound" or the client) and text are needed`);
       if (text.length > 4000) throw new Error(`${at}: keep the message under 4,000 characters`);
       out.push({ system: 'googlechat', space: String(s.space).trim(), text, ...(s.thread ? { thread: String(s.thread) } : {}) });
-    } else throw new Error(`${at}: system must be airtable, emailbison, engine or googlechat`);
+    } else if (s?.system === 'api') {
+      // Any other connected system (hq/connected.ts), Alex 2026-12-09. Money systems are never written from a card.
+      const svc = SERVICES[String(s.service ?? '').toLowerCase()];
+      if (!svc) throw new Error(`${at}: service must be one of ${SERVICE_NAMES.join(', ')}`);
+      if (!svc.writes) throw new Error(`${at}: ${svc.label} is never changed from a card (money, purchases or read-only)`);
+      const method = String(s.method ?? '').toUpperCase() as ApiStep['method'];
+      if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new Error(`${at}: method must be POST, PUT, PATCH or DELETE (reads use api_read)`);
+      const path = cleanPath(s.path);
+      if (/token|api[-_]?key|password|users?\b|billing|payment|purchase|order/i.test(path)) throw new Error(`${at}: ${path} touches logins, billing or orders: never from a card`);
+      out.push({ system: 'api', service: String(s.service).toLowerCase(), method, path, ...(s.body !== undefined ? { body: bisonBody(s.body) } : {}) });
+    } else throw new Error(`${at}: system must be airtable, emailbison, engine, googlechat or api`);
   }
   return out;
 }
@@ -169,6 +183,10 @@ export const runChangeStage: Stage = async (ctx) => {
           if (/"inboxes"\s*:/.test(typeof s.body === 'string' ? s.body : JSON.stringify(s.body ?? null))) throw new PermanentError('step has {"inboxes": …} instead of real inbox ids: press Request changes on the card again so the engine fills them in');
           const r = await bisonForTeam(cfg, cfg.bounceCheckKey, s.teamId).raw(s.method, s.path, bisonBody(s.body));
           return { ok: true, id: r?.data?.id ?? null };
+        }
+        if (s.system === 'api') {
+          const r: any = await callService(ctx.db, cfg, s.service, s.method, s.path, { body: s.body });
+          return { ok: true, id: r?.id ?? r?.data?.id ?? null };
         }
         if (s.system === 'googlechat') {
           const { googleChatPost } = await import('../hq/googleChat.js');
@@ -226,7 +244,7 @@ export async function createChangeCard(at: Pick<LookupAirtable, 'list'> & { crea
 /** The chat tool: every agent, every chat (not on a phone call). */
 export const PROPOSE_CHANGE_TOOL = {
   name: 'propose_change',
-  description: "Make ONE Decision card that, on Alex's ✅, runs exact changes in Dulcy's systems: create / update / delete Airtable records (any known table, fields by name), any EmailBison write in one client workspace (e.g. PATCH /api/campaigns/{id}/resume or /pause, POST leads, update a sequence step), start an engine job (e.g. leadlist.verify with its input), or post in Google Chat as Alex (The Marketing Cartel's \"Dulcy Outbound\"). Nothing runs until Alex approves. Use it whenever the work needs a change: never say you cannot, never ask Alex to do it by hand. Field and path names must be real: look them up first (airtable_lookup list_fields, emailbison_get).",
+  description: "Make ONE Decision card that, on Alex's ✅, runs exact changes in Dulcy's systems: create / update / delete Airtable records (any known table, fields by name), any EmailBison write in one client workspace (e.g. PATCH /api/campaigns/{id}/resume or /pause, POST leads, update a sequence step), start an engine job (e.g. leadlist.verify with its input), any write in another connected system (api step: Close, DiscoLike, LeadMagic, MillionVerifier, OpusClip, Frame.io, Typefully), or post in Google Chat as Alex (The Marketing Cartel's \"Dulcy Outbound\"). Nothing runs until Alex approves. Use it whenever the work needs a change: never say you cannot, never ask Alex to do it by hand. Field and path names must be real: look them up first (airtable_lookup list_fields, emailbison_get).",
   input_schema: {
     type: 'object',
     properties: {
@@ -240,7 +258,8 @@ export const PROPOSE_CHANGE_TOOL = {
         items: {
           type: 'object',
           properties: {
-            system: { type: 'string', enum: ['airtable', 'emailbison', 'engine', 'googlechat'] },
+            system: { type: 'string', enum: ['airtable', 'emailbison', 'engine', 'googlechat', 'api'] },
+            service: { type: 'string', description: 'api: the connected system (close, discolike, leadmagic, millionverifier, opusclip, frameio, typefully)' },
             space: { type: 'string', description: 'googlechat: the space ("Dulcy Outbound") or the client' },
             text: { type: 'string', description: 'googlechat: the message, posted as Alex' },
             thread: { type: 'string', description: 'googlechat: reply in this thread (spaces/…/threads/…)' },
@@ -249,9 +268,9 @@ export const PROPOSE_CHANGE_TOOL = {
             record_id: { type: 'string', description: 'airtable update/delete: rec…; engine: the record the job is about (optional)' },
             fields: { type: 'object', description: 'airtable create/update: field name → value' },
             workspace: { type: ['string', 'number'], description: 'emailbison: client name or workspace id' },
-            method: { type: 'string', enum: ['POST', 'PUT', 'PATCH', 'DELETE'], description: 'emailbison' },
-            path: { type: 'string', description: 'emailbison: /api/…' },
-            body: { description: 'emailbison: JSON body' },
+            method: { type: 'string', enum: ['POST', 'PUT', 'PATCH', 'DELETE'], description: 'emailbison / api' },
+            path: { type: 'string', description: 'emailbison: /api/…; api: the path on that system' },
+            body: { description: 'emailbison / api: JSON body' },
             job: { type: 'string', description: 'engine: job kind, e.g. leadlist.verify, bounce.fix' },
             input: { type: 'object', description: 'engine: the job input' },
           },

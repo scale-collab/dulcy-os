@@ -65,7 +65,7 @@ export async function xeroFinishLogin(db: Db, cfg: XeroCfg, pasted: string, f: t
 }
 
 /** A valid access token + tenant; refreshes under a row lock when it is about to expire. */
-async function session(db: Db, cfg: XeroCfg, f: typeof fetch): Promise<{ token: string; tenant: string }> {
+export async function session(db: Db, cfg: XeroCfg, f: typeof fetch = fetch): Promise<{ token: string; tenant: string }> {
   const quick = (await db.query(`SELECT access_token, tenant_id FROM oauth_tokens WHERE provider=$1 AND refresh_token IS NOT NULL AND expires_at > now() + interval '2 minutes'`, [PROVIDER])).rows[0];
   if (quick) return { token: quick.access_token, tenant: quick.tenant_id };
   const c = await db.connect();
