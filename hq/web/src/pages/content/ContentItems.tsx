@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type AgentTask, type ContentCcStage, type ContentCenterView, type ContentItem, type ContentItemDetail, type ContentStep, type ContentStepButton } from '../../api';
 import type { ReactNode } from 'react';
-import { BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, Pill } from '../../ui';
+import { BackLink, Button, Card, cx, Empty, ErrorBox, ExtLink, go, Icon, Pill, Skeleton } from '../../ui';
 import { CHANNEL_OPTIONS, DecideButtons, GammaBlock, Head, IdeaWhy, Select, StatusLine, WHERE, copyText, dateOnly, day, readChannel, saveChannel, shortLabel, type ChannelKey } from './shared';
 import { Distribution, RunButton, YouTubeCopy } from './ContentActions';
 import { Stories } from './ContentStories';
@@ -220,6 +220,11 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
   const ap = detail?.autopilot;
   const auto = !!ap?.on && !!next && POST_RECORD.includes(next.key) && !/started by hand|autopilot is off/i.test(ap.next);
   const yourTurn = !!ap?.you && (ap.you.video || ap.you.thumbnail);
+  // The video's detail is read live from Airtable (1-2 s): until it is in, a post-recording video shows a placeholder,
+  // not the manual buttons that the autopilot layout then replaces.
+  const waitingDetail = !detail && !detailError && !r.awaiting && !!next && POST_RECORD.includes(next.key);
+  const turnTitle = ap?.you?.video && ap.you.thumbnail ? 'Approve the video and thumbnail' : ap?.you?.video ? 'Approve the full video' : 'Approve the thumbnail';
+  const apText = (ap?.next ?? '').replace(/^Your turn: approve [^.]*\.\s*/, '');
   const thumbStep = r.steps.find((s) => s.key === 'thumbnail');
   const approveVideo = async (verdict: 'approve' | 'changes', note: string) => {
     const m = (await api<{ message: string }>(`/content/items/${r.id}/video-review`, { body: { verdict, ...(note ? { note } : {}) } })).message;
@@ -280,23 +285,25 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
         <div className="text-xs font-bold uppercase tracking-wider text-accent-ink">Next step</div>
         {done ? (
           <div role="status" className="mt-2 flex items-start gap-2.5"><Icon name="check" size={18} className="mt-0.5 text-good" /><div className="min-w-0"><p className="text-[15px] text-fg">{done}</p><Button className="mt-3" icon="refresh" onClick={() => { setDone(''); onChanged(); }}>Refresh</Button></div></div>
+        ) : waitingDetail ? (
+          <div className="mt-2 space-y-2" aria-busy="true"><Skeleton className="h-6 w-2/3 rounded-lg" /><Skeleton className="h-4 w-full rounded-lg" /><Skeleton className="h-11 w-40 rounded-xl" /></div>
         ) : auto && ap ? (
           <>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              <h3 id={`next-${r.id}`} className="text-lg font-bold leading-snug text-fg">{yourTurn ? 'Your turn: approve' : 'Sienna is on it'}</h3>
+              <h3 id={`next-${r.id}`} className="text-lg font-bold leading-snug text-fg">{yourTurn ? turnTitle : 'Sienna is on it'}</h3>
               <Pill tone="good">Sienna's autopilot</Pill>
             </div>
-            <p className="mt-1 break-words text-[15px] leading-relaxed text-fg-2">{ap.next}</p>
+            <p className="mt-1 break-words text-[15px] leading-relaxed text-fg-2">{yourTurn ? apText : ap.next}</p>
             {next?.key === 'edit' && detail?.editor && <EditorBar t={detail.editor} />}
             {ap.you?.video && detail?.review?.video.finalUrl && (
               <div className="mt-4 rounded-xl border border-line bg-surface p-3 sm:p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[15px] font-semibold text-fg">1. Full video</span><ExtLink href={detail.review.video.finalUrl}>Watch the full video</ExtLink></div>
-                <Decide send={approveVideo} />
+                <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[15px] font-semibold text-fg">Full video</span><ExtLink href={detail.review.video.finalUrl}>Watch it</ExtLink></div>
+                <Decide send={approveVideo} wrap />
               </div>
             )}
             {ap.you?.thumbnail && thumbStep && thumbStep.buttons.length > 0 && (
               <div className="mt-3 rounded-xl border border-line bg-surface p-3 sm:p-4">
-                <span className="text-[15px] font-semibold text-fg">{ap.you.video ? '2. ' : ''}Thumbnail</span>
+                <span className="text-[15px] font-semibold text-fg">Thumbnail</span>
                 <div className="mt-3 flex flex-wrap items-center gap-2">{thumbStep.buttons.map((b, i) => act(b, i, b.run === 'thumbnailApprove'))}</div>
               </div>
             )}
@@ -377,8 +384,8 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
       {auto ? (
         <details className="group rounded-2xl border border-line bg-surface shadow-card">
           <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-4 font-semibold text-fg sm:px-5 [&::-webkit-details-marker]:hidden">
-            <Icon name="pen" size={17} className="text-muted" /><span className="flex-1">Do it by hand (optional)</span>
-            <span className="text-xs font-normal text-muted">YouTube details, upload, clips, posts, all steps</span>
+            <Icon name="pen" size={17} className="shrink-0 text-muted" />
+            <span className="min-w-0 flex-1 py-2"><span className="block">Do it by hand (optional)</span><span className="block text-xs font-normal text-muted">YouTube details, upload, clips, posts, all steps</span></span>
             <Icon name="chevronDown" size={18} className="text-muted transition group-open:rotate-180" />
           </summary>
           <div className="space-y-4 border-t border-line px-3 py-4 sm:px-4">{manual}</div>
