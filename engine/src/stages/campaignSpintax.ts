@@ -3,11 +3,11 @@
 // spintax step, Build Campaign and the screens work unchanged:
 //   start   → Processing Running, Workflow Stage "Spintax in Progress";
 //   passed  → Campaign Status "Spintax Generated", Workflow Stage "Build Ready", Processing Completed, the sequence fields;
-//   review  → Workflow Stage "Internal Review", Campaign Status "Emails Generated", Processing "Needs review", the
-//             reason per variant in Workflow Error (latest draft kept there, not in the sequence);
-//   failure → the same, Processing Failed.
-// Flow per variant: Claude adds the spintax (then audits it), the spam-word swap runs, EmailGuard checks; a fail gets a
-// Claude rewrite and a new check, up to 6 checks. Pass = isSpam false (score ≤ 2); the last check passes at ≤ 3.
+//   review  → only when the copy itself cannot be read (no approved copy, a labelled subject that cannot be split);
+//   failure → Workflow Stage "Internal Review", Processing Failed (a system error, retried by pressing again).
+// Flow per variant: Claude adds the spintax (then audits it), EmailGuard checks; a fail gets a Claude rewrite of the
+// flagged words (plain same-meaning words, in context) and a new check, up to 6 checks. Pass = isSpam false (score ≤ 2);
+// the last check passes at ≤ 3; above that the cleanest version is kept and the campaign goes on (Alex 2026-12-09).
 // Nothing is sent, built or launched here. Spend: Claude tokens and one EmailGuard check per try.
 import { z } from 'zod';
 import type { Stage } from './index.js';
@@ -17,7 +17,7 @@ import { NeedsReviewError, PermanentError, RetryableError, WaitError } from '../
 import { CAMPAIGN_FIELDS } from '../campaign/campaignFields.js';
 import { CC } from '../agents/scribe.js';
 import {
-  MAX_CHECKS, expectedRows, passes, prepareRow, sequenceFieldsFor, sourceEmails, spinQuality, toughWordsIn,
+  MAX_CHECKS, expectedRows, passes, prepareRow, sequenceFieldsFor, sourceEmails, spinQuality,
   type Quality, type Row, type SourceEmail, type SpamResult,
 } from '../campaign/spintaxQa.js';
 
@@ -34,7 +34,7 @@ const SYSTEM = `You are an inline spintax editor for approved cold emails. Retur
 
 LANGUAGE AUDIT: prefer small phrase substitutions. Two excellent alternatives beat four forced ones. Audit the words immediately BEFORE and AFTER every group against EVERY option (a/an, singular/plural, verb agreement, prepositions). "an {excellent|wonderful} show" is WRONG; use "{an excellent|a wonderful} show". Avoid stiff words ("do drop by", "be present at", "via", "enhance") where the source uses simple everyday words. Never use demanding wording ("please tell me", "kindly explain", "confirm how").
 
-SPAM WORDS (Dulcy rule, 2026-12-09): never write these words in any option, old or new: click, clicks, clicked, sale (and "for sale"), ad, ads, purchase, purchased, purchasing. Reword them naturally around the meaning: click → press or tap; sale → order or "when a transaction is completed"; ad/ads → creative/creatives; purchase → order or buy. Also avoid other common spam triggers (free!!!, guarantee, act now, limited time, 100%, $$$) unless they are an approved fact. Rewording a spam word is allowed even in the approved first option; keep the meaning.
+SPAM WORDS (Alex, 2026-12-09): when a word is a common spam trigger (or EmailGuard flags it), say the same thing with a plain everyday word or phrase a person would naturally use, at a 4th-grade reading level, chosen for THIS sentence. Keep the exact meaning: "ads on Facebook" must still mean paid ads on Facebook, never "posts". No fancy or unusual words. If no single word keeps the meaning, reword the sentence slightly around it. Avoid obvious spam phrases (free!!!, guarantee, act now, limited time, $$$) unless they are an approved fact.
 
 SUBJECTS: one clean subject per variant. Never include review labels such as "Variant 1:" or "Variant 2:" in a subject or body.
 
@@ -64,27 +64,35 @@ export function defaultSpintaxBrain(cfg: { anthropicApiKey?: string; claudeModel
     },
     async repair(row, check) {
       const c = await make(cfg.lightModel, 'spintax repair');
-      return c.structured(OneSchema, [SYSTEM], '', `Repair this single email variant (step ${row.step}, variant ${row.variant}).\nCURRENT: ${JSON.stringify({ subject: row.subject, body: row.body })}\nAPPROVED: ${JSON.stringify({ subject: row.approvedSubject, body: row.approvedBody })}\nCHECK: ${JSON.stringify({ spamScore: check.score, isSpam: check.isSpam, flaggedWords: check.words, spintaxIssue: check.issue || null })}\nReword every flagged word naturally (in every option, including the first), keeping the approved meaning; never keep a flagged word because it seems core to the offer, say it another way. Do not add flagged words in new options. If only a spintax issue is stated, fix only that. Keep merge tags, numbers, claims, offer, CTA and paragraph structure. Keep the unaffected good groups. Return the subject/body JSON only.`, 'medium', 8000);
+      return c.structured(OneSchema, [SYSTEM], '', `Repair this single email variant (step ${row.step}, variant ${row.variant}).\nCURRENT: ${JSON.stringify({ subject: row.subject, body: row.body })}\nAPPROVED: ${JSON.stringify({ subject: row.approvedSubject, body: row.approvedBody })}\nCHECK: ${JSON.stringify({ spamScore: check.score, isSpam: check.isSpam, flaggedWords: check.words, spintaxIssue: check.issue || null })}\nReword every flagged word (in every option, including the first) with a plain everyday word or phrase that keeps the exact meaning in that sentence (4th-grade reading level, nothing fancy); if no word keeps the meaning, reword the sentence slightly around it. Do not add flagged words in new options. If only a spintax issue is stated, fix only that. Keep merge tags, numbers, claims, offer, CTA and paragraph structure. Keep the unaffected good groups. Return the subject/body JSON only.`, 'medium', 8000);
     },
   };
 }
 
 /** One variant through check → rewrite → check (up to MAX_CHECKS). Returns the last row, its check and whether it passed. */
-export async function qaVariant(start: Row, brain: SpintaxBrain, spam: SpamChecker, maxChecks = MAX_CHECKS): Promise<{ row: Row; spam: SpamResult; quality: Quality; passed: boolean; checks: number }> {
+// Never stops the campaign (Alex 2026-12-09: "he shouldn't have to ask me"): after the rewrites, a variant still above
+// the pass line keeps its cleanest version (valid spintax, lowest score); if no version had valid spintax, the approved
+// copy goes as written (no spintax). `settled` says which, for the Workflow Message.
+const scoreOf = (s: SpamResult) => (s.ok && Number.isFinite(s.score) ? s.score : Number.POSITIVE_INFINITY);
+export async function qaVariant(start: Row, brain: SpintaxBrain, spam: SpamChecker, maxChecks = MAX_CHECKS): Promise<{ row: Row; spam: SpamResult; quality: Quality; passed: boolean; checks: number; settled?: 'cleanest' | 'approved copy' }> {
   let row = prepareRow(start);
   let last: { spam: SpamResult; quality: Quality } | null = null;
+  let best: { row: Row; spam: SpamResult; quality: Quality } | null = null;
   for (let check = 1; check <= maxChecks; check++) {
     const quality = spinQuality(row);
     const result = await spam.spamCheck(row.subject, row.body);
     last = { spam: result, quality };
     if (passes(result, quality, check, maxChecks)) return { row, spam: result, quality, passed: true, checks: check };
+    if (quality.spintaxValid && (!best || scoreOf(result) < scoreOf(best.spam))) best = { row, spam: result, quality };
     if (check === maxChecks) break;
-    const words = [...new Set([...result.words.map((w) => w.toLowerCase()), ...toughWordsIn(`${row.subject} ${row.body}`)])];
+    const words = [...new Set(result.words.map((w) => w.toLowerCase()))];
     const fixed = await brain.repair(row, { ...result, words, issue: quality.spintaxIssue });
     if (typeof fixed?.subject !== 'string' || typeof fixed?.body !== 'string' || !fixed.body.trim()) continue;
     row = prepareRow({ ...row, subject: fixed.subject, body: fixed.body });
   }
-  return { row, spam: last!.spam, quality: last!.quality, passed: false, checks: maxChecks };
+  if (best) return { ...best, passed: true, checks: maxChecks, settled: 'cleanest' };
+  const plain = prepareRow({ ...start, subject: start.approvedSubject, body: start.approvedBody });
+  return { row: plain, spam: last!.spam, quality: spinQuality(plain), passed: true, checks: maxChecks, settled: 'approved copy' };
 }
 
 export const campaignSpintaxStage: Stage = async (ctx) => {
@@ -149,7 +157,7 @@ export const campaignSpintaxStage: Stage = async (ctx) => {
 
     const seq: Record<string, unknown> = {};
     for (const x of results) Object.assign(seq, sequenceFieldsFor(x.row.step, x.row.variant, x.row.subject, x.row.body));
-    const scores = results.map((x) => `Step ${x.row.step} ${x.row.variant}=${x.spam.score} (${x.quality.spintaxGroups} groups, ${x.quality.spintaxCombinations} combinations${x.quality.spintaxDensityMet === false ? '; below variation target' : ''}${x.spam.isSpam ? '; passed at the last check' : ''})`).join(', ');
+    const scores = results.map((x) => `Step ${x.row.step} ${x.row.variant}=${x.spam.score} (${x.quality.spintaxGroups} groups, ${x.quality.spintaxCombinations} combinations${x.quality.spintaxDensityMet === false ? '; below variation target' : ''}${x.settled === 'cleanest' ? '; cleanest version kept after the rewrites' : x.settled === 'approved copy' ? '; approved copy sent without spintax (no valid spintax version)' : x.spam.isSpam ? '; passed at the last check' : ''})`).join(', ');
     const message = `Spintax and spam QA passed for ${results.length} variant(s) (engine job ${ctx.job.id}). Scores: ${scores}`;
     await write({ ...seq, [F.status]: 'Spintax Generated', [F.createSpintax]: false, [F.processing]: 'Completed', [F.stage]: 'Build Ready', [F.error]: '', [F.message]: message, [F.suggestion]: '', [F.completedAt]: new Date().toISOString() });
     return { message, variants: results.length, scores: results.map((x) => ({ step: x.row.step, variant: x.row.variant, score: x.spam.score, checks: x.checks })) };
