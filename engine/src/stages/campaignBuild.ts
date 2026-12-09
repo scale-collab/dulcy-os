@@ -20,7 +20,7 @@ import { NeedsReviewError, PermanentError, WaitError } from '../errors.js';
 
 const MAX_GROWTH_CHECKS = 20;
 import { uploadAndAttach, waitOrReview } from '../campaign/upload.js';
-import { bisonFor, bisonKeyFor, type BisonClient, type BisonStep } from '../providers/emailbison.js';
+import { bisonFor, bisonKeyFor, findCampaignWorkspace, isOwnKeyName, type BisonClient, type BisonStep } from '../providers/emailbison.js';
 import { createSheetsClient } from '../providers/google.js';
 import { sheetIdFrom } from '../sources/sheet.js';
 import {
@@ -69,6 +69,27 @@ function readInput(raw: Record<string, unknown>): BuildInput {
   if (ids.length && emails.length) throw new PermanentError('give senderEmails or senderEmailIds, not both');
   if (new Set(ids).size !== ids.length || new Set(emails).size !== emails.length) throw new PermanentError('the sender list has duplicates');
   return { ...i, daysBetween: Number(i.daysBetween ?? 2) || 2, senderEmailIds: ids, senderEmails: emails.length ? emails : undefined };
+}
+
+/** Wait before the one re-check of the campaign list (tests set it to 0). */
+export let CONFIRM_RECHECK_MS = 3_000;
+export const setConfirmRecheckMs = (ms: number) => { CONFIRM_RECHECK_MS = ms; };
+
+/**
+ * The campaign is not in the job's workspace: say which other workspace holds it (read-only lists, each workspace's
+ * own key from the server; never a switch), or that none does. Never deletes anything.
+ */
+export async function campaignElsewhereLine(cfg: Parameters<typeof findCampaignWorkspace>[0], workspace: string, id: number, teamId: number, createdNow = true): Promise<string> {
+  const untouched = createdNow ? ' Nothing was added to it after that (no schedule, copy, leads or senders) and it was never launched.' : '';
+  const others = Object.keys(cfg.emailBisonKeys ?? {}).filter(isOwnKeyName).map((k) => Number(k.slice(2))).filter((t) => t !== teamId).sort((a, b) => a - b);
+  let found: { teamId: number; name: string; status: string }[] = [];
+  try { found = await findCampaignWorkspace(cfg, workspace, id, others); } catch (e) {
+    return `campaign ${id} is not in workspace ${teamId}, and the other workspaces could not be checked (${String((e as Error)?.message ?? e).slice(0, 120)}). Find it with: cli.js whereis ${id} ${others.join(' ') || '<workspace IDs>'}`;
+  }
+  if (found.length) {
+    return `campaign ${id} is in workspace ${found.map((f) => `${f.teamId} ("${f.name}", ${f.status || 'status unknown'})`).join(', ')}, not in workspace ${teamId}.${untouched} Check it and delete it there, then press Build Campaign again.`;
+  }
+  return `campaign ${id} is not in workspace ${teamId} nor in the ${others.length} other workspaces the server has keys for; it was probably deleted.${untouched} Press Build Campaign again.`;
 }
 
 export const campaignBuildStage: Stage = async (ctx) => {
@@ -121,7 +142,16 @@ export const campaignBuildStage: Stage = async (ctx) => {
       stillThere: async (saved) => bison.hasCampaign(Number(saved?.id)),
     }));
   // Backstop (own key, never switched since 2026-12-01): make sure the campaign is in our workspace.
-  await ctx.step('confirm-workspace', async () => { await bison.confirmCampaignHere(campaign.id); return { ok: true }; });
+  await ctx.step('confirm-workspace', async () => {
+    try { await bison.confirmCampaignHere(campaign.id); } catch (e) {
+      if (!(e instanceof NeedsReviewError) || !input.workspaceId) throw e;
+      // Riley 2026-12-09 (campaign 666): look once more, then name where it really is, so the card says what to do.
+      await new Promise((ok) => setTimeout(ok, CONFIRM_RECHECK_MS));
+      try { await bison.confirmCampaignHere(campaign.id); return { ok: true, rechecked: true }; } catch (e2) { if (!(e2 instanceof NeedsReviewError)) throw e2; }
+      throw new NeedsReviewError(await campaignElsewhereLine(ctx.cfg, input.workspace, campaign.id, Number(input.workspaceId), !input.existingCampaignId));
+    }
+    return { ok: true };
+  });
   await ctx.log('campaign ready', { campaignId: campaign.id });
 
   // 3. Schedule and settings: safe to re-apply, so a retry just sets them again.

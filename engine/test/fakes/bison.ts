@@ -29,6 +29,8 @@ export interface FakeBison {
   pauseIgnored: boolean;
   /** Resume (= launch for a draft): accepted but the status stays for this many status reads, then "active". */
   resumeDelayReads: number;
+  /** Seen live 2026-12-09 (campaign 669): a remove is processed in the background; the sender list shows the old set for this many reads. */
+  removeDelayReads: number;
   /** Accept resume calls but never change the status. */
   resumeIgnored: boolean;
   /** Resume takes effect, then the answer is a 500 (outcome unknown to the caller). */
@@ -61,7 +63,7 @@ export async function startFakeBison(): Promise<FakeBison> {
   const s: FakeBison = {
     url: '', key: 'bison-key', campaigns: [], leadLists: [], customVariables: new Set(['domain']), calls: [],
     createThen500: false, uploadThen500: false, processAfterChecks: 0, failRowsOnImport: 0, skipRowsOnImport: 0, underReportOnImport: 0, resetLimitsOnSenderAttach: false,
-    senderStatus: () => 'connected', senderEmail: (id) => `sender${id}@dulcy-mail.com`, workspaceSenders: ['11', '12', '13'], pauseIgnored: false, resumeDelayReads: 0, resumeIgnored: false, resumeThen500: false, currentTeam: 2, otherToolSwitches: false, switches: 0, inSequenceElsewhere: new Set(), forcedParallel: false, leads: {}, ownKeys: {}, keyed: [], close: () => undefined,
+    senderStatus: () => 'connected', senderEmail: (id) => `sender${id}@dulcy-mail.com`, workspaceSenders: ['11', '12', '13'], pauseIgnored: false, removeDelayReads: 0, resumeDelayReads: 0, resumeIgnored: false, resumeThen500: false, currentTeam: 2, otherToolSwitches: false, switches: 0, inSequenceElsewhere: new Set(), forcedParallel: false, leads: {}, ownKeys: {}, keyed: [], close: () => undefined,
   };
   const json = (res: http.ServerResponse, code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   const page = (list: unknown[], u: URL) => ({ data: list, meta: { current_page: Number(u.searchParams.get('page') ?? 1), last_page: 1, total: list.length } });
@@ -171,7 +173,8 @@ export async function startFakeBison(): Promise<FakeBison> {
       const c: any = camp(x[1]);
       if (sendingNow(c)) return json(res, 422, { data: { success: false, message: 'Senders can only be changed on draft or paused campaigns.' } });
       const drop = body().sender_email_ids.map(String);
-      c.senders = c.senders.filter((id: string) => !drop.includes(id));
+      if (s.removeDelayReads > 0) c.pendingRemove = { drop, reads: s.removeDelayReads };
+      else c.senders = c.senders.filter((id: string) => !drop.includes(id));
       return json(res, 200, { data: { success: true } });
     }
     if ((x = m(/^\/api\/campaigns\/(\d+)\/attach-sender-emails$/))) {
@@ -181,6 +184,10 @@ export async function startFakeBison(): Promise<FakeBison> {
       const c: any = camp(x[1]); for (const id of body().sender_email_ids) if (!c.senders.includes(String(id))) c.senders.push(String(id));
       if (s.resetLimitsOnSenderAttach) c.settings = { ...(c.settings ?? {}), max_emails_per_day: 2500, max_new_leads_per_day: 2500 };
       return json(res, 200, { data: { success: true } });
+    }
+    if ((x = m(/^\/api\/campaigns\/(\d+)\/sender-emails$/))) {
+      const c: any = camp(x[1]);
+      if (c.pendingRemove && c.pendingRemove.reads-- <= 0) { const drop = c.pendingRemove.drop; c.senders = c.senders.filter((id: string) => !drop.includes(id)); c.pendingRemove = undefined; }
     }
     if ((x = m(/^\/api\/campaigns\/(\d+)\/sender-emails$/))) return json(res, 200, page(camp(x[1]).senders.map((id) => ({ id: Number(id), status: s.senderStatus(id), email: s.senderEmail(id), ...(((s as any).senderStats ?? {})[id] ?? {}) })), u));
     if (req.method === 'GET' && u.pathname === '/api/replies' && u.searchParams.get('folder') === 'bounced') return json(res, 200, page((((s as any).bounces ?? {})[u.searchParams.get('campaign_id') ?? ''] ?? []), u));

@@ -153,7 +153,7 @@ beforeEach(async () => {
   fake.fieldsAsked = {};
   Object.assign(bison, {
     campaigns: [bisonCampaign(501), bisonCampaign(601, { senders: ['13', '14'] }), bisonCampaign(602)], leadLists: [], calls: [],
-    workspaceSenders: ['11', '12', '13', '14'], pauseIgnored: false, resumeDelayReads: 0, resumeIgnored: false, resumeThen500: false,
+    workspaceSenders: ['11', '12', '13', '14'], pauseIgnored: false, removeDelayReads: 0, resumeDelayReads: 0, resumeIgnored: false, resumeThen500: false,
     currentTeam: 2, otherToolSwitches: false, processAfterChecks: 0, failRowsOnImport: 0, skipRowsOnImport: 0, underReportOnImport: 0, customVariables: new Set(['domain']),
   });
   bison.senderStatus = () => 'connected';
@@ -399,6 +399,16 @@ test('senders on a paused campaign: changed without a resume; nothing to change 
   assert.equal(k.job.status, 'succeeded');
   assert.ok(!bison.calls.some((x) => /attach-sender|remove-sender|pause|resume/.test(x)));
   assert.match(k.job.result.message, /already has the selected 3 inboxes/);
+});
+
+test('senders: a remove that EmailBison finishes in the background is waited for, not sent to review (campaign 669, 2026-12-09)', { skip }, async () => {
+  bison.campaigns[0].status = 'paused';
+  camp()[C['Email Accounts']] = [inbox(2)]; // want 12; has 11, 12
+  bison.removeDelayReads = 2; // the list still shows 11 for the next 2 reads
+  const [j] = await pressAndRun('Update Senders');
+  assert.equal(j.job.status, 'succeeded', j.job.error);
+  assert.deepEqual([...bison.campaigns[0].senders].sort(), ['12']);
+  assert.match(j.job.result.message, /removed 1/);
 });
 
 test('senders: an inbox missing from the EmailBison workspace stops before anything changes', { skip }, async () => {

@@ -274,3 +274,15 @@ test('answered elsewhere (old Send Email button) closes the Slack decision; send
   tables[EMAILS].recBBBBBBBBBBBBBB = row();
   assert.equal((await repliesTick(db, cfg({ replySenderOn: false }), at(), slack)).queued, 0);
 });
+
+test('no own EmailBison key (inactive client workspace): not sent, the row says why, the job is needs_review not failed', { skip }, async () => {
+  const conf = cfg();
+  tables[EMAILS] = { recNOKEYNOKEYNOKE: row({ [EF.workspace]: '999' }) };
+  await repliesTick(db, conf, at(), slack);
+  await settle(conf);
+  assert.equal((bison as any).repliesSent.length, 0);
+  assert.match(String(tables[EMAILS].recNOKEYNOKEYNOKE[RA.lastError]), /no EmailBison key for workspace 999/);
+  assert.equal(tables[EMAILS].recNOKEYNOKEYNOKE[RA.humanAction], 'None');
+  const jobs = (await db.query(`SELECT status FROM jobs WHERE kind='reply.send'`)).rows.map((r: any) => r.status);
+  assert.deepEqual(jobs, ['needs_review']);
+});

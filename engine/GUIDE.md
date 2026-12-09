@@ -2939,3 +2939,8 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 
 
 - 2026-12-09: **Two approved Riley fixes shipped.** (1) Xero: the first "daily limit reached" answer now pauses every Xero call in the engine until the limit resets, instead of each part (HQ Finances, money watch, Ledger) burning more of the 5,000-a-day limit. (2) Riley's error captures now drop any field named like "Login(s)", so a client's login text is never copied into a System Issue.
+
+## Riley's 12/09 fixes (Alex approved 2026-12-09)
+- **Update Senders** waits for EmailBison to finish removing inboxes (up to 10 checks, 1 minute apart) before it calls a mismatch a problem.
+- **Reply send with no EmailBison key** (an inactive client's workspace): nothing is sent, the Emails row says why, the Slack card closes as Failed.
+- **Build Campaign, campaign missing from its workspace**: checks again after 3 seconds, then says which other workspace has it (read-only), or that it was probably deleted.

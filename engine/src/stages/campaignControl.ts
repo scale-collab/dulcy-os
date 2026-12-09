@@ -56,6 +56,23 @@ async function waitForStatus(ctx: JobContext, bison: BisonClient, key: string, i
   throw new NeedsReviewError(review);
 }
 
+/**
+ * Wait until the campaign's attached senders equal the selection. EmailBison removes senders in the background
+ * ("Sender emails sent for deletion. This may take a moment."), so one read right after the call can still show the
+ * old set (campaign 669, 2026-12-09: 25 attached vs 11 selected, correct a moment later). Same polling as waitForStatus.
+ */
+async function waitForSenders(ctx: JobContext, bison: BisonClient, id: number, want: string[], wasLive: boolean): Promise<number> {
+  const same = (got: string[]) => JSON.stringify(got) === JSON.stringify(want);
+  for (let k = 1; k <= STATUS_CHECKS; k++) {
+    let fresh = false;
+    const s = await ctx.step(`senders-verify:${id}-${k}`, async () => { fresh = true; return { got: (await bison.campaignSenders(id)).map((x) => x.id).sort() }; });
+    if (same(s.got)) return s.got.length;
+    if (k === STATUS_CHECKS) throw new NeedsReviewError(`campaign ${id}: attached senders (${s.got.length}) don't match the selection (${want.length})${wasLive ? '; the campaign was left paused' : ''}; check it in EmailBison`);
+    if (fresh) throw new WaitError(`campaign ${id}: EmailBison shows ${s.got.length} inboxes, waiting for the selected ${want.length} (sender changes finish in the background)`, ctx.cfg.bisonPollMs);
+  }
+  throw new NeedsReviewError(`campaign ${id}: attached senders don't match the selection; check it in EmailBison`);
+}
+
 const pauseCall = (ctx: JobContext, bison: BisonClient, id: number, callKey: string) => ctx.paid({
   callKey, provider: 'emailbison', units: 0,
   run: async () => { await bison.pauseCampaign(id); return { paused: id }; },
@@ -263,13 +280,7 @@ export const campaignSendersStage: Stage = async (ctx) => {
     });
     if (!ctx.dryRun) {
       // The attached set must equal the selection before a live campaign sends again.
-      await ctx.step(`senders-verify:${id}`, async () => {
-        const got = (await bison.campaignSenders(id)).map((s) => s.id).sort();
-        if (JSON.stringify(got) !== JSON.stringify(plan.want)) {
-          throw new NeedsReviewError(`campaign ${id}: attached senders (${got.length}) don't match the selection (${plan.want.length})${plan.wasLive ? '; the campaign was left paused' : ''}; check it in EmailBison`);
-        }
-        return { count: got.length };
-      });
+      await waitForSenders(ctx, bison, id, plan.want, plan.wasLive);
     }
     if (plan.wasLive) {
       await resumeCall(ctx, bison, id, `senders-resume:${id}`);
