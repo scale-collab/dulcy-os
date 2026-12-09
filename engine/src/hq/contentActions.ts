@@ -191,12 +191,12 @@ export function conciseVideoSummary(title: string, source: string): string {
 }
 export function buildYouTubeDescription(channel: string, title: string, source: string, chapters: string): string {
   const summary = conciseVideoSummary(title, source);
-  const chapterBlock = chapters.trim() ? `\n\n***\n\nChapters:\n${chapters.trim()}` : '';
+  const chapterBlock = chapters.trim() ? `\n\n———\n\nChapters:\n${chapters.trim()}` : '';
   if (channel === 'Alex Woung Raw') {
-    return `${summary}${chapterBlock}\n\n***\n\nConnect with me:\n\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/\nYoutube Main: https://www.youtube.com/@alexwoung`;
+    return `${summary}${chapterBlock}\n\n———\n\nConnect with me:\n\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/\nYoutube Main: https://www.youtube.com/@alexwoung`;
   }
   const bridge = `This is one part of building a predictable growth system. See how it fits into the best way to grow an online business as a beginner: https://www.youtube.com/watch?v=PhPoRP3eyMc`;
-  return `${bridge}\n\n***\n\nDo you want done-for-you cold email:\nhttps://dulcy.io\n\nJoin Agency Ignition:\nhttps://agencyignition.io/ (7-day free trial)\n\nWant help to hit a $100k/mo (1:1):\nhttps://dealflux.io/\n\n***\n\n${summary}${chapterBlock}\n\n***\n\nConnect with me:\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/`;
+  return `${bridge}\n\n———\n\nDo you want done-for-you cold email:\nhttps://dulcy.io\n\nJoin Agency Ignition:\nhttps://agencyignition.io/ (7-day free trial)\n\nWant help to hit a $100k/mo (1:1):\nhttps://dealflux.io/\n\n———\n\n${summary}${chapterBlock}\n\n———\n\nConnect with me:\nInstagram: https://www.instagram.com/alexander.woung\nTwitter: https://x.com/alexwoung\nLinkedIn: https://www.linkedin.com/in/alexanderwoung/`;
 }
 
 /** The channel's Minimum Clip Score in Content Automation Settings (the Content Center's settings load; no channel = Alex Woung). */
@@ -273,7 +273,10 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
   if (RUN_ACTION.has(key) && r.action) return { status: 409, error: `"${r.action}" is still running for this video. Wait for it to finish (Refresh), then try again.` };
   if (RUN_ACTION.has(key) && d.engine) {
     const running = await d.engine.active(id);
-    if (running) return { status: 409, error: `${ENGINE_LABEL[running] ?? running} is still running for this video. Wait for it to finish (Refresh), then try again.` };
+    // After Sienna's edit the thumbnail starts first; the YouTube details may run beside it (they write other
+    // fields). Without this they were refused and 3 videos got no title or description (2026-12-09).
+    const besideThumb = key === 'youtubeDetails' && body.afterEdit === true && running === 'content.thumbnail';
+    if (running && !besideThumb) return { status: 409, error: `${ENGINE_LABEL[running] ?? running} is still running for this video. Wait for it to finish (Refresh), then try again.` };
   }
   const job = shortJob(r);
   const clipCount = r.clipIds.length;

@@ -12,7 +12,7 @@
 //   • only status, steps (0 ≤ step ≤ total ≤ 50) and the one-line note (≤ 300) can change: never the
 //     title, agent, client or link; at most 30 updates per task per hour;
 //   • answers {ok, status}; logs no link, no signature; the open HQ pages move at once (SSE).
-import { afterEdit, requestFrameSync } from './contentEditor.js';
+import { TRANSCRIPT_MAX, afterEdit, checkChapters, requestFrameSync, saveTranscript } from './contentEditor.js';
 import type http from 'node:http';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Db } from '../db/pool.js';
@@ -21,11 +21,12 @@ import { agentByName } from './agents.js';
 import { upsertAgentTask } from './agentTasks.js';
 import { checkSteps } from './taskProgress.js';
 
-export const TASK_LINK = { ttlMs: 72 * 3_600_000, perHour: 30, noteMax: 300, bodyMax: 4_000 } as const;
+export const TASK_LINK = { ttlMs: 72 * 3_600_000, perHour: 30, noteMax: 300, bodyMax: 4_000, transcriptBodyMax: 200_000 } as const;
 const STATUSES = new Set(['in_progress', 'waiting_alex', 'done', 'failed']);
-const ALLOWED = new Set(['status', 'step', 'total', 'label', 'note', 'eta_minutes', 'action']);
-/** Actions a link may ask for (2026-12-07): sync_frameio = Sienna's Sync Frame.io on her edit / clips task. */
-const ACTIONS = new Set(['sync_frameio']);
+const ALLOWED = new Set(['status', 'step', 'total', 'label', 'note', 'eta_minutes', 'action', 'transcript', 'chapters']);
+/** Actions a link may ask for (2026-12-07): sync_frameio = Sienna's Sync Frame.io on her edit / clips task.
+ *  save_transcript (2026-12-09) = the cut transcript + chapters of her edit, for the YouTube details. */
+const ACTIONS = new Set(['sync_frameio', 'save_transcript']);
 export const ETA_MINUTES_MAX = 20_160;
 
 const linkKey = (cfg: Pick<Config, 'engineSecret'>) => createHash('sha256').update(`agent-task-link:${cfg.engineSecret}`).digest();
@@ -52,7 +53,7 @@ export function taskLinkOk(cfg: Pick<Config, 'engineSecret'>, id: number, a: str
 export const taskLinkHowTo = (link: string) =>
   `Update this task as you work: POST {status:'in_progress', eta_minutes, step:0, total} at start, {step,total,label,note} after each step, {status:'done', note} at the end ({status:'failed', note:'why'} if it cannot be done) (curl -X POST -H 'content-type: application/json' -d '{...}' '${link}')`;
 
-export type TaskUpdate = { status?: 'in_progress' | 'waiting_alex' | 'done' | 'failed'; steps?: { step: number; total: number; label?: string }; note?: string; etaMinutes?: number; action?: 'sync_frameio' };
+export type TaskUpdate = { status?: 'in_progress' | 'waiting_alex' | 'done' | 'failed'; steps?: { step: number; total: number; label?: string }; note?: string; etaMinutes?: number; action?: 'sync_frameio' | 'save_transcript'; transcript?: string; chapters?: string };
 /** Check a body: only status / step / total / label / note. Pure. */
 export function checkTaskUpdate(b: unknown): TaskUpdate | { error: string } {
   if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'send a JSON object' };
@@ -76,7 +77,14 @@ export function checkTaskUpdate(b: unknown): TaskUpdate | { error: string } {
     if (n.length > TASK_LINK.noteMax) return { error: `note at most ${TASK_LINK.noteMax} characters` };
     out.note = n;
   }
-  if (o.action !== undefined) { if (typeof o.action !== 'string' || !ACTIONS.has(o.action)) return { error: 'action must be sync_frameio' }; out.action = o.action as 'sync_frameio'; }
+  if (o.action !== undefined) { if (typeof o.action !== 'string' || !ACTIONS.has(o.action)) return { error: 'action must be sync_frameio or save_transcript' }; out.action = o.action as TaskUpdate['action']; }
+  if (out.action === 'save_transcript') {
+    if (typeof o.transcript !== 'string' || !o.transcript.trim()) return { error: 'save_transcript needs the transcript text' };
+    if (o.transcript.length > TRANSCRIPT_MAX) return { error: `transcript at most ${TRANSCRIPT_MAX} characters` };
+    const ch = checkChapters(typeof o.chapters === 'string' ? o.chapters : '');
+    if (typeof ch !== 'string') return ch;
+    out.transcript = o.transcript.trim(); out.chapters = ch;
+  } else if (o.transcript !== undefined || o.chapters !== undefined) return { error: 'transcript and chapters go with action save_transcript' };
   if (out.status === 'failed' && !out.note) return { error: 'a failed task needs a note: why' };
   if (!out.status && !out.steps && out.note === undefined && out.etaMinutes === undefined && !out.action) return { error: 'nothing to change: status, step + total, note, eta_minutes or action' };
   return out;
@@ -104,6 +112,17 @@ export async function applyTaskLink(db: Db, id: number, agent: string, body: unk
       return { status: 200, body: { ok: true, status: t.status, sync: synced.message } };
     }
   }
+  if (u.action === 'save_transcript') {
+    const vid = /^edit:(rec[A-Za-z0-9]{14})$/.exec(String(t.source_key))?.[1];
+    if (!vid) return { status: 409, body: { ok: false, error: 'save_transcript works only on a video edit task' } };
+    const saved = await saveTranscript(vid, u.transcript!, u.chapters!);
+    if (!saved.ok) return { status: 409, body: { ok: false, error: saved.message } };
+    synced = saved;
+    if (!u.status && !u.steps && u.note === undefined && u.etaMinutes === undefined) {
+      await db.query(`INSERT INTO hq_agent_task_link_updates (task_id, at) VALUES ($1, $2)`, [id, now]);
+      return { status: 200, body: { ok: true, status: t.status, saved: saved.message } };
+    }
+  }
   const r = await upsertAgentTask(db, {
     agent: t.agent, key: t.source_key, title: t.title,
     // "failed" is shown as Failed (the note says why): still not done, so it stays on the list for a person.
@@ -117,7 +136,7 @@ export async function applyTaskLink(db: Db, id: number, agent: string, body: unk
   // Sienna finished a full-video edit (2026-12-07): the thumbnail and the YouTube details start by themselves.
   const vid = /^edit:(rec[A-Za-z0-9]{14})$/.exec(String(t.source_key))?.[1];
   if (vid && u.status === 'done' && t.status !== 'done') await afterEdit(vid);
-  return { status: 200, body: { ok: true, status: r.status, ...(synced ? { sync: synced.message } : {}) } };
+  return { status: 200, body: { ok: true, status: r.status, ...(synced ? { [u.action === 'save_transcript' ? 'saved' : 'sync']: synced.message } : {}) } };
 }
 
 async function readSmall(req: http.IncomingMessage, limit: number): Promise<string | null> {
@@ -137,7 +156,9 @@ export async function handleTaskLink(db: Db, cfg: Pick<Config, 'engineSecret'>, 
   if (req.method !== 'POST') { answer(res, 405, { ok: false, error: 'POST only' }); return true; }
   const id = Number(m[1]); const a = url.searchParams.get('a');
   if (!taskLinkOk(cfg, id, a, url.searchParams.get('e'), url.searchParams.get('s'), now)) { answer(res, 403, { ok: false, error: 'bad or expired link' }); return true; }
-  const raw = await readSmall(req, TASK_LINK.bodyMax);
+  // A transcript is long (2026-12-09); every other update stays small. The link is signed and rate-limited either way.
+  const raw = await readSmall(req, TASK_LINK.transcriptBodyMax);
+  if (raw !== null && raw.length > TASK_LINK.bodyMax && !/"action"\s*:\s*"save_transcript"/.test(raw)) { answer(res, 413, { ok: false, error: 'body too large' }); return true; }
   if (raw === null) { answer(res, 413, { ok: false, error: 'body too large' }); return true; }
   let body: unknown; try { body = JSON.parse(raw || '{}'); } catch { answer(res, 400, { ok: false, error: 'invalid JSON' }); return true; }
   const r = await applyTaskLink(db, id, a!, body, new Date(now));

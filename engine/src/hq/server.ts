@@ -85,11 +85,12 @@ import { ownerPortalView, PORTAL_CLIENT_HEADER, VIEW_READ_ONLY, type OwnerView }
 import { portalPeriod } from './portalPeriods.js';
 import type { BisonLeadRead } from './portalLeadInfo.js';
 import { bisonForTeam } from '../providers/emailbison.js';
-import { contentSummary, contentView, decideIdea } from './content.js';
+import { _resetContentCache, contentSummary, contentView, decideIdea } from './content.js';
 import { readPerformance } from '../agents/sourceFeeds.js';
-import { decideDraft, isRunKey, postEverywhere, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
+import { AF, decideDraft, isRunKey, postEverywhere, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { decideStory, makeStories, storiesOf, type StoryVerdict } from './contentStories.js';
-import { startEditor, onEditDone, onFrameSyncRequest } from './contentEditor.js';
+import { startEditor, onEditDone, onFrameSyncRequest, onTranscriptSave } from './contentEditor.js';
+import { CF as CONTENT_F, CONTENT as CONTENT_TABLE } from '../agents/sienna.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
 import { allDeals, dealDetail, nyDay, salesView, _resetSalesCache as _resetSalesCacheR9 } from './sales.js';
@@ -327,8 +328,10 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   // Sienna finished a full-video edit: the thumbnail and YouTube details start by themselves (contentEditor.ts).
   // With the engine on, the automatic thumbnail / YouTube details after Sienna's edit are engine jobs too
   // (2026-12-07: they went to n8n, whose "Prepare YouTube Details" failed with "invalid syntax").
-  if (at) onEditDone((vid, key) => runContentAction({ at, db, cfg, fetchImpl: deps.fetchImpl, by: 'Sienna (after the edit)',
-    engine: contentEngineOn(cfg) ? { start: (kind: ContentJob, v: string, input?: Record<string, unknown>) => startContentJob(db, kind, v, input ?? {}, 'Sienna (after the edit)'), active: (v: string) => contentJobActive(db, v) } : undefined }, vid, key));
+  if (at) onEditDone((vid, key, body) => runContentAction({ at, db, cfg, fetchImpl: deps.fetchImpl, by: 'Sienna (after the edit)',
+    engine: contentEngineOn(cfg) ? { start: (kind: ContentJob, v: string, input?: Record<string, unknown>) => startContentJob(db, kind, v, input ?? {}, 'Sienna (after the edit)'), active: (v: string) => contentJobActive(db, v) } : undefined }, vid, key, body));
+  // Sienna saves her edit's cut transcript and chapters (2026-12-09): the YouTube details are written from them.
+  if (at) onTranscriptSave(async (vid, transcript, chapters) => { await at.update(CONTENT_TABLE, vid, { [CONTENT_F.transcript]: transcript, [AF.youtubeChapters]: chapters }); _resetContentCache(); });
   // Sienna's "Sync Frame.io" from her task link (step 4): the engine job, never n8n.
   onFrameSyncRequest(async (vid) => (contentEngineOn(cfg) ? startContentJob(db, 'content.frame_sync', vid, {}, 'Sienna (task link)') : 'engine_off'));
   const home = (req: http.IncomingMessage) => (hostOf(req) === cfg.hqHost ? '/' : '/hq/');

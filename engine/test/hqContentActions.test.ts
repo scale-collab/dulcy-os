@@ -88,7 +88,7 @@ test('content r5: short-clips identity, post links per platform, the YouTube tem
   assert.equal(postUrlOk('TikTok', 'https://www.tiktok.com/@alex/video/1'), true);
   assert.equal(postUrlOk('TikTok', 'http://www.tiktok.com/@alex/video/1'), false, 'https only');
   assert.equal(postUrlOk('YouTube Shorts', 'https://youtube.com/shorts/abc'), true);
-  assert.match(buildYouTubeDescription(RAW, 'T', 'One. Two. Three. Four.', ''), /^One\.\s+Two\.\s+Three\.\n\n\*\*\*\n\nConnect with me/);
+  assert.match(buildYouTubeDescription(RAW, 'T', 'One. Two. Three. Four.', ''), /^One\.\s+Two\.\s+Three\.\n\n———\n\nConnect with me/);
   assert.match(buildYouTubeDescription(MAIN, 'T', '', '0:00 Intro'), /^This is one part of building a predictable growth system[\s\S]*Chapters:\n0:00 Intro/);
 });
 

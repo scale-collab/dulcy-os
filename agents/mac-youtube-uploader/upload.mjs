@@ -58,7 +58,9 @@ try {
   if (!['public', 'private', 'unlisted', 'schedule'].includes(job.visibility)) throw new Error('bad visibility');
   // YouTube refuses < and > and limits title 100 / description 5000 characters.
   const title = String(job.title).replace(/[<>]/g, '').trim();
-  const description = String(job.description).replace(/[<>]/g, '').trim();
+  // The description is an Airtable rich-text field: it escapes markdown characters ("***" comes back as "\*\*\*").
+  // Take those backslashes out so YouTube shows the text as typed (2026-12-09).
+  const description = String(job.description).replace(/\\([*_#~`>\[\]()\\-])/g, '$1').replace(/[<>]/g, '').trim();
   if (title.length > 100) throw new Error(`title is ${title.length} characters; YouTube allows 100`);
   if (description.length > 5000) throw new Error(`description is ${description.length} characters; YouTube allows 5000`);
 
