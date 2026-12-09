@@ -15,7 +15,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { createAirtableClient } from '../src/providers/airtable.js';
-import { ACTIVE, CP, freeInboxes, inboxPool, type PlanT } from '../src/agents/campaignPlan.js';
+import { ACTIVE, CP, freeInboxes, gmgSender, inboxPool, senderOfEmail, type PlanT } from '../src/agents/campaignPlan.js';
 import { IN_PROGRESS, campaignsOnTheWay, capRefusal, siblingDomains } from '../src/campaign/siblings.js';
 import { createPlan } from '../src/hq/centerActions.js';
 import { _resetCampaignsCache, clientIndex } from '../src/hq/campaigns.js';
@@ -30,7 +30,7 @@ const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
 const WS = 'tblcjRBGJEWh5KgOt';
 const ACCOUNTS = 'tblMSOBJ0wMgxSg4l';
-const AX = { client: 'flduDcGap2GSsqUia', status: 'fldzPjNciWil86nkI', emailStatus: 'fldvyAN2hm6gmfG86', campaigns: 'fldJJWRwowtWJhIfg', emailId: 'fldR19WUqSSBVQcPO', warmup: 'fldzAnqlrgiM6iIg5' };
+const AX = { email: 'fldRYSB93NNdBc4Js', client: 'flduDcGap2GSsqUia', status: 'fldzPjNciWil86nkI', emailStatus: 'fldvyAN2hm6gmfG86', campaigns: 'fldJJWRwowtWJhIfg', emailId: 'fldR19WUqSSBVQcPO', warmup: 'fldzAnqlrgiM6iIg5' };
 const CSTATUS = 'fldZABZwE9SmnwMv3';
 const ACME = 'recW0000000000001', OTHER = 'recW0000000000002';
 
@@ -223,6 +223,34 @@ test('inboxes: Available first, then Releasing Soon most-finished first; never S
   assert.deepEqual(p.ids, ['recI0000000000003', 'recI0000000000006', 'recI0000000000002', 'recI0000000000007', 'recI0000000000001']);
   assert.deepEqual([p.available, p.releasing], [2, 3]);
   assert.deepEqual(await freeInboxes(at(), ACME, 'recCNEW0000000001'), p.ids, 'the same list');
+});
+
+// ---------- Global Media Group: one sender per vertical (Alex 2026-12-09) ----------
+test('gmgSender: each GMG vertical has its own sender; other clients get none', () => {
+  assert.equal(gmgSender('[GLOBALMEDIAGROUP LTD] Sports Brands Lookalike'), 'dan');
+  assert.equal(gmgSender('[GLOBALMEDIAGROUP LTD] Mobile Apps Lookalike'), 'jack');
+  assert.equal(gmgSender('[GLOBALMEDIAGROUP LTD] Consumer Tech Lookalike'), 'hugh');
+  assert.equal(gmgSender('[GLOBALMEDIAGROUP LTD] Beauty & Wellness OV2'), 'may');
+  assert.equal(gmgSender('[GLOBALMEDIAGROUP LTD] Home & Lifestyle - Direct Emails'), 'harriet');
+  assert.equal(gmgSender('Fashion brands UK', 'Global Media Group'), 'harriet', 'the client name is enough');
+  assert.equal(gmgSender('[Lead Flo] US Sports Clubs'), '', 'not GMG');
+  assert.equal(gmgSender('[GLOBALMEDIAGROUP LTD] Misc'), '', 'no vertical: the normal pool');
+  assert.equal(senderOfEmail('Dan.Parker@scrollstop.co'), 'dan');
+  assert.equal(senderOfEmail('may@scrollstop.co'), 'may');
+});
+
+test('inboxes: a GMG campaign is offered only its vertical\'s sender\'s inboxes', { skip }, async () => {
+  const inbox = (email: string) => ({ [AX.client]: [ACME], [AX.status]: 'Healthy', [AX.emailStatus]: 'connected', [AX.campaigns]: [], [AX.emailId]: 1, [AX.warmup]: 90, [AX.email]: email });
+  tables[ACCOUNTS] = {
+    recI0000000000001: inbox('dan@scroll.co'),
+    recI0000000000002: inbox('dan.parker@scroll.co'),
+    recI0000000000003: inbox('may@scroll.co'),
+    recI0000000000004: inbox('jack.ross@scroll.co'),
+  };
+  tables[CAMPAIGNS] = {};
+  assert.deepEqual((await inboxPool(at(), ACME, 'recCNEW0000000001', new Set(), '[GLOBALMEDIAGROUP LTD] Sports Lookalike')).ids, ['recI0000000000001', 'recI0000000000002']);
+  assert.deepEqual((await inboxPool(at(), ACME, 'recCNEW0000000001', new Set(), 'Beauty brands', 'Global Media Group')).ids, ['recI0000000000003']);
+  assert.equal((await inboxPool(at(), ACME, 'recCNEW0000000001', new Set(), '[Acme] Sports Lookalike')).ids.length, 4, 'other clients: every inbox');
 });
 
 // ---------- start_plan from chat ----------

@@ -2012,9 +2012,27 @@ const CX = {
 } as const;
 const ACCOUNTS = 'tblMSOBJ0wMgxSg4l';
 const CP_NAME = 'fldSsb4QjS9UyvKhj'; const CP_PROGRESS = 'fldGM1f8fNNu6ODo2';
-const AX = { client: 'flduDcGap2GSsqUia', status: 'fldzPjNciWil86nkI', emailStatus: 'fldvyAN2hm6gmfG86', spamStage: 'fldkK0KB2ttWIqKul', campaigns: 'fldJJWRwowtWJhIfg', emailId: 'fldR19WUqSSBVQcPO', warmup: 'fldzAnqlrgiM6iIg5' } as const;
+const AX = { email: 'fldRYSB93NNdBc4Js', client: 'flduDcGap2GSsqUia', status: 'fldzPjNciWil86nkI', emailStatus: 'fldvyAN2hm6gmfG86', spamStage: 'fldkK0KB2ttWIqKul', campaigns: 'fldJJWRwowtWJhIfg', emailId: 'fldR19WUqSSBVQcPO', warmup: 'fldzAnqlrgiM6iIg5' } as const;
 const SPINTAX_WAIT_MS = 3 * 3_600_000;
 const linkIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeof v === 'string' ? v : String((v as { id?: string })?.id ?? ''))).filter(Boolean) : []);
+
+/**
+ * Global Media Group / Scroll Stop sender per vertical (client file: Sports = Dan, Apps = Jack, Tech = Hugh, Beauty = May,
+ * Home / Fashion = Harriet; "it's been the same for every campaign", Alex 2026-12-09). Each sender has 20 inboxes
+ * (dan@ and dan.parker@ forms). '' = not a GMG campaign, or no vertical in the name: the normal pool. Pure.
+ */
+export function gmgSender(campaignName: string, client = ''): string {
+  if (!/global\s*media/i.test(client) && !/^\s*\[\s*global\s*media/i.test(campaignName)) return '';
+  const n = campaignName.replace(/^\s*\[[^\]]*\]\s*/, '').toLowerCase();
+  if (/sport|athletic/.test(n)) return 'dan';
+  if (/\bapps?\b|gam(e|es|ing)\b/.test(n)) return 'jack';
+  if (/beauty|wellness|personal care/.test(n)) return 'may';
+  if (/tech|electronic/.test(n)) return 'hugh';
+  if (/home|lifestyle|fashion/.test(n)) return 'harriet';
+  return '';
+}
+/** The sender person of an inbox address: "dan.parker@x" and "dan@x" = "dan". Pure. */
+export const senderOfEmail = (email: string): string => email.trim().toLowerCase().split('@')[0].split(/[._-]/)[0];
 
 /** The inboxes Atlas may give a new campaign, in the order he takes them (Alex 2026-12-07). */
 export interface InboxPool { ids: string[]; available: number; releasing: number }
@@ -2031,11 +2049,14 @@ export interface InboxPool { ids: string[]; available: number; releasing: number
  * (campaign/senderState.ts). Each inbox: Healthy, At Risk (Alex 2026-12-02: not spam, still used) or ungraded,
  * connected, not resting/being replaced, warmed (70+ when scored).
  */
-export async function inboxPool(at: Pick<AirtableClient, 'list'>, wsRec: string, thisCampaign: string, onTheWay: Set<string> = new Set()): Promise<InboxPool> {
+export async function inboxPool(at: Pick<AirtableClient, 'list'>, wsRec: string, thisCampaign: string, onTheWay: Set<string> = new Set(), campaignName = '', client = ''): Promise<InboxPool> {
   const rows = await at.list(ACCOUNTS, `AND(OR({Status}='Healthy',{Status}='',LOWER({Status})='at risk'),LOWER({email_status})='connected',OR({Spam Protocol Stage}='',{Spam Protocol Stage}='Monitoring',{Spam Protocol Stage}='Recovered'))`,
-    [AX.client, AX.status, AX.emailStatus, AX.spamStage, AX.campaigns, AX.emailId, AX.warmup], 3000);
+    [AX.client, AX.status, AX.emailStatus, AX.spamStage, AX.campaigns, AX.emailId, AX.warmup, AX.email], 3000);
+  // Global Media Group only: a campaign takes only its vertical's sender's inboxes (Alex 2026-12-07 / 12-09).
+  const sender = gmgSender(campaignName, client);
   const mine = rows.filter((r) => linkIds(r.fields[AX.client]).includes(wsRec) && Number(val(r.fields[AX.emailId])) > 0)
-    .filter((r) => { const w = Number(val(r.fields[AX.warmup])); return !(w > 0 && w < 70); });
+    .filter((r) => { const w = Number(val(r.fields[AX.warmup])); return !(w > 0 && w < 70); })
+    .filter((r) => !sender || senderOfEmail(val(r.fields[AX.email])) === sender);
   const linked = [...new Set(mine.flatMap((r) => linkIds(r.fields[AX.campaigns])).filter((id) => id !== thisCampaign))];
   const camps: { id: string; name: string; status: string; stage: string; progress: number }[] = [];
   for (let i = 0; i < linked.length; i += 50) {
@@ -2207,7 +2228,7 @@ export async function advanceToLive(ctx: Parameters<Stage>[0], at: AirtableClien
       const share = (await readSending(ctx.cfg, at, item.wsRec, { campaignRec: camp, asked: Number(asked?.n) || null, askedWhy: asked?.why ?? null }).catch(() => null))?.share ?? 0;
       const listCap = await target();
       const cap = inboxPick(listCap, share);
-      const found = linked.length ? null : await inboxPool(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp));
+      const found = linked.length ? null : await inboxPool(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp), name, item.client);
       const pool = linked.length ? linked : found!.ids;
       const chosen = cap > 0 ? pool.slice(0, cap) : pool;
       // Alex 2026-12-07: say how many came from Releasing Soon (they stay in their old campaign until it finishes).
@@ -2230,7 +2251,7 @@ export async function advanceToLive(ctx: Parameters<Stage>[0], at: AirtableClien
       const picked = linkIds(c.fields[CX.accounts]);
       if (!picked.length) {
         // Alex 2026-12-07: Atlas looks again (Available, then Releasing Soon); found = the card closes and the pick runs.
-        const again = await inboxPool(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp));
+        const again = await inboxPool(at, item.wsRec, camp, await campaignsOnTheWay(ctx.db, camp), name, item.client);
         if (!again.ids.length) return;
         if (!ctx.dryRun && item.card) await at.update(DECISIONS, item.card, { [DF.status]: 'Done', [DF.result]: `Atlas found inboxes himself (${again.available} available, ${again.releasing} releasing soon) and picks them. Nothing sent.` }).catch(() => {});
         await setState('warmup_wait'); say(`inboxes found (${again.available} available, ${again.releasing} releasing soon) → picking`); return;
