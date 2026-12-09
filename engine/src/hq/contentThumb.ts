@@ -158,7 +158,7 @@ export function youtubePrompt(channel: string, topic: string, source: string, ki
     `Topic: ${topic}`,
     `Source, ${what}:\n${source.slice(0, 40_000) || 'Nothing. Stay factual and do not invent specifics.'}`,
     // Alex 2026-12-09: the first descriptions invented schedules, sprints and pricing he never said, and spoke of him as "Alex".
-    'Write ONLY from the source. Never invent numbers, steps, schedules, hours, prices, results, tools or stories that are not in it. Numbers he says himself may be used exactly. Never name a client.',
+    'Write ONLY from the source. Never invent numbers, steps, schedules, hours, prices, results, tools or stories that are not in it. Never name a client. Do not repeat result claims even when he says them (reply or booking rates, meetings booked, revenue, client wins, case studies, prices): they are not verified (RULES.md 2026-12-09). A plain number that is part of the method (for example a 40% budget split, 3 emails, his age) may be used exactly.',
     'Use web search only to study current title phrasing and search intent for this exact topic. Do not copy another creator.',
     'Match Alexander Woung title style: direct, specific, practical, often using How To, Step-by-Step, or a strong concrete outcome that the video delivers. Avoid hype, vague claims, emojis, hashtags, and clickbait that the video cannot fulfill.',
     'Write in the first person, as Alex ("I", "my"), never "Alex" or "he".',

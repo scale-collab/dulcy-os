@@ -97,6 +97,7 @@ test('youtube details (Alex 2026-12-09): written from the transcript first, firs
   assert.match(p, /\[00:00\] I split it 40%/);
   assert.match(p, /Never invent numbers, steps, schedules/);
   assert.match(p, /first person/);
+  assert.match(p, /Do not repeat result claims/);
   assert.match(p, /under 70 characters/);
   assert.match(youtubePrompt('Alex Woung', 'T', 'Angle: x', 'idea'), /only the idea notes/);
 });
