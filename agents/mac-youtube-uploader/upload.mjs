@@ -119,7 +119,8 @@ try {
   // The link appears once YouTube gives the upload an id.
   let url = '';
   for (let i = 0; i < 60 && !url; i++) {
-    url = (await page.locator('.video-url-fadeable a').first().getAttribute('href').catch(() => '')) || '';
+    // 2026-12-09: YouTube's link box no longer matched '.video-url-fadeable a'; any youtu.be link in the dialog works.
+    url = (await page.locator('ytcp-uploads-dialog a[href*="youtu.be/"], .video-url-fadeable a, a[href*="youtu.be/"]').first().getAttribute('href', { timeout: 2000 }).catch(() => '')) || '';
     if (!url) await page.waitForTimeout(2000);
   }
   if (!url) throw new Error('YouTube did not show the video link');
@@ -142,7 +143,7 @@ try {
   // Never close before the upload has finished, or YouTube drops it.
   const end = Date.now() + 90 * 60_000;
   for (;;) {
-    const label = (await page.locator('ytcp-video-upload-progress .progress-label, .progress-label').first().textContent().catch(() => '')) || '';
+    const label = (await page.locator('ytcp-video-upload-progress .progress-label, .progress-label').first().textContent({ timeout: 2000 }).catch(() => '')) || '';
     if (label && !/upload(ing)?\s*\d|uploading/i.test(label)) { log('Upload status:', label.trim()); break; }
     if (Date.now() > end) throw new Error('the upload took more than 90 minutes');
     await page.waitForTimeout(5000);
