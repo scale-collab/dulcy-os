@@ -118,7 +118,7 @@ export function createBisonClient(o: BisonOptions) {
     },
     async confirmCampaignHere(id: number): Promise<void> {
       const here = (await pages<any>('/api/campaigns')).some((c) => Number(c.id) === id);
-      if (!here) throw new NeedsReviewError(`campaign ${id} is not in workspace ${o.teamId ?? '(no workspace set)'}; it was created while the key pointed at another workspace. Find it with: cli.js whereis ${id}`);
+      if (!here) throw new NeedsReviewError(`campaign ${id} is not in workspace ${o.teamId ?? '(no workspace set)'}; it was created while the key pointed at another workspace. Find it with: cli.js whereis ${id} <workspace IDs>`);
     },
     async findCampaignsByName(name: string): Promise<BisonCampaign[]> {
       const all = await pages<BisonCampaign>('/api/campaigns');

@@ -127,7 +127,15 @@ export const replySendStage: Stage = async (ctx) => {
   let bison: ReturnType<typeof bisonFor>;
   try { bison = bisonFor(cfg, cfg.bounceCheckKey, ws); } catch (e) { throw await fail(String((e as Error).message)); }
 
-  const thread = await bison.conversationThread(replyId);
+  // The Airtable key fallback loads on the first call, so "no own key" can surface here, not in bisonFor
+  // (Riley 2026-12-09, reca88tmBMSagu2dM: workspace 65 is Inactive; the job failed and the row showed no reason).
+  let thread: Awaited<ReturnType<typeof bison.conversationThread>>;
+  try { thread = await bison.conversationThread(replyId); } catch (e) {
+    if (e instanceof PermanentError && /no own EmailBison key for workspace/i.test(String((e as Error).message))) {
+      throw await fail(`not sent: no EmailBison key for workspace ${ws} (its Workspace IDs record is not Active, or has no key). If this client is no longer active, nothing is sent here`);
+    }
+    throw e;
+  }
   const cur = thread.current_reply;
   if (!cur || Number(cur.id) !== replyId) throw await fail('EmailBison thread does not match this row');
   const senderEmailId = Number(cur.sender_email_id ?? val(f[RA.emailStatsId]) ?? 0);

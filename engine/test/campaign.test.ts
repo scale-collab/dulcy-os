@@ -8,6 +8,7 @@ import { runOnce } from '../src/worker.js';
 import { PermanentError } from '../src/errors.js';
 import { mergeTags, validateCopy, prepareLeads, senderCap, inboxTarget, defaultSchedule, cleanCompany } from '../src/campaign/rules.js';
 import { splitSenders } from '../src/airtable/campaignBuild.js';
+import { setConfirmRecheckMs } from '../src/stages/campaignBuild.js';
 import { startFakeGoogle, type FakeGoogle } from './fakes/google.js';
 import { startFakeBison, type FakeBison, fakeOwnKeys } from './fakes/bison.js';
 
@@ -51,7 +52,7 @@ async function settle(c: Config, id: number, max = 60) {
   throw new Error('job did not settle');
 }
 
-before(async () => { google = await startFakeGoogle(); bison = await startFakeBison(); if (skip) return; db = createPool(url!); await migrate(db); });
+before(async () => { setConfirmRecheckMs(0); google = await startFakeGoogle(); bison = await startFakeBison(); if (skip) return; db = createPool(url!); await migrate(db); });
 after(async () => { google.close(); bison.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   Object.assign(bison, { campaigns: [], leadLists: [], calls: [], createThen500: false, uploadThen500: false, processAfterChecks: 0, failRowsOnImport: 0, skipRowsOnImport: 0, underReportOnImport: 0, resetLimitsOnSenderAttach: false, customVariables: new Set(['domain']), workspaceSenders: ['11', '12', '13'], currentTeam: 2, otherToolSwitches: false, switches: 0, inSequenceElsewhere: new Set(), forcedParallel: false });
@@ -343,9 +344,19 @@ test('a campaign created while the key pointed at another workspace is caught ri
   bison.campaigns.push({ id: 700, name: 'x', leads: new Set(), senders: [], steps: [], team: 41 } as any);
   const k = await settle(cfg(), (await queue({ workspaceId: 2, existingCampaignId: 700 })).job.id);
   assert.equal(k.job.status, 'needs_review');
-  assert.match(k.job.error, /campaign 700 is not in workspace 2/);
+  // Riley 2026-12-09: the card names where it really is (read-only lists with each workspace's own key).
+  assert.match(k.job.error, /campaign 700 is in workspace 41 \("x", [^)]*\), not in workspace 2\. Check it and delete it there/);
+  assert.doesNotMatch(k.job.error, /Nothing was added/, 'an adopted campaign is not claimed untouched');
+  assert.equal(bison.switches, 0);
   const { findCampaignWorkspace } = await import('../src/providers/emailbison.js');
   assert.deepEqual((await findCampaignWorkspace({ emailBisonKeys: { dulcy: bison.key, ...fakeOwnKeys() }, emailBisonBaseUrl: bison.url }, 'dulcy', 700, [2, 41])).map((f) => f.teamId), [41]);
+
+  // In no workspace at all (deleted): says so.
+  await db.query('TRUNCATE jobs, steps, receipts, events RESTART IDENTITY CASCADE');
+  Object.assign(bison, { campaigns: [], leadLists: [] });
+  const m = await settle(cfg(), (await queue({ workspaceId: 2, existingCampaignId: 701 })).job.id);
+  assert.equal(m.job.status, 'needs_review');
+  assert.match(m.job.error, /campaign 701 is not in workspace 2 nor in the \d+ other workspaces the server has keys for; it was probably deleted/);
 });
 
 test('Build Campaign queued message: one line per campaign, warns when many leads share few inboxes (Alex, 2026-11-24)', async () => {
