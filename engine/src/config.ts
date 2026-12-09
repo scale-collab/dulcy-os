@@ -262,6 +262,9 @@ export interface Config {
    *  FIT_TEXT_PARALLEL at once (default 20). */
   fitHomepageText: boolean;
   fitTextParallel: number;
+  /** Most seconds one fit check spends pulling homepage text (FIT_TEXT_BUDGET_S, default 180). DiscoLike rate-limits
+   *  this call (~45 a minute, live 2026-12-09), so text is a second look for cuts and thin data, never a wait. */
+  fitTextBudgetS: number;
   /** Alex's time zone for meeting times in watch messages (ALEX_TIME_ZONE, default America/New_York). */
   alexTimeZone: string;
   /** HQ Today: keep its copies warm, re-read every this many minutes while an owner used HQ in the last 30 (0 = off; 2026-11-29). */
@@ -817,6 +820,7 @@ export function loadConfig(env = process.env): Config {
     fitParallel: Math.min(20, Math.max(1, num('FIT_PARALLEL', 8, env))),
     fitHomepageText: !/^(0|false|off|no)$/i.test((env.FIT_HOMEPAGE_TEXT ?? '').trim()),
     fitTextParallel: Math.min(40, Math.max(1, num('FIT_TEXT_PARALLEL', 20, env))),
+    fitTextBudgetS: Math.min(3600, Math.max(0, num('FIT_TEXT_BUDGET_S', 180, env))),
     alexTimeZone: validTimeZone(env.ALEX_TIME_ZONE) ?? 'America/New_York',
     todayRefreshMin: num('TODAY_REFRESH_MIN', 3, env),
     n8nApiKey: env.N8N_API_KEY || '',
