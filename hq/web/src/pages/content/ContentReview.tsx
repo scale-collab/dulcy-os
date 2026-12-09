@@ -15,7 +15,7 @@ const field = 'min-h-11 w-full rounded-xl border border-line bg-surface px-3 py-
 const statusTone = (s: string) => (/approved|scheduled|published/i.test(s) ? 'good' : /rejected/i.test(s) ? 'bad' : /needs review/i.test(s) ? 'accent' : 'plain') as 'good' | 'bad' | 'accent' | 'plain';
 
 /** Approve / Request changes (with a note). `send` does the request and returns the engine's message. */
-export function Decide({ send, approveLabel = 'Approve', disabled, hint }: { send: (verdict: 'approve' | 'changes', note: string) => Promise<string>; approveLabel?: string; disabled?: boolean; hint?: string }) {
+export function Decide({ send, approveLabel = 'Approve', disabled, hint, wrap }: { send: (verdict: 'approve' | 'changes', note: string) => Promise<string>; approveLabel?: string; disabled?: boolean; hint?: string; wrap?: boolean }) {
   const [busy, setBusy] = useState<'' | 'approve' | 'changes'>('');
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -41,7 +41,7 @@ export function Decide({ send, approveLabel = 'Approve', disabled, hint }: { sen
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-2 sm:flex">
+        <div className={wrap ? 'flex flex-wrap gap-2' : 'grid grid-cols-2 gap-2 sm:flex'}>
           <Button tone="accent" icon="check" disabled={disabled || !!busy} onClick={() => void run('approve')}>{busy === 'approve' ? 'Approving…' : approveLabel}</Button>
           <Button tone="quiet" icon="pen" disabled={disabled || !!busy} onClick={() => setOpen(true)}>Request changes</Button>
         </div>
