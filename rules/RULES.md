@@ -910,3 +910,4 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Screen demos show the Dulcy account (e.g. EmailGuard workspace "Dulcy"), never a client's. A client name, email or domain on screen is blurred or cut.
 - Real people named in an example email and numbers that the original email itself claimed (e.g. the "$27k upsell") may stay; they are the email being reviewed, not Dulcy's claims.
 - Why (Alex): "i say in the editing either i go client and say cut this out so for the spam demo make sure im using the dulcy account"; "the real people are fine, the 27k upsell is what the original email sent me".
+- [2026-12-09, same day] The editor does not cut or flag what Alex says for being a claim (e.g. Pre-Launch 19:18 lists cold email, LinkedIn, calling, SMS and direct mail): it stays. Only his spoken cut cues and normal cleanup are cut. Why (Alex): "siennas job is not to look for stuff like that. it should stay".
