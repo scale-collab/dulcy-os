@@ -20,6 +20,7 @@ import { countFilters } from '../leadlist/filters.js';
 import { PermanentError, RetryableError, WaitError } from '../errors.js';
 import { CE, pollCampaignActions, syncCampaignActionJob } from './campaignActions.js';
 import { siblingDomains } from '../campaign/siblings.js';
+import { loadOnboardingForFit } from '../agents/onboardingKnowledge.js';
 /** Campaigns: "Campaign Thesis" (rich text), read by n8n's company review for its campaign context. */
 const CAMPAIGN_THESIS = 'fldlixHfhzrd7nuSc';
 
@@ -144,7 +145,12 @@ function json(v: unknown, label: string): Record<string, unknown> | undefined {
   throw new InputError(`${label} is not valid JSON; fix it in Source & ICP and press the button again`);
 }
 
-async function clientContext(at: AirtableClient, rec: AirtableRecord): Promise<string> {
+/**
+ * What the engine tells the AI about the client. `onboarding` (Alex 2026-12-09, the AI fit check and the targeting
+ * profile, every client): also the client's onboarding form answers (what they sell, the problem, who they sell to,
+ * the offer; read only, trimmed). Without it: the short block the copied DiscoGen review has always read.
+ */
+async function clientContext(at: AirtableClient, rec: AirtableRecord, onboarding = false): Promise<string> {
   const linked = (rec.fields[F.client] as string[] | undefined) ?? [];
   const parts: string[] = [];
   if (linked[0]) {
@@ -154,6 +160,10 @@ async function clientContext(at: AirtableClient, rec: AirtableRecord): Promise<s
       if (name) parts.push(`Client: ${name}.`);
       if (text(c.fields[CLIENT_FIELDS.coldOffer])) parts.push(`Cold offer: ${text(c.fields[CLIENT_FIELDS.coldOffer])}`);
       if (text(c.fields[CLIENT_FIELDS.frontEnd])) parts.push(`Front-end offer: ${text(c.fields[CLIENT_FIELDS.frontEnd])}`);
+    }
+    if (onboarding) {
+      const form = await loadOnboardingForFit(at, linked[0]);
+      if (form) parts.push(`From the client's onboarding form:\n${form}`);
     }
   }
   if (text(rec.fields[F.icp])) parts.push(`Who this list is for: ${text(rec.fields[F.icp])}`);
@@ -176,7 +186,7 @@ export function doNotContactDomains(v: unknown): string[] {
 /** Job input for one button press, from the record (plus the client's offer). */
 export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord, kind: string): Promise<Record<string, unknown>> {
   const r = rec.fields;
-  const who = { thesis: text(r[F.thesis]) || undefined, targeting: text(r[F.icp]) || text(r[F.thesis]) || undefined, clientContext: await clientContext(at, rec) || undefined };
+  const who = { thesis: text(r[F.thesis]) || undefined, targeting: text(r[F.icp]) || text(r[F.thesis]) || undefined, clientContext: await clientContext(at, rec, true) || undefined };
   // Like n8n ("Apply DiscoLike Exclusion Query"): the client's DiscoLike exclusion list (its
   // existing and past-campaign domains) is added to the plan every time the list runs.
   const linked = (rec.fields[F.client] as string[] | undefined) ?? [];
@@ -214,7 +224,9 @@ export async function buildInput(db: Db, at: AirtableClient, rec: AirtableRecord
       const got = await at.get(LEAD_LISTS, rec.id, Object.keys(LIST_NAMES));
       if (!got) throw new InputError(`record ${rec.id} was not found`);
       const project = { id: got.id, fields: Object.fromEntries(Object.entries(got.fields).map(([k, v]) => [LIST_NAMES[k] ?? k, v])) as Record<string, unknown> };
-      if (who.clientContext) project.fields['Client Context'] = who.clientContext;
+      // DiscoGen stays as it was (2026-12-09): the short client block, not the onboarding answers.
+      const shortContext = await clientContext(at, rec);
+      if (shortContext) project.fields['Client Context'] = shortContext;
       const campaignId = ((project.fields['Which Campaign?'] as string[] | undefined) ?? []).find((x) => /^rec[A-Za-z0-9]{14}$/.test(String(x)));
       const c = campaignId ? await at.get(CAMPAIGNS, campaignId, [CAMPAIGN_THESIS]) : null;
       return { project, ...(c ? { campaign: { id: c.id, fields: { 'Campaign Thesis': text(c.fields[CAMPAIGN_THESIS]) } } } : {}) };

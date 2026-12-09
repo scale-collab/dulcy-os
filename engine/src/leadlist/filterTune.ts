@@ -6,7 +6,8 @@
 //      labels, and for app / game audiences the App Store / Google Play wording (see below);
 //   2. DiscoLike's FREE count of each (the same filter search Check TAM counts and Expand pages through);
 //   3. a small paid company sample (default 25) of at most 3 of them (the plan, then the narrowest that reach
-//      the goal, then the biggest), each checked with the SAME code-only fit rules: usable % and Tier 1 share;
+//      the goal, then the biggest), each checked with the SAME fit check (the AI fit check since 2026-12-09, with
+//      the targeting sentence as its brief; code-only rules only where no AI is passed in): usable % and Tier 1 share;
 //   4. the pick: the variant that reaches the goal with usable % at or above the bar (the sample's Passed line,
 //      80%), best Tier 1 share first (the plan wins a tie); none reaches it = the biggest that keeps the bar;
 //      none keeps the bar = the plan stays.
@@ -20,7 +21,7 @@
 // "Get it on Google Play" badges, as a required phrase ("+app store|google play").
 import type { Filters } from './filters.js';
 import { widerEmployeeRange } from './filterSizing.js';
-import { checkCompanyFit, type FitCriteria } from './fit.js';
+import { checkCompanyFit, type FitCriteria, type FitResult } from './fit.js';
 import { toCompany } from './companies.js';
 import { WaitError } from '../errors.js';
 
@@ -72,6 +73,8 @@ export interface TuneDeps {
   count: (f: Filters) => Promise<number | null>;
   /** A small paid sample of a variant's filter search (raw DiscoLike rows), with its own receipt. */
   sample: (f: Filters, key: string) => Promise<any[]>;
+  /** The fit check of a sample's raw rows (the AI fit check, 2026-12-09). Without it: the code-only rules. */
+  fit?: (rows: any[]) => Promise<FitResult[]>;
 }
 export interface TuneOpts {
   companiesNeeded: number; countYield: number; criteria: FitCriteria;
@@ -83,7 +86,10 @@ const pc = (x: number) => `${Math.round(x * 100)}%`;
 
 /** Quality of a sample with the given fit rules: usable share (Tier 1 + 2) and Tier 1 share. Pure. */
 export function sampleQuality(rows: any[], criteria: FitCriteria): { n: number; usable: number; tier1: number } {
-  const res = rows.map(toCompany).filter((c) => c.domain).map((c) => checkCompanyFit(c, criteria));
+  return qualityOf(rows.map(toCompany).filter((c) => c.domain).map((c) => checkCompanyFit(c, criteria)));
+}
+/** Usable share and Tier 1 share of fit results. Pure. */
+export function qualityOf(res: FitResult[]): { n: number; usable: number; tier1: number } {
   const total = res.length;
   if (!total) return { n: 0, usable: 0, tier1: 0 };
   return { n: total, usable: res.filter((r) => r.decision !== 'drop').length / total, tier1: res.filter((r) => r.decision === 'fit').length / total };
@@ -123,7 +129,7 @@ export async function tunePlan(base: Filters, deps: TuneDeps, o: TuneOpts): Prom
   for (const t of order) {
     const v = variants.find((x) => x.key === t.key)!;
     const rows = await deps.sample(v.filters, v.key);
-    const q = sampleQuality(rows, o.criteria);
+    const q = deps.fit ? qualityOf(await deps.fit(rows)) : sampleQuality(rows, o.criteria);
     sampledCompanies += rows.length;
     t.sampled = q.n; t.usable = q.n ? q.usable : null; t.tier1 = q.n ? q.tier1 : null;
     if (!q.n) t.verdict = 'sample came back empty';

@@ -200,7 +200,7 @@ export const STAGES: Record<string, StageDef> = {
     run: companySampleStage,
     deadlineMs: 30 * 60_000,
     maxAttempts: 3,
-    description: 'Company sample for a lead list: free DiscoLike count, one paid search of up to 100 companies, fit check in code, sample gate. Shadow mode: writes nothing yet.',
+    description: 'Company sample for a lead list: free DiscoLike count, one paid search of up to 100 companies, the AI fit check (hard facts in code + the AI on each company vs the client and thesis, 2026-12-09), sample gate. Shadow mode: writes nothing yet.',
   },
   'leadlist.expand': {
     run: companyExpandStage,
@@ -216,9 +216,9 @@ export const STAGES: Record<string, StageDef> = {
   },
   'leadlist.refit': {
     run: companyRefitStage,
-    deadlineMs: 30 * 60_000,
+    deadlineMs: 90 * 60_000,
     maxAttempts: 3,
-    description: 'Re-check every saved company of a list with its profile (free; optionally rebuild the profile with one AI call); the sheet is rewritten in place.',
+    description: 'Re-check every saved company of a list with the AI fit check (no DiscoLike search; answers already kept for this client + thesis are reused, only unchecked companies are asked); the sheet is rewritten in place. Dry run: no AI calls, shows how many would be asked.',
   },
   'leadlist.enrichprompt': {
     run: enrichPromptStage,

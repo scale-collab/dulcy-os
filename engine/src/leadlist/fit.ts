@@ -177,3 +177,38 @@ export function contactCountryAllowed(personCountry: string | undefined | null):
   const c = String(personCountry ?? '').trim().toLowerCase();
   return !c || !EXCLUDED_CONTACT_COUNTRIES.has(c);
 }
+
+// ---------- AI fit check (Alex, 2026-12-09): the AI decides the tier, code keeps the hard facts ----------
+// "I think the words are stupid": the word lists (target / exclude words, business-type phrases, similarity as a
+// signal) no longer decide a tier. Code still applies the FACTS: the client's exclusion list, the employee range,
+// the target countries and the digital footprint (known values only; unknown never cuts). Everything else is the
+// AI's answer (leadlist/aiFit.ts) with its reason.
+
+/** The hard-fact reasons a company is cut (empty = no fact against it). Pure. */
+export function hardFactReasons(c: Company, k: FitCriteria): string[] {
+  const reasons: string[] = [];
+  const domain = normDomain(c.domain);
+  if (list(k.excludedDomains).map(normDomain).includes(domain)) reasons.push('domain is on the client exclusion list');
+  const emp = num(c.employees);
+  if (emp !== undefined && k.employeeMin !== undefined && emp < k.employeeMin) reasons.push(`${emp} employees, below ${k.employeeMin}`);
+  if (emp !== undefined && k.employeeMax !== undefined && emp > k.employeeMax) reasons.push(`${emp} employees, above ${k.employeeMax}`);
+  const countries = list(k.countries);
+  const country = String(c.country ?? '').trim().toLowerCase();
+  if (countries.length && country && !countries.includes(country)) reasons.push(`based in ${c.country}, outside the target countries`);
+  const footprint = num(c.score);
+  if (k.minFootprint !== undefined && footprint !== undefined && footprint < k.minFootprint) reasons.push(`digital footprint ${footprint}, below ${k.minFootprint}`);
+  return reasons;
+}
+
+/** The AI's answer for one company (see aiFit.ts AiFit). */
+export interface AiAnswer { tier: Tier; reason: string; checked: boolean }
+
+/** Hard facts first (cut with the fact), then the AI's tier and reason. Pure. */
+export function fitWithAi(c: Company, k: FitCriteria, ai: AiAnswer | undefined): FitResult {
+  const domain = normDomain(c.domain);
+  const reasons = hardFactReasons(c, k);
+  if (reasons.length) return { domain, decision: 'drop', reasons, signals: [] };
+  const a = ai ?? { tier: 'Tier 2' as Tier, reason: 'fit not checked (AI unavailable)', checked: false };
+  if (a.tier === 'Cut') return { domain, decision: 'drop', reasons: [`AI: ${a.reason}`], signals: [] };
+  return { domain, decision: a.tier === 'Tier 1' ? 'fit' : 'maybe', reasons: [], signals: [a.checked ? `AI: ${a.reason}` : a.reason] };
+}

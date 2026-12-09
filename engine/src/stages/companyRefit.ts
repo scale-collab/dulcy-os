@@ -1,11 +1,13 @@
-// leadlist.refit: re-check every company already saved for a list with its current profile
-// (free: no DiscoLike search). Optionally rebuilds the profile first (one AI call), e.g. after
+// leadlist.refit: re-check every company already saved for a list (free: no DiscoLike search). Since 2026-12-09 the
+// check is the AI fit check (leadlist/aiFit.ts): answers already kept for this brief are reused, so only companies
+// never checked for this client + thesis are asked (a changed thesis or client context checks all again). Optionally rebuilds the profile first (one AI call), e.g. after
 // the thesis or client context changed. The sheet is rewritten in place (same rows).
 import type { Stage } from './index.js';
 import { PermanentError } from '../errors.js';
 import { createSheetsClient } from '../providers/google.js';
 import { approvedFilters, type Filters } from '../leadlist/filters.js';
-import { checkCompanyFit, normDomain, tierOf, type Company, type FitCriteria } from '../leadlist/fit.js';
+import { normDomain, tierOf, type Company, type FitCriteria } from '../leadlist/fit.js';
+import { checkCompaniesWithAi, fitStatsLine } from '../leadlist/aiFit.js';
 import { profileCriteria } from '../leadlist/profile.js';
 import { buildProfile, loadProfile, sampleStats } from '../leadlist/profileStore.js';
 import { listCounts, mirrorCompanies } from '../leadlist/store.js';
@@ -29,8 +31,9 @@ export const companyRefitStage: Stage = async (ctx) => {
 
   const changes = await ctx.step('refit', async () => {
     const rows = (await ctx.db.query(`SELECT domain, tier, data FROM lead_companies WHERE list_id=$1`, [listId])).rows;
-    const out = rows.map((r) => { const fit = checkCompanyFit(r.data as Company, criteria); return { domain: r.domain as string, old: r.tier as string, tier: tierOf(fit.decision), reasons: fit.reasons, signals: fit.signals }; });
-    if (ctx.dryRun) return { checked: out.length, changed: out.filter((x) => x.old !== x.tier).length, applied: false };
+    const { results, stats } = await checkCompaniesWithAi(ctx, { thesis: input.thesis, targeting: input.targeting, clientContext: input.clientContext }, rows.map((r) => ({ ...(r.data as Company), domain: r.domain as string })), criteria);
+    const out = rows.map((r, i) => { const fit = results[i]; return { domain: r.domain as string, old: r.tier as string, tier: tierOf(fit.decision), reasons: fit.reasons, signals: fit.signals }; });
+    if (ctx.dryRun) return { checked: out.length, changed: 0, applied: false, aiFit: stats };
     for (let i = 0; i < out.length; i += 1000) {
       const part = out.slice(i, i + 1000);
       await ctx.db.query(
@@ -44,8 +47,8 @@ export const companyRefitStage: Stage = async (ctx) => {
     await ctx.db.query(`UPDATE lead_list_sheets SET mirrored_batches='{}' WHERE list_id=$1 AND kind='companies'`, [listId]);
     const moves: Record<string, number> = {};
     for (const x of out) if (x.old !== x.tier) moves[`${x.old} → ${x.tier}`] = (moves[`${x.old} → ${x.tier}`] ?? 0) + 1;
-    return { checked: out.length, changed: out.filter((x) => x.old !== x.tier).length, moves, applied: true };
-  });
+    return { checked: out.length, changed: out.filter((x) => x.old !== x.tier).length, moves, applied: true, aiFit: stats };
+  }, { timeoutMs: 60 * 60_000 });
   if (!ctx.dryRun) {
     const sheets = createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl });
     await ctx.step('mirror', () => mirrorCompanies(ctx.db, sheets, listId));
@@ -55,6 +58,6 @@ export const companyRefitStage: Stage = async (ctx) => {
     dryRun: ctx.dryRun,
     profile: { source: profile.source, summary: profile.summary, customer: profile.customer, allowBusinessTypes: profile.allowBusinessTypes, excludeKeywords: profile.excludeKeywords, excludeIndustries: profile.excludeIndustries, targetIndustries: profile.targetIndustries, targetKeywords: profile.targetKeywords, similarityTop: profile.similarityTop, notes: profile.notes },
     list: after, changes,
-    message: `re-checked ${changes.checked} companies, ${changes.changed} changed tier${ctx.dryRun ? ' (dry run: nothing saved)' : ''}; now Tier 1 ${after.tier1}, Tier 2 ${after.tier2}, Cut ${after.cut} (${Math.round(after.usableRate * 100)}% usable)`,
+    message: `re-checked ${changes.checked} companies, ${changes.changed} changed tier${ctx.dryRun ? ' (dry run: nothing saved)' : ''}; now Tier 1 ${after.tier1}, Tier 2 ${after.tier2}, Cut ${after.cut} (${Math.round(after.usableRate * 100)}% usable)${changes.aiFit && !ctx.dryRun ? `\n${fitStatsLine(changes.aiFit)}` : ''}${ctx.dryRun ? `\ndry run: no AI calls; ${changes.aiFit?.fromCache ?? 0} of ${changes.checked} companies already have an answer for this brief, ${(changes.checked - (changes.aiFit?.fromCache ?? 0)).toLocaleString('en-US')} would be asked` : ''}`,
   };
 };

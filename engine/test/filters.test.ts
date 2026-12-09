@@ -10,6 +10,7 @@ import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { startFakeOpenAI, type FakeOpenAI } from './fakes/openai.js';
+import { installFakeFitAi, removeFakeFitAi } from './fakes/fitAi.js';
 import { statusBlock, timing } from '../src/leadlist/timing.js';
 import { applyLabels, applyModelsAndExamples, labelCoverage, widerEmployeeRange } from '../src/leadlist/filterSizing.js';
 import { APP_STORE_PHRASE, isAppIcp, pickVariant, tuneVariants, type Tried } from '../src/leadlist/filterTune.js';
@@ -63,6 +64,7 @@ async function press(sentence: string, id: string, extra: Record<string, unknown
 }
 
 before(async () => {
+  installFakeFitAi();
   server = http.createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     disco.key = String(req.headers['x-discolike-key'] ?? '');
@@ -83,7 +85,7 @@ before(async () => {
   if (skip) return;
   db = createPool(url!); await migrate(db);
 });
-after(async () => { server.close(); ai.close(); if (!skip) await db.end(); });
+after(async () => { removeFakeFitAi(); server.close(); ai.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   disco.calls = 0; disco.counts = []; disco.probes = []; disco.queries = []; disco.depth = 1_000_000; ai.calls = 0; ai.answer = answer;
   disco.rows = (n) => Array.from({ length: n }, (_, i) => spa(i));
@@ -91,6 +93,7 @@ beforeEach(async () => {
   if (skip) return;
   await db.query(`DELETE FROM receipts WHERE receipt_key LIKE $1`, [`%${REC}%`]);
   await db.query(`DELETE FROM jobs WHERE record_id=$1`, [REC]);
+  await db.query(`DELETE FROM lead_company_fit`);
 });
 
 test('generate filters: one 500-company lookalike pull, one AI review, plan built by the copied n8n code', { skip }, async () => {

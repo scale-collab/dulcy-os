@@ -31,7 +31,11 @@
 //       tunes the saved filters (leadlist.tune), presses Expand Companies (Engine Action) and re-opens the campaign
 //       plan's ladder (contacts + verify for the new companies only follow by themselves). Target default: the ladder.
 //   refit < refit.json
-//       Re-check every saved company of a list with its profile (free). "rebuildProfile": true makes a new profile first.
+//       Re-check every saved company of a list with the AI fit check. "rebuildProfile": true makes a new profile first.
+//   fit-preview --list <Lead List rec> [--limit N|all]
+//       Try the AI fit check on a list's saved companies (default first 1,000) and print Tier 1/2/Cut, old vs new tiers,
+//       20 sample cuts, time, AI calls/tokens/cost, homepage-text calls. Writes NOTHING to tiers, sheets or Airtable
+//       (Airtable is only read: the list's thesis, ICP, filters and the client's onboarding form); fills the fit caches.
 //   contacts < contacts.json
 //       Find people at the Tier 1/2 companies: {"recordId", "contactFilters", "personaDna", "companies": 100 for the sample}.
 //   senders <workspace> [text] [--workspace-id=N]
@@ -339,6 +343,25 @@ async function main() {
       });
       console.log(JSON.stringify({ status: r.status, jobId: r.job.id, dryRun: r.job.dry_run }));
       console.log(`Check it with:  docker compose exec engine node dist/src/cli.js job ${r.job.id}`);
+    } else if (cmd === 'fit-preview') {
+      const listId = flag(args, '--list') ?? '';
+      if (!/^rec[A-Za-z0-9]{14}$/.test(listId)) throw new Error('usage: fit-preview --list <Lead List record ID rec...> [--limit N|all]');
+      const lim = flag(args, '--limit');
+      const limit = lim === 'all' ? null : lim ? Math.max(1, Math.floor(Number(lim))) : undefined;
+      if (limit !== undefined && limit !== null && !Number.isFinite(limit)) throw new Error('--limit must be a number or "all"');
+      const { fitPreview, previewCtx, previewReport } = await import('./leadlist/fitPreview.js');
+      let input: Record<string, unknown> = {};
+      if (cfg.airtableApiKey) {
+        const { createAirtableClient } = await import('./providers/airtable.js');
+        const { buildInput, F, LEAD_LISTS } = await import('./airtable/bridge.js');
+        const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+        const rec = await at.get(LEAD_LISTS, listId, Object.values(F).filter((v) => /^fld/.test(String(v))) as string[]);
+        if (!rec) throw new Error(`lead list ${listId} was not found in Airtable`);
+        try { input = await buildInput(db, at, rec, 'leadlist.refit'); } // read only
+        catch (e) { console.log(`Could not read the list's inputs (${(e as Error).message}); the AI judges on the company data alone.`); }
+      } else console.log('No AIRTABLE_API_KEY: no thesis, ICP or client context; the AI judges on the company data alone.');
+      const r = await fitPreview(previewCtx(db, cfg, listId), listId, input as any, limit);
+      console.log(previewReport(r, listId));
     } else if (cmd === 'campaign' || cmd === 'topup' || cmd === 'sample' || cmd === 'expand' || cmd === 'refit' || cmd === 'contacts') {
       const kind = cmd === 'campaign' ? 'campaign.build' : cmd === 'topup' ? 'campaign.topup' : cmd === 'sample' ? 'leadlist.sample' : cmd === 'expand' ? 'leadlist.expand' : cmd === 'refit' ? 'leadlist.refit' : 'leadlist.contacts';
       const chunks: Buffer[] = [];
