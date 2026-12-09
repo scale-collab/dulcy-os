@@ -255,7 +255,7 @@ export interface Config {
   watchModel: string;
   /** The model of the AI company fit check (FIT_MODEL, default WATCH_MODEL = Haiku 5.5; Alex 2026-12-09: fast and cheap). */
   fitModel: string;
-  /** Companies per fit-check AI call (FIT_BATCH, default 50) and calls at once (FIT_PARALLEL, default 8). */
+  /** Companies per fit-check AI call (FIT_BATCH, default 50) and calls at once (FIT_PARALLEL, default 16). */
   fitBatch: number;
   fitParallel: number;
   /** Fetch each company's homepage text from DiscoLike for the fit check (FIT_HOMEPAGE_TEXT, default on; off = 0/false),
@@ -817,7 +817,7 @@ export function loadConfig(env = process.env): Config {
     watchModel: (env.WATCH_MODEL ?? '').trim() || 'claude-haiku-5-5',
     fitModel: (env.FIT_MODEL ?? '').trim() || (env.WATCH_MODEL ?? '').trim() || 'claude-haiku-5-5',
     fitBatch: Math.min(100, Math.max(5, num('FIT_BATCH', 50, env))),
-    fitParallel: Math.min(20, Math.max(1, num('FIT_PARALLEL', 8, env))),
+    fitParallel: Math.min(32, Math.max(1, num('FIT_PARALLEL', 16, env))),
     fitHomepageText: !/^(0|false|off|no)$/i.test((env.FIT_HOMEPAGE_TEXT ?? '').trim()),
     fitTextParallel: Math.min(40, Math.max(1, num('FIT_TEXT_PARALLEL', 20, env))),
     fitTextBudgetS: Math.min(3600, Math.max(0, num('FIT_TEXT_BUDGET_S', 180, env))),
