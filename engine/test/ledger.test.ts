@@ -6,7 +6,7 @@ import http from 'node:http';
 import { createPool, migrate, type Db } from '../src/db/pool.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { parseBankSummary, parsePnl, writeLedgerReport, parseAsk, isAsk, verdict, vendorHits, nextPayout, opex, pickAsks, xeroDate, type LedgerData } from '../src/agents/ledger.js';
-import { xeroAuthorizeUrl, xeroFinishLogin, createXeroClient, xeroRetryable } from '../src/providers/xero.js';
+import { xeroAuthorizeUrl, xeroFinishLogin, createXeroClient, xeroRetryable, xeroBlockedUntil, XERO_LIMIT_STATE } from '../src/providers/xero.js';
 import { ledgerTick } from '../src/scheduler.js';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -122,7 +122,7 @@ test('timer: Saturday after the report hour only; off by default', async () => {
 
 // ---- Xero login + refresh against a fake Xero ----
 let db: Db, server: http.Server, base = '';
-const seen: { refresh: string[]; tenantHeader: string[] } = { refresh: [], tenantHeader: [] };
+const seen: { refresh: string[]; tenantHeader: string[]; limited: number } = { refresh: [], tenantHeader: [], limited: 0 };
 before(async () => {
   let n = 0;
   server = http.createServer((req, res) => {
@@ -136,6 +136,7 @@ before(async () => {
         return res.end(JSON.stringify({ access_token: `access${n}`, refresh_token: `refresh${n}`, expires_in: b.get('grant_type') === 'authorization_code' ? 1 : 1800 }));
       }
       if (req.url === '/connections') return res.end(JSON.stringify([{ tenantId: 't-other', tenantName: 'Demo Company (US)', tenantType: 'ORGANISATION' }, { tenantId: 't-dulcy', tenantName: 'Dulcy Media', tenantType: 'ORGANISATION' }]));
+      if (req.url?.startsWith('/api.xro/2.0/Accounts')) { seen.limited++; res.statusCode = 429; res.setHeader('retry-after', '3600'); res.setHeader('x-rate-limit-problem', 'day'); return res.end('{}'); }
       if (req.url?.startsWith('/api.xro/2.0/Reports/BankSummary')) { seen.tenantHeader.push(String(req.headers['xero-tenant-id'])); return res.end(JSON.stringify(MONTH)); }
       res.statusCode = 404; res.end('{}');
     });
@@ -166,6 +167,33 @@ test('one-time login picks Dulcy Media, then the token refreshes and the new ref
   // A second call within the token's life does not refresh again.
   await x.get('Reports/BankSummary');
   assert.deepEqual(seen.refresh, ['refresh1']);
+});
+
+test('a Xero day-limit 429 stops every Xero call until it resets, without calling Xero again', { skip }, async () => {
+  // Riley 2026-12-04: HQ, the money watch and Ledger kept calling Xero after a 429.
+  const cfg: Config = { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url! } as NodeJS.ProcessEnv), xeroClientId: 'id', xeroClientSecret: 'secret', xeroIdentityUrl: base, xeroApiUrl: base };
+  await db.query(`DELETE FROM hq_watch_state WHERE name=$1`, [XERO_LIMIT_STATE]);
+  await db.query(`INSERT INTO oauth_tokens (provider, refresh_token, access_token, expires_at, tenant_id, tenant_name) VALUES ('xero','r','a', now() + interval '1 hour','t-dulcy','Dulcy Media')
+                  ON CONFLICT (provider) DO UPDATE SET refresh_token='r', access_token='a', expires_at=now() + interval '1 hour', tenant_id='t-dulcy'`);
+  const x = createXeroClient(db, cfg);
+  seen.limited = 0;
+  await assert.rejects(x.get('Accounts'), /HTTP 429 \(day limit\)/);
+  assert.equal(seen.limited, 1);
+  const b = await xeroBlockedUntil(db);
+  assert.ok(b && b.until - Date.now() > 3_500_000 && b.until - Date.now() <= 3_600_000, 'blocked for Retry-After');
+  const before = seen.tenantHeader.length;
+  const other = createXeroClient(db, cfg);
+  const e: any = await other.get('Reports/BankSummary').then(() => null, (err) => err);
+  assert.match(String(e?.message), /not called, Xero day limit hit on Accounts/);
+  assert.ok(e.retryAfterMs > 3_500_000, 'the job waits the limit out');
+  assert.equal(seen.tenantHeader.length, before, 'Xero was not called');
+  await assert.rejects(other.get('Accounts'), /not called/);
+  assert.equal(seen.limited, 1, 'still one call to Xero');
+  await db.query(`UPDATE hq_watch_state SET cursor=$2 WHERE name=$1`, [XERO_LIMIT_STATE, String(Date.now() - 1000)]);
+  assert.equal(await xeroBlockedUntil(db), null);
+  await other.get('Reports/BankSummary');
+  assert.equal(seen.tenantHeader.length, before + 1);
+  await db.query(`DELETE FROM hq_watch_state WHERE name=$1`, [XERO_LIMIT_STATE]);
 });
 
 test('Xero 429 carries Retry-After so the worker waits instead of spending an attempt', () => {

@@ -78,7 +78,7 @@ export async function engineProblems(db: Db, since: Date): Promise<Found[]> {
 
 
 /** Field names that hold secrets. Covers names like "EmailBison API" (no "key" in it; leaked into rec8rkIi3MU6mireP 2026-11-28). */
-const SECRET_PATH = /key|token|secret|passw|auth|cookie|signature|bearer|credential|(^|[^a-z])api([^a-z]|$)/i;
+const SECRET_PATH = /key|token|secret|passw|login|auth|cookie|signature|bearer|credential|(^|[^a-z])api([^a-z]|$)/i;
 /** Values shaped like a key whatever the field is called: EmailBison "<n>|<long>", sk-/xox?-/ghp_/github_pat_/pat tokens, JWTs, 40+ char random strings. */
 export function looksLikeSecret(t: string): boolean {
   const v = t.trim();

@@ -90,16 +90,59 @@ export function xeroRetryable(path: string, res: Pick<Response, 'status' | 'head
   return new RetryableError(`Xero ${path}: HTTP 429${problem ? ` (${problem} limit)` : ''}`, Math.min(2 * 3_600_000, retryAfterMs(res.headers.get('retry-after'), 60_000)));
 }
 
+/**
+ * One Xero limit for the whole engine (Riley 2026-12-04: ledger.prep failed on "Xero Accounts: HTTP 429 (day limit)").
+ * Xero allows 5,000 calls a day per organisation; HQ Finances, Sales insights, the money watch, PPC billing and Ledger
+ * all share it, and none of them stopped after a 429. Now the first 429 is written to hq_watch_state ("xero-limit":
+ * cursor = blocked-until ms, last_error = which limit), and every Xero call in every process waits that out without
+ * calling Xero. Each response's X-DayLimit-Remaining is kept on the same row (at most once a minute). Fails open.
+ */
+export const XERO_LIMIT_STATE = 'xero-limit';
+export async function xeroBlockedUntil(db: Db): Promise<{ until: number; problem: string } | null> {
+  try {
+    const r = (await db.query(`SELECT cursor, last_error FROM hq_watch_state WHERE name=$1`, [XERO_LIMIT_STATE])).rows[0];
+    const until = Number(String(r?.cursor ?? '').split('|')[0]);
+    return Number.isFinite(until) && until > Date.now() ? { until, problem: String(r?.last_error ?? '') } : null;
+  } catch { return null; }
+}
+async function saveXeroLimit(db: Db, until: number, note: string, dayLeft: string): Promise<void> {
+  try {
+    await db.query(
+      `INSERT INTO hq_watch_state (name, cursor, last_check_at, last_error, updated_at) VALUES ($1,$2,now(),$3,now())
+       ON CONFLICT (name) DO UPDATE SET cursor=$2, last_check_at=now(), last_error=$3, updated_at=now()`,
+      [XERO_LIMIT_STATE, `${until}|day-left:${dayLeft}`, note.slice(0, 300)]);
+  } catch { /* the limit note is a help, never a reason to fail */ }
+}
+let lastRemainingSave = 0;
+/** After every Xero answer: a 429 blocks all Xero calls until Retry-After; otherwise note the calls left today. */
+async function noteXeroLimit(db: Db, path: string, res: Pick<Response, 'status' | 'headers'>): Promise<void> {
+  const dayLeft = res.headers.get('x-daylimit-remaining') ?? '';
+  if (res.status === 429) {
+    const problem = res.headers.get('x-rate-limit-problem') ?? '';
+    const waitMs = retryAfterMs(res.headers.get('retry-after'), 60_000);
+    await saveXeroLimit(db, Date.now() + waitMs, `Xero ${problem || 'rate'} limit hit on ${path}; calls wait until ${new Date(Date.now() + waitMs).toISOString()}`, dayLeft);
+    return;
+  }
+  if (dayLeft && Date.now() - lastRemainingSave > 60_000 && !(await xeroBlockedUntil(db))) { lastRemainingSave = Date.now(); await saveXeroLimit(db, 0, '', dayLeft); }
+}
+/** Before a Xero call: inside a known limit window, wait (RetryableError with the time left) instead of calling. */
+async function respectXeroLimit(db: Db, path: string): Promise<void> {
+  const b = await xeroBlockedUntil(db);
+  if (b) throw new RetryableError(`Xero ${path}: not called, ${b.problem || 'Xero limit in force'}`, Math.min(2 * 3_600_000, b.until - Date.now() + 1_000));
+}
+
 export function createXeroClient(db: Db, cfg: XeroCfg, f: typeof fetch = fetch) {
   const base = cfg.xeroApiUrl.replace(/\/+$/, '');
   /** GET an Accounting API path (e.g. "Reports/BankSummary"), read only. */
   async function get(path: string, params: Record<string, string | number> = {}): Promise<any> {
+    await respectXeroLimit(db, path);
     const s = await session(db, cfg, f);
     const q = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
     let res: Response;
     try {
       res = await f(`${base}/api.xro/2.0/${path}${q.size ? `?${q}` : ''}`, { headers: { authorization: `Bearer ${s.token}`, 'xero-tenant-id': s.tenant, accept: 'application/json' }, signal: AbortSignal.timeout(60_000) });
     } catch { throw new RetryableError(`Xero ${path}: network error or timeout`); }
+    await noteXeroLimit(db, path, res);
     if (res.status === 429 || res.status >= 500) throw xeroRetryable(path, res);
     if (res.status === 401 || res.status === 403) throw new PermanentError(`Xero ${path}: not allowed (HTTP ${res.status}; the app may need this permission, or run xero-connect again)`);
     if (!res.ok) throw new PermanentError(`Xero ${path}: HTTP ${res.status}`);
@@ -107,11 +150,13 @@ export function createXeroClient(db: Db, cfg: XeroCfg, f: typeof fetch = fetch) 
   }
   /** Create entries (PUT). The Idempotency-Key makes a retry safe: Xero never creates the same entry twice. */
   async function put(path: string, body: unknown, idempotencyKey: string): Promise<any> {
+    await respectXeroLimit(db, path);
     const s = await session(db, cfg, f);
     let res: Response;
     try {
       res = await f(`${base}/api.xro/2.0/${path}`, { method: 'PUT', headers: { authorization: `Bearer ${s.token}`, 'xero-tenant-id': s.tenant, accept: 'application/json', 'content-type': 'application/json', 'idempotency-key': idempotencyKey.slice(0, 128) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
     } catch { throw new RetryableError(`Xero ${path}: network error or timeout`); }
+    await noteXeroLimit(db, path, res);
     const j: any = await res.json().catch(() => ({}));
     if (res.status === 429 || res.status >= 500) throw xeroRetryable(path, res);
     if (res.status === 401 || res.status === 403) throw new PermanentError(`Xero ${path}: not allowed (HTTP ${res.status}; run xero-connect again so Ledger gets the write permissions)`);
@@ -123,11 +168,13 @@ export function createXeroClient(db: Db, cfg: XeroCfg, f: typeof fetch = fetch) 
   }
   /** Update entries (POST), e.g. approve a draft invoice. Same idempotency and errors as put. */
   async function post(path: string, body: unknown, idempotencyKey: string): Promise<any> {
+    await respectXeroLimit(db, path);
     const s = await session(db, cfg, f);
     let res: Response;
     try {
       res = await f(`${base}/api.xro/2.0/${path}`, { method: 'POST', headers: { authorization: `Bearer ${s.token}`, 'xero-tenant-id': s.tenant, accept: 'application/json', 'content-type': 'application/json', 'idempotency-key': idempotencyKey.slice(0, 128) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
     } catch { throw new RetryableError(`Xero ${path}: network error or timeout`); }
+    await noteXeroLimit(db, path, res);
     const j: any = await res.json().catch(() => ({}));
     if (res.status === 429 || res.status >= 500) throw xeroRetryable(path, res);
     if (res.status === 401 || res.status === 403) throw new PermanentError(`Xero ${path}: not allowed (HTTP ${res.status}; run xero-connect again so Ledger gets the invoice permission)`);
