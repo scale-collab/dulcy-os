@@ -3,7 +3,7 @@
 //   • Riley's health: the n8n error check has not run for 30 minutes while it should → Riley says so in chat, once
 //     (agents/rileyAlerts.ts rileyHealthCheck).
 //   • Every 10 minutes, Close (CLOSE_API_KEY): a NEW incoming email, SMS or call on a deal in Dulcy's pipeline (open
-//     opportunities updated in the last 3 days, the 15 newest) → Cole tells Alex in chat: who, what they said, the
+//     opportunities updated in the last 3 days, the 15 newest), plus every incoming SMS or call on ANY lead (2026-12-09) → Cole tells Alex in chat: who, what they said, the
 //     deal, and a suggested reply draft. Nothing is ever sent: Alex replies from Close himself.
 //   • Agents watch everything (2026-11-30, hq/watches.ts is the list): every 2 minutes Cole reads Alex's Gmail for sales
 //     mail (hq/gmailWatch.ts); Atlas reads the Slack client channels on every Slack event and on a poll
@@ -100,6 +100,12 @@ export async function closeInboundWatch(db: Db, cfg: Config, deps: InboundDeps =
     seenLead.add(o.leadId);
     const acts = await close.activities(o.leadId, INBOUND_LIMITS.activities).catch(() => [] as CloseActivity[]);
     for (const a of acts) if (isInbound(a) && !(gmailOn && a.type === 'Email') && now.getTime() - Date.parse(a.at) < INBOUND_LIMITS.maxAgeMs && a.id) touches.push({ o, a });
+  }
+  // Every lead, not only open deals (Alex 2026-12-09: a text didn't pop up in Cole): incoming texts and calls anywhere in Close.
+  if (close.recentInbound) {
+    const have = new Set(touches.map((t) => t.a.id));
+    const extra = await close.recentInbound(new Date(now.getTime() - INBOUND_LIMITS.maxAgeMs).toISOString()).catch(() => []);
+    for (const x of extra) if (!have.has(x.a.id) && isInbound(x.a)) touches.push({ o: { leadId: x.leadId, leadName: x.leadName, contactName: '', status: '', value: 0, valuePeriod: '' } as unknown as CloseOpportunity, a: x.a });
   }
   const fresh = new Set(await firstSeen(db, 'close-inbound', 'closein', touches.map((t) => t.a.id), now));
   const list = touches.filter((t) => fresh.has(t.a.id)).sort((x, y) => x.a.at.localeCompare(y.a.at)).slice(0, INBOUND_LIMITS.messagesPerRun);

@@ -939,6 +939,8 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ## Every connected system is usable by every agent in chat (Alex, 2026-12-09)
 - If a system is hooked up to Dulcy, every agent can use it in chat, the way an employee with the login would. Fathom added to chat (`fathom_meetings`: call links, summaries, transcripts); search it before saying a call has no recording.
 - Why: Cole couldn't find a call link because Fathom was only wired into his automatic reviews, not his chat. "If he was given access to Fathom, why can't he use Fathom?"
+- How (same day, Alex: "why can't I just connect the tool and have it be able to use the tool?"): one registry of connected systems (`engine/src/hq/connected.ts`). Every agent reads anything in any of them (`api_read`); changes go on the one Run Change card (`api` step). Adding a system = one entry, never a one-off tool per job. Money (Xero, Mercury) is read in Alex's chats only and never written from a card; Cheap Inboxes orders never; Alex's Google in his own chats only.
+- Close texts and calls from ANY lead pop up in Cole, not only leads with an open deal.
 ## 2026-12-09: Video page with the autopilot: your approvals on top, manual buttons folded (Alex)
 - **Rule:** when Sienna's autopilot is on and a video is past recording, the Next step box shows only what Alex approves now (the full video, the thumbnail) or what Sienna is doing. All manual buttons (YouTube details, upload, clips, posts, all steps) sit in a closed "Do it by hand (optional)" section.
 - **Why:** Alex: "the first three buttons I see is upload to YouTube... Then all the way when I scroll down is finally when I see full video approve. Like, should I not be at the top?... a drop down that's like manual".

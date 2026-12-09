@@ -622,3 +622,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 
 - 2026-12-09: Approving a Main (Alex Woung) idea auto-starts the script; Raw videos get a script only when Alex presses Generate script. Why: Alex: "script for main video for raw videos i dont need a script unless i want to generate one myself".
 - 2026-12-09: Video page under the autopilot shows only the approvals at the top; manual buttons fold into "Do it by hand". Why: Alex found Upload to YouTube and the YouTube buttons above the Approve he needed.
+- 2026-12-09: Connected systems registry: every agent reads every connected system in chat (api_read) and writes through the one Run Change card; Close texts from any lead pop up in Cole. Reason: Alex, "why can't I just connect the tool and have it be able to use the tool?"

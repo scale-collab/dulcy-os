@@ -21,6 +21,8 @@ import { splitQuoted } from './thread.js';
  * space "Dulcy Outbound" like a client Slack channel). Adding the Chat scopes needs one reconnect in HQ.
  */
 export const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send', 'https://www.googleapis.com/auth/chat.messages', 'https://www.googleapis.com/auth/chat.spaces.readonly'];
+/** Asked for, not required (Alex 2026-12-09: agents read every connected system): Calendar and Drive, read only. */
+export const GOOGLE_READ_SCOPES = ['https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/drive.readonly'];
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const AAD = 'gmail';
@@ -46,7 +48,7 @@ export function gmailConnectStart(cfg: GCfg, userId: number): { location: string
   if (!client) throw Object.assign(new Error(NOT_SET), { status: 404 });
   const state = randomBytes(18).toString('base64url');
   const q = new URLSearchParams({
-    client_id: client.id, redirect_uri: gmailRedirectUri(cfg), response_type: 'code', scope: ['openid', 'email', ...GMAIL_SCOPES].join(' '),
+    client_id: client.id, redirect_uri: gmailRedirectUri(cfg), response_type: 'code', scope: ['openid', 'email', ...GMAIL_SCOPES, ...GOOGLE_READ_SCOPES].join(' '),
     state, access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true',
   });
   return { location: `${cfg.hqGoogleAuthUrl}?${q}`, setCookie: cookie(OAUTH_COOKIE, signValue(cfg.hqSessionSecret!, `${state}:${Date.now()}:gmail:${userId}`), 600, 'Lax') };
@@ -88,7 +90,7 @@ export async function gmailConnectFinish(db: Db, cfg: GCfg, query: URLSearchPara
   if (!email) return { ok: false, message: 'Google did not say which mailbox this is.' };
   await db.query(`INSERT INTO hq_gmail (id, email, sealed_token, scopes, connected_by) VALUES (1,$1,$2,$3,$4)
     ON CONFLICT (id) DO UPDATE SET email=EXCLUDED.email, sealed_token=EXCLUDED.sealed_token, scopes=EXCLUDED.scopes, connected_by=EXCLUDED.connected_by, connected_at=now()`,
-  [email, sealSecret(cfg.engineSecret, AAD, String(tok.refresh_token)), granted.filter((s) => GMAIL_SCOPES.includes(s)).join(' '), by.slice(0, 80)]);
+  [email, sealSecret(cfg.engineSecret, AAD, String(tok.refresh_token)), granted.filter((s) => GMAIL_SCOPES.includes(s) || GOOGLE_READ_SCOPES.includes(s)).join(' '), by.slice(0, 80)]);
   tokenCache = null;
   return { ok: true, message: `Gmail connected: ${email}` };
 }
