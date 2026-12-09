@@ -93,7 +93,7 @@ import { startEditor, onEditDone, onFrameSyncRequest, onTranscriptSave } from '.
 import { CF as CONTENT_F, CONTENT as CONTENT_TABLE } from '../agents/sienna.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
-import { autopilotView } from './contentAutopilot.js';
+import { autopilotView, fixNames } from './contentAutopilot.js';
 import { allDeals, dealDetail, nyDay, salesView, _resetSalesCache as _resetSalesCacheR9 } from './sales.js';
 // Batch 4a: Sales insights (periods, capacity, Close hottest deals) and the contract draft.
 import { DULCY_WS, insightsView, saveCapacitySettings, salesDeps, type SalesDeps } from './salesInsights.js';
@@ -332,7 +332,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
   if (at) onEditDone((vid, key, body) => runContentAction({ at, db, cfg, fetchImpl: deps.fetchImpl, by: 'Sienna (after the edit)',
     engine: contentEngineOn(cfg) ? { start: (kind: ContentJob, v: string, input?: Record<string, unknown>) => startContentJob(db, kind, v, input ?? {}, 'Sienna (after the edit)'), active: (v: string) => contentJobActive(db, v) } : undefined }, vid, key, body));
   // Sienna saves her edit's cut transcript and chapters (2026-12-09): the YouTube details are written from them.
-  if (at) onTranscriptSave(async (vid, transcript, chapters) => { await at.update(CONTENT_TABLE, vid, { [CONTENT_F.transcript]: transcript, [AF.youtubeChapters]: chapters }); _resetContentCache(); });
+  // Names spelled right before they are saved (Alex 2026-12-09: never "Dulcie" in a transcript).
+  if (at) onTranscriptSave(async (vid, transcript, chapters) => { await at.update(CONTENT_TABLE, vid, { [CONTENT_F.transcript]: fixNames(transcript), [AF.youtubeChapters]: fixNames(chapters) }); _resetContentCache(); });
   // Sienna's "Sync Frame.io" from her task link (step 4): the engine job, never n8n.
   onFrameSyncRequest(async (vid) => (contentEngineOn(cfg) ? startContentJob(db, 'content.frame_sync', vid, {}, 'Sienna (task link)') : 'engine_off'));
   const home = (req: http.IncomingMessage) => (hostOf(req) === cfg.hqHost ? '/' : '/hq/');

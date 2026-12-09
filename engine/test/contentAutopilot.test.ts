@@ -322,3 +322,11 @@ test('autopilotNext: plain words for each point of the flow', () => {
   assert.match(autopilotNext({ ...ok, clipsStarted: true, shortState: 'Clips Ready', postsStarted: true, postsReady: true, scheduled: true }), /Reddit/);
   assert.match(autopilotNext({ ...ok, clipsStarted: true, shortState: 'Clips Ready', postsStarted: true, postsReady: true, scheduled: true, redditDone: true }), /Done/);
 });
+
+test('fixNames spells Dulcy and Agency Ignition right (Alex 2026-12-09)', async () => {
+  const { fixNames } = await import('../src/hq/contentAutopilot.js');
+  assert.equal(fixNames('I founded Dulcie at 16. Dulce is mine.'), 'I founded Dulcy at 16. Dulcy is mine.');
+  assert.equal(fixNames("check out agency ignition, Agency Ignitions free course"), "check out Agency Ignition, Agency Ignition's free course");
+  assert.equal(fixNames("Dulcie's clients"), "Dulcy's clients");
+  assert.equal(fixNames('Dulcy and Agency Ignition'), 'Dulcy and Agency Ignition');
+});

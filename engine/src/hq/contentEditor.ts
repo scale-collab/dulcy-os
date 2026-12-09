@@ -27,20 +27,40 @@ export const EDITOR_DETAIL = [
   'HQ shows Alex a progress bar and an expected finish time from your task link: post your steps as you go (for example 1 Project ready, 2 Auto edit, 3 Review and fixes, 4 Export, 5 Upload to Final and sync) and send "eta_minutes" (minutes left) with every step, so the finish time stays true.',
   'Transcript and chapters (Alex 2026-12-09: the YouTube details must come from what he actually said, with chapters): after the export, read the cut transcript in AI Producer (get_transcript, detail segments, every page; use timeline_in_ms, the cut timeline, and skip segments cut out). POST to your task link {"action":"save_transcript","transcript":"…","chapters":"…"}: transcript = the spoken words in plain paragraphs, each starting with its cut time as [mm:ss], exact words, Dulcy spelled Dulcy; chapters = one "mm:ss Label" per line, first 00:00, at least 3, at least 10 seconds apart, short labels at real topic shifts. Do it BEFORE marking the task done: done starts the YouTube details, which are written from this transcript.',
   'Mark the task done only once the finished video is in Frame.io and the transcript is saved: HQ then starts the thumbnail and the YouTube title and description by itself.',
+  'Names (Alex 2026-12-09: "there should be no reason ever in any captions or transcript that Dulcy is spelt wrong"): Dulcy, Agency Ignition and Alex Woung are always spelled exactly so in captions, the transcript, chapters and titles. Fix "Dulcie", "Dulce", "Dulsy" and the like before export.',
   'One AI Producer project per video, never a loop. Never post, publish or upload to YouTube.',
 ].join('\n');
+
+/**
+ * Alex 2026-12-09: "over time Sienna ... evolves into learning how I like my editing style". Every "Request changes"
+ * note on a full video (hq_content_log video_changes) goes into the next edit's brief, newest first, next to the
+ * style pack's "Alex's notes" (the lasting lessons). Never throws.
+ */
+export async function editLessons(db: Db, limit = 15): Promise<string> {
+  try {
+    const q = await db.query(`SELECT title, changes, created_at FROM hq_content_log WHERE action = 'video_changes' ORDER BY id DESC LIMIT $1`, [limit]);
+    const lines = (q.rows ?? []).map((x: any) => {
+      const ch = Array.isArray(x.changes) ? x.changes : JSON.parse(String(x.changes ?? '[]'));
+      const note = String(ch[ch.length - 1]?.to ?? '').replace(/^Changes:\s*/, '').trim();
+      return note ? `- ${new Date(x.created_at).toISOString().slice(0, 10)} "${String(x.title ?? '').slice(0, 80)}": ${note}` : '';
+    }).filter(Boolean);
+    return lines.length ? `Alex's latest edit feedback (newest first). It shows how he likes his videos edited: apply it to this edit too, and add any lasting lesson to the style pack's "Alex's notes":\n${lines.join('\n')}` : '';
+  } catch { return ''; }
+}
 
 /** Put the full edit on Sienna's list and start her editor. A task already being worked keeps its status. */
 export async function startEditor(db: Db, cfg: FireCfg, v: { id: string; title: string }, by: string): Promise<number | null> {
   const key = editorKey(v.id);
+  const lessons = await editLessons(db);
+  const detail = lessons ? `${EDITOR_DETAIL}\n${lessons}` : EDITOR_DETAIL;
   const old = (await db.query(`SELECT status FROM hq_agent_tasks WHERE source_key=$1`, [key])).rows[0];
   const r = await upsertAgentTask(db, {
-    agent: 'Sienna', key, title: `Finish the full-video edit: ${v.title}`.slice(0, 200), details: EDITOR_DETAIL, priority: 'high', link: `content/items/${v.id}`,
+    agent: 'Sienna', key, title: `Finish the full-video edit: ${v.title}`.slice(0, 200), details: detail, priority: 'high', link: `content/items/${v.id}`,
     ...(!old || old.status === 'done' ? { status: 'open' as const, note: `Asked in HQ by ${by}: Edit full video` } : {}),
   });
   if ('error' in r) return null;
   fireAgentSoon(db, cfg, 'Sienna', `${by} pressed Edit full video: Finish the full-video edit: ${v.title} (HQ task #${r.id})`,
-    `${EDITOR_DETAIL}\nHQ link: content/items/${v.id}\nDo this now and say in your report what you did and what is left (HQ task #${r.id}).`, `editor:${v.id}`);
+    `${detail}\nHQ link: content/items/${v.id}\nDo this now and say in your report what you did and what is left (HQ task #${r.id}).`, `editor:${v.id}`);
   return r.id;
 }
 
