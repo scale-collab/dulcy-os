@@ -113,9 +113,9 @@ export async function frameioKeepAlive(db: Db, cfg: FrameCfg): Promise<boolean> 
 }
 
 // ---------- the API ----------
-export interface FrameItem { id: string; name: string; type: string; status: string; mediaType: string; viewUrl: string; downloadUrl: string; updatedAt: string }
+export interface FrameItem { id: string; name: string; type: string; status: string; mediaType: string; viewUrl: string; downloadUrl: string; updatedAt: string; createdAt?: string }
 const itemOf = (x: any): FrameItem => ({
-  id: String(x?.id ?? ''), name: String(x?.name ?? ''), type: String(x?.type ?? ''), status: String(x?.status ?? ''), updatedAt: String(x?.updated_at ?? x?.created_at ?? ''),
+  id: String(x?.id ?? ''), name: String(x?.name ?? ''), type: String(x?.type ?? ''), status: String(x?.status ?? ''), updatedAt: String(x?.updated_at ?? x?.created_at ?? ''), createdAt: String(x?.created_at ?? ''),
   mediaType: String(x?.media_type ?? x?.media_type_name ?? ''), viewUrl: String(x?.view_url ?? ''),
   downloadUrl: String(x?.media_links?.original?.download_url ?? x?.download_url ?? ''),
 });
@@ -170,6 +170,11 @@ export function createFrameio(db: Db, cfg: FrameCfg) {
         path = next ? (next.startsWith('http') ? next : next.startsWith('/v4') ? next.slice(3) : next) : null;
       }
       return out;
+    },
+    /** The files of a version stack (2026-12-09: a stacked v2 in Final was invisible to the sync). */
+    async versions(stackId: string): Promise<FrameItem[]> {
+      const a = await this.account();
+      return arr(await call(cfg, await tok(), 'GET', `/accounts/${a}/version_stacks/${stackId}/children?page_size=100`)).map(itemOf);
     },
     async createFolder(parentId: string, name: string): Promise<FrameItem> {
       const a = await this.account();
