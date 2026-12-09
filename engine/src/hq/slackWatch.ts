@@ -23,6 +23,7 @@ import { redactText } from './chatEngine.js';
 import { readKnowledge } from '../agents/knowledge.js';
 import { createSlackClient, type SlackMessage, type SlackUser } from '../providers/slack.js';
 import { alexVoice } from '../agents/alexVoice.js';
+import { defaultChangeBrain, defaultChangeWriter, slackChangeRequest, type ChangeBrain, type ChangeWriter } from './slackChanges.js';
 
 export const SLACK_WATCH = { perRun: 10, eventsPerRun: 300, historyLimit: 50, judgePerDay: 200, channelsCacheMs: 10 * 60_000, contextMs: 6 * 3_600_000 } as const;
 export const EVENTS_STATE = 'atlas-slack-events';
@@ -187,7 +188,11 @@ export function slackWatchMessage(x: { c: ClientChannel; who: string; text: stri
   ].filter(Boolean).join('\n\n');
 }
 
-export interface SlackWatchDeps { reader?: SlackReader | null; brain?: SlackBrain | null; facts?: ClientFacts | null; at?: Pick<HqAirtable, 'list'> }
+export interface SlackWatchDeps {
+  reader?: SlackReader | null; brain?: SlackBrain | null; facts?: ClientFacts | null; at?: Pick<HqAirtable, 'list'> & Partial<Pick<HqAirtable, 'create' | 'update'>>;
+  /** A change request in Slack → Changes Requested (slackChanges.ts). Defaults from `at` and the light model. */
+  changes?: { writer: ChangeWriter; brain: ChangeBrain } | null;
+}
 export interface SlackWatchResult { channels: number; candidates: number; messages: number; quiet: number; skipped: number; reasons: string[] }
 interface Candidate { channel: string; ts: string; threadTs?: string; evId?: number }
 
@@ -238,6 +243,11 @@ export async function slackClientWatch(db: Db, cfg: Config, deps: SlackWatchDeps
   if (!todo.length) return out;
   const brain = deps.brain !== undefined ? deps.brain : defaultSlackBrain(cfg);
   const facts = deps.facts !== undefined ? deps.facts : defaultClientFacts(cfg, db, deps.at);
+  const changes = deps.changes !== undefined ? deps.changes : (() => {
+    if (!cfg.atlasSlackChangesOn || !deps.at?.create || !deps.at?.update) return null;
+    const b = defaultChangeBrain(cfg);
+    return b ? { writer: defaultChangeWriter(deps.at as Pick<HqAirtable, 'list' | 'create' | 'update'>), brain: b } : null;
+  })();
   const dulcyIds = new Set([...cfg.slackApprovers, ...cfg.slackDulcyUsers]);
   const ourTeam = await reader.team().catch(() => '');
   const isDulcy = async (m: SlackMessage): Promise<boolean> => {
@@ -271,6 +281,19 @@ export async function slackClientWatch(db: Db, cfg: Config, deps: SlackWatchDeps
     let lastDulcyAt = 0;
     for (const x of context) if (x.ts !== m.ts && (await isDulcy(x))) lastDulcyAt = Math.max(lastDulcyAt, tsMs(x.ts));
     const who = (m.user ? (await reader.user(m.user).catch(() => null))?.name : '') || `Someone at ${c.client}`;
+    // A change request for a campaign waiting on them (Alex 2026-12-09): recorded like the portal's Request changes, so
+    // the 48-hour clock cannot approve the old copy. Runs even while Dulcy is mid-conversation with them.
+    if (changes) {
+      try {
+        const ctxLines = context.filter((x) => x.ts !== m.ts).slice(-12).map((x) => `- ${dulcyIds.has(x.user) ? 'Dulcy' : x.user || 'someone'}: ${redactText(x.text.replace(/\s+/g, ' '), 400)}`).join('\n');
+        const cr = await slackChangeRequest(changes.writer, changes.brain, { wsRec: c.wsRec, client: c.client, who, text: redactText(m.text, 3000), context: ctxLines, when: new Date(tsMs(m.ts) || now.getTime()) });
+        if (cr) {
+          const posted = await agentMessageSafe(db, 'Atlas', cr.message, { kind: 'needs_you', push: 'client', link: `clients/${c.wsRec}`, title: pushText(`${c.client}: ${cr.recorded ? `changes requested on ${cr.recorded}` : 'asked for changes in Slack'}`, 80), dedupeKey: `slack-changes:${cand.channel}:${m.ts}` }, now);
+          if (posted.length) out.messages++;
+          out.reasons.push(`${c.client}: change request${cr.recorded ? ` recorded on "${cr.recorded}"` : ' (campaign not clear)'}`);
+        }
+      } catch (e) { out.reasons.push(`${c.client}: change request check failed (${String((e as Error).message ?? e).slice(0, 80)})`); }
+    }
     if (!brain) {
       // No model: the rules alone (a question mark = a question); never a guessed reply.
       const category: SlackCategory = /\?/.test(m.text) ? 'question' : 'fyi';
