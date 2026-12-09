@@ -282,7 +282,7 @@ export async function autopilotClipsAndPosts(d: PostsDeps, id: string): Promise<
   const raw = await d.at.get(CONTENT, id, READ);
   if (!raw) return 'not found';
   const r = recOf(raw);
-  if (!(await videoApproved(d.db, id)) || !/approved|complete/i.test(r.thumbStatus)) return 'waiting for both approvals';
+  if (!(await videoApproved(d.db, id, r.finalId)) || !/approved|complete/i.test(r.thumbStatus)) return 'waiting for both approvals';
   const today = nyToday(d.now);
   // 1. The clips.
   if (!r.distributionIds.length && !await ranOnce(d.db, id, 'auto_posts')) {
@@ -488,7 +488,7 @@ export async function autopilotView(at: Pick<HqAirtable, 'get' | 'list'>, db: Db
     waitingQa = (await at.list(CLIPS, `OR(${r.clipIds.slice(0, 100).map((x) => `RECORD_ID()='${x}'`).join(',')})`, CLIP_READ, 100).catch(() => [] as AirtableRecord[]))
       .map(clipOf).filter((c) => c.parents.includes(id) && !/^(Approved|Rejected)$/.test(c.status) && !/^Sienna QA:/i.test(c.notes)).length;
   }
-  const vOk = await videoApproved(db, id), tOk = /approved|complete/i.test(r.thumbStatus);
+  const vOk = await videoApproved(db, id, r.finalId), tOk = /approved|complete/i.test(r.thumbStatus);
   const next = autopilotNext({
     on, finalAsset: !!r.finalAsset, recordingFound: recordingSynced(r.message), editing: longFormSubmitted(r.message), videoApproved: vOk,
     thumbApproved: tOk, clipsStarted: has('auto_shortClips'), clipsByHand: shortJob(r).submitted && !has('auto_shortClips'), shortState: r.shortState,
