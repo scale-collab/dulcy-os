@@ -185,7 +185,7 @@ test('sends once: claim in the ledger, status Waiting for Approval, Slack, email
   const { submitted, now } = await onAndSubmit();
   seed(campaign(submitted));
   const pat = await login('pat@brightdental.com', { campaignReview: { email: true, slack: true } });
-  await login('sam@brightdental.com'); // never chose: Slack follows the client (on), Email off
+  await login('sam@brightdental.com', { campaignReview: { email: false } }); // turned the review email off
   const sent = fresh();
   const r = await reviewNoticeTick(deps(sent, { now }));
   assert.equal(r.length, 1);
@@ -268,15 +268,16 @@ test('prefs per channel: every login turned Slack off = no Slack post; Email onl
   assert.match(String(a.slackSkipped), /turned Slack off/);
 });
 
-test('prefs per channel: no login chose Email = no email (not the old portal users), Slack still per the client setting', { skip }, async () => {
+test('prefs per channel: a login that never chose gets the review email (on by default, Alex 2026-12-09); one that turned it off does not; never the old portal users', { skip }, async () => {
   const { submitted, now } = await onAndSubmit();
   seed(campaign(submitted));
   await login('sam@brightdental.com');
+  await login('pat@brightdental.com', { campaignReview: { email: false } });
   const sent = fresh();
   const r = await reviewNoticeTick(deps(sent, { now }));
-  assert.match(r[0].result, /^sent: Slack: posted; Portal: added$/);
+  assert.match(r[0].result, /^sent: Slack: posted; Email: 1 of 1; Portal: added$/);
   assert.equal(sent.slack.length, 1);
-  assert.deepEqual(sent.mail, []);
+  assert.deepEqual(sent.mail.map((m) => m.to), ['sam@brightdental.com']);
 });
 
 test('the submission changes after Slack: no email, no portal row (the automation\'s recheck)', { skip }, async () => {

@@ -149,6 +149,7 @@ test('channels: defaults, a change, Text only when set up on the server; the ema
   const base = defaultUserPrefs({ ...DEFAULT_PREFS, summary: false });
   assert.deepEqual(base.interested, { sms: false, email: false, slack: true });
   assert.deepEqual(base.summary, { sms: false, email: false, slack: false }, 'Slack follows the client setting');
+  assert.deepEqual(base.campaignReview, { sms: false, email: true, slack: true }, 'review email on by default (Alex 2026-12-09)');
   assert.deepEqual(normalizeUserPrefs({ interested: { email: true, sms: true, slack: 'x' } }, base).interested, { sms: true, email: true, slack: true }, 'a saved Text choice is kept (2026-12-01)');
   assert.deepEqual(normalizeUserPrefs({ interested: { sms: 'yes' } }, base).interested.sms, false, 'Text defaults off');
   assert.deepEqual(parseChannelChange({ prefs: { meetings: { email: true } } }), { change: { meetings: { email: true } } });
