@@ -36,7 +36,7 @@ beforeEach(async () => {
   if (skip) return;
   await db.query(`DELETE FROM hq_auto_prepare; DELETE FROM hq_auto_launch; DELETE FROM campaign_plans; DELETE FROM hq_signed_won; DELETE FROM echo_ai_usage WHERE kind <> 'start'`);
 });
-const cfg = (o: Partial<Config> = {}): Config => ({ ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST: 'hq.test' } as NodeJS.ProcessEnv), airtableApiKey: undefined, anthropicApiKey: undefined, ...o });
+const cfg = (o: Partial<Config> = {}): Config => ({ ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', HQ_SESSION_SECRET: 's'.repeat(40), HQ_HOST: 'hq.test', EMAILGUARD_API_KEY: 'k' } as NodeJS.ProcessEnv), airtableApiKey: undefined, anthropicApiKey: undefined, ...o });
 
 // ---------- 1. client approval → sequence, by the engine ----------
 const C = (id: string) => `recCamp${id.padStart(10, '0')}`;
@@ -50,6 +50,8 @@ const camp = (o: Record<string, unknown> = {}) => ({
   [CC.review[1].subject]: '', [CC.review[1].body]: 'Following on {COMPANY}.', ...o,
 });
 
+// The engine spintax path needs an EmailGuard key (2026-12-09); without one the n8n path stays.
+process.env.EMAILGUARD_API_KEY ??= 'test-key';
 test('approved copy → sequence: the plan\'s step as one update (every variant, approval recorded, spintax asked); never without copy', () => {
   const f = camp();
   assert.deepEqual(clientApprovedWaiting(f), { ok: true, why: '' });
