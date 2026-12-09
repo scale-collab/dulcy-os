@@ -1,51 +1,47 @@
 #!/bin/zsh
-# Sienna's YouTube uploader, started by launchd every hour 9:23-21:23 (Mac time).
-# Uploads only a video Alex pressed "Upload to YouTube" on in HQ (YouTube Upload (Mac) = queued:*).
-#  1. Claude (Airtable + Frame.io, read and mark "uploading") prepares the job: title, description, download link.
-#  2. upload.mjs downloads the video and uploads it in the uploader's own Chrome window (Playwright).
-#  3. Claude (Airtable update only) saves the YouTube link and the status.
+# Sienna's YouTube uploader on Alex's Mac (2026-12-09: asks HQ once a minute, 8 AM-10 PM; no Claude).
+#  1. Ask HQ: "anything to upload?" (GET /mac/youtube/next with the key in .key). Almost always: nothing, stop.
+#  2. HQ hands over one job (title, description, video and thumbnail download links, visibility, time) and marks
+#     it "uploading", so it is never uploaded twice. upload.mjs uploads it in the uploader's own Chrome window.
+#  3. Tell HQ the result (POST /mac/youtube/result): HQ saves the YouTube link and the status.
 DIR="/Users/alexwoung/dulcy-agents/youtube-uploader"
-CLAUDE="/Users/alexwoung/.local/bin/claude"
+HQ="https://engine.dulcy.io"
 cd "$DIR" || exit 1
+H=$(date +%H)
+(( 10#$H >= 8 && 10#$H < 22 )) || exit 0
 mkdir -p logs jobs work
-STAMP=$(date +%Y-%m-%d_%H%M)
-LOG="logs/$STAMP.log"
+# One run at a time: an upload can take a while, the next minute's check just stops here.
+mkdir .lock 2>/dev/null || exit 0
+trap 'rmdir .lock 2>/dev/null' EXIT
+[[ -s .key ]] || { echo "$(date) no .key file" >> logs/check.log; exit 1; }
+KEY=$(<.key)
 notify() { osascript -e "display notification \"$1\" with title \"Sienna: YouTube\""; }
 
-# 1. Prepare (5 minutes at most).
-/usr/bin/perl -e 'alarm shift; exec @ARGV' 300 "$CLAUDE" -p \
-  --allowedTools "ToolSearch" \
-    "mcp__claude_ai_Airtable__list_records_for_table" "mcp__claude_ai_Airtable__update_records_for_table" \
-    "mcp__claude_ai_Frame_io__mandatory_init" "mcp__claude_ai_Frame_io__read_assets" \
-  < prepare.md > "logs/$STAMP-prepare.txt" 2>&1
-cat "logs/$STAMP-prepare.txt" > "$LOG"
-if grep -q "^Nothing due" "logs/$STAMP-prepare.txt"; then rm -f "logs/$STAMP-prepare.txt" "$LOG"; exit 0; fi
-
+STAMP=$(date +%Y-%m-%d_%H%M%S)
 JOB="jobs/$STAMP.json"
-/usr/bin/awk '/^JOB_START/{f=1;next}/^JOB_END/{f=0}f' "logs/$STAMP-prepare.txt" > "$JOB"
-if ! node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!/^rec[A-Za-z0-9]{14}$/.test(j.id)) process.exit(1)' "$JOB" 2>/dev/null; then
-  SUMMARY=$(grep -E "^Failed" "logs/$STAMP-prepare.txt" | head -1 | tr -d '"')
-  notify "${SUMMARY:-Could not prepare the upload. Open logs/latest.log.}"
-  cp "$LOG" logs/latest.log; rm -f "$JOB"; exit 1
-fi
+CODE=$(curl -sS -m 60 -o "$JOB" -w '%{http_code}' -H "Authorization: Bearer $KEY" "$HQ/mac/youtube/next") || { rm -f "$JOB"; exit 0; }
+if [[ "$CODE" != "200" ]]; then echo "$(date) HQ answered $CODE: $(head -c 300 "$JOB")" >> logs/check.log; rm -f "$JOB"; exit 0; fi
+if ! node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).job; if(!j) process.exit(3); require("fs").writeFileSync(process.argv[1], JSON.stringify(j));' "$JOB" 2>/dev/null; then rm -f "$JOB"; exit 0; fi
+
+LOG="logs/$STAMP.log"
 REC=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).id)' "$JOB")
-
-# 2. Upload (2 hours at most; the script itself waits for YouTube to finish receiving the file).
+echo "Job $REC" > "$LOG"
+# Upload (2 hours at most; the script itself waits for YouTube to finish receiving the file).
 /usr/bin/perl -e 'alarm shift; exec @ARGV' 7200 node upload.mjs "$JOB" >> "$LOG" 2>&1
-RESULT=$(grep "^RESULT " "$LOG" | tail -1)
-
-# 3. Record the result (5 minutes at most).
-node -e '
+RESULT=$(grep "^RESULT " "$LOG" | tail -1 | sed 's/^RESULT //')
+BODY=$(node -e '
 const fs = require("fs");
-const job = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-delete job.videoUrl; delete job.description;
-process.stdout.write(fs.readFileSync(process.argv[1], "utf8") + "\n\nRecord id: " + job.id + "\nJob: " + JSON.stringify(job) + "\n" + (process.argv[3] || "(no RESULT line)") + "\n");
-' finish.md "$JOB" "$RESULT" > "jobs/$STAMP-finish.md"
-/usr/bin/perl -e 'alarm shift; exec @ARGV' 300 "$CLAUDE" -p \
-  --allowedTools "ToolSearch" "mcp__claude_ai_Airtable__update_records_for_table" \
-  < "jobs/$STAMP-finish.md" >> "$LOG" 2>&1
-rm -f "jobs/$STAMP-finish.md" "$JOB" "logs/$STAMP-prepare.txt"
+const job = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+let r; try { r = JSON.parse(process.argv[2]); } catch { r = { ok: false, error: "the uploader stopped without a result (see logs/latest.log on the Mac)", mayHaveUploaded: true }; }
+r.scheduleAt = job.scheduleAt || "";
+process.stdout.write(JSON.stringify({ id: job.id, result: r }));
+' "$JOB" "$RESULT")
+for i in 1 2 3; do
+  ANS=$(curl -sS -m 60 -w ' %{http_code}' -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d "$BODY" "$HQ/mac/youtube/result") && [[ "$ANS" == *" 200" ]] && break
+  sleep 20
+done
+echo "HQ: $ANS" >> "$LOG"
 cp "$LOG" logs/latest.log
-
-SUMMARY=$(grep -E "^(Uploaded|Failed)" "$LOG" | tail -1 | tr -d '"')
-notify "${SUMMARY:-Upload finished with no clear result ($REC). Open logs/latest.log.}"
+rm -f "$JOB"
+TITLE=$(node -e 'try{console.log(JSON.parse(process.argv[1]).result.ok?"Uploaded":"Failed")}catch{console.log("Finished")}' "$BODY")
+notify "$TITLE ($REC). HQ shows the result."

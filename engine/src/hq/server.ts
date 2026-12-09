@@ -27,7 +27,7 @@ import { chatCardView, chatHandoff, handoffText, withAgreed } from './cardChat.j
 // Email drafts from chat (only Alex's tap sends) and Alex's Gmail connection (2026-11-30).
 import { cancelDraft, sendDraft, sendView } from './chatSend.js';
 import { gmailConnectFinish, gmailConnectStart, gmailDisconnect, gmailStatus } from './gmail.js';
-import { frameioConnectFinish, frameioConnectStart, frameioDisconnect, frameioStatus } from '../providers/frameio.js';
+import { createFrameio, frameioConnectFinish, frameioConnectStart, frameioDisconnect, frameioStatus } from '../providers/frameio.js';
 import { contentEngineOn, contentJobActive, startContentJob, type ContentJob } from './contentJobs.js';
 import { listTasks, markDone, notYet, nyDate, quickAdd, validNewTask } from './tasks.js';
 import { actOnMyTask, agentAlerts, myTasks, openTaskRows, TASKS_URL } from './myTasks.js';
@@ -89,6 +89,7 @@ import { _resetContentCache, contentSummary, contentView, decideIdea } from './c
 import { readPerformance } from '../agents/sourceFeeds.js';
 import { AF, decideDraft, isRunKey, postEverywhere, recordPost, runContentAction, scheduleDraft } from './contentActions.js';
 import { decideStory, makeStories, storiesOf, type StoryVerdict } from './contentStories.js';
+import { onMacUploader } from './macUploader.js';
 import { startEditor, onEditDone, onFrameSyncRequest, onTranscriptSave } from './contentEditor.js';
 import { CF as CONTENT_F, CONTENT as CONTENT_TABLE } from '../agents/sienna.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
@@ -333,6 +334,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
     engine: contentEngineOn(cfg) ? { start: (kind: ContentJob, v: string, input?: Record<string, unknown>) => startContentJob(db, kind, v, input ?? {}, 'Sienna (after the edit)'), active: (v: string) => contentJobActive(db, v) } : undefined }, vid, key, body));
   // Sienna saves her edit's cut transcript and chapters (2026-12-09): the YouTube details are written from them.
   // Names spelled right before they are saved (Alex 2026-12-09: never "Dulcie" in a transcript).
+  // Alex's Mac YouTube uploader (2026-12-09): it asks HQ for the next queued video; HQ reads the Frame.io links.
+  onMacUploader(at ? { at, frame: createFrameio(db, cfg) } : null);
   if (at) onTranscriptSave(async (vid, transcript, chapters) => { await at.update(CONTENT_TABLE, vid, { [CONTENT_F.transcript]: fixNames(transcript), [AF.youtubeChapters]: fixNames(chapters) }); _resetContentCache(); });
   // Sienna's "Sync Frame.io" from her task link (step 4): the engine job, never n8n.
   onFrameSyncRequest(async (vid) => (contentEngineOn(cfg) ? startContentJob(db, 'content.frame_sync', vid, {}, 'Sienna (task link)') : 'engine_off'));
