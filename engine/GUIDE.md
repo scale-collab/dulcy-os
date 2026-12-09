@@ -2944,3 +2944,10 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - **Update Senders** waits for EmailBison to finish removing inboxes (up to 10 checks, 1 minute apart) before it calls a mismatch a problem.
 - **Reply send with no EmailBison key** (an inactive client's workspace): nothing is sent, the Emails row says why, the Slack card closes as Failed.
 - **Build Campaign, campaign missing from its workspace**: checks again after 3 seconds, then says which other workspace has it (read-only), or that it was probably deleted.
+
+## Reply cards close themselves (2026-12-09)
+- **What:** if you answer a conversation yourself, the matching Send card in HQ closes on its own within about 5 minutes. It shows "Cancelled by Alex (answered in Gmail / Slack / a text / Close)" and is never sent.
+- **Which cards:** Cole's and Atlas's: Gmail emails, Close emails, Close texts, Slack replies to clients. Not payroll, not Slack posts, not Echo's Decisions.
+- **What counts as answered:** Gmail: you sent a message in that email thread (or to that address) after the card. Close: an outgoing email, text or call on that lead. Slack: you or someone on the Dulcy team replied in that thread, or you wrote in that client channel.
+- **Not caught:** a text sent from your own phone outside Close. Close that card yourself.
+- **Turn off:** set `DRAFT_AUTOCLOSE=off` on the server.

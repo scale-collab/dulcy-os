@@ -241,6 +241,12 @@ export interface Config {
   coleGmailOn: boolean;
   coleGmailEveryMin: number;
   /**
+   * Draft cards close themselves (Alex 2026-12-09: "the reply card goes away if i reply to it in slack/gmail/sms"):
+   * every 5 minutes an open Gmail / Close / text / Slack reply card is cancelled once Alex answered that conversation
+   * himself (DRAFT_AUTOCLOSE, default on; "off" stops it). Read only on Gmail, Close and Slack.
+   */
+  draftAutoCloseOn: boolean;
+  /**
    * Atlas watches the Slack client channels (ATLAS_SLACK, default on with SLACK_BOT_TOKEN and Airtable): a client's
    * message → Atlas tells Alex in chat with a suggested reply (posted only on his tap). Read on every Slack message
    * event (HOOK_SECRET_SLACK) and polled every ATLAS_SLACK_POLL_MIN minutes (default 3; 15 once Slack events are on).
@@ -812,6 +818,7 @@ export function loadConfig(env = process.env): Config {
     coleInboundDraftsOn: (env.COLE_INBOUND_DRAFTS || 'on').toLowerCase() !== 'off',
     coleGmailOn: (env.COLE_GMAIL || 'on').trim().toLowerCase() !== 'off',
     coleGmailEveryMin: Math.max(1, num('COLE_GMAIL_EVERY_MIN', 2, env)),
+    draftAutoCloseOn: (env.DRAFT_AUTOCLOSE || 'on').trim().toLowerCase() !== 'off',
     atlasSlackOn: (env.ATLAS_SLACK || 'on').trim().toLowerCase() !== 'off',
     atlasSlackChangesOn: (env.ATLAS_SLACK_CHANGES || 'on').trim().toLowerCase() !== 'off',
     atlasSlackPollMin: Math.max(1, num('ATLAS_SLACK_POLL_MIN', 3, env)),
