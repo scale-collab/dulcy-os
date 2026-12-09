@@ -934,3 +934,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Clips like before.** Alex: "Our videos are recorded the same style every time. We look for the same number of clips ... I only want posting clips that are similar to the ones that we posted before, in style and format." The check compares each clip with that channel's clips already Approved / Scheduled / Published (other videos, at least 3): length in spoken words within 80%-120% of the shortest-longest posted; hashtags only if the posted clips have them (and required if they all do); caption no longer than 1.5x the longest posted (at least 300 characters allowed). Fewer than 3 posted clips = no pattern, the check is skipped.
 - Every autopilot step runs once per video and is logged in HQ's content log as "Sienna (autopilot)"; the video page says what she did and what comes next. Long video upload: unchanged (scheduled at the publish date, 1 PM ET).
 - Not changed: scripts stay on demand (waiting on Alex).
+
+## Every connected system is usable by every agent in chat (Alex, 2026-12-09)
+- If a system is hooked up to Dulcy, every agent can use it in chat, the way an employee with the login would. Fathom added to chat (`fathom_meetings`: call links, summaries, transcripts); search it before saying a call has no recording.
+- Why: Cole couldn't find a call link because Fathom was only wired into his automatic reviews, not his chat. "If he was given access to Fathom, why can't he use Fathom?"
