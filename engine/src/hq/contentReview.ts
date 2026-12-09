@@ -26,7 +26,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { CLIPS, KL, XF, _resetContentCache, parsePrep } from './content.js';
-import { HOOKS, callHook, type HookCfg } from './contentActions.js';
+import { HOOKS, callHook, sheDoesTheRest, type HookCfg } from './contentActions.js';
 
 /** Content Clips fields the review uses beyond content.ts KL (airtable/SCHEMA.md; the Content Center's cf). */
 export const RF = { intent: 'fldHPQdkRjYozUdGp', snapshot: 'fldG9gklzS07bEbrz', author: 'fldrkWwDR0fYL8TDx' } as const;
@@ -224,7 +224,10 @@ export async function reviewVideo(d: Pick<ReviewDeps, 'at' | 'db' | 'by'>, id: s
   const title = s(r.fields[CF.title]) || 'Untitled';
   if (!/^https:\/\//.test(s(r.fields[XF.finalAssetUrl]))) return { status: 409, error: 'There is no finished video in Frame.io yet.' };
   await log(d.db, d.by, verdict === 'approve' ? 'video_approve' : 'video_changes', id, title, [{ field: 'Full video (HQ only)', from: '', to: verdict === 'approve' ? 'Approved' : `Changes: ${note.slice(0, 300)}` }]);
-  if (verdict === 'approve') return { status: 200, message: 'Full video approved (saved in HQ). Next: the thumbnail and YouTube details.' };
+  if (verdict === 'approve') {
+    const rest = await sheDoesTheRest(d, id);
+    return { status: 200, message: `Full video approved (saved in HQ).${rest ? ` ${rest}` : ' Next: approve the thumbnail; then Sienna schedules the YouTube upload.'}` };
+  }
   return { status: 200, message: 'Changes requested: your note is on Sienna\'s list.', askSienna: { title: `Video changes: "${title.slice(0, 120)}"`, detail: `Alex asked for changes to the finished full video "${title}" (Content record ${id}):\n${note}` } };
 }
 

@@ -915,3 +915,9 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Why (Alex): "i say in the editing either i go client and say cut this out so for the spam demo make sure im using the dulcy account"; "the real people are fine, the 27k upsell is what the original email sent me".
 - [2026-12-09, same day] The editor does not cut or flag what Alex says for being a claim (e.g. Pre-Launch 19:18 lists cold email, LinkedIn, calling, SMS and direct mail): it stays. Only his spoken cut cues and normal cleanup are cut. Why (Alex): "siennas job is not to look for stuff like that. it should stay".
 - [2026-12-09] **Global Media Group: one sender per vertical, every campaign.** Sports = Dan, Apps/Games = Jack, Tech/Electronics = Hugh, Beauty/Wellness = May, Home/Lifestyle (was Fashion) = Harriet. 5 senders × 20 inboxes. A GMG campaign only ever gets its vertical's sender's inboxes; the engine's inbox pick enforces it. Why (Alex): Atlas mixed senders across verticals (Beauty lookalike sent from Dan's inboxes) and then said none were free; "check the client file for which sender does which vertical its been the same for every campaign".
+
+## Alex approves the edit and the thumbnail; Sienna does the rest (Alex, 2026-12-09)
+- Alex's part of a long video: record and upload it, then approve the **full video** (HQ "Approve") and the **thumbnail**. That is his approval of the video going public.
+- Sienna does every other step herself: the YouTube title, description and chapters (from the transcript), and the YouTube upload, **scheduled** for the video's planned publish date at 1 PM ET (never "publish now"). Alex can cancel it in HQ before it goes live.
+- If the planned date is missing or less than 3 hours away, nothing is queued and HQ says so.
+- Why (Alex): "sienna should do all this not me / i upload the video", "approve edit and thumbnail and she does the rest". Two Raw videos had been queued as "Publish now" by the upload box's default.
