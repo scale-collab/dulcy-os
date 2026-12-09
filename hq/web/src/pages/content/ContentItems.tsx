@@ -252,6 +252,17 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
             {r.running && <p className="mt-2 text-xs text-muted">"{r.running}" is running for this video: the automation buttons work again when it finishes (Refresh).</p>}
           </>
         ) : <p className="mt-1 text-[15px] text-fg-2">Nothing left to do.</p>}
+        {detail?.autopilot && (
+          <div className="mt-4 border-t border-accent/20 pt-3" aria-label="Sienna's autopilot">
+            <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-fg">Sienna's autopilot</span><Pill tone={detail.autopilot.on ? 'good' : 'plain'}>{detail.autopilot.on ? 'On' : 'Off'}</Pill></div>
+            <p className="mt-1 break-words text-sm text-fg-2">{detail.autopilot.next}</p>
+            {detail.autopilot.done.length > 0 && (
+              <ul className="mt-2 space-y-0.5 text-xs text-muted">
+                {detail.autopilot.done.slice(0, 8).map((d, i) => <li key={i} className="break-words">{new Date(d.at).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' })}: {d.text}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
         {!done && also.map((s) => (
           <div key={s.key} className="mt-4 border-t border-accent/20 pt-3">
             <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-fg">Also before you record: {s.title}</span><Pill tone={whereTone(s.where)}>{WHERE[s.where]}</Pill></div>
