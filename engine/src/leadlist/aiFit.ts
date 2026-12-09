@@ -32,9 +32,10 @@ export type AiTier = 'Tier 1' | 'Tier 2' | 'Cut';
 export interface AiFit { tier: AiTier; reason: string; checked: boolean }
 
 /** The cache key of a brief: what the AI is told about the client and the campaign. Pure. */
+/** Cache key: the instructions themselves are part of it, so changing them re-checks every company once. */
 export function briefHash(b: FitBrief): string {
   const t = (x?: string) => String(x ?? '').replace(/\s+/g, ' ').trim();
-  return createHash('sha256').update(JSON.stringify([FIT_VERSION, t(b.clientContext), t(b.thesis), t(b.targeting)])).digest('hex').slice(0, 16);
+  return createHash('sha256').update(JSON.stringify([FIT_VERSION, FIT_SYSTEM, t(b.clientContext), t(b.thesis), t(b.targeting)])).digest('hex').slice(0, 16);
 }
 
 export const FIT_SYSTEM = `You check whether companies fit a B2B cold email campaign. You get a short brief about the CLIENT (what they sell and who they sell to) and the CAMPAIGN THESIS (why this market, which offer), then a list of companies with the data a company database holds about each one (and the start of its homepage text when there is one).
