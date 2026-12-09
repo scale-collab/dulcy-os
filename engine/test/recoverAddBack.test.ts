@@ -25,3 +25,14 @@ test('recovered inboxes: back on their GMG sender\'s sending campaign; still-on 
   ], camps);
   assert.deepEqual(Object.fromEntries(adds), { recCBEAUTYG000001: ['m1', 'm2'], recCACME2000000001: ['x9'] });
 });
+
+test('GMG guard: a wrong-sender inbox stops Launch / Update Senders / Build with a plain reason; right senders and other clients pass', async () => {
+  const { gmgSenderGuard, CampaignInputError } = await import('../src/airtable/campaignActions.js');
+  const { wrongGmgSenders } = await import('../src/campaign/senderState.js');
+  const beauty = '[GLOBALMEDIAGROUP LTD] Beauty & Personal Care Brands (Interested Lookalikes) - Direct Emails';
+  assert.deepEqual(wrongGmgSenders(beauty, ['may@scroll.co', 'dan.parker@scroll.co']), ['dan.parker@scroll.co']);
+  assert.doesNotThrow(() => gmgSenderGuard(beauty, [{ name: beauty, emails: ['may@scroll.co', 'may.rowland@scroll.co'] }]));
+  assert.doesNotThrow(() => gmgSenderGuard('[Acme] Beauty salons', [{ name: '[Acme] Beauty salons', emails: ['dan@acme.co'] }]));
+  assert.throws(() => gmgSenderGuard(beauty, [{ name: beauty, emails: ['may@scroll.co', 'dan@scroll.co'] }]),
+    (e: Error) => e instanceof CampaignInputError && /only from May \(Beauty\)'s inboxes; 1 selected inbox is not \(dan@scroll\.co\)/.test(e.message));
+});

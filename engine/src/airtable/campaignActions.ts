@@ -24,6 +24,7 @@ import { outputCopy, readSequence } from '../campaign/airtableCopy.js';
 import { mergeTags } from '../campaign/rules.js';
 import { sheetIdFrom } from '../sources/sheet.js';
 import type { LaunchFacts } from '../stages/campaignControl.js';
+import { GMG_SENDER_LABEL, gmgSender, wrongGmgSenders } from '../campaign/senderState.js';
 
 /** Campaigns field IDs used only by the Campaign Center buttons. */
 export const CE = {
@@ -48,7 +49,7 @@ const LEAD_LISTS = 'tblVOg9BkPOMmnitt';
 const CLIENTS = 'tblcjRBGJEWh5KgOt';
 const EMAIL_ACCOUNTS = 'tblMSOBJ0wMgxSg4l';
 const LIST = { ...LL, name: 'fldbg5PAnKyFHc3uy', sheetLink: 'fldSOTvnUxzKWXMDD' };
-const EA = { emailId: 'fldR19WUqSSBVQcPO', workspaceId: 'fldWB4pvEgQ8aYlT2' };
+const EA = { emailId: 'fldR19WUqSSBVQcPO', workspaceId: 'fldWB4pvEgQ8aYlT2', email: 'fldRYSB93NNdBc4Js' };
 const CLIENT = { name: 'fld48x6Yg3v6RP30W', status: 'fldSr8KQs90Uk2d26' };
 
 const READ_FIELDS = [CE.engineAction, CE.engineActionSetAt, CF.name, CF.client, CF.lists, CE.topupList, CF.accounts, CF.id, CF.directId, CF.genericId,
@@ -129,6 +130,7 @@ async function workspaceAndSenders(at: AirtableClient, rec: AirtableRecord, targ
   const accountIds = [...new Set([...ids(rec.fields[CF.accounts]), ...targets.flatMap((t) => t.accountIds ?? [])])];
   const accounts = (await Promise.all(accountIds.map((id) => at.get(EMAIL_ACCOUNTS, id, Object.values(EA))))).filter(Boolean) as AirtableRecord[];
   const senderOf = new Map(accounts.map((a) => [a.id, bisonId(a.fields[EA.emailId])]));
+  const emailOf = new Map(accounts.map((a) => [a.id, text(a.fields[EA.email])]));
   const fromInboxes = [...new Set(accounts.map((a) => bisonId(a.fields[EA.workspaceId])).filter(Boolean))];
   const fromLookup = [...new Set((Array.isArray(rec.fields[CE.workspaceLookup]) ? rec.fields[CE.workspaceLookup] as unknown[] : [rec.fields[CE.workspaceLookup]]).map(bisonId).filter(Boolean))];
   if (fromInboxes.length > 1) throw new CampaignInputError('the selected inboxes are in more than one EmailBison workspace');
@@ -136,7 +138,7 @@ async function workspaceAndSenders(at: AirtableClient, rec: AirtableRecord, targ
   if (fromInboxes[0] && fromLookup[0] && fromInboxes[0] !== fromLookup[0]) throw new CampaignInputError(`the inboxes are in workspace ${fromInboxes[0]} but campaign_workspace_id says ${fromLookup[0]}; fix the client or the inboxes`);
   const workspaceId = fromInboxes[0] || fromLookup[0];
   if (!workspaceId) throw new CampaignInputError('no EmailBison workspace: select the Email Accounts (their Workspace ID) or link the client first');
-  return { workspaceId, senderOf };
+  return { workspaceId, senderOf, emailOf };
 }
 
 /** KPI fields → the top-up rule's percentages (reply = replies / sent, interested = interested / replies). */
@@ -181,12 +183,24 @@ async function copyRecord(at: AirtableClient, rec: AirtableRecord): Promise<Airt
 
 interface PlannedJob { jobRecord: string; targetRecord: string; output: Output | null; input: Record<string, unknown> }
 
+/** Global Media Group: every inbox must be the vertical's sender (Alex 2026-12-09). Stops Launch, Update Senders, Top Up and
+ *  Build before anything changes, whoever pressed it (Atlas or a person). Pause is never stopped. */
+export function gmgSenderGuard(name: string, parts: { name: string; emails: string[] }[]): void {
+  for (const p of parts) {
+    const wrong = wrongGmgSenders(p.name || name, p.emails);
+    if (!wrong.length) continue;
+    const want = GMG_SENDER_LABEL[gmgSender(p.name || name)] ?? gmgSender(p.name || name);
+    throw new CampaignInputError(`Global Media Group: "${p.name || name}" sends only from ${want}'s inboxes; ${wrong.length} selected inbox${wrong.length === 1 ? ' is' : 'es are'} not (${wrong.slice(0, 5).join(', ')}${wrong.length > 5 ? `, +${wrong.length - 5} more` : ''}). Nothing was changed: pick ${want}'s inboxes.`);
+  }
+}
+
 /** Job(s) for one press (reads only; throws CampaignInputError with what to fix). */
 export async function planCampaignAction(db: Db, cfg: Config, at: AirtableClient, rec: AirtableRecord, kind: string): Promise<{ jobs: PlannedJob[]; notes: string[] }> {
   const name = text(rec.fields[CF.name]);
   const targets = await campaignTargets(at, rec);
   if (!targets.length) throw new CampaignInputError('this campaign has no EmailBison campaign ID yet: press Build Campaign first');
-  const { workspaceId, senderOf } = await workspaceAndSenders(at, rec, targets);
+  const { workspaceId, senderOf, emailOf } = await workspaceAndSenders(at, rec, targets);
+  if (kind !== 'campaign.pause') gmgSenderGuard(name, targets.map((t) => ({ name: t.name, emails: (t.accountIds ?? ids(rec.fields[CF.accounts])).map((a) => emailOf.get(a) ?? '') })));
   const base = { campaignRecordId: rec.id, name, workspace: cfg.emailBisonBuildWorkspace, workspaceId };
   const plain = targets.map((t) => ({ campaignId: t.campaignId, recordId: t.recordId, name: t.name, outputType: t.outputType }));
   switch (kind) {
@@ -263,6 +277,11 @@ async function pressBuild(db: Db, cfg: Config, at: AirtableClient, rec: Airtable
   const list = await at.get(LEAD_LISTS, lists[0], Object.values(LL));
   if (!list) throw new CampaignInputError(`lead list ${lists[0]} was not found`);
   if (!ids(list.fields[LL.whichCampaign]).includes(rec.id)) throw new CampaignInputError('the lead list is linked to a different campaign; fix the link first');
+  if (gmgSender(name)) {
+    const accts = ids(rec.fields[CF.accounts]);
+    const emails = (await Promise.all(accts.map((id) => at.get(EMAIL_ACCOUNTS, id, [EA.email])))).map((a) => text(a?.fields[EA.email]));
+    gmgSenderGuard(name, [{ name, emails }]);
+  }
   const { plan, jobs } = await queueBuild(db, cfg, at, list.id, list, press);
   await db.query(`UPDATE airtable_jobs SET campaign_record=$1 WHERE press=$2`, [rec.id, press]);
   const fresh = jobs.filter((j) => j.status === 'queued');
