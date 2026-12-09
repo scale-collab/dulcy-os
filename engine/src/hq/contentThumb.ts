@@ -303,7 +303,7 @@ export const contentYoutubeDetailsStage: Stage = async (ctx) => {
     } else {
       const answer = await ctx.paid({
         callKey: 'details', provider: 'openai', units: 1,
-        run: () => ai.responses({ model: MODEL, input: youtubePrompt(channel, topic, src.text, src.kind), tools: [{ type: 'web_search' }],
+        run: () => ai.responses({ model: MODEL, input: youtubePrompt(channel, topic, src.text, src.kind), // no web search (2026-12-09: it added facts not in the video)
           text: { format: { type: 'json_schema', name: 'youtube_metadata', strict: true, schema: { type: 'object', properties: { title: { type: 'string' }, bridgeSentence: { type: 'string' }, summary: { type: 'string' } }, required: ['title', 'bridgeSentence', 'summary'], additionalProperties: false } } } }, 300_000),
         dryRunResult: () => ({}),
       });
