@@ -944,3 +944,8 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ## 2026-12-09: Video page with the autopilot: your approvals on top, manual buttons folded (Alex)
 - **Rule:** when Sienna's autopilot is on and a video is past recording, the Next step box shows only what Alex approves now (the full video, the thumbnail) or what Sienna is doing. All manual buttons (YouTube details, upload, clips, posts, all steps) sit in a closed "Do it by hand (optional)" section.
 - **Why:** Alex: "the first three buttons I see is upload to YouTube... Then all the way when I scroll down is finally when I see full video approve. Like, should I not be at the top?... a drop down that's like manual".
+
+## 2026-12-09: Sienna learns Alex's editing style over time; names are never misspelled (Alex)
+- **Rule:** every "Request changes" note Alex gives on a full video goes into Sienna's next edit brief (newest 15). Lasting lessons are added, dated, to the style pack's "Alex's notes" (`skills/sienna-social-content/references/style-packs/`). Raw style so far: keep bloopers, real-life asides and swearing; cut asides that break the point, confusing repeats and hedging before the hook; never cut him off mid-sentence.
+- **Rule:** Dulcy, Agency Ignition and Alex Woung are always spelled right in captions, transcripts, chapters, titles and descriptions. The engine corrects "Dulcie", "Dulce", "Agency Ignitions" and the like when it saves a transcript or writes YouTube details.
+- **Why:** Alex: "over time, Sienna... evolves into learning how I like my editing style" and "there should be no reason ever in any captions or transcript that Dulcy is spelt wrong".
