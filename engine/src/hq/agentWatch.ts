@@ -138,6 +138,8 @@ export interface AgentWatchDeps extends InboundDeps {
   ledgerEstimates?: EstimateDeps | null;
   payroll?: import('./payroll.js').PayrollWatchDeps;
   at?: HqAirtable | null;
+  /** Draft cards that close themselves once Alex answered (fakes in tests). */
+  draftAnswered?: import('./draftAnswered.js').DraftAnsweredDeps;
   /** Cole's no-show watch fakes (tests). */
   noShow?: Partial<Omit<import('./noShowWatch.js').NoShowDeps, 'at'>>;
 }
@@ -173,6 +175,22 @@ export async function agentWatchTick(db: Db, cfg: Config, deps: AgentWatchDeps =
   }
   // Atlas: the Slack client channels.
   try { const r = await atlasSlackTick(db, cfg, deps, now); if (r) ran.push(r); } catch (e) { warn('atlas slack watch failed', e); }
+  // Cole's and Atlas's reply cards close themselves once Alex answered in Gmail, Close (text/email) or Slack (2026-12-09).
+  if (cfg.draftAutoCloseOn && (await watchDue(db, 'draft-answered', 5 * 60_000, now))) {
+    try {
+      const { draftAnsweredWatch } = await import('./draftAnswered.js');
+      // The other watches' readers (fakes in tests) are reused; missing ones are built from the config.
+      const g = deps.gmail?.reader;
+      const r = await draftAnsweredWatch(db, cfg, {
+        at: deps.at ?? undefined,
+        ...(g !== undefined ? { gmail: g && { thread: (t: string) => g.thread(t), sentTo: (to: string, s: number) => g.list(`in:sent to:${to} after:${s}`, 5) } } : {}),
+        ...(deps.slack?.reader !== undefined ? { slack: deps.slack.reader } : {}),
+        ...(deps.close !== undefined ? { close: deps.close } : {}),
+        ...(deps.draftAnswered ?? {}),
+      }, now);
+      if (r.closed) ran.push(`draft-answered:${r.closed}/${r.checked}`);
+    } catch (e) { warn('draft answered watch failed', e); }
+  }
   // Ledger: money events in Xero, every 15 minutes.
   if ((deps.ledger?.reader || (cfg.ledgerOn && cfg.xeroClientId)) && (await watchDue(db, 'agent-ledger-money', LEDGER_WATCH.everyMs, now))) {
     try { const r = await ledgerMoneyWatch(db, cfg, deps.ledger ?? {}, now); ran.push(`ledger-money:${r.events}`); }
