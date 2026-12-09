@@ -154,7 +154,15 @@ try {
   const done = page.locator('#done-button');
   if ((await done.getAttribute('aria-disabled').catch(() => '')) === 'true') throw new Error('YouTube did not accept the visibility or schedule (Done is greyed out); the video is a Draft in YouTube Studio');
   await done.click();
-  const saved = await done.waitFor({ state: 'hidden', timeout: 45_000 }).then(() => true).catch(() => false);
+  // YouTube may answer Schedule/Publish with "We're still checking your content" → Got it (seen 2026-12-09):
+  // the video is only saved once that box is closed.
+  let saved = false;
+  for (let i = 0; i < 30 && !saved; i++) {
+    const gotIt = page.getByRole('button', { name: /^got it$/i });
+    if (await gotIt.first().isVisible().catch(() => false)) { await gotIt.first().click().catch(() => {}); log('Pressed "Got it" on YouTube\'s "still checking your content" box'); }
+    saved = !(await done.isVisible().catch(() => false));
+    if (!saved) await page.waitForTimeout(1500);
+  }
   await page.screenshot({ path: path.join(LOGS, `after-done-${job.id}.png`) }).catch(() => {});
   if (!saved) throw new Error('YouTube did not save it (the upload window stayed open after Done); the video is a Draft in YouTube Studio');
   log('Saved by YouTube');
