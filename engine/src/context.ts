@@ -15,6 +15,12 @@ export interface PaidCall<T> {
   /** What to return in dry-run mode. */
   dryRunResult: () => T;
   /**
+   * Optional: is a saved answer still real? E.g. a campaign made by an earlier job that was since deleted.
+   * false → the old receipt is forgotten and the call is made again (Alex, 2026-12-09: a rebuild after a delete
+   * always makes a fresh campaign). Never asked in dry-run.
+   */
+  stillThere?: (saved: T) => Promise<boolean>;
+  /**
    * 'job' (default): the receipt belongs to this job.
    * 'record': the receipt belongs to the Airtable record, so a NEW job for the same record
    * and the same callKey reuses the saved answer instead of paying again.
@@ -108,7 +114,12 @@ export class JobContext {
       : `${this.job.id}:${c.provider}:${c.callKey}`;
     const prior = await this.db.query('SELECT status, response, reasks FROM receipts WHERE receipt_key = $1', [key]);
     const p = prior.rows[0];
-    if (p?.status === 'done') return p.response as T;
+    let fresh = false;
+    if (p?.status === 'done') {
+      if (!c.stillThere || this.dryRun || await c.stillThere(p.response as T)) return p.response as T;
+      await this.log('saved answer no longer exists (deleted since); making the call again', { provider: c.provider, call: c.callKey });
+      fresh = true;
+    }
     // A dry-run answer is only reused in dry-run; a live run makes the real call.
     if (p?.status === 'dry_run' && this.dryRun) return p.response as T;
     let reask = false;
@@ -118,7 +129,7 @@ export class JobContext {
       }
       reask = true;
       await this.log('paid call re-asked once: the earlier attempt\'s outcome is unknown (an AI call is safe to ask again once)', { provider: c.provider, call: c.callKey });
-    } else if (p?.status === 'pending') {
+    } else if (p?.status === 'pending' && !fresh) {
       if (!c.reconcile || this.dryRun) {
         throw new NeedsReviewError(`paid call ${key} has an unclear outcome from an earlier attempt; check ${c.provider} before retrying`);
       }
