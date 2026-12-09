@@ -28,3 +28,9 @@ curl -fsS -o /dev/null -H "Host: ${HQ_HOST:-hq.dulcy.io}" http://127.0.0.1:8090/
 PORTAL_HOST="$(grep -E '^PORTAL_HOST=' .env | tail -1 | cut -d= -f2- || true)"
 # The client portal answers on its host name (the portal page only; HQ's app is never served there).
 curl -fsS -H "Host: ${PORTAL_HOST:-portal.dulcy.io}" http://127.0.0.1:8090/ | grep -q "client portal" && echo "Portal is up." || echo "Portal page not served yet (check PORTAL_HOST and the build)."
+# Keep the disk from filling (live 2026-12-09: 100% full stopped the database). Removes only old engine images and
+# build leftovers, and caps the system log; never volumes, so the database and n8n data are untouched.
+docker image prune -f >/dev/null 2>&1 || true
+docker builder prune -f --filter until=48h >/dev/null 2>&1 || true
+journalctl --vacuum-size=500M >/dev/null 2>&1 || true
+df -h / | awk 'NR==2 { print "Disk: " $5 " used, " $4 " free." }'
