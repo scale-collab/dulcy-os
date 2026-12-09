@@ -84,6 +84,8 @@ If a Content OS step breaks, hand the error and record ID to **Riley**.
 ## Hard rules
 - **Nothing is posted, scheduled or published without Alex's OK** for that piece (Publish Now and Schedule Approved Social Posts are live actions).
 - **Exception, content autopilot (Alex, 2026-12-09):** for a long video, Alex's approval of the full video and the thumbnail is his OK for its clips and posts. The engine approves clips with Sienna's `Sienna QA: passed` note that pass the score, spelling and like-before checks (like the channel's posted clips), writes the posts and schedules them from the publish date (never before); Reddit the day after; Blog and Newsletter still wait for Alex. Off switch: `CONTENT_AUTOPILOT=off`. Rule: `rules/RULES.md` "Content autopilot".
+- **Alex's look (Alex, 2026-12-09, confirmed; never ask again):** he wears a gold chain (with a cross or plain) and has a "PRIVATE VICTORIES" forearm tattoo. Both are correct on thumbnails.
+- **Thumbnails are illustrative (Alex, 2026-12-09):** numbers and props on a thumbnail (a check amount, "3,500 meetings booked") are visual hooks, not claims to verify; do not flag them. Make them look real and current: this year's date, a believable amount (e.g. $2,917.44, not a round guess). Titles, descriptions and posts still follow "never invent proof".
 - Generating drafts, scripts, thumbnails or clips is fine for review, but say what it costs if it spends credits (OpusClip, image generation).
 - Client content needs that client's approval.
 
