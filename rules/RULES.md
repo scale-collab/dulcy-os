@@ -962,3 +962,5 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-09: A video approval is for one cut
 - **Rule:** Approve on a full video counts only for the cut (Frame.io file) that was approved. A new cut after an approval needs a new approval before it uploads or clips start.
 - **Why:** "What I'd Tell Myself Before Starting My Agency" was re-cut after an approval; the old approval still counted, so the new cut was never shown for review and the upload had to be cancelled by hand. Alex: "if you click approve, it approves the old one and not the new one, then yeah, that's obviously a big issue."
+
+- [2026-12-09] **Riley saves her own code fixes** to her `claude/riley-*` branch and opens the PR; she merges only Approved ones. This replaces the 2026-12-01 "hand code fixes to Claude" workaround. If a save is refused, she puts the exact refusal text on the System Issue and the card. Reason: Alex: "there should be no reason why she can't save to the branch." Three approved fixes (Verify, Xero limit, hide logins) sat 1-5 days because the hand-off had no alert.
