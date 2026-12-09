@@ -475,11 +475,14 @@ export async function autopilotView(at: Pick<HqAirtable, 'get' | 'list'>, db: Db
     waitingQa = (await at.list(CLIPS, `OR(${r.clipIds.slice(0, 100).map((x) => `RECORD_ID()='${x}'`).join(',')})`, CLIP_READ, 100).catch(() => [] as AirtableRecord[]))
       .map(clipOf).filter((c) => c.parents.includes(id) && !/^(Approved|Rejected)$/.test(c.status) && !/^Sienna QA:/i.test(c.notes)).length;
   }
+  const vOk = await videoApproved(db, id), tOk = /approved|complete/i.test(r.thumbStatus);
   const next = autopilotNext({
-    on, finalAsset: !!r.finalAsset, recordingFound: recordingSynced(r.message), editing: longFormSubmitted(r.message), videoApproved: await videoApproved(db, id),
-    thumbApproved: /approved|complete/i.test(r.thumbStatus), clipsStarted: has('auto_shortClips'), clipsByHand: shortJob(r).submitted && !has('auto_shortClips'), shortState: r.shortState,
+    on, finalAsset: !!r.finalAsset, recordingFound: recordingSynced(r.message), editing: longFormSubmitted(r.message), videoApproved: vOk,
+    thumbApproved: tOk, clipsStarted: has('auto_shortClips'), clipsByHand: shortJob(r).submitted && !has('auto_shortClips'), shortState: r.shortState,
     waitingQa, postsStarted: has('auto_posts'), postsReady: /drafts ready/i.test(r.distributionStatus) || r.distributionIds.length > 0, scheduled: has('auto_schedule'), redditDone: has('auto_reddit'),
     publishDate: r.publishDate, youtubeUrl: !!r.youtubeUrl,
   });
-  return { on, next, done: done.slice(0, 12) };
+  // Alex 2026-12-09 ("should I not be at the top?"): what Alex has to approve now, for the page's Next step box.
+  const you = { video: on && !!r.finalAsset && !vOk && !r.youtubeUrl, thumbnail: on && !!r.finalAsset && !tOk && !!r.thumbUrl && !r.youtubeUrl };
+  return { on, next, you, done: done.slice(0, 12) };
 }

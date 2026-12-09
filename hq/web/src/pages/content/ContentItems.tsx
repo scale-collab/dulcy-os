@@ -22,7 +22,7 @@ import { CHANNEL_OPTIONS, DecideButtons, GammaBlock, Head, IdeaWhy, Select, Stat
 import { Distribution, RunButton, YouTubeCopy } from './ContentActions';
 import { Stories } from './ContentStories';
 import { AddIdea, ChannelPicker, DatesEdit, DeleteItem, YouTubeEdit } from './ContentCenterParts';
-import { FinalReview, GammaBox } from './ContentReview';
+import { Decide, FinalReview, GammaBox } from './ContentReview';
 import { TaskProgress } from '../AgentWork';
 
 const stageTone = (s: ContentCcStage) => (s === 'Published' ? 'good' : s === 'Idea' ? 'accent' : 'plain') as 'good' | 'accent' | 'plain';
@@ -167,6 +167,7 @@ function StepAction({ b, r, primary, onScript, onDone, detail, onDistribution }:
 
 const whereTone = (w: string) => (w === 'notAutomated' ? 'warn' : w === 'hq' ? 'accent' : w === 'sienna' ? 'good' : 'plain') as 'warn' | 'accent' | 'good' | 'plain';
 
+const POST_RECORD = ['folder', 'record', 'edit', 'thumbnail', 'details', 'youtube', 'clips', 'posts', 'approve'];
 function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onChanged: () => void }) {
   const [done, setDone] = useState('');
   const [scriptOpen, setScriptOpen] = useState(false);
@@ -213,7 +214,51 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
   const [saved, setSaved] = useState('');
   const savedInPlace = (msg: string) => { setSaved(msg); loadDetail(); onChanged(); };
   const showDistribution = !!detail && (f.video.youtube || f.repurposing.drafts || detail.distribution.platforms.some((p) => p.drafts.length || p.manual));
+  // Alex 2026-12-09 ("should I not be at the top? ... a drop down that's like manual"): with Sienna's autopilot on and the
+  // video past recording, the Next step box shows only what Alex approves (the full video, the thumbnail) or what Sienna
+  // is doing; every manual button folds into "Do it by hand".
+  const ap = detail?.autopilot;
+  const auto = !!ap?.on && !!next && POST_RECORD.includes(next.key) && !/started by hand|autopilot is off/i.test(ap.next);
+  const yourTurn = !!ap?.you && (ap.you.video || ap.you.thumbnail);
+  const thumbStep = r.steps.find((s) => s.key === 'thumbnail');
+  const approveVideo = async (verdict: 'approve' | 'changes', note: string) => {
+    const m = (await api<{ message: string }>(`/content/items/${r.id}/video-review`, { body: { verdict, ...(note ? { note } : {}) } })).message;
+    finished(m); onChanged();
+    return m;
+  };
   const act = (b: ContentStepButton, i: number, primary: boolean) => <StepAction key={`${b.kind}-${b.run ?? ''}-${i}`} b={b} r={r} primary={primary} onScript={openScript} onDone={finished} detail={detail} onDistribution={openDistribution} />;
+  const manual = (
+    <>
+      {/* 3b. Round 5: the YouTube title and description to copy (after "Prepare YouTube details") */}
+      {detail && !f.video.youtube && (f.video.finished || detail.youtube.title || detail.youtube.description ? <YouTubeEdit id={r.id} d={detail} onDone={savedInPlace} /> : <YouTubeCopy d={detail} />)}
+
+      {/* 3c. 2026-11-28: the final review (full video + final clips) and the Gamma box / resource */}
+      {detail && <FinalReview id={r.id} d={detail} posted={r.posted} reload={() => { loadDetail(); onChanged(); }} />}
+      {detail && (main || detail.gamma?.outline || detail.gamma?.url) && <GammaBox key={detail.gamma?.url ?? ''} id={r.id} d={detail} reload={loadDetail} />}
+
+      {/* 4. Every step of this video, in order, each with its HQ button */}
+      <section>
+        <Head title="All steps" icon="list" sub={`${nDone} of ${r.steps.length} done. Each step says where it happens; the buttons work right here.`} />
+        <Card className="overflow-hidden p-0">
+          <ol className="divide-y divide-line">
+            {r.steps.map((s, i) => <StepRow key={s.key} s={s} n={i + 1} buttons={(s.state !== 'done' || s.buttons.some((b) => b.run === 'unskipScript')) && s.buttons.length > 0 && !done ? <div className="mt-2 flex flex-wrap items-center gap-2">{s.buttons.map((b, k) => act(b, k, false))}</div> : null} />)}
+          </ol>
+        </Card>
+      </section>
+
+      {/* 4a. Parity: the short-clips project in OpusClip (the clips themselves are in Final review above) */}
+      {detail?.opusUrl && <p><ExtLink href={detail.opusUrl}>All clip candidates in OpusClip</ExtLink></p>}
+
+      {/* 4b. Round 5: Distribution — each platform's post, approve, post, record where / when / stats */}
+      <div ref={distRef} className="scroll-mt-4">
+        {detailError && <ErrorBox error={detailError} retry={loadDetail} />}
+        {showDistribution && <Distribution id={r.id} d={detail} reload={loadDetail} />}
+      </div>
+
+      {/* 4c. Instagram story sequences (2026-12-06): main channel only, 3 per video */}
+      {r.key !== 'raw' && <Stories id={r.id} />}
+    </>
+  );
   return (
     <div className="space-y-4">
       {/* 1. Stage, title, dates */}
@@ -235,6 +280,35 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
         <div className="text-xs font-bold uppercase tracking-wider text-accent-ink">Next step</div>
         {done ? (
           <div role="status" className="mt-2 flex items-start gap-2.5"><Icon name="check" size={18} className="mt-0.5 text-good" /><div className="min-w-0"><p className="text-[15px] text-fg">{done}</p><Button className="mt-3" icon="refresh" onClick={() => { setDone(''); onChanged(); }}>Refresh</Button></div></div>
+        ) : auto && ap ? (
+          <>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <h3 id={`next-${r.id}`} className="text-lg font-bold leading-snug text-fg">{yourTurn ? 'Your turn: approve' : 'Sienna is on it'}</h3>
+              <Pill tone="good">Sienna's autopilot</Pill>
+            </div>
+            <p className="mt-1 break-words text-[15px] leading-relaxed text-fg-2">{ap.next}</p>
+            {next?.key === 'edit' && detail?.editor && <EditorBar t={detail.editor} />}
+            {ap.you?.video && detail?.review?.video.finalUrl && (
+              <div className="mt-4 rounded-xl border border-line bg-surface p-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[15px] font-semibold text-fg">1. Full video</span><ExtLink href={detail.review.video.finalUrl}>Watch the full video</ExtLink></div>
+                <Decide send={approveVideo} />
+              </div>
+            )}
+            {ap.you?.thumbnail && thumbStep && thumbStep.buttons.length > 0 && (
+              <div className="mt-3 rounded-xl border border-line bg-surface p-3 sm:p-4">
+                <span className="text-[15px] font-semibold text-fg">{ap.you.video ? '2. ' : ''}Thumbnail</span>
+                <div className="mt-3 flex flex-wrap items-center gap-2">{thumbStep.buttons.map((b, i) => act(b, i, b.run === 'thumbnailApprove'))}</div>
+              </div>
+            )}
+            {ap.done.length > 0 && (
+              <details className="mt-4 border-t border-accent/20 pt-3">
+                <summary className="min-h-11 cursor-pointer select-none text-sm text-muted">What Sienna did ({ap.done.length})</summary>
+                <ul className="mt-1 space-y-0.5 text-xs text-muted">
+                  {ap.done.slice(0, 8).map((x, i) => <li key={i} className="break-words">{new Date(x.at).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric' })}: {x.text}</li>)}
+                </ul>
+              </details>
+            )}
+          </>
         ) : next ? (
           <>
             <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -252,7 +326,7 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
             {r.running && <p className="mt-2 text-xs text-muted">"{r.running}" is running for this video: the automation buttons work again when it finishes (Refresh).</p>}
           </>
         ) : <p className="mt-1 text-[15px] text-fg-2">Nothing left to do.</p>}
-        {detail?.autopilot && (
+        {detail?.autopilot && !auto && (
           <div className="mt-4 border-t border-accent/20 pt-3" aria-label="Sienna's autopilot">
             <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-fg">Sienna's autopilot</span><Pill tone={detail.autopilot.on ? 'good' : 'plain'}>{detail.autopilot.on ? 'On' : 'Off'}</Pill></div>
             <p className="mt-1 break-words text-sm text-fg-2">{detail.autopilot.next}</p>
@@ -263,14 +337,14 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
             )}
           </div>
         )}
-        {!done && also.map((s) => (
+        {!done && !auto && also.map((s) => (
           <div key={s.key} className="mt-4 border-t border-accent/20 pt-3">
             <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-fg">Also before you record: {s.title}</span><Pill tone={whereTone(s.where)}>{WHERE[s.where]}</Pill></div>
             <p className="mt-1 break-words text-sm text-fg-2">{s.text}</p>
             {s.buttons.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-2">{s.buttons.map((b, i) => act(b, i, false))}</div>}
           </div>
         ))}
-        {(r.prep || fri) && (
+        {(r.prep || fri) && !auto && (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-accent/20 pt-3">
             {r.prep && <Button icon="file" onClick={openScript}>Open script</Button>}
             {r.prep && !r.awaiting && <RunButton id={r.id} b={{ kind: 'run', run: 'script', label: 'Rewrite script with a note', input: 'note' }} onDone={finished} />}
@@ -300,34 +374,16 @@ function Item({ r, d, onChanged }: { r: ContentItem; d: ContentCenterView; onCha
         </details>
       )}
 
-      {/* 3b. Round 5: the YouTube title and description to copy (after "Prepare YouTube details") */}
-      {detail && !f.video.youtube && (f.video.finished || detail.youtube.title || detail.youtube.description ? <YouTubeEdit id={r.id} d={detail} onDone={savedInPlace} /> : <YouTubeCopy d={detail} />)}
-
-      {/* 3c. 2026-11-28: the final review (full video + final clips) and the Gamma box / resource */}
-      {detail && <FinalReview id={r.id} d={detail} posted={r.posted} reload={() => { loadDetail(); onChanged(); }} />}
-      {detail && (main || detail.gamma?.outline || detail.gamma?.url) && <GammaBox key={detail.gamma?.url ?? ''} id={r.id} d={detail} reload={loadDetail} />}
-
-      {/* 4. Every step of this video, in order, each with its HQ button */}
-      <section>
-        <Head title="All steps" icon="list" sub={`${nDone} of ${r.steps.length} done. Each step says where it happens; the buttons work right here.`} />
-        <Card className="overflow-hidden p-0">
-          <ol className="divide-y divide-line">
-            {r.steps.map((s, i) => <StepRow key={s.key} s={s} n={i + 1} buttons={(s.state !== 'done' || s.buttons.some((b) => b.run === 'unskipScript')) && s.buttons.length > 0 && !done ? <div className="mt-2 flex flex-wrap items-center gap-2">{s.buttons.map((b, k) => act(b, k, false))}</div> : null} />)}
-          </ol>
-        </Card>
-      </section>
-
-      {/* 4a. Parity: the short-clips project in OpusClip (the clips themselves are in Final review above) */}
-      {detail?.opusUrl && <p><ExtLink href={detail.opusUrl}>All clip candidates in OpusClip</ExtLink></p>}
-
-      {/* 4b. Round 5: Distribution — each platform's post, approve, post, record where / when / stats */}
-      <div ref={distRef} className="scroll-mt-4">
-        {detailError && <ErrorBox error={detailError} retry={loadDetail} />}
-        {showDistribution && <Distribution id={r.id} d={detail} reload={loadDetail} />}
-      </div>
-
-      {/* 4c. Instagram story sequences (2026-12-06): main channel only, 3 per video */}
-      {r.key !== 'raw' && <Stories id={r.id} />}
+      {auto ? (
+        <details className="group rounded-2xl border border-line bg-surface shadow-card">
+          <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-4 font-semibold text-fg sm:px-5 [&::-webkit-details-marker]:hidden">
+            <Icon name="pen" size={17} className="text-muted" /><span className="flex-1">Do it by hand (optional)</span>
+            <span className="text-xs font-normal text-muted">YouTube details, upload, clips, posts, all steps</span>
+            <Icon name="chevronDown" size={18} className="text-muted transition group-open:rotate-180" />
+          </summary>
+          <div className="space-y-4 border-t border-line px-3 py-4 sm:px-4">{manual}</div>
+        </details>
+      ) : manual}
 
       {/* 5. Schedule */}
       <section>

@@ -783,7 +783,7 @@ export interface ContentItemDetail {
   review?: { path: 'owner' | 'signed' | 'blocked' | 'unknown'; clips: ContentReviewClip[]; video: { finalUrl: string } };
   gamma?: { url: string; outline: boolean };
   /** Content autopilot (2026-12-09): what Sienna did on her own (newest first) and what happens next. */
-  autopilot?: { on: boolean; next: string; done: { at: string; text: string }[] };
+  autopilot?: { on: boolean; next: string; you?: { video: boolean; thumbnail: boolean }; done: { at: string; text: string }[] };
 }
 export interface ContentReviewClip { id: string; name: string; status: string; score: number | null; qa: string; watchUrl: string; finalClipId: string; verified: { version: number; clipId: string } | null; canDecide: boolean }
 /** GET /content/items/<rec>/resource: Sienna's Gamma outline as a document (nothing saved). */
