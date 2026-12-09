@@ -1265,8 +1265,13 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           const b = await readJson(req, 2_000);
           if (!['approve', 'reject'].includes(b.verdict)) { json(res, 400, { error: 'verdict must be approve or reject' }); return true; }
           const r = await decideIdea(needAt(), db, cm[1], b.verdict, user.name);
-          json(res, r.status, r.error ? { error: r.error } : { ok: true, ...r.result });
-          // An approval writes no script (Alex 2026-12-04): Generate script / Skip script on the video do.
+          // Alex 2026-12-09: approving a Main (Alex Woung) idea starts Sienna's script right away. Raw videos get no
+          // script unless Alex presses Generate script himself.
+          let scriptStarted = false;
+          if (!r.error && b.verdict === 'approve' && r.result?.channel === 'Alex Woung') {
+            scriptStarted = await scriptJob(db, cfg, cm[1]).then(() => true, () => false);
+          }
+          json(res, r.status, r.error ? { error: r.error } : { ok: true, ...r.result, scriptStarted });
           return true;
         }
         const runDeps = () => ({ at: needAt(), db, cfg, fetchImpl: deps.fetchImpl, by: user.name, startScript: (vid: string, regenerate?: boolean) => scriptJob(db, cfg, vid, regenerate),

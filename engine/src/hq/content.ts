@@ -963,7 +963,7 @@ const DECIDE_READ = [CF.title, CF.ideaDecision, CF.stage, CF.channel, CF.recordi
  * Fresh reads (not the cache): the record, its channel's other rows (the dates already taken) and the settings.
  * Refuses a Duplicate, an idea already decided, and an approval without a channel. Logged in hq_content_log.
  */
-export async function decideIdea(at: Pick<HqAirtable, 'list' | 'get' | 'update'>, db: Db, id: string, verdict: IdeaVerdict, by: string, now = new Date()): Promise<{ status: number; error?: string; result?: { decision: string; recording: string; publish: string } }> {
+export async function decideIdea(at: Pick<HqAirtable, 'list' | 'get' | 'update'>, db: Db, id: string, verdict: IdeaVerdict, by: string, now = new Date()): Promise<{ status: number; error?: string; result?: { decision: string; recording: string; publish: string; channel: string } }> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(id)) return { status: 400, error: 'not a content record id' };
   const r = await at.get(CONTENT, id, DECIDE_READ);
   if (!r) return { status: 404, error: 'idea not found' };
@@ -1000,7 +1000,7 @@ export async function decideIdea(at: Pick<HqAirtable, 'list' | 'get' | 'update'>
   ];
   await db.query(`INSERT INTO hq_content_log (actor, action, record_id, title, changes) VALUES ($1,$2,$3,$4,$5)`, [by, verdict === 'approve' ? 'idea_approve' : 'idea_reject', id, s(f[CF.title]).slice(0, 200), JSON.stringify(changes)]);
   _resetContentCache();
-  return { status: 200, result: { decision: String(values[CF.ideaDecision]), recording: dates.recording, publish: dates.publish } };
+  return { status: 200, result: { decision: String(values[CF.ideaDecision]), recording: dates.recording, publish: dates.publish, channel: s(f[CF.channel]) } };
 }
 
 export async function contentLog(db: Db, limit = 15) {

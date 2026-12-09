@@ -682,7 +682,8 @@ Replaces the unfinished n8n workflow DulcyPPCInvoice01 (it never worked; it is l
 - **Why:** Alex: "you calling the campaigns by id numbers dont help me because i cant see them."
 
 ## 2026-12-04: Scripts are on demand and instant, never timed (Alex)
-- **Rule:** approving an idea does not write a script. On the video in HQ, **Generate script** starts Sienna's writer for that one video right away (about a minute; the page refreshes when it is ready, or shows the error). **Skip script** marks that no script is needed: the script step counts as done and the video moves on. "Write a script anyway" undoes the skip. No 30-minute sweep and no timer for scripts.
+- **Changed 2026-12-09 (Alex):** approving a **Main (Alex Woung)** idea now starts Sienna's script right away. **Raw** videos still get no script unless Alex presses Generate script. Alex: "script for main video for raw videos i dont need a script unless i want to generate one myself".
+- **Rule:** approving an idea does not write a script (Raw only since 2026-12-09). On the video in HQ, **Generate script** starts Sienna's writer for that one video right away (about a minute; the page refreshes when it is ready, or shows the error). **Skip script** marks that no script is needed: the script step counts as done and the video moves on. "Write a script anyway" undoes the skip. No 30-minute sweep and no timer for scripts.
 - **Why:** not every video needs a script, and waiting for a timer is slow. Alex: "it shouldnt be timed. when i press generate script it should run if i hit skip the generate script because not every video needs one then it just moves on. but it should be instant and not every 30m".
 
 ## 2026-12-04: Agents never say an email or message is "cut off"
