@@ -8,24 +8,10 @@
   <array>
     <string>/Users/alexwoung/dulcy-agents/youtube-uploader/run.sh</string>
   </array>
-  <!-- Every day at :23 past each hour, 9:00-21:00 Mac time. Uploads only a video Alex pressed
-       "Upload to YouTube" on in HQ. If the Mac is asleep, it runs once when it wakes. -->
-  <key>StartCalendarInterval</key>
-  <array>
-    <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>10</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>11</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>13</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>14</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>16</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>17</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>19</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>23</integer></dict>
-    <dict><key>Hour</key><integer>21</integer><key>Minute</key><integer>23</integer></dict>
-  </array>
+  <!-- Every minute; run.sh only asks HQ between 8 AM and 10 PM Mac time (2026-12-09). The check is one small
+       request, no Claude. If the Mac is asleep, it asks once it wakes. -->
+  <key>StartInterval</key>
+  <integer>60</integer>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>

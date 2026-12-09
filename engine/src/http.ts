@@ -1,3 +1,4 @@
+import { handleMacUploader } from './hq/macUploader.js';
 import http from 'node:http';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Db } from './db/pool.js';
@@ -67,6 +68,8 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
       // Client texts (2026-12-01): POST /twilio/sms, Twilio's "a message comes in" webhook (signature checked): STOP turns Text off.
       if (url.pathname === '/twilio/sms' && host !== cfg.hqHost && host !== cfg.portalHost && await handleTextInbound(db, cfg, req, res, url)) return;
       if (url.pathname.startsWith('/twilio/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTwilio(db, cfg, req, res, url, Date.now(), { ...hqDeps.urgent, chatModel: hqDeps.urgent?.chatModel ?? hqDeps.chatModel, chatAt: hqDeps.urgent?.chatAt ?? hqDeps.at })) return;
+      // Alex's Mac YouTube uploader asks for work once a minute (2026-12-09): src/hq/macUploader.ts, MAC_UPLOADER_KEY.
+      if (url.pathname.startsWith('/mac/youtube/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleMacUploader(cfg, req, res, url)) return;
       // Agent routines move their own HQ tasks (2026-11-29): the signed 72-hour link in each start (src/hq/taskLink.ts).
       if (url.pathname.startsWith('/agent-task/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTaskLink(db, cfg, req, res, url)) return;
       // Dulcy HQ: /hq/* on any host, everything on HQ_HOST (the engine's signed API is not reachable there).

@@ -328,6 +328,8 @@ export interface Config {
    * signs the Review Intent it wrote (HMAC-SHA256) so the n8n clip-review check can accept it. '' = off.
    */
   contentReviewSecret: string;
+  /** Alex's Mac YouTube uploader (2026-12-09): MAC_UPLOADER_KEY (32+ characters, the same value as ~/dulcy-agents/youtube-uploader/.key). '' = off. */
+  macUploaderKey: string;
   /**
    * HQ center parity (2026-11-28): the two webhooks the Campaign Center keeps outside the engine.
    * Sync with Bison = the full campaign sync relay (BISON_SYNC_WEBHOOK_URL, default the relay the screen
@@ -842,6 +844,7 @@ export function loadConfig(env = process.env): Config {
     typefullyApiKey: (env.TYPEFULLY_API_KEY || '').trim(),
     typefullySocialSetId: /^\d{1,12}$/.test((env.TYPEFULLY_SOCIAL_SET_ID || '').trim()) ? (env.TYPEFULLY_SOCIAL_SET_ID || '').trim() : '',
     contentReviewSecret: (env.CONTENT_REVIEW_SECRET || '').trim().length >= 32 ? (env.CONTENT_REVIEW_SECRET || '').trim() : '',
+    macUploaderKey: (env.MAC_UPLOADER_KEY || '').trim().length >= 32 ? (env.MAC_UPLOADER_KEY || '').trim() : '',
     bisonSyncWebhookUrl: (env.BISON_SYNC_WEBHOOK_URL ?? 'https://bison-sync-relay.scale-f9d.workers.dev/sync').trim(),
     bisonSenderSyncWebhookUrl: (env.BISON_SENDER_SYNC_WEBHOOK_URL || '').trim(),
     siennaIdeasHour: num('SIENNA_IDEAS_HOUR', 7, env),
