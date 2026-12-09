@@ -227,6 +227,49 @@ export function youtubeUploadCheck(r: Pick<Rec, 'youtubeUrl' | 'youtubeUpload' |
   if (!/approved|complete/i.test(r.thumbStatus)) return 'Approve the thumbnail first.';
   return '';
 }
+/**
+ * "Approve edit and thumbnail and she does the rest" (Alex 2026-12-09). Once Alex has approved the full video
+ * (HQ's Approve, logged as video_approve) and the thumbnail, Sienna queues the YouTube upload herself: scheduled
+ * for the video's planned publish date at 1 PM New York (the YouTube time HQ suggests), never "publish now".
+ * Pure: the value to write, or why it can't be queued.
+ */
+export const AUTO_UPLOAD_TIME = '13:00';
+export function autoUploadValue(r: Pick<Rec, 'youtubeUrl' | 'youtubeUpload' | 'finalAsset' | 'ytTitle' | 'ytDescription' | 'thumbStatus' | 'channel' | 'publishDate'>, now: number): { value: string; why: string; when: string } {
+  const check = youtubeUploadCheck(r);
+  if (check) return { value: '', why: check, when: '' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(r.publishDate)) return { value: '', why: 'the video has no planned publish date. Set it, or press "Upload to YouTube" and pick a time.', when: '' };
+  const t = nyWallToUtc(r.publishDate, AUTO_UPLOAD_TIME).getTime();
+  if (t < now + 3 * 3_600_000) return { value: '', why: `the planned publish date (${r.publishDate}) is past or less than 3 hours away. Press "Upload to YouTube" and pick a time.`, when: '' };
+  if (t > now + 180 * 86_400_000) return { value: '', why: `the planned publish date (${r.publishDate}) is more than 180 days away.`, when: '' };
+  const when = new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+  return { value: `queued:schedule:${new Date(t).toISOString()}`, why: '', when };
+}
+/** Alex's latest verdict on the full video in HQ (Approve / Request changes). */
+export async function videoApproved(db: Db, id: string): Promise<boolean> {
+  const q = await db.query(`SELECT action FROM hq_content_log WHERE record_id = $1 AND action IN ('video_approve', 'video_changes') ORDER BY id DESC LIMIT 1`, [id]);
+  return (q.rows[0] as { action?: string } | undefined)?.action === 'video_approve';
+}
+/**
+ * After an approval, or once the YouTube details are written: when the edit and the thumbnail are both approved,
+ * queue the scheduled upload. Returns one sentence for HQ's message ('' = nothing to say). Never throws.
+ */
+export async function sheDoesTheRest(d: { at: Pick<HqAirtable, 'get' | 'update'>; db: Db }, id: string, now = Date.now()): Promise<string> {
+  try {
+    const raw = await d.at.get(CONTENT, id, READ);
+    if (!raw) return '';
+    const r = recOf(raw);
+    if (r.youtubeUrl || r.youtubeUpload) return '';
+    if (!/approved|complete/i.test(r.thumbStatus)) return '';
+    if (!(await videoApproved(d.db, id))) return 'Approve the full video too; then Sienna schedules the YouTube upload.';
+    if (!r.ytTitle || !r.ytDescription) return 'Sienna schedules the YouTube upload once the title and description are written.';
+    const a = autoUploadValue(r, now);
+    if (!a.value) return `Sienna could not schedule the YouTube upload: ${a.why}`;
+    await d.at.update(CONTENT, id, { [XF.youtubeUpload]: a.value });
+    await log(d.db, 'Sienna (after your approvals)', 'auto_youtubeUpload', id, r.title, [{ field: 'YouTube Upload (Mac)', from: '', to: a.value }]);
+    _resetContentCache();
+    return `Sienna scheduled the YouTube upload: it goes live ${a.when} ET. Your Mac uploads it before then; "Cancel upload" stops it.`;
+  } catch { return ''; }
+}
 export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly string[]).includes(String(x));
 /** Content Automation Action values (the field's 4 choices). */
 const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.io', syncFrame: 'Sync Frame.io', shortClips: 'Submit to OpusClip', refreshClips: 'Refresh Opus Clips', posts: 'Generate Distribution Pack' };
@@ -456,7 +499,11 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (r.youtubeUrl) return refuse('The video is already on YouTube; the thumbnail is final.');
       if (/generating/i.test(r.thumbStatus) && await stillWorking(['run_thumbnail', 'run_thumbnailRevise'])) return refuse('A thumbnail is still being made.');
       if (!r.thumbUrl) return refuse('There is no thumbnail to approve yet.');
-      return writeField({ [XF.thumbnailStatus]: 'Approved' }, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Approved' }], 'Thumbnail approved. Next: the YouTube title and description.');
+      {
+        const res = await writeField({ [XF.thumbnailStatus]: 'Approved' }, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Approved' }], 'Thumbnail approved.');
+        const rest = await sheDoesTheRest(d, id, d.now);
+        return { ...res, message: rest ? `${res.message} ${rest}` : res.message };
+      }
     case 'youtubeDetails': {
       if (d.engine) {
         // Engine path (step 2): typed chapters are saved first so the description keeps them.

@@ -15,7 +15,7 @@ import { createOpenAIClient } from '../providers/openai.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache, parsePrep } from './content.js';
 import { FRAME_PROJECT } from './contentJobs.js';
-import { buildYouTubeDescription } from './contentActions.js';
+import { buildYouTubeDescription, sheDoesTheRest } from './contentActions.js';
 
 /** Fields beyond CF / XF. */
 export const TF = { videoId: 'fldrfTQx4AF0jRQkB', previousThumb: 'fldlQMtp6d4MuiiAn', revisionText: 'fldWZV5X4F5d09bP1', revisionId: 'fld5R18BancvpeqKR', chapters: 'fld7hWhOY2lNk0AfR' } as const;
@@ -314,7 +314,10 @@ export const contentYoutubeDetailsStage: Stage = async (ctx) => {
     }
     await at.update(CONTENT, id, { [CF.ytTitle]: title, [XF.youtubeDescription]: description, [XF.message]: message, [XF.error]: '' });
     _resetContentCache();
-    return { message, title };
+    // Edit and thumbnail already approved: Sienna schedules the upload now (Alex 2026-12-09).
+    const rest = await sheDoesTheRest({ at, db: ctx.db }, id);
+    if (rest && /scheduled/.test(rest)) await at.update(CONTENT, id, { [XF.message]: `${message} ${rest}` });
+    return { message: rest ? `${message} ${rest}` : message, title };
   } catch (e) {
     const msg = String((e as Error)?.message ?? e).slice(0, 500);
     await at.update(CONTENT, id, { [XF.error]: `YouTube details failed: ${msg}`, [XF.message]: `YouTube details failed: ${msg}` }).catch(() => {});
