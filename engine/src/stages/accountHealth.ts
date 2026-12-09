@@ -246,6 +246,7 @@ export const accountHealthStage: Stage = async (ctx) => {
   const from = String(ctx.job.input.from ?? cfg.accountHealthFrom);
   // LEN(…&'') keeps a real 0% score: Airtable treats 0 as equal to '' (11/28: 30 inboxes at 0% were skipped).
   const tests = await at.list(PLACEMENT, `AND(NOT({Spam Protocol Processed}),IS_AFTER(CREATED_TIME(),'${from}'),LEN({Overall Score}&'')>0)`, Object.values(PT), Number(ctx.job.input.max ?? 300), { sortField: 'Test Date' });
+  const backToWork: { accountId: string; email: string; clientIds: string[]; campaignIds: string[] }[] = [];
   const out = { tests: tests.length, rested: [] as string[], recovered: [] as string[], replace: [] as string[], held: 0, ok: 0, failed: [] as string[], cancelledDomain: 0 };
   const cancelled = tests.length ? await cancelledDomains(at) : new Set<string>();
   // Atlas keeps Email Accounts honest first: inboxes on cancelled domains become Status = Cancelled.
@@ -280,6 +281,7 @@ export const accountHealthStage: Stage = async (ctx) => {
           [EA.healthReason]: (Array.isArray(af[EA.healthReason]) ? (af[EA.healthReason] as any[]).map(v) : []).filter((r) => r !== 'Poor Inbox Placement' && r !== 'High Bounce Rate'), [EA.lastAction]: new Date().toISOString() });
         await logActivity(cfg, { event: `Account recovered: ${email}`, type: 'Fixed', agent: 'Atlas', details: `Retest ${score}% (${PASS_SCORE}%+). Daily limit back to ${back}.`, emailAccountRecordIds: [acct.id], clientRecordIds: clients, campaignRecordIds: camps, jobId: ctx.job.id });
         await trackClose(ctx.db, restTaskKey(acct.id), `Recovered: retest ${score}%, daily limit back to ${back}`);
+        backToWork.push({ accountId: acct.id, email: email || v(af[EA.email]), clientIds: clients, campaignIds: camps });
         await mark('Recovered'); out.recovered.push(`${email} (${score}%)`);
       } else if (action === 'replace') {
         // Step: check the domain blacklist again before replacing.
@@ -315,6 +317,9 @@ export const accountHealthStage: Stage = async (ctx) => {
     }
   }
 
+  // Recovered inboxes on no sending campaign go back on one (Alex 2026-12-09; stages/recoverAddBack.ts).
+  const addedBack = ctx.dryRun || !backToWork.length ? [] : await (await import('./recoverAddBack.js')).addBackRecovered(at, backToWork)
+    .catch((e) => [`Could not add recovered inboxes back to a campaign: ${String((e as Error).message ?? e).slice(0, 160)}`]);
   // The one "Replace N domains?" card in Money (Ledger), replacing one card per inbox (Alex 2026-12-06).
   if (!ctx.dryRun && out.replace.length) await (await import('./replaceBatch.js')).syncReplaceCard(at, ctx.db, { cfg }).catch((e) => console.error(JSON.stringify({ level: 'warn', message: 'replace card not refreshed', err: String((e as Error).message ?? e).slice(0, 200) })));
   // The one "N inboxes resting · next test <day>" task, refreshed once per run (Alex 2026-11-30).
@@ -325,6 +330,7 @@ export const accountHealthStage: Stage = async (ctx) => {
       `Account health (Atlas), ${tests.length} placement test${tests.length === 1 ? '' : 's'} read:`,
       out.rested.length ? `:zzz: Rested 7 days (under ${PASS_SCORE}%), daily limit 0:\n${list(out.rested)}` : '',
       out.recovered.length ? `:white_check_mark: Recovered, limit restored:\n${list(out.recovered)}` : '',
+      addedBack.length ? `:arrows_counterclockwise: Back on a campaign:\n${list(addedBack)}` : '',
       out.replace.length ? `:shopping_trolley: Failed the retest, replacement waiting for your ✅ (one card in Decisions → Money):\n${list(out.replace)}` : '',
       inactive?.marked.length ? `:no_entry: Marked inactive (domain cancelled): ${inactive.marked.length} inbox${inactive.marked.length === 1 ? '' : 'es'}${inactive.inCampaigns.length ? `; ${inactive.inCampaigns.length} on a campaign: Atlas is taking them off (paused, removed, resumed)` : ''}.` : '',
       ...failureLines(out.failed),
