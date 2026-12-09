@@ -237,6 +237,8 @@ export interface Config {
    * event (HOOK_SECRET_SLACK) and polled every ATLAS_SLACK_POLL_MIN minutes (default 3; 15 once Slack events are on).
    */
   atlasSlackOn: boolean;
+  /** A client's change request in Slack marks the waiting campaign Changes Requested (Alex 2026-12-09). ATLAS_SLACK_CHANGES=off stops it. */
+  atlasSlackChangesOn: boolean;
   atlasSlackPollMin: number;
   /** Slack user IDs of the Dulcy team (SLACK_DULCY_USERS, comma list; SLACK_APPROVERS always count): their messages are not "a client wrote". */
   slackDulcyUsers: string[];
@@ -779,6 +781,7 @@ export function loadConfig(env = process.env): Config {
     coleGmailOn: (env.COLE_GMAIL || 'on').trim().toLowerCase() !== 'off',
     coleGmailEveryMin: Math.max(1, num('COLE_GMAIL_EVERY_MIN', 2, env)),
     atlasSlackOn: (env.ATLAS_SLACK || 'on').trim().toLowerCase() !== 'off',
+    atlasSlackChangesOn: (env.ATLAS_SLACK_CHANGES || 'on').trim().toLowerCase() !== 'off',
     atlasSlackPollMin: Math.max(1, num('ATLAS_SLACK_POLL_MIN', 3, env)),
     slackDulcyUsers: (env.SLACK_DULCY_USERS ?? '').split(',').map((x) => x.trim()).filter((x) => /^[UW][A-Z0-9]{4,}$/.test(x)),
     watchModel: (env.WATCH_MODEL ?? '').trim() || 'claude-haiku-5-5',

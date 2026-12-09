@@ -949,18 +949,29 @@ export const campaignPipelineStage: Stage = async (ctx) => {
       const wf = val(c?.fields[CC.workflow]);
       // Feedback already on the Campaign when it was sent (an earlier round, e.g. Alex's own pull-back) is not an answer
       // (2026-12-04: MJJ Repair Overflow was pulled back from the portal by its round-5 "Request Changes").
-      const fb = portalFeedbackSig(c?.fields ?? {}) === (r.portal_feedback_seen ?? null) ? '' : val(c?.fields[CC.clientFeedback]);
+      // The feedback fields are lookups of every Campaign Feedback record, oldest first: the newest answer is the last.
+      const last = (v: unknown) => (Array.isArray(v) ? val(v[v.length - 1]) : val(v));
+      const fb = portalFeedbackSig(c?.fields ?? {}) === (r.portal_feedback_seen ?? null) ? '' : last(c?.fields[CC.clientFeedback]);
       if (wf === 'Approved' || /approve campaign/i.test(fb)) { await setState('client_approved'); say(`client approved (${val(c?.fields[CC.approvalSource]) || 'portal'})`); }
       else if (wf === 'Changes Requested' || /request changes/i.test(fb)) {
-        const notes = [`Area: ${val(c?.fields[CC.selectChanges]) || 'Copy'}`, val(c?.fields[CC.reviewFeedback]), val(c?.fields[CC.additionalContext])].filter(Boolean).join('\n');
-        if (!/copy|entire/i.test(val(c?.fields[CC.selectChanges]) || 'copy')) { await setState('stuck'); say(`client asked for list changes (${notes.replace(/\n/g, ' · ')}): over to you`); continue; }
+        const notes = [`Area: ${last(c?.fields[CC.selectChanges]) || 'Copy'}`, last(c?.fields[CC.reviewFeedback]), last(c?.fields[CC.additionalContext])].filter(Boolean).join('\n');
+        if (!/copy|entire/i.test(last(c?.fields[CC.selectChanges]) || 'copy')) { await setState('stuck'); say(`client asked for list changes (${notes.replace(/\n/g, ' · ')}): over to you`); continue; }
         if (!ctx.dryRun) await ctx.db.query(`UPDATE campaign_plans SET state='approval2_wait', copy_state='queued', copy_round=copy_round+1, copy_feedback=right(concat_ws(E'\n\n', NULLIF(copy_feedback, ''), 'Round ' || (copy_round + 1) || ': ' || $2), 8000), updated_at=now() WHERE id=$1`, [r.id, notes.slice(0, 4000)]);
         say('client asked for copy changes → Scribe rewrites, then approval 2 again');
       }
       continue;
     }
     // After the client approves (Alex 2026-11-25): copy back in place → spintax → free healthy inboxes → Build → Launch.
-    if (LAUNCH_STATES.has(r.state)) { if (r.campaign_rec && r.copy) await advanceToLive(ctx, at, planLaunchItem(r), planLaunchStore(ctx.db, r.id), say); continue; }
+    if (LAUNCH_STATES.has(r.state)) {
+      // Sent back before the build (Alex 2026-12-09: the client asked for changes in Slack, or a copy card resubmitted it):
+      // back to client review, so the client's notes go to Scribe and the old copy is never built.
+      if (r.campaign_rec && PLAN_BEFORE_BUILD.has(r.state)) {
+        const wf = val((await at.get(CAMPAIGNS, r.campaign_rec, [CC.workflow]))?.fields[CC.workflow]);
+        if (['Client Review', 'Changes Requested'].includes(wf)) { await setState('client_review'); say(`back in ${wf} before the build → waiting on the client again`); continue; }
+      }
+      if (r.campaign_rec && r.copy) await advanceToLive(ctx, at, planLaunchItem(r), planLaunchStore(ctx.db, r.id), say);
+      continue;
+    }
     // Dulcy Free Campaigns (Alex 2026-11-29): Atlas (re)drafts the prospect email and posts its card; then the plan
     // waits for the prospect's answer, which Alex marks in HQ (no auto-approve).
     if (r.state === 'prospect_draft') { const { draft } = await draftFreeEmail(ctx, at, r); say(`prospect email drafted (round ${draft.round}) → card posted`); continue; }
@@ -2005,6 +2016,8 @@ export async function plansDue(db: Db): Promise<number[]> {
 // ---------- Part 3: from client approval to live (Alex 2026-11-25: free healthy inboxes; auto-launch when every launch check passes) ----------
 // Since 2026-11-29 the same steps (advanceToLive) also take a hand-built campaign from its spintax to live (handBuiltLaunches).
 export const LAUNCH_STATES = new Set(['client_approved', 'spintax', 'warmup_wait', 'need_inboxes', 'building', 'launching']);
+/** Launch steps before anything is built in EmailBison: a campaign sent back to review here waits on the client again. */
+export const PLAN_BEFORE_BUILD = new Set(['client_approved', 'spintax', 'warmup_wait', 'need_inboxes']);
 /** Campaigns fields for the Campaign Center buttons and the build (kept here: importing campaignActions would loop). */
 const CX = {
   status: 'fldZABZwE9SmnwMv3', accounts: 'fldi906rwZ9YOpU64', createSpintax: 'fldsvgKf6U5zDOygf', automationRequest: 'fldKZKnaFMiAHrDEE',
