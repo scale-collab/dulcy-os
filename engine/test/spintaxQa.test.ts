@@ -93,6 +93,7 @@ test('the press: engine path queues "Create Spintax" and leaves create_spintax o
   assert.equal(e[AP.createSpintax], false); assert.equal(e[AP.engineAction], 'Create Spintax'); assert.equal(e[AP.runsOnEngine], true);
   const o = spintaxPress({}, now, false);
   assert.equal(o[AP.createSpintax], true); assert.equal(o[AP.engineAction], undefined);
-  assert.equal(engineSpintaxOn({}), true); assert.equal(engineSpintaxOn({ ENGINE_SPINTAX: 'off' }), false);
-  assert.ok(loadConfig({ ...process.env, ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://u:p@localhost/x', LIVE_STAGES: '' }).liveStages.includes('campaign.spintax'));
+  assert.equal(engineSpintaxOn({ EMAILGUARD_API_KEY: 'k' }), true); assert.equal(engineSpintaxOn({ ENGINE_SPINTAX: 'off', EMAILGUARD_API_KEY: 'k' }), false);
+  assert.equal(engineSpintaxOn({}), false, 'no EmailGuard key: the n8n path stays');
+  assert.ok(loadConfig({ ...process.env, ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: 'postgres://u:p@localhost/x', LIVE_STAGES: '', EMAILGUARD_API_KEY: 'k' }).liveStages.includes('campaign.spintax'));
 });

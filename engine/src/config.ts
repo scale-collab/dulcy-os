@@ -684,7 +684,8 @@ export function fireTargets(env: NodeJS.ProcessEnv): Record<string, { url: strin
 
 /** ENGINE_SPINTAX: the engine runs spintax QA (default on; "off" = the old n8n path). Pure. */
 export function engineSpintaxOn(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.ENGINE_SPINTAX ?? 'on').trim().toLowerCase() !== 'off';
+  // Needs the EmailGuard key: without it the old n8n path stays, so a deploy before the key is added breaks nothing.
+  return (env.ENGINE_SPINTAX ?? 'on').trim().toLowerCase() !== 'off' && Boolean(env.EMAILGUARD_API_KEY);
 }
 
 export function loadConfig(env = process.env): Config {
