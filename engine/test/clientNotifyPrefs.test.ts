@@ -148,9 +148,9 @@ test('types: all on by default; Airtable Types map to the five settings; System 
 
 // ---------- portal (2026-12-01: per login, where each type goes: Text · Email · Slack; the portal always) ----------
 const chOf = (b: any) => Object.fromEntries(b.types.map((t: any) => [t.key, t.channels]));
-const ALL_SLACK = Object.fromEntries(Object.keys(DEFAULT_PREFS).map((k) => [k, { sms: false, email: false, slack: true }]));
+const ALL_SLACK = Object.fromEntries(Object.keys(DEFAULT_PREFS).map((k) => [k, { sms: false, email: k === 'campaignReview', slack: true }])); // review email on by default (Alex 2026-12-09)
 
-test('portal: per login; defaults Slack on (the client setting), Email and Text off; Text "not set up yet" without Twilio; another login is untouched', { skip }, async () => {
+test('portal: per login; defaults Slack on (the client setting), Email on only for campaign review, Text off; Text "not set up yet" without Twilio; another login is untouched', { skip }, async () => {
   const pat = await clientCookie('pat@twentywest.com', A1);
   const gina = await clientCookie('gina@twentywest.com', A2);
   const ben = await clientCookie('ben@boltlegal.com', B1);

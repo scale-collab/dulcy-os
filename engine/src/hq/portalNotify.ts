@@ -3,7 +3,7 @@
 //
 // - Per LOGIN (client_user_notify_prefs). Every type is always in the portal's list (no switch).
 // - Defaults (a login that never saved): Slack = the client's own setting (client_notify_prefs, all on by default, which is
-//   what the client's Slack channel gets today); Email and Text off.
+//   what the client's Slack channel gets today); Email on only for "Campaign needs your review" (Alex 2026-12-09); Text off.
 // - Slack: the client's ONE shared channel, posted by the existing automations (the Dulcy Agents bot / n8n). A type is
 //   posted there when at least one login of the client wants it there (GET /hooks/client-prefs answers `send`).
 // - Email: this engine sends it (plain SMTP, the same setup as the portal's sign-in codes) to each login that chose Email:
@@ -36,9 +36,10 @@ export type UserNotifyPrefs = Record<NotifyKey, ChannelSet>;
 export const CHANNEL_LABEL: Record<Channel, string> = { sms: 'Text', email: 'Email', slack: 'Slack' };
 const REC = /^rec[A-Za-z0-9]{14}$/;
 
-/** A login that never saved: Slack follows the client's setting, Email and Text off. Pure. */
+/** A login that never saved: Slack follows the client's setting; Email on only for "Campaign needs your review"
+ *  (Alex 2026-12-09: no client misses a review); Text off. Pure. */
 export function defaultUserPrefs(client: NotifyPrefs): UserNotifyPrefs {
-  return Object.fromEntries(NOTIFY_KEYS.map((k) => [k, { sms: false, email: false, slack: client[k] !== false }])) as UserNotifyPrefs;
+  return Object.fromEntries(NOTIFY_KEYS.map((k) => [k, { sms: false, email: k === 'campaignReview', slack: client[k] !== false }])) as UserNotifyPrefs;
 }
 /** Saved choices over the defaults; anything that is not a boolean keeps the default (Text: off). Pure. */
 export function normalizeUserPrefs(raw: unknown, base: UserNotifyPrefs): UserNotifyPrefs {

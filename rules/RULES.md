@@ -904,3 +904,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - The description uses `———` as its separator, not `***` (Airtable rich text stores `***` as `\*\*\*`, and those backslashes would reach YouTube). The Mac uploader also removes such backslashes before upload.
 - A result Alex claims on camera (e.g. "3,500 booked meetings") stays in the video if he says keep it, but is not repeated in the description unless it is verified.
 - Why: the first 4 Raw descriptions were written from the idea notes only and invented a "6–12 hour schedule", "exit triggers", a "two-week sprint" and "starter pricing"; chapters were never filled; one video had no details at all.
+
+## 2026-12-09: Campaign review email is on by default for every client login
+- Every client portal login gets the "Campaign needs your review" email unless that person turned it off in their portal settings. Slack still follows the client's setting; Text stays off. Other notification emails stay off until the login turns them on.
+- Why: Human Marketing's Zack and Joel are on the portal but got no review email on Dec 4 (Slack only), because email started off for every login (Alex: "what do you mean why didnt it send. they are logged in").
