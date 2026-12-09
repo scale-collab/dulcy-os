@@ -645,3 +645,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-09: Mac YouTube uploader: video link now read from any youtu.be link in the upload dialog (2 s per try). Why: first real upload (Pay) reached YouTube but waited on the old link selector.
 - 2026-12-09: Mac YouTube uploader must confirm YouTube saved the video (Done enabled, upload window closes; screenshots before/after Done), else it reports a failure. Why: What I'd Tell Myself was reported scheduled but stayed a Draft.
 - 2026-12-09: Mac YouTube uploader presses YouTube's "We're still checking your content → Got it" box after Schedule; HQ shows upload failures in plain words. Why: Learn stayed a Draft behind that box; Alex: the raw error was hard to read.
+- 2026-12-09: Mac YouTube uploader counts YouTube's own confirmation box ("Video processing … will be set to public on …") as saved. Why: Full-Time was scheduled correctly but reported as a Draft.
