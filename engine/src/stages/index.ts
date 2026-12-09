@@ -3,7 +3,7 @@ import { verifyStage } from './verify.js';
 import { campaignBuildStage } from './campaignBuild.js';
 import { campaignTopupStage } from './campaignTopup.js';
 import { bounceCheckStage } from './bounceCheck.js';
-import { campaignLaunchStage, campaignPauseStage, campaignSendersStage } from './campaignControl.js';
+import { campaignLaunchStage, campaignPauseStage, campaignPruneStage, campaignSendersStage } from './campaignControl.js';
 import { inboxOffCampaignsStage } from './offCampaigns.js';
 import { companySampleStage } from './companySample.js';
 import { companyExpandStage } from './companyExpand.js';
@@ -183,6 +183,12 @@ export const STAGES: Record<string, StageDef> = {
     deadlineMs: 30 * 60_000,
     maxAttempts: 3,
     description: 'Pause Campaign (Campaign Center): pause each running EmailBison campaign of the record right away and confirm it is paused. Never resumes.',
+  },
+  'campaign.prune': {
+    run: campaignPruneStage,
+    deadlineMs: 60 * 60_000,
+    maxAttempts: 3,
+    description: 'Remove Bad Fits (Campaign Center): stop the campaign\'s future emails to leads at companies its lead list now cuts (after a Refit). A live campaign is paused, cleaned and resumed. History kept; leads who replied are left alone.',
   },
   'campaign.senders': {
     run: campaignSendersStage,

@@ -285,3 +285,63 @@ export const campaignSendersStage: Stage = async (ctx) => {
     message: [...results.map(line), ...warnings.map((w) => `Warning: ${w}`)].join('\n'),
   };
 };
+
+// ---------------------------------------------------------------- remove bad fits (Alex, 2026-12-09)
+
+/**
+ * campaign.prune ("Remove Bad Fits"): after a Refit, stop this campaign's emails to leads at companies the fit check now
+ * cuts. A live campaign is paused, the bad-fit leads get "stop future emails" (history, stats and conversations kept; not a
+ * delete), then it is resumed. A lead whose company is not on the list, or who already replied, is left alone: one odd
+ * record never stops the job. Why (Alex): the MJJ list was ~68% misfits after the AI refit; "pause it and stop sending on
+ * the bad fit companies and resume sending on the good fits".
+ */
+export const campaignPruneStage: Stage = async (ctx) => {
+  const input = readControl(ctx.job.input);
+  const listIds = ((ctx.job.input as any).listIds ?? []) as string[];
+  if (!listIds.length) throw new PermanentError('this campaign has no linked lead list, so there is nothing to check its leads against');
+  const bison = clientFor(ctx, input);
+  const tiers = await ctx.step('tiers', async () => {
+    const r = await ctx.db.query(`SELECT domain, tier FROM lead_companies WHERE list_id = ANY($1::text[])`, [listIds]);
+    const cut = new Set<string>(), keep = new Set<string>();
+    for (const row of r.rows) (row.tier === 'Cut' ? cut : keep).add(String(row.domain).toLowerCase());
+    for (const d of keep) cut.delete(d); // kept on any linked list = kept
+    return { cut: [...cut], companies: r.rows.length };
+  });
+  if (!tiers.companies) throw new PermanentError('the linked lead list has no saved companies in the engine; run Refit Companies on it first');
+  const cut = new Set(tiers.cut);
+  const domainOf = (email: string) => email.split('@')[1]?.replace(/^www\./, '') ?? '';
+  const lines: string[] = [];
+  let totalStopped = 0;
+  for (const t of input.targets) {
+    const plan = await ctx.step(`plan:${t.campaignId}`, async () => {
+      await bison.confirmCampaignHere(t.campaignId);
+      const leads = await bison.campaignLeadStates(t.campaignId);
+      const bad = leads.filter((l) => !l.replied && cut.has(domainOf(l.email)) && !['sequence_finished', 'sequence_stopped', 'bounced', 'unsubscribed'].includes(l.status));
+      return { total: leads.length, bad: bad.map((l) => l.id), repliedKept: leads.filter((l) => l.replied && cut.has(domainOf(l.email))).length, status: await bison.campaignStatus(t.campaignId) };
+    });
+    if (!plan.bad.length) { lines.push(`${t.name ?? t.campaignId}: ${plan.total} leads, none at cut companies still to be emailed`); continue; }
+    if (ctx.dryRun) { lines.push(`${t.name ?? t.campaignId}: would stop ${plan.bad.length} of ${plan.total} leads (bad-fit companies)`); continue; }
+    const wasLive = LIVE_STATUSES.includes(plan.status);
+    if (wasLive) {
+      await pauseCall(ctx, bison, t.campaignId, `prune-pause:${t.campaignId}`);
+      await waitForStatus(ctx, bison, `prune-paused:${t.campaignId}`, t.campaignId, ['paused'], `campaign ${t.campaignId}: the pause did not take effect`);
+    }
+    for (let i = 0; i < plan.bad.length; i += 500) {
+      const chunk = plan.bad.slice(i, i + 500);
+      await ctx.paid({
+        callKey: `prune-stop:${t.campaignId}:${i}`, provider: 'emailbison', units: 0,
+        run: async () => { await bison.stopFutureEmails(t.campaignId, chunk); return { stopped: chunk.length }; },
+        // Stopping the same leads twice is harmless: an unclear attempt is simply made again.
+        reconcile: async () => null,
+        dryRunResult: () => ({ stopped: 0 }),
+      });
+    }
+    if (wasLive) {
+      await resumeCall(ctx, bison, t.campaignId, `prune-resume:${t.campaignId}`);
+      await waitForStatus(ctx, bison, `prune-live:${t.campaignId}`, t.campaignId, LIVE_STATUSES, `campaign ${t.campaignId}: paused for Remove Bad Fits but did not resume; resume it in Campaign Center`);
+    }
+    totalStopped += plan.bad.length;
+    lines.push(`${t.name ?? t.campaignId}: stopped ${plan.bad.length} of ${plan.total} leads at bad-fit companies${plan.repliedKept ? ` (${plan.repliedKept} who replied left alone)` : ''}${wasLive ? '; paused, cleaned and resumed' : ''}`);
+  }
+  return { dryRun: ctx.dryRun, stopped: totalStopped, message: lines.join('\n') };
+};

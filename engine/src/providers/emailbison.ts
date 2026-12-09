@@ -219,6 +219,19 @@ export function createBisonClient(o: BisonOptions) {
     },
     attachLeadList: (campaignId: number, leadListId: number) =>
       call('POST', `/api/campaigns/${campaignId}/leads/attach-lead-list`, { lead_list_id: leadListId }, { write: true }),
+    /** Every lead in a campaign: id, email, whether they replied (Remove Bad Fits, 2026-12-09). */
+    async campaignLeadStates(campaignId: number): Promise<{ id: number; email: string; replied: boolean; status: string }[]> {
+      const rows = await pages<any>(`/api/campaigns/${campaignId}/leads?per_page=100`, 2000);
+      return rows.map((x) => {
+        const d = x?.lead_campaign_data ?? {};
+        const status = String(d.status ?? '').toLowerCase();
+        return { id: Number(x?.id), email: String(x?.email ?? '').toLowerCase(), replied: Number(d.replies ?? 0) > 0 || !!d.interested || status === 'replied', status };
+      }).filter((l) => Number.isSafeInteger(l.id) && l.id > 0);
+    },
+    /** Stop this campaign's future emails to these leads. History, stats and conversations are kept (not a delete). */
+    async stopFutureEmails(campaignId: number, leadIds: number[]): Promise<void> {
+      await call('POST', `/api/campaigns/${campaignId}/leads/stop-future-emails`, { lead_ids: leadIds }, { write: true });
+    },
     async campaignLeadTotal(campaignId: number): Promise<number> {
       const r = await call('GET', `/api/campaigns/${campaignId}/leads?page=1`);
       const total = Number(r?.meta?.total);

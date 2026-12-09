@@ -296,6 +296,8 @@ SSH in: `ssh -o ServerAliveInterval=30 root@178.156.132.86`
 
 ## 9. Change log
 
+- **2026-12-09: Remove Bad Fits (Campaign Center).** After Refit Companies on a list, press **Remove Bad Fits** on its campaign: the engine pauses a live campaign, stops future emails to every lead whose company the list now cuts (leads who replied are left alone; history and conversations are kept), then resumes it. The message says how many were stopped per campaign.
+
 - **2026-12-09: fit check is fast again.** The AI first judges every company on its DiscoLike data (seconds per thousand). Homepage text is pulled only as a second look for the companies it would cut and the ones with almost no description, at most 3 minutes per run (FIT_TEXT_BUDGET_S); DiscoLike limits that call to about 45 a minute. The AI no longer cuts on size, and never cuts a company its own reason says to keep.
 
 - **2026-12-09: spintax and rebuilds.** Spam-flagged words are reworded by the AI with plain, same-meaning words that fit the sentence (no fixed list). If nothing passes after 6 EmailGuard checks, the cleanest version is used and the campaign moves on; nobody has to step in. Pressing Build after the EmailBison campaign was deleted now makes a fresh campaign instead of stopping with "campaign X is not in workspace".
