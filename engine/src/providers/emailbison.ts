@@ -112,6 +112,10 @@ export function createBisonClient(o: BisonOptions) {
      * Confirm a campaign is in our workspace. Uses the workspace's own campaign list: some single
      * reads answer for campaigns in other workspaces, the list does not.
      */
+    /** Is this campaign in our workspace's campaign list (false once it is deleted)? */
+    async hasCampaign(id: number): Promise<boolean> {
+      return (await pages<any>('/api/campaigns')).some((c) => Number(c.id) === id);
+    },
     async confirmCampaignHere(id: number): Promise<void> {
       const here = (await pages<any>('/api/campaigns')).some((c) => Number(c.id) === id);
       if (!here) throw new NeedsReviewError(`campaign ${id} is not in workspace ${o.teamId ?? '(no workspace set)'}; it was created while the key pointed at another workspace. Find it with: cli.js whereis ${id}`);

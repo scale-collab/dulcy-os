@@ -1,25 +1,16 @@
 // Spintax + spam QA in the engine (Alex 2026-12-09): spam words reworded, pass rule, subject labels, n8n parity.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dedupeGroups, expectedRows, fixSubject, hasVariantLabel, passes, prepareRow, sequenceFieldsFor, sourceEmails, spinQuality, swapSpamWords, toughWordsIn } from '../src/campaign/spintaxQa.js';
+import { expectedRows, fixSubject, hasVariantLabel, passes, prepareRow, sequenceFieldsFor, sourceEmails, spinQuality } from '../src/campaign/spintaxQa.js';
 import { parseSpamAnswer } from '../src/providers/emailguard.js';
 import { qaVariant } from '../src/stages/campaignSpintax.js';
 import { spintaxPress, AP } from '../src/campaign/approvedPrepare.js';
 import { CAMPAIGN_FIELDS } from '../src/campaign/campaignFields.js';
 import { engineSpintaxOn, loadConfig } from '../src/config.js';
 
-test('tough spam words are reworded (click, sale, ad, purchase), merge tags and other words untouched', () => {
-  assert.equal(swapSpamWords('Just click here to see it.'), 'Just press here to see it.');
-  assert.equal(swapSpamWords('Clicking the link shows clicks.'), 'Pressing the link shows presses.');
-  assert.equal(swapSpamWords('Every sale counts, a sale is a sale.'), 'Every order counts, an order is an order.');
-  assert.equal(swapSpamWords('our sales team'), 'our sales team', '"sales" (the team) is another word');
-  assert.equal(swapSpamWords('We wrote an ad and 3 ads.'), 'We wrote a creative and 3 creatives.');
-  assert.equal(swapSpamWords('Ad spend is up; ad-hoc stays.'), 'Creative spend is up; ad-hoc stays.');
-  assert.equal(swapSpamWords('Before they purchase, your purchase, they purchased'), 'Before they buy, your order, they bought');
-  assert.equal(swapSpamWords('Hi {FIRST_NAME}, {AD_COMPANY} and ADS'), 'Hi {FIRST_NAME}, {AD_COMPANY} and ADS');
-  assert.equal(swapSpamWords('{click|press} the {ad|creative}'), 'press the creative', 'a group whose options become the same is unwrapped');
-  assert.equal(dedupeGroups('{a|b|A}'), '{a|b}');
-  assert.deepEqual(toughWordsIn('click the ad for a sale').sort(), ['ad', 'click', 'sale']);
+test('no fixed word swaps: the copy reaches EmailGuard as written (the AI rewords flagged words in context)', () => {
+  const row = { step: 1, variant: 'A', subject: 'quick idea', body: 'We got their site, ads and email working together.', approvedSubject: 'quick idea', approvedBody: 'We got their site, ads and email working together.' };
+  assert.equal(prepareRow(row).body, 'We got their site, ads and email working together.');
 });
 
 test('pass rule: score ≤ 2 (isSpam false) any time; the last check passes at ≤ 3; spintax must be valid', () => {
@@ -71,20 +62,21 @@ test('EmailGuard answer is read wherever its fields sit; no score = not ok', () 
   assert.equal(parseSpamAnswer({}).ok, false);
 });
 
-test('one variant: the swap runs before the first check; a fail gets a rewrite; 3 passes at the last check', async () => {
-  const row = { step: 1, variant: 'A', subject: 'quick idea', body: 'Hi {FIRST_NAME}, click to see the ad.', approvedSubject: 'quick idea', approvedBody: 'Hi {FIRST_NAME}, click to see the ad.' };
-  const seen: string[] = [];
+test('one variant: a fail gets a rewrite; 3 passes at the last check; above that the cleanest version is kept', async () => {
+  const row = { step: 1, variant: 'A', subject: 'quick idea', body: 'Hi {FIRST_NAME}, {see|look at} the page.', approvedSubject: 'quick idea', approvedBody: 'Hi {FIRST_NAME}, see the page.' };
   const ok = await qaVariant(row, { generate: async () => ({ variants: [] }), repair: async (r) => ({ subject: r.subject, body: r.body }) },
-    { spamCheck: async (_s, b) => { seen.push(b); return { ok: true, isSpam: false, score: 0, words: [] }; } });
-  assert.equal(ok.passed, true);
-  assert.equal(seen[0], 'Hi {FIRST_NAME}, press to see the creative.');
+    { spamCheck: async () => ({ ok: true, isSpam: false, score: 0, words: [] }) });
+  assert.equal(ok.passed, true); assert.equal(ok.settled, undefined);
   let n = 0; let repairs = 0;
   const late = await qaVariant(row, { generate: async () => ({ variants: [] }), repair: async (r) => { repairs++; return { subject: r.subject, body: r.body }; } },
     { spamCheck: async () => { n++; return { ok: true, isSpam: true, score: 3, words: ['x'] }; } });
   assert.equal(late.passed, true); assert.equal(n, 6); assert.equal(repairs, 5);
-  const fail = await qaVariant(row, { generate: async () => ({ variants: [] }), repair: async (r) => ({ subject: r.subject, body: r.body }) },
-    { spamCheck: async () => ({ ok: true, isSpam: true, score: 5, words: ['x'] }) });
-  assert.equal(fail.passed, false);
+  // Scores 6,5,4,7,6,5: the version scored 4 (third check) is kept, never a stop.
+  const scores = [6, 5, 4, 7, 6, 5]; let i = 0; let k = 0;
+  const kept = await qaVariant(row, { generate: async () => ({ variants: [] }), repair: async (r) => ({ subject: r.subject, body: `Hi {FIRST_NAME}, {see|look at} the page ${++k}.` }) },
+    { spamCheck: async () => ({ ok: true, isSpam: true, score: scores[i++], words: ['x'] }) });
+  assert.equal(kept.passed, true); assert.equal(kept.settled, 'cleanest'); assert.equal(kept.spam.score, 4);
+  assert.match(kept.row.body, /page 2\./);
 });
 
 test('the press: engine path queues "Create Spintax" and leaves create_spintax off; ENGINE_SPINTAX=off keeps n8n', () => {

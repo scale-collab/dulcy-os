@@ -117,6 +117,8 @@ export const campaignBuildStage: Stage = async (ctx) => {
         throw new NeedsReviewError(`${same.length} campaigns named "${input.name}" exist in EmailBison; pick one before continuing`);
       },
       dryRunResult: () => ({ id: 0, name: input.name }),
+      // A campaign this record made before and someone deleted since → make a fresh one (Alex, 2026-12-09).
+      stillThere: async (saved) => bison.hasCampaign(Number(saved?.id)),
     }));
   // Backstop (own key, never switched since 2026-12-01): make sure the campaign is in our workspace.
   await ctx.step('confirm-workspace', async () => { await bison.confirmCampaignHere(campaign.id); return { ok: true }; });
