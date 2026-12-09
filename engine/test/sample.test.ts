@@ -10,6 +10,7 @@ import { loadConfig, type Config } from '../src/config.js';
 import { approvedFilters, toQuery } from '../src/leadlist/filters.js';
 import { toCompany } from '../src/leadlist/companies.js';
 import { startFakeOpenAI, type FakeOpenAI } from './fakes/openai.js';
+import { installFakeFitAi, removeFakeFitAi } from './fakes/fitAi.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -38,6 +39,7 @@ async function settle(c: Config, id: number) {
 }
 
 before(async () => {
+  installFakeFitAi();
   server = http.createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     fake.key = String(req.headers['x-discolike-key'] ?? '');
@@ -57,7 +59,7 @@ before(async () => {
   if (skip) return;
   db = createPool(url!); await migrate(db);
 });
-after(async () => { server.close(); ai.close(); if (!skip) await db.end(); });
+after(async () => { removeFakeFitAi(); server.close(); ai.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   Object.assign(fake, { count: 250, discoverCalls: 0, countCalls: 0, lastQuery: '', countQuery: '', key: '' });
   fake.rows = [
@@ -65,7 +67,7 @@ beforeEach(async () => {
     co('bestroofers-directory.com', 'A directory of local roofers'),
   ];
   ai.calls = 0; ai.status = 200; ai.answer = {};
-  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles RESTART IDENTITY CASCADE');
+  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles, lead_company_fit RESTART IDENTITY CASCADE');
 });
 
 test('filters: old workflow rules (ICP sentence removed, E_COMMERCE fixed, legacy similarity refused, lists repeat the key)', () => {
@@ -136,7 +138,7 @@ test('no matching companies or no key: stops before spending', { skip }, async (
   const a = await settle(cfg(), (await queue()).job.id);
   assert.equal(a.job.status, 'failed');
   assert.match(a.job.error, /no companies match/);
-  await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles, lead_company_fit RESTART IDENTITY CASCADE');
   const b = await settle(cfg({ discoLikeApiKey: undefined }), (await queue()).job.id);
   assert.equal(b.job.status, 'failed');
   assert.match(b.job.error, /no DiscoLike API key/);
@@ -179,7 +181,7 @@ test('profile: no key or an AI error never stops the list (code-only profile)', 
   const j = await settle(cfg(), (await queue({ thesis: 'Residential roofing companies' })).job.id);
   assert.equal(j.job.status, 'succeeded', j.job.error);
   assert.equal(j.job.result.profile.source, 'code');
-  await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles RESTART IDENTITY CASCADE');
+  await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles, lead_company_fit RESTART IDENTITY CASCADE');
   ai.status = 401;
   const k = await settle(cfg({ openAiApiKey: 'sk-bad', openAiBaseUrl: ai.url }), (await queue({ thesis: 'Residential roofing companies' })).job.id);
   assert.equal(k.job.status, 'succeeded', k.job.error);

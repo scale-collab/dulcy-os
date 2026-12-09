@@ -9,6 +9,7 @@ import { enqueue, getJob } from '../src/queue.js';
 import { runOnce } from '../src/worker.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { startFakeGoogle, type FakeGoogle } from './fakes/google.js';
+import { fitAi, installFakeFitAi, removeFakeFitAi } from './fakes/fitAi.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const skip = !url ? 'TEST_DATABASE_URL not set' : false;
@@ -43,6 +44,7 @@ const sample = () => run('leadlist.sample', { filters: FILTERS, fit: FIT, sample
 const expand = (over: Record<string, unknown> = {}, c?: Config) => run('leadlist.expand', { filters: FILTERS, fit: FIT, target: 100, batchSize: 40, sampleApproved: true, name: 'Test list', ...over }, c);
 
 before(async () => {
+  installFakeFitAi();
   google = await startFakeGoogle();
   server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
@@ -75,12 +77,12 @@ before(async () => {
   if (skip) return;
   db = createPool(url!); await migrate(db);
 });
-after(async () => { google.close(); server.close(); if (!skip) await db.end(); });
+after(async () => { removeFakeFitAi(); google.close(); server.close(); if (!skip) await db.end(); });
 beforeEach(async () => {
   disco.pool = Array.from({ length: 300 }, (_, i) => co(i + 1));
   disco.lists = new Map(); disco.discoverCalls = 0; disco.balancedCap = Infinity; disco.relevances = []; disco.returned = []; disco.simCap = Infinity; disco.queries = []; disco.fail429Filters = 0;
   google.written = {}; google.grid = {}; google.writes = 0; google.creates = 0; google.maxWriteBytes = 0;
-  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles RESTART IDENTITY CASCADE');
+  if (!skip) await db.query('TRUNCATE jobs, steps, receipts, events, lead_companies, lead_list_sheets, lead_list_profiles, lead_company_fit RESTART IDENTITY CASCADE');
 });
 
 test('expand: batches with a rolling exclusion until the usable target; never pulls a company twice', { skip }, async () => {
@@ -230,10 +232,19 @@ test('refit: re-checks the whole saved list for free with a new rule, sheet rewr
   await sample();
   const e = await expand({ target: 100 });
   const calls = disco.discoverCalls;
-  const r = await run('leadlist.refit', { filters: FILTERS, fit: { ...FIT, excludeKeywords: ['outdoor furniture'] } });
+  // 2026-12-09: the AI fit check decides; a new thesis is a new brief, so every company is asked again.
+  fitAi.extraCuts = [/outdoor furniture/];
+  const asked = fitAi.companies;
+  const r = await run('leadlist.refit', { filters: FILTERS, fit: FIT, thesis: 'Indoor furniture makers only' });
+  fitAi.extraCuts = [];
   assert.equal(r.job.status, 'succeeded', r.job.error);
   assert.equal(disco.discoverCalls, calls, 'no new search');
-  assert.equal(r.job.result.list.usable, 0, 'every furniture maker is now Cut by the new rule');
+  assert.equal(fitAi.companies - asked, r.job.result.changes.checked, 'the new brief asks about every company once');
+  assert.equal(r.job.result.list.usable, 0, 'every furniture maker is now Cut by the new thesis');
+  assert.match(r.job.result.message, /AI fit check: [\d,]+ companies \(0 already checked/);
+  const again = fitAi.companies;
+  await run('leadlist.refit', { filters: FILTERS, fit: FIT, thesis: 'Indoor furniture makers only' });
+  assert.equal(fitAi.companies, again, 'the same brief again: answers reused, nothing asked');
   assert.ok(r.job.result.changes.changed > 0);
   const sheetId = e.job.result.sheet.url.split('/d/')[1];
   const rows = google.written[sheetId]['Engine Companies'];

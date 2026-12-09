@@ -253,6 +253,15 @@ export interface Config {
   slackDulcyUsers: string[];
   /** The model that sorts incoming mail (WATCH_MODEL, default Haiku 5.5; Alex 2026-12-04, API budget). */
   watchModel: string;
+  /** The model of the AI company fit check (FIT_MODEL, default WATCH_MODEL = Haiku 5.5; Alex 2026-12-09: fast and cheap). */
+  fitModel: string;
+  /** Companies per fit-check AI call (FIT_BATCH, default 50) and calls at once (FIT_PARALLEL, default 8). */
+  fitBatch: number;
+  fitParallel: number;
+  /** Fetch each company's homepage text from DiscoLike for the fit check (FIT_HOMEPAGE_TEXT, default on; off = 0/false),
+   *  FIT_TEXT_PARALLEL at once (default 20). */
+  fitHomepageText: boolean;
+  fitTextParallel: number;
   /** Alex's time zone for meeting times in watch messages (ALEX_TIME_ZONE, default America/New_York). */
   alexTimeZone: string;
   /** HQ Today: keep its copies warm, re-read every this many minutes while an owner used HQ in the last 30 (0 = off; 2026-11-29). */
@@ -803,6 +812,11 @@ export function loadConfig(env = process.env): Config {
     atlasSlackPollMin: Math.max(1, num('ATLAS_SLACK_POLL_MIN', 3, env)),
     slackDulcyUsers: (env.SLACK_DULCY_USERS ?? '').split(',').map((x) => x.trim()).filter((x) => /^[UW][A-Z0-9]{4,}$/.test(x)),
     watchModel: (env.WATCH_MODEL ?? '').trim() || 'claude-haiku-5-5',
+    fitModel: (env.FIT_MODEL ?? '').trim() || (env.WATCH_MODEL ?? '').trim() || 'claude-haiku-5-5',
+    fitBatch: Math.min(100, Math.max(5, num('FIT_BATCH', 50, env))),
+    fitParallel: Math.min(20, Math.max(1, num('FIT_PARALLEL', 8, env))),
+    fitHomepageText: !/^(0|false|off|no)$/i.test((env.FIT_HOMEPAGE_TEXT ?? '').trim()),
+    fitTextParallel: Math.min(40, Math.max(1, num('FIT_TEXT_PARALLEL', 20, env))),
     alexTimeZone: validTimeZone(env.ALEX_TIME_ZONE) ?? 'America/New_York',
     todayRefreshMin: num('TODAY_REFRESH_MIN', 3, env),
     n8nApiKey: env.N8N_API_KEY || '',

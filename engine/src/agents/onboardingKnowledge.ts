@@ -69,6 +69,39 @@ export async function loadOnboardingKnowledge(at: Pick<AirtableClient, 'get'>, w
   } catch { return NONE; }
 }
 
+/** The onboarding sections the AI company fit check reads: what the client sells, the problem, who it is for, the offer. */
+const FIT_SECTIONS = ['What the company sells', 'Problem it solves', 'Who it is for', 'Offer and differentiation'];
+const FIT_SKIP = new Set(['fldBdGrbpf3ukfG8F', 'fldOMpPTJNmJ37zPi', 'fldwswWg39Y34CcnG', 'fldTSO9lkDq3wTnMX']); // fulfilment steps, time spent, guarantee, time to results
+/**
+ * The client's onboarding answers for the AI company fit check (Alex 2026-12-09: the client context is the onboarding
+ * form, not a one-liner): what they sell, the problem, who they sell to / the ideal customer, the offer. Each answer
+ * trimmed to 350 characters, the whole block to `max` (2,500) to keep each call's tokens bounded. '' = none. Pure.
+ */
+export function onboardingForFit(f: Record<string, unknown> | null, max = 2500): string {
+  if (!f) return '';
+  const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+  const lines: string[] = [];
+  for (const [heading, qs] of ONBOARDING_SECTIONS) {
+    if (!FIT_SECTIONS.includes(heading)) continue;
+    const rows = qs.filter(([, id]) => !FIT_SKIP.has(id)).map(([q, id]) => [q, answer(f[id]).replace(/\s+/g, ' ').trim()] as const).filter(([, a]) => a);
+    if (rows.length) lines.push(`${heading}: ${rows.map(([q, a]) => `${q} ${clip(a, 350)}`).join(' ')}`);
+  }
+  return clip(lines.join('\n'), max);
+}
+
+/** The Onboarding record linked to a Workspace IDs record, as the fit-check block (read only; any failure = ''). */
+export async function loadOnboardingForFit(at: Pick<AirtableClient, 'get'>, wsRec: string): Promise<string> {
+  if (!/^rec[A-Za-z0-9]{14}$/.test(wsRec)) return '';
+  try {
+    const ws = await at.get(WORKSPACES, wsRec, [WS_ONBOARDING]);
+    const link = ws?.fields[WS_ONBOARDING];
+    const id = Array.isArray(link) ? link.map((x) => (typeof x === 'string' ? x : (x as any)?.id)).find((x) => /^rec[A-Za-z0-9]{14}$/.test(String(x))) : '';
+    if (!id) return '';
+    const rec = await at.get(ONBOARDING_TABLE, id, FIELDS);
+    return onboardingForFit(rec?.fields ?? null);
+  } catch { return ''; }
+}
+
 /** The block Echo reads (reply drafts and follow-ups), after the client's own settings. '' when there is none. Pure. */
 export function onboardingBlock(k: OnboardingKnowledge): string {
   if (!k.found || !k.text) return '';

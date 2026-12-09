@@ -2,8 +2,8 @@
 //  - only after the sample is approved (Airtable's approval checkbox; `sampleApproved` for now);
 //  - batches of up to 2,500 from DiscoLike, offset 0, with a ROLLING exclusion list of every
 //    domain the list already has (plus client exclusions), so no company is pulled twice;
-//  - each batch: one paid search with a receipt (a retry never pays again), the fit check →
-//    Tier 1 / Tier 2 / Cut, saved to the engine's master copy, then written to the list's
+//  - each batch: one paid search with a receipt (a retry never pays again), the fit check (hard facts +
+//    the AI on every company, leadlist/aiFit.ts, Alex 2026-12-09) → Tier 1 / Tier 2 / Cut, saved to the engine's master copy, then written to the list's
 //    Google Sheet in one write at a fixed place (never read back);
 //  - when the similarity (lookalike) search runs out below the target, it goes on with the plain
 //    filter search (the Check TAM filters) while those match more than the list holds (2026-11-30);
@@ -18,7 +18,8 @@ import { createDiscoLikeClient } from '../providers/discolike.js';
 import { createSheetsClient } from '../providers/google.js';
 import { approvedFilters, type Filters } from '../leadlist/filters.js';
 import { toCompany } from '../leadlist/companies.js';
-import { checkCompanyFit, normDomain, type FitCriteria } from '../leadlist/fit.js';
+import { normDomain, type FitCriteria } from '../leadlist/fit.js';
+import { checkCompaniesWithAi, fitStatsLine, type FitRunStats } from '../leadlist/aiFit.js';
 import { ensureCompanySheet, listCounts, listDomains, maxBatch, mirrorCompanies, saveCompanies } from '../leadlist/store.js';
 import { profileCriteria } from '../leadlist/profile.js';
 import { buildProfile, loadProfile, sampleStats } from '../leadlist/profileStore.js';
@@ -82,6 +83,9 @@ export const companyExpandStage: Stage = async (ctx) => {
   });
   const excluded = (input.excludedDomains ?? []).map(normDomain).filter(Boolean);
   const criteria = { ...profileCriteria(profile, plan.filters, excluded), ...(input.fit ?? {}) };
+  const brief = { thesis: input.thesis, targeting: input.targeting, clientContext: input.clientContext };
+  // Real numbers of this run's AI fit check (Alex 2026-12-09: time and cost per list).
+  const fitTotal: FitRunStats = { companies: 0, fromCache: 0, asked: 0, calls: 0, failedCalls: 0, notChecked: 0, tokensIn: 0, tokensOut: 0, estCostUsd: 0, seconds: 0, model: '', textCalls: 0, textFound: 0, textSeconds: 0 };
 
   if (ctx.dryRun) {
     const need = Math.max(0, target - before.usable);
@@ -101,6 +105,7 @@ export const companyExpandStage: Stage = async (ctx) => {
       ['Usable', `${c.usable.toLocaleString('en-US')} of ${target.toLocaleString('en-US')}`],
       ['Checked', `${c.total.toLocaleString('en-US')} companies`],
       ['Time', timing(t0, Math.max(0, gained), Math.max(0, gained) + Math.max(0, target - c.usable))],
+      ...(fitTotal.companies ? [['AI fit', `${fitTotal.companies.toLocaleString('en-US')} checked, ${Math.round(fitTotal.seconds)}s, about $${fitTotal.estCostUsd.toFixed(2)} so far`] as [string, string]] : []),
     ]));
   };
   let stop: ExpandStop = 'batch-limit';
@@ -179,10 +184,14 @@ export const companyExpandStage: Stage = async (ctx) => {
         dryRunResult: () => [],
       });
       const companies = rows.map(toCompany).filter((c) => c.domain);
-      const saved = await saveCompanies(ctx.db, listId, b, companies.map((company) => ({ company, fit: checkCompanyFit(company, criteria) })));
-      return { batch: b, search: viaWide ? 'widened' : viaFilters ? 'filters' : 'similarity', requested: want, pulled: rows.length, new: saved.inserted, alreadyInList: companies.length - saved.inserted, tier1: saved.tier1, tier2: saved.tier2, cut: saved.cut };
+      const { results, stats } = await checkCompaniesWithAi(ctx, brief, companies, criteria);
+      const saved = await saveCompanies(ctx.db, listId, b, companies.map((company, k) => ({ company, fit: results[k] })));
+      return { fit: stats, batch: b, search: viaWide ? 'widened' : viaFilters ? 'filters' : 'similarity', requested: want, pulled: rows.length, new: saved.inserted, alreadyInList: companies.length - saved.inserted, tier1: saved.tier1, tier2: saved.tier2, cut: saved.cut };
     }, { timeoutMs: 15 * 60_000 });
-    batches.push(out);
+    const { fit, ...line } = out as typeof out & { fit?: FitRunStats };
+    if (fit) for (const k of ['companies', 'fromCache', 'asked', 'calls', 'failedCalls', 'notChecked', 'tokensIn', 'tokensOut', 'estCostUsd', 'seconds', 'textCalls', 'textFound', 'textSeconds'] as const) fitTotal[k] += Number(fit[k]) || 0;
+    if (fit) fitTotal.model = fit.model;
+    batches.push(line);
     if (viaWide) phase.widened = { added: (phase.widened?.added ?? 0) + Number(out.new) };
     else if (viaFilters) phase.added += Number(out.new);
     await ctx.step(`mirror-${b}`, () => mirrorCompanies(ctx.db, sheets, listId));
@@ -244,7 +253,8 @@ export const companyExpandStage: Stage = async (ctx) => {
     searchDecision,
     ...(widenedRelevance ? { relevanceWidened: { from: widenedRelevance, to: 'MAX_COVERAGE' } } : {}),
     shortfall,
+    aiFit: { ...fitTotal, estCostUsd: Math.round(fitTotal.estCostUsd * 100) / 100 },
     sheet: { url: `https://docs.google.com/spreadsheets/d/${sheet.sheetId}`, tab: sheet.tab },
-    message: `${widenedRelevance ? `Search widened from ${widenedRelevance} to MAX_COVERAGE when the closer matches ran out. ` : ''}${after.usable} usable of ${after.total} companies (Tier 1 ${after.tier1}, Tier 2 ${after.tier2}, Cut ${after.cut}; ${Math.round(after.usableRate * 100)}% usable, ${status})${why ? `. ${why}` : ''}\n${searchDecision}`,
+    message: `${widenedRelevance ? `Search widened from ${widenedRelevance} to MAX_COVERAGE when the closer matches ran out. ` : ''}${after.usable} usable of ${after.total} companies (Tier 1 ${after.tier1}, Tier 2 ${after.tier2}, Cut ${after.cut}; ${Math.round(after.usableRate * 100)}% usable, ${status})${why ? `. ${why}` : ''}${fitTotal.companies ? `\n${fitStatsLine(fitTotal)}` : ''}\n${searchDecision}`,
   };
 };

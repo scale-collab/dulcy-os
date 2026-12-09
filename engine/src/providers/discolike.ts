@@ -61,6 +61,17 @@ export function createDiscoLikeClient(o: DiscoLikeOptions) {
   }
 
   return {
+    /**
+     * The site's homepage text that DiscoLike already holds (GET /v1/extract?domain=, "hits the cached page when
+     * available"). Used by the AI fit check (2026-12-09). Not a paid search. '' = DiscoLike has no text for it.
+     */
+    async homepageText(domain: string): Promise<string> {
+      const d = String(domain ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
+      if (!d) return '';
+      const r = await get(`/v1/extract?domain=${encodeURIComponent(d)}`, false);
+      const t = r.body?.text ?? r.body?.data?.text ?? '';
+      return typeof t === 'string' ? t.replace(/\s+/g, ' ').trim() : '';
+    },
     /** Save a list of domains to exclude from later searches; returns its query ID (old workflow call). */
     async exclusionList(name: string, domains: string[], tags: string[]): Promise<string> {
       const r = await get('/v1/queries/exclusion-list', false, { query_name: name, domains, tags });

@@ -105,6 +105,20 @@ CREATE TABLE IF NOT EXISTS lead_list_profiles (
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- AI company fit answers (Alex 2026-12-09, leadlist/aiFit.ts): one per (brief, domain). A re-run or a grown list
+-- only asks about companies not checked for this brief; a changed thesis / client context is a new brief.
+CREATE TABLE IF NOT EXISTS lead_company_fit (
+  brief_hash  TEXT NOT NULL,
+  domain      TEXT NOT NULL,
+  tier        TEXT NOT NULL,
+  reason      TEXT NOT NULL DEFAULT '',
+  model       TEXT NOT NULL DEFAULT '',
+  checked_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (brief_hash, domain)
+);
+-- Homepage text DiscoLike holds for a domain (GET /v1/extract), kept so it is never pulled twice ('' = none). 2026-12-09.
+CREATE TABLE IF NOT EXISTS lead_company_text (domain TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '', fetched_at TIMESTAMPTZ NOT NULL DEFAULT now());
+
 -- Lead-list contacts (master copy; the sheet's Contacts tab is a view). One row per email.
 CREATE TABLE IF NOT EXISTS lead_contacts (
   list_id     TEXT NOT NULL,

@@ -4,7 +4,8 @@
 //  3. dry-run stops here with the plan (how many match, what the sample would spend);
 //  4. live: ONE paid search for up to 100 companies, with a receipt per record and filters
 //     (a re-run never pays again);
-//  5. the fit check in code (no LLM): drop only obvious bad fits, with reasons, then the
+//  5. the fit check: hard facts in code, then the AI reads each company's data against the client and the
+//     thesis (leadlist/aiFit.ts, Alex 2026-12-09; was a word list): Tier 1 / Tier 2 (likely) / Cut (clear misfit), then the
 //     sample gate (usable ≥ 80% Passed, ≥ 70% Needs Review, else Failed). A soft label only:
 //     nothing on the engine blocks Expand or Find Contacts on it (Expand needs the approval tick).
 // Shadow mode: nothing is written to Airtable or Sheets yet.
@@ -14,7 +15,8 @@ import { PermanentError } from '../errors.js';
 import { createDiscoLikeClient } from '../providers/discolike.js';
 import { approvedFilters, type Filters } from '../leadlist/filters.js';
 import { toCompany } from '../leadlist/companies.js';
-import { checkCompanyFit, summarizeSample, tierOf, type FitCriteria } from '../leadlist/fit.js';
+import { summarizeSample, tierOf, type FitCriteria } from '../leadlist/fit.js';
+import { checkCompaniesWithAi, fitStatsLine } from '../leadlist/aiFit.js';
 import { saveCompanies } from '../leadlist/store.js';
 import { profileCriteria } from '../leadlist/profile.js';
 import { buildProfile, sampleStats } from '../leadlist/profileStore.js';
@@ -65,7 +67,7 @@ export const companySampleStage: Stage = async (ctx) => {
     const companies = rows.map(toCompany).filter((c) => c.domain);
     const seen = new Set<string>();
     const unique = companies.filter((c) => (seen.has(c.domain) ? false : (seen.add(c.domain), true)));
-    const results = unique.map((c) => checkCompanyFit(c, criteria));
+    const { results, stats } = await checkCompaniesWithAi(ctx, { thesis: input.thesis, targeting: input.targeting, clientContext: input.clientContext }, unique, criteria);
     const summary = summarizeSample(results);
     // The sample is batch 0 of the list's master copy (expansion never pulls these again).
     await saveCompanies(ctx.db, ctx.job.record_id, 0, unique.map((company, i) => ({ company, fit: results[i] })), { refit: true });
@@ -73,6 +75,7 @@ export const companySampleStage: Stage = async (ctx) => {
     for (const r of results) for (const why of r.reasons) { const k = why.replace(/ \(".*"\)$/, '').replace(/\d+/g, 'N'); reasons[k] = (reasons[k] ?? 0) + 1; }
     return {
       summary,
+      aiFit: stats,
       returned: rows.length,
       noDomain: rows.length - companies.length,
       duplicates: companies.length - unique.length,
@@ -88,11 +91,12 @@ export const companySampleStage: Stage = async (ctx) => {
     matching,
     profile: { source: profile.source, summary: profile.summary, customer: profile.customer, allowBusinessTypes: profile.allowBusinessTypes, excludeKeywords: profile.excludeKeywords, excludeIndustries: profile.excludeIndustries, targetIndustries: profile.targetIndustries, targetKeywords: profile.targetKeywords, similarityTop: profile.similarityTop, notes: profile.notes },
     sample: { pulled: review.returned, reviewed: s.reviewed, tier1: s.fit, tier2: s.maybe, cut: s.drop, usableRate: s.usableRate, status: s.status },
+    aiFit: review.aiFit,
     topDropReasons: review.topDropReasons,
     dropped: review.dropped,
     kept: review.kept,
     // The 80% fit target is a warning, never a lock (Alex, 2026-11-23): Expand needs only the
     // approval tick. The status label stays Passed / Needs Review / Failed.
-    message: `sample ${s.status === 'Failed' ? 'Below 80% fit (warning): review before approving' : s.status}: Tier 1 ${s.fit}, Tier 2 ${s.maybe}, Cut ${s.drop}; ${s.fit + s.maybe} of ${s.reviewed} usable (${Math.round(s.usableRate * 100)}%); ${countNote}`,
+    message: `sample ${s.status === 'Failed' ? 'Below 80% fit (warning): review before approving' : s.status}: Tier 1 ${s.fit}, Tier 2 ${s.maybe}, Cut ${s.drop}; ${s.fit + s.maybe} of ${s.reviewed} usable (${Math.round(s.usableRate * 100)}%); ${countNote}${review.aiFit ? `\n${fitStatsLine(review.aiFit)}` : ''}`,
   };
 };
