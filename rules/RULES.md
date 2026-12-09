@@ -969,3 +969,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** numbers and props on thumbnails (check amounts, meeting counts) are illustrative hooks, not claims; do not flag them. Use this year's date and believable amounts. Titles, descriptions and posts still never invent proof.
 - **Rule:** Alex wears a gold chain (cross or plain) and has a "PRIVATE VICTORIES" forearm tattoo. Never ask about them again.
 - **Why:** Alex: "why is Sienna just not covering this?"; "it's a thumbnail, a picture of a check... that's just a little silly"; "Yes... I have that tattoo. Please remember that. You don't have to keep asking me."
+
+### 2026-12-09: Filler cut only removes "um/uh"
+- **Rule:** the edit cuts silences, retakes and "um"/"uh"/"er" only. Real words like "like", "you know", "so", "and" stay. Sienna also checks every caption matches what Alex said.
+- **Why:** the filler cut dropped real words ("I'll see [you] in the next one"); Alex: "it's important to not have that, but also... we do say like and a lot."
