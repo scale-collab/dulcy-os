@@ -102,6 +102,7 @@ None of the 5 creators show the same face twice. When they split, the second pan
 - Caption and transcript errors: "Alex Wong" and "two thousand and 27" (P3112318QoRD); "Disco-like" (P3111218WoBy cKMdQmUYvM); "Smart Lead" (P3111218YLir JbY81OURBV).
 - Slop metadata: "#Closing技巧" (TqRR5QdMQg); off-topic "#EventRentalBusiness" (iM0facmmBM) and "#CreatorMarketing #EcommerceMarketing" (fLwyIL47Iy); overstated titles ("Get 7x More Qualified Sales Meetings", "Create 100 Ad Creatives in 2 Days").
 - Screen recordings too small to read in a split (P3111218YtWd aotsR6pqas).
+- 2026-12-09, P3120916Tpjy (Raw, How I Started an Agency While Working a Full-Time Job): every clip came back stacked (same face top and bottom), with double captions (OpusClip's on top of the source's burned-in captions) and the QR end card. Rejected MXGOUdMc8w, xNxZbX5Y3a, yETDUf4FtF. When the source is an already-captioned edit, clip with a single-speaker Fill layout and OpusClip captions off, or clip from the raw recording.
 
 ## 8. Alex's decisions (2026-11-25; these win over anything above)
 1. **QR / "Learn more on our socials" end card: never.**
