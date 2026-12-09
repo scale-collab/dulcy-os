@@ -255,6 +255,13 @@ export interface Config {
    * (hq/contentJobs.ts) instead of the n8n workflows. Off (default) = the n8n path, unchanged.
    */
   contentEngine: boolean;
+  /**
+   * Content autopilot (Alex 2026-12-09: "Yes, fully automatic"). With CONTENT_ENGINE=on, Sienna starts the full edit
+   * when the recording is found, starts the short clips once Alex approved the edit and the thumbnail, approves the
+   * clips she passed and schedules their posts (hq/contentAutopilot.ts). CONTENT_AUTOPILOT=off is the stop button.
+   * Default on.
+   */
+  contentAutopilot: boolean;
   /** OpusClip API key (OPUSCLIP_API_KEY) and address (OPUSCLIP_API_URL, default https://api.opus.pro). */
   opusclipApiKey?: string;
   opusclipApiUrl: string;
@@ -780,6 +787,7 @@ export function loadConfig(env = process.env): Config {
     n8nApiKey: env.N8N_API_KEY || '',
     n8nBaseUrl: env.N8N_BASE_URL || 'http://localhost:5678',
     contentEngine: (env.CONTENT_ENGINE || 'off').trim().toLowerCase() === 'on',
+    contentAutopilot: (env.CONTENT_AUTOPILOT || 'on').trim().toLowerCase() !== 'off',
     framerRelayUrl: (env.FRAMER_RELAY_URL || 'http://framer-blog-relay:8787').trim().replace(/\/+$/, ''),
     framerRelayAuth: (env.FRAMER_RELAY_AUTH || '').trim() || undefined,
     opusclipApiKey: (env.OPUSCLIP_API_KEY || '').trim() || undefined,

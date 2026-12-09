@@ -36,7 +36,7 @@ test('content r5: each step\'s button is the HQ version of the Content Center bu
   const next = (f: Record<string, unknown>) => { const s = steps(f).find((x) => x.state === 'now' && !x.optional)!; return [s.key, s.where, s.buttons.filter((b) => b.kind === 'run').map((b) => b.run)]; };
   const base = { [XF.rawFolderUrl]: 'https://f.io/raw', [XF.finalFolderUrl]: 'https://f.io/final' };
   assert.deepEqual(next({}), ['folder', 'hq', ['setupFrame']]);
-  assert.deepEqual(next(base), ['record', 'byHand', ['syncFrame', 'routeOpus', 'routeDavinci']]);
+  assert.deepEqual(next(base), ['record', 'byHand', ['syncFrame', 'routeDavinci']], 'OpusClip is the default route; DaVinci stays a hand pick (Alex 2026-12-09)');
   assert.deepEqual(next({ ...base, [XF.editingRoute]: 'OpusClip', [XF.message]: 'Recording found' }), ['edit', 'hq', ['editFull', 'clipRecording', 'routeDavinci']], 'two choices: edit the full video, or clip it (2026-12-07)');
   // "Clip this video": clips straight from the recording; the full-edit and YouTube steps are not needed.
   const clipsOnly = { ...base, [XF.editingRoute]: 'OpusClip', [CF.stage]: 'Recorded', [XF.shortProjectId]: 'P9', [XF.shortSourceAssetId]: 'RAW1', [XF.shortJobState]: 'Processing', [XF.message]: 'Short-clips project created in OpusClip from the recording (clips only, no full edit). Waiting for clips.' };

@@ -39,7 +39,7 @@ const READ = [CF.title, CF.date, CF.channel, CF.stage, CF.ytTitle, JF.folderName
   XF.opusProjectId, XF.opusStatus, XF.shortProjectId, XF.shortSourceAssetId, XF.shortJobState, XF.message, XF.error, XF.clips, JF.requestedClipCount, JF.minimumClipScore];
 
 export interface JobRec {
-  id: string; title: string; ytTitle: string; date: string; channel: string; stage: string; folderName: string; route: string; rawFolder: string; finalFolder: string;
+  id: string; title: string; ytTitle: string; date: string; channel: string; stage: string; folderName: string; route: string; routeChosen?: boolean; rawFolder: string; finalFolder: string;
   finalAsset: string; finalId: string; opusProjectId: string; opusStatus: string; shortProjectId: string; shortSourceId: string; shortState: string; message: string; error: string;
   clipIds: string[]; requested: number | null; minimum: number | null;
 }
@@ -48,7 +48,7 @@ export function jobRecOf(r: AirtableRecord): JobRec {
   const n = (x: unknown) => { const v = Number(s(x)); return s(x) !== '' && Number.isFinite(v) ? v : null; };
   return {
     id: r.id, title: s(f[CF.title]), ytTitle: s(f[CF.ytTitle]), date: s(f[CF.date]).slice(0, 10), channel: s(f[CF.channel]), stage: s(f[CF.stage]), folderName: s(f[JF.folderName]),
-    route: s(f[XF.editingRoute]) || 'OpusClip', rawFolder: s(f[XF.rawFolderUrl]), finalFolder: s(f[XF.finalFolderUrl]), finalAsset: s(f[XF.finalAssetUrl]), finalId: s(f[XF.finalAssetId]),
+    route: s(f[XF.editingRoute]) || 'OpusClip', routeChosen: !!s(f[XF.editingRoute]), rawFolder: s(f[XF.rawFolderUrl]), finalFolder: s(f[XF.finalFolderUrl]), finalAsset: s(f[XF.finalAssetUrl]), finalId: s(f[XF.finalAssetId]),
     opusProjectId: s(f[XF.opusProjectId]), opusStatus: s(f[XF.opusStatus]), shortProjectId: s(f[XF.shortProjectId]), shortSourceId: s(f[XF.shortSourceAssetId]), shortState: s(f[XF.shortJobState]),
     message: s(f[XF.message]), error: s(f[XF.error]), clipIds: Array.isArray(f[XF.clips]) ? (f[XF.clips] as unknown[]).map(s).filter(Boolean) : [],
     requested: n(f[JF.requestedClipCount]), minimum: n(f[JF.minimumClipScore]),
@@ -195,8 +195,21 @@ export const contentFrameSyncStage: Stage = (ctx) => onVideo(ctx, 'Sync Frame.io
   if (!fin) { fin = await frame.createFolder(video.id, 'Final'); created = true; }
   const [rawFiles, finalFiles] = await Promise.all([frame.children(raw.id), frame.children(fin.id)]);
   const fields = frameSyncFields(r, { folderName, rawUrl: folderUrl(raw.id, raw.viewUrl), finalUrl: folderUrl(fin.id, fin.viewUrl), created, raw: pickVideo(rawFiles), final: pickVideo(finalFiles) });
+  // Alex 2026-12-09: "the default's going to be Opus Clip": an empty Editing Route is written as OpusClip (DaVinci stays a hand pick).
+  if (r.routeChosen === false) fields[XF.editingRoute] = 'OpusClip';
   await at.update(CONTENT, r.id, fields);
-  return { message: String(fields[XF.message]), created, raw: !!pickVideo(rawFiles), final: !!pickVideo(finalFiles) };
+  // Content autopilot (Alex 2026-12-09): the recording is there and nothing is edited yet → the full edit starts by itself,
+  // as "Edit full video" does (contentAutopilot.ts; its own guards; never fails the sync).
+  const rec = pickVideo(rawFiles);
+  let auto = '';
+  const ap = await import('./contentAutopilot.js');
+  if (ap.autopilotOn(ctx.cfg)) {
+    // r.message is the message before this sync rewrote it: an edit already submitted is never started again.
+    if (rec && !pickVideo(finalFiles) && !ap.editAlreadySubmitted(r.message)) auto = await ap.autoStartEdit({ at, db: ctx.db, cfg: ctx.cfg }, r.id, rec.updatedAt).catch(() => '');
+    // A finished video found: the thumbnail and YouTube details start once, as after Sienna's edit.
+    if (pickVideo(finalFiles)) auto = await ap.autoAfterEdit({ at, db: ctx.db }, r.id).catch(() => '');
+  }
+  return { message: String(fields[XF.message]), created, raw: !!rec, final: !!pickVideo(finalFiles), ...(auto ? { autopilot: auto } : {}) };
 });
 
 const notReady = (f: FrameItem | null) => !!f && /uploading|processing|transcoding/i.test(f.status);

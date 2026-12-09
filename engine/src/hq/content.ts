@@ -238,7 +238,7 @@ export function videoOf(r: AirtableRecord, scripted: Set<string>): Video {
     youtubeUrl: s(f[XF.youtubeUrl]), youtubePublishedAt: s(f[XF.youtubePublishedAt]), publishingStatus: s(f[XF.publishingStatus]),
     rawFolderUrl: s(f[XF.rawFolderUrl]), finalFolderUrl: s(f[XF.finalFolderUrl]), finalAssetUrl: s(f[XF.finalAssetUrl]), finalAssetId: s(f[XF.finalAssetId]),
     thumbnailStatus: s(f[XF.thumbnailStatus]), thumbnailUrl: s(f[XF.finalThumbnailUrl]), clipIds: ids(f[XF.clips]), message: s(f[XF.message]), error: s(f[XF.error]),
-    action: s(f[XF.action]), editingRoute: s(f[XF.editingRoute]), opusStatus: s(f[XF.opusStatus]),
+    action: s(f[XF.action]), editingRoute: s(f[XF.editingRoute]) || 'OpusClip', opusStatus: s(f[XF.opusStatus]),
     shortProjectId: s(f[XF.shortProjectId]), shortSourceAssetId: s(f[XF.shortSourceAssetId]), shortJobState: s(f[XF.shortJobState]),
     distributionStatus: s(f[XF.distributionStatus]), distributionCount: ids(f[XF.distributionRecords]).length, distributionChannels: list(f[XF.distributionChannels]).length, platforms: list(f[XF.distributionChannels]).map(String),
     youtubeTitle: s(f[CF.ytTitle]), hasYoutubeDescription: s(f[XF.youtubeDescription]) !== '', youtubeUpload: s(f[XF.youtubeUpload]),
@@ -579,9 +579,10 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
 
   // 5. Record, upload, mark recorded (by hand + "Sync Frame.io", which sets Production Stage "Recorded").
   add('record', 'Record, upload, mark recorded', recorded, 'byHand',
-    `Record it${v.recordingDate ? ` (recording date ${slash(v.recordingDate)})` : ''}. Upload the file to this video's Raw folder in Frame.io, then press "Sync Frame.io": it finds the file and marks the video Recorded (there is no separate "mark recorded" button).${v.editingRoute ? '' : ' Also choose how it is edited: OpusClip or DaVinci Resolve.'}${busy}`,
+    `Record it${v.recordingDate ? ` (recording date ${slash(v.recordingDate)})` : ''}. Upload the file to this video's Raw folder in Frame.io, then press "Sync Frame.io": it finds the file and marks the video Recorded (there is no separate "mark recorded" button).${/manual editor|davinci resolve/i.test(v.editingRoute) ? '' : ' Sienna edits it in AI Producer (the default); choose DaVinci Resolve only to edit it yourself.'}${busy}`,
     [...(raw ? [{ kind: 'link' as const, label: 'Upload to the Raw folder', url: raw }] : []), run('syncFrame', 'Sync Frame.io'),
-      ...(v.editingRoute ? [] : [run('routeOpus', 'Use OpusClip'), run('routeDavinci', 'Use DaVinci Resolve')])], 'Recording found.');
+      // Alex 2026-12-09: "the default's going to be Opus Clip" (DaVinci stays an option he picks by hand).
+      ...(/manual editor|davinci resolve/i.test(v.editingRoute) ? [run('routeOpus', 'Switch to OpusClip')] : [run('routeDavinci', 'Use DaVinci Resolve instead')])], 'Recording found.');
 
   // 6. Edit ("Edit full video" → Sienna edits it in AI Producer (2026-12-07); or DaVinci Resolve by hand).
   const davinci = /manual editor|davinci resolve/i.test(v.editingRoute);

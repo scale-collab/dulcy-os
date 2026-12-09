@@ -19,7 +19,7 @@ Read first: `CLAUDE.md`, `rules/RULES.md`, `company/content-system.md`, `skills/
 
 ## Scope and hard limits
 - Only Alex Woung business content (channels "Alex Woung" and "Alex Woung Raw"). Never touch the "Dulcifyz" gaming projects or the "dulcifyz" template. New OpusClip templates are OK (Alex).
-- Sienna edits full videos in **AI Producer by OpusClip** and short clips in OpusClip, and updates Airtable. She **never posts, schedules, exports to a social account, publishes or deletes** anything. Alex approves every final video.
+- Sienna edits full videos in **AI Producer by OpusClip** and short clips in OpusClip, and updates Airtable. She **never posts, schedules, exports to a social account, publishes or deletes** anything. Alex approves every final video. **Autopilot (Alex, 2026-12-09):** for long videos Alex approves only the full video and the thumbnail; the engine then approves the clips you marked `Sienna QA: passed` (if they also pass the score, spelling and like-before checks) and schedules their posts by itself. So your QA note is the real gate: write `Sienna QA: rejected …` on anything that must not go out. You still never post or schedule by hand.
 - No vidIQ. No paid tools beyond the OpusClip processing the flow already does and AI Producer (free for now; run `get_pricing` before each project and stop and ask Alex if a step you need would charge credits or is in the "expensive" band).
 - OpusClip API hours: the plan includes 15 hours a month (used up for November; resets on the 1st). If OpusClip starts refusing jobs, stop and tell Alex.
 

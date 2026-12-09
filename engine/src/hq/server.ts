@@ -93,6 +93,7 @@ import { startEditor, onEditDone, onFrameSyncRequest, onTranscriptSave } from '.
 import { CF as CONTENT_F, CONTENT as CONTENT_TABLE } from '../agents/sienna.js';
 import { addIdea, contentItemFull, contentSettings, deleteItem, saveContentSettings, saveYoutube, setChannel, setDate } from './contentCenter.js';
 import { contentResource, contentReviewDetail, reviewClip, reviewVideo, saveGammaLink } from './contentReview.js';
+import { autopilotView } from './contentAutopilot.js';
 import { allDeals, dealDetail, nyDay, salesView, _resetSalesCache as _resetSalesCacheR9 } from './sales.js';
 // Batch 4a: Sales insights (periods, capacity, Close hottest deals) and the contract draft.
 import { DULCY_WS, insightsView, saveCapacitySettings, salesDeps, type SalesDeps } from './salesInsights.js';
@@ -1276,7 +1277,9 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
           // Parity (contentItemFull: the Content Center panel's extras) + the final review (clips + full video) and the Gamma box (2026-11-28).
           const r = await contentItemFull(needAt(), db, im[1], user.name);
           if (!('item' in r)) { json(res, r.status, { error: r.error }); return true; }
-          json(res, r.status, { ...r.item, ...(await contentReviewDetail(needAt(), im[1], cfg.contentReviewSecret, contentEngineOn(cfg))) });
+          // Content autopilot box (2026-12-09): what Sienna did on her own and what she does next.
+          const autopilot = contentEngineOn(cfg) ? await autopilotView(needAt(), db, cfg, im[1]).catch(() => null) : null;
+          json(res, r.status, { ...r.item, ...(await contentReviewDetail(needAt(), im[1], cfg.contentReviewSecret, contentEngineOn(cfg))), ...(autopilot ? { autopilot } : {}) });
           return true;
         }
         // Sienna's list for a "Request changes" note (the Fix it path: a task only, nothing sent).
