@@ -219,11 +219,11 @@ export async function reviewVideo(d: Pick<ReviewDeps, 'at' | 'db' | 'by'> & { en
   if (!REC.test(id)) return { status: 400, error: 'not a content record id' };
   const note = String(noteIn ?? '').trim();
   if (verdict === 'changes' && (!note || note.length > 2000)) return { status: 400, error: 'Say what to change (1–2,000 characters).' };
-  const r = await d.at.get(CONTENT, id, [CF.title, XF.finalAssetUrl]);
+  const r = await d.at.get(CONTENT, id, [CF.title, XF.finalAssetUrl, XF.finalAssetId]);
   if (!r) return { status: 404, error: 'video not found' };
   const title = s(r.fields[CF.title]) || 'Untitled';
   if (!/^https:\/\//.test(s(r.fields[XF.finalAssetUrl]))) return { status: 409, error: 'There is no finished video in Frame.io yet.' };
-  await log(d.db, d.by, verdict === 'approve' ? 'video_approve' : 'video_changes', id, title, [{ field: 'Full video (HQ only)', from: '', to: verdict === 'approve' ? 'Approved' : `Changes: ${note.slice(0, 300)}` }]);
+  await log(d.db, d.by, verdict === 'approve' ? 'video_approve' : 'video_changes', id, title, [{ field: 'Full video (HQ only)', from: '', to: verdict === 'approve' ? 'Approved' : `Changes: ${note.slice(0, 300)}` }, ...(s(r.fields[XF.finalAssetId]) ? [{ field: 'Final Asset ID', from: '', to: s(r.fields[XF.finalAssetId]) }] : [])]);
   if (verdict === 'approve') {
     // Autopilot (Alex 2026-12-09): with both approvals in, the short clips start too.
     const rest = await sheDoesTheRest({ at: d.at, db: d.db, auto: autopilotEngine(d) }, id);

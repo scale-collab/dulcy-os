@@ -951,3 +951,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** every "Request changes" note Alex gives on a full video goes into Sienna's next edit brief (newest 15). Lasting lessons are added, dated, to the style pack's "Alex's notes" (`skills/sienna-social-content/references/style-packs/`). Raw style so far: keep bloopers, real-life asides and swearing; cut asides that break the point, confusing repeats and hedging before the hook; never cut him off mid-sentence.
 - **Rule:** Dulcy, Agency Ignition and Alex Woung are always spelled right in captions, transcripts, chapters, titles and descriptions. The engine corrects "Dulcie", "Dulce", "Agency Ignitions" and the like when it saves a transcript or writes YouTube details.
 - **Why:** Alex: "over time, Sienna... evolves into learning how I like my editing style" and "there should be no reason ever in any captions or transcript that Dulcy is spelt wrong".
+
+### 2026-12-09: A video approval is for one cut
+- **Rule:** Approve on a full video counts only for the cut (Frame.io file) that was approved. A new cut after an approval needs a new approval before it uploads or clips start.
+- **Why:** "What I'd Tell Myself Before Starting My Agency" was re-cut after an approval; the old approval still counted, so the new cut was never shown for review and the upload had to be cancelled by hand. Alex: "if you click approve, it approves the old one and not the new one, then yeah, that's obviously a big issue."

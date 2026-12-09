@@ -330,3 +330,16 @@ test('fixNames spells Dulcy and Agency Ignition right (Alex 2026-12-09)', async 
   assert.equal(fixNames("Dulcie's clients"), "Dulcy's clients");
   assert.equal(fixNames('Dulcy and Agency Ignition'), 'Dulcy and Agency Ignition');
 });
+
+import { approvedCut, videoApproved } from '../src/hq/contentActions.js';
+test('a video approval is for one cut (Alex 2026-12-09)', async () => {
+  assert.equal(approvedCut(JSON.stringify([{ field: 'Full video (HQ only)', from: '', to: 'Approved' }, { field: 'Final Asset ID', from: '', to: 'v2' }])), 'v2');
+  assert.equal(approvedCut([{ field: 'Full video (HQ only)', from: '', to: 'Approved' }]), '');
+  assert.equal(approvedCut('not json'), '');
+  const db = (action: string, changes: unknown) => ({ query: async () => ({ rows: [{ action, changes }] }) }) as any;
+  const v2 = JSON.stringify([{ field: 'Final Asset ID', from: '', to: 'v2' }]);
+  assert.equal(await videoApproved(db('video_approve', v2), 'rec1', 'v2'), true);
+  assert.equal(await videoApproved(db('video_approve', v2), 'rec1', 'v3'), false); // a new cut asks again
+  assert.equal(await videoApproved(db('video_approve', '[]'), 'rec1', 'v3'), true); // older approvals still count
+  assert.equal(await videoApproved(db('video_changes', v2), 'rec1', 'v2'), false);
+});
