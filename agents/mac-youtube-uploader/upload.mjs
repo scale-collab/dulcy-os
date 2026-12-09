@@ -160,7 +160,10 @@ try {
   for (let i = 0; i < 30 && !saved; i++) {
     const gotIt = page.getByRole('button', { name: /^got it$/i });
     if (await gotIt.first().isVisible().catch(() => false)) { await gotIt.first().click().catch(() => {}); log('Pressed "Got it" on YouTube\'s "still checking your content" box'); }
-    saved = !(await done.isVisible().catch(() => false));
+    // Saved = YouTube's own confirmation box ("Video processing … will be set to public on …", "Video published",
+    // "Video scheduled"), or the upload window gone. 2026-12-09: Full-Time was saved but Done still counted as visible.
+    saved = await page.getByText(/will be set to (public|private|unlisted)|^Video (processing|published|scheduled)$/i).first().isVisible().catch(() => false)
+      || !(await done.isVisible().catch(() => false));
     if (!saved) await page.waitForTimeout(1500);
   }
   await page.screenshot({ path: path.join(LOGS, `after-done-${job.id}.png`) }).catch(() => {});
