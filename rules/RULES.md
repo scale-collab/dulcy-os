@@ -974,5 +974,9 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** the edit cuts silences, retakes and "um"/"uh"/"er" only. Real words like "like", "you know", "so", "and" stay. Sienna also checks every caption matches what Alex said.
 - **Why:** the filler cut dropped real words ("I'll see [you] in the next one"); Alex: "it's important to not have that, but also... we do say like and a lot."
 
+### 2026-12-09: Sienna is the editor; AI Producer is her tool
+- **Rule:** AI Producer's automatic pass is only the starting point. Sienna edits the video herself like a real YouTube editor (pacing, hook, pop-ups, graphics, b-roll, bad cuts; adds or removes what the video needs), then runs her self-check, so Alex only sees a finished copy. Replaces the 2026-12-07 "let AI Producer do the work, you review" wording.
+- **Why:** Alex: "Sienna is the one that uses AI Producer to do the editing... she tweaks it up, adds things if needed, or removes things if needed, whatever needs to happen to make the video good for YouTube."
+
 ### 2026-12-09: Company fit = an AI judgment, not word lists (Alex)
 - [2026-12-09] **The company fit check is an AI reading DiscoLike's company data (incl. its stored homepage text) against the client (onboarding form: what they sell, who they sell to, offer, ideal customer) and the campaign thesis.** Tier 1 = clear fit; Tier 2 = likely fit (51%+); Cut = clearly not a fit only (when unsure, keep). Every company is checked; answers are cached per (client + thesis, domain); reasons are 8 words or fewer; an AI failure keeps the company as Tier 2 "not checked", never cut. Hard facts (exclusions, Do Not Contact, employees, country) stay in code. DiscoGen only when the list ticks it. Applies to every client's lists. Test a change on real data with `fit-preview` (writes nothing) before it touches a list. Why: word lists cut good companies that don't use the campaign's words ("words are stupid").
