@@ -22,8 +22,10 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
   const [channels, setChannels] = useState<string[] | null>(null);
   const [count, setCount] = useState('');
   const [minScore, setMinScore] = useState('');
-  const [vis, setVis] = useState<'public' | 'schedule' | 'private' | 'unlisted'>('public');
-  const [at, setAt] = useState(() => etWall(Date.now() + 86_400_000));
+  // Alex 2026-12-09 ("why is it set to upload now instead of schedule"): the upload box starts on Schedule, at the
+  // video's planned publish date, 1 PM New York (the YouTube time suggestedTime uses); a past date falls back to tomorrow.
+  const [vis, setVis] = useState<'public' | 'schedule' | 'private' | 'unlisted'>('schedule');
+  const [at, setAt] = useState(() => uploadDefault(detail?.publishDate ?? ''));
   const brief = detail?.brief;
   const go = async (extra: Record<string, unknown> = {}) => {
     setBusy(true); setError('');
@@ -41,7 +43,7 @@ export function RunButton({ id, b, primary, onDone, detail }: { id: string; b: C
       </>
     );
   }
-  if (!open) return <Button tone={tone} icon={b.input === 'url' ? 'link' : b.input === 'changes' || b.input === 'note' ? 'pen' : b.input === 'upload' ? 'film' : 'list'} onClick={() => setOpen(true)}>{b.label}</Button>;
+  if (!open) return <Button tone={tone} icon={b.input === 'url' ? 'link' : b.input === 'changes' || b.input === 'note' ? 'pen' : b.input === 'upload' ? 'film' : 'list'} onClick={() => { if (b.input === 'upload') { setVis('schedule'); setAt(uploadDefault(detail?.publishDate ?? '')); } setOpen(true); }}>{b.label}</Button>;
   if (b.input === 'upload') {
     const y = detail?.youtube;
     const ready = !!(y?.title && y?.description && detail?.thumbnail.url && y?.video);
@@ -148,6 +150,13 @@ export function YouTubeCopy({ d }: { d: ContentItemDetail }) {
 
 /* ---------- Distribution ---------- */
 /** An instant as a New York wall time for a datetime-local box ("2026-12-08T13:00"); the server reads it as New York time. */
+/** The upload box's first publish time: the planned date at 1 PM New York when it is at least 3 hours away, else tomorrow at 1 PM. */
+export function uploadDefault(publishDate: string, now = Date.now()): string {
+  const d = /^\d{4}-\d{2}-\d{2}/.test(publishDate) ? publishDate.slice(0, 10) : '';
+  const tomorrow = new Date(now + 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const today = new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  return `${d && d > today ? d : tomorrow}T13:00`;
+}
 const etWall = (t: number) => {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
