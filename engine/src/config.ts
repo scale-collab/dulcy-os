@@ -902,6 +902,8 @@ export function loadConfig(env = process.env): Config {
     // CONTENT_ENGINE=on is the one switch for the Content Center jobs (2026-12-07): Alex's press is the approval, so they run live.
     liveStages: [...(env.LIVE_STAGES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
       ...(engineSpintaxOn(env) ? ['campaign.spintax'] : []),
+      // Remove Bad Fits is live: pressing it is Alex's go-ahead (2026-12-09); it only stops emails, never deletes.
+      'campaign.prune',
       ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details', 'content.distribution', 'content.schedule', 'content.story'] : [])],
     emailBisonKeys: Object.fromEntries(Object.entries(env)
       .filter(([k, v]) => k.startsWith('EMAILBISON_KEY_') && v)

@@ -41,6 +41,8 @@ export const CAMPAIGN_ACTIONS: Record<string, string> = {
   'Build Campaign': 'campaign.build',
   'Launch Campaign': 'campaign.launch',
   'Pause Campaign': 'campaign.pause',
+  // After a Refit: stop emails to leads at companies the list now cuts (pause, clean, resume). Alex 2026-12-09.
+  'Remove Bad Fits': 'campaign.prune',
   'Update Senders': 'campaign.senders',
   'Top Up Campaign': 'campaign.topup',
   // Spintax + spam QA in the engine (Alex 2026-12-09; ENGINE_SPINTAX). Pressed by spintaxPress (plan, HQ, Skip client approval).
@@ -207,7 +209,7 @@ export async function planCampaignAction(db: Db, cfg: Config, at: AirtableClient
   const targets = await campaignTargets(at, rec);
   if (!targets.length) throw new CampaignInputError('this campaign has no EmailBison campaign ID yet: press Build Campaign first');
   const { workspaceId, senderOf, emailOf } = await workspaceAndSenders(at, rec, targets);
-  if (kind !== 'campaign.pause') gmgSenderGuard(name, targets.map((t) => ({ name: t.name, emails: (t.accountIds ?? ids(rec.fields[CF.accounts])).map((a) => emailOf.get(a) ?? '') })));
+  if (kind !== 'campaign.pause' && kind !== 'campaign.prune') gmgSenderGuard(name, targets.map((t) => ({ name: t.name, emails: (t.accountIds ?? ids(rec.fields[CF.accounts])).map((a) => emailOf.get(a) ?? '') })));
   const base = { campaignRecordId: rec.id, name, workspace: cfg.emailBisonBuildWorkspace, workspaceId };
   const plain = targets.map((t) => ({ campaignId: t.campaignId, recordId: t.recordId, name: t.name, outputType: t.outputType }));
   switch (kind) {
@@ -215,6 +217,11 @@ export async function planCampaignAction(db: Db, cfg: Config, at: AirtableClient
       return { jobs: [{ jobRecord: rec.id, targetRecord: rec.id, output: null, input: { ...base, targets: plain, facts: await launchFacts(at, rec) } }], notes: [] };
     case 'campaign.pause':
       return { jobs: [{ jobRecord: rec.id, targetRecord: rec.id, output: null, input: { ...base, targets: plain } }], notes: [] };
+    case 'campaign.prune': {
+      const listIds = ids(rec.fields[CF.lists]);
+      if (!listIds.length) throw new CampaignInputError('link the lead list this campaign was built from first');
+      return { jobs: [{ jobRecord: rec.id, targetRecord: rec.id, output: null, input: { ...base, targets: plain, listIds } }], notes: [] };
+    }
     case 'campaign.senders': {
       const withSenders = targets.map((t) => {
         if (!t.accountIds) throw new CampaignInputError(`cannot find the "${t.name}" record that holds this part's inboxes; update senders there`);
