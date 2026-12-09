@@ -908,3 +908,9 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ## 2026-12-09: Campaign review email is on by default for every client login
 - Every client portal login gets the "Campaign needs your review" email unless that person turned it off in their portal settings. Slack still follows the client's setting; Text stays off. Other notification emails stay off until the login turns them on.
 - Why: Human Marketing's Zack and Joel are on the portal but got no review email on Dec 4 (Slack only), because email started off for every login (Alex: "what do you mean why didnt it send. they are logged in").
+## Spoken cut cues and Dulcy-only screen demos (Alex, 2026-12-09)
+- When Alex says "cut this out", "client", "client name here" or similar while recording, Sienna's edit removes that moment and the part he means.
+- Screen demos show the Dulcy account (e.g. EmailGuard workspace "Dulcy"), never a client's. A client name, email or domain on screen is blurred or cut.
+- Real people named in an example email and numbers that the original email itself claimed (e.g. the "$27k upsell") may stay; they are the email being reviewed, not Dulcy's claims.
+- Why (Alex): "i say in the editing either i go client and say cut this out so for the spam demo make sure im using the dulcy account"; "the real people are fine, the 27k upsell is what the original email sent me".
+- [2026-12-09, same day] The editor does not cut or flag what Alex says for being a claim (e.g. Pre-Launch 19:18 lists cold email, LinkedIn, calling, SMS and direct mail): it stays. Only his spoken cut cues and normal cleanup are cut. Why (Alex): "siennas job is not to look for stuff like that. it should stay".
