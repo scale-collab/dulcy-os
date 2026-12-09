@@ -338,7 +338,7 @@ test('content (round 4): each video\'s steps, the one Next step, and where each 
   // Folder ready: record, upload to the Raw folder (Frame.io link); Sync Frame.io marks it Recorded.
   const rec1 = steps({ [CF.script]: 'x', [XF.rawFolderUrl]: 'https://next.frame.io/raw', [CF.recordingDate]: '2026-11-27' });
   const r = rec1.find((s) => s.key === 'record')!;
-  assert.deepEqual([r.state, r.where, r.buttons.map((b) => [b.kind, b.url ?? b.run ?? ''])], ['now', 'byHand', [['link', 'https://next.frame.io/raw'], ['run', 'syncFrame'], ['run', 'routeOpus'], ['run', 'routeDavinci']]]);
+  assert.deepEqual([r.state, r.where, r.buttons.map((b) => [b.kind, b.url ?? b.run ?? ''])], ['now', 'byHand', [['link', 'https://next.frame.io/raw'], ['run', 'syncFrame'], ['run', 'routeDavinci']]]);
   assert.match(r.text, /recording date 11\/27.*Sync Frame\.io.*marks the video Recorded/);
   // Recorded on OpusClip, full edit submitted: Sienna's editor finishes it.
   const ed = steps({ [CF.script]: 'x', [XF.rawFolderUrl]: 'https://f.io/r', [XF.editingRoute]: 'OpusClip', [XF.message]: 'Recording found. Long-form edit submitted' });

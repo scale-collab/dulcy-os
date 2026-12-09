@@ -63,7 +63,7 @@ export const HOOKS: Record<HookKey, { env: string; workflow: string; node: strin
   // Instagram Story sequences (2026-12-06, contentStories.ts): body {sequenceId, recordId}; writes the frames, marks the sequence Needs Review.
   story: { env: 'STORY', workflow: '2O5ubIH_WhisiQcrqBZlo', node: 'Story Sequence Webhook', name: '[Content OS] Generate Instagram Story Sequence' },
 };
-export type HookCfg = Pick<Config, 'contentHooks' | 'contentWebhookBase' | 'n8nApiKey' | 'n8nBaseUrl'> & Partial<Pick<Config, 'typefullyApiKey' | 'typefullySocialSetId' | 'closeApiKey' | 'framerRelayUrl' | 'framerRelayAuth'>>;
+export type HookCfg = Pick<Config, 'contentHooks' | 'contentWebhookBase' | 'n8nApiKey' | 'n8nBaseUrl'> & Partial<Pick<Config, 'typefullyApiKey' | 'typefullySocialSetId' | 'closeApiKey' | 'framerRelayUrl' | 'framerRelayAuth' | 'contentAutopilot'>>;
 const hookCache = new Map<HookKey, string>();
 export function _resetHookCache() { hookCache.clear(); }
 const fail = (status: number, error: string) => Object.assign(new Error(error), { status });
@@ -99,7 +99,7 @@ export async function callHook(cfg: HookCfg, key: HookKey, body: Record<string, 
 const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined || v === null ? '' : typeof v === 'object' ? String((v as any).name ?? (v as any).id ?? '') : String(v)).trim();
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x));
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(s).filter(Boolean) : []);
-const READ = [CF.title, CF.channel, CF.script, CF.scriptSkipped, CF.stage, CF.ideaDecision, CF.ytTitle, CF.description, CF.transcript, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId, XF.publishingStatus, XF.youtubePublishedAt, XF.publishDate,
+export const READ = [CF.title, CF.channel, CF.script, CF.scriptSkipped, CF.stage, CF.ideaDecision, CF.ytTitle, CF.description, CF.transcript, XF.rawFolderUrl, XF.finalFolderUrl, XF.finalAssetUrl, XF.finalAssetId, XF.publishingStatus, XF.youtubePublishedAt, XF.publishDate,
   XF.message, XF.action, XF.editingRoute, XF.thumbnailStatus, XF.finalThumbnailUrl, XF.youtubeUrl, XF.youtubeDescription, XF.shortProjectId, XF.shortSourceAssetId, XF.shortJobState,
   XF.clips, XF.distributionChannels, XF.distributionRecords, XF.distributionStatus, XF.youtubeUpload, AF.requestedClipCount, AF.minimumClipScore, AF.youtubeChapters];
 
@@ -117,7 +117,7 @@ export function recOf(r: AirtableRecord): Rec {
     id: r.id, title: s(f[CF.title]) || 'Untitled', channel: s(f[CF.channel]), script: s(f[CF.script]), scriptSkipped: f[CF.scriptSkipped] === true, stage: s(f[CF.stage]), decision: s(f[CF.ideaDecision]),
     ytTitle: s(f[CF.ytTitle]), description: s(f[CF.description]), transcript: s(f[CF.transcript]),
     rawFolder: s(f[XF.rawFolderUrl]), finalFolder: s(f[XF.finalFolderUrl]), finalAsset: s(f[XF.finalAssetUrl]), finalId: s(f[XF.finalAssetId]), message: s(f[XF.message]),
-    action: s(f[XF.action]), route: s(f[XF.editingRoute]), thumbStatus: s(f[XF.thumbnailStatus]), thumbUrl: s(f[XF.finalThumbnailUrl]), youtubeUrl: s(f[XF.youtubeUrl]),
+    action: s(f[XF.action]), route: s(f[XF.editingRoute]) || 'OpusClip', thumbStatus: s(f[XF.thumbnailStatus]), thumbUrl: s(f[XF.finalThumbnailUrl]), youtubeUrl: s(f[XF.youtubeUrl]),
     ytDescription: s(f[XF.youtubeDescription]), chapters: s(f[AF.youtubeChapters]), shortProjectId: s(f[XF.shortProjectId]), shortSourceId: s(f[XF.shortSourceAssetId]),
     shortState: s(f[XF.shortJobState]), clipIds: ids(f[XF.clips]), channels: names(f[XF.distributionChannels]), distributionIds: ids(f[XF.distributionRecords]),
     distributionStatus: s(f[XF.distributionStatus]), requestedClipCount: n(f[AF.requestedClipCount]), minimumClipScore: n(f[AF.minimumClipScore]),
@@ -251,24 +251,79 @@ export async function videoApproved(db: Db, id: string): Promise<boolean> {
 }
 /**
  * After an approval, or once the YouTube details are written: when the edit and the thumbnail are both approved,
- * queue the scheduled upload. Returns one sentence for HQ's message ('' = nothing to say). Never throws.
+ * queue the scheduled upload. With the autopilot (`auto`, CONTENT_AUTOPILOT, Alex 2026-12-09: "Yes, fully automatic")
+ * the short clips start too, once per video. Returns one sentence for HQ's message ('' = nothing to say). Never throws.
  */
-export async function sheDoesTheRest(d: { at: Pick<HqAirtable, 'get' | 'update'>; db: Db }, id: string, now = Date.now()): Promise<string> {
+export async function sheDoesTheRest(d: { at: Pick<HqAirtable, 'get' | 'update'> & Partial<Pick<HqAirtable, 'list'>>; db: Db; auto?: ContentEngine }, id: string, now = Date.now()): Promise<string> {
   try {
     const raw = await d.at.get(CONTENT, id, READ);
     if (!raw) return '';
     const r = recOf(raw);
-    if (r.youtubeUrl || r.youtubeUpload) return '';
     if (!/approved|complete/i.test(r.thumbStatus)) return '';
-    if (!(await videoApproved(d.db, id))) return 'Approve the full video too; then Sienna schedules the YouTube upload.';
-    if (!r.ytTitle || !r.ytDescription) return 'Sienna schedules the YouTube upload once the title and description are written.';
-    const a = autoUploadValue(r, now);
-    if (!a.value) return `Sienna could not schedule the YouTube upload: ${a.why}`;
-    await d.at.update(CONTENT, id, { [XF.youtubeUpload]: a.value });
-    await log(d.db, 'Sienna (after your approvals)', 'auto_youtubeUpload', id, r.title, [{ field: 'YouTube Upload (Mac)', from: '', to: a.value }]);
-    _resetContentCache();
-    return `Sienna scheduled the YouTube upload: it goes live ${a.when} ET. Your Mac uploads it before then; "Cancel upload" stops it.`;
+    const upload = async (): Promise<string> => {
+      if (r.youtubeUrl || r.youtubeUpload) return '';
+      if (!(await videoApproved(d.db, id))) return 'Approve the full video too; then Sienna schedules the YouTube upload.';
+      if (!r.ytTitle || !r.ytDescription) return 'Sienna schedules the YouTube upload once the title and description are written.';
+      const a = autoUploadValue(r, now);
+      if (!a.value) return `Sienna could not schedule the YouTube upload: ${a.why}`;
+      await d.at.update(CONTENT, id, { [XF.youtubeUpload]: a.value });
+      await log(d.db, 'Sienna (after your approvals)', 'auto_youtubeUpload', id, r.title, [{ field: 'YouTube Upload (Mac)', from: '', to: a.value }]);
+      _resetContentCache();
+      return `Sienna scheduled the YouTube upload: it goes live ${a.when} ET. Your Mac uploads it before then; "Cancel upload" stops it.`;
+    };
+    const up = await upload();
+    let clips = '';
+    // Clips start only once BOTH approvals are in (the video and the thumbnail).
+    if (d.auto && await videoApproved(d.db, id)) clips = await autoStartClips({ at: d.at, db: d.db, engine: d.auto }, r).catch(() => '');
+    return [up, clips].filter(Boolean).join(' ');
   } catch { return ''; }
+}
+
+// ---------- the autopilot's clip start (Alex 2026-12-09: "i approve that and it uploads and clips it. and does the posts") ----------
+export const AUTOPILOT = 'Sienna (autopilot)';
+/** The places every video was posted to so far (Airtable, all 12 videos with posts, Nov 2026): the default when none is chosen. */
+export const DEFAULT_POST_CHANNELS = ['Instagram', 'YouTube Shorts', 'Reddit', 'X / Twitter', 'LinkedIn'] as const;
+/** Clips per video when the channel's Settings row has no Clips Per Week (CC_DEFAULT_SETTINGS: 3 a week, both channels). */
+export const DEFAULT_CLIP_COUNT = 3;
+/** The engine, when the autopilot is on for these deps (engine on and CONTENT_AUTOPILOT not off). */
+export const autopilotEngine = (d: { engine?: unknown; cfg?: { contentAutopilot?: boolean } }): ContentEngine | undefined =>
+  (d.engine && d.cfg?.contentAutopilot !== false ? d.engine as ContentEngine : undefined);
+/** Has this step already run for this video (the autopilot does each step once)? */
+export async function ranOnce(db: Db, id: string, action: string): Promise<boolean> {
+  const q = await db.query(`SELECT 1 FROM hq_content_log WHERE record_id = $1 AND action = $2 LIMIT 1`, [id, action]);
+  return (q.rows?.length ?? 0) > 0;
+}
+/** Why the autopilot can't start the short clips ('' = it can; 'already' = they were started before). Pure. */
+export function clipStartRefusal(r: Pick<Rec, 'channel' | 'finalAsset' | 'finalId' | 'shortProjectId' | 'shortState' | 'shortSourceId' | 'clipIds'>): string {
+  if (shortJob(r).submitted || r.clipIds.length) return 'already';
+  if (!(CHANNELS as readonly string[]).includes(r.channel)) return 'the channel is not set (Alex Woung or Alex Woung Raw)';
+  if (!/^https:\/\//.test(r.finalAsset) || !r.finalId) return 'the finished video is not synced from Frame.io yet';
+  return '';
+}
+/**
+ * Both approvals are in: the short clips start once, as "Create short clips" does (engine content.opus_submit, short
+ * pass). The count and minimum score come from the channel's Settings every time; empty places to post get the usual ones.
+ */
+export async function autoStartClips(d: { at: Pick<HqAirtable, 'update'> & Partial<Pick<HqAirtable, 'list'>>; db: Db; engine: ContentEngine }, r: Rec): Promise<string> {
+  const why = clipStartRefusal(r);
+  if (why === 'already' || await ranOnce(d.db, r.id, 'auto_shortClips')) return '';
+  if (why) return `Sienna could not start the short clips: ${why}.`;
+  const fields: Record<string, unknown> = {};
+  const changes: Change[] = [];
+  // Alex 2026-12-09: "We look for the same number of clips": the channel's Settings (Clips Per Week, Minimum Clip
+  // Score) every time, not what was typed on one video.
+  const ch: Channel = (CHANNELS as readonly string[]).includes(r.channel) ? r.channel as Channel : 'Alex Woung';
+  const set = ccSettingsOf(d.at.list ? await d.at.list(SETTINGS, 'TRUE()', [SF_CC.channel, SF_CC.clipsPerWeek, SF_CC.minimumClipScore], 20).catch(() => []) : []).settings[ch];
+  const want = Math.max(1, Math.min(50, Math.round(set.clipsPerWeek) || DEFAULT_CLIP_COUNT));
+  const min = Math.max(0, Math.min(100, Math.round(set.minimumClipScore) || 85));
+  if (r.requestedClipCount !== want) { fields[AF.requestedClipCount] = want; changes.push({ field: 'Requested Clip Count', from: r.requestedClipCount ?? '', to: want }); }
+  if (r.minimumClipScore !== min) { fields[AF.minimumClipScore] = min; changes.push({ field: 'Minimum Clip Score', from: r.minimumClipScore ?? '', to: min }); }
+  if (!r.channels.length) { fields[XF.distributionChannels] = [...DEFAULT_POST_CHANNELS]; changes.push({ field: 'Distribution Channels', from: '', to: DEFAULT_POST_CHANNELS.join(', ') }); }
+  if (changes.length) await d.at.update(CONTENT, r.id, fields);
+  const started = await d.engine.start('content.opus_submit', r.id, { pass: 'short' });
+  await log(d.db, AUTOPILOT, 'auto_shortClips', r.id, r.title, [...changes, { field: 'engine content.opus_submit', from: '', to: started }]);
+  _resetContentCache();
+  return started === 'queued' ? 'Sienna started the short clips in OpusClip: she checks each clip, then approves and schedules the posts herself.' : '';
 }
 export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly string[]).includes(String(x));
 /** Content Automation Action values (the field's 4 choices). */
@@ -501,7 +556,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       if (!r.thumbUrl) return refuse('There is no thumbnail to approve yet.');
       {
         const res = await writeField({ [XF.thumbnailStatus]: 'Approved' }, [{ field: 'Thumbnail Status', from: r.thumbStatus, to: 'Approved' }], 'Thumbnail approved.');
-        const rest = await sheDoesTheRest(d, id, d.now);
+        const rest = await sheDoesTheRest({ at: d.at, db: d.db, auto: autopilotEngine(d) }, id, d.now);
         return { ...res, message: rest ? `${res.message} ${rest}` : res.message };
       }
     case 'youtubeDetails': {
@@ -573,8 +628,8 @@ export interface Draft {
   scheduledAt: string; postUrl: string; lastError: string; hasClip: boolean; canSchedule: boolean; subreddit: string;
 }
 export interface PostStats { slot: string; platform: string; url: string; postedOn: string; views: number | null; likes: number | null; comments: number | null; by: string; at: string }
-const DRAFT_READ = Object.values(DF);
-function draftOf(x: AirtableRecord): Draft & { parents: string[] } {
+export const DRAFT_READ = Object.values(DF);
+export function draftOf(x: AirtableRecord): Draft & { parents: string[] } {
   const f = x.fields;
   const platform = s(f[DF.platform]);
   return {

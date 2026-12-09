@@ -26,7 +26,7 @@ import type { AirtableRecord } from '../providers/airtable.js';
 import type { HqAirtable } from './decisions.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { CLIPS, KL, XF, _resetContentCache, parsePrep } from './content.js';
-import { HOOKS, callHook, sheDoesTheRest, type HookCfg } from './contentActions.js';
+import { HOOKS, autopilotEngine, callHook, sheDoesTheRest, type HookCfg } from './contentActions.js';
 
 /** Content Clips fields the review uses beyond content.ts KL (airtable/SCHEMA.md; the Content Center's cf). */
 export const RF = { intent: 'fldHPQdkRjYozUdGp', snapshot: 'fldG9gklzS07bEbrz', author: 'fldrkWwDR0fYL8TDx' } as const;
@@ -215,7 +215,7 @@ export async function reviewClip(d: ReviewDeps, clipId: string, verb: keyof type
 }
 
 /** The full video: no Content Center approval exists, so Approve is logged in HQ and Request changes goes to Sienna's list. */
-export async function reviewVideo(d: Pick<ReviewDeps, 'at' | 'db' | 'by'>, id: string, verdict: 'approve' | 'changes', noteIn: unknown): Promise<ReviewResult> {
+export async function reviewVideo(d: Pick<ReviewDeps, 'at' | 'db' | 'by'> & { engine?: unknown; cfg?: { contentAutopilot?: boolean } }, id: string, verdict: 'approve' | 'changes', noteIn: unknown): Promise<ReviewResult> {
   if (!REC.test(id)) return { status: 400, error: 'not a content record id' };
   const note = String(noteIn ?? '').trim();
   if (verdict === 'changes' && (!note || note.length > 2000)) return { status: 400, error: 'Say what to change (1–2,000 characters).' };
@@ -225,7 +225,8 @@ export async function reviewVideo(d: Pick<ReviewDeps, 'at' | 'db' | 'by'>, id: s
   if (!/^https:\/\//.test(s(r.fields[XF.finalAssetUrl]))) return { status: 409, error: 'There is no finished video in Frame.io yet.' };
   await log(d.db, d.by, verdict === 'approve' ? 'video_approve' : 'video_changes', id, title, [{ field: 'Full video (HQ only)', from: '', to: verdict === 'approve' ? 'Approved' : `Changes: ${note.slice(0, 300)}` }]);
   if (verdict === 'approve') {
-    const rest = await sheDoesTheRest(d, id);
+    // Autopilot (Alex 2026-12-09): with both approvals in, the short clips start too.
+    const rest = await sheDoesTheRest({ at: d.at, db: d.db, auto: autopilotEngine(d) }, id);
     return { status: 200, message: `Full video approved (saved in HQ).${rest ? ` ${rest}` : ' Next: approve the thumbnail; then Sienna schedules the YouTube upload.'}` };
   }
   return { status: 200, message: 'Changes requested: your note is on Sienna\'s list.', askSienna: { title: `Video changes: "${title.slice(0, 120)}"`, detail: `Alex asked for changes to the finished full video "${title}" (Content record ${id}):\n${note}` } };
