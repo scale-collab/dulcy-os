@@ -951,3 +951,10 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** every "Request changes" note Alex gives on a full video goes into Sienna's next edit brief (newest 15). Lasting lessons are added, dated, to the style pack's "Alex's notes" (`skills/sienna-social-content/references/style-packs/`). Raw style so far: keep bloopers, real-life asides and swearing; cut asides that break the point, confusing repeats and hedging before the hook; never cut him off mid-sentence.
 - **Rule:** Dulcy, Agency Ignition and Alex Woung are always spelled right in captions, transcripts, chapters, titles and descriptions. The engine corrects "Dulcie", "Dulce", "Agency Ignitions" and the like when it saves a transcript or writes YouTube details.
 - **Why:** Alex: "over time, Sienna... evolves into learning how I like my editing style" and "there should be no reason ever in any captions or transcript that Dulcy is spelt wrong".
+
+## 2026-12-09: Spintax and spam QA run in the engine, not n8n; tough spam words are reworded (Alex)
+- **Rule:** the spintax + spam check of approved copy runs in the engine (`campaign.spintax`), not in n8n. New processes are built in the engine, not n8n.
+- **Rule:** tough spam words are reworded, never kept because they seem core to the offer: click → press/tap, sale → order ("when a transaction is completed"), ad/ads → creative(s), purchase → order/buy. New spintax options never add them.
+- **Rule:** a spam score of 0 is not needed. A variant passes at EmailGuard "not spam" (score 2 or lower); after the 5 rewrites, the last check passes at 3 or lower. Only above that does it stop for review.
+- **Rule:** a subject with review labels ("Variant 1: x Variant 2: y") never ships: it is split per variant when obvious, else the spintax step stops and says so.
+- **Why:** Alex: "all of our processes now should not be using n8n… quicker and faster on the engine", and "click, sale, ad, those are very tough spam words and they can be rewritten around that". Product Page Video Variant B stopped at score 3 with "ad", "click", "sale" kept, and its subject read "Variant 1: product page Variant 2: product page".

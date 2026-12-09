@@ -115,6 +115,15 @@ export interface Config {
   echoModel: string;
   anthropicBaseUrl?: string;
   /**
+   * Spintax + spam QA runs in the engine (campaign.spintax) instead of n8n (ENGINE_SPINTAX, default on; Alex
+   * 2026-12-09: "all of our processes now should not be using n8n"). On: the spintax press queues the engine job
+   * (and the stage is live: the press is the approval; it sends nothing). Off: the old create_spintax → n8n path.
+   */
+  engineSpintaxOn: boolean;
+  /** EmailGuard API key for the content spam check (EMAILGUARD_API_KEY). Never shown. */
+  emailGuardApiKey?: string;
+  emailGuardBaseUrl: string;
+  /**
    * Claude prices in US dollars per million tokens (Alex 2026-11-29: Echo's cost per reply in the pricing calculator).
    * Never guessed: a missing one leaves the cost UNKNOWN and HQ names the env value to set:
    * CLAUDE_PRICE_INPUT_PER_MTOK, CLAUDE_PRICE_OUTPUT_PER_MTOK, CLAUDE_PRICE_CACHE_READ_PER_MTOK, CLAUDE_PRICE_CACHE_WRITE_PER_MTOK.
@@ -673,6 +682,11 @@ export function fireTargets(env: NodeJS.ProcessEnv): Record<string, { url: strin
   return out;
 }
 
+/** ENGINE_SPINTAX: the engine runs spintax QA (default on; "off" = the old n8n path). Pure. */
+export function engineSpintaxOn(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.ENGINE_SPINTAX ?? 'on').trim().toLowerCase() !== 'off';
+}
+
 export function loadConfig(env = process.env): Config {
   const engineSecret = env.ENGINE_SECRET ?? '';
   if (engineSecret.length < 32) throw new Error('ENGINE_SECRET must be set (32+ characters)');
@@ -708,6 +722,9 @@ export function loadConfig(env = process.env): Config {
     lightModel: (env.LIGHT_MODEL ?? '').trim() || 'claude-sonnet-5-5',
     echoModel: (env.ECHO_MODEL ?? '').trim() || (env.LIGHT_MODEL ?? '').trim() || 'claude-sonnet-5-5',
     anthropicBaseUrl: env.ANTHROPIC_BASE_URL || undefined,
+    engineSpintaxOn: engineSpintaxOn(env),
+    emailGuardApiKey: env.EMAILGUARD_API_KEY || undefined,
+    emailGuardBaseUrl: env.EMAILGUARD_BASE_URL || 'https://app.emailguard.io',
     claudePrices: {
       input: price(env.CLAUDE_PRICE_INPUT_PER_MTOK), output: price(env.CLAUDE_PRICE_OUTPUT_PER_MTOK),
       cacheRead: price(env.CLAUDE_PRICE_CACHE_READ_PER_MTOK), cacheWrite: price(env.CLAUDE_PRICE_CACHE_WRITE_PER_MTOK),
@@ -865,6 +882,7 @@ export function loadConfig(env = process.env): Config {
     googleScope: env.GOOGLE_SCOPE || 'https://www.googleapis.com/auth/spreadsheets',
     // CONTENT_ENGINE=on is the one switch for the Content Center jobs (2026-12-07): Alex's press is the approval, so they run live.
     liveStages: [...(env.LIVE_STAGES ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+      ...(engineSpintaxOn(env) ? ['campaign.spintax'] : []),
       ...((env.CONTENT_ENGINE || '').trim().toLowerCase() === 'on' ? ['content.frame_sync', 'content.opus_submit', 'content.opus_refresh', 'content.thumbnail', 'content.youtube_details', 'content.distribution', 'content.schedule', 'content.story'] : [])],
     emailBisonKeys: Object.fromEntries(Object.entries(env)
       .filter(([k, v]) => k.startsWith('EMAILBISON_KEY_') && v)

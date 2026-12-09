@@ -12,11 +12,12 @@
 // Build campaign still needs Spintax Generated, and launch keeps its own checks.
 import { CC, reviewSequenceFields } from '../agents/scribe.js';
 import { val } from '../agents/emailsFields.js';
+import { engineSpintaxOn } from '../config.js';
 
 /** Campaigns fields this step reads / writes (field IDs). */
 export const AP = {
   status: 'fldZABZwE9SmnwMv3', createSpintax: 'fldsvgKf6U5zDOygf', automationRequest: 'fldKZKnaFMiAHrDEE', name: 'fldSsb4QjS9UyvKhj', client: 'fldl5bZ644djPsBmN',
-  bisonId: 'fldxSETE3D66RyWRH',
+  bisonId: 'fldxSETE3D66RyWRH', runsOnEngine: 'flds0oKDXF1XgQUeI', engineAction: 'fldsvWSdSkH8y16wW',
 } as const;
 
 /**
@@ -25,11 +26,12 @@ export const AP = {
  * it; Campaign Status becomes Spintax Generated when it is done. One builder for every press (a person's in HQ, the
  * engine's after a client approval, the engine's after Dulcy's Skip client approval). Pure.
  */
-export function spintaxPress(f: Record<string, unknown>, now = new Date()): Record<string, unknown> {
-  return {
-    [AP.automationRequest]: JSON.stringify({ kind: 'spintax', label: 'Generate and validate spintax', requestedAt: now.toISOString(), baselineStatus: val(f[AP.status]), baselineBisonId: val(f[AP.bisonId]) }),
-    [AP.createSpintax]: true, [CC.workflow]: 'Spintax in Progress',
-  };
+export function spintaxPress(f: Record<string, unknown>, now = new Date(), engine = engineSpintaxOn()): Record<string, unknown> {
+  const request = { [AP.automationRequest]: JSON.stringify({ kind: 'spintax', label: 'Generate and validate spintax', requestedAt: now.toISOString(), baselineStatus: val(f[AP.status]), baselineBisonId: val(f[AP.bisonId]), ...(engine ? { runsOn: 'engine' } : {}) }) };
+  // Engine (ENGINE_SPINTAX on, Alex 2026-12-09): the Campaign Center bridge queues campaign.spintax from Engine Action.
+  // create_spintax stays off, so the old Airtable automation (→ n8n) is not started as well.
+  if (engine) return { ...request, [AP.createSpintax]: false, [AP.runsOnEngine]: true, [AP.engineAction]: 'Create Spintax', [CC.workflow]: 'Spintax in Progress' };
+  return { ...request, [AP.createSpintax]: true, [CC.workflow]: 'Spintax in Progress' };
 }
 export const PREPARE_READ = [AP.status, AP.name, AP.client, CC.workflow, CC.clientFeedback, CC.approvalSource, CC.exception, CC.submittedAt, ...CC.review.flatMap((x) => [x.subject, x.body])];
 
