@@ -102,6 +102,9 @@ None of the 5 creators show the same face twice. When they split, the second pan
 - Caption and transcript errors: "Alex Wong" and "two thousand and 27" (P3112318QoRD); "Disco-like" (P3111218WoBy cKMdQmUYvM); "Smart Lead" (P3111218YLir JbY81OURBV).
 - Slop metadata: "#Closing技巧" (TqRR5QdMQg); off-topic "#EventRentalBusiness" (iM0facmmBM) and "#CreatorMarketing #EcommerceMarketing" (fLwyIL47Iy); overstated titles ("Get 7x More Qualified Sales Meetings", "Create 100 Ad Creatives in 2 Days").
 - Screen recordings too small to read in a split (P3111218YtWd aotsR6pqas).
+- **Raw recordings filed under the wrong record (2026-12-09).** IMG_0536 sat in "What Breaks First…"'s Raw folder but is the "$1,000" talk, and IMG_0537 the other way round. Before editing, read the first lines of the transcript and match them to the record title; deliver each Final to the record whose title matches what Alex says, and tell him.
+- **Missing short words in AI Producer captions (2026-12-09).** AI Producer's `caption_cues.py` drops words the transcript gives zero length (seen: "If _I_ had", "going _to_ have", "that _I_ can"). The audio is fine; only the caption loses the word. After building captions, check zero-length transcript words and put them back in their cue before committing.
+- **Recordings with interruptions (2026-12-09).** "$1,000" (IMG_0536) has ~50 s of Alex stopping to talk to someone off camera at 3:09–4:01; "Sales Process" (IMG_0535) has a ~20 s aside about a fly at 10:21–10:41. Both were cut as dead air / off-topic retakes; check every Raw transcript for these before export.
 
 ## 8. Alex's decisions (2026-11-25; these win over anything above)
 1. **QR / "Learn more on our socials" end card: never.**
