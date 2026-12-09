@@ -158,6 +158,13 @@ export const STAGES: Record<string, StageDef> = {
     maxAttempts: 5,
     description: 'Build one EmailBison campaign (find-or-create, sequence, leads with import checks, senders). Never launches.',
   },
+  'campaign.spintax': {
+    // Loaded on use: it imports Scribe's copy helpers, which import the Campaign Center bridge (import loop).
+    run: async (ctx) => (await import('./campaignSpintax.js')).campaignSpintaxStage(ctx),
+    deadlineMs: 2 * 60 * 60_000,
+    maxAttempts: 2,
+    description: 'Spintax + spam QA of the client-approved copy (moved from n8n, Alex 2026-12-09): Claude adds the spintax and audits it, tough spam words are reworded (click → press, sale → order, ad → creative, purchase → order/buy), EmailGuard checks each variant (up to 6 checks with rewrites; pass at score ≤ 2, the last check at ≤ 3). Passed = Spintax Generated + the sequence fields; else Internal Review with the reason. Sends nothing.',
+  },
   'campaign.topup': {
     run: campaignTopupStage,
     deadlineMs: 6 * 60 * 60_000,

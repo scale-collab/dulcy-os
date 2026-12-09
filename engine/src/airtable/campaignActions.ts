@@ -43,6 +43,8 @@ export const CAMPAIGN_ACTIONS: Record<string, string> = {
   'Pause Campaign': 'campaign.pause',
   'Update Senders': 'campaign.senders',
   'Top Up Campaign': 'campaign.topup',
+  // Spintax + spam QA in the engine (Alex 2026-12-09; ENGINE_SPINTAX). Pressed by spintaxPress (plan, HQ, Skip client approval).
+  'Create Spintax': 'campaign.spintax',
 };
 
 const LEAD_LISTS = 'tblVOg9BkPOMmnitt';
@@ -197,6 +199,11 @@ export function gmgSenderGuard(name: string, parts: { name: string; emails: stri
 /** Job(s) for one press (reads only; throws CampaignInputError with what to fix). */
 export async function planCampaignAction(db: Db, cfg: Config, at: AirtableClient, rec: AirtableRecord, kind: string): Promise<{ jobs: PlannedJob[]; notes: string[] }> {
   const name = text(rec.fields[CF.name]);
+  // Spintax runs before there is any EmailBison campaign: only the record is needed.
+  if (kind === 'campaign.spintax') {
+    if (!cfg.engineSpintaxOn) throw new CampaignInputError('spintax runs in n8n on this server (ENGINE_SPINTAX=off): press Generate spintax on the Sequence tab');
+    return { jobs: [{ jobRecord: rec.id, targetRecord: rec.id, output: null, input: { campaignRecordId: rec.id, name } }], notes: [] };
+  }
   const targets = await campaignTargets(at, rec);
   if (!targets.length) throw new CampaignInputError('this campaign has no EmailBison campaign ID yet: press Build Campaign first');
   const { workspaceId, senderOf, emailOf } = await workspaceAndSenders(at, rec, targets);

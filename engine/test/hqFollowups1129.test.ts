@@ -58,7 +58,9 @@ test('approved copy → sequence: the plan\'s step as one update (every variant,
   assert.equal(u[CC.variants[0]], '2');
   assert.equal(u[CC.approvalSource], 'Client approved');
   assert.equal(u[CC.workflow], 'Spintax in Progress', 'the same stage the pipeline moves to (spintax automation)');
-  assert.equal(u[AP.createSpintax], true);
+  // Engine spintax (ENGINE_SPINTAX default on, 2026-12-09): the engine job is pressed, not the n8n automation.
+  assert.equal(u[AP.createSpintax], false);
+  assert.equal(u[AP.engineAction], 'Create Spintax');
   assert.equal(JSON.parse(String(u[AP.automationRequest])).kind, 'spintax');
   assert.throws(() => approvedSequenceUpdate(camp({ [CC.review[0].body]: '', [CC.review[0].subject]: '' }), null), /No approved Email 1 copy/);
   // Not waiting: not approved yet, the newest answer asks for changes, an exception, or another stage.

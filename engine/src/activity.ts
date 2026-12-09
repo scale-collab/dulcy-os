@@ -63,7 +63,7 @@ export const STEP_NAMES: Record<string, string> = {
   'leadlist.tam': 'Check TAM', 'leadlist.sample': 'Company sample', 'leadlist.expand': 'Expand companies', 'leadlist.refit': 'Refit companies', 'leadlist.contacts': 'Find contacts',
   'leadlist.verify': 'Verify and finalize', 'leadlist.enrichprompt': 'Enrichment prompt', 'leadlist.enrich': 'Enrichment', 'leadlist.deepreview': 'DiscoGen deep review',
   'leadlist.deepcontacts': 'Deep contacts', 'leadlist.qa': 'Automated QA', 'leadlist.filters': 'Generate filters', 'leadlist.restart': 'Restart companies', 'leadlist.restartcontacts': 'Restart contacts',
-  'leadlist.skipenrich': 'Skip enrichment', 'campaign.build': 'Build campaign', 'campaign.topup': 'Top up', 'campaign.launch': 'Launch', 'campaign.pause': 'Pause',
+  'leadlist.skipenrich': 'Skip enrichment', 'campaign.build': 'Build campaign', 'campaign.spintax': 'Spintax QA', 'campaign.topup': 'Top up', 'campaign.launch': 'Launch', 'campaign.pause': 'Pause',
   'campaign.senders': 'Update senders',
 };
 
