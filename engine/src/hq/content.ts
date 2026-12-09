@@ -610,7 +610,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
       : !v.thumbnailUrl ? `Press "Generate thumbnail": it makes a 16:9 thumbnail from the title and your Frame.io portraits.${busy}`
         : 'Look at it, then approve it, or say what to change and a new one is made.',
     !finished ? [] : generating ? [run('thumbnail', 'Try again')] : !v.thumbnailUrl ? [run('thumbnail', 'Generate thumbnail')]
-      : [...(thumb ? [{ kind: 'link' as const, label: 'Open the thumbnail', url: thumb }] : []), run('thumbnailApprove', 'Approve thumbnail'), run('thumbnailRevise', 'Request changes', 'changes')],
+      : [...(thumb ? [{ kind: 'link' as const, label: 'Open the thumbnail', url: thumb }] : []), run('thumbnailApprove', 'Approve thumbnail'), run('thumbnailRevise', 'Request changes', 'changes'), ...(onYoutube ? [] : [run('thumbnail', 'Make a new one')])],
     clipsOnly ? 'Not needed: clips only.' : 'Thumbnail approved.');
 
   // 8. YouTube title and description (n8n Prepare YouTube Details webhook).
