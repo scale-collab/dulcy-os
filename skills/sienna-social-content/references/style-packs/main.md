@@ -30,6 +30,14 @@ The rules (in force, `editing-brief.md` and RULES.md 2026-12-07):
 - **Opening:** says who he is and what you'll get in under 30 s. **Ending:** stop on his last useful sentence; no QR or end card, no music tail.
 - **Pace (cuts per minute), number of pop-ups per minute, graphic look (font, colours):** UNKNOWN until AI Producer reads the reference; write the numbers here the first time.
 
+## Thumbnails (Alex 2026-12-09: "they should be closer to what i had before")
+Reference: his own past Main thumbnails, Frame.io Style References `MAIN-PAST-THUMBNAILS.jpg` (12 of them: "Cold Email Secret 2026", "How to Sell Anything", "Is Clay.com still worth it?", "Old way / New way", "$12,675/Month", "5 Clients /Day", "My Biggest Scaling Mistakes", "The Perfect Cold Email", "Best Email Verification Tools", "Fix Your Email Deliverability", Spintax inbox/spam).
+- Alex chest-up cut-out, glasses, gold chain, plain tee, looking at the camera; poses: finger on lips, hand on chin, calm confident, pointing at the card.
+- Near-black background with one strong glow (blue-purple, red, green) or clean white.
+- 2-4 huge words, heavy sans-serif, key word on a yellow (or red) highlight box.
+- One or two realistic app cards that prove the point: Gmail email, Calendar "85 Meetings booked!", Stripe "$2,350 Received", Inbox/Spam counts, a comparison table, a tool logo. Optional red arrow or dashed outline.
+- Engine: `mainPrompt` / `MAIN_LOOKS` in `engine/src/hq/contentThumb.ts` (rotates pose, glow, card, side only).
+
 ## How Alex records Main
 - At his desk, seated, facing the camera, mic on an arm, glasses; screen shares of the tools he talks about (seen in the frames above).
 - Recorded on the computer (unnamed OBS recordings, per `editing-brief.md`), 16:9.

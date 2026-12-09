@@ -323,3 +323,16 @@ test('content.youtube_details: AI title and the channel description with chapter
     assert.match(String(v[XF.message]), /channel template/);
   } finally { f.restore(); }
 });
+
+import { mainPrompt, pickMainLook, MAIN_STYLE, styleRefs as styleRefs2 } from '../src/hq/contentThumb.js';
+test('Main thumbnails follow Alex\'s past Main style and still rotate', () => {
+  const p = mainPrompt('Cold Email Explained', 'ctx', pickMainLook(0), 'COLD EMAIL');
+  assert.match(p, /MAIN STYLE/); assert.match(p, /yellow/); assert.match(p, /"COLD EMAIL"/);
+  const a = pickMainLook(0), b = pickMainLook(1);
+  assert.notEqual(a.background, b.background); assert.notEqual(a.face, b.face); assert.notEqual(a.layout, b.layout);
+});
+test('the Main reference is never used for other channels', () => {
+  const img = (id: string, t: string) => ({ id, name: id, mediaType: 'image/jpeg', downloadUrl: 'https://x.frame.io/a', updatedAt: t } as any);
+  const refs = styleRefs2([img('8843b455-1097-4b05-9e2a-02d8e72cde45', '2026-01-01'), img(MAIN_STYLE, '2026-12-09')], 'p');
+  assert.equal(refs.length, 1);
+});
