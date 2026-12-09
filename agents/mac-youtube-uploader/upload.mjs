@@ -119,7 +119,8 @@ try {
   // The link appears once YouTube gives the upload an id.
   let url = '';
   for (let i = 0; i < 60 && !url; i++) {
-    url = (await page.locator('.video-url-fadeable a').first().getAttribute('href').catch(() => '')) || '';
+    // 2026-12-09: YouTube's link box no longer matched '.video-url-fadeable a'; any youtu.be link in the dialog works.
+    url = (await page.locator('ytcp-uploads-dialog a[href*="youtu.be/"], .video-url-fadeable a, a[href*="youtu.be/"]').first().getAttribute('href', { timeout: 2000 }).catch(() => '')) || '';
     if (!url) await page.waitForTimeout(2000);
   }
   if (!url) throw new Error('YouTube did not show the video link');
@@ -142,13 +143,22 @@ try {
   // Never close before the upload has finished, or YouTube drops it.
   const end = Date.now() + 90 * 60_000;
   for (;;) {
-    const label = (await page.locator('ytcp-video-upload-progress .progress-label, .progress-label').first().textContent().catch(() => '')) || '';
+    const label = (await page.locator('ytcp-video-upload-progress .progress-label, .progress-label').first().textContent({ timeout: 2000 }).catch(() => '')) || '';
     if (label && !/upload(ing)?\s*\d|uploading/i.test(label)) { log('Upload status:', label.trim()); break; }
     if (Date.now() > end) throw new Error('the upload took more than 90 minutes');
     await page.waitForTimeout(5000);
   }
-  await page.locator('#done-button').click();
-  await page.waitForTimeout(5000);
+  // 2026-12-09: "What I'd Tell Myself" reported success but stayed a Draft in YouTube Studio. Now: a screenshot
+  // before and after Done, Done must be enabled, and the upload window must close (= YouTube saved it).
+  await page.screenshot({ path: path.join(LOGS, `before-done-${job.id}.png`) }).catch(() => {});
+  const done = page.locator('#done-button');
+  if ((await done.getAttribute('aria-disabled').catch(() => '')) === 'true') throw new Error('YouTube did not accept the visibility or schedule (Done is greyed out); the video is a Draft in YouTube Studio');
+  await done.click();
+  const saved = await done.waitFor({ state: 'hidden', timeout: 45_000 }).then(() => true).catch(() => false);
+  await page.screenshot({ path: path.join(LOGS, `after-done-${job.id}.png`) }).catch(() => {});
+  if (!saved) throw new Error('YouTube did not save it (the upload window stayed open after Done); the video is a Draft in YouTube Studio');
+  log('Saved by YouTube');
+  await page.waitForTimeout(10_000); // let YouTube finish saving before the window closes
   await page.locator('ytcp-video-share-dialog #close-button, ytcp-uploads-still-processing-dialog #close-button').first().click().catch(() => {});
   uploading = false;
   result({ ok: true, url, visibility, note: note.trim() });
