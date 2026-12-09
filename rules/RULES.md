@@ -904,3 +904,9 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - The description uses `———` as its separator, not `***` (Airtable rich text stores `***` as `\*\*\*`, and those backslashes would reach YouTube). The Mac uploader also removes such backslashes before upload.
 - A result Alex claims on camera (e.g. "3,500 booked meetings") stays in the video if he says keep it, but is not repeated in the description unless it is verified.
 - Why: the first 4 Raw descriptions were written from the idea notes only and invented a "6–12 hour schedule", "exit triggers", a "two-week sprint" and "starter pricing"; chapters were never filled; one video had no details at all.
+
+## Spoken cut cues and Dulcy-only screen demos (Alex, 2026-12-09)
+- When Alex says "cut this out", "client", "client name here" or similar while recording, Sienna's edit removes that moment and the part he means.
+- Screen demos show the Dulcy account (e.g. EmailGuard workspace "Dulcy"), never a client's. A client name, email or domain on screen is blurred or cut.
+- Real people named in an example email and numbers that the original email itself claimed (e.g. the "$27k upsell") may stay; they are the email being reviewed, not Dulcy's claims.
+- Why (Alex): "i say in the editing either i go client and say cut this out so for the spam demo make sure im using the dulcy account"; "the real people are fine, the 27k upsell is what the original email sent me".
