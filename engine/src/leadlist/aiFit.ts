@@ -45,7 +45,8 @@ For every company answer one tier:
 Rules:
 - Balance quality and quantity: cold email works at 8-9 good fits out of 10. When unsure between "2" and "cut", choose "2". Never cut only because a word (a platform, a city, an industry name) is missing from the text: companies rarely describe themselves in the campaign's words.
 - Judge what the company IS and SELLS, using everything given: name, domain, description, homepage text, keywords, industries, location.
-- Do not judge size or country: those are checked separately.
+- Never cut on size, employees or revenue: those are checked separately. Cut on location only when the data plainly shows the company is based outside the campaign's countries.
+- If your own reason says the company fits or should be kept, the tier is "1" or "2", never "cut".
 - Give every company exactly once, with its domain copied exactly, and a reason of 8 words or fewer.
 Output JSON only: {"results": [{"domain": "...", "tier": "1|2|cut", "reason": "..."}]}`;
 
@@ -180,6 +181,7 @@ const TEXT_KEEP = 800;
  */
 async function homepageTexts(ctx: JobContext, domains: string[], fetcher: TextFetcher | null, stats: FitRunStats): Promise<Map<string, string>> {
   const t0 = Date.now();
+  const deadline = t0 + ctx.cfg.fitTextBudgetS * 1000;
   const out = new Map<string, string>();
   if (!domains.length) return out;
   for (const part of batches(domains, 5000)) {
@@ -190,13 +192,14 @@ async function homepageTexts(ctx: JobContext, domains: string[], fetcher: TextFe
   if (todo.length && fetcher && !ctx.dryRun) {
     const got = await pool(todo, ctx.cfg.fitTextParallel, async (d): Promise<[string, string] | null> => {
       for (let attempt = 1; attempt <= 3; attempt++) {
+        if (Date.now() > deadline) return null; // time budget used: the AI keeps its first answer
         try {
           stats.textCalls++;
           return [d, clip(await fetcher(d), TEXT_KEEP)];
         } catch (e) {
           if ((e as Error)?.name === 'PermanentError') return [d, '']; // 404 / refused for this domain: none
           if (attempt === 3) return null;
-          const wait = e instanceof WaitError ? Math.min(e.waitMs, 20_000) : 500 * attempt;
+          const wait = Math.min(e instanceof WaitError ? e.waitMs : 500 * attempt, 20_000, Math.max(0, deadline - Date.now()));
           await new Promise((r) => setTimeout(r, wait));
         }
       }
@@ -211,7 +214,7 @@ async function homepageTexts(ctx: JobContext, domains: string[], fetcher: TextFe
         [part.map(([d]) => d), part.map(([, t]) => t)],
       );
     }
-    if (todo.length - fresh.length) await ctx.log('homepage text not fetched for some companies: checked on the DiscoLike data only', { missing: todo.length - fresh.length }, 'warn');
+    if (todo.length - fresh.length) await ctx.log('homepage text not pulled for some companies (DiscoLike rate limit / time budget): they keep the answer from the DiscoLike data', { missing: todo.length - fresh.length });
   }
   stats.textFound = domains.filter((d) => out.get(d)).length;
   stats.textSeconds = Math.round((Date.now() - t0) / 100) / 10;
@@ -255,18 +258,41 @@ export async function aiFitCompanies(ctx: JobContext, brief: FitBrief, companies
   const todo = domains.filter((d) => !fits.has(d));
   const usage: ClaudeUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   if (todo.length && asker && !ctx.dryRun) {
-    const texts = await homepageTexts(ctx, todo, fetcher, stats);
-    const groups = batches(todo, ctx.cfg.fitBatch);
+    // Pass 1 (fast): every company on its DiscoLike data plus any homepage text already saved. No DiscoLike calls.
+    // Pass 2 (second look): homepage text is pulled only where it can change the outcome: the companies pass 1 would
+    // cut, and those with almost no description. Tier 1 and Tier 2 are both kept, so text elsewhere changes nothing.
+    // DiscoLike rate-limits the text call (~45/min), so pulling it for all 40k would take hours (Alex, 2026-12-09).
+    const saved = await homepageTexts(ctx, todo, null, stats);
     stats.asked = todo.length;
+    const first = await askAll(todo, saved, '');
+    const thin = (d: string) => String(byDomain.get(d)?.description ?? '').trim().length < 60;
+    const second = todo.filter((d) => !saved.get(d) && (first.get(d)?.tier === 'Cut' || thin(d)));
+    let fresh = [...first.entries()];
+    let pulled = new Map<string, string>();
+    if (second.length && fetcher) {
+      const texts = pulled = await homepageTexts(ctx, second, fetcher, stats);
+      const withText = second.filter((d) => texts.get(d));
+      if (withText.length) {
+        const again = await askAll(withText, texts, ':t');
+        fresh = fresh.map(([d, f]) => [d, again.get(d)?.checked ? again.get(d)! : f] as [string, AiFit]);
+      }
+    }
+    stats.textFound = todo.filter((d) => saved.get(d) || pulled.get(d)).length;
+    for (const [d, f] of fresh) fits.set(d, f);
+    await remember(ctx, hash, asker.model, fresh);
+  }
+  async function askAll(list: string[], texts: Map<string, string>, tag: string): Promise<Map<string, AiFit>> {
+    const ask = asker!;
+    const groups = batches(list, ctx.cfg.fitBatch);
     const results = await pool(groups, ctx.cfg.fitParallel, async (group) => {
-      const key = createHash('sha256').update(group.join(',')).digest('hex').slice(0, 16);
+      const key = createHash('sha256').update(group.join(',')).digest('hex').slice(0, 16) + tag;
       const user = fitBatchPrompt(brief, group.map((d) => byDomain.get(d)!), texts);
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           stats.calls++;
           const answer = await ctx.paid({
             scope: 'record', provider: 'anthropic', callKey: `fit:${hash}:${key}${attempt > 1 ? `:${attempt}` : ''}`, units: 1,
-            run: () => asker.ask(user, (u) => { usage.input += u.input; usage.output += u.output; usage.cacheRead += u.cacheRead; usage.cacheWrite += u.cacheWrite; }),
+            run: () => ask.ask(user, (u) => { usage.input += u.input; usage.output += u.output; usage.cacheRead += u.cacheRead; usage.cacheWrite += u.cacheWrite; }),
             dryRunResult: () => ({ results: [] }),
           });
           return parseFitAnswer(answer, group);
@@ -278,9 +304,7 @@ export async function aiFitCompanies(ctx: JobContext, brief: FitBrief, companies
       }
       return parseFitAnswer(null, group);
     });
-    const fresh: Array<[string, AiFit]> = results.flatMap((m) => [...m.entries()]);
-    for (const [d, f] of fresh) fits.set(d, f);
-    await remember(ctx, hash, asker.model, fresh);
+    return new Map(results.flatMap((m) => [...m.entries()]));
   }
   for (const d of domains) if (!fits.has(d)) fits.set(d, { tier: 'Tier 2', reason: NOT_CHECKED, checked: false });
   stats.notChecked = [...fits.values()].filter((f) => !f.checked).length;

@@ -92,7 +92,7 @@ function fakeCtx(store = new Map<string, { tier: string; reason: string }>(), ov
       throw new Error(`unexpected SQL ${sql}`);
     },
   };
-  return { cfg: { fitBatch: 2, fitParallel: 2, fitTextParallel: 2 }, dryRun: false, db, paid: (c: any) => c.run(), log: async () => {}, ...over } as any;
+  return { cfg: { fitBatch: 2, fitParallel: 2, fitTextParallel: 2, fitTextBudgetS: 60 }, dryRun: false, db, paid: (c: any) => c.run(), log: async () => {}, ...over } as any;
 }
 
 test('every company is asked once; a re-run or a grown list only asks the new ones', async () => {
@@ -174,6 +174,21 @@ test('homepage text: fetched once per domain (kept, "" when none), put in the pr
   // Switched off / no key: no text, the check still runs.
   const off = await aiFitCompanies(fakeCtx(), brief, [co('b.com')], { asker, texts: null });
   assert.deepEqual([off.stats.asked, off.stats.textCalls], [1, 0]);
+});
+
+test('homepage text is a second look: only for companies the first pass would cut or that have almost no description', async () => {
+  const long = 'A family-run online shop selling clean skincare serums and moisturisers for sensitive skin across the US.';
+  const fetched: string[] = [];
+  const fetcher = async (d: string) => { fetched.push(d); return `Welcome to ${d}: we sell skincare serums`; };
+  const asker = { model: 'claude-haiku-5-5', ask: async (user: string) => {
+    const ds = [...user.matchAll(/domain: ([^ |]+)/g)].map((m) => m[1]);
+    // First pass (no homepage text) cuts cut.com; with its homepage text it is a fit.
+    return { results: ds.map((d) => ({ domain: d, tier: d === 'cut.com' && !/homepage: Welcome to cut\.com/.test(user) ? 'cut' : '1', reason: 'r' })) };
+  } };
+  const r = await aiFitCompanies(fakeCtx(), brief, [co('keep.com', { description: long }), co('cut.com', { description: long }), co('thin.com', { description: '' })], { asker, texts: fetcher });
+  assert.deepEqual(fetched.sort(), ['cut.com', 'thin.com'], 'a kept company with a real description needs no text');
+  assert.equal(r.fits.get('cut.com')?.tier, 'Tier 1', 'the second look (with homepage text) wins');
+  assert.equal(r.fits.get('keep.com')?.tier, 'Tier 1');
 });
 
 test('the client context comes from the onboarding form: what they sell, who for, the offer (trimmed)', () => {
