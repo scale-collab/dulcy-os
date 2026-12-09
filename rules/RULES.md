@@ -973,3 +973,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-09: Filler cut only removes "um/uh"
 - **Rule:** the edit cuts silences, retakes and "um"/"uh"/"er" only. Real words like "like", "you know", "so", "and" stay. Sienna also checks every caption matches what Alex said.
 - **Why:** the filler cut dropped real words ("I'll see [you] in the next one"); Alex: "it's important to not have that, but also... we do say like and a lot."
+
+### 2026-12-09: Sienna is the editor; AI Producer is her tool
+- **Rule:** AI Producer's automatic pass is only the starting point. Sienna edits the video herself like a real YouTube editor (pacing, hook, pop-ups, graphics, b-roll, bad cuts; adds or removes what the video needs), then runs her self-check, so Alex only sees a finished copy. Replaces the 2026-12-07 "let AI Producer do the work, you review" wording.
+- **Why:** Alex: "Sienna is the one that uses AI Producer to do the editing... she tweaks it up, adds things if needed, or removes things if needed, whatever needs to happen to make the video good for YouTube."
