@@ -5,8 +5,7 @@
 // sending campaign with the fewest inboxes. Sending = live and under 60% sent (campaign/senderState.ts). One Email Accounts
 // update and one Update Senders press per campaign (the engine pauses, changes and resumes a live campaign).
 import type { AirtableClient } from '../providers/airtable.js';
-import { campaignSenderState, splitParents } from '../campaign/senderState.js';
-import { gmgSender, senderOfEmail } from '../agents/campaignPlan.js';
+import { campaignSenderState, gmgSender, senderOfEmail, splitParents } from '../campaign/senderState.js';
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const C = {

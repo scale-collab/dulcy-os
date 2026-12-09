@@ -20,3 +20,29 @@ export function campaignSenderState(c: { status: string; stage?: string; progres
   const queued = !finished && !operational && (['uploaded', 'scheduled'].includes(status) || ['launch ready', 'build ready', 'uploaded', 'scheduled', 'queued', 'waiting for senders'].includes(stage));
   return { finished, sending: operational && progress < RELEASE_AT, releasing: operational && progress >= RELEASE_AT, queued };
 }
+
+/**
+ * Global Media Group / Scroll Stop sender per vertical (client file: Sports = Dan, Apps = Jack, Tech = Hugh, Beauty = May,
+ * Home / Fashion = Harriet; "it's been the same for every campaign", Alex 2026-12-09). Each sender has 20 inboxes
+ * (dan@ and dan.parker@ forms). '' = not a GMG campaign, or no vertical in the name: the normal pool. Pure.
+ */
+export function gmgSender(campaignName: string, client = ''): string {
+  if (!/global\s*media/i.test(client) && !/^\s*\[\s*global\s*media/i.test(campaignName)) return '';
+  const n = campaignName.replace(/^\s*\[[^\]]*\]\s*/, '').toLowerCase();
+  if (/sport|athletic/.test(n)) return 'dan';
+  if (/\bapps?\b|gam(e|es|ing)\b/.test(n)) return 'jack';
+  if (/beauty|wellness|personal care/.test(n)) return 'may';
+  if (/tech|electronic/.test(n)) return 'hugh';
+  if (/home|lifestyle|fashion/.test(n)) return 'harriet';
+  return '';
+}
+/** The sender person of an inbox address: "dan.parker@x" and "dan@x" = "dan". Pure. */
+export const senderOfEmail = (email: string): string => email.trim().toLowerCase().split('@')[0].split(/[._-]/)[0];
+
+/** A Global Media Group campaign's inboxes that are NOT its vertical's sender (Alex 2026-12-09: "make sure this mistake
+ *  doesn't happen again"). [] = fine, or not a GMG campaign / no vertical in the name. Pure. */
+export function wrongGmgSenders(campaignName: string, emails: string[], client = ''): string[] {
+  const want = gmgSender(campaignName, client);
+  return want ? emails.filter((e) => e && senderOfEmail(e) !== want) : [];
+}
+export const GMG_SENDER_LABEL: Record<string, string> = { dan: 'Dan (Sports)', jack: 'Jack (Apps)', hugh: 'Hugh (Tech)', may: 'May (Beauty)', harriet: 'Harriet (Home)' };

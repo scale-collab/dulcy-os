@@ -55,7 +55,7 @@ import { OFFER_LOOKED, isUnknown, leadMaxClient, listHistory, offerFor, pastProo
 import { clientSiteText } from './scribe.js';
 import { loadSettings } from './settings.js';
 import { inboxTarget } from '../campaign/rules.js';
-import { campaignSenderState, splitParents } from '../campaign/senderState.js';
+import { campaignSenderState, gmgSender, senderOfEmail, splitParents } from '../campaign/senderState.js';
 import { onboardingIsOn } from '../instant/jobs.js';
 import { agencyPerf, dropOldRate, perfLines, perfText, pool, cleanOldRates } from '../campaign/perfText.js';
 import { alexVoice } from './alexVoice.js';
@@ -2016,23 +2016,7 @@ const AX = { email: 'fldRYSB93NNdBc4Js', client: 'flduDcGap2GSsqUia', status: 'f
 const SPINTAX_WAIT_MS = 3 * 3_600_000;
 const linkIds = (x: unknown): string[] => (Array.isArray(x) ? x.map((v) => (typeof v === 'string' ? v : String((v as { id?: string })?.id ?? ''))).filter(Boolean) : []);
 
-/**
- * Global Media Group / Scroll Stop sender per vertical (client file: Sports = Dan, Apps = Jack, Tech = Hugh, Beauty = May,
- * Home / Fashion = Harriet; "it's been the same for every campaign", Alex 2026-12-09). Each sender has 20 inboxes
- * (dan@ and dan.parker@ forms). '' = not a GMG campaign, or no vertical in the name: the normal pool. Pure.
- */
-export function gmgSender(campaignName: string, client = ''): string {
-  if (!/global\s*media/i.test(client) && !/^\s*\[\s*global\s*media/i.test(campaignName)) return '';
-  const n = campaignName.replace(/^\s*\[[^\]]*\]\s*/, '').toLowerCase();
-  if (/sport|athletic/.test(n)) return 'dan';
-  if (/\bapps?\b|gam(e|es|ing)\b/.test(n)) return 'jack';
-  if (/beauty|wellness|personal care/.test(n)) return 'may';
-  if (/tech|electronic/.test(n)) return 'hugh';
-  if (/home|lifestyle|fashion/.test(n)) return 'harriet';
-  return '';
-}
-/** The sender person of an inbox address: "dan.parker@x" and "dan@x" = "dan". Pure. */
-export const senderOfEmail = (email: string): string => email.trim().toLowerCase().split('@')[0].split(/[._-]/)[0];
+export { gmgSender, senderOfEmail } from '../campaign/senderState.js';
 
 /** The inboxes Atlas may give a new campaign, in the order he takes them (Alex 2026-12-07). */
 export interface InboxPool { ids: string[]; available: number; releasing: number }
