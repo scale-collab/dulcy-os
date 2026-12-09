@@ -53,3 +53,11 @@ test('the next job: earliest scheduled first, claimed as uploading, thumbnail as
   assert.equal(job.channelId, 'UCfXiWoFAPrs2Ll-Ecj-cSJQ');
   assert.deepEqual(writes, [['recAAAAAAAAAAAAAAA', { [XF.youtubeUpload]: 'uploading' }]]);
 });
+
+import { uploadFailText } from '../src/hq/content.js';
+test('failed uploads read in plain words, no file paths', () => {
+  const sips = uploadFailText('failed: Command failed: /usr/bin/sips -s format jpeg /Users/alexwoung/dulcy-agents/youtube-uploader/work/rec1-thumb --out x');
+  assert.match(sips, /thumbnail/); assert.doesNotMatch(sips, /\/Users\//);
+  assert.match(uploadFailText('failed: MAY HAVE UPLOADED, check YouTube Studio: YouTube did not save it (the upload window stayed open after Done); the video is a Draft in YouTube Studio'), /left as a Draft/);
+  assert.match(uploadFailText('failed: something odd at /Users/alexwoung/x.mp4'), /^The upload failed: something odd at …/);
+});

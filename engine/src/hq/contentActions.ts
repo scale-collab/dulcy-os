@@ -607,7 +607,7 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
       return writeField(fields, changes, 'YouTube link saved: the video counts as posted. Next: the short clips.');
     }
     // Upload to YouTube from Alex's Mac (2026-12-07): HQ only queues it after Alex reviewed the title, description,
-    // thumbnail and video here. The Mac uploader (agents/mac-youtube-uploader) picks it up at :23 past the hour, 9 AM-9 PM ET.
+    // thumbnail and video here. The Mac uploader (agents/mac-youtube-uploader) checks every minute, 8 AM-10 PM ET (2026-12-09).
     case 'youtubeUpload': {
       const check = youtubeUploadCheck(r);
       if (check) return refuse(check);
@@ -619,13 +619,13 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
         const wall = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})$/.exec(when);
         const t = wall ? nyWallToUtc(wall[1], wall[2]).getTime() : Date.parse(when);
         const now = d.now ?? Date.now();
-        if (!Number.isFinite(t) || t < now + 3 * 3_600_000) return { status: 400, error: 'Pick a publish time at least 3 hours from now (the Mac uploads at :23 past the hour, 9 AM-9 PM).' };
+        if (!Number.isFinite(t) || t < now + 3 * 3_600_000) return { status: 400, error: 'Pick a publish time at least 3 hours from now (YouTube needs some lead time).' };
         if (t > now + 180 * 86_400_000) return { status: 400, error: 'Pick a publish time within the next 180 days.' };
         value = `queued:schedule:${new Date(t).toISOString()}`;
         note = ` It goes live ${new Date(t).toLocaleString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })} ET.`;
       }
       return writeField({ [XF.youtubeUpload]: value }, [{ field: 'YouTube Upload (Mac)', from: r.youtubeUpload, to: value }],
-        `Queued: your Mac uploads it at the next :23 past the hour (9 AM-9 PM ET) and saves the YouTube link here.${note}`);
+        `Queued: your Mac starts the upload within a minute (8 AM-10 PM ET) and saves the YouTube link here.${note}`);
     }
     case 'youtubeUploadCancel': {
       if (!/^queued:/i.test(r.youtubeUpload)) return refuse(/^uploading/i.test(r.youtubeUpload) ? 'It is uploading now and cannot be stopped from HQ.' : 'Nothing is queued.');
