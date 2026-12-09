@@ -964,3 +964,12 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Why:** "What I'd Tell Myself Before Starting My Agency" was re-cut after an approval; the old approval still counted, so the new cut was never shown for review and the upload had to be cancelled by hand. Alex: "if you click approve, it approves the old one and not the new one, then yeah, that's obviously a big issue."
 
 - [2026-12-09] **Riley saves her own code fixes** to her `claude/riley-*` branch and opens the PR; she merges only Approved ones. This replaces the 2026-12-01 "hand code fixes to Claude" workaround. If a save is refused, she puts the exact refusal text on the System Issue and the card. Reason: Alex: "there should be no reason why she can't save to the branch." Three approved fixes (Verify, Xero limit, hide logins) sat 1-5 days because the hand-off had no alert.
+### 2026-12-09: Sienna checks her own cut; thumbnails are illustrative; Alex's look
+- **Rule:** before an edit reaches Alex, Sienna checks her own cut and fixes it: no real word cut alone, no half-words at cut edges, no unfinished sentences, every cut cue handled, names right, description numbers still said. Alex should not be the one finding these.
+- **Rule:** numbers and props on thumbnails (check amounts, meeting counts) are illustrative hooks, not claims; do not flag them. Use this year's date and believable amounts. Titles, descriptions and posts still never invent proof.
+- **Rule:** Alex wears a gold chain (cross or plain) and has a "PRIVATE VICTORIES" forearm tattoo. Never ask about them again.
+- **Why:** Alex: "why is Sienna just not covering this?"; "it's a thumbnail, a picture of a check... that's just a little silly"; "Yes... I have that tattoo. Please remember that. You don't have to keep asking me."
+
+### 2026-12-09: Filler cut only removes "um/uh"
+- **Rule:** the edit cuts silences, retakes and "um"/"uh"/"er" only. Real words like "like", "you know", "so", "and" stay. Sienna also checks every caption matches what Alex said.
+- **Why:** the filler cut dropped real words ("I'll see [you] in the next one"); Alex: "it's important to not have that, but also... we do say like and a lot."
