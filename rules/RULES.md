@@ -958,3 +958,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** a spam score of 0 is not needed. A variant passes at EmailGuard "not spam" (score 2 or lower); after the 5 rewrites, the last check passes at 3 or lower. Only above that does it stop for review.
 - **Rule:** a subject with review labels ("Variant 1: x Variant 2: y") never ships: it is split per variant when obvious, else the spintax step stops and says so.
 - **Why:** Alex: "all of our processes now should not be using n8n… quicker and faster on the engine", and "click, sale, ad, those are very tough spam words and they can be rewritten around that". Product Page Video Variant B stopped at score 3 with "ad", "click", "sale" kept, and its subject read "Variant 1: product page Variant 2: product page".
+
+### 2026-12-09: A video approval is for one cut
+- **Rule:** Approve on a full video counts only for the cut (Frame.io file) that was approved. A new cut after an approval needs a new approval before it uploads or clips start.
+- **Why:** "What I'd Tell Myself Before Starting My Agency" was re-cut after an approval; the old approval still counted, so the new cut was never shown for review and the upload had to be cancelled by hand. Alex: "if you click approve, it approves the old one and not the new one, then yeah, that's obviously a big issue."

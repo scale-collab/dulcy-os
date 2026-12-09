@@ -245,9 +245,22 @@ export function autoUploadValue(r: Pick<Rec, 'youtubeUrl' | 'youtubeUpload' | 'f
   return { value: `queued:schedule:${new Date(t).toISOString()}`, why: '', when };
 }
 /** Alex's latest verdict on the full video in HQ (Approve / Request changes). */
-export async function videoApproved(db: Db, id: string): Promise<boolean> {
-  const q = await db.query(`SELECT action FROM hq_content_log WHERE record_id = $1 AND action IN ('video_approve', 'video_changes') ORDER BY id DESC LIMIT 1`, [id]);
-  return (q.rows[0] as { action?: string } | undefined)?.action === 'video_approve';
+export async function videoApproved(db: Db, id: string, finalId = ''): Promise<boolean> {
+  const q = await db.query(`SELECT action, changes FROM hq_content_log WHERE record_id = $1 AND action IN ('video_approve', 'video_changes') ORDER BY id DESC LIMIT 1`, [id]);
+  const row = q.rows[0] as { action?: string; changes?: unknown } | undefined;
+  if (row?.action !== 'video_approve') return false;
+  // Alex 2026-12-09: an approval is for one cut. A new cut (new Final Asset ID) needs a new approval.
+  // Approvals saved before this rule carry no cut id and still count.
+  const cut = approvedCut(row.changes);
+  return !finalId || !cut || cut === finalId;
+}
+/** The Final Asset ID an approval row was saved with ('' = none). Pure. */
+export function approvedCut(changes: unknown): string {
+  let list: unknown = changes;
+  if (typeof list === 'string') { try { list = JSON.parse(list); } catch { return ''; } }
+  if (!Array.isArray(list)) return '';
+  const c = list.find((x) => x && typeof x === 'object' && (x as { field?: unknown }).field === 'Final Asset ID') as { to?: unknown } | undefined;
+  return c && typeof c.to === 'string' ? c.to : '';
 }
 /**
  * After an approval, or once the YouTube details are written: when the edit and the thumbnail are both approved,
@@ -262,7 +275,7 @@ export async function sheDoesTheRest(d: { at: Pick<HqAirtable, 'get' | 'update'>
     if (!/approved|complete/i.test(r.thumbStatus)) return '';
     const upload = async (): Promise<string> => {
       if (r.youtubeUrl || r.youtubeUpload) return '';
-      if (!(await videoApproved(d.db, id))) return 'Approve the full video too; then Sienna schedules the YouTube upload.';
+      if (!(await videoApproved(d.db, id, r.finalId))) return 'Approve the full video too; then Sienna schedules the YouTube upload.';
       if (!r.ytTitle || !r.ytDescription) return 'Sienna schedules the YouTube upload once the title and description are written.';
       const a = autoUploadValue(r, now);
       if (!a.value) return `Sienna could not schedule the YouTube upload: ${a.why}`;
@@ -274,7 +287,7 @@ export async function sheDoesTheRest(d: { at: Pick<HqAirtable, 'get' | 'update'>
     const up = await upload();
     let clips = '';
     // Clips start only once BOTH approvals are in (the video and the thumbnail).
-    if (d.auto && await videoApproved(d.db, id)) clips = await autoStartClips({ at: d.at, db: d.db, engine: d.auto }, r).catch(() => '');
+    if (d.auto && await videoApproved(d.db, id, r.finalId)) clips = await autoStartClips({ at: d.at, db: d.db, engine: d.auto }, r).catch(() => '');
     return [up, clips].filter(Boolean).join(' ');
   } catch { return ''; }
 }
