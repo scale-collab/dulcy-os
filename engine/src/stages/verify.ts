@@ -568,44 +568,22 @@ export const verifyStage: Stage = async (ctx) => {
     }, { timeoutMs: 30 * 60_000 });
   }
   const leads = out.finalDirect.length + out.finalGeneric.length;
-  let finalTabs: { direct: number; generic: number } | undefined;
+  let finalTabs: { direct: number; generic: number; enrichmentGaps?: Record<string, number> } | undefined;
   if (input.writeFinalTabs && input.source && !ctx.dryRun && !input.diagnose) {
     finalTabs = await ctx.step('write-final-tabs', async () => {
       const sheets = createSheetsClient({ keyFile: ctx.cfg.googleKeyFile, impersonate: ctx.cfg.googleImpersonateUser, scope: ctx.cfg.googleScope, sheetsBaseUrl: ctx.cfg.googleSheetsBaseUrl });
       const id = sheetIdFrom(input.source!.sheetId);
       const header = ['Email', 'First Name', 'Last Name', 'Title', 'Company', 'Domain', 'LinkedIn URL', 'Country', 'State', 'Email Type', 'Verification Status', 'Verification Provider', 'Verification Path', 'Original Email'];
       const toRow = (r: InputRow, type: string) => [r.email, r.firstName, r.lastName, r.title, r.company, r.domain, r.linkedin, r.country, r.state, type, 'Good', r.verificationProvider ?? 'MillionVerifier', r.verificationPath ?? 'MillionVerifier valid', r.originalEmail ?? ''].map((v) => String(v ?? ''));
-      // Keep columns added after Verify (enrichment variables): a re-run of Verify carries their
-      // values over by email, or by company domain when that company had one value (company facts).
-      const extra: string[] = [], byEmail = new Map<string, Record<string, string>>(), byDomain = new Map<string, Record<string, Set<string>>>();
-      for (const tab of ['Final Direct', 'Final Generic']) {
-        let old: string[][] = [];
-        try { old = await sheets.tab(id, tab); } catch { old = []; }
-        const head = (old[0] ?? []).map((h) => String(h ?? '').trim());
-        const ei = head.findIndex((h) => h.toLowerCase() === 'email'), di = head.findIndex((h) => h.toLowerCase() === 'domain');
-        head.forEach((h, i) => {
-          if (!h || header.some((x) => x.toLowerCase() === h.toLowerCase()) || extra.includes(h)) return;
-          extra.push(h);
-          for (const row of old.slice(1)) {
-            const v = String(row[i] ?? '').trim(); if (!v) continue;
-            const e = String(row[ei] ?? '').trim().toLowerCase(), d = String(row[di] ?? '').trim().toLowerCase();
-            if (e) (byEmail.get(e) ?? byEmail.set(e, {}).get(e)!)[h] = v;
-            if (d) { const m = byDomain.get(d) ?? byDomain.set(d, {}).get(d)!; (m[h] ??= new Set()).add(v); }
-          }
-        });
-      }
-      const carry = (r: InputRow) => extra.map((h) => {
-        const e = byEmail.get(String(r.email ?? '').toLowerCase())?.[h];
-        if (e) return e;
-        const d = byDomain.get(String(r.domain ?? '').toLowerCase())?.[h];
-        return d && d.size === 1 ? [...d][0] : '';
-      });
-      for (const [tab, rows, type] of [['Final Direct', out.finalDirect, 'Direct'], ['Final Generic', out.finalGeneric, 'Generic']] as const) {
+      const old: Record<string, string[][]> = {};
+      for (const tab of ['Final Direct', 'Final Generic']) { try { old[tab] = await sheets.tab(id, tab); } catch { old[tab] = []; } }
+      const kept = carryEnrichment(old, header, [['Final Direct', out.finalDirect.map((r) => toRow(r, 'Direct'))], ['Final Generic', out.finalGeneric.map((r) => toRow(r, 'Generic'))]]);
+      for (const [tab, rows] of kept.tabs) {
         await sheets.ensureTab(id, tab);
         await sheets.clearTab(id, tab);
-        await sheets.writeRows(id, tab, 1, [[...header, ...extra], ...rows.map((r) => [...toRow(r, type), ...carry(r)])]);
+        await sheets.writeRows(id, tab, 1, rows);
       }
-      return { direct: out.finalDirect.length, generic: out.finalGeneric.length };
+      return { direct: out.finalDirect.length, generic: out.finalGeneric.length, ...(Object.keys(kept.gaps).length ? { enrichmentGaps: kept.gaps } : {}) };
     });
   }
   return {
@@ -630,7 +608,7 @@ export const verifyStage: Stage = async (ctx) => {
       ? `${stallLine({ percent: stall.percent, minutes: stall.minutes, checked: stall.checked, unverified: notVerified.length })}${stall.unreadable ? ` (the re-upload's results could not be read either: ${stall.unreadable}; nothing uploaded again, check the file with mv-file-peek ${stall.fileId})` : ''}; verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${lmInfo ? `; ${lmNote(lmInfo)}` : ''}`
       : out.pendingEmails.length
       ? `${out.pendingEmails.length} emails were not processed (usually no MillionVerifier credits); run the remainder only after credits are available`
-      : `verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${reused ? (known.length === results.length ? ` (results reused from MillionVerifier job ${reusedFrom.join(', ')}; nothing uploaded)` : ` (${known.length} reused from earlier checks; only ${results.length - known.length} new emails verified)`) : ''}${lmInfo ? `; ${lmNote(lmInfo)}` : ''}`),
+      : `verified: ${out.counts.good} good, ${out.counts.risky} risky, ${out.counts.bad} bad; ${leads} final leads${reused ? (known.length === results.length ? ` (results reused from MillionVerifier job ${reusedFrom.join(', ')}; nothing uploaded)` : ` (${known.length} reused from earlier checks; only ${results.length - known.length} new emails verified)`) : ''}${lmInfo ? `; ${lmNote(lmInfo)}` : ''}`) + gapLine(finalTabs?.enrichmentGaps),
     // What step 2b will write to the Lead Lists record (not written in shadow mode).
     airtablePreview: {
       'Verification Good Count': out.counts.good,
@@ -715,4 +693,45 @@ export function lmNote(i: { recovered: number; candidates: number; wouldSpend?: 
 export function jobName(listName: string | undefined, recordId: string, key: string): string {
   const name = String(listName ?? '').replace(/[^\w\s()\[\].,&+'-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   return name ? `${name} - ${key.slice(0, 8)}` : `dulcy-${recordId}-${key}`;
+}
+
+/** Re-running Verify rewrites Final Direct / Final Generic. Columns added after Verify (enrichment
+ *  variables) are carried over by email, or by domain when that company had one value, reading BOTH tabs.
+ *  A lead new since Enrichment has no value: it was never researched. `gaps` counts those per column, so
+ *  the list says "run Enrichment again" now instead of Build Campaign failing later on an empty {VARIABLE}
+ *  (Riley, 2026-12-08; approved by Alex 2026-12-08). */
+export function carryEnrichment(old: Record<string, string[][]>, header: string[], fresh: [string, string[][]][]): { extra: string[]; tabs: [string, string[][]][]; gaps: Record<string, number> } {
+  const extra: string[] = [], byEmail = new Map<string, Record<string, string>>(), byDomain = new Map<string, Record<string, Set<string>>>();
+  const ei0 = header.findIndex((h) => h.toLowerCase() === 'email'), di0 = header.findIndex((h) => h.toLowerCase() === 'domain');
+  for (const rows of Object.values(old)) {
+    const head = (rows[0] ?? []).map((h) => String(h ?? '').trim());
+    const ei = head.findIndex((h) => h.toLowerCase() === 'email'), di = head.findIndex((h) => h.toLowerCase() === 'domain');
+    head.forEach((h, i) => {
+      if (!h || header.some((x) => x.toLowerCase() === h.toLowerCase())) return;
+      if (!extra.includes(h)) extra.push(h);
+      for (const row of rows.slice(1)) {
+        const v = String(row[i] ?? '').trim(); if (!v) continue;
+        const e = String(row[ei] ?? '').trim().toLowerCase(), d = String(row[di] ?? '').trim().toLowerCase();
+        if (e) (byEmail.get(e) ?? byEmail.set(e, {}).get(e)!)[h] = v;
+        if (d) { const m = byDomain.get(d) ?? byDomain.set(d, {}).get(d)!; (m[h] ??= new Set()).add(v); }
+      }
+    });
+  }
+  const gaps: Record<string, number> = {};
+  const tabs = fresh.map(([tab, rows]) => [tab, [[...header, ...extra], ...rows.map((row) => [...row, ...extra.map((h) => {
+    const e = byEmail.get(String(row[ei0] ?? '').toLowerCase())?.[h];
+    if (e) return e;
+    const d = byDomain.get(String(row[di0] ?? '').toLowerCase())?.[h];
+    if (d && d.size === 1) return [...d][0];
+    gaps[h] = (gaps[h] ?? 0) + 1;
+    return '';
+  })])]] as [string, string[][]]);
+  return { extra, tabs, gaps };
+}
+
+/** The message line for leads that are missing an enrichment value after Verify rewrote the Final tabs. */
+export function gapLine(gaps: Record<string, number> | undefined): string {
+  const list = Object.entries(gaps ?? {}).filter(([, k]) => k > 0);
+  if (!list.length) return '';
+  return `; ${list.map(([h, k]) => `{${h}} empty for ${k} lead${k === 1 ? '' : 's'}`).join(', ')} (new since Enrichment): run Enrichment again, then QA, before Build Campaign`;
 }
