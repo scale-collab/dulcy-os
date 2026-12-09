@@ -136,12 +136,12 @@ export async function autoAfterEdit(d: { at: Pick<HqAirtable, 'get'>; db: Db }, 
  * EmailBison, DiscoLike, LeadMagic, MillionVerifier, Smartlead). Returns the wrong spellings found. Pure.
  */
 const SPELLING: { re: RegExp; right: string }[] = [
-  { re: /\b(?:dulcey|dulsey|dulsy|dulsie|dulci|dulcie|dulcee|dulce|dulcey's|dulcie's|dulce's)\b/gi, right: 'Dulcy' },
+  { re: /\b(?:dulcey|dulsey|dulsy|dulsie|dulci|dulcie|dulcee|dulce|dolci|dolce|dolcy|dolcey|dulcey's|dulcie's|dulce's|dolci's|dolce's)\b/gi, right: 'Dulcy' },
   { re: /\bagency ignitions?(?!['’])\b|\bAgency Ignitions\b/gi, right: 'Agency Ignition' },
-  { re: /\bAlex (?:Wong|Wang|Woong|Wung|Whong)\b/gi, right: 'Alex Woung' },
+  { re: /\bAlex (?:Wong|Wang|Woong|Wung|Whong|Chuong|Chung)\b/gi, right: 'Alex Woung' },
   { re: /\b(?:Email Bison|Email Bisson|EmailBisson|E-mail Bison)\b/g, right: 'EmailBison' },
   { re: /\b(?:Disco Like|DiscoLite|Disco Lite|Disko Like)\b/g, right: 'DiscoLike' },
-  { re: /\bLead Magic\b/g, right: 'LeadMagic' },
+  { re: /\b(?:Lead Magic|Elite Magic)\b/g, right: 'LeadMagic' },
   { re: /\bMillion Verifier\b/g, right: 'MillionVerifier' },
   { re: /\bSmart Lead\b/g, right: 'Smartlead' },
 ];
