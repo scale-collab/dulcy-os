@@ -1280,11 +1280,15 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
         const im = p.match(/^\/hq\/api\/content\/items\/(rec[A-Za-z0-9]{14})(?:\/(run|posted|post-all|video-review|gamma|resource))?$/);
         if (im && !im[2] && req.method === 'GET') {
           // Parity (contentItemFull: the Content Center panel's extras) + the final review (clips + full video) and the Gamma box (2026-11-28).
-          const r = await contentItemFull(needAt(), db, im[1], user.name);
+          // The three reads run side by side (2026-12-09: one after another took a few seconds before the page filled in).
+          const [r, autopilot, review] = await Promise.all([
+            contentItemFull(needAt(), db, im[1], user.name),
+            // Content autopilot box (2026-12-09): what Sienna did on her own and what she does next.
+            contentEngineOn(cfg) ? autopilotView(needAt(), db, cfg, im[1]).catch(() => null) : Promise.resolve(null),
+            contentReviewDetail(needAt(), im[1], cfg.contentReviewSecret, contentEngineOn(cfg)).catch(() => ({})),
+          ]);
           if (!('item' in r)) { json(res, r.status, { error: r.error }); return true; }
-          // Content autopilot box (2026-12-09): what Sienna did on her own and what she does next.
-          const autopilot = contentEngineOn(cfg) ? await autopilotView(needAt(), db, cfg, im[1]).catch(() => null) : null;
-          json(res, r.status, { ...r.item, ...(await contentReviewDetail(needAt(), im[1], cfg.contentReviewSecret, contentEngineOn(cfg))), ...(autopilot ? { autopilot } : {}) });
+          json(res, r.status, { ...r.item, ...review, ...(autopilot ? { autopilot } : {}) });
           return true;
         }
         // Sienna's list for a "Request changes" note (the Fix it path: a task only, nothing sent).
