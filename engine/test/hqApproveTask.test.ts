@@ -38,13 +38,14 @@ test('Riley sees what came into a failed n8n run: ids kept, emails masked, secre
 test('Riley run input: hides keys in fields not named like a key (EmailBison API) and key-shaped values', async () => {
   const { executionInput, looksLikeSecret } = await import('../src/agents/riley.js');
   const fake = '12|' + 'Ab3'.repeat(14);
-  const x = { data: { resultData: { runData: { T: [{ data: { main: [[{ json: { id: 'recBP0AXQ0UYfTYz1', fields: { Name: 'Acme', 'EmailBison API': fake, Notes: fake, 'Initial Payment Received': true, Rapid: 'ok' } } }]] } }] } } } };
+  const x = { data: { resultData: { runData: { T: [{ data: { main: [[{ json: { id: 'recBP0AXQ0UYfTYz1', fields: { Name: 'Acme', 'EmailBison API': fake, Notes: fake, Logins: 'user@x.com / hunter2', 'Initial Payment Received': true, Rapid: 'ok' } } }]] } }] } } } };
   const lines = executionInput(x);
   assert.ok(lines.includes('id: recBP0AXQ0UYfTYz1'));
   assert.ok(lines.includes('fields.Name: Acme'));
   assert.ok(lines.includes('fields.Rapid: ok'), 'a word containing "api" is not dropped');
   assert.ok(!lines.some((l) => l.includes(fake)));
   assert.ok(!lines.some((l) => l.startsWith('fields.EmailBison API')));
+  assert.ok(!lines.some((l) => l.startsWith('fields.Logins')), 'a Logins field (passwords) is dropped');
   assert.ok(lines.includes('fields.Notes: [hidden: looks like a key]'));
   assert.equal(looksLikeSecret('recBP0AXQ0UYfTYz1'), false);
   assert.equal(looksLikeSecret('https://n8n.dulcy.io/webhook/bison-replies-and-a-long-path-0123456789'), false);
