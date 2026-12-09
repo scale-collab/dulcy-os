@@ -936,6 +936,9 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - Every autopilot step runs once per video and is logged in HQ's content log as "Sienna (autopilot)"; the video page says what she did and what comes next. Long video upload: unchanged (scheduled at the publish date, 1 PM ET).
 - Not changed: scripts stay on demand (waiting on Alex).
 
+## Every connected system is usable by every agent in chat (Alex, 2026-12-09)
+- If a system is hooked up to Dulcy, every agent can use it in chat, the way an employee with the login would. Fathom added to chat (`fathom_meetings`: call links, summaries, transcripts); search it before saying a call has no recording.
+- Why: Cole couldn't find a call link because Fathom was only wired into his automatic reviews, not his chat. "If he was given access to Fathom, why can't he use Fathom?"
 ## 2026-12-09: Video page with the autopilot: your approvals on top, manual buttons folded (Alex)
 - **Rule:** when Sienna's autopilot is on and a video is past recording, the Next step box shows only what Alex approves now (the full video, the thumbnail) or what Sienna is doing. All manual buttons (YouTube details, upload, clips, posts, all steps) sit in a closed "Do it by hand (optional)" section.
 - **Why:** Alex: "the first three buttons I see is upload to YouTube... Then all the way when I scroll down is finally when I see full video approve. Like, should I not be at the top?... a drop down that's like manual".

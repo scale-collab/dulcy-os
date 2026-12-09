@@ -126,7 +126,7 @@ test('every agent gets the full-access tools; propose_change makes ONE Run Chang
     let tools: string[] = [];
     const model: ChatModel = async (_s, _v, _m, t) => { tools = t.map((x: any) => x.name); return { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' }; };
     await chatTurn({ db, cfg, at: at as any, model, user: { id: ownerId, email: 'owner@example.test', name: 'Alex', role: 'owner' } as any }, { agent, message: 'hi' });
-    for (const t of ['airtable_query', 'airtable_lookup', 'emailbison_get', 'propose_change', 'ask_agent', 'engine_jobs', 'close_lookup']) assert.ok(tools.includes(t), `${agent} has ${t}`);
+    for (const t of ['airtable_query', 'airtable_lookup', 'emailbison_get', 'propose_change', 'ask_agent', 'engine_jobs', 'close_lookup', 'fathom_meetings', 'slack_read']) assert.ok(tools.includes(t), `${agent} has ${t}`);
   }
   let n = 0;
   const model: ChatModel = async () => (n++ === 0
