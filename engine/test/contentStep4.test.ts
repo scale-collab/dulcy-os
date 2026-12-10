@@ -11,7 +11,8 @@ import type { Job } from '../src/queue.js';
 import { CF, CONTENT } from '../src/agents/sienna.js';
 import { DF, DISTRIBUTION, decideDraft } from '../src/hq/contentActions.js';
 import { CLOSE_NEWSLETTER_FIELD, framerBody, framerDraft, newsletterPreview, relayHeader, subscriberEmails } from '../src/hq/contentPublish.js';
-import { FR_PARENT, STORY_LIBRARY, assignFrames, contentStoryStage, nyIso, parseStoryPlan, storyPhotos, storyPrompt, storyWeek } from '../src/hq/contentStoryJob.js';
+import sharp from 'sharp';
+import { FR_PARENT, STORY_LIBRARY, assignFrames, contentStoryStage, lookAlike, madeUpNumbers, numbersIn, nyIso, parseStoryPlan, photoKey, photoOrder, photoSig, pickPhotos, storyPhotos, storyPrompt, storyWeek, type Photo, type Sig } from '../src/hq/contentStoryJob.js';
 import { FR, SQ, STORY_FRAMES, STORY_SEQ, decideStory } from '../src/hq/contentStories.js';
 import { checkTaskUpdate } from '../src/hq/taskLink.js';
 import { onFrameSyncRequest, requestFrameSync } from '../src/hq/contentEditor.js';
@@ -39,7 +40,12 @@ test('stories: the week, the New York times, the plan and the photo pick match n
   assert.deepEqual(storyWeek('2026-12-13'), { start: '2026-12-07', end: '2026-12-13' }, 'Sunday is the end of its week');
   assert.equal(nyIso('2026-12-09', 9, 0), '2026-12-09T14:00:00.000Z');
   assert.equal(nyIso('2026-07-09', 11, 30), '2026-07-09T15:30:00.000Z', 'summer time');
-  assert.match(storyPrompt({ count: 5, mode: 'Evergreen', framework: 'RAPIR', title: 'T', brief: '', source: 'x'.repeat(20000) }), /Use 5 frames\. Mode: Evergreen\. Framework: RAPIR\./);
+  const prompt = storyPrompt({ count: 5, mode: 'Evergreen', framework: 'RAPIR', title: 'T', brief: '', source: 'x'.repeat(20000), asset: 'the full video "T" on YouTube' });
+  assert.match(prompt, /Use 5 frames\. Mode: Evergreen\. Framework: RAPIR\./);
+  assert.match(prompt, /TRUTH RULE: use only facts, numbers/);
+  assert.match(prompt, /the only thing you may offer is this real asset: the full video "T" on YouTube\. Never offer a checklist/);
+  assert.doesNotMatch(prompt, /proof and specificity|Poll, Question, Quiz/);
+  assert.match(storyPrompt({ count: 5, mode: 'E', framework: 'A', title: 'T', brief: '', source: 's', asset: 'a', fix: ['17', '26'] }), /numbers that are not in the source: 17, 26\./);
   assert.throws(() => parseStoryPlan({ output_text: 'nope' }, 5, 'T'), /valid story JSON/);
   assert.throws(() => parseStoryPlan({ output_text: JSON.stringify({ frames: [{}, {}, {}] }) }, 5, 'T'), /fewer than four/);
   assert.equal(parseStoryPlan({ output_text: JSON.stringify({ frames: Array(7).fill({}) }) }, 5, 'T').frames.length, 5);
@@ -50,15 +56,38 @@ test('stories: the week, the New York times, the plan and the photo pick match n
     { id: 'F', name: 'Folder', type: 'folder', status: '', mediaType: '', viewUrl: '', downloadUrl: '', updatedAt: '' },
   ]);
   assert.deepEqual(photos.map((p) => [p.id, p.url]), [['A', `https://next.frame.io/project/${P}/A`], ['B', 'https://next.frame.io/project/x/view/B']]);
-  const frames = [{ copy: 'my laptop setup', visualPrompt: 'desk with laptop' }, { copy: 'workout' }, { copy: 'c' }, { copy: 'd' }];
-  const pool = [...photos, { id: 'C', name: 'c.jpg', url: 'https://c', updated: '2026-03-01' }, { id: 'D', name: 'd.jpg', url: 'https://d', updated: '2026-04-01' }, { id: 'E', name: 'e.jpg', url: 'https://e', updated: '2026-05-01' }];
-  const out = assignFrames(frames, pool, new Set(['https://e']), '2026-12-09', storyWeek('2026-12-09'));
-  assert.equal(out[0].photo.id, 'A', 'the best name match');
-  assert.equal(new Set(out.map((x) => x.photo.id)).size, 4, 'never the same photo twice');
-  assert.ok(!out.some((x) => x.photo.id === 'E'), 'a photo used this week is skipped');
+  const frames = [{ copy: 'a' }, { copy: 'b' }, { copy: 'c' }, { copy: 'd' }];
+  const pool = [...photos, { id: 'C', name: 'c.jpg', url: 'https://c', updated: '2026-03-01' }, { id: 'D', name: 'd.jpg', url: 'https://d', updated: '2026-04-01' }];
+  const out = assignFrames(frames, pool, '2026-12-09');
+  assert.deepEqual(out.map((x) => x.photo.id), ['A', 'B', 'C', 'D']);
   assert.deepEqual(out.map((x) => x.at), ['2026-12-09T14:00:00.000Z', '2026-12-09T16:30:00.000Z', '2026-12-09T18:00:00.000Z', '2026-12-09T20:30:00.000Z']);
   assert.deepEqual([out[0].role, out[3].role, out[1].interactive], ['Hook / Poll', 'CTA', 'None']);
-  assert.throws(() => assignFrames(frames, pool.slice(0, 3), new Set(), '2026-12-09', storyWeek('2026-12-09')), /Only 3 unused approved Frame\.io photos remain for 2026-12-07 through 2026-12-13/);
+});
+
+test('stories: numbers only from the video (Alex 2026-12-10: "made up results is not optimal")', () => {
+  assert.deepEqual(numbersIn('17 meetings in 14 days, 26% replies, $5,000, 5k, three steps'), ['17', '14', '26', '5000', '5000', '3']);
+  const src = 'We sent three emails and got 26% replies. Verify 60 percent of the list.';
+  assert.deepEqual(madeUpNumbers([{ copy: '26% replies from 3 emails', cta: 'Reply 1' }, { copy: '60% verified' }], src), [], 'numbers the video says (in words too); 1 is fine');
+  assert.deepEqual(madeUpNumbers([{ copy: '17 meetings in 14 days' }, { copy: 'pay $0', cta: '4 vs 3 emails' }], src), ['17', '14', '0', '4']);
+});
+
+test('stories: least used photos first, never two look-alikes in one sequence (Alex 2026-12-10)', async () => {
+  const ph = (id: string): Photo => ({ id, name: `${id}.jpg`, url: `https://next.frame.io/project/x/view/${id}`, updated: '' });
+  assert.equal(photoKey('https://next.frame.io/project/x/view/abc-1?x=1'), 'abc-1');
+  const order = photoOrder([ph('OLD'), ph('NEW1'), ph('RECENT'), ph('NEW2')], new Map([['OLD', '2026-11-01T14:00:00Z'], ['RECENT', '2026-12-08T14:00:00Z']]), 'seq');
+  assert.deepEqual(order.slice(2).map((p) => p.id), ['OLD', 'RECENT'], 'never used first, then the oldest use');
+  assert.deepEqual(new Set(order.slice(0, 2).map((p) => p.id)), new Set(['NEW1', 'NEW2']));
+  const flat = (v: number): Sig => ({ bits: Array(64).fill(0), color: Array(48).fill(v) });
+  const alt = (v: number): Sig => ({ bits: Array.from({ length: 64 }, (_, i) => i % 2), color: Array(48).fill(v) });
+  const half = (v: number): Sig => ({ bits: Array.from({ length: 64 }, (_, i) => (i < 32 ? 1 : 0)), color: Array(48).fill(v) });
+  const sigs: Record<string, Sig | null> = { A: flat(10), B: flat(15), C: alt(200), D: null, E: half(100) };
+  assert.ok(lookAlike(flat(10), flat(15)) && lookAlike(alt(200), alt(100)) && !lookAlike(alt(200), flat(10)) && !lookAlike(alt(200), half(100)));
+  const got = await pickPhotos(3, ['A', 'B', 'C', 'D', 'E'].map(ph), async (p) => sigs[p.id]);
+  assert.deepEqual(got.map((p) => p.id), ['A', 'C', 'D'], 'B looks like A: skipped');
+  assert.deepEqual((await pickPhotos(2, [ph('A'), ph('B')], async (p) => sigs[p.id])).map((p) => p.id), ['A', 'B'], 'a small library still fills');
+  await assert.rejects(pickPhotos(5, [ph('A')], async () => null), /Only 1 approved photos are in Frame\.io "Clips We Can Use"/);
+  const real = await photoSig(await sharp({ create: { width: 40, height: 60, channels: 3, background: '#336699' } }).jpeg().toBuffer());
+  assert.equal(real.bits.length, 64); assert.equal(real.color.length, 48);
 });
 
 test('newsletter and Framer: the n8n body, slug, description and audience', () => {
@@ -196,7 +225,7 @@ async function ctxFor() {
   const job = (await db.query(`INSERT INTO jobs (kind, record_id, input, dry_run, status, attempts, max_attempts) VALUES ('content.story',$1,$2,false,'running',1,1) RETURNING *`, [SEQ, { video: VID }])).rows[0] as Job;
   return new JobContext(db, cfg(), job);
 }
-function fakes(photoCount: number, plan: unknown) {
+function fakes(photoCount: number, plan: unknown, plan2?: unknown) {
   const ai: any[] = [];
   const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
   _setFrameioFetch((async (u: string) => {
@@ -213,12 +242,12 @@ function fakes(photoCount: number, plan: unknown) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (u: any, init?: any) => {
     const s = String(u);
-    if (s.startsWith('https://openai.test')) { ai.push(JSON.parse(String(init.body))); return ok({ output_text: JSON.stringify(plan) }); }
+    if (s.startsWith('https://openai.test')) { ai.push(JSON.parse(String(init.body))); return ok({ output_text: JSON.stringify(ai.length > 1 && plan2 ? plan2 : plan) }); }
     return realFetch(u, init);
   }) as typeof fetch;
   return { ai, restore: () => { globalThis.fetch = realFetch; } };
 }
-const plan = { sequenceTitle: 'Week story', frames: [1, 2, 3, 4].map((n) => ({ frameNumber: n, role: n === 1 ? 'Hook / Poll' : 'Value', copy: `copy ${n}`, interactiveElement: n === 1 ? 'Poll' : 'None', cta: '', visualPrompt: 'office' })) };
+const plan = { sequenceTitle: 'Week story', frames: [1, 2, 3, 4].map((n) => ({ frameNumber: n, role: n === 1 ? 'Hook / Poll' : 'Value', copy: `copy ${'abcd'[n - 1]}`, interactiveElement: n === 1 ? 'Question' : 'None', cta: '', visualPrompt: 'office' })) };
 
 test('content.story: plans with OpenAI, picks photos from every page, writes 4 Draft frames, sequence Needs Review', { skip }, async () => {
   await db.query(`INSERT INTO hq_frameio (id, sealed_token, account_id, account_name) VALUES (1,$1,'ACC','Alexander Woung') ON CONFLICT (id) DO UPDATE SET sealed_token=EXCLUDED.sealed_token, account_id='ACC'`, [sealSecret('x'.repeat(40), 'frameio', 'rt-1')]);
@@ -239,7 +268,8 @@ test('content.story: plans with OpenAI, picks photos from every page, writes 4 D
     assert.deepEqual(created.map((f) => f[FR.status]), Array(4).fill('Draft'));
     assert.deepEqual(created[0][FR.sequence], [SEQ]);
     assert.deepEqual(created[0][FR_PARENT], [VID]);
-    assert.ok(!created.some((f) => String(f[FR.photo]).endsWith('/PH4')), 'the photo used this week is not used again');
+    assert.ok(!created.some((f) => String(f[FR.photo]).endsWith('/PH4')), 'the photo used before goes last');
+    assert.match(net.ai[0].input, /the only thing you may offer is this real asset: the full video "My video" on YouTube/);
     assert.equal(new Set(created.map((f) => f[FR.photo])).size, 4);
     const s = tables[STORY_SEQ][SEQ];
     assert.equal(s[SQ.status], 'Needs Review');
@@ -254,9 +284,32 @@ test('content.story: too few photos sets the sequence Failed with the reason (n8
   tables[STORY_FRAMES] = {};
   const net = fakes(2, plan);
   try {
-    await assert.rejects(contentStoryStage(await ctxFor()), /Only 2 unused approved Frame\.io photos remain/);
+    await assert.rejects(contentStoryStage(await ctxFor()), /Only 3 approved photos are in Frame\.io/);
     assert.equal(tables[STORY_SEQ][SEQ][SQ.status], 'Failed');
-    assert.match(String(tables[STORY_SEQ][SEQ][SQ.error]), /Only 2 unused/);
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.error]), /Only 3 approved/);
     assert.equal(created.length, 0);
   } finally { net.restore(); }
+});
+
+test('content.story: made-up numbers are written again once; twice and it stops (Alex 2026-12-10)', { skip }, async () => {
+  const bad = { ...plan, frames: plan.frames.map((x, i) => (i === 1 ? { ...x, copy: '17 meetings in 14 days' } : x)) };
+  for (const [second, ok] of [[plan, true], [bad, false]] as const) {
+    created = [];
+    tables[STORY_SEQ][SEQ] = { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true };
+    tables[STORY_FRAMES] = {};
+    const net = fakes(6, bad, second);
+    try {
+      if (ok) {
+        await contentStoryStage(await ctxFor());
+        assert.equal(net.ai.length, 2);
+        assert.match(net.ai[1].input, /numbers that are not in the source: 17, 14\./);
+        assert.equal(created.length, 4);
+        assert.ok(!created.some((f) => /17/.test(String(f[FR.copy]))));
+      } else {
+        await assert.rejects(contentStoryStage(await ctxFor()), /numbers that are not in the video \(17, 14\), twice/);
+        assert.equal(tables[STORY_SEQ][SEQ][SQ.status], 'Failed');
+        assert.equal(created.length, 0);
+      }
+    } finally { net.restore(); }
+  }
 });

@@ -5,14 +5,19 @@
 //   - any failure sets the sequence to Failed with the reason (n8n left it on "Generating");
 //   - the photo library and the week's frames are read in full (n8n read 100 photos per folder and 500 frames);
 //   - the times are 9:00 AM New York time and on (n8n used the server's clock).
-// Nothing is posted: Alex approves each sequence in HQ and posts it from his phone.
+// Changed 2026-12-10 (Alex: "made up results is not optimal"; "it can use any photo in clips we can use just be in
+// mind which clips are used"; same photo back to back): numbers only from the video (checked, rewritten once, else
+// Failed), the CTA offers only a real thing (the video), photos from the whole library (loose files and folders),
+// least recently used first across all time, and no two look-alike shots in one sequence.
+// Nothing is posted yet: Alex approves each sequence in HQ.
+import sharp from 'sharp';
 import type { Stage } from '../stages/index.js';
 import { PermanentError, RetryableError } from '../errors.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { createFrameio, type FrameItem } from '../providers/frameio.js';
 import { createOpenAIClient } from '../providers/openai.js';
 import { CF, CONTENT } from '../agents/sienna.js';
-import { _resetContentCache } from './content.js';
+import { XF, _resetContentCache } from './content.js';
 import { FRAME_PROJECT } from './contentJobs.js';
 import { FR, SQ, STORY_FRAMES, STORY_SEQ } from './contentStories.js';
 
@@ -35,20 +40,46 @@ export function storyWeek(date: string): { start: string; end: string } {
   return { start: mon.toISOString().slice(0, 10), end: sun.toISOString().slice(0, 10) };
 }
 
-/** The n8n prompt, word for word. Pure. */
-export function storyPrompt(o: { count: number; mode: string; framework: string; title: string; brief: string; source: string }): string {
+/**
+ * The writer's prompt: the n8n prompt with Alex's 2026-12-10 rules (numbers only from the source; the CTA offers
+ * only `asset`, a real thing; text-only prompts, as stories are posted automatically and stickers cannot be). Pure.
+ */
+export function storyPrompt(o: { count: number; mode: string; framework: string; title: string; brief: string; source: string; asset: string; fix?: string[] }): string {
   return [
     'Create an Instagram Story sequence for Alexander Woung. Return strict JSON only.',
     `Use ${o.count} frames. Mode: ${o.mode}. Framework: ${o.framework}.`,
-    'Follow these rules: first frame is a strong image hook or poll; keep every frame to 1-2 short sentences or at most 3 bullets; use proof and specificity; avoid AI-sounding hype; do not hard sell unless mode is Promotional; end with a natural reply, DM, poll, or link CTA.',
-    'Use a coherent arc selected from Results-Angle-Process-Identity-Response, problem-agitation, lesson-proof-CTA, or lifestyle-authority. Space suggested posting times across the day, with frame 1 at 9:00 AM and later frames 2-3 hours apart.',
-    'For every frame include a short visualPrompt describing the most appropriate real photo from Alex approved lifestyle and business photo library. Vary settings, poses, and moods across frames.',
-    'Output shape: {"sequenceTitle":"...","frames":[{"frameNumber":1,"role":"Hook / Poll","copy":"...","interactiveElement":"Poll","cta":"...","visualPrompt":"...","scheduledTime":"09:00"}]}',
-    'Allowed roles: Hook / Poll, Context, Proof, Value, Process, Identity, CTA, Personal / BTS. Allowed interactive elements: None, Poll, Question, Quiz, Countdown, Link, DM Prompt.',
+    'Follow these rules: first frame is a strong hook; keep every frame to 1-2 short sentences or at most 3 bullets; avoid AI-sounding hype; do not hard sell unless mode is Promotional; end with a natural reply or DM call to action.',
+    'TRUTH RULE: use only facts, numbers, results, examples and stories that are in the source material below. Never invent a number, percentage, result, client, timeframe, price, guarantee or offer (no "$0", "pay nothing", "17 meetings" unless the source says it). If the source has no number for a point, make the point without a number.',
+    `CALL TO ACTION: the only thing you may offer is this real asset: ${o.asset}. Never offer a checklist, template, guide, audit, call or anything else that does not exist. Example: "Full breakdown in the video: link in bio" or "Reply VIDEO and I'll send it".`,
+    'Use a coherent arc selected from Results-Angle-Process-Identity-Response, problem-agitation, lesson-proof-CTA, or lifestyle-authority.',
+    'Output shape: {"sequenceTitle":"...","frames":[{"frameNumber":1,"role":"Hook / Poll","copy":"...","interactiveElement":"Question","cta":"..."}]}',
+    'Allowed roles: Hook / Poll, Context, Proof, Value, Process, Identity, CTA, Personal / BTS. Allowed interactive elements: None, Question, DM Prompt (written in the copy as text: stickers like polls, quizzes and links cannot be added).',
+    ...(o.fix?.length ? [`Your last draft used numbers that are not in the source: ${o.fix.join(', ')}. Write it again without them.`] : []),
     `Topic: ${o.title}`,
     `Optional brief: ${o.brief}`,
     `Source material: ${o.source.slice(0, 12000)}`,
   ].join('\n');
+}
+
+const NUM_WORDS: Record<string, string> = { zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12', fifteen: '15', twenty: '20', thirty: '30', forty: '40', fifty: '50', hundred: '100', thousand: '1000', half: '50' };
+/** The numbers in a text, normalized ("$5,000" → 5000, "26%" → 26, "5k" → 5000, "three" → 3). Pure. */
+export function numbersIn(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.toLowerCase().matchAll(/\d[\d,]*(?:\.\d+)?(k|m)?/g)) {
+    let n = Number(m[0].replace(/[,km]/g, ''));
+    if (!Number.isFinite(n)) continue;
+    if (m[1] === 'k') n *= 1000; if (m[1] === 'm') n *= 1_000_000;
+    out.push(String(n));
+  }
+  for (const w of text.toLowerCase().match(/[a-z]+/g) ?? []) if (NUM_WORDS[w]) out.push(NUM_WORDS[w]);
+  return out;
+}
+/** Numbers a frame's copy or CTA uses that the source never says (1 is always fine). Pure. */
+export function madeUpNumbers(frames: StoryPlanFrame[], source: string): string[] {
+  const have = new Set(numbersIn(source));
+  const bad = new Set<string>();
+  for (const f of frames) for (const n of numbersIn(`${s(f.copy)} ${s(f.cta)}`)) if (n !== '1' && !have.has(n)) bad.add(n);
+  return [...bad];
 }
 
 /** The plan OpenAI returned: a title and 4+ frames (cut to count). Pure. */
@@ -75,16 +106,6 @@ export function storyPhotos(items: FrameItem[]): Photo[] {
   return out;
 }
 
-const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-const tokens = (x: string) => new Set(norm(x).split(' ').filter((w) => w.length > 2));
-/** How well a photo's name matches a frame: 10 per shared word (the n8n score). Pure. */
-export function photoScore(photo: Photo, frame: StoryPlanFrame): number {
-  const have = tokens(photo.name);
-  let n = 0;
-  for (const w of tokens([s(frame.visualPrompt), s(frame.copy), s(frame.role)].join(' '))) if (have.has(w)) n += 10;
-  return n;
-}
-
 /** The UTC ISO time of a New York wall-clock time on a date. Pure. */
 export function nyIso(date: string, hour: number, minute: number): string {
   const guess = Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10), hour, minute);
@@ -94,25 +115,63 @@ export function nyIso(date: string, hour: number, minute: number): string {
   return new Date(guess + (guess - shown)).toISOString();
 }
 
+/** A photo's look: a 64-bit difference hash (shape) and a 4x4 colour grid. */
+export interface Sig { bits: number[]; color: number[] }
+export async function photoSig(bytes: Uint8Array): Promise<Sig> {
+  const g = await sharp(bytes).rotate().greyscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer();
+  const bits: number[] = [];
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits.push(g[y * 9 + x] > g[y * 9 + x + 1] ? 1 : 0);
+  const c = await sharp(bytes).rotate().resize(4, 4, { fit: 'fill' }).removeAlpha().raw().toBuffer();
+  return { bits, color: [...c] };
+}
 /**
- * One photo per frame, none used this Monday-Sunday week (`used` = the week's Asset Source URLs), best name match
- * first, then the newest; frame i at 9:00 + 2i hours, odd frames at :30 (n8n's times). Pure.
+ * Two shots of the same moment (Alex 2026-12-10: "the same photo back to back"). Set on the library: the dinner
+ * pair (shape 8, colour 9), the gym pair (22, 13) and the Kelley pair (11, 16) are look-alikes; different photos
+ * were 24+ apart in colour. Pure.
  */
-export function assignFrames(frames: StoryPlanFrame[], photos: Photo[], used: ReadonlySet<string>, date: string, week: { start: string; end: string }) {
-  const available = photos.filter((p) => !used.has(p.url));
-  if (available.length < frames.length) throw new PermanentError(`Only ${available.length} unused approved Frame.io photos remain for ${week.start} through ${week.end}. Add photos or review the week before generating this sequence.`);
-  const chosen = new Set<string>();
-  return frames.map((frame, i) => {
-    const photo = available.filter((p) => !chosen.has(p.id))
-      .sort((a, b) => photoScore(b, frame) - photoScore(a, frame) || b.updated.localeCompare(a.updated) || a.id.localeCompare(b.id))[0];
-    chosen.add(photo.id);
-    return {
-      number: i + 1,
-      role: s(frame.role) || (i === 0 ? 'Hook / Poll' : i === frames.length - 1 ? 'CTA' : 'Value'),
-      copy: s(frame.copy), interactive: s(frame.interactiveElement) || 'None', cta: s(frame.cta),
-      at: nyIso(date, 9 + i * 2, i % 2 ? 30 : 0), photo,
-    };
-  });
+export function lookAlike(a: Sig, b: Sig): boolean {
+  let shape = 0; for (let i = 0; i < 64; i++) if (a.bits[i] !== b.bits[i]) shape++;
+  let color = 0; const n = Math.min(a.color.length, b.color.length);
+  for (let i = 0; i < n; i++) color += Math.abs(a.color[i] - b.color[i]);
+  return shape <= 12 || (n > 0 && color / n <= 20);
+}
+/** The key a stored photo link is matched on: its last path part (the Frame.io file id). Pure. */
+export const photoKey = (url: string) => url.split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop() ?? url;
+const hash = (x: string) => { let h = 2166136261; for (let i = 0; i < x.length; i++) h = Math.imul(h ^ x.charCodeAt(i), 16777619); return h >>> 0; };
+/**
+ * The library in the order to use it: never used first (shuffled by `seed`, so sequences differ), then the least
+ * recently used (`lastUsed` = file id → latest story time). Pure.
+ */
+export function photoOrder(photos: Photo[], lastUsed: ReadonlyMap<string, string>, seed: string): Photo[] {
+  return [...photos].sort((a, b) => (lastUsed.get(a.id) ?? '').localeCompare(lastUsed.get(b.id) ?? '') || hash(seed + a.id) - hash(seed + b.id));
+}
+/**
+ * `count` photos in order, skipping one that looks like a photo already picked (its look from `sigOf`, null = not
+ * known). After `maxChecks` looks it fills from the rest, so a small library still works.
+ */
+export async function pickPhotos(count: number, ordered: Photo[], sigOf: (p: Photo) => Promise<Sig | null>, maxChecks = 40): Promise<Photo[]> {
+  if (ordered.length < count) throw new PermanentError(`Only ${ordered.length} approved photos are in Frame.io "Clips We Can Use" (${count} needed). Add photos, then press Write again.`);
+  const chosen: { p: Photo; sig: Sig | null }[] = [];
+  let checks = 0;
+  for (const p of ordered) {
+    if (chosen.length >= count || checks >= maxChecks) break;
+    checks++;
+    const sig = await sigOf(p);
+    if (sig && chosen.some((c) => c.sig && lookAlike(c.sig, sig))) continue;
+    chosen.push({ p, sig });
+  }
+  for (const p of ordered) if (chosen.length < count && !chosen.some((c) => c.p.id === p.id)) chosen.push({ p, sig: null });
+  return chosen.map((c) => c.p);
+}
+
+/** Frame i gets photo i, at 9:00 + 2i hours New York time, odd frames at :30 (n8n's times). Pure. */
+export function assignFrames(frames: StoryPlanFrame[], photos: Photo[], date: string) {
+  return frames.map((frame, i) => ({
+    number: i + 1,
+    role: s(frame.role) || (i === 0 ? 'Hook / Poll' : i === frames.length - 1 ? 'CTA' : 'Value'),
+    copy: s(frame.copy), interactive: s(frame.interactiveElement) || 'None', cta: s(frame.cta),
+    at: nyIso(date, 9 + i * 2, i % 2 ? 30 : 0), photo: photos[i],
+  }));
 }
 
 function deps(ctx: Parameters<Stage>[0]) {
@@ -135,33 +194,56 @@ export const contentStoryStage: Stage = async (ctx) => {
   try {
     const videoId = String(ctx.job.input?.video ?? '') || s(seq.fields[SQ.parent]);
     if (!/^rec[A-Za-z0-9]{14}$/.test(videoId)) throw new PermanentError('A valid parent content record ID is required.');
-    const v = await at.get(CONTENT, videoId, [CF.title, CF.transcript, CF.script, CF.description]);
+    const v = await at.get(CONTENT, videoId, [CF.title, CF.transcript, CF.script, CF.description, XF.youtubeUrl]);
     if (!v) throw new PermanentError('The video of this story sequence was not found.');
     const title = s(v.fields[CF.title]);
     const source = s(v.fields[CF.transcript]) || s(v.fields[CF.script]) || s(v.fields[CF.description]);
     if (!title || !source) throw new PermanentError('The content needs a title and script, transcript, or description before creating stories.');
+    const youtube = s(v.fields[XF.youtubeUrl]);
+    // The real thing the CTA may offer (Alex 2026-12-10: "starting with the YouTube link is fine").
+    const asset = `the full video "${title}" on YouTube${youtube ? ` (${youtube})` : ''}`;
     const f = seq.fields;
     const want = Number(s(f[SQ.frames]) || 5);
     const count = Math.max(4, Math.min(6, Number.isFinite(want) ? want : 5));
     const date = s(f[SQ.date]).slice(0, 10) || new Date().toISOString().slice(0, 10);
-    const week = storyWeek(date);
+    storyWeek(date);
     if (!ai.configured) throw new PermanentError('No OpenAI key on the server: the story writer needs OPENAI_API_KEY.');
-    const answer = await ctx.paid({
-      callKey: 'plan', provider: 'openai', units: 1,
-      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source }), text: { format: { type: 'json_object' } } }, 300_000),
+    const write = async (callKey: string, fix?: string[]) => parseStoryPlan(await ctx.paid({
+      callKey, provider: 'openai', units: 1,
+      run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset, fix }), text: { format: { type: 'json_object' } } }, 300_000),
       dryRunResult: () => ({}),
-    });
-    const plan = parseStoryPlan(answer, count, title);
-    // The photo library: every child folder's photos, all pages.
-    const folders = (await frame.children(STORY_LIBRARY)).filter((x) => x.type.toLowerCase() === 'folder' && x.id);
-    if (!folders.length) throw new PermanentError('The approved Frame.io photo library has no child folders to scan.');
+    }), count, title);
+    // Numbers only from the video: one rewrite, then it stops for Alex (2026-12-10).
+    let plan = await write('plan');
+    let bad = madeUpNumbers(plan.frames, source);
+    if (bad.length) { plan = await write('plan-fix', bad); bad = madeUpNumbers(plan.frames, source); }
+    if (bad.length) throw new PermanentError(`The writer used numbers that are not in the video (${bad.join(', ')}), twice. Press Write again, or add a brief.`);
+    // The photo library: loose photos and every folder's (two levels), all pages.
     const items: FrameItem[] = [];
-    for (const x of folders) items.push(...(await frame.children(x.id)));
+    const walk = async (id: string, depth: number) => {
+      for (const x of await frame.children(id)) {
+        if (x.type.toLowerCase() === 'folder') { if (depth < 2 && x.id) await walk(x.id, depth + 1); } else items.push(x);
+      }
+    };
+    await walk(STORY_LIBRARY, 0);
     const photos = storyPhotos(items);
-    // Photos already used this Monday-Sunday week.
-    const weekFrames = await at.list(STORY_FRAMES, `AND(IS_AFTER({Scheduled At}, DATEADD('${week.start}', -2, 'days')), IS_BEFORE({Scheduled At}, DATEADD('${week.end}', 2, 'days')))`, [FR.photo, FR.at], 5000);
-    const used = new Set(weekFrames.filter((r) => { const t = s(r.fields[FR.at]); return t >= `${week.start}T00:00:00` && t <= `${week.end}T23:59:59`; }).map((r) => s(r.fields[FR.photo])).filter(Boolean));
-    const frames = assignFrames(plan.frames, photos, used, date, week);
+    // When each photo was last in a story (all time), so the least used go first.
+    const lastUsed = new Map<string, string>();
+    for (const r of await at.list(STORY_FRAMES, 'TRUE()', [FR.photo, FR.at], 10000)) {
+      const k = photoKey(s(r.fields[FR.photo])); const when = s(r.fields[FR.at]) || '0';
+      if (k && when > (lastUsed.get(k) ?? '')) lastUsed.set(k, when);
+    }
+    const sigOf = async (p: Photo): Promise<Sig | null> => {
+      try {
+        const file = await frame.file(p.id);
+        if (!file.downloadUrl) return null;
+        const res = await fetch(file.downloadUrl, { signal: AbortSignal.timeout(20_000) });
+        if (!res.ok || Number(res.headers.get('content-length') ?? 0) > 20_000_000) return null;
+        return await photoSig(new Uint8Array(await res.arrayBuffer()));
+      } catch { return null; }
+    };
+    const picked = await pickPhotos(plan.frames.length, photoOrder(photos, lastUsed, seqId), sigOf);
+    const frames = assignFrames(plan.frames, picked, date);
     // A second attempt starts clean: frames a failed first attempt made are unlinked, never shown twice.
     if (ctx.job.attempts > 1) await at.update(STORY_SEQ, seqId, { [SQ.frameLinks]: [] });
     for (const x of frames) {
@@ -170,7 +252,7 @@ export const contentStoryStage: Stage = async (ctx) => {
         [FR.photo]: x.photo.url, [FR.interactive]: x.interactive, [FR.cta]: x.cta, [FR.at]: x.at, [FR.status]: 'Draft',
       });
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: 'Story copy, schedule, and unique approved Frame.io photo selections created. Photos are not reused within the same Monday-Sunday content week.', [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written from the video (numbers checked against it). CTA offers: ${asset}. Photos: least used first from "Clips We Can Use", no look-alike shots.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {
