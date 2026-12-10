@@ -279,6 +279,7 @@ async function heldClips(db: Db, id: string): Promise<Set<string>> {
 }
 export interface PostsDeps { at: AtFull; db: Db; cfg: Config; now?: number; fetchImpl?: typeof fetch }
 export const MAX_APPROVE_TRIES = 3;
+export const MAX_STORY_TRIES = 3;
 /**
  * C, one step per call (the tick calls it again every 15 minutes): approve the clips Sienna passed, then start the posts,
  * then give the posts their times, then (the day after the video is live) approve the Reddit post. Only for videos whose
@@ -397,6 +398,20 @@ export async function autopilotClipsAndPosts(d: PostsDeps, id: string): Promise<
     _resetContentCache();
     return `${out} posts scheduled${held ? `, ${held} held` : ''}`;
   }
+  // 3b. Story sequences (Alex 2026-12-10: the stories are part of the same process every time). Main videos only; once.
+  // Before, only HQ's "Approve & post everywhere" made them, so the autopilot's videos got none.
+  // A failed try (no transcript yet, writer down) is retried next tick, at most MAX_STORY_TRIES, and never blocks Reddit.
+  if (r.channel === 'Alex Woung' && typeof (d.at as any).create === 'function' && !await ranOnce(d.db, id, 'auto_stories')
+    && await count(d.db, id, 'auto_storiesTry') < MAX_STORY_TRIES) {
+    const { makeStories } = await import('./contentStories.js');
+    const engine = contentEngineOn(d.cfg) ? { start: (kind: any, vid: string, input?: Record<string, unknown>) => startContentJob(d.db, kind, vid, input ?? {}, AUTOPILOT), active: (vid: string) => contentJobActive(d.db, vid) } : undefined;
+    const st = await makeStories({ at: d.at as any, db: d.db, cfg: d.cfg, fetchImpl: d.fetchImpl, by: AUTOPILOT, engine }, id, { auto: true })
+      .catch((e) => ({ status: 500, error: String((e as Error).message ?? e) } as { status: number; error?: string; message?: string }));
+    const done = st.status === 200 || /already has story sequences/i.test(st.error ?? '');
+    await log(d.db, done ? 'auto_stories' : 'auto_storiesTry', id, r.title, [{ field: 'Story sequences', from: '', to: st.status === 200 ? (st.message ?? 'made') : `not made: ${st.error ?? st.status}` }]);
+    _resetContentCache();
+    if (st.status === 200) return 'story sequences started';
+  }
   // 4. Reddit: approved only once the video is live (the day after the publish date), so GPT's poster never posts it early.
   if (!await ranOnce(d.db, id, 'auto_reddit') && (r.publishDate ? today > r.publishDate : !!r.youtubeUrl)) {
     let n = 0;
@@ -486,6 +501,8 @@ const DONE_TEXT: Record<string, (title: string, to: string) => string> = {
   auto_postHeld: (t, to) => `Held ${t}: ${to}.`,
   auto_schedule: (_t, to) => `Posts: ${to}.`,
   auto_reddit: (_t, to) => `Reddit: ${to}.`,
+  auto_stories: (_t, to) => `Story sequences: ${to}.`,
+  auto_storiesTry: (_t, to) => `Story sequences: ${to}.`,
 };
 /** The autopilot box on the video page: what Sienna did (from the log) and what she does next. */
 export async function autopilotView(at: Pick<HqAirtable, 'get' | 'list'>, db: Db, cfg: Pick<Config, 'contentEngine' | 'airtableApiKey'> & { contentAutopilot?: boolean }, id: string) {
