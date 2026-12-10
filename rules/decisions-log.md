@@ -651,3 +651,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-10: "Make a new thumbnail" is also on the Post on YouTube step itself (Alex: the button was not visible at that stage). Upload still waits for the new thumbnail's approval.
 - 2026-12-10: Main thumbnails: app cards made rare (2 of 3 layouts have none; at most one card that fits the topic). Why: Alex said email + Stripe on every thumbnail is overdone.
 - 2026-12-10: Removed every "Make a new one / Make a new thumbnail" button (thumbnail step, approved-thumbnail exception, Post on YouTube). Thumbnails go back to the original flow: Generate → Approve or Request changes. Why: Alex did not like how it worked.
+- 2026-12-10: Main thumbnails rotate 7 formats × 5 backgrounds × 4 poses (neighbours always differ; 1 of 7 formats has an app card). Raw unchanged. Why: Alex does not want Main to look the same each time.

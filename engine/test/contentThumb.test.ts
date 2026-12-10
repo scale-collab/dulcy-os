@@ -327,12 +327,14 @@ test('content.youtube_details: AI title and the channel description with chapter
 import { mainPrompt, pickMainLook, MAIN_STYLE, styleRefs as styleRefs2 } from '../src/hq/contentThumb.js';
 test('Main thumbnails follow Alex\'s past Main style and still rotate', () => {
   const p = mainPrompt('Cold Email Explained', 'ctx', pickMainLook(0), 'COLD EMAIL');
-  assert.match(p, /MAIN STYLE/); assert.match(p, /yellow/); assert.match(p, /"COLD EMAIL"/);
-  const a = pickMainLook(0), b = pickMainLook(1);
-  assert.notEqual(a.background, b.background); assert.notEqual(a.face, b.face); assert.notEqual(a.layout, b.layout);
-  // 2026-12-10: no app card by default (2 of 3 layouts), and never several.
-  assert.equal([0, 1, 2].filter((n) => /No app card/.test(pickMainLook(n).layout)).length, 2);
-  assert.match(p, /ONE card/); assert.doesNotMatch(p, /one or two/);
+  assert.match(p, /MAIN STYLE/); assert.match(p, /REQUIRED LOOK/); assert.match(p, /"COLD EMAIL"/); assert.match(p, /glasses/);
+  // 2026-12-10: no two neighbours alike; 7 different formats; only one of them has an app card.
+  for (let n = 0; n < 20; n++) {
+    const a = pickMainLook(n), b = pickMainLook(n + 1);
+    assert.notEqual(a.background, b.background); assert.notEqual(a.face, b.face); assert.notEqual(a.layout, b.layout);
+  }
+  assert.equal(new Set([0, 1, 2, 3, 4, 5, 6].map((n) => pickMainLook(n).layout)).size, 7);
+  assert.equal([0, 1, 2, 3, 4, 5, 6].filter((n) => /app card that fits/.test(pickMainLook(n).layout)).length, 1);
 });
 test('the Main reference is never used for other channels', () => {
   const img = (id: string, t: string) => ({ id, name: id, mediaType: 'image/jpeg', downloadUrl: 'https://x.frame.io/a', updatedAt: t } as any);
