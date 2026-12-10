@@ -157,17 +157,18 @@ try {
   // YouTube may answer Schedule/Publish with "We're still checking your content" → Got it (seen 2026-12-09):
   // the video is only saved once that box is closed.
   let saved = false;
-  for (let i = 0; i < 30 && !saved; i++) {
+  // 2026-12-10: "$1,000" was saved and scheduled but YouTube took longer than 45 s to confirm: wait up to 3 minutes.
+  for (let i = 0; i < 120 && !saved; i++) {
     const gotIt = page.getByRole('button', { name: /^got it$/i });
     if (await gotIt.first().isVisible().catch(() => false)) { await gotIt.first().click().catch(() => {}); log('Pressed "Got it" on YouTube\'s "still checking your content" box'); }
     // Saved = YouTube's own confirmation box ("Video processing … will be set to public on …", "Video published",
     // "Video scheduled"), or the upload window gone. 2026-12-09: Full-Time was saved but Done still counted as visible.
-    saved = await page.getByText(/will be set to (public|private|unlisted)|^Video (processing|published|scheduled)$/i).first().isVisible().catch(() => false)
+    saved = await page.getByText(/will be set to (public|private|unlisted)|video (processing|published|scheduled)|scheduled for/i).first().isVisible().catch(() => false)
       || !(await done.isVisible().catch(() => false));
     if (!saved) await page.waitForTimeout(1500);
   }
   await page.screenshot({ path: path.join(LOGS, `after-done-${job.id}.png`) }).catch(() => {});
-  if (!saved) throw new Error('YouTube did not save it (the upload window stayed open after Done); the video is a Draft in YouTube Studio');
+  if (!saved) throw new Error(`YouTube did not confirm the save within 3 minutes; check YouTube Studio (it may be scheduled anyway)${url ? `: ${url}` : ''}`);
   log('Saved by YouTube');
   await page.waitForTimeout(10_000); // let YouTube finish saving before the window closes
   await page.locator('ytcp-video-share-dialog #close-button, ytcp-uploads-still-processing-dialog #close-button').first().click().catch(() => {});
