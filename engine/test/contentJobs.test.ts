@@ -11,7 +11,7 @@ import type { Job } from '../src/queue.js';
 import { CF, CONTENT } from '../src/agents/sienna.js';
 import { XF, KL } from '../src/hq/content.js';
 import { AIP_MESSAGE, runContentAction } from '../src/hq/contentActions.js';
-import { CHANNEL_ROOT, CLIPS, JF, clipRows, contentFrameSyncStage, contentOpusRefreshStage, contentOpusSubmitStage, forwardStage, frameSyncFields, matchFolder, opusBody, pickVideo, submitRefusal, jobRecOf } from '../src/hq/contentJobs.js';
+import { CHANNEL_ROOT, CLIPS, JF, clipRows, contentFrameSyncStage, contentOpusRefreshStage, contentOpusSubmitStage, forwardStage, frameSyncFields, matchFolder, opusBody, pickVideo, sourceHasCaptions, submitRefusal, jobRecOf } from '../src/hq/contentJobs.js';
 import { createOpusClip } from '../src/providers/opusclip.js';
 import { _setFrameioFetch, frameioConnectFinish, frameioToken, pickAccount } from '../src/providers/frameio.js';
 import { OAUTH_COOKIE, signValue } from '../src/hq/auth.js';
@@ -31,6 +31,11 @@ test('content jobs: the full-video pass asks OpusClip for 16:9, no captions; sho
   const short = opusBody('short', 'https://f.io/x', 'T - Short Clips') as any;
   assert.equal(short.renderPref.layoutAspectRatio, 'portrait');
   assert.equal(short.conclusionActions, undefined, 'no callback to a webhook nobody listens on');
+  // 2026-12-10: no AI headline card; OpusClip captions off when the source already has them (Raw finals only).
+  assert.equal(short.curationPref.enableAutoHook, false);
+  assert.equal(short.renderPref.enableCaption, true);
+  assert.equal((opusBody('short', 'https://f.io/x', 'T', { captions: false }) as any).renderPref.enableCaption, false);
+  assert.equal(sourceHasCaptions('Alex Woung Raw', false), true); assert.equal(sourceHasCaptions('Alex Woung', false), false); assert.equal(sourceHasCaptions('Alex Woung Raw', true), false);
 });
 
 test('content jobs: the n8n guards, and the stage only moves forward', () => {
