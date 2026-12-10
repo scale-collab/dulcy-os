@@ -95,7 +95,7 @@ test('HQ data for the colored view: to-do, one card per client (red first), a pi
   assert.equal(d.v, 1);
   assert.deepEqual(d.todo[0], { client: 'Dulcy', light: 'red', focus: "Check Robotics: 6% bounce and Skip Bounce Pause is on, so it won't pause itself" });
   assert.equal(d.clients[0].client, 'Dulcy');
-  assert.deepEqual(d.clients[0].live[0], { tone: 'bad', tag: 'Bounce, no auto-pause', name: 'Robotics', detail: '6% bounce, Skip Bounce Pause on · 1 booked (25%) · 4 interested (20%) · 20 replies · 0 contacted · 2,000 sent', n: 1, id: 'z' });
+  assert.deepEqual(d.clients[0].live[0], { tone: 'bad', tag: 'No auto-pause', name: 'Robotics', detail: '6% bounce, Skip Bounce Pause on · 1 booked (25%) · 4 interested (20%) · 20 replies · 0 contacted · 2,000 sent', n: 1, id: 'z' });
   assert.equal(typeof d.clients[0].full.text, 'string');
   assert.ok(!/[✅❌]/u.test(JSON.stringify(d)), 'colors come from HQ, not emojis');
 });
@@ -117,9 +117,10 @@ test('names say which campaign; a main record and its failed half are one line w
     row({ id: 'b2', name: 'US Shopify DTC Brands, Lookalikes - DiscoLike (Four Finished Meta Ads)', group: 'building', steps: [step('list', 'done'), step('copy', 'now', 'internal review')] }),
   ];
   const b = clientBlock('Human Marketing', rows, new Map());
-  const failed = b.view.next.filter((x) => x.tone === 'failed');
-  assert.equal(failed.length, 1, 'main + Generic half = one line');
-  assert.deepEqual([failed[0].name, failed[0].detail, failed[0].id], ['US Shopify DTC Brands · Product Page Video', why, 'main']);
+  // Alex 2026-12-10 ("we're launching 2, why are there 8"): its live Direct half and failed Generic half are ONE row, under Live.
+  assert.equal(b.view.next.filter((x) => x.tone === 'failed').length, 0, 'not again under Next up');
+  assert.equal(b.view.live.length, 1);
+  assert.ok(b.view.live[0].detail.startsWith(`${why} · `), 'the failed half reason on the live row');
   assert.equal(b.focus, `Fix US Shopify DTC Brands · Product Page Video: ${why}`);
   assert.deepEqual(b.view.next.filter((x) => x.tone === 'building').map((x) => x.name), ['US Shopify DTC Brands · AI Search Visibility Audit', 'US Shopify DTC Brands · Four Finished Meta Ads']);
 });
@@ -178,4 +179,11 @@ test('Atlas thinks: a bounce that pauses itself is a note, not a to-do; interest
   assert.equal(t[1], "14 interested but 0 booked: check Josh's follow-ups (Echo) and that bookings are logged.");
   assert.match(t[2], /^Best: Lawyers, 1 interested per 300 sent \(agency average 1 per 500\)/);
   assert.ok(b.lines.includes('_Atlas thinks_'));
+});
+
+test('drafts nobody started are one line', () => {
+  const draft = (id: string, name: string) => row({ id, name, status: 'Draft', group: 'building', steps: [step('list', 'todo')] });
+  const b = clientBlock('Human Marketing', [row({ id: 'l', name: 'Live one' }), draft('d1', 'Lookalikes (Product Page Video)'), draft('d2', 'Brands (AI Search Audit)')], new Map());
+  assert.equal(b.view.next.length, 1);
+  assert.deepEqual([b.view.next[0].tag, b.view.next[0].name, b.view.next[0].detail], ['Draft', '2 drafts, not started', 'Lookalikes · Product Page Video · Brands · AI Search Audit']);
 });
