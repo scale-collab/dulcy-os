@@ -14,7 +14,8 @@ import { createSlackClient } from '../providers/slack.js';
 import { DECISIONS, DF } from '../decisions/fields.js';
 import { EMAILS } from './emailsFields.js';
 import { ACTIVITY, canonAgent } from '../activity.js';
-import { ACCOUNTS, NOT_CANCELLED_INBOX, QUEUE } from '../stages/accountHealth.js';
+import { ACCOUNTS, NOT_CANCELLED_INBOX } from '../stages/accountHealth.js';
+import { containerIds } from '../hq/campaignContainers.js';
 import { saveReport, slackReports } from '../hq/reports.js';
 import { agentWorkLines, checkStaleTasks } from '../hq/agentTasks.js';
 import { jobHealth, teamCheck } from '../hq/team.js';
@@ -48,10 +49,11 @@ const INTERESTED = ['Interested', 'Meeting Request', 'Info Request', 'Informatio
 
 export interface BriefData {
   now: Date;
-  decisions: { title: string; agent: string; created: string }[];
+  decisions: { title: string; agent: string; created: string; action?: string }[];
   replies: { ws: string; status: string; state: string; sentAt: string; repliedAt: string; bookedAt: string }[];
-  campaigns: { name: string; client: string; bounce: number; progress: number; status: string; changed: string }[];
+  campaigns: { name: string; client: string; bounce: number; progress: number; status: string; changed: string; sent?: number }[];
   accounts: { stage: string }[];
+  /** Open purchase cards in Decisions (Approve Purchase), not raw queue rows (Alex 2026-12-10: "113 purchases" were cancelled domains). */
   purchases: number;
   activity: { agent: string; type: string; event: string }[];
   clientName: (ws: string) => string;
@@ -64,7 +66,13 @@ export interface BriefData {
   /** Auto-approve (2026-11-30): cards the per-agent toggle approved in the last 24 h, and the toggles on now. */
   autoApproved?: { agent: string; title: string; client: string }[];
   autoOn?: { agent: string; label: string }[];
+  /** Top of Alex's to-do (HQ "Do now", replies left out): the Top 5 comes from here when it was read. */
+  todo?: string[];
 }
+/** The active agents (2026-11-24): every one gets a line in "What the agents did", even with nothing logged. */
+export const BRIEF_AGENTS = ['Atlas', 'Scout', 'Scribe', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
+/** A reply or follow-up card: Echo's pile, which Josh works (Alex 2026-12-10: replies never fill the morning brief). Pure. */
+export const isReplyCard = (x: { title: string; agent: string }) => x.agent === 'Echo' || /^(Reply|Follow-up|Need your input)/i.test(x.title);
 
 /** "Account rested 7 days: a@b.io" → "Account rested 7 days"; a status ending ("Launch: done") stays. Pure. */
 export function briefKind(event: string): string {
@@ -84,18 +92,21 @@ export function writeBrief(d: BriefData): string {
   const lines = [`*Good morning, ${day}*`];
 
   // Waiting on Alex: the count, by agent, and the oldest titles (Round 6: the detail is back).
-  const replyDecisions = d.decisions.filter((x) => /^(Reply|Follow-up|Need your input)/i.test(x.title)).length;
-  const bounceDecisions = d.decisions.filter((x) => /^(Fixed: )?Bounce /i.test(x.title)).length;
-  const oldestFirst = [...d.decisions].sort((a, b) => a.created.localeCompare(b.created));
-  const oldest = oldestFirst[0];
-  const byAgentWaiting = tally(d.decisions.map((x) => x.agent || 'Other'));
-  lines.push(d.decisions.length
-    ? `*Waiting on you:* ${d.decisions.length} decision${d.decisions.length === 1 ? '' : 's'} (${replyDecisions} replies / follow-ups, ${bounceDecisions} bounce, ${d.purchases} purchase${d.purchases === 1 ? '' : 's'})${oldest ? `. Oldest: ${short(oldest.title)}` : ''}`
-    : `*Waiting on you:* nothing${d.purchases ? ` (except ${d.purchases} purchase${d.purchases === 1 ? '' : 's'} in the Spam Remediation Queue)` : ''}`);
-  if (d.decisions.length) {
+  // Waiting on you = the decisions only Alex can make; replies and follow-ups are Echo's pile for Josh (Alex 2026-12-10).
+  const urgent = d.decisions.filter((x) => !isReplyCard(x));
+  const replyDecisions = d.decisions.length - urgent.length;
+  const bounceDecisions = urgent.filter((x) => /^(Fixed: )?Bounce /i.test(x.title)).length;
+  const oldestFirst = [...urgent].sort((a, b) => a.created.localeCompare(b.created));
+  const byAgentWaiting = tally(urgent.map((x) => x.agent || 'Other'));
+  lines.push(urgent.length
+    ? `*Waiting on you:* ${urgent.length} decision${urgent.length === 1 ? '' : 's'}${bounceDecisions || d.purchases ? ` (${[bounceDecisions ? `${bounceDecisions} bounce` : '', d.purchases ? `${d.purchases} purchase card${d.purchases === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')})` : ''}`
+    : '*Waiting on you:* nothing');
+  if (urgent.length) {
     lines.push(`• By agent: ${byAgentWaiting.map(([a, n]) => `${a} ${n}`).join(', ')}`);
-    for (const x of oldestFirst.slice(0, 5)) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(x.title, 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
+    for (const x of oldestFirst.slice(0, 8)) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(x.title, 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
+    if (oldestFirst.length > 8) lines.push(`• ${oldestFirst.length - 8} more in Decisions`);
   }
+  if (replyDecisions) lines.push(`• Not counted: ${replyDecisions} repl${replyDecisions === 1 ? 'y' : 'ies'} / follow-ups on Echo's pile (Josh works these)`);
 
   // Auto-approve (Alex 2026-11-30): what the toggle approved for Alex in the last 24 h, and which toggles are on.
   if (d.autoApproved?.length || d.autoOn?.length) {
@@ -114,32 +125,31 @@ export function writeBrief(d: BriefData): string {
   lines.push(`*Overnight:* ${newInterested.length} new interested repl${newInterested.length === 1 ? 'y' : 'ies'}${newInterested.length ? ` (${fmt(tally(newInterested.map((r) => d.clientName(r.ws))))})` : ''} · ${booked.length} meeting${booked.length === 1 ? '' : 's'} booked${booked.length ? ` (${fmt(tally(booked.map((r) => d.clientName(r.ws))))})` : ''} · ${sent.length} repl${sent.length === 1 ? 'y' : 'ies'} sent · ${waitingDrafts} draft${waitingDrafts === 1 ? '' : 's'} waiting`);
 
   // Campaigns: the one-line status, then which campaigns (names, numbers) under it.
-  const active = d.campaigns.filter((c) => c.status === 'Active');
-  const over4 = active.filter((c) => c.bounce > 4).sort((a, b) => b.bounce - a.bounce);
-  const watch = active.filter((c) => c.bounce > 2.5 && c.bounce <= 4).sort((a, b) => b.bounce - a.bounce);
-  const at60 = active.filter((c) => c.progress >= 0.6 && c.progress < 0.95).sort((a, b) => b.progress - a.progress);
+  // Campaigns (Alex 2026-12-10): only the campaigns really sending (a main record that sends through its Direct /
+  // Generic parts is not counted twice), almost-done ones apart, every campaign on its own line.
+  const containers = containerIds(d.campaigns.map((c, i) => ({ id: String(i), name: c.name, group: c.status === 'Active' ? 'live' as const : 'done' as const, sent: c.sent ?? 1 })));
+  const active = d.campaigns.filter((c, i) => c.status === 'Active' && !containers.has(String(i)));
   const ending = active.filter((c) => c.progress >= 0.95);
+  const sending = active.filter((c) => c.progress < 0.95);
+  const over4 = sending.filter((c) => c.bounce > 4).sort((a, b) => b.bounce - a.bounce);
+  const watch = sending.filter((c) => c.bounce > 2.5 && c.bounce <= 4).sort((a, b) => b.bounce - a.bounce);
+  const at60 = sending.filter((c) => c.progress >= 0.6).sort((a, b) => b.progress - a.progress);
   const pausedToday = d.campaigns.filter((c) => c.status === 'Paused' && recent(c.changed));
-  const parts = [
-    over4.length ? `⚠️ ${over4.length} over 4% bounce (${over4.slice(0, 2).map((c) => `${shortClient(c.client)}: ${shortCampaign(c.name)} ${c.bounce}%`).join('; ')}${over4.length > 2 ? `; +${over4.length - 2} more` : ''})` : '',
-    watch.length ? `👀 ${watch.length} to watch (2.5-4%)` : '',
-    pausedToday.length ? `⏸ ${pausedToday.length} paused in the last 24 h` : '',
-    at60.length ? `📈 ${at60.length} past 60%: plan the next one (${fmt(tally(at60.map((c) => shortClient(c.client))), 3)})` : '',
-    ending.length ? `🏁 ${ending.length} almost done (95%+)` : '',
-  ].filter(Boolean);
-  lines.push(`*Campaigns (${active.length} active):* ${parts.length ? parts.join(' · ') : 'all healthy'}`);
-  const camp = (c: BriefData['campaigns'][number], what: string) => `${shortClient(c.client)}: ${shortCampaign(c.name)} ${what}`;
-  if (watch.length) lines.push(`• To watch: ${names(watch.map((c) => camp(c, `${c.bounce}% bounce`)))}`);
-  if (pausedToday.length) lines.push(`• Paused: ${names(pausedToday.map((c) => camp(c, c.bounce ? `(${c.bounce}% bounce)` : '').trim()))}`);
-  if (at60.length) lines.push(`• Past 60%: ${names(at60.map((c) => camp(c, `${Math.round(c.progress * 100)}%`)))}`);
-  if (ending.length) lines.push(`• Almost done: ${names(ending.map((c) => camp(c, `${Math.round(c.progress * 100)}%`)))}`);
+  lines.push(`*Campaigns:* ${sending.length} sending new leads · ${ending.length} finishing (95%+, follow-ups only)${!over4.length && !watch.length ? ' · bounce fine on all' : ''}`);
+  const camp = (c: BriefData['campaigns'][number], what: string) => `${shortClient(c.client)}: ${shortCampaign(c.name, 60)} ${what}`.trim();
+  for (const c of over4) lines.push(`• ⚠️ Over 4% bounce: ${camp(c, `${c.bounce}%`)}`);
+  for (const c of watch) lines.push(`• 👀 Watch (2.5-4%): ${camp(c, `${c.bounce}%`)}`);
+  for (const c of pausedToday) lines.push(`• ⏸ Paused in the last 24 h: ${camp(c, c.bounce ? `(${c.bounce}% bounce)` : '')}`);
+  for (const c of at60) lines.push(`• 📈 Past 60%, plan the next one: ${camp(c, `${Math.round(c.progress * 100)}%`)}`);
+  for (const c of ending) lines.push(`• 🏁 Finishing: ${camp(c, `${Math.round(c.progress * 100)}%${c.bounce > 4 ? `, ${c.bounce}% bounce` : ''}`)}`);
+  lines.push('• Client by client: see Atlas\'s client report');
 
   // Accounts: always one line (a zero is a status too).
   const resting = d.accounts.filter((a) => a.stage === 'Resting 7 Days').length;
   const replace = d.accounts.filter((a) => a.stage.startsWith('Replace')).length;
   lines.push(resting || replace || d.purchases
-    ? `*Accounts:* ${resting} resting · ${replace} to replace${d.purchases ? ` · ${d.purchases} purchase${d.purchases === 1 ? '' : 's'} waiting for your ✅` : ''}`
-    : '*Accounts:* none resting, none to replace');
+    ? `*Accounts:* ${resting} resting · ${replace} to replace${d.purchases ? ` · ${d.purchases} purchase card${d.purchases === 1 ? '' : 's'} waiting for your ✅ in Decisions` : ' · no purchase waiting'}`
+    : '*Accounts:* none resting, none to replace, no purchase waiting');
 
   // Team check (RULES 2026-11-25): did each agent do its job.
   if (d.team?.length) {
@@ -150,31 +160,35 @@ export function writeBrief(d: BriefData): string {
 
   // What the agents did: one plain line per agent, with what it was (Alex 2026-11-27: "Atlas 9 steps"
   // was unclear; Round 6: say what the things were).
+  // Every agent, with everything it did (Alex 2026-12-10: "+9 more" could not be opened). Echo is one count line.
   const byAgent = tally(d.activity.map((a) => a.agent));
-  if (byAgent.length) {
-    lines.push(`*What the agents did (last 24 h):* ${byAgent.map(([agent, n]) => { const fixed = d.activity.filter((a) => a.agent === agent && a.type === 'Fixed').length; return `${agent}: ${n} thing${n === 1 ? '' : 's'} done${fixed ? `, ${fixed} of them fixes` : ''}`; }).join(' · ')}`);
-    for (const [agent] of byAgent) {
-      const mine = d.activity.filter((a) => a.agent === agent);
-      const kinds = tally(mine.map((a) => briefKind(a.event) || a.type || 'Step'));
-      const failed = mine.filter((a) => a.type === 'Step failed').length;
-      const shown = kinds.slice(0, 3).map(([k, n]) => (n > 1 ? `${n}× ${k}` : k));
-      const rest = kinds.slice(3).reduce((a, [, n]) => a + n, 0);
-      lines.push(`• ${agent}: ${shown.join(' · ')}${rest ? ` · +${rest} more` : ''}${failed ? ` (${failed} failed)` : ''}`);
-    }
+  const agents = [...BRIEF_AGENTS, ...byAgent.map(([a]) => a).filter((a) => !BRIEF_AGENTS.includes(a))];
+  const total = d.activity.length;
+  lines.push(`*What the agents did (last 24 h):* ${total} thing${total === 1 ? '' : 's'} logged`);
+  for (const agent of agents) {
+    const mine = d.activity.filter((a) => a.agent === agent);
+    if (!mine.length) { lines.push(`• ${agent}: nothing logged`); continue; }
+    const failed = mine.filter((a) => a.type === 'Step failed').length;
+    if (agent === 'Echo') { lines.push(`• Echo: ${mine.length} reply and follow-up step${mine.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`); continue; }
+    const kinds = tally(mine.map((a) => briefKind(a.event) || a.type || 'Step'));
+    lines.push(`• ${agent}: ${kinds.map(([k, n]) => (n > 1 ? `${n}× ${k}` : k)).join(' · ')}${failed ? ` (${failed} failed)` : ''}`);
   }
 
   // Agent work: tasks late or not moving (HQ task lists), one line each. Nothing late = one short line.
   if (d.agentWork) lines.push(d.agentWork.length ? `*Agent work (late or stuck):*\n${d.agentWork.join('\n')}` : '*Agent work:* every task is on time and moving');
 
-  // Top 3: what only Alex can unblock, most impact first.
-  const top: string[] = [];
-  if (replyDecisions) top.push(`Approve or skip the ${replyDecisions} waiting repl${replyDecisions === 1 ? 'y' : 'ies'} in Decisions (prospects are waiting).`);
-  if (d.purchases) top.push(`Decide the ${d.purchases} inbox replacement purchase${d.purchases === 1 ? '' : 's'}.`);
-  if (over4.length) top.push(`Look at the bounce fix for ${shortClient(over4[0].client)}: ${shortCampaign(over4[0].name)} (${over4[0].bounce}%).`);
-  if (bounceDecisions && !over4.length) top.push(`Clear the ${bounceDecisions} bounce decision${bounceDecisions === 1 ? '' : 's'}.`);
-  if (at60.length) top.push(`Plan the next campaign for ${tally(at60.map((c) => shortClient(c.client)))[0][0]} (${at60.length} campaign${at60.length === 1 ? '' : 's'} past 60%).`);
+  // Top 5 (Alex 2026-12-10: "top 5 things for you to tackle first", from the to-do list); without the to-do, the
+  // same picks from the brief's own numbers. Replies are Josh's, never here.
+  const top: string[] = (d.todo ?? []).slice(0, 5);
+  if (!top.length) {
+    if (d.purchases) top.push(`Decide the ${d.purchases} purchase card${d.purchases === 1 ? '' : 's'} in Decisions.`);
+    if (over4.length) top.push(`Look at the bounce fix for ${shortClient(over4[0].client)}: ${shortCampaign(over4[0].name)} (${over4[0].bounce}%).`);
+    if (bounceDecisions && !over4.length) top.push(`Clear the ${bounceDecisions} bounce decision${bounceDecisions === 1 ? '' : 's'}.`);
+    if (at60.length) top.push(`Plan the next campaign for ${tally(at60.map((c) => shortClient(c.client)))[0][0]} (${at60.length} campaign${at60.length === 1 ? '' : 's'} past 60%).`);
+    if (urgent.length) top.push(`Clear the oldest decisions: ${short(oldestFirst[0].title, 70)}.`);
+  }
   if (!top.length) top.push('Nothing blocking: spend the morning on sales calls or content.');
-  lines.push(`*Top ${Math.min(3, top.length)} for you:* ${top.slice(0, 3).map((t, i) => `${i + 1}. ${t}`).join('  ')}`);
+  lines.push(`*Top ${Math.min(5, top.length)} for you:*\n${top.slice(0, 5).map((t, i) => `${i + 1}. ${t}`).join('\n')}`);
 
   if (d.week?.length) {
     // "sent" here = replies sent by the inbox agent; "last week" is spelled out (Alex 2026-11-27).
@@ -186,13 +200,12 @@ export function writeBrief(d: BriefData): string {
 
 async function gather(at: Pick<AirtableClient, 'list'>, now: Date, weekly: boolean): Promise<BriefData> {
   const days = weekly ? 14 : 2;
-  const [decisions, replies, campaigns, accounts, purchases, activity, workspaces] = await Promise.all([
-    at.list(DECISIONS, `OR({Status}='New',{Status}='Waiting')`, [DF.title, DF.agent], 300).catch(() => []),
+  const [decisions, replies, campaigns, accounts, activity, workspaces] = await Promise.all([
+    at.list(DECISIONS, `OR({Status}='New',{Status}='Waiting')`, [DF.title, DF.agent, DF.action], 300).catch(() => []),
     at.list(EMAILS, `OR(IS_AFTER({Latest Reply Time},DATEADD(NOW(),-${days},'days')),IS_AFTER({Meeting Booked At},DATEADD(NOW(),-${days},'days')),IS_AFTER({Date of Call Booked},DATEADD(NOW(),-${days},'days')),IS_AFTER({Dulcy Reply Agent Sent At},DATEADD(NOW(),-${days},'days')),{Dulcy Reply Agent State}='Needs Approval')`,
       ['Workspace ID (Bison)', 'Lead Status', 'Dulcy Reply Agent State', 'Dulcy Reply Agent Sent At', 'Latest Reply Time', 'Meeting Booked At', 'Date of Call Booked'], 5000, { byName: true }),
-    at.list(CAMPAIGNS, `OR({Campaign Status}='Active',IS_AFTER({Status Last Modified},DATEADD(NOW(),-2,'days')))`, ['Name', 'Client', 'Bounced %', 'Progress', 'Campaign Status', 'Status Last Modified'], 500, { byName: true }),
+    at.list(CAMPAIGNS, `OR({Campaign Status}='Active',IS_AFTER({Status Last Modified},DATEADD(NOW(),-2,'days')))`, ['Name', 'Client', 'Bounced %', 'Progress', 'Campaign Status', 'Status Last Modified', 'Emails Sent'], 500, { byName: true }),
     at.list(ACCOUNTS, `AND({Spam Protocol Stage}!='',${NOT_CANCELLED_INBOX})`, ['Spam Protocol Stage'], 2000, { byName: true }).catch(() => []),
-    at.list(QUEUE, `{Status}='Pending Review'`, ['Status'], 200, { byName: true }).catch(() => []),
     at.list(ACTIVITY, `IS_AFTER({When},DATEADD(NOW(),-1,'days'))`, ['Agent', 'Type', 'Event'], 1000, { byName: true }).catch(() => []),
     at.list(WORKSPACES, `{ID}!=''`, ['ID', 'Name'], 200, { byName: true }).catch(() => []),
   ]);
@@ -217,14 +230,27 @@ async function gather(at: Pick<AirtableClient, 'list'>, now: Date, weekly: boole
       .sort((a, b) => b[1].interested[0] - a[1].interested[0]).map(([client, e]) => ({ client, ...e }));
   }
   return {
-    now, clientName, purchases: purchases.length, week,
-    decisions: decisions.map((r) => ({ title: v(r.fields[DF.title]), agent: canonAgent(v(r.fields[DF.agent])), created: r.createdTime ?? '' })),
+    now, clientName, week,
+    purchases: decisions.filter((r) => v(r.fields[DF.action]) === 'Approve Purchase').length,
+    decisions: decisions.map((r) => ({ title: v(r.fields[DF.title]), agent: canonAgent(v(r.fields[DF.agent])), created: r.createdTime ?? '', action: v(r.fields[DF.action]) })),
     replies: rows,
-    campaigns: campaigns.map((c) => ({ name: v(c.fields.Name), client: clientOf(c.fields.Client) || 'unknown', bounce: num(c.fields['Bounced %']), progress: num(c.fields.Progress), status: v(c.fields['Campaign Status']), changed: v(c.fields['Status Last Modified']) })),
+    campaigns: campaigns.map((c) => ({ name: v(c.fields.Name), client: clientOf(c.fields.Client) || 'unknown', bounce: num(c.fields['Bounced %']), progress: num(c.fields.Progress), status: v(c.fields['Campaign Status']), changed: v(c.fields['Status Last Modified']), sent: num(c.fields['Emails Sent']) })),
     accounts: accounts.map((a) => ({ stage: v(a.fields['Spam Protocol Stage']) })),
     // Engine rows (lead list and campaign steps) count for Atlas, who runs those stages (same as HQ Today).
     activity: activity.map((a) => ({ agent: canonAgent(v(a.fields.Agent)) === 'Engine' ? 'Atlas' : canonAgent(v(a.fields.Agent)), type: v(a.fields.Type), event: v(a.fields.Event) })),
   };
+}
+
+/** The top of Alex's to-do ("Do now" in HQ), replies and the deploy line left out: Ada's Top 5. */
+export async function briefTodo(db: import('../db/pool.js').Db, at: AirtableClient): Promise<string[]> {
+  const owner = (await db.query(`SELECT id, email, name, role FROM hq_users WHERE role='owner' AND NOT disabled ORDER BY id LIMIT 1`)).rows[0];
+  if (!owner) return [];
+  const { loadNeeds, rankNeeds } = await import('../hq/needs.js');
+  const { cachedPendingDecisions } = await import('../hq/decisions.js');
+  const decisions = await cachedPendingDecisions(at).catch(() => []);
+  const n = await loadNeeds(db, at, owner, { decisions, inboxWaitMs: 0 });
+  return rankNeeds(n.items).filter((i) => !['inbox', 'handled', 'deploy'].includes(i.kind) && i.agent !== 'Echo')
+    .slice(0, 5).map((i) => `${i.title}${i.todo ? `: ${i.todo}` : ''}`.replace(/\s+/g, ' ').slice(0, 200));
 }
 
 export const adaBriefStage: Stage = async (ctx) => {
@@ -243,7 +269,12 @@ export const adaBriefStage: Stage = async (ctx) => {
     auto.autoApprovedSince(ctx.db, new Date(now.getTime() - 86_400_000)).catch(() => []),
     auto.activeAutoApprove(ctx.db, now).catch(() => []),
   ]);
-  const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale) : undefined, team, autoApproved, autoOn });
+  const todo = await briefTodo(ctx.db, at).catch(() => [] as string[]);
+  const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale, 25) : undefined, team, autoApproved, autoOn, todo });
+  // Atlas's client-by-client report, written with the brief (Alex 2026-12-10); its failure never stops the brief.
+  let clients = '';
+  try { const { atlasClientReport } = await import('./atlasDaily.js'); clients = await atlasClientReport(ctx.db, at, now, { dryRun: ctx.dryRun, jobId: ctx.job.id }); }
+  catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'atlas client report failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
   // HQ keeps every brief (Today shows the latest); Slack only while SLACK_REPORTS=on.
   const lines = text.split('\n');
   await saveReport(ctx.db, {
@@ -256,5 +287,6 @@ export const adaBriefStage: Stage = async (ctx) => {
   const slack = createSlackClient({ token: cfg.slackBotToken, baseUrl: cfg.slackBaseUrl });
   const to = String(ctx.job.input.channel ?? cfg.adaChannel ?? ALEX);
   const posted = await ctx.paid({ callKey: `ada:${now.toISOString().slice(0, 10)}:${to}`, provider: 'slack', units: 0, run: () => slack.post(to, text), dryRunResult: () => ({ channel: '', ts: '' }) });
+  if (clients) await ctx.paid({ callKey: `atlas-clients:${now.toISOString().slice(0, 10)}:${to}`, provider: 'slack', units: 0, run: () => slack.post(to, clients), dryRunResult: () => ({ channel: '', ts: '' }) }).catch(() => null);
   return { message: `Morning brief posted (${weekly ? 'with weekly scorecard' : 'daily'})`, channel: posted.channel, text };
 };

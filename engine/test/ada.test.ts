@@ -35,12 +35,15 @@ function data(over: Partial<BriefData> = {}): BriefData {
 test('the brief: waiting decisions, overnight replies and meetings, campaign and account health, agents, top 3', () => {
   const b = writeBrief(data());
   assert.match(b, /\*Good morning, Wednesday, Nov 25\*/);
-  assert.match(b, /3 decisions \(2 replies \/ follow-ups, 1 bounce, 1 purchase\)\. Oldest: Reply to Jane at Acme/);
+  assert.match(b, /\*Waiting on you:\* 1 decision \(1 bounce, 1 purchase card\)/, 'replies are not counted');
+  assert.match(b, /Not counted: 2 replies \/ follow-ups on Echo's pile \(Josh works these\)/);
   assert.match(b, /2 new interested replies \(Twenty West 2\) · 1 meeting booked \(Twenty West 1\) · 1 reply sent · 1 draft waiting/);
-  assert.match(b, /\*Campaigns \(2 active\):\* ⚠️ 1 over 4% bounce \(Twenty West: TW Food Direct 5\.2%\) · 👀 1 to watch \(2\.5-4%\) · ⏸ 1 paused in the last 24 h · 📈 1 past 60%: plan the next one \(Twenty West 1\)/);
-  assert.match(b, /\*Accounts:\* 2 resting · 1 to replace · 1 purchase waiting for your ✅/);
-  assert.match(b, /\*What the agents did \(last 24 h\):\* Atlas: 1 thing done, 1 of them fixes · Engine: 1 thing done/);
-  assert.match(b, /1\. Approve or skip the 2 waiting replies in Decisions/);
+  assert.match(b, /\*Campaigns:\* 2 sending new leads · 0 finishing/);
+  assert.match(b, /• ⚠️ Over 4% bounce: Twenty West: TW Food Direct 5\.2%/);
+  assert.match(b, /\*Accounts:\* 2 resting · 1 to replace · 1 purchase card waiting for your ✅ in Decisions/);
+  for (const a of ['Atlas', 'Scout', 'Scribe', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna']) assert.match(b, new RegExp(`• ${a}: `), `${a} listed`);
+  assert.doesNotMatch(b, /more\b/, 'no "+N more" anywhere');
+  assert.doesNotMatch(b, /Top \d for you:\*[^\n]*[Rr]epl/, 'Top list has no replies');
   assert.doesNotMatch(b, /@/, 'no email addresses');
 });
 
@@ -54,20 +57,22 @@ test('the brief keeps the detail: decisions by agent and oldest titles, which ca
       { agent: 'Atlas', type: 'Step done', event: 'Launch: done' }, { agent: 'Echo', type: 'Step failed', event: 'Draft reply: failed' },
     ],
     agentWork: ['Atlas: New campaign for Twenty West (2 d late)'],
+    todo: ['Approve: Bounce fix on TW Food', 'Build: Cartel next campaign'],
   }));
+  assert.ok(lines0(b).includes('1. Approve: Bounce fix on TW Food') && lines0(b).includes('2. Build: Cartel next campaign'), 'Top list comes from the to-do, one per line');
   const lines = b.split('\n');
-  assert.ok(lines.includes('• By agent: Echo 2, Atlas 1'));
-  assert.ok(lines.includes('• Echo: Reply to Jane at Acme (30 h)'), 'oldest first, with the agent and age');
+  assert.ok(lines.includes('• By agent: Atlas 1'));
   assert.ok(lines.includes('• Atlas: Bounce 5.2% on TW Food: Spam problem: our sending domains (2 h)'));
-  assert.match(b, /• To watch: Dulcy: Dulcy Robotics 3\.1% bounce/);
-  assert.match(b, /• Paused: Dulcy: Old one \(6% bounce\)/);
-  assert.match(b, /• Past 60%: Twenty West: TW Food Direct 80%/);
+  assert.match(b, /• 👀 Watch \(2\.5-4%\): Dulcy: Dulcy Robotics 3\.1%/);
+  assert.match(b, /• ⏸ Paused in the last 24 h: Dulcy: Old one \(6% bounce\)/);
+  assert.match(b, /• 📈 Past 60%, plan the next one: Twenty West: TW Food Direct 80%/);
   assert.match(b, /\*Team check:\* 1 agent with a problem/);
   assert.ok(lines.includes('• Riley: riley.collect failed 1 h ago: timeout'));
   assert.ok(lines.includes('• Atlas: ran fine (2 h ago)'));
-  assert.match(b, /\*What the agents did \(last 24 h\):\* Atlas: 3 things done, 1 of them fixes · Echo: 1 thing done/);
+  assert.match(b, /\*What the agents did \(last 24 h\):\* 4 things logged/);
   assert.ok(lines.includes('• Atlas: 2× Account rested 7 days · Launch: done'));
-  assert.ok(lines.includes('• Echo: Draft reply: failed (1 failed)'));
+  assert.ok(lines.includes('• Echo: 1 reply and follow-up step (1 failed)'), 'Echo is one count line');
+  assert.ok(lines.includes('• Scout: nothing logged'));
   // The bottom part from the later rounds is unchanged and still last.
   const work = lines.findIndex((l) => l.startsWith('*Agent work (late or stuck):*'));
   const top = lines.findIndex((l) => l.startsWith('*Top '));
@@ -76,10 +81,12 @@ test('the brief keeps the detail: decisions by agent and oldest titles, which ca
   assert.match(quiet, /\*Accounts:\* none resting, none to replace/, 'accounts say so at zero');
 });
 
+const lines0 = (b: string) => b.split('\n');
+
 test('a quiet morning says so; Friday adds the weekly scorecard', () => {
   const quiet = writeBrief(data({ decisions: [], replies: [], campaigns: [], accounts: [], activity: [], purchases: 0 }));
   assert.match(quiet, /\*Waiting on you:\* nothing/);
-  assert.match(quiet, /all healthy/);
+  assert.match(quiet, /bounce fine on all/);
   assert.match(quiet, /Nothing blocking/);
   const fri = writeBrief(data({ week: [{ client: 'Twenty West', interested: [12, 9], booked: [3, 1], sent: [20, 14] }] }));
   assert.match(fri, /Weekly scorecard \(last 7 days, last week = the 7 days before\)/);

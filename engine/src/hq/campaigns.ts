@@ -401,6 +401,14 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
   });
 }
 
+export { containerIds } from './campaignContainers.js';
+import { containerIds } from './campaignContainers.js';
+/** The live campaigns that really send: active client, not a main record counted through its parts. Pure. */
+export function sendingLive<T extends Pick<CampaignRow, 'id' | 'name' | 'group' | 'sent' | 'clientActive'>>(rows: T[]): T[] {
+  const skip = containerIds(rows);
+  return rows.filter((r) => r.group === 'live' && r.clientActive !== false && !skip.has(r.id));
+}
+
 export interface Note { problem: string; data: string; fix: string }
 const few = (xs: string[]) => `${xs.length}: ${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ` +${xs.length - 3} more` : ''}`;
 /** Problem → Data → Fix for what looks wrong in Airtable (read only; Atlas fixes it there). Pure. */

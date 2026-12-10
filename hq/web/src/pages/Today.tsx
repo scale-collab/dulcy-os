@@ -21,7 +21,9 @@ import { LiveDeployBanner } from '../deploy';
 
 interface TodayData {
   signups?: number;
-  brief: { title: string; body: string; created: string; dryRun: boolean; agent?: string } | null;
+  brief: { title: string; body: string; created: string; dryRun: boolean; agent?: string; id?: number } | null;
+  /** Atlas's daily client report (owner only, 2026-12-10). */
+  clientReport?: { title: string; body: string; created: string; dryRun: boolean; agent?: string; id?: number } | null;
   team: TeamLine[];
   activity?: TodayAgentDay[] | null;
   decisions: Record<string, number>;
@@ -98,7 +100,7 @@ export default function Today({ user }: { user: User }) {
   if (error && !d) return <div>{head}{banner}<ErrorBox error={error} retry={load} /></div>;
   if (!d) return <div>{head}{banner}<PageSkeleton kind="today" /></div>;
 
-  const reports = d.reports.filter((r) => r.kind !== 'brief');
+  const reports = d.reports.filter((r) => r.kind !== 'brief' && r.kind !== 'client_report');
   const suggestions = suggestionsOf(d);
   const pending = new Set(d.pending ?? []);
   const needs = d.needs;
@@ -123,6 +125,12 @@ export default function Today({ user }: { user: User }) {
           <Block icon="megaphone" tone="accent" title="Campaigns" sub={d.campaigns ? `${d.campaigns.live} live, grouped by how they are doing` : 'How the live campaigns are doing'}>
             {pending.has('campaigns') ? <SectionLoading what="the campaigns" lines={3} /> : <CampaignsBlock c={d.campaigns ?? null} />}
           </Block>
+          {/* Atlas's client report (Alex 2026-12-10): client by client, under the campaigns. */}
+          {owner && (
+            <Block icon="users" tone="accent" title="Atlas's client report" sub="Each client: what is live, full volume, how each campaign is doing, what is next">
+              <Brief brief={d.clientReport ?? null} empty="Atlas writes it every morning with Ada's brief." />
+            </Block>
+          )}
           <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label})` : 'This week vs last week'}>
             {pending.has('week') ? <SectionLoading what="this week's numbers" lines={2} /> : <WeekBlock w={d.week ?? null} />}
           </Block>
@@ -378,11 +386,11 @@ export function briefSections(body: string): BriefSection[] {
  */
 const SHOWN_ELSEWHERE = /^Team check/i;
 
-function Brief({ brief }: { brief: TodayData['brief'] }) {
+function Brief({ brief, empty }: { brief: TodayData['brief']; empty?: string }) {
   if (!brief) {
     return (
       <Card>
-        <div className="flex items-start gap-3"><Avatar name="Ada" /><div><div className="font-semibold">No brief yet</div><div className="mt-0.5 text-sm text-muted">It shows here as soon as it is written.</div></div></div>
+        <div className="flex items-start gap-3"><Avatar name="Ada" /><div><div className="font-semibold">No report yet</div><div className="mt-0.5 text-sm text-muted">{empty ?? 'It shows here as soon as it is written.'}</div></div></div>
       </Card>
     );
   }
@@ -396,7 +404,9 @@ function Brief({ brief }: { brief: TodayData['brief'] }) {
           <div className="line-clamp-2 font-semibold leading-snug">{brief.title || `${brief.agent || 'Ada'}'s brief`}</div>
           <div className="text-xs text-muted">{brief.agent || 'Ada'}'s brief · {timeAgo(brief.created)}{brief.dryRun ? ' · dry run' : ''}</div>
         </div>
-        <Icon name="sparkles" size={18} className="text-muted" />
+        {brief.id
+          ? <button type="button" onClick={() => go(`report/${brief.id}`)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">Open full<Icon name="chevronRight" size={15} /></button>
+          : <Icon name="sparkles" size={18} className="text-muted" />}
       </div>
       <div className="space-y-5 px-5 py-5">
         {!sections.length && <Markdown text={brief.body} />}
