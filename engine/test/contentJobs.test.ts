@@ -35,6 +35,8 @@ test('content jobs: the full-video pass asks OpusClip for 16:9, no captions; sho
   assert.equal(short.curationPref.enableAutoHook, false);
   assert.equal(short.renderPref.enableCaption, true);
   assert.equal((opusBody('short', 'https://f.io/x', 'T', { captions: false }) as any).renderPref.enableCaption, false);
+  assert.equal(short.brandTemplateId, 'preset-fancy-Karaoke');
+  assert.equal(long.brandTemplateId, undefined);
   assert.equal(sourceHasCaptions('Alex Woung Raw', false), true); assert.equal(sourceHasCaptions('Alex Woung', false), false); assert.equal(sourceHasCaptions('Alex Woung Raw', true), false);
 });
 
