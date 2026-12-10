@@ -13,7 +13,11 @@ import { numberEmoji, shortClient } from './ada.js';
 
 export type Light = '🔴' | '🟡' | '🟢';
 /** One campaign line for HQ's colored view (Alex 2026-12-10: "visually pleasing … like Campaigns … look at it and know what I need to do"). */
-export interface ViewItem { tone: 'bad' | 'warn' | 'good' | 'plain' | 'early' | 'done' | 'ready' | 'failed' | 'building'; tag: string; name: string; detail: string; n: number }
+export interface ViewItem {
+  tone: 'bad' | 'warn' | 'good' | 'plain' | 'early' | 'done' | 'ready' | 'failed' | 'building'; tag: string; name: string; detail: string; n: number;
+  /** The targeting details under the name ("$5M-$30M Rev, 1,000+ Reviews, DiscoLike"); the record HQ opens on a tap. */
+  sub?: string; id?: string;
+}
 export interface ClientView {
   client: string; light: 'red' | 'amber' | 'green'; focus: string; sending: number; finishing: number;
   full: { ok: boolean | null; text: string }; live: ViewItem[]; next: ViewItem[];
@@ -30,11 +34,35 @@ const num = (x: number) => x.toLocaleString('en-US');
  * the campaign sends as Direct + Generic. "US Fine Jewelry Brands excl. FL/GA, 14K/18K Gold … - Direct Emails" →
  * "US Fine Jewelry Brands excl. FL/GA (Direct)". Pure.
  */
-export function shortName(name: string): string {
-  const raw = String(name ?? '').replace(/^\[[^\]]+\]\s*/, '').trim();
+export function shortName(name: string): string { return nameParts(name).title; }
+/**
+ * A campaign name in two parts (Alex 2026-12-10: "they all just say US Shopify DTC Brands", can't tell which):
+ * title = the audience + the offer in brackets + the half: "US Shopify DTC Brands · Product Page Video (Direct)";
+ * sub = the targeting details in between: "$5M-$30M Rev, 1,000+ Reviews, Active Meta Ads, DiscoLike". Pure.
+ */
+export function nameParts(name: string): { title: string; sub: string } {
+  let raw = String(name ?? '').replace(/^\[[^\]]+\]\s*/, '').trim();
   const half = /\bdirect emails?\b/i.test(raw) ? ' (Direct)' : /\bgeneric emails?\b/i.test(raw) ? ' (Generic)' : '';
-  const core = raw.split(/\s+[-–—]\s+|,\s+/)[0].trim() || raw;
-  return `${core.length > 60 ? `${core.slice(0, 59)}…` : core}${half}`;
+  raw = raw.replace(/\s+[-–—]\s+(?:direct|generic) emails?\s*$/i, '').trim();
+  const offerM = /\(([^()]+)\)\s*$/.exec(raw);
+  const offer = offerM ? offerM[1].trim() : '';
+  const rest = offerM ? raw.slice(0, offerM.index).trim() : raw;
+  const segs = rest.split(/\s+[-–—]\s+|,\s+/).map((x) => x.trim()).filter(Boolean);
+  const core = segs[0] || rest || raw;
+  const cut = (x: string, n: number) => (x.length > n ? `${x.slice(0, n - 1)}…` : x);
+  return { title: `${cut(core, 60)}${offer ? ` · ${cut(offer, 40)}` : ''}${half}`, sub: segs.slice(1).join(', ') };
+}
+/** The base campaign of a "- Direct Emails" / "- Generic Emails" part. Pure. */
+const baseName = (name: string) => String(name ?? '').replace(/\s+[-–—]\s+(?:direct|generic) emails?\s*$/i, '').trim();
+const ratio = (a: number, b: number) => {
+  if (!(b > 0)) return '';
+  const x = (a / b) * 100;
+  return ` (${x >= 10 || Number.isInteger(x) ? Math.round(x) : x.toFixed(1)}%)`;
+};
+/** "1 booked (14%) · 7 interested (15%) · 47 replies (4.7%) · 1,000 contacted · 10,000 sent" (the Campaign Center's rates: booked of interested, interested of replies, replies of contacted). Pure. */
+export function statsLine(r: Pick<CampaignRow, 'booked' | 'interested' | 'replies' | 'contacted' | 'sent'> & { bookedKnown?: boolean }): string {
+  const booked = r.bookedKnown === false ? 'booked UNKNOWN' : `${num(r.booked)} booked${ratio(r.booked, r.interested)}`;
+  return [booked, `${num(r.interested)} interested${ratio(r.interested, r.replies)}`, `${num(r.replies)} repl${r.replies === 1 ? 'y' : 'ies'}${ratio(r.replies, r.contacted)}`, `${num(r.contacted || 0)} contacted`, `${num(r.sent)} sent`].join(' · ');
 }
 const nm = (r: { name: string }) => shortName(r.name);
 
@@ -73,7 +101,21 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   const live = rows.filter((r) => r.group === 'live' && !skip.has(r.id) && !r.test);
   const finishing = live.filter((r) => r.progress >= FINISHING);
   const sending = live.filter((r) => r.progress < FINISHING);
-  const building = rows.filter((r) => r.group === 'building' && !r.old && !r.test).map((r) => ({ r, s: buildState(r.steps) }));
+  // One line per campaign (Alex 2026-12-10, "is it duplicate?"): a main record and its "- Direct" / "- Generic" parts
+  // are one campaign; the part that says the most wins (failed > being built > ready), the main record on a tie.
+  const rank = { failed: 0, building: 1, ready: 2 } as const;
+  const byBase = new Map<string, { r: CampaignRow; s: ReturnType<typeof buildState> }>();
+  for (const r of rows.filter((x) => x.group === 'building' && !x.old && !x.test)) {
+    const b = { r, s: buildState(r.steps) };
+    const k = baseName(r.name);
+    const e = byBase.get(k);
+    const better = !e || rank[b.s.kind] < rank[e.s.kind] || (rank[b.s.kind] === rank[e.s.kind] && r.name === k && e.r.name !== k);
+    if (better) byBase.set(k, b);
+  }
+  // Then each winner once, plus any other record with exactly the winner's name (a real repeat, shown "×2").
+  const building = rows.filter((x) => x.group === 'building' && !x.old && !x.test)
+    .filter((x) => { const w = byBase.get(baseName(x.name))!; return w.r.id === x.id || (x.name === w.r.name && baseName(x.name) === x.name); })
+    .map((r) => ({ r: { ...r, name: baseName(r.name) }, s: byBase.get(baseName(r.name))!.r.id === r.id ? byBase.get(baseName(r.name))!.s : buildState(r.steps) }));
   const ready = building.filter((b) => b.s.kind === 'ready');
   const failed = building.filter((b) => b.s.kind === 'failed');
   const inWork = building.filter((b) => b.s.kind === 'building');
@@ -101,10 +143,10 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
 
   const focus = bounce.length ? `Pause and check ${nm(bounce[0])}: ${pct(bounce[0].bounce)} bounce`
     : !sending.length && ready.length ? `Launch ${nm(ready[0].r)}: approved, ${ready[0].s.where}`
-      : !sending.length && failed.length ? `Fix the failed launch of ${nm(failed[0].r)}`
+      : !sending.length && failed.length ? (failed[0].s.where.startsWith("build or") ? `Fix the failed launch of ${nm(failed[0].r)}` : `Fix ${nm(failed[0].r)}: ${failed[0].s.where}`)
         : !sending.length && inWork.length ? `Nothing sending: finish ${nm(inWork[0].r)} (${inWork[0].s.where})`
           : !sending.length ? 'Nothing sending and nothing being built: plan the next campaign'
-            : failed.length ? `Fix the failed launch of ${nm(failed[0].r)}`
+            : failed.length ? (failed[0].s.where.startsWith("build or") ? `Fix the failed launch of ${nm(failed[0].r)}` : `Fix ${nm(failed[0].r)}: ${failed[0].s.where}`)
               : spare.length && ready.length ? `Inboxes have room: launch ${nm(ready[0].r)} (approved)`
                 : spare.length && inWork.length ? `Inboxes have room: finish ${nm(inWork[0].r)} (${inWork[0].s.where})`
                   : spare.length ? 'Inboxes have room: plan the next campaign'
@@ -128,26 +170,30 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   section('Approved, ready to launch', once(ready.map((b) => ({ name: nm(b.r), note: '' }))));
   section('Launch failed', once(failed.map((b) => ({ name: nm(b.r), note: b.s.where }))));
   section('Being built', once(inWork.map((b) => ({ name: nm(b.r), note: b.s.where }))));
-  const item = (tone: ViewItem['tone'], tag: string, name: string, detail: string, n = 1): ViewItem => ({ tone, tag, name, detail, n });
-  const group = (tone: ViewItem['tone'], tag: string, items: { name: string; note: string }[]) => {
+  const item = (tone: ViewItem['tone'], tag: string, r: CampaignRow | null, name: string, detail: string): ViewItem => {
+    const p = r ? nameParts(r.name) : null;
+    return { tone, tag, name: p?.title ?? name, detail, n: 1, ...(p?.sub ? { sub: p.sub } : {}), ...(r ? { id: r.id } : {}) };
+  };
+  const live1 = (tone: ViewItem['tone'], tag: string, r: CampaignRow, pre = '') => item(tone, tag, r, '', `${pre}${statsLine(r)}`);
+  const group = (tone: ViewItem['tone'], tag: string, items: { r: CampaignRow; note: string }[]) => {
     const m = new Map<string, ViewItem>();
-    for (const x of items) { const k = `${x.name}|${x.note}`; const e = m.get(k); if (e) e.n++; else m.set(k, item(tone, tag, x.name, x.note)); }
+    for (const x of items) { const k = `${x.r.name}|${x.note}`; const e = m.get(k); if (e) e.n++; else m.set(k, item(tone, tag, x.r, '', x.note)); }
     return [...m.values()];
   };
   const view: ClientView = {
     client, light: light === '🔴' ? 'red' : light === '🟡' ? 'amber' : 'green', focus, sending: sending.length, finishing: finishing.length, full: fullView,
     live: [
-      ...bounce.map((r) => item('bad', 'High bounce', nm(r), `${pct(r.bounce)} bounce`)),
-      ...look.map((r) => item('warn', 'Needs a look', nm(r), rate(r))),
-      ...well.map((r) => item('good', 'Doing well', nm(r), rate(r))),
-      ...pace.map((r) => item('plain', 'On pace', nm(r), rate(r))),
-      ...(early.length > 3 ? [item('early', 'Too early', `${early.length} campaigns`, 'under 500 sent each', 1)] : early.map((r) => item('early', 'Too early', nm(r), `${num(r.sent)} sent`))),
-      ...finishing.map((r) => item('done', 'Finishing', nm(r), `${r.interested} interested · ${r.booked} booked${r.bounce > 4 ? ` · ${pct(r.bounce)} bounce` : ''}`)),
+      ...bounce.map((r) => live1('bad', 'High bounce', r, `${pct(r.bounce)} bounce · `)),
+      ...look.map((r) => live1('warn', 'Needs a look', r)),
+      ...well.map((r) => live1('good', 'Doing well', r)),
+      ...pace.map((r) => live1('plain', 'On pace', r)),
+      ...(early.length > 3 ? [item('early', 'Too early', null, `${early.length} campaigns`, 'under 500 sent each')] : early.map((r) => live1('early', 'Too early', r))),
+      ...finishing.map((r) => live1('done', 'Finishing', r, r.bounce > 4 ? `${pct(r.bounce)} bounce · ` : '')),
     ],
     next: [
-      ...group('failed', 'Launch failed', failed.map((b) => ({ name: nm(b.r), note: b.s.where }))),
-      ...group('ready', 'Ready', ready.map((b) => ({ name: nm(b.r), note: 'approved' }))),
-      ...group('building', 'Being built', inWork.map((b) => ({ name: nm(b.r), note: b.s.where }))),
+      ...group('failed', 'Launch failed', failed.map((b) => ({ r: b.r, note: b.s.where }))),
+      ...group('ready', 'Ready', ready.map((b) => ({ r: b.r, note: 'approved, ready to build and launch' }))),
+      ...group('building', 'Being built', inWork.map((b) => ({ r: b.r, note: b.s.where }))),
     ],
   };
   return { client, light, lines, focus, view };

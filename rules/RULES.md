@@ -1021,3 +1021,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: Reports in HQ are drawn in color, like the Campaigns page (Alex)
 - **Rule:** In HQ, Atlas's client report shows as colored cards, not paragraphs: the to-do first, then each client with a red/amber/green marker, pills for the numbers, the one action highlighted, and a colored tag per campaign. Slack keeps the plain text. New HQ reports follow this style.
 - **Why:** Alex 2026-12-10: "make it visually pleasing like … campaigns, the colors and the text" and "I just want to be able to look at it and know what I need to do."
+
+### 2026-12-10: Report names say which campaign; no doubles; full live numbers (Alex)
+- **Rule:** A campaign in a report shows audience · offer (· half), with its targeting in small print, so two campaigns never read the same. A main record and its Direct/Generic parts are one line; a failure shows its real reason. Live campaigns show booked (% of interested) · interested (% of replies) · replies (% of contacted) · contacted · sent. On-screen numbered lists use black number circles; Slack keeps 1️⃣ 2️⃣. No title shown twice.
+- **Why:** Alex 2026-12-10: "they all just say US Shopify DTC Brands", "is it duplicate?", "it should say 1 booked (15%) · 7 interested (15%) · 47 replies (3%) · 1000 contacted · 10000 emails sent", "the black numbers you had looked better", "this is doubled".

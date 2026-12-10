@@ -2,8 +2,8 @@
 // how each campaign is doing, what is being built (list done? copy done?), and where to focus first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLine, buildState, clientBlock, clientBlocks, clientReportData, shortName, writeClientReport } from '../src/agents/atlasDaily.js';
-import { containerIds, sendingLive, type CampaignRow, type Step } from '../src/hq/campaigns.js';
+import { buildLine, buildState, nameParts, statsLine, clientBlock, clientBlocks, clientReportData, shortName, writeClientReport } from '../src/agents/atlasDaily.js';
+import { containerIds, failNote, sendingLive, type CampaignRow, type Step } from '../src/hq/campaigns.js';
 import type { HowCampaign } from '../src/hq/today.js';
 
 const step = (key: Step['key'], state: Step['state'], note = ''): Step => ({ key, label: key, state, note });
@@ -29,7 +29,7 @@ test('a main record that sends through its "- Direct" / "- Generic" parts is not
 });
 
 test('short names and where a campaign being built is', () => {
-  assert.equal(shortName('[GLOBALMEDIAGROUP LTD] Consumer Technology - $10M+, US/UK, DiscoLike (Direct Offer: Product Demo A/B)'), 'Consumer Technology');
+  assert.equal(shortName('[GLOBALMEDIAGROUP LTD] Consumer Technology - $10M+, US/UK, DiscoLike (Direct Offer: Product Demo A/B)'), 'Consumer Technology · Direct Offer: Product Demo A/B');
   assert.equal(shortName('US Fine Jewelry Brands excl. FL/GA, 14K/18K Gold + Precious Stones - Direct Emails'), 'US Fine Jewelry Brands excl. FL/GA (Direct)');
   assert.equal(shortName('Agency Vista + GoodFirms — Existing Contacts — November 2026'), 'Agency Vista + GoodFirms');
   assert.deepEqual(buildState([step('list', 'done'), step('copy', 'now', 'client review'), step('review', 'todo')]), { kind: 'building', where: 'copy: client review' });
@@ -95,7 +95,31 @@ test('HQ data for the colored view: to-do, one card per client (red first), a pi
   assert.equal(d.v, 1);
   assert.deepEqual(d.todo[0], { client: 'Dulcy', light: 'red', focus: 'Pause and check Robotics: 6% bounce' });
   assert.equal(d.clients[0].client, 'Dulcy');
-  assert.deepEqual(d.clients[0].live[0], { tone: 'bad', tag: 'High bounce', name: 'Robotics', detail: '6% bounce', n: 1 });
+  assert.deepEqual(d.clients[0].live[0], { tone: 'bad', tag: 'High bounce', name: 'Robotics', detail: '6% bounce · 1 booked (25%) · 4 interested (20%) · 20 replies · 0 contacted · 2,000 sent', n: 1, id: 'z' });
   assert.equal(typeof d.clients[0].full.text, 'string');
   assert.ok(!/[✅❌]/u.test(JSON.stringify(d)), 'colors come from HQ, not emojis');
+});
+
+test('names say which campaign; a main record and its failed half are one line with the real reason; full stats', () => {
+  assert.deepEqual(nameParts('[Human Marketing] US Shopify DTC Brands, $5M-$30M Rev, 1,000+ Reviews, Active Meta Ads - DiscoLike (Product Page Video) - Direct Emails'),
+    { title: 'US Shopify DTC Brands · Product Page Video (Direct)', sub: '$5M-$30M Rev, 1,000+ Reviews, Active Meta Ads, DiscoLike' });
+  assert.equal(failNote('Build Campaign\nDirect: campaign 680 built with 1200 leads\nGeneric: Failed: the copy uses {HERO_PRODUCT} (empty for 196 leads); fill or remove those leads'),
+    'Generic half failed: the copy uses {HERO_PRODUCT} (empty for 196 leads)');
+  assert.equal(statsLine({ booked: 1, interested: 7, replies: 47, contacted: 1000, sent: 10000 }), '1 booked (14%) · 7 interested (15%) · 47 replies (4.7%) · 1,000 contacted · 10,000 sent');
+  const why = 'Generic half failed: the copy uses {HERO_PRODUCT} (empty for 196 leads)';
+  const bad = [step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'bad', why)];
+  const ppv = 'US Shopify DTC Brands, $5M-$30M Rev - DiscoLike (Product Page Video)';
+  const rows = [
+    row({ id: 'live', name: `${ppv} - Direct Emails` }),
+    row({ id: 'main', name: ppv, group: 'building', steps: bad }),
+    row({ id: 'gen', name: `${ppv} - Generic Emails`, group: 'building', steps: [step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'bad', 'build or launch failed')] }),
+    row({ id: 'b1', name: 'US Shopify DTC Brands - DiscoLike (AI Search Visibility Audit)', group: 'building', steps: [step('list', 'now', 'Targeting')] }),
+    row({ id: 'b2', name: 'US Shopify DTC Brands, Lookalikes - DiscoLike (Four Finished Meta Ads)', group: 'building', steps: [step('list', 'done'), step('copy', 'now', 'internal review')] }),
+  ];
+  const b = clientBlock('Human Marketing', rows, new Map());
+  const failed = b.view.next.filter((x) => x.tone === 'failed');
+  assert.equal(failed.length, 1, 'main + Generic half = one line');
+  assert.deepEqual([failed[0].name, failed[0].detail, failed[0].id], ['US Shopify DTC Brands · Product Page Video', why, 'main']);
+  assert.equal(b.focus, `Fix US Shopify DTC Brands · Product Page Video: ${why}`);
+  assert.deepEqual(b.view.next.filter((x) => x.tone === 'building').map((x) => x.name), ['US Shopify DTC Brands · AI Search Visibility Audit', 'US Shopify DTC Brands · Four Finished Meta Ads']);
 });

@@ -135,9 +135,6 @@ export default function Today({ user }: { user: User }) {
                 : <Brief brief={d.clientReport ?? null} agent="Atlas" empty="Atlas writes it every morning with Ada's brief." />}
             </Block>
           )}
-          <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label})` : 'This week vs last week'}>
-            {pending.has('week') ? <SectionLoading what="this week's numbers" lines={2} /> : <WeekBlock w={d.week ?? null} />}
-          </Block>
           {/* A member's brief is Atlas's, about replies only (Alex 2026-12-01). */}
           <Block icon="sparkles" tone="accent" title={owner ? "Ada's morning brief" : "Atlas's brief: replies"} sub={owner ? 'Each area, what the agents did, and what needs you' : 'Replies waiting, follow-ups due, the oldest waits, meetings booked'}>
             <Brief brief={d.brief} />
@@ -147,15 +144,19 @@ export default function Today({ user }: { user: User }) {
               <Suggestions items={suggestions} />
             </Block>
           )}
-          <Block icon="file" tone="plain" title="Reports" sub="What the agents wrote" right={reports.length > 0 && <span className="text-xs text-muted">latest {reports.length}</span>}>
-            <ReportList reports={reports} empty="No reports yet. They appear here as the agents write them." />
-          </Block>
           {!!d.blockErrors?.length && <p className="text-xs text-muted">Could not read: {d.blockErrors.join(', ')}. The rest is up to date.</p>}
           {d.stale && <p className="text-xs text-muted">Showing the copy from {timeAgo(d.asOf ?? '')}; the newest numbers are being read and appear by themselves.</p>}
         </div>
         <div className="min-w-0 space-y-8">
           <Block icon="users" tone="good" title="Team check" sub="What each agent did in the last 24 hours">
             <TeamCheck team={d.team} activity={d.activity ?? null} reading={pending.has('activity')} />
+          </Block>
+          {/* Alex 2026-12-10 ("these reports are long"): the week's numbers and the reports sit here, under Team check, above Content. */}
+          <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label})` : 'This week vs last week'}>
+            {pending.has('week') ? <SectionLoading what="this week's numbers" lines={2} /> : <WeekBlock w={d.week ?? null} />}
+          </Block>
+          <Block icon="file" tone="plain" title="Reports" sub="What the agents wrote" right={reports.length > 0 && <span className="text-xs text-muted">latest {reports.length}</span>}>
+            <ReportList reports={reports} empty="No reports yet. They appear here as the agents write them." />
           </Block>
           {user.role === 'owner' && <ContentCard />}
         </div>
@@ -308,21 +309,24 @@ function WeekBlock({ w }: { w: TodayWeek | null }) {
   const n = (x: number | null) => (x === null ? (loading ? '…' : '?') : x.toLocaleString('en-US'));
   return (
     <div>
-      <div className="grid grid-cols-3 gap-3">
+      {/* Side column (2026-12-10): one row per number, the number big on the right. */}
+      <Card className="divide-y divide-line p-0">
         {tiles.map((t) => {
           const up = t.now !== null && t.last !== null && t.now > t.last, down = t.now !== null && t.last !== null && t.now < t.last;
           return (
-            <div key={t.label} className="min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card">
-              <div className="text-xs font-medium text-muted max-sm:leading-snug sm:truncate">{t.label}</div>
-              <div className="tabular mt-1 text-[26px] font-bold leading-none tracking-tight text-fg">{n(t.now)}</div>
-              <div className="mt-1.5 flex items-start gap-1 text-xs text-muted max-sm:leading-snug sm:items-center sm:truncate">
-                {(up || down) && <Icon name={up ? 'trendUp' : 'trendDown'} size={13} className={cx('mt-0.5 sm:mt-0', up ? 'text-good' : 'text-bad')} />}
-                <span className="min-w-0 sm:truncate">Last week: {n(t.last)}</span>
+            <div key={t.label} className="flex items-center gap-3 px-5 py-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-fg">{t.label}</div>
+                <div className="mt-0.5 flex items-center gap-1 text-xs text-muted">
+                  {(up || down) && <Icon name={up ? 'trendUp' : 'trendDown'} size={13} className={up ? 'text-good' : 'text-bad'} />}
+                  <span>Last week: {n(t.last)}</span>
+                </div>
               </div>
+              <div className="tabular text-[24px] font-bold leading-none tracking-tight text-fg">{n(t.now)}</div>
             </div>
           );
         })}
-      </div>
+      </Card>
       <p className="mt-2 text-xs text-muted">{w.sentNote}</p>
     </div>
   );
@@ -359,7 +363,7 @@ function Suggestions({ items }: { items: Suggestion[] }) {
   );
 }
 
-interface BriefSection { title: string; text: string; items: string[]; ordered: boolean; sub?: boolean }
+interface BriefSection { title: string; text: string; items: string[]; ordered: boolean; sub?: boolean; /** "a · b · c" counts on the heading line: drawn as pills above the bullets (2026-12-10). */ pills?: string[] }
 /** Ada's brief ("**Heading:** text" lines) → sections. "Top 3" becomes a numbered list; "a · b · c" becomes bullets. */
 export function briefSections(body: string): BriefSection[] {
   const out: BriefSection[] = [];
@@ -376,9 +380,12 @@ export function briefSections(body: string): BriefSection[] {
       const ordered = /^Top \d/i.test(title) && /\d+\.\s/.test(rest);
       const items = ordered ? rest.split(/\s*(?:^|\s)\d+\.\s+/).map((s) => s.trim()).filter(Boolean)
         : rest.includes(' · ') ? rest.split(' · ').map((s) => s.trim()).filter(Boolean) : [];
-      out.push({ title, text: items.length ? '' : rest, items, ordered });
+      out.push({ title, text: items.length ? '' : rest, items: ordered ? items : [], ordered, pills: !ordered && items.length ? items : undefined });
       continue;
     }
+    // "1️⃣ text" (the reports' to-do, 2026-12-10): a numbered item; HQ draws the number in a black circle.
+    const keycap = /^(?:\d\uFE0F?\u20E3|🔟)\s*(.*)$/u.exec(line);
+    if (keycap && out.length) { const l = out[out.length - 1]; if (!l.items.length || l.ordered) { l.ordered = true; l.items.push(keycap[1]); continue; } }
     const bullet = /^[•\-*]\s+(.*)$/.exec(line);
     const last = out[out.length - 1];
     if (bullet && last) { last.items.push(bullet[1]); continue; }
@@ -399,12 +406,9 @@ const SHOWN_ELSEWHERE = /^Team check/i;
 function AtlasReport({ r, data }: { r: NonNullable<TodayData['clientReport']>; data: ClientReportData }) {
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <Avatar name="Atlas" />
-        <div className="min-w-0 flex-1">
-          <div className="font-semibold leading-snug">{r.title || "Atlas's client report"}</div>
-          <div className="text-xs text-muted">{timeAgo(r.created)}{r.dryRun ? ' · dry run' : ''}</div>
-        </div>
+      {/* The block heading already says "Atlas's client report" (Alex 2026-12-10: "this is doubled"): only when and Open full here. */}
+      <div className="-mt-1 flex items-center gap-2">
+        <div className="min-w-0 flex-1 text-xs text-muted">Written {timeAgo(r.created)}{r.dryRun ? ' · dry run' : ''}</div>
         {r.id && <button type="button" onClick={() => go(`report/${r.id}`)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">Open full<Icon name="chevronRight" size={15} /></button>}
       </div>
       <ClientReportView d={data} />
@@ -412,7 +416,7 @@ function AtlasReport({ r, data }: { r: NonNullable<TodayData['clientReport']>; d
   );
 }
 
-function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief']; empty?: string; agent?: string }) {
+export function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief']; empty?: string; agent?: string }) {
   if (!brief) {
     return (
       <Card>
@@ -422,21 +426,17 @@ function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief']; emp
   }
   const sections = briefSections(brief.body).filter((s) => !SHOWN_ELSEWHERE.test(s.title));
   const isKey = (s: BriefSection) => /^(Top \d|Overnight|Waiting on you|Do first)/i.test(s.title);
+  // The block heading already names the brief (Alex 2026-12-10: "this is doubled"): only who, when and Open full here.
   return (
     <Card className="p-0">
-      <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-        <Avatar name={brief.agent || agent} />
-        <div className="min-w-0 flex-1">
-          <div className="line-clamp-2 font-semibold leading-snug">{brief.title || `${brief.agent || 'Ada'}'s brief`}</div>
-          <div className="text-xs text-muted">{brief.agent || 'Ada'}'s brief · {timeAgo(brief.created)}{brief.dryRun ? ' · dry run' : ''}</div>
-        </div>
-        {brief.id
-          ? <button type="button" onClick={() => go(`report/${brief.id}`)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">Open full<Icon name="chevronRight" size={15} /></button>
-          : <Icon name="sparkles" size={18} className="text-muted" />}
+      <div className="flex items-center gap-2.5 border-b border-line px-5 py-2.5">
+        <Avatar name={brief.agent || agent} size="xs" />
+        <div className="min-w-0 flex-1 text-xs text-muted">Written {timeAgo(brief.created)}{brief.dryRun ? ' · dry run' : ''}</div>
+        {brief.id && <button type="button" onClick={() => go(`report/${brief.id}`)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">Open full<Icon name="chevronRight" size={15} /></button>}
       </div>
-      <div className="space-y-5 px-5 py-5">
-        {!sections.length && <Markdown text={brief.body} />}
-        {sections.map((s, i) => <BriefBlock key={i} s={s} big={isKey(s)} />)}
+      <div className="divide-y divide-line">
+        {!sections.length && <div className="px-5 py-4"><Markdown text={brief.body} /></div>}
+        {sections.map((s, i) => <div key={i} className={cx('px-5', s.sub ? 'pb-1 pt-4' : 'py-4', isKey(s) && 'bg-sunken/50')}><BriefBlock s={s} big={isKey(s)} /></div>)}
       </div>
     </Card>
   );
@@ -449,6 +449,7 @@ function BriefBlock({ s, big }: { s: BriefSection; big?: boolean }) {
         ? <div className="-mt-3 text-xs font-semibold uppercase tracking-wide text-muted">{s.title}</div>
         : <div className={cx('font-semibold', big ? 'text-[15px] text-fg' : 'text-sm text-fg')}>{s.title}</div>)}
       {s.text && <div className={cx('mt-1 whitespace-pre-line leading-relaxed text-fg-2', big ? 'text-[15px]' : 'text-sm')}><Inline text={s.text} /></div>}
+      {!!s.pills?.length && <div className="mt-2 flex flex-wrap gap-1.5">{s.pills.map((it, i) => <Pill key={i} tone={/^0\b|^nothing\b/i.test(it) ? 'plain' : 'accent'}>{cleanStat(it)}</Pill>)}</div>}
       {s.items.length > 0 && (s.ordered ? (
         <ol className="mt-2 space-y-2">
           {s.items.map((it, i) => (
@@ -459,12 +460,30 @@ function BriefBlock({ s, big }: { s: BriefSection; big?: boolean }) {
           ))}
         </ol>
       ) : (
-        <ul className="mt-1.5 space-y-1">
-          {s.items.map((it, i) => <li key={i} className={cx('flex gap-2 leading-relaxed text-fg-2', big ? 'text-[15px]' : 'text-sm')}><span aria-hidden="true" className="mt-[0.6em] h-1 w-1 shrink-0 rounded-full bg-faint" /><span className="min-w-0"><Inline text={it} /></span></li>)}
+        <ul className="mt-2 space-y-1.5">
+          {s.items.map((it, i) => <BriefItem key={i} text={it} big={big} />)}
         </ul>
       ))}
     </div>
   );
+}
+
+const BRIEF_AGENT = /^(Ada|Atlas|Scribe|Scout|Echo|Riley|Cole|Ledger|Sienna|Forge|Pixel|Lex|Harper):\s*(.*)$/;
+// A leading emoji in Ada's lines → a colored tag (2026-12-10, like the client report).
+const BRIEF_TAGS: [RegExp, 'bad' | 'warn' | 'good' | 'info' | 'plain'][] = [[/^(?:⚠️|⚠|🛑|❌)\s*/u, 'bad'], [/^👀\s*/u, 'warn'], [/^(?:✅|✓)\s*/u, 'good'], [/^(?:📈|🏁)\s*/u, 'info'], [/^(?:⏸️?|⏳)\s*/u, 'plain']];
+const cleanStat = (x: string) => x.replace(/\*+/g, '');
+/** One brief line: "Agent: text" with the agent's face, "⚠️ Over 4% bounce: X" as a red tag + X, else a plain bullet. */
+function BriefItem({ text, big }: { text: string; big?: boolean }) {
+  const size = big ? 'text-[15px]' : 'text-sm';
+  const a = BRIEF_AGENT.exec(text);
+  if (a) return <li className={cx('flex items-start gap-2.5 leading-relaxed text-fg-2', size)}><Avatar name={a[1]} size="xs" className="mt-0.5" /><span className="min-w-0"><span className="font-semibold text-fg">{a[1]}</span> <Inline text={a[2]} /></span></li>;
+  for (const [re, tone] of BRIEF_TAGS) {
+    if (!re.test(text)) continue;
+    const rest = text.replace(re, '');
+    const m = /^([^:]{2,40}):\s*(.*)$/.exec(rest);
+    return <li className={cx('flex items-start gap-2.5 leading-relaxed text-fg-2', size)}><span className="shrink-0 pt-0.5"><Pill tone={tone}>{m ? m[1] : rest}</Pill></span>{m && <span className="min-w-0 pt-0.5"><Inline text={m[2]} /></span>}</li>;
+  }
+  return <li className={cx('flex gap-2 leading-relaxed text-fg-2', size)}><span aria-hidden="true" className="mt-[0.6em] h-1 w-1 shrink-0 rounded-full bg-faint" /><span className="min-w-0"><Inline text={text} /></span></li>;
 }
 
 // ---------- Team check: what each agent did in the last 24 h ----------

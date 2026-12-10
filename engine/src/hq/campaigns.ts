@@ -224,7 +224,7 @@ export function stepsOf(c: CampaignFacts, lists: ListInfo[], next: PlanInfo | nu
       : st('review', 'todo');
   const engineFailed = failed(c.processing) || failed(c.engineStatus);
   const launchStep = on ? st('launch', 'done')
-    : engineFailed && (LAUNCH_STAGES.has(c.stage) || BUILT_STATUSES.has(c.status)) ? st('launch', 'bad', 'build or launch failed')
+    : engineFailed && (LAUNCH_STAGES.has(c.stage) || BUILT_STATUSES.has(c.status)) ? st('launch', 'bad', failNote(c.engineMessage) || 'build or launch failed')
       : LAUNCH_STAGES.has(c.stage) || BUILT_STATUSES.has(c.status) ? st('launch', 'now', c.status === 'Uploaded' ? 'built: ready to launch' : c.stage || c.status)
         : st('launch', 'todo');
   const p = Math.round(c.progress * 100);
@@ -282,6 +282,18 @@ export const perfOf = (c: Pick<CampaignFacts, 'sent' | 'interested' | 'replies' 
 
 // ---------- one row per campaign ----------
 export interface ClientRef { key: string; name: string; active: boolean }
+/**
+ * The reason a build or launch failed, short (Alex 2026-12-10: "build or launch failed" said nothing). From the
+ * engine message: "Generic: Failed: the copy uses {HERO_PRODUCT} (empty for 196 leads); fill or remove …" →
+ * "Generic half failed: the copy uses {HERO_PRODUCT} (empty for 196 leads)". '' when none. Pure.
+ */
+export function failNote(msg: string): string {
+  const m = String(msg ?? '');
+  const half = /^\s*(Direct|Generic):\s*Failed:\s*([^;\n]+)/im.exec(m);
+  if (half) return `${half[1]} half failed: ${half[2].trim().replace(/\.$/, '')}`.slice(0, 140);
+  const any = /(?:^|\n)\s*(?:Failed|Error)[:\s]+([^;\n]+)/i.exec(m);
+  return any ? `failed: ${any[1].trim()}`.slice(0, 140) : '';
+}
 export interface CampaignRow {
   id: string; name: string; client: string; clientKey: string; clientRec: string; clientActive: boolean | null;
   status: string; stage: string; group: Group; old: boolean;
