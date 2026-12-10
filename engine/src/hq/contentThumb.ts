@@ -51,13 +51,23 @@ export const LOOKS = {
     'holding or reaching for the one object',
     'a big close-up of his face filling about a third of the frame, strong emotion',
   ],
-  layout: ['Alex on the left, text on the right', 'Alex on the right, text on the left', 'Alex in the centre, text above him'],
+  // Alex 2026-12-10: "make sure the thumbnails are not exactly the same each time for raw": 3 left/right/centre
+  // layouts became 7 formats (same idea as Main's), so the frame itself changes, not only the side Alex stands on.
+  layout: [
+    'FORMAT big words: Alex on one side, the text huge on the other, the key word on a bright highlight box. No object',
+    'FORMAT one object: one real physical object that fits the topic, Alex holding or next to it, the text beside it',
+    'FORMAT before/after: the frame split in two, the wrong way on the left (grey, red X) and the right way on the right (bright, green check), Alex in the middle',
+    'FORMAT big number: one huge number that fits the title (a step count, an age, days or an amount), Alex beside it, the text small under it',
+    'FORMAT close-up: his face large, filling about 40% of the frame, strong expression, the text big beside it. Nothing else',
+    'FORMAT scene: Alex in a real place that fits the story (desk, street, car, restaurant, office), shot like a candid photo, the text across the top',
+    'FORMAT versus: two options side by side with a big "VS" between them, Alex at one edge, the text above',
+  ],
 } as const;
 export interface Look { background: string; face: string; layout: string }
-/** The n-th look (n = the video's place in its channel, see lookIndex). 4×5×3: neighbours differ on all three, no repeat for 60 videos. Pure. */
+/** The n-th look (n = the video's place in its channel, see lookIndex). 4×5×7 (coprime): neighbours differ on all three, no repeat for 140 videos. Pure. */
 export function pickLook(n: number): Look {
   const i = Math.max(0, Math.floor(n) || 0);
-  return { background: LOOKS.background[i % 4], face: LOOKS.face[i % 5], layout: LOOKS.layout[i % 3] };
+  return { background: LOOKS.background[i % 4], face: LOOKS.face[i % 5], layout: LOOKS.layout[i % 7] };
 }
 // Main channel (Alex 2026-12-09: "i dont like the thumbnails for the main channel. they should be closer to what i had
 // before"): the style of his own past Main thumbnails (MAIN-PAST-THUMBNAILS.jpg). Only pose, glow colour, prop and side
@@ -120,8 +130,9 @@ export function newPrompt(title: string, description: string, look: Look = pickL
     'Use web search only to study current high-performing YouTube thumbnail patterns for this topic. Do not copy a specific creator, composition, branding, text, or artwork.',
     'Use only the image labeled IDENTITY REFERENCE as the identity reference for Alexander Woung. Preserve his recognizable facial features, skin tone, hairstyle, and overall likeness with high fidelity. You may adjust pose, expression, outfit styling, lighting, and crop to fit the concept.',
     'Canvas must be landscape 16:9. Create a clean, premium composition readable on mobile, with one clear visual idea, strong subject-background separation and no unnecessary UI clutter.',
-    `REQUIRED LOOK (follow exactly; it overrides the style references, so this thumbnail differs from his recent ones): background: ${look.background}. Expression and pose: ${look.face}. Layout: ${look.layout}.`,
-    'Show one real, physical object picked from this video\'s topic (money → cash or a paycheck, learning → a book, a job → a laptop or an ID badge, sales → a phone, clients → a contract). No envelope unless the topic is mail or a letter. No glowing icons. Do not use the dark navy background with neon glow and floating icons.',
+    `REQUIRED LOOK (follow exactly; it overrides the style references, so this thumbnail differs from his recent ones): background: ${look.background}. Expression and pose: ${look.face}. ${look.layout}.`,
+    'Each new thumbnail must look different from the last one: follow the FORMAT, not the composition of the style references.',
+    'When the FORMAT uses an object, show one real, physical object picked from this video\'s topic (money → cash or a paycheck, learning → a book, a job → a laptop or an ID badge, sales → a phone, clients → a contract). No envelope unless the topic is mail or a letter. No glowing icons. Do not use the dark navy background with neon glow and floating icons.',
     text
       ? `Thumbnail text must be exactly: "${text}". Make it huge, bold, correctly spelled, and limited to this single phrase.`
       : 'Thumbnail text: choose 2-4 words that sum up the title as a complete phrase (never cut a phrase mid-way like "HOW TO START AN"), in capitals. Make it huge, bold and correctly spelled.',
