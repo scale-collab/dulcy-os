@@ -1,10 +1,10 @@
 // Atlas's client report, drawn in color (Alex 2026-12-10: "make it visually pleasing like … campaigns, the colors and
 // the text … I just want to be able to look at it and know what I need to do"). Reads hq_reports.data from
 // engine/src/agents/atlasDaily.ts clientReportData: the to-do first, then one card per client, red first.
-import { Card, cx, Icon, Pill, StatusDot } from '../ui';
+import { Card, cx, go, Icon, Pill, StatusDot } from '../ui';
 
 type ItemTone = 'bad' | 'warn' | 'good' | 'plain' | 'early' | 'done' | 'ready' | 'failed' | 'building';
-interface Item { tone: ItemTone; tag: string; name: string; detail: string; n: number }
+interface Item { tone: ItemTone; tag: string; name: string; detail: string; n: number; sub?: string; id?: string }
 interface ClientView { client: string; light: 'red' | 'amber' | 'green'; focus: string; sending: number; finishing: number; full: { ok: boolean | null; text: string }; live: Item[]; next: Item[] }
 export interface ClientReportData { v: number; todo: { client: string; light: ClientView['light']; focus: string }[]; clients: ClientView[]; extra: string[] }
 
@@ -17,15 +17,25 @@ const PILL: Record<ItemTone, 'bad' | 'warn' | 'good' | 'plain' | 'info' | 'accen
 };
 const BAR = { red: 'border-l-dot-bad', amber: 'border-l-dot-warn', green: 'border-l-dot-good' } as const;
 
+/** One campaign: its tag, the name (audience · offer), the targeting in small print, then the numbers or where it is. Tap = open it (2026-12-10). */
 function Row({ it }: { it: Item }) {
-  return (
-    <li className="flex items-start gap-3 py-2">
-      <span className="w-[118px] shrink-0 pt-0.5"><Pill tone={PILL[it.tone]}>{it.tag}</Pill></span>
-      <span className="min-w-0 flex-1">
+  const body = (
+    <>
+      <span className="shrink-0 pt-0.5 sm:w-[118px]"><Pill tone={PILL[it.tone]}>{it.tag}</Pill></span>
+      <span className="min-w-0 flex-1 max-sm:w-full">
         <span className="font-medium text-fg">{it.name}</span>
         {it.n > 1 && <span className="ml-1.5 text-xs font-semibold text-muted">×{it.n}</span>}
-        {it.detail && <span className="block text-sm text-muted">{it.detail}</span>}
+        {it.sub && <span className="block text-xs text-faint">{it.sub}</span>}
+        {it.detail && <span className="mt-0.5 block text-sm text-fg-2">{it.detail}</span>}
       </span>
+      {it.id && <Icon name="chevronRight" size={15} className="mt-1 shrink-0 text-faint max-sm:hidden" />}
+    </>
+  );
+  return (
+    <li>
+      {it.id
+        ? <button type="button" onClick={() => go(`campaigns/${it.id}`)} className="-mx-2 flex w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-2 text-left hover:bg-hover max-sm:flex-col max-sm:gap-1">{body}</button>
+        : <div className="flex items-start gap-3 py-2 max-sm:flex-col max-sm:gap-1">{body}</div>}
     </li>
   );
 }
