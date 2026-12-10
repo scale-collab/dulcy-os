@@ -1,7 +1,7 @@
 // Ledger's line in Ada's report (Alex 2026-12-10, round 7): cash, maxed cards, what is due in 7 days, what clients owe.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bankTotal, cardDue, ledgerLine, moneyHeadline, nextPayroll, type MoneyFacts } from '../src/agents/adaMoney.js';
+import { bankTotal, cardAccountNames, cardDue, ledgerLine, moneyHeadline, nextPayroll, type MoneyFacts } from '../src/agents/adaMoney.js';
 
 const NOW = Date.parse('2026-12-10T14:00:00Z');
 const card = (card: string, dueDate: string, balance: number, minimum: number, available: number | null) => ({ card, dueDate, statement: balance, balance, minimum, available, apr: '' });
@@ -27,8 +27,12 @@ test('Ledger line and the bottom-line money sentence', () => {
   assert.match(ledgerLine({ cash: null, cards: null, owed: null, month: null, payroll: null }, NOW), /cash, cards, invoices UNKNOWN \(not read\)/);
 });
 
-test('Xero Bank Summary total', () => {
-  const r = { Reports: [{ Rows: [{ RowType: 'Header' }, { RowType: 'Section', Rows: [{ RowType: 'Row', Cells: [{ Value: 'Mercury' }, { Value: '1.00' }, { Value: '5.00' }, { Value: '2.00' }, { Value: '4.00' }] }, { RowType: 'SummaryRow', Cells: [{ Value: 'Total' }, { Value: '1' }, { Value: '5' }, { Value: '2' }, { Value: '4,200.50' }] }] }] }] };
-  assert.equal(bankTotal(r), 4200.5);
+test('Xero Bank Summary total: real bank accounts only, cards left out (they are money owed)', () => {
+  const row = (name: string, closing: string) => ({ RowType: 'Row', Cells: [{ Value: name }, { Value: '0' }, { Value: '0' }, { Value: '0' }, { Value: closing }] });
+  const r = { Reports: [{ Rows: [{ RowType: 'Header', Cells: [{ Value: 'Bank Accounts' }, { Value: 'Opening Balance' }, { Value: 'Cash Received' }, { Value: 'Cash Spent' }, { Value: 'Closing Balance' }] },
+    { RowType: 'Section', Rows: [row('Mercury Checking', '4,200.50'), row('Profit', '800'), row('AMEX Gold (Bus)', '-20,000'), row('Business Line', '-7,000'),
+      { RowType: 'SummaryRow', Cells: [{ Value: 'Total' }, { Value: '0' }, { Value: '0' }, { Value: '0' }, { Value: '-21,999.50' }] }] }] }] };
+  assert.equal(bankTotal(r, cardAccountNames({ Accounts: [{ Name: 'Business Line', BankAccountType: 'CREDITCARD' }, { Name: 'Mercury Checking', BankAccountType: 'BANK' }] })), 5000.5);
   assert.equal(bankTotal({}), null);
+  assert.match(ledgerLine({ cash: -50, cards: null, owed: null, month: null, payroll: null }, NOW), /^-\$50 in the bank/);
 });
