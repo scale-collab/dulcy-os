@@ -118,13 +118,19 @@ export function frameSyncFields(r: Pick<JobRec, 'stage' | 'route' | 'channel'>, 
 
 // ---------- OpusClip (pure parts) ----------
 /** The OpusClip job body. Long form = the full-video edit: 16:9, no captions, filler words removed. Pure. */
-export function opusBody(pass: 'long' | 'short', videoUrl: string, jobTitle: string): Record<string, unknown> {
+/** Short clips (Alex 2026-12-10): no AI headline card (never his words); OpusClip captions off when the source already has
+ * them burned in (the Raw channel's finished video), on otherwise (Main finals and raw recordings have none). Pure. */
+export function opusBody(pass: 'long' | 'short', videoUrl: string, jobTitle: string, o: { captions?: boolean } = {}): Record<string, unknown> {
   if (pass === 'long') {
     return { videoUrl, uploadedVideoAttr: { title: jobTitle }, curationPref: { skipCurate: true },
       renderPref: { layoutAspectRatio: 'landscape', enableCaption: false, enableEmoji: false, quickstartConfig: { enableRemoveFillerWords: true } } };
   }
-  return { videoUrl, uploadedVideoAttr: { title: jobTitle }, curationPref: { model: 'ClipBasic', genre: 'Auto', enableAutoHook: true },
-    renderPref: { layoutAspectRatio: 'portrait', quickstartConfig: { enableRemoveFillerWords: true } } };
+  return { videoUrl, uploadedVideoAttr: { title: jobTitle }, curationPref: { model: 'ClipBasic', genre: 'Auto', enableAutoHook: false },
+    renderPref: { layoutAspectRatio: 'portrait', enableCaption: o.captions !== false, quickstartConfig: { enableRemoveFillerWords: true } } };
+}
+/** Does this source already carry captions? Only the Raw channel's finished video does (Alex 2026-12-10). Pure. */
+export function sourceHasCaptions(channel: string, fromRaw: boolean): boolean {
+  return !fromRaw && /\braw\b/i.test(channel);
 }
 /** Why this pass can't be submitted ('' = it can). The n8n guards. Pure. */
 export function submitRefusal(r: JobRec, pass: 'long' | 'short', fromRaw = false): string {
@@ -250,7 +256,7 @@ export const contentOpusSubmitStage: Stage = (ctx) => {
     // One paid project per video pass and source file: a retry or a second press reuses the first answer.
     const projectId = await ctx.paid({
       callKey: `${pass}:${src.id}`, provider: 'opusclip', units: 1, scope: 'record',
-      run: async () => opus.submit(opusBody(pass, await frame.shareFile(FRAME_PROJECT, src.id, `OpusClip - ${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`), jobTitle)),
+      run: async () => opus.submit(opusBody(pass, await frame.shareFile(FRAME_PROJECT, src.id, `OpusClip - ${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`), jobTitle, { captions: !sourceHasCaptions(r.channel, fromRaw) })),
       dryRunResult: () => 'DRYRUN',
     });
     const fields: Record<string, unknown> = pass === 'long'
