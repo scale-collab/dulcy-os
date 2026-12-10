@@ -1126,3 +1126,8 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Sienna makes the whole story and posts/schedules it.** Alex does not add text or post from his phone. This replaces "Alex posts it from his phone and presses Posted" (2026-12-06). How stories get posted automatically is not built yet (UNKNOWN which tool can post Instagram stories with poll/quiz stickers).
 - **Follow-up (Alex, same day):** Sienna may create the CTA offer herself, but she must also create the asset it promises, before the story goes out ("it can create the offer thats fine but it needs to create the asset to send"). Photos: any photo in "Clips We Can Use", keeping track of which were already used (least used first).
 - **Why:** Alex 2026-12-10: "definitely not Thursday, Saturday, Sunday… skip Friday"; "made up results is not optimal"; "it shouldn't make up assets like… DM checklist"; "Sienna's making the whole thing and uploading and scheduling the stories"; the preview showed two near-identical photos back to back.
+
+### 2026-12-10: The copy keeps Onboarding's 2FA yes/no question; attachments go to the server (Alex)
+- **Rule:** "Do you have app based 2FA enabled?" is copied (a yes/no, not a secret). The 2FA secret key, passwords, tokens and API keys still never are.
+- **Rule:** Airtable attachments are copied to the server's own disk, bounded, and never while the disk has under 1.5 GB free.
+- **Why:** Alex: "that question can be okay becuase its just a yes or no. and yeah you can do that".

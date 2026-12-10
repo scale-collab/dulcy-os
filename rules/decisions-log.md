@@ -701,3 +701,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 
 - 2026-12-10: Instagram story sequences: Friday off (was Sunday off); no invented numbers (transcript only); no CTA for an asset that does not exist (Sienna makes it from the video or links the video); no near-duplicate photos in one sequence; Sienna makes and posts the whole story (was: Alex posts from his phone). Why: Alex reviewed the first 9 sequences: made-up proof, made-up DM assets, same shot twice, wrong days.
 - 2026-12-10: Stories follow-up: Sienna may make the CTA offer but must create the asset it sends; photos from anywhere in "Clips We Can Use", tracked so the least used go first. Why: Alex's answers to the story questions.
+- 2026-12-10: Airtable copy live (57 tables, 93,645 rows). Onboarding's 2FA yes/no question is copied (not a secret). Attachments copied to the server (bounded, stops under 1.5 GB free disk). Why: Alex.

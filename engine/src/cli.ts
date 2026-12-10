@@ -178,6 +178,13 @@ async function main() {
         console.log(`Run: ${r.pages} reads, ${r.rows} rows copied, ${Math.round(r.ms / 1000)} s.${r.stoppedBy429 ? ' Stopped: Airtable said too many requests.' : ''}`);
         for (const t of r.tables) console.log(`  ${t.name}: ${t.rows} rows (${t.mode})`);
         for (const e of r.errors) console.log(`  ERROR ${e}`);
+      } else if (args[0] === 'files-run') {
+        // One attachment-copy run now (2026-12-10): no Airtable API reads, bounded, stops under 1.5 GB disk free.
+        const { mirrorFilesRun } = await import('./airtable/mirrorFiles.js');
+        const r = await mirrorFilesRun({ db, dir: cfg.airtableMirrorFilesDir });
+        if (r.busy) { console.log('Another file copy run is going. Try again in a minute.'); return; }
+        console.log(`Files: ${r.listed} listed, ${r.saved} saved (${Math.round(r.bytes / 1048576)} MB), ${r.removed} removed, ${r.failed} failed.${r.stoppedForDisk ? ' Stopped: disk under 1.5 GB free.' : ''}`);
+        for (const e of r.errors.slice(0, 10)) console.log(`  ERROR ${e}`);
       } else {
         const rows = await m.mirrorStatus(db);
         if (!rows.length) console.log('No tables copied yet (the first run starts about 45 s after the engine starts).');
@@ -188,6 +195,9 @@ async function main() {
           if (t.skipped.length) console.log(`    not copied (secret): ${t.skipped.join(', ')}`);
         }
         if (rows.length) console.log(`Total: ${rows.length} tables, ${total} rows. Mirror is ${cfg.airtableMirrorOn ? 'on' : 'off (AIRTABLE_MIRROR=off)'}.`);
+        const fs = await (await import('./airtable/mirrorFiles.js')).filesStatus(db);
+        console.log(`Files: ${fs.saved} of ${fs.total} on the server (${fs.savedMb} MB), ${fs.waiting} waiting for a fresh link, ${fs.failed} failed${fs.tooBig ? `, ${fs.tooBig} too big` : ''}. Copy is ${cfg.airtableMirrorOn && cfg.airtableMirrorFilesOn ? 'on' : 'off'}.`);
+        for (const e of fs.errors) console.log(`    ${e.n} x ${e.error}`);
       }
     } else if (cmd === 'sheets-share-commenter') {
       // Alex 2026-12-04: every engine sheet is "anyone with the link can comment". New sheets get it on

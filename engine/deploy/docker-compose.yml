@@ -22,6 +22,8 @@ services:
       - ../../skills:/app/knowledge/skills:ro
       # HQ Chat files (Alex 2026-11-29): what Alex attaches and what agents send back. Persistent, never public.
       - chat-files:/app/data/chat-files
+      # Airtable attachments copied to the server (migration step 1, 2026-12-10). Persistent, never public.
+      - airtable-files:/app/data/airtable-files
     environment:
       DATABASE_URL: postgres://engine:${POSTGRES_PASSWORD}@db:5432/engine
       GOOGLE_IMPERSONATE_USER: ${GOOGLE_IMPERSONATE_USER:-scale@dulcy.io}
@@ -84,6 +86,7 @@ services:
 volumes:
   engine-db:
   chat-files:
+  airtable-files:
 networks:
   coolify:
     external: true

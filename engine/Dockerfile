@@ -28,7 +28,8 @@ COPY --from=build /app/dist ./dist
 COPY engine/src/db/schema.sql ./src/db/schema.sql
 COPY --from=web /web/dist ./hq-web
 # HQ Chat files (2026-11-29): the chat-files volume mounts here; made in the image so the volume belongs to node.
-RUN mkdir -p /app/data/chat-files && chown -R node:node /app/data
+# Airtable attachments copied to the server (2026-12-10): the airtable-files volume mounts here, same reason.
+RUN mkdir -p /app/data/chat-files /app/data/airtable-files && chown -R node:node /app/data
 USER node
 EXPOSE 8080
 CMD ["node", "dist/src/main.js"]

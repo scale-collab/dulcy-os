@@ -2120,3 +2120,25 @@ CREATE TABLE IF NOT EXISTS at_mirror_tables (
   error          TEXT NOT NULL DEFAULT '',
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Airtable attachments copied to the server (migration step 1, Alex 2026-12-10): one row per attachment in the copy's
+-- attachment fields; the file sits at AIRTABLE_MIRROR_FILES_DIR/<att_id> once saved (airtable/mirrorFiles.ts).
+CREATE TABLE IF NOT EXISTS at_mirror_files (
+  att_id     TEXT PRIMARY KEY,
+  table_id   TEXT NOT NULL,
+  rec_id     TEXT NOT NULL,
+  field_id   TEXT NOT NULL,
+  filename   TEXT NOT NULL DEFAULT '',
+  type       TEXT NOT NULL DEFAULT '',
+  size       BIGINT,
+  url        TEXT,
+  url_at     TIMESTAMPTZ,
+  path       TEXT,
+  bytes      BIGINT,
+  saved_at   TIMESTAMPTZ,
+  failed_at  TIMESTAMPTZ,
+  error      TEXT NOT NULL DEFAULT '',
+  tries      INT NOT NULL DEFAULT 0,
+  seen_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS at_mirror_files_rec ON at_mirror_files (table_id, rec_id);

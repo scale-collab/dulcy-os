@@ -562,6 +562,10 @@ export interface Config {
   airtableMirrorGapMs: number;
   /** At most this many Airtable reads per copy run (one run a minute). */
   airtableMirrorPagesPerRun: number;
+  /** Airtable attachments copied to the server (on with the mirror unless AIRTABLE_MIRROR_FILES=off). */
+  airtableMirrorFilesOn: boolean;
+  /** Where the copied attachments go (a Docker volume). */
+  airtableMirrorFilesDir: string;
   hqChatMaxTokens: number;
   /**
    * HQ Chat files (Alex 2026-11-29: attach documents, photos and PDFs both ways). Files stay on the
@@ -997,6 +1001,8 @@ export function loadConfig(env = process.env): Config {
     checkModel: (env.CHECK_MODEL ?? '').trim() || (env.WATCH_MODEL ?? '').trim() || 'claude-haiku-5-5',
     airtableMirrorGapMs: Math.max(250, num('AIRTABLE_MIRROR_GAP_MS', 1000, env)),
     airtableMirrorPagesPerRun: Math.max(1, Math.min(200, num('AIRTABLE_MIRROR_PAGES_PER_RUN', 40, env))),
+    airtableMirrorFilesOn: (env.AIRTABLE_MIRROR_FILES || 'on').toLowerCase() !== 'off',
+    airtableMirrorFilesDir: env.AIRTABLE_MIRROR_FILES_DIR || '/app/data/airtable-files',
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),
     hqChatFilesDir: env.HQ_CHAT_FILES_DIR || '/app/data/chat-files',
     hqChatFileMaxBytes: Math.round(Math.max(0.1, Math.min(100, num('HQ_CHAT_FILE_MAX_MB', 20, env))) * 1024 * 1024),
