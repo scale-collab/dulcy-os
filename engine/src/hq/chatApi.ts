@@ -4,6 +4,7 @@
 import type { Db } from '../db/pool.js';
 import type { Config } from '../config.js';
 import { SERVICES, SERVICE_NAMES, callService } from './connected.js';
+import { xeroPeriod, periodStamp, type Period } from './periodLabel.js';
 
 const MAX_CHARS = 40_000;
 
@@ -14,11 +15,14 @@ export async function apiRead(db: Db, cfg: Config, who: { owner: boolean; asked:
   if (s.money && !who.owner) throw new Error(`${s.label} is money: only Alex's chats read it`);
   if (s.personal && (!who.owner || who.asked)) throw new Error(`${s.label} is Alex's own account: read in his own chats only`);
   const params = input.params && typeof input.params === 'object' ? input.params as Record<string, unknown> : {};
-  const data = await callService(db, cfg, name, 'GET', String(input.path ?? ''), { params, fetchImpl });
+  const raw = await callService(db, cfg, name, 'GET', String(input.path ?? ''), { params, fetchImpl });
+  // A Xero report carries the exact dates it covers, so the answer is labelled from what was read (periodLabel.ts).
+  const period: Period | null = name === 'xero' ? xeroPeriod(String(input.path ?? ''), params, raw) : null;
+  const data = period ? { period: periodStamp(period), report: raw } : raw;
   let text = JSON.stringify(data);
   const cut = text.length > MAX_CHARS;
   if (cut) text = text.slice(0, MAX_CHARS);
-  return { source: s.label, note: cut ? `answer shortened to ${MAX_CHARS} characters: narrow it (fewer fields, a limit, a date range)` : 'read', data: cut ? text : data };
+  return { source: s.label, note: cut ? `answer shortened to ${MAX_CHARS} characters: narrow it (fewer fields, a limit, a date range)` : 'read', data: cut ? text : data, ...(period ? { period } : {}) };
 }
 
 export function apiReadTool() {
