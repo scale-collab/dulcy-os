@@ -242,6 +242,52 @@ export async function createChangeCard(at: Pick<LookupAirtable, 'list'> & { crea
 }
 
 /** The chat tool: every agent, every chat (not on a phone call). */
+// ---------- "do it now": Alex's own exact ask, no card (Alex 2026-12-10) ----------
+// "if its a lead list or campaign or a decision that needs me to review the agents work then it should be a card but
+// if its something straight forward like can you do this specific task then no need for a card."
+export const QUICK_MAX_STEPS = 5;
+/** Fields that start engine work, move a stage or approve something: these always go on a card. */
+const QUICK_FIELD_BLOCK = /engine action|automation action|enrichment action|qa action|\baction\b|status|stage|approv|runs on engine|launch|send|pause|resume|budget|price|amount|invoice/i;
+/** The only EmailBison writes that run without a card: block-list adds (EmailBison API: blacklisted emails/domains, lead blacklist). */
+const QUICK_BISON_OK = /^\/api\/(blacklisted-(emails|domains)(\/bulk)?|leads\/\d+\/blacklist)\/?$/;
+/** Most rows a bulk block-list add may carry without a card. */
+export const QUICK_MAX_ROWS = 50;
+const bulkRows = (body: unknown): number => {
+  const b = body as Record<string, unknown> | undefined;
+  const arr = Array.isArray(body) ? body : Object.values(b ?? {}).find(Array.isArray);
+  return Array.isArray(arr) ? arr.length : 0;
+};
+
+/**
+ * Why these steps still need a card even though Alex asked for them himself; null = they run now with no card. Pure.
+ * Only small, plain, undoable changes pass: Airtable create / update (no copy, no stage, status or action field),
+ * an EmailBison block-list add, a Close write. Never: deletes, engine jobs, Google Chat posts, sends, launches,
+ * pauses, money, copy, or more than QUICK_MAX_STEPS steps.
+ */
+export function quickRunProblem(steps: ReadyStep[]): string | null {
+  if (!steps.length) return 'nothing to run';
+  if (steps.length > QUICK_MAX_STEPS) return `more than ${QUICK_MAX_STEPS} changes: a batch goes on a card`;
+  for (const [i, s] of steps.entries()) {
+    const at = `step ${i + 1}`;
+    if (s.system === 'airtable') {
+      if (s.op === 'delete') return `${at} deletes a record: deletes go on a card`;
+      if (isCopyStep(s)) return `${at} changes campaign copy: copy goes on a card for review`;
+      const bad = Object.values(s.names ?? {}).find((n) => QUICK_FIELD_BLOCK.test(n));
+      if (bad) return `${at} writes "${bad}", which starts work or moves a stage: that goes on a card`;
+    } else if (s.system === 'emailbison') {
+      if (s.method === 'DELETE') return `${at} deletes in EmailBison: deletes go on a card`;
+      if (s.method !== 'POST' || !QUICK_BISON_OK.test(s.path)) return `${at} (${s.method} ${s.path}) is not a plain block-list add: it goes on a card`;
+      if (bulkRows(s.body) > QUICK_MAX_ROWS) return `${at} blocks more than ${QUICK_MAX_ROWS} at once: a batch goes on a card`;
+    } else if (s.system === 'api') {
+      if (s.service !== 'close') return `${at} writes in ${s.service}: only Close notes and fields run without a card`;
+      if (s.method === 'DELETE') return `${at} deletes in Close: deletes go on a card`;
+      if (/send|email|sms|call|sequence|subscription|workflow/i.test(s.path)) return `${at} sends or starts something in Close: that goes on a card`;
+    } else if (s.system === 'engine') return `${at} starts an engine job: jobs go on a card`;
+    else return `${at} posts as Alex in Google Chat: messages go on a card`;
+  }
+  return null;
+}
+
 export const PROPOSE_CHANGE_TOOL = {
   name: 'propose_change',
   description: "Make ONE Decision card that, on Alex's ✅, runs exact changes in Dulcy's systems: create / update / delete Airtable records (any known table, fields by name), any EmailBison write in one client workspace (e.g. PATCH /api/campaigns/{id}/resume or /pause, POST leads, update a sequence step), start an engine job (e.g. leadlist.verify with its input), any write in another connected system (api step: Close, DiscoLike, LeadMagic, MillionVerifier, OpusClip, Frame.io, Typefully), or post in Google Chat as Alex (The Marketing Cartel's \"Dulcy Outbound\"). Nothing runs until Alex approves. Use it whenever the work needs a change: never say you cannot, never ask Alex to do it by hand. Field and path names must be real: look them up first (airtable_lookup list_fields, emailbison_get).",
@@ -252,6 +298,7 @@ export const PROPOSE_CHANGE_TOOL = {
       why: { type: 'string', description: 'Why, with the numbers you found (one short paragraph)' },
       checked: { type: 'string', description: 'What you checked (optional)' },
       client: { type: 'string', description: 'Client name (optional)' },
+      do_now: { type: 'boolean', description: 'true ONLY when the owner\'s own message in this chat asked for exactly this specific, simple change (e.g. "add x.com to MJJ\'s do-not-contact list", "set this lead\'s phone to …"). It then runs right away with no card (a record is kept in Decisions). Never for lead lists, campaigns, copy, offers, plans, anything you suggested yourself, sends, launches, pauses, deletes, money or batches: those stay a card. If the change is not simple enough, HQ makes the card anyway and says why.' },
       follows: { type: 'string', description: 'The rec… of a card Alex ALREADY approved that had nothing to run (e.g. "verify and resume?" approved with no action): this card then runs on that approval, no second tap (deletes and money still wait)' },
       steps: {
         type: 'array', description: 'In order; the engine stops at the first failure. Up to 20.',
