@@ -48,10 +48,25 @@ export function nameParts(name: string): { title: string; sub: string } {
   // The offer whole (no "Provisi…"), up to its first comma: "Lead Magnet - Free Sample Edit, Provisional …" → "Lead Magnet - Free Sample Edit".
   const offer = offerM ? offerM[1].split(/,\s+/)[0].trim() : '';
   const rest = offerM ? raw.slice(0, offerM.index).trim() : raw;
-  const segs = rest.split(/\s+[-–—]\s+|,\s+/).map((x) => x.trim()).filter(Boolean);
+  const segs = splitTop(rest);
   const core = segs[0] || rest || raw;
   const cut = (x: string, n: number) => (x.length > n ? `${x.slice(0, n - 1)}…` : x);
   return { title: `${cut(core, 70)}${offer ? ` · ${offer}` : ''}${half}`, sub: segs.slice(1).join(', ') };
+}
+/** Split at " - " / " — " / ", " outside brackets: "Private-Pay Medical (Plastic Surgeons, Med Spas) - USA" → 2 parts. Pure. */
+function splitTop(x: string): string[] {
+  const out: string[] = []; let depth = 0; let cur = '';
+  for (let i = 0; i < x.length; i++) {
+    const c = x[i];
+    if (c === '(') depth++; else if (c === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0) {
+      const sep = /^(\s+[-–—]\s+|,\s+)/.exec(x.slice(i));
+      if (sep) { out.push(cur); cur = ''; i += sep[0].length - 1; continue; }
+    }
+    cur += c;
+  }
+  out.push(cur);
+  return out.map((s) => s.trim()).filter(Boolean);
 }
 /** The base campaign of a "- Direct Emails" / "- Generic Emails" part. Pure. */
 const baseName = (name: string) => String(name ?? '').replace(/\s+[-–—]\s+(?:direct|generic) emails?\s*$/i, '').trim();
@@ -99,9 +114,46 @@ function once(items: { name: string; note: string }[]): string[] {
 }
 
 /** One client's block: a status line, the one thing to do, then short sections with one campaign per line. Pure. */
-export function clientBlock(client: string, rows: CampaignRow[], how: Map<string, HowCampaign>): ClientBlock {
+/**
+ * One row per live campaign (Alex 2026-12-10: "for MJJ why are there 9 campaigns, we aren't running 9"): the
+ * "- Direct Emails" and "- Generic Emails" halves of a campaign become one row with their numbers added up, the worst
+ * half's bounce, "sending" while either half still sends, and the earliest "launch next by" date. A half alone stays
+ * as it is. Its "how" is worked out again on the totals (rate given) or else the worst half's. Pure.
+ */
+export function mergeHalves(halves: CampaignRow[], all: CampaignRow[], how: Map<string, HowCampaign>, rate?: number): { live: (CampaignRow & { bounceHalf?: string })[]; how: Map<string, HowCampaign> } {
+  const groups = new Map<string, CampaignRow[]>();
+  for (const r of halves) { const k = baseName(r.name); groups.set(k, [...(groups.get(k) ?? []), r]); }
+  const out: (CampaignRow & { bounceHalf?: string })[] = [];
+  const h2 = new Map(how);
+  const WORST = ['look', 'pace', 'time', 'well'];
+  for (const [k, g] of groups) {
+    if (g.length === 1) { out.push(g[0]); continue; }
+    const main = all.find((x) => x.name === k && x.client === g[0].client);
+    const sum = (f: 'sent' | 'contacted' | 'replies' | 'interested' | 'booked') => g.reduce((a, x) => a + (Number(x[f]) || 0), 0);
+    const worst = [...g].sort((a, b) => b.bounce - a.bounce)[0];
+    const still = g.filter((x) => x.progress < FINISHING);
+    const dates = g.map((x) => x.launchBy.date).filter((d): d is string => !!d).sort();
+    const m: CampaignRow & { bounceHalf?: string } = {
+      ...g[0], id: main?.id ?? g[0].id, name: k,
+      sent: sum('sent'), contacted: sum('contacted'), replies: sum('replies'), interested: sum('interested'), booked: sum('booked'),
+      bookedKnown: g.some((x) => x.bookedKnown === false) ? false : g[0].bookedKnown,
+      bounce: worst.bounce, bounceHalf: /generic/i.test(worst.name) ? 'Generic' : /direct/i.test(worst.name) ? 'Direct' : undefined,
+      progress: still.length ? Math.max(...still.map((x) => x.progress)) : Math.min(...g.map((x) => x.progress)),
+      launchBy: { ...g[0].launchBy, date: dates[0] ?? null, now: g.some((x) => x.launchBy.now) },
+      planned: g.some((x) => x.planned),
+    };
+    const hs = g.map((x) => how.get(x.id)).filter((x): x is HowCampaign => !!x);
+    const mh = rate !== undefined ? campaignHow(m, rate) : hs.sort((a, b) => WORST.indexOf(a.how) - WORST.indexOf(b.how))[0];
+    if (mh) h2.set(m.id, mh);
+    out.push(m);
+  }
+  return { live: out, how: h2 };
+}
+
+export function clientBlock(client: string, rows: CampaignRow[], how0: Map<string, HowCampaign>, agency?: number): ClientBlock {
   const skip = containerIds(rows);
-  const live = rows.filter((r) => r.group === 'live' && !skip.has(r.id) && !r.test);
+  const halves = rows.filter((r) => r.group === 'live' && !skip.has(r.id) && !r.test);
+  const { live, how } = mergeHalves(halves, rows, how0, agency);
   const finishing = live.filter((r) => r.progress >= FINISHING);
   const sending = live.filter((r) => r.progress < FINISHING);
   // One line per campaign (Alex 2026-12-10, "is it duplicate?"): a main record and its "- Direct" / "- Generic" parts
@@ -110,7 +162,7 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   const byBase = new Map<string, { r: CampaignRow; s: ReturnType<typeof buildState> }>();
   // A main record whose "- Direct" / "- Generic" parts are live is that live campaign, not a next one (Alex 2026-12-10:
   // MJJ's live "US Jewelry Brands" showed again under Next up). Kept only when its build or launch failed (a half not sent).
-  const liveBases = new Set(live.filter((r) => baseName(r.name) !== r.name).map((r) => baseName(r.name)));
+  const liveBases = new Set(halves.filter((r) => baseName(r.name) !== r.name).map((r) => baseName(r.name)));
   const nextUp = (x: CampaignRow) => x.group === 'building' && !x.old && !x.test
     && (!liveBases.has(baseName(x.name)) || x.steps.find((st) => st.key === 'launch')?.state === 'bad');
   for (const r of rows.filter(nextUp)) {
@@ -144,7 +196,7 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   // Over 4% bounce is red whether it is still sending or finishing (RULES: over 4% = pause and investigate).
   const bounce = live.filter((r) => r.bounce > 4).sort((a, b) => b.bounce - a.bounce);
   const finishingOk = finishing.filter((r) => r.bounce <= 4);
-  const fin = (r: CampaignRow) => (r.progress >= FINISHING ? ' (finishing)' : '');
+  const fin = (r: CampaignRow & { bounceHalf?: string }) => { const t = [r.bounceHalf ? `${r.bounceHalf} half` : '', r.progress >= FINISHING ? 'finishing' : ''].filter(Boolean).join(', '); return t ? ` (${t})` : ''; };
   const look = sending.filter((r) => h(r)?.how === 'look' && r.bounce <= 4);
   const well = sending.filter((r) => h(r)?.how === 'well' && r.bounce <= 4);
   const pace = sending.filter((r) => h(r)?.how === 'pace' && r.bounce <= 4);
@@ -244,7 +296,7 @@ export function writeClientReport(blocks: ClientBlock[], now: Date, extra: strin
 export function clientBlocks(rows: CampaignRow[], activeClients: string[]): { blocks: ClientBlock[]; extra: string[] } {
   const rate = agencyRate(rows);
   const how = new Map(rows.filter((r) => r.group === 'live').map((r) => [r.id, campaignHow(r, rate)]));
-  const blocks = activeClients.map((c) => clientBlock(shortClient(c), rows.filter((r) => r.client === c && r.clientActive !== false), how));
+  const blocks = activeClients.map((c) => clientBlock(shortClient(c), rows.filter((r) => r.client === c && r.clientActive !== false), how, rate));
   const lost = rows.filter((r) => r.group === 'live' && (r.clientActive === false || (!!r.client && !activeClients.includes(r.client))) && !containerIds(rows).has(r.id));
   const extra = lost.map((r) => `${nm(r)} is still Active for ${shortClient(r.client) || 'an inactive client'}: pause it or mark it Completed`);
   return { blocks, extra };

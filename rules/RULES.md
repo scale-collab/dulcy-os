@@ -1024,6 +1024,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 
 ### 2026-12-10: Report names say which campaign; no doubles; full live numbers (Alex)
 - **Rule:** A campaign in a report shows audience · offer (· half), with its targeting in small print, so two campaigns never read the same. A main record and its Direct/Generic parts are one line; a failure shows its real reason. Live campaigns show booked (% of interested) · interested (% of replies) · replies (% of contacted) · contacted · sent. On-screen numbered lists use black number circles; Slack keeps 1️⃣ 2️⃣. No title shown twice.
+- **Halves (2026-12-10):** a campaign's Direct and Generic halves count and show as ONE campaign in reports (numbers added up, the worst half named when it matters). Alex: "we aren't running 9".
 - **Why:** Alex 2026-12-10: "they all just say US Shopify DTC Brands", "is it duplicate?", "it should say 1 booked (15%) · 7 interested (15%) · 47 replies (3%) · 1000 contacted · 10000 emails sent", "the black numbers you had looked better", "this is doubled".
 ### 2026-12-10: Clips use OpusClip's Karaoke preset, no stock music (Alex)
 - **Rule:** The engine asks OpusClip for short clips with the built-in Karaoke preset template (`preset-fancy-Karaoke`), not the account's "Preset template 1". No default/stock music on clips; light music similar to Alex's own tracks is allowed later if it is better.
