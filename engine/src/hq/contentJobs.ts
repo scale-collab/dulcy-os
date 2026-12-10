@@ -233,6 +233,7 @@ export const contentFrameSyncStage: Stage = (ctx) => onVideo(ctx, 'Sync Frame.io
   if (!fin) { fin = await frame.createFolder(video.id, 'Final'); created = true; }
   let [rawFiles, finalFiles] = await Promise.all([frame.children(raw.id).then((x) => withStacks(frame, x)), frame.children(fin.id).then((x) => withStacks(frame, x))]);
   // The clean-for-clips copy is never the finished video.
+  const cleanNow = pickClean(finalFiles, r.finalId);
   finalFiles = finalFiles.filter((x) => !isCleanCopy(x.name));
   const fields = frameSyncFields(r, { folderName, rawUrl: folderUrl(raw.id, raw.viewUrl), finalUrl: folderUrl(fin.id, fin.viewUrl), created, raw: pickVideo(rawFiles), final: pickVideo(finalFiles) });
   // Alex 2026-12-09: "the default's going to be Opus Clip": an empty Editing Route is written as OpusClip (DaVinci stays a hand pick).
@@ -249,6 +250,8 @@ export const contentFrameSyncStage: Stage = (ctx) => onVideo(ctx, 'Sync Frame.io
     // A finished video found: the thumbnail and YouTube details start once, as after Sienna's edit.
     if (pickVideo(finalFiles)) auto = await ap.autoAfterEdit({ at, db: ctx.db }, r.id).catch(() => '');
   }
+  // A Raw video whose clips waited for the clean copy: it is here now, so the clips start (Alex 2026-12-10).
+  if (cleanNow && !r.shortProjectId && /clean for clips/i.test(r.error)) auto = (await startContentJob(ctx.db, 'content.opus_submit', r.id, { pass: 'short' }, 'clean copy found')) === 'queued' ? 'Clean copy found: short clips started.' : auto;
   return { message: String(fields[XF.message]), created, raw: !!rec, final: !!pickVideo(finalFiles), ...(auto ? { autopilot: auto } : {}) };
 });
 
@@ -268,7 +271,10 @@ export const contentOpusSubmitStage: Stage = (ctx) => {
     // Clips come from the clean copy when there is one (OpusClip then adds its own 9:16 captions); the Raw channel's
     // finished video has captions burned in, so it is never clipped without one (Alex 2026-12-10: "I will look crappy").
     const clean = pass === 'short' && !fromRaw ? pickClean(files, r.finalId) : null;
-    if (pass === 'short' && !fromRaw && !clean && sourceHasCaptions(r.channel, false)) throw new PermanentError('This Raw video has captions burned in, and the 9:16 clips would cut them off. Export the same cut without captions, upload it to the Frame.io Final folder as its own file named "<title> - clean for clips", then press "Create short clips" again.');
+    if (pass === 'short' && !fromRaw && !clean && sourceHasCaptions(r.channel, false)) {
+      await import('./contentEditor.js').then((m) => m.askCleanCopy(ctx.db, ctx.cfg, { id: r.id, title: r.ytTitle || r.title })).catch(() => null);
+      throw new PermanentError('This Raw video has captions burned in, and the 9:16 clips would cut them off. Export the same cut without captions, upload it to the Frame.io Final folder as its own file named "<title> - clean for clips", Sienna has been asked to do it; her sync starts the clips again.');
+    }
     const send = clean ?? src;
     if (!src) throw new PermanentError(useRaw ? 'No video file is in the Frame.io Raw folder. Upload the recording and wait for Frame.io to finish processing.' : 'The registered finished video is not in the Final folder. Sync Frame.io, then try again.');
     if (notReady(src) || notReady(clean)) throw new RetryableError('The video is still processing in Frame.io.');
