@@ -21,55 +21,58 @@ import { buildAll, cachedSource } from './clients.js';
 // ---------- campaigns: how each live campaign is doing ----------
 export type How = 'well' | 'pace' | 'time' | 'look';
 export const HOW_ORDER: How[] = ['look', 'well', 'pace', 'time'];
-export const HOW_LABEL: Record<How, string> = { well: 'Performing well', pace: 'On pace', time: 'Needs more time', look: 'Needs a look' };
-export const HOW_SUB: Record<How, string> = {
-  well: 'More interested replies than the agency average, meetings keeping up',
-  pace: 'Close to the agency average',
-  time: `Under ${CAMPAIGN_LIMITS.minSentToJudge} emails sent: too early to judge`,
-  look: 'Few interested replies for what was sent, a failed step, or bounce over 4%',
-};
+export const HOW_LABEL: Record<How, string> = { well: 'Performing well', pace: 'Watch', time: 'Needs more time', look: 'Needs a look' };
 /**
- * The limits. Judge only from 500 sent (CAMPAIGN_LIMITS.minSentToJudge). Interested ÷ sent vs the
- * agency average (compared, never shown: the line shows emails per interested, per meeting and interested
- * % of replies, Alex 2026-11-30): 1.25× or more = well, under 0.6× = a look (the "low interest" rule). Meetings keep
- * up = booked is at least 20% of interested (the Campaigns "Pace?" formula in Airtable).
+ * Round 7 (Alex 2026-12-10): judged against the cold email benchmark, not an agency average. Benchmark = 2% reply
+ * (replies ÷ contacted) and 15% interested (interested ÷ replies), i.e. 0.3% of contacted interested; a high reply
+ * rate makes up for a lower interested rate (9% reply × 10% interested = 0.9%, good). Under 1,000 sent = too early.
  */
-export const HOW_LIMITS = { minSent: CAMPAIGN_LIMITS.minSentToJudge, well: 1.25, low: CAMPAIGN_LIMITS.lowShare, booked: 0.2, emptySent: 1000 } as const;
+export const HOW_LIMITS = { minSent: 1000, reply: 2, replyLow: 1, interested: 15, perContacted: 0.3 } as const;
+export const HOW_SUB: Record<How, string> = {
+  well: '2%+ reply and 15%+ interested, or a high reply rate making up for it',
+  pace: 'Reply 1-2% or bounce 2.5-4%: concerning, not a problem yet',
+  time: `Under ${HOW_LIMITS.minSent.toLocaleString('en-US')} emails sent: too early to judge`,
+  look: 'Reply under 1%, too few interested for the replies, bounce over 4%, or a failed step',
+};
 
-export type HowRow = Pick<CampaignRow, 'id' | 'name' | 'client' | 'sent' | 'interested' | 'booked' | 'progress' | 'bounce' | 'needs'> & Partial<Pick<CampaignRow, 'replies' | 'bookedKnown'>>;
+export type HowRow = Pick<CampaignRow, 'id' | 'name' | 'client' | 'sent' | 'interested' | 'booked' | 'progress' | 'bounce' | 'needs'> & Partial<Pick<CampaignRow, 'replies' | 'bookedKnown' | 'contacted'>>;
 export interface HowCampaign { id: string; name: string; client: string; how: How; why: string; signals: string[]; sent: number; interested: number; booked: number; progress: number }
 const num = (x: number) => x.toLocaleString('en-US');
 const pct = (x: number) => `${Number.isInteger(x) ? x : x.toFixed(1)}%`;
 
-/** Interested ÷ sent across campaigns with enough sent (the agency average; compared, never shown). Pure. */
+/** Interested ÷ sent across campaigns with 500+ sent (kept for Atlas's per-client notes). Pure. */
 export function agencyRate(rows: Pick<CampaignRow, 'sent' | 'interested'>[]): number | undefined {
-  const judged = rows.filter((r) => r.sent >= HOW_LIMITS.minSent);
+  const judged = rows.filter((r) => r.sent >= CAMPAIGN_LIMITS.minSentToJudge);
   const sent = judged.reduce((a, r) => a + r.sent, 0);
   return sent > 0 ? judged.reduce((a, r) => a + r.interested, 0) / sent : undefined;
 }
 
-/** Which group one live campaign is in, with one plain line why. Pure. */
-export function campaignHow(r: HowRow, rate: number | undefined, agencyPerMeeting?: number): HowCampaign {
+/** Reply % (of contacted), interested % (of replies) and interested % of contacted. Pure. */
+export function rates(r: Pick<HowRow, 'sent' | 'interested'> & { replies?: number; contacted?: number }): { reply: number; interested: number; perContacted: number } {
+  const base = r.contacted && r.contacted > 0 ? r.contacted : r.sent;
+  const replies = r.replies ?? 0;
+  return { reply: base ? (replies / base) * 100 : 0, interested: replies ? (r.interested / replies) * 100 : 0, perContacted: base ? (r.interested / base) * 100 : 0 };
+}
+
+/** Which group one live campaign is in, with one plain line why (Alex's benchmark, HOW_LIMITS). Pure. */
+export function campaignHow(r: HowRow, _rate?: number, _agencyPerMeeting?: number): HowCampaign {
   const L = HOW_LIMITS;
   const base = { id: r.id, name: r.name, client: r.client, sent: r.sent, interested: r.interested, booked: r.booked, progress: r.progress };
   const signals: string[] = [];
   if (r.bounce > CAMPAIGN_LIMITS.watch && r.bounce <= CAMPAIGN_LIMITS.pause) signals.push(`Bounce ${pct(r.bounce)} (watch)`);
   if (r.needs.some((n) => n.kind === 'next')) signals.push(`${Math.round(r.progress * 100)}% sent: plan the next one`);
-  const meetings = r.interested ? `${r.booked} meeting${r.booked === 1 ? '' : 's'} from ${r.interested} interested` : '';
-  const agency: AgencyPerf = { perInterested: rate ? Math.max(1, Math.round(1 / rate)) : undefined, perMeeting: agencyPerMeeting };
-  const vsAgency = perfText(pool([{ sent: r.sent, interested: r.interested, replies: r.replies ?? null, meetings: r.bookedKnown === false ? null : r.booked }]), agency, ' · ');
+  const x = rates(r);
+  const line = `${pct(Math.round(x.reply * 10) / 10)} reply · ${pct(Math.round(x.interested * 10) / 10)} interested · ${num(r.contacted || r.sent)} contacted`;
   const out = (how: How, why: string): HowCampaign => ({ ...base, how, why, signals });
-  if (r.bounce > CAMPAIGN_LIMITS.pause) return out('look', `Bounce ${pct(r.bounce)}: over 4%, pause and check`);
+  if (r.bounce > CAMPAIGN_LIMITS.pause) return out('look', `Bounce ${pct(r.bounce)}: over 4%`);
   const failed = r.needs.find((n) => n.kind === 'failed' || n.kind === 'stuck');
   if (failed) return out('look', failed.text);
   if (r.sent < L.minSent) return out('time', `${num(r.sent)} sent so far (${Math.round(r.progress * 100)}% of the list)`);
-  if (!r.interested && r.sent >= L.emptySent) return out('look', `${num(r.sent)} sent, no interested reply yet`);
-  const share = rate ? r.interested / r.sent / rate : 1;
-  if (share < L.low) return out('look', vsAgency);
-  const keepsUp = r.interested > 0 && r.booked >= L.booked * r.interested;
-  if (share >= L.well && (keepsUp || r.interested < 5)) return out('well', [vsAgency, meetings].filter(Boolean).join(' · '));
-  if (share >= L.well && !keepsUp) signals.push(`Meetings behind: ${meetings}`);
-  return out('pace', [vsAgency, keepsUp ? meetings : ''].filter(Boolean).join(' · '));
+  if (r.replies === undefined) return out('pace', `${num(r.sent)} sent · replies UNKNOWN`);
+  if (x.reply < L.replyLow) return out('look', `Reply under 1%: ${line}`);
+  if (x.interested < L.interested && x.perContacted < L.perContacted) return out('look', `Too few interested for the replies: ${line}`);
+  if (x.reply >= L.reply && x.perContacted >= L.perContacted && r.bounce <= CAMPAIGN_LIMITS.watch) return out('well', line);
+  return out('pace', x.reply < L.reply ? `Reply under 2%: ${line}` : r.bounce > CAMPAIGN_LIMITS.watch ? `Bounce ${pct(r.bounce)}: ${line}` : line);
 }
 
 export interface CampaignGroups {

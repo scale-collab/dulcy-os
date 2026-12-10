@@ -69,7 +69,7 @@ test('round 6: capacity first, only Alex\'s actions in Do first, what is being w
     row({ id: 'g', name: 'Old idea', group: 'building', lastChange: '2026-11-14T00:00:00Z', steps: done }),
   ];
   const b = clientBlock('Acme', rows, new Map([how('a', 'look'), how('b', 'well')]), undefined, { total: 1500, used: 1500, free: 0, ready: 0 }, NOW);
-  assert.deepEqual(b.view.capacity, { ok: true, text: 'Sending 1,500 of 1,500 a day (100%)', why: '', due: '12/20' });
+  assert.deepEqual(b.view.capacity, { ok: true, text: 'Sending 1,500 of 1,500 a day (100%)', why: '', due: '' });
   assert.equal(b.focus, "Check Dentists: 5.1% bounce and Skip Bounce Pause is on, so it won't pause itself");
   assert.equal(b.light, '🔴');
   assert.deepEqual(b.view.live.map((x) => [x.name, x.tag]), [['Dentists', 'No auto-pause'], ['Lawyers', 'Launched 12/8'], ['Old list', 'Finishing']].sort((x, y) => (x[0] === 'Dentists' ? -1 : y[0] === 'Dentists' ? 1 : 0)) as any);
@@ -86,6 +86,20 @@ test('round 6: capacity first, only Alex\'s actions in Do first, what is being w
   const client = clientBlock('Dulcy Free', [row({ id: 'x', name: 'ChopShop (Free Sample Edit)', group: 'building', lastChange: RECENT, steps: [step('list', 'done'), step('copy', 'done'), step('review', 'now', 'sent to client')] })], new Map(), undefined, undefined, NOW);
   assert.equal(client.focus, '', 'waiting on the client is not a to-do');
   assert.deepEqual([client.view.next[0].tag, client.view.next[0].n], ['With client', 1]);
+});
+
+// Round 7 (Alex 2026-12-10): MJJ said "not at full capacity" while sending 1,290 of 1,290 (100%) at 25% sent. "Launch
+// next by" gave each campaign all the client's inboxes; they are shared, so it said "now" a day after launch.
+test('round 7: 90%+ in use is full; the next campaign is due at 60% sent, not on the unshared-inbox forecast; Dulcy never "not full"', () => {
+  const early = row({ id: 'm', name: 'Wholesale Repair', progress: 0.25, totalLeads: 1849, contacted: 1035, launchBy: { date: '2026-12-10', now: true, unknown: '' } } as any);
+  const b = clientBlock('MJJ Brilliant', [early], new Map([how('m', 'well')]), undefined, { total: 1290, used: 1290, free: 0, ready: 0 }, NOW);
+  assert.deepEqual([b.view.capacity!.ok, b.view.capacity!.why, b.view.capacity!.due, b.focus], [true, '', '', '']);
+  const at60 = clientBlock('MJJ Brilliant', [{ ...early, progress: 0.62 }], new Map([how('m', 'well')]), undefined, { total: 1290, used: 1290, free: 0, ready: 0 }, NOW);
+  assert.equal(at60.view.capacity!.ok, true);
+  assert.equal(at60.focus, 'Plan the next campaign: Wholesale Repair is 62% sent, nothing is being built');
+  assert.equal(clientBlock('Acme', [early], new Map(), undefined, { total: 1000, used: 920, free: 80, ready: 0 }, NOW).view.capacity!.ok, true, '92% = full');
+  const dulcy = clientBlock('Dulcy', [early], new Map(), undefined, { total: 3345, used: 2000, free: 1345, ready: 0 }, NOW);
+  assert.deepEqual([dulcy.view.capacity!.ok, dulcy.focus], [true, '']);
 });
 
 test('a live campaign with a failed half: one live row, the half under "being worked on", fix it in Do first', () => {

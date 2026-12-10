@@ -365,7 +365,8 @@ export function createHqHandler(db: Db, cfg: Config, deps: HqDeps = {}) {
     await primeDeliv(at, db); // the Campaigns page's inbox index
     if (deps.sheets || deps.xero || cfg.googleKeyFile || cfg.xeroClientId) await primeFinance(moneyDeps()).catch(() => undefined);
   } : undefined;
-  const todayView = createTodayView({ db, at, stats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), reports: (owner) => reports(db, owner, null, 8), extras: needExtras(db, at, cfg), alsoWarm });
+  const todayView = createTodayView({ db, at, stats: deps.bisonStats ?? bisonStatsFrom(cfg, deps.fetchImpl), // Today's Reports box: Ada's brief and Atlas's client report have their own blocks, so they never fill its 8 slots.
+    reports: (owner) => reports(db, owner, null, 8, ['brief', 'client_report']), extras: needExtras(db, at, cfg), alsoWarm });
   // Today never waits on Airtable (2026-11-29): its copies are re-read in the background while an owner uses HQ.
   if (at && (deps.todayRefresh ?? !deps.at)) todayView.startRefresher(cfg.todayRefreshMin * 60_000);
   // The portal never waits long on Airtable (2026-11-30): an active client's tables are re-read in the background.
@@ -1819,9 +1820,9 @@ function reportOut(r: any, full = false) {
 
 /** A member's reports (Josh 2026-12-01): replies only (Echo's), never agent runs, campaigns or inbox health. */
 const MEMBER_REPORT_AGENTS = ['Echo'];
-async function reports(db: Db, owner: boolean, agent: AgentName | null, limit: number) {
+async function reports(db: Db, owner: boolean, agent: AgentName | null, limit: number, skipKinds: string[] = []) {
   const r = await db.query(`SELECT id, agent, kind, title, summary, link, urgent, dry_run, created_at, data FROM hq_reports
-    WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR (NOT (agent = ANY($4)) AND agent = ANY($5))) ORDER BY id DESC LIMIT $3`, [agent, owner, limit, OWNER_ONLY, MEMBER_REPORT_AGENTS]);
+    WHERE ($1::text IS NULL OR agent=$1) AND ($2 OR (NOT (agent = ANY($4)) AND agent = ANY($5))) AND NOT (kind = ANY($6)) ORDER BY id DESC LIMIT $3`, [agent, owner, limit, OWNER_ONLY, MEMBER_REPORT_AGENTS, skipKinds]);
   return r.rows.map((x) => reportOut(x));
 }
 

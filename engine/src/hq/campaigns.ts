@@ -44,7 +44,7 @@ export const CAMPAIGNS_CACHE_MS = 60_000;
  * 60% of the agency's interested-per-email rate on 500+ sent (Alex's SOP, the same numbers as
  * campaignPlan.recommendMove). Old: a draft untouched for 30 days is left out (counted in a note).
  */
-export const CAMPAIGN_LIMITS = { watch: 2.5, pause: 4, next: 0.6, stuckDays: 3, oldDays: 30, lowShare: 0.6, minSentToJudge: 500 } as const;
+export const CAMPAIGN_LIMITS = { watch: 2.5, pause: 4, next: 0.6, stuckDays: 3, oldDays: 30, lowShare: 0.6, minSentToJudge: 1000 } as const;
 
 /** Campaigns field IDs (airtable/SCHEMA.md; engine fields from airtable/campaignActions.ts CE). */
 export const KF = {

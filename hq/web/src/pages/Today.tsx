@@ -135,7 +135,7 @@ export default function Today({ user }: { user: User }) {
             </div>
           </Block>
           {/* A member's brief is Atlas's, about replies only (Alex 2026-12-01). */}
-          <Block icon="sparkles" tone="accent" title={owner ? "Ada's morning brief" : "Atlas's brief: replies"} sub={owner ? 'What needs you, then an update from each agent' : 'Replies waiting, follow-ups due, the oldest waits, meetings booked'}>
+          <Block icon="sparkles" tone="accent" title={owner ? "Ada's morning brief" : "Atlas's brief: replies"} sub={owner ? 'The bottom line, then one line per agent' : 'Replies waiting, follow-ups due, the oldest waits, meetings booked'}>
             <Brief brief={d.brief} />
           </Block>
           {suggestions.length > 0 && (
@@ -412,7 +412,7 @@ export function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief
 /** The brief's sections, the same on Today and on the report page (Alex 2026-12-10: "Open full" showed the old block of text). */
 export function BriefBody({ body }: { body: string }) {
   const sections = briefSections(body).filter((s) => !SHOWN_ELSEWHERE.test(s.title));
-  const isKey = (s: BriefSection) => /^(Waiting on you|Do first|Team update)/i.test(s.title);
+  const isKey = (s: BriefSection) => /^(Bottom line|Waiting on you|Do first|Team update)/i.test(s.title);
   return (
     <div className="divide-y divide-line">
       {!sections.length && <div className="px-5 py-4"><Markdown text={body} /></div>}

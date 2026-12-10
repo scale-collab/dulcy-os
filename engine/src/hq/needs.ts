@@ -390,6 +390,9 @@ export function aggregateNeeds(s: NeedSources): NeedItem[] {
       // Scout's and Scribe's parts of a campaign plan go to Atlas, who leads the plan, not to Alex (Alex 2026-12-10:
       // "Scout waiting on you: building 20 West list… Scout should go to Atlas"). Atlas's own task carries the plan.
       if (t.agent === 'Scout' || t.agent === 'Scribe') continue;
+      // Clips are Sienna's job once Alex approved the main video and thumbnail (Alex 2026-12-10: "I don't check and edit the
+      // clips… it's not my job"): her clip review never lands on his to-do.
+      if (t.agent === 'Sienna' && /^Check and edit the new clips/i.test(t.title)) continue;
       if (t.due && t.due > today) continue;
       out.push({ ...taskItem(t), group: t.overdue || t.stalled ? 'now' : 'later' });
     }
