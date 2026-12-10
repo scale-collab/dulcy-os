@@ -38,6 +38,7 @@ Keep founder voice and company voice separate (see [organic-content.md](referenc
 - YouTube main: 2 a week (Tue / Thu). YouTube Raw: 4 a week (Settings).
 - Shorts + Reels: 3 clips a week per channel (Settings), each clip to both.
 - Instagram Story sequences: 5-6 days a week (Settings: 6), 4-5 frames each (Settings: 5), main account.
+- **Stories, end to end (Alex 2026-12-10: "Sienna's making the whole thing and uploading and scheduling the stories"):** days Mon, Tue, Wed, Thu, Sat, Sun (Friday off). For each main video Sienna (the engine) writes 3 sequences from the video only (every number checked against the transcript), makes the asset the CTA offers (a one-page Google Doc guide from the video, "reply GUIDE"; fallback: the YouTube link), picks photos from Frame.io "Clips We Can Use" least used first with no look-alikes, and renders each frame as a finished 1080x1920 image. Alex approves each sequence in HQ; then Sienna posts each frame at its time to @alexander.woung (needs IG_USER_ID / IG_ACCESS_TOKEN; until then Alex posts from his phone). No stickers (the API can't add them): prompts are text. Never invent results, assets or offers.
 - Newsletter / blog: 1-2 a week.
 - Instagram feed: no fixed number. Posting times for X / LinkedIn / Reddit: `UNKNOWN`.
 

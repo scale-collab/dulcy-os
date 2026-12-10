@@ -26,6 +26,8 @@ COPY engine/package.json engine/package-lock.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY engine/src/db/schema.sql ./src/db/schema.sql
+# Story image font (Inter, OFL), 2026-12-10.
+COPY engine/assets ./assets
 COPY --from=web /web/dist ./hq-web
 # HQ Chat files (2026-11-29): the chat-files volume mounts here; made in the image so the volume belongs to node.
 RUN mkdir -p /app/data/chat-files && chown -R node:node /app/data
