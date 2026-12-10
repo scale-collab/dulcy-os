@@ -71,7 +71,8 @@ export default function Today({ user }: { user: User }) {
   useEffect(load, [load]);
   useLive(['today', 'decisions', 'needs'], load, { delayMs: 3_000 });
   // Parts still being read: the server tells the page (live "today"); this is the fallback if the stream is down.
-  const pendingKey = (d?.pending ?? []).join(',');
+  const sentLoading = !!d?.week && /still being read/i.test(d.week.sentNote);
+  const pendingKey = [...(d?.pending ?? []), ...(sentLoading ? ['week-sent'] : [])].join(',');
   useEffect(() => {
     if (!pendingKey) { polls.current = 0; return; }
     if (polls.current >= 20) return;
@@ -128,7 +129,7 @@ export default function Today({ user }: { user: User }) {
           {/* Atlas's client report (Alex 2026-12-10): client by client, under the campaigns. */}
           {owner && (
             <Block icon="users" tone="accent" title="Atlas's client report" sub="Each client: what is live, full volume, how each campaign is doing, what is next">
-              <Brief brief={d.clientReport ?? null} empty="Atlas writes it every morning with Ada's brief." />
+              <Brief brief={d.clientReport ?? null} agent="Atlas" empty="Atlas writes it every morning with Ada's brief." />
             </Block>
           )}
           <Block icon="activity" tone="info" title="This week" sub={d.week ? `${d.week.thisWeek.label} vs last week (${d.week.lastWeek.label})` : 'This week vs last week'}>
@@ -299,7 +300,9 @@ function WeekBlock({ w }: { w: TodayWeek | null }) {
     { label: 'Meetings booked', now: w.thisWeek.booked, last: w.lastWeek.booked },
     { label: 'Emails sent', now: w.thisWeek.sent, last: w.lastWeek.sent },
   ];
-  const n = (x: number | null) => (x === null ? '?' : x.toLocaleString('en-US'));
+  // "Still being read" from EmailBison: say so (not "?"); the page asks again by itself (Alex 2026-12-10).
+  const loading = /still being read/i.test(w.sentNote);
+  const n = (x: number | null) => (x === null ? (loading ? '…' : '?') : x.toLocaleString('en-US'));
   return (
     <div>
       <div className="grid grid-cols-3 gap-3">
@@ -386,11 +389,11 @@ export function briefSections(body: string): BriefSection[] {
  */
 const SHOWN_ELSEWHERE = /^Team check/i;
 
-function Brief({ brief, empty }: { brief: TodayData['brief']; empty?: string }) {
+function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief']; empty?: string; agent?: string }) {
   if (!brief) {
     return (
       <Card>
-        <div className="flex items-start gap-3"><Avatar name="Ada" /><div><div className="font-semibold">No report yet</div><div className="mt-0.5 text-sm text-muted">{empty ?? 'It shows here as soon as it is written.'}</div></div></div>
+        <div className="flex items-start gap-3"><Avatar name={agent} /><div><div className="font-semibold">No report yet</div><div className="mt-0.5 text-sm text-muted">{empty ?? 'It shows here as soon as it is written.'}</div></div></div>
       </Card>
     );
   }
@@ -399,7 +402,7 @@ function Brief({ brief, empty }: { brief: TodayData['brief']; empty?: string }) 
   return (
     <Card className="p-0">
       <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-        <Avatar name={brief.agent || 'Ada'} />
+        <Avatar name={brief.agent || agent} />
         <div className="min-w-0 flex-1">
           <div className="line-clamp-2 font-semibold leading-snug">{brief.title || `${brief.agent || 'Ada'}'s brief`}</div>
           <div className="text-xs text-muted">{brief.agent || 'Ada'}'s brief · {timeAgo(brief.created)}{brief.dryRun ? ' · dry run' : ''}</div>

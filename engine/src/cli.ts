@@ -81,8 +81,9 @@
 //       Print the yes/no Ledger would give, e.g. ledger-ask "Should I buy Clay $349/mo?" (posts nothing).
 //   atlas-health [--post]
 //       Atlas's client health report now (printed; --post also sends it to Slack).
-//   agent <atlas.health|cole.review|sienna.ideas|sienna.prep> [--since=YYYY-MM-DD]
+//   agent <ada.brief|atlas.health|cole.review|sienna.ideas|sienna.prep> [--since=YYYY-MM-DD]
 //       Run one of the agents now and wait for the result (live only when the stage is in LIVE_STAGES).
+//       ada.brief = Ada's brief + Atlas's client report again now (HQ shows the new one; Slack gets each at most once a day).
 //   portal-code-test <email>
 //       Send ONE test email ("Dulcy portal: test email") the way portal sign-up / forgot-password codes go out
 //       (SMTP when SMTP_USER + SMTP_PASS are set, else Close). Prints OK or the exact error (never the password).
@@ -891,7 +892,7 @@ async function main() {
       for (const p of (await db.query(`SELECT id, client, state, copy_state, copy_round, COALESCE(NULLIF(list_name,''), plan->>'campaign_name') AS name, plan_error, updated_at, list_only, list_cap FROM campaign_plans ORDER BY id DESC LIMIT 20`)).rows) console.log(`${p.id} · ${p.client} · ${p.state}${p.list_only ? ` [list only, cap ${p.list_cap ?? '?'}]` : ''}${p.copy_state ? ` · copy ${p.copy_state} (round ${p.copy_round})` : ''} · ${p.name ?? ''} · ${new Date(p.updated_at).toISOString().slice(0, 16)}${p.plan_error ? `\n    ${String(p.plan_error).slice(0, 200)}` : ''}`);
     } else if (cmd === 'agent') {
       const kind = String(args[0] ?? '');
-      if (!['atlas.health', 'cole.review', 'sienna.ideas', 'sienna.prep'].includes(kind)) throw new Error('usage: agent <atlas.health|cole.review|sienna.ideas|sienna.prep> [--since=YYYY-MM-DD] [--count=N]');
+      if (!['ada.brief', 'atlas.health', 'cole.review', 'sienna.ideas', 'sienna.prep'].includes(kind)) throw new Error('usage: agent <ada.brief|atlas.health|cole.review|sienna.ideas|sienna.prep> [--since=YYYY-MM-DD] [--count=N]');
       const def = STAGES[kind];
       const since = args.find((a) => a.startsWith('--since='))?.split('=')[1];
       // --count=N (sienna.ideas): a one-off bigger run, each channel scaled to about N ideas in total.
