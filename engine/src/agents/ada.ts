@@ -280,7 +280,7 @@ export const adaBriefStage: Stage = async (ctx) => {
   const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale, 25) : undefined, team, autoApproved, autoOn, todo });
   // Atlas's client-by-client report, written with the brief (Alex 2026-12-10); its failure never stops the brief.
   let clients = '';
-  try { const { atlasClientReport } = await import('./atlasDaily.js'); clients = await atlasClientReport(ctx.db, at, now, { dryRun: ctx.dryRun, jobId: ctx.job.id }); }
+  try { const { atlasClientReport } = await import('./atlasDaily.js'); clients = await atlasClientReport(ctx.db, at, now, { dryRun: ctx.dryRun, jobId: ctx.job.id, cfg }); }
   catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'atlas client report failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
   // HQ keeps every brief (Today shows the latest); Slack only while SLACK_REPORTS=on.
   const lines = text.split('\n');

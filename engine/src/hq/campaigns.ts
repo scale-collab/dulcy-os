@@ -32,6 +32,7 @@ import { campaignKpis, type CampaignKpis } from './campaignKpi.js';
 import { launchNextBy, nextPlanText, phaseOf, PHASE_HELP, PHASE_LABEL, PHASE_ORDER, type LaunchBy, type Phase } from './campaignStatus.js';
 import { CC } from '../agents/scribe.js';
 import { segLines } from '../leadlist/segFilter.js';
+import { DONE_AT } from '../campaign/senderState.js';
 
 export const CAMPAIGNS_T = 'tblAVAA6uBPaMj28P';
 export const LEAD_LISTS_T = 'tblVOg9BkPOMmnitt';
@@ -110,6 +111,11 @@ const BUILT_STATUSES = new Set(['Emails Generated', 'Spintax Generated', 'Upload
 export type Group = 'live' | 'building' | 'done';
 /** Active = live; Completed / Inactive = done; anything else (Draft, Uploaded, Waiting for Approval, empty) = building. Pure. */
 export const groupOf = (status: string): Group => (status === 'Active' ? 'live' : status === 'Completed' || status === 'Inactive' ? 'done' : 'building');
+/** groupOf plus the 97% rule (senderState DONE_AT): an Active campaign 97%+ sent is done, not live. Pure. */
+export const groupOfC = (c: { status: string; progress?: number }): Group => {
+  const p = Number(c.progress) || 0;
+  return c.status === 'Active' && (p > 1 ? p / 100 : p) >= DONE_AT ? 'done' : groupOf(c.status);
+};
 
 export const STEP_KEYS = ['list', 'copy', 'review', 'launch', 'live', 'sixty', 'next'] as const;
 export type StepKey = (typeof STEP_KEYS)[number];
@@ -205,7 +211,7 @@ export const listReady = (l: ListInfo) => ['Ready', 'Uploaded'].includes(l.stage
  * A live (Active) or finished campaign has every step before "live" done, whatever its old fields say.
  */
 export function stepsOf(c: CampaignFacts, lists: ListInfo[], next: PlanInfo | null): Step[] {
-  const g = groupOf(c.status);
+  const g = groupOfC(c);
   const on = g !== 'building';
   const st = (key: StepKey, state: StepState, note = ''): Step => ({ key, label: STEP_LABEL[key], state, note });
   const list = lists[0];
@@ -247,7 +253,7 @@ export interface NeedCtx { now: number; agencyRate: number | undefined; lastChan
 /** Why a campaign needs action, most urgent first (empty = nothing to do). Pure. */
 export function needsFor(c: CampaignFacts, steps: Step[], ctx: NeedCtx): NeedLine[] {
   const L = CAMPAIGN_LIMITS;
-  const g = groupOf(c.status);
+  const g = groupOfC(c);
   const out: NeedLine[] = [];
   if (g === 'done') return out;
   if (g === 'live' && c.bounce > L.pause) out.push({ kind: 'pause', agent: 'Atlas', text: c.skipBouncePause
@@ -393,7 +399,7 @@ export function buildRows(src: CampaignsSource, now = Date.now(), inboxes?: Map<
     const ownPlan = src.plans.find((p) => p.campaignRec === c.id);
     const lastChange = latest([c.statusModified, c.reviewSubmitted, c.startedAt, c.completedAt, c.updatedAt, ...lists.flatMap((l) => [l.startedAt, l.completedAt]),
       src.changes.get(c.id), ...c.listIds.map((id) => src.changes.get(id)), ownPlan?.updated]) ?? (c.created || null);
-    const group = groupOf(c.status);
+    const group = groupOfC(c);
     const needs = needsFor(c, steps, { now, agencyRate, lastChange, next, agencyPerMeeting });
     const ref = clients.get(c.clientRec);
     const cur = stepNow(steps);

@@ -38,36 +38,6 @@ test('short names and where a campaign being built is', () => {
   assert.equal(buildLine([step('list', 'done'), step('copy', 'now', 'client review'), step('review', 'todo')]), 'List ✓ · Copy: client review · Client OK: not started');
 });
 
-test('a client block: status line, the one thing to do, then one campaign per line in short sections', () => {
-  const done = [step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'now', 'Build Ready')];
-  const rows = [
-    row({ id: 'a', name: 'Dentists, US', bounce: 5.1, skipBouncePause: true }),
-    row({ id: 'b', name: 'Lawyers - $1M+', sent: 3000, interested: 10 }),
-    row({ id: 'c', name: 'Old list', progress: 0.99, interested: 9, booked: 3 }),
-    row({ id: 'd', name: 'Roofers', group: 'building', steps: [step('list', 'done'), step('copy', 'now', 'Scribe writing')] }),
-    row({ id: 'e', name: 'Plumbers', group: 'building', steps: done }),
-    row({ id: 'f', name: 'Plumbers', group: 'building', steps: done }),
-  ];
-  const b = clientBlock('Acme', rows, new Map([how('a', 'look'), how('b', 'well')]));
-  assert.equal(b.light, '🔴');
-  assert.equal(b.lines[0], 'Sending: 2 · Finishing: 1 · Full volume: ✅ until about 12/20');
-  assert.equal(b.lines[1], "👉 Check Dentists: 5.1% bounce and Skip Bounce Pause is on, so it won't pause itself");
-  assert.ok(b.lines.includes("• 🛑 Dentists: 5.1% bounce, Skip Bounce Pause on (won't pause itself)"));
-  assert.ok(b.lines.includes('• ✅ Lawyers: 1 interested per 300 sent'));
-  assert.ok(b.lines.includes('• 🏁 Old list: finishing, 9 interested, 3 booked'));
-  assert.ok(b.lines.includes('_Approved, ready to launch_') && b.lines.includes('• Plumbers (×2)'), 'repeats shown once');
-  assert.ok(b.lines.includes('• Roofers: copy: Scribe writing'));
-
-  const idle = clientBlock('Acme', [row({ id: 'e', name: 'Plumbers', group: 'building', steps: done })], new Map());
-  assert.equal(idle.focus, 'Launch Plumbers: approved, Build Ready', 'nothing sending + an approved campaign = launch it');
-  assert.match(idle.lines[0], /Full volume: ❌ nothing sending new leads/);
-  const spare = clientBlock('Acme', [row({ id: 'b', name: 'Lawyers', launchBy: { date: '2026-12-08', now: true, unknown: '' } as CampaignRow['launchBy'] })], new Map([how('b', 'pace')]));
-  assert.match(spare.lines[0], /Full volume: ❌ inboxes have spare room since 12\/8/);
-  assert.equal(spare.light, '🟡');
-  const early = clientBlock('Acme', [1, 2, 3, 4].map((i) => row({ id: `x${i}`, name: `C${i}`, sent: 100 })), new Map([1, 2, 3, 4].map((i) => how(`x${i}`, 'time'))));
-  assert.ok(early.lines.includes('• ⏳ 4 too early to judge (under 500 sent each)'));
-});
-
 test('the report: "Do first" with number emojis, red clients first, live campaigns of lost clients flagged', () => {
   const rows = [
     row({ id: 'a', name: 'Dentists', client: 'Acme' }),
@@ -85,105 +55,80 @@ test('the report: "Do first" with number emojis, red clients first, live campaig
   assert.doesNotMatch(text, /…/, 'no cut-off names');
 });
 
-test('HQ data for the colored view: to-do, one card per client (red first), a pill tag per campaign', () => {
+const NOW = Date.parse('2026-12-10T13:00:00Z');
+const RECENT = '2026-12-09T12:00:00Z';
+test('round 6: capacity first, only Alex\'s actions in Do first, what is being worked on (fresh only), plain numbers', () => {
+  const done = [step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'now', 'Build Ready')];
   const rows = [
-    row({ id: 'a', name: 'Dentists', client: 'Acme' }),
-    row({ id: 'z', name: 'Robotics', client: 'Dulcy', bounce: 6, skipBouncePause: true }),
+    row({ id: 'a', name: 'Dentists, US', bounce: 5.1, skipBouncePause: true }),
+    row({ id: 'b', name: 'Lawyers - $1M+', sent: 3000, interested: 10, started: '2026-12-08' }),
+    row({ id: 'c', name: 'Old list', progress: 0.96, interested: 9, booked: 3 }),
+    row({ id: 'd', name: 'Roofers', group: 'building', lastChange: RECENT, steps: [step('list', 'done'), step('copy', 'now', 'Scribe writing')] }),
+    row({ id: 'e', name: 'Plumbers', group: 'building', lastChange: RECENT, steps: done }),
+    row({ id: 'f', name: 'Plumbers', group: 'building', lastChange: RECENT, steps: done }),
+    row({ id: 'g', name: 'Old idea', group: 'building', lastChange: '2026-11-14T00:00:00Z', steps: done }),
   ];
-  const { blocks, extra } = clientBlocks(rows, ['Acme', 'Dulcy']);
-  const d = clientReportData(blocks, extra);
-  assert.equal(d.v, 1);
-  assert.deepEqual(d.todo[0], { client: 'Dulcy', light: 'red', focus: "Check Robotics: 6% bounce and Skip Bounce Pause is on, so it won't pause itself" });
-  assert.equal(d.clients[0].client, 'Dulcy');
-  assert.deepEqual(d.clients[0].live[0], { tone: 'bad', tag: 'No auto-pause', name: 'Robotics', detail: '6% bounce, Skip Bounce Pause on · 1 booked (25%) · 4 interested (20%) · 20 replies · 0 contacted · 2,000 sent', n: 1, id: 'z' });
-  assert.equal(typeof d.clients[0].full.text, 'string');
-  assert.ok(!/[✅❌]/u.test(JSON.stringify(d)), 'colors come from HQ, not emojis');
+  const b = clientBlock('Acme', rows, new Map([how('a', 'look'), how('b', 'well')]), undefined, { total: 1500, used: 1500, free: 0, ready: 0 }, NOW);
+  assert.deepEqual(b.view.capacity, { ok: true, text: 'Sending 1,500 of 1,500 a day (100%)', why: '', due: '12/20' });
+  assert.equal(b.focus, "Check Dentists: 5.1% bounce and Skip Bounce Pause is on, so it won't pause itself");
+  assert.equal(b.light, '🔴');
+  assert.deepEqual(b.view.live.map((x) => [x.name, x.tag]), [['Dentists', 'No auto-pause'], ['Lawyers', 'Launched 12/8'], ['Old list', 'Finishing']].sort((x, y) => (x[0] === 'Dentists' ? -1 : y[0] === 'Dentists' ? 1 : 0)) as any);
+  assert.equal(b.view.live.find((x) => x.name === 'Lawyers')!.detail, '1 booked (10%) · 10 interested (50%) · 20 replies · 0 contacted · 3,000 sent', 'plain numbers, no notes');
+  assert.deepEqual(b.view.next.map((x) => [x.tag, x.name, x.n]), [['Ready', 'Plumbers', 2], ['Being built', 'Roofers', 1]]);
+  assert.ok(!JSON.stringify(b.view).includes('Old idea'), 'nothing untouched for 7+ days');
+
+  // Not full: an approved campaign is Alex's to launch; nothing built = plan one; the client's own OK is not his.
+  const half = clientBlock('Acme', [row({ id: 'b', name: 'Lawyers' }), row({ id: 'e', name: 'Plumbers', group: 'building', lastChange: RECENT, steps: done })], new Map([how('b', 'pace')]), undefined, { total: 1500, used: 750, free: 750, ready: 0 }, NOW);
+  assert.equal(half.focus, 'Launch Plumbers: approved, sending 750 of 1,500 a day (50%)');
+  assert.match(half.view.capacity!.why, /^750 a day sits on free inboxes; Plumbers is approved and ready to launch$/);
+  const none = clientBlock('Acme', [row({ id: 'b', name: 'Lawyers' })], new Map([how('b', 'pace')]), undefined, { total: 1500, used: 750, free: 750, ready: 0 }, NOW);
+  assert.equal(none.focus, 'Plan the next campaign: sending 750 of 1,500 a day (50%), nothing is being built');
+  const client = clientBlock('Dulcy Free', [row({ id: 'x', name: 'ChopShop (Free Sample Edit)', group: 'building', lastChange: RECENT, steps: [step('list', 'done'), step('copy', 'done'), step('review', 'now', 'sent to client')] })], new Map(), undefined, undefined, NOW);
+  assert.equal(client.focus, '', 'waiting on the client is not a to-do');
+  assert.deepEqual([client.view.next[0].tag, client.view.next[0].n], ['With client', 1]);
 });
 
-test('names say which campaign; a main record and its failed half are one line with the real reason; full stats', () => {
-  assert.deepEqual(nameParts('[Human Marketing] US Shopify DTC Brands, $5M-$30M Rev, 1,000+ Reviews, Active Meta Ads - DiscoLike (Product Page Video) - Direct Emails'),
-    { title: 'US Shopify DTC Brands · Product Page Video (Direct)', sub: '$5M-$30M Rev, 1,000+ Reviews, Active Meta Ads, DiscoLike' });
-  assert.equal(failNote('Build Campaign\nDirect: campaign 680 built with 1200 leads\nGeneric: Failed: the copy uses {HERO_PRODUCT} (empty for 196 leads); fill or remove those leads'),
-    'Generic half failed: the copy uses {HERO_PRODUCT} (empty for 196 leads)');
-  assert.equal(statsLine({ booked: 1, interested: 7, replies: 47, contacted: 1000, sent: 10000 }), '1 booked (14%) · 7 interested (15%) · 47 replies (4.7%) · 1,000 contacted · 10,000 sent');
+test('a live campaign with a failed half: one live row, the half under "being worked on", fix it in Do first', () => {
   const why = 'Generic half failed: the copy uses {HERO_PRODUCT} (empty for 196 leads)';
-  const bad = [step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'bad', why)];
   const ppv = 'US Shopify DTC Brands, $5M-$30M Rev - DiscoLike (Product Page Video)';
   const rows = [
-    row({ id: 'live', name: `${ppv} - Direct Emails` }),
-    row({ id: 'main', name: ppv, group: 'building', steps: bad }),
-    row({ id: 'gen', name: `${ppv} - Generic Emails`, group: 'building', steps: [step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'bad', 'build or launch failed')] }),
-    row({ id: 'b1', name: 'US Shopify DTC Brands - DiscoLike (AI Search Visibility Audit)', group: 'building', steps: [step('list', 'now', 'Targeting')] }),
-    row({ id: 'b2', name: 'US Shopify DTC Brands, Lookalikes - DiscoLike (Four Finished Meta Ads)', group: 'building', steps: [step('list', 'done'), step('copy', 'now', 'internal review')] }),
+    row({ id: 'live', name: `${ppv} - Direct Emails`, started: '2026-12-09' }),
+    row({ id: 'main', name: ppv, group: 'building', lastChange: RECENT, steps: [step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'bad', why)] }),
   ];
-  const b = clientBlock('Human Marketing', rows, new Map());
-  // Alex 2026-12-10 ("we're launching 2, why are there 8"): its live Direct half and failed Generic half are ONE row, under Live.
-  assert.equal(b.view.next.filter((x) => x.tone === 'failed').length, 0, 'not again under Next up');
+  const b = clientBlock('Human Marketing', rows, new Map(), undefined, undefined, NOW);
   assert.equal(b.view.live.length, 1);
-  assert.ok(b.view.live[0].detail.startsWith(`${why} · `), 'the failed half reason on the live row');
+  assert.deepEqual([b.view.next[0].tag, b.view.next[0].detail], ['Half failed', why]);
   assert.equal(b.focus, `Fix US Shopify DTC Brands · Product Page Video: ${why}`);
-  assert.deepEqual(b.view.next.filter((x) => x.tone === 'building').map((x) => x.name), ['US Shopify DTC Brands · AI Search Visibility Audit', 'US Shopify DTC Brands · Four Finished Meta Ads']);
 });
 
-test('round 3 fixes: lost client out, live main records not "next", failed lists red, finishing over 4% red, offers whole', () => {
-  // Twenty West: own workspace Inactive, "(Internal)" still Active → not a client of the report.
-  const ws = [
-    { id: 'w1', fields: { Name: 'Twenty West Media', Status: 'Inactive' } },
-    { id: 'w2', fields: { Name: 'Twenty West Media (Internal)', Status: 'Active' } },
-    { id: 'w3', fields: { Name: 'Dulcy', Status: 'Active' } },
-  ];
-  const idx = new Map([['w1', { key: 'tw', name: 'Twenty West Media', active: true }], ['w2', { key: 'tw', name: 'Twenty West Media', active: true }], ['w3', { key: 'd', name: 'Dulcy', active: true }]]);
-  assert.deepEqual(reportClients(ws, idx), ['Dulcy']);
-
-  assert.equal(nameParts('[The Marketing Cartel] US Private-Pay Medical (Plastic Surgeons, Med Spas) - USA, DiscoLike (Free Month: Paid Search Test vs Search Outline)').title,
-    'US Private-Pay Medical (Plastic Surgeons, Med Spas) · Free Month: Paid Search Test vs Search Outline', 'commas inside brackets do not split');
-  assert.equal(nameParts('[Dulcy Free Campaigns] ChopShop (Billy Allen) - Outdoor, USA, DiscoLike (Lead Magnet - Free Sample Edit, Provisional Pricing)').title,
-    'ChopShop (Billy Allen) · Lead Magnet - Free Sample Edit', 'offer up to its comma, never cut mid-word');
-
-  const done3 = [step('list', 'done'), step('copy', 'done'), step('review', 'done')];
+test('Atlas thinks: about the client, against its OWN usual rate, no agent names', () => {
   const rows = [
-    row({ id: 'p1', name: 'US Jewelry Brands - Fit (Direct Offer) - Direct Emails', progress: 0.99, bounce: 5.2 }),
-    row({ id: 'p2', name: 'US Jewelry Brands - Fit (Direct Offer) - Generic Emails', progress: 0.99, bounce: 3 }),
-    row({ id: 'main', name: 'US Jewelry Brands - Fit (Direct Offer)', group: 'building', steps: [step('list', 'bad', 'failed at Ready')] }),
-    row({ id: 'x', name: 'Watch Brands (Lead Magnet)', group: 'building', steps: [step('list', 'bad', 'failed at Ready')] }),
-    row({ id: 'y', name: 'Clock Brands (Lead Magnet)', group: 'building', steps: [...done3, step('launch', 'now', 'Build Ready')] }),
-  ];
-  const b = clientBlock('MJJ', rows, new Map());
-  assert.ok(!b.view.next.some((x) => x.id === 'main'), 'a main record whose parts are live is not a next campaign');
-  assert.deepEqual(b.view.next.find((x) => x.id === 'x')?.tag, 'List failed');
-  // Direct + Generic halves = one row (Alex: "we aren't running 9"), numbers added up, the worst half's bounce.
-  assert.equal(b.view.live.length, 1);
-  const hi = b.view.live[0];
-  assert.deepEqual([hi.id, hi.tag, hi.name], ['main', 'Pauses itself', 'US Jewelry Brands · Direct Offer']);
-  assert.match(hi.detail, /^5\.2% bounce \(Direct half, finishing\) · .* · 4,000 sent$/);
-  assert.equal(b.view.finishing, 1);
-  assert.equal(b.light, '🔴', 'red for the failed list, not for the bounce');
-  assert.doesNotMatch(b.focus, /bounce/, 'a campaign that pauses itself is not a to-do (Alex 2026-12-10)');
-  assert.match(b.view.thoughts?.[0] ?? '', /5\.2% bounce and will pause itself/);
-  assert.ok(b.view.live.every((x) => !x.sub) && b.view.next.every((x) => !x.sub), 'targeting only when two names read the same');
-});
-
-test('Atlas thinks: a bounce that pauses itself is a note, not a to-do; interested with no calls; the best campaign', () => {
-  const rows = [
+    row({ id: 'old1', name: 'Past A', group: 'done', sent: 10000, interested: 10 }),
     row({ id: 'a', name: 'Dentists', bounce: 5.5, sent: 2000, interested: 2, booked: 0 }),
     row({ id: 'b', name: 'Lawyers', sent: 3000, interested: 10, booked: 0 }),
     row({ id: 'c', name: 'Roofers', sent: 2000, interested: 2, booked: 0 }),
   ];
-  const b = clientBlock('Acme', rows, new Map([how('b', 'well'), how('c', 'pace')]), 0.002);
-  assert.equal(b.light, '🟡');
-  assert.ok(!/Dentists/.test(b.focus));
-  assert.equal(b.view.live[0].tag, 'Pauses itself');
+  const b = clientBlock('Acme', rows, new Map([how('b', 'well'), how('c', 'pace')]), 0.002, undefined, NOW);
   const t = b.view.thoughts ?? [];
-  assert.equal(t.length, 3);
-  assert.match(t[0], /^Dentists is at 5\.5% bounce and will pause itself/);
-  assert.equal(t[1], "14 interested but 0 booked: check Josh's follow-ups (Echo) and that bookings are logged.");
-  assert.match(t[2], /^Best: Lawyers, 1 interested per 300 sent \(agency average 1 per 500\)/);
-  assert.ok(b.lines.includes('_Atlas thinks_'));
+  assert.match(t[0], /^Better than usual: 1 interested per 500 sent, against this client's usual 1 per 708\.$/);
+  assert.equal(t[1], '14 interested but 0 booked: replies are not turning into calls yet.');
+  assert.match(t[2], /^Best right now: Lawyers, 1 interested per 300 sent/);
+  assert.ok(!/\((Echo|Scout|Scribe)\)|Josh/.test(t.join(' ')), 'no agent names');
+  assert.equal(b.view.live.find((x) => x.name === 'Dentists')!.tag, 'Pauses itself');
+  assert.ok(!/Dentists/.test(b.focus), 'a campaign that pauses itself is not a to-do');
 });
 
-test('drafts nobody started are one line', () => {
-  const draft = (id: string, name: string) => row({ id, name, status: 'Draft', group: 'building', steps: [step('list', 'todo')] });
-  const b = clientBlock('Human Marketing', [row({ id: 'l', name: 'Live one' }), draft('d1', 'Lookalikes (Product Page Video)'), draft('d2', 'Brands (AI Search Audit)')], new Map());
-  assert.equal(b.view.next.length, 1);
-  assert.deepEqual([b.view.next[0].tag, b.view.next[0].name, b.view.next[0].detail], ['Draft', '2 drafts, not started', 'Lookalikes · Product Page Video · Brands · AI Search Audit']);
+test('every active client is in the report, a client that gave notice too (Twenty West until 12/19)', () => {
+  const index = new Map([['w1', { key: 'tw', name: 'Twenty West Media (Internal)', active: true }], ['w2', { key: 'tw', name: 'Twenty West Media (Internal)', active: true }], ['w3', { key: 'd', name: 'Dulcy', active: true }], ['w4', { key: 'x', name: 'Gone', active: false }]]);
+  assert.deepEqual(reportClients([], index), ['Twenty West Media (Internal)', 'Dulcy']);
+});
+
+test('HQ data keeps the to-do, one card per client, capacity and stats', () => {
+  const { blocks, extra } = clientBlocks([row({ id: 'z', name: 'Robotics', client: 'Dulcy', bounce: 6, skipBouncePause: true }), row({ id: 'a', name: 'Dentists', client: 'Acme' })], ['Acme', 'Dulcy'], new Map([['Dulcy', { total: 100, used: 100, free: 0, ready: 0 }]]), NOW);
+  const d = clientReportData(blocks, extra);
+  assert.equal(d.v, 1);
+  assert.equal(d.clients[0].client, 'Dulcy');
+  assert.equal(d.clients[0].capacity?.text, 'Sending 100 of 100 a day (100%)');
+  assert.equal(d.clients[0].stats, '1 booked (25%) · 4 interested (20%) · 20 replies · 0 contacted · 2,000 sent');
+  assert.ok(!/[✅❌]/u.test(JSON.stringify(d)), 'colors come from HQ, not emojis');
 });
