@@ -154,3 +154,6 @@ Totals on the workspace: 59 interested leads, 6 calls booked, 0 deals closed, $0
 - Slack #human-dulcy (C0BH9AHGT5K): ~200 messages, 2026-09-02 → 2026-11-17, read 2026-11-17.
 - Google Drive: "Copy of Proposed Human Outbound Email Flows" (read in full); search results for Human (titles only), 2026-11-17.
 - Repo: company/client-pricing-and-goals-2026-11-17.md, clients/INDEX.md, rules/RULES.md, sops/drive-export/119-Dulcy-Campaigns.md, automations/n8n-live-2026-11-17 (Human Marketing Tracker Sync), 2026-11-17.
+
+## Copy style: the P.S. ".." is intentional (Alex 2026-12-10)
+- The P.S. "or tell me to pound sand if you'd like.." ends with two periods on purpose. Never flag it as a typo or "fix" it.

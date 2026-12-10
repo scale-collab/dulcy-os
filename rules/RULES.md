@@ -1076,3 +1076,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: Agents check before they claim; Alex's chats use the strong model (Alex)
 - **Rule:** In Alex's own typed HQ chats (and the agents they ask), agents run on the strong model with up to 12 look-ups per answer (was the light model, 4). Josh's chats, voice and phone stay on the light, fast setup. Every agent: never state a reason or fact not read in that answer; if something wasn't checked, the answer starts with "I haven't checked X yet". What a live campaign sends = its live EmailBison sequence, not the Campaigns copy fields. A card that ran is found in Decisions (airtable_lookup), not only in the waiting list.
 - **Why:** Atlas told Alex that Human Marketing 680/681 were sending the old copy. It had not read them (they had Zack's new copy, rebuilt Dec 9) and could not see the copy card because it was already done. Alex: "when i talk to an agent it should almost be as smart as talking to you".
+
+### 2026-12-10: Human Marketing's P.S. ".." is intentional (Alex)
+- **Rule:** The P.S. "or tell me to pound sand if you'd like.." ends with two periods on purpose. Agents never flag it as a typo or change it.
+- **Why:** Atlas listed it as a "small typo"; Alex: "thats intential".
