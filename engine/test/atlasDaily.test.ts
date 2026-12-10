@@ -2,7 +2,7 @@
 // how each campaign is doing, what is being built (list done? copy done?), and where to focus first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLine, clientBlock, clientBlocks, writeClientReport } from '../src/agents/atlasDaily.js';
+import { buildLine, buildState, clientBlock, clientBlocks, shortName, writeClientReport } from '../src/agents/atlasDaily.js';
 import { containerIds, sendingLive, type CampaignRow, type Step } from '../src/hq/campaigns.js';
 import type { HowCampaign } from '../src/hq/today.js';
 
@@ -28,36 +28,47 @@ test('a main record that sends through its "- Direct" / "- Generic" parts is not
   assert.deepEqual(sendingLive(rows).map((r) => r.id), ['d', 'g', 'x'], 'no container, no inactive client');
 });
 
-test('the list / copy line for a campaign being built', () => {
+test('short names and where a campaign being built is', () => {
+  assert.equal(shortName('[GLOBALMEDIAGROUP LTD] Consumer Technology - $10M+, US/UK, DiscoLike (Direct Offer: Product Demo A/B)'), 'Consumer Technology');
+  assert.equal(shortName('US Fine Jewelry Brands excl. FL/GA, 14K/18K Gold + Precious Stones - Direct Emails'), 'US Fine Jewelry Brands excl. FL/GA (Direct)');
+  assert.equal(shortName('Agency Vista + GoodFirms — Existing Contacts — November 2026'), 'Agency Vista + GoodFirms');
+  assert.deepEqual(buildState([step('list', 'done'), step('copy', 'now', 'client review'), step('review', 'todo')]), { kind: 'building', where: 'copy: client review' });
+  assert.deepEqual(buildState([step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'now', 'Build Ready')]), { kind: 'ready', where: 'Build Ready' });
+  assert.equal(buildState([step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'bad', 'build failed')]).kind, 'failed');
   assert.equal(buildLine([step('list', 'done'), step('copy', 'now', 'client review'), step('review', 'todo')]), 'List ✓ · Copy: client review · Client OK: not started');
-  assert.equal(buildLine([step('list', 'bad', 'too few contacts')]), 'List ✗ too few contacts · Copy ? · Client OK ?');
 });
 
-test('a client block: full volume, how each campaign is doing, next up, and the focus', () => {
+test('a client block: status line, the one thing to do, then one campaign per line in short sections', () => {
+  const done = [step('list', 'done'), step('copy', 'done'), step('review', 'done'), step('launch', 'now', 'Build Ready')];
   const rows = [
-    row({ id: 'a', name: 'Dentists', bounce: 5.1 }),
-    row({ id: 'b', name: 'Lawyers' }),
+    row({ id: 'a', name: 'Dentists, US', bounce: 5.1 }),
+    row({ id: 'b', name: 'Lawyers - $1M+', sent: 3000, interested: 10 }),
     row({ id: 'c', name: 'Old list', progress: 0.99, interested: 9, booked: 3 }),
     row({ id: 'd', name: 'Roofers', group: 'building', steps: [step('list', 'done'), step('copy', 'now', 'Scribe writing')] }),
+    row({ id: 'e', name: 'Plumbers', group: 'building', steps: done }),
+    row({ id: 'f', name: 'Plumbers', group: 'building', steps: done }),
   ];
-  const b = clientBlock('Acme', rows, new Map([how('a', 'look', 'low replies'), how('b', 'well', '3 interested per 1,000')]));
+  const b = clientBlock('Acme', rows, new Map([how('a', 'look'), how('b', 'well')]));
   assert.equal(b.light, '🔴');
-  assert.match(b.lines[0], /^Live: 2 campaigns sending, 1 finishing \(95%\+, follow-ups only\) · Full volume: Yes \(until about 12\/20/);
-  assert.ok(b.lines.includes('🛑 Dentists: bounce 5.1%, over 4%: pause and check'));
-  assert.ok(b.lines.includes('✅ Lawyers: 3 interested per 1,000'));
-  assert.ok(b.lines.some((l) => l.startsWith('🏁 Finishing: Old list (9 interested, 3 booked)')));
-  assert.ok(b.lines.includes('🔨 Next up: Roofers: List ✓ · Copy: Scribe writing · Client OK ?'));
-  assert.equal(b.focus, 'Pause and check Dentists (5.1% bounce)');
+  assert.equal(b.lines[0], 'Sending: 2 · Finishing: 1 · Full volume: ✅ until about 12/20');
+  assert.equal(b.lines[1], '👉 Pause and check Dentists: 5.1% bounce');
+  assert.ok(b.lines.includes('• 🛑 Dentists: 5.1% bounce'));
+  assert.ok(b.lines.includes('• ✅ Lawyers: 1 interested per 300 sent'));
+  assert.ok(b.lines.includes('• 🏁 Old list: finishing, 9 interested, 3 booked'));
+  assert.ok(b.lines.includes('_Approved, ready to launch_') && b.lines.includes('• Plumbers (×2)'), 'repeats shown once');
+  assert.ok(b.lines.includes('• Roofers: copy: Scribe writing'));
 
+  const idle = clientBlock('Acme', [row({ id: 'e', name: 'Plumbers', group: 'building', steps: done })], new Map());
+  assert.equal(idle.focus, 'Launch Plumbers: approved, Build Ready', 'nothing sending + an approved campaign = launch it');
+  assert.match(idle.lines[0], /Full volume: ❌ nothing sending new leads/);
   const spare = clientBlock('Acme', [row({ id: 'b', name: 'Lawyers', launchBy: { date: '2026-12-08', now: true, unknown: '' } as CampaignRow['launchBy'] })], new Map([how('b', 'pace')]));
-  assert.match(spare.lines[0], /Full volume: No: inboxes have spare room since 12\/8 \(Lawyers\); launch the next campaign/);
+  assert.match(spare.lines[0], /Full volume: ❌ inboxes have spare room since 12\/8/);
   assert.equal(spare.light, '🟡');
-  const none = clientBlock('Acme', [], new Map());
-  assert.match(none.lines[0], /Full volume: No: nothing sending new leads/);
-  assert.equal(none.focus, 'No campaign sending and none being built: plan the next one now');
+  const early = clientBlock('Acme', [1, 2, 3, 4].map((i) => row({ id: `x${i}`, name: `C${i}`, sent: 100 })), new Map([1, 2, 3, 4].map((i) => how(`x${i}`, 'time'))));
+  assert.ok(early.lines.includes('• ⏳ 4 too early to judge (under 500 sent each)'));
 });
 
-test('the report: focus list first, red clients first, live campaigns of lost clients flagged', () => {
+test('the report: "Do first" with number emojis, red clients first, live campaigns of lost clients flagged', () => {
   const rows = [
     row({ id: 'a', name: 'Dentists', client: 'Acme' }),
     row({ id: 'z', name: 'Robotics', client: 'Dulcy', bounce: 6 }),
@@ -67,9 +78,9 @@ test('the report: focus list first, red clients first, live campaigns of lost cl
   const text = writeClientReport(blocks, new Date('2026-12-10T13:00:00Z'), extra);
   const lines = text.split('\n');
   assert.equal(lines[0], '*Atlas: client report, Thursday, Dec 10*');
-  assert.equal(lines[1], '*Focus today:* ');
-  assert.equal(lines[2], '1. 🔴 Dulcy: Pause and check Robotics (6% bounce)');
+  assert.equal(lines[2], '*Do first*');
+  assert.equal(lines[3], '1️⃣ Dulcy: Pause and check Robotics: 6% bounce');
   assert.ok(lines.indexOf('*🔴 Dulcy*') < lines.findIndex((l) => l.endsWith(' Acme*')), 'red first');
   assert.ok(lines.includes('• TW Food is still Active for Twenty West: pause it or mark it Completed'));
-  assert.doesNotMatch(text, /TW Food:/, 'lost client gets no block');
+  assert.doesNotMatch(text, /…/, 'no cut-off names');
 });

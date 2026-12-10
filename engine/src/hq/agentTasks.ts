@@ -342,7 +342,7 @@ export async function checkStaleTasks(db: Db, cfg: Pick<Config, 'dryRun' | 'live
 export function agentWorkLines(lines: StaleLine[], max = 5): string[] {
   const act: Record<StaleLine['action'], string> = { requeued: ' → re-queued', would_requeue: ' → would re-queue (dry run)', running: ' → its job is still running', flagged: '' };
   const short = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-  const out = lines.slice(0, max).map((l) => `• ${l.agent}: ${short(l.title)} (${l.why})${act[l.action]}`);
+  const out = lines.slice(0, max).map((l) => `• ${l.agent}: ${short(l.title.toLowerCase().startsWith(`${String(l.agent).toLowerCase()}: `) ? l.title.slice(String(l.agent).length + 2) : l.title)} (${l.why})${act[l.action]}`);
   if (lines.length > max) out.push(`• +${lines.length - max} more on Team`);
   return out;
 }

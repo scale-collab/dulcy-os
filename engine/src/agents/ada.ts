@@ -44,6 +44,12 @@ export function shortClient(name: string): string {
   return n || name;
 }
 /** Campaign name without its "[Client] " prefix, trimmed. */
+/** 1️⃣ … 🔟, then "11." (Alex 2026-12-10: "I miss the number emojis for the 1 2 3 4"). Pure. */
+export function numberEmoji(n: number): string {
+  return ['0️⃣', '1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'][n] ?? `${n}.`;
+}
+/** "Sienna: Sienna: 0 clips…" → "Sienna: 0 clips…": a title that already starts with its agent's name. Pure. */
+export const noAgentTwice = (agent: string, title: string) => (agent && title.toLowerCase().startsWith(`${agent.toLowerCase()}: `) ? title.slice(agent.length + 2) : title);
 export const shortCampaign = (name: string, n = 38) => short(String(name ?? '').replace(/^\[[^\]]+\]\s*/, '').trim(), n);
 const INTERESTED = ['Interested', 'Meeting Request', 'Info Request', 'Information Request'];
 
@@ -103,7 +109,7 @@ export function writeBrief(d: BriefData): string {
     : '*Waiting on you:* nothing');
   if (urgent.length) {
     lines.push(`• By agent: ${byAgentWaiting.map(([a, n]) => `${a} ${n}`).join(', ')}`);
-    for (const x of oldestFirst.slice(0, 8)) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(x.title, 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
+    for (const x of oldestFirst.slice(0, 8)) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(noAgentTwice(x.agent, x.title), 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
     if (oldestFirst.length > 8) lines.push(`• ${oldestFirst.length - 8} more in Decisions`);
   }
   if (replyDecisions) lines.push(`• Not counted: ${replyDecisions} repl${replyDecisions === 1 ? 'y' : 'ies'} / follow-ups on Echo's pile (Josh works these)`);
@@ -179,7 +185,7 @@ export function writeBrief(d: BriefData): string {
 
   // Top 5 (Alex 2026-12-10: "top 5 things for you to tackle first", from the to-do list); without the to-do, the
   // same picks from the brief's own numbers. Replies are Josh's, never here.
-  const top: string[] = (d.todo ?? []).slice(0, 5);
+  const top: string[] = [...(d.todo ?? [])];
   if (!top.length) {
     if (d.purchases) top.push(`Decide the ${d.purchases} purchase card${d.purchases === 1 ? '' : 's'} in Decisions.`);
     if (over4.length) top.push(`Look at the bounce fix for ${shortClient(over4[0].client)}: ${shortCampaign(over4[0].name)} (${over4[0].bounce}%).`);
@@ -188,7 +194,8 @@ export function writeBrief(d: BriefData): string {
     if (urgent.length) top.push(`Clear the oldest decisions: ${short(oldestFirst[0].title, 70)}.`);
   }
   if (!top.length) top.push('Nothing blocking: spend the morning on sales calls or content.');
-  lines.push(`*Top ${Math.min(5, top.length)} for you:*\n${top.slice(0, 5).map((t, i) => `${i + 1}. ${t}`).join('\n')}`);
+  const top5 = [...new Set(top)].slice(0, 5);
+  lines.push(`*Top ${top5.length} for you:*\n${top5.map((t, i) => `${numberEmoji(i + 1)} ${t}`).join('\n')}`);
 
   if (d.week?.length) {
     // "sent" here = replies sent by the inbox agent; "last week" is spelled out (Alex 2026-11-27).
@@ -250,7 +257,7 @@ export async function briefTodo(db: import('../db/pool.js').Db, at: AirtableClie
   const decisions = await cachedPendingDecisions(at).catch(() => []);
   const n = await loadNeeds(db, at, owner, { decisions, inboxWaitMs: 0 });
   return rankNeeds(n.items).filter((i) => !['inbox', 'handled', 'deploy'].includes(i.kind) && i.agent !== 'Echo')
-    .slice(0, 5).map((i) => `${i.title}${i.todo ? `: ${i.todo}` : ''}`.replace(/\s+/g, ' ').slice(0, 200));
+    .slice(0, 10).map((i) => `${i.title}${i.todo ? `: ${i.todo}` : ''}`.replace(/\s+/g, ' ').slice(0, 200));
 }
 
 export const adaBriefStage: Stage = async (ctx) => {

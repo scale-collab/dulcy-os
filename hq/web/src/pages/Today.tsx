@@ -356,13 +356,16 @@ function Suggestions({ items }: { items: Suggestion[] }) {
   );
 }
 
-interface BriefSection { title: string; text: string; items: string[]; ordered: boolean }
+interface BriefSection { title: string; text: string; items: string[]; ordered: boolean; sub?: boolean }
 /** Ada's brief ("**Heading:** text" lines) → sections. "Top 3" becomes a numbered list; "a · b · c" becomes bullets. */
 export function briefSections(body: string): BriefSection[] {
   const out: BriefSection[] = [];
   for (const raw of body.split('\n')) {
     const line = raw.trim();
-    if (!line) continue;
+    if (!line || /^[─—-]{3,}$/.test(line)) continue;
+    // Atlas's client report (2026-12-10): "_Live_" / "_Being built_" = a small heading inside a client's block.
+    const sub = /^(?:_([^_]+)_|\*([^*]+)\*)$/.exec(line);
+    if (sub) { out.push({ title: (sub[1] ?? sub[2]).trim(), text: '', items: [], ordered: false, sub: true }); continue; }
     const h = /^\*\*([^*]+?)\*\*\s*(.*)$/.exec(line);
     if (h) {
       const title = h[1].replace(/:\s*$/, '').trim();
@@ -398,7 +401,7 @@ function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief']; emp
     );
   }
   const sections = briefSections(brief.body).filter((s) => !SHOWN_ELSEWHERE.test(s.title));
-  const isKey = (s: BriefSection) => /^(Top \d|Overnight|Waiting on you)/i.test(s.title);
+  const isKey = (s: BriefSection) => /^(Top \d|Overnight|Waiting on you|Do first)/i.test(s.title);
   return (
     <Card className="p-0">
       <div className="flex items-center gap-3 border-b border-line px-5 py-4">
@@ -422,7 +425,9 @@ function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief']; emp
 function BriefBlock({ s, big }: { s: BriefSection; big?: boolean }) {
   return (
     <div>
-      {s.title && <div className={cx('font-semibold', big ? 'text-[15px] text-fg' : 'text-sm text-fg')}>{s.title}</div>}
+      {s.title && (s.sub
+        ? <div className="-mt-3 text-xs font-semibold uppercase tracking-wide text-muted">{s.title}</div>
+        : <div className={cx('font-semibold', big ? 'text-[15px] text-fg' : 'text-sm text-fg')}>{s.title}</div>)}
       {s.text && <div className={cx('mt-1 whitespace-pre-line leading-relaxed text-fg-2', big ? 'text-[15px]' : 'text-sm')}><Inline text={s.text} /></div>}
       {s.items.length > 0 && (s.ordered ? (
         <ol className="mt-2 space-y-2">
