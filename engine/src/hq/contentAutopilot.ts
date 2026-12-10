@@ -277,6 +277,11 @@ async function heldClips(db: Db, id: string): Promise<Set<string>> {
   for (const row of q.rows ?? []) for (const c of (Array.isArray(row.changes) ? row.changes : JSON.parse(String(row.changes ?? '[]'))) as Change[]) if (c.field === 'clip' && !/finished rendering/i.test(String(c.to))) out.add(String(c.from));
   return out;
 }
+/** The posts job really started (2026-12-10: a "not started: no transcript" line used to count as started, so 4 videos never got posts). */
+async function postsStarted(db: Db, id: string): Promise<boolean> {
+  const q = await db.query(`SELECT 1 FROM hq_content_log WHERE record_id = $1 AND action = $2 AND changes::text NOT LIKE '%not started%' LIMIT 1`, [id, 'auto_posts']);
+  return (q.rows?.length ?? 0) > 0;
+}
 export interface PostsDeps { at: AtFull; db: Db; cfg: Config; now?: number; fetchImpl?: typeof fetch }
 export const MAX_APPROVE_TRIES = 3;
 export const MAX_STORY_TRIES = 3;
@@ -297,7 +302,7 @@ export async function autopilotClipsAndPosts(d: PostsDeps, id: string): Promise<
   // The edit is approved: Sienna's edit task is finished (2026-12-10: done tasks stayed open on her list).
   await import('./agentTasks.js').then((m) => m.closeAgentTask(d.db, `edit:${id}`, 'Done: Alex approved the video')).catch(() => false);
   // 1. The clips.
-  if (!r.distributionIds.length && !await ranOnce(d.db, id, 'auto_posts')) {
+  if (!r.distributionIds.length && !await postsStarted(d.db, id)) {
     if (!/clips ready/i.test(r.shortState) || !r.clipIds.length) return 'waiting for the clips';
     const rows = (await d.at.list(CLIPS, `OR(${r.clipIds.slice(0, 100).map((x) => `RECORD_ID()='${x}'`).join(',')})`, CLIP_READ, 100)).map(clipOf).filter((c) => c.parents.includes(id));
     const min = r.minimumClipScore ?? 85;
@@ -347,14 +352,25 @@ export async function autopilotClipsAndPosts(d: PostsDeps, id: string): Promise<
     if (!r.channels.length) { fields[XF.distributionChannels] = [...DEFAULT_POST_CHANNELS]; changes.push({ field: 'Distribution Channels', from: '', to: DEFAULT_POST_CHANNELS.join(', ') }); }
     // As "Generate posts" does: no transcript → the script is copied in (logged).
     if (!r.transcript && r.script) { fields[CF.transcript] = r.script; changes.push({ field: 'YouTube Transcript', from: '', to: '(the script)' }); }
-    if (!r.transcript && !r.script) { await log(d.db, 'auto_posts', id, r.title, [{ field: 'Posts', from: '', to: 'not started: the video has no transcript and no script' }]); return 'no transcript'; }
+    // No transcript and no script (Raw videos): use the video's own words from all its OpusClip clips, in order. Real words only.
+    if (!r.transcript && !r.script) {
+      const words = (await d.at.list(CLIPS, `OR(${r.clipIds.slice(0, 100).map((x) => `RECORD_ID()='${x}'`).join(',')})`, [JF.clipTranscript, KL.parent], 100))
+        .filter((x) => (Array.isArray(x.fields[KL.parent]) ? (x.fields[KL.parent] as unknown[]).map(String) : []).includes(id))
+        .map((x) => s(x.fields[JF.clipTranscript]).trim()).filter(Boolean);
+      if (!words.length) {
+        if (!await ranOnce(d.db, id, 'auto_postsWait')) await log(d.db, 'auto_postsWait', id, r.title, [{ field: 'Posts', from: '', to: 'waiting: the video has no transcript, no script and no clip transcripts' }]);
+        return 'no transcript';
+      }
+      fields[CF.transcript] = `[From the video's clips]\n\n${[...new Set(words)].join('\n\n')}`.slice(0, 90000);
+      changes.push({ field: 'YouTube Transcript', from: '', to: `(the words of ${words.length} clips)` });
+    }
     if (changes.length) await d.at.update(CONTENT, id, fields);
     const started = await startContentJob(d.db, 'content.distribution', id, {}, AUTOPILOT);
     await log(d.db, 'auto_posts', id, r.title, [...changes, { field: 'engine content.distribution', from: '', to: started }]);
     _resetContentCache();
     return 'posts started';
   }
-  if (!await ranOnce(d.db, id, 'auto_posts')) return 'the posts were made by hand';
+  if (!await postsStarted(d.db, id)) return 'the posts were made by hand';
   // 3. The posts' times, once they are written.
   if (!r.distributionIds.length) return 'waiting for the posts';
   if (!r.publishDate && !r.youtubeUrl) return 'waiting for a publish date';
@@ -502,6 +518,7 @@ const DONE_TEXT: Record<string, (title: string, to: string) => string> = {
   auto_schedule: (_t, to) => `Posts: ${to}.`,
   auto_reddit: (_t, to) => `Reddit: ${to}.`,
   auto_stories: (_t, to) => `Story sequences: ${to}.`,
+  auto_postsWait: (_t, to) => `Posts: ${to}.`,
   auto_storiesTry: (_t, to) => `Story sequences: ${to}.`,
 };
 /** The autopilot box on the video page: what Sienna did (from the log) and what she does next. */

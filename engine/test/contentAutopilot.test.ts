@@ -7,6 +7,7 @@ import type { Config } from '../src/config.js';
 import { loadConfig } from '../src/config.js';
 import { CF, CONTENT } from '../src/agents/sienna.js';
 import { CLIPS, KL, SF_CC, XF } from '../src/hq/content.js';
+import { JF } from '../src/hq/contentJobs.js';
 import { AF, AIP_MESSAGE, DF, DISTRIBUTION, MAC_QUEUED, autoStartClips, autopilotEngine, clipStartRefusal, recOf, sheDoesTheRest } from '../src/hq/contentActions.js';
 import {
   AUTOPILOT_SINCE_ISO, autoAfterEdit, autoStartEdit, editAlreadySubmitted, clipPattern, patternMisfit, syncPick, wordCount, autopilotClipsAndPosts, autopilotNext, autopilotOn, captionSpelling, clipVerdicts, editStartRefusal, planPostTimes, syncCandidate,
@@ -334,6 +335,26 @@ test('autopilotClipsAndPosts: a main video gets its story sequences once after t
   const raw = fakeAt({ ...main({ [CF.transcript]: 'x' }), [CF.channel]: 'Alex Woung Raw' });
   assert.equal(await autopilotClipsAndPosts({ at: raw.at as any, db: fakeDb({ ran, approved: true }).db, cfg: {} as Config, now: NOW }, ID), 'done');
   assert.equal(raw.created.length, 0);
+});
+
+test('autopilotClipsAndPosts: no transcript or script → the words of the video\'s clips are used, and an old "not started" line does not block the posts', async () => {
+  const C = ['recC1AAAAAAAAAAAA', 'recC2AAAAAAAAAAAA'];
+  const video = { ...edited, [XF.shortJobState]: 'Clips Ready', [XF.clips]: C, [XF.distributionChannels]: ['Instagram'] };
+  const clip = (id: string, status: string, words: string) => ({ id, fields: { [KL.name]: id, [KL.status]: status, [KL.notes]: '', [KL.score]: 90, [KL.parent]: [ID], [JF.clipTranscript]: words } });
+  const writes: Record<string, unknown>[] = [];
+  const at = {
+    get: async () => ({ id: ID, fields: video }), update: async (_t: string, _id: string, f: Record<string, unknown>) => { writes.push(f); },
+    list: async (t: string) => (t === CLIPS ? [clip(C[0], 'Approved', 'First words.'), clip(C[1], 'Rejected', 'Second words.')] : []),
+  };
+  const { db, logs } = fakeDb({ ran: ['auto_shortClips', 'auto_clipApproveTry'], approved: true });
+  const realQuery = db.query;
+  // An old line from before the fix: "auto_posts … not started". It must not count as started.
+  (db as any).query = async (sql: string, p: unknown[] = []) => (/NOT LIKE '%not started%'/.test(sql) ? { rows: [] } : realQuery(sql, p));
+  const msg = await autopilotClipsAndPosts({ at: at as any, db, cfg: { contentEngine: true, airtableApiKey: 'x' } as unknown as Config, now: NOW }, ID);
+  assert.equal(msg, 'posts started');
+  const t = String(writes.find((w) => CF.transcript in w)?.[CF.transcript]);
+  assert.match(t, /First words\.[\s\S]*Second words\./);
+  assert.ok(logs.some((l) => l.action === 'auto_posts'));
 });
 
 // ---------- E ----------
