@@ -59,7 +59,7 @@ test('the brief keeps the detail: decisions by agent and oldest titles, which ca
     agentWork: ['Atlas: New campaign for Twenty West (2 d late)'],
     todo: ['Approve: Bounce fix on TW Food', 'Build: Cartel next campaign'],
   }));
-  assert.ok(lines0(b).includes('1. Approve: Bounce fix on TW Food') && lines0(b).includes('2. Build: Cartel next campaign'), 'Top list comes from the to-do, one per line');
+  assert.ok(lines0(b).includes('1️⃣ Approve: Bounce fix on TW Food') && lines0(b).includes('2️⃣ Build: Cartel next campaign'), 'Top list comes from the to-do, one per line');
   const lines = b.split('\n');
   assert.ok(lines.includes('• By agent: Atlas 1'));
   assert.ok(lines.includes('• Atlas: Bounce 5.2% on TW Food: Spam problem: our sending domains (2 h)'));

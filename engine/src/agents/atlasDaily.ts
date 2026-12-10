@@ -9,90 +9,135 @@ import type { AirtableClient } from '../providers/airtable.js';
 import { buildRows, clientIndex, containerIds, readCampaignsSource, type CampaignRow, type Step } from '../hq/campaigns.js';
 import { agencyRate, campaignHow, type HowCampaign } from '../hq/today.js';
 import { saveReport } from '../hq/reports.js';
-import { shortCampaign, shortClient } from './ada.js';
+import { numberEmoji, shortClient } from './ada.js';
 
 export type Light = '🔴' | '🟡' | '🟢';
 export interface ClientBlock { client: string; light: Light; lines: string[]; focus: string }
 const FINISHING = 0.95;
 const pct = (x: number) => `${Number.isInteger(x) ? x : x.toFixed(1)}%`;
 const md = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : d);
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-const nm = (r: { name: string }) => shortCampaign(r.name, 70);
+const num = (x: number) => x.toLocaleString('en-US');
 
-/** "List ✓ · Copy: client review" for a campaign being built. Pure. */
+/**
+ * A campaign's short name (Alex 2026-12-10: the report was "too hard to read"): no [CLIENT] prefix, only the part
+ * before the first " - ", " — " or ", " (the targeting details stay in Campaign Center), and which half it is when
+ * the campaign sends as Direct + Generic. "US Fine Jewelry Brands excl. FL/GA, 14K/18K Gold … - Direct Emails" →
+ * "US Fine Jewelry Brands excl. FL/GA (Direct)". Pure.
+ */
+export function shortName(name: string): string {
+  const raw = String(name ?? '').replace(/^\[[^\]]+\]\s*/, '').trim();
+  const half = /\bdirect emails?\b/i.test(raw) ? ' (Direct)' : /\bgeneric emails?\b/i.test(raw) ? ' (Generic)' : '';
+  const core = raw.split(/\s+[-–—]\s+|,\s+/)[0].trim() || raw;
+  return `${core.length > 60 ? `${core.slice(0, 59)}…` : core}${half}`;
+}
+const nm = (r: { name: string }) => shortName(r.name);
+
+/** Where a campaign being built is. ready = list, copy and client OK done (approved, waiting to be built and launched). Pure. */
+export function buildState(steps: Step[]): { kind: 'ready' | 'failed' | 'building'; where: string } {
+  const get = (k: string) => steps.find((x) => x.key === k);
+  const launch = get('launch');
+  if (launch?.state === 'bad') return { kind: 'failed', where: launch.note || 'build or launch failed' };
+  const order: [string, string][] = [['list', 'list'], ['copy', 'copy'], ['review', 'client OK']];
+  for (const [k, label] of order) {
+    const st = get(k);
+    if (!st || st.state === 'done') continue;
+    return { kind: 'building', where: st.state === 'bad' ? `${label} failed${st.note ? ` (${st.note})` : ''}` : `${label}: ${st.state === 'now' ? (st.note || 'in progress') : 'not started'}` };
+  }
+  return { kind: 'ready', where: launch?.note || 'ready to build' };
+}
+/** "List ✓ · Copy: client review · Client OK: not started" (kept for the Campaign Center wording). Pure. */
 export function buildLine(steps: Step[]): string {
   const one = (key: string, label: string) => {
     const s = steps.find((x) => x.key === key);
     if (!s) return `${label} ?`;
     return s.state === 'done' ? `${label} ✓` : s.state === 'bad' ? `${label} ✗ ${s.note || 'failed'}` : s.state === 'now' ? `${label}: ${s.note || 'in progress'}` : `${label}: not started`;
   };
-  const launch = steps.find((x) => x.key === 'launch');
-  return [one('list', 'List'), one('copy', 'Copy'), one('review', 'Client OK'), launch && launch.state !== 'todo' ? one('launch', 'Launch') : ''].filter(Boolean).join(' · ');
+  return [one('list', 'List'), one('copy', 'Copy'), one('review', 'Client OK')].join(' · ');
+}
+/** The same short name once, with "(×3)" when it repeats. Pure. */
+function once(items: { name: string; note: string }[]): string[] {
+  const m = new Map<string, { note: string; n: number }>();
+  for (const x of items) { const k = `${x.name}|${x.note}`; const e = m.get(k); if (e) e.n++; else m.set(k, { note: x.note, n: 1 }); }
+  return [...m.entries()].map(([k, v]) => `${k.split('|')[0]}${v.n > 1 ? ` (×${v.n})` : ''}${v.note ? `: ${v.note}` : ''}`);
 }
 
-/** One client's block. Pure. */
+/** One client's block: a status line, the one thing to do, then short sections with one campaign per line. Pure. */
 export function clientBlock(client: string, rows: CampaignRow[], how: Map<string, HowCampaign>): ClientBlock {
   const skip = containerIds(rows);
   const live = rows.filter((r) => r.group === 'live' && !skip.has(r.id) && !r.test);
   const finishing = live.filter((r) => r.progress >= FINISHING);
   const sending = live.filter((r) => r.progress < FINISHING);
-  const building = rows.filter((r) => r.group === 'building' && !r.old && !r.test);
+  const building = rows.filter((r) => r.group === 'building' && !r.old && !r.test).map((r) => ({ r, s: buildState(r.steps) }));
+  const ready = building.filter((b) => b.s.kind === 'ready');
+  const failed = building.filter((b) => b.s.kind === 'failed');
+  const inWork = building.filter((b) => b.s.kind === 'building');
   const h = (r: CampaignRow) => how.get(r.id);
-  const lines: string[] = [];
 
-  // Full volume: a sending campaign whose inboxes already have spare room (launch-next-by day reached) = not full.
   const spare = sending.filter((r) => r.launchBy.now);
   const known = sending.filter((r) => r.launchBy.date);
   const nextDay = known.filter((r) => !r.launchBy.now).map((r) => r.launchBy.date!).sort()[0];
-  const full = !sending.length ? 'No: nothing sending new leads'
-    : spare.length ? `No: inboxes have spare room since ${md(spare.map((r) => r.launchBy.date!).sort()[0])} (${nm(spare[0])}); launch the next campaign`
-      : known.length ? `Yes${nextDay ? ` (until about ${md(nextDay)}: have the next campaign ready by then)` : ''}`
-        : 'UNKNOWN (no daily limits or sequence length to judge from)';
-  lines.push(`Live: ${plural(sending.length, 'campaign')} sending${finishing.length ? `, ${finishing.length} finishing (95%+, follow-ups only)` : ''} · Full volume: ${full}`);
+  const full = !sending.length ? '❌ nothing sending new leads'
+    : spare.length ? `❌ inboxes have spare room since ${md(spare.map((r) => r.launchBy.date!).sort()[0])}`
+      : known.length ? `✅${nextDay ? ` until about ${md(nextDay)}` : ''}`
+        : 'UNKNOWN';
 
   const bounce = sending.filter((r) => r.bounce > 4).sort((a, b) => b.bounce - a.bounce);
   const look = sending.filter((r) => h(r)?.how === 'look' && r.bounce <= 4);
-  const well = sending.filter((r) => h(r)?.how === 'well');
-  const pace = sending.filter((r) => h(r)?.how === 'pace');
-  const early = sending.filter((r) => h(r)?.how === 'time');
-  for (const r of bounce) lines.push(`🛑 ${nm(r)}: bounce ${pct(r.bounce)}, over 4%: pause and check`);
-  for (const r of look) lines.push(`⚠️ ${nm(r)}: ${h(r)!.why}`);
-  for (const r of well) lines.push(`✅ ${nm(r)}: ${h(r)!.why}`);
-  for (const r of pace) lines.push(`➖ ${nm(r)}: on pace${h(r)!.why ? ` (${h(r)!.why})` : ''}`);
-  if (early.length) lines.push(`⏳ Too early to judge (under 500 sent): ${early.map((r) => `${nm(r)} ${r.sent.toLocaleString('en-US')} sent`).join('; ')}`);
-  if (finishing.length) lines.push(`🏁 Finishing: ${finishing.map((r) => `${nm(r)} (${r.interested} interested, ${r.booked} booked${r.bounce > 4 ? `, ${pct(r.bounce)} bounce` : ''})`).join('; ')}`);
-  for (const r of building) lines.push(`🔨 Next up: ${nm(r)}: ${buildLine(r.steps)}`);
+  const well = sending.filter((r) => h(r)?.how === 'well' && r.bounce <= 4);
+  const pace = sending.filter((r) => h(r)?.how === 'pace' && r.bounce <= 4);
+  const early = sending.filter((r) => h(r)?.how === 'time' && r.bounce <= 4);
   const planNext = sending.filter((r) => r.progress >= 0.6 && !r.planned);
+  const rate = (r: CampaignRow) => (r.interested ? `1 interested per ${num(Math.round(r.sent / r.interested))} sent` : `0 interested in ${num(r.sent)} sent`);
 
-  // The one thing for today, most urgent first.
-  const focus = !sending.length && !building.length ? 'No campaign sending and none being built: plan the next one now'
-    : !sending.length ? `Nothing sending new leads: get ${nm(building[0])} launched`
-      : bounce.length ? `Pause and check ${nm(bounce[0])} (${pct(bounce[0].bounce)} bounce)`
-        : spare.length ? (building.length ? `Inboxes have spare room: finish and launch ${nm(building[0])}` : 'Inboxes have spare room: plan and launch the next campaign')
-          : look.length ? `Look at ${nm(look[0])}: ${h(look[0])!.why}`
-            : planNext.length && !building.length ? `${nm(planNext[0])} is ${Math.round(planNext[0].progress * 100)}% sent: plan the next campaign`
-              : '';
-  const light: Light = !sending.length || bounce.length ? '🔴' : spare.length || look.length || (planNext.length && !building.length) ? '🟡' : '🟢';
+  const focus = bounce.length ? `Pause and check ${nm(bounce[0])}: ${pct(bounce[0].bounce)} bounce`
+    : !sending.length && ready.length ? `Launch ${nm(ready[0].r)}: approved, ${ready[0].s.where}`
+      : !sending.length && failed.length ? `Fix the failed launch of ${nm(failed[0].r)}`
+        : !sending.length && inWork.length ? `Nothing sending: finish ${nm(inWork[0].r)} (${inWork[0].s.where})`
+          : !sending.length ? 'Nothing sending and nothing being built: plan the next campaign'
+            : failed.length ? `Fix the failed launch of ${nm(failed[0].r)}`
+              : spare.length && ready.length ? `Inboxes have room: launch ${nm(ready[0].r)} (approved)`
+                : spare.length && inWork.length ? `Inboxes have room: finish ${nm(inWork[0].r)} (${inWork[0].s.where})`
+                  : spare.length ? 'Inboxes have room: plan the next campaign'
+                    : look.length ? `Look at ${nm(look[0])}: ${rate(look[0])}`
+                      : planNext.length && !building.length ? `${nm(planNext[0])} is ${Math.round(planNext[0].progress * 100)}% sent: plan the next one`
+                        : '';
+  const light: Light = !sending.length || bounce.length || failed.length ? '🔴' : spare.length || look.length || (planNext.length && !building.length) ? '🟡' : '🟢';
+
+  const lines: string[] = [];
+  lines.push(`Sending: ${sending.length} · Finishing: ${finishing.length} · Full volume: ${full}`);
+  if (focus) lines.push(`👉 ${focus}`);
+  const section = (title: string, items: string[]) => { if (items.length) lines.push('', `_${title}_`, ...items.map((x) => `• ${x}`)); };
+  section('Live', [
+    ...bounce.map((r) => `🛑 ${nm(r)}: ${pct(r.bounce)} bounce`),
+    ...look.map((r) => `⚠️ ${nm(r)}: ${rate(r)}`),
+    ...well.map((r) => `✅ ${nm(r)}: ${rate(r)}`),
+    ...pace.map((r) => `➖ ${nm(r)}: ${rate(r)}`),
+    ...(early.length > 3 ? [`⏳ ${early.length} too early to judge (under 500 sent each)`] : early.map((r) => `⏳ ${nm(r)}: ${num(r.sent)} sent, too early`)),
+    ...finishing.map((r) => `🏁 ${nm(r)}: finishing, ${r.interested} interested, ${r.booked} booked${r.bounce > 4 ? `, ${pct(r.bounce)} bounce` : ''}`),
+  ]);
+  section('Approved, ready to launch', once(ready.map((b) => ({ name: nm(b.r), note: '' }))));
+  section('Launch failed', once(failed.map((b) => ({ name: nm(b.r), note: b.s.where }))));
+  section('Being built', once(inWork.map((b) => ({ name: nm(b.r), note: b.s.where }))));
   return { client, light, lines, focus };
 }
 
-/** The whole report (Slack mrkdwn). Pure. */
+/** The whole report (Slack mrkdwn): the to-do first (1️⃣ 2️⃣ …), then one short block per client, red first. Pure. */
 export function writeClientReport(blocks: ClientBlock[], now: Date, extra: string[] = []): string {
   const day = now.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'short', day: 'numeric' });
   const order: Record<Light, number> = { '🔴': 0, '🟡': 1, '🟢': 2 };
   const sorted = [...blocks].sort((a, b) => order[a.light] - order[b.light] || a.client.localeCompare(b.client));
-  const out = [`*Atlas: client report, ${day}*`];
+  const out = [`*Atlas: client report, ${day}*`, ''];
   const todo = sorted.filter((b) => b.focus);
-  out.push(`*Focus today:* ${todo.length ? '' : 'nothing urgent: every client is sending at full volume and on pace'}`);
-  todo.forEach((b, i) => out.push(`${i + 1}. ${b.light} ${b.client}: ${b.focus}`));
+  out.push('*Do first*');
+  if (!todo.length) out.push('Nothing urgent: every client is sending at full volume and on pace.');
+  todo.forEach((b, i) => out.push(`${numberEmoji(i + 1)} ${b.client}: ${b.focus}`));
   for (const b of sorted) {
-    out.push('', `*${b.light} ${b.client}*`);
-    for (const l of b.lines) out.push(`• ${l}`);
+    out.push('', '────────', `*${b.light} ${b.client}*`);
+    for (const l of b.lines) out.push(l);
   }
-  if (extra.length) out.push('', '*Check in Airtable*', ...extra.map((x) => `• ${x}`));
+  if (extra.length) out.push('', '────────', '*Check in Airtable*', ...extra.map((x) => `• ${x}`));
   return out.join('\n');
 }
-
 /** Blocks for every active client (Dulcy included), from the Campaigns rows. Pure. */
 export function clientBlocks(rows: CampaignRow[], activeClients: string[]): { blocks: ClientBlock[]; extra: string[] } {
   const rate = agencyRate(rows);

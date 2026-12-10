@@ -1230,6 +1230,8 @@ Each area has its one-line status and, under it, the detail (Round 6, 2026-11-28
   - 🔨 Next up: each campaign being built with "List ✓ · Copy: client review · Client OK: not started".
   - "Check in Airtable": live campaigns of inactive clients (pause or mark Completed).
 - **On Today:** Ada's brief and Atlas's client report (below Campaigns) each have **Open full**, which opens the whole report.
+- **Run them again now:** `cd /opt/dulcy-os/engine/deploy && docker compose exec engine node dist/src/cli.js agent ada.brief` writes a fresh brief and client report (HQ shows the new ones; Slack gets each at most once a day).
+- **Client report layout (2026-12-10, Alex: "too hard to read"):** "Do first" list with 1️⃣ 2️⃣ 3️⃣; then per client: one status line (Sending · Finishing · Full volume ✅/❌), one 👉 line (the thing to do), then short sections, one campaign per line: *Live*, *Approved, ready to launch*, *Launch failed*, *Being built*. Short campaign names (the part before the first " - " or ","; "(Direct)"/"(Generic)" for the halves); repeats shown once with "(×3)"; 4+ too-early campaigns are one count line. Nothing sending + an approved campaign = "Launch X". Ada's Top 5 uses 1️⃣ 2️⃣ 3️⃣ too, with no repeats and no "Sienna: Sienna:".
 - **Run them again now:** `docker compose exec engine node dist/src/cli.js agent ada.brief` writes a fresh brief and client report (HQ shows the new ones; Slack gets each at most once a day).
 - **Cancelled domains** (2026-12-10): when a domain's Purchase Status is Cancelled, its open "Replace Domain" rows in Spam Remediation Queue are set to Rejected automatically, along with its inboxes being marked Cancelled.
 
