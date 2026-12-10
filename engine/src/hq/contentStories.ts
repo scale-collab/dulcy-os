@@ -1,7 +1,7 @@
 // Instagram Story sequences in HQ (Alex 2026-12-06: "we need to build that"; "5-6 days of the week not
 // all 7"; frames "4-5 is okay"). Each main-channel video gets its share of the week's sequences:
 // Story Sequences Per Week (Settings, Alex Woung: 6) split over Videos Per Week (2) = 3 per video.
-// They start on the publish day and take the next free days (Sunday off; days another video's stories use are skipped).
+// They start on the publish day and take the next free days (Friday off since 2026-12-10, was Sunday; days another video's stories use are skipped).
 // Making them: one Content Story Sequences row per day (Draft → Generating), then the existing n8n
 // "[Content OS] Generate Instagram Story Sequence" webhook writes the frames (copy, time, an approved
 // Frame.io photo not reused that week) and marks the sequence Needs Review. With CONTENT_ENGINE=on the engine job
@@ -46,7 +46,7 @@ const addDays = (ymd: string, n: number) => { const d = new Date(`${ymd}T12:00:0
 /**
  * The story days for one video. Pure. Changed 2026-12-06 (bug check: a Tue/Wed video got Monday stories, before it
  * was out; a Sunday video got days already past): they start ON the publish day and take the next free days,
- * Sunday off, skipping days another main video's stories already use (`taken`). Its share: perWeek sequences a week
+ * Friday off (Alex 2026-12-10: "Monday, Tuesday, Wednesday, Thursday, skip Friday, Saturday, Sunday"; was Sunday), skipping days another main video's stories already use (`taken`). Its share: perWeek sequences a week
  * (at most 6) over videosPerWeek videos, rounded up (6 and 2 → 3).
  */
 export function storyDates(publishYmd: string, perWeek: number, videosPerWeek: number, taken: ReadonlySet<string> = new Set()): string[] {
@@ -57,7 +57,7 @@ export function storyDates(publishYmd: string, perWeek: number, videosPerWeek: n
   const out: string[] = [];
   for (let i = 0; i < 21 && out.length < per; i++) {
     const day = addDays(publishYmd, i);
-    if (new Date(`${day}T12:00:00Z`).getUTCDay() === 0 || taken.has(day)) continue;
+    if (new Date(`${day}T12:00:00Z`).getUTCDay() === 5 || taken.has(day)) continue;
     out.push(day);
   }
   return out;
