@@ -72,6 +72,16 @@ export function pickVideo(items: FrameItem[]): FrameItem | null {
   const files = items.filter((i) => i.type === 'file');
   return files.find((i) => i.mediaType.startsWith('video/')) ?? files[0] ?? null;
 }
+/**
+ * The caption-free copy of a finished video, for clipping (Alex 2026-12-10). The Raw channel's finished video has
+ * captions burned in, and the 9:16 crop cuts them off at the sides, so Sienna also exports the same cut without captions
+ * to the Final folder as its own file named "... clean for clips" (never stacked on the finished video). Pure.
+ */
+export const isCleanCopy = (name: string) => /\b(clean|no[ -]?captions?|for clips)\b/i.test(name);
+/** The clean copy in a Final folder (a video file whose name marks it), never the registered finished video. Pure. */
+export function pickClean(items: FrameItem[], finalId = ''): FrameItem | null {
+  return items.find((i) => i.type === 'file' && i.id !== finalId && isCleanCopy(i.name) && (i.mediaType.startsWith('video/') || /\.(mp4|mov|m4v)$/i.test(i.name))) ?? null;
+}
 /** The newest file of a version stack: latest created_at (ties: first listed, which Frame.io lists newest first). Pure. */
 export function headVersion(versions: FrameItem[]): FrameItem | null {
   const files = versions.filter((i) => i.type === 'file');
@@ -221,7 +231,9 @@ export const contentFrameSyncStage: Stage = (ctx) => onVideo(ctx, 'Sync Frame.io
   let raw = matchFolder(kids, 'Raw', true), fin = matchFolder(kids, 'Final', true);
   if (!raw) { raw = await frame.createFolder(video.id, 'Raw'); created = true; }
   if (!fin) { fin = await frame.createFolder(video.id, 'Final'); created = true; }
-  const [rawFiles, finalFiles] = await Promise.all([frame.children(raw.id).then((x) => withStacks(frame, x)), frame.children(fin.id).then((x) => withStacks(frame, x))]);
+  let [rawFiles, finalFiles] = await Promise.all([frame.children(raw.id).then((x) => withStacks(frame, x)), frame.children(fin.id).then((x) => withStacks(frame, x))]);
+  // The clean-for-clips copy is never the finished video.
+  finalFiles = finalFiles.filter((x) => !isCleanCopy(x.name));
   const fields = frameSyncFields(r, { folderName, rawUrl: folderUrl(raw.id, raw.viewUrl), finalUrl: folderUrl(fin.id, fin.viewUrl), created, raw: pickVideo(rawFiles), final: pickVideo(finalFiles) });
   // Alex 2026-12-09: "the default's going to be Opus Clip": an empty Editing Route is written as OpusClip (DaVinci stays a hand pick).
   if (r.routeChosen === false) fields[XF.editingRoute] = 'OpusClip';
@@ -253,20 +265,25 @@ export const contentOpusSubmitStage: Stage = (ctx) => {
     if (!folderId) throw new PermanentError(`The Frame.io ${useRaw ? 'Raw' : 'Final'} folder link is invalid. Run Sync Frame.io first.`);
     const files = await withStacks(frame, await frame.children(folderId));
     const src = useRaw ? pickVideo(files) : files.find((x) => x.type === 'file' && x.id === r.finalId) ?? null;
+    // Clips come from the clean copy when there is one (OpusClip then adds its own 9:16 captions); the Raw channel's
+    // finished video has captions burned in, so it is never clipped without one (Alex 2026-12-10: "I will look crappy").
+    const clean = pass === 'short' && !fromRaw ? pickClean(files, r.finalId) : null;
+    if (pass === 'short' && !fromRaw && !clean && sourceHasCaptions(r.channel, false)) throw new PermanentError('This Raw video has captions burned in, and the 9:16 clips would cut them off. Export the same cut without captions, upload it to the Frame.io Final folder as its own file named "<title> - clean for clips", then press "Create short clips" again.');
+    const send = clean ?? src;
     if (!src) throw new PermanentError(useRaw ? 'No video file is in the Frame.io Raw folder. Upload the recording and wait for Frame.io to finish processing.' : 'The registered finished video is not in the Final folder. Sync Frame.io, then try again.');
-    if (notReady(src)) throw new RetryableError('The video is still processing in Frame.io.');
+    if (notReady(src) || notReady(clean)) throw new RetryableError('The video is still processing in Frame.io.');
     const title = r.ytTitle || r.title;
     const jobTitle = `${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`;
     // One paid project per video pass and source file: a retry or a second press reuses the first answer.
     const projectId = await ctx.paid({
-      callKey: `${pass}:${src.id}`, provider: 'opusclip', units: 1, scope: 'record',
-      run: async () => opus.submit(opusBody(pass, await frame.shareFile(FRAME_PROJECT, src.id, `OpusClip - ${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`), jobTitle, { captions: !sourceHasCaptions(r.channel, fromRaw) })),
+      callKey: `${pass}:${send!.id}`, provider: 'opusclip', units: 1, scope: 'record',
+      run: async () => opus.submit(opusBody(pass, await frame.shareFile(FRAME_PROJECT, send!.id, `OpusClip - ${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`), jobTitle, { captions: clean ? true : !sourceHasCaptions(r.channel, fromRaw) })),
       dryRunResult: () => 'DRYRUN',
     });
     const fields: Record<string, unknown> = pass === 'long'
       ? { [XF.opusProjectId]: projectId, [XF.opusStatus]: 'Processing', [XF.error]: '', [XF.message]: 'Long-form edit project created in OpusClip (16:9, no captions). Complete the full edit, export it, upload it to the Frame.io Final folder, then Sync Frame.io.' }
       : { [XF.shortProjectId]: projectId, [XF.shortSourceAssetId]: src.id, [XF.shortJobState]: 'Processing', [XF.opusStatus]: 'Processing', [XF.error]: '',
-        [XF.message]: fromRaw ? 'Short-clips project created in OpusClip from the recording (clips only, no full edit). Waiting for clips.' : 'Short-clips project created in OpusClip. Waiting for clips.' };
+        [XF.message]: fromRaw ? 'Short-clips project created in OpusClip from the recording (clips only, no full edit). Waiting for clips.' : clean ? 'Short-clips project created in OpusClip from the clean copy (no burned-in captions; OpusClip adds 9:16 captions). Waiting for clips.' : 'Short-clips project created in OpusClip. Waiting for clips.' };
     await at.update(CONTENT, r.id, fields);
     return { message: String(fields[XF.message]), projectId, pass };
   });
