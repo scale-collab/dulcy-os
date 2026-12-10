@@ -37,6 +37,7 @@ import { SLACK_READ_TOOL, slackRead } from './chatSlackRead.js';
 import { FATHOM_TOOL, fathomMeetings } from './chatFathom.js';
 import { apiRead, apiReadTool } from './chatApi.js';
 import { labelCheck, type Period } from './periodLabel.js';
+import { defaultAnswerChecker, evidenceText, needsCheck, rewriteAsk, type AnswerChecker } from './answerCheck.js';
 import { GOOGLE_CHAT_READ_TOOL, googleChatRead } from './googleChat.js';
 import { linkCard } from './cardChat.js';
 import { PROPOSE_CHANGE_TOOL as PROPOSE_CHANGE_DEF } from '../agents/runChange.js';
@@ -62,7 +63,7 @@ export interface ModelReply { content: any[]; stop_reason: string | null; usage?
 /** live.onText (voice mode): the model streams and hands over each piece of text as it is written. */
 export type ChatModel = (stable: string[], varying: string, messages: Msg[], tools: Tool[], maxTokens: number, live?: { onText?: (delta: string) => void }) => Promise<ModelReply>;
 
-export interface ChatDeps { db: Db; cfg: Config; at?: HqAirtable; model?: ChatModel; user: HqUser }
+export interface ChatDeps { db: Db; cfg: Config; at?: HqAirtable; model?: ChatModel; user: HqUser; /** The answer check (answerCheck.ts); null = off, unset = the default. */ checker?: AnswerChecker | null }
 export interface SavedMessage { id: number; threadId: number; role: 'user' | 'assistant'; author: string; text: string; sources: string[]; tools: { name: string; input: unknown; note: string; threadId?: number; card?: string }[]; created: string; files?: ChatFile[]; replyTo?: number | null }
 
 const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
@@ -575,7 +576,8 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
   const periods: Period[] = []; // dated money reports read in this answer (periodLabel.ts)
-  const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
+  const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0, check: '' as string };
+  const evidence: string[] = []; let unfinished = false; // look-up results for the answer check; refused or cut short
   const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked, phone, depth: t.depth ?? 0 };
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
@@ -595,7 +597,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     for (const key of ['input_tokens', 'output_tokens', 'cache_read_input_tokens'] as const) usage[key] += Number((res.usage as any)?.[key] ?? 0);
     const textNow = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
     if (res.stop_reason === 'refusal') {
-      finalText = "I can't help with that one. Ask Alex.";
+      finalText = "I can't help with that one. Ask Alex."; unfinished = true;
       if (live?.onText && !streamed) live.onText(finalText);
       live?.onRoundEnd?.();
       break;
@@ -623,6 +625,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
       // Still nothing: the last words it wrote next to a look-up are the answer, before "No answer.".
       finalText = textNow || (res.stop_reason === 'max_tokens' ? '' : (!(t.voice && live?.onText) && saidBefore.at(-1)) || 'No answer.');
       if (parts.length) finalText = [...parts, finalText].reduce((a, b) => (!b ? a : /\s$/.test(a) || /^\s/.test(b) ? a + b : `${a} ${b}`));
+      if (res.stop_reason === 'max_tokens') unfinished = true;
       if (res.stop_reason === 'max_tokens') finalText = calls.length && !textNow
         ? `${finalText}\n\n(Nothing was saved: the change was too long to write in one chat answer. For a script, use the video's "Rewrite script with a note" box, or ask again in fewer words.)`.trim()
         : `${finalText}\n\n(Answer cut short: the length limit was reached even after continuing. Ask a narrower question.)`.trim();
@@ -639,6 +642,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
         if (out.period) periods.push(out.period);
         used.push({ name: c.name, input: c.input, note: out.note, ...(out.threadId ? { threadId: out.threadId } : {}), ...(out.card ? { card: out.card } : {}) });
         const json = JSON.stringify(out.data);
+        evidence.push(`${c.name} ${JSON.stringify(c.input).slice(0, 300)}\n${json.slice(0, RESULT_CAP)}`);
         results.push({ type: 'tool_result', tool_use_id: c.id, content: json.length > RESULT_CAP ? `${json.slice(0, RESULT_CAP)} …(HQ cut this tool answer at ${RESULT_CAP.toLocaleString('en-US')} characters to fit the chat. The source is NOT cut: ask for one item, e.g. gmail_thread with message_id)` : json });
       } catch (e) {
         used.push({ name: c.name, input: c.input, note: `error: ${String((e as Error).message ?? e).slice(0, 200)}` });
@@ -646,6 +650,25 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
       }
     }
     messages.push({ role: 'user', content: results });
+  }
+  // A second look before it is saved (answerCheck.ts, Alex 2026-12-10): an answer with numbers from look-ups is
+  // checked against that data by the cheap model; real errors are fixed by the agent in one rewrite. Never blocks.
+  const checker = deps.checker !== undefined ? deps.checker : defaultAnswerChecker(cfg);
+  if (checker && !t.voice && !phone && !unfinished && needsCheck(finalText, evidence.length)) {
+    try {
+      const r = await checker(t.message, finalText, evidenceText(evidence));
+      usage.check = r.ok ? 'ok' : `fixed: ${r.problems.join(' | ')}`.slice(0, 1000);
+      if (!r.ok) {
+        messages.push({ role: 'assistant', content: [{ type: 'text', text: finalText }] as any });
+        messages.push({ role: 'user', content: [{ type: 'text', text: rewriteAsk(r.problems) }] as any });
+        const res = await model(stable, varying, messages, [], Math.max(256, cfg.hqChatMaxTokens));
+        usage.rounds++;
+        for (const key of ['input_tokens', 'output_tokens', 'cache_read_input_tokens'] as const) usage[key] += Number((res.usage as any)?.[key] ?? 0);
+        const fixed = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+        if (fixed && res.stop_reason !== 'max_tokens' && res.stop_reason !== 'refusal') finalText = fixed;
+        else { finalText = `${finalText}\n\n⚠️ Double-check: ${r.problems.join(' ')}`; usage.check = `flagged: ${r.problems.join(' | ')}`.slice(0, 1000); }
+      }
+    } catch (e) { usage.check = `check failed: ${String((e as Error).message ?? e).slice(0, 200)}`; }
   }
   // Money numbers labelled with the wrong period get a correction line (Alex 2026-12-10: 3 months headed "November").
   const periodNote = labelCheck(finalText, periods);
