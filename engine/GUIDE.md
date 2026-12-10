@@ -3009,3 +3009,9 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 ## "Do it now": simple asks need no card (2026-12-10)
 - Ask any agent in chat for one exact, simple change, e.g. "add sydneyevan.com to MJJ's do-not-contact list" or "fix this lead's phone". It does it right away and says "Done". It runs within a minute; a record stays in Decisions.
 - Still a card: lead lists, campaigns, copy, offers, plans, anything the agent suggested, sends, launches, pauses, deletes, money, engine jobs, Google Chat posts, more than 5 changes or more than 50 rows. If your ask is one of these, the agent makes the card and tells you why.
+
+## Smarter agents in your chats (2026-12-10)
+- When you type to an agent in HQ, it now uses the same strong model as Claude Code and can look things up 12 times per answer (was 4), so it checks instead of guessing.
+- If it still hasn't checked something, it says "I haven't checked X yet" first.
+- Josh's chats, voice and phone calls stay on the faster, cheaper setup. Settings: `HQ_CHAT_OWNER_MODEL`, `HQ_CHAT_OWNER_MAX_ROUNDS` (default 12).
+- Cost: each of your messages costs more than before (stronger model, more look-ups).
