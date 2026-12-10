@@ -112,7 +112,7 @@ test("round 5: Atlas's take: 2-3 sentences, only the campaign's own numbers", ()
   assert.equal(pause.lines.length, 3);
 
   const early = atlasTake(row({ sent: 300, contacted: 300, interested: 0, booked: 0 }), { agencyRate: RATE, now: NOW });
-  assert.equal(early.lines[1], 'Too early to judge: under 500 emails sent.');
+  assert.equal(early.lines[1], 'Too early to judge: under 1,000 emails sent.');
   const weak = atlasTake(row({ interested: 30, booked: 2 }), { agencyRate: RATE, now: NOW });
   assert.equal(weak.lines[2], 'Only 2 of 30 interested booked a meeting: Echo should push the follow-ups.');
   assert.equal(judgeRate({ sent: 1500, interested: 0 }, RATE), 'No interested reply after 1,500 emails: the list or the offer is not landing.');
@@ -142,7 +142,7 @@ test("round 5: Atlas's take uses his stored plan and his newest note; finished a
   assert.deepEqual(done.lines, ['Finished 10/1: 40 interested replies and 8 meetings from 5,000 emails to 2,500 leads, bounce 1.9%.', 'Well above the agency average: 1 interested per 125 emails (agency: 1 per 200); 1 meeting per 625 emails (agency: 1 per 3,400).']);
   assert.equal(judgeRate({ sent: 1000, interested: 2, replies: 10, meetings: 0 }, RATE, undefined, true), 'Well under the agency average: 1 interested per 500 emails (agency: 1 per 200); no meeting booked in 1,000 emails.', 'no next step on a finished campaign');
   const small = atlasTake(row({ group: 'done', status: 'Inactive', sent: 200, contacted: 0, interested: 1, booked: 0, bounce: 0 }), { agencyRate: RATE, now: NOW });
-  assert.deepEqual(small.lines, ['Stopped: 1 interested reply and 0 meetings from 200 emails, bounce 0%.', 'Under 500 emails sent: too few to judge.']);
+  assert.deepEqual(small.lines, ['Stopped: 1 interested reply and 0 meetings from 200 emails, bounce 0%.', 'Under 1,000 emails sent: too few to judge.']);
 
   const building = atlasTake(row({ group: 'building', status: 'Draft', sent: 0, now: { key: 'copy', label: 'Copy', note: 'internal review', state: 'now' } }), { agencyRate: RATE, now: NOW });
   assert.deepEqual(building.lines, ['Not sending yet: it is at Copy (internal review).', 'Scribe has the next step.']);

@@ -74,6 +74,10 @@ export interface BriefData {
   autoOn?: { agent: string; label: string }[];
   /** Top of Alex's to-do (HQ "Do now", replies left out): the Top 5 comes from here when it was read. */
   todo?: string[];
+  /** Round 7: Atlas's numbers (campaign groups, clients under full capacity) and Ledger's money line + headline. */
+  atlas?: import('./atlasDaily.js').AtlasSummary;
+  money?: string;
+  moneyHeadline?: string;
 }
 /** The active agents (2026-11-24): every one gets a line in "What the agents did", even with nothing logged. */
 export const BRIEF_AGENTS = ['Atlas', 'Scout', 'Scribe', 'Echo', 'Riley', 'Cole', 'Ledger', 'Sienna'];
@@ -90,42 +94,19 @@ export function briefKind(event: string): string {
 }
 const names = (xs: string[], k = 4) => xs.slice(0, k).join('; ') + (xs.length > k ? `; +${xs.length - k} more` : '');
 
-/** The brief text (Slack mrkdwn). Pure, so it is tested with fixed data. */
+/**
+ * The brief text (Slack mrkdwn). Pure, so it is tested with fixed data.
+ * Round 7 (Alex 2026-12-10: "a real report that a COO would give the CEO on how everybody's doing … just the gist"):
+ * a bottom line, then one line per agent. No decision list (the Decisions tab has them), no auto-approve list, no
+ * emoji in front of an agent (it hid the agent's face); a problem is said in the agent's own line.
+ */
 export function writeBrief(d: BriefData): string {
   const day = d.now.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'short', day: 'numeric' });
   const since = d.now.getTime() - 86_400_000;
   const recent = (iso: string) => Date.parse(iso) >= since;
   const lines = [`*Good morning, ${day}*`];
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-  // Waiting on Alex: the count, by agent, and the oldest titles (Round 6: the detail is back).
-  // Waiting on you = the decisions only Alex can make; replies and follow-ups are Echo's pile for Josh (Alex 2026-12-10).
-  const urgent = d.decisions.filter((x) => !isReplyCard(x));
-  const replyDecisions = d.decisions.length - urgent.length;
-  const bounceDecisions = urgent.filter((x) => /^(Fixed: )?Bounce /i.test(x.title)).length;
-  const oldestFirst = [...urgent].sort((a, b) => a.created.localeCompare(b.created));
-  const byAgentWaiting = tally(urgent.map((x) => x.agent || 'Other'));
-  lines.push(urgent.length
-    ? `*Waiting on you:* ${urgent.length} decision${urgent.length === 1 ? '' : 's'}${bounceDecisions || d.purchases ? ` (${[bounceDecisions ? `${bounceDecisions} bounce` : '', d.purchases ? `${d.purchases} purchase card${d.purchases === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')})` : ''}`
-    : '*Waiting on you:* nothing');
-  // Every waiting decision is listed (Alex 2026-12-10: "it says 13 more … I need to actually see what the 13 more is").
-  if (urgent.length) {
-    lines.push(`• By agent: ${byAgentWaiting.map(([a, n]) => `${a} ${n}`).join(', ')}`);
-    for (const x of oldestFirst) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(noAgentTwice(x.agent, x.title), 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
-  }
-  // Replies are the inbox's work, not Alex's (Alex 2026-12-10: no "not counted", no person's name in the brief).
-  if (replyDecisions) lines.push(`• ${replyDecisions} repl${replyDecisions === 1 ? 'y' : 'ies'} and follow-ups on Echo's pile`);
-
-  // Auto-approve (Alex 2026-11-30): what the toggle approved for Alex in the last 24 h, and which toggles are on.
-  if (d.autoApproved?.length || d.autoOn?.length) {
-    const n = d.autoApproved?.length ?? 0;
-    const on = (d.autoOn ?? []).map((a) => `${a.agent} ${a.label}`).join(', ');
-    lines.push(`*Auto-approved (last 24 h):* ${n ? `${n} card${n === 1 ? '' : 's'} (${tally((d.autoApproved ?? []).map((x) => x.agent)).map(([a, k]) => `${a} ${k}`).join(', ')})` : 'nothing'}${on ? ` · on: ${on}` : ''}`);
-    for (const x of (d.autoApproved ?? []).slice(0, 5)) lines.push(`• ${x.agent}: ${short(x.title, 90)}${x.client ? ` (${shortClient(x.client)})` : ''}`);
-    if (n > 5) lines.push(`• +${n - 5} more on Decisions`);
-  }
-
-  // Team update (Alex 2026-12-10: "imagine a real CEO asking for an update from his entire team, but Ada's the one doing
-  // that"): one line per agent: how its area is, what it did, anything late. Campaign detail is on Today → Campaigns.
   const newInterested = d.replies.filter((r) => recent(r.repliedAt) && INTERESTED.includes(r.status));
   const booked = d.replies.filter((r) => recent(r.bookedAt));
   const sent = d.replies.filter((r) => recent(r.sentAt));
@@ -134,16 +115,29 @@ export function writeBrief(d: BriefData): string {
   // 97%+ sent = completed (Alex 2026-12-10), so it is not "sending".
   const active = d.campaigns.filter((c, i) => c.status === 'Active' && !containers.has(String(i)) && c.progress < 0.97);
   const over4 = active.filter((c) => c.bounce > 4);
-  const at60 = active.filter((c) => c.progress >= 0.6 && c.progress < 0.95);
   const pausedToday = d.campaigns.filter((c) => c.status === 'Paused' && recent(c.changed));
   const resting = d.accounts.filter((a) => a.stage === 'Resting 7 Days').length;
   const replace = d.accounts.filter((a) => a.stage.startsWith('Replace')).length;
   const all = (pairs: [string, number][]) => pairs.map(([a, b]) => `${a} ${b}`).join(', ');
+  const at = d.atlas;
+
+  // Bottom line: campaigns, sales, money, in three short sentences.
+  const bottom: string[] = [];
+  if (at) bottom.push(`${plural(at.live, 'campaign')} live: ${at.groups.well} performing well, ${at.groups.look} need${at.groups.look === 1 ? 's' : ''} a look, ${at.groups.time} too early to judge${at.underCapacity.length ? `; ${at.underCapacity.length} of ${at.clients} clients under full capacity` : `; every client at full capacity`}.`);
+  else bottom.push(`${plural(active.length, 'campaign')} sending${over4.length ? `, ${over4.length} over 4% bounce` : ''}.`);
+  bottom.push(`Last 24 h: ${plural(newInterested.length, 'new interested reply', 'new interested replies')}, ${plural(booked.length, 'meeting')} booked.`);
+  if (d.moneyHeadline) bottom.push(d.moneyHeadline);
+  lines.push('*Bottom line*', bottom.join(' '));
+
   const area: Record<string, string> = {
-    Atlas: `${active.length} campaign${active.length === 1 ? '' : 's'} sending${over4.length ? ` · ${over4.length} over 4% bounce` : ''}${at60.length ? ` · ${at60.length} past 60% (next campaign due)` : ''}${pausedToday.length ? ` · ${pausedToday.length} paused in the last 24 h` : ''}`,
-    Echo: `${newInterested.length} new interested${newInterested.length ? ` (${all(tally(newInterested.map((r) => d.clientName(r.ws))))})` : ''} · ${booked.length} meeting${booked.length === 1 ? '' : 's'} booked${booked.length ? ` (${all(tally(booked.map((r) => d.clientName(r.ws))))})` : ''} · ${sent.length} repl${sent.length === 1 ? 'y' : 'ies'} sent · ${waitingDrafts} draft${waitingDrafts === 1 ? '' : 's'} waiting`,
-    Riley: resting || replace ? `${resting} inbox${resting === 1 ? '' : 'es'} resting · ${replace} to replace` : 'inboxes fine (none resting, none to replace)',
-    Ledger: d.purchases ? `${d.purchases} purchase card${d.purchases === 1 ? '' : 's'} waiting for you` : 'no purchase waiting',
+    Atlas: at ? [`${at.groups.look} need a look · ${at.groups.pace} to watch · ${at.groups.well} performing well · ${at.groups.time} too early`,
+      at.underCapacity.length ? `under full capacity: ${at.underCapacity.map((u) => `${u.client} ${u.text}`).join(', ')}` : 'every client at full capacity',
+      at.toDo.length ? `${plural(at.toDo.length, 'client')} need${at.toDo.length === 1 ? 's' : ''} you (Today → Campaigns)` : '',
+      pausedToday.length ? `${pausedToday.length} paused in the last 24 h` : ''].filter(Boolean).join(' · ')
+      : `${plural(active.length, 'campaign')} sending${over4.length ? ` · ${over4.length} over 4% bounce` : ''}`,
+    Echo: `${newInterested.length} new interested${newInterested.length ? ` (${all(tally(newInterested.map((r) => d.clientName(r.ws))))})` : ''} · ${plural(booked.length, 'meeting')} booked${booked.length ? ` (${all(tally(booked.map((r) => d.clientName(r.ws))))})` : ''} · ${plural(sent.length, 'reply', 'replies')} sent · ${plural(waitingDrafts, 'draft')} waiting`,
+    Riley: resting || replace ? `${resting} inbox${resting === 1 ? '' : 'es'} resting · ${replace} to replace` : 'inboxes fine',
+    Ledger: d.money ?? 'money not read (Xero and the P/L sheet: UNKNOWN)',
   };
   const byAgent = tally(d.activity.map((a) => a.agent));
   const agents = [...BRIEF_AGENTS, ...byAgent.map(([a]) => a).filter((a) => !BRIEF_AGENTS.includes(a))];
@@ -151,13 +145,16 @@ export function writeBrief(d: BriefData): string {
   for (const agent of agents) {
     const mine = d.activity.filter((a) => a.agent === agent);
     const failed = mine.filter((a) => a.type === 'Step failed').length;
-    const did = !mine.length ? '' : agent === 'Echo' ? `${mine.length} reply step${mine.length === 1 ? '' : 's'}`
-      : tally(mine.map((a) => briefKind(a.event) || a.type || 'Step')).map(([k, n]) => (n > 1 ? `${n}× ${k}` : k)).join(', ');
     const t = d.team?.find((x) => x.agent === agent);
     const problem = t?.ok === false ? t.line.replace(/^[✓⚠️·]+\s*/u, '') : '';
     const late = (d.agentWork ?? []).filter((l) => l.startsWith(`• ${agent}: `)).length;
-    const parts = [area[agent], did ? `did: ${did}` : '', failed ? `${failed} failed` : '', late ? `${late} task${late === 1 ? '' : 's'} late` : '', problem ? `problem: ${problem}` : ''].filter(Boolean);
-    lines.push(`• ${problem || failed ? '⚠️ ' : ''}${agent}: ${parts.length ? parts.join(' · ') : 'nothing to report'}`);
+    // The gist only: what it did is a count, not a list (Alex: "this is going to fill up in one big giant list").
+    const did = mine.length && !area[agent] ? `${plural(mine.length, 'step')} done` : '';
+    const auto = (d.autoApproved ?? []).filter((x) => x.agent === agent).length;
+    const autoOn = (d.autoOn ?? []).find((x) => x.agent === agent);
+    const autoPart = auto || autoOn ? `${auto ? `${plural(auto, 'card')} auto-approved` : 'auto-approve'}${autoOn ? ` (on ${autoOn.label})` : ''}` : '';
+    const parts = [area[agent], did, autoPart, failed ? `${failed} failed` : '', late ? `${plural(late, 'task')} late` : '', problem ? `problem: ${problem}` : ''].filter(Boolean);
+    lines.push(`• ${agent}: ${parts.length ? parts.join(' · ') : 'nothing to report'}`);
   }
 
   if (d.week?.length) {
@@ -240,16 +237,21 @@ export const adaBriefStage: Stage = async (ctx) => {
     auto.activeAutoApprove(ctx.db, now).catch(() => []),
   ]);
   const todo = await briefTodo(ctx.db, at).catch(() => [] as string[]);
-  const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale, 25) : undefined, team, autoApproved, autoOn, todo });
   // Atlas's client-by-client report, written with the brief (Alex 2026-12-10); its failure never stops the brief.
   let clients = '';
-  try { const { atlasClientReport } = await import('./atlasDaily.js'); clients = await atlasClientReport(ctx.db, at, now, { dryRun: ctx.dryRun, jobId: ctx.job.id, cfg }); }
+  let atlas: BriefData['atlas'];
+  try { const { atlasClientReport } = await import('./atlasDaily.js'); const r = await atlasClientReport(ctx.db, at, now, { dryRun: ctx.dryRun, jobId: ctx.job.id, cfg }); clients = r.text; atlas = r.summary; }
   catch (e) { console.error(JSON.stringify({ level: 'warn', message: 'atlas client report failed', err: String((e as Error).message ?? e).slice(0, 200) })); }
+  // Ledger's money (round 7): read only; a failure leaves it UNKNOWN.
+  const mm = await import('./adaMoney.js');
+  const facts = await mm.readMoneyFacts(ctx.db, cfg, now).catch(() => null);
+  const text = writeBrief({ ...(await gather(at, now, weekly)), agentWork: stale ? agentWorkLines(stale, 25) : undefined, team, autoApproved, autoOn, todo, atlas,
+    money: facts ? mm.ledgerLine(facts, now.getTime()) : undefined, moneyHeadline: facts ? mm.moneyHeadline(facts, now.getTime()) : undefined });
   // HQ keeps every brief (Today shows the latest); Slack only while SLACK_REPORTS=on.
   const lines = text.split('\n');
   await saveReport(ctx.db, {
     agent: 'Ada', kind: 'brief', title: lines[0].replace(/\*/g, ''), body: lines.slice(1).join('\n'),
-    summary: [lines.find((l) => l.startsWith('*Waiting on you:*')), lines.find((l) => l.startsWith('• Atlas: ') || l.startsWith('• ⚠️ Atlas: '))].filter(Boolean).join('\n'),
+    summary: lines[lines.indexOf('*Bottom line*') + 1] ?? '',
     data: { weekly }, dryRun: ctx.dryRun, jobId: ctx.job.id, dedupeKey: `ada:${ctx.job.id}`,
   });
   if (!slackReports(cfg)) return { message: 'Brief saved to HQ (Slack reports off)', text };

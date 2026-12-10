@@ -221,12 +221,11 @@ test('tick: off or past the end date approves nothing', { skip }, async () => {
   assert.equal(status('recMAN00000000002'), 'Waiting');
 });
 
-test('Ada\'s brief lists what was auto-approved', () => {
+test('Ada\'s brief says what was auto-approved in the agent\'s own line (round 7: no separate list)', () => {
   const text = writeBrief({ now: T0, decisions: [], replies: [], campaigns: [], accounts: [], purchases: 0, activity: [], clientName: (x) => x,
     autoApproved: [{ agent: 'Riley', title: 'Patch the intake webhook mapping', client: 'Dulcy' }], autoOn: [{ agent: 'Riley', label: 'until Tue 6 pm' }] });
-  assert.match(text, /\*Auto-approved \(last 24 h\):\* 1 card \(Riley 1\) · on: Riley until Tue 6 pm/);
-  assert.match(text, /• Riley: Patch the intake webhook mapping \(Dulcy\)/);
-  assert.doesNotMatch(writeBrief({ now: T0, decisions: [], replies: [], campaigns: [], accounts: [], purchases: 0, activity: [], clientName: (x) => x }), /Auto-approved/);
+  assert.match(text, /• Riley: inboxes fine · 1 card auto-approved \(on until Tue 6 pm\)/);
+  assert.doesNotMatch(writeBrief({ now: T0, decisions: [], replies: [], campaigns: [], accounts: [], purchases: 0, activity: [], clientName: (x) => x }), /auto-approved/);
 });
 
 // ---------- the owner-only route ----------

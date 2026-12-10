@@ -6,8 +6,8 @@
 // campaigns with "list done? copy done?", and the one thing to focus on today.
 import type { Db } from '../db/pool.js';
 import type { AirtableClient } from '../providers/airtable.js';
-import { buildRows, clientIndex, containerIds, readCampaignsSource, type CampaignRow, type Step } from '../hq/campaigns.js';
-import { agencyRate, campaignHow, type HowCampaign } from '../hq/today.js';
+import { buildRows, CAMPAIGN_LIMITS, clientIndex, containerIds, readCampaignsSource, type CampaignRow, type Step } from '../hq/campaigns.js';
+import { agencyRate, campaignGroups, campaignHow, type HowCampaign } from '../hq/today.js';
 import { saveReport } from '../hq/reports.js';
 import { sendingAccountsView } from '../hq/sendingAccounts.js';
 import { numberEmoji, shortClient } from './ada.js';
@@ -29,6 +29,9 @@ export interface ClientView {
 }
 export interface ClientBlock { client: string; light: Light; lines: string[]; focus: string; view: ClientView }
 const FINISHING = 0.95;
+/** Full capacity = 90%+ of the inboxes' daily volume in use; Dulcy's own campaigns are never "not at full capacity" (Alex 2026-12-10). */
+export const FULL_AT = 0.9;
+export const CAPACITY_EXEMPT = /^dulcy\b/i;
 const pct = (x: number) => `${Number.isInteger(x) ? x : x.toFixed(1)}%`;
 const md = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(d) ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : d);
 const num = (x: number) => x.toLocaleString('en-US');
@@ -134,13 +137,13 @@ export function mergeHalves(halves: CampaignRow[], all: CampaignRow[], how: Map<
   for (const [k, g] of groups) {
     if (g.length === 1) { out.push(g[0]); continue; }
     const main = all.find((x) => x.name === k && x.client === g[0].client);
-    const sum = (f: 'sent' | 'contacted' | 'replies' | 'interested' | 'booked') => g.reduce((a, x) => a + (Number(x[f]) || 0), 0);
+    const sum = (f: 'sent' | 'contacted' | 'replies' | 'interested' | 'booked' | 'totalLeads') => g.reduce((a, x) => a + (Number(x[f]) || 0), 0);
     const worst = [...g].sort((a, b) => b.bounce - a.bounce)[0];
     const still = g.filter((x) => x.progress < FINISHING);
     const dates = g.map((x) => x.launchBy.date).filter((d): d is string => !!d).sort();
     const m: CampaignRow & { bounceHalf?: string } = {
       ...g[0], id: main?.id ?? g[0].id, name: k,
-      sent: sum('sent'), contacted: sum('contacted'), replies: sum('replies'), interested: sum('interested'), booked: sum('booked'),
+      sent: sum('sent'), contacted: sum('contacted'), replies: sum('replies'), interested: sum('interested'), booked: sum('booked'), totalLeads: sum('totalLeads'),
       bookedKnown: g.some((x) => x.bookedKnown === false) ? false : g[0].bookedKnown,
       bounce: worst.bounce, bounceHalf: /generic/i.test(worst.name) ? 'Generic' : /direct/i.test(worst.name) ? 'Direct' : undefined,
       progress: still.length ? Math.max(...still.map((x) => x.progress)) : Math.min(...g.map((x) => x.progress)),
@@ -202,21 +205,27 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
   const h = (r: CampaignRow) => how.get(r.id);
 
   // When the next campaign is due: the first "launch next by" of what is sending (60% rule / inboxes free).
-  const spare = sending.filter((r) => r.launchBy.now);
+  // Round 7 (Alex 2026-12-10: MJJ "sending 1,290 of 1,290, 100%" said "not at full capacity" at 25% sent): the next
+  // campaign is due at 60% sent (RULES), or once every lead of the list has had its first email. "Launch next by" alone
+  // was wrong: it gives each campaign all its inboxes, but a client's campaigns share them.
+  const outOfLeads = (r: CampaignRow) => r.totalLeads > 0 && r.contacted >= r.totalLeads;
+  const spare = sending.filter((r) => r.progress >= CAMPAIGN_LIMITS.next || (r.launchBy.now && outOfLeads(r)));
   const known = sending.filter((r) => r.launchBy.date);
-  const due = sending.map((r) => r.launchBy.date).filter((d): d is string => !!d).sort()[0];
+  // Due now once a campaign is past 60% (or out of new leads); a forecast date is not shown (it assumed unshared inboxes).
+  const due = spare.length ? new Date(nowMs).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : '';
   const nextDay = known.filter((r) => !r.launchBy.now).map((r) => r.launchBy.date!).sort()[0];
   const fullView: ClientView['full'] = !sending.length ? { ok: false, text: 'Nothing sending new leads' }
-    : spare.length ? { ok: false, text: `Inboxes have spare room since ${md(spare.map((r) => r.launchBy.date!).sort()[0])}` }
+    : spare.length ? { ok: false, text: `${nm(spare[0])} is ${Math.round(spare[0].progress * 100)}% sent: next campaign due` }
       : known.length ? { ok: true, text: nextDay ? `Full until about ${md(nextDay)}` : 'Full volume' }
         : { ok: null, text: 'Volume UNKNOWN' };
 
   // Capacity (Alex: "100 accounts × 15 a day = 1,500 a day. If that is not being hit, why?").
   const pctUsed = cap && cap.total > 0 ? cap.used / cap.total : null;
-  const capOk = pctUsed === null ? fullView.ok : pctUsed >= 0.9 && !spare.length;
+  // Full = 90%+ of the inboxes' daily volume in use (Alex 2026-12-10). Dulcy's own (free) campaigns need not run full.
+  const exempt = CAPACITY_EXEMPT.test(client);
+  const capOk = exempt ? true : pctUsed === null ? fullView.ok : pctUsed >= FULL_AT;
   const why = capOk ? '' : !live.length ? 'nothing is sending'
-    : spare.length ? `${nm(spare[0])} has passed 60% and its inboxes are free for the next campaign`
-      : cap && cap.free > 0 ? `${num(cap.free)} a day sits on free inboxes` : '';
+    : cap && cap.free > 0 ? `${num(cap.free)} a day sits on free inboxes` : '';
   const plan = ready.length ? `${nm(ready[0].r)} is approved and ready to launch`
     : inWork.length ? `next up: ${nm(inWork[0].r)} (${inWork[0].s.where})`
       : failedNext.length ? `${nm(failedNext[0].r)} failed: ${failedNext[0].s.where}` : 'nothing is being built';
@@ -238,7 +247,8 @@ export function clientBlock(client: string, rows: CampaignRow[], how0: Map<strin
     : failed.length ? fix(failed[0])
       : !capOk && ready.length ? `Launch ${nm(ready[0].r)}: approved, ${capacity.text.toLowerCase()}`
         : !capOk && !building.length ? `Plan the next campaign: ${capacity.text.toLowerCase()}, nothing is being built`
-          : '';
+          : spare.length && !building.length ? `Plan the next campaign: ${nm(spare[0])} is ${Math.round(spare[0].progress * 100)}% sent, nothing is being built`
+            : '';
   const light: Light = focus ? '🔴' : !capOk || autoPause.length || look.length ? '🟡' : '🟢';
 
   // History for "Atlas thinks": the client's own rate, not only the agency's (Alex: "Human Marketing's niche is harder").
@@ -374,7 +384,15 @@ export function reportClients(_ws: { id: string; fields: Record<string, unknown>
 }
 
 /** Read, write and save the report (HQ; Slack is the caller's choice). Returns the text. */
-export async function atlasClientReport(db: Db, at: Pick<AirtableClient, 'list'>, now: Date, opts: { dryRun?: boolean; jobId?: number; cfg?: Parameters<typeof sendingAccountsView>[2] } = {}): Promise<string> {
+/** What Ada's report takes from Atlas (Alex 2026-12-10, round 7): how campaigns are doing and which clients are under full capacity. */
+export interface AtlasSummary { live: number; groups: Record<'well' | 'pace' | 'time' | 'look', number>; clients: number; underCapacity: { client: string; text: string }[]; toDo: string[] }
+export function atlasSummary(rows: CampaignRow[], blocks: ClientBlock[]): AtlasSummary {
+  const g = campaignGroups(rows);
+  const groups = Object.fromEntries(g.groups.map((x) => [x.key, x.count])) as AtlasSummary['groups'];
+  const under = blocks.filter((b) => b.view.capacity?.ok === false).map((b) => ({ client: b.client, text: /\((\d+%)\)/.exec(b.view.capacity!.text)?.[1] ?? b.view.capacity!.text }));
+  return { live: g.live, groups, clients: blocks.length, underCapacity: under, toDo: blocks.filter((b) => b.focus).map((b) => `${b.client}: ${b.focus}`) };
+}
+export async function atlasClientReport(db: Db, at: Pick<AirtableClient, 'list'>, now: Date, opts: { dryRun?: boolean; jobId?: number; cfg?: Parameters<typeof sendingAccountsView>[2] } = {}): Promise<{ text: string; summary: AtlasSummary }> {
   const src = await readCampaignsSource(at as any, db);
   const rows = buildRows(src, now.getTime());
   const refs = reportClients(src.ws, clientIndex(src.ws));
@@ -392,5 +410,5 @@ export async function atlasClientReport(db: Db, at: Pick<AirtableClient, 'list'>
     summary: lines.slice(1, 4).join(' ').replace(/\*/g, '').slice(0, 180), data: clientReportData(blocks, extra), dryRun: opts.dryRun, jobId: opts.jobId,
     dedupeKey: `atlas-clients:${opts.jobId ?? now.toISOString().slice(0, 10)}`,
   });
-  return text;
+  return { text, summary: atlasSummary(rows, blocks) };
 }

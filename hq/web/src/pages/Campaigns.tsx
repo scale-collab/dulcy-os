@@ -127,8 +127,8 @@ function Shell({ channel, section, view = 'all', client }: { channel: string; se
   );
 }
 
-const HOW: Record<string, string> = { well: 'Performing well', pace: 'On pace', time: 'Needs more time', look: 'Needs a look' };
-/** Today links here with ?how=<group> (Performing well / On pace / Needs more time / Needs a look). */
+const HOW: Record<string, string> = { well: 'Performing well', pace: 'Watch', time: 'Needs more time', look: 'Needs a look' };
+/** Today links here with ?how=<group> (Performing well / Watch / Needs more time / Needs a look). */
 const howFromHash = () => { const h = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('how') ?? ''; return HOW[h] ? h : ''; };
 
 function CampaignList({ d, plans, view, client, canAct, onChanged }: { d: CampaignListR2; plans: PlansR2 | null; view: View; client: string; canAct: boolean; onChanged: () => void }) {

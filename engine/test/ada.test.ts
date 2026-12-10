@@ -32,27 +32,27 @@ function data(over: Partial<BriefData> = {}): BriefData {
   };
 }
 
-test('the brief (round 6): every waiting decision listed, replies on the inbox pile, then a team update by agent', () => {
-  const text = writeBrief(data({ team: [{ agent: 'Riley', ok: false, line: '⚠️ n8n flow failed twice' }], agentWork: ['• Scout: Build Twenty West list (3 days late)'] }));
-  assert.match(text, /^\*Good morning, Wednesday, Nov 25\*/);
-  assert.match(text, /\*Waiting on you:\* 1 decision \(1 bounce, 1 purchase card\)/);
-  assert.match(text, /• Atlas: Bounce 5\.2% on TW Food/);
-  assert.match(text, /• 2 replies and follow-ups on Echo's pile/);
-  assert.doesNotMatch(text, /Not counted|Josh|more in Decisions|Top \d|\*Overnight|\*Campaigns:|\*Accounts:/);
+// Round 7 (Alex 2026-12-10): a COO's report to the CEO: a bottom line, then one line per agent. No decision list
+// (the Decisions tab has them), no emoji before an agent's name (it hid the face), Ledger says what the money is doing.
+test('the brief (round 7): bottom line, then one line per agent; no decision list; Ledger reports money', () => {
+  const atlas = { live: 24, groups: { well: 1, pace: 3, time: 15, look: 5 }, clients: 6, underCapacity: [{ client: 'Human Marketing', text: '69%' }, { client: 'The Marketing Cartel', text: '46%' }], toDo: ['Human Marketing: Fix X', 'Cartel: Launch Y'] };
+  const text = writeBrief(data({ atlas, money: '$4,200 in the bank · $18,400 on cards, 2 maxed (Amex Gold, Chase Ink)', moneyHeadline: 'Money is tight: $4,200 in the bank, $3,100 due in the next 7 days (payroll 12/14), 2 cards maxed.',
+    team: [{ agent: 'Riley', ok: false, line: '⚠️ n8n flow failed twice' }], agentWork: ['• Scout: Build Twenty West list (3 days late)'] }));
+  assert.match(text, /^\*Good morning, Wednesday, Nov 25\*\n\*Bottom line\*\n24 campaigns live: 1 performing well, 5 need a look, 15 too early to judge; 2 of 6 clients under full capacity\. Last 24 h: 2 new interested replies, 1 meeting booked\. Money is tight: /);
+  assert.doesNotMatch(text, /Waiting on you|Decide|purchase card|Auto-approved|⚠️|Josh/);
   assert.match(text, /\*Team update\*/);
-  assert.match(text, /• Atlas: 2 campaigns sending · 1 over 4% bounce · 1 past 60% \(next campaign due\) · 1 paused in the last 24 h · did: /);
+  assert.match(text, /• Atlas: 5 need a look · 3 to watch · 1 performing well · 15 too early · under full capacity: Human Marketing 69%, The Marketing Cartel 46% · 2 clients need you \(Today → Campaigns\) · 1 paused in the last 24 h/);
   assert.match(text, /• Echo: 2 new interested \(Twenty West 2\) · 1 meeting booked \(Twenty West 1\) · 1 reply sent · 1 draft waiting/);
-  assert.match(text, /• ⚠️ Riley: 2 inboxes resting · 1 to replace · problem: n8n flow failed twice/);
-  assert.match(text, /• Ledger: 1 purchase card waiting for you/);
+  assert.match(text, /• Riley: 2 inboxes resting · 1 to replace · problem: n8n flow failed twice/);
+  assert.match(text, /• Ledger: \$4,200 in the bank · \$18,400 on cards, 2 maxed/);
   assert.match(text, /• Scout: 1 task late/);
   assert.match(text, /• Sienna: nothing to report/);
 });
 
-test('every waiting decision is listed (no "13 more"); 97%+ sent is not sending', () => {
-  const decisions = Array.from({ length: 12 }, (_, i) => ({ title: `Decide thing ${i + 1}`, agent: 'Atlas', created: h(i + 1) }));
-  const text = writeBrief(data({ decisions, campaigns: [{ name: 'Done-ish', client: 'Dulcy', bounce: 1, progress: 0.99, status: 'Active', changed: h(100) }] }));
-  for (let i = 1; i <= 12; i++) assert.match(text, new RegExp(`Decide thing ${i}\\b`));
+test('without Atlas numbers: campaigns sending, 97%+ sent is not sending; money not read is said, never 0', () => {
+  const text = writeBrief(data({ campaigns: [{ name: 'Done-ish', client: 'Dulcy', bounce: 1, progress: 0.99, status: 'Active', changed: h(100) }] }));
   assert.match(text, /• Atlas: 0 campaigns sending/);
+  assert.match(text, /• Ledger: money not read/);
 });
 
 test('timer: weekdays after the brief hour only (no database needed when it is off or a weekend)', async () => {

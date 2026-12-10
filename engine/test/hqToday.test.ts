@@ -10,39 +10,36 @@ import type { CampaignRow } from '../src/hq/campaigns.js';
 const row = (over: Partial<HowRow> = {}): HowRow => ({ id: 'recC', name: 'Roofers', client: 'Twenty West', sent: 5000, interested: 10, booked: 2, progress: 0.4, bounce: 1, needs: [], ...over });
 const RATE = 2 / 1000; // agency: 2 interested per 1,000 sent
 
-test('how a campaign is doing: results first, bounce over 4% still needs a look', () => {
-  assert.equal(campaignHow(row({ interested: 15, booked: 4 }), RATE).how, 'well', '3 per 1,000 and meetings keeping up');
-  assert.equal(campaignHow(row({ interested: 10 }), RATE).how, 'pace', 'the agency average');
-  assert.equal(campaignHow(row({ interested: 4 }), RATE).how, 'look', 'under 60% of the average');
-  assert.equal(campaignHow(row({ sent: 300, interested: 0 }), RATE).how, 'time', 'too early to judge');
-  assert.equal(campaignHow(row({ sent: 1500, interested: 0 }), RATE).how, 'look', 'a lot sent and nobody interested');
-  const bounce = campaignHow(row({ interested: 15, booked: 4, bounce: 5.2 }), RATE);
+// Round 7 (Alex 2026-12-10): the cold email benchmark (2% reply of contacted, 15% interested of replies), not an agency
+// average; a high reply rate makes up for a lower interested rate; under 1,000 sent = too early.
+test('how a campaign is doing: 2% reply / 15% interested benchmark, 1,000 sent to judge, bounce over 4% needs a look', () => {
+  const r = (o: Partial<HowRow>) => row({ contacted: 2000, ...o });
+  assert.equal(campaignHow(r({ replies: 60, interested: 12 })).how, 'well', '3% reply, 20% interested');
+  assert.equal(campaignHow(r({ replies: 180, interested: 18 })).how, 'well', '9% reply, 10% interested: the reply rate makes up for it');
+  assert.equal(campaignHow(r({ replies: 30, interested: 6 })).how, 'pace', '1.5% reply: concerning');
+  assert.equal(campaignHow(r({ replies: 15, interested: 5 })).how, 'look', 'reply under 1%');
+  assert.equal(campaignHow(r({ replies: 60, interested: 3 })).how, 'look', '3% reply but 5% interested: too few interested');
+  assert.equal(campaignHow(r({ sent: 900, replies: 1, interested: 0 })).how, 'time', 'under 1,000 sent: too early');
+  const bounce = campaignHow(r({ replies: 60, interested: 12, bounce: 5.2 }));
   assert.equal(bounce.how, 'look'); assert.match(bounce.why, /Bounce 5\.2%: over 4%/);
-  // A 3% bounce is a signal on a campaign that performs; it does not move it.
-  const watch = campaignHow(row({ interested: 15, booked: 4, bounce: 3.1 }), RATE);
-  assert.equal(watch.how, 'well'); assert.deepEqual(watch.signals, ['Bounce 3.1% (watch)']);
-  // Many interested but meetings behind: on pace, with the signal.
-  const behind = campaignHow(row({ interested: 20, booked: 1 }), RATE);
-  assert.equal(behind.how, 'pace'); assert.match(behind.signals.join(), /Meetings behind: 1 meeting from 20 interested/);
-  assert.equal(campaignHow(row({ needs: [{ kind: 'failed', agent: 'Riley', text: 'Build or launch failed.' }] }), RATE).how, 'look');
-  // Alex 2026-11-30: emails per interested, emails per meeting, interested % of replies (never "per 1,000" / "% per email").
-  assert.equal(campaignHow(row({ replies: 100, interested: 15, booked: 4 }), RATE, 3400).why, '1 interested per 333 emails (agency: 1 per 500) · 1 meeting per 1,250 emails (agency: 1 per 3,400) · 4 meetings from 15 interested');
-  assert.match(campaignHow(row({ interested: 15, booked: 0, bookedKnown: false }), RATE).why, / · meetings: UNKNOWN(?: · |$)/, 'meetings that cannot be read are UNKNOWN, never 0');
+  const watch = campaignHow(r({ replies: 60, interested: 12, bounce: 3.1 }));
+  assert.equal(watch.how, 'pace'); assert.deepEqual(watch.signals, ['Bounce 3.1% (watch)']);
+  assert.equal(campaignHow(r({ needs: [{ kind: 'failed', agent: 'Riley', text: 'Build or launch failed.' }] })).how, 'look');
+  assert.equal(campaignHow(r({ replies: 60, interested: 12 })).why, '3% reply · 20% interested · 2,000 contacted');
 });
 
 test('campaign groups: live campaigns of active clients only, four groups in a fixed order', () => {
-  const live = (id: string, over: Partial<CampaignRow>) => ({ ...row(), id, name: id, group: 'live', clientActive: true, ...over }) as unknown as CampaignRow;
+  const live = (id: string, over: Partial<CampaignRow>) => ({ ...row(), contacted: 2000, id, name: id, group: 'live', clientActive: true, ...over }) as unknown as CampaignRow;
   const rows = [
-    live('A', { interested: 15, booked: 4 }), live('B', { interested: 10 }), live('C', { sent: 200, interested: 0 }), live('D', { interested: 2 }),
-    live('E', { clientActive: false, interested: 15 }), { ...live('F', { interested: 15 }), group: 'done' } as CampaignRow,
+    live('A', { replies: 60, interested: 12 }), live('B', { replies: 30, interested: 6 }), live('C', { sent: 200, interested: 0 }), live('D', { replies: 10, interested: 2 }),
+    live('E', { clientActive: false, replies: 60, interested: 15 }), { ...live('F', { replies: 60, interested: 15 }), group: 'done' } as CampaignRow,
   ];
   const g = campaignGroups(rows);
   assert.equal(g.live, 4);
   assert.deepEqual(g.groups.map((x) => [x.key, x.label, x.campaigns.map((c) => c.id)]), [
-    ['look', 'Needs a look', ['D']], ['well', 'Performing well', ['A']], ['pace', 'On pace', ['B']], ['time', 'Needs more time', ['C']],
+    ['look', 'Needs a look', ['D']], ['well', 'Performing well', ['A']], ['pace', 'Watch', ['B']], ['time', 'Needs more time', ['C']],
   ]);
-  assert.equal(agencyRate([{ sent: 400, interested: 9 }, { sent: 1000, interested: 2 }]), 0.002, 'campaigns under 500 sent do not count');
-  assert.deepEqual([g.agencyPerInterested, g.agencyPerMeeting], [Math.round(25000 / 57), Math.round(25000 / 12)], 'the agency in emails per interested and per meeting');
+  assert.equal(agencyRate([{ sent: 400, interested: 9 }, { sent: 1000, interested: 2 }]), 0.002, 'campaigns under 1,000 sent do not count');
 });
 
 test('weekly scorecard: Monday to today vs the same days last week, dates with slashes', () => {
