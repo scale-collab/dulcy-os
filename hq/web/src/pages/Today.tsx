@@ -239,7 +239,7 @@ function DoNow({ items, counts, piles, errors, more }: { items: Need[]; counts: 
 const HOW_TONE: Record<CampaignHow, { dot: Tone; ring: string; icon: string }> = {
   look: { dot: 'bad', ring: 'hover:border-bad-line', icon: 'alert' },
   well: { dot: 'good', ring: 'hover:border-good/40', icon: 'trendUp' },
-  pace: { dot: 'good', ring: 'hover:border-line-strong', icon: 'check' },
+  pace: { dot: 'warn', ring: 'hover:border-line-strong', icon: 'check' },
   time: { dot: 'idle', ring: 'hover:border-line-strong', icon: 'clock' },
 };
 const DISPLAY: CampaignHow[] = ['well', 'pace', 'time', 'look'];
@@ -397,13 +397,13 @@ export function Brief({ brief, empty, agent = 'Ada' }: { brief: TodayData['brief
       </Card>
     );
   }
-  // The block heading already names the brief (Alex 2026-12-10: "this is doubled"): only who, when and Open full here.
+  // The block heading already names the brief (Alex 2026-12-10: "this is doubled"): only who and when here. No Open full:
+  // the brief is short and shows whole (Alex 2026-12-10: "if we have it short like this then maybe no need for open full").
   return (
     <Card className="p-0">
       <div className="flex items-center gap-2.5 border-b border-line px-5 py-2.5">
         <Avatar name={brief.agent || agent} size="xs" />
         <div className="min-w-0 flex-1 text-xs text-muted">Written {timeAgo(brief.created)}{brief.dryRun ? ' · dry run' : ''}</div>
-        {brief.id && <button type="button" onClick={() => go(`report/${brief.id}`)} className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-semibold text-accent-ink hover:bg-hover">Open full<Icon name="chevronRight" size={15} /></button>}
       </div>
       <BriefBody body={brief.body} />
     </Card>

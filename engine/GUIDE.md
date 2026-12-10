@@ -2997,3 +2997,8 @@ For Plaid's security review: money pages can require a sign-in protected by **Go
 - **Capacity (Atlas's client cards):** full = 90%+ of the client's inbox volume in use. Dulcy is never flagged. "Plan the next campaign" shows when a campaign passes 60% sent with nothing being built.
 - **Ada's brief:** Bottom line (campaigns, last 24 h interested and meetings, money), then one line per agent. Decisions stay on the Decisions tab. Ledger's line: cash in the bank (Xero), card balances and maxed cards (P/L sheet), card minimums and payroll due in 7 days, what clients owe, this month in vs out. Anything not read says UNKNOWN.
 - **Reports box on Today:** lists the latest 8 agent reports other than Ada's brief and Atlas's client report.
+
+### Round 7 follow-up (2026-12-10)
+- Ada's brief on Today shows whole, with no "Open full".
+- "In the bank" counts only bank accounts. Credit cards (Xero type CREDITCARD, or names like AMEX/card) are left out; they show on Ledger's cards line.
+- "Watch" campaigns have an amber dot.

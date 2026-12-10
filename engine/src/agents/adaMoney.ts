@@ -14,7 +14,7 @@ export interface MoneyFacts {
   payroll: { date: string; amount: number; currency: string } | null;
 }
 const DAY = 86_400_000;
-const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+const usd = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
 const ymd = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
@@ -66,17 +66,28 @@ export function ledgerLine(f: MoneyFacts, nowMs: number): string {
   return [...parts, unknown.length ? `${unknown.join(', ')} UNKNOWN (not read)` : ''].filter(Boolean).join(' · ');
 }
 
-/** Xero Bank Summary: the closing balance total of the bank accounts, or null. Pure. */
-export function bankTotal(report: any): number | null {
+/** Card accounts by name when Xero's account list can't be read (Alex 2026-12-10: the bank showed $-22,958 because the
+ *  Bank Summary also lists the credit cards, which are money owed, not cash). */
+export const CARD_ACCOUNT = /card|amex|american express|chase ink|visa|mastercard|capital one|credit/i;
+/** Xero Bank Summary: the closing balance of the real bank accounts, cards left out (they show on the cards line). Pure. */
+export function bankTotal(report: any, cardNames: Set<string> = new Set()): number | null {
   const rows: any[] = report?.Reports?.[0]?.Rows ?? [];
+  const head: string[] = (rows.find((r) => r?.RowType === 'Header')?.Cells ?? []).map((c: any) => String(c?.Value ?? '').toLowerCase());
+  const ci = head.findIndex((h) => /closing/.test(h));
   let total: number | null = null;
   for (const sec of rows) for (const r of sec?.Rows ?? []) {
-    if (r?.RowType !== 'SummaryRow') continue;
+    if (r?.RowType !== 'Row') continue;
     const cells = r.Cells ?? [];
-    const v = Number(String(cells[cells.length - 1]?.Value ?? '').replace(/[,$]/g, ''));
-    if (Number.isFinite(v)) total = v;
+    const name = String(cells[0]?.Value ?? '').trim();
+    if (!name || cardNames.has(name.toLowerCase()) || CARD_ACCOUNT.test(name)) continue;
+    const v = Number(String(cells[ci >= 0 ? ci : cells.length - 1]?.Value ?? '').replace(/[,$]/g, ''));
+    if (Number.isFinite(v)) total = (total ?? 0) + v;
   }
   return total;
+}
+/** Names of Xero's credit-card bank accounts (lower case); empty when the list can't be read. Pure. */
+export function cardAccountNames(accounts: any): Set<string> {
+  return new Set((accounts?.Accounts ?? []).filter((a: any) => a?.BankAccountType === 'CREDITCARD').map((a: any) => String(a?.Name ?? '').trim().toLowerCase()));
 }
 
 /** Reads the money for the brief; every part optional (a failure leaves it UNKNOWN, never stops the brief). */
@@ -87,7 +98,8 @@ export async function readMoneyFacts(db: Db, cfg: Config, now: Date): Promise<Mo
   const xero = cfg.xeroClientId && cfg.xeroClientSecret ? createXeroClient(db, cfg) : undefined;
   const sheets = cfg.googleKeyFile ? createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }) : undefined;
   const fin: Finance | null = await readFinance({ sheets, xero }, now).catch(() => null);
-  const cash = xero ? await xero.get('Reports/BankSummary', { toDate: ymd(now.getTime()) }).then(bankTotal).catch(() => null) : null;
+  const cardAccts = xero ? await xero.get('Accounts', { where: 'Type=="BANK"' }).then(cardAccountNames).catch(() => new Set<string>()) : new Set<string>();
+  const cash = xero ? await xero.get('Reports/BankSummary', { toDate: ymd(now.getTime()) }).then((r) => bankTotal(r, cardAccts)).catch(() => null) : null;
   const inv = fin?.xero?.invoices ?? null;
   const late = (inv ?? []).filter((i) => i.late);
   const today = ymd(now.getTime());
