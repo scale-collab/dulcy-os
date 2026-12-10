@@ -2094,3 +2094,29 @@ CREATE INDEX IF NOT EXISTS decision_retries_base ON decision_retries (base);
 -- Texts from chat (2026-12-07, Alex: "agents can also text with Close"): channel 'sms', sent from a Close number only on Alex's tap.
 ALTER TABLE hq_chat_sends DROP CONSTRAINT IF EXISTS hq_chat_sends_channel_check;
 ALTER TABLE hq_chat_sends ADD CONSTRAINT hq_chat_sends_channel_check CHECK (channel IN ('close','gmail','slack','wise','slack_post','sms'));
+
+-- Airtable → Postgres copy (migration step 1, Alex 2026-12-10: "Yes start it"). Every table of the Dulcy base, read
+-- only from Airtable (about 1 read a second), secret fields never copied (airtable/mirror.ts). Nothing reads it yet.
+CREATE TABLE IF NOT EXISTS at_mirror (
+  table_id     TEXT NOT NULL,
+  rec_id       TEXT NOT NULL,
+  fields       JSONB NOT NULL,
+  created_time TIMESTAMPTZ,
+  sweep        TEXT,
+  synced_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (table_id, rec_id)
+);
+CREATE TABLE IF NOT EXISTS at_mirror_tables (
+  table_id       TEXT PRIMARY KEY,
+  name           TEXT NOT NULL DEFAULT '',
+  schema         JSONB NOT NULL DEFAULT '[]',
+  skipped        TEXT[] NOT NULL DEFAULT '{}',
+  rows           INT NOT NULL DEFAULT 0,
+  last_sync      TIMESTAMPTZ,
+  last_full      TIMESTAMPTZ,
+  sweep          TEXT,
+  sweep_offset   TEXT,
+  sweep_started  TIMESTAMPTZ,
+  error          TEXT NOT NULL DEFAULT '',
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
