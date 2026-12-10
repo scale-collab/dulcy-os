@@ -146,7 +146,7 @@ test('sheDoesTheRest with the autopilot: both approvals → the short clips star
   assert.match(msg, /Sienna started the short clips/);
   assert.deepEqual(e.starts, [['content.opus_submit', ID, { pass: 'short' }]]);
   // The channel's Settings (no row here = the defaults: 3 a week, score 85).
-  assert.deepEqual(writes, [{ [AF.requestedClipCount]: 3, [AF.minimumClipScore]: 85, [XF.distributionChannels]: ['Instagram', 'YouTube Shorts', 'Reddit', 'X / Twitter', 'LinkedIn'] }]);
+  assert.deepEqual(writes, [{ [AF.requestedClipCount]: 30, [AF.minimumClipScore]: 0, [XF.distributionChannels]: ['Instagram', 'YouTube Shorts', 'Reddit', 'X / Twitter', 'LinkedIn'] }]);
   assert.equal(logs[0].actor, 'Sienna (autopilot)');
   assert.equal(logs[0].action, 'auto_shortClips');
   // A second approval press: nothing again.
@@ -160,14 +160,14 @@ test('sheDoesTheRest with the autopilot: no clips before the full video is appro
   await sheDoesTheRest({ at, db: fakeDb({ approved: true }).db }, ID, NOW);
   assert.equal(e.starts.length, 0);
 });
-test('autoStartClips: the channel Settings win every time; chosen places kept; clips started by hand are left alone', async () => {
+test('autoStartClips: every clip OpusClip makes comes in for Sienna (2026-12-10); chosen places kept; clips started by hand are left alone', async () => {
   const writes: unknown[] = [];
   const settings = [{ id: 'recSSSSSSSSSSSSSS', fields: { [SF_CC.channel]: 'Alex Woung Raw', [SF_CC.clipsPerWeek]: 4, [SF_CC.minimumClipScore]: 80 } }];
   const at = { update: async (_t: string, _i: string, f: unknown) => { writes.push(f); }, list: async () => settings };
   const r = { ...recOf({ id: ID, fields: edited } as any), requestedClipCount: 6, minimumClipScore: 90, channels: ['Instagram'] };
   const e = engine();
   await autoStartClips({ at: at as any, db: fakeDb().db, engine: e as any }, r);
-  assert.deepEqual(writes, [{ [AF.requestedClipCount]: 4, [AF.minimumClipScore]: 80 }]);
+  assert.deepEqual(writes, [{ [AF.requestedClipCount]: 30, [AF.minimumClipScore]: 0 }]);
   assert.equal(e.starts.length, 1);
   const e2 = engine();
   assert.equal(await autoStartClips({ at, db: fakeDb().db, engine: e2 as any }, { ...r, shortProjectId: 'P1', shortState: 'Processing' }), '');

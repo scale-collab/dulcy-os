@@ -34,4 +34,5 @@ Rules in force (`editing-style.md`, these win over what the frames show):
 The 17-point QA in `editing-style.md` section 4, plus: 18. the clip feels like the reference for its channel (same type of hook card, captions, layout), without copying its words.
 
 ## Alex's notes (newest first; add after every review or rejection, his words, dated)
+- 2026-12-10: "Sienna reviews all the clips, roughly 10-20ish whatever opus gives, and she finds the best 4-6 clips and edits them so they're fixed and good for upload, then upload it. Then move onto the other posts and schedule those and it is marked finished." Also: no QR code ever ("I keep saying that"); Raw clips keep the video's own captions, OpusClip captions off.
 - (none yet; lessons from rejected clips also go to `editing-style.md` section 7)

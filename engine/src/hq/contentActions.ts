@@ -298,6 +298,8 @@ export const AUTOPILOT = 'Sienna (autopilot)';
 export const DEFAULT_POST_CHANNELS = ['Instagram', 'YouTube Shorts', 'Reddit', 'X / Twitter', 'LinkedIn'] as const;
 /** Clips per video when the channel's Settings row has no Clips Per Week (CC_DEFAULT_SETTINGS: 3 a week, both channels). */
 export const DEFAULT_CLIP_COUNT = 3;
+/** Every clip OpusClip makes comes in for Sienna to review (she keeps the best 4-6). */
+export const IMPORT_ALL_CLIPS = 30;
 /** The engine, when the autopilot is on for these deps (engine on and CONTENT_AUTOPILOT not off). */
 export const autopilotEngine = (d: { engine?: unknown; cfg?: { contentAutopilot?: boolean } }): ContentEngine | undefined =>
   (d.engine && d.cfg?.contentAutopilot !== false ? d.engine as ContentEngine : undefined);
@@ -323,12 +325,10 @@ export async function autoStartClips(d: { at: Pick<HqAirtable, 'update'> & Parti
   if (why) return `Sienna could not start the short clips: ${why}.`;
   const fields: Record<string, unknown> = {};
   const changes: Change[] = [];
-  // Alex 2026-12-09: "We look for the same number of clips": the channel's Settings (Clips Per Week, Minimum Clip
-  // Score) every time, not what was typed on one video.
-  const ch: Channel = (CHANNELS as readonly string[]).includes(r.channel) ? r.channel as Channel : 'Alex Woung';
-  const set = ccSettingsOf(d.at.list ? await d.at.list(SETTINGS, 'TRUE()', [SF_CC.channel, SF_CC.clipsPerWeek, SF_CC.minimumClipScore], 20).catch(() => []) : []).settings[ch];
-  const want = Math.max(1, Math.min(50, Math.round(set.clipsPerWeek) || DEFAULT_CLIP_COUNT));
-  const min = Math.max(0, Math.min(100, Math.round(set.minimumClipScore) || 85));
+  // Alex 2026-12-10: "Sienna reviews all the clips, roughly 10-20, whatever opus gives, and she finds the best 4-6":
+  // import every clip OpusClip makes (no score floor); Sienna's check is the gate.
+  const want = IMPORT_ALL_CLIPS;
+  const min = 0;
   if (r.requestedClipCount !== want) { fields[AF.requestedClipCount] = want; changes.push({ field: 'Requested Clip Count', from: r.requestedClipCount ?? '', to: want }); }
   if (r.minimumClipScore !== min) { fields[AF.minimumClipScore] = min; changes.push({ field: 'Minimum Clip Score', from: r.minimumClipScore ?? '', to: min }); }
   if (!r.channels.length) { fields[XF.distributionChannels] = [...DEFAULT_POST_CHANNELS]; changes.push({ field: 'Distribution Channels', from: '', to: DEFAULT_POST_CHANNELS.join(', ') }); }
