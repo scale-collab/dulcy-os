@@ -120,12 +120,16 @@ export function frameSyncFields(r: Pick<JobRec, 'stage' | 'route' | 'channel'>, 
 /** The OpusClip job body. Long form = the full-video edit: 16:9, no captions, filler words removed. Pure. */
 /** Short clips (Alex 2026-12-10): no AI headline card (never his words); OpusClip captions off when the source already has
  * them burned in (the Raw channel's finished video), on otherwise (Main finals and raw recordings have none). Pure. */
+/** Short-clip template (Alex 2026-12-10): OpusClip's built-in Karaoke preset, not the account default "Preset template 1".
+ * The default template adds a QR end card, a stacked same-face layout and stock music to every API clip; the preset gives one
+ * full-frame shot, no end card and no music (tested on P3121015vvrE). */
+export const CLIP_TEMPLATE = 'preset-fancy-Karaoke';
 export function opusBody(pass: 'long' | 'short', videoUrl: string, jobTitle: string, o: { captions?: boolean } = {}): Record<string, unknown> {
   if (pass === 'long') {
     return { videoUrl, uploadedVideoAttr: { title: jobTitle }, curationPref: { skipCurate: true },
       renderPref: { layoutAspectRatio: 'landscape', enableCaption: false, enableEmoji: false, quickstartConfig: { enableRemoveFillerWords: true } } };
   }
-  return { videoUrl, uploadedVideoAttr: { title: jobTitle }, curationPref: { model: 'ClipBasic', genre: 'Auto', enableAutoHook: false },
+  return { videoUrl, uploadedVideoAttr: { title: jobTitle }, brandTemplateId: CLIP_TEMPLATE, curationPref: { model: 'ClipBasic', genre: 'Auto', enableAutoHook: false },
     renderPref: { layoutAspectRatio: 'portrait', enableCaption: o.captions !== false, quickstartConfig: { enableRemoveFillerWords: true } } };
 }
 /** Does this source already carry captions? Only the Raw channel's finished video does (Alex 2026-12-10). Pure. */
