@@ -307,3 +307,13 @@ test('content.opus_refresh: quiet while OpusClip is still working, then imports 
     assert.match(String(f[XF.message]), /^3 qualifying OpusClip clips available for review; 2 newly imported\./);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('clean copy for clips: found by name, never the finished video', async () => {
+  const { isCleanCopy, pickClean } = await import('../src/hq/contentJobs.js');
+  assert.equal(isCleanCopy('Pay - clean for clips.mp4'), true);
+  assert.equal(isCleanCopy('Pay no captions.mp4'), true);
+  assert.equal(isCleanCopy('Pay Review 03 Captions.mp4'), false);
+  const f = (id: string, name: string) => ({ id, name, type: 'file', mediaType: 'video/mp4', status: '', createdAt: '', viewUrl: '', downloadUrl: '' }) as any;
+  assert.equal(pickClean([f('a', 'Pay.mp4'), f('b', 'Pay - clean for clips.mp4')], 'a')?.id, 'b');
+  assert.equal(pickClean([f('a', 'Pay.mp4')], 'a'), null);
+});
