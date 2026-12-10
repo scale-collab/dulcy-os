@@ -174,6 +174,7 @@ async function main() {
         if (!cfg.airtableApiKey) throw new Error('AIRTABLE_API_KEY is not set on this server');
         const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
         const r = await m.mirrorRun({ db, at, gapMs: cfg.airtableMirrorGapMs, pagesPerRun: Number(flag(args, '--pages')) || cfg.airtableMirrorPagesPerRun });
+        if (r.busy) { console.log('Another copy run is going (the engine\'s own, or another CLI run). Try again in a minute.'); return; }
         console.log(`Run: ${r.pages} reads, ${r.rows} rows copied, ${Math.round(r.ms / 1000)} s.${r.stoppedBy429 ? ' Stopped: Airtable said too many requests.' : ''}`);
         for (const t of r.tables) console.log(`  ${t.name}: ${t.rows} rows (${t.mode})`);
         for (const e of r.errors) console.log(`  ERROR ${e}`);

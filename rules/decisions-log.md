@@ -688,3 +688,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-10: Human Marketing P.S. ".." (two periods) is intentional; never flag or fix it. Why: Alex, after Atlas called it a typo.
 - 2026-12-10: Agents stop writing a "Sources:" line; the chips under each answer already show it. Why: Alex.
 - 2026-12-10: Autopilot clip-approval tries (3) are counted per clip batch, not per video: a re-clip found its 3 tries used up on the old clips, so 46 passed clips were never approved.
+- 2026-12-10: Move off Airtable onto Postgres in 6 steps (1 live copy, 2 agent area, 3 replies, 4 campaigns/lead lists, 5 clients/sales/rest, 6 Airtable read-only for a month, then cancel). Step 1 built: a read-only copy, secrets not copied. Josh uses only HQ, Softr is gone, Airtable buttons unused but its automations still used. Why: Alex "Yes start it" (cost $54/month, lost saves).

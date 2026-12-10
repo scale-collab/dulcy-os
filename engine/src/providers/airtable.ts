@@ -128,7 +128,7 @@ export function createAirtableClient(o: AirtableOptions) {
      * 300-field table's field list does not overflow the URL. Read-only. Same key-field rule as list(): refused, and stripped.
      */
     async listPage(tableId: string, o: { formula?: string; fieldIds: string[]; offset?: string }): Promise<{ records: AirtableRecord[]; offset?: string }> {
-      if (o.fieldIds.some(isBisonKeyField) || (o.formula ?? '').includes(BISON_KEY_FIELD)) {
+      if (o.fieldIds.some(isBisonKeyField) || (o.formula ?? '').includes(BISON_KEY_FIELD) || /\{\s*emailbison\s*api\s*\}/i.test(o.formula ?? '')) {
         throw new PermanentError('Database: the "EmailBison API" field is never read here (a workspace key)');
       }
       const body: Record<string, unknown> = { returnFieldsByFieldId: true, pageSize: 100, fields: o.fieldIds };

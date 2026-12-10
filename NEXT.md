@@ -1,5 +1,11 @@
 # Where we are (update this at the end of every session)
 
+## Airtable → Postgres, step 1 (Alex 2026-12-10: "Yes start it")
+- **Built (not deployed):** live read-only copy of every Airtable table into Postgres, secrets not copied (`engine/src/airtable/mirror.ts`, GUIDE change log 2026-12-10).
+- **Next:** Alex deploys, then checks `airtable-mirror status` (GUIDE section 7). The first full copy takes a while (Emails ~42,000 rows ≈ 420 reads ≈ 8 min); all tables should show a "full" time within about an hour.
+- **Then, still step 1:** copy attachments (~211 MB) to the server; then HQ reads from the copy instead of Airtable.
+- **Plan:** 1 live copy, 2 agent area, 3 replies, 4 campaigns/lead lists, 5 clients/sales/rest, 6 Airtable read-only for a month, then cancel. Josh uses only HQ; Softr is gone; Airtable buttons unused, its automations still used.
+
 ## TODAY 2026-12-10 (after Alex reviews the round-7 deploy)
 1. **Twenty West: retarget old interested leads** (carried from 12-08, not done 12-09): new campaign for every Interested lead older than 60 days, sent from Twenty West's accounts until ~12/19. Atlas builds it; Alex approves.
 2. **Later, not now:** Ada's agent lines as proactive department-head reports (RULES 2026-12-10).

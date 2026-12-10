@@ -1084,3 +1084,9 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: No "Sources:" line at the end of agent answers (Alex)
 - **Rule:** Agents don't end HQ chat answers with "Sources: ...". HQ already shows what they read as chips under the answer.
 - **Why:** Alex: "no need to say sources in the end of the message since it already says it below".
+
+### 2026-12-10: Moving off Airtable onto Postgres, step 1 = a live read-only copy (Alex)
+- **Rule:** Dulcy moves off Airtable onto the engine's Postgres in 6 steps: 1) live copy of every table, 2) agent area, 3) replies, 4) campaigns and lead lists, 5) clients, sales and the rest, 6) Airtable read-only for one month, then cancel it. Each step goes live only after the one before works.
+- **Rule:** The copy (step 1) only reads Airtable. It never writes, deletes or comments there. Secret fields (the EmailBison key, anything named like a password, key, token, credential or recovery code) and secret tables (API keys, credentials, passwords) are never copied.
+- **Facts the plan rests on (Alex, 2026-12-10):** Josh uses only HQ. Softr is gone. Airtable's buttons are unused; its automations are still used, so they keep running until their step moves them.
+- **Why:** Alex: "Yes start it". Airtable costs $54/month and has lost saves before.
