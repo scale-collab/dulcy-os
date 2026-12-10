@@ -253,9 +253,12 @@ export const contentOpusSubmitStage: Stage = (ctx) => {
     if (notReady(src)) throw new RetryableError('The video is still processing in Frame.io.');
     const title = r.ytTitle || r.title;
     const jobTitle = `${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`;
+    // "Clip it again" (2026-12-10): a new attempt is a new paid project; the first keeps its old key.
+    const attempt = Math.floor(Number(ctx.job.input?.attempt) || 1);
+    const attemptKey = pass === 'short' && attempt > 1 ? `:a${attempt}` : '';
     // One paid project per video pass and source file: a retry or a second press reuses the first answer.
     const projectId = await ctx.paid({
-      callKey: `${pass}:${src.id}`, provider: 'opusclip', units: 1, scope: 'record',
+      callKey: `${pass}:${src.id}${attemptKey}`, provider: 'opusclip', units: 1, scope: 'record',
       run: async () => opus.submit(opusBody(pass, await frame.shareFile(FRAME_PROJECT, src.id, `OpusClip - ${title} - ${pass === 'long' ? 'Long-form Edit' : 'Short Clips'}`), jobTitle, { captions: !sourceHasCaptions(r.channel, fromRaw) })),
       dryRunResult: () => 'DRYRUN',
     });

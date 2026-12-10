@@ -27,7 +27,7 @@ import type { HqAirtable } from './decisions.js';
 import { CF, CONTENT, SCRIPT_NOTE_LABEL, SETTINGS } from '../agents/sienna.js';
 import { n8nClient } from '../agents/rileyN8n.js';
 import { nyWallToUtc } from './urgentCalls.js';
-import { CHANNELS, SF_CC, XF, _resetContentCache, ccSettingsOf, ideaNeedsApproval, youtubeId, type Channel } from './content.js';
+import { CHANNELS, CLIPS, KL, SF_CC, XF, _resetContentCache, ccSettingsOf, ideaNeedsApproval, youtubeId, type Channel } from './content.js';
 
 export const DISTRIBUTION = 'tblDWJrmIcBJDykIP';
 /** Content Distribution field IDs (the Content Center's DISTRIBUTION_FIELD_IDS + airtable/SCHEMA.md). */
@@ -208,7 +208,7 @@ export async function channelMinClipScore(at: Pick<HqAirtable, 'list'>, channel:
 
 // ---------- the video buttons ----------
 export const RUN_KEYS = ['setupFrame', 'syncFrame', 'routeOpus', 'routeDavinci', 'editFull', 'clipRecording', 'script', 'skipScript', 'unskipScript', 'thumbnail', 'thumbnailRevise', 'thumbnailApprove',
-  'youtubeDetails', 'youtubeUrl', 'youtubeUpload', 'youtubeUploadCancel', 'shortClips', 'refreshClips', 'posts', 'postsBrief', 'postsRetry', 'askEditor'] as const;
+  'youtubeDetails', 'youtubeUrl', 'youtubeUpload', 'youtubeUploadCancel', 'shortClips', 'reclip', 'refreshClips', 'posts', 'postsBrief', 'postsRetry', 'askEditor'] as const;
 export type RunKey = (typeof RUN_KEYS)[number];
 export const YT_VISIBILITY = ['public', 'private', 'unlisted', 'schedule'] as const;
 /** Why "Upload to YouTube" can't be queued now ('' = it can). Pure. YouTube's limits: title 100, description 5000. */
@@ -338,12 +338,14 @@ export async function autoStartClips(d: { at: Pick<HqAirtable, 'update'> & Parti
   _resetContentCache();
   return started === 'queued' ? 'Sienna started the short clips in OpusClip: she checks each clip, then approves and schedules the posts herself.' : '';
 }
+/** Every clip was rejected (the "Clip it again" condition). Pure. */
+export const allRejected = (statuses: string[]) => statuses.length > 0 && statuses.every((x) => /^rejected$/i.test(x.trim()));
 export const isRunKey = (x: unknown): x is RunKey => (RUN_KEYS as readonly string[]).includes(String(x));
 /** Content Automation Action values (the field's 4 choices). */
 const FIELD_ACTION: Partial<Record<RunKey, string>> = { setupFrame: 'Sync Frame.io', syncFrame: 'Sync Frame.io', shortClips: 'Submit to OpusClip', refreshClips: 'Refresh Opus Clips', posts: 'Generate Distribution Pack' };
 /** The Content Center's runAction buttons refuse while another automation runs (the action field is set). */
 // 'script' is not here (2026-12-04): it is the engine's job now, not a Content Automation Action.
-const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'clipRecording', 'shortClips', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
+const RUN_ACTION: ReadonlySet<RunKey> = new Set<RunKey>(['setupFrame', 'syncFrame', 'editFull', 'clipRecording', 'shortClips', 'reclip', 'refreshClips', 'posts', 'thumbnail', 'youtubeDetails']);
 
 const ENGINE_LABEL: Record<string, string> = { 'content.frame_sync': 'Sync Frame.io', 'content.opus_submit': 'Sending to OpusClip', 'content.opus_refresh': 'Checking OpusClip for clips',
   'content.thumbnail': 'A thumbnail', 'content.youtube_details': 'Writing the YouTube details', 'content.distribution': 'Making the posts' };
@@ -461,6 +463,22 @@ export async function runContentAction(d: RunDeps, id: string, key: RunKey, body
     case 'shortClips':
       if (!r.finalAsset || !r.finalId || job.blocked || job.submitted) return refuse('Short-clips job identity must be verified before this action. No duplicate project was submitted.');
       return field('Submit to OpusClip', 'Creating short clips in OpusClip. Sienna checks each clip before it comes to you.');
+    case 'reclip': {
+      // Alex 2026-12-10: every clip was rejected (old OpusClip template): make a fresh set from the same finished video.
+      if (!d.engine) return refuse('Clip it again needs the content engine.');
+      if (!r.finalAsset || !r.finalId) return refuse('Sync Frame.io to register the finished video first.');
+      if (!job.submitted || /processing|submitting/i.test(r.shortState)) return refuse('OpusClip is still making this video\'s clips. Wait for them, then check them.');
+      const ids = r.clipIds.slice(0, 50);
+      const rows = ids.length ? await d.at.list(CLIPS, `OR(${ids.map((x) => `RECORD_ID()='${x}'`).join(',')})`, [KL.status], 50) : [];
+      if (!rows.length || !allRejected(rows.map((c) => String((c.fields as Record<string, unknown>)[KL.status] ?? '')))) return refuse('Only when every clip of this video was rejected. Approve or reject the waiting clips first.');
+      const prior = await d.db.query(`SELECT COUNT(*)::int AS n FROM hq_content_log WHERE record_id = $1 AND action = 'run_reclip'`, [id]);
+      const attempt = 2 + Number(prior.rows?.[0]?.n ?? 0);
+      await d.at.update(CONTENT, id, { [XF.shortProjectId]: '', [XF.shortSourceAssetId]: '', [XF.shortJobState]: '', [XF.error]: '' });
+      const started = await d.engine.start('content.opus_submit', id, { pass: 'short', attempt });
+      await log(d.db, d.by, 'run_reclip', id, r.title, [{ field: 'Short clips', from: r.shortProjectId, to: `new set (try ${attempt}): ${started}` }]);
+      _resetContentCache();
+      return { status: 200, message: 'Making a new set of clips in OpusClip (uses OpusClip time). Sienna checks each clip before it comes to you.' };
+    }
     case 'refreshClips':
       if (r.finalAsset && (job.blocked || !job.projectId || !job.sourceMatches)) return refuse('Short-clips job identity must be verified before this action. No duplicate project was submitted.');
       return field('Refresh Opus Clips', 'Checking OpusClip for finished clips. Refresh in a minute.');

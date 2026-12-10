@@ -633,14 +633,18 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
 
   // 10. Short clips ("Create short clips" / "Check clip status" → Content Automation Action "Submit to OpusClip" / "Refresh Opus Clips").
   const clipsWaiting = clips.filter((c) => c.parentId === v.id && c.status === 'Needs Review' && siennaPassed(c)).length;
-  add('clips', clipsWaiting ? 'Approve the final clip' : 'Short clips', clipCount > 0 && !clipsWaiting, 'hq',
-    clipsWaiting ? `${clipsWaiting} final clip${clipsWaiting === 1 ? '' : 's'} waiting for you: watch it in Final review below, then Approve or Request changes.`
+  // "Clip it again" (Alex 2026-12-10): every clip rejected and nothing processing → a fresh set from the same video.
+  const mineClips = clips.filter((c) => c.parentId === v.id);
+  const allClipsRejected = mineClips.length > 0 && mineClips.every((c) => /^rejected$/i.test(c.status)) && !/processing|submitting/i.test(v.shortJobState);
+  add('clips', clipsWaiting ? 'Approve the final clip' : 'Short clips', clipCount > 0 && !clipsWaiting && !allClipsRejected, 'hq',
+    allClipsRejected ? `Sienna rejected all ${mineClips.length} clips (her reasons are on each clip). Once the OpusClip template is fixed, press "Clip it again" for a new set.`
+    : clipsWaiting ? `${clipsWaiting} final clip${clipsWaiting === 1 ? '' : 's'} waiting for you: watch it in Final review below, then Approve or Request changes.`
       : shortBlocked ? 'The short-clips job needs a check (it may belong to another final video). Don\'t submit another; Riley checks it.'
       : !v.finalAssetId && !clipsOnly ? 'Press "Sync Frame.io" so it registers the finished video, then "Create short clips".'
         : !shortSubmitted ? `Press "Create short clips" (OpusClip; uses credits). Sienna checks each clip before it comes to you.${busy}`
           : `OpusClip is making them. "Check clip status" brings them in.${busy}`,
     // Alex 2026-12-04: while a clip waits on him the only action is in Final review (no "Check clip status" here).
-    clipsWaiting || shortBlocked ? [] : !v.finalAssetId && !clipsOnly ? [run('syncFrame', 'Sync Frame.io')] : !shortSubmitted ? [run('shortClips', 'Create short clips')] : [run('refreshClips', 'Check clip status')],
+    allClipsRejected && v.finalAssetId ? [run('reclip', 'Clip it again')] : clipsWaiting || shortBlocked ? [] : !v.finalAssetId && !clipsOnly ? [run('syncFrame', 'Sync Frame.io')] : !shortSubmitted ? [run('shortClips', 'Create short clips')] : [run('refreshClips', 'Check clip status')],
     `${clipCount} clip${clipCount === 1 ? '' : 's'}.`);
 
   // 11. Posts (the repurposing brief, then "Generate posts" → Content Automation Action "Generate Distribution Pack").
