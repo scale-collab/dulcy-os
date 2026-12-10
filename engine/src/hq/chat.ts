@@ -102,6 +102,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
     '- Easy to scan (Alex 2026-12-06): a bold one-line headline, then short bullets, one fact or number per bullet. Never string several numbers into one sentence or line joined by "·" or commas; never a paragraph longer than 2 short sentences.',
     '- One client, every workspace (Alex 2026-12-06): Twenty West Media has two records, "Twenty West Media (Internal)" = EmailBison workspace 66 (the one in use now) and "Twenty West Media" = workspace 65 (older, still history). Any Twenty West number, count or analysis covers BOTH unless the person says otherwise; say which part is current when it matters.',
     '- Look facts up with the read-only tools before stating anything about clients, campaigns, replies, decisions, tasks, jobs or reports. Never guess; unknown = say UNKNOWN.',
+    '- Check before you claim (Alex 2026-12-10, after a confident wrong answer about live copy). Never state a reason or fact you did not read in this answer. If you could not check something, your answer STARTS with "I haven\'t checked X yet" and you check it next, never a confident guess (no "That\'s my read"). What a live campaign is sending = read its live sequence in EmailBison (emailbison_get /api/campaigns/{id}/sequence-steps), not the Campaigns copy fields. Whether a card exists or ran = pending_decisions for waiting cards AND airtable_lookup on Decisions for approved / done ones. Use as many look-ups as it takes.',
     '- Gmail, Slack and Close never cut a message. Text ending in "…" or a "shortened" / "HQ cut" note was shortened by HQ to fit this chat: read that one item whole (gmail_thread with message_id) before saying anything is cut off or missing. Never tell Alex a message is cut off.',
     '- End with one line "Sources: ..." naming what you read (the tool and table, e.g. "Campaigns, engine jobs"). Never write the word "Airtable" to the user: name the table (Campaigns, Tasks…) or say "the records"; HQ is the interface.',
     '- "Where is X?" / "what is <agent> doing?": read agent_todo first and answer from the task: its status, its progress note, when it last moved, and its due date. Cite it as "HQ task #<id>". If it is stalled or overdue, say so plainly and what moves it next.',
@@ -127,7 +128,7 @@ function guide(agent: AgentName, asked: boolean, askedBy = 'Ada'): string {
 const TOOLS: Tool[] = [
   { name: 'list_clients', description: 'Active Dulcy clients (name, status, type) from Airtable Workspace IDs.', input_schema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'list_campaigns', description: 'Email campaigns from Airtable Campaigns: EmailBison campaign id, name, client, status, progress, sent, replies, interested, bounce %. Look one up by its EmailBison campaign id (e.g. 607) or by words in its name; those lookups search every campaign, active or not.', input_schema: { type: 'object', properties: { client: { type: 'string', description: 'Part of a client name' }, campaign_id: { type: 'integer', description: 'EmailBison campaign id (the number Alex and the cards use, e.g. 607)' }, search: { type: 'string', description: 'Words in the campaign name' }, active_only: { type: 'boolean', description: 'Default true (ignored when campaign_id or search is given)' } }, additionalProperties: false } },
-  { name: 'pending_decisions', description: 'Decisions waiting on the owner (Airtable Decisions, Status New/Waiting). Give card (its rec id) to read ONE card in full: the whole drafted email or text ("checked"), what Approve does ("fix") and the details. The drafted email on a card IS the email that would go out.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, card: { type: 'string', description: 'A Decisions record id (rec…) to read in full' } }, additionalProperties: false } },
+  { name: 'pending_decisions', description: 'Decisions STILL WAITING on the owner (Status New/Waiting) only: a card already approved, done, rejected or expired is NOT here; find those with airtable_lookup on Decisions (Title, Status, Result, Decided At). Give card (its rec id) to read ONE card in full: the whole drafted email or text ("checked"), what Approve does ("fix") and the details. The drafted email on a card IS the email that would go out.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, card: { type: 'string', description: 'A Decisions record id (rec…) to read in full' } }, additionalProperties: false } },
   { name: 'open_tasks', description: 'Open tasks from Airtable Tasks sorted Do now / Schedule / Delegate / Later.', input_schema: { type: 'object', properties: { box: { type: 'string', enum: ['doNow', 'schedule', 'delegate', 'later'] } }, additionalProperties: false } },
   { name: 'recent_activity', description: 'Activity Log rows (what the engine and agents did), newest first.', input_schema: { type: 'object', properties: { agent: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 365 } }, additionalProperties: false } },
   { name: 'reply_counts', description: 'Prospect replies in the last N days (up to 365) from Airtable Emails, counted by client and lead status, plus meetings booked. Give client to count one client (faster, and it reaches further back).', input_schema: { type: 'object', properties: { client: { type: 'string' }, days: { type: 'integer', minimum: 1, maximum: 365 } }, additionalProperties: false } },
@@ -435,10 +436,10 @@ async function draftNotes(db: Db, rows: { id: unknown; proactive?: unknown; tool
   return out;
 }
 
-export function defaultModel(cfg: Config): ChatModel {
+export function defaultModel(cfg: Config, strong = false): ChatModel {
   return async (stable, varying, messages, tools, maxTokens, live) => {
     const { createClaude } = await import('../providers/claude.js');
-    const c = createClaude({ tag: { agent: 'Chat', job: 'HQ chat' }, apiKey: cfg.anthropicApiKey, model: cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
+    const c = createClaude({ tag: { agent: 'Chat', job: 'HQ chat' }, apiKey: cfg.anthropicApiKey, model: strong ? cfg.hqChatOwnerModel : cfg.lightModel, baseURL: cfg.anthropicBaseUrl });
     const r = await c.chatTurn(stable, varying, messages, tools, maxTokens, live?.onText);
     return { content: r.content as any[], stop_reason: r.stop_reason, usage: r.usage as any };
   };
@@ -487,7 +488,10 @@ export const VOICE_GUIDE = [
 /** One chat turn: save the question, run the agent with its read-only tools, save and return the answer. */
 export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): Promise<{ threadId: number; agent: AgentName; question: SavedMessage; reply: SavedMessage; notes: string[]; replyTo: number | null }> {
   const { db, cfg, user } = deps;
-  const model = deps.model ?? defaultModel(cfg);
+  // The owner's own typed chats (and the agents they ask) use the strong model and more look-ups (Alex 2026-12-10:
+  // "when I talk to an agent it should almost be as smart as talking to you"). Voice and phone stay fast.
+  const ownerDeep = user.role === 'owner' && !t.phone && !t.voice;
+  const model = deps.model ?? defaultModel(cfg, ownerDeep);
   if (!canTalkTo(user, t.agent)) throw Object.assign(new Error(`${t.agent} is owner-only`), { status: 403 });
   const asked = Boolean(t.askedBy);
   const fileIds = !asked && user.role === 'owner' ? (t.files ?? []) : [];
@@ -575,7 +579,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   let finalText = '';
   // Voice: a lead-in said before a look-up ("Let me check the campaigns.") was heard, so it is saved too.
   const saidBefore: string[] = [];
-  const maxRounds = phone ? Math.min(2, Math.max(0, cfg.hqChatMaxRounds)) : Math.max(0, cfg.hqChatMaxRounds);
+  const maxRounds = phone ? Math.min(2, Math.max(0, cfg.hqChatMaxRounds)) : Math.max(0, ownerDeep ? Math.max(cfg.hqChatMaxRounds, cfg.hqChatOwnerMaxRounds) : cfg.hqChatMaxRounds);
   // An empty reply is asked for once more (Alex 2026-12-02: Atlas answered "No answer." after reading the GMG tasks).
   let nudged = false;
   // A long answer (e.g. Scribe rewriting two campaigns) that hits the length limit is continued, up to MAX_CONTINUES

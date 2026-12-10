@@ -548,6 +548,10 @@ export interface Config {
   moneyRequiresGoogle: boolean;
   hqWebDir: string;
   hqChatMaxRounds: number;
+  /** Look-up rounds for the owner's own typed chats (Alex 2026-12-10: agents should be nearly as smart as Claude). */
+  hqChatOwnerMaxRounds: number;
+  /** Model for the owner's own typed chats (the strong model; others, voice and phone stay on lightModel). */
+  hqChatOwnerModel: string;
   hqChatMaxTokens: number;
   /**
    * HQ Chat files (Alex 2026-11-29: attach documents, photos and PDFs both ways). Files stay on the
@@ -976,6 +980,8 @@ export function loadConfig(env = process.env): Config {
     reviewNoticeEveryMin: Math.max(0, Math.min(30, num('REVIEW_NOTICE_EVERY_MIN', 2, env))),
     clientNotifySmsMin: Math.max(0, Math.min(60, num('CLIENT_NOTIFY_SMS_MIN', 3, env))),
     hqChatMaxRounds: num('HQ_CHAT_MAX_ROUNDS', 4, env),
+    hqChatOwnerMaxRounds: num('HQ_CHAT_OWNER_MAX_ROUNDS', 12, env),
+    hqChatOwnerModel: (env.HQ_CHAT_OWNER_MODEL ?? '').trim() || env.CLAUDE_MODEL || 'claude-opus-5-5',
     hqChatMaxTokens: num('HQ_CHAT_MAX_TOKENS', 4000, env),
     hqChatFilesDir: env.HQ_CHAT_FILES_DIR || '/app/data/chat-files',
     hqChatFileMaxBytes: Math.round(Math.max(0.1, Math.min(100, num('HQ_CHAT_FILE_MAX_MB', 20, env))) * 1024 * 1024),
