@@ -24,6 +24,8 @@ export interface FakeGoogle {
   /** Drive shares made: file ID + permission body. Set refuseShare to answer 403. */
   shares: Array<{ id: string; body: any }>;
   refuseShare?: boolean;
+  /** Google Docs made by a multipart upload (the raw body). */
+  docs: string[];
   close(): void;
 }
 
@@ -35,7 +37,7 @@ function colIndex(letters: string): number {
 
 export async function startFakeGoogle(): Promise<FakeGoogle> {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const state: FakeGoogle = { url: '', keyFile: '', tabs: {}, tokenCalls: 0, written: {}, writes: 0, maxWriteBytes: 0, grid: {}, creates: 0, shares: [], close: () => undefined };
+  const state: FakeGoogle = { url: '', keyFile: '', tabs: {}, tokenCalls: 0, written: {}, writes: 0, maxWriteBytes: 0, grid: {}, creates: 0, shares: [], docs: [], close: () => undefined };
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const chunks: Buffer[] = [];
@@ -61,6 +63,10 @@ export async function startFakeGoogle(): Promise<FakeGoogle> {
       if (state.refuseShare) return json(403, { error: { code: 403, message: 'Sharing outside the domain is not allowed' } });
       state.shares.push({ id: decodeURIComponent(perm[1]), body: JSON.parse(body) });
       return json(200, { id: 'anyoneWithLink', type: 'anyone', role: 'commenter' });
+    }
+    if (u.pathname === '/upload/drive/v3/files' && req.method === 'POST') {
+      state.docs.push(body);
+      return json(200, { id: `doc-${state.docs.length}` });
     }
     if (u.pathname === '/v4/spreadsheets' && req.method === 'POST') {
       const b = JSON.parse(body); state.creates++;

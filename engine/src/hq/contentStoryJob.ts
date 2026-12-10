@@ -16,10 +16,11 @@ import { PermanentError, RetryableError } from '../errors.js';
 import { createAirtableClient } from '../providers/airtable.js';
 import { createFrameio, type FrameItem } from '../providers/frameio.js';
 import { createOpenAIClient } from '../providers/openai.js';
+import { createSheetsClient } from '../providers/google.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache } from './content.js';
 import { FRAME_PROJECT } from './contentJobs.js';
-import { FR, SQ, STORY_FRAMES, STORY_SEQ } from './contentStories.js';
+import { CF_STORIES, FR, SQ, STORY_FRAMES, STORY_SEQ } from './contentStories.js';
 
 export const STORY_MODEL = 'gpt-5';
 /** The approved story photo library (its child folders hold the photos). */
@@ -91,6 +92,35 @@ export function parseStoryPlan(answer: any, count: number, fallbackTitle: string
   const frames = Array.isArray(j?.frames) ? j.frames.slice(0, count) : [];
   if (frames.length < 4) throw new PermanentError('The generated story plan contains fewer than four frames.');
   return { sequenceTitle: String(j.sequenceTitle ?? fallbackTitle), frames };
+}
+
+/** The guide Sienna makes from the video for the story CTA (Alex 2026-12-10: "it needs to create the asset to send"). Pure. */
+export function assetPrompt(o: { title: string; source: string }): string {
+  return [
+    'Write a short, useful one-page guide for viewers of Alexander Woung\'s video. Return strict JSON only.',
+    'Use only what the video says: no number, result, client, price or claim that is not in the source. Plain, simple words.',
+    'Output shape: {"title":"...","intro":"one or two sentences","points":[{"heading":"...","text":"two to four sentences"}]} with 3 to 6 points.',
+    `Video: ${o.title}`,
+    `Source material: ${o.source.slice(0, 12000)}`,
+  ].join('\n');
+}
+export interface Guide { title: string; intro: string; points: { heading: string; text: string }[] }
+/** The guide from the AI answer, points with made-up numbers dropped; null if fewer than 2 points are left. Pure. */
+export function parseGuide(answer: any, source: string): Guide | null {
+  let text = String(answer?.output_text ?? '');
+  if (!text) for (const o of Array.isArray(answer?.output) ? answer.output : []) for (const c of Array.isArray(o?.content) ? o.content : []) if (c?.type === 'output_text' && !text) text = String(c.text ?? '');
+  let j: any; try { j = JSON.parse(text); } catch { return null; }
+  const title = s(j?.title); const intro = s(j?.intro);
+  if (!title || madeUpNumbers([{ copy: `${title} ${intro}` }], source).length) return null;
+  const points = (Array.isArray(j?.points) ? j.points : []).map((x: any) => ({ heading: s(x?.heading), text: s(x?.text) }))
+    .filter((x: { heading: string; text: string }) => x.heading && x.text && !madeUpNumbers([{ copy: `${x.heading} ${x.text}` }], source).length);
+  return points.length >= 2 ? { title, intro, points: points.slice(0, 6) } : null;
+}
+const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** The guide as HTML for Google Docs. Pure. */
+export function guideHtml(g: Guide, youtube: string): string {
+  return `<html><body><h1>${esc(g.title)}</h1><p>${esc(g.intro)}</p>${g.points.map((p) => `<h2>${esc(p.heading)}</h2><p>${esc(p.text)}</p>`).join('')}`
+    + `${youtube ? `<p><b>Watch the full video:</b> <a href="${esc(youtube)}">${esc(youtube)}</a></p>` : ''}<p>Alexander Woung</p></body></html>`;
 }
 
 /** The photos among Frame.io items: files that are images, with a stable link, each once. Pure. */
@@ -181,11 +211,12 @@ function deps(ctx: Parameters<Stage>[0]) {
     at: createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl }),
     frame: createFrameio(ctx.db, cfg),
     ai: createOpenAIClient({ apiKey: cfg.openAiApiKey, model: STORY_MODEL, baseUrl: cfg.openAiBaseUrl }),
+    docs: createSheetsClient({ keyFile: cfg.googleKeyFile, impersonate: cfg.googleImpersonateUser, scope: cfg.googleScope, sheetsBaseUrl: cfg.googleSheetsBaseUrl }),
   };
 }
 
 export const contentStoryStage: Stage = async (ctx) => {
-  const { at, frame, ai } = deps(ctx);
+  const { at, frame, ai, docs } = deps(ctx);
   const seqId = String(ctx.job.record_id);
   if (!/^rec[A-Za-z0-9]{14}$/.test(seqId)) throw new PermanentError(`not a story sequence id: ${seqId}`);
   const seq = await at.get(STORY_SEQ, seqId, [SQ.name, SQ.parent, SQ.date, SQ.mode, SQ.framework, SQ.frames, SQ.brief, SQ.status]);
@@ -200,14 +231,44 @@ export const contentStoryStage: Stage = async (ctx) => {
     const source = s(v.fields[CF.transcript]) || s(v.fields[CF.script]) || s(v.fields[CF.description]);
     if (!title || !source) throw new PermanentError('The content needs a title and script, transcript, or description before creating stories.');
     const youtube = s(v.fields[XF.youtubeUrl]);
-    // The real thing the CTA may offer (Alex 2026-12-10: "starting with the YouTube link is fine").
-    const asset = `the full video "${title}" on YouTube${youtube ? ` (${youtube})` : ''}`;
     const f = seq.fields;
+    if (!ai.configured) throw new PermanentError('No OpenAI key on the server: the story writer needs OPENAI_API_KEY.');
+    // The real thing the CTA offers: a Google Doc guide made from the video, one per video (its other sequences'
+    // doc is reused). If it cannot be made, the video itself (Alex 2026-12-10: "starting with the YouTube link is fine").
+    let assetUrl = '';
+    let asset = `the full video "${title}" on YouTube${youtube ? ` (${youtube})` : ''}`;
+    let assetNote = 'CTA offers the video (no guide doc).';
+    const siblings = (await at.get(CONTENT, videoId, [CF_STORIES]))?.fields[CF_STORIES];
+    const sibIds = (Array.isArray(siblings) ? siblings : []).map((x: any) => (typeof x === 'string' ? x : x?.id)).filter((x: unknown): x is string => typeof x === 'string' && /^rec[A-Za-z0-9]{14}$/.test(x)).slice(0, 20);
+    if (sibIds.length) for (const r of await at.list(STORY_SEQ, `OR(${sibIds.map((x) => `RECORD_ID()='${x}'`).join(',')})`, [SQ.asset, SQ.notes], 20)) {
+      const u = s(r.fields[SQ.asset]);
+      if (u && !assetUrl) { assetUrl = u; const m = s(r.fields[SQ.notes]).match(/Guide: "([^"]+)"/); asset = `a free one-page guide${m ? ` "${m[1]}"` : ''} with the key points from this video`; }
+    }
+    let guideTitle = '';
+    if (!assetUrl) {
+      try {
+        const g = parseGuide(await ctx.paid({
+          callKey: 'guide', provider: 'openai', units: 1,
+          run: () => ai.responses({ model: STORY_MODEL, input: assetPrompt({ title, source }), text: { format: { type: 'json_object' } } }, 300_000),
+          dryRunResult: () => ({}),
+        }), source);
+        if (g && docs.createDoc) {
+          const id = await docs.createDoc(`${g.title} (Alexander Woung)`.slice(0, 200), guideHtml(g, youtube));
+          assetUrl = `https://docs.google.com/document/d/${id}/view`;
+          guideTitle = g.title;
+          asset = `a free one-page guide "${g.title}" with the key points from this video`;
+        }
+      } catch (e) { assetNote = `CTA offers the video: the guide doc was not made (${String((e as Error)?.message ?? e).slice(0, 160)}).`; }
+    }
+    if (assetUrl) {
+      asset += '. Ask viewers to reply GUIDE to get the link';
+      assetNote = `Guide: "${guideTitle || 'from this video'}" ${assetUrl} (reply GUIDE → send this link).`;
+      await at.update(STORY_SEQ, seqId, { [SQ.asset]: assetUrl });
+    }
     const want = Number(s(f[SQ.frames]) || 5);
     const count = Math.max(4, Math.min(6, Number.isFinite(want) ? want : 5));
     const date = s(f[SQ.date]).slice(0, 10) || new Date().toISOString().slice(0, 10);
     storyWeek(date);
-    if (!ai.configured) throw new PermanentError('No OpenAI key on the server: the story writer needs OPENAI_API_KEY.');
     const write = async (callKey: string, fix?: string[]) => parseStoryPlan(await ctx.paid({
       callKey, provider: 'openai', units: 1,
       run: () => ai.responses({ model: STORY_MODEL, input: storyPrompt({ count, mode: s(f[SQ.mode]) || 'Evergreen', framework: s(f[SQ.framework]) || 'Auto', title, brief: s(f[SQ.brief]), source, asset, fix }), text: { format: { type: 'json_object' } } }, 300_000),
@@ -252,7 +313,7 @@ export const contentStoryStage: Stage = async (ctx) => {
         [FR.photo]: x.photo.url, [FR.interactive]: x.interactive, [FR.cta]: x.cta, [FR.at]: x.at, [FR.status]: 'Draft',
       });
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written from the video (numbers checked against it). CTA offers: ${asset}. Photos: least used first from "Clips We Can Use", no look-alike shots.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written from the video (numbers checked against it). ${assetNote} Photos: least used first from "Clips We Can Use", no look-alike shots.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {

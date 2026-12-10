@@ -12,8 +12,9 @@ import { CF, CONTENT } from '../src/agents/sienna.js';
 import { DF, DISTRIBUTION, decideDraft } from '../src/hq/contentActions.js';
 import { CLOSE_NEWSLETTER_FIELD, framerBody, framerDraft, newsletterPreview, relayHeader, subscriberEmails } from '../src/hq/contentPublish.js';
 import sharp from 'sharp';
-import { FR_PARENT, STORY_LIBRARY, assignFrames, contentStoryStage, lookAlike, madeUpNumbers, numbersIn, nyIso, parseStoryPlan, photoKey, photoOrder, photoSig, pickPhotos, storyPhotos, storyPrompt, storyWeek, type Photo, type Sig } from '../src/hq/contentStoryJob.js';
-import { FR, SQ, STORY_FRAMES, STORY_SEQ, decideStory } from '../src/hq/contentStories.js';
+import { FR_PARENT, STORY_LIBRARY, assignFrames, contentStoryStage, lookAlike, madeUpNumbers, numbersIn, nyIso, parseStoryPlan, photoKey, photoOrder, photoSig, pickPhotos, storyPhotos, parseGuide, guideHtml, assetPrompt, storyPrompt, storyWeek, type Photo, type Sig } from '../src/hq/contentStoryJob.js';
+import { CF_STORIES, FR, SQ, STORY_FRAMES, STORY_SEQ, decideStory } from '../src/hq/contentStories.js';
+import { startFakeGoogle } from './fakes/google.js';
 import { checkTaskUpdate } from '../src/hq/taskLink.js';
 import { onFrameSyncRequest, requestFrameSync } from '../src/hq/contentEditor.js';
 import { _setFrameioFetch } from '../src/providers/frameio.js';
@@ -216,17 +217,18 @@ before(async () => {
 });
 after(async () => { _setFrameioFetch(undefined); if (skip) return; air.close(); await db.end(); });
 
-function cfg(): Config {
-  return { ...loadConfig({ ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', CONTENT_ENGINE: 'on', AIRTABLE_API_KEY: 'k', AIRTABLE_BASE_URL: airUrl, OPENAI_API_KEY: 'sk-test',
+function cfg(extra: Record<string, string> = {}): Config {
+  return { ...loadConfig({ ...extra, ENGINE_SECRET: 'x'.repeat(40), DATABASE_URL: url ?? 'postgres://x', CONTENT_ENGINE: 'on', AIRTABLE_API_KEY: 'k', AIRTABLE_BASE_URL: airUrl, OPENAI_API_KEY: 'sk-test',
     OPENAI_BASE_URL: 'https://openai.test', FRAMEIO_CLIENT_ID: 'cid', FRAMEIO_CLIENT_SECRET: 'csec', FRAMEIO_IMS_URL: 'https://ims.test', FRAMEIO_API_URL: 'https://frame.test/v4' } as NodeJS.ProcessEnv) };
 }
-async function ctxFor() {
+async function ctxFor(extra: Record<string, string> = {}) {
   await db.query(`DELETE FROM jobs WHERE kind='content.story' AND record_id=$1`, [SEQ]);
   const job = (await db.query(`INSERT INTO jobs (kind, record_id, input, dry_run, status, attempts, max_attempts) VALUES ('content.story',$1,$2,false,'running',1,1) RETURNING *`, [SEQ, { video: VID }])).rows[0] as Job;
-  return new JobContext(db, cfg(), job);
+  return new JobContext(db, cfg(extra), job);
 }
-function fakes(photoCount: number, plan: unknown, plan2?: unknown) {
+function fakes(photoCount: number, plan: unknown, plan2?: unknown, guide: unknown = {}) {
   const ai: any[] = [];
+  const guides: any[] = [];
   const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
   _setFrameioFetch((async (u: string) => {
     const s = String(u);
@@ -242,10 +244,10 @@ function fakes(photoCount: number, plan: unknown, plan2?: unknown) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (u: any, init?: any) => {
     const s = String(u);
-    if (s.startsWith('https://openai.test')) { ai.push(JSON.parse(String(init.body))); return ok({ output_text: JSON.stringify(ai.length > 1 && plan2 ? plan2 : plan) }); }
+    if (s.startsWith('https://openai.test')) { const b = JSON.parse(String(init.body)); if (/one-page guide for viewers/.test(b.input)) { guides.push(b); return ok({ output_text: JSON.stringify(guide) }); } ai.push(b); return ok({ output_text: JSON.stringify(ai.length > 1 && plan2 ? plan2 : plan) }); }
     return realFetch(u, init);
   }) as typeof fetch;
-  return { ai, restore: () => { globalThis.fetch = realFetch; } };
+  return { ai, guides, restore: () => { globalThis.fetch = realFetch; } };
 }
 const plan = { sequenceTitle: 'Week story', frames: [1, 2, 3, 4].map((n) => ({ frameNumber: n, role: n === 1 ? 'Hook / Poll' : 'Value', copy: `copy ${'abcd'[n - 1]}`, interactiveElement: n === 1 ? 'Question' : 'None', cta: '', visualPrompt: 'office' })) };
 
@@ -312,4 +314,52 @@ test('content.story: made-up numbers are written again once; twice and it stops 
       }
     } finally { net.restore(); }
   }
+});
+
+test('stories: the CTA guide is made only from the video (Alex 2026-12-10: "it needs to create the asset to send")', () => {
+  assert.match(assetPrompt({ title: 'T', source: 'src' }), /Use only what the video says/);
+  const src = 'Send three emails. Verify the list. Reply rates rise.';
+  const g = parseGuide({ output_text: JSON.stringify({ title: 'Cold email basics', intro: 'What works.', points: [{ heading: 'Send 3 emails', text: 'Three is enough.' }, { heading: 'Verify', text: 'Clean lists.' }, { heading: 'Proof', text: 'We got 17 meetings.' }] }) }, src);
+  assert.deepEqual(g?.points.map((p) => p.heading), ['Send 3 emails', 'Verify'], 'a point with a made-up number is dropped');
+  assert.equal(parseGuide({ output_text: JSON.stringify({ title: 'T', points: [{ heading: 'a', text: '17 meetings' }, { heading: 'b', text: 'ok' }] }) }, src), null, 'fewer than 2 points: no guide');
+  assert.equal(parseGuide({ output_text: 'nope' }, src), null);
+  const html = guideHtml(g!, 'https://youtu.be/x');
+  assert.match(html, /<h1>Cold email basics<\/h1>/);
+  assert.match(html, /Watch the full video:<\/b> <a href="https:\/\/youtu.be\/x">/);
+  assert.equal(guideHtml({ title: '<b>', intro: '', points: [] }, '').includes('<h1>&lt;b&gt;</h1>'), true);
+});
+
+test('content.story: makes the guide doc once per video, shares it view-only, the CTA offers it', { skip }, async () => {
+  const google = await startFakeGoogle();
+  const extra = { GOOGLE_KEY_FILE: google.keyFile, GOOGLE_SHEETS_BASE_URL: google.url };
+  const guide = { title: 'Cold email basics', intro: 'What works.', points: [{ heading: 'First', text: 'the words' }, { heading: 'Next', text: 'more words' }] };
+  try {
+    created = [];
+    tables[STORY_SEQ] = { [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true } };
+    tables[CONTENT][VID] = { [CF.title]: 'My video', [CF.transcript]: 'the words', [CF_STORIES]: [SEQ] };
+    tables[STORY_FRAMES] = {};
+    let net = fakes(6, plan, undefined, guide);
+    try {
+      await contentStoryStage(await ctxFor(extra));
+      assert.equal(net.guides.length, 1);
+      assert.equal(google.docs.length, 1);
+      assert.match(google.docs[0], /application\/vnd.google-apps.document/);
+      assert.match(google.docs[0], /<h2>First<\/h2>/);
+      assert.deepEqual(google.shares.map((x) => x.body), [{ role: 'reader', type: 'anyone' }]);
+      const s = tables[STORY_SEQ][SEQ];
+      assert.equal(s[SQ.asset], 'https://docs.google.com/document/d/doc-1/view');
+      assert.match(String(s[SQ.notes]), /Guide: "Cold email basics" https:\/\/docs.google.com\/document\/d\/doc-1\/view/);
+      assert.match(net.ai[0].input, /real asset: a free one-page guide "Cold email basics" with the key points from this video\. Ask viewers to reply GUIDE/);
+    } finally { net.restore(); }
+    // The video's next sequence reuses the doc: no second guide, no second doc.
+    created = [];
+    tables[STORY_SEQ][SEQ][SQ.status] = 'Generating';
+    net = fakes(6, plan, undefined, guide);
+    try {
+      await contentStoryStage(await ctxFor(extra));
+      assert.equal(net.guides.length, 0);
+      assert.equal(google.docs.length, 1);
+      assert.match(net.ai[0].input, /a free one-page guide "Cold email basics"/);
+    } finally { net.restore(); }
+  } finally { google.close(); }
 });

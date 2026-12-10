@@ -26,6 +26,8 @@ export interface SheetsClient {
   create(title: string, tab: string): Promise<string>;
   /** Share a file "anyone with the link can comment" (Drive API). Same call twice = same result. */
   shareCommenter?(fileId: string): Promise<void>;
+  /** Create a Google Doc from HTML in the impersonated user's Drive, shared "anyone with the link can view"; returns its ID (story CTA assets, 2026-12-10). */
+  createDoc?(title: string, html: string): Promise<string>;
   /** Make sure a tab exists (added if missing). */
   ensureTab(sheetId: string, tab: string): Promise<void>;
   /** Empty a tab's values (the tab itself stays). */
@@ -137,13 +139,13 @@ export function createSheetsClient(o: GoogleOptions): SheetsClient {
   }
 
   // Alex 2026-12-04: every engine sheet is "anyone with the link can comment", permanently.
-  async function share(fileId: string): Promise<void> {
+  async function share(fileId: string, role: 'commenter' | 'reader' = 'commenter'): Promise<void> {
     let res: Response;
     try {
       res = await f(`${driveBase}/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true&sendNotificationEmail=false`, {
         method: 'POST',
         headers: { authorization: `Bearer ${await accessToken(o.driveScope ?? DRIVE_SCOPE)}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ role: 'commenter', type: 'anyone' }),
+        body: JSON.stringify({ role, type: 'anyone' }),
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
@@ -178,6 +180,27 @@ export function createSheetsClient(o: GoogleOptions): SheetsClient {
       return id;
     },
     shareCommenter: (fileId) => share(fileId),
+    async createDoc(title, html) {
+      const boundary = `dulcy${Date.now().toString(36)}`;
+      const body = `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: title, mimeType: 'application/vnd.google-apps.document' })}\r\n`
+        + `--${boundary}\r\ncontent-type: text/html; charset=UTF-8\r\n\r\n${html}\r\n--${boundary}--`;
+      let res: Response;
+      try {
+        res = await f(`${driveBase}/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${await accessToken(o.driveScope ?? DRIVE_SCOPE)}`, 'content-type': `multipart/related; boundary=${boundary}` },
+          body, signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch { throw new RetryableError('Google Drive: network error or timeout'); }
+      const text = await res.text();
+      if (res.status === 429 || res.status >= 500) throw new RetryableError(`Google Drive: HTTP ${res.status}`);
+      if (res.status === 401) { tokens.delete(o.driveScope ?? DRIVE_SCOPE); throw new RetryableError('Google Drive: token expired'); }
+      if (!res.ok) throw new PermanentError(`Google Drive: doc not created (HTTP ${res.status} ${text.replace(/\s+/g, ' ').slice(0, 200)})`);
+      const id = String((JSON.parse(text) as { id?: string }).id ?? '');
+      if (!id) throw new PermanentError('Google Drive: create returned no document ID');
+      await share(id, 'reader');
+      return id;
+    },
     async ensureTab(sheetId, tab) {
       const meta = await get(`/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=sheets.properties.title`);
       const titles = ((meta.sheets as Array<{ properties?: { title?: string } }> | undefined) ?? []).map((x) => x.properties?.title);
