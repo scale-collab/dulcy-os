@@ -19,6 +19,11 @@
    - Global Media Group (12-07): 966 sent from 100 inboxes (cap 15/day each = 1,500). Some inboxes still at 0/day; Alex thinks the 48-hour hold ends 12-09. Check they're back to 15.
    - MJJ: 6 new campaigns launched 12-07: 1,140 sent, 29 replies, 5 interested, 3 bounces (0.3%).
 
+## PARKED: Sienna watches social comments (Alex 2026-12-10: "lets do this after the system is fully working")
+- Start only once the content autopilot runs end to end on its own.
+- Plan: YouTube (free Google API key from Alex) + Reddit (public) first; Instagram later (Meta API connect). X is paid, LinkedIn not possible.
+- Sienna reads new comments a few times a day, sorts them (question, lead, praise, spam), drafts replies; nothing is posted without Alex's OK; leads get flagged.
+
 ## NEXT FOCUS (Alex, 2026-12-04): more lead sources per list. Not now, next.
 - Problem: lists end small (MJJ #33 857, #34 543 even after generic on + LeadMagic recovery; target ~1,000 per campaign). DiscoLike stays the base; pair it with other tools for bigger lists.
 - Data to start from: both MJJ lists are near market size (2,592 and 2,072 usable companies), so the gap is contacts per company, not companies. The Custom Mail Server filter also cuts 419 and 329 leads (kept on purpose: SURBL, custom/small servers took 86% of MJJ spam bounces).
