@@ -45,12 +45,13 @@ export function nameParts(name: string): { title: string; sub: string } {
   const half = /\bdirect emails?\b/i.test(raw) ? ' (Direct)' : /\bgeneric emails?\b/i.test(raw) ? ' (Generic)' : '';
   raw = raw.replace(/\s+[-–—]\s+(?:direct|generic) emails?\s*$/i, '').trim();
   const offerM = /\(([^()]+)\)\s*$/.exec(raw);
-  const offer = offerM ? offerM[1].trim() : '';
+  // The offer whole (no "Provisi…"), up to its first comma: "Lead Magnet - Free Sample Edit, Provisional …" → "Lead Magnet - Free Sample Edit".
+  const offer = offerM ? offerM[1].split(/,\s+/)[0].trim() : '';
   const rest = offerM ? raw.slice(0, offerM.index).trim() : raw;
   const segs = rest.split(/\s+[-–—]\s+|,\s+/).map((x) => x.trim()).filter(Boolean);
   const core = segs[0] || rest || raw;
   const cut = (x: string, n: number) => (x.length > n ? `${x.slice(0, n - 1)}…` : x);
-  return { title: `${cut(core, 60)}${offer ? ` · ${cut(offer, 40)}` : ''}${half}`, sub: segs.slice(1).join(', ') };
+  return { title: `${cut(core, 70)}${offer ? ` · ${offer}` : ''}${half}`, sub: segs.slice(1).join(', ') };
 }
 /** The base campaign of a "- Direct Emails" / "- Generic Emails" part. Pure. */
 const baseName = (name: string) => String(name ?? '').replace(/\s+[-–—]\s+(?:direct|generic) emails?\s*$/i, '').trim();
@@ -75,7 +76,9 @@ export function buildState(steps: Step[]): { kind: 'ready' | 'failed' | 'buildin
   for (const [k, label] of order) {
     const st = get(k);
     if (!st || st.state === 'done') continue;
-    return { kind: 'building', where: st.state === 'bad' ? `${label} failed${st.note ? ` (${st.note})` : ''}` : `${label}: ${st.state === 'now' ? (st.note || 'in progress') : 'not started'}` };
+    // A failed list or copy step is a failure too (Alex 2026-12-10: "list failed" showed under "Being built").
+    if (st.state === 'bad') return { kind: 'failed', where: `${label} failed${st.note ? ` (${st.note})` : ''}` };
+    return { kind: 'building', where: `${label}: ${st.state === 'now' ? (st.note || 'in progress') : 'not started'}` };
   }
   return { kind: 'ready', where: launch?.note || 'ready to build' };
 }
@@ -105,7 +108,12 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   // are one campaign; the part that says the most wins (failed > being built > ready), the main record on a tie.
   const rank = { failed: 0, building: 1, ready: 2 } as const;
   const byBase = new Map<string, { r: CampaignRow; s: ReturnType<typeof buildState> }>();
-  for (const r of rows.filter((x) => x.group === 'building' && !x.old && !x.test)) {
+  // A main record whose "- Direct" / "- Generic" parts are live is that live campaign, not a next one (Alex 2026-12-10:
+  // MJJ's live "US Jewelry Brands" showed again under Next up). Kept only when its build or launch failed (a half not sent).
+  const liveBases = new Set(live.filter((r) => baseName(r.name) !== r.name).map((r) => baseName(r.name)));
+  const nextUp = (x: CampaignRow) => x.group === 'building' && !x.old && !x.test
+    && (!liveBases.has(baseName(x.name)) || x.steps.find((st) => st.key === 'launch')?.state === 'bad');
+  for (const r of rows.filter(nextUp)) {
     const b = { r, s: buildState(r.steps) };
     const k = baseName(r.name);
     const e = byBase.get(k);
@@ -113,7 +121,7 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
     if (better) byBase.set(k, b);
   }
   // Then each winner once, plus any other record with exactly the winner's name (a real repeat, shown "×2").
-  const building = rows.filter((x) => x.group === 'building' && !x.old && !x.test)
+  const building = rows.filter(nextUp)
     .filter((x) => { const w = byBase.get(baseName(x.name))!; return w.r.id === x.id || (x.name === w.r.name && baseName(x.name) === x.name); })
     .map((r) => ({ r: { ...r, name: baseName(r.name) }, s: byBase.get(baseName(r.name))!.r.id === r.id ? byBase.get(baseName(r.name))!.s : buildState(r.steps) }));
   const ready = building.filter((b) => b.s.kind === 'ready');
@@ -133,7 +141,10 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
       : known.length ? `✅${nextDay ? ` until about ${md(nextDay)}` : ''}`
         : 'UNKNOWN';
 
-  const bounce = sending.filter((r) => r.bounce > 4).sort((a, b) => b.bounce - a.bounce);
+  // Over 4% bounce is red whether it is still sending or finishing (RULES: over 4% = pause and investigate).
+  const bounce = live.filter((r) => r.bounce > 4).sort((a, b) => b.bounce - a.bounce);
+  const finishingOk = finishing.filter((r) => r.bounce <= 4);
+  const fin = (r: CampaignRow) => (r.progress >= FINISHING ? ' (finishing)' : '');
   const look = sending.filter((r) => h(r)?.how === 'look' && r.bounce <= 4);
   const well = sending.filter((r) => h(r)?.how === 'well' && r.bounce <= 4);
   const pace = sending.filter((r) => h(r)?.how === 'pace' && r.bounce <= 4);
@@ -141,7 +152,7 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   const planNext = sending.filter((r) => r.progress >= 0.6 && !r.planned);
   const rate = (r: CampaignRow) => (r.interested ? `1 interested per ${num(Math.round(r.sent / r.interested))} sent` : `0 interested in ${num(r.sent)} sent`);
 
-  const focus = bounce.length ? `Pause and check ${nm(bounce[0])}: ${pct(bounce[0].bounce)} bounce`
+  const focus = bounce.length ? `Pause and check ${nm(bounce[0])}: ${pct(bounce[0].bounce)} bounce${fin(bounce[0])}${bounce.length > 1 ? ` (+${bounce.length - 1} more over 4%)` : ''}`
     : !sending.length && ready.length ? `Launch ${nm(ready[0].r)}: approved, ${ready[0].s.where}`
       : !sending.length && failed.length ? (failed[0].s.where.startsWith("build or") ? `Fix the failed launch of ${nm(failed[0].r)}` : `Fix ${nm(failed[0].r)}: ${failed[0].s.where}`)
         : !sending.length && inWork.length ? `Nothing sending: finish ${nm(inWork[0].r)} (${inWork[0].s.where})`
@@ -160,15 +171,15 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   if (focus) lines.push(`👉 ${focus}`);
   const section = (title: string, items: string[]) => { if (items.length) lines.push('', `_${title}_`, ...items.map((x) => `• ${x}`)); };
   section('Live', [
-    ...bounce.map((r) => `🛑 ${nm(r)}: ${pct(r.bounce)} bounce`),
+    ...bounce.map((r) => `🛑 ${nm(r)}: ${pct(r.bounce)} bounce${fin(r)}`),
     ...look.map((r) => `⚠️ ${nm(r)}: ${rate(r)}`),
     ...well.map((r) => `✅ ${nm(r)}: ${rate(r)}`),
     ...pace.map((r) => `➖ ${nm(r)}: ${rate(r)}`),
     ...(early.length > 3 ? [`⏳ ${early.length} too early to judge (under 500 sent each)`] : early.map((r) => `⏳ ${nm(r)}: ${num(r.sent)} sent, too early`)),
-    ...finishing.map((r) => `🏁 ${nm(r)}: finishing, ${r.interested} interested, ${r.booked} booked${r.bounce > 4 ? `, ${pct(r.bounce)} bounce` : ''}`),
+    ...finishingOk.map((r) => `🏁 ${nm(r)}: finishing, ${r.interested} interested, ${r.booked} booked`),
   ]);
   section('Approved, ready to launch', once(ready.map((b) => ({ name: nm(b.r), note: '' }))));
-  section('Launch failed', once(failed.map((b) => ({ name: nm(b.r), note: b.s.where }))));
+  section('Failed', once(failed.map((b) => ({ name: nm(b.r), note: b.s.where }))));
   section('Being built', once(inWork.map((b) => ({ name: nm(b.r), note: b.s.where }))));
   const item = (tone: ViewItem['tone'], tag: string, r: CampaignRow | null, name: string, detail: string): ViewItem => {
     const p = r ? nameParts(r.name) : null;
@@ -183,19 +194,25 @@ export function clientBlock(client: string, rows: CampaignRow[], how: Map<string
   const view: ClientView = {
     client, light: light === '🔴' ? 'red' : light === '🟡' ? 'amber' : 'green', focus, sending: sending.length, finishing: finishing.length, full: fullView,
     live: [
-      ...bounce.map((r) => live1('bad', 'High bounce', r, `${pct(r.bounce)} bounce · `)),
+      ...bounce.map((r) => live1('bad', 'High bounce', r, `${pct(r.bounce)} bounce${fin(r)} · `)),
       ...look.map((r) => live1('warn', 'Needs a look', r)),
       ...well.map((r) => live1('good', 'Doing well', r)),
       ...pace.map((r) => live1('plain', 'On pace', r)),
       ...(early.length > 3 ? [item('early', 'Too early', null, `${early.length} campaigns`, 'under 500 sent each')] : early.map((r) => live1('early', 'Too early', r))),
-      ...finishing.map((r) => live1('done', 'Finishing', r, r.bounce > 4 ? `${pct(r.bounce)} bounce · ` : '')),
+      ...finishingOk.map((r) => live1('done', 'Finishing', r)),
     ],
     next: [
-      ...group('failed', 'Launch failed', failed.map((b) => ({ r: b.r, note: b.s.where }))),
+      ...(['list', 'copy', 'client OK'] as const).flatMap((k) => group('failed', `${k === 'client OK' ? 'Review' : k[0].toUpperCase() + k.slice(1)} failed`, failed.filter((b) => b.s.where.startsWith(k)).map((b) => ({ r: b.r, note: b.s.where })))),
+      ...group('failed', 'Launch failed', failed.filter((b) => !/^(list|copy|client OK) /.test(b.s.where)).map((b) => ({ r: b.r, note: b.s.where }))),
       ...group('ready', 'Ready', ready.map((b) => ({ r: b.r, note: 'approved, ready to build and launch' }))),
       ...group('building', 'Being built', inWork.map((b) => ({ r: b.r, note: b.s.where }))),
     ],
   };
+  // The targeting line only where two campaigns would read the same (Alex 2026-12-10: 3 lines per row was too much).
+  const plain = (t: string) => t; // "(Direct)" and "(Generic)" already tell two halves apart
+  const seen = new Map<string, number>();
+  for (const it of [...view.live, ...view.next]) seen.set(plain(it.name), (seen.get(plain(it.name)) ?? 0) + 1);
+  for (const it of [...view.live, ...view.next]) if ((seen.get(plain(it.name)) ?? 0) < 2) delete it.sub;
   return { client, light, lines, focus, view };
 }
 
@@ -228,16 +245,33 @@ export function clientBlocks(rows: CampaignRow[], activeClients: string[]): { bl
   const rate = agencyRate(rows);
   const how = new Map(rows.filter((r) => r.group === 'live').map((r) => [r.id, campaignHow(r, rate)]));
   const blocks = activeClients.map((c) => clientBlock(shortClient(c), rows.filter((r) => r.client === c && r.clientActive !== false), how));
-  const lost = rows.filter((r) => r.group === 'live' && r.clientActive === false && !containerIds(rows).has(r.id));
+  const lost = rows.filter((r) => r.group === 'live' && (r.clientActive === false || (!!r.client && !activeClients.includes(r.client))) && !containerIds(rows).has(r.id));
   const extra = lost.map((r) => `${nm(r)} is still Active for ${shortClient(r.client) || 'an inactive client'}: pause it or mark it Completed`);
   return { blocks, extra };
+}
+
+/**
+ * The clients the report covers: active ones (Dulcy included). A client whose own workspace is Inactive is left out
+ * even when its "(Internal)" workspace is still Active (Alex 2026-12-10: Twenty West, lost 12/1, showed as a client).
+ * Pure.
+ */
+export function reportClients(ws: { id: string; fields: Record<string, unknown> }[], index: Map<string, { key: string; name: string; active: boolean }>): string[] {
+  const out = new Map<string, string>();
+  for (const [id, c] of index) {
+    if (!c.active) continue;
+    const mine = ws.filter((w) => index.get(w.id)?.key === c.key);
+    const main = mine.filter((w) => !/\(internal\)\s*$/i.test(String(w.fields.Name ?? '')));
+    if (main.length && !main.some((w) => String(w.fields.Status ?? '') === 'Active')) continue;
+    void id; out.set(c.key, c.name);
+  }
+  return [...out.values()];
 }
 
 /** Read, write and save the report (HQ; Slack is the caller's choice). Returns the text. */
 export async function atlasClientReport(db: Db, at: Pick<AirtableClient, 'list'>, now: Date, opts: { dryRun?: boolean; jobId?: number } = {}): Promise<string> {
   const src = await readCampaignsSource(at as any, db);
   const rows = buildRows(src, now.getTime());
-  const refs = [...new Map([...clientIndex(src.ws).values()].filter((c) => c.active).map((c) => [c.key, c.name])).values()];
+  const refs = reportClients(src.ws, clientIndex(src.ws));
   const { blocks, extra } = clientBlocks(rows, refs);
   const text = writeClientReport(blocks, now, extra);
   const lines = text.split('\n');

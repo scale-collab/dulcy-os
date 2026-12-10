@@ -50,12 +50,13 @@ function Group({ title, items }: { title: string; items: Item[] }) {
   );
 }
 
-function ClientCard({ c }: { c: ClientView }) {
+function ClientCard({ c, n }: { c: ClientView; n: number }) {
   return (
     <Card className={cx('border-l-4', BAR[c.light])}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <StatusDot tone={DOT[c.light]} className="h-2.5 w-2.5" />
         <div className="text-[17px] font-bold leading-tight">{c.client}</div>
+        {n > 0 && <span title="Its line in Do first" className={cx('tabular grid h-5 w-5 place-items-center rounded-full text-[11px] font-bold text-white', c.light === 'red' ? 'bg-dot-bad' : c.light === 'amber' ? 'bg-dot-warn' : 'bg-dot-good')}>{n}</span>}
         <span className="text-xs font-semibold text-muted">{LIGHT_WORD[c.light]}</span>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -63,12 +64,7 @@ function ClientCard({ c }: { c: ClientView }) {
         {c.finishing > 0 && <Pill tone="info">Finishing {c.finishing}</Pill>}
         <Pill tone={c.full.ok === true ? 'good' : c.full.ok === false ? (c.sending ? 'warn' : 'bad') : 'plain'} icon={c.full.ok === true ? 'check' : undefined}>{c.full.text}</Pill>
       </div>
-      {c.focus && (
-        <div className={cx('mt-4 flex items-start gap-2.5 rounded-xl px-4 py-3 text-[15px] font-semibold leading-snug',
-          c.light === 'red' ? 'bg-bad-soft text-bad' : c.light === 'amber' ? 'bg-warn-soft text-warn' : 'bg-accent-soft text-accent-ink')}>
-          <span aria-hidden="true">👉</span><span className="min-w-0">{c.focus}</span>
-        </div>
-      )}
+      {/* The action is in "Do first" above, not repeated here (Alex 2026-12-10, "not too much"); the number by the name points to it. */}
       <Group title="Live" items={c.live} />
       <Group title="Next up" items={c.next} />
       {!c.live.length && !c.next.length && <div className="mt-3 text-sm text-muted">No live or planned campaigns.</div>}
@@ -95,7 +91,7 @@ export function ClientReportView({ d }: { d: ClientReportData }) {
             </ol>
           )}
       </Card>
-      {d.clients.map((c) => <ClientCard key={c.client} c={c} />)}
+      {d.clients.map((c) => <ClientCard key={c.client} c={c} n={d.todo.findIndex((t) => t.client === c.client) + 1} />)}
       {d.extra.length > 0 && (
         <Card>
           <div className="flex items-center gap-2 font-semibold"><Pill tone="warn">Check in Airtable</Pill></div>
