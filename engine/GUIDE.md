@@ -1229,6 +1229,7 @@ Each area has its one-line status and, under it, the detail (Round 6, 2026-11-28
   - 🔨 Next up: each campaign being built with "List ✓ · Copy: client review · Client OK: not started".
   - "Check in Airtable": live campaigns of inactive clients (pause or mark Completed).
 - **On Today:** Ada's brief and Atlas's client report (below Campaigns) each have **Open full**, which opens the whole report.
+- **Cancelled domains** (2026-12-10): when a domain's Purchase Status is Cancelled, its open "Replace Domain" rows in Spam Remediation Queue are set to Rejected automatically, along with its inboxes being marked Cancelled.
 
 ## Ledger, the accountant (2026-11-25)
 **What it does (read only, never pays or moves money):**

@@ -871,6 +871,7 @@ async function main() {
       const k = Number(args.find((a) => /^\d+$/.test(a))) || undefined;
       // Atlas first marks inboxes on cancelled domains inactive (Alex 2026-12-06), then rebuilds the one card.
       const inactive = await (await import('./stages/accountHealth.js')).syncCancelledInboxes(at, { dryRun: args.includes('--dry-run') });
+      if (inactive.queueClosed.length) console.log(`Closed ${inactive.queueClosed.length} replace-domain rows (their domain is cancelled).`);
       if (inactive.marked.length) console.log(`Marked ${inactive.marked.length} inboxes inactive (Status Cancelled: their domain is cancelled).${inactive.inCampaigns.length ? ` ${inactive.inCampaigns.length} are still attached to a campaign.` : ''}`);
       // Atlas takes them off every campaign that still has them (Alex 2026-12-06).
       if (inactive.workspaces.length && !args.includes('--dry-run')) {
