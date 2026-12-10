@@ -6,6 +6,8 @@ Status: active. Two Airtable/EmailBison workspaces exist:
 
 **Every Twenty West count, review or analysis covers BOTH workspaces (65 + 66); 66 (Internal) is the one in use, 65 is older history that still counts (Alex 2026-12-06).**
 
+Why two workspaces (Alex 2026-12-10): Twenty West wanted to compare 100 inboxes (65) with 300 inboxes (66). The 100-inbox one was dropped; 65 is Inactive because it is not used. Same client, same information. Never suggest re-activating 65.
+
 Both records share Slack channel #twenty-dulcy (C0AQ1FVENSE) and onboarding record #30. [Airtable Workspace IDs, 2026-11-17]
 
 Last updated: 2026-11-25

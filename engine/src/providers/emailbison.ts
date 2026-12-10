@@ -402,6 +402,41 @@ export async function loadOwnKey(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg, te
   }
 }
 
+// ---- Read-only look-ups (HQ chat) may also use an Inactive workspace's key (Alex 2026-12-10) ----
+// "It should be able to search all records": a past client's campaigns (e.g. an Inactive workspace) are looked up too.
+// Only the chat's GET look-ups use this; writes, launches, pauses and sweeps still need the Active record's key.
+const anyKeys = new Map<string, { key?: string; until: number }>();
+/** Tests: forget the read-only keys too. */
+export function clearReadKeyCache(): void { anyKeys.clear(); }
+async function loadAnyStatusKey(cfg: AtCfg, id: number): Promise<string | undefined> {
+  const cid = `${cacheId(cfg, id)}|any`;
+  const c = anyKeys.get(cid);
+  if (c && c.until > Date.now()) return c.key;
+  if (!cfg.airtableApiKey || !cfg.airtableBaseId) return undefined;
+  try {
+    const at = createAirtableClient({ apiKey: cfg.airtableApiKey, baseId: cfg.airtableBaseId, baseUrl: cfg.airtableBaseUrl });
+    const key = await at.workspaceBisonKey(id, { anyStatus: true });
+    anyKeys.set(cid, { key, until: Date.now() + (key ? AIRTABLE_KEY_TTL_MS : AIRTABLE_KEY_MISS_TTL_MS) });
+    return key;
+  } catch (e) {
+    console.error(`workspace ${id}: its EmailBison key could not be read from the client records (${String((e as Error)?.message ?? e).slice(0, 120)})`);
+    return undefined;
+  }
+}
+/** For READ-ONLY look-ups: which workspaces can be read (own key, or any record's key incl. Inactive). */
+export async function readKeysFor(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg, teamIds: number[]): Promise<{ ready: number[]; skipped: number[] }> {
+  const ready: number[] = [], skipped: number[] = [];
+  for (const t of teamIds) ((await loadOwnKey(cfg, t)) || (validTeam(t) && (await loadAnyStatusKey(cfg, validTeam(t)))) ? ready : skipped).push(t);
+  return { ready, skipped };
+}
+/** A client for READ-ONLY look-ups (call readKeysFor first). Callers only use its GET methods. */
+export function readOnlyClient(cfg: KeyCfg, teamId: number, extra: Pick<BisonOptions, 'fetchImpl' | 'timeoutMs'> = {}): BisonClient {
+  if (ownKeyOf(cfg, teamId)) return ownClient(cfg, teamId, extra);
+  const any = anyKeys.get(`${cacheId(cfg, teamId)}|any`);
+  if (any?.key && any.until > Date.now()) return createBisonClient({ ...extra, apiKey: any.key, baseUrl: cfg.emailBisonBaseUrl, teamId, ownKey: true });
+  return ownClient(cfg, teamId, extra);
+}
+
 /** Which of these workspaces have an own key (env or Airtable); the rest are skipped, never switched to. */
 export async function ownKeysFor(cfg: Pick<KeyCfg, 'emailBisonKeys'> & AtCfg, teamIds: number[]): Promise<{ ready: number[]; skipped: number[] }> {
   const ready: number[] = [], skipped: number[] = [];

@@ -6,7 +6,7 @@
 // never switches workspaces (Alex 2026-12-01): a workspace with no own key is skipped and said so. Look-ups still go
 // through the one-at-a-time queue (clientProfit.oneAtATime) to keep EmailBison's load low.
 import type { Config } from '../config.js';
-import { bisonForTeam, isOwnKeyName, ownKeysFor, skippedNoKeyLine } from '../providers/emailbison.js';
+import { isOwnKeyName, readKeysFor, readOnlyClient, skippedNoKeyLine } from '../providers/emailbison.js';
 import { oneAtATime } from './clientProfit.js';
 import type { HqAirtable } from './decisions.js';
 
@@ -14,8 +14,6 @@ const CAMPAIGNS = 'tblAVAA6uBPaMj28P';
 const CAMPAIGN = { name: 'fldSsb4QjS9UyvKhj', id: 'fldxSETE3D66RyWRH', client: 'fldl5bZ644djPsBmN' } as const;
 const WORKSPACES = 'tblcjRBGJEWh5KgOt';
 const WS = { name: 'fld48x6Yg3v6RP30W', id: 'fldO0DrfcpgxtpBw5', status: 'fldSr8KQs90Uk2d26' } as const;
-/** Workspaces scanned when Airtable does not know the campaign (active clients first). */
-const SCAN_MAX = 15;
 
 /** Tests swap the HTTP layer; production uses fetch. */
 let bisonFetch: typeof fetch | undefined;
@@ -28,8 +26,9 @@ const s = (v: unknown): string => (Array.isArray(v) ? s(v[0]) : v === undefined 
 function keyOf(cfg: BisonCfg): void {
   if (!cfg.emailBisonKeys[cfg.bounceCheckKey] && !Object.keys(cfg.emailBisonKeys).some(isOwnKeyName) && !cfg.airtableApiKey) throw new Error('EmailBison is not connected on this server (no EmailBison key)');
 }
-/** The workspace's own key (env or Airtable); never switched. Callers pass only workspaces ownKeysFor found ready. */
-const clientFor = (cfg: BisonCfg, teamId: number) => bisonForTeam(cfg, cfg.bounceCheckKey, teamId, { fetchImpl: bisonFetch, timeoutMs: 20_000 });
+/** The workspace's own key (env or Airtable, Inactive records too: these look-ups only read); never switched.
+ * Callers pass only workspaces readKeysFor found ready. */
+const clientFor = (cfg: BisonCfg, teamId: number) => readOnlyClient(cfg, teamId, { fetchImpl: bisonFetch, timeoutMs: 20_000 });
 
 interface Ws { teamId: number; client: string }
 
@@ -40,13 +39,36 @@ async function knownWorkspaces(at: Pick<HqAirtable, 'list'>): Promise<(Ws & { ac
     .filter((w) => w.teamId > 0).sort((a, b) => Number(b.active) - Number(a.active));
 }
 
-/** "Acme" / "12" → the workspace. */
+/**
+ * "Acme" / "12" → every workspace of that client, the Active one first (Alex 2026-12-10: one client can have two
+ * workspaces, e.g. Twenty West 65 (old, Inactive) and 66 (Internal, in use): same client, both count). Pure order.
+ */
+export function matchWorkspaces<T extends Ws & { active: boolean }>(all: T[], want: string): T[] {
+  const w = want.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!w) return [];
+  const byId = all.filter((x) => String(x.teamId) === w);
+  if (byId.length) return byId;
+  const name = (x: Ws) => x.client.toLowerCase().replace(/\s+/g, ' ');
+  const hits = all.filter((x) => name(x) === w || name(x).includes(w) || (name(x).length >= 4 && w.includes(name(x).replace(/\s*\(.*\)\s*$/, ''))));
+  return hits.sort((a, b) => Number(b.active) - Number(a.active) || Number(name(b) === w) - Number(name(a) === w));
+}
+export async function workspacesArg(at: Pick<HqAirtable, 'list'>, want: string): Promise<Ws[]> {
+  const hits = matchWorkspaces(await knownWorkspaces(at), want);
+  if (!hits.length) throw new Error(`no workspace "${want}" in the client records (Workspaces)`);
+  return hits;
+}
+/** "Acme" / "12" → the workspace (the client's Active one when it has several). */
 export async function workspaceArg(at: Pick<HqAirtable, 'list'>, want: string): Promise<Ws> {
-  const all = await knownWorkspaces(at);
-  const w = want.trim().toLowerCase();
-  const hit = all.find((x) => String(x.teamId) === w) ?? all.find((x) => x.client.toLowerCase() === w) ?? all.find((x) => x.client.toLowerCase().includes(w));
-  if (!hit) throw new Error(`no workspace "${want}" in the client records (Workspaces)`);
-  return hit;
+  return (await workspacesArg(at, want))[0];
+}
+/**
+ * Every workspace, in search order: those whose client name shares a word (4+ letters) with the search first, then
+ * Active, then the rest. Nothing is left out (Alex 2026-12-10: "it should be able to search all records"). Pure.
+ */
+export function searchOrder<T extends Ws & { active: boolean }>(all: T[], words: string[]): T[] {
+  const long = words.filter((x) => x.length >= 4);
+  const named = (x: Ws) => long.some((wd) => x.client.toLowerCase().includes(wd));
+  return [...all].sort((a, b) => Number(named(b)) - Number(named(a)) || Number(b.active) - Number(a.active));
 }
 
 /** The campaign's workspace from Airtable Campaigns → its Client → Workspace IDs ID. Null when Airtable does not know it. */
@@ -89,13 +111,12 @@ export async function bisonCampaign(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg,
     return { hit, detail, senders };
   });
   const candidates: Ws[] = [];
-  if (input.workspace !== undefined && String(input.workspace).trim()) candidates.push(await workspaceArg(at, String(input.workspace)));
-  else {
-    const fromAirtable = await workspaceOfCampaign(at, id).catch(() => null);
-    if (fromAirtable) candidates.push(fromAirtable);
-    for (const w of (await knownWorkspaces(at)).slice(0, SCAN_MAX)) if (!candidates.some((c) => c.teamId === w.teamId)) candidates.push(w);
-  }
-  const { ready, skipped } = await ownKeysFor(cfg, candidates.map((c) => c.teamId));
+  // The named client's workspaces first, then Airtable's record of the campaign, then every other workspace (none left out).
+  if (input.workspace !== undefined && String(input.workspace).trim()) candidates.push(...await workspacesArg(at, String(input.workspace)).catch(() => []));
+  const fromAirtable = await workspaceOfCampaign(at, id).catch(() => null);
+  if (fromAirtable && !candidates.some((c) => c.teamId === fromAirtable.teamId)) candidates.push(fromAirtable);
+  for (const w of await knownWorkspaces(at)) if (!candidates.some((c) => c.teamId === w.teamId)) candidates.push(w);
+  const { ready, skipped } = await readKeysFor(cfg, candidates.map((c) => c.teamId));
   for (const w of candidates) {
     if (!ready.includes(w.teamId)) continue;
     const r = await read(w);
@@ -117,14 +138,16 @@ export async function bisonFind(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg, inp
   const words = String(input.search ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
   if (!words.length) throw new Error('search: words in the campaign name');
   keyOf(cfg);
-  const match = (name: string) => words.every((w) => name.toLowerCase().includes(w));
-  const asked = input.workspace !== undefined && String(input.workspace).trim() ? [await workspaceArg(at, String(input.workspace))] : (await knownWorkspaces(at)).slice(0, SCAN_MAX);
-  const { ready, skipped } = await ownKeysFor(cfg, asked.map((w) => w.teamId));
+  // A word matches the campaign name OR its client ("Juiced Digital prev interested" finds "Prev Interested Leads - Juiced").
+  const match = (name: string, client: string) => words.every((w) => name.toLowerCase().includes(w) || client.toLowerCase().includes(w));
+  // A named client: all of its workspaces. Otherwise every workspace, those named in the search first (Juiced, 2026-12-10).
+  const asked = input.workspace !== undefined && String(input.workspace).trim() ? await workspacesArg(at, String(input.workspace)) : searchOrder(await knownWorkspaces(at), words);
+  const { ready, skipped } = await readKeysFor(cfg, asked.map((w) => w.teamId));
   const workspaces = asked.filter((w) => ready.includes(w.teamId));
   const out: Record<string, unknown>[] = [];
   for (const w of workspaces) {
     const list = await oneAtATime(() => clientFor(cfg, w.teamId).listCampaigns()).catch(() => [] as any[]);
-    for (const c of list) if (match(s(c.name))) out.push({ campaign_id: n(c.id), name: s(c.name), status: s(c.status), workspace: { id: w.teamId, client: w.client }, stats: campaignStats(c) });
+    for (const c of list) if (match(s(c.name), w.client)) out.push({ campaign_id: n(c.id), name: s(c.name), status: s(c.status), workspace: { id: w.teamId, client: w.client }, stats: campaignStats(c) });
     if (out.length >= 20) break;
   }
   return { source: 'EmailBison (live)', note: `${out.length} campaign${out.length === 1 ? '' : 's'} in ${workspaces.length} workspace(s)${skipped.length ? `; ${skippedNoKeyLine(skipped.length)}` : ''}`, data: { search: words.join(' '), campaigns: out.slice(0, 20), workspaces_searched: workspaces.length } };
@@ -153,7 +176,7 @@ export async function bisonGet(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg, inpu
   if (!String(input.workspace ?? '').trim()) throw new Error('workspace: the client name or EmailBison workspace id (e.g. "Twenty West" or 72)');
   keyOf(cfg);
   const w = await workspaceArg(at, String(input.workspace));
-  const { ready, skipped } = await ownKeysFor(cfg, [w.teamId]);
+  const { ready, skipped } = await readKeysFor(cfg, [w.teamId]);
   if (!ready.includes(w.teamId)) throw new Error(`${skippedNoKeyLine(skipped.length || 1)}: workspace ${w.teamId} (${w.client}) has no own EmailBison key on the server (run bison-keys-sync)`);
   const page = Math.trunc(Number(input.page) || 0);
   const full = page > 0 ? `${path}${path.includes('?') ? '&' : '?'}page=${page}` : path;
@@ -167,7 +190,7 @@ export async function bisonGet(at: Pick<HqAirtable, 'list'>, cfg: BisonCfg, inpu
 
 export const BISON_TOOLS = [
   { name: 'emailbison_campaign', description: 'One EmailBison campaign read LIVE from EmailBison (read-only): name, client/workspace, status, stats (sent, contacted, replies, interested, bounced, bounce %, completion), settings (max emails / new leads per day, plain text, tracking) and number of sender inboxes. Use the campaign number (e.g. 607).', input_schema: { type: 'object', properties: { campaign_id: { type: 'integer', minimum: 1 }, workspace: { type: 'string', description: 'Optional client name or workspace id when known' } }, required: ['campaign_id'], additionalProperties: false } },
-  { name: 'emailbison_find', description: 'Find EmailBison campaigns LIVE by words in their name (read-only), in one client workspace or across the active ones: id, name, status, client, stats.', input_schema: { type: 'object', properties: { search: { type: 'string' }, workspace: { type: 'string', description: 'Optional client name or workspace id' } }, required: ['search'], additionalProperties: false } },
+  { name: 'emailbison_find', description: 'Find EmailBison campaigns LIVE by words in their name (read-only), in one client\'s workspaces or across ALL workspaces (past clients too): id, name, status, client, stats. When Alex names a client, pass it as workspace.', input_schema: { type: 'object', properties: { search: { type: 'string' }, workspace: { type: 'string', description: 'The client name (or workspace id) whenever a client is named: all of that client\'s workspaces are searched' } }, required: ['search'], additionalProperties: false } },
   { name: 'emailbison_get', description: 'ANY read from the EmailBison API in one client workspace (read-only, live): e.g. /api/campaigns/{id}/sequence-steps (the copy), /api/campaigns/{id}/leads, /api/campaigns/{id}/stats, /api/replies, /api/sender-emails, /api/tags. Paged lists: pass page. Secrets are removed. For changes (resume, pause, add leads, update a sequence) use propose_change.', input_schema: { type: 'object', properties: { workspace: { type: 'string', description: 'Client name or EmailBison workspace id' }, path: { type: 'string', description: 'Starts with /api/' }, page: { type: 'integer', minimum: 1 } }, required: ['workspace', 'path'], additionalProperties: false } },
 ] as const;
 

@@ -1108,3 +1108,12 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 ### 2026-12-10: No Decisions card when Sienna's clips are done (Alex)
 - **Rule:** Sienna does not post a "clips ready" Decisions card. The autopilot approves and posts the clips, so Alex has nothing to decide. Her summary goes in her task report. She posts a Decisions card only when Alex must decide (e.g. no clip of a video is good enough), one per video, updated in place.
 - **Why:** 29 "Sienna: N clips ready" cards piled up in Alex's Decisions (several per video, from each re-check). Alex: "those aren't supposed to be there right?" Ada closed the 29 (marked Done) with his OK.
+
+### 2026-12-10: Twenty West's workspace 65 stays Inactive; never suggest turning it back on (Alex)
+- **Rule:** Twenty West is ONE client with two EmailBison workspaces. They first wanted to compare 100 inboxes (workspace 65, "Twenty West Media") with 300 inboxes (workspace 66, "Twenty West Media (Internal)"). The 100-inbox one was dropped. 66 is the one in use; 65 is Inactive on purpose because it is no longer used. Same client, same information: any Twenty West question covers both (see `clients/twenty-west-media.md`). Inactive on a workspace means "not used", not "not a client". Do not propose setting 65 to Active.
+- **Why:** Claude asked to set 65 back to Active after Atlas missed a campaign. Alex had already explained the two workspaces; the client file already said both count.
+
+### 2026-12-10: EmailBison look-ups search every workspace, the named client first (Alex)
+- **Rule:** When an agent looks for an EmailBison campaign it searches ALL workspaces in Workspace IDs (Active and Inactive), never only the first few. When Alex names a client ("the best example is Juiced Digital"), that client's workspaces are searched first (all of them, e.g. Twenty West 66 then 65), and words of the client's name count as a match. These are read-only look-ups, so an Inactive (past) client's workspace key may be used to READ. Writes, launches, pauses and sweeps still use only the Active record's key (the 2026-12-01 rule above).
+- **Why:** Alex said Juiced Digital's "Prev Interested Leads - Juiced (Direct Offer)" was the best example; Atlas did not find it. The search looked at only the first 15 of 36 workspaces (Active first) and Juiced is Inactive, and an Inactive workspace's key was never read. Alex: "it should be able to search all records, not just a certain one."
+

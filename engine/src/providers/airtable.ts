@@ -99,9 +99,11 @@ export function createAirtableClient(o: AirtableOptions) {
      * of the Active Workspace IDs record whose ID is this workspace. undefined when there is none, or when two records
      * disagree. The value is returned to the caller only: never logged, quoted in an error or stored.
      */
-    async workspaceBisonKey(teamId: number): Promise<string | undefined> {
+    async workspaceBisonKey(teamId: number, opts: { anyStatus?: boolean } = {}): Promise<string | undefined> {
       if (!(Number.isSafeInteger(teamId) && teamId > 0)) return undefined;
-      const rows = await rawList(BISON_KEY_TABLE, `AND({ID}=${teamId},{Status}='Active')`, [BISON_KEY_FIELD], 2, {});
+      // anyStatus: read-only HQ chat look-ups only (Alex 2026-12-10: "search all records"), so a past client's
+      // (Inactive) workspace can be read. Every write still uses the Active record only.
+      const rows = await rawList(BISON_KEY_TABLE, opts.anyStatus ? `{ID}=${teamId}` : `AND({ID}=${teamId},{Status}='Active')`, [BISON_KEY_FIELD], opts.anyStatus ? 3 : 2, {});
       const keys = [...new Set(rows.map((r) => String(r.fields[BISON_KEY_FIELD] ?? '').trim()).filter(Boolean))];
       return keys.length === 1 ? keys[0] : undefined;
     },
