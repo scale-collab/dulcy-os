@@ -610,7 +610,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
       : !v.thumbnailUrl ? `Press "Generate thumbnail": it makes a 16:9 thumbnail from the title and your Frame.io portraits.${busy}`
         : 'Look at it, then approve it, or say what to change and a new one is made.',
     !finished ? [] : generating ? [run('thumbnail', 'Try again')] : !v.thumbnailUrl ? [run('thumbnail', 'Generate thumbnail')]
-      : [...(thumb ? [{ kind: 'link' as const, label: 'Open the thumbnail', url: thumb }] : []), run('thumbnailApprove', 'Approve thumbnail'), run('thumbnailRevise', 'Request changes', 'changes'), ...(onYoutube ? [] : [run('thumbnail', 'Make a new one')])],
+      : [...(thumb ? [{ kind: 'link' as const, label: 'Open the thumbnail', url: thumb }] : []), run('thumbnailApprove', 'Approve thumbnail'), run('thumbnailRevise', 'Request changes', 'changes')],
     clipsOnly ? 'Not needed: clips only.' : 'Thumbnail approved.');
 
   // 8. YouTube title and description (n8n Prepare YouTube Details webhook).
@@ -627,9 +627,7 @@ export function videoSteps(v: Video, clips: Clip[], x: StepContext): VideoStep[]
         : `${v.status === 'Scheduled' ? 'Marked "Scheduled" but no YouTube link is saved. ' : ''}Check the title, description, thumbnail and video below, then press "Upload to YouTube": your Mac opens YouTube Studio on the right channel and uploads it. Or upload it yourself and paste the link.`;
   const ytButtons: StepButton[] = /^queued:/i.test(up) ? [run('youtubeUploadCancel', 'Cancel the upload')]
     : /^uploading/i.test(up) ? [{ kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url')]
-      : [run('youtubeUpload', /^failed:/i.test(up) ? 'Upload again' : 'Upload to YouTube', 'upload'), { kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url'),
-        // Alex 2026-12-10: redo the thumbnail right here at Post on YouTube (it goes back to Needs Review; upload waits for its approval).
-        ...(v.thumbnailUrl && finished ? [run('thumbnail', 'Make a new thumbnail')] : [])];
+      : [run('youtubeUpload', /^failed:/i.test(up) ? 'Upload again' : 'Upload to YouTube', 'upload'), { kind: 'link', label: 'Open YouTube Studio', url: 'https://studio.youtube.com/' }, run('youtubeUrl', 'Save the YouTube link', 'url')];
   add('youtube', 'Post on YouTube', onYoutube || clipsOnly, /^(queued:|uploading)/i.test(up) ? 'sienna' : 'hq', ytText, ytButtons,
     clipsOnly ? 'Not needed: clips only.' : x.posted ? `Posted ${slash(x.posted)}.` : 'Posted (no date saved).', yt ? [{ kind: 'link', label: 'Watch on YouTube', url: yt }] : []);
 

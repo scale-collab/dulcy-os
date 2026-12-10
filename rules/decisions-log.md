@@ -650,3 +650,4 @@ Newest at the bottom. Format: `date | decision | why | who`
 - 2026-12-10: An approved thumbnail now still shows "Open the thumbnail" and "Make a new one" until the video is on YouTube. Why: Alex could not reach "Make a new one" on Main videos sitting at Post on YouTube (done steps hid their buttons).
 - 2026-12-10: "Make a new thumbnail" is also on the Post on YouTube step itself (Alex: the button was not visible at that stage). Upload still waits for the new thumbnail's approval.
 - 2026-12-10: Main thumbnails: app cards made rare (2 of 3 layouts have none; at most one card that fits the topic). Why: Alex said email + Stripe on every thumbnail is overdone.
+- 2026-12-10: Removed every "Make a new one / Make a new thumbnail" button (thumbnail step, approved-thumbnail exception, Post on YouTube). Thumbnails go back to the original flow: Generate → Approve or Request changes. Why: Alex did not like how it worked.
