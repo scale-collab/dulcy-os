@@ -250,3 +250,8 @@ Goal: scrape leads → build lead lists → create campaigns, without daily erro
 3. Logging of full response bodies on EmailBison/HeyReach calls.
 4. Build the 60%-alert "next campaign" flow (review brief -> Scout/Scribe -> managed Airtable stages -> stop for Alex's approval).
 5. Move heavy Airtable script logic into small server code.
+
+## Server disk (2026-12-10, 92% full)
+- Cause: n8n's Postgres volume is 16 GB. 8.8 GB is n8n run history (kept 11 months: pruning was never on; set EXECUTIONS_DATA_PRUNE=true + MAX_AGE=168 in Coolify compose 2026-12-10, n8n restarted). Next: once old runs are gone, VACUUM FULL execution_data to return the space.
+- About 5 GB more in the same database: schemas `two_copy_local` and `original_batch_api` from the OLD n8n Lead List Center / top-up pipeline (the engine replaced it). Still used by switched-on old n8n workflows (e.g. "[Lead List Center] Prepare Saved Contact Decision Revision", "Lead List Center — Contact Processor", "Top-up existing EmailBison campaign"). Do not drop until those workflows are confirmed unused and archived (Alex's OK).
+- Done: 19 unused anonymous Docker volumes removed (2.6 GB); deploy script now clears all build cache.
