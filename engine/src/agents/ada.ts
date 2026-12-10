@@ -107,12 +107,13 @@ export function writeBrief(d: BriefData): string {
   lines.push(urgent.length
     ? `*Waiting on you:* ${urgent.length} decision${urgent.length === 1 ? '' : 's'}${bounceDecisions || d.purchases ? ` (${[bounceDecisions ? `${bounceDecisions} bounce` : '', d.purchases ? `${d.purchases} purchase card${d.purchases === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')})` : ''}`
     : '*Waiting on you:* nothing');
+  // Every waiting decision is listed (Alex 2026-12-10: "it says 13 more … I need to actually see what the 13 more is").
   if (urgent.length) {
     lines.push(`• By agent: ${byAgentWaiting.map(([a, n]) => `${a} ${n}`).join(', ')}`);
-    for (const x of oldestFirst.slice(0, 8)) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(noAgentTwice(x.agent, x.title), 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
-    if (oldestFirst.length > 8) lines.push(`• ${oldestFirst.length - 8} more in Decisions`);
+    for (const x of oldestFirst) lines.push(`• ${x.agent ? `${x.agent}: ` : ''}${short(noAgentTwice(x.agent, x.title), 90)}${x.created ? ` (${ageOf(x.created, d.now)})` : ''}`);
   }
-  if (replyDecisions) lines.push(`• Not counted: ${replyDecisions} repl${replyDecisions === 1 ? 'y' : 'ies'} / follow-ups on Echo's pile (Josh works these)`);
+  // Replies are the inbox's work, not Alex's (Alex 2026-12-10: no "not counted", no person's name in the brief).
+  if (replyDecisions) lines.push(`• ${replyDecisions} repl${replyDecisions === 1 ? 'y' : 'ies'} and follow-ups on Echo's pile`);
 
   // Auto-approve (Alex 2026-11-30): what the toggle approved for Alex in the last 24 h, and which toggles are on.
   if (d.autoApproved?.length || d.autoOn?.length) {
@@ -123,79 +124,41 @@ export function writeBrief(d: BriefData): string {
     if (n > 5) lines.push(`• +${n - 5} more on Decisions`);
   }
 
-  // Overnight.
+  // Team update (Alex 2026-12-10: "imagine a real CEO asking for an update from his entire team, but Ada's the one doing
+  // that"): one line per agent: how its area is, what it did, anything late. Campaign detail is on Today → Campaigns.
   const newInterested = d.replies.filter((r) => recent(r.repliedAt) && INTERESTED.includes(r.status));
   const booked = d.replies.filter((r) => recent(r.bookedAt));
   const sent = d.replies.filter((r) => recent(r.sentAt));
   const waitingDrafts = d.replies.filter((r) => r.state === 'Needs Approval').length;
-  lines.push(`*Overnight:* ${newInterested.length} new interested repl${newInterested.length === 1 ? 'y' : 'ies'}${newInterested.length ? ` (${fmt(tally(newInterested.map((r) => d.clientName(r.ws))))})` : ''} · ${booked.length} meeting${booked.length === 1 ? '' : 's'} booked${booked.length ? ` (${fmt(tally(booked.map((r) => d.clientName(r.ws))))})` : ''} · ${sent.length} repl${sent.length === 1 ? 'y' : 'ies'} sent · ${waitingDrafts} draft${waitingDrafts === 1 ? '' : 's'} waiting`);
-
-  // Campaigns: the one-line status, then which campaigns (names, numbers) under it.
-  // Campaigns (Alex 2026-12-10): only the campaigns really sending (a main record that sends through its Direct /
-  // Generic parts is not counted twice), almost-done ones apart, every campaign on its own line.
   const containers = containerIds(d.campaigns.map((c, i) => ({ id: String(i), name: c.name, group: c.status === 'Active' ? 'live' as const : 'done' as const, sent: c.sent ?? 1 })));
-  const active = d.campaigns.filter((c, i) => c.status === 'Active' && !containers.has(String(i)));
-  const ending = active.filter((c) => c.progress >= 0.95);
-  const sending = active.filter((c) => c.progress < 0.95);
-  const over4 = sending.filter((c) => c.bounce > 4).sort((a, b) => b.bounce - a.bounce);
-  const watch = sending.filter((c) => c.bounce > 2.5 && c.bounce <= 4).sort((a, b) => b.bounce - a.bounce);
-  const at60 = sending.filter((c) => c.progress >= 0.6).sort((a, b) => b.progress - a.progress);
+  // 97%+ sent = completed (Alex 2026-12-10), so it is not "sending".
+  const active = d.campaigns.filter((c, i) => c.status === 'Active' && !containers.has(String(i)) && c.progress < 0.97);
+  const over4 = active.filter((c) => c.bounce > 4);
+  const at60 = active.filter((c) => c.progress >= 0.6 && c.progress < 0.95);
   const pausedToday = d.campaigns.filter((c) => c.status === 'Paused' && recent(c.changed));
-  lines.push(`*Campaigns:* ${sending.length} sending new leads · ${ending.length} finishing (95%+, follow-ups only)${!over4.length && !watch.length ? ' · bounce fine on all' : ''}`);
-  const camp = (c: BriefData['campaigns'][number], what: string) => `${shortClient(c.client)}: ${shortCampaign(c.name, 60)} ${what}`.trim();
-  for (const c of over4) lines.push(`• ⚠️ Over 4% bounce: ${camp(c, `${c.bounce}%`)}`);
-  for (const c of watch) lines.push(`• 👀 Watch (2.5-4%): ${camp(c, `${c.bounce}%`)}`);
-  for (const c of pausedToday) lines.push(`• ⏸ Paused in the last 24 h: ${camp(c, c.bounce ? `(${c.bounce}% bounce)` : '')}`);
-  for (const c of at60) lines.push(`• 📈 Past 60%, plan the next one: ${camp(c, `${Math.round(c.progress * 100)}%`)}`);
-  for (const c of ending) lines.push(`• 🏁 Finishing: ${camp(c, `${Math.round(c.progress * 100)}%${c.bounce > 4 ? `, ${c.bounce}% bounce` : ''}`)}`);
-  lines.push('• Client by client: see Atlas\'s client report');
-
-  // Accounts: always one line (a zero is a status too).
   const resting = d.accounts.filter((a) => a.stage === 'Resting 7 Days').length;
   const replace = d.accounts.filter((a) => a.stage.startsWith('Replace')).length;
-  lines.push(resting || replace || d.purchases
-    ? `*Accounts:* ${resting} resting · ${replace} to replace${d.purchases ? ` · ${d.purchases} purchase card${d.purchases === 1 ? '' : 's'} waiting for your ✅ in Decisions` : ' · no purchase waiting'}`
-    : '*Accounts:* none resting, none to replace, no purchase waiting');
-
-  // Team check (RULES 2026-11-25): did each agent do its job.
-  if (d.team?.length) {
-    const off = d.team.filter((t) => t.ok === false).length;
-    lines.push(`*Team check:* ${off ? `${off} agent${off === 1 ? '' : 's'} with a problem` : 'every agent ran fine or had nothing to do'}`);
-    for (const t of d.team) lines.push(`• ${t.agent}: ${t.line.replace(/^[✓⚠️·]+\s*/u, '')}`);
-  }
-
-  // What the agents did: one plain line per agent, with what it was (Alex 2026-11-27: "Atlas 9 steps"
-  // was unclear; Round 6: say what the things were).
-  // Every agent, with everything it did (Alex 2026-12-10: "+9 more" could not be opened). Echo is one count line.
+  const all = (pairs: [string, number][]) => pairs.map(([a, b]) => `${a} ${b}`).join(', ');
+  const area: Record<string, string> = {
+    Atlas: `${active.length} campaign${active.length === 1 ? '' : 's'} sending${over4.length ? ` · ${over4.length} over 4% bounce` : ''}${at60.length ? ` · ${at60.length} past 60% (next campaign due)` : ''}${pausedToday.length ? ` · ${pausedToday.length} paused in the last 24 h` : ''}`,
+    Echo: `${newInterested.length} new interested${newInterested.length ? ` (${all(tally(newInterested.map((r) => d.clientName(r.ws))))})` : ''} · ${booked.length} meeting${booked.length === 1 ? '' : 's'} booked${booked.length ? ` (${all(tally(booked.map((r) => d.clientName(r.ws))))})` : ''} · ${sent.length} repl${sent.length === 1 ? 'y' : 'ies'} sent · ${waitingDrafts} draft${waitingDrafts === 1 ? '' : 's'} waiting`,
+    Riley: resting || replace ? `${resting} inbox${resting === 1 ? '' : 'es'} resting · ${replace} to replace` : 'inboxes fine (none resting, none to replace)',
+    Ledger: d.purchases ? `${d.purchases} purchase card${d.purchases === 1 ? '' : 's'} waiting for you` : 'no purchase waiting',
+  };
   const byAgent = tally(d.activity.map((a) => a.agent));
   const agents = [...BRIEF_AGENTS, ...byAgent.map(([a]) => a).filter((a) => !BRIEF_AGENTS.includes(a))];
-  const total = d.activity.length;
-  lines.push(`*What the agents did (last 24 h):* ${total} thing${total === 1 ? '' : 's'} logged`);
+  lines.push('*Team update*');
   for (const agent of agents) {
     const mine = d.activity.filter((a) => a.agent === agent);
-    if (!mine.length) { lines.push(`• ${agent}: nothing logged`); continue; }
     const failed = mine.filter((a) => a.type === 'Step failed').length;
-    if (agent === 'Echo') { lines.push(`• Echo: ${mine.length} reply and follow-up step${mine.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}`); continue; }
-    const kinds = tally(mine.map((a) => briefKind(a.event) || a.type || 'Step'));
-    lines.push(`• ${agent}: ${kinds.map(([k, n]) => (n > 1 ? `${n}× ${k}` : k)).join(' · ')}${failed ? ` (${failed} failed)` : ''}`);
+    const did = !mine.length ? '' : agent === 'Echo' ? `${mine.length} reply step${mine.length === 1 ? '' : 's'}`
+      : tally(mine.map((a) => briefKind(a.event) || a.type || 'Step')).map(([k, n]) => (n > 1 ? `${n}× ${k}` : k)).join(', ');
+    const t = d.team?.find((x) => x.agent === agent);
+    const problem = t?.ok === false ? t.line.replace(/^[✓⚠️·]+\s*/u, '') : '';
+    const late = (d.agentWork ?? []).filter((l) => l.startsWith(`• ${agent}: `)).length;
+    const parts = [area[agent], did ? `did: ${did}` : '', failed ? `${failed} failed` : '', late ? `${late} task${late === 1 ? '' : 's'} late` : '', problem ? `problem: ${problem}` : ''].filter(Boolean);
+    lines.push(`• ${problem || failed ? '⚠️ ' : ''}${agent}: ${parts.length ? parts.join(' · ') : 'nothing to report'}`);
   }
-
-  // Agent work: tasks late or not moving (HQ task lists), one line each. Nothing late = one short line.
-  if (d.agentWork) lines.push(d.agentWork.length ? `*Agent work (late or stuck):*\n${d.agentWork.join('\n')}` : '*Agent work:* every task is on time and moving');
-
-  // Top 5 (Alex 2026-12-10: "top 5 things for you to tackle first", from the to-do list); without the to-do, the
-  // same picks from the brief's own numbers. Replies are Josh's, never here.
-  const top: string[] = [...(d.todo ?? [])];
-  if (!top.length) {
-    if (d.purchases) top.push(`Decide the ${d.purchases} purchase card${d.purchases === 1 ? '' : 's'} in Decisions.`);
-    if (over4.length) top.push(`Look at the bounce fix for ${shortClient(over4[0].client)}: ${shortCampaign(over4[0].name)} (${over4[0].bounce}%).`);
-    if (bounceDecisions && !over4.length) top.push(`Clear the ${bounceDecisions} bounce decision${bounceDecisions === 1 ? '' : 's'}.`);
-    if (at60.length) top.push(`Plan the next campaign for ${tally(at60.map((c) => shortClient(c.client)))[0][0]} (${at60.length} campaign${at60.length === 1 ? '' : 's'} past 60%).`);
-    if (urgent.length) top.push(`Clear the oldest decisions: ${short(oldestFirst[0].title, 70)}.`);
-  }
-  if (!top.length) top.push('Nothing blocking: spend the morning on sales calls or content.');
-  const top5 = [...new Set(top)].slice(0, 5);
-  lines.push(`*Top ${top5.length} for you:*\n${top5.map((t, i) => `${numberEmoji(i + 1)} ${t}`).join('\n')}`);
 
   if (d.week?.length) {
     // "sent" here = replies sent by the inbox agent; "last week" is spelled out (Alex 2026-11-27).
@@ -286,7 +249,7 @@ export const adaBriefStage: Stage = async (ctx) => {
   const lines = text.split('\n');
   await saveReport(ctx.db, {
     agent: 'Ada', kind: 'brief', title: lines[0].replace(/\*/g, ''), body: lines.slice(1).join('\n'),
-    summary: [lines.find((l) => l.startsWith('*Waiting on you:*')), lines.find((l) => l.startsWith('*Top '))].filter(Boolean).join('\n'),
+    summary: [lines.find((l) => l.startsWith('*Waiting on you:*')), lines.find((l) => l.startsWith('• Atlas: ') || l.startsWith('• ⚠️ Atlas: '))].filter(Boolean).join('\n'),
     data: { weekly }, dryRun: ctx.dryRun, jobId: ctx.job.id, dedupeKey: `ada:${ctx.job.id}`,
   });
   if (!slackReports(cfg)) return { message: 'Brief saved to HQ (Slack reports off)', text };
