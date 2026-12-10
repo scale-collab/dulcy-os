@@ -308,6 +308,10 @@ export function startScheduler(db: Db, cfg: Config, signal: AbortSignal): void {
     if (minutes % 60 === 17) void import('./hq/contentPosts.js').then((m) => m.contentScheduleTick(db, cfg)).catch(err);
     // Content autopilot (Alex 2026-12-09): every 15 minutes, recordings → the full edit; clips back → checks, approvals, posts.
     if (minutes % 15 === 5) void import('./hq/contentAutopilot.js').then((m) => m.autopilotTick(db, cfg)).catch(err);
+    // Sienna posts approved Instagram stories at their times (2026-12-10; needs IG_USER_ID + IG_ACCESS_TOKEN).
+    if (minutes % 5 === 2) void import('./hq/storyPoster.js').then((m) => m.storyPostTick(db, cfg)).catch(err);
+    // Stories written before the new writer are written again by it (2026-12-10 catch-up; at most 3 a pass).
+    if (minutes % 5 === 3) void import('./hq/storyRedo.js').then((m) => m.storyRedoTick(db, cfg)).catch(err);
     if (minutes % 60 === 7) void import('./providers/frameio.js').then((m) => m.frameioKeepAlive(db, cfg)).catch(err);
     if (minutes++ % 60 === 0) void pruneHookEvents(db).catch(err);
   };

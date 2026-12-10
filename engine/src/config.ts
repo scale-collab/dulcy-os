@@ -291,6 +291,14 @@ export interface Config {
    * Default on.
    */
   contentAutopilot: boolean;
+  /**
+   * Instagram story posting (Alex 2026-12-10: "Sienna's making the whole thing and uploading and scheduling the
+   * stories"). IG_USER_ID = the Instagram professional account's id, IG_ACCESS_TOKEN = a token with
+   * instagram_business_content_publish (Instagram Login), IG_API_URL (default https://graph.instagram.com/v24.0). Without both, nothing posts.
+   */
+  igUserId?: string;
+  igAccessToken?: string;
+  igApiUrl: string;
   /** OpusClip API key (OPUSCLIP_API_KEY) and address (OPUSCLIP_API_URL, default https://api.opus.pro). */
   opusclipApiKey?: string;
   opusclipApiUrl: string;
@@ -854,6 +862,9 @@ export function loadConfig(env = process.env): Config {
     n8nBaseUrl: env.N8N_BASE_URL || 'http://localhost:5678',
     contentEngine: (env.CONTENT_ENGINE || 'off').trim().toLowerCase() === 'on',
     contentAutopilot: (env.CONTENT_AUTOPILOT || 'on').trim().toLowerCase() !== 'off',
+    igUserId: (env.IG_USER_ID || '').trim() || undefined,
+    igAccessToken: (env.IG_ACCESS_TOKEN || '').trim() || undefined,
+    igApiUrl: (env.IG_API_URL || 'https://graph.instagram.com/v24.0').trim().replace(/\/+$/, ''),
     framerRelayUrl: (env.FRAMER_RELAY_URL || 'http://framer-blog-relay:8787').trim().replace(/\/+$/, ''),
     framerRelayAuth: (env.FRAMER_RELAY_AUTH || '').trim() || undefined,
     opusclipApiKey: (env.OPUSCLIP_API_KEY || '').trim() || undefined,

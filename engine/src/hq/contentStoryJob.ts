@@ -9,7 +9,7 @@
 // mind which clips are used"; same photo back to back): numbers only from the video (checked, rewritten once, else
 // Failed), the CTA offers only a real thing (the video), photos from the whole library (loose files and folders),
 // least recently used first across all time, and no two look-alike shots in one sequence.
-// Nothing is posted yet: Alex approves each sequence in HQ.
+// Nothing is posted here: Alex approves each sequence in HQ, then hq/storyPoster.ts posts it at its times.
 import sharp from 'sharp';
 import type { Stage } from '../stages/index.js';
 import { PermanentError, RetryableError } from '../errors.js';
@@ -17,6 +17,7 @@ import { createAirtableClient } from '../providers/airtable.js';
 import { createFrameio, type FrameItem } from '../providers/frameio.js';
 import { createOpenAIClient } from '../providers/openai.js';
 import { createSheetsClient } from '../providers/google.js';
+import { renderStoryImage, saveStoryImage, storyImageUrl } from './storyImage.js';
 import { CF, CONTENT } from '../agents/sienna.js';
 import { XF, _resetContentCache } from './content.js';
 import { FRAME_PROJECT } from './contentJobs.js';
@@ -294,26 +295,42 @@ export const contentStoryStage: Stage = async (ctx) => {
       const k = photoKey(s(r.fields[FR.photo])); const when = s(r.fields[FR.at]) || '0';
       if (k && when > (lastUsed.get(k) ?? '')) lastUsed.set(k, when);
     }
-    const sigOf = async (p: Photo): Promise<Sig | null> => {
+    const bytesOf = new Map<string, Uint8Array | null>();
+    const photoBytes = async (p: Photo): Promise<Uint8Array | null> => {
+      if (bytesOf.has(p.id)) return bytesOf.get(p.id)!;
+      let b: Uint8Array | null = null;
       try {
         const file = await frame.file(p.id);
-        if (!file.downloadUrl) return null;
-        const res = await fetch(file.downloadUrl, { signal: AbortSignal.timeout(20_000) });
-        if (!res.ok || Number(res.headers.get('content-length') ?? 0) > 20_000_000) return null;
-        return await photoSig(new Uint8Array(await res.arrayBuffer()));
-      } catch { return null; }
+        if (file.downloadUrl) {
+          const res = await fetch(file.downloadUrl, { signal: AbortSignal.timeout(30_000) });
+          if (res.ok && Number(res.headers.get('content-length') ?? 0) <= 30_000_000) b = new Uint8Array(await res.arrayBuffer());
+        }
+      } catch { b = null; }
+      bytesOf.set(p.id, b);
+      return b;
     };
+    const sigOf = async (p: Photo): Promise<Sig | null> => { const b = await photoBytes(p); try { return b ? await photoSig(b) : null; } catch { return null; } };
     const picked = await pickPhotos(plan.frames.length, photoOrder(photos, lastUsed, seqId), sigOf);
     const frames = assignFrames(plan.frames, picked, date);
     // A second attempt starts clean: frames a failed first attempt made are unlinked, never shown twice.
     if (ctx.job.attempts > 1) await at.update(STORY_SEQ, seqId, { [SQ.frameLinks]: [] });
+    let rendered = 0;
     for (const x of frames) {
-      await at.create(STORY_FRAMES, {
+      const frameId = await at.create(STORY_FRAMES, {
         [FR.name]: `${plan.sequenceTitle} · Frame ${x.number}`, [FR.sequence]: [seqId], [FR_PARENT]: [videoId], [FR.number]: x.number, [FR.role]: x.role, [FR.copy]: x.copy,
         [FR.photo]: x.photo.url, [FR.interactive]: x.interactive, [FR.cta]: x.cta, [FR.at]: x.at, [FR.status]: 'Draft',
       });
+      // The finished image (photo + words), Sienna's story as it will be posted. A failed render never stops the story.
+      try {
+        const b = await photoBytes(x.photo);
+        if (b && /^rec[A-Za-z0-9]{14}$/.test(String(frameId))) {
+          await saveStoryImage(ctx.db, String(frameId), await renderStoryImage(b, x.copy, x.cta));
+          await at.update(STORY_FRAMES, String(frameId), { [FR.image]: storyImageUrl(ctx.cfg, String(frameId), String(Date.now())) });
+          rendered++;
+        }
+      } catch (e) { await ctx.log('story image not made', { frame: String(frameId), error: String((e as Error)?.message ?? e).slice(0, 200) }).catch(() => {}); }
     }
-    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written from the video (numbers checked against it). ${assetNote} Photos: least used first from "Clips We Can Use", no look-alike shots.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
+    await at.update(STORY_SEQ, seqId, { [SQ.status]: 'Needs Review', [SQ.notes]: `Written from the video (numbers checked against it). ${assetNote} Photos: least used first from "Clips We Can Use", no look-alike shots. Finished images: ${rendered} of ${frames.length}.`.slice(0, 1000), [SQ.generate]: false, [SQ.error]: '' });
     _resetContentCache();
     return { message: `${frames.length} story frames written`, frames: frames.length };
   } catch (e) {

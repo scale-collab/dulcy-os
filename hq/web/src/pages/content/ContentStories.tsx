@@ -8,7 +8,7 @@ import { api } from '../../api';
 import { Button, Card, ErrorBox, ExtLink, Pill } from '../../ui';
 import { copyText, day, Head } from './shared';
 
-interface Frame { id: string; number: number; role: string; copy: string; photo: string; interactive: string; cta: string; at: string; status: string }
+interface Frame { id: string; number: number; role: string; copy: string; photo: string; image?: string; interactive: string; cta: string; at: string; status: string }
 interface Seq { id: string; name: string; date: string; status: string; framework: string; approved: boolean; notes: string; error: string; asset?: string; frames: Frame[] }
 
 // The weekday matters here (which day to post it), so "Monday 12/7" (RULES 2026-11-28: dates as 12/7).
@@ -80,6 +80,7 @@ function SeqCard({ s, reload }: { s: Seq; reload: () => Promise<void> }) {
               <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted"><b className="text-fg">Frame {f.number}</b>{f.role && <span>{f.role}</span>}{time(f.at) && <span>{time(f.at)}</span>}{f.interactive && f.interactive !== 'None' && <span>Sticker: {f.interactive}</span>}</div>
               <p className="mt-1 whitespace-pre-wrap text-fg">{f.copy}</p>
               {f.cta && <p className="mt-1 text-fg-2">{f.cta}</p>}
+              {f.image && <a href={f.image} target="_blank" rel="noreferrer"><img src={f.image.replace(/^https:\/\/[^/]+(?=\/story-image\/)/, '')} alt={`Story frame ${f.number}`} className="mt-2 w-40 rounded border border-line" loading="lazy" /></a>}
               {f.photo && <div className="mt-1"><ExtLink href={f.photo}>Photo in Frame.io</ExtLink></div>}
             </li>
           ))}

@@ -2121,6 +2121,32 @@ CREATE TABLE IF NOT EXISTS at_mirror_tables (
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Finished Instagram story images (2026-12-10): one 1080x1920 JPEG per Story Frames row, served at a signed link.
+CREATE TABLE IF NOT EXISTS story_images (
+  frame_id    TEXT PRIMARY KEY,
+  jpeg        BYTEA NOT NULL,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Instagram story posts (2026-12-10): one row per Story Frames row the engine posted (or tried to); the claim that
+-- keeps a frame from being posted twice.
+CREATE TABLE IF NOT EXISTS story_posts (
+  frame_id    TEXT PRIMARY KEY,
+  status      TEXT NOT NULL DEFAULT 'posting',
+  media_id    TEXT NOT NULL DEFAULT '',
+  error       TEXT NOT NULL DEFAULT '',
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- The Instagram login, renewed weekly (2026-12-10): sealed with ENGINE_SECRET; seed = which IG_ACCESS_TOKEN it came from.
+CREATE TABLE IF NOT EXISTS ig_token (
+  id            INTEGER PRIMARY KEY CHECK (id = 1),
+  sealed        TEXT NOT NULL,
+  seed          TEXT NOT NULL,
+  refreshed_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Airtable attachments copied to the server (migration step 1, Alex 2026-12-10): one row per attachment in the copy's
 -- attachment fields; the file sits at AIRTABLE_MIRROR_FILES_DIR/<att_id> once saved (airtable/mirrorFiles.ts).
 CREATE TABLE IF NOT EXISTS at_mirror_files (
