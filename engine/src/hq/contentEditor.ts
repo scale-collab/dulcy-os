@@ -68,7 +68,7 @@ export async function startEditor(db: Db, cfg: FireCfg, v: { id: string; title: 
 export const clipReviewKey = (videoId: string) => `clips:${videoId}`;
 export const CLIP_REVIEW_DETAIL = [
   'New short clips came in from OpusClip for this video (agents/sienna-editor.md steps 1-6).',
-  'Check each clip with the 17-point checklist (real frames, captions, opening, end card), fix what can be fixed in OpusClip, reject what cannot, keep the best in Needs Review, and post one Decisions row when they are ready for Alex.',
+  'Review every clip (all OpusClip made, usually 10-20) with the 17-point checklist (real frames, captions, opening, end card). Pick the best 4-6 and fix them in OpusClip so they are ready to post: drop the QR/end card, remove an OpusClip headline not in his words, turn OpusClip captions off on Raw clips (the video already has captions), fix titles and hashtags. Reject only what no edit can fix. Pass the 4-6, mark other good ones spare, and post one Decisions row. The engine then approves, schedules and writes the other posts.',
   'After you fix clips in OpusClip, sync with {"action":"sync_frameio"} on your HQ task update link only if a Frame.io file changed; never write the Content Automation Action field (that goes to n8n).',
   'Clips-only videos (Alex 2026-12-07: "Clip this video") have no full edit or thumbnail: the clips are the whole deliverable, so review and edit them the same way. YouTube Shorts and Instagram are posted from OpusClip after Alex approves. Never post, schedule or publish.',
 ].join('\n');
