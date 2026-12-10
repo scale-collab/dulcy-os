@@ -11,6 +11,7 @@ import { handleHook } from './instant/hooks.js';
 import { handleTwilio } from './hq/urgentCalls.js';
 import { handleTextInbound } from './hq/portalSms.js';
 import { handleTaskLink } from './hq/taskLink.js';
+import { handleStoryImage } from './hq/storyImage.js';
 
 /**
  * Requests are signed: header `x-dulcy-timestamp` (ms since epoch) and
@@ -72,6 +73,8 @@ export function createServer(db: Db, cfg: Config, hqDeps: HqDeps = {}) {
       if (url.pathname.startsWith('/mac/youtube/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleMacUploader(cfg, req, res, url)) return;
       // Agent routines move their own HQ tasks (2026-11-29): the signed 72-hour link in each start (src/hq/taskLink.ts).
       if (url.pathname.startsWith('/agent-task/') && host !== cfg.hqHost && host !== cfg.portalHost && await handleTaskLink(db, cfg, req, res, url)) return;
+      // Finished story images (2026-12-10): GET /story-image/<frame>.jpg?s=<sig>, for HQ and for Instagram to fetch.
+      if (url.pathname.startsWith('/story-image/') && await handleStoryImage(db, cfg, req, res, url)) return;
       // Dulcy HQ: /hq/* on any host, everything on HQ_HOST (the engine's signed API is not reachable there).
       if (await hq(req, res, url)) return;
 

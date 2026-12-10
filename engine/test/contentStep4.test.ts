@@ -15,6 +15,7 @@ import sharp from 'sharp';
 import { FR_PARENT, STORY_LIBRARY, assignFrames, contentStoryStage, lookAlike, madeUpNumbers, numbersIn, nyIso, parseStoryPlan, photoKey, photoOrder, photoSig, pickPhotos, storyPhotos, parseGuide, guideHtml, assetPrompt, storyPrompt, storyWeek, type Photo, type Sig } from '../src/hq/contentStoryJob.js';
 import { CF_STORIES, FR, SQ, STORY_FRAMES, STORY_SEQ, decideStory } from '../src/hq/contentStories.js';
 import { startFakeGoogle } from './fakes/google.js';
+import { handleStoryImage, storyImageSig } from '../src/hq/storyImage.js';
 import { checkTaskUpdate } from '../src/hq/taskLink.js';
 import { onFrameSyncRequest, requestFrameSync } from '../src/hq/contentEditor.js';
 import { _setFrameioFetch } from '../src/providers/frameio.js';
@@ -226,13 +227,15 @@ async function ctxFor(extra: Record<string, string> = {}) {
   const job = (await db.query(`INSERT INTO jobs (kind, record_id, input, dry_run, status, attempts, max_attempts) VALUES ('content.story',$1,$2,false,'running',1,1) RETURNING *`, [SEQ, { video: VID }])).rows[0] as Job;
   return new JobContext(db, cfg(extra), job);
 }
-function fakes(photoCount: number, plan: unknown, plan2?: unknown, guide: unknown = {}) {
+function fakes(photoCount: number, plan: unknown, plan2?: unknown, guide: unknown = {}, images?: Record<string, Buffer>) {
   const ai: any[] = [];
   const guides: any[] = [];
   const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
   _setFrameioFetch((async (u: string) => {
     const s = String(u);
     if (s.startsWith('https://ims.test/ims/token/v3')) return ok({ access_token: 'at1', expires_in: 3600, refresh_token: 'rt-2' });
+    const file = s.match(/\/files\/([A-Za-z0-9]+)\?include=media_links\.original/);
+    if (file && images?.[file[1]]) return ok({ data: { id: file[1], name: `${file[1]}.jpg`, type: 'file', media_links: { original: { download_url: `https://img.test/${file[1]}.jpg` } } } });
     if (s.includes(`/folders/${STORY_LIBRARY}/children`)) return ok({ data: [{ id: 'SUB1', name: 'Office', type: 'folder' }, { id: 'loose', name: 'x.jpg', type: 'file', media_type: 'image/jpeg' }], links: {} });
     if (s.includes('/folders/SUB1/children')) {
       const page2 = s.includes('after=2');
@@ -244,6 +247,8 @@ function fakes(photoCount: number, plan: unknown, plan2?: unknown, guide: unknow
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (u: any, init?: any) => {
     const s = String(u);
+    const img = s.match(/^https:\/\/img\.test\/([A-Za-z0-9]+)\.jpg$/);
+    if (img && images?.[img[1]]) return new Response(new Uint8Array(images[img[1]]), { status: 200, headers: { 'content-type': 'image/jpeg' } });
     if (s.startsWith('https://openai.test')) { const b = JSON.parse(String(init.body)); if (/one-page guide for viewers/.test(b.input)) { guides.push(b); return ok({ output_text: JSON.stringify(guide) }); } ai.push(b); return ok({ output_text: JSON.stringify(ai.length > 1 && plan2 ? plan2 : plan) }); }
     return realFetch(u, init);
   }) as typeof fetch;
@@ -362,4 +367,45 @@ test('content.story: makes the guide doc once per video, shares it view-only, th
       assert.match(net.ai[0].input, /a free one-page guide "Cold email basics"/);
     } finally { net.restore(); }
   } finally { google.close(); }
+});
+
+test('content.story: each frame gets its finished 1080x1920 image at a signed link; look-alike photos are skipped', { skip }, async () => {
+  // PH0 and PH1 are the same blue shot; the others differ.
+  const shots = [['#2050a0', 0], ['#2252a2', 0], ['#c03020', 1], ['#20a040', 2], ['#e0c020', 3], ['#8020a0', 4], ['#202020', 5]] as const;
+  const images: Record<string, Buffer> = {};
+  for (const [i, [c, k]] of shots.entries()) {
+    const svg = `<svg width="300" height="400" xmlns="http://www.w3.org/2000/svg"><rect width="300" height="400" fill="${c}"/><rect x="${k * 50}" y="0" width="40" height="400" fill="#fff"/><rect x="0" y="${k * 60}" width="300" height="50" fill="#000"/></svg>`;
+    images[i === 6 ? 'loose' : `PH${i}`] = await sharp(Buffer.from(svg)).jpeg().toBuffer();
+  }
+  created = [];
+  tables[STORY_SEQ] = { [SEQ]: { [SQ.name]: 'S', [SQ.parent]: [VID], [SQ.date]: '2026-12-09', [SQ.frames]: 4, [SQ.status]: 'Generating', [SQ.generate]: true } };
+  tables[CONTENT][VID] = { [CF.title]: 'My video', [CF.transcript]: 'the words' };
+  tables[STORY_FRAMES] = {};
+  await db.query('DELETE FROM story_images');
+  const net = fakes(6, plan, undefined, {}, images);
+  try {
+    await contentStoryStage(await ctxFor());
+    const ids = Object.keys(tables[STORY_FRAMES]);
+    assert.equal(ids.length, 4);
+    const used = ids.map((id) => String(tables[STORY_FRAMES][id][FR.photo]).split('/').pop());
+    assert.ok(!(used.includes('PH0') && used.includes('PH1')), `the two blue look-alikes are never together: ${used}`);
+    const rows = (await db.query('SELECT frame_id, jpeg FROM story_images ORDER BY frame_id')).rows;
+    assert.deepEqual(rows.map((r) => r.frame_id).sort(), ids.sort());
+    const meta = await sharp(rows[0].jpeg).metadata();
+    assert.deepEqual([meta.width, meta.height, meta.format], [1080, 1920, 'jpeg']);
+    const link = String(tables[STORY_FRAMES][ids[0]][FR.image]);
+    assert.match(link, new RegExp(`/story-image/${ids[0]}\\.jpg\\?s=[A-Za-z0-9_-]{32}&v=`));
+    assert.match(String(tables[STORY_SEQ][SEQ][SQ.notes]), /Finished images: 4 of 4/);
+    // The link serves the image; a wrong signature gets nothing.
+    const serve = async (path: string) => {
+      let status = 0; let body: Buffer | undefined;
+      const res: any = { writeHead: (s: number) => { status = s; }, end: (b?: Buffer) => { body = b; } };
+      const handled = await handleStoryImage(db, cfg(), { method: 'GET' } as any, res, new URL(path, 'https://engine.test'));
+      return { handled, status, body };
+    };
+    const good = await serve(`/story-image/${ids[0]}.jpg?s=${storyImageSig(cfg().engineSecret, ids[0])}`);
+    assert.deepEqual([good.handled, good.status, good.body?.length], [true, 200, rows.find((r) => r.frame_id === ids[0]).jpeg.length]);
+    assert.equal((await serve(`/story-image/${ids[0]}.jpg?s=${'x'.repeat(32)}`)).status, 404);
+    assert.equal((await serve('/other')).handled, false);
+  } finally { net.restore(); }
 });

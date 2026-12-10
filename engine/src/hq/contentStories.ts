@@ -5,8 +5,9 @@
 // Making them: one Content Story Sequences row per day (Draft → Generating), then the existing n8n
 // "[Content OS] Generate Instagram Story Sequence" webhook writes the frames (copy, time, an approved
 // Frame.io photo not reused that week) and marks the sequence Needs Review. With CONTENT_ENGINE=on the engine job
-// content.story does it instead (contentStoryJob.ts, step 4 of the move, 2026-12-07). Alex approves each one in HQ
-// and posts it from his phone (Instagram has no story posting for us), then presses "Posted".
+// content.story does it instead (contentStoryJob.ts, step 4 of the move, 2026-12-07). Alex approves each one in HQ;
+// since 2026-12-10 Sienna posts each approved frame at its time (hq/storyPoster.ts, once IG_USER_ID and
+// IG_ACCESS_TOKEN are set). Until then Alex posts it from his phone and presses "Posted".
 // When: "Approve & post everywhere" on a main video makes them (once), or the "Make story sequences" button.
 // Nothing here posts anything.
 import type { Db } from '../db/pool.js';
@@ -29,7 +30,7 @@ export const SQ = {
 /** Content Story Frames field IDs. */
 export const FR = {
   name: 'fldvGmH6FpnoaATp8', sequence: 'fld5eMYBsNBS93iU6', number: 'fldcirMAvMuIRtrhD', role: 'flddi5I5r0oLyotvs', copy: 'fldW9CGE1B1G5osgG',
-  photo: 'fldxxOFQ7CVsGWHFJ', interactive: 'fldgKh7PGR39s0ZX7', cta: 'fldkOtBuazFwU9vqH', at: 'fldjQkw2ckTnqItii', status: 'fldyyFcOaQp90LjqS',
+  photo: 'fldxxOFQ7CVsGWHFJ', image: 'fld3yZXO98zJxf2Kv', interactive: 'fldgKh7PGR39s0ZX7', cta: 'fldkOtBuazFwU9vqH', at: 'fldjQkw2ckTnqItii', status: 'fldyyFcOaQp90LjqS',
 } as const;
 /** Settings: Story Sequences Per Week / Story Frames Per Sequence (set 2026-12-06 on Alex Woung: 6 and 5). */
 export const STORY_SF = { perWeek: 'fldJ2susPGF7kdZ7z', frames: 'fld0JFUg8FL3qrRFe' } as const;
@@ -65,11 +66,11 @@ export function storyDates(publishYmd: string, perWeek: number, videosPerWeek: n
   return out;
 }
 
-export interface StoryFrame { id: string; number: number; role: string; copy: string; photo: string; interactive: string; cta: string; at: string; status: string }
+export interface StoryFrame { id: string; number: number; role: string; copy: string; photo: string; image: string; interactive: string; cta: string; at: string; status: string }
 export interface StorySeq { id: string; name: string; date: string; status: string; framework: string; approved: boolean; notes: string; error: string; asset: string; frames: StoryFrame[] }
 
 const SEQ_READ = [SQ.name, SQ.parent, SQ.date, SQ.status, SQ.framework, SQ.approve, SQ.notes, SQ.error, SQ.frameLinks, SQ.asset];
-const FRAME_READ = [FR.sequence, FR.number, FR.role, FR.copy, FR.photo, FR.interactive, FR.cta, FR.at, FR.status];
+const FRAME_READ = [FR.sequence, FR.number, FR.role, FR.copy, FR.photo, FR.image, FR.interactive, FR.cta, FR.at, FR.status];
 export function seqOf(r: AirtableRecord, frames: AirtableRecord[]): StorySeq {
   const f = r.fields;
   return {
@@ -77,7 +78,7 @@ export function seqOf(r: AirtableRecord, frames: AirtableRecord[]): StorySeq {
     approved: f[SQ.approve] === true, notes: s(f[SQ.notes]), error: s(f[SQ.error]), asset: /^https:\/\//.test(s(f[SQ.asset])) ? s(f[SQ.asset]) : '',
     frames: frames.filter((x) => ids(x.fields[FR.sequence]).includes(r.id)).map((x) => ({
       id: x.id, number: Number(s(x.fields[FR.number])) || 0, role: s(x.fields[FR.role]), copy: s(x.fields[FR.copy]),
-      photo: /^https:\/\//.test(s(x.fields[FR.photo])) ? s(x.fields[FR.photo]) : '', interactive: s(x.fields[FR.interactive]), cta: s(x.fields[FR.cta]),
+      photo: /^https:\/\//.test(s(x.fields[FR.photo])) ? s(x.fields[FR.photo]) : '', image: /^https:\/\//.test(s(x.fields[FR.image])) ? s(x.fields[FR.image]) : '', interactive: s(x.fields[FR.interactive]), cta: s(x.fields[FR.cta]),
       at: s(x.fields[FR.at]), status: s(x.fields[FR.status]),
     })).sort((a, b) => a.number - b.number),
   };
@@ -161,7 +162,7 @@ export async function makeStories(d: StoryDeps, videoId: string, o: { auto?: boo
 }
 
 export type StoryVerdict = 'approve' | 'changes' | 'posted' | 'rewrite';
-/** One sequence: approve it, send it back, mark it posted (Alex posts stories from his phone), or write it again. */
+/** One sequence: approve it (Sienna then posts it at its times), send it back, mark it posted by hand, or write it again. */
 export async function decideStory(d: StoryDeps, seqId: string, verdict: StoryVerdict, note = ''): Promise<StoryResult> {
   if (!/^rec[A-Za-z0-9]{14}$/.test(seqId)) return { status: 400, error: 'not a story sequence id' };
   const r = await d.at.get(STORY_SEQ, seqId, SEQ_READ);
@@ -180,7 +181,7 @@ export async function decideStory(d: StoryDeps, seqId: string, verdict: StoryVer
       if (!frameIds.length) return { status: 409, error: 'No frames yet: wait for the writer, then Refresh.' };
       if (seq.status === 'Posted') return { status: 409, error: 'Already posted.' };
       await setFrames('Approved');
-      return done({ [SQ.approve]: true, [SQ.status]: 'Approved' }, seq.status, 'Approved', 'Approved. Post it from your phone on its day, then press "Posted".');
+      return done({ [SQ.approve]: true, [SQ.status]: 'Approved' }, seq.status, 'Approved', 'Approved. Sienna posts each frame at its time once Instagram is connected; until then post it from your phone and press "Posted".');
     case 'changes':
       return done({ [SQ.approve]: false, [SQ.status]: 'Needs Changes', ...(note.trim() ? { [SQ.brief]: note.trim().slice(0, 2000) } : {}) }, seq.status, 'Needs Changes', 'Marked "needs changes". Press "Write again" to redo it with your note.');
     case 'posted':
