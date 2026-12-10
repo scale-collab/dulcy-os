@@ -330,6 +330,9 @@ test('Main thumbnails follow Alex\'s past Main style and still rotate', () => {
   assert.match(p, /MAIN STYLE/); assert.match(p, /yellow/); assert.match(p, /"COLD EMAIL"/);
   const a = pickMainLook(0), b = pickMainLook(1);
   assert.notEqual(a.background, b.background); assert.notEqual(a.face, b.face); assert.notEqual(a.layout, b.layout);
+  // 2026-12-10: no app card by default (2 of 3 layouts), and never several.
+  assert.equal([0, 1, 2].filter((n) => /No app card/.test(pickMainLook(n).layout)).length, 2);
+  assert.match(p, /ONE card/); assert.doesNotMatch(p, /one or two/);
 });
 test('the Main reference is never used for other channels', () => {
   const img = (id: string, t: string) => ({ id, name: id, mediaType: 'image/jpeg', downloadUrl: 'https://x.frame.io/a', updatedAt: t } as any);
