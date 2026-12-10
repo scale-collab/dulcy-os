@@ -1091,3 +1091,7 @@ Alex: "Anytime we talk about 20 West ever, it's both workspaces. But internal is
 - **Rule:** The copy (step 1) only reads Airtable. It never writes, deletes or comments there. Secret fields (the EmailBison key, anything named like a password, key, token, credential or recovery code) and secret tables (API keys, credentials, passwords) are never copied.
 - **Facts the plan rests on (Alex, 2026-12-10):** Josh uses only HQ. Softr is gone. Airtable's buttons are unused; its automations are still used, so they keep running until their step moves them.
 - **Why:** Alex: "Yes start it". Airtable costs $54/month and has lost saves before.
+
+### 2026-12-10: Money numbers carry the dates they cover (Alex)
+- **Rule:** An agent may pick any period for a money question. The label must match what was read. Every Xero report read in chat is stamped with its exact dates ("Sep 1 – Nov 30, 2026 (3 months: Sep, Oct, Nov)"), and the agent labels the numbers with that period. A finished answer that names a month for numbers from a longer period gets a correction line before it is saved.
+- **Why:** Ledger answered "how is our cash flow looking?" with Xero numbers for Sep 1 – Nov 30 headed "November breakdown". Alex: "I built this system to help make accurate decisions and this feels like a very simple mistake… whatever it takes to fix it."

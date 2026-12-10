@@ -36,6 +36,7 @@ import { AIRTABLE_QUERY_TOOL, airtableQuery } from './chatQuery.js';
 import { SLACK_READ_TOOL, slackRead } from './chatSlackRead.js';
 import { FATHOM_TOOL, fathomMeetings } from './chatFathom.js';
 import { apiRead, apiReadTool } from './chatApi.js';
+import { labelCheck, type Period } from './periodLabel.js';
 import { GOOGLE_CHAT_READ_TOOL, googleChatRead } from './googleChat.js';
 import { linkCard } from './cardChat.js';
 import { PROPOSE_CHANGE_TOOL as PROPOSE_CHANGE_DEF } from '../agents/runChange.js';
@@ -151,7 +152,7 @@ const s = (v: unknown) => val(v);
 const num = (v: unknown) => { const n = Number(val(v)); return Number.isFinite(n) ? n : 0; };
 const needAt = (at?: HqAirtable): HqAirtable => { if (!at) throw new Error('The database is not connected on this server (no API key)'); return at; };
 
-interface ToolOut { source: string; data: unknown; note: string; threadId?: number; card?: string }
+interface ToolOut { source: string; data: unknown; note: string; threadId?: number; card?: string; period?: Period }
 
 interface ToolCtx { asks: number; threadId: number; agent: AgentName; outFiles: ChatFile[]; asked?: boolean; phone?: boolean; depth?: number }
 
@@ -573,6 +574,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
   if (writesOn && t.agent === 'Sienna' && user.role === 'owner') { stable[0] = `${stable[0]}\n${contentGuide()}`; tools.push(...(CONTENT_TOOLS as unknown as Tool[])); }
 
   const sources = new Set<string>(); const used: SavedMessage['tools'] = [];
+  const periods: Period[] = []; // dated money reports read in this answer (periodLabel.ts)
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, rounds: 0 };
   const ctx: ToolCtx = { asks: 0, threadId, agent: t.agent, outFiles: [], asked, phone, depth: t.depth ?? 0 };
   let finalText = '';
@@ -634,6 +636,7 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
       try {
         const out = await runTool(deps, c.name, c.input, ctx);
         sources.add(out.source);
+        if (out.period) periods.push(out.period);
         used.push({ name: c.name, input: c.input, note: out.note, ...(out.threadId ? { threadId: out.threadId } : {}), ...(out.card ? { card: out.card } : {}) });
         const json = JSON.stringify(out.data);
         results.push({ type: 'tool_result', tool_use_id: c.id, content: json.length > RESULT_CAP ? `${json.slice(0, RESULT_CAP)} …(HQ cut this tool answer at ${RESULT_CAP.toLocaleString('en-US')} characters to fit the chat. The source is NOT cut: ask for one item, e.g. gmail_thread with message_id)` : json });
@@ -644,6 +647,9 @@ export async function chatTurn(deps: ChatDeps, t: TurnInput, live?: TurnLive): P
     }
     messages.push({ role: 'user', content: results });
   }
+  // Money numbers labelled with the wrong period get a correction line (Alex 2026-12-10: 3 months headed "November").
+  const periodNote = labelCheck(finalText, periods);
+  if (periodNote) { finalText = `${finalText}\n\n${periodNote}`; live?.onText?.(periodNote); live?.onRoundEnd?.(); }
   // A file the agent could not read is said in the chat, whatever the agent wrote.
   if (notes.length) finalText = `${finalText}\n\n_${notes.length === 1 ? 'File not fully read' : 'Files not fully read'}: ${notes.join('; ')}._`.trim();
   const reply = await saveMessage(db, { threadId, role: 'assistant', author: t.agent, text: finalText, sources: [...sources], tools: used, usage, replyTo: root?.id ?? null });
