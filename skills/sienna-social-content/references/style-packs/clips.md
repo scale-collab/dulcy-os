@@ -31,8 +31,9 @@ Rules in force (`editing-style.md`, these win over what the frames show):
 - Pace and caption timing: UNKNOWN until AI Producer or OpusClip reads the reference.
 
 ## Checklist
-The 17-point QA in `editing-style.md` section 4, plus: 18. the clip feels like the reference for its channel (same type of hook card, captions, layout), without copying its words.
+The 17-point QA in `editing-style.md` section 4, plus: 18. the clip feels like the reference for its channel (same type of hook card, captions, layout), without copying its words. 19. **Value test (Alex 2026-12-10), checked first:** the clip gives the viewer one useful thing on its own: a lesson (informational), a step they can take (actionable) or a real example with a result (case study). A clip of Alex just talking ("you know how cold email is, just gotta do volume") fails, however clean the edit. Pick the 4-6 by this test, then by hook.
 
 ## Alex's notes (newest first; add after every review or rejection, his words, dated)
+- 2026-12-10: "the clip should provide something informational, actionable, or as a case study... a lot of the time I'd post like a random video of me just talking... like, yeah, man, you know how cold email world is, just gotta do volume for success. And that would be like the whole clip. What a stupid clip."
 - 2026-12-10: "Sienna reviews all the clips, roughly 10-20ish whatever opus gives, and she finds the best 4-6 clips and edits them so they're fixed and good for upload, then upload it. Then move onto the other posts and schedule those and it is marked finished." Also: no QR code ever ("I keep saying that"); Raw clips keep the video's own captions, OpusClip captions off.
 - (none yet; lessons from rejected clips also go to `editing-style.md` section 7)
